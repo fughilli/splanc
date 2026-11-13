@@ -57,6 +57,8 @@ extern "C" int lm_link_dispatch(uint32_t src, const uint8_t *in, size_t len, con
 extern "C" void lm_link_timebase(bool set, int64_t epoch_ms, int32_t shift_ms, bool align);
 extern "C" uint32_t lm_link_fx_gen();
 
+#include "serial_log.h"
+
 namespace {
 
 // The largest message a client may send in one piece. Clients chunk uploads to a few KB
