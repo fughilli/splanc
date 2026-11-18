@@ -3759,8 +3759,9 @@ pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold");
 /// fx_compiler `Limits::WIDE`. The C6 keeps 128 / 4 KiB and doesn't say it.
 /// "ota_pipeline": its C6 front end's big TCP windows take several OTA chunks in
 /// flight (the client keeps 4 out; into a standalone C6's 4 KB window they just queue).
+/// "ota_deflate": it inflates compressed chunks (ota_chunk.inflated_len; the ROM's tinfl).
 #[cfg(lm_ota_inapp)]
-pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide", "ota_pipeline");
+pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide", "ota_pipeline", "ota_deflate");
 #[cfg(lm_ota_inapp)]
 const _: () = assert!(
     ledmapper_fx_vm::MAX_UNIFORM_SLOTS == 512 && ledmapper_fx_vm::MAX_STATE == 512 && FX_MAX_BYTES >= 16 * 1024,

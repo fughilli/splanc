@@ -6627,6 +6627,16 @@ export type OtaChunk = Message<"ledmapper.v1.OtaChunk"> & {
    * @generated from field: bytes data = 2;
    */
   data: Uint8Array;
+
+  /**
+   * Non-zero: `data` is a raw deflate stream of the image's next `inflated_len` bytes
+   * (at most 16384), which the device inflates before writing. Only to a device whose
+   * welcome lists "ota_deflate" (the P4: its ROM's tinfl). Offsets, resume and the
+   * signed digest are all on the inflated image.
+   *
+   * @generated from field: uint32 inflated_len = 3;
+   */
+  inflatedLen: number;
 };
 
 /**
