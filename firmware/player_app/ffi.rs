@@ -3757,8 +3757,10 @@ pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold");
 /// It also runs wide effects ("fx_wide"): 512 state and uniform slots (`.fxb` format
 /// 3) and up to 16 KiB of bytecode (led_caps.bzl), so a host compiles for it with
 /// fx_compiler `Limits::WIDE`. The C6 keeps 128 / 4 KiB and doesn't say it.
+/// "ota_pipeline": its C6 front end's big TCP windows take several OTA chunks in
+/// flight (the client keeps 4 out; into a standalone C6's 4 KB window they just queue).
 #[cfg(lm_ota_inapp)]
-pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide");
+pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide", "ota_pipeline");
 #[cfg(lm_ota_inapp)]
 const _: () = assert!(
     ledmapper_fx_vm::MAX_UNIFORM_SLOTS == 512 && ledmapper_fx_vm::MAX_STATE == 512 && FX_MAX_BYTES >= 16 * 1024,
