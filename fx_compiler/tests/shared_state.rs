@@ -4,7 +4,7 @@
 //! own (plain) state, an agent list say, starts fresh.
 
 use ledmapper_fx_compiler::compile;
-use ledmapper_fx_vm::{Frame, Program, Vm, FLAG_SHARED_STATE};
+use ledmapper_fx_vm::{Budget, Frame, Program, Vm, FLAG_INIT, FLAG_SHARED_STATE};
 
 const SRC: &str = r#"
 uniform float speed : 0.0 .. 5.0 = 1.0;
@@ -92,4 +92,52 @@ fn shared_qualifies_only_state() {
 fn the_rate_lint_recommends_shared_state() {
     let c = compile("uniform float speed = 1.0;\nvec3 shade(Led led) { return vec3(fract(time * speed)); }").unwrap();
     assert!(c.warnings.iter().any(|w| w.msg.contains("`shared state float speed_phase;`")), "{:?}", c.warnings);
+}
+
+/// `shared state` with D-500's initial values and `void init()` (FLAG_INIT 0x80 next to
+/// FLAG_SHARED_STATE 0x40): both flags and the footer survive together, the init `done`
+/// guard is not a shared range, and the firmware's order (init at load, then the
+/// catch-up's restore, then the first update) leaves the gateway's values in place while
+/// the member's own init still ran.
+#[test]
+fn shared_state_with_init_values_and_init() {
+    let src = r#"
+uniform float speed : 0.0 .. 5.0 = 1.0;
+shared state float phase = 0.25;
+state float mine;
+void init() { mine = 4.0; }
+void update() { phase = fract(phase + dt * speed); }
+vec3 shade(Led led) { return vec3(phase, mine, 0.0); }
+"#;
+    let c = compile(src).expect("compiles");
+    let p = Program::parse(&c.fxb).unwrap();
+    assert_ne!(p.flags & FLAG_SHARED_STATE, 0);
+    assert_ne!(p.flags & FLAG_INIT, 0);
+    let slot = |name: &str| c.symbols.iter().find(|s| s.name == name).unwrap().slot as usize;
+    let got: Vec<_> = p.shared_state().collect();
+    assert_eq!(got, vec![(slot("phase"), 1)], "only `phase` is shared (not init's guard)");
+    let budget = Budget::default();
+    let load = |vm: &mut Vm| {
+        for u in &c.uniforms {
+            vm.set_uniform(u.slot as usize, &u.default);
+        }
+        assert!(vm.run_init(&p, &frame(0.0, 0.0), &budget), "init runs at load");
+    };
+    let mut gw = Vm::new();
+    load(&mut gw);
+    assert_eq!(gw.state[slot("phase")], 0.25, "the initial value");
+    for f in 0..40 {
+        gw.run_update(&p, &frame(f as f32 / 30.0, 1.0 / 30.0));
+    }
+    let mut snap = [0u32; 4];
+    let k = gw.snapshot_shared(&p, &mut snap);
+    assert_eq!(k, 1);
+    // A member loads the effect (init), then the catch-up restores, then both update.
+    let mut m = Vm::new();
+    load(&mut m);
+    assert!(m.restore_shared(&p, &snap[..k]));
+    gw.run_update(&p, &frame(2.0, 1.0 / 30.0));
+    m.run_update(&p, &frame(2.0, 1.0 / 30.0));
+    assert_eq!(m.state[slot("phase")].to_bits(), gw.state[slot("phase")].to_bits(), "restore survived the first update");
+    assert_eq!(m.state[slot("mine")], 4.0, "the member's own init ran");
 }
