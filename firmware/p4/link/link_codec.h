@@ -93,7 +93,7 @@ enum {
   // console isn't wired on the P4 boards), handled there as if typed on it: "MESH …"
   // (the mesh runs on the front end: MESH LEAVE is the physical-access recovery) and
   // "WIFI …". Payload: op, then the line's bytes (no newline).
-  LK_OP_CONSOLE = 9,
+  LK_OP_CONSOLE = 9,  // 6-8 are taken by #645 (TIME, TIMEBASE, STAGED)
 };
 enum { LK_TIME_PING_LEN = 9, LK_TIME_PONG_LEN = 17, LK_STAGED_LEN = 6 };
 
