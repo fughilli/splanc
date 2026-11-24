@@ -89,6 +89,11 @@ enum {
   // A staged effect was loaded or refused (P4 -> front end): op, id (u32), result (1
   // loaded, 2 refused).
   LK_OP_STAGED = 8,
+  // P4 -> front end: one console line typed on the P4's USB console (the front end's own
+  // console isn't wired on the P4 boards), handled there as if typed on it: "MESH …"
+  // (the mesh runs on the front end: MESH LEAVE is the physical-access recovery) and
+  // "WIFI …". Payload: op, then the line's bytes (no newline).
+  LK_OP_CONSOLE = 9,
 };
 enum { LK_TIME_PING_LEN = 9, LK_TIME_PONG_LEN = 17, LK_STAGED_LEN = 6 };
 
