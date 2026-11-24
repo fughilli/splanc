@@ -930,6 +930,8 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
   return r;
 }
 
+static void keep_deckb_frame(const uint8_t *req, size_t len);  // deck B for a catch-up (below)
+
 // The staged frame the render task applied (try-lock: the mesh asks again next pass).
 extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
   *frame = nullptr;
@@ -945,6 +947,12 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame) {
     remove(kEffectSelPath);
     Log().printf("[mesh] shared effect persisted %s %u B us=%lu\n", ok ? "ok" : "FAILED", (unsigned)len,
                  (unsigned long)(esp_timer_get_time() - t0));
+  } else if (r == 1 && deck == 1) {
+    // As a deck-B upload: kept in RAM for a later catch-up (D-465). Without this, a deck B
+    // shared through the mesh was on every fixture but in no gateway's catch-up, so a
+    // rebooted member came back with deck A alone.
+    keep_deckb_frame(*frame, len);
+    Log().printf("[mesh] shared deck-B effect kept %u B\n", (unsigned)len);
   }
   return r;
 }
@@ -2308,6 +2316,11 @@ extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint
   int n = dispatch_relayed(in, len, &reply);
   g_kiosk_src = LM_KIOSK_SRC_WSS;
   g_reply_droppable = false;
+  uint32_t lag_ms = 0;
+  if (uint32_t fs = lm_fx_state_restored(&lag_ms)) {
+    Log().printf("[mesh] shared state %s lag_ms=%lu\n",
+                 fs == 1 ? "restored" : "refused (not the same build of the effect)", (unsigned long)lag_ms);
+  }
   if (n < 0) {
     *code = 0xfffe;
     return 1;
@@ -2336,6 +2349,31 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
   uint32_t h = 2166136261u;
   for (const char *c = LM_VERSION; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
   *firmware = h;
+}
+
+// The room pose for the mesh topology (mesh_glue.h, once a second, loopTask). Copied out of
+// the player core only when its pose generation moved (set_fixture_pose, the boot replay of
+// /lfs/pose.pb), on this task, which is the one that handles messages: no player_mutex, so
+// nothing new waits on the render lock.
+extern "C" int32_t lm_mesh_pose_fill(float *t, float *q, uint8_t *room, uint32_t room_cap, uint32_t *room_len) {
+  static uint32_t gen = 0;
+  static bool have = false;
+  static int32_t posed = 0;
+  static float ct[3], cq[4];
+  static uint8_t croom[17];
+  static uint32_t clen = 0;
+  const uint32_t g = lm_fixture_pose_gen();
+  if (!have || g != gen) {
+    posed = lm_fixture_pose_get(ct, cq, croom, sizeof croom, &clen);
+    gen = g;
+    have = true;
+  }
+  memcpy(t, ct, sizeof ct);
+  memcpy(q, cq, sizeof cq);
+  const uint32_t n = clen < room_cap ? clen : room_cap;
+  memcpy(room, croom, n);
+  *room_len = n;
+  return posed;
 }
 
 // The mesh gateway's sessions belong to a connection (mesh M5): when the wss session or the

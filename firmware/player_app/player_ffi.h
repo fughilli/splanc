@@ -70,6 +70,8 @@ int32_t lm_mdns_announce(const uint8_t *ip, uint8_t *out, size_t cap);
 // whether the last change asked to be persisted (commit, unset = true).
 uint32_t lm_fixture_pose_gen(void);
 bool lm_fixture_pose_commit(void);
+// The pose itself for the mesh topology: 0 unposed, 1 posed (t[3] m, q[4] x y z w, room bytes).
+int32_t lm_fixture_pose_get(float *t, float *q, uint8_t *room, uint32_t room_cap, uint32_t *room_len);
 // Shared effect-time epoch (set_time_base), device-clock ms: true + *epoch_ms when
 // set. The render loop derives effect time = (now - epoch) / 1000.
 bool lm_time_base(int64_t *epoch_ms);
@@ -108,6 +110,9 @@ uint32_t lm_fx_staged_apply(void);
 // The look a mesh catch-up carries besides the effect: len(2) || ClientMessage frames
 // (deck A's uniforms, brightness, crossfade). Returns the length, -1 if `cap` is too small.
 int32_t lm_fx_scene_frames(uint8_t *out, size_t cap);
+// The last set_fx_state (a mesh catch-up's `shared state`): 0 none, 1 restored, 2 refused;
+// cleared. *lag_ms: the time the next update() adds.
+uint32_t lm_fx_state_restored(uint32_t *lag_ms);
 // Lock-free video ingest (network task, under the texture-queue lock only): decode +
 // queue a set_texture for lm_tex_present. Returns the TextureAck length in `out`
 // (0 = none), -2 = not a set_texture, -3 = can't be queued (dispatch it normally).

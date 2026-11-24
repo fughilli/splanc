@@ -87,6 +87,8 @@ int32_t ns_mesh_app(void *m, uint32_t conn, const uint8_t *frame, uint32_t len, 
                     uint32_t cap, const uint8_t **inner, uint32_t *inner_len) __attribute__((weak));
 // With the mesh off (no block): get_mesh -> state{on: false}, mesh_send -> NO_MESH, else -2.
 int32_t ns_mesh_app_off(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap) __attribute__((weak));
+int32_t ns_mesh_admin_refuse(const uint8_t *frame, uint32_t len, uint8_t *out, uint32_t cap, uint32_t error, uint32_t value)
+    __attribute__((weak));
 void ns_mesh_gw_local_done(void *m, uint32_t status) __attribute__((weak));
 void ns_mesh_app_time_base(void *m, uint32_t conn) __attribute__((weak));
 void ns_mesh_conn_closed(void *m, uint32_t conn) __attribute__((weak));
@@ -96,6 +98,10 @@ void ns_mesh_control_done(void *m, uint32_t status, uint32_t code) __attribute__
 void ns_mesh_status(void *m, uint32_t fps, uint32_t heap_free, uint32_t heap_min, uint32_t brightness,
                     uint32_t uptime_s, uint32_t firmware) __attribute__((weak));
 uint32_t ns_mesh_dev_ctl(void *m, const uint8_t *inner, uint32_t len, int64_t now_us) __attribute__((weak));
+// The mesh topology (splanc_mesh::topo, mesh_gw.rs): this device's room pose (posed 0 = none;
+// q may be null = identity). An unchanged pose is a compare; a change goes out at once.
+void ns_mesh_pose(void *m, uint32_t posed, const float *t, const float *q, const uint8_t *room, uint32_t room_len)
+    __attribute__((weak));
 // Membership (M7, mesh_ffi.rs / mesh_gw.rs).
 uint32_t ns_mesh_restore(void *m, const uint8_t *state, uint32_t len, int64_t now_us) __attribute__((weak));
 int32_t ns_mesh_persist(void *m, uint8_t *out, uint32_t cap) __attribute__((weak));
@@ -127,6 +133,14 @@ void ns_mesh_conns(void *m, uint32_t ws, uint32_t ble) __attribute__((weak));
 int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) __attribute__((weak));
 void lm_mesh_push(uint32_t conn, uint8_t *frame, uint32_t len) __attribute__((weak));
 void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_t *firmware) __attribute__((weak));
+// The fixture's room pose for the mesh topology (the app's mesh map; later effects'
+// peer_pos), asked at the same 1 Hz point on loopTask: -1 = no pose source (nothing is
+// reported), 0 = unposed, 1 = posed: t[3] translation (m), q[4] rotation (x, y, z, w), the room
+// name in room[0..*room_len) (at most room_cap). The player (main.cpp) reads it from the
+// player core; a front end that does not run the player (the P4's C6, relay_main.cpp) fills it
+// with its P4's pose. The neighbours need no hook: the mesh reads them from its own backhaul.
+int32_t lm_mesh_pose_fill(float *t, float *q, uint8_t *room, uint32_t room_cap, uint32_t *room_len)
+    __attribute__((weak));
 // main.cpp (the player): the frame counter's mark in littlefs.
 uint32_t lm_mesh_counter_load(uint64_t *mark) __attribute__((weak));
 // relay_main.cpp (the P4's C6 front end, whose console isn't wired on the P4 boards): the
@@ -179,13 +193,10 @@ struct BelowRender {
   }
 };
 
-// Stack for building the MeshStack in place: ns_mesh_create's worst path is 19.6 KB (the
-// ELF call graph, long calls included; MeshStack::init_in 11.3 KB + NetOf::new 4 KB + ...),
-// x 1.3. A short-lived task, so loopTask's 12 KB never sees it; high-water in MESH ON's reply.
-constexpr uint32_t kCreateStack = 26 * 1024;
 // The tick's own stack, after the mesh in its heap block (zero RAM while off): its worst
 // path is 10.75 KB (swarm's settings-bundle HMAC under NetOf::poll), which on top of
-// netstack_loop's ~1.9 KB would overflow loopTask's 12 KB. x 1.3.
+// netstack_loop's ~1.9 KB would overflow loopTask's 12 KB. x 1.3. MESH ON builds the mesh on
+// it too (ns_mesh_create, ~3.2 KB in place; it ran on a separate 26 KB task before).
 constexpr uint32_t kTickStack = 14 * 1024;
 
 uint32_t block_len() { return (ns_mesh_size() + 15u) & ~15u; }
@@ -196,6 +207,11 @@ void tick_on_stack() { ns_mesh_tick_staged(g_mesh); }
 // at a time: 1 Mb/s frames are ~2.5 ms each with the ACK).
 constexpr int64_t kPumpBudgetUs = 3000;
 
+// MESH ON builds the mesh on the tick's own stack (the tail of the heap block, idle until
+// the first tick): ns_mesh_create builds every field in place in a frame of its own, so its
+// worst path fits there. Before, it ran on a short-lived 26 KB task, which needed ~71 KB of
+// free heap at once (block + task stack) and failed on a player with less (SilviasLamp: a
+// 67.5 KB largest block, "no 26624-byte create stack").
 struct CreateJob {
   uint8_t *block;
   uint32_t len;
@@ -204,16 +220,17 @@ struct CreateJob {
   uint64_t mark;
   int64_t now_us;
   void *result;
-  uint32_t stack_hwm;
-  volatile bool done;
 };
-
-void create_task(void *arg) {
-  CreateJob *j = static_cast<CreateJob *>(arg);
+CreateJob *g_create_job = nullptr;
+void create_on_stack() {
+  CreateJob *j = g_create_job;
   j->result = ns_mesh_create(j->block, j->len, j->mac, j->ch, j->mark, j->now_us);
-  j->stack_hwm = uxTaskGetStackHighWaterMark(nullptr);
-  j->done = true;
-  vTaskDelete(nullptr);
+}
+// Bytes of the painted region [s, s + n) that were written (the stack grows down from s + n).
+uint32_t painted_used(const uint8_t *s, uint32_t n) {
+  uint32_t i = 0;
+  while (i < n && s[i] == 0xA5) i++;
+  return n - i;
 }
 
 // Mesh time (M4) maps RX-vector stamps onto esp_timer through the MAC's µs counter. Probe
@@ -255,7 +272,13 @@ void print_heap(const char *what) {
   tee(line);
 }
 
+// Why the last on() failed, for the app's answer (mesh_gw.rs aerr): 10 = NO_MEMORY (value:
+// the bytes it needed in one block), 9 = UNSUPPORTED (not built in, or the build refused).
+uint32_t g_on_fail_err = 0, g_on_fail_value = 0;
+
 bool on() {
+  g_on_fail_err = 9;
+  g_on_fail_value = 0;
   if (g_mesh) {
     Serial.printf("[mesh] ok on (already)\n");
     return true;
@@ -274,6 +297,9 @@ bool on() {
   }
   if (!block) {
     Serial.printf("[mesh] fail on: no %lu-byte block\n", (unsigned long)len);
+    print_heap("on_failed");
+    g_on_fail_err = 10;
+    g_on_fail_value = len;
     return false;
   }
   uint64_t mark = 0;
@@ -285,15 +311,12 @@ bool on() {
   j.ch = g_chan;
   j.mark = mark;
   j.now_us = esp_timer_get_time();
-  TaskHandle_t h = nullptr;
-  if (xTaskCreate(create_task, "meshnew", kCreateStack, &j, uxTaskPriorityGet(nullptr), &h) != pdPASS) {
-    vSemaphoreDelete(lock);
-    free(block);
-    Serial.printf("[mesh] fail on: no %lu-byte create stack\n", (unsigned long)kCreateStack);
-    return false;
-  }
-  while (!j.done) vTaskDelay(1);
-  vTaskDelay(2);  // let the idle task reap the create task's stack before the heap report
+  uint8_t *stack = block + block_len();
+  memset(stack, 0xA5, kTickStack);
+  g_create_job = &j;
+  esp_execute_shared_stack_function(lock, stack, kTickStack, create_on_stack);
+  g_create_job = nullptr;
+  const uint32_t create_used = painted_used(stack, kTickStack);
   if (!j.result) {
     vSemaphoreDelete(lock);
     free(block);
@@ -320,9 +343,10 @@ bool on() {
     }
   }
   {
-    char line[120];
-    snprintf(line, sizeof line, "[mesh] ok on block=%lu counter_mark=%llu create_stack_used=%lu ch=%u\n",
-             (unsigned long)len, (unsigned long long)mark, (unsigned long)(kCreateStack - j.stack_hwm), g_chan);
+    char line[140];
+    snprintf(line, sizeof line, "[mesh] ok on block=%lu counter_mark=%llu create_stack_used=%lu/%lu ch=%u\n",
+             (unsigned long)len, (unsigned long long)mark, (unsigned long)create_used, (unsigned long)kTickStack,
+             g_chan);
     Serial.print(line);
     tee(line);
   }
@@ -457,6 +481,14 @@ void service(bool assoc) {
     if (lm_mesh_status_fill) lm_mesh_status_fill(&fps, &bright, &fw);
     ns_mesh_status(g_mesh, fps, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(), bright,
                    (uint32_t)(snow / 1000000), fw);
+    // ... and the room pose for the topology (no pose source: none is reported).
+    if (ns_mesh_pose && lm_mesh_pose_fill) {
+      float t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};
+      uint8_t room[17];  // the mesh keeps 16 bytes, cut on a UTF-8 boundary (one more to see it)
+      uint32_t room_len = 0;
+      int32_t posed = lm_mesh_pose_fill(t, q, room, sizeof room, &room_len);
+      if (posed >= 0) ns_mesh_pose(g_mesh, (uint32_t)posed, t, q, room, room_len > sizeof room ? sizeof room : room_len);
+    }
   }
   char buf[400];
   uint32_t n = ns_mesh_take_log(g_mesh, reinterpret_cast<uint8_t *>(buf), sizeof buf - 1);

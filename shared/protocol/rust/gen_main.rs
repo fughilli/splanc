@@ -73,6 +73,13 @@ fn main() -> std::io::Result<()> {
         Config::new().max_bytes(if firmware { 1 } else { 8192 }),
     );
 
+    // Mesh catch-up `shared state` (≤ 128 words): the firmware reads it in place
+    // (pbview, ffi.rs) and encodes it zero-copy, so its profile keeps a stub.
+    g.configure(
+        ".ledmapper.v1.SetFxState.words",
+        Config::new().max_bytes(if firmware { 1 } else { 512 }),
+    );
+
     // Batched telemetry (Pi-profile arms; players silently drop them).
     g.configure(
         ".ledmapper.v1.Detections.batch",
@@ -415,6 +422,9 @@ fn main() -> std::io::Result<()> {
         (".ledmapper.v1.MeshState.device_key", 65, true),
         (".ledmapper.v1.MeshState.pending", 8, false),
         (".ledmapper.v1.MeshState.groups", 8, false),
+        // The mesh topology (the app's mesh map): mesh_gw.rs encodes it.
+        (".ledmapper.v1.MeshMember.neighbours", 8, false),
+        (".ledmapper.v1.MeshState.neighbours", 8, false),
     ] {
         if firmware {
             g.configure(field, Config::new().skip(true));
@@ -428,6 +438,8 @@ fn main() -> std::io::Result<()> {
         g.configure(".ledmapper.v1.MeshInfo.result", Config::new().skip(true));
         g.configure(".ledmapper.v1.MeshInfo.state", Config::new().skip(true));
         g.configure(".ledmapper.v1.MeshInfo.admin", Config::new().skip(true));
+        g.configure(".ledmapper.v1.MeshMember.pose", Config::new().skip(true));
+        g.configure(".ledmapper.v1.MeshState.pose", Config::new().skip(true));
     }
 
     g.compile_fdset_file(&args[1], &args[2])
