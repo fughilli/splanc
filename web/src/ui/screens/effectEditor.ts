@@ -153,6 +153,11 @@ import { DocsPanel } from "../../effects/editor/docs-panel";
 import { insertSnippetEdit, termAt } from "../../effects/editor/docs";
 import { SelectionActions, type SelectionAction } from "../../effects/editor/selection-actions";
 import { ExplainView } from "../../effects/editor/explainView";
+import { ChatVoice } from "../../effects/editor/chatVoice";
+import { appSpeaker, speakingNarrator } from "../../effects/ai/tts";
+import { appKokoro } from "../../effects/ai/kokoro";
+import { createVoice } from "../acid/voice";
+import { kokoroFirstUseSheet } from "./voiceSettings";
 import type { ExplainStep } from "../../effects/ai/explain";
 import { VideoTexturePanel } from "../../effects/editor/videoTexture";
 import { FxDebugPanel } from "../../effects/editor/fxDebugPanel";
@@ -930,6 +935,9 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     },
   });
   codeWrap.insertBefore(explainView.layer, diagLayer);
+  // Voice (D-541 PR 8): walkthrough steps are spoken when read-aloud is on.
+  const speaker = appSpeaker();
+  explainView.setNarrator(speakingNarrator(speaker));
 
   // The input is a textarea with the send control nested inline at its right as
   // an up-arrow button (so the box stays the dominant, legible element).
@@ -947,6 +955,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const chatInputWrap = document.createElement("div");
   chatInputWrap.className = "fxedit-askwrap";
   chatInputWrap.append(chatInput, chatSend);
+  // Push-to-talk + the read-aloud toggle, in their own row under the input.
+  const chatVoice = new ChatVoice({
+    input: chatInput,
+    send: () => void runChat(),
+    busy: () => chatBusy,
+    speaker,
+    kokoro: appKokoro(),
+    createVoice,
+    onBargeIn: () => explainView?.skip(),
+    askKokoro: kokoroFirstUseSheet,
+  });
   chatInput.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && !isImeComposing(ev)) {
       ev.preventDefault();
@@ -1786,6 +1805,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   async function runChat(): Promise<void> {
     const ask = chatInput.value.trim();
     if (!ask) return;
+    chatVoice.onSend();
     // First prompt with no AI set up: the model-setup sheet picks a tier, then
     // this same prompt is sent (docs/design/ai-tiers.md). Dismissing it keeps
     // the typed text; a setup that leaves the page (OpenRouter sign-in,
@@ -2178,6 +2198,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       } else if (result.text || !explained) {
         replyText = result.text || "(done)";
         replyRow = appendChat("assistant", replyText);
+        if (result.text) chatVoice.speakReply(result.text);
       } else {
         // A walkthrough is the whole answer: its step list is the reply.
         replyText = "(walkthrough)";
@@ -2435,7 +2456,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     } else note.textContent = "Using your configured AI provider";
     chatBody.appendChild(note);
   }
-  chatBody.append(chatLog, chatInputWrap);
+  chatBody.append(chatLog, chatInputWrap, chatVoice.el);
   // Keep the existing focused input usable when its dock is too short.
   const fitKeyboardInputs = (): void => {
     const active = document.activeElement;
@@ -2771,6 +2792,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       keyboardResize?.disconnect();
       chatAbort.abort();
       explainView?.dispose();
+      chatVoice.dispose();
       disposeTour?.();
       unregisterChatDriver?.();
       document.documentElement.classList.remove("is-locked");
