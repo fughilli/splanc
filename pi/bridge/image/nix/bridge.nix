@@ -114,7 +114,7 @@ let
   cli = pkgs.writeShellScriptBin "splanc-bridge" ''
     set -eu
     case "''${1:-status}" in
-      status | new-code | identify | revoke-all | clients | revoke | matter-pair | matter-reset)
+      status | new-code | identify | revoke-all | clients | revoke | matter-pair | matter-reset | mesh)
         SPLANC_BRIDGE_STATUS=${statusFile} SPLANC_BRIDGE_CONTROL=${controlSock} \
           PYTHONPATH=${bp.splancPy} exec ${bp.pyEnv}/bin/python3 -m splanc_display.ctl "$@" ;;
       logs) shift; exec journalctl -u splanc-bridge -u splanc-display -u splanc-agent-update -u splanc-agent-check -u splanc-agent-install -u splanc-update-request -u splanc-flash-config --no-pager -n 200 "$@" ;;
@@ -123,7 +123,7 @@ let
       check) exec systemctl start splanc-agent-check.service ;;
       restart) exec systemctl restart splanc-bridge.service splanc-display.service ;;
       version) cat /etc/splanc-bridge/image.json; echo; readlink ${agentState}/current || echo "agent: baked ${bp.agentBundle.version}" ;;
-      *) echo "usage: splanc-bridge [status|new-code|identify|revoke-all|clients|revoke <id>|matter-pair|matter-reset|logs|check|update|restart|version]" >&2; exit 2 ;;
+      *) echo "usage: splanc-bridge [status|new-code|identify|revoke-all|clients|revoke <id>|matter-pair|matter-reset|mesh [join|leave]|logs|check|update|restart|version]" >&2; exit 2 ;;
     esac
   '';
 
