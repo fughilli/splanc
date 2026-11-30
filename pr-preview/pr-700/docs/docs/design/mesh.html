@@ -2866,6 +2866,14 @@ against), as the app’s device pinning does today.</p></li>
 <li><p><strong>Fan-out</strong>: the gateway checks the inner arm against the allow-list, dispatches locally if
 targeted (<code class="docutils literal notranslate"><span class="pre">lm_ws_dispatch</span></code>), and floods one <code class="docutils literal notranslate"><span class="pre">MeshControl</span></code>. One broadcast reaches every target;
 per-member unicast is only for a short explicit node list.</p></li>
+<li><p><strong>Alone</strong>: with nobody else in the admin session (every other member is off, or none has
+confirmed the grant yet) the gateway still dispatches the change itself and answers with its
+own reply, effect programs included; members that come back catch up. Earlier firmware
+refused instead (<code class="docutils literal notranslate"><span class="pre">NO_MESH</span></code> in 1.17.0, later <code class="docutils literal notranslate"><span class="pre">NO_MEMBERS</span></code>) and applied nothing: a lone fixture
+ignored every effect, brightness and uniform while power, never relayed, still worked. The
+app re-sends a change refused with <code class="docutils literal notranslate"><span class="pre">NO_MEMBERS</span></code>, <code class="docutils literal notranslate"><span class="pre">NO_MESH</span></code> or <code class="docutils literal notranslate"><span class="pre">LOCKED</span></code> to the connected
+fixture alone, says so, and goes direct for 15 s before trying the mesh again; other
+refusals are shown as errors.</p></li>
 <li><p><strong>Replies</strong>: each target sends <code class="docutils literal notranslate"><span class="pre">MeshReply</span></code> unicast to the gateway with the <code class="docutils literal notranslate"><span class="pre">op_id</span></code> and a
 status (ok, error code, or a small reply under 150 B). Large replies (<code class="docutils literal notranslate"><span class="pre">welcome</span></code>, effect
 uniforms of a big effect) are not relayed; the app uses <code class="docutils literal notranslate"><span class="pre">MeshStatus</span></code> and targeted <code class="docutils literal notranslate"><span class="pre">get_*</span></code>

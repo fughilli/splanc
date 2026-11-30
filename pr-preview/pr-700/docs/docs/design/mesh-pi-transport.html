@@ -889,6 +889,39 @@ brcmfmac, else <code class="docutils literal notranslate"><span class="pre">Brcm
 TX thread so the loop never waits on SDIO (or, on the patched driver, its ~50 ms per send).
 Needs root (or <code class="docutils literal notranslate"><span class="pre">CAP_NET_ADMIN</span></code> for the registration and the vendor command, plus tracefs access
 for the tap on a stock kernel). The patched driver comes with the image (§2.1).</p>
+<section id="the-pi-bridge-as-a-member-issue-697">
+<h3>7.1 The Pi bridge as a member (issue #697)<a class="headerlink" href="#the-pi-bridge-as-a-member-issue-697" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">pimesh</span> <span class="pre">serve</span></code> (<code class="docutils literal notranslate"><span class="pre">pi/mesh_radio/src/bridge.rs</span></code>) is that node for the bridge: the full
+<code class="docutils literal notranslate"><span class="pre">MeshStack</span></code> with <code class="docutils literal notranslate"><span class="pre">Class::Pi</span></code>, over <code class="docutils literal notranslate"><span class="pre">WifiBackhaul&lt;ThreadedRadio&gt;</span></code> (the radio on its own thread,
+so a 1-5 ms passthrough send or the patched driver’s ~40 ms sleep never stalls the loop), a
+P-256 device key in <code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-mesh/device.key</span></code> and the mesh state beside it (written
+atomically). The bridge image runs it as <code class="docutils literal notranslate"><span class="pre">splanc-mesh.service</span></code> (<code class="docutils literal notranslate"><span class="pre">pi/bridge/image/nix/mesh.nix</span></code>,
+user <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> with <code class="docutils literal notranslate"><span class="pre">CAP_NET_ADMIN</span></code> only), from the agent bundle pinned in the image
+(<code class="docutils literal notranslate"><span class="pre">pi-bridge/mesh/pimesh</span></code>, a static aarch64 musl build).</p>
+<ul class="simple">
+<li><p><strong>Membership.</strong> The agent provisions it with the mesh id and the admin’s public key only, so
+it joins by approval: a gateway lists it as pending and the admin admits it in the app. With
+an admin key it re-provisions or leaves only with the provisioner token it issued (D-324).
+It never holds the admin secret, signs nothing and starts no epoch.</p></li>
+<li><p><strong>Kind.</strong> Its status and join carry <code class="docutils literal notranslate"><span class="pre">firmware</span></code> = FNV-1a(“splanc-bridge”) (<code class="docutils literal notranslate"><span class="pre">0x18d4bfec</span></code>;
+fixtures send the FNV-1a of their version), <code class="docutils literal notranslate"><span class="pre">fps</span></code> 0 and the Pi’s free memory. Every gateway
+passes the value through unchanged, so the app draws it as a bridge on the mesh map with no
+firmware change.</p></li>
+<li><p><strong>Links.</strong> <code class="docutils literal notranslate"><span class="pre">WifiBackhaul::links</span></code> reports each neighbour’s running RSSI and its unicast
+delivery from the radio’s per-destination TX status (nl80211 cookies on the patched driver,
+ACTION_FRAME_COMPLETE on the passthrough); no ranges (the Pi has no fine timestamps).</p></li>
+<li><p><strong>Control.</strong> Relayed control on the allow-list is answered OK (nothing to apply); anything
+else is refused, as on a C6. Scene blobs are fetched into RAM (16 at most), so it can serve them.</p></li>
+<li><p><strong>Channel.</strong> AP-anchored, like the C6s: it stays associated to its Wi-Fi and announces that
+channel. When the mesh’s adverts say another one, its status says so and the screens ask
+the user to move the bridge to the lamps’ 2.4 GHz network; it never hops off its own AP.</p></li>
+<li><p><strong>Agent</strong> (<code class="docutils literal notranslate"><span class="pre">agent/src/bridge/mesh.ts</span></code>): reads it over <code class="docutils literal notranslate"><span class="pre">/run/splanc-mesh/mesh.sock</span></code>, carries
+the app’s join/leave (live <code class="docutils literal notranslate"><span class="pre">mesh</span></code> query), and relays mesh traffic for its tools through a
+meshed fixture on the LAN (<code class="docutils literal notranslate"><span class="pre">get_mesh</span></code>, <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>). On a mesh with an admin key it unlocks
+that gateway only as a <strong>delegate</strong>: the app certifies the bridge’s own delegate key, and
+members enforce the delegate rules (<code class="docutils literal notranslate"><span class="pre">admin.rs</span></code>).</p></li>
+</ul>
+</section>
 </section>
 <section id="decisions-for-the-owner">
 <h2>8. Decisions for the owner<a class="headerlink" href="#decisions-for-the-owner" title="Link to this heading">¶</a></h2>
@@ -974,7 +1007,10 @@ for non-P2P action frames (not tested on hardware).</p></li>
 </li>
 <li><a class="reference internal" href="#prototype-this-pr">5. Prototype (this PR)</a></li>
 <li><a class="reference internal" href="#hardware-test-plan-remaining">6. Hardware test plan (remaining)</a></li>
-<li><a class="reference internal" href="#running-the-mesh-stack-on-linux">7. Running the mesh stack on Linux</a></li>
+<li><a class="reference internal" href="#running-the-mesh-stack-on-linux">7. Running the mesh stack on Linux</a><ul>
+<li><a class="reference internal" href="#the-pi-bridge-as-a-member-issue-697">7.1 The Pi bridge as a member (issue #697)</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#decisions-for-the-owner">8. Decisions for the owner</a></li>
 <li><a class="reference internal" href="#sources">9. Sources</a></li>
 </ul>

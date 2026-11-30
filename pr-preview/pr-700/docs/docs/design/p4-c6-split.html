@@ -334,7 +334,9 @@ already have. Phase B waits for the P4 boards with an on-board C6 on SDIO, which
 <code class="docutils literal notranslate"><span class="pre">//firmware/player_app:esp32p4_player</span></code> (main.cpp with <code class="docutils literal notranslate"><span class="pre">LM_LINK</span></code>) speaks the §4.1 link frames
 (<code class="docutils literal notranslate"><span class="pre">//firmware/p4/link</span></code>) over UART0 at 2 Mbaud, and <code class="docutils literal notranslate"><span class="pre">tools/p4_link_bridge.py</span></code> serves <code class="docutils literal notranslate"><span class="pre">ws://</span></code>
 for it: <code class="docutils literal notranslate"><span class="pre">player_probe</span></code> passes and <code class="docutils literal notranslate"><span class="pre">fx_bench</span></code> runs end to end through the bridge, with the JIT
-off. The PARLIO driver initialises on GPIO20/21; it has not been checked on a logic analyzer
+off. (2026-11-25: that UART build and the bridge are gone, D-540. <code class="docutils literal notranslate"><span class="pre">:esp32p4_player_c6</span></code>, the
+link on SDIO to the board’s C6, is the only P4 player; <code class="docutils literal notranslate"><span class="pre">//firmware/p4/link</span></code> and
+<code class="docutils literal notranslate"><span class="pre">tools/p4_link_test</span></code> stay. The Phase A steps below that name them are history.) The PARLIO driver initialises on GPIO20/21; it has not been checked on a logic analyzer
 yet. A Vive tracker on the HS OTG port feeds the uniform pool (<code class="docutils literal notranslate"><span class="pre">tracker_pos</span></code>, <code class="docutils literal notranslate"><span class="pre">tracker_quat</span></code>,
 <code class="docutils literal notranslate"><span class="pre">tracker_ok</span></code>).</p>
 <p>Owner direction (2026-10-26): <em>“Let’s integrate a c6 and p4 to have the expanded compute headroom
