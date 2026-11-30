@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
@@ -449,13 +450,60 @@ regression rather than reproduce the old hitch; <code class="docutils literal no
 <h2>Limits<a class="headerlink" href="#limits" title="Link to this heading">¶</a></h2>
 <ul class="simple">
 <li><p>A cache miss during an erase waits for the suspend (tSUS, ~50 µs) and the read; the
-erase takes longer by that much per miss. Neither is close to a frame.</p></li>
+erase takes longer by that much per miss. One miss is not close to a frame; a frame whose
+code keeps missing is (see “Code layout”).</p></li>
 <li><p>Code must not read a flash region while it is being erased or programmed (its contents are
 undefined until the operation ends). Nothing in the player reads littlefs blocks through
 the cache except the color-correction LUT’s mmap, which points at the live record (never
 erased while in use).</p></li>
 <li><p>The OTA loader keeps the stock lock (it renders nothing).</p></li>
 </ul>
+</section>
+<section id="code-layout">
+<h2>Code layout<a class="headerlink" href="#code-layout" title="Link to this heading">¶</a></h2>
+<p>The render task’s per-frame flash code has to stay put in the flash cache (32 KB, 4-way: an
+8 KB period). #674 (schedules) grew main.cpp by 556 B ahead of <code class="docutils literal notranslate"><span class="pre">render_task</span></code> and nothing else
+in the frame; on two rig C6s (c6-71226c, c6-711f48) flash_render_netstack then failed every
+run: 3 late frames (38-44 ms) in each long effect-store write (a littlefs compaction, 223 ms
+instead of ~190 ms) and 1 in the keypoint one, schedule_fire_netstack 1-2. Same boards, same
+code, only the address of what follows <code class="docutils literal notranslate"><span class="pre">render_task</span></code> moved by a never-executed pad:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>image</p></th>
+<th class="head"><p>c6-71226c</p></th>
+<th class="head"><p>c6-711f48</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>#674 as built</p></td>
+<td><p>FAIL (38969 us)</p></td>
+<td><p>FAIL (38353 us)</p></td>
+</tr>
+<tr class="row-odd"><td><p>+ 402 B pad after render_task</p></td>
+<td><p>PASS</p></td>
+<td><p>PASS</p></td>
+</tr>
+<tr class="row-even"><td><p>+ 8186 B pad (the same 8 KB phase as the original)</p></td>
+<td><p>(bench skip)</p></td>
+<td><p>FAIL (44398 us)</p></td>
+</tr>
+<tr class="row-odd"><td><p>#673 (the parent)</p></td>
+<td><p>PASS</p></td>
+<td><p>PASS</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>A third board (c6-10ffcc) passed every variant. The cause was in the linker placement:
+<code class="docutils literal notranslate"><span class="pre">render_once</span></code> is inlined into <code class="docutils literal notranslate"><span class="pre">render_task</span></code> (-O2, one caller), so the <code class="docutils literal notranslate"><span class="pre">flash-first</span></code> pin of
+<code class="docutils literal notranslate"><span class="pre">.text._ZL11render_oncev</span></code> named no section and the frame’s 4 KB body floated with main.cpp’s
+link order. <code class="docutils literal notranslate"><span class="pre">esp32c6_iram_to_flash.txt</span></code> now pins <code class="docutils literal notranslate"><span class="pre">render_task</span></code>, the transmit task and the
+Rust per-frame entry points (<code class="docutils literal notranslate"><span class="pre">lm_sched_apply</span></code>, <code class="docutils literal notranslate"><span class="pre">lm_power_frame</span></code>, <code class="docutils literal notranslate"><span class="pre">lm_clock_observe</span></code>,
+<code class="docutils literal notranslate"><span class="pre">lm_tex_present</span></code>, <code class="docutils literal notranslate"><span class="pre">lm_fx_clock</span></code>, the fps / fxdbg / osc hooks) in the flash-first block, and
+the block starts after <code class="docutils literal notranslate"><span class="pre">_instruction_reserved_start</span></code> (the MMU driver’s start of mapped text;
+the larger block placed ahead of it pushed that past the first 64 KB page and the image
+boot-looped on a cache error).</p>
 </section>
 </section>
 
@@ -504,6 +552,7 @@ erased while in use).</p></li>
 <li><a class="reference internal" href="#verification">Verification</a></li>
 <li><a class="reference internal" href="#results-hitl-rig-1-c6fh4-jedec-464016">Results (hitl-rig-1, C6FH4, JEDEC 464016)</a></li>
 <li><a class="reference internal" href="#limits">Limits</a></li>
+<li><a class="reference internal" href="#code-layout">Code layout</a></li>
 </ul>
 </li>
 </ul>
