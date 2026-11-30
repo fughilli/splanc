@@ -113,8 +113,12 @@ const CLIENT_ARMS: Record<string, string> = {
   // The wall clock (docs/design/wall-clock.md; net/wallClock.ts; the "wall_clock" feature).
   set_wall_clock: "setWallClock",
   get_clock: "getClock",
-  // The clock config: network time (D-561; the "sntp" feature) and the hardware RTC ("rtc").
+  // The clock config: network time (D-561; the "sntp" feature), the hardware RTC ("rtc") and the
+  // schedules' location ("schedule").
   set_clock_config: "setClockConfig",
+  set_schedule: "setSchedule",
+  delete_schedule: "deleteSchedule",
+  get_schedule: "getSchedule",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -158,6 +162,7 @@ const SERVER_ARMS: Record<string, string> = {
   stored_effect_list: "storedEffectList",
   power_state: "powerState",
   clock_state: "clockState",
+  schedule_state: "scheduleState",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),

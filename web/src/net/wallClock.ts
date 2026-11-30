@@ -136,6 +136,11 @@ export interface SetClockConfigMessage {
   syncNow?: boolean;
   rtcChip?: string;
   rtcAddr?: number;
+  /** The location for sunrise / sunset rules (feature "schedule"), 1e-4 degrees: both
+   * or neither (net/schedule.ts locationRequest), or clearLocation. */
+  latE4?: number;
+  lonE4?: number;
+  clearLocation?: boolean;
 }
 
 /** proto ClockNtp as decoded. */
@@ -207,6 +212,10 @@ export interface ClockStateMessage {
   lastSet?: string | number;
   ntp?: ClockNtpMessage;
   rtc?: RtcStateMessage;
+  /** The location for sunrise / sunset rules (set_clock_config), 1e-4 degrees. */
+  hasLocation?: boolean;
+  latE4?: number;
+  lonE4?: number;
 }
 
 export type ClockSource = "none" | "sntp" | "mesh" | "push" | "rtc" | "carry";
@@ -243,6 +252,10 @@ export interface ClockState {
   ntp?: ClockNtp;
   /** The hardware RTC (feature "rtc"; present = false without one). */
   rtc: RtcState;
+  /** The lamp's location for sun rules (1e-4 degrees), when it has one. */
+  hasLocation: boolean;
+  latE4: number;
+  lonE4: number;
 }
 
 const SOURCES: ClockSource[] = ["none", "sntp", "mesh", "push", "rtc", "carry"];
@@ -324,6 +337,9 @@ export function flatClockState(m: Partial<ClockStateMessage>): ClockState {
     lastSet: RESULTS[enumIndex(m.lastSet, RESULTS, "CLOCK_SET_RESULT_")] ?? "none",
     ...(m.ntp ? { ntp: flatClockNtp(m.ntp) } : {}),
     rtc: flatRtcState(m.rtc),
+    hasLocation: m.hasLocation ?? false,
+    latE4: m.latE4 ?? 0,
+    lonE4: m.lonE4 ?? 0,
   };
 }
 
