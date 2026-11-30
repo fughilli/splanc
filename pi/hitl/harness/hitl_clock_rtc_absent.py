@@ -61,6 +61,11 @@ async def drive(url: str, fx: bytes, leds: int, phases: dict, rep: core.Report) 
         rep.features = list(w.get("features") or [])
         if "wall_clock" not in rep.features:
             raise RuntimeError("the image does not advertise wall_clock")
+        if "sntp" in rep.features:
+            # SNTP off for the run (the rig AP has internet): a round landing after the push
+            # would take the clock over from it. Switched back on at the end.
+            st = await c.call({"type": "set_clock_config", "ntp_enabled": False}, "clock_state")
+            _log(f"[rtc-absent] sntp off -> {_get(st, 'lastSet', 'last_set', '')}")
         await c.call(line_map(leds), "result_ready")
         await c.call({"type": "set_led_count", "led_count": leds}, "led_count_state")
         await c.call(
@@ -88,8 +93,12 @@ async def drive(url: str, fx: bytes, leds: int, phases: dict, rep: core.Report) 
             "clock_state",
         )
         rep.set_result = str(_get(st, "lastSet", "last_set", ""))
+        rep.set_source = str(st.get("source", ""))
         note("sync", st)
-        _log(f"[rtc-absent] sync: offset={off:.1f} ms rtt={rtt:.1f} ms -> {rep.set_result}")
+        _log(
+            f"[rtc-absent] sync: offset={off:.1f} ms rtt={rtt:.1f} ms -> {rep.set_result} "
+            f"(source {rep.set_source})"
+        )
         await asyncio.sleep(2.0)
         mark("sync", t0)
 
@@ -112,6 +121,11 @@ async def drive(url: str, fx: bytes, leds: int, phases: dict, rep: core.Report) 
             _log(f"[rtc-absent] config {chip}: rtc={st.get('rtc')}")
         mark("config", t0)
     finally:
+        if "sntp" in rep.features:
+            try:
+                await c.call({"type": "set_clock_config", "ntp_enabled": True}, "clock_state")
+            except Exception as e:  # noqa: BLE001
+                _log(f"[rtc-absent] sntp back on: {type(e).__name__}: {e}")
         await c.close()
 
 

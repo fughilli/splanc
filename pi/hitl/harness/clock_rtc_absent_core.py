@@ -4,7 +4,8 @@ nothing. No hardware here; unit-tested in //pi/hitl/tests:test_clock_rtc_absent_
 
 What "nothing" means:
 - the image advertises the `rtc` feature, and clock_state.rtc says no chip is present;
-- the app-style push still sets the clock (source PUSH), and every reading lies within the
+- the app-style push still sets the clock (source PUSH; or, when an SNTP sync landed first,
+  it is refused as NOT_BETTER and the clock keeps SNTP), and every reading lies within the
   device's own error of the harness's UTC (clock_app_core.reading_ok);
 - set_clock_config OFF and back to AUTO are answered, change only `configured`, and find
   nothing; the clock keeps its push source and its time;
@@ -23,6 +24,8 @@ from clock_app_core import Reading, reading_ok
 
 GATED = ("sync", "read", "config")
 
+PUSH = ("CLOCK_SOURCE_PUSH", "the push", "push", "3")
+SNTP = ("CLOCK_SOURCE_SNTP", "SNTP (it refused the push)", "sntp")
 _RTC_LINE = re.compile(r"\[rtc\] (.*)")
 
 
@@ -30,6 +33,8 @@ _RTC_LINE = re.compile(r"\[rtc\] (.*)")
 class Report:
     features: list[str] = field(default_factory=list)
     set_result: str = ""
+    # The clock's source in the set_wall_clock reply.
+    set_source: str = ""
     readings: list[Reading] = field(default_factory=list)
     # clock_state.rtc of every reply, in order, with the phase that produced it.
     rtc_states: list[tuple[str, dict]] = field(default_factory=list)
@@ -79,7 +84,13 @@ def verdict(rep: Report, serial: str) -> tuple[str, list[str]]:
     why: list[str] = []
     if "rtc" not in rep.features:
         why.append("welcome: the image does not advertise the rtc feature")
-    if rep.set_result not in ("CLOCK_SET_RESULT_ACCEPTED", "accepted"):
+    # An SNTP sync (the best-ranked source) that landed before the push correctly refuses it
+    # (NOT_BETTER); the clock then keeps SNTP. Otherwise the push must take and hold.
+    sntp_kept = rep.set_result in ("CLOCK_SET_RESULT_NOT_BETTER", "not_better") and (
+        rep.set_source in SNTP
+    )
+    want = SNTP if sntp_kept else PUSH
+    if rep.set_result not in ("CLOCK_SET_RESULT_ACCEPTED", "accepted") and not sntp_kept:
         why.append(f"set_wall_clock: {rep.set_result or 'no reply'}")
     if not any(r.phase == "read" for r in rep.readings):
         why.append("read: no reading")
@@ -87,8 +98,8 @@ def verdict(rep: Report, serial: str) -> tuple[str, list[str]]:
         ok, msg = reading_ok(r)
         if not ok:
             why.append(msg)
-        if r.source not in ("CLOCK_SOURCE_PUSH", "push", "3"):
-            why.append(f"{r.phase}: source {r.source}, expected the push")
+        if r.source not in want:
+            why.append(f"{r.phase}: source {r.source}, expected {want[1]}")
     if not rep.rtc_states:
         why.append("clock_state: no rtc state")
     for phase, rtc in rep.rtc_states:

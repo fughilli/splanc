@@ -56,6 +56,21 @@ def test_source_must_stay_the_push():
     assert any("expected the push" in w for w in verdict(rep, BOOT + RE_DETECT)[1])
 
 
+def test_push_refused_by_an_earlier_sntp_sync_passes():
+    rep = _good()
+    rep.set_result = "CLOCK_SET_RESULT_NOT_BETTER"
+    rep.set_source = "CLOCK_SOURCE_SNTP"
+    for r in rep.readings:
+        r.source = "CLOCK_SOURCE_SNTP"
+    assert verdict(rep, BOOT + RE_DETECT) == ("PASS", [])
+
+
+def test_sntp_taking_over_an_accepted_push_fails():
+    rep = _good()
+    rep.readings[-1].source = "CLOCK_SOURCE_SNTP"
+    assert any("expected the push" in w for w in verdict(rep, BOOT + RE_DETECT)[1])
+
+
 def test_config_reply_must_follow():
     rep = _good()
     rep.configured_after["off"] = "RTC_CHIP_AUTO"
