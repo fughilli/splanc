@@ -8,9 +8,9 @@
   "summary": {
     "user_needs": 9,
     "user_needs_validated": 0,
-    "requirements": 41,
+    "requirements": 42,
     "requirements_verified": 10,
-    "requirements_under_verified": 20,
+    "requirements_under_verified": 21,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 11,
@@ -18,8 +18,8 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 3903,
-    "gaps": 39
+    "test_cases": 3907,
+    "gaps": 41
   },
   "levels": [
     {
@@ -133,7 +133,8 @@
         "PR-33",
         "PR-34",
         "PR-40",
-        "PR-41"
+        "PR-41",
+        "PR-42"
       ]
     },
     {
@@ -174,7 +175,8 @@
       "description": "Users need the lights to keep animating smoothly, without a visible stutter, freeze or frame-rate dip, while the system does its own work: unlocking, admitting or removing fixtures, re-keying a mesh, connecting clients or saving settings. Security and housekeeping are invisible on the lights.",
       "requirements": [
         "PR-40",
-        "PR-41"
+        "PR-41",
+        "PR-42"
       ]
     }
   ],
@@ -7013,6 +7015,77 @@
           "symbol": "class FlashRenderTest"
         }
       ]
+    },
+    {
+      "id": "PR-42",
+      "title": "Render leaves a reserved slice and lowers its rate to keep it",
+      "status": "UNDER-VERIFIED",
+      "description": "Every rendered frame shall leave a guaranteed share of the CPU to the work below render (the network loop, TLS, mesh crypto, flash writes): at least 20% of the wall clock, and half while work with a deadline (a new client's TLS handshake) is waiting on it. When an effect's frame cannot fit the rung's period minus that share, the effect moves at once to a lower steady rung (one on the mesh frame grid while the time base is aligned) and returns when the work is done; it is never parked or cut. A new client's TLS handshake runs strictly below render. Verified on HITL: no late frame (a render-start interval over 1.5 frame periods) while new clients connect under a heavy effect, and every handshake completes within 8 s (//pi/hitl/harness:connect_render_netstack). Desk D-460, 2026-11-22 (\"reserve some time outside of render\").",
+      "evidence": [
+        {
+          "name": "//firmware/fps:fps_test",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/fps:fps_test",
+          "kind": "target"
+        },
+        {
+          "name": "//pi/hitl/tests:hitl_test",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test",
+          "kind": "target"
+        },
+        {
+          "name": "pi.hitl.tests.test_connect_render_core.ConnectRenderTest::test_a_phase_without_frames_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_connect_render_core.ConnectRenderTest::test_a_slow_or_failed_connect_fails",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_connect_render_core.ConnectRenderTest::test_baseline_late_frames_fail",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_connect_render_core.ConnectRenderTest::test_reserve_pass",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        }
+      ],
+      "demanded_level": "hitl",
+      "provided_level": "simulation",
+      "satisfies": [
+        "UN-9",
+        "UN-6"
+      ],
+      "refines": [],
+      "implements": [],
+      "method": "hitl",
+      "modules": [
+        "firmware",
+        "pi/hitl"
+      ],
+      "implemented_in": [],
+      "verified_in": [
+        {
+          "ids": [
+            "PR-42"
+          ],
+          "relation": "verifies",
+          "path": "pi/hitl/tests/test_connect_render_core.py",
+          "line": 35,
+          "symbol": "class ConnectRenderTest"
+        }
+      ]
     }
   ],
   "mitigations": [
@@ -7641,6 +7714,20 @@
     {
       "kind": "no-implementation",
       "entity": "PR-41",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "under-verified",
+      "entity": "PR-42",
+      "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-42",
       "message": "no source annotation implements it",
       "route": "autonomous"
     },

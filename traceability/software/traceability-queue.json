@@ -256,6 +256,20 @@
       "route": "autonomous"
     },
     {
+      "kind": "under-verified",
+      "entity": "PR-42",
+      "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "no-implementation",
+      "entity": "PR-42",
+      "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
       "kind": "high-risk-open",
       "entity": "RISK-1",
       "message": "high risk; mitigation is PARTIAL",
