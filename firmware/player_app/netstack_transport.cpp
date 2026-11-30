@@ -1611,6 +1611,7 @@ struct Session {
   bool setup = false;   // mbedtls_ssl_setup done (bound to g_conf)
   bool tls_hs = false;  // TLS handshake complete
   bool ws_up = false;   // WS upgraded: the LED Mapper protocol is live
+  uint32_t ws_up_ms = 0;  // millis() at the upgrade (netstack_data_plane_active)
   // The session is closing: ws_pump returned false (the peer's WS close / TLS
   // close_notify, a torn read, or a reply that couldn't be written) and our close_notify is
   // out, but the slot stays Established — ws_up still set — until the peer's FIN lands and
@@ -2045,6 +2046,7 @@ static bool ws_pump() {
                        "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept);
       if (!tls_write_all((const uint8_t *)resp, n)) return false;
       g_s->ws_up = true;
+      g_s->ws_up_ms = millis();
       g_s->ws_closing = false;
       g_s->takeover.on_session_start(millis());
       g_s->ws_rxlen = 0;  // the request body ends at the blank line; nothing after it yet
@@ -2677,21 +2679,25 @@ bool netstack_service_due() {
   return rx || (g_tcp_started && ns_tcp_tx_pending_any() != 0);
 }
 
+// How long a new wss session runs below render before it may raise the loop (D-460).
+static constexpr uint32_t kDataPlaneSettleMs = 1000;
 bool netstack_data_plane_active() {
   if (!(g_radio_up && !g_silent && g_leased && !g_hop.active() && ns_pmk_ready())) return false;
+  // A live wss session, once it has settled: a client's opening exchange (the upgrade,
+  // hello / welcome, the app's first reads) also stays below render (D-460). At render's
+  // priority it time-sliced with the frames that ended each handshake's reserve, and the
+  // frame compute (cycle counts) took the loop's slices in: 26-33 ms gaps at every connect.
+  const uint32_t now = millis();
   for (const Session &ss : g_sess)
-    if (ss.tls_hs && ss.ws_up) return true;  // a live wss session
-  // A client on the :443 slot that isn't streaming yet: mid-accept (SynRcvd), mid-TLS
-  // handshake / WS upgrade (Established), or a one-shot GET being served. A NEW client's
-  // handshake (~0.5 s of ECDHE/ECDSA CPU) must not live on render's leftovers: below
-  // render it only ran in the sleeps between frames, and under a near-budget effect it
-  // never finished inside a client's timeout — no session, so the loop never rose
-  // (1.12.3 field: players stayed unreachable). A stalled handshake is reclaimed after
-  // 4 s without progress (netstack_loop), so this can't pin the loop up.
-  if (!g_tcp_started) return false;
-  if (any_client()) return true;
-  for (const Session &ss : g_sess)
-    if (ss.responding) return true;
+    if (ss.tls_hs && ss.ws_up && now - ss.ws_up_ms >= kDataPlaneSettleMs) return true;
+  // A client that isn't streaming yet (mid-accept, mid-TLS-handshake / WS upgrade, a
+  // one-shot GET) no longer raises the loop (D-460): at render's priority its work
+  // time-sliced with frames, ~22 late frames per connect under an 80 fps effect. Below
+  // render it is guaranteed its time instead: every frame leaves >= 20% of the wall
+  // clock, and while the handshake's crypto waits on that, render holds a reserved
+  // slice (half the CPU, the effect on a lower steady rung: main.cpp lm_bg_work_begin)
+  // so a NEW client still connects well inside its timeout under a near-budget effect
+  // (the 1.12.3 field failure the old rule fixed; heavy_effect_reachability).
   return false;
 }
 
@@ -3011,7 +3017,19 @@ __attribute__((always_inline)) static inline void serve_slot() {
     if (!g_s->tls_hs) {
       int hs = cur_ssl()->MBEDTLS_PRIVATE(state);
       if (hs != g_s->last_hstate) { Serial.printf("  TLS hs state -> %d\n", hs); g_s->last_hstate = hs; }
-      int r = mbedtls_ssl_handshake(cur_ssl());
+      // Strictly below render (D-460, as PR-40 did for the mesh's crypto): the server's
+      // ECDHE + ECDSA steps (~0.5-0.8 s of CPU on a C6) shared render's priority while
+      // netstack_data_plane_active() raised the loop for a new client, and time-sliced
+      // with frames: 20-24 late frames (16-25 ms against 12.5) at every app connect under
+      // a heavy effect (M6 r7/r8). Below render they only run when render sleeps; a span
+      // that long makes render hold its reserve (main.cpp lm_bg_work_begin: half the CPU,
+      // the effect on a lower steady rung), so the handshake still gets the half it had
+      // and finishes inside the client's timeout.
+      int r;
+      {
+        lm_mesh::BelowRender below(true);
+        r = mbedtls_ssl_handshake(cur_ssl());
+      }
       if (r == 0) {
         g_s->tls_hs = true;
         Serial.printf("*** TLS HANDSHAKE COMPLETE (%s) ***\n", mbedtls_ssl_get_ciphersuite(cur_ssl()));
