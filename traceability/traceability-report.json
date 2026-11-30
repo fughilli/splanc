@@ -18,8 +18,8 @@
     "risks_mitigated": 6,
     "mitigations": 12,
     "mitigations_verified": 6,
-    "test_cases": 3979,
-    "gaps": 36
+    "test_cases": 3978,
+    "gaps": 35
   },
   "levels": [
     {
@@ -7763,12 +7763,6 @@
       "kind": "no-implementation",
       "entity": "PR-42",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:web_ota_journey",
-      "message": "//pi/hitl/harness:web_ota_journey pi/hitl/harness/web_ota_journey error and traces to no requirement",
       "route": "autonomous"
     },
     {
