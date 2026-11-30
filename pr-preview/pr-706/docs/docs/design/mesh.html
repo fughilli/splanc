@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
@@ -2865,6 +2866,14 @@ against), as the app’s device pinning does today.</p></li>
 <li><p><strong>Fan-out</strong>: the gateway checks the inner arm against the allow-list, dispatches locally if
 targeted (<code class="docutils literal notranslate"><span class="pre">lm_ws_dispatch</span></code>), and floods one <code class="docutils literal notranslate"><span class="pre">MeshControl</span></code>. One broadcast reaches every target;
 per-member unicast is only for a short explicit node list.</p></li>
+<li><p><strong>Alone</strong>: with nobody else in the admin session (every other member is off, or none has
+confirmed the grant yet) the gateway still dispatches the change itself and answers with its
+own reply, effect programs included; members that come back catch up. Earlier firmware
+refused instead (<code class="docutils literal notranslate"><span class="pre">NO_MESH</span></code> in 1.17.0, later <code class="docutils literal notranslate"><span class="pre">NO_MEMBERS</span></code>) and applied nothing: a lone fixture
+ignored every effect, brightness and uniform while power, never relayed, still worked. The
+app re-sends a change refused with <code class="docutils literal notranslate"><span class="pre">NO_MEMBERS</span></code>, <code class="docutils literal notranslate"><span class="pre">NO_MESH</span></code> or <code class="docutils literal notranslate"><span class="pre">LOCKED</span></code> to the connected
+fixture alone, says so, and goes direct for 15 s before trying the mesh again; other
+refusals are shown as errors.</p></li>
 <li><p><strong>Replies</strong>: each target sends <code class="docutils literal notranslate"><span class="pre">MeshReply</span></code> unicast to the gateway with the <code class="docutils literal notranslate"><span class="pre">op_id</span></code> and a
 status (ok, error code, or a small reply under 150 B). Large replies (<code class="docutils literal notranslate"><span class="pre">welcome</span></code>, effect
 uniforms of a big effect) are not relayed; the app uses <code class="docutils literal notranslate"><span class="pre">MeshStatus</span></code> and targeted <code class="docutils literal notranslate"><span class="pre">get_*</span></code>
@@ -2969,7 +2978,8 @@ expects +60–100 KB of free heap) and forwarded to the P4 as one <code class="d
 <li><p><strong>Time base across the link.</strong> The P4 owns the renderer clock and the time base; the C6 owns
 mesh time. The C6 keeps a C6↔P4 clock offset (a <code class="docutils literal notranslate"><span class="pre">time_sync_ping</span></code> round trip over SDIO every
 few seconds: sub-ms, symmetric) and converts <code class="docutils literal notranslate"><span class="pre">TIME_BASE</span></code> into the P4’s clock before
-forwarding <code class="docutils literal notranslate"><span class="pre">SetTimeBase</span></code>. <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code> is in time-base ms and needs no conversion.</p></li>
+forwarding <code class="docutils literal notranslate"><span class="pre">SetTimeBase</span></code>. <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code> is in time-base ms and needs no conversion. Built as
+link frames of their own (<code class="docutils literal notranslate"><span class="pre">TIME</span></code>, <code class="docutils literal notranslate"><span class="pre">TIMEBASE</span></code>; <code class="docutils literal notranslate"><span class="pre">docs/design/p4-c6-split.md</span></code> §4.3.2).</p></li>
 <li><p><strong>BLE → mesh is Phase 1</strong> (sites without Wi-Fi), so <code class="docutils literal notranslate"><span class="pre">kModeMesh</span></code> (radio up, no AP) is Phase 1
 too, and the BLE coex rules of §4.3 apply to whichever fixture the phone is connected to.</p></li>
 <li><p><strong>The WLEDs are on the P4’s Ethernet</strong> (owner). <code class="docutils literal notranslate"><span class="pre">p4-ethernet-ddp.md</span></code> drives WLED boards over
