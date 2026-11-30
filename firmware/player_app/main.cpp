@@ -1549,6 +1549,8 @@ __attribute__((noinline)) static void fs_deferred_flush();
 // Out of line (noinline): their frames stay off the dispatch path loopTask's stack bound sums.
 __attribute__((noinline)) static void fs_prefetch(const uint8_t *msg, size_t len);
 __attribute__((noinline)) static void fs_prefetch_drop();
+// The effect store's 8 record headers alone (the schedule's stored-effect lookup).
+__attribute__((noinline)) static void fs_prefetch_fxs();
 // littlefs usage for the effect store's space check, measured outside the player mutex
 // (esp_littlefs_info walks the filesystem: ~50 ms of flash reads, which under the mutex held
 // the render task off). Refreshed after each message that wrote, below render (PR-41).
@@ -2086,11 +2088,13 @@ static uint8_t *sched_read_file(size_t *len) {
   *len = 0;
   uint8_t *buf = static_cast<uint8_t *>(malloc(LM_SCHED_FILE_CAP));
   if (buf == nullptr) return nullptr;
+  const uint32_t prio = lm_prio_below_render();  // a littlefs read: below render (PR-41)
   FILE *f = fs_open(kSchedPath, "rb");
   if (f != nullptr) {
     *len = fread(buf, 1, LM_SCHED_FILE_CAP, f);
     fclose(f);
   }
+  lm_prio_restore(prio);
   return buf;
 }
 
@@ -3815,8 +3819,13 @@ static void poll_schedule() {
   uint32_t bits = lm_sched_tick(now);
   xSemaphoreGive(player_mutex);
   if (bits & LM_SCHED_TICK_NEED_FILE) {
+    // Nothing under the mutex reads flash (PR-41): lm_sched_resolve / lm_sched_effect_slot
+    // look the effect up in the store's record headers, read here first (fs_prefetch), and
+    // every littlefs read of this path runs below render.
+    const uint32_t prio = lm_prio_below_render();
     size_t flen = 0;
     uint8_t *file = fs_ok ? sched_read_file(&flen) : nullptr;
+    fs_prefetch_fxs();
     for (int guard = 0; guard < 4; guard++) {
       uint8_t id[64];
       xSemaphoreTake(player_mutex, portMAX_DELAY);
@@ -3854,7 +3863,9 @@ static void poll_schedule() {
       }
       free(rec);
     }
+    fs_prefetch_drop();
     free(file);
+    lm_prio_restore(prio);
     bits |= LM_SCHED_TICK_LOG;
   }
   if (bits & LM_SCHED_TICK_LOC_CHANGED) {
@@ -5628,6 +5639,7 @@ struct FsPre {
 };
 static FsPre *g_pre = nullptr;
 static int g_pre_n = 0;
+static void fs_prefetch_files(bool kp, uint32_t key);
 
 static void fs_prefetch_drop() {
   for (int i = 0; i < g_pre_n; i++) free(g_pre[i].data);
@@ -5649,6 +5661,12 @@ static void fs_prefetch(const uint8_t *msg, size_t len) {
     xSemaphoreGive(player_mutex);
     if (key == 0) return;
   }
+  fs_prefetch_files(kp, key);
+}
+static void fs_prefetch_fxs() {
+  if (fs_ok) fs_prefetch_files(false, 0);
+}
+static void fs_prefetch_files(bool kp, uint32_t key) {
   const int n = kp ? 16 : 8;  // keypoint::MAX_KEYPOINTS / effect_store::MAX_STORED
   const size_t cap = kp ? 2048 : lm_fxs_header_cap();
   g_pre = static_cast<FsPre *>(calloc(n, sizeof(FsPre)));

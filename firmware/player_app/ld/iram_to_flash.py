@@ -31,7 +31,9 @@ misses (the per-LED fx shade path):
      (`.text.lm_fx_shade`, `.text._ZN15ledmapper_fx_vm7Program5parse*`).
 
   5. a `flash-first:` rule (`flash-first: <input-section glob> ...`) adds
-     `*(<globs>)` as the FIRST statement of .flash.text, so those input sections
+     `*(<globs>)` at the start of .flash.text's code, right after its
+     `_text_start = ABSOLUTE(.);` (several rules: one statement each, in rule
+     order, ahead of every other input section), so those input sections
      sit at a fixed address at the start of flash code instead of wherever the link
      order puts them. For the per-frame render path that stays in flash this makes
      its flash-cache footprint independent of how much app code precedes it in link
@@ -155,9 +157,17 @@ def to_iram(src, rules, hits):
 FLASH_TEXT = re.compile(r"^\s*\.flash\.text\s*:")
 
 
+TEXT_START = re.compile(r"^\s*_text_start\s*=\s*ABSOLUTE\(\.\)\s*;")
+
+
 def flash_first(src, rules, hits):
-    """Rule kind 5 (see the module doc): place input sections first in .flash.text.
-    Idempotent: an identical statement already present is not added again."""
+    """Rule kind 5 (see the module doc): place input sections first in .flash.text's code,
+    right after its `_text_start = ABSOLUTE(.);` (after `_instruction_reserved_start`,
+    which the MMU driver takes as the start of the text it keeps mapped. Pins placed ahead
+    of it only worked while they ended inside the first 64 KB MMU page: #674's longer pin
+    set pushed it to 0x42010b48 and the image boot-looped on a "Cache error" panic in
+    do_system_init_fn). Idempotent: an identical statement already present is not added
+    again."""
     pins = [r for r in rules if r[0] == "flash-first:"]
     if not pins:
         return src
@@ -167,6 +177,12 @@ def flash_first(src, rules, hits):
             j = i + 1
             while j < len(lines) and "{" not in lines[j - 1]:
                 j += 1
+            k = j
+            while k < len(lines) and not lines[k].strip().startswith("}"):
+                if TEXT_START.match(lines[k]):
+                    j = k + 1
+                    break
+                k += 1
             adds = []
             for r in pins:
                 add = f"    *({' '.join(r[1])})\n"
