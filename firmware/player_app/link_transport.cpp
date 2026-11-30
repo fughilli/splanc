@@ -19,7 +19,6 @@
 // SHA-256 in the C6's HELLO, and flashes it over SDIO when it doesn't (//firmware/p4/c6flash).
 #include <driver/uart.h>
 #include <driver/uart_vfs.h>
-#include <soc/uart_pins.h>
 #if defined(LM_LINK_SDIO)
 #include <driver/sdmmc_host.h>
 #include <esp_serial_slave_link/essl.h>
@@ -37,6 +36,10 @@
 #include <freertos/semphr.h>
 #include <stdio.h>
 #include <string.h>
+// The P4's USB console on UART0 (poll_console). Kept apart from the UART-link includes
+// above, which go with the UART bridge player (#664).
+#include <driver/uart.h>
+#include <soc/uart_pins.h>
 
 #include "firmware/p4/link/link_codec.h"
 #include "firmware/p4/link/link_mesh.h"
