@@ -22,6 +22,7 @@ GATED = ("sync", "read", "after_restart")
 # How far a reading may sit outside the device's own error bound: the harness host's
 # own error against UTC (NTP on a LAN host: a few ms).
 HOST_ERR_MS = 10.0
+SNTP = ("CLOCK_SOURCE_SNTP", "sntp")
 # A carried-over time must come back within this (the plan's clock_soft_reset bound).
 CARRY_MAX_ERR_MS = 1500.0
 
@@ -78,6 +79,8 @@ def reading_ok(r: Reading) -> tuple[bool, str]:
 class Report:
     readings: list[Reading] = field(default_factory=list)
     set_result: str = ""
+    # The clock's source in the set_wall_clock reply.
+    set_source: str = ""
     restart_source: str = ""
     per_phase: dict[str, dict] = field(default_factory=dict)
 
@@ -104,11 +107,16 @@ def frames(
 
 
 def verdict(rep: Report) -> tuple[str, list[str]]:
-    """PASS: the push was accepted; every reading in sync/read is within its own error; after
-    the soft reset the clock is valid, carried over, within CARRY_MAX_ERR_MS, and within its
-    own error; render ran ([ft] lines) with no late frame in each gated phase."""
+    """PASS: the push was accepted (or refused as NOT_BETTER than an SNTP sync); every
+    reading in sync/read is within its own error; after the soft reset the clock is valid,
+    carried over, within CARRY_MAX_ERR_MS, and within its own error; render ran ([ft]
+    lines) with no late frame in each gated phase."""
     why: list[str] = []
-    if rep.set_result not in ("CLOCK_SET_RESULT_ACCEPTED", "accepted"):
+    # NOT_BETTER is right when an SNTP sync (the best-ranked source) landed before the push.
+    sntp_kept = rep.set_result in ("CLOCK_SET_RESULT_NOT_BETTER", "not_better") and (
+        rep.set_source in SNTP
+    )
+    if rep.set_result not in ("CLOCK_SET_RESULT_ACCEPTED", "accepted") and not sntp_kept:
         why.append(f"set_wall_clock: {rep.set_result or 'no reply'}")
     for phase in ("read", "after_restart"):
         if not any(r.phase == phase for r in rep.readings):
