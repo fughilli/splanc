@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="runbook.html">Runbook</a></li>
@@ -490,7 +491,11 @@ seconds:</p>
 <ol class="arabic simple">
 <li><p><strong>Home</strong>: the state, the pairing code in large letters, the short pairing link, the time left
 and the number of clients.</p></li>
-<li><p><strong>Scan to pair</strong>: a QR code of the pairing link.</p></li>
+<li><p><strong>Scan to pair</strong>: a QR code of the pairing link.
+After it, while the Matter bridge runs, the <strong>Matter</strong> page: the bridge’s Matter QR code and
+11-digit code for Apple Home, Home Assistant and other Matter apps, or which app it was added
+to. Press the joystick there to add it to another app
+(<a class="reference internal" href="guides/matter.html"><span class="std std-doc">Splanc lamps in Apple Home and other Matter apps</span></a>).</p></li>
 <li><p><strong>Fixtures</strong>: every player the bridge knows, in a list that scrolls. Each row shows ● for
 connected, ○ for found but idle, ◐ for reconnecting, or × for unreachable, and on the right
 the frame rate (or, for an unreachable one, how long ago it was last heard from).</p></li>
@@ -700,6 +705,9 @@ boots.</p>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">SPLANC_AUTO_UPDATE=1</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">0</span></code> stops the bridge looking for updates by itself (software + system).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">SPLANC_MATTER=1</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code> turns the Matter bridge off (<a class="reference internal" href="guides/matter.html"><span class="std std-doc">Splanc lamps in Apple Home and other Matter apps</span></a>).</p></td>
 </tr>
 </tbody>
 </table>
