@@ -3,7 +3,9 @@ clock surviving a soft reset, and render never stalling for it.
 
 With an effect rendering on a netstack C6:
 
-1. setup (not gated): flash, wire-provision, a 60-LED map, a moving effect;
+1. setup (not gated): flash, wire-provision, a 60-LED map, a moving effect; with feature
+   `sntp`, set_clock_config{ntp_enabled: false}, so an SNTP round cannot supersede the
+   carry-over after the reset (switched back on at the end; clock_sntp_netstack gates SNTP);
 2. sync: eight time_sync_ping rounds, then set_wall_clock with the harness's UTC at a
    device-clock instant (unix_ms + at_device_ms, error = min-RTT/2 + the harness's own), and
    the zone (a POSIX rule), exactly as the app does on connect;
@@ -98,6 +100,12 @@ async def drive(url: str, fx: bytes, leds: int, phases: dict, rep: core.Report, 
         w = await hello(c)
         if "wall_clock" not in (w.get("features") or []):
             raise RuntimeError("the image does not advertise wall_clock")
+        if "sntp" in (w.get("features") or []):
+            # SNTP off (persisted in NVS, so it holds across the soft reset): the rig AP
+            # has internet, and an SNTP round ~9 s after boot would otherwise supersede
+            # the carry-over before the harness reconnects. Switched back on at the end.
+            st = await c.call({"type": "set_clock_config", "ntp_enabled": False}, "clock_state")
+            _log(f"[clk] sntp off -> {_get(st, 'lastSet', 'last_set', '')}")
         await c.call(line_map(leds), "result_ready")
         await c.call({"type": "set_led_count", "led_count": leds}, "led_count_state")
         await c.call(
@@ -124,7 +132,11 @@ async def drive(url: str, fx: bytes, leds: int, phases: dict, rep: core.Report, 
             "clock_state",
         )
         rep.set_result = str(_get(st, "lastSet", "last_set", ""))
-        _log(f"[clk] sync: offset={off:.1f} ms rtt={rtt:.1f} ms -> {rep.set_result}")
+        rep.set_source = str(st.get("source", ""))
+        _log(
+            f"[clk] sync: offset={off:.1f} ms rtt={rtt:.1f} ms -> {rep.set_result} "
+            f"(source {rep.set_source})"
+        )
         await asyncio.sleep(2.0)
         mark("sync", t0)
 
@@ -162,6 +174,11 @@ async def drive(url: str, fx: bytes, leds: int, phases: dict, rep: core.Report, 
             await read(c, "after_restart", rep)
         mark("after_restart", t0)
     finally:
+        try:
+            # Leave the DUT as the next test expects it (an --erase-fs flash also resets it).
+            await c.call({"type": "set_clock_config", "ntp_enabled": True}, "clock_state")
+        except Exception as e:  # noqa: BLE001
+            _log(f"[clk] sntp back on: {type(e).__name__}: {e}")
         await c.close()
 
 

@@ -92,3 +92,17 @@ def test_refused_push_fails():
     rep = good_report()
     rep.set_result = "CLOCK_SET_RESULT_NOT_BETTER"
     assert core.verdict(rep)[0] == "FAIL"
+
+
+def test_push_not_better_than_sntp_passes():
+    rep = good_report()
+    rep.set_result = "CLOCK_SET_RESULT_NOT_BETTER"
+    rep.set_source = "CLOCK_SOURCE_SNTP"
+    assert core.verdict(rep) == ("PASS", [])
+
+
+def test_restart_onto_sntp_fails():
+    rep = good_report()
+    rep.restart_source = "CLOCK_SOURCE_SNTP"
+    v, why = core.verdict(rep)
+    assert v == "FAIL" and any("carry-over" in w for w in why)
