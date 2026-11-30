@@ -98,9 +98,36 @@ regression rather than reproduce the old hitch; `mesh_join_admin` (strict) is th
 ## Limits
 
 - A cache miss during an erase waits for the suspend (tSUS, ~50 µs) and the read; the
-  erase takes longer by that much per miss. Neither is close to a frame.
+  erase takes longer by that much per miss. One miss is not close to a frame; a frame whose
+  code keeps missing is (see "Code layout").
 - Code must not read a flash region while it is being erased or programmed (its contents are
   undefined until the operation ends). Nothing in the player reads littlefs blocks through
   the cache except the color-correction LUT's mmap, which points at the live record (never
   erased while in use).
 - The OTA loader keeps the stock lock (it renders nothing).
+
+## Code layout
+
+The render task's per-frame flash code has to stay put in the flash cache (32 KB, 4-way: an
+8 KB period). #674 (schedules) grew main.cpp by 556 B ahead of `render_task` and nothing else
+in the frame; on two rig C6s (c6-71226c, c6-711f48) flash_render_netstack then failed every
+run: 3 late frames (38-44 ms) in each long effect-store write (a littlefs compaction, 223 ms
+instead of ~190 ms) and 1 in the keypoint one, schedule_fire_netstack 1-2. Same boards, same
+code, only the address of what follows `render_task` moved by a never-executed pad:
+
+| image | c6-71226c | c6-711f48 |
+| --- | --- | --- |
+| #674 as built | FAIL (38969 us) | FAIL (38353 us) |
+| + 402 B pad after render_task | PASS | PASS |
+| + 8186 B pad (the same 8 KB phase as the original) | (bench skip) | FAIL (44398 us) |
+| #673 (the parent) | PASS | PASS |
+
+A third board (c6-10ffcc) passed every variant. The cause was in the linker placement:
+`render_once` is inlined into `render_task` (-O2, one caller), so the `flash-first` pin of
+`.text._ZL11render_oncev` named no section and the frame's 4 KB body floated with main.cpp's
+link order. `esp32c6_iram_to_flash.txt` now pins `render_task`, the transmit task and the
+Rust per-frame entry points (`lm_sched_apply`, `lm_power_frame`, `lm_clock_observe`,
+`lm_tex_present`, `lm_fx_clock`, the fps / fxdbg / osc hooks) in the flash-first block, and
+the block starts after `_instruction_reserved_start` (the MMU driver's start of mapped text;
+the larger block placed ahead of it pushed that past the first 64 KB page and the image
+boot-looped on a cache error).
