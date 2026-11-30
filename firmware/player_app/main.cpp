@@ -2660,9 +2660,9 @@ static int64_t g_late_at_us = 0;
 // lowers the rate.
 static constexpr uint32_t kReserveAfterUs = 100000;
 static constexpr int64_t kReserveHoldUs = 300000;
-// The mesh's frame grid period (mesh_grid.h kGridUs on the mesh step-3 branch: 80 fps):
-// a reserve under an aligned time base only picks rungs on it (80, 40, 20, 10, 5 fps).
-static constexpr uint32_t kMeshGridUs = 12500;
+// The mesh's frame grid period (mesh_grid.h lm_grid::kGridUs, 12.5 ms = 80 fps): a reserve
+// under an aligned time base only picks rungs on it (80, 40, 20, 10, 5 fps).
+static constexpr uint32_t kMeshGridUs = (uint32_t)lm_grid::kGridUs;
 static int64_t s_reserve_until_us = 0;
 static bool s_rsv_was = false;
 // Frames under a reserve, and reserves entered, this [ft] window (the `[rsv]` line).
