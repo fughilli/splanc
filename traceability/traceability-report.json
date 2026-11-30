@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 3960,
+    "test_cases": 3963,
     "gaps": 42
   },
   "levels": [
@@ -7094,6 +7094,13 @@
           "status": "passed",
           "level": "simulation",
           "target": "//firmware/fps:fps_test",
+          "kind": "target"
+        },
+        {
+          "name": "//pi/hitl/harness:connect_render_netstack",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/harness:connect_render_netstack",
           "kind": "target"
         },
         {
