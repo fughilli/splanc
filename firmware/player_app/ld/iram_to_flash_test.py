@@ -79,20 +79,29 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(lines[at[0] - 1].strip(), "*(.iram1 .iram1.*)")
 
     def test_flash_first_pins_open_flash_text(self):
-        # Rule kind 5: each `flash-first:` rule is one `*(...)` statement that is the
-        # first statement of .flash.text, so the per-frame render path's flash
+        # Rule kind 5: each `flash-first:` rule is one `*(...)` statement; together, in
+        # rule order, they open .flash.text, so the per-frame render path's flash
         # address doesn't depend on how much app code precedes it in link order.
         pins = [r for r in self.rules if r[0] == "flash-first:"]
         self.assertTrue(pins)
         lines = self.ours.splitlines()
         flash = next(i for i, ln in enumerate(lines) if ln.strip().startswith(".flash.text"))
-        body = next(i for i in range(flash, len(lines)) if "{" in lines[i])
-        for _, secs in pins:
+        # After `_text_start` (and `_instruction_reserved_start` before it): code ahead of
+        # those is outside the text range the MMU driver keeps mapped.
+        body = next(i for i in range(flash, len(lines)) if iram_to_flash.TEXT_START.match(lines[i]))
+        self.assertTrue(
+            any("_instruction_reserved_start" in lines[i] for i in range(flash, body)),
+            "_instruction_reserved_start must precede the pins",
+        )
+        for k, (_, secs) in enumerate(pins):
             stmt = "*(" + " ".join(secs) + ")"
             at = [i for i, ln in enumerate(lines) if ln.strip() == stmt]
             self.assertEqual(len(at), 1, stmt)
-            self.assertEqual(at[0], body + 1, "must be the first .flash.text statement")
-        for sec in ("render_once", "lm_fx_update", "ledmapper_fx_vm2Vm"):
+            self.assertEqual(
+                at[0], body + 1 + k, "the pins must open .flash.text's code, in rule order"
+            )
+        # render_task: render_once is inlined into it (#674), so both are named.
+        for sec in ("render_once", "render_task", "lm_fx_update", "ledmapper_fx_vm2Vm"):
             self.assertTrue(any(sec in x for _, secs in pins for x in secs), sec)
 
 

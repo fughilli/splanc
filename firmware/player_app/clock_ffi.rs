@@ -42,6 +42,7 @@ use super::{client_arm, write_arm, CArm, PbOut};
 /// ClientMessage arms (ledmapper.proto "Wall clock").
 pub const ARM_SET_WALL_CLOCK: u32 = 111;
 pub const ARM_GET_CLOCK: u32 = 112;
+/// set_clock_config: network time, the hardware RTC, and the location (schedules).
 pub const ARM_SET_CLOCK_CONFIG: u32 = 113;
 /// ServerMessage.clock_state.
 const SRV_CLOCK_STATE: u32 = 61;
@@ -114,11 +115,11 @@ extern "C" {
 static mut FAKE_MONO_US: i64 = 0;
 
 #[cfg(target_os = "none")]
-unsafe fn raw_mono_us() -> i64 {
+pub(crate) unsafe fn raw_mono_us() -> i64 {
     esp_timer_get_time()
 }
 #[cfg(not(target_os = "none"))]
-unsafe fn raw_mono_us() -> i64 {
+pub(crate) unsafe fn raw_mono_us() -> i64 {
     FAKE_MONO_US
 }
 
@@ -212,8 +213,24 @@ unsafe fn set_zone(rule: &str, name: &[u8]) -> bool {
     (*addr_of_mut!(TZ_NAME))[..name.len()].copy_from_slice(name);
     TZ_NAME_LEN = name.len() as u8;
     TZ_GEN = TZ_GEN.wrapping_add(1);
+    TZ_GEN_ALL = TZ_GEN_ALL.wrapping_add(1);
     true
 }
+
+/// The wall clock now for the schedule engine (loop task): (UTC µs, raw
+/// esp_timer µs of the reading), None while invalid.
+pub(crate) unsafe fn wall_now() -> Option<(i64, i64)> {
+    let now = mono_now();
+    clock().now_us(now).map(|u| (u, now))
+}
+
+/// The lamp's zone and a counter bumped on every change (schedules recompute).
+pub(crate) unsafe fn zone() -> (&'static PosixTz, u32) {
+    (&*addr_of!(TZ), TZ_GEN_ALL)
+}
+
+/// Every zone change since boot (TZ_GEN is reset by the persist poll's view).
+static mut TZ_GEN_ALL: u32 = 0;
 
 // -- clock_state ------------------------------------------------------------------
 
@@ -285,6 +302,12 @@ unsafe fn write_state(w: &mut PbOut, now_us: i64, device_ms: i64, last_set: u8) 
     w.key(20, 2);
     w.varint(count.n as u64);
     rtc(w);
+    // The location for sun rules (schedules).
+    if let Some(l) = super::sched_ffi::location() {
+        w.uint(32, 1);
+        nz(w, 33, zigzag(l.lat_e4 as i64));
+        nz(w, 34, zigzag(l.lon_e4 as i64));
+    }
 }
 
 fn chip_code(c: RtcConfig) -> (u64, u64) {
@@ -351,8 +374,9 @@ pub(crate) unsafe fn handle_get_clock(recv_ms: i64, out: *mut u8, cap: usize) ->
 }
 
 /// set_clock_config (owner only: the kiosk gate refuses it on a locked session): the
-/// network-time settings and the RTC chip; applies what is set, replies clock_state.
-/// An invalid server name changes nothing (BAD_SERVER).
+/// network-time settings, the RTC chip and the location for sun rules (sched_ffi.rs owns
+/// it); applies what is set, replies clock_state. An invalid server name changes nothing
+/// (BAD_SERVER).
 pub(crate) unsafe fn handle_set_clock_config(
     frame: &[u8],
     recv_ms: i64,
@@ -414,6 +438,14 @@ pub(crate) unsafe fn handle_set_clock_config(
                 RTC_CFG_REQ = Some(c);
                 // Shown at once; the chip follows at the next tick.
                 (*addr_of_mut!(RTC_SHOWN)).configured = c;
+            }
+            // The location for sunrise / sunset rules: both or neither, or cleared.
+            if m.clear_location() {
+                super::sched_ffi::set_location(None);
+            } else if let (Some(lat), Some(lon)) = (m.lat_e4(), m.lon_e4()) {
+                if let Some(l) = ledmapper_schedule::Location::new(lat, lon) {
+                    super::sched_ffi::set_location(Some(l));
+                }
             }
         }
     }

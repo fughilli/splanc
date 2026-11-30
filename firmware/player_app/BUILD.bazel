@@ -111,6 +111,7 @@ rust_static_library(
         "kiosk_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
+        "sched_ffi.rs",
         "sensor_ffi.rs",
         "sntp_ffi.rs",
         "uniform_pool.rs",
@@ -155,6 +156,7 @@ rust_static_library(
         "//firmware/player:player_fw",
         "//firmware/power",
         "//firmware/rtc",
+        "//firmware/schedule",
         "//firmware/sensor",
         "//firmware/sntp",
         "//firmware/store",
@@ -179,6 +181,7 @@ rust_library(
         "kiosk_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
+        "sched_ffi.rs",
         "sensor_ffi.rs",
         "sntp_ffi.rs",
         "uniform_pool.rs",
@@ -207,6 +210,7 @@ rust_library(
         "//firmware/player",
         "//firmware/power",
         "//firmware/rtc",
+        "//firmware/schedule",
         "//firmware/sensor",
         "//firmware/sntp",
         "//firmware/store",
@@ -345,6 +349,22 @@ rust_test(
     deps = [
         ":player_ffi_host",
         "//firmware/sntp",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Wall-clock schedules (sched_ffi.rs) through the C ABI with main.cpp's file handling
+# played by the test: set / get / delete, boot reconcile, fires, ramps, the staged
+# stored-effect load + timed crossfade, triggers, the live-show skip. Own binary.
+rust_test(
+    name = "schedule_test",
+    srcs = ["tests/schedule.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
     ],

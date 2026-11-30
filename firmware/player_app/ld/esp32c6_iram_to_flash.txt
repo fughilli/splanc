@@ -60,3 +60,14 @@ iram: .text.lm_fx_shade .text._ZN15ledmapper_fx_vm7Program5parse* .text._ZN15led
 # sweep16 by ~+6 k cycles (+18 %) with no change on the frame path. `fx_vm[0-9]*`
 # pins the whole fx_vm crate (every item path starts with a length digit).
 flash-first: .text._ZL11render_oncev .text._ZL8cc_applyPKh .text.lm_fx_update .text.lm_fx_last_update_outcome .text.lm_map_len .text.lm_map_led .text.lm_time_base .text._ZN20ledmapper_player_ffi16fx_advance_morph* .text._ZN15ledmapper_fx_vm2Vm* .text._ZN15ledmapper_fx_vm[0-9]*
+# ...and the rest of each frame, right behind it. render_once is inlined into render_task
+# (-O2, one caller), so `.text._ZL11render_oncev` above names no section and the frame's
+# ~4 KB body floated with main.cpp's link order. #674 (schedules) grew main.cpp ahead of it
+# by 556 B and the render task then stalled 37-44 ms on two rig C6s (c6-71226c, c6-711f48)
+# during every littlefs compaction (flash_render_netstack 3/3 FAIL in CI and on the bench),
+# with nothing else changed: on the same boards a 402 B dead pad behind render_task passed
+# and an 8186 B one (the same phase in the 8 KB-per-way cache) failed again. Under flash
+# auto-suspend a cache miss during an erase waits for a suspend + resume, so a cache-set
+# collision that is harmless otherwise becomes a dropped frame (docs/design/
+# flash-auto-suspend.md, "Code layout"). Pinned here with its per-frame callees.
+flash-first: .text._ZL11render_taskPv .text._ZL9xmit_taskPv .text._ZN10CadenceWin3addEx .text._ZL8fill_rgbP3RgbmS_ .text._ZL15poll_brightnessv .text._Z12ws2812_stagePKhmmS0_ .text._Z11ws2812_showPKhmmS0_ .text.lm_clock_observe .text.lm_tex_present .text.lm_live_drain .text.lm_sched_apply .text.lm_power_frame .text.lm_led_count .text.lm_fx_clock .text.lm_fx_active .text.lm_osc_drain .text.lm_perf_mode .text.lm_fps_on_frame .text.lm_fps_net_share_ms .text.lm_fps_current_fps .text.lm_fps_budget_cycles .text.lm_fxdbg_hold .text.lm_fxdbg_step
