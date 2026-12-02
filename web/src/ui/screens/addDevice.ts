@@ -126,11 +126,9 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   passInput.placeholder = "Wi-Fi password";
   passInput.setAttribute("aria-label", "Wi-Fi password");
   passInput.value = first.password;
-  // Eye toggle for cleartext (starts hidden). "new-password": these are the
-  // network's credentials for the device, not a login for this site, so keep
-  // the browser's password manager from autofilling/saving them. Picking a
-  // saved network below only swaps the value, so the current visibility stays.
-  const pass = PasswordReveal(passInput, { autocomplete: "new-password", className: "sheet-pw" });
+  // This is the Wi-Fi network's existing password. Let the user type or
+  // reveal it without asking the browser to generate a new account password.
+  const pass = PasswordReveal(passInput, { className: "sheet-pw" });
 
   const current = (): WifiCreds => ({ ssid: ssidInput.value.trim(), password: passInput.value });
   // Every edit updates the session draft, so reopening the sheet shows it again.

@@ -31,6 +31,7 @@ import { openEffectTune } from "./effectTune";
 import { openDeviceSheet } from "./deviceSheet";
 import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
+import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
 
 type Sort = "updated" | "name";
@@ -358,14 +359,16 @@ export function EffectsBrowserScreen(router: Router): Screen {
                 label: "Rename",
                 icon: "edit" as const,
                 onClick: act(() =>
-                  void editText("Rename", e.name, (v) => effectStore.rename(e.id, v).then(refresh)),
+                  openLibraryTextEditor("Rename", "Effect name", e.name, (v) =>
+                    effectStore.rename(e.id, v).then(refresh),
+                  ),
                 ),
               },
               {
                 label: "Tags",
                 icon: "tag" as const,
                 onClick: act(() =>
-                  void editText("Tags (space-separated)", e.tags.join(" "), (v) =>
+                  openLibraryTextEditor("Tags", "Effect tags (space-separated)", e.tags.join(" "), (v) =>
                     effectStore.setTags(e.id, v.split(/\s+/)).then(refresh),
                   ),
                 ),
@@ -448,22 +451,6 @@ export function EffectsBrowserScreen(router: Router): Screen {
       unsubs.length = 0;
     },
   };
-}
-
-function editText(title: string, value: string, save: (v: string) => Promise<void> | void): void {
-  const sheet = Sheet(title);
-  const input = document.createElement("input");
-  input.className = "sheet-input";
-  input.value = value;
-  const btn = Button({
-    label: "Save",
-    block: true,
-    onClick: () => {
-      void Promise.resolve(save(input.value.trim())).then(() => sheet.close());
-    },
-  });
-  sheet.body.append(input, btn);
-  input.focus({ preventScroll: true });
 }
 
 function shortDate(iso: string): string {
