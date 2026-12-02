@@ -18,6 +18,7 @@ import { setTabMenuItems } from "../app/tabMenu";
 import { prefs } from "../../store/prefs";
 import { saveFile } from "../saveFile";
 import { librarySearch } from "./librarySearch";
+import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
 
 type Sort = "updated" | "name" | "leds";
@@ -78,6 +79,7 @@ export function MapBrowserScreen(router: Router): Screen {
     const prefill =
       prefs.getCaptureLedCount() ?? appState.client?.welcome?.codeParams.ledCount ?? 64;
     const sheet = Sheet("New map");
+    sheet.body.className = "sheet-form";
     const label = document.createElement("label");
     label.className = "k-field";
     const cap = document.createElement("span");
@@ -88,25 +90,39 @@ export function MapBrowserScreen(router: Router): Screen {
     input.min = "1";
     input.step = "1";
     input.inputMode = "numeric";
-    input.value = String(prefill);
+    input.required = true;
+    input.value = String(Math.max(1, prefill));
     label.append(cap, input);
     const hint = document.createElement("p");
     hint.className = "sheet-hint metric";
-    hint.textContent = "This is the strip length the device will flash and map.";
+    hint.id = "new-map-led-count-hint";
+    input.setAttribute("aria-describedby", hint.id);
+    hint.setAttribute("aria-live", "polite");
+    const countHint = "This is the strip length the device will flash and map.";
+    hint.textContent = countHint;
+    input.addEventListener("input", () => {
+      if (!input.hasAttribute("aria-invalid")) return;
+      input.removeAttribute("aria-invalid");
+      hint.textContent = countHint;
+    });
     const go = Button({
       label: "Start mapping",
       icon: "camera",
       block: true,
       onClick: () => {
-        const n = Math.max(1, Math.round(parseInt(input.value, 10) || prefill));
+        if (!input.validity.valid) {
+          hint.textContent = "Enter a whole number of LEDs, starting at 1.";
+          input.setAttribute("aria-invalid", "true");
+          input.focus({ preventScroll: true });
+          return;
+        }
+        const n = input.valueAsNumber;
         prefs.setCaptureLedCount(n);
         sheet.close();
         router.navigate(`/capture?leds=${n}`);
       },
     });
     sheet.body.append(label, hint, go);
-    input.focus();
-    input.select();
   }
 
   // Prompt for a file, then route it: a multi-map library bundle opens the
@@ -315,20 +331,24 @@ export function MapBrowserScreen(router: Router): Screen {
         {
           label: "Rename",
           icon: "edit",
-          onClick: act(() => void editText("Rename", m.name, (v) => mapStore.rename(m.id, v).then(refresh))),
+          onClick: act(() =>
+            openLibraryTextEditor("Rename", "Map name", m.name, (v) => mapStore.rename(m.id, v).then(refresh)),
+          ),
         },
         {
           label: "Description",
           icon: "edit",
           onClick: act(() =>
-            void editText("Description", m.description, (v) => mapStore.setDescription(m.id, v).then(refresh)),
+            openLibraryTextEditor("Description", "Map description", m.description, (v) =>
+              mapStore.setDescription(m.id, v).then(refresh),
+            ),
           ),
         },
         {
           label: "Tags",
           icon: "tag",
           onClick: act(() =>
-            void editText("Tags (space-separated)", m.tags.join(" "), (v) =>
+            openLibraryTextEditor("Tags", "Map tags (space-separated)", m.tags.join(" "), (v) =>
               mapStore.setTags(m.id, v.split(/\s+/)).then(refresh),
             ),
           ),
@@ -446,23 +466,6 @@ function pickFile(accept: string): Promise<File | null> {
 
 export function downloadBytes(bytes: Uint8Array, name: string): void {
   void saveFile(bytes, name, "application/octet-stream");
-}
-
-/** Simple single-field editor in a bottom sheet. */
-function editText(title: string, value: string, save: (v: string) => Promise<void> | void): void {
-  const sheet = Sheet(title);
-  const input = document.createElement("input");
-  input.className = "sheet-input";
-  input.value = value;
-  const btn = Button({
-    label: "Save",
-    block: true,
-    onClick: () => {
-      void Promise.resolve(save(input.value.trim())).then(() => sheet.close());
-    },
-  });
-  sheet.body.append(input, btn);
-  input.focus();
 }
 
 function shortDate(iso: string): string {

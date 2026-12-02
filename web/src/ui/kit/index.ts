@@ -140,9 +140,8 @@ export interface PasswordRevealHandle {
  * flips the input between `password` and `text` without touching its value,
  * and keeps focus + caret in the input (the press never takes focus). The
  * input is also told not to autocorrect / autocapitalize / spellcheck — which
- * matters once it shows cleartext on a phone keyboard — and to keep password
- * managers out (`autocomplete`: "new-password" for credentials the user types
- * for another device, "off" for API keys).
+ * matters once it shows cleartext on a phone keyboard. Autocomplete defaults
+ * to "off" for Wi-Fi credentials and API keys.
  */
 export function PasswordReveal(
   input: HTMLInputElement,
