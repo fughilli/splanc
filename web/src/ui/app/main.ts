@@ -26,6 +26,7 @@ import { mapStore } from "../../store/mapStore";
 import { seedBuiltinMaps } from "../../store/seedMaps";
 import { seedBuiltinEffects } from "../../store/seedEffects";
 import { deviceStore } from "../../store/deviceStore";
+import { prefs } from "../../store/prefs";
 import { OnboardingScreen } from "../screens/onboarding";
 import { MapBrowserScreen } from "../screens/mapBrowser";
 import { MapDetailScreen } from "../screens/mapDetail";
@@ -385,10 +386,9 @@ async function main(): Promise<void> {
       return AcidModeScreen(router, { play: m.query.get("play") === "1" });
     })
     .setFallback(() => {
-      // First run with no device → onboarding; else → home (Effects: see the
-      // fixture, pick an effect, tune it — docs/ux/oobe-review.md).
+      // Returning users go to Effects even if they chose to work offline.
       const hasDevices = deviceStore.list().length > 0;
-      if (hasDevices || urlOverride) return effectsHome();
+      if (hasDevices || urlOverride || prefs.hasCompletedOnboarding()) return effectsHome();
       shell.setChrome({ title: "Set up", view: "standalone" });
       return OnboardingScreen(router);
     });

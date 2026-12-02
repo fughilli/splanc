@@ -44,6 +44,14 @@ SCENARIOS = [
     # A returning user opens the app (no hash, like the installed start_url):
     # home, not "Set up your device".
     Scenario("oobe-4-home", "", search=KNOWN, steps=[LIST], expect=".fxhome-card"),
+    # An offline user also gets the Effects tab when the installed start URL reopens.
+    Scenario(
+        "oobe-5-offline-relaunch",
+        "",
+        search="?source=pwa",
+        steps=[("click", ".onboard-cta button"), LIST, ("relaunch",)],
+        expect=".tab[data-tab='effects'].tab--active",
+    ),
     # (The device drawer is #577's; its layout is checked there.)
     # The maps library (the old landing screen).
     Scenario("oobe-6-maps", "#/maps", search=KNOWN, steps=[LIST]),

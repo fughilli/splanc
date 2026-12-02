@@ -184,6 +184,7 @@ class Scenario:
     seed:    localStorage key -> value set before the app boots
     steps:   interaction after load: ("click", selector) | ("fill", selector, text)
              | ("check", selector) | ("wait", ms) | ("wait_for", selector)
+             | ("relaunch",) (loads the current URL without its route hash)
              | ("press", selector, key) | ("hover", selector) (forced: the pointer
              lands on the element's box even under an overlay, e.g. a textarea)
     network: makes a per-run request handler: handler(route, request) -> bool
@@ -265,6 +266,8 @@ def run_steps(page, steps: list[tuple]) -> None:
             page.wait_for_timeout(st[1])
         elif op == "wait_for":
             page.locator(st[1]).first.wait_for(timeout=st[2] if len(st) > 2 else 8000)
+        elif op == "relaunch":
+            page.goto(page.url.split("#", 1)[0])
         else:
             raise ValueError(f"unknown step {op!r}")
         page.wait_for_timeout(250)
