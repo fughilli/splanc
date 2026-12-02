@@ -529,12 +529,13 @@ test("tab-specific actions fold into the app bar's ⋯ menu instead of taking sc
 
 test("immersive screens hide the tab bar so the workspace gets the full height [rr:PR-4]", () => {
   const shell = new Shell();
-  const root = asFake(shell.root);
-  const tabBar = root.querySelector(".tab-bar")!;
+  const dock = shell.root.querySelector<HTMLElement>(".bottom-dock")!;
+  assert.ok(dock.querySelector(".tab-bar"));
+  assert.ok(dock.querySelector(":scope > .tab-add"));
   shell.setChrome({ title: "Edit effect", back: true, tabs: false, overlay: true });
-  assert.equal(tabBar.style.getPropertyValue("display"), "none");
-  assert.ok(root.classList.contains("shell--overlay"));
+  assert.equal(dock.hidden, true);
+  assert.ok(shell.root.classList.contains("shell--overlay"));
   shell.setChrome({ title: "Maps", tabs: true });
-  assert.equal(tabBar.style.getPropertyValue("display"), "");
-  assert.ok(!root.classList.contains("shell--overlay"));
+  assert.equal(dock.hidden, false);
+  assert.ok(!shell.root.classList.contains("shell--overlay"));
 });

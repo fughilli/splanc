@@ -42,6 +42,7 @@ export class Shell {
   private titleEl!: HTMLElement;
   private backBtn!: HTMLButtonElement;
   private pill!: PillHandle;
+  private bottomDock!: HTMLElement;
   private tabBar!: HTMLElement;
   private addButton!: HTMLButtonElement;
   private addAction: AddAction | undefined;
@@ -62,7 +63,7 @@ export class Shell {
     this.outlet.className = "shell-outlet";
     this.buildAppBar();
     this.buildTabBar();
-    this.root.append(this.appBar, this.outlet, this.tabBar);
+    this.root.append(this.appBar, this.outlet, this.bottomDock);
     appState.subscribe(() => this.syncPill());
     this.syncPill();
   }
@@ -201,6 +202,8 @@ export class Shell {
   };
 
   private buildTabBar(): void {
+    this.bottomDock = document.createElement("div");
+    this.bottomDock.className = "bottom-dock";
     this.tabBar = document.createElement("nav");
     this.tabBar.className = "tab-bar";
     this.tabBar.setAttribute("aria-label", "Main navigation");
@@ -220,7 +223,7 @@ export class Shell {
     }
     this.addButton = IconButton("plus", { className: "tab-add", onClick: () => this.addAction?.run() });
     this.addButton.hidden = true;
-    this.tabBar.appendChild(this.addButton);
+    this.bottomDock.append(this.tabBar, this.addButton);
   }
 
   /** Configure the app bar for the mounted screen. */
@@ -235,7 +238,7 @@ export class Shell {
     this.closeMenu();
     this.titleEl.textContent = opts.title;
     this.backBtn.style.display = opts.back ? "" : "none";
-    this.tabBar.style.display = opts.tabs === false ? "none" : "";
+    this.bottomDock.hidden = opts.tabs === false || opts.overlay === true;
     this.root.classList.toggle("shell--overlay", opts.overlay === true);
     this.addAction = opts.add;
     this.addButton.hidden = !opts.add;

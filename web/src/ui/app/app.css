@@ -20,6 +20,9 @@ body.is-locked {
 }
 
 .shell {
+  --dock-control-size: 3.125rem;
+  --dock-bottom-inset: calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  position: relative;
   display: flex;
   flex-direction: column;
   /* Definite viewport height (not just min-height) so the scrollable outlet has
@@ -33,12 +36,15 @@ body.is-locked {
   margin: 0 auto;
 }
 
+.shell:has(> .bottom-dock:not([hidden])) {
+  --dock-scroll-clearance: calc(var(--dock-control-size) + var(--dock-bottom-inset) + var(--sp-2));
+}
 [data-ime] .shell[data-ime-owner] {
-  position: relative;
+  --dock-scroll-clearance: 0px;
   top: var(--ime-top);
   height: var(--ime-height);
 }
-[data-ime] .shell[data-ime-owner] .tab-bar {
+[data-ime] .shell[data-ime-owner] .bottom-dock {
   display: none;
 }
 
@@ -46,8 +52,7 @@ body.is-locked {
 .shell--overlay {
   max-width: none;
 }
-.shell--overlay .app-bar,
-.shell--overlay .tab-bar {
+.shell--overlay .app-bar {
   display: none;
 }
 
@@ -90,26 +95,48 @@ body.is-locked {
 }
 
 /* --- main navigation --- */
-.tab-bar {
-  align-self: center;
+.bottom-dock {
+  --dock-side-inset: var(--sp-4);
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 45;
   display: flex;
-  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-left: max(var(--dock-side-inset), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--dock-side-inset), env(safe-area-inset-right, 0px));
+  padding-bottom: var(--dock-bottom-inset);
+  pointer-events: none;
+}
+.bottom-dock::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--sp-6)) 0 0;
+  z-index: -1;
+  background: linear-gradient(to bottom, transparent,
+    color-mix(in srgb, var(--bg) 88%, transparent) 60%, var(--bg));
+}
+.bottom-dock[hidden] {
+  display: none;
+}
+.tab-bar {
+  display: flex;
   align-items: center;
   gap: var(--sp-1);
-  max-width: calc(100% - 2 * var(--sp-2));
-  margin: var(--sp-1) var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
-  padding: var(--sp-1);
+  padding: 2px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: calc(var(--r-card) + var(--sp-1));
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  border-radius: calc(var(--r-card) + 3px);
+  pointer-events: auto;
 }
 .tab {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--sp-1);
-  min-height: 2.75rem;
+  min-height: calc(var(--dock-control-size) - 6px);
   padding: 0 var(--sp-2);
   border-radius: var(--r-card);
   background: transparent;
@@ -127,25 +154,32 @@ body.is-locked {
 .tab--active .tab-icon {
   color: var(--accent);
 }
-.tab-icon {
-  width: 18px;
-  height: 18px;
+.tab-icon,
+.bottom-dock .tab-add svg {
+  width: 24px;
+  height: 24px;
   flex: 0 0 auto;
 }
-.tab-bar .tab-add {
-  flex: 0 0 2.75rem;
-  width: 2.75rem;
-  height: 2.75rem;
-  margin-inline-start: var(--sp-1);
+.bottom-dock .tab-add {
+  flex: 0 0 var(--dock-control-size);
+  width: var(--dock-control-size);
+  height: var(--dock-control-size);
   border-radius: var(--r-card);
   border-color: transparent;
   background: var(--accent);
   color: var(--on-accent, #fff);
+  pointer-events: auto;
 }
 .tab-add[hidden] {
   display: none;
 }
 @media (max-width: 360px) {
+  .bottom-dock {
+    --dock-side-inset: var(--sp-3);
+  }
+  .tab-bar {
+    gap: 0;
+  }
   .tab {
     padding-inline: var(--sp-1);
   }
@@ -156,6 +190,9 @@ body.is-locked {
   flex: 1;
   position: relative;
   overflow-y: auto;
+  /* The last row can scroll above the dock while the scrollport stays full-height. */
+  padding-bottom: var(--dock-scroll-clearance, 0px);
+  scroll-padding-bottom: var(--dock-scroll-clearance, 0px);
 }
 .screen {
   display: block;
