@@ -44,8 +44,14 @@ export function librarySearch<Sort extends string>(opts: {
   trigger.setAttribute("aria-haspopup", "menu");
   trigger.setAttribute("aria-expanded", "false");
   trigger.setAttribute("aria-controls", "library-sort-menu");
+  const sortLabel = document.createTextNode("");
+  function showSortLabel(text?: string): void {
+    sortLabel.data = text ?? "Sort";
+    trigger.setAttribute("aria-label", text ? `Sort by ${text}` : "Sort");
+  }
+  showSortLabel(opts.sorts[0]?.[1]);
   const arrow = icon("chevron");
-  trigger.append("Sort", arrow);
+  trigger.append(sortLabel, arrow);
 
   const menu = document.createElement("div");
   menu.id = "library-sort-menu";
@@ -65,12 +71,14 @@ export function librarySearch<Sort extends string>(opts: {
     option.textContent = text;
     option.appendChild(icon("check"));
     option.addEventListener("click", () => {
+      if (selected !== index) {
+        choices[selected]?.setAttribute("aria-checked", "false");
+        selected = index;
+        option.setAttribute("aria-checked", "true");
+        showSortLabel(text);
+        opts.onSort(value);
+      }
       closeSort(true);
-      if (selected === index) return;
-      choices[selected]?.setAttribute("aria-checked", "false");
-      selected = index;
-      option.setAttribute("aria-checked", "true");
-      opts.onSort(value);
     });
     choices.push(option);
     menu.append(option);
@@ -85,8 +93,8 @@ export function librarySearch<Sort extends string>(opts: {
   }
 
   function closeSort(restoreFocus = false): void {
-    if (restoreFocus) trigger.focus({ preventScroll: true });
     trigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) trigger.focus({ preventScroll: true });
     menu.inert = true;
     sortControl.classList.remove("library-sort--open");
     document.removeEventListener("click", onOutsideClick);

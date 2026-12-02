@@ -128,7 +128,7 @@ body.is-locked {
   padding: 2px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: calc(var(--r-card) + 3px);
+  border-radius: 999px;
   pointer-events: auto;
 }
 .tab {
@@ -138,7 +138,7 @@ body.is-locked {
   gap: var(--sp-1);
   min-height: calc(var(--dock-control-size) - 6px);
   padding: 0 var(--sp-2);
-  border-radius: var(--r-card);
+  border-radius: 999px;
   background: transparent;
   border: 0;
   color: var(--text-dim);
@@ -164,7 +164,7 @@ body.is-locked {
   flex: 0 0 var(--dock-control-size);
   width: var(--dock-control-size);
   height: var(--dock-control-size);
-  border-radius: var(--r-card);
+  border-radius: 50%;
   border-color: transparent;
   background: var(--accent);
   color: var(--on-accent, #fff);
@@ -318,8 +318,8 @@ body.is-locked {
   gap: var(--sp-2);
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: var(--r-ctrl);
-  padding-inline: var(--sp-2);
+  border-radius: 999px;
+  padding-inline: var(--sp-3);
 }
 .maps-search:focus-within {
   border-color: var(--accent);
@@ -359,16 +359,22 @@ body.is-locked {
 .library-sort-trigger {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--sp-1);
+  min-inline-size: 5.5rem;
   min-height: calc(2.75rem + 2px);
   padding-inline: var(--sp-3);
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: var(--r-ctrl);
+  border-radius: 999px;
   font: inherit;
   font-size: var(--f-caption);
   cursor: pointer;
+}
+.library-sort-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .library-sort-trigger svg {
   width: 14px;
@@ -389,7 +395,7 @@ body.is-locked {
   padding: var(--sp-1);
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: var(--r-card);
+  border-radius: calc(var(--r-card) + var(--sp-2));
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   opacity: 0;
   transform: translateY(-4px) scale(0.97);
@@ -416,7 +422,7 @@ body.is-locked {
   background: transparent;
   color: var(--text);
   border: 0;
-  border-radius: var(--r-ctrl);
+  border-radius: 999px;
   font: inherit;
   font-size: var(--f-caption);
   text-align: start;
