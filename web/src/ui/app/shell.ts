@@ -80,9 +80,12 @@ export class Shell {
     this.menuWrap = document.createElement("div");
     this.menuWrap.className = "appbar-menu-wrap";
     this.kebab = IconButton("more", { title: "More", onClick: () => this.toggleMenu() });
+    this.kebab.setAttribute("aria-expanded", "false");
+    this.kebab.setAttribute("aria-controls", "appbar-menu");
     this.menu = document.createElement("div");
+    this.menu.id = "appbar-menu";
     this.menu.className = "appbar-menu";
-    this.menu.style.display = "none";
+    this.menu.inert = true;
     this.menuWrap.append(this.kebab, this.menu);
     this.appBar.append(this.backBtn, this.titleEl, spacer, this.pill.el, this.menuWrap);
     this.rebuildMenu();
@@ -168,18 +171,28 @@ export class Shell {
   }
   private openMenu(): void {
     this.menuOpen = true;
-    this.menu.style.display = "";
-    // Defer the outside-click listener so this same click doesn't close it.
-    setTimeout(() => document.addEventListener("click", this.onDocClick), 0);
+    this.kebab.setAttribute("aria-expanded", "true");
+    this.menu.inert = false;
+    this.menu.classList.add("appbar-menu--open");
+    document.addEventListener("click", this.onDocClick);
+    document.addEventListener("keydown", this.onDocKeyDown);
   }
   private closeMenu(): void {
     this.menuOpen = false;
-    this.menu.style.display = "none";
+    this.kebab.setAttribute("aria-expanded", "false");
+    this.menu.inert = true;
+    this.menu.classList.remove("appbar-menu--open");
     document.removeEventListener("click", this.onDocClick);
+    document.removeEventListener("keydown", this.onDocKeyDown);
   }
   private onDocClick = (ev: MouseEvent): void => {
-    const t = ev.target as Node;
-    if (!this.menu.contains(t) && !this.kebab.contains(t)) this.closeMenu();
+    if (!this.menuWrap.contains(ev.target as Node)) this.closeMenu();
+  };
+  private onDocKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key !== "Escape" || ev.defaultPrevented) return;
+    ev.preventDefault();
+    this.closeMenu();
+    this.kebab.focus();
   };
 
   private buildTabBar(): void {
@@ -212,6 +225,7 @@ export class Shell {
 
   /** Configure the app bar for the mounted screen. */
   setChrome(opts: { title: string; back?: boolean; tabs?: boolean; overlay?: boolean }): void {
+    this.closeMenu();
     this.titleEl.textContent = opts.title;
     this.backBtn.style.display = opts.back ? "" : "none";
     this.tabBar.style.display = opts.tabs === false ? "none" : "";

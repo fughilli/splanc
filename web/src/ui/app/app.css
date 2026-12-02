@@ -3597,6 +3597,7 @@ input.device-name-input {
   align-items: center;
 }
 .appbar-menu {
+  --appbar-menu-duration: var(--motion-micro);
   position: absolute;
   top: 100%;
   right: 0;
@@ -3609,6 +3610,26 @@ input.device-name-input {
   padding: var(--sp-1);
   display: flex;
   flex-direction: column;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+  transform-origin: top right;
+  visibility: hidden;
+  transition: opacity var(--appbar-menu-duration) var(--ease),
+    transform var(--appbar-menu-duration) var(--ease),
+    visibility 0s linear var(--appbar-menu-duration);
+}
+.appbar-menu--open {
+  --appbar-menu-duration: 160ms;
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .appbar-menu {
+    transform: none;
+    transition: none;
+  }
 }
 .appbar-menu-item {
   display: flex;
