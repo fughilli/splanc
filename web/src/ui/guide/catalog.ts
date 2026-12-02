@@ -33,7 +33,7 @@ export interface GuideStep {
   /** CSS selector for the element to spotlight on the *currently mounted*
    * screen. Omit for a centered modal step (intro / prose-only). Selectors must
    * point at stable, always-present chrome (e.g. `.tab[data-tab="maps"]`, the
-   * `.fab`) — a missing target degrades gracefully to a centered step. */
+   * `.tab-add`) — a missing target degrades gracefully to a centered step. */
   target?: string;
   title: string;
   body: string;
@@ -80,7 +80,7 @@ export interface GuideTopic {
   /** Optional CSS selector the capturer clicks after loading `screenshot`, for
    * screens reached by interaction rather than a direct route — e.g. the mapping
    * workspace and the effect editor open by tapping a library `.map-row`, and the
-   * device sheet opens from the Device tab. */
+   * Devices view opens from the Devices tab. */
   screenshotClick?: string;
   /** Optional extra settle time (ms) before the shot, for screens with a heavier
    * mount (3D solve, editor compile). */
@@ -155,7 +155,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
         bullets: [
           "**Maps** — your library of captured fixtures and the 3D mapping workspace.",
           "**Effects** — the effect library and the in-app shader editor.",
-          "**Device** — connect to, name, flash, and tune the physical controllers.",
+          "**Devices** — connect to, name, flash, and tune the physical controllers.",
         ],
       },
     ],
@@ -172,8 +172,8 @@ export const GUIDE_TOPICS: GuideTopic[] = [
         placement: "top",
         title: "The three tabs",
         body:
-          "Maps, Effects, and Device. Maps is your fixture library, Effects is where " +
-          "you author animations, and Device connects to the hardware.",
+          "Effects is where you author animations, Maps is your fixture library, and Devices " +
+          "connects to the hardware. The + button works on the current tab.",
       },
     ],
   },
@@ -204,13 +204,13 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "**Flash a blank board** — commission a brand-new board over USB (see " +
             "Flashing firmware), then provision it.",
           "**Skip / go offline** — explore maps and effects with no hardware; connect " +
-            "later from the Device tab.",
+            "later from the Devices tab.",
         ],
       },
       {
         body: [
           "Once linked, the connection status shows in the app-bar pill at the top of " +
-            "every screen. Tap it (or the Device tab) any time to reopen the device sheet.",
+            "the app's main screens. Tap it to open the Devices sheet.",
         ],
       },
       {
@@ -239,10 +239,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         target: ".tab[data-tab='device']",
         placement: "top",
-        title: "The Device tab",
+        title: "The Devices tab",
         body:
-          "Opens the device sheet from anywhere — add a new controller, or connect to " +
-          "and manage the ones you already know.",
+          "Tap + to add a controller, or use the list to connect to and manage the ones " +
+          "you already know.",
       },
     ],
   },
@@ -289,7 +289,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "export it first.",
           "**Calibrate IMU** appears when the device's motion sensor is running. It copies the " +
             "map first if needed, then opens the calibration. It's also in the device's detail " +
-            "sheet (Device tab ▸ ⋯).",
+            "sheet (Devices ▸ the fixture's ⋯ menu).",
           "**No map on this device yet**: map the fixture with **+**, or open a map and **Push** it.",
           "Large maps show a short summary first. The whole map is only downloaded when you " +
             "save or preview it.",
@@ -306,7 +306,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "and the whole library imports/exports as a bundle for backup or transfer.",
       },
       {
-        target: ".fab",
+        target: ".tab-add",
         placement: "left",
         title: "Map a new fixture",
         body: "The + button starts a camera capture — the subject of the next section.",
@@ -513,7 +513,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "adjust it; Open in editor changes its code. The + button starts a new one.",
       },
       {
-        target: ".fab",
+        target: ".tab-add",
         placement: "left",
         title: "Create an effect",
         body: "Starts a new effect from a template and opens it in the editor.",
@@ -688,9 +688,8 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     sections: [
       {
         body: [
-          "The device sheet — reachable from the app-bar pill and the Device tab on every " +
-            "screen — lists the controllers you've added, each with a live reachability " +
-            "indicator probed over the same WebSocket the app uses.",
+          "The Devices tab lists your controllers and shows which ones are reachable. " +
+            "Tap the connection status in the header to open the Devices sheet from another screen.",
         ],
       },
       {

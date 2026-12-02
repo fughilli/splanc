@@ -15,8 +15,10 @@ import { appState } from "./state";
 import { subscribeTabMenu, type TabMenuItem } from "./tabMenu";
 import type { Router } from "./router";
 
+type TabId = "effects" | "maps" | "device";
+
 interface Tab {
-  id: string;
+  id: TabId;
   label: string;
   icon: IconName;
   route: string;
@@ -26,8 +28,13 @@ interface Tab {
 const TABS: Tab[] = [
   { id: "effects", label: "Effects", icon: "sparkles", route: "/effects" },
   { id: "maps", label: "Maps", icon: "map", route: "/maps" },
-  { id: "device", label: "Device", icon: "device", route: "" }, // opens the sheet
+  { id: "device", label: "Devices", icon: "device", route: "/devices" },
 ];
+
+export interface AddAction {
+  label: string;
+  run: () => void;
+}
 
 export class Shell {
   readonly root: HTMLElement;
@@ -36,6 +43,8 @@ export class Shell {
   private backBtn!: HTMLButtonElement;
   private pill!: PillHandle;
   private tabBar!: HTMLElement;
+  private addButton!: HTMLButtonElement;
+  private addAction: AddAction | undefined;
   private appBar!: HTMLElement;
   private router: Router | null = null;
   // App-bar ⋯ overflow menu (currently the PWA install entry).
@@ -60,8 +69,6 @@ export class Shell {
 
   attach(router: Router): void {
     this.router = router;
-    window.addEventListener("hashchange", () => this.syncTabs());
-    this.syncTabs();
   }
 
   private buildAppBar(): void {
@@ -72,8 +79,6 @@ export class Shell {
     this.titleEl = document.createElement("h1");
     this.titleEl.className = "app-bar-title";
     this.titleEl.textContent = "Splanc";
-    const spacer = document.createElement("div");
-    spacer.style.flex = "1";
     this.pill = StatusPill(() => openDeviceSheet());
     // ⋯ overflow menu (anchored popup). Holds the PWA install action; the whole
     // affordance hides itself when there's nothing to offer.
@@ -87,7 +92,7 @@ export class Shell {
     this.menu.className = "appbar-menu";
     this.menu.inert = true;
     this.menuWrap.append(this.kebab, this.menu);
-    this.appBar.append(this.backBtn, this.titleEl, spacer, this.pill.el, this.menuWrap);
+    this.appBar.append(this.backBtn, this.titleEl, this.pill.el, this.menuWrap);
     this.rebuildMenu();
     onInstallChange(() => this.rebuildMenu());
     // Screens register/clear their tab-specific items; reflect them live.
@@ -198,49 +203,53 @@ export class Shell {
   private buildTabBar(): void {
     this.tabBar = document.createElement("nav");
     this.tabBar.className = "tab-bar";
+    this.tabBar.setAttribute("aria-label", "Main navigation");
     for (const tab of TABS) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "tab";
       btn.dataset["tab"] = tab.id;
-      const wrap = document.createElement("span");
-      wrap.className = "tab-icon";
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-      use.setAttribute("href", `#ic-${tab.icon}`);
-      svg.appendChild(use);
-      wrap.appendChild(svg);
+      const glyph = icon(tab.icon);
+      glyph.classList.add("tab-icon");
       const label = document.createElement("span");
       label.className = "tab-label";
       label.textContent = tab.label;
-      btn.append(wrap, label);
-      btn.addEventListener("click", () => {
-        if (tab.id === "device") openDeviceSheet();
-        else this.router?.navigate(tab.route);
-      });
+      btn.append(glyph, label);
+      btn.addEventListener("click", () => this.router?.navigate(tab.route));
       this.tabBar.appendChild(btn);
     }
+    this.addButton = IconButton("plus", { className: "tab-add", onClick: () => this.addAction?.run() });
+    this.addButton.hidden = true;
+    this.tabBar.appendChild(this.addButton);
   }
 
   /** Configure the app bar for the mounted screen. */
-  setChrome(opts: { title: string; back?: boolean; tabs?: boolean; overlay?: boolean }): void {
+  setChrome(opts: {
+    title: string;
+    back?: boolean;
+    tabs?: boolean;
+    overlay?: boolean;
+    activeTab?: TabId;
+    add?: AddAction;
+  }): void {
     this.closeMenu();
     this.titleEl.textContent = opts.title;
     this.backBtn.style.display = opts.back ? "" : "none";
     this.tabBar.style.display = opts.tabs === false ? "none" : "";
     this.root.classList.toggle("shell--overlay", opts.overlay === true);
-    this.syncTabs();
+    this.addAction = opts.add;
+    this.addButton.hidden = !opts.add;
+    this.addButton.title = opts.add?.label ?? "";
+    this.addButton.setAttribute("aria-label", this.addButton.title);
+    this.syncTabs(opts.activeTab);
   }
 
-  private syncTabs(): void {
-    const path = location.hash.replace(/^#/, "").split("?")[0] || "/";
+  private syncTabs(tab?: TabId): void {
     for (const btn of Array.from(this.tabBar.querySelectorAll<HTMLElement>(".tab"))) {
-      const id = btn.dataset["tab"];
-      const active =
-        (id === "maps" && (path.startsWith("/maps") || path.startsWith("/map"))) ||
-        (id === "effects" && path.startsWith("/effects"));
+      const active = btn.dataset["tab"] === tab;
       btn.classList.toggle("tab--active", active);
+      if (active) btn.setAttribute("aria-current", "page");
+      else btn.removeAttribute("aria-current");
     }
   }
 

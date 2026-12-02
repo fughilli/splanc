@@ -50,7 +50,9 @@ import {
 } from "../../store/deviceStore";
 import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
 import { discovery, type FoundFixture } from "../../net/discovery";
-import { ConnectActions, FoundList } from "./connectPicker";
+import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
+import type { Screen } from "../app/router";
+import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
 import { deviceImuReady } from "../../store/deviceMap";
 import { inLoader } from "../../net/otaUpdate";
@@ -76,62 +78,73 @@ let openHandle: { close: () => void } | null = null;
 // synced to a global clock via the --conn-phase delay to avoid restarting.
 const CONN_ANIM_MS = 1200;
 
-/** The open device list's re-render (the mesh switch changes its connected line). */
-let rerenderList: (() => void) | null = null;
-
-/** The meshes this app administers (meshStore is async; loaded when the sheet opens). */
-let meshes: MeshRecord[] = [];
-
 export function openDeviceSheet(): void {
   if (openHandle) return; // already open — don't stack
-  let unsubDev: () => void = () => {};
-  let unsubApp: () => void = () => {};
-  let unsubProbe: () => void = () => {};
-  let unsubFound: () => void = () => {};
-  let stopDiscovery: () => void = () => {};
-  let unsubMesh: () => void = () => {};
-
   const sheet = Sheet("Devices", {
     onClose: () => {
-      unsubDev();
-      unsubApp();
-      unsubProbe();
-      unsubFound();
-      stopDiscovery();
-      unsubMesh();
+      stop();
       openHandle = null;
-      rerenderList = null;
     },
   });
   openHandle = sheet;
+  const stop = mountDeviceList(sheet.body, sheet.close);
+}
 
-  const rerender = (): void => {
-    sheet.body.innerHTML = "";
-    sheet.body.append(render());
+export function DeviceBrowserScreen(): Screen {
+  const el = document.createElement("div");
+  el.className = "screen";
+  let stop: (() => void) | undefined;
+  return {
+    el,
+    onMount: () => {
+      stop = mountDeviceList(el);
+      setTabMenuItems([{ label: "Flash a new device", icon: "chip", onClick: openFlashEntry }]);
+    },
+    onUnmount: () => {
+      stop?.();
+      setTabMenuItems([]);
+    },
   };
-  rerenderList = rerender;
-  unsubDev = deviceStore.subscribe(rerender);
-  unsubApp = appState.subscribe(rerender);
-  // Reachability comes from the shared background prober (lazy: 1/min → 1/10min).
-  // Opening the sheet looks for every known fixture now, so a row says "Can't
-  // reach it" only after it was actually looked for.
-  unsubProbe = deviceProber.subscribe(rerender);
+}
+
+interface DeviceListActions {
+  close: (() => void) | undefined;
+  refresh: () => void;
+}
+
+function mountDeviceList(list: HTMLElement, close?: () => void): () => void {
+  let active = true;
+  let meshes: MeshRecord[] = [];
+  const refresh = (): void => {
+    if (active) list.replaceChildren(render(meshes, { close, refresh }));
+  };
+  const unsubDev = deviceStore.subscribe(refresh);
+  const unsubApp = appState.subscribe(refresh);
+  const unsubProbe = deviceProber.subscribe(refresh);
   void deviceProber.probeAllNow();
-  // Fixtures on the network appear by themselves while the sheet is open.
-  unsubFound = discovery.subscribe(rerender);
-  stopDiscovery = discovery.start();
+  const unsubFound = discovery.subscribe(refresh);
+  const stopDiscovery = discovery.start();
   const loadMeshes = (): void => {
     void meshStore
       .list()
       .then((m) => {
         meshes = m;
-        if (openHandle === sheet) rerender();
+        refresh();
       })
       .catch(() => undefined);
   };
-  unsubMesh = meshStore.subscribe(loadMeshes);
+  const unsubMesh = meshStore.subscribe(loadMeshes);
   loadMeshes();
-  rerender();
+  refresh();
+  return () => {
+    active = false;
+    unsubDev();
+    unsubApp();
+    unsubProbe();
+    unsubFound();
+    unsubMesh();
+    stopDiscovery();
+  };
 }
 
 /** A mesh shown as a group: its gateway's row, the other saved members under it. */
@@ -224,7 +237,7 @@ function collapsible(key: string, label: string, count: number, body: HTMLElemen
   return wrap;
 }
 
-function render(): HTMLElement {
+function render(meshes: readonly MeshRecord[], actions: DeviceListActions): HTMLElement {
   const wrap = document.createElement("div");
   const status = appState.status;
   const activeId = deviceStore.activeId();
@@ -299,6 +312,7 @@ function render(): HTMLElement {
     deviceRow(
       dev,
       dev.id === activeId,
+      actions,
       status,
       reachable(dev.id),
       (nameCounts.get(dev.label) ?? 0) > 1,
@@ -356,7 +370,7 @@ function render(): HTMLElement {
       onClick: () => {
         // Straight into "Set up a new fixture" (Bluetooth → Wi-Fi): pick the new
         // network, then the fixture in the Bluetooth list.
-        openHandle?.close();
+        actions.close?.();
         openAddDevice("ble");
       },
     });
@@ -368,12 +382,11 @@ function render(): HTMLElement {
     wrap.append(collapsible("inactive", "Inactive", away.length, body, "device-inactive"));
   }
 
-  // -- connect / flash: the same two labelled actions as the welcome screen.
-  // Connect steps down to secondary once the list has rows of its own (their
-  // Connect buttons are the accent actions then).
   const addSection = document.createElement("div");
   addSection.className = "device-add";
-  addSection.append(ConnectActions({ quietConnect: devices.length > 0 || found.fresh.length > 0 }));
+  if (actions.close) {
+    addSection.append(ConnectActions({ quietConnect: devices.length > 0 || found.fresh.length > 0 }));
+  }
   if (discovery.reach() === "browser" && found.fresh.length === 0) {
     const hint = document.createElement("p");
     hint.className = "device-hint";
@@ -382,13 +395,14 @@ function render(): HTMLElement {
       "connected before show up here; the Splanc app (or a paired Splanc bridge) also finds new ones.";
     addSection.append(hint);
   }
-  wrap.append(addSection);
+  if (addSection.childElementCount) wrap.append(addSection);
   return wrap;
 }
 
 function deviceRow(
   dev: KnownDevice,
   isActive: boolean,
+  actions: DeviceListActions,
   status = appState.status,
   isReachable = false,
   // Set when another device in the list shares this display name: append the
@@ -487,7 +501,7 @@ function deviceRow(
   // The 3-dots menu opens the device config (rename, folder, color correction,
   // and Forget). Delete lives in there rather than as a top-level trash button,
   // so it isn't a one-tap action next to Connect.
-  btns.append(IconButton("more", { title: "Options", onClick: () => openDeviceDetail(dev) }));
+  btns.append(IconButton("more", { title: "Options", onClick: () => openDeviceDetail(dev, actions) }));
 
   row.append(dot, info, btns);
 
@@ -498,7 +512,7 @@ function deviceRow(
       icon: "sparkles",
       block: true,
       onClick: () => {
-        openHandle?.close();
+        actions.close?.();
         location.hash = "#/effects";
       },
     });
@@ -533,7 +547,7 @@ function connectedMeta(status = appState.status): string {
 
 /** Detail popup: an inline-editable display name, quick actions, and the recorded
  * LAN address / MAC / folder. */
-function openDeviceDetail(dev: KnownDevice): void {
+function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   const cur = deviceStore.get(dev.id) ?? dev;
   const fwFields = firmwareCardFields(cur);
   const sheet = Sheet("Device");
@@ -838,10 +852,10 @@ function openDeviceDetail(dev: KnownDevice): void {
       deviceId: cur.id,
       deviceName: currentLabel,
       onShown: (shown) => (meshDivider.hidden = !shown),
-      onChange: () => rerenderList?.(),
+      onChange: actions.refresh,
       navigate: (hash) => {
         sheet.close();
-        openHandle?.close();
+        actions.close?.();
         location.hash = hash;
       },
     });

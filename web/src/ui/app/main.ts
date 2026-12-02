@@ -28,6 +28,8 @@ import { OnboardingScreen } from "../screens/onboarding";
 import { MapBrowserScreen } from "../screens/mapBrowser";
 import { MapDetailScreen } from "../screens/mapDetail";
 import { EffectsBrowserScreen } from "../screens/effectsBrowser";
+import { DeviceBrowserScreen } from "../screens/deviceSheet";
+import { openConnectPicker } from "../screens/connectPicker";
 import { EffectDemoScreen } from "../screens/effectDemo";
 import { EffectEditorScreen } from "../screens/effectEditor";
 import { setTuneCompiler } from "../screens/effectTune";
@@ -148,31 +150,43 @@ async function main(): Promise<void> {
     appState.restoreActive(urlOverride);
   }
 
+  const effectsHome = () => {
+    const screen = EffectsBrowserScreen(router);
+    shell.setChrome({ title: "Effects", activeTab: "effects", add: screen.addAction });
+    return screen;
+  };
+
   router
     .add("/onboard", () => {
       shell.setChrome({ title: "Set up", tabs: false });
       return OnboardingScreen(router);
     })
     .add("/maps", () => {
-      shell.setChrome({ title: "Maps", tabs: true });
-      return MapBrowserScreen(router);
+      const screen = MapBrowserScreen(router);
+      shell.setChrome({ title: "Maps", activeTab: "maps", add: screen.addAction });
+      return screen;
     })
     .add("/map/:id", (m) => {
-      shell.setChrome({ title: "Map", back: true, tabs: true });
+      shell.setChrome({ title: "Map", back: true, activeTab: "maps" });
       return MapDetailScreen(router, m.params["id"]!);
     })
     .add("/device-map", () => {
       // Read-only preview of the connected device's map (Maps ▸ On <device>).
-      shell.setChrome({ title: "Device map", back: true, tabs: true });
+      shell.setChrome({ title: "Device map", back: true, activeTab: "maps" });
       return MapDetailScreen(router, "", { preview: true });
     })
     .add("/map/:id/topology", (m) => {
-      shell.setChrome({ title: "Topology", back: true, tabs: true });
+      shell.setChrome({ title: "Topology", back: true, activeTab: "maps" });
       return MapDetailScreen(router, m.params["id"]!, { topologyOpen: true });
     })
-    .add("/effects", () => {
-      shell.setChrome({ title: "Effects", tabs: true });
-      return EffectsBrowserScreen(router);
+    .add("/effects", effectsHome)
+    .add("/devices", () => {
+      shell.setChrome({
+        title: "Devices",
+        activeTab: "device",
+        add: { label: "Connect a fixture", run: () => openConnectPicker() },
+      });
+      return DeviceBrowserScreen();
     })
     .add("/show", () => {
       // Live performance workspace (FUG-110): cue two decks + crossfade.
@@ -330,10 +344,7 @@ async function main(): Promise<void> {
       // First run with no device → onboarding; else → home (Effects: see the
       // fixture, pick an effect, tune it — docs/ux/oobe-review.md).
       const hasDevices = deviceStore.list().length > 0;
-      if (hasDevices || urlOverride) {
-        shell.setChrome({ title: "Effects", tabs: true });
-        return EffectsBrowserScreen(router);
-      }
+      if (hasDevices || urlOverride) return effectsHome();
       shell.setChrome({ title: "Set up", tabs: false });
       return OnboardingScreen(router);
     });

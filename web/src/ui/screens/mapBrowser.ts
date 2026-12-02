@@ -1,6 +1,6 @@
 /**
  * Map browser (design doc §4/§5.5 / §7.4) — search/filter/sort the local map
- * library, tap a row to open Map Detail, ⋯ for CRUD, FAB "+ New" → capture.
+ * library, tap a row to open Map Detail, ⋯ for CRUD, toolbar + → capture.
  * NEW screen (no equivalent in main.ts).
  */
 
@@ -20,10 +20,11 @@ import { saveFile } from "../saveFile";
 import { librarySearch } from "./librarySearch";
 import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
+import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name" | "leds";
 
-export function MapBrowserScreen(router: Router): Screen {
+export function MapBrowserScreen(router: Router): Screen & { addAction: AddAction } {
   const el = document.createElement("div");
   el.className = "screen screen--maps";
 
@@ -59,18 +60,6 @@ export function MapBrowserScreen(router: Router): Screen {
 
   const listEl = document.createElement("div");
   listEl.className = "maps-list";
-
-  // Circular icon-only FAB. Lives on document.body (NOT inside `el`): the
-  // `.screen` enter animation applies a `transform`, which would make this
-  // `position: fixed` button anchor to the animating screen and visibly snap
-  // into place. Body-mounted, it's anchored to the viewport from frame one.
-  const fab = document.createElement("button");
-  fab.type = "button";
-  fab.className = "fab library-fab";
-  fab.title = "New map";
-  fab.setAttribute("aria-label", "New map");
-  fab.appendChild(icon("plus"));
-  fab.addEventListener("click", () => startNewMap());
 
   // "New map": confirm the LED count before opening the camera. The strip
   // length drives the code-book, so it must be right before the flashing
@@ -223,7 +212,7 @@ export function MapBrowserScreen(router: Router): Screen {
   overview.className = "library-overview";
   overview.append(deviceCard.el);
   if (bridgeNote) overview.append(bridgeNote);
-  el.append(toolbar, overview, tagRow, listEl);
+  el.append(toolbar.el, overview, tagRow, listEl);
 
   let refreshVersion = 0;
   async function refresh(): Promise<void> {
@@ -403,15 +392,15 @@ export function MapBrowserScreen(router: Router): Screen {
 
   return {
     el,
+    addAction: { label: "New map", run: startNewMap },
     onMount: () => {
-      document.body.appendChild(fab);
       setTabMenuItems(tabMenuItems);
       deviceCard.refresh();
       void refresh();
     },
     onUnmount: () => {
       deviceCard.dispose();
-      fab.remove();
+      toolbar.closeSort();
       setTabMenuItems([]);
     },
   };

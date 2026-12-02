@@ -5,22 +5,19 @@ export function librarySearch<Sort extends string>(opts: {
   sorts: readonly (readonly [Sort, string])[];
   onSearch: (query: string) => void;
   onSort: (sort: Sort) => void;
-}): HTMLElement {
+}): { el: HTMLElement; closeSort: () => void } {
   const bar = document.createElement("div");
   bar.className = "library-toolbar";
   bar.setAttribute("role", "search");
 
-  const label = document.createElement("label");
-  label.className = "library-search-label";
-  label.textContent = opts.label;
-
-  const field = document.createElement("span");
+  const field = document.createElement("label");
   field.className = "maps-search";
   const glyph = icon("search");
   glyph.setAttribute("aria-hidden", "true");
   const input = document.createElement("input");
   input.type = "search";
   input.placeholder = "Name or #tag";
+  input.setAttribute("aria-label", opts.label);
   input.enterKeyHint = "search";
   input.autocomplete = "off";
   let query = "";
@@ -38,23 +35,104 @@ export function librarySearch<Sort extends string>(opts: {
   });
   input.addEventListener("compositionend", applyQuery);
   field.append(glyph, input);
-  label.append(field);
 
-  const sort = document.createElement("select");
-  sort.className = "maps-sort";
-  sort.setAttribute("aria-label", "Sort results");
-  for (const [value, text] of opts.sorts) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = text;
-    sort.append(option);
-  }
-  sort.addEventListener("change", () => opts.onSort(sort.value as Sort));
-  const sortControl = document.createElement("span");
+  const sortControl = document.createElement("div");
   sortControl.className = "library-sort";
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "library-sort-trigger";
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-controls", "library-sort-menu");
   const arrow = icon("chevron");
-  arrow.setAttribute("aria-hidden", "true");
-  sortControl.append(sort, arrow);
-  bar.append(label, sortControl);
-  return bar;
+  trigger.append("Sort", arrow);
+
+  const menu = document.createElement("div");
+  menu.id = "library-sort-menu";
+  menu.className = "library-sort-menu";
+  menu.inert = true;
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", "Sort by");
+  const choices: HTMLButtonElement[] = [];
+  let selected = 0;
+  for (const [value, text] of opts.sorts) {
+    const index = choices.length;
+    const option = document.createElement("button");
+    option.type = "button";
+    option.tabIndex = -1;
+    option.setAttribute("role", "menuitemradio");
+    option.setAttribute("aria-checked", String(index === selected));
+    option.textContent = text;
+    option.appendChild(icon("check"));
+    option.addEventListener("click", () => {
+      closeSort(true);
+      if (selected === index) return;
+      choices[selected]?.setAttribute("aria-checked", "false");
+      selected = index;
+      option.setAttribute("aria-checked", "true");
+      opts.onSort(value);
+    });
+    choices.push(option);
+    menu.append(option);
+  }
+
+  function openSort(): void {
+    trigger.setAttribute("aria-expanded", "true");
+    menu.inert = false;
+    sortControl.classList.add("library-sort--open");
+    document.addEventListener("click", onOutsideClick);
+    choices[selected]?.focus({ preventScroll: true });
+  }
+
+  function closeSort(restoreFocus = false): void {
+    if (restoreFocus) trigger.focus({ preventScroll: true });
+    trigger.setAttribute("aria-expanded", "false");
+    menu.inert = true;
+    sortControl.classList.remove("library-sort--open");
+    document.removeEventListener("click", onOutsideClick);
+  }
+
+  function onOutsideClick(event: MouseEvent): void {
+    if (!sortControl.contains(event.target as Node)) closeSort();
+  }
+
+  trigger.addEventListener("click", () => {
+    if (menu.inert) openSort();
+    else closeSort(true);
+  });
+  trigger.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    openSort();
+  });
+  menu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      closeSort(true);
+      return;
+    }
+
+    let next = choices.indexOf(document.activeElement as HTMLButtonElement);
+    switch (event.key) {
+      case "ArrowDown":
+        next++;
+        break;
+      case "ArrowUp":
+        next--;
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = choices.length - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    choices[(next + choices.length) % choices.length]?.focus();
+  });
+  sortControl.append(trigger, menu);
+  bar.append(field, sortControl);
+  return { el: bar, closeSort };
 }

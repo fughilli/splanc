@@ -8,12 +8,10 @@
  * Starters, Examples, Your effects. Tapping an effect plays it on the fixture
  * and opens the tune sheet (effectTune.ts); the code editor is one step in from
  * there (or the row's ⋯ menu). Search + tag chips (the user's own tags) filter
- * to a flat list. A circular "+" FAB creates a new effect, and a "?" tip offers
- * AI setup until a provider is configured.
+ * to a flat list. The toolbar's "+" creates a new effect.
  */
 
-import { ActionGrid, Button, Chip, EmptyState, HelpTip, IconButton, Sheet, confirmDialog, toast, icon } from "../kit";
-import type { HelpTipHandle } from "../kit";
+import { ActionGrid, Button, Chip, EmptyState, IconButton, Sheet, confirmDialog, toast, icon } from "../kit";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore } from "../../store/deviceStore";
@@ -22,8 +20,7 @@ import { EffectPreviewTiles } from "./effectPreviewTiles";
 import { appendGrouped, openFolderPicker } from "./folders";
 import { isAiConfigured } from "../../effects/ai/provider";
 import { openModelSetup } from "./aiTierSheet";
-import { setTabMenuItems } from "../app/tabMenu";
-import { prefs } from "../../store/prefs";
+import { setTabMenuItems, type TabMenuItem } from "../app/tabMenu";
 import { getAppearance } from "../../store/appearance";
 import { effectSections, fixtureCard, isExample, isStarter, starterBlurb, userTags } from "../../effects/quickPlay";
 import { nowPlaying } from "../../store/nowPlaying";
@@ -33,10 +30,11 @@ import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
 import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
+import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name";
 
-export function EffectsBrowserScreen(router: Router): Screen {
+export function EffectsBrowserScreen(router: Router): Screen & { addAction: AddAction } {
   installEffectsHomeStyles();
   const el = document.createElement("div");
   el.className = "screen screen--effects-lib";
@@ -116,57 +114,16 @@ export function EffectsBrowserScreen(router: Router): Screen {
     },
   });
 
-  // -- AI key affordance: a compact floating "?" help tip, shown ONLY until a
-  // key is configured. Once a key is saved, AI generation just works, so the
-  // hint disappears (managing/clearing the key stays in the editor's ⋯ menu).
-  const aiHelp = document.createElement("div");
-  aiHelp.className = "fxlib-aihelp";
-  // Track the live tip so we can drop its document-level dismiss listener when
-  // the screen unmounts while it's still expanded (it defaults to open).
-  let aiTip: HelpTipHandle | null = null;
-  function renderAiHelp(): void {
-    aiTip?.close();
-    aiTip = null;
-    aiHelp.replaceChildren();
-    if (isAiConfigured()) return; // a provider configured → nothing to prompt
-    if (prefs.getAiHintDismissed()) return; // user dismissed it once → gone for good
-    const tip = HelpTip({
-      label: "About AI generation",
-      title: "AI generation",
-      body: "Generate effects and map MIDI from a text prompt. Start free with OpenRouter's free models, or bring your own key, endpoint or on-device model.",
-      align: "right",
-      // First-run hint: nothing configured yet, so surface it expanded on arrival
-      // rather than hiding it behind a "?" the user has to discover.
-      defaultOpen: true,
-      // Once the user dismisses it (outside tap / Escape / tapping "?"), record
-      // that and drop the affordance for good — it won't pop again.
-      onDismiss: () => {
-        prefs.setAiHintDismissed();
-        renderAiHelp();
-      },
-      action: {
-        label: "Set up AI",
-        icon: "sparkles",
-        onClick: () => {
-          void openModelSetup().then(() => renderAiHelp());
-        },
-      },
-    });
-    aiTip = tip;
-    aiHelp.appendChild(tip.el);
-  }
-  renderAiHelp();
-
-  // Show Mode (cue + crossfade) lives in the app-bar ⋯ menu as a tab-context
-  // action. (The "Connect debug server" affordance moved to Settings ▸ Debugging.)
-  const tabMenuItems = [
+  const tabMenuItems: TabMenuItem[] = [
     {
-      icon: "effect-to-device" as const,
+      icon: "effect-to-device",
       label: "Show mode (cue + crossfade)",
       onClick: () => router.navigate("/show"),
     },
   ];
-  toolbar.append(aiHelp);
+  if (!isAiConfigured()) {
+    tabMenuItems.push({ icon: "sparkles", label: "Set up AI", onClick: () => void openModelSetup() });
+  }
 
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
@@ -174,21 +131,12 @@ export function EffectsBrowserScreen(router: Router): Screen {
   const listEl = document.createElement("div");
   listEl.className = "maps-list";
 
-  // -- FAB (body-mounted, exactly like the map browser) ---------------------
-  const fab = document.createElement("button");
-  fab.type = "button";
-  fab.className = "fab library-fab";
-  fab.title = "New effect";
-  fab.setAttribute("aria-label", "New effect");
-  fab.appendChild(icon("plus"));
-  fab.addEventListener("click", () => void newEffect());
-
   async function newEffect(): Promise<void> {
     const id = await effectStore.create({ name: "New effect" });
     router.navigate(`/effects/edit/${id}`);
   }
 
-  el.append(toolbar, card, tagRow, listEl);
+  el.append(toolbar.el, card, tagRow, listEl);
 
   let refreshVersion = 0;
   async function refresh(): Promise<void> {
@@ -428,8 +376,8 @@ export function EffectsBrowserScreen(router: Router): Screen {
 
   return {
     el,
+    addAction: { label: "New effect", run: () => void newEffect() },
     onMount: () => {
-      document.body.appendChild(fab);
       setTabMenuItems(tabMenuItems);
       unsubs.push(
         appState.subscribe(() => {
@@ -443,8 +391,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
       void refresh();
     },
     onUnmount: () => {
-      aiTip?.close();
-      fab.remove();
+      toolbar.closeSort();
       tiles.dispose();
       setTabMenuItems([]);
       for (const u of unsubs) u();
