@@ -202,7 +202,7 @@ export function installHintStyles(): void {
 .tour-hint-anchor {
   position: fixed;
   left: env(safe-area-inset-left, 0);
-  bottom: calc(64px + env(safe-area-inset-bottom, 0));
+  bottom: var(--dock-clearance);
   margin-left: var(--sp-3);
   z-index: 90;
 }`;

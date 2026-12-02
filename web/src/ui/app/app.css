@@ -1,5 +1,12 @@
 /* App shell + screen layout. Complements kit/tokens.css. */
 
+:root {
+  --dock-control-size: 3.125rem;
+  --dock-gutter: var(--sp-4);
+  --dock-bottom-inset: calc(var(--dock-gutter) + env(safe-area-inset-bottom, 0px));
+  --dock-clearance: calc(var(--dock-control-size) + var(--dock-bottom-inset) + var(--sp-2));
+}
+
 #app {
   min-height: 100vh;
   min-height: 100dvh;
@@ -20,8 +27,6 @@ body.is-locked {
 }
 
 .shell {
-  --dock-control-size: 3.125rem;
-  --dock-bottom-inset: calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
   position: relative;
   display: flex;
   flex-direction: column;
@@ -37,7 +42,7 @@ body.is-locked {
 }
 
 .shell:has(> .bottom-dock:not([hidden])) {
-  --dock-scroll-clearance: calc(var(--dock-control-size) + var(--dock-bottom-inset) + var(--sp-2));
+  --dock-scroll-clearance: var(--dock-clearance);
 }
 [data-ime] .shell[data-ime-owner] {
   --dock-scroll-clearance: 0px;
@@ -96,7 +101,6 @@ body.is-locked {
 
 /* --- main navigation --- */
 .bottom-dock {
-  --dock-side-inset: var(--sp-4);
   position: absolute;
   inset-inline: 0;
   bottom: 0;
@@ -105,8 +109,8 @@ body.is-locked {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding-left: max(var(--dock-side-inset), env(safe-area-inset-left, 0px));
-  padding-right: max(var(--dock-side-inset), env(safe-area-inset-right, 0px));
+  padding-left: calc(var(--dock-gutter) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--dock-gutter) + env(safe-area-inset-right, 0px));
   padding-bottom: var(--dock-bottom-inset);
   pointer-events: none;
 }
@@ -122,20 +126,42 @@ body.is-locked {
   display: none;
 }
 .tab-bar {
+  --tab-bar-padding: 2px;
+  --tab-ease: cubic-bezier(0.3, 0, 0.2, 1);
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  padding: 2px;
+  padding: var(--tab-bar-padding);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 999px;
   pointer-events: auto;
 }
+.tab-highlight {
+  position: absolute;
+  inset-block: var(--tab-bar-padding);
+  left: 0;
+  z-index: -1;
+  background: var(--surface-2);
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0;
+  transition: transform var(--motion-screen) var(--tab-ease),
+    width var(--motion-screen) var(--tab-ease),
+    opacity var(--motion-micro) var(--tab-ease);
+}
+.tab-bar:has(> .tab--active) .tab-highlight {
+  opacity: 1;
+}
 .tab {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--sp-1);
+  gap: 2px;
+  min-inline-size: 4rem;
   min-height: calc(var(--dock-control-size) - 6px);
   padding: 0 var(--sp-2);
   border-radius: 999px;
@@ -143,15 +169,12 @@ body.is-locked {
   border: 0;
   color: var(--text-dim);
   font: inherit;
-  font-size: var(--f-caption);
+  font-size: 0.6875rem;
+  line-height: 1;
   cursor: pointer;
-  transition: background var(--motion-micro) var(--ease), color var(--motion-micro) var(--ease);
+  transition: color var(--motion-screen) var(--tab-ease);
 }
 .tab--active {
-  background: var(--surface-2);
-  color: var(--text);
-}
-.tab--active .tab-icon {
   color: var(--accent);
 }
 .tab-icon,
@@ -174,14 +197,14 @@ body.is-locked {
   display: none;
 }
 @media (max-width: 360px) {
-  .bottom-dock {
-    --dock-side-inset: var(--sp-3);
+  :root {
+    --dock-gutter: var(--sp-3);
   }
-  .tab-bar {
-    gap: 0;
-  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-highlight,
   .tab {
-    padding-inline: var(--sp-1);
+    transition: none;
   }
 }
 

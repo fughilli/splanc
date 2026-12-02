@@ -44,6 +44,7 @@ export class Shell {
   private pill!: PillHandle;
   private bottomDock!: HTMLElement;
   private tabBar!: HTMLElement;
+  private tabHighlight!: HTMLElement;
   private addButton!: HTMLButtonElement;
   private addAction: AddAction | undefined;
   private appBar!: HTMLElement;
@@ -207,6 +208,11 @@ export class Shell {
     this.tabBar = document.createElement("nav");
     this.tabBar.className = "tab-bar";
     this.tabBar.setAttribute("aria-label", "Main navigation");
+    this.tabHighlight = document.createElement("span");
+    this.tabHighlight.className = "tab-highlight";
+    this.tabHighlight.setAttribute("aria-hidden", "true");
+    this.tabHighlight.hidden = true;
+    this.tabBar.appendChild(this.tabHighlight);
     for (const tab of TABS) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -224,6 +230,8 @@ export class Shell {
     this.addButton = IconButton("plus", { className: "tab-add", onClick: () => this.addAction?.run() });
     this.addButton.hidden = true;
     this.bottomDock.append(this.tabBar, this.addButton);
+    const tabBarObserver = new ResizeObserver(() => this.positionTabHighlight());
+    tabBarObserver.observe(this.tabBar);
   }
 
   /** Configure the app bar for the mounted screen. */
@@ -254,6 +262,16 @@ export class Shell {
       if (active) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
     }
+    this.positionTabHighlight();
+  }
+
+  private positionTabHighlight(): void {
+    const tab = this.tabBar.querySelector<HTMLElement>(".tab--active");
+    const width = tab?.offsetWidth;
+    if (!tab || !width) return;
+    this.tabHighlight.style.transform = `translateX(${tab.offsetLeft}px)`;
+    this.tabHighlight.style.width = `${width}px`;
+    this.tabHighlight.hidden = false;
   }
 
   private syncPill(): void {
