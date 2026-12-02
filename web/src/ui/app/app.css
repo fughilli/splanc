@@ -3493,8 +3493,12 @@ input.device-name-input {
   display: flex;
   align-items: center;
 }
+.appbar-menu-wrap > button {
+  touch-action: manipulation;
+}
 .appbar-menu {
-  --appbar-menu-duration: var(--motion-micro);
+  --appbar-menu-duration: 180ms;
+  --appbar-menu-ease: cubic-bezier(0.35, 0, 0.35, 1);
   position: absolute;
   top: 100%;
   right: 0;
@@ -3503,22 +3507,21 @@ input.device-name-input {
   min-width: 12rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  border-radius: var(--r-card);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
   padding: var(--sp-1);
   display: flex;
   flex-direction: column;
   opacity: 0;
-  transform: translateY(-4px) scale(0.98);
-  transform-origin: top right;
+  transform: translateY(-6px);
   visibility: hidden;
-  transition: opacity var(--appbar-menu-duration) var(--ease),
-    transform var(--appbar-menu-duration) var(--ease),
+  transition: opacity var(--appbar-menu-duration) var(--appbar-menu-ease),
+    transform var(--appbar-menu-duration) var(--appbar-menu-ease),
     visibility 0s linear var(--appbar-menu-duration);
 }
 .appbar-menu--open {
-  --appbar-menu-duration: 160ms;
   opacity: 1;
-  transform: none;
+  transform: translateY(0);
   visibility: visible;
   transition-delay: 0s;
 }
@@ -3535,6 +3538,7 @@ input.device-name-input {
   text-align: left;
   background: none;
   border: 0;
+  border-radius: var(--r-ctrl);
   color: var(--text);
   font: inherit;
   padding: 0.5rem 0.7rem;

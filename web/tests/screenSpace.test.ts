@@ -488,15 +488,20 @@ test("Map Detail's Digital twin is a panel tile beside Transform and Topology, a
 // -- app shell ----------------------------------------------------------------------
 
 test("tab-specific actions fold into the app bar's ⋯ menu instead of taking screen space [rr:PR-4]", () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
   const shell = new Shell();
   const root = asFake(shell.root);
   document.body.appendChild(shell.root);
   try {
-    const menu = root.querySelector(".appbar-menu")!;
-    const labels = (): string[] => menu.querySelectorAll(".appbar-menu-item").map((b) => textOf(b));
+    const menu = shell.root.querySelector<HTMLElement>(".appbar-menu")!;
+    const trigger = root.querySelector('.appbar-menu-wrap button[title="More"]')!;
+    const labels = (): string[] => asFake(menu).querySelectorAll(".appbar-menu-item").map((b) => textOf(b));
+    const assertOpen = (open: boolean): void => {
+      assert.equal(trigger.getAttribute("aria-expanded"), String(open));
+      assert.equal(menu.classList.contains("appbar-menu--open"), open);
+      assert.equal(menu.inert, !open);
+    };
     const appWide = labels();
-    assert.equal(menu.style.getPropertyValue("display"), "none", "folded away until asked for");
+    assertOpen(false);
     let imported = 0;
     setTabMenuItems([
       { icon: "upload", label: "Import…", onClick: () => void imported++ },
@@ -504,19 +509,21 @@ test("tab-specific actions fold into the app bar's ⋯ menu instead of taking sc
     ]);
     assert.deepEqual(labels(), [...appWide, "Import…", "Export library"]);
     assert.ok(menu.querySelector(".appbar-menu-divider"), "set apart from the app-wide items");
-    root.querySelector('.appbar-menu-wrap button[title="More"]')!.click();
-    mock.timers.tick(0);
-    assert.equal(menu.style.getPropertyValue("display"), "");
-    menu.querySelectorAll(".appbar-menu-item").find((b) => textOf(b) === "Import…")!.click();
+    trigger.click();
+    assertOpen(true);
+    trigger.click();
+    assertOpen(false);
+    trigger.click();
+    assertOpen(true);
+    asFake(menu).querySelectorAll(".appbar-menu-item").find((b) => textOf(b) === "Import…")!.click();
     assert.equal(imported, 1);
-    assert.equal(menu.style.getPropertyValue("display"), "none", "the menu gets out of the way after a pick");
+    assertOpen(false);
     setTabMenuItems([]); // leaving the tab drops them
     assert.deepEqual(labels(), appWide);
     assert.ok(menu.querySelector(".appbar-menu-divider") === null, "no empty section left behind");
   } finally {
     setTabMenuItems([]);
     shell.root.remove();
-    mock.timers.reset();
   }
 });
 
