@@ -407,13 +407,12 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
     else if (fieldRect.bottom > bottom) sheet.scrollTop += Math.min(fieldRect.bottom - bottom, fieldRect.top - top);
   };
   if (typeof CSS !== "undefined" && CSS.supports("-webkit-touch-callout", "none")) {
-    // Safari's default focus can pan the document before it reports the new
-    // viewport. Keep native taps on an already-focused field for caret edits.
+    // Focus without scrolling before Safari's default pointer handling.
+    // The default handling still places the caret at the point the user tapped.
     sheet.addEventListener("mousedown", (event) => {
       const field = event.target;
       if (event.button === 0 && field instanceof HTMLElement &&
           field !== document.activeElement && wantsKeyboard(field)) {
-        event.preventDefault();
         field.focus({ preventScroll: true });
       }
     });

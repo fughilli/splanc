@@ -30,7 +30,7 @@ test("the shared rename sheet waits for the committed name and saves it once", (
     savedNames.push(name);
   });
   const input = asFake(document.querySelector(".library-text-editor input")!);
-  assert.notEqual(document.activeElement, input);
+  assert.equal(document.activeElement, input);
   typeInto(input, " ランプ ");
 
   fire(input, "keydown", { key: "Enter", isComposing: true });
