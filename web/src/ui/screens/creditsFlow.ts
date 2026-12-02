@@ -284,13 +284,13 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
 
       case "intro":
         return page({
-          hero: "sparkles",
+          hero: "ai",
           title: "Splanc AI credits",
           lead: "Write effects with Claude, the best model for the job. No API key and nothing to set up: buy a pack of credits and start creating.",
           body: [
             facts([
               ["check", "Simple pricing", "1 credit = $0.01 of AI usage. Our fee is already in the pack price, so nothing is added per prompt."],
-              ["sparkles", "What a prompt costs", `A typical prompt costs ${TYPICAL_PROMPT_CREDITS.min}–${TYPICAL_PROMPT_CREDITS.max} credits (about ${TYPICAL_PROMPT_CREDITS.min}–${TYPICAL_PROMPT_CREDITS.max}¢). Bigger effects cost more; you see the balance after every prompt.`],
+              ["ai", "What a prompt costs", `A typical prompt costs ${TYPICAL_PROMPT_CREDITS.min}–${TYPICAL_PROMPT_CREDITS.max} credits (about ${TYPICAL_PROMPT_CREDITS.min}–${TYPICAL_PROMPT_CREDITS.max}¢). Bigger effects cost more; you see the balance after every prompt.`],
               ["eye-off", "Private", "Your prompts aren't stored. We keep only the numbers: how many credits each request used."],
             ]),
           ],

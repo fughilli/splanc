@@ -38,12 +38,15 @@ src/midi/   MIDI input (FUG-9): manager.ts is the Web MIDI hardware pump
             (physical control → semantic name) and per-effect uniform bindings
             live in src/store/midiStore.ts — a layer OUTSIDE the effect source.
             Configure hardware/names in Settings ▸ MIDI; bind uniforms (incl. a
-            ✨ AI "Remap" button) in the effect editor's MIDI pane.
+            AI "Remap" button) in the effect editor's MIDI pane.
 src/wall/   the virtual wall page
 tests/      node:test suites (compiled to CJS, run hermetically under Bazel)
 ```
 
 ## Build / test
+
+See the [iconography guide](../docs/design/iconography.md) for the shared sprite, approved glyphs,
+and the local icon gallery and usage catalog.
 
 ```sh
 bazelisk test //web:unit_tests            # all node test suites

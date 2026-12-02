@@ -465,7 +465,7 @@ export function PerfPanelScreen(router: Router): Screen {
   actions.append(
     Button({
       label: "Calibrate this device",
-      icon: "device",
+      icon: "performance",
       variant: connected ? "primary" : "quiet",
       disabled: !connected,
       onClick: () => router.navigate("/perf/calibrate"),

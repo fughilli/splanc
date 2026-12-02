@@ -141,7 +141,7 @@ export function BridgeLiveScreen(router: Router): Screen {
     // A bridge not on the network yet (or moving to another one) has its own flow (#698).
     const setup = Button({
       label: "Set up a new bridge",
-      icon: "bluetooth",
+      icon: "bridge",
       variant: "quiet",
       block: true,
       onClick: () => router.navigate("/bridge/setup"),
@@ -384,7 +384,7 @@ export function BridgeLiveScreen(router: Router): Screen {
     const cue = (d: 0 | 1) =>
       Button({
         label: `Cue ${d === 0 ? "A" : "B"}`,
-        icon: "effect-to-device",
+        icon: "cue",
         ...(d === 0 ? { variant: "primary" as const } : {}),
         onClick: () => void cueDeck(d, pick.value),
       });

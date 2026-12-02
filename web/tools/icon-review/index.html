@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Splanc icon review</title>
+    <link rel="icon" type="image/svg+xml" href="/icons/app-icon.svg">
+  </head>
+  <body>
+    <header class="masthead">
+      <a class="brand" href="#walkthrough"><img src="/icons/app-icon.svg" alt="">Splanc <span>Icon review</span></a>
+      <nav class="pages" aria-label="Review sections">
+        <a href="#walkthrough">Walkthrough</a>
+        <a href="#system">Icon set</a>
+        <a href="#catalog">Usage catalog</a>
+      </nav>
+    </header>
+    <main>
+      <section data-page="walkthrough" aria-labelledby="walk-title">
+        <header class="page-heading">
+          <h1 id="walk-title">Icons in context</h1>
+          <p>Compare the original icons, the current app icons, and alternatives in the running app.</p>
+        </header>
+        <div class="walk">
+          <nav class="decision-sidebar" aria-labelledby="decisions-title">
+            <h2 id="decisions-title">Design decisions</h2>
+            <ul id="topics"></ul>
+          </nav>
+          <div class="findings">
+            <div id="finding"></div>
+            <div class="step-nav">
+              <button type="button" id="previous">← Previous</button>
+              <button type="button" id="next">Next →</button>
+            </div>
+          </div>
+          <div class="preview">
+            <div class="preview-tools">
+              <label class="field">App screen<select id="scene"></select></label>
+              <button type="button" id="theme" aria-pressed="false">Light theme</button>
+            </div>
+            <div class="preview-tools">
+              <fieldset class="segments" aria-label="Icon treatment">
+                <legend class="sr-only">Icon treatment</legend>
+                <label><input name="stage" type="radio" value="before">Before</label>
+                <label><input name="stage" type="radio" value="current" checked>Current</label>
+                <label><input name="stage" type="radio" value="options">Options</label>
+              </fieldset>
+              <button type="button" id="wide" aria-pressed="false">Wider</button>
+            </div>
+            <div class="screen-frame"><iframe id="screen" title="Interactive Splanc app preview" allow="camera; fullscreen"></iframe></div>
+            <footer class="frame-note"><span id="preview-state" role="status">Loading demo screen…</span><a id="app-link" target="_blank" rel="noopener">Open app ↗</a></footer>
+          </div>
+        </div>
+      </section>
+      <section data-page="system" hidden aria-labelledby="system-title">
+        <header class="page-heading">
+          <h1 id="system-title">The icon set</h1>
+          <p>Tabler outline · 24 × 24 grid · 2-unit stroke · rounded caps and joins</p>
+        </header>
+        <div class="system-intro">
+          <div><h2>Source library</h2><p>Tabler outline covers standard controls and the network, fixture and mixing concepts Splanc needs. Browse its full catalog when the app’s current set lacks a suitable glyph.</p><p class="references"><a href="https://tabler.io/icons" target="_blank" rel="noopener">Browse all Tabler icons ↗</a><a href="https://docs.tabler.io/icons" target="_blank" rel="noopener">Tabler docs ↗</a><a href="/licenses/tabler-icons.txt" target="_blank" rel="noopener">MIT license ↗</a></p></div>
+          <div><h2>How Splanc draws it</h2><p>One inline sprite supplies the tabs, menus, buttons, and empty states. Gamma, world axes and Bluetooth discovery use Splanc drawings on that same grid.</p><p>Review every current app glyph below at toolbar size or enlarged.</p></div>
+        </div>
+        <div class="section-tools">
+          <label class="field">Filter icons<input type="search" id="icon-search" placeholder="Search icon name"></label>
+          <label class="field">Pair size<select id="icon-size"><option value="18">18 px</option><option value="16">16 px</option><option value="24">24 px</option><option value="40">40 px</option></select></label>
+        </div>
+        <div id="icon-grid" class="icon-grid"></div>
+      </section>
+      <section data-page="catalog" hidden aria-labelledby="catalog-title">
+        <header class="page-heading">
+          <h1 id="catalog-title">Usage catalog</h1>
+          <p id="catalog-count"></p>
+        </header>
+        <label class="field catalog-filter">Filter uses<input type="search" id="use-search" placeholder="Try map, cue, sparkles or a filename"></label>
+        <div id="use-list"></div>
+        <h2 class="outside-title">Icons and marks drawn outside the sprite</h2>
+        <div id="outside-list"></div>
+      </section>
+    </main>
+    <script type="module" src="./review.ts"></script>
+  </body>
+</html>

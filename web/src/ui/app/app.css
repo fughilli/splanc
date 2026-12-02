@@ -85,11 +85,6 @@ body.is-locked {
 .tab-icon svg {
   width: 24px;
   height: 24px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* --- outlet + screens --- */
@@ -1033,6 +1028,16 @@ body.is-locked {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.show-cue {
+  flex: none;
+  gap: 2px;
+  font-size: var(--f-caption);
+  font-weight: 600;
+}
+.show-cue svg {
+  width: 16px;
+  height: 16px;
 }
 .show-cue-a {
   color: var(--accent);
@@ -3499,7 +3504,10 @@ input.device-name-input {
   right: 0;
   margin-top: 4px;
   z-index: 61;
-  min-width: 12rem;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(12rem, calc(100vw - 2 * var(--sp-4)));
+  max-width: calc(100vw - 2 * var(--sp-4));
   background: var(--surface-2);
   border: 1px solid var(--border);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
@@ -3525,6 +3533,7 @@ input.device-name-input {
 .appbar-menu-item svg {
   width: 18px;
   height: 18px;
+  flex: none;
 }
 .appbar-menu-divider {
   height: 1px;
