@@ -27,12 +27,12 @@ body.is-locked {
   margin: 0 auto;
 }
 
-[data-ime] .shell:focus-within {
+[data-ime] .shell[data-ime-owner] {
   position: relative;
   top: var(--ime-top);
   height: var(--ime-height);
 }
-[data-ime] .shell:focus-within .tab-bar {
+[data-ime] .shell[data-ime-owner] .tab-bar {
   display: none;
 }
 
@@ -212,6 +212,27 @@ body.is-locked {
 }
 
 /* --- map browser --- */
+.library-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  background: var(--bg);
+  margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+.library-search-label {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: var(--sp-1);
+  color: var(--text);
+  font-size: var(--f-caption);
+  font-weight: 600;
+}
 .maps-search {
   display: flex;
   align-items: center;
@@ -219,8 +240,11 @@ body.is-locked {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-ctrl);
-  padding: 0 var(--sp-2);
-  margin-bottom: var(--sp-3);
+  padding-inline: var(--sp-2);
+}
+.maps-search:focus-within {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
 }
 .maps-search svg {
   width: 20px;
@@ -232,20 +256,52 @@ body.is-locked {
 }
 .maps-search input {
   flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
   background: transparent;
   border: 0;
   color: var(--text);
-  padding: 0.55rem 0;
   font: inherit;
+  font-size: max(16px, 1rem);
+  font-weight: 400;
 }
 .maps-search input:focus {
   outline: none;
 }
+.library-sort {
+  position: relative;
+  flex: 0 0 auto;
+}
+.library-sort svg {
+  position: absolute;
+  right: var(--sp-2);
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateY(-50%) rotate(90deg);
+  pointer-events: none;
+}
 .maps-sort {
-  background: transparent;
-  color: var(--text-dim);
-  border: 0;
+  appearance: none;
+  min-height: calc(2.75rem + 2px);
+  padding-inline: var(--sp-2) calc(var(--sp-4) + var(--sp-2));
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
   font: inherit;
+  font-size: var(--f-caption);
+}
+[data-searching] > .library-overview,
+body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
+  display: none;
+}
+.shell[data-ime-owner] .screen--effects-lib {
+  padding-bottom: var(--sp-4);
+}
+.maps-tags:empty {
+  display: none;
 }
 .maps-tags {
   display: flex;
@@ -813,18 +869,6 @@ body.is-locked {
 }
 
 /* --- effects library (browser) --- */
-/* Toolbar row: the search field flexes to fill; the AI "?" help tip floats at
- * its trailing edge and collapses to nothing once a key is configured. */
-.fxlib-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-3);
-}
-.fxlib-toolbar .maps-search {
-  flex: 1;
-  margin-bottom: 0;
-}
 .fxlib-aihelp {
   flex: 0 0 auto;
 }
@@ -3269,6 +3313,23 @@ input.device-name-input {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+}
+.address-sheet {
+  gap: var(--sp-3);
+}
+.address-sheet .k-field,
+.address-sheet .sheet-input {
+  margin-bottom: 0;
+}
+.wifi-sheet .sheet-input {
+  font-size: max(16px, 1rem);
+}
+.wifi-sheet .sheet-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+.address-sheet .sheet-input[aria-invalid="true"] {
+  border-color: var(--err);
 }
 .wifi-lead {
   color: var(--text-dim);

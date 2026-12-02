@@ -323,7 +323,6 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   }
   sheet.body.append(ssidInput, pass.el, nameInput, status, go, stopBtn, blinkBtn, otherBtn);
   if (opts.error !== undefined) showFailure(opts.error);
-  else ssidInput.focus({ preventScroll: true });
 }
 
 /** Per-device "re-discover over Bluetooth": straight to the BLE picker, then
@@ -509,23 +508,28 @@ export function normalizeDeviceAddress(input: string): string | null {
  * the fixture's own screen, a `<name>.local` hostname). */
 export function openAddressSheet(onDone?: () => void): void {
   const sheet = Sheet("Connect by network address");
-  sheet.body.className = "wifi-sheet";
+  sheet.body.className = "wifi-sheet address-sheet";
   const lead = document.createElement("p");
   lead.className = "wifi-lead";
-  lead.textContent =
-    "For a fixture that is already on your Wi-Fi. Enter its IP address or name, as shown in your " +
-    "router's device list (for example 192.168.1.40 or living-room.local).";
+  lead.textContent = "Use this for a fixture already on your Wi-Fi.";
+  const field = document.createElement("label");
+  field.className = "k-field";
+  const caption = document.createElement("span");
+  caption.className = "k-field-label";
+  caption.textContent = "IP address or hostname";
   const input = document.createElement("input");
   input.className = "sheet-input";
   input.placeholder = "192.168.1.40";
-  input.setAttribute("aria-label", "Fixture address");
   input.setAttribute("autocomplete", "off");
   input.setAttribute("autocapitalize", "off");
   input.setAttribute("autocorrect", "off");
   input.setAttribute("spellcheck", "false");
   input.setAttribute("inputmode", "url");
+  input.enterKeyHint = "go";
+  field.append(caption, input);
   const status = document.createElement("div");
   status.className = "wifi-status metric";
+  status.hidden = true;
   status.setAttribute("role", "status");
   const go = Button({
     label: "Connect",
@@ -536,7 +540,9 @@ export function openAddressSheet(onDone?: () => void): void {
       if (!url) {
         status.textContent = "That doesn't look like an address. Try something like 192.168.1.40.";
         status.classList.add("wifi-status--error");
-        input.focus();
+        status.hidden = false;
+        input.setAttribute("aria-invalid", "true");
+        input.focus({ preventScroll: true });
         return;
       }
       sheet.close();
@@ -549,8 +555,11 @@ export function openAddressSheet(onDone?: () => void): void {
     e.preventDefault();
     go.click();
   });
-  sheet.body.append(lead, input, status, go);
-  input.focus({ preventScroll: true });
+  input.addEventListener("input", () => {
+    status.hidden = true;
+    input.removeAttribute("aria-invalid");
+  });
+  sheet.body.append(lead, field, status, go);
 }
 
 function msg(e: unknown): string {

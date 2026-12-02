@@ -17,6 +17,7 @@ import { appState } from "../app/state";
 import { setTabMenuItems } from "../app/tabMenu";
 import { prefs } from "../../store/prefs";
 import { saveFile } from "../saveFile";
+import { librarySearch } from "./librarySearch";
 import type { Router, Screen } from "../app/router";
 
 type Sort = "updated" | "name" | "leds";
@@ -38,35 +39,19 @@ export function MapBrowserScreen(router: Router): Screen {
     { icon: "triad" as const, label: "Localize room…", onClick: () => router.navigate("/room") },
   ];
 
-  // -- search + sort controls
-  const searchWrap = document.createElement("div");
-  searchWrap.className = "maps-search";
-  searchWrap.appendChild(icon("search"));
-  const searchInput = document.createElement("input");
-  searchInput.type = "search";
-  searchInput.placeholder = "search name / #tag …";
-  searchInput.addEventListener("input", () => {
-    search = searchInput.value;
-    void refresh();
+  const toolbar = librarySearch<Sort>({
+    label: "Search maps",
+    sorts: [["updated", "Recent"], ["name", "Name"], ["leds", "LEDs"]],
+    onSearch: (query) => {
+      search = query;
+      el.toggleAttribute("data-searching", Boolean(query.trim()));
+      void refresh();
+    },
+    onSort: (value) => {
+      sort = value;
+      void refresh();
+    },
   });
-  searchWrap.appendChild(searchInput);
-  const sortSel = document.createElement("select");
-  sortSel.className = "maps-sort";
-  for (const [v, label] of [
-    ["updated", "Recent"],
-    ["name", "Name"],
-    ["leds", "LEDs"],
-  ] as [Sort, string][]) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = label;
-    sortSel.appendChild(o);
-  }
-  sortSel.addEventListener("change", () => {
-    sort = sortSel.value as Sort;
-    void refresh();
-  });
-  searchWrap.appendChild(sortSel);
 
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
@@ -80,7 +65,7 @@ export function MapBrowserScreen(router: Router): Screen {
   // into place. Body-mounted, it's anchored to the viewport from frame one.
   const fab = document.createElement("button");
   fab.type = "button";
-  fab.className = "fab";
+  fab.className = "fab library-fab";
   fab.title = "New map";
   fab.setAttribute("aria-label", "New map");
   fab.appendChild(icon("plus"));
@@ -218,12 +203,17 @@ export function MapBrowserScreen(router: Router): Screen {
   // the map a fixture already holds).
   const deviceCard = DeviceMapCard(router);
   const bridgeNote = BridgeMapNote();
-  el.append(deviceCard.el);
-  if (bridgeNote) el.append(bridgeNote);
-  el.append(searchWrap, tagRow, listEl);
+  const overview = document.createElement("div");
+  overview.className = "library-overview";
+  overview.append(deviceCard.el);
+  if (bridgeNote) overview.append(bridgeNote);
+  el.append(toolbar, overview, tagRow, listEl);
 
+  let refreshVersion = 0;
   async function refresh(): Promise<void> {
+    const version = ++refreshVersion;
     const all = await mapStore.list();
+    if (version !== refreshVersion) return;
     // Tag chips from all maps (not the filtered set) so filtering never hides
     // the very chip that would clear the filter.
     const tagCounts = new Map<string, number>();
@@ -245,6 +235,7 @@ export function MapBrowserScreen(router: Router): Screen {
     }
 
     const rows = await mapStore.list({ search, tags: activeTags, sort });
+    if (version !== refreshVersion) return;
     listEl.innerHTML = "";
     if (rows.length === 0) {
       listEl.append(

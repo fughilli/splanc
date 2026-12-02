@@ -7,6 +7,7 @@
 
 import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
+import { wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
 
 export { icon, installIconSprite, type IconName } from "./icons";
@@ -363,23 +364,67 @@ export interface SheetHandle {
   close: () => void;
 }
 
+let sheetTitleId = 0;
+
 /** Open a bottom sheet. Returns a handle whose `body` you populate; the sheet
  * animates in immediately and closes on scrim tap / the ✕ button / handle. */
 export function Sheet(title: string, opts: { onClose?: () => void } = {}): SheetHandle {
+  const layer = document.createElement("div");
+  layer.className = "k-sheet-layer";
   const scrim = document.createElement("div");
   scrim.className = "k-sheet-scrim";
   const sheet = document.createElement("div");
   sheet.className = "k-sheet";
+  sheet.tabIndex = -1;
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-modal", "true");
   const head = document.createElement("div");
   head.className = "k-sheet-head";
   const h = document.createElement("h2");
   h.textContent = title;
+  h.id = `k-sheet-title-${++sheetTitleId}`;
+  sheet.setAttribute("aria-labelledby", h.id);
   const x = IconButton("close", { title: "Close", onClick: () => close() });
   head.append(h, x);
   const body = document.createElement("div");
   sheet.append(head, body);
-  document.body.append(scrim, sheet);
+  layer.append(scrim, sheet);
+  document.body.append(layer);
+  const previous = document.activeElement;
+  if (previous instanceof HTMLElement && previous.closest(".k-sheet-layer")) {
+    sheet.focus({ preventScroll: true });
+  }
+
+  // Docking only changes the available space. Reveal the focused control
+  // inside this sheet if that space actually clips it.
+  const revealField = (): void => {
+    const field = document.activeElement;
+    if (!layer.hasAttribute("data-ime-owner") || !field?.matches("input, textarea, [contenteditable]") ||
+        !body.contains(field) || sheet.scrollHeight <= sheet.clientHeight) return;
+    const fieldRect = field.getBoundingClientRect();
+    const top = head.getBoundingClientRect().bottom + 8;
+    const bottom = sheet.getBoundingClientRect().bottom - 8;
+    if (fieldRect.top < top) sheet.scrollTop += fieldRect.top - top;
+    else if (fieldRect.bottom > bottom) sheet.scrollTop += Math.min(fieldRect.bottom - bottom, fieldRect.top - top);
+  };
+  if (typeof CSS !== "undefined" && CSS.supports("-webkit-touch-callout", "none")) {
+    // Safari's default focus can pan the document before it reports the new
+    // viewport. Keep native taps on an already-focused field for caret edits.
+    sheet.addEventListener("mousedown", (event) => {
+      const field = event.target;
+      if (event.button === 0 && field instanceof HTMLElement &&
+          field !== document.activeElement && wantsKeyboard(field)) {
+        event.preventDefault();
+        field.focus({ preventScroll: true });
+      }
+    });
+  }
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(revealField);
+  observer?.observe(sheet);
+  sheet.addEventListener("focusin", () => requestAnimationFrame(revealField));
+
   requestAnimationFrame(() => {
+    if (closed) return;
     scrim.classList.add("k-sheet--in");
     sheet.classList.add("k-sheet--in");
   });
@@ -389,13 +434,12 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
     closed = true;
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && sheet.contains(focused)) focused.blur();
+    layer.classList.add("k-sheet-layer--closing");
+    observer?.disconnect();
     opts.onClose?.();
     scrim.classList.remove("k-sheet--in");
     sheet.classList.remove("k-sheet--in");
-    setTimeout(() => {
-      scrim.remove();
-      sheet.remove();
-    }, 320);
+    setTimeout(() => layer.remove(), 320);
   }
   scrim.addEventListener("click", () => close());
   return { body, close };
