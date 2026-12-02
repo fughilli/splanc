@@ -287,44 +287,94 @@ test("skipping the tutorial removes its whole overlay and remembers the choice [
 
 // -- startup splash --------------------------------------------------------------------
 
-/** The fake DOM has no HTML parser: hand the splash its logo as one parsed <svg>. */
-function withTemplateParsing<T>(fn: () => T): T {
-  const d = dom.document;
-  const realCreate = d.createElement.bind(d);
-  d.createElement = (tag: string) => {
-    const el = realCreate(tag);
-    if (tag === "template") {
-      const frag = d.createDocumentFragment();
-      frag.appendChild(d.createElementNS("http://www.w3.org/2000/svg", "svg"));
-      Object.defineProperty(el, "content", { value: frag });
-    }
-    return el;
-  };
-  try {
-    return fn();
-  } finally {
-    Reflect.deleteProperty(d, "createElement");
-  }
-}
+// Short vector fixtures. The app entry supplies the approved shared samples.
+const splashSamples = Array.from({ length: 19 }, (_, i) => ({
+  time: (i * 1001) / 60_000,
+  markup: `<path d="M0 0 H${i} V1 Z"/>`,
+}));
 
-test("the startup splash fades out on its own and can be switched off [rr:PR-5]", () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
+test("the startup splash hands off to the app automatically and respects startup preferences [rr:PR-5]", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(performance, "now", () => 0);
   resetAppearance();
-  const splash = (): FakeElement | null => body().querySelector(".splash");
+  const splash = () => body().querySelector(".splash");
+
   try {
-    withTemplateParsing(() => maybeShowSplash());
-    assert.ok(splash(), "shown at launch");
-    assert.equal(splash()!.getAttribute("role"), "presentation");
-    mock.timers.tick(1400);
-    assert.ok(splash()!.classList.contains("splash--out"), "fades without any user action");
-    mock.timers.tick(420);
-    assert.ok(splash() === null, "then removes itself");
-    updateAppearance({ splash: false }); // Appearance ▸ Startup ▸ Off
-    withTemplateParsing(() => maybeShowSplash());
-    assert.ok(splash() === null, "switched off: never shown");
+    maybeShowSplash(splashSamples);
+    const overlay = splash()!;
+    assert.ok(overlay, "shown at launch");
+    assert.equal(overlay.getAttribute("aria-hidden"), "true");
+    const art = overlay.querySelector(".splash-art")!;
+    assert.equal(art.querySelector(".splash-wordmark")!.textContent, "SPLANC");
+    const badge = art.querySelector(".splash-badge")!;
+    const drop = art.querySelector(".splash-drop")!;
+    const startX = Number(drop.getAttribute("cx"));
+    const startY = Number(drop.getAttribute("cy"));
+    assert.equal(badge.getAttribute("width"), null, "only the outlined drop is visible during entry");
+    dom.flushAnimationFrames(100);
+    assert.ok(Number(drop.getAttribute("cx")) < startX && Number(drop.getAttribute("cy")) > startY, "falls down and left");
+
+    dom.flushAnimationFrames(215);
+    assert.ok(Number(badge.getAttribute("width")) > 0, "the filled badge forms on impact");
+    assert.equal(art.querySelector(".splash-ink")!.innerHTML, splashSamples[8]!.markup, "the splash forms with the badge");
+    dom.flushAnimationFrames(400);
+    assert.equal(badge.getAttribute("width"), "62");
+    assert.equal(art.querySelector(".splash-ink")!.innerHTML, splashSamples[18]!.markup);
+
+    t.mock.timers.tick(1300);
+    assert.ok(overlay.classList.contains("splash--out"), "starts the exit without user action");
+    fire(art, "animationend");
+    assert.equal(splash(), overlay, "the artwork ending leaves the backdrop in place");
+    fire(overlay, "animationend");
+    assert.equal(splash(), null, "the overlay is removed after the backdrop fades");
+
+    updateAppearance({ splash: false });
+    maybeShowSplash(splashSamples);
+    assert.equal(splash(), null, "switched off");
+    updateAppearance({ splash: true });
+    dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
+    maybeShowSplash(splashSamples);
+    assert.equal(splash(), null, "skipped for reduced motion");
   } finally {
     splash()?.remove();
+    dom.window.mediaMatcher = () => false;
     resetAppearance();
-    mock.timers.reset();
+  }
+});
+
+test("installed launches skip the web splash even when the saved setting is on [rr:PR-5]", () => {
+  resetAppearance();
+  const savedSearch = location.search;
+  const env = globalThis as { Capacitor?: { isNativePlatform(): boolean; getPlatform(): string } };
+  const savedCapacitor = env.Capacitor;
+  const checkSkipped = (label: string): void => {
+    maybeShowSplash(splashSamples);
+    assert.equal(body().querySelector(".splash"), null, label);
+  };
+
+  try {
+    for (const platform of ["ios", "android"]) {
+      env.Capacitor = { isNativePlatform: () => true, getPlatform: () => platform };
+      checkSkipped(`Capacitor on ${platform}`);
+    }
+    delete env.Capacitor;
+
+    for (const mode of ["standalone", "minimal-ui", "fullscreen"]) {
+      dom.window.mediaMatcher = (query) => query === `(display-mode: ${mode})`;
+      checkSkipped(`installed in ${mode} mode`);
+    }
+    dom.window.mediaMatcher = () => false;
+
+    location.search = "?source=pwa";
+    checkSkipped("PWA launch URL even when the browser falls back to a tab");
+    location.search = "?source=twa";
+    checkSkipped("Play wrapper explicitly supplied its launch source");
+  } finally {
+    body().querySelector(".splash")?.remove();
+    if (savedCapacitor) env.Capacitor = savedCapacitor;
+    else delete env.Capacitor;
+    dom.window.mediaMatcher = () => false;
+    location.search = savedSearch;
+    resetAppearance();
   }
 });

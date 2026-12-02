@@ -13,6 +13,7 @@
 
 import { Card, Slider, Button, IconButton, confirmDialog, icon, toast } from "../kit";
 import type { Router, Screen } from "../app/router";
+import { usesPlatformLaunchScreen } from "../app/pwa";
 import {
   getAppearance,
   updateAppearance,
@@ -126,7 +127,9 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     if (tab === "debugging" && !debugSettingsEnabled()) tab = "behavior";
     let panels: HTMLElement[];
     if (tab === "appearance") {
-      panels = [themeGroup(), typeGroup(), viewGroup(), startupGroup(), experimentalGroup(), appearanceResetRow()];
+      panels = [themeGroup(), typeGroup(), viewGroup()];
+      if (!usesPlatformLaunchScreen()) panels.push(startupGroup());
+      panels.push(experimentalGroup(), appearanceResetRow());
     } else if (tab === "ai") {
       panels = [aiPanel()];
     } else if (tab === "debugging") {
@@ -203,7 +206,7 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     g.append(
       row(
         "Splash screen",
-        "Show the Splanc splash each time the app launches.",
+        "Play the animated Splanc intro when the app opens in a browser.",
         segmented<"on" | "off">(
           [
             ["off", "Off"],
