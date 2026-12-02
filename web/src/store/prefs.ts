@@ -22,6 +22,8 @@ const EXPOSURE_CEILING_KEY = "ledmapper.manualExposureCeilingMs";
 
 /** Set once the user dismisses the Effects-tab AI-generation hint. */
 const AI_HINT_KEY = "ledmapper.aiHintDismissed";
+/** Set when the user continues from setup, including when they work offline. */
+const ONBOARDING_COMPLETED_KEY = "ledmapper.onboardingCompleted";
 /** Whether diffuse/strided capture mode is enabled by default. Toggled inline on
  * the capture screen; persisted so re-mapping a diffused fixture never requires
  * re-typing the ?diffuse=1 URL param (which remains an override). */
@@ -106,6 +108,12 @@ function writeJson(key: string, value: unknown): void {
 }
 
 export const prefs = {
+  hasCompletedOnboarding(): boolean {
+    return readJson<boolean>(ONBOARDING_COMPLETED_KEY, false) === true;
+  },
+  completeOnboarding(): void {
+    writeJson(ONBOARDING_COMPLETED_KEY, true);
+  },
   getWifi(): WifiCreds {
     return readJson<WifiCreds>(WIFI_CACHE_KEY, { ssid: "", password: "" });
   },

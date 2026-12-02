@@ -225,7 +225,7 @@ export class Shell {
       const id = btn.dataset["tab"];
       const active =
         (id === "maps" && (path.startsWith("/maps") || path.startsWith("/map"))) ||
-        (id === "effects" && path.startsWith("/effects"));
+        (id === "effects" && (path === "/" || path.startsWith("/effects")));
       btn.classList.toggle("tab--active", active);
     }
   }
