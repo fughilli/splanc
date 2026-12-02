@@ -19,7 +19,7 @@
     "mitigations": 12,
     "mitigations_verified": 3,
     "test_cases": 3978,
-    "gaps": 42
+    "gaps": 43
   },
   "levels": [
     {
@@ -7814,6 +7814,12 @@
       "kind": "no-implementation",
       "entity": "PR-42",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/phone:ios_journeys",
+      "message": "//pi/hitl/phone:ios_journeys pi/hitl/phone/ios_journeys error and traces to no requirement",
       "route": "autonomous"
     },
     {
