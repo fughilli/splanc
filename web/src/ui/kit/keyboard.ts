@@ -6,7 +6,7 @@ export function isImeComposing(event: KeyboardEvent): boolean {
 
 const textInputTypes = new Set(["text", "search", "url", "tel", "email", "password", "number"]);
 
-function wantsKeyboard(element: Element | null): boolean {
+export function wantsKeyboard(element: Element | null): boolean {
   if (!(element instanceof HTMLElement) || element.inputMode === "none") return false;
   if (element instanceof HTMLInputElement) {
     return textInputTypes.has(element.type) && !element.readOnly && !element.disabled;
@@ -23,14 +23,28 @@ export function initKeyboardViewport(): void {
   const root = document.documentElement;
   let frame = 0;
   let open = false;
+  let owner: Element | null = null;
 
   const update = (): void => {
     frame = 0;
-    const covered = window.innerHeight - viewport.height;
     // Require an edit to enter keyboard mode, ignore pinch zoom, and allow the
     // viewport to finish recovering after focus leaves or a sheet closes.
-    const next = viewport.scale === 1 && covered >= 48 &&
-      (open || wantsKeyboard(document.activeElement));
+    const focused = document.activeElement;
+    const editable = wantsKeyboard(focused);
+    const focusOwner = focused?.closest(".k-sheet-layer, .shell") ?? null;
+    // Safari can report an innerHeight already reduced by the keyboard after
+    // panning. Fixed sheets are still laid out against the root client height.
+    const sheet = (editable ? focusOwner : owner)?.classList.contains("k-sheet-layer");
+    const height = sheet ? root.clientHeight : window.innerHeight;
+    const covered = height - viewport.height;
+    const next = viewport.scale === 1 && covered >= 48 && (open || editable);
+    // Keep the same surface docked until the keyboard has finished closing.
+    const nextOwner = next ? (editable ? focusOwner : owner) : null;
+    if (nextOwner !== owner) {
+      owner?.removeAttribute("data-ime-owner");
+      owner = nextOwner;
+      owner?.setAttribute("data-ime-owner", "");
+    }
     if (next) {
       const top = Math.max(0, viewport.offsetTop);
       root.style.setProperty("--ime-top", `${top}px`);

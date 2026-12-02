@@ -30,6 +30,7 @@ import { nowPlaying } from "../../store/nowPlaying";
 import { openEffectTune } from "./effectTune";
 import { openDeviceSheet } from "./deviceSheet";
 import { installEffectsHomeStyles } from "./effectsHome.css";
+import { librarySearch } from "./librarySearch";
 import type { Router, Screen } from "../app/router";
 
 type Sort = "updated" | "name";
@@ -44,7 +45,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
 
   // -- fixture card: what the app is connected to + the one next step --------
   const card = document.createElement("section");
-  card.className = "fxhome-card";
+  card.className = "fxhome-card library-overview";
   function renderCard(): void {
     const devId = deviceStore.activeId();
     const playingId = appState.client?.isConnected ? nowPlaying.get(devId) : null;
@@ -100,34 +101,19 @@ export function EffectsBrowserScreen(router: Router): Screen {
   // row scrolls into view, one render at a time (FUG-80).
   const tiles = new EffectPreviewTiles();
 
-  // -- search + sort --------------------------------------------------------
-  const searchWrap = document.createElement("div");
-  searchWrap.className = "maps-search";
-  searchWrap.appendChild(icon("search"));
-  const searchInput = document.createElement("input");
-  searchInput.type = "search";
-  searchInput.placeholder = "search name / #tag …";
-  searchInput.addEventListener("input", () => {
-    search = searchInput.value;
-    void refresh();
+  const toolbar = librarySearch<Sort>({
+    label: "Search effects",
+    sorts: [["updated", "Recent"], ["name", "Name"]],
+    onSearch: (query) => {
+      search = query;
+      el.toggleAttribute("data-searching", Boolean(query.trim()));
+      void refresh();
+    },
+    onSort: (value) => {
+      sort = value;
+      void refresh();
+    },
   });
-  searchWrap.appendChild(searchInput);
-  const sortSel = document.createElement("select");
-  sortSel.className = "maps-sort";
-  for (const [v, label] of [
-    ["updated", "Recent"],
-    ["name", "Name"],
-  ] as [Sort, string][]) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = label;
-    sortSel.appendChild(o);
-  }
-  sortSel.addEventListener("change", () => {
-    sort = sortSel.value as Sort;
-    void refresh();
-  });
-  searchWrap.appendChild(sortSel);
 
   // -- AI key affordance: a compact floating "?" help tip, shown ONLY until a
   // key is configured. Once a key is saved, AI generation just works, so the
@@ -170,9 +156,6 @@ export function EffectsBrowserScreen(router: Router): Screen {
   }
   renderAiHelp();
 
-  // Toolbar row: the search field takes the space; the "?" tip floats at its end.
-  const toolbar = document.createElement("div");
-  toolbar.className = "fxlib-toolbar";
   // Show Mode (cue + crossfade) lives in the app-bar ⋯ menu as a tab-context
   // action. (The "Connect debug server" affordance moved to Settings ▸ Debugging.)
   const tabMenuItems = [
@@ -182,7 +165,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
       onClick: () => router.navigate("/show"),
     },
   ];
-  toolbar.append(searchWrap, aiHelp);
+  toolbar.append(aiHelp);
 
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
@@ -193,7 +176,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
   // -- FAB (body-mounted, exactly like the map browser) ---------------------
   const fab = document.createElement("button");
   fab.type = "button";
-  fab.className = "fab";
+  fab.className = "fab library-fab";
   fab.title = "New effect";
   fab.setAttribute("aria-label", "New effect");
   fab.appendChild(icon("plus"));
@@ -204,15 +187,18 @@ export function EffectsBrowserScreen(router: Router): Screen {
     router.navigate(`/effects/edit/${id}`);
   }
 
-  el.append(card, toolbar, tagRow, listEl);
+  el.append(toolbar, card, tagRow, listEl);
 
+  let refreshVersion = 0;
   async function refresh(): Promise<void> {
+    const version = ++refreshVersion;
     // Which effects live on the connected device (drives the badge + section).
     const devId = appState.client?.isConnected ? deviceStore.activeId() : null;
     onDeviceIds = new Set(devId ? deviceEffects.list(devId) : []);
     deviceName = appState.client?.welcome?.deviceName || deviceStore.active()?.label || "";
 
     const all = await effectStore.list();
+    if (version !== refreshVersion) return;
     namesById = new Map(all.map((e) => [e.id, e.name]));
     renderCard();
     // Chips only for the user's own tags (plus any filter already on): the
@@ -234,6 +220,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
     }
 
     const rows = await effectStore.list({ search, tags: activeTags, sort });
+    if (version !== refreshVersion) return;
     // Rebuilding the list: drop the old tiles' observers/URLs before re-observing.
     tiles.reset();
     listEl.replaceChildren();

@@ -491,52 +491,88 @@ a {
 }
 
 /* --- bottom sheet (§2.6) --------------------------------------------- */
+html:has(.k-sheet-layer),
+body:has(.k-sheet-layer) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.k-sheet-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 300;
+}
+.k-sheet-layer:has(~ .k-sheet-layer) {
+  visibility: hidden;
+}
+.k-sheet-layer[data-ime-owner] {
+  top: var(--ime-top);
+  bottom: var(--ime-bottom);
+}
 .k-sheet-scrim {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
   opacity: 0;
   transition: opacity var(--motion-sheet) var(--ease);
-  z-index: 300;
+  pointer-events: auto;
+  touch-action: none;
 }
-.k-sheet-scrim.k-sheet--in {
+.k-sheet-scrim.k-sheet--in,
+.k-sheet-layer:not(.k-sheet-layer--closing) ~ .k-sheet-layer--closing > .k-sheet-scrim {
   opacity: 1;
 }
 .k-sheet {
-  position: fixed;
+  position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  max-height: 85vh;
+  max-height: min(85vh, calc(100% - max(8px, env(safe-area-inset-top, 0px))));
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border-top-left-radius: var(--r-card);
   border-top-right-radius: var(--r-card);
   border-top: 1px solid var(--border);
-  padding: var(--sp-4);
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
+  padding: 0 var(--sp-4) calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
   transform: translateY(100%);
   transition: transform var(--motion-sheet) var(--ease);
-  z-index: 301;
+  pointer-events: auto;
+}
+.k-sheet:focus {
+  outline: none;
 }
 .k-sheet.k-sheet--in {
   transform: none;
 }
-/* Fit the front sheet to the visible area. The parent resumes when it closes. */
-[data-ime] .k-sheet:has(~ .k-sheet.k-sheet--in:focus-within) {
-  visibility: hidden;
+.k-sheet-layer--closing > .k-sheet {
+  pointer-events: none;
 }
-[data-ime] .k-sheet.k-sheet--in:focus-within:not(:has(~ .k-sheet.k-sheet--in)) {
-  bottom: var(--ime-bottom);
-  max-height: var(--ime-height);
+.k-sheet-layer[data-ime-owner] > .k-sheet {
   padding-bottom: var(--sp-4);
-  overscroll-behavior: contain;
+}
+@media (width < 720px) {
+  /* Continue the panel behind translucent keyboard accessory controls. */
+  .k-sheet-layer[data-ime-owner]:not(.k-sheet-layer--closing)::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    height: var(--ime-bottom);
+    background: var(--surface);
+  }
 }
 .k-sheet-head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--sp-3);
+  gap: var(--sp-2);
+  margin-inline: calc(-1 * var(--sp-4));
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  background: var(--surface);
 }
 .k-sheet-head h2 {
   margin: 0;
