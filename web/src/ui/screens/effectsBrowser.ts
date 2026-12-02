@@ -476,7 +476,7 @@ function editText(title: string, value: string, save: (v: string) => Promise<voi
     },
   });
   sheet.body.append(input, btn);
-  input.focus();
+  input.focus({ preventScroll: true });
 }
 
 function shortDate(iso: string): string {

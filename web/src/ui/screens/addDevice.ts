@@ -15,6 +15,7 @@
  */
 
 import { Button, PasswordReveal, Sheet, confirmDialog, toast } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import {
   ImprovError,
   bridgeHostFromRedirect,
@@ -322,7 +323,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   }
   sheet.body.append(ssidInput, pass.el, nameInput, status, go, stopBtn, blinkBtn, otherBtn);
   if (opts.error !== undefined) showFailure(opts.error);
-  else ssidInput.focus();
+  else ssidInput.focus({ preventScroll: true });
 }
 
 /** Per-device "re-discover over Bluetooth": straight to the BLE picker, then
@@ -544,10 +545,12 @@ export function openAddressSheet(onDone?: () => void): void {
     },
   });
   input.addEventListener("keydown", (e) => {
-    if ((e as KeyboardEvent).key === "Enter") go.click();
+    if (e.key !== "Enter" || isImeComposing(e)) return;
+    e.preventDefault();
+    go.click();
   });
   sheet.body.append(lead, input, status, go);
-  input.focus();
+  input.focus({ preventScroll: true });
 }
 
 function msg(e: unknown): string {

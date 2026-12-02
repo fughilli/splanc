@@ -522,6 +522,16 @@ a {
 .k-sheet.k-sheet--in {
   transform: none;
 }
+/* Fit the front sheet to the visible area. The parent resumes when it closes. */
+[data-ime] .k-sheet:has(~ .k-sheet.k-sheet--in:focus-within) {
+  visibility: hidden;
+}
+[data-ime] .k-sheet.k-sheet--in:focus-within:not(:has(~ .k-sheet.k-sheet--in)) {
+  bottom: var(--ime-bottom);
+  max-height: var(--ime-height);
+  padding-bottom: var(--sp-4);
+  overscroll-behavior: contain;
+}
 .k-sheet-head {
   display: flex;
   align-items: center;

@@ -67,6 +67,7 @@ import { installShakeToEnter } from "../acid/shake";
 import { shakeConfirmLine, SHAKE_CONFIRM_LINES } from "../acid/narrate";
 import { confirmDialog, toast } from "../kit";
 import { initAppearance } from "../../store/appearance";
+import { initKeyboardViewport } from "../kit/keyboard";
 import { maybeShowSplash } from "./splash";
 import { maybeShowFirstRunHint } from "../guide/tour";
 import { initWhatsNew } from "../whatsnew/whatsNew";
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
   // Apply the saved appearance (theme / fonts / scale) before the shell mounts
   // so there's no flash of the default palette.
   initAppearance();
+  initKeyboardViewport();
 
   // Halloween play mode (`#/play?f=…` from a QR code): a visitor goes straight to
   // the effects — no splash, no onboarding, no tour hint.
