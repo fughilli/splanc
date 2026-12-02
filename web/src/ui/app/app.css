@@ -79,10 +79,6 @@ body.is-locked {
 .app-bar .k-pill {
   min-width: 0;
   max-width: 42%;
-  min-height: 2.75rem;
-  background: transparent;
-  border-color: transparent;
-  color: var(--text-dim);
 }
 .app-bar .k-pill-dot {
   flex-shrink: 0;
