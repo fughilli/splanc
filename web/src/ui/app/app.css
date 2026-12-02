@@ -2,10 +2,10 @@
 
 #app {
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
-/* While the editor is mounted the document scroll is frozen so the soft
- * keyboard overlays (position:fixed root) instead of reflowing the whole app. */
+/* While the editor is mounted only its individual panes scroll. */
 html.is-locked,
 body.is-locked {
   overflow: hidden;
@@ -25,6 +25,15 @@ body.is-locked {
      content grids inside are responsive and pick up the extra columns. */
   width: 100%;
   margin: 0 auto;
+}
+
+[data-ime] .shell:focus-within {
+  position: relative;
+  top: var(--ime-top);
+  height: var(--ime-height);
+}
+[data-ime] .shell:focus-within .tab-bar {
+  display: none;
 }
 
 /* Capture is full-bleed; drop the centered column + chrome. */
@@ -1139,9 +1148,7 @@ body.is-locked {
 }
 
 /* --- effect editor (in-shell) --- */
-/* The editor is a full-viewport workspace: it is PINNED to the layout viewport
- * (fixed; inset:0) so nothing outside it scrolls and the soft keyboard overlays
- * instead of reflowing the app. Only individual pane bodies scroll internally.
+/* The editor is pinned to the viewport. Only individual pane bodies scroll.
  * No page padding — panes butt flush to the viewport edges. */
 .screen--fxedit {
   /* Height of the top drawer bar; also the workspace's top inset while the
@@ -1156,6 +1163,10 @@ body.is-locked {
   background: var(--bg);
   animation: none;
   z-index: 40;
+}
+[data-ime] .screen--fxedit:focus-within {
+  top: var(--ime-top);
+  bottom: var(--ime-bottom);
 }
 .screen--fxedit .fxlayout {
   position: absolute;

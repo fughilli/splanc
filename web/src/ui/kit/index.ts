@@ -387,6 +387,8 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
   function close(): void {
     if (closed) return;
     closed = true;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && sheet.contains(focused)) focused.blur();
     opts.onClose?.();
     scrim.classList.remove("k-sheet--in");
     sheet.classList.remove("k-sheet--in");
