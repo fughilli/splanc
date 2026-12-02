@@ -509,6 +509,13 @@ body:has(.k-sheet-layer) {
   top: var(--ime-top);
   bottom: var(--ime-bottom);
 }
+/* Apply a growing keyboard inset immediately to keep controls above it.
+   Once the keyboard clears, the sheet can ease into the space it released. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-ime]) .k-sheet-layer:not(.k-sheet-layer--closing) {
+    transition: bottom 160ms ease-out;
+  }
+}
 .k-sheet-scrim {
   position: fixed;
   inset: 0;
