@@ -60,7 +60,7 @@ const CSS = `
 }
 .screen--acid[data-ime-owner] .acid-fallback {
   position: sticky;
-  bottom: 0;
+  bottom: var(--sp-3);
   flex: none;
 }
 
