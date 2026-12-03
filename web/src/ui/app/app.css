@@ -172,10 +172,12 @@ body.is-locked {
 .app-bar-status span:last-child {
   display: none;
 }
-.device-sheet-status {
+.connection-sheet-status {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
   margin: 0 0 var(--sp-3);
-  color: var(--text-dim);
-  font-size: var(--f-caption);
+  overflow-wrap: anywhere;
 }
 
 /* --- main navigation --- */

@@ -209,8 +209,8 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       },
       {
         body: [
-          "Once linked, the connection status shows in the app-bar pill at the top of " +
-            "the app's main screens. Tap it to open the Devices sheet.",
+          "The dot in the header shows the connection state. Tap it to open the Connection sheet " +
+            "and see the current status, connect a fixture, or flash a new device.",
         ],
       },
       {
@@ -687,8 +687,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     sections: [
       {
         body: [
-          "The Devices tab lists your controllers and shows which ones are reachable. " +
-            "Tap the connection status in the header to open the Devices sheet from another screen.",
+          "Open the Devices tab to see your controllers and check which ones are reachable.",
         ],
       },
       {

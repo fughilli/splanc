@@ -81,7 +81,7 @@ The bottom bar is the whole app in miniature:
 
 - **Maps** — your library of captured fixtures and the 3D mapping workspace.
 - **Effects** — the effect library and the in-app shader editor.
-- **Device** — connect to, name, flash, and tune the physical controllers.
+- **Devices** — connect to, name, flash, and tune the physical controllers.
 
 ## Maps
 
@@ -100,8 +100,8 @@ installations.
 - Tap a map to open its **mapping workspace** (the 3D solve + topology tools).
 - The **+ New** button starts a fresh camera capture.
 - A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.
-- The tab's ⋯ menu **imports and exports** the whole library as a bundle, so you can move maps
-  between phones or back them up.
+- The app menu **imports and exports** the whole library as a bundle, so you can move maps between
+  phones or back them up.
 
 #### The map on your connected device
 
@@ -115,7 +115,8 @@ still has its map. Use this card to copy it here.
 - **Not on this phone**: **Save to this phone** copies the map into the library and opens it.
   **Preview** loads it without saving, so you can look at it in 3D or export it first.
 - **Calibrate IMU** appears when the device's motion sensor is running. It copies the map first if
-  needed, then opens the calibration. It's also in the device's detail sheet (Device tab ▸ ⋯).
+  needed, then opens the calibration. It's also in the device's detail sheet (Devices ▸ the
+  fixture's ⋯ menu).
 - **No map on this device yet**: map the fixture with **+**, or open a map and **Push** it.
 - Large maps show a short summary first. The whole map is only downloaded when you save or preview
   it.
@@ -252,7 +253,6 @@ new effect.
   they're heavy on mobile).
 - **AI key** — a discoverable affordance to bring your own API key for the editor's AI assistant
   (optional; see the effect editor).
-- The tab's ⋯ menu can **send the whole library to a debug server**.
 
 ### The effect editor
 
@@ -295,9 +295,9 @@ _Cue effects onto two decks, crossfade live, and browse with a MIDI encoder._
 
 ![Show Mode & the mixing deck — Splanc app screen](user-guide/img/show-mode.png)
 
-Show Mode (**Effects ▸ ⋯ ▸ Show mode**) is the live mixing deck: cue an effect onto Deck A or Deck B
-and crossfade between them on the device, which runs both at once and blends their output per LED.
-Each deck carries its effect's keypoint pads and morph fader.
+Show Mode (**Effects ▸ Menu ▸ Show mode**) is the live mixing deck: cue an effect onto Deck A or
+Deck B and crossfade between them on the device, which runs both at once and blends their output per
+LED. Each deck carries its effect's keypoint pads and morph fader.
 
 The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without
 moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight;
@@ -361,11 +361,11 @@ address.
 - **Manual address** — type a device's LAN address directly if you already know it.
 - **Flash a blank board** — commission a brand-new board over USB (see Flashing firmware), then
   provision it.
-- **Skip / go offline** — explore maps and effects with no hardware; connect later from the Device
+- **Skip / go offline** — explore maps and effects with no hardware; connect later from the Devices
   tab.
 
-Once linked, the connection status shows in the app-bar pill at the top of every screen. Tap it (or
-the Device tab) any time to reopen the device sheet.
+The dot in the header shows the connection state. Tap it to open the Connection sheet and see the
+current status, connect a fixture, or flash a new device.
 
 #### The device's security certificate
 
@@ -383,9 +383,7 @@ _Connect, rename, re-discover, and forget the controllers you know._
 
 ![Managing devices — Splanc app screen](user-guide/img/device-management.png)
 
-The device sheet — reachable from the app-bar pill and the Device tab on every screen — lists the
-controllers you've added, each with a live reachability indicator probed over the same WebSocket the
-app uses.
+Open the Devices tab to see your controllers and check which ones are reachable.
 
 #### Per-device actions
 
@@ -470,7 +468,7 @@ _Watch the live frame budget and calibrate a device's cost model._
 
 ![Performance & calibration — Splanc app screen](user-guide/img/performance.png)
 
-Effects have to fit inside the device's per-frame time budget. The Performance panel (from the ⋯
+Effects have to fit inside the device's per-frame time budget. The Performance panel (from the app
 menu) shows the running effect's frame budget live when a device is connected: a
 frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a headroom gauge.
 
@@ -588,5 +586,5 @@ The interactive tutorial you can launch in the app is dismissible — once you s
 won't nag you again. You can restart it any time from **Settings ▸ Help & tutorial**, which also
 links back to this documentation.
 
-The **About** page (⋯ menu) describes the project, states the license and copyright, links to the
-source, and lists the open-source components the app ships.
+The **About** page (from the app menu) describes the project, states the license and copyright,
+links to the source, and lists the open-source components the app ships.

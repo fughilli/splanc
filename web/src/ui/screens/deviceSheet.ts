@@ -1,7 +1,7 @@
 /**
- * Device sheet (design doc §6.2 / §7.4) — a bottom sheet reachable everywhere
- * from the app-bar status dot. Lists known devices by
- * their display name, shows reachability (probed over the wss the app already
+ * Connection sheet, Devices library, and device details (design doc §6.2 / §7.4).
+ * The header opens the current connection and its setup actions. The device list shows
+ * known devices by name, shows reachability (probed over the wss the app already
  * uses — a device answers `welcome` with its MAC + name), and lets the user
  * connect, re-discover over Bluetooth when unreachable, rename, and forget.
  *
@@ -34,7 +34,7 @@
  */
 
 import { firmwareCardFields, type FirmwareCardFields } from "../../buildInfo";
-import { ActionGrid, Button, EmptyState, IconButton, Sheet, icon, toast } from "../kit";
+import { ActionGrid, Button, EmptyState, IconButton, Sheet, icon, toast, type SheetHandle } from "../kit";
 import { isImeComposing } from "../kit/keyboard";
 import { ClockSection } from "./clockSection";
 import { deviceHasWallClock } from "../../net/wallClock";
@@ -79,29 +79,47 @@ let openHandle: { close: () => void } | null = null;
 // synced to a global clock via the --conn-phase delay to avoid restarting.
 const CONN_ANIM_MS = 1200;
 
-export function openDeviceSheet(): void {
+function showDeviceSheet(title: string, mount: (sheet: SheetHandle) => () => void): void {
   if (openHandle) return; // already open — don't stack
-  const status = document.createElement("p");
-  status.className = "device-sheet-status";
-  status.setAttribute("role", "status");
-  const syncStatus = (): void => {
-    const text = appState.status.text;
-    const label = `Connection: ${text}`;
-    if (status.textContent !== label) status.textContent = label;
-  };
-  syncStatus();
-  const stopStatus = appState.subscribe(syncStatus);
-  const sheet = Sheet("Devices", {
+  const sheet = Sheet(title, {
     onClose: () => {
-      stopStatus();
-      list.dispose();
+      dispose();
       openHandle = null;
     },
   });
   openHandle = sheet;
-  const rows = document.createElement("div");
-  sheet.body.append(status, rows);
-  const list = mountDeviceList(rows, sheet.close);
+  const dispose = mount(sheet);
+}
+
+export function openDeviceSheet(): void {
+  showDeviceSheet("Devices", (sheet) => mountDeviceList(sheet.body, sheet.close).dispose);
+}
+
+export function openConnectionSheet(): void {
+  showDeviceSheet("Connection", (sheet) => {
+    const summary = document.createElement("p");
+    summary.className = "connection-sheet-status";
+    summary.setAttribute("role", "status");
+    const dot = document.createElement("span");
+    dot.className = "device-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    summary.append(dot, label);
+    const notices = document.createElement("div");
+    const sync = (): void => {
+      const status = appState.status;
+      const fixture = deviceStore.active()?.label || appState.client?.welcome?.deviceName;
+      const text = status.text.charAt(0).toUpperCase() + status.text.slice(1);
+      const description = fixture ? `${text} · ${fixture}` : text;
+      dot.dataset["state"] = status.state;
+      if (label.textContent !== description) label.textContent = description;
+      notices.replaceChildren();
+      appendConnectionNotices(notices);
+    };
+    sync();
+    sheet.body.append(summary, notices, ConnectActions({ beforeOpen: sheet.close }));
+    return appState.subscribe(sync);
+  });
 }
 
 export function DeviceBrowserScreen(): Screen & { search: HTMLElement } {
@@ -276,19 +294,8 @@ function deviceBrowserSection(title: string, body: HTMLElement): HTMLElement {
   return section;
 }
 
-function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query: string): HTMLElement {
-  const wrap = document.createElement("div");
+function appendConnectionNotices(wrap: HTMLElement): void {
   const status = appState.status;
-  const activeId = deviceStore.activeId();
-  const devices = deviceStore.list();
-  const found = discovery.view();
-  const matches = (...values: (string | undefined)[]): boolean =>
-    values.some((value) => value?.toLowerCase().includes(query));
-  const savedResults = query
-    ? devices.filter((dev) => matches(dev.label, deviceHost(dev), dev.lanUrl, dev.bleMac, found.matched.get(dev.id)?.host))
-    : devices;
-  const foundResults = query ? found.fresh.filter((dev) => matches(dev.name, dev.host, dev.id)) : found.fresh;
-
   // -- inline cert-trust (design doc §6.2): when the active device needs its
   // self-signed cert trusted, show the trust action here (mirrored in the pill).
   if (status.certUrl) {
@@ -340,6 +347,21 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
     e.textContent = status.error;
     wrap.append(e);
   }
+}
+
+function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query: string): HTMLElement {
+  const wrap = document.createElement("div");
+  const status = appState.status;
+  const activeId = deviceStore.activeId();
+  const devices = deviceStore.list();
+  const found = discovery.view();
+  const matches = (...values: (string | undefined)[]): boolean =>
+    values.some((value) => value?.toLowerCase().includes(query));
+  const savedResults = query
+    ? devices.filter((dev) => matches(dev.label, deviceHost(dev), dev.lanUrl, dev.bleMac, found.matched.get(dev.id)?.host))
+    : devices;
+  const foundResults = query ? found.fresh.filter((dev) => matches(dev.name, dev.host, dev.id)) : found.fresh;
+  appendConnectionNotices(wrap);
 
   if (query && savedResults.length === 0 && foundResults.length === 0) {
     wrap.append(EmptyState({ icon: "device", title: "No devices match your search" }));

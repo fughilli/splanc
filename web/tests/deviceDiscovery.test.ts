@@ -27,7 +27,7 @@ import { discovery, type FoundFixture } from "../src/net/discovery";
 import { IMPROV_SERVICE } from "../src/net/improv";
 import { deviceStore } from "../src/store/deviceStore";
 import { appState } from "../src/ui/app/state";
-import { meshGroups, openDeviceSheet } from "../src/ui/screens/deviceSheet";
+import { meshGroups, openConnectionSheet, openDeviceSheet } from "../src/ui/screens/deviceSheet";
 import type { MeshRecord } from "../src/store/meshStore";
 import {
   FakeLan,
@@ -251,11 +251,21 @@ test("a known device heard at a new address is shown there and connects there (D
   assert.equal(appState.client?.url, "wss://10.0.0.99/ws");
 });
 
-test("the device sheet has one labelled Connect and a separate Flash button, no icon row (D-72)", () => {
-  openDeviceSheet();
+test("the Connection sheet shows live status and labelled setup shortcuts (D-72)", async () => {
+  lan.add("10.0.0.41", { mac: "58:E6:C5:00:00:41", deviceName: "Kitchen" });
+  known("10.0.0.41", "58:E6:C5:00:00:41", "Kitchen");
+  openConnectionSheet();
+  assert.equal(all(".k-sheet-head h2")[0]!.textContent, "Connection");
+  assert.equal(all(".connection-sheet-status")[0]!.textContent, "Offline");
+  assert.equal(all(".device-row").length, 0);
   const actions = all(".connect-actions .k-btn").map((b) => b.textContent.trim());
   assert.deepEqual(actions, ["Connect a fixture", "Flash a new device"]);
-  assert.equal(all(".device-add .k-iconbtn").length, 0, "no unlabeled icon buttons");
+  appState.connect("wss://10.0.0.41/ws");
+  await settle();
+  assert.equal(all(".connection-sheet-status")[0]!.textContent, "Connected · Kitchen");
+  buttonTitled("Connect a fixture").click();
+  await advance(400);
+  assert.deepEqual(all(".k-sheet-head h2").map((h) => h.textContent), ["Connect a fixture"]);
 });
 
 test("mesh members are grouped under their gateway: the connected one, else one on the network", () => {

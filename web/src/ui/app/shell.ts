@@ -5,7 +5,7 @@
  */
 
 import { IconButton, StatusPill, icon, type IconName, type PillHandle } from "../kit";
-import { openDeviceSheet } from "../screens/deviceSheet";
+import { openConnectionSheet } from "../screens/deviceSheet";
 import { installMenuItem, onInstallChange } from "./pwa";
 import { appState } from "./state";
 import { subscribeTabMenu, type TabMenuItem } from "./tabMenu";
@@ -102,7 +102,7 @@ export class Shell {
     this.appBarCenter.appendChild(this.titleEl);
     this.pill = StatusPill(() => {
       this.closeMenu();
-      openDeviceSheet();
+      openConnectionSheet();
     });
     this.pill.el.classList.add("app-bar-status");
     this.pill.el.setAttribute("aria-haspopup", "dialog");

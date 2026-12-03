@@ -155,7 +155,7 @@
 <ul>
 <li><strong>Maps</strong> — your library of captured fixtures and the 3D mapping workspace.</li>
 <li><strong>Effects</strong> — the effect library and the in-app shader editor.</li>
-<li><strong>Device</strong> — connect to, name, flash, and tune the physical controllers.</li>
+<li><strong>Devices</strong> — connect to, name, flash, and tune the physical controllers.</li>
 </ul>
 </div>
 </article>
@@ -173,14 +173,14 @@
 <li>Tap a map to open its <strong>mapping workspace</strong> (the 3D solve + topology tools).</li>
 <li>The <strong>+ New</strong> button starts a fresh camera capture.</li>
 <li>A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.</li>
-<li>The tab's ⋯ menu <strong>imports and exports</strong> the whole library as a bundle, so you can move maps between phones or back them up.</li>
+<li>The app menu <strong>imports and exports</strong> the whole library as a bundle, so you can move maps between phones or back them up.</li>
 </ul>
 <h4>The map on your connected device</h4>
 <p>While a device is connected, a card at the top of the tab shows the map stored <strong>on the device</strong>: its LED count, how many LEDs were mapped versus interpolated, and when it was mapped (when the device knows). A fresh install, or a second phone, starts with an empty library, but the fixture still has its map. Use this card to copy it here.</p>
 <ul>
 <li><strong>Saved on this phone</strong>: the library already has this map (it was captured or saved here). <strong>Open</strong> goes to it.</li>
 <li><strong>Not on this phone</strong>: <strong>Save to this phone</strong> copies the map into the library and opens it. <strong>Preview</strong> loads it without saving, so you can look at it in 3D or export it first.</li>
-<li><strong>Calibrate IMU</strong> appears when the device's motion sensor is running. It copies the map first if needed, then opens the calibration. It's also in the device's detail sheet (Device tab ▸ ⋯).</li>
+<li><strong>Calibrate IMU</strong> appears when the device's motion sensor is running. It copies the map first if needed, then opens the calibration. It's also in the device's detail sheet (Devices ▸ the fixture's ⋯ menu).</li>
 <li><strong>No map on this device yet</strong>: map the fixture with <strong>+</strong>, or open a map and <strong>Push</strong> it.</li>
 <li>Large maps show a short summary first. The whole map is only downloaded when you save or preview it.</li>
 <li>Through <strong>Live via bridge</strong>, a fixture's stored map can't be copied yet. Connect to the fixture directly to copy it.</li>
@@ -259,7 +259,6 @@
 <li><strong>Search and tag</strong> effects, and group them into folders.</li>
 <li><strong>Animated previews</strong> can be enabled in Settings ▸ Appearance ▸ Experimental (off by default — they're heavy on mobile).</li>
 <li><strong>AI key</strong> — a discoverable affordance to bring your own API key for the editor's AI assistant (optional; see the effect editor).</li>
-<li>The tab's ⋯ menu can <strong>send the whole library to a debug server</strong>.</li>
 </ul>
 </div>
 </article>
@@ -286,7 +285,7 @@
 <div class="topic-body">
 <h3>Show Mode &amp; the mixing deck</h3>
 <p class="summary">Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.</p>
-<p>Show Mode (<strong>Effects ▸ ⋯ ▸ Show mode</strong>) is the live mixing deck: cue an effect onto Deck A or Deck B and crossfade between them on the device, which runs both at once and blends their output per LED. Each deck carries its effect's keypoint pads and morph fader.</p>
+<p>Show Mode (<strong>Effects ▸ Menu ▸ Show mode</strong>) is the live mixing deck: cue an effect onto Deck A or Deck B and crossfade between them on the device, which runs both at once and blends their output per LED. Each deck carries its effect's keypoint pads and morph fader.</p>
 <p>The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight; <strong>Enter</strong> loads the highlighted effect onto the deck that was browsing, <strong>A</strong>/<strong>B</strong> load it onto that deck.</p>
 <h4>MIDI: browse with a knob</h4>
 <ul>
@@ -321,9 +320,9 @@
 <li><strong>Bluetooth</strong> — the app scans over Web Bluetooth and provisions the board onto a Wi-Fi network you pick (Improv). Shown where the browser supports it.</li>
 <li><strong>Manual address</strong> — type a device's LAN address directly if you already know it.</li>
 <li><strong>Flash a blank board</strong> — commission a brand-new board over USB (see Flashing firmware), then provision it.</li>
-<li><strong>Skip / go offline</strong> — explore maps and effects with no hardware; connect later from the Device tab.</li>
+<li><strong>Skip / go offline</strong> — explore maps and effects with no hardware; connect later from the Devices tab.</li>
 </ul>
-<p>Once linked, the connection status shows in the app-bar pill at the top of every screen. Tap it (or the Device tab) any time to reopen the device sheet.</p>
+<p>The dot in the header shows the connection state. Tap it to open the Connection sheet and see the current status, connect a fixture, or flash a new device.</p>
 <h4>The device's security certificate</h4>
 <ul>
 <li>Each device creates its <strong>own</strong> security certificate the first time it starts (it takes well under a second), and keeps it for life. Your browser asks you to trust it once per device.</li>
@@ -337,7 +336,7 @@
 <div class="topic-body">
 <h3>Managing devices</h3>
 <p class="summary">Connect, rename, re-discover, and forget the controllers you know.</p>
-<p>The device sheet — reachable from the app-bar pill and the Device tab on every screen — lists the controllers you've added, each with a live reachability indicator probed over the same WebSocket the app uses.</p>
+<p>Open the Devices tab to see your controllers and check which ones are reachable.</p>
 <h4>Per-device actions</h4>
 <ul>
 <li><strong>Connect</strong> to a reachable device to make it the active target for maps and effects.</li>
@@ -400,7 +399,7 @@
 <div class="topic-body">
 <h3>Performance &amp; calibration</h3>
 <p class="summary">Watch the live frame budget and calibrate a device's cost model.</p>
-<p>Effects have to fit inside the device's per-frame time budget. The Performance panel (from the ⋯ menu) shows the running effect's frame budget live when a device is connected: a frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a headroom gauge.</p>
+<p>Effects have to fit inside the device's per-frame time budget. The Performance panel (from the app menu) shows the running effect's frame budget live when a device is connected: a frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a headroom gauge.</p>
 <h4>Calibration</h4>
 <ul>
 <li><strong>Calibrate this device</strong> runs ~30 s of tiny benchmark effects on the connected controller and least-squares-fits its per-opcode cost model, so the app's predictions match your exact hardware.</li>
@@ -479,7 +478,7 @@
 <h3>Help, tutorial &amp; about</h3>
 <p class="summary">Restart this tutorial any time, and find licensing and credits.</p>
 <p>The interactive tutorial you can launch in the app is dismissible — once you skip or finish it, it won't nag you again. You can restart it any time from <strong>Settings ▸ Help &amp; tutorial</strong>, which also links back to this documentation.</p>
-<p>The <strong>About</strong> page (⋯ menu) describes the project, states the license and copyright, links to the source, and lists the open-source components the app ships.</p>
+<p>The <strong>About</strong> page (from the app menu) describes the project, states the license and copyright, links to the source, and lists the open-source components the app ships.</p>
 </div>
 </article>
 </section>
