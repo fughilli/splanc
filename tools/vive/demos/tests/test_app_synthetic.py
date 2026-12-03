@@ -45,6 +45,8 @@ class AppSynthetic(unittest.TestCase):
         self.port = free_port()
         self.tmp = tempfile.TemporaryDirectory()
         self.log = os.path.join(self.tmp.name, "osc.log")
+        # The app's output goes to a file: a pipe nobody reads fills up and blocks the app.
+        self.out = open(os.path.join(self.tmp.name, "app.out"), "w")
         self.proc = subprocess.Popen(
             [
                 sys.executable,
@@ -57,24 +59,30 @@ class AppSynthetic(unittest.TestCase):
                 "--mount-name",
                 "synthetic-test",
             ],
-            stdout=subprocess.PIPE,
+            stdout=self.out,
             stderr=subprocess.STDOUT,
-            text=True,
             # Under Bazel numpy and scipy are on this sys.path only.
             env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)),
         )
-        for _ in range(100):
+        for _ in range(300):  # importing scipy can take a while on a cold, loaded machine
             try:
                 self.get("/state")
                 return
             except OSError:
+                if self.proc.poll() is not None:
+                    break
                 time.sleep(0.1)
-        raise RuntimeError("app did not start")
+        raise RuntimeError("app did not start:\n" + self.app_output())
+
+    def app_output(self):
+        self.out.flush()
+        with open(self.out.name) as f:
+            return f.read()[-3000:]
 
     def tearDown(self):
         self.proc.terminate()
         self.proc.wait(5)
-        self.proc.stdout.close()
+        self.out.close()
         self.tmp.cleanup()
         p = os.path.join(HERE, "mounts", "synthetic-test.json")
         if os.path.exists(p):
@@ -103,14 +111,17 @@ class AppSynthetic(unittest.TestCase):
             if cond(s):
                 return s
             time.sleep(0.2)
+        app_out = self.app_output()
         self.fail(
-            "timed out waiting for %s: mode %s, %d touches, conv %s, events %s"
+            "timed out waiting for %s: mode %s, %d rubs, %d touches, conv %s, events %s\napp output:\n%s"
             % (
                 what,
                 s["mode"],
+                s["rubs"],
                 len(s["touches"]),
                 json.dumps(s.get("conv")),
                 json.dumps(s["events"][-4:]),
+                app_out,
             )
         )
 

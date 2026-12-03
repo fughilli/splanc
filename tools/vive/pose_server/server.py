@@ -1,6 +1,6 @@
 """Live 3D web viewer for Vive Trackers: tracker and base-station poses.
 
-  bazel run -c opt //tools/vive:pose_server -- --no-open
+  bazel run -c opt //tools/vive/pose_server -- --no-open
   python3 tools/vive/pose_server/server.py --lhd <path to lhd> [--port 8765]
 
 Runs a tracking source, parses its stream and serves a three.js page at
@@ -929,7 +929,7 @@ def main():
 
     if a.source == "lhd" and not a.lhd:
         ap.error(
-            "no lhd binary: bazel run -c opt //tools/vive:pose_server, or "
+            "no lhd binary: bazel run -c opt //tools/vive/pose_server, or "
             "bazel build -c opt @lighthouse//daemon:lhd and pass --lhd"
         )
     if a.lhd:

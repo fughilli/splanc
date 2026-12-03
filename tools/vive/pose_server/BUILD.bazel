@@ -21,6 +21,8 @@ py_binary(
         "@lighthouse//daemon:lhd",
     ],
     main = "server.py",
+    # Manual: lhd's hidapi needs libudev, which the Linux CI runners lack. `bazel run` works.
+    tags = ["manual"],
 )
 
 py_test(

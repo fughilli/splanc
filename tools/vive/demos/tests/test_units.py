@@ -311,10 +311,10 @@ class Osc(unittest.TestCase):
             self.assertEqual(msgs[0][0], "/plane")
             np.testing.assert_allclose(msgs[0][1], [0.6, 0.0, 0.8, 0.05], atol=1e-6)
             t0, n = time.time(), 0
-            while time.time() - t0 < 0.55:  # keep-alive at 10 Hz
+            while time.time() - t0 < 1.05:  # keep-alive at 10 Hz: ~10, loose for loaded CI
                 rx.recv(1024)
                 n += 1
-            self.assertGreaterEqual(n, 4)
+            self.assertGreaterEqual(n, 5)
         finally:
             st.stop()
             rx.close()
