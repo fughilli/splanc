@@ -96,7 +96,8 @@ body.is-locked {
 .shell--overlay {
   max-width: none;
 }
-.shell--overlay .app-bar {
+.shell--overlay .app-bar,
+.shell--workspace:has(.fxedit-toolbar-hidden) .app-bar {
   display: none;
 }
 
@@ -120,6 +121,11 @@ body.is-locked {
   align-items: center;
 }
 .app-bar-center {
+  min-width: 0;
+}
+.app-bar-trailing {
+  display: flex;
+  justify-content: flex-end;
   min-width: 0;
 }
 .app-bar-title {
@@ -164,6 +170,9 @@ body.is-locked {
   border: 0;
   border-radius: var(--r-ctrl);
   touch-action: manipulation;
+}
+.app-bar-status.k-pill[hidden] {
+  display: none;
 }
 .app-bar-status.k-pill .k-pill-dot {
   width: 12px;
@@ -1043,41 +1052,105 @@ body.is-locked {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+  min-width: 0;
+  container: uniforms / inline-size;
 }
 
-/* Uniform controls as a tight aligned table: name · control · value. Every
- * control type shares the same (control) column width, so sliders / color
- * pickers / toggles / dropdowns all line up vertically. */
+/* Name, control, and value columns shared by every UniformPanel. */
 .upanel-grid {
   display: grid;
-  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr) 3.6rem;
-  column-gap: var(--sp-2);
-  /* The value fields stack one row apart: >= 8 px between them (no crammed controls). */
-  row-gap: var(--sp-2);
+  grid-template-columns: minmax(0, clamp(3.25rem, 25%, 7.5rem)) minmax(0, 1fr) clamp(4.125rem, 17%, 4.625rem);
+  gap: var(--sp-3);
   align-items: center;
   width: 100%;
+  padding: var(--sp-1);
 }
 .upanel-row {
   display: contents;
 }
 .upanel-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--f-caption);
-  color: var(--text-dim);
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--f-body);
+  font-weight: 500;
+  line-height: 1.25;
 }
 .upanel-ctrl {
   display: flex;
   align-items: center;
   min-width: 0;
 }
-.upanel-ctrl input[type="range"] {
+.upanel-range {
+  --upanel-thumb: 1.25rem;
+  --upanel-thumb-color: var(--accent);
+  --upanel-thumb-border: 2px solid var(--surface);
+  --upanel-track: 0.625rem;
+  --upanel-filled: var(--accent);
+  --upanel-unfilled: color-mix(in srgb, var(--text-dim) 30%, var(--surface-2));
+  /* The thumb center stops half a thumb width from either end of the track. */
+  --upanel-fill: calc(var(--upanel-thumb) / 2 + (100% - var(--upanel-thumb)) * var(--upanel-progress, 0));
+  --upanel-track-paint: linear-gradient(
+    to right,
+    var(--upanel-filled) 0 var(--upanel-fill),
+    var(--upanel-unfilled) var(--upanel-fill) 100%
+  );
+  appearance: none;
   width: 100%;
+  min-width: 0;
+  height: 2.75rem;
   margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background: transparent;
+  cursor: pointer;
 }
-/* Colour control: a ColorSwatch (ui/kit/hsvPicker.ts) opening the live HSV
- * picker; the value column shows its hex as a label. */
+.upanel-range::-webkit-slider-runnable-track {
+  height: var(--upanel-track);
+  border-radius: 999px;
+  background: var(--upanel-track-paint);
+}
+.upanel-range::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--upanel-thumb);
+  height: var(--upanel-thumb);
+  margin-top: calc((var(--upanel-track) - var(--upanel-thumb)) / 2);
+  background: var(--upanel-thumb-color);
+  border: var(--upanel-thumb-border);
+  border-radius: 50%;
+}
+.upanel-range::-moz-range-track {
+  height: var(--upanel-track);
+  border-radius: 999px;
+  background: var(--upanel-track-paint);
+}
+.upanel-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--upanel-thumb);
+  height: var(--upanel-thumb);
+  background: var(--upanel-thumb-color);
+  border: var(--upanel-thumb-border);
+  border-radius: 50%;
+}
+.upanel-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (max-width: 719px), (pointer: coarse) {
+  .upanel-range {
+    --upanel-track: 1.75rem;
+    --upanel-thumb: var(--upanel-track);
+    --upanel-thumb-color: color-mix(in srgb, var(--accent), black 14%);
+    --upanel-thumb-border: 0;
+    --upanel-filled: color-mix(in srgb, var(--accent), white 32%);
+  }
+}
+/* Colour control: a ColorSwatch opens the picker, with its hex alongside. */
 .upanel-hex {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1085,12 +1158,10 @@ body.is-locked {
   font-family: var(--font-mono);
   font-size: 0.7rem;
 }
-.upanel-ctrl select {
-  width: 100%;
-}
 .upanel-ctrl input[type="checkbox"] {
   width: 1.1rem;
   height: 1.1rem;
+  accent-color: var(--accent);
 }
 .upanel-val {
   font-size: var(--f-caption);
@@ -1099,16 +1170,39 @@ body.is-locked {
   text-align: right;
   min-width: 0;
 }
-.upanel-num {
+.upanel-num,
+.upanel-ctrl select {
   width: 100%;
-  box-sizing: border-box;
-  padding: 1px 2px;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.375rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
   color: var(--text);
   font: inherit;
-  font-size: var(--f-caption);
+  font-size: max(16px, 1rem);
+}
+.upanel-num {
+  appearance: textfield;
+  min-height: 2.125rem;
+  padding-inline: var(--sp-1);
+  font-variant-numeric: tabular-nums;
   text-align: right;
+}
+.upanel-num:focus,
+.upanel-ctrl select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@container uniforms (max-width: 15rem) {
+  .upanel-grid {
+    grid-template-columns: minmax(0, 1fr) 4.125rem;
+    row-gap: var(--sp-2);
+  }
+  .upanel-name {
+    grid-column: 1 / -1;
+  }
 }
 /* mat3/mat4: an N×N grid of number fields spanning the control + value columns
  * (columns set inline from N). */
@@ -1472,38 +1566,27 @@ body.is-locked {
 }
 
 /* --- effect editor (in-shell) --- */
-/* The editor is pinned to the viewport. Only individual pane bodies scroll.
- * No page padding — panes butt flush to the viewport edges. */
+/* The workspace fills the shell outlet. Scrolling stays inside each pane. */
 .screen--fxedit {
-  /* Height of the top drawer bar; also the workspace's top inset while the
-   * drawer is expanded (collapsing zeroes the inset — see below). */
-  --fxdrawer-h: calc(2.2rem + env(safe-area-inset-top, 0px));
-  position: fixed;
-  inset: 0;
+  position: relative;
+  height: 100%;
   padding: 0;
-  margin: 0;
   overflow: hidden;
   overscroll-behavior: none;
-  background: var(--bg);
+  background: var(--surface);
   animation: none;
-  z-index: 40;
-}
-[data-ime] .screen--fxedit:focus-within {
-  top: var(--ime-top);
-  bottom: var(--ime-bottom);
 }
 .screen--fxedit .fxlayout {
   position: absolute;
-  top: var(--fxdrawer-h);
-  right: 0;
-  bottom: 0;
-  left: 0;
+  inset: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
   min-height: 0;
-  transition: top var(--motion-micro, 120ms) var(--ease, ease);
 }
-/* Drawer collapsed: the workspace fills the reclaimed top strip. */
-.screen--fxedit.fxedit-drawer-collapsed .fxlayout {
-  top: 0;
+.screen--fxedit.fxedit-toolbar-hidden .fxlayout {
+  top: env(safe-area-inset-top, 0px);
+}
+[data-ime] .shell[data-ime-owner] .screen--fxedit .fxlayout {
+  bottom: 0;
 }
 .fxedit-canvas {
   width: 100%;
@@ -1761,12 +1844,6 @@ body.is-locked {
   border-radius: 0;
 }
 
-/* Attention tab: e.g. the Device tab when the device runs a different effect
- * than the workspace — a warn tint prompts the user to open it and push. */
-.fxlayout-tab--attn {
-  color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 14%, transparent);
-}
 /* Auto-push toggle in the Device pane (push every clean compile to the device). */
 .fxedit-autopush {
   display: flex;
@@ -1801,102 +1878,75 @@ body.is-locked {
 /* Small, subtle, semi-transparent clusters pinned over the workspace corners.
  * They OVERLAY the panes (no layout push, no bar). Kept clear of the code caret
  * (top corners only). */
-/* Collapsible drawer bar pinned across the top of the editor. Its height feeds
- * the workspace's top inset (see .screen--fxedit .fxlayout) so collapsing it
- * hands the strip back to the workspace. */
-.fxedit-drawer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 60;
-  box-sizing: border-box;
-  height: var(--fxdrawer-h);
-  padding: 0 4px;
-  padding-top: env(safe-area-inset-top, 0px);
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2); /* ≥ 8 px between Back, the name, ⋯ and collapse (layout guard) */
-  background: color-mix(in srgb, var(--surface-2) 88%, transparent);
-  border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(6px);
-  transition: transform var(--motion-micro, 120ms) var(--ease, ease);
-}
 .fxedit-menuwrap {
   position: relative;
   display: inline-flex;
 }
-.fxedit-drawerbtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.9rem;
-  height: 1.9rem;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-}
-.fxedit-drawerbtn:hover {
-  background: var(--surface);
-}
-.fxedit-drawerbtn svg {
-  width: 16px;
-  height: 16px;
-}
-/* Drawer collapse chevron points up. */
-.fxedit-drawer-collapse svg {
-  transform: rotate(-90deg);
-}
-/* No panes open: the drawer stays expanded (forced in JS) and its collapse
- * control is hidden, so Back / the ⋯ recall-pane menu remain reachable. */
-.fxedit-no-panes .fxedit-drawer-collapse {
+.fxedit-menuwrap[hidden],
+.fxedit-name > [hidden],
+.fxedit-menu-item[hidden] {
   display: none;
 }
-/* Collapsed: slide the drawer up out of view. The workspace reclaims its strip
- * and the re-expand toggle is rendered INSIDE the top-right corner tab strip's
- * control cluster (see FxLayout.collapseToggle) — no floating handle. */
-.fxedit-drawer-collapsed .fxedit-drawer {
-  transform: translateY(-100%);
-  pointer-events: none;
-}
-/* The in-strip expand toggle's chevron points down (tap to show the toolbar). */
 .fxlayout-expand-toggle svg {
   transform: rotate(90deg);
 }
-/* Inline-editable name: a compact pill, click → input in place. */
+.fxedit-name {
+  display: flex;
+  justify-content: center;
+}
 .fxedit-namepill,
 .fxedit-nameinput {
-  /* Fill the space between the back button and the ⋯ menu. */
-  flex: 1 1 auto;
   min-width: 0;
-  height: 1.9rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 0;
-  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  min-height: var(--app-bar-button-size);
+  padding: 0 var(--sp-1);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: var(--f-caption);
-  backdrop-filter: blur(6px);
 }
 .fxedit-namepill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  max-width: 100%;
+  cursor: pointer;
+}
+.fxedit-namepill:focus-visible {
+  outline-offset: -2px;
+}
+.fxedit-namepill > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: text;
-  text-align: left;
 }
-.fxedit-namepill:hover {
-  background: var(--surface-2);
+.fxedit-namepill svg {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  color: var(--text-dim);
+}
+.fxedit-namepill:disabled {
+  cursor: default;
+}
+.fxedit-namepill:disabled svg {
+  display: none;
+}
+.fxedit-namepill:not(:disabled):hover,
+.fxedit-nameinput {
+  background: var(--surface);
 }
 .fxedit-nameinput {
-  outline: none;
-}
-.fxedit-nameinput:focus {
+  width: 100%;
   border-color: var(--accent);
+  font-size: max(16px, 1em);
+  text-align: center;
+}
+.app-bar .fxedit-menu {
+  right: var(--sp-2);
+  max-height: min(24rem, 65dvh);
+  overflow-y: auto;
 }
 .fxedit-menu {
   position: absolute;
@@ -1907,20 +1957,21 @@ body.is-locked {
   min-width: 12rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: var(--r-card);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
   padding: var(--sp-1);
   display: flex;
   flex-direction: column;
 }
 .fxedit-menu-item {
+  min-height: 2.75rem;
   text-align: left;
   background: none;
   border: 0;
   color: var(--text);
   font: inherit;
   padding: 0.5rem 0.7rem;
-  border-radius: 0;
+  border-radius: var(--r-ctrl);
   cursor: pointer;
 }
 .fxedit-menu-item:hover {
@@ -1948,6 +1999,35 @@ body.is-locked {
   margin-bottom: 4px;
   max-height: 60vh;
   overflow: auto;
+}
+/* The previous app-bar overflow transition, shared by the editor menus. */
+.fxmenu-motion {
+  --fxmenu-duration: 180ms;
+  --fxmenu-ease: cubic-bezier(0.35, 0, 0.35, 1);
+  --fxmenu-offset: -6px;
+  opacity: 0;
+  transform: translateY(var(--fxmenu-offset));
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--fxmenu-duration) var(--fxmenu-ease),
+    transform var(--fxmenu-duration) var(--fxmenu-ease),
+    visibility 0s linear var(--fxmenu-duration);
+}
+.fxmenu-motion--up {
+  --fxmenu-offset: 6px;
+}
+.fxmenu-motion--open {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fxmenu-motion {
+    transform: none;
+    transition: none;
+  }
 }
 /* The active map is marked with a leading check. */
 .fxedit-menu-item--sel {
@@ -2361,8 +2441,7 @@ body.is-locked {
    matchMedia at 720px. --fxdiv is the divider thickness (also its hit target).
    =========================================================================== */
 .fxlayout {
-  /* Visible divider is a hairline (1px); the pointer hit-area is widened via a
-   * transparent ::before overlay, but panes butt directly against the 1px line. */
+  /* Desktop docks use a hairline divider with a wider pointer hit area. */
   --fxdiv: 1px;
   display: block;
   min-height: 0;
@@ -2490,24 +2569,34 @@ body.is-locked {
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
 }
-/* The scrollable tab list; the control cluster stays pinned at the right. */
+/* Each strip fades only in directions with more tabs. The controls stay put. */
 .fxlayout-tablist {
-  display: flex;
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fx-tab-fade-left, 0px),
+    black calc(100% - var(--fx-tab-fade-right, 0px)),
+    transparent
+  );
 }
-/* Tab strips scroll horizontally when tabs overflow, but the transient scrollbar
- * (visible on iOS/WKWebView + desktop) is noise on a control strip — hide it and
- * keep the scroll. */
-.fxlayout-tablist,
-.fxlayout-tabs {
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* legacy Edge */
+.fxlayout-tabrow {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
 }
-.fxlayout-tablist::-webkit-scrollbar,
-.fxlayout-tabs::-webkit-scrollbar {
-  display: none; /* WebKit — iOS Safari/WKWebView + Chrome */
+.fxlayout-tablist[data-scroll-left] {
+  --fx-tab-fade-left: min(1.5rem, 20%);
+}
+.fxlayout-tablist[data-scroll-right] {
+  --fx-tab-fade-right: min(1.5rem, 20%);
+}
+.fxlayout-tablist::-webkit-scrollbar {
+  display: none;
 }
 /* Move/hide controls pinned to the right end of a dock's tab strip. */
 .fxlayout-tabctl {
@@ -2557,8 +2646,7 @@ body.is-locked {
 /* Transparent pointer hit-area straddling the 1px line (visible line stays 1px).
    touch-action is NOT inherited, so it must be set on the pseudo too — otherwise
    a vertical drag on the ±3px hit area of a horizontal (row-resize) divider is
-   stolen by the browser as a scroll gesture and the divider won't move (the bug
-   only showed on narrow/portrait, where the split divider is horizontal). */
+   stolen by the browser as a scroll gesture. */
 .fxlayout-divider::before {
   content: "";
   position: absolute;
@@ -2580,8 +2668,7 @@ body.is-locked {
 .fxlayout-divider:hover {
   background: var(--accent);
 }
-/* A centered grip so the (1px) divider reads as a grabbable handle — mostly for
-   the narrow split, where a hairline is easy to miss on touch. */
+/* Center the visible grip on each divider. */
 .fxlayout-divider::after {
   content: "";
   position: absolute;
@@ -2630,13 +2717,6 @@ body.is-locked {
 .fxlayout--dragging .fxpane-body {
   pointer-events: none;
 }
-/* The drawer (back / name box / ⋯) is a sibling of the layout, so cover it too —
- * otherwise a drag begun on the top tab row can still select the name box. */
-.fxlayout--dragging ~ .fxedit-drawer {
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
 .fxlayout-dropzones {
   position: absolute;
   inset: 0;
@@ -2674,7 +2754,7 @@ body.is-locked {
   min-width: 9rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: var(--r-card);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
   padding: var(--sp-1);
   display: flex;
@@ -2692,7 +2772,7 @@ body.is-locked {
   color: var(--text);
   font: inherit;
   padding: 0.4rem 0.6rem;
-  border-radius: 0;
+  border-radius: var(--r-ctrl);
   cursor: pointer;
 }
 .fxlayout-relo-item:hover {
@@ -2709,21 +2789,9 @@ body.is-locked {
 
 /* -- NARROW: vertical top / center / bottom dock stack -- */
 .fxlayout--narrow {
-  position: absolute;
-  inset: 0;
+  --fxdiv: 1.5rem;
   display: flex;
   flex-direction: column;
-}
-/* When the drawer is COLLAPSED the stack sits at top:0 (see
- * `.screen--fxedit.fxedit-drawer-collapsed .fxlayout`), so it needs just enough
- * headroom to clear the status bar — the tab strip then rises into the reclaimed
- * drawer space. The floating expand handle lives in the top-RIGHT corner and the
- * tab strip's controls are shifted left to clear it (see the collapsed
- * `.fxlayout-tabctl` rules), so no extra vertical headroom is needed for it.
- * While the drawer is EXPANDED the layout already starts below it
- * (top: --fxdrawer-h), so no padding here — that was the app-background gap. */
-.screen--fxedit.fxedit-drawer-collapsed .fxlayout--narrow {
-  padding-top: env(safe-area-inset-top, 0px);
 }
 /* The three regions stack vertically; grid-template-rows (fr shares + dividers)
    is set inline from the persisted region sizes. */
@@ -2742,35 +2810,110 @@ body.is-locked {
   flex: 1;
   min-height: 0;
 }
-/* Match the wide edge-tab strip: a flush bar of zero-gap tabs with hairline
-   separators (not floating pills). */
+.fxlayout--narrow .fxlayout-divider {
+  background: var(--surface);
+}
+.fxlayout--narrow .fxlayout-divider::before {
+  content: none;
+}
+.fxlayout--narrow .fxlayout-divider::after {
+  width: 2rem;
+  height: 4px;
+}
+.fxlayout--narrow .fxlayout-divider:focus-visible::after,
+.fxlayout--narrow .fxlayout-divider:active::after {
+  background: var(--accent);
+}
 .fxlayout-tabs {
   display: flex;
-  align-items: stretch;
   flex: 0 0 auto;
   min-width: 0;
-  overflow-x: auto; /* scroll when tabs overflow; scrollbar hidden above */
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
 }
+.fxlayout-tabs .fxlayout-tabrow {
+  gap: var(--sp-1);
+  padding-inline: var(--sp-2);
+}
+.fxlayout-tabs .fxlayout-tabctl {
+  padding-inline: var(--sp-2);
+  gap: var(--sp-2);
+  border-inline-start: 1px solid var(--border);
+}
 .fxlayout-tab {
   flex: 0 0 auto;
-  background: none;
-  color: var(--text-dim);
+  min-height: 2.75rem;
+  padding: 0 var(--sp-2);
   border: 0;
-  border-right: 1px solid var(--border);
-  border-radius: 0;
-  padding: 0.35rem 0.7rem;
+  background: transparent;
+  color: var(--text-dim);
   font: inherit;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: var(--f-caption);
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
 }
 .fxlayout-tab--active {
-  background: var(--surface);
+  box-shadow: inset 0 -2px var(--accent);
   color: var(--text);
+}
+.fxlayout-tab:only-child {
+  box-shadow: none;
+  color: var(--text);
+}
+/* Attention tab: e.g. the Device tab when the device runs a different effect
+ * than the workspace — a warn tint prompts the user to open it and push. */
+.fxlayout-tab--attn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+:is(.fxlayout--narrow, .fxlayout--wide) button:focus-visible {
+  outline-offset: -2px;
+}
+.fxlayout--narrow .fxpane-btn {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  touch-action: manipulation;
+}
+.fxlayout--narrow .fxpane-btn svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+@media (pointer: coarse), (max-width: 719px) {
+  .fxlayout-relo-item,
+  .fxlayout-edgetab {
+    min-height: 2.75rem;
+  }
+  .fxedit-ovbtn,
+  .fxedit-asksend {
+    width: 2.75rem;
+    height: 2.75rem;
+    touch-action: manipulation;
+  }
+  .fxedit-askwrap .fxedit-ask {
+    min-height: 3.55rem;
+    padding-right: 3.55rem;
+  }
+}
+.fxlayout--narrow .fxedit-status {
+  padding: var(--sp-2) var(--sp-3) 0;
+}
+.fxlayout--narrow .fxedit-perf-toggle {
+  width: 2.75rem;
+  height: 2rem;
+  margin: 0;
+  touch-action: manipulation;
+}
+.fxlayout--narrow .fxedit-perf:not(.fxedit-perf--collapsed) .fxedit-budget {
+  padding: var(--sp-1) var(--sp-3) var(--sp-2);
+}
+@media (pointer: coarse) and (min-width: 720px) {
+  .fxpane-btn {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+  }
 }
 
 /* -- preview pane internals -- */
@@ -3845,7 +3988,7 @@ input.device-name-input {
    with fixed-width (not full-bleed) controls.
    =========================================================================== */
 @media (min-width: 720px) {
-  .shell:not(.shell--overlay) {
+  .shell:not(.shell--overlay, :has(.screen--fxedit)) {
     max-width: 900px;
   }
 
@@ -3893,7 +4036,7 @@ input.device-name-input {
 }
 
 @media (min-width: 1200px) {
-  .shell:not(.shell--overlay) {
+  .shell:not(.shell--overlay, :has(.screen--fxedit)) {
     max-width: 1040px;
   }
 }

@@ -135,6 +135,7 @@ import { registerChatDriver } from "../../net/remoteChat";
 import { mapStore } from "../../store/mapStore";
 import { DEVICE_MAP, initialPreviewMap, learnDeviceMap, pickMap, pickedMap } from "../../store/previewMap";
 import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
+import { openConnectionSheet } from "./deviceSheet";
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
 import { Button, IconButton, Sheet, confirmDialog, icon, toast, type IconName } from "../kit";
@@ -146,6 +147,7 @@ import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { mountEffectsTour } from "../guide/effectsTour";
 import { captureDemoPreview, makeDemoProvider } from "../../effects/ai/providers/demo";
 import { FxLayout, NARROW_QUERY } from "../../effects/editor/layout";
+import { setMenuOpen } from "../../effects/editor/menuMotion";
 import { DocsPanel } from "../../effects/editor/docs-panel";
 import { insertSnippetEdit, termAt } from "../../effects/editor/docs";
 import { SelectionActions, type SelectionAction } from "../../effects/editor/selection-actions";
@@ -174,7 +176,11 @@ function msg(e: unknown): string {
 }
 
 
-export function EffectEditorScreen(router: Router, effectId: string, screenOpts: { demo?: boolean } = {}): Screen {
+export interface EffectEditorPage extends Screen {
+  header: { title: HTMLElement; action: HTMLElement };
+}
+
+export function EffectEditorScreen(router: Router, effectId: string, screenOpts: { demo?: boolean } = {}): EffectEditorPage {
   let disposeTour: (() => void) | undefined;
   const chatAbort = new AbortController();
   const demoProvider = screenOpts.demo && !isAiConfigured() ? makeDemoProvider() : undefined;
@@ -295,56 +301,64 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     /* no-op: MapView self-sizes to its display box */
   }
 
-  // -- inline-editable effect name (a small pill; click → input in place) ----
-  // Rendered as plain text; clicking swaps in an input that commits on
-  // Enter/blur (effectStore.rename) and cancels on Esc. It lives in the floating
-  // control cluster (top-left), NOT as a full Field row.
+  // The shell title doubles as the inline rename control.
   let effectName = "Untitled effect";
+  const name = document.createElement("span");
+  name.className = "fxedit-name";
   const nameLabel = document.createElement("button");
   nameLabel.type = "button";
   nameLabel.className = "fxedit-namepill";
   nameLabel.title = "Rename effect";
+  const nameText = document.createElement("span");
   const nameInput = document.createElement("input");
   nameInput.className = "fxedit-nameinput";
+  nameInput.setAttribute("aria-label", "Effect name");
   nameInput.spellcheck = false;
   nameInput.autocapitalize = "off";
   nameInput.setAttribute("autocomplete", "off");
-  nameInput.style.display = "none";
+  nameInput.hidden = true;
+  nameLabel.append(nameText, icon("edit"));
+  name.append(nameLabel, nameInput);
 
   function setNameText(name: string): void {
     effectName = name;
-    nameLabel.textContent = name;
+    nameText.textContent = name;
+    nameLabel.setAttribute("aria-label", `Rename effect: ${name}`);
   }
   function beginNameEdit(): void {
     nameInput.value = effectName;
-    nameLabel.style.display = "none";
-    nameInput.style.display = "";
+    nameLabel.hidden = true;
+    nameInput.hidden = false;
     nameInput.focus({ preventScroll: true });
     nameInput.select();
   }
   function commitNameEdit(): void {
-    if (nameInput.style.display === "none") return;
+    if (nameInput.hidden) return;
     const next = nameInput.value.trim() || "Untitled effect";
-    nameInput.style.display = "none";
-    nameLabel.style.display = "";
+    nameInput.hidden = true;
+    nameLabel.hidden = false;
     if (next !== effectName) {
       setNameText(next);
       void effectStore.rename(effectId, next);
     }
   }
   function cancelNameEdit(): void {
-    nameInput.style.display = "none";
-    nameLabel.style.display = "";
+    nameInput.hidden = true;
+    nameLabel.hidden = false;
   }
+  setNameText(effectName);
+  nameLabel.disabled = true;
   nameLabel.addEventListener("click", beginNameEdit);
   nameInput.addEventListener("keydown", (ev) => {
     if (isImeComposing(ev)) return;
     if (ev.key === "Enter") {
       ev.preventDefault();
       commitNameEdit();
+      nameLabel.focus({ preventScroll: true });
     } else if (ev.key === "Escape") {
       ev.preventDefault();
       cancelNameEdit();
+      nameLabel.focus({ preventScroll: true });
     }
   });
   nameInput.addEventListener("blur", commitNameEdit);
@@ -848,7 +862,6 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   disasmPre.className = "fxedit-disasm";
 
   const uniformsHost = document.createElement("div");
-  uniformsHost.className = "uniform-panel";
   const uniHint = document.createElement("p");
   uniHint.className = "fxedit-muted";
   uniHint.textContent = "Compile a script to see its controls.";
@@ -1216,7 +1229,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const connected = appState.client?.isConnected ?? false;
     sendBtn.disabled = !connected;
     hydrateBtn.disabled = !connected;
-    if (!connected) devStatus.textContent = "Connect a device (tap the status pill) to send this effect.";
+    if (!connected) devStatus.textContent = "Connect a device from the editor menu to send this effect.";
     videoPanel.setSink(connected ? appState.client : null);
     fxDebugPanel?.refresh();
     // Newly connected with auto-push on and a compiled program this device
@@ -1249,50 +1262,40 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     prevConnected = connected;
   }
 
-  // -- top drawer: collapsible chrome + ⋯ overflow menu ---------------------
-  // The editor route runs under the Shell's OVERLAY chrome (app-bar + tab-bar
-  // hidden), so all controls live in a single drawer bar pinned across the top
-  // of the workspace:
-  //   • left:  Back button + the inline-editable name pill
-  //   • right: a ⋯ overflow menu (AI key…, Format code, Reset layout) and a
-  //            chevron that COLLAPSES the drawer so the workspace reclaims the
-  //            strip. A small floating handle re-expands it. State persists.
-  const DRAWER_KEY = "fxedit.drawer.collapsed.v1";
-  const drawer = document.createElement("div");
-  drawer.className = "fxedit-drawer";
-  const backBtn = IconButton("back", { title: "Back to effects", onClick: () => router.navigate("/effects") });
-  backBtn.classList.add("fxedit-drawerbtn");
-
-  // Right cluster: the ⋯ button anchors the overflow menu (position:relative),
-  // and the collapse chevron sits beside it.
+  // -- editor actions in the shared subpage header ---------------------------
+  const TOOLBAR_KEY = "fxedit.drawer.collapsed.v1";
   const menuWrap = document.createElement("div");
   menuWrap.className = "fxedit-menuwrap";
   const kebab = IconButton("more", { title: "Editor menu", onClick: () => toggleMenu() });
-  kebab.classList.add("fxedit-drawerbtn");
-  menuWrap.appendChild(kebab);
+  kebab.setAttribute("aria-controls", "fxedit-menu");
+  kebab.setAttribute("aria-expanded", "false");
 
-  const collapseBtn = IconButton("chevron", { title: "Collapse toolbar", onClick: () => setDrawerCollapsed(true) });
-  collapseBtn.classList.add("fxedit-drawerbtn", "fxedit-drawer-collapse");
-
-  // While collapsed, the re-expand toggle lives INSIDE the top-right corner tab
-  // strip's control cluster (see FxLayout.collapseToggle), not floating over it.
-  function setDrawerCollapsed(collapsed: boolean): void {
-    // Never collapse with no panes open: the expand toggle lives in a tab strip,
-    // and with no tabs there'd be nothing to bring the drawer back with.
-    if (collapsed && !layout.anyVisible()) return;
-    el.classList.toggle("fxedit-drawer-collapsed", collapsed);
-    if (collapsed) closeMenu();
-    layout.refresh(); // re-render strips so the in-strip expand toggle toggles
-    try {
-      localStorage.setItem(DRAWER_KEY, collapsed ? "1" : "0");
-    } catch {
-      /* private-mode / quota — collapse still works for this session */
+  function setToolbarHidden(hidden: boolean): void {
+    el.classList.toggle("fxedit-toolbar-hidden", hidden);
+    if (hidden) closeMenu();
+    layout.refresh();
+    if (!screenOpts.demo) {
+      try {
+        localStorage.setItem(TOOLBAR_KEY, hidden ? "1" : "0");
+      } catch {
+        /* The toolbar still works for this session. */
+      }
     }
   }
 
   const menu = document.createElement("div");
-  menu.className = "fxedit-menu";
-  menu.style.display = "none";
+  menu.className = "fxedit-menu fxmenu-motion";
+  menu.id = "fxedit-menu";
+  setMenuOpen(menu, false);
+  menuWrap.append(kebab, menu);
+  const miDevices = document.createElement("button");
+  miDevices.type = "button";
+  miDevices.className = "fxedit-menu-item";
+  miDevices.textContent = "Device connection";
+  miDevices.addEventListener("click", () => {
+    closeMenu();
+    openConnectionSheet();
+  });
   const miKey = document.createElement("button");
   miKey.type = "button";
   miKey.className = "fxedit-menu-item";
@@ -1338,6 +1341,14 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     layout.resetLayout();
     closeMenu();
   });
+  const miHideToolbar = document.createElement("button");
+  miHideToolbar.type = "button";
+  miHideToolbar.className = "fxedit-menu-item";
+  miHideToolbar.textContent = "Hide toolbar";
+  miHideToolbar.addEventListener("click", () => {
+    setToolbarHidden(true);
+    layout.root.querySelector<HTMLElement>(".fxlayout-expand-toggle")?.focus({ preventScroll: true });
+  });
   // Recall section: one "Show <Pane>" item per closed pane, rebuilt whenever the
   // menu opens (a pane's hidden state changes as the user closes/reopens panes).
   const miRecall = document.createElement("div");
@@ -1362,7 +1373,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       miRecall.appendChild(it);
     }
   }
-  menu.append(miKey, miNewChat, miDocs, miFormat, miReset, miRecall);
+  menu.append(miDevices, miKey, miNewChat, miDocs, miFormat, miReset, miHideToolbar, miRecall);
 
   // Auto-format (re-indent) the buffer, keeping the caret at roughly the same
   // logical spot (measured in non-whitespace characters, which the reformat
@@ -1394,28 +1405,32 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     syncScroll();
     toast("Formatted");
   }
-  menuWrap.appendChild(menu);
 
-  let menuOpen = false;
   function toggleMenu(): void {
-    if (menuOpen) closeMenu();
-    else openMenu();
-  }
-  function openMenu(): void {
-    menuOpen = true;
+    if (!menu.inert) {
+      closeMenu();
+      return;
+    }
     refreshRecall();
-    menu.style.display = "";
-    // Defer the outside-click listener so this same click doesn't close it.
-    setTimeout(() => document.addEventListener("click", onDocClick), 0);
+    miHideToolbar.hidden = !layout.root.firstElementChild || !layout.anyVisible();
+    setMenuOpen(menu, true);
+    kebab.setAttribute("aria-expanded", "true");
+    document.addEventListener("click", onDocClick);
+    document.addEventListener("keydown", onMenuKeyDown);
   }
   function closeMenu(): void {
-    menuOpen = false;
-    menu.style.display = "none";
+    setMenuOpen(menu, false);
+    kebab.setAttribute("aria-expanded", "false");
     document.removeEventListener("click", onDocClick);
+    document.removeEventListener("keydown", onMenuKeyDown);
   }
   function onDocClick(ev: MouseEvent): void {
-    const t = ev.target as Node;
-    if (!menu.contains(t) && !kebab.contains(t)) closeMenu();
+    if (!menuWrap.contains(ev.target as Node)) closeMenu();
+  }
+  function onMenuKeyDown(ev: KeyboardEvent): void {
+    if (ev.key !== "Escape" || !menuWrap.contains(ev.target as Node)) return;
+    closeMenu();
+    kebab.focus({ preventScroll: true });
   }
 
   // -- map picker -----------------------------------------------------------
@@ -1423,28 +1438,33 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // menu listing the available maps. Mirrors the ⋯ overflow-menu pattern, but
   // opens UPWARD since it sits at the bottom of the pane.
   const mapMenu = document.createElement("div");
-  mapMenu.className = "fxedit-menu fxedit-menu--up";
-  mapMenu.style.display = "none";
+  mapMenu.className = "fxedit-menu fxedit-menu--up fxmenu-motion fxmenu-motion--up";
+  mapMenu.id = "fxedit-map-menu";
+  setMenuOpen(mapMenu, false);
 
-  let mapMenuOpen = false;
-  function openMapMenu(): void {
-    mapMenuOpen = true;
-    mapMenu.style.display = "";
-    // Defer the outside-click listener so this same click doesn't close it.
-    setTimeout(() => document.addEventListener("click", onMapDocClick), 0);
-  }
   function closeMapMenu(): void {
-    mapMenuOpen = false;
-    mapMenu.style.display = "none";
+    setMenuOpen(mapMenu, false);
+    mapBtn.setAttribute("aria-expanded", "false");
     document.removeEventListener("click", onMapDocClick);
+    document.removeEventListener("keydown", onMapMenuKeyDown);
   }
   function toggleMapMenu(): void {
-    if (mapMenuOpen) closeMapMenu();
-    else openMapMenu();
+    if (!mapMenu.inert) {
+      closeMapMenu();
+      return;
+    }
+    setMenuOpen(mapMenu, true);
+    mapBtn.setAttribute("aria-expanded", "true");
+    document.addEventListener("click", onMapDocClick);
+    document.addEventListener("keydown", onMapMenuKeyDown);
   }
   function onMapDocClick(ev: MouseEvent): void {
-    const t = ev.target as Node;
-    if (!mapMenu.contains(t) && !mapBtn.contains(t)) closeMapMenu();
+    if (!mapBtnWrap.contains(ev.target as Node)) closeMapMenu();
+  }
+  function onMapMenuKeyDown(ev: KeyboardEvent): void {
+    if (ev.key !== "Escape" || !mapBtnWrap.contains(ev.target as Node)) return;
+    closeMapMenu();
+    mapBtn.focus({ preventScroll: true });
   }
 
   // The preview map (store/previewMap.ts): the user's pick for this fixture, else
@@ -2328,6 +2348,8 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const mapBtn = document.createElement("button");
   mapBtn.type = "button";
   mapBtn.title = "Preview map";
+  mapBtn.setAttribute("aria-controls", mapMenu.id);
+  mapBtn.setAttribute("aria-expanded", "false");
   mapBtn.className = "fxedit-ovbtn";
   mapBtn.appendChild(icon("map"));
   mapBtn.addEventListener("click", () => toggleMapMenu());
@@ -2484,50 +2506,43 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       ...(fxDebugPanel ? [{ id: "fxdebug", title: "Debugger", node: fxDebugPanel.node }] : []),
     ],
     onRelayout: () => {
-      // A resize/relayout changes the canvas box; keep the preview crisp.
       resizePreviewCanvas();
-      // With every tab closed the workspace has no strip to host the expand
-      // toggle, so force the drawer expanded (and hide its collapse control via
-      // .fxedit-no-panes) — Back / ⋯ stay reachable to recover a pane.
-      const empty = !layout.anyVisible();
-      el.classList.toggle("fxedit-no-panes", empty);
-      if (empty && el.classList.contains("fxedit-drawer-collapsed")) setDrawerCollapsed(false);
+      if (!mapMenu.inert && !mapBtn.isConnected) closeMapMenu();
+      if (!layout.anyVisible() && el.classList.contains("fxedit-toolbar-hidden")) setToolbarHidden(false);
     },
-    // Collapsed: render the expand toggle in the corner strip's control cluster.
     collapseToggle: {
-      collapsed: () => el.classList.contains("fxedit-drawer-collapsed"),
-      onExpand: () => setDrawerCollapsed(false),
+      collapsed: () => el.classList.contains("fxedit-toolbar-hidden"),
+      onExpand: () => {
+        setToolbarHidden(false);
+        kebab.focus({ preventScroll: true });
+      },
     },
   });
-  // Assemble the drawer bar (left → right) and pin it above the workspace.
-  drawer.append(backBtn, nameLabel, nameInput, menuWrap, collapseBtn);
-  el.append(layout.root, drawer);
+  el.appendChild(layout.root);
   el.addEventListener("tutorial:reveal-pane", (event) => {
     const pane = (event as CustomEvent<unknown>).detail;
     if (typeof pane === "string") layout.revealPane(pane);
   });
-  // Restore the persisted collapsed state (defaults to expanded on first visit).
-  try {
-    if (!screenOpts.demo && localStorage.getItem(DRAWER_KEY) === "1") el.classList.add("fxedit-drawer-collapsed");
-  } catch {
-    /* ignore storage errors — start expanded */
-  }
 
+  let loaded = false;
   let unsubAppState: (() => void) | null = null;
 
   async function load(): Promise<void> {
     const rec = await effectStore.get(effectId);
+    if (disposed) return;
     if (!rec) {
       el.replaceChildren();
       const warn = document.createElement("div");
       warn.className = "screen-sub";
       warn.textContent = "Effect not found.";
-      const back = Button({ label: "Back to effects", icon: "back", onClick: () => router.navigate("/effects") });
-      el.append(warn, back);
+      menuWrap.hidden = true;
+      el.appendChild(warn);
       return;
     }
     setNameText(rec.name);
+    nameLabel.disabled = isBuiltinEffect(effectId);
     codeEl.value = rec.source;
+    loaded = true;
     initialScene = rec.scene;
     paintHighlight();
 
@@ -2589,6 +2604,13 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       },
     });
     if (disposed) return;
+    try {
+      if (!screenOpts.demo && layout.anyVisible() && localStorage.getItem(TOOLBAR_KEY) === "1") {
+        el.classList.add("fxedit-toolbar-hidden");
+      }
+    } catch {
+      /* Start with the toolbar shown. */
+    }
     layout.mount();
     if (screenOpts.demo) disposeTour = mountEffectsTour(layout);
     resizePreviewCanvas();
@@ -2675,6 +2697,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
 
   return {
     el,
+    header: { title: name, action: menuWrap },
     onMount: () => {
       // Keep document scroll outside the workspace locked while panes resize.
       document.documentElement.classList.add("is-locked");
@@ -2692,6 +2715,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       document.documentElement.classList.remove("is-locked");
       document.body.classList.remove("is-locked");
       closeMenu();
+      closeMapMenu();
       closePopup();
       codeSizeObserver?.disconnect();
       document.removeEventListener("selectionchange", onSelectionChange);
@@ -2699,7 +2723,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       if (compileTimer !== null) clearTimeout(compileTimer);
       if (saveTimer !== null) clearTimeout(saveTimer);
       if (popupTimer !== null) clearTimeout(popupTimer);
-      void effectStore.save(effectId, codeEl.value);
+      if (loaded) void effectStore.save(effectId, codeEl.value);
       unsubAppState?.();
       midiRouter.detach();
       midiPanel.dispose();

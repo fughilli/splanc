@@ -208,11 +208,17 @@ async function main(): Promise<void> {
       return BridgeLiveScreen(router);
     })
     .add("/effects/edit/:id", (m) => {
-      // Overlay chrome: hide the app-bar + tab-bar so the editor owns the whole
-      // viewport and supplies its own floating back/⋯/name controls.
-      shell.setChrome({ title: "Edit effect", view: "immersive" });
-      if (m.query.get("workspace") === "demo") return EffectDemoScreen(router, m.params["id"]!);
-      return EffectEditorScreen(router, m.params["id"]!);
+      const id = m.params["id"]!;
+      const screen = m.query.get("workspace") === "demo" ? EffectDemoScreen(router, id) : EffectEditorScreen(router, id);
+      shell.setChrome({
+        title: screen.header?.title ?? "Edit effect",
+        view: "subpage",
+        backTo: "/effects",
+        workspace: true,
+        hideStatus: true,
+        ...(screen.header ? { action: screen.header.action } : {}),
+      });
+      return screen;
     })
     .add("/perf", () => {
       shell.setChrome({ title: "Performance", view: "subpage" });

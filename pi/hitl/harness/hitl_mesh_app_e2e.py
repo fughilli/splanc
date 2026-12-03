@@ -112,8 +112,8 @@ def _chromium(p):
 
 
 # The effect editor's regions, each checked on its own (editor_scenarios.py): the pane
-# strips, and the floating toolbar.
-EDITOR_REGIONS = (".fxlayout-edgetabs, .fxlayout-tabs, .fxpane-head", ".fxedit-drawer")
+# strips and the shared workspace header.
+EDITOR_REGIONS = (".fxlayout-edgetabs, .fxlayout-tabs, .fxpane-head", ".shell--workspace .app-bar")
 
 
 # Room poses for the mesh map (the topology step): b and c on one bench, a without one.

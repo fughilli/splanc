@@ -124,9 +124,6 @@ const CSS = `
   color: var(--text-dim);
 }
 .fxtune-adjust[hidden] { display: none; }
-/* Room for a thumb between stacked sliders (no crammed controls). */
-.fxtune-controls .upanel-grid { row-gap: var(--sp-4); }
-.fxtune-controls .upanel-name { white-space: normal; }
 .fxtune-footer {
   display: flex;
   flex-direction: column;

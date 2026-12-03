@@ -140,7 +140,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     sheet.body.classList.add("stored-effect-sheet");
 
     const panelHost = document.createElement("div");
-    panelHost.className = "uniform-panel stored-effects-uniforms";
+    panelHost.className = "stored-effects-uniforms";
     const panel = new UniformPanel(panelHost, (slot, value) => {
       client.live.setUniform(slot, value);
       if (commitTimer !== null) clearTimeout(commitTimer);

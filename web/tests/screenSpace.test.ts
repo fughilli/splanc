@@ -158,6 +158,61 @@ test("on a phone the code fills the middle and every other pane shares one tabbe
   }
 });
 
+test("pane tabs show overflow on the side that can still be scrolled", () => {
+  viewport(390);
+  const ws = openWorkspace();
+  try {
+    const strip = ws.root.querySelector(".fxlayout-nregion--bottom .fxlayout-tablist")!;
+    strip.rect.width = 200;
+    strip.scrollWidth = 400;
+    fire(strip, "scroll");
+    assert.equal(strip.hasAttribute("data-scroll-left"), false);
+    assert.equal(strip.hasAttribute("data-scroll-right"), true);
+    strip.scrollLeft = 100;
+    fire(strip, "scroll");
+    assert.equal(strip.hasAttribute("data-scroll-left"), true);
+    assert.equal(strip.hasAttribute("data-scroll-right"), true);
+    strip.scrollLeft = 200;
+    fire(strip, "scroll");
+    assert.equal(strip.hasAttribute("data-scroll-left"), true);
+    assert.equal(strip.hasAttribute("data-scroll-right"), false);
+    strip.querySelector('button[data-pane="video"]')!.click();
+    assert.equal(ws.root.querySelector(".fxlayout-nregion--bottom .fxlayout-tablist")!.scrollLeft, 200);
+    assert.equal(ws.root.querySelector('button[data-pane="video"]')!.getAttribute("aria-pressed"), "true");
+  } finally {
+    closeWorkspace(ws);
+    viewport(1280);
+  }
+});
+
+test("a keyboard resize adjusts two phone panes and updates the adjacent handle", () => {
+  viewport(390);
+  const ws = openWorkspace();
+  try {
+    ws.layout.relocateNarrow("preview", "top");
+    const stack = ws.root.querySelector(".fxlayout-nstack")!;
+    const [upper, lower] = stack.querySelectorAll(".fxlayout-divider");
+    const sizes = (): number[] => shares(stack.style.getPropertyValue("grid-template-rows"));
+    const original = sizes();
+    const previousLower = Number(lower!.getAttribute("aria-valuenow"));
+    assert.equal(upper!.tabIndex, 0);
+    assert.equal(upper!.getAttribute("aria-orientation"), "horizontal");
+    fire(upper!, "keydown", { key: "End" });
+    assert.ok(sizes()[0]! > original[0]!);
+    assert.ok(near(sizes()[2]!, original[2]!));
+    assert.equal(upper!.getAttribute("aria-valuenow"), upper!.getAttribute("aria-valuemax"));
+    assert.ok(Number(lower!.getAttribute("aria-valuenow")) < previousLower);
+    const afterUpper = sizes();
+    fire(lower!, "keydown", { key: "ArrowDown" });
+    assert.ok(near(sizes()[0]!, afterUpper[0]!));
+    assert.ok(sizes()[1]! > afterUpper[1]!);
+    assert.ok(near(sizes().reduce((sum, size) => sum + size, 0), 1));
+  } finally {
+    closeWorkspace(ws);
+    viewport(1280);
+  }
+});
+
 // -- panes ----------------------------------------------------------------------------
 
 test("a docked pane's title and controls live in its tab strip, with no second header row [rr:PR-4]", () => {
@@ -555,7 +610,23 @@ test("subpages and immersive screens hide the dock while the main tabs restore i
   origin = "/maps";
   back.click();
   assert.deepEqual(navigation, ["/maps", "back"]);
-  shell.setChrome({ title: "Edit effect", view: "immersive" });
+  const title = document.createElement("button");
+  title.textContent = "My effect";
+  const action = document.createElement("button");
+  action.textContent = "Editor menu";
+  const status = shell.root.querySelector<HTMLButtonElement>(".app-bar-status")!;
+  shell.setChrome({ title, action, view: "subpage", backTo: "/effects", workspace: true, hideStatus: true });
+  assert.ok(shell.root.classList.contains("shell--workspace"));
+  assert.equal(shell.root.querySelector(".app-bar-title button"), title);
+  assert.equal(action.parentElement, shell.root.querySelector(".app-bar-trailing"));
+  assert.equal(status.hidden, true);
+  assert.equal(dock.hidden, true);
+  assert.equal(back.hidden, false);
+  assert.equal(menu.hidden, true);
+  shell.setChrome({ title: "Capture", view: "immersive" });
+  assert.ok(!shell.root.classList.contains("shell--workspace"));
+  assert.equal(title.parentElement, null);
+  assert.equal(action.parentElement, null);
   assert.equal(dock.hidden, true);
   assert.ok(shell.root.classList.contains("shell--overlay"));
   const search = document.createElement("input");
@@ -563,6 +634,7 @@ test("subpages and immersive screens hide the dock while the main tabs restore i
   assert.equal(dock.hidden, false);
   assert.equal(back.hidden, true);
   assert.equal(menu.hidden, false);
+  assert.equal(status.hidden, false);
   assert.equal(shell.root.querySelector(".app-bar input"), search);
   assert.ok(dock.querySelector('.tab[data-tab="maps"][aria-current="page"]'));
   assert.ok(!shell.root.classList.contains("shell--overlay"));

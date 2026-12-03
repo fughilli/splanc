@@ -32,9 +32,9 @@ export interface AddAction {
   run: () => void;
 }
 
-type Chrome = { title: string } & (
+type Chrome = { title: string | HTMLElement } & (
   | { view: "tab"; activeTab: TabId; search: HTMLElement; add?: AddAction }
-  | { view: "subpage"; backTo?: string }
+  | { view: "subpage"; backTo?: string; workspace?: boolean; hideStatus?: boolean; action?: HTMLElement }
   | { view: "standalone" | "immersive" }
 );
 
@@ -43,6 +43,8 @@ export class Shell {
   readonly outlet: HTMLElement;
   private page!: HTMLElement;
   private appBarCenter!: HTMLElement;
+  private appBarTrailing!: HTMLElement;
+  private subpageAction: HTMLElement | undefined;
   private titleEl!: HTMLElement;
   private backBtn!: HTMLButtonElement;
   private backTo: string | undefined;
@@ -106,6 +108,9 @@ export class Shell {
     });
     this.pill.el.classList.add("app-bar-status");
     this.pill.el.setAttribute("aria-haspopup", "dialog");
+    this.appBarTrailing = document.createElement("div");
+    this.appBarTrailing.className = "app-bar-trailing";
+    this.appBarTrailing.appendChild(this.pill.el);
     this.menuLayer = document.createElement("div");
     this.menuLayer.className = "appbar-menu-layer";
     this.menu = document.createElement("div");
@@ -127,7 +132,7 @@ export class Shell {
     this.menu.append(brand, this.menuItems);
     this.menuLayer.appendChild(this.menu);
     leading.append(this.menuTrigger, this.backBtn);
-    this.appBar.append(leading, this.appBarCenter, this.pill.el);
+    this.appBar.append(leading, this.appBarCenter, this.appBarTrailing);
     this.rebuildMenu();
     onInstallChange(() => this.rebuildMenu());
     // Screens register/clear their tab-specific items; reflect them live.
@@ -301,17 +306,24 @@ export class Shell {
   /** Configure the app bar for the mounted screen. */
   setChrome(opts: Chrome): void {
     this.closeMenu();
-    const headerFocused = document.activeElement === this.backBtn || document.activeElement === this.menuTrigger;
+    const focused = document.activeElement;
+    const headerFocused = focused === this.backBtn || focused === this.menuTrigger ||
+      this.titleEl.contains(focused) || this.subpageAction?.contains(focused);
     const subpage = opts.view === "subpage";
     const tab = opts.view === "tab";
-    this.titleEl.textContent = opts.title;
+    this.titleEl.replaceChildren(opts.title);
     this.appBar.classList.toggle("app-bar--search", tab);
     this.appBarCenter.replaceChildren(this.titleEl, ...(tab ? [opts.search] : []));
+    this.subpageAction?.remove();
+    this.subpageAction = subpage ? opts.action : undefined;
+    if (this.subpageAction) this.appBarTrailing.appendChild(this.subpageAction);
+    this.pill.el.hidden = subpage && opts.hideStatus === true;
     this.backBtn.hidden = !subpage;
     this.menuTrigger.hidden = subpage;
     this.backTo = subpage ? opts.backTo : undefined;
     this.bottomDock.hidden = !tab;
     this.root.classList.toggle("shell--overlay", opts.view === "immersive");
+    this.root.classList.toggle("shell--workspace", subpage && opts.workspace === true);
     this.addAction = tab ? opts.add : undefined;
     this.addButton.hidden = !this.addAction;
     this.addButton.title = this.addAction?.label ?? "";
