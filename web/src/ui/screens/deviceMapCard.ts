@@ -13,6 +13,7 @@ import {
   DeviceMapService,
   deviceCalibrationRoute,
   deviceImuReady,
+  deviceSupportsImuCalibration,
   ledCounts,
   type DeviceMapCardState,
   type DeviceMapInfo,
@@ -129,7 +130,6 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   el.hidden = true;
 
   let state: DeviceMapCardState = { kind: "hidden" };
-  let imu = false;
   let busy: { label: string; frac: number } | null = null;
   let seq = 0;
   let relinkVersion = 0;
@@ -139,8 +139,10 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     label: "Calibrate IMU",
     icon: "camera",
     variant: "quiet",
+    disabled: true,
     onClick: () => run("Copying the map…", (p) => calibrateFromDevice((r) => router.navigate(r), p)),
   });
+  calibrate.classList.add("k-fade-disabled");
 
   const currentKey = (): string => {
     const c = appState.client;
@@ -153,15 +155,14 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     const key = currentKey();
     const changedConnection = key !== connKey;
     connKey = key;
+    calibrate.disabled = true;
     if (!c?.isConnected) {
       state = { kind: "hidden" };
-      imu = false;
       render();
       return;
     }
     if (state.kind === "hidden" || changedConnection) {
       state = { kind: "loading", deviceName: c.welcome?.deviceName || "device" };
-      imu = false;
       render();
     }
     const dev = deviceStore.activeId();
@@ -171,15 +172,12 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     // The effect editor previews on this fixture's map (store/previewMap.ts).
     if (next.kind === "saved" && dev) learnDeviceMap(dev, next.local.id);
     state = next;
-    imu = false;
     render();
 
-    if (next.kind !== "saved" && next.kind !== "unsaved") return;
-    // Sensor readiness only controls the optional calibration action.
+    if ((next.kind !== "saved" && next.kind !== "unsaved") || !deviceSupportsImuCalibration(c.welcome)) return;
+    // Keep the action in place so a slow sensor reply does not move the other buttons.
     const ready = await deviceImuReady(c);
-    if (!ready || !isCurrent()) return;
-    imu = true;
-    el.querySelector(".devmap-actions")?.appendChild(calibrate);
+    if (isCurrent()) calibrate.disabled = !ready;
   }
 
   function run(label: string, fn: (progress: (frac: number) => void) => Promise<void>): void {
@@ -296,7 +294,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         );
         break;
     }
-    if (imu) actions.append(calibrate);
+    if (deviceSupportsImuCalibration(appState.client?.welcome)) actions.append(calibrate);
     if (busy) {
       const prog = document.createElement("div");
       prog.className = "devmap-progress";

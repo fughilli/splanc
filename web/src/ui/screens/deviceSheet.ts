@@ -51,7 +51,7 @@ import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList } from "./connectPicker";
 import { appendGrouped, openFolderPicker } from "./folders";
-import { deviceImuReady } from "../../store/deviceMap";
+import { deviceImuReady, deviceSupportsImuCalibration } from "../../store/deviceMap";
 import { inLoader } from "../../net/otaUpdate";
 import { formatWifiStatus } from "../../net/wifiPolicy";
 import { WifiPolicySection } from "./wifiPolicySection";
@@ -535,7 +535,14 @@ function connectedMeta(status = appState.status): string {
 function openDeviceDetail(dev: KnownDevice): void {
   const cur = deviceStore.get(dev.id) ?? dev;
   const fwFields = firmwareCardFields(cur);
-  const sheet = Sheet("Device");
+  let closed = false;
+  let stopCalibrationCheck: (() => void) | undefined;
+  const sheet = Sheet("Device", {
+    onClose: () => {
+      closed = true;
+      stopCalibrationCheck?.();
+    },
+  });
   sheet.body.className = "device-detail";
   const isActive = deviceStore.activeId() === dev.id && (appState.client?.isConnected ?? false);
   let currentLabel = cur.label;
@@ -729,37 +736,46 @@ function openDeviceDetail(dev: KnownDevice): void {
         },
       },
     ]);
-  // Calibrate IMU straight from the device (no local map needed: it copies the
-  // device's map into the library first). Offered once the connected device
-  // reports a running IMU and holds a map.
   const client = appState.client;
-  if (isActive && client) {
+  if (isActive && client && deviceSupportsImuCalibration(client.welcome)) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "k-actiontile k-fade-disabled";
+    tile.disabled = true;
+    const label = document.createElement("span");
+    label.textContent = "Calibrate IMU";
+    tile.append(icon("camera"), label);
+    actionGrid.insertBefore(tile, actionGrid.lastElementChild);
+
+    const session = client.welcome?.sessionId;
+    const isCurrent = (): boolean =>
+      !closed && appState.client === client && client.isConnected &&
+      client.welcome?.sessionId === session && deviceStore.activeId() === cur.id;
+    stopCalibrationCheck = appState.subscribe(() => {
+      if (!isCurrent()) tile.disabled = true;
+    });
+
     void (async () => {
-      if (!(await deviceImuReady(client))) return;
-      // Lazy: the card module pulls in the map library + 3D thumbnail renderer.
+      if (!(await deviceImuReady(client)) || !isCurrent()) return;
+      // Lazy: the card module pulls in the map library and thumbnail renderer.
       const { calibrateFromDevice, deviceMaps } = await import("./deviceMapCard");
-      const st = await deviceMaps.probe(client);
-      if (st.kind !== "saved" && st.kind !== "unsaved") return;
-      const tile = document.createElement("button");
-      tile.type = "button";
-      tile.className = "k-actiontile";
-      tile.append(icon("camera"));
-      const lbl = document.createElement("span");
-      lbl.textContent = "Calibrate IMU";
-      tile.append(lbl);
+      const state = await deviceMaps.probe(client);
+      if (!isCurrent() || (state.kind !== "saved" && state.kind !== "unsaved")) return;
       tile.addEventListener("click", () => {
+        if (!isCurrent()) return;
         tile.disabled = true;
-        lbl.textContent = "Copying map…";
+        label.textContent = "Copying map…";
         void calibrateFromDevice((route) => {
+          if (!isCurrent()) return;
           sheet.close();
           location.hash = `#${route}`;
         }).finally(() => {
-          tile.disabled = false;
-          lbl.textContent = "Calibrate IMU";
+          tile.disabled = !isCurrent();
+          label.textContent = "Calibrate IMU";
         });
       });
-      actionGrid.insertBefore(tile, actionGrid.lastElementChild);
-    })();
+      tile.disabled = false;
+    })().catch(() => undefined);
   }
 
   // -- Lamp power (firmware advertising "power"): the on/off toggle, live with
