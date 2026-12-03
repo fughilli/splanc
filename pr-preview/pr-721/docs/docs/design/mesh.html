@@ -1932,7 +1932,7 @@ gets the admin secret (fixtures never hold it) nor the site secret. Revoked devi
 are still refused. Each member admits at most one proof-less device per 250 ms (each admission
 is an ECDH on its receive path); a throttled joiner gets in on its next request (every 2 s).</p></li>
 <li><p><strong>Discovery.</strong> A device in <strong>no mesh</strong> (never provisioned, or after a reboot following a leave)
-turns its mesh on at boot only to listen (when the heap can spare the block with 48 KB left;
+turns its mesh on at boot only to listen (when the mesh block fits and 16 KB of heap stays free besides, as for a member;
 console <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">DISCOVER</span> <span class="pre">on|off</span></code>). The beacon flag is the advert’s mode field: only <code class="docutils literal notranslate"><span class="pre">Open</span></code>
 adverts (at a key epoch, 1..=254) attract it, so closed and locked meshes never do. The
 <strong>first</strong> open mesh heard wins: the device takes its mesh id and channel from the advert and
