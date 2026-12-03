@@ -15,11 +15,11 @@ DEVICES = [
     ("click", '.tab[data-tab=device]:visible, .desktop-rail a[href="#/devices"]:visible'),
     ("wait_for", ".screen--devices-lib"),
 ]
-DEVICE_DETAILS = [
+DEVICE_SUMMARY = [
     *DEVICES,
     ("click", '.device-library-card:has-text("Living Room")'),
-    ("click", 'button:has-text("Open device details")'),
 ]
+DEVICE_DETAILS = [*DEVICE_SUMMARY, ("click", 'button:has-text("Open device details")')]
 INACTIVE = ("click", ".device-inactive .device-collapse-head")
 
 SCENARIOS = [
