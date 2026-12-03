@@ -505,7 +505,22 @@ body.is-locked {
   flex-direction: column;
   gap: var(--sp-2);
 }
-.map-row {
+.library-section-head {
+  grid-column: 1 / -1;
+  margin: var(--sp-4) 0 var(--sp-1);
+  padding: 0 var(--sp-1);
+  font-size: var(--f-caption);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.library-section-head:first-child {
+  margin-top: 0;
+}
+.map-row,
+.screen--devices-lib .device-row,
+.screen--devices-lib .connect-found .device-row:last-child {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -513,6 +528,8 @@ body.is-locked {
   border: 1px solid var(--border);
   border-radius: var(--r-card);
   padding: var(--sp-3);
+}
+.map-row {
   cursor: pointer;
 }
 .map-row:active {
@@ -3563,6 +3580,33 @@ input.device-name-input {
   margin-top: var(--sp-4);
 }
 
+/* --- Devices tab --- */
+.device-browser-section + .device-browser-section {
+  margin-top: var(--sp-4);
+}
+.device-browser-section .library-section-head {
+  margin-bottom: var(--sp-2);
+}
+.screen--devices-lib .device-mesh-members,
+.screen--devices-lib .device-inactive-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.screen--devices-lib .device-mesh-members {
+  padding-left: var(--sp-4);
+  margin-left: 0;
+  border-left: 0;
+}
+.screen--devices-lib .device-inactive {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.screen--devices-lib .device-add {
+  border-top: 0;
+  padding-top: 0;
+}
+
 /* --- folders (library grouping + picker) --- */
 /* A collapsible section header. Spans the full row (grid-column: 1/-1) so it
    works with both the mobile flex list and the wide-screen card grid. */
@@ -3706,6 +3750,9 @@ input.device-name-input {
     grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
     gap: var(--sp-3);
     align-content: start;
+  }
+  .device-browser-section .maps-list {
+    align-items: start;
   }
 
   /* Bottom sheets dock as a right-side drawer: narrower, full-height, sliding

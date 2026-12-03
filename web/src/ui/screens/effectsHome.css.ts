@@ -57,19 +57,6 @@ const CSS = `
   .fxhome-card .k-btn { align-self: flex-start; min-width: 14rem; }
 }
 
-/* -- sections: Starters / Examples / Your effects -- */
-.fxhome-section-head {
-  grid-column: 1 / -1;
-  margin: var(--sp-4) 0 var(--sp-1);
-  padding: 0 var(--sp-1);
-  font-size: var(--f-caption);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-}
-.maps-list > .fxhome-section-head:first-child { margin-top: 0; }
-
 /* Effect rows: names wrap to two lines instead of clipping to "Agentic c…"
  * in a narrow desktop grid cell; a one-line description for built-ins. */
 .screen--effects-lib .map-name {

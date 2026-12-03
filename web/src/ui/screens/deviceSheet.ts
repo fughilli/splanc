@@ -34,7 +34,7 @@
  */
 
 import { firmwareCardFields, type FirmwareCardFields } from "../../buildInfo";
-import { ActionGrid, Button, IconButton, Sheet, icon, toast } from "../kit";
+import { ActionGrid, Button, EmptyState, IconButton, Sheet, icon, toast } from "../kit";
 import { isImeComposing } from "../kit/keyboard";
 import { ClockSection } from "./clockSection";
 import { deviceHasWallClock } from "../../net/wallClock";
@@ -70,6 +70,7 @@ import { isBleUrl } from "../../net/bleTransport";
 import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
+import { librarySearchBar } from "./librarySearch";
 
 let openHandle: { close: () => void } | null = null;
 
@@ -82,29 +83,36 @@ export function openDeviceSheet(): void {
   if (openHandle) return; // already open — don't stack
   const sheet = Sheet("Devices", {
     onClose: () => {
-      stop();
+      list.dispose();
       openHandle = null;
     },
   });
   openHandle = sheet;
-  const stop = mountDeviceList(sheet.body, sheet.close);
+  const list = mountDeviceList(sheet.body, sheet.close);
 }
 
 export function DeviceBrowserScreen(): Screen {
   const el = document.createElement("div");
-  el.className = "screen";
-  let stop: (() => void) | undefined;
+  el.className = "screen screen--devices-lib";
+  const results = document.createElement("div");
+  let list: DeviceListHandle | undefined;
+  el.append(librarySearchBar("Search devices", "Name or address", (query) => list?.search(query)), results);
   return {
     el,
     onMount: () => {
-      stop = mountDeviceList(el);
+      list = mountDeviceList(results);
       setTabMenuItems([{ label: "Flash a new device", icon: "chip", onClick: openFlashEntry }]);
     },
     onUnmount: () => {
-      stop?.();
+      list?.dispose();
       setTabMenuItems([]);
     },
   };
+}
+
+interface DeviceListHandle {
+  search: (query: string) => void;
+  dispose: () => void;
 }
 
 interface DeviceListActions {
@@ -112,11 +120,12 @@ interface DeviceListActions {
   refresh: () => void;
 }
 
-function mountDeviceList(list: HTMLElement, close?: () => void): () => void {
+function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandle {
   let active = true;
+  let query = "";
   let meshes: MeshRecord[] = [];
   const refresh = (): void => {
-    if (active) list.replaceChildren(render(meshes, { close, refresh }));
+    if (active) list.replaceChildren(render(meshes, { close, refresh }, query));
   };
   const unsubDev = deviceStore.subscribe(refresh);
   const unsubApp = appState.subscribe(refresh);
@@ -136,14 +145,20 @@ function mountDeviceList(list: HTMLElement, close?: () => void): () => void {
   const unsubMesh = meshStore.subscribe(loadMeshes);
   loadMeshes();
   refresh();
-  return () => {
-    active = false;
-    unsubDev();
-    unsubApp();
-    unsubProbe();
-    unsubFound();
-    unsubMesh();
-    stopDiscovery();
+  return {
+    search: (value) => {
+      query = value.trim().toLowerCase();
+      refresh();
+    },
+    dispose: () => {
+      active = false;
+      unsubDev();
+      unsubApp();
+      unsubProbe();
+      unsubFound();
+      unsubMesh();
+      stopDiscovery();
+    },
   };
 }
 
@@ -237,12 +252,28 @@ function collapsible(key: string, label: string, count: number, body: HTMLElemen
   return wrap;
 }
 
-function render(meshes: readonly MeshRecord[], actions: DeviceListActions): HTMLElement {
+function deviceBrowserSection(title: string, body: HTMLElement): HTMLElement {
+  const section = document.createElement("section");
+  section.className = "device-browser-section";
+  const heading = document.createElement("h2");
+  heading.className = "library-section-head";
+  heading.textContent = title;
+  section.append(heading, body);
+  return section;
+}
+
+function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query: string): HTMLElement {
   const wrap = document.createElement("div");
   const status = appState.status;
   const activeId = deviceStore.activeId();
   const devices = deviceStore.list();
   const found = discovery.view();
+  const matches = (...values: (string | undefined)[]): boolean =>
+    values.some((value) => value?.toLowerCase().includes(query));
+  const savedResults = query
+    ? devices.filter((dev) => matches(dev.label, deviceHost(dev), dev.lanUrl, dev.bleMac, found.matched.get(dev.id)?.host))
+    : devices;
+  const foundResults = query ? found.fresh.filter((dev) => matches(dev.name, dev.host, dev.id)) : found.fresh;
 
   // -- inline cert-trust (design doc §6.2): when the active device needs its
   // self-signed cert trusted, show the trust action here (mirrored in the pill).
@@ -296,7 +327,13 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions): HTML
     wrap.append(e);
   }
 
-  if (devices.length === 0 && found.fresh.length === 0) {
+  if (query && savedResults.length === 0 && foundResults.length === 0) {
+    wrap.append(EmptyState({ icon: "device", title: "No devices match your search" }));
+    return wrap;
+  }
+  if (devices.length === 0 && found.fresh.length === 0 && !actions.close) {
+    wrap.append(EmptyState({ icon: "device", title: "No devices yet" }));
+  } else if (devices.length === 0 && found.fresh.length === 0) {
     const empty = document.createElement("div");
     empty.className = "device-empty";
     empty.textContent = "No devices yet. Connect one to get started.";
@@ -325,7 +362,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions): HTML
 
   // Mesh members sit under their gateway's row; a group whose gateway is inactive is
   // inactive as a whole.
-  const groups = meshGroups(devices, meshes, activeId, reachable);
+  const groups = query ? [] : meshGroups(devices, meshes, activeId, reachable);
   const groupOf = new Map(groups.map((g) => [g.gateway.id, g] as const));
   const inGroup = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
   const rowOrGroup = (dev: KnownDevice): HTMLElement => {
@@ -340,19 +377,34 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions): HTML
     box.append(rowOf(dev), collapsible(`mesh:${g.mesh.meshId}`, label, g.members.length, members, "device-mesh-group"));
     return box;
   };
-  const top = devices.filter((d) => !inGroup.has(d.id));
-  appendGrouped(wrap, top.filter((d) => !inactive(d)), (dev) => dev.folder, rowOrGroup, { scope: "devices" });
+  const saved = actions.close ? wrap : document.createElement("div");
+  if (!actions.close && savedResults.length > 0) {
+    saved.className = "maps-list";
+    wrap.append(deviceBrowserSection("Saved devices", saved));
+  }
+  const top = savedResults.filter((d) => !inGroup.has(d.id));
+  if (query) {
+    for (const dev of top) saved.appendChild(rowOf(dev));
+  } else {
+    appendGrouped(saved, top.filter((d) => !inactive(d)), (dev) => dev.folder, rowOrGroup, { scope: "devices" });
+  }
 
   // -- fixtures found on the network that aren't in the list yet.
-  if (found.fresh.length > 0) {
-    const cap = document.createElement("div");
-    cap.className = "device-add-label device-found-label";
-    cap.textContent = "On this network";
-    wrap.append(cap, FoundList(found.fresh));
+  if (foundResults.length > 0) {
+    const foundList = FoundList(foundResults);
+    if (actions.close) {
+      const cap = document.createElement("div");
+      cap.className = "device-add-label device-found-label";
+      cap.textContent = "On this network";
+      wrap.append(cap, foundList);
+    } else {
+      foundList.classList.add("maps-list");
+      wrap.append(deviceBrowserSection("On this network", foundList));
+    }
   }
 
   // -- known fixtures that weren't found: one collapsed section, one note.
-  const away = top.filter(inactive);
+  const away = query ? [] : top.filter(inactive);
   if (away.length > 0) {
     const body = document.createElement("div");
     body.className = "device-inactive-list";
@@ -379,7 +431,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions): HTML
     note.append(p, again);
     body.append(note);
     for (const d of away) body.append(rowOrGroup(d));
-    wrap.append(collapsible("inactive", "Inactive", away.length, body, "device-inactive"));
+    saved.append(collapsible("inactive", "Inactive", away.length, body, "device-inactive"));
   }
 
   const addSection = document.createElement("div");
@@ -387,7 +439,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions): HTML
   if (actions.close) {
     addSection.append(ConnectActions({ quietConnect: devices.length > 0 || found.fresh.length > 0 }));
   }
-  if (discovery.reach() === "browser" && found.fresh.length === 0) {
+  if (!query && discovery.reach() === "browser" && found.fresh.length === 0) {
     const hint = document.createElement("p");
     hint.className = "device-hint";
     hint.textContent =

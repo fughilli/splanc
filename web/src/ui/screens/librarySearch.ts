@@ -1,11 +1,6 @@
 import { icon } from "../kit";
 
-export function librarySearch<Sort extends string>(opts: {
-  label: string;
-  sorts: readonly (readonly [Sort, string])[];
-  onSearch: (query: string) => void;
-  onSort: (sort: Sort) => void;
-}): { el: HTMLElement; closeSort: () => void } {
+export function librarySearchBar(label: string, placeholder: string, onSearch: (query: string) => void): HTMLElement {
   const bar = document.createElement("div");
   bar.className = "library-toolbar";
   bar.setAttribute("role", "search");
@@ -16,15 +11,15 @@ export function librarySearch<Sort extends string>(opts: {
   glyph.setAttribute("aria-hidden", "true");
   const input = document.createElement("input");
   input.type = "search";
-  input.placeholder = "Name or #tag";
-  input.setAttribute("aria-label", opts.label);
+  input.placeholder = placeholder;
+  input.setAttribute("aria-label", label);
   input.enterKeyHint = "search";
   input.autocomplete = "off";
   let query = "";
   const applyQuery = (): void => {
     if (input.value === query) return;
     query = input.value;
-    opts.onSearch(query);
+    onSearch(query);
     // A query starts at the first match. Focusing the field or resizing the
     // viewport leaves the user's scroll position alone.
     const outlet = bar.closest(".shell-outlet");
@@ -35,7 +30,17 @@ export function librarySearch<Sort extends string>(opts: {
   });
   input.addEventListener("compositionend", applyQuery);
   field.append(glyph, input);
+  bar.appendChild(field);
+  return bar;
+}
 
+export function librarySearch<Sort extends string>(opts: {
+  label: string;
+  sorts: readonly (readonly [Sort, string])[];
+  onSearch: (query: string) => void;
+  onSort: (sort: Sort) => void;
+}): { el: HTMLElement; closeSort: () => void } {
+  const bar = librarySearchBar(opts.label, "Name or #tag", opts.onSearch);
   const sortControl = document.createElement("div");
   sortControl.className = "library-sort";
   const trigger = document.createElement("button");
@@ -141,6 +146,6 @@ export function librarySearch<Sort extends string>(opts: {
     choices[(next + choices.length) % choices.length]?.focus();
   });
   sortControl.append(trigger, menu);
-  bar.append(field, sortControl);
+  bar.appendChild(sortControl);
   return { el: bar, closeSort };
 }

@@ -198,7 +198,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { addAction: AddA
     // Playing mark say what's on the lights; the green dot marks effects sent.)
     for (const sec of effectSections(rows)) {
       const head = document.createElement("h3");
-      head.className = "fxhome-section-head";
+      head.className = "library-section-head";
       head.dataset["section"] = sec.id;
       head.textContent = sec.title;
       listEl.append(head);
