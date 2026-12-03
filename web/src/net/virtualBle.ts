@@ -19,6 +19,7 @@
  */
 
 import type { BleDevice } from "./bleTransport";
+import { FrameReassembler, frameWithLength } from "./bleFrame";
 import {
   CHAR_ERROR_STATE,
   CHAR_RPC_COMMAND,
@@ -69,6 +70,8 @@ export interface VirtualImprovOpts {
   redirect?: string;
   /** If set, the device answers with this Improv error code instead of a redirect. */
   errorCode?: number;
+  /** Optional Splanc reason byte accompanying an Improv error. */
+  errorReason?: number;
   /** Fail the first N connect()s with the Android "GATT operation failed" flake,
    * so the production retry loop is exercised. */
   failConnects?: number;
@@ -86,8 +89,12 @@ export function makeVirtualImprovDevice(opts: VirtualImprovOpts = {}): ImprovDev
     opts.writes?.push(data.slice());
     // Device side: "join" then report back on the already-subscribed chars.
     setTimeout(() => {
-      if (opts.errorCode) errorState.emit(new Uint8Array([opts.errorCode]));
-      else result.emit(buildRpcResult(opts.redirect ?? "http://192.168.1.50/"));
+      if (opts.errorCode) {
+        const bytes = opts.errorReason === undefined ? [opts.errorCode] : [opts.errorCode, opts.errorReason];
+        errorState.emit(new Uint8Array(bytes));
+      } else {
+        result.emit(buildRpcResult(opts.redirect ?? "http://192.168.1.50/"));
+      }
     }, opts.joinDelayMs ?? 20);
   });
   const chars: Record<string, VirtualChar> = {
@@ -123,18 +130,26 @@ export function makeVirtualImprovDevice(opts: VirtualImprovOpts = {}): ImprovDev
   };
 }
 
-/** A virtual player-protocol peripheral implementing `BleDevice` (the 9f5b GATT
- * service). Minimal: satisfies the connect-over-BLE journey's transport wiring;
- * the MVP runs the data plane over wss to a real device, so this loops back rather
- * than emulating the full player protocol. */
-export function makeVirtualPlayerDevice(): BleDevice {
-  const rx = new VirtualChar();
+/** A virtual player-protocol peripheral. A caller may supply a responder for
+ * reassembled protocol frames. With no responder, GATT connects without replies. */
+export function makeVirtualPlayerDevice(
+  answer?: (frame: Uint8Array) => Uint8Array | undefined,
+): BleDevice {
   const tx = new VirtualChar();
+  let frames = new FrameReassembler();
+  const rx = new VirtualChar((data) => {
+    if (!answer) return;
+    for (const frame of frames.push(data)) {
+      const reply = answer(frame);
+      if (reply) queueMicrotask(() => tx.emit(frameWithLength(reply)));
+    }
+  });
   return {
     id: "virtual-player-device",
     name: "Virtual Splanc",
     gatt: {
       async connect() {
+        frames = new FrameReassembler();
         return {
           async getPrimaryService() {
             return {
