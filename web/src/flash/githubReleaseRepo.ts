@@ -28,6 +28,10 @@ import type { FirmwareEntry, FirmwareIndex } from "./manifest";
 // `player`: the ESP32-P4 player with its C6 front end (docs/design/p4-c6-split.md),
 // one image for both chips. Listed after the C6 images, which stay the default.
 const ASSET_RE = /^(?:(esp32c6)-(vendor|netstack|ota)|(esp32p4)-(player))-.+\.tar$/i;
+// `workshop`: a clean install with debug mode on (loader + app + an NVS image with the
+// debug flag), for either board. Never in the index's `entries`: they go to
+// FirmwareIndex.workshop, which only the owner-only "Workshop setup" option reads.
+const WORKSHOP_RE = /^(esp32c6|esp32p4)-workshop-.+\.tar$/i;
 const VARIANT_LABEL: Record<string, string> = {
   vendor: "Vendor Wi-Fi",
   netstack: "Heapless netstack (legacy layout)",
@@ -92,6 +96,7 @@ export function compareVersionsDesc(a: string, b: string): number {
 export function releasesToFirmwareIndex(json: unknown): FirmwareIndex | null {
   if (!Array.isArray(json)) return null;
   const entries: FirmwareEntry[] = [];
+  const workshop: FirmwareEntry[] = [];
   for (const rel of json) {
     if (typeof rel !== "object" || rel === null) continue;
     const r = rel as Record<string, unknown>;
@@ -117,6 +122,22 @@ export function releasesToFirmwareIndex(json: unknown): FirmwareIndex | null {
       const asset = a as Record<string, unknown>;
       const name = typeof asset["name"] === "string" ? asset["name"] : "";
       const url = typeof asset["browser_download_url"] === "string" ? asset["browser_download_url"] : "";
+      const w = WORKSHOP_RE.exec(name);
+      if (w && url) {
+        const chip = w[1]!.toLowerCase();
+        workshop.push({
+          id: `${tag}::workshop-${chip}`,
+          label: `Workshop setup (debug mode on), ${chip === "esp32p4" ? "ESP32-P4 player (+ C6 front end)" : "ESP32-C6"} — ${tag}`,
+          chip,
+          family: "esp" as ChipFamily,
+          manifest: "flash.json",
+          tarUrl: url,
+          version,
+          ...(commit ? { commit } : {}),
+          workshop: true,
+        });
+        continue;
+      }
       const m = parseAsset(name);
       if (!m || !url) continue;
       const variant = m.variant;
@@ -137,7 +158,8 @@ export function releasesToFirmwareIndex(json: unknown): FirmwareIndex | null {
   // so it can't be trusted for this (1.10.0 must sort above 1.9.0). The sort is
   // stable, so variants within one release keep their asset order.
   entries.sort((x, y) => compareVersionsDesc(x.version ?? "", y.version ?? ""));
-  return { revision: null, builtAt: null, entries };
+  workshop.sort((x, y) => compareVersionsDesc(x.version ?? "", y.version ?? ""));
+  return { revision: null, builtAt: null, entries, ...(workshop.length ? { workshop } : {}) };
 }
 
 /** Fetch + parse all releases into a firmware index. On success the index is persisted

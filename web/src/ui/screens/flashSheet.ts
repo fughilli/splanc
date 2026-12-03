@@ -13,7 +13,7 @@
  * until someone actually opens this flow.
  */
 
-import { Button, Sheet, toast, type SheetHandle } from "../kit";
+import { Button, Sheet, confirmDialog, toast, type SheetHandle } from "../kit";
 import {
   loadFirmwareIndex,
   loadFlashRequest,
@@ -22,7 +22,7 @@ import {
   prefetchLatestFirmware,
 } from "../../flash/firmwareRepo";
 import { loadReleaseFirmwareIndex, proxiedAssetUrl, siblingAssetUrl } from "../../flash/githubReleaseRepo";
-import { cachedIds, deleteBundle, listBundles } from "../../flash/firmwareCache";
+import { cachedIds, deleteBundle, listBundles, tagOfId } from "../../flash/firmwareCache";
 import {
   webSerialUnavailableReason,
   requestSerialPort,
@@ -49,8 +49,11 @@ import {
   otaEntryFor,
   unsupportedMessage,
   updateState,
+  workshopEntryFor,
+  workshopIndex,
   type DetectedBoard,
 } from "../../flash/boardMatch";
+import { meshStore, ownsAMesh } from "../../store/meshStore";
 import type { FirmwareEntry, FirmwareIndex } from "../../flash/manifest";
 import { appState } from "../app/state";
 import { pendingName } from "../../store/newFixture";
@@ -257,6 +260,9 @@ const FLASH_HELP =
 // -- idle: pick an image + flash -------------------------------------------
 
 function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: FirmwareEntry): void {
+  // Back from a workshop flash ("Try again", "Back"): the picker shows the ordinary
+  // image of that release again (a workshop set is never the picker's selection).
+  if (selected.workshop) selected = normalEntryFor(index, selected);
   sheet.body.innerHTML = "";
   sheet.body.append(intro(FLASH_HELP));
 
@@ -389,6 +395,27 @@ function renderIdle(sheet: SheetHandle, index: FirmwareIndex, selected: Firmware
         onClick: () => void startFlash(sheet, index, selected),
       }),
     );
+    // Owner only (this phone holds a mesh's admin key): the workshop setup set of the
+    // selected release, when it ships one. Never the default; asked before it's written.
+    const ws = workshopEntryFor(index, selected);
+    if (ws) {
+      const slot = document.createElement("div");
+      sheet.body.append(slot);
+      void meshStore
+        .list()
+        .catch(() => [])
+        .then((meshes) => {
+          if (!ownsAMesh(meshes) || !slot.isConnected) return;
+          slot.replaceChildren(
+            Button({
+              label: "Workshop setup (debug mode on)…",
+              variant: "quiet",
+              block: true,
+              onClick: () => void confirmWorkshopFlash(sheet, index, ws),
+            }),
+          );
+        });
+    }
   }
   // Manage the offline cache — only meaningful for the releases source (versioned,
   // downloadable). The bundled "this build" source has a single non-cacheable image.
@@ -492,6 +519,27 @@ async function downloadThen(
   await renderManageDrawer(sheet, index, selected);
 }
 
+/** The ordinary image of the same release as a workshop set (for the picker). */
+function normalEntryFor(index: FirmwareIndex, ws: FirmwareEntry): FirmwareEntry {
+  const tag = tagOfId(ws.id);
+  const same = index.entries.filter((e) => (ws.tarUrl ? e.tarUrl && tagOfId(e.id) === tag : !e.tarUrl));
+  return same.find((e) => e.chip === ws.chip) ?? same[0] ?? index.entries[0]!;
+}
+
+/** Ask, then flash the workshop setup set: a clean install with debug mode on. */
+async function confirmWorkshopFlash(sheet: SheetHandle, index: FirmwareIndex, ws: FirmwareEntry): Promise<void> {
+  const ok = await confirmDialog({
+    title: "Workshop setup: debug mode on?",
+    message:
+      "This writes a clean install with debug mode ON. It erases the board's saved settings (Wi-Fi, name): " +
+      "it is set up from scratch, like a new board. While debug mode is on, anyone who can reach the device " +
+      "can install firmware signed with the public debug key. Turn it off after the show.",
+    confirmLabel: "Flash workshop setup",
+    danger: true,
+  });
+  if (ok) await startFlash(sheet, index, ws);
+}
+
 // -- no device found -------------------------------------------------------
 
 function renderNoDevice(
@@ -582,6 +630,11 @@ async function startFlash(
     appendLog(`Warning: this port looks like a ${match.family} device, not ${entry.family}.`);
   }
 
+  // A workshop set resolves among the workshop sets only (the board's own chip's), and an
+  // ordinary image never falls back to one: the two lists never mix.
+  const pool = entry.workshop ? workshopIndex(index) ?? { ...index, entries: [entry] } : index;
+  if (entry.workshop) appendLog("Workshop setup: a clean install with debug mode on.");
+
   try {
     status.textContent = "Downloading firmware…";
     const req = await loadFlashRequest(entry);
@@ -592,7 +645,7 @@ async function startFlash(
     // another image of the same release / build that does, else nothing.
     const resolve = async (board: DetectedBoard, first: FlashRequest): Promise<FlashRequest> => {
       let problem: string | null = null;
-      for (const cand of candidatesFor(index, entry, board)) {
+      for (const cand of candidatesFor(pool, entry, board)) {
         let r = first;
         if (cand.id !== entry.id) {
           status.textContent = `Downloading the ${chipLabel(board.chipName)} firmware…`;
@@ -606,7 +659,7 @@ async function startFlash(
         }
         return r;
       }
-      throw new BoardUnsupportedError(unsupportedMessage(index, entry, board, problem));
+      throw new BoardUnsupportedError(unsupportedMessage(pool, entry, board, problem));
     };
     const result = await flasher.flash(port, req, hooks, { resolve });
 
@@ -830,6 +883,7 @@ function renderDone(
   card.className = "k-card flash-summary";
   card.append(kv("Chip", chip));
   if (mac) card.append(kv("MAC", mac));
+  if (entry.workshop) card.append(kv("Debug mode", "On: turn it off after the show (the mesh's Debug mode switch)"));
   const details = document.createElement("details");
   details.className = "flash-log-details";
   const sum = document.createElement("summary");

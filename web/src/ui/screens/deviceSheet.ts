@@ -56,7 +56,8 @@ import { inLoader } from "../../net/otaUpdate";
 import { formatWifiStatus } from "../../net/wifiPolicy";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
-import { MeshSection } from "./meshSection";
+import { MeshSection, debugBadge } from "./meshSection";
+import { welcomeDebugMode } from "./meshModel";
 import { deviceHasMesh, meshPeers } from "../../net/mesh";
 import { StoredEffectsSection } from "./storedEffectsSection";
 import { deviceHasEffectStore } from "../../net/effectStore";
@@ -553,6 +554,13 @@ function openDeviceDetail(dev: KnownDevice): void {
     return r;
   };
 
+  // "Debug mode" with the mesh section's badge (meshSection.ts debugBadge).
+  const debugRow = (): HTMLElement => {
+    const r = rowFor("Debug mode", "");
+    r.lastElementChild!.replaceChildren(debugBadge());
+    return r;
+  };
+
   // Like rowFor, but the value is a link to the GitHub commit page (FUG-126).
   // Values come pre-computed in FirmwareCardFields so the version + build rows
   // stay in lockstep with buildInfo.firmwareCardFields (which the unit test pins).
@@ -805,6 +813,8 @@ function openDeviceDetail(dev: KnownDevice): void {
     rowFor("MAC address", cur.bleMac || "unknown (connect once)"),
     rowFor("Firmware version", fwFields.version),
     buildRowFor("Firmware build", fwFields),
+    // Debug mode on (welcome "debug_mode"): it also accepts debug-signed firmware.
+    ...(isActive && welcomeDebugMode(appState.client?.welcome) ? [debugRow()] : []),
     rowFor("Folder", cur.folder || "Ungrouped"),
   );
 

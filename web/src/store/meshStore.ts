@@ -644,6 +644,12 @@ export class MeshStore {
 
 /** Revoked people whose access hasn't expired: a rotation that starts a fresh revocation
  * list (D-443) must carry them, or their access would work again. */
+/** This phone owns a mesh (holds its admin key, not shared delegate access): the gate for
+ * owner-only tools such as the USB flasher's workshop setup. */
+export function ownsAMesh(meshes: readonly Pick<MeshRecord, "role">[]): boolean {
+  return meshes.some((m) => m.role === "admin");
+}
+
 export function keepRevoked(rec: Pick<MeshRecord, "delegates">, now = Date.now()): string[] {
   return rec.delegates.filter((d) => d.revoked && (!d.expiresAt || Date.parse(d.expiresAt) > now)).map((d) => d.keyHash);
 }

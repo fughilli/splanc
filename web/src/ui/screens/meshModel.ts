@@ -4,7 +4,7 @@
  */
 
 import { isBridgeFirmware, meshModeName, meshPeers, type MeshMemberInfo, type MeshModeName, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
-import { isMemberOf } from "../../net/meshAdmin";
+import { isMemberOf, MeshAdminFailure } from "../../net/meshAdmin";
 import type { MeshRecord } from "../../store/meshStore";
 
 export type MeshSectionKind =
@@ -28,6 +28,8 @@ export interface MeshMemberRow {
   synced: boolean;
   /** Its device-key hash when this app knows it (what removing it needs). */
   keyHash: string | null;
+  /** Its debug mode is on (it also accepts debug-signed firmware): the "Debug" badge. */
+  debug: boolean;
 }
 
 export interface MeshSectionModel {
@@ -41,6 +43,8 @@ export interface MeshSectionModel {
   canControl: boolean;
   /** The mesh's mode (members only; null otherwise): "open" is show mode (§7.3a). */
   mode: MeshModeName | null;
+  /** The "Debug mode" switch is shown: this phone holds the mesh's own admin key. */
+  canSetDebugMode: boolean;
 }
 
 /** One line on what the mode means, for the Mesh section. */
@@ -80,10 +84,27 @@ function memberDetail(m: MeshMemberInfo, self: boolean): string {
   return parts.join(" · ");
 }
 
+/** The welcome feature a fixture whose debug mode is on advertises (the player app and the
+ * OTA loader both). */
+export const DEBUG_MODE_FEATURE = "debug_mode";
+
+/** The connected fixture says its debug mode is on (welcome features). */
+export function welcomeDebugMode(welcome: { features?: readonly string[] } | null | undefined): boolean {
+  return (welcome?.features ?? []).includes(DEBUG_MODE_FEATURE);
+}
+
+/** Debug mode can be switched from here only in a mesh this phone administers with the
+ * admin key itself: never with shared (delegate) access, never on a dev or foreign mesh
+ * (the firmware refuses those too: MESH_ADMIN_ADMIN_ONLY). */
+export function canSetDebugMode(kind: MeshSectionKind, rec: Pick<MeshRecord, "role"> | undefined): boolean {
+  return kind === "admin" && rec?.role === "admin";
+}
+
 /** The section for `s` (the connected fixture's state), `rec` (this app's record of its
- * mesh, if any) and `selfName` (the connected fixture's name). */
-export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string): MeshSectionModel {
-  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false, mode: null };
+ * mesh, if any) and `selfName` (the connected fixture's name). `selfDebug`: the connected
+ * fixture's debug mode is on (its welcome; get_mesh lists only the others' flags). */
+export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string, selfDebug = false): MeshSectionModel {
+  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false, canSetDebugMode: false, mode: null };
   if (!s || !s.on) {
     const link = "Link this fixture with your other Splanc fixtures so they change together, on the same frame.";
     return { ...base, status: s?.discovering ? `${link} Until then it joins any open mesh (show mode) it hears nearby.` : link };
@@ -101,7 +122,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
   const closed = !!s.adminKey;
   const kind: MeshSectionKind = !closed ? "dev" : rec ? "admin" : "foreign";
   const byNode = new Map((rec?.members ?? []).map((m) => [m.node, m]));
-  const selfState: MeshMemberInfo = { node: s.node ?? 0, sync: s.sync ?? 0, timeErrUs: s.timeErrUs ?? 0 };
+  const selfState: MeshMemberInfo = { node: s.node ?? 0, sync: s.sync ?? 0, timeErrUs: s.timeErrUs ?? 0, debugMode: selfDebug };
   const rows: MeshMemberRow[] = [selfState, ...meshPeers(s)].map((m, i) => {
     const self = i === 0;
     const r = byNode.get(m.node);
@@ -112,6 +133,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
       detail: memberDetail(m, self),
       synced: (m.sync ?? 0) >= 2,
       keyHash: r?.keyHash ?? null,
+      debug: !!m.debugMode,
     };
   });
   const n = rows.length;
@@ -127,6 +149,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
     pending: kind === "admin" ? s.pending ?? [] : [],
     canControl: n > 1 && (kind === "dev" || (kind === "admin" && !!s.session)),
     mode: meshModeName(s.mode),
+    canSetDebugMode: canSetDebugMode(kind, rec),
   };
 }
 
@@ -185,4 +208,13 @@ export function meshResultSummary(
     allOk,
     partial: r.complete === false,
   };
+}
+
+/** A failed mesh action as a toast. A refusal the fixture explains in full (ADMIN_ONLY: the
+ * delegate case) is shown as is; others are prefixed with who said it. */
+export function adminErrorText(e: unknown): string {
+  if (e instanceof MeshAdminFailure) {
+    return e.code === "MESH_ADMIN_ADMIN_ONLY" || e.code === "11" ? e.message : `The fixture said: ${e.message}`;
+  }
+  return `Couldn't do that: ${(e as Error).message}`;
 }

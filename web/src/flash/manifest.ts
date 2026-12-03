@@ -48,6 +48,19 @@ export interface FlashManifest {
    * major * 100 + minor (the ESP32-P4 player: 301..399, i.e. v3.1 to v3.99). Absent =
    * any revision of the chip. */
   chipRev?: { min?: number; max?: number };
+  /** flash.json `workshop`: a workshop setup set (a clean install with debug mode on, its
+   * NVS image written). Absent on every ordinary bundle. */
+  workshop?: WorkshopSpec;
+}
+
+/** flash.json `workshop` block: loader + app + an NVS image whose debug flag is on. A full
+ * clean write (no legacy migration): it replaces the board's saved settings. */
+export interface WorkshopSpec {
+  debugMode: boolean;
+  /** Where the NVS image goes (0x9000). */
+  nvsOffset?: number;
+  /** It overwrites the saved settings (Wi-Fi, name). */
+  erasesSettings: boolean;
 }
 
 /** flash.json `ota` block: a loader + app layout, and how to migrate a board that
@@ -88,6 +101,9 @@ export interface FirmwareEntry {
   /** Full git commit the image was built from, shown + linked on the flash sheet
    * next to the version. From the release's target commit or the build stamp. */
   commit?: string;
+  /** A workshop setup set (debug mode on, settings erased). Such entries live only in
+   * FirmwareIndex.workshop, never in `entries`, so nothing picks one by default. */
+  workshop?: boolean;
 }
 
 /** `/firmware/manifest.json` — what this build bundles, and from where. */
@@ -97,7 +113,15 @@ export interface FirmwareIndex {
   /** ISO build timestamp, or null. */
   builtAt: string | null;
   entries: FirmwareEntry[];
+  /** Workshop setup sets (`esp32c6-workshop-<v>.tar`, `esp32p4-workshop-<v>.tar`; bundled
+   * ids `esp32c6_workshop`, `esp32p4_workshop`): kept apart from `entries` so the picker,
+   * Wi-Fi updates, prefetch and board fallback never see them. Only the owner-only
+   * "Workshop setup" option flashes one (boardMatch.workshopEntryFor). */
+  workshop?: FirmwareEntry[];
 }
+
+/** Bundled (tools/stage_firmware.py) image ids of the workshop sets. */
+export const WORKSHOP_IMAGE_IDS: ReadonlySet<string> = new Set(["esp32c6_workshop", "esp32p4_workshop"]);
 
 /** Parse an esptool-style offset ("0x1000" | "4096") to a byte number. */
 export function parseOffset(v: unknown): number {
@@ -168,6 +192,15 @@ export function parseFlashManifest(json: unknown): FlashManifest {
       ...(pkg ? { package: pkg } : {}),
     };
   }
+  const ws = o["workshop"];
+  if (typeof ws === "object" && ws !== null) {
+    const w = ws as Record<string, unknown>;
+    out.workshop = {
+      debugMode: w["debug_mode"] === true,
+      ...(w["nvs_offset"] !== undefined ? { nvsOffset: parseOffset(w["nvs_offset"]) } : {}),
+      erasesSettings: w["erases_settings"] !== false,
+    };
+  }
   return out;
 }
 
@@ -182,6 +215,7 @@ export function parseFirmwareIndex(json: unknown): FirmwareIndex | null {
     const rawEntries = o["entries"];
     if (!Array.isArray(rawEntries)) return null;
     const entries: FirmwareEntry[] = [];
+    const workshop: FirmwareEntry[] = [];
     for (const raw of rawEntries) {
       if (typeof raw !== "object" || raw === null) continue;
       const e = raw as Record<string, unknown>;
@@ -192,7 +226,8 @@ export function parseFirmwareIndex(json: unknown): FirmwareIndex | null {
       // stamp, so accept it index-level (o) with an optional per-entry override.
       const version = optStr(e, "version") ?? optStr(o, "version");
       const commit = optStr(e, "commit") ?? optStr(o, "commit");
-      entries.push({
+      const isWorkshop = WORKSHOP_IMAGE_IDS.has(id);
+      (isWorkshop ? workshop : entries).push({
         id,
         label: str(e, "label", id),
         chip: str(e, "chip"),
@@ -200,6 +235,7 @@ export function parseFirmwareIndex(json: unknown): FirmwareIndex | null {
         manifest: str(e, "manifest", "flash.json"),
         ...(version ? { version } : {}),
         ...(commit ? { commit } : {}),
+        ...(isWorkshop ? { workshop: true } : {}),
       });
     }
     if (entries.length === 0) return null;
@@ -209,6 +245,7 @@ export function parseFirmwareIndex(json: unknown): FirmwareIndex | null {
       revision: typeof revision === "string" ? revision : null,
       builtAt: typeof builtAt === "string" ? builtAt : null,
       entries,
+      ...(workshop.length ? { workshop } : {}),
     };
   } catch {
     return null;

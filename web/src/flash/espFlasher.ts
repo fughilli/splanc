@@ -200,7 +200,10 @@ export function createEspFlasher(): Flasher {
         // covers where littlefs used to live, so write everything BELOW it first,
         // let the new loader boot and copy littlefs (maps, the TLS identity) to its
         // new home, check it did, and only then write the app.
-        const ota = req.manifest.ota;
+        // A workshop set is a full clean write (it replaces the saved settings with its
+        // own NVS image): never the two-phase migration, every image in one pass.
+        const ota = req.manifest.workshop ? undefined : req.manifest.ota;
+        if (req.manifest.workshop) hooks.log("Workshop setup: writing a clean install with debug mode on (saved settings are replaced).");
         let legacy = false;
         if (ota) {
           try {
