@@ -69,6 +69,10 @@ rust_binary(
     crate_name = "pimesh",
     edition = "2021",
     rustc_flags = _MUSL_FLAGS,
+    # Linux only: it drives the raw radios (nl80211, brcmfmac, monitor mode), which the
+    # library builds only on Linux. The host player's member (//pi/player_rs:host_mesh)
+    # is the macOS entry point.
+    target_compatible_with = ["@platforms//os:linux"],
     deps = [
         ":mesh_radio",
         "//firmware/mesh",
