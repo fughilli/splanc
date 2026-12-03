@@ -4,6 +4,9 @@
 .desktop-details {
   display: none;
 }
+.desktop-details {
+  scrollbar-width: thin;
+}
 .detail-controls:not([hidden]) {
   display: contents;
 }
@@ -32,8 +35,11 @@
     grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
   @media (min-width: 960px) {
-    .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) > .shell-page {
-      grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--details-width);
+    .shell--desktop-nav > .shell-page {
+      grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--details-track, 0px);
+    }
+    .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) {
+      --details-track: var(--details-width);
     }
   }
   @media (prefers-reduced-motion: no-preference) {
@@ -359,11 +365,24 @@
       background: var(--surface);
       border-inline-start: 1px solid var(--border);
       overscroll-behavior: contain;
-      scrollbar-width: thin;
     }
   }
   .desktop-details:has(.desktop-details-selection:not(:empty)) .desktop-details-home {
     display: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .desktop-detail-panel {
+      animation: desktop-detail-in var(--motion-screen) var(--ease);
+    }
+    .desktop-details-home {
+      animation: desktop-detail-fade var(--motion-screen) var(--ease);
+    }
+    @keyframes desktop-detail-in {
+      from { opacity: 0; transform: translateX(var(--sp-2)); }
+    }
+    @keyframes desktop-detail-fade {
+      from { opacity: 0; }
+    }
   }
   .desktop-details-header {
     position: sticky;
@@ -814,5 +833,16 @@
   }
   .desktop-details .detail-panel-content input[type="file"] {
     max-width: 100%;
+  }
+}
+
+/* Touch and compact layouts keep their scrollports without visible tracks. */
+@media (width < 960px), (any-pointer: coarse) {
+  :is(.shell-outlet, .appbar-menu, .desktop-rail nav, .desktop-details, .detail-panel, .k-sheet) {
+    scrollbar-width: none;
+    scrollbar-gutter: auto;
+  }
+  :is(.shell-outlet, .appbar-menu, .desktop-rail nav, .desktop-details, .detail-panel, .k-sheet)::-webkit-scrollbar {
+    display: none;
   }
 }
