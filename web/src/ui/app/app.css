@@ -27,9 +27,10 @@ body.is-locked {
 }
 
 .shell {
+  --app-bar-safe-top: max(env(safe-area-inset-top, 0px), var(--sp-1));
+  --appbar-menu-width: min(15rem, 100% - 3rem);
+  --appbar-menu-ease: cubic-bezier(0.35, 0, 0.28, 1);
   position: relative;
-  display: flex;
-  flex-direction: column;
   /* Definite viewport height (not just min-height) so the scrollable outlet has
      a resolvable height — lets a screen use height:100% to fit without scroll
      (e.g. the map detail 3D view). Falls back to vh where dvh is unsupported. */
@@ -39,15 +40,52 @@ body.is-locked {
      content grids inside are responsive and pick up the extra columns. */
   width: 100%;
   margin: 0 auto;
+  overflow-x: clip;
 }
 
-.shell:has(> .bottom-dock:not([hidden])) {
-  --dock-scroll-clearance: var(--dock-clearance);
+.shell-page {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  overflow: clip;
+  background: light-dark(#fff, #343434);
+  transition: transform var(--motion-screen) var(--appbar-menu-ease),
+    box-shadow var(--motion-screen) var(--appbar-menu-ease),
+    border-radius var(--motion-screen) var(--appbar-menu-ease);
+}
+.shell-page-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* The header, sticky search and dock fade blend with the same page background. */
+  background: var(--bg);
+  transition: opacity var(--motion-screen) var(--appbar-menu-ease);
+}
+.shell:has(> .appbar-menu-layer--open) {
+  z-index: 130;
+}
+.shell:has(> .appbar-menu-layer--open) > .shell-page {
+  transform: translateX(var(--appbar-menu-width));
+  box-shadow: -12px 0 30px rgb(0 0 0 / 40%);
+  border-radius: 1.25rem;
+  touch-action: none;
+}
+.shell:has(> .appbar-menu-layer--open) .shell-page-content {
+  opacity: 0.66;
+}
+
+.shell:has(.bottom-dock:not([hidden])) .shell-outlet {
+  /* The last row can scroll above the dock while the scrollport stays full-height. */
+  padding-bottom: var(--dock-clearance);
+  scroll-padding-bottom: var(--dock-clearance);
 }
 [data-ime] .shell[data-ime-owner] {
-  --dock-scroll-clearance: 0px;
   top: var(--ime-top);
   height: var(--ime-height);
+}
+[data-ime] .shell[data-ime-owner] .shell-outlet {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
 }
 [data-ime] .shell[data-ime-owner] .bottom-dock {
   display: none;
@@ -63,9 +101,7 @@ body.is-locked {
 
 /* --- app bar --- */
 .app-bar {
-  --app-bar-safe-top: max(env(safe-area-inset-top, 0px), var(--sp-1));
   --app-bar-button-size: 2.75rem;
-  --appbar-menu-ease: cubic-bezier(0.35, 0, 0.28, 1);
   position: sticky;
   top: 0;
   z-index: 50;
@@ -102,43 +138,6 @@ body.is-locked {
 }
 .app-bar .k-iconbtn[hidden] {
   display: none;
-}
-.app-bar-menu-toggle {
-  position: relative;
-  z-index: 2;
-}
-.app-bar-menu-glyph {
-  position: relative;
-  width: 16px;
-  height: 16px;
-}
-.app-bar-menu-glyph::before,
-.app-bar-menu-glyph::after,
-.app-bar-menu-glyph > span {
-  position: absolute;
-  inset: calc(50% - 0.75px) 0 auto;
-  height: 1.5px;
-  background: currentColor;
-  border-radius: 1px;
-  transition: transform var(--motion-screen) var(--appbar-menu-ease),
-    opacity var(--motion-micro) var(--appbar-menu-ease);
-}
-.app-bar-menu-glyph::before {
-  content: "";
-  transform: translateY(-6px);
-}
-.app-bar-menu-glyph::after {
-  content: "";
-  transform: translateY(6px);
-}
-.app-bar-menu-toggle[aria-expanded="true"] .app-bar-menu-glyph::before {
-  transform: rotate(45deg);
-}
-.app-bar-menu-toggle[aria-expanded="true"] .app-bar-menu-glyph::after {
-  transform: rotate(-45deg);
-}
-.app-bar-menu-toggle[aria-expanded="true"] .app-bar-menu-glyph > span {
-  opacity: 0;
 }
 .app-bar .k-pill {
   justify-self: end;
@@ -269,9 +268,6 @@ body.is-locked {
   flex: 1;
   position: relative;
   overflow-y: auto;
-  /* The last row can scroll above the dock while the scrollport stays full-height. */
-  padding-bottom: var(--dock-scroll-clearance, 0px);
-  scroll-padding-bottom: var(--dock-scroll-clearance, 0px);
 }
 .screen {
   display: block;
@@ -3830,16 +3826,10 @@ input.device-name-input {
 }
 
 /* --- app menu drawer --- */
-.app-bar:has(.appbar-menu-layer--open) {
-  z-index: 130;
-}
 .appbar-menu-layer {
   position: absolute;
-  inset: 0 0 auto;
-  z-index: 1;
-  height: 100vh;
-  height: var(--ime-height, 100dvh);
-  overflow: hidden;
+  inset: 0;
+  background: #080809;
   visibility: hidden;
   pointer-events: none;
   transition: visibility 0s linear var(--motion-screen);
@@ -3849,44 +3839,43 @@ input.device-name-input {
   pointer-events: auto;
   transition-delay: 0s;
 }
-.appbar-menu-scrim {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  opacity: 0;
-  touch-action: none;
-  transition: opacity var(--motion-screen) var(--appbar-menu-ease);
-}
-.appbar-menu-layer--open .appbar-menu-scrim {
-  opacity: 1;
-}
 .appbar-menu {
   position: absolute;
   inset: 0 auto 0 0;
   display: flex;
   flex-direction: column;
-  width: min(15rem, 100% - 3rem);
-  padding: calc(var(--app-bar-safe-top) + var(--app-bar-button-size) + var(--sp-1) + var(--sp-2))
+  width: var(--appbar-menu-width);
+  padding: calc(var(--app-bar-safe-top) + var(--sp-1))
     var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
   padding-left: max(var(--sp-2), env(safe-area-inset-left, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: var(--surface-2);
-  border-right: 1px solid var(--border);
-  border-radius: 0 var(--r-card) var(--r-card) 0;
-  transform: translateX(-100%);
-  transition: transform var(--motion-screen) var(--appbar-menu-ease);
+  color: #ededf0;
 }
-.appbar-menu-layer--open .appbar-menu {
-  transform: translateX(0);
+.appbar-menu-brand {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3) var(--sp-4);
+  font: 400 1.875rem/1 "Bangers", sans-serif;
+  letter-spacing: 0.06em;
+}
+.appbar-menu-brand img {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 22%;
+  background: var(--accent);
+}
+.appbar-menu-items {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-bar-menu-glyph::before,
-  .app-bar-menu-glyph::after,
-  .app-bar-menu-glyph > span,
-  .appbar-menu-layer,
-  .appbar-menu-scrim,
-  .appbar-menu {
+  .shell-page,
+  .shell-page-content,
+  .appbar-menu-layer {
     transition: none;
   }
 }
@@ -3899,14 +3888,14 @@ input.device-name-input {
   background: none;
   border: 0;
   border-radius: var(--r-ctrl);
-  color: var(--text);
+  color: inherit;
   font: inherit;
   min-height: 2.5rem;
   padding: var(--sp-2) var(--sp-3);
   cursor: pointer;
 }
 .appbar-menu-item:hover {
-  background: var(--surface);
+  background: rgb(255 255 255 / 9%);
 }
 .appbar-menu-item svg {
   width: 18px;
@@ -3916,7 +3905,7 @@ input.device-name-input {
   flex-shrink: 0;
   height: 1px;
   margin: var(--sp-1) 0;
-  background: var(--border);
+  background: rgb(255 255 255 / 14%);
 }
 
 /* --- dismissible install banner (first load) --- */

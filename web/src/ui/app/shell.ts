@@ -41,6 +41,7 @@ type Chrome = { title: string } & (
 export class Shell {
   readonly root: HTMLElement;
   readonly outlet: HTMLElement;
+  private page!: HTMLElement;
   private titleEl!: HTMLElement;
   private backBtn!: HTMLButtonElement;
   private backTo: string | undefined;
@@ -55,6 +56,7 @@ export class Shell {
   private menuTrigger!: HTMLButtonElement;
   private menuLayer!: HTMLElement;
   private menu!: HTMLElement;
+  private menuItems!: HTMLElement;
   private menuOpen = false;
   // Actions for the current tab, below the app-wide items.
   private tabItems: TabMenuItem[] = [];
@@ -66,7 +68,13 @@ export class Shell {
     this.outlet.className = "shell-outlet";
     this.buildAppBar();
     this.buildTabBar();
-    this.root.append(this.appBar, this.outlet, this.bottomDock);
+    this.page = document.createElement("div");
+    this.page.className = "shell-page";
+    const content = document.createElement("div");
+    content.className = "shell-page-content";
+    content.append(this.appBar, this.outlet, this.bottomDock);
+    this.page.appendChild(content);
+    this.root.append(this.page, this.menuLayer);
     appState.subscribe(() => this.syncPill());
     this.syncPill();
   }
@@ -82,16 +90,8 @@ export class Shell {
     leading.className = "app-bar-leading";
     this.backBtn = IconButton("back", { title: "Back", onClick: () => this.goBack() });
     this.backBtn.hidden = true;
-    this.menuTrigger = document.createElement("button");
-    this.menuTrigger.type = "button";
-    this.menuTrigger.className = "k-iconbtn app-bar-menu-toggle";
+    this.menuTrigger = IconButton("menu", { className: "app-bar-menu-toggle", onClick: () => this.toggleMenu() });
     this.menuTrigger.setAttribute("aria-controls", "appbar-menu");
-    this.menuTrigger.addEventListener("click", () => this.toggleMenu());
-    const menuGlyph = document.createElement("span");
-    menuGlyph.className = "app-bar-menu-glyph";
-    menuGlyph.setAttribute("aria-hidden", "true");
-    menuGlyph.appendChild(document.createElement("span"));
-    this.menuTrigger.appendChild(menuGlyph);
     this.updateMenuTrigger();
     this.titleEl = document.createElement("h1");
     this.titleEl.className = "app-bar-title";
@@ -102,17 +102,25 @@ export class Shell {
     });
     this.menuLayer = document.createElement("div");
     this.menuLayer.className = "appbar-menu-layer";
-    const scrim = document.createElement("div");
-    scrim.className = "appbar-menu-scrim";
-    scrim.setAttribute("aria-hidden", "true");
     this.menu = document.createElement("div");
     this.menu.id = "appbar-menu";
     this.menu.className = "appbar-menu";
     this.menu.inert = true;
     this.menu.setAttribute("role", "region");
     this.menu.setAttribute("aria-label", "App menu");
-    this.menuLayer.append(scrim, this.menu);
-    leading.append(this.menuTrigger, this.backBtn, this.menuLayer);
+    const brand = document.createElement("div");
+    brand.className = "appbar-menu-brand";
+    const mark = document.createElement("img");
+    mark.src = "icons/splash-mark.svg";
+    mark.alt = "";
+    const wordmark = document.createElement("span");
+    wordmark.textContent = "SPLANC";
+    brand.append(mark, wordmark);
+    this.menuItems = document.createElement("div");
+    this.menuItems.className = "appbar-menu-items";
+    this.menu.append(brand, this.menuItems);
+    this.menuLayer.appendChild(this.menu);
+    leading.append(this.menuTrigger, this.backBtn);
     this.appBar.append(leading, this.titleEl, this.pill.el);
     this.rebuildMenu();
     onInstallChange(() => this.rebuildMenu());
@@ -124,40 +132,40 @@ export class Shell {
   }
 
   private rebuildMenu(): void {
-    const restoreFocus = this.menu.contains(document.activeElement);
-    this.menu.replaceChildren();
+    const restoreFocus = this.menuItems.contains(document.activeElement);
+    this.menuItems.replaceChildren();
     // Settings (Appearance + Capture tabs) — always available.
-    this.menu.appendChild(
+    this.menuItems.appendChild(
       this.menuItem("settings", "Settings", () => this.router?.navigate("/settings")),
     );
     // MIDI controllers (connect + name controls) — always available.
-    this.menu.appendChild(
+    this.menuItems.appendChild(
       this.menuItem("midi", "MIDI controllers", () => this.router?.navigate("/settings/midi")),
     );
     // Live VJ through a bridge (all fixtures from one place, via the relay or the LAN).
-    this.menu.appendChild(
+    this.menuItems.appendChild(
       this.menuItem("link", "Live via bridge", () => this.router?.navigate("/bridge")),
     );
     // Performance (FUG-11): the live/predicted frame-budget panel + budget bar,
     // and from there device calibration + the profile manager. Always available
     // so it's discoverable (offline it shows the predicted cost model).
-    this.menu.appendChild(
+    this.menuItems.appendChild(
       this.menuItem("graph", "Performance", () => this.router?.navigate("/perf")),
     );
     const install = installMenuItem(() => this.closeMenu(true));
-    if (install) this.menu.appendChild(install);
+    if (install) this.menuItems.appendChild(install);
     // Docs: deep-links to the About screen's Documentation tab, which links out
     // to the published developer docs (and, soon, the user guide) — FUG-104.
-    this.menu.appendChild(
+    this.menuItems.appendChild(
       this.menuItem("help", "Docs", () => this.router?.navigate("/about?tab=docs")),
     );
     // About: project description, licensing/copyright, and open-source
     // disclosures (FUG-96). Always available.
-    this.menu.appendChild(
+    this.menuItems.appendChild(
       this.menuItem("info", "About", () => this.router?.navigate("/about")),
     );
     // Acid mode (FUG-106): the hands-free "just talk to your lights" surface.
-    this.menu.appendChild(
+    this.menuItems.appendChild(
       this.menuItem("mic", "Acid mode", () => this.router?.navigate("/acid")),
     );
     // Below the divider: actions relevant to the current tab (Maps import/export,
@@ -165,9 +173,9 @@ export class Shell {
     if (this.tabItems.length > 0) {
       const divider = document.createElement("div");
       divider.className = "appbar-menu-divider";
-      this.menu.appendChild(divider);
+      this.menuItems.appendChild(divider);
       for (const it of this.tabItems) {
-        this.menu.appendChild(this.menuItem(it.icon, it.label, it.onClick));
+        this.menuItems.appendChild(this.menuItem(it.icon, it.label, it.onClick));
       }
     }
     if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
@@ -226,7 +234,7 @@ export class Shell {
   private onDocClick = (ev: MouseEvent): void => {
     const target = ev.target as Node;
     if (!this.menu.contains(target) && !this.menuTrigger.contains(target)) {
-      this.closeMenu(this.menuLayer.contains(target));
+      this.closeMenu(this.page.contains(target));
     }
   };
   private onDocKeyDown = (ev: KeyboardEvent): void => {
