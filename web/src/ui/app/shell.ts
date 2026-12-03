@@ -70,6 +70,9 @@ export class Shell {
     this.outlet = document.createElement("main");
     this.outlet.className = "shell-outlet";
     this.buildAppBar();
+    this.outlet.addEventListener("scroll", () => {
+      this.appBar.classList.toggle("app-bar--scrolled", this.outlet.scrollTop > 0);
+    }, { passive: true });
     this.buildTabBar();
     this.page = document.createElement("div");
     this.page.className = "shell-page";
@@ -303,6 +306,7 @@ export class Shell {
   /** Configure the app bar for the mounted screen. */
   setChrome(opts: Chrome): void {
     this.closeMenu();
+    this.appBar.classList.remove("app-bar--scrolled");
     const focused = document.activeElement;
     const headerFocused = focused === this.backBtn || focused === this.menuTrigger ||
       this.titleEl.contains(focused) || this.subpageAction?.contains(focused);

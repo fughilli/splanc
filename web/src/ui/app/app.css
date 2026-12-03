@@ -28,6 +28,7 @@ body.is-locked {
 
 .shell {
   --shell-icon-size: 20px;
+  --shell-fade-tint: color-mix(in srgb, var(--bg) 88%, transparent);
   --app-bar-safe-top: max(env(safe-area-inset-top, 0px), var(--sp-1));
   --appbar-menu-width: min(15rem, 100% - 3rem);
   --appbar-menu-ease: cubic-bezier(0.35, 0, 0.28, 1);
@@ -115,6 +116,24 @@ body.is-locked {
   padding-left: max(var(--sp-1), env(safe-area-inset-left, 0px));
   padding-right: max(var(--sp-1), env(safe-area-inset-right, 0px));
   background: var(--bg);
+}
+.app-bar::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--sp-6);
+  z-index: -1;
+  background: linear-gradient(to top, transparent, var(--shell-fade-tint) 60%, var(--bg));
+  opacity: 0;
+  pointer-events: none;
+}
+.app-bar--scrolled::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-bar::after {
+    transition: opacity var(--motion-micro) var(--ease);
+  }
 }
 .app-bar-leading {
   display: flex;
@@ -209,8 +228,7 @@ body.is-locked {
   position: absolute;
   inset: calc(-1 * var(--sp-6)) 0 0;
   z-index: -1;
-  background: linear-gradient(to bottom, transparent,
-    color-mix(in srgb, var(--bg) 88%, transparent) 60%, var(--bg));
+  background: linear-gradient(to bottom, transparent, var(--shell-fade-tint) 60%, var(--bg));
 }
 .bottom-dock[hidden] {
   display: none;
