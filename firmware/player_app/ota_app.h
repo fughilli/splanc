@@ -24,6 +24,14 @@ bool ota_app_pending();
 // (>0); 0 = not an OTA arm (dispatch it normally); <0 = malformed.
 int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap);
 
+// Debug mode (docs/design/ota.md "Debug mode"): the device's persisted flag (NVS
+// splanc_ota/debug, u8). While on, the update verifier (the C6 loader; the P4 app itself)
+// also accepts firmware signed with the PUBLIC debug (test) key. Set by an admin-signed
+// mesh command (mesh_gw.rs), the USB console (`OTA DEBUG ON|OFF`) or the workshop USB
+// flash. ota_debug_set persists it (false: NVS write failed) and logs loudly.
+bool ota_debug_mode();
+bool ota_debug_set(bool on, const char *why);
+
 // Fault-injection builds for the HITL OTA gate (LM_OTA_FAULT, main.cpp): 1 = crash at
 // boot, 2 = never become healthy (no render task). 0 in every shipped image.
 #ifndef LM_OTA_FAULT

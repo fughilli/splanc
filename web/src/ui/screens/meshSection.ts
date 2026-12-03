@@ -13,14 +13,17 @@
  *    mesh" switch (M5).
  *  - In a closed mesh another phone administers: its status and where to manage it.
  *  - A dev mesh (no admin key): the M5 status + switch, as before.
+ *  - In a mesh this phone owns (the admin key, not shared delegate access): the "Debug mode"
+ *    switch (the whole mesh also accepts debug-signed firmware). Members whose debug mode
+ *    is on wear a "Debug" badge.
  */
 
 import { Button, Sheet, Switch, confirmDialog, icon, toast } from "../kit";
 import { isBridgeFirmware, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
-import { admitPending, ejectMember, ensureUnlocked, leaveMesh, revokeMembers, setMeshMode, MeshAdminFailure } from "../../net/meshAdmin";
+import { admitPending, ejectMember, ensureUnlocked, leaveMesh, revokeMembers, setMeshDebugMode, setMeshMode, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
-import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
+import { adminErrorText, meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, welcomeDebugMode, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
@@ -30,8 +33,9 @@ export interface MeshSectionClient {
   meshAdmin(op: MeshAdminOp, timeoutMs?: number): Promise<MeshAdminResultInfo>;
   readonly meshAll: boolean;
   setMeshAll(on: boolean): void;
-  /** The fixture's welcome (its MAC keys the remembered whole-mesh switch). */
-  readonly welcome?: { mac?: string } | null;
+  /** The fixture's welcome (its MAC keys the remembered whole-mesh switch; its features
+   * say whether its debug mode is on). */
+  readonly welcome?: { mac?: string; features?: readonly string[] } | null;
 }
 
 export interface MeshSectionOpts {
@@ -46,6 +50,25 @@ export interface MeshSectionOpts {
 
 /** How often the open section re-reads the mesh (joiners, sync, members). */
 const POLL_MS = 3000;
+
+/** Debug mode switched from this app on a connection, until the fixture's next welcome
+ * reports it (keyed by that welcome: a reconnect reads the fixture's own word again). */
+const debugSetOn = new WeakMap<object, boolean>();
+
+/** The connected fixture's debug mode: what this app last set on this connection, else
+ * its welcome's "debug_mode" feature. */
+function connectedDebugMode(client: MeshSectionClient): boolean {
+  const key = client.welcome ?? client;
+  return debugSetOn.get(key) ?? welcomeDebugMode(client.welcome);
+}
+
+/** The small "Debug" badge on a fixture whose debug mode is on. */
+export function debugBadge(): HTMLElement {
+  installMeshStyles();
+  const b = h("span", "mesh-debug-badge", "Debug");
+  b.title = "Debug mode is on: it also accepts firmware signed with the public debug key";
+  return b;
+}
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -70,7 +93,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     held: { meshId: number; node: number } | null,
   ): void => {
     // Re-render only on a visible change (the poll must not reset a focused button).
-    const key = JSON.stringify([m, meshes.map((x) => [x.meshId, x.name]), last, held, rec?.role, rec?.delegates]);
+    const key = JSON.stringify([m, meshes.map((x) => [x.meshId, x.name]), last, held, rec?.role, rec?.delegates, connectedDebugMode(client)]);
     if (key === lastKey) return;
     lastKey = key;
     el.replaceChildren();
@@ -101,6 +124,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     if (m.mode) el.append(h("div", "mesh-row-hint", meshModeLine(m.mode)));
 
     if (m.canControl) el.append(controlRow(m.members.length - 1));
+    if (m.canSetDebugMode) el.append(debugRow());
 
     el.append(h("div", "mesh-sub", "Fixtures in this mesh"));
     const list = h("ul", "mesh-members");
@@ -457,13 +481,75 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     return row;
   };
 
+  /** "Debug mode": mesh-wide, the owner's admin key only (canSetDebugMode). On asks first;
+   * off doesn't. Reads on when the connected fixture says so (its welcome, or this app set
+   * it on this connection). */
+  const debugRow = (): HTMLElement => {
+    const row = h("div", "mesh-row");
+    const text = h("div", "mesh-row-text");
+    const title = h("span", "mesh-row-title", "Debug mode (accept debug-signed firmware)");
+    title.id = "mesh-debug-title";
+    text.append(
+      title,
+      h(
+        "span",
+        "mesh-row-hint",
+        "Every fixture in this mesh also accepts firmware signed with the public debug key, for testing builds. Turn it off after the show.",
+      ),
+    );
+    const sw = Switch({
+      on: connectedDebugMode(client),
+      label: "Debug mode (accept debug-signed firmware)",
+      onChange: (v) => void switchDebugMode(sw, v),
+    });
+    sw.el.setAttribute("aria-labelledby", title.id);
+    row.append(text, sw.el);
+    return row;
+  };
+
+  const switchDebugMode = async (sw: { el: HTMLButtonElement; set: (on: boolean) => void }, on: boolean): Promise<void> => {
+    if (on) {
+      const ok = await confirmDialog({
+        title: "Turn debug mode on?",
+        message:
+          "While debug mode is on, anyone who can reach a device can install firmware signed with the public debug key. " +
+          "Turn it off after the show.",
+        confirmLabel: "Turn on",
+        danger: true,
+      });
+      if (!ok) {
+        sw.set(false);
+        return;
+      }
+    }
+    if (busy) {
+      sw.set(!on);
+      return;
+    }
+    let done = false;
+    await act(sw.el, async () => {
+      await setMeshDebugMode(client, on);
+      debugSetOn.set(client.welcome ?? client, on);
+      done = true;
+      toast(on ? "Debug mode is on for the whole mesh" : "Debug mode is off for the whole mesh");
+    });
+    if (!done) sw.set(!on);
+  };
+
   const memberItem = (row: MeshMemberRow, m: MeshSectionModel, rec: MeshRecord | undefined): HTMLElement => {
     const li = h("li", "");
     const b = h("button", "mesh-member");
     b.type = "button";
     const dot = h("span", row.synced ? "mesh-member-dot mesh-member-dot--ok" : "mesh-member-dot");
     const text = h("span", "mesh-row-text");
-    text.append(h("span", "mesh-member-name", row.self ? `${row.name} (this one)` : row.name), h("span", "mesh-member-detail", row.detail));
+    const name = h("span", "mesh-member-name", row.self ? `${row.name} (this one)` : row.name);
+    if (row.debug) {
+      const line = h("span", "mesh-member-nameline");
+      line.append(name, debugBadge());
+      text.append(line, h("span", "mesh-member-detail", row.detail));
+    } else {
+      text.append(name, h("span", "mesh-member-detail", row.detail));
+    }
     const chev = h("span", "mesh-member-chev");
     chev.append(icon("chevron"));
     b.append(dot, text, chev);
@@ -481,6 +567,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       return r;
     };
     body.append(kv("Mesh", m.meshName), kv("Status", row.detail), kv("Mesh node", nodeLabel(row.node).replace("Fixture ", "")));
+    if (row.debug) body.append(kv("Debug mode", "On: accepts debug-signed firmware"));
     if (m.kind !== "admin" || !rec) {
       body.append(h("div", "mesh-row-hint", "Only the phone or browser that created this mesh can remove fixtures from it."));
       sheet.body.append(body);
@@ -566,7 +653,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       lastKey = "";
       await refresh();
     } catch (e) {
-      toast(e instanceof MeshAdminFailure ? `The fixture said: ${e.message}` : `Couldn't do that: ${(e as Error).message}`, { error: true });
+      toast(adminErrorText(e), { error: true });
     } finally {
       busy = false;
       btn.disabled = false;
@@ -597,7 +684,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       if (tok) held = { meshId: s.meshId >>> 0, node: s.node };
       tok?.fill(0);
     }
-    render(meshSectionModel(s, rec, opts.deviceName), rec, s.on ? [] : meshes, last, held);
+    render(meshSectionModel(s, rec, opts.deviceName, connectedDebugMode(client)), rec, s.on ? [] : meshes, last, held);
   };
 
   const tick = (): void => {

@@ -39,6 +39,8 @@ pub const T_ALLOW_LIST_ADD: u8 = 0x13;
 /// Reserved for key rotation (§7.6, M7c): `Rekey{epoch, wrapped key}`, `RekeyRequest`.
 pub const T_REKEY: u8 = 0x14;
 pub const T_EJECT: u8 = 0x15;
+/// Debug mode on/off (docs/design/ota.md "Debug mode"). A high tag, apart from the run above.
+pub const T_SET_DEBUG: u8 = 0x1E;
 pub const T_PENDING_JOIN: u8 = 0x20;
 /// A tiny flood at the maximum hop limit, once a minute per node: how far the mesh reaches
 /// (the adaptive hop limit's discovery, §10.6). `STATUS` port, body is just this byte.
@@ -255,6 +257,11 @@ pub enum Command {
     /// the mesh off so the fixture can be connected to directly). Not a removal: the others
     /// keep their keys (a removal is a rotation, §7.6).
     Eject { node: NodeId, key_hash: KeyHash },
+    /// Debug mode (docs/design/ota.md "Debug mode"): every member turns its OTA debug flag
+    /// on or off (while on, its verifier also accepts firmware signed with the PUBLIC debug
+    /// key). Acted on only when the admin key's own session sent it ([`crate::ports::Inbound::owner`]),
+    /// never a delegate's or envelope trust's.
+    SetDebug { on: bool },
 }
 
 impl Command {
@@ -265,6 +272,7 @@ impl Command {
         match self {
             Command::Admit { node, key_hash } => w.u8(T_ADMIT).u16(*node).put(key_hash),
             Command::Eject { node, key_hash } => w.u8(T_EJECT).u16(*node).put(key_hash),
+            Command::SetDebug { on } => w.u8(T_SET_DEBUG).u8(*on as u8),
             Command::AssignGroups { node, groups } => w.u8(T_ASSIGN_GROUPS).u16(*node).u8(groups.len() as u8).put(groups.as_slice()),
             Command::SetMode { mode, generation } => w.u8(T_SET_MODE).u8(*mode as u8).u32(*generation),
             Command::AllowListAdd { hashes, n } => {
@@ -283,6 +291,13 @@ impl Command {
         let c = match r.u8()? {
             T_ADMIT => Command::Admit { node: r.u16()?, key_hash: r.arr()? },
             T_EJECT => Command::Eject { node: r.u16()?, key_hash: r.arr()? },
+            T_SET_DEBUG => Command::SetDebug {
+                on: match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                },
+            },
             T_ASSIGN_GROUPS => {
                 let node = r.u16()?;
                 let n = r.u8()? as usize;

@@ -570,6 +570,16 @@ int frontend_mesh_time_stats(char *buf, size_t cap) {
 
 bool frontend_p4_kiosk() { return g_p4_kiosk; }
 
+bool frontend_p4_debug() { return g_p4_status_valid && (g_p4_status.flags & LK_ST_DEBUG) != 0; }
+
+int frontend_mesh_debug(bool on) {
+  const uint8_t m[] = {LK_MQ_DEBUG, (uint8_t)(on ? 1 : 0)};
+  uint8_t res[4];
+  if (!frontend_p4_up()) return -1;
+  const int n = forward(LK_MESH_REQ, kMeshSession, m, sizeof m, res, sizeof res, 1000);
+  return n >= 1 ? res[0] : -1;
+}
+
 bool frontend_p4_status(uint32_t *fps, uint32_t *brightness, uint32_t *firmware) {
   if (!g_p4_status_valid || !frontend_p4_up()) return false;
   *fps = g_p4_status.fps;

@@ -1479,6 +1479,8 @@ message MeshMember {
   // Since its last topology report (absent: none yet; older firmware sends none).
   optional uint32 topology_ms_ago = 17;
   MeshPoseState pose_state = 18;
+  // Its debug flag is on (docs/design/ota.md "Debug mode"): it accepts debug-signed firmware.
+  bool debug_mode = 30;
 }
 
 message MeshState {
@@ -1651,6 +1653,8 @@ message MeshAdmin {
     MeshAssignGroups groups = 6;
     MeshEject eject = 7;
     MeshSetMode set_mode = 8;
+    // Debug mode (docs/design/ota.md "Debug mode"); a high number, apart from the ops above.
+    MeshDebugMode debug_mode = 20;
   }
 }
 
@@ -1659,6 +1663,16 @@ message MeshAdmin {
 // a delegate's grant unlocked (share links); members refuse a delegate's too.
 message MeshSetMode {
   MeshMode mode = 1;
+}
+
+// --- Debug mode (docs/design/ota.md "Debug mode") ------------------------------
+// While a fixture's debug flag is on, its OTA verifier also accepts firmware signed
+// with the PUBLIC debug (test) key. Admin only: the connection must be unlocked with
+// a grant signed by the admin key itself (a share-link delegate's grant is refused,
+// MESH_ADMIN_ADMIN_ONLY). Sent to every member (an admin-signed mesh command) and
+// applied on this fixture too. MeshAdminResult.value: mesh packets sent.
+message MeshDebugMode {
+  bool on = 1;
 }
 
 enum MeshAdminError {
@@ -1682,7 +1696,8 @@ enum MeshAdminError {
   // The mesh could not turn on: not enough free memory on the fixture (MeshAdminResult.value:
   // the bytes it needed in one block).
   MESH_ADMIN_NO_MEMORY = 10;
-  // Only the mesh's owner (the admin key's own grant) may do this; a delegate may not.
+  // Only the mesh's owner (the admin key's own grant) may do this: not a delegate's grant,
+  // not a mesh without an admin key (set_mode, debug_mode).
   MESH_ADMIN_ADMIN_ONLY = 11;
 }
 

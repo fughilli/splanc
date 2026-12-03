@@ -779,6 +779,7 @@ pub enum Ev {
     Blob(BlobDone),
     Fetched { op_id: u32, have: usize, of: usize },
     CatchUp { node: NodeId },
+    DebugMode { on: bool },
 }
 
 impl From<Event<'_>> for Ev {
@@ -800,6 +801,7 @@ impl From<Event<'_>> for Ev {
             Event::Blob(d) => Ev::Blob(d),
             Event::Fetched { op_id, have, of } => Ev::Fetched { op_id, have, of },
             Event::CatchUp { node } => Ev::CatchUp { node },
+            Event::DebugMode { on } => Ev::DebugMode { on },
             #[allow(unreachable_patterns)]
             _ => Ev::StateChanged,
         }

@@ -264,7 +264,13 @@ pub struct StatusMsg {
     pub last_error: u16,
     /// The op id of that control.
     pub last_error_op: u32,
+    /// Its OTA debug flag is on (docs/design/ota.md "Debug mode"). On the wire, the top
+    /// bit of the sync byte ([`STATUS_DEBUG_BIT`]): the length stays the same.
+    pub debug: bool,
 }
+
+/// The sync byte's top bit: the member is in debug mode.
+pub const STATUS_DEBUG_BIT: u8 = 0x80;
 
 impl StatusMsg {
     pub fn encode(&self, out: &mut [u8]) -> Option<usize> {
@@ -276,7 +282,7 @@ impl StatusMsg {
         o[13..17].copy_from_slice(&self.heap_min.to_be_bytes());
         o[17..19].copy_from_slice(&self.fps.to_be_bytes());
         o[19] = self.brightness;
-        o[20] = self.sync;
+        o[20] = (self.sync & !STATUS_DEBUG_BIT) | if self.debug { STATUS_DEBUG_BIT } else { 0 };
         o[21..23].copy_from_slice(&self.time_err_us.to_be_bytes());
         o[23..25].copy_from_slice(&self.last_error.to_be_bytes());
         // The op id's low 16 bits: enough to match it to the app's recent ops.
@@ -297,16 +303,17 @@ impl StatusMsg {
             heap_min: u32_at(13),
             fps: u16_at(17),
             brightness: b[19],
-            sync: b[20],
+            sync: b[20] & !STATUS_DEBUG_BIT,
             time_err_us: u16_at(21),
             last_error: u16_at(23),
             last_error_op: u32::from(u16_at(25)),
+            debug: b[20] & STATUS_DEBUG_BIT != 0,
         })
     }
 
     /// A change worth an early broadcast (not the counters that move every second).
     pub fn differs(&self, o: &StatusMsg) -> bool {
-        self.sync != o.sync || self.brightness != o.brightness || self.last_error != o.last_error || self.last_error_op != o.last_error_op || self.firmware != o.firmware
+        self.sync != o.sync || self.debug != o.debug || self.brightness != o.brightness || self.last_error != o.last_error || self.last_error_op != o.last_error_op || self.firmware != o.firmware
     }
 }
 
@@ -606,13 +613,19 @@ mod tests {
         let n = r.encode(&mut b).unwrap();
         assert_eq!(ReplyMsg::decode(&b[..n]), Some(r));
         assert_eq!(ReplyMsg::decode(&b[..n - 1]), None);
-        let s = StatusMsg { firmware: 7, uptime_s: 99, heap_free: 52_000, heap_min: 30_000, fps: 80, brightness: 128, sync: 2, time_err_us: 40, last_error: 27, last_error_op: 0x1234 };
+        let s = StatusMsg { firmware: 7, uptime_s: 99, heap_free: 52_000, heap_min: 30_000, fps: 80, brightness: 128, sync: 2, time_err_us: 40, last_error: 27, last_error_op: 0x1234, debug: false };
         let mut b = [0u8; 32];
         let n = s.encode(&mut b).unwrap();
         assert_eq!(n, STATUS_LEN);
         assert_eq!(StatusMsg::decode(&b[..n]), Some(s));
         assert!(s.differs(&StatusMsg { brightness: 1, ..s }));
         assert!(!s.differs(&StatusMsg { uptime_s: 100, heap_free: 1, ..s }));
+        // Debug mode rides in the sync byte's top bit: same length, sync unchanged.
+        let d = StatusMsg { debug: true, ..s };
+        let n = d.encode(&mut b).unwrap();
+        assert_eq!((n, b[20]), (STATUS_LEN, 0x82));
+        assert_eq!(StatusMsg::decode(&b[..n]), Some(d));
+        assert!(d.differs(&s));
     }
 
     #[test]

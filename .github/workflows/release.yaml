@@ -256,6 +256,7 @@ jobs:
             --//firmware/player_app:agent_bundle_sha256="${AGENT_BUNDLE_SHA256}" \
             //firmware/player_app:esp32c6_netstack_flashbundle \
             //firmware/player_app:esp32c6_ota_flashbundle \
+            //firmware/player_app:esp32c6_workshop_flashbundle \
             //firmware/ota:ota_sign
 
       # Rename to a versioned, variant-tagged asset name the webapp's release source
@@ -265,6 +266,9 @@ jobs:
           VER="${GITHUB_REF_NAME#firmware-v}"
           mkdir -p _assets
           cp bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar "_assets/esp32c6-netstack-${VER}.tar"
+          # The workshop USB flash (docs/design/ota.md "Workshop USB flash"): the release
+          # loader + app + an NVS image with debug mode ON. The app offers it to mesh owners only.
+          cp bazel-bin/firmware/player_app/esp32c6_workshop_flashbundle.tar "_assets/esp32c6-workshop-${VER}.tar"
           cp "bazel-bin/agent/splanc-agent-${VER}.tgz" "bazel-bin/agent/splanc-agent-${VER}.tgz.sha256" _assets/
           # The mesh HITL image carries the dev-only site key (owner desk #67): never published.
           if ls _assets | grep -qi meshdev; then echo "refusing to publish a meshdev image" >&2; exit 1; fi
@@ -320,7 +324,12 @@ jobs:
             --//firmware/player_app:agent_bundle_url="${AGENT_BUNDLE_URL}" \
             --//firmware/player_app:agent_bundle_sha256="${AGENT_BUNDLE_SHA256}" \
             --//firmware/p4:tracker \
-            //firmware/player_app:esp32p4_player_c6_flashbundle
+            //firmware/player_app:esp32p4_player_c6_flashbundle \
+            //firmware/player_app:esp32p4_workshop_flashbundle
+          VER="${GITHUB_REF_NAME#firmware-v}"
+          mkdir -p _assets
+          # The P4+C6 lamp's workshop USB flash (debug mode ON; docs/design/ota.md).
+          cp bazel-bin/firmware/player_app/esp32p4_workshop_flashbundle.tar "_assets/esp32p4-workshop-${VER}.tar"
 
       # -> esp32p4-player-<ver>.ota (the signed package, board 16: what update_firmware
       # and "Update over Wi-Fi" stream to a P4, which then updates its own C6) +

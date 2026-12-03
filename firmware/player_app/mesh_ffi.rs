@@ -931,6 +931,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     // Membership (M7): what changed, logged and persisted after the tick.
     let mut changed = false;
     let mut ejected = false;
+    let mut debug: Option<bool> = None;
     let mut joined: Option<u8> = None;
     let mut rekeyed: Option<u8> = None;
     let mut pending: Option<splanc_mesh::msg::PendingJoin> = None;
@@ -977,6 +978,9 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             }
             Event::StateChanged => changed = true,
             Event::Ejected => ejected = true,
+            // Debug mode from the admin key's own session (the stack already refused a
+            // delegate's): the firmware persists the flag (ns_mesh_take_debug).
+            Event::DebugMode { on } => debug = Some(on),
             Event::Pending(p) => pending = Some(p),
             Event::SessionSynced { session, gateway } => synced = Some((session, gateway)),
             Event::GrantRenewalDue { session, not_after } => renew = Some((session, not_after)),
@@ -1005,6 +1009,10 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         m.log(format_args!("[mesh] discovery: heard open mesh {id:08x}; asking to join"));
     }
     m.dirty |= changed || ejected;
+    if let Some(on) = debug {
+        m.gw.debug_req = Some(on);
+        m.log(format_args!("[mesh] debug mode {} by the admin (mesh command)", if on { "ON" } else { "off" }));
+    }
     if ejected {
         m.want_off = true;
         m.log(format_args!("[mesh] ejected by the admin: left the mesh"));
@@ -2083,8 +2091,28 @@ mod tests {
             let (n, r, dispatched) = app(m, 1, &send_frame(&effect, 0));
             assert_eq!(n, -3, "submit_effect (delegate={by_delegate}) is loaded on the gateway, not refused: {r:02x?}");
             assert_eq!(dispatched, effect);
+            unsafe { mesh_gw::ns_mesh_gw_local_done(m, 0) };
+            // Debug mode (docs/design/ota.md "Debug mode") is the owner's alone: a delegate's
+            // session is refused MESH_ADMIN_ADMIN_ONLY (11) and nothing is persisted; the
+            // admin key's own session switches it (here and, with members, mesh-wide).
+            let debug_on = admin_frame(mesh_gw::op::DEBUG_MODE, |p| p.u(1, 1));
+            let (n, r, _) = app(m, 1, &debug_on);
+            assert!(n > 0, "answered: {r:02x?}");
+            let refused = r.windows(2).any(|w| w[0] == 0x10 && w[1] == mesh_gw::aerr::ADMIN_ONLY as u8);
+            let ok = !r.windows(2).any(|w| w[0] == 0x10 && w[1] != 0);
+            let take = unsafe { mesh_gw::ns_mesh_take_debug(m) };
+            if by_delegate {
+                assert!(refused, "a delegate can't switch debug mode: {r:02x?}");
+                assert_eq!(take, 0, "nothing to persist");
+            } else {
+                assert!(ok, "the owner switches debug mode: {r:02x?}");
+                assert_eq!(take, 2, "persist: on");
+                assert_eq!(unsafe { mesh_gw::ns_mesh_take_debug(m) }, 0, "taken once");
+            }
+            // An unlocked-less connection: locked.
+            let (_, r, _) = app(m, 2, &debug_on);
+            assert!(r.windows(2).any(|w| w[0] == 0x10 && w[1] == mesh_gw::aerr::LOCKED as u8), "{r:02x?}");
             unsafe {
-                mesh_gw::ns_mesh_gw_local_done(m, 0);
                 ns_mesh_destroy(m);
             }
         }

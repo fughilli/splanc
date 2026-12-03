@@ -7,6 +7,7 @@ app is bad. Same heapless netstack + TLS identity as the player
 """
 
 load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@pypi//:requirements.bzl", "requirement")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_rust//rust:defs.bzl", "rust_static_library")
@@ -59,6 +60,7 @@ rust_static_library(
     deps = [
         ":loader_ffi",
         key,
+        debug,
         "//firmware/ota:ota_ffi_hdr",
         "//firmware/player_app:device_cert",
         "//firmware/player_app:improv_codec",
@@ -66,9 +68,10 @@ rust_static_library(
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
     ],
-) for suffix, key in [
-    ("", "//firmware/ota:ota_key"),
-    ("_testkey", "//firmware/ota:ota_key_test"),
+) for suffix, key, debug in [
+    # A release loader also carries the debug ring (docs/design/ota.md "Debug mode").
+    ("", "//firmware/ota:ota_key", "//firmware/ota:ota_key_debug"),
+    ("_testkey", "//firmware/ota:ota_key_test", "//firmware/ota:ota_key_debug_none"),
 ]]
 
 # The loader that trusts --//firmware/ota:trust (release by default).
@@ -150,4 +153,12 @@ py_library(
     name = "gen_partitions_lib",
     srcs = ["gen_partitions.py"],
     imports = ["."],
+)
+
+# Console steps after a flash (ota_flash `console`: the workshop sets type OTA DEBUG ON).
+py_binary(
+    name = "flash_console",
+    srcs = ["flash_console.py"],
+    visibility = ["//visibility:public"],
+    deps = [requirement("pyserial")],
 )

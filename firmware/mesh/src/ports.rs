@@ -216,6 +216,9 @@ pub struct Inbound<'a> {
     pub body: &'a [u8],
     /// It came from an admin session's gateway, MAC'd for this node.
     pub admin: bool,
+    /// ... and that session's grant was signed by the admin key itself (not a share-link
+    /// delegate's, not envelope trust): what owner-only commands (debug mode) need.
+    pub owner: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,10 +338,11 @@ impl Router {
             return Err(RouteReject::Unsigned);
         }
         if !p.admin_class() {
-            return Ok(Inbound { origin, port: p, body: payload, admin: false });
+            return Ok(Inbound { origin, port: p, body: payload, admin: false, owner: false });
         }
         let c = Command::parse(payload).ok_or(RouteReject::Malformed)?;
         // Envelope trust: the mesh key vouches for the sender being a member, nothing more.
+        let mut owner = false;
         let signed = if c.session == SESSION_ENVELOPE {
             if !ctx.envelope_trust {
                 return Err(RouteReject::Untrusted);
@@ -351,6 +355,7 @@ impl Router {
                 Verdict::Hold { session } => return Err(RouteReject::Held { session }),
                 Verdict::Reject(r) => return Err(RouteReject::Refused(r)),
             }
+            owner = sessions.get(c.session).is_some_and(|s| s.by.is_none());
             true
         };
         if p == Port::Control {
@@ -359,7 +364,7 @@ impl Router {
                 return Err(RouteReject::NotTargeted);
             }
         }
-        Ok(Inbound { origin, port: p, body: c.body, admin: signed })
+        Ok(Inbound { origin, port: p, body: c.body, admin: signed, owner })
     }
 }
 
@@ -452,6 +457,48 @@ mod tests {
         assert_eq!(r.route(&c, &mut fresh, 1, 16, &control(&k, 204, Targets::All, b"x")), Err(RouteReject::Held { session: 7 }));
     }
 
+    /// Debug mode is owner-only (docs/design/ota.md "Debug mode"): a command from the admin
+    /// key's own session routes with `owner`, a share-link delegate's session's without it.
+    #[test]
+    fn owner_flag_tells_the_admin_key_from_a_delegate() {
+        use crate::msg::Command as MemberCommand;
+        let mut body = [0u8; 8];
+        let n = MemberCommand::SetDebug { on: true }.encode(&mut body).unwrap();
+        assert_eq!(MemberCommand::decode(&body[..n]), Some(MemberCommand::SetDebug { on: true }));
+        let seal = |k: &[u8; 16], session: u32, seq: u64| {
+            let mut out = [0u8; 64];
+            let m = seal_command(MESH, session, seq, Port::Membership as u8, &body[..n], &[(5, *k)], &mut out).unwrap();
+            out[..m].to_vec()
+        };
+        let c = ctx(5, &[]);
+        let mut r = Router::new();
+
+        // The admin key's own session.
+        let (mut s, k) = session();
+        let p = seal(&k, 7, 300);
+        let got = r.route(&c, &mut s, 1, Port::Membership as u8, &p).unwrap();
+        assert!(got.admin && got.owner);
+
+        // A delegate's session (session 8, through the same gateway).
+        let admin = AdminSigner::from_secret(b"0123456789abcdef", MESH);
+        let delegate = AdminSigner::from_secret(b"fedcba9876543210", MESH);
+        let gw = HostKey::from_seed(1);
+        let none = Revocations::default();
+        let cert = admin.delegation(MESH, delegate.public(), crate::admin::NO_EXPIRY);
+        let g = delegate.delegated_grant(MESH, 8, 1, gw.public_key(), 1000);
+        let mut gs = GatewaySession::<4>::new(g, Some(cert));
+        let mut ds = Sessions::new();
+        assert!(ds.on_delegation(&cert, Some(&admin.public()), MESH, 0, &none));
+        let ack = ds.on_grant(0, 0, &g, Some(&admin.public()), &none, MESH, 5, &HostKey::from_seed(5), &mut TestRng(3)).unwrap().unwrap();
+        let (_, conf) = gs.on_ack(&ack, &gw, MESH, 1, 100).unwrap();
+        ds.on_confirm(1, &conf, 5);
+        let dk = gs.entry(5).unwrap().key;
+        let p = seal(&dk, 8, 300);
+        let got = r.route(&c, &mut ds, 1, Port::Membership as u8, &p).unwrap();
+        assert!(got.admin, "a delegate's session is an admin session");
+        assert!(!got.owner, "but not the owner's");
+    }
+
     #[test]
     fn envelope_trust_only_without_an_admin_key() {
         let mut body = [0u8; 64];
@@ -479,7 +526,7 @@ mod tests {
         let mut r = Router::new();
         let mut s = Sessions::new();
         let c = ctx(5, &[]);
-        assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false });
+        assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false, owner: false });
         assert!(r.route(&c, &mut s, 1, 22, b"fresh").is_ok());
         assert_eq!(r.route(&c, &mut s, 1, 25, b"x"), Err(RouteReject::Reserved));
         assert_eq!(r.route(&c, &mut s, 1, 40, b"x"), Err(RouteReject::UnknownPort));

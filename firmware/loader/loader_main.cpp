@@ -41,6 +41,7 @@
 #include "device_cert.h"
 #include "firmware/ota/ota_ffi.h"
 #include "firmware/ota/ota_key.h"
+#include "firmware/ota/ota_key_debug.h"
 #include "improv_ble.h"
 #include "improv_codec.h"
 #include "netstack_transport.h"
@@ -192,12 +193,62 @@ const ota_key::Key *ring_key(uint8_t id) {
   return nullptr;
 }
 
+// Debug mode (docs/design/ota.md "Debug mode"): the debug ring (the PUBLIC test keys) is
+// consulted only while the persisted flag (NVS splanc_ota/debug, set by an admin-signed
+// command, the USB console or the workshop flash) is on. It never verifies a key epoch and
+// an image it verified never raises the security floor.
+bool g_debug = false;
+// False when a debug key equals a trusted key (the build refuses that; belt and braces).
+bool g_debug_ring_ok = true;
+
+const ota_key_debug::Key *debug_key(uint8_t id) {
+  if (!g_debug_ring_ok) return nullptr;
+  for (int i = 0; i < ota_key_debug::kRingLen; i++)
+    if (ota_key_debug::kRing[i].id == id && ota_key_debug::kRing[i].has) return &ota_key_debug::kRing[i];
+  return nullptr;
+}
+
+bool debug_ring_collides() {
+  for (int i = 0; i < ota_key_debug::kRingLen; i++) {
+    if (!ota_key_debug::kRing[i].has) continue;
+    for (int j = 0; j < ota_key::kRingLen; j++)
+      if (ota_key::kRing[j].has && memcmp(ota_key::kRing[j].pub, ota_key_debug::kRing[i].pub, 65) == 0) return true;
+  }
+  return false;
+}
+
+// OtaVerifyFn: ring 1 = the trusted ring, 2 = the debug ring.
+bool verify_cb(void *, uint8_t ring, uint8_t id, const uint8_t *msg, const uint8_t *sig) {
+  if (ring == OTA_RING_RELEASE) {
+    const ota_key::Key *k = ring_key(id);
+    return k && p256_verify(k->pub, msg, OTA_SIGNED_LEN, sig);
+  }
+  if (ring == OTA_RING_DEBUG) {
+    const ota_key_debug::Key *k = debug_key(id);
+    return k && p256_verify(k->pub, msg, OTA_SIGNED_LEN, sig);
+  }
+  return false;
+}
+
+bool epoch_verify_cb(void *, uint8_t ring, uint8_t id, const uint8_t *msg, const uint8_t *sig) {
+  // Key epochs: the trusted ring only (the core never asks for another).
+  if (ring != OTA_RING_RELEASE) return false;
+  const ota_key::Key *k = ring_key(id);
+  return k && p256_verify(k->pub, msg, 16, sig);
+}
+
+uint32_t debug_mask() { return g_debug_ring_ok ? ota_key_debug::kRingMask : 0; }
+
 OtaKeyStateC g_keys = {};
+// The ring that verified the open session's manifest (OTA_RING_*; set at every ota_begin).
+uint8_t g_session_ring = 0;
 
 void load_key_state() {
   g_keys.epoch = g_ota.getUInt("kepoch", 0);
   g_keys.revoked = g_ota.getUInt("krevoked", 0);
   g_keys.security_floor = g_ota.getUChar("sfloor", 0);
+  g_debug = g_ota.getUChar("debug", 0) != 0;
+  g_debug_ring_ok = !debug_ring_collides();
 }
 
 void save_key_state(const OtaKeyStateC &k) {
@@ -213,10 +264,10 @@ void save_key_state(const OtaKeyStateC &k) {
 const char *apply_key_epoch(const uint8_t *p, size_t len) {
   OtaEpochC e;
   if (!ota_epoch_parse(p, len, &e)) return "bad_epoch";
-  const ota_key::Key *k = ring_key(e.signer);
-  bool sig = k && p256_verify(k->pub, e.signed_bytes, sizeof e.signed_bytes, e.signature);
   OtaKeyStateC next;
-  const char *err = ota_epoch_apply(&g_keys, p, len, sig, ota_key::kRingMask, &next);
+  // The trusted ring only, whatever the debug flag (a debug key never moves key state).
+  const char *err = ota_epoch_apply_verified(&g_keys, p, len, ota_key::kRingMask, epoch_verify_cb,
+                                             nullptr, &next);
   if (err != nullptr && strcmp(err, "stale_epoch") == 0) return nullptr;
   if (err != nullptr) return err;
   save_key_state(next);
@@ -226,17 +277,15 @@ const char *apply_key_epoch(const uint8_t *p, size_t len) {
 }
 
 // Pick the manifest's ring key (its key id, not revoked, at/above the security floor)
-// and verify the signature with it. Null on success.
-const char *check_manifest(const uint8_t *m, size_t len) {
-  OtaManifestC mc;
-  if (!ota_manifest_parse(m, len, &mc)) return "bad_manifest";
-  uint8_t id = 0;
-  if (const char *err = ota_key_select(m, len, ota_key::kRingMask, &g_keys, &id)) return err;
-  const ota_key::Key *k = ring_key(id);
-  if (!k || !p256_verify(k->pub, mc.signed_bytes, sizeof mc.signed_bytes, mc.signature)) {
-    return "bad_signature";
-  }
-  return nullptr;
+// and verify the signature with it; in debug mode the debug ring's key with that id may
+// verify it instead (ota_key_verify). Null on success, *ring = the ring that verified it.
+const char *check_manifest(const uint8_t *m, size_t len, uint8_t *ring) {
+  *ring = 0;
+  if (len != OTA_MANIFEST_LEN) return "bad_manifest";
+  const char *err = ota_key_verify(m, len, ota_key::kRingMask, debug_mask(), g_debug, &g_keys, verify_cb,
+                                   nullptr, ring);
+  if (err == nullptr && *ring == OTA_RING_DEBUG) log_line("DEBUG MODE: manifest verified by the debug (test) key");
+  return err;
 }
 
 // Known answers (ota_kat.h, signed by the test key): a good signature must verify and
@@ -310,7 +359,7 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
   if (m.epoch_len > 0) {
     if (const char *err = apply_key_epoch(frame + m.epoch_off, m.epoch_len)) return refuse_offer(err);
   }
-  const char *key_err = check_manifest(mf, m.manifest_len);
+  const char *key_err = check_manifest(mf, m.manifest_len, &g_session_ring);
   if (key_err != nullptr && strcmp(key_err, "bad_signature") != 0) return refuse_offer(key_err);
   bool sig = key_err == nullptr;
   uint8_t rec[OTA_RESUME_LEN];
@@ -393,11 +442,12 @@ int on_finish() {
   uint32_t v = ota_session_version();
   {
     // Installing it raises the security floor (never lowered): older images with a
-    // lower security version can't be replayed onto this device afterwards.
+    // lower security version can't be replayed onto this device afterwards. A debug-key
+    // image (debug mode) changes no key state.
     uint8_t rec[OTA_RESUME_LEN];
     if (ota_session_resume_record(rec)) {
       OtaKeyStateC k = g_keys;
-      k.security_floor = ota_floor_after(&g_keys, rec, OTA_MANIFEST_LEN);
+      k.security_floor = ota_floor_after_ring(&g_keys, rec, OTA_MANIFEST_LEN, g_session_ring);
       if (k.security_floor != g_keys.security_floor) save_key_state(k);
     }
   }
@@ -431,7 +481,7 @@ int dispatch(const uint8_t *in, size_t len) {
       char ver[40];
       snprintf(ver, sizeof ver, "loader-%s", LM_VERSION);
       return (int)ota_encode_loader_welcome(g_mac, g_name, LM_GIT_COMMIT, LM_GIT_DIRTY != 0, ver,
-                                            &s, g_tx.data, sizeof g_tx.data);
+                                            &s, g_debug, g_tx.data, sizeof g_tx.data);
     }
     // The rest of a client's connect sequence (clock sync, the TLS pin check), so a
     // stock client reaches "connected" and can show the loader's status.
@@ -729,6 +779,11 @@ void setup() {
            in.update_incomplete, in.handoff, in.reset, (unsigned long)ota_key::kRingMask,
            ota_key::kRing[0].name, (unsigned long)g_keys.epoch, (unsigned long)g_keys.revoked,
            g_keys.security_floor, kat ? "ok" : "FAILED");
+  if (g_debug) {
+    log_line("!!! DEBUG MODE ON: firmware signed with the PUBLIC debug (test) key is accepted "
+             "(debug ring 0x%lx%s). Turn it off after the show (app, or console OTA DEBUG OFF). !!!",
+             (unsigned long)debug_mask(), g_debug_ring_ok ? "" : ", DISABLED: a debug key is a trusted key");
+  }
 
   uint32_t idle = 0;
   const char *reason = "";

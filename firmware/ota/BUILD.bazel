@@ -14,7 +14,7 @@ load("@rules_python//python:defs.bzl", "py_binary")
 load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
-load(":ring.bzl", "RELEASE_RING", "TEST_RING", "ring_cmd")
+load(":ring.bzl", "DEBUG_RING", "RELEASE_RING", "TEST_RING", "ring_cmd")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -98,6 +98,38 @@ rust_test(
     deps = [":ota"],
 )
 
+# Debug mode (docs/design/ota.md "Debug mode") through the C ABI the loader and the P4 app
+# call, with real P-256: test-key manifests refused with the flag off and accepted with it
+# on (no floor raised), test-key epochs refused whatever the flag, the release path
+# unchanged, and no release key in the debug ring.
+rust_test(
+    name = "debug_mode_test",
+    srcs = ["tests/debug_mode.rs"],
+    data = [
+        "keys/backup.pub",
+        "keys/next.pub",
+        "keys/release.pub",
+        "keys/test.key",
+        "keys/test.pub",
+        "keys/test_backup.key",
+        "keys/test_backup.pub",
+    ],
+    edition = "2021",
+    env = {
+        "OTA_BACKUP_PUB": "$(rootpath keys/backup.pub)",
+        "OTA_NEXT_PUB": "$(rootpath keys/next.pub)",
+        "OTA_RELEASE_PUB": "$(rootpath keys/release.pub)",
+        "OTA_TEST_BACKUP_KEY": "$(rootpath keys/test_backup.key)",
+        "OTA_TEST_BACKUP_PUB": "$(rootpath keys/test_backup.pub)",
+        "OTA_TEST_KEY": "$(rootpath keys/test.key)",
+        "OTA_TEST_PUB": "$(rootpath keys/test.pub)",
+    },
+    deps = [
+        ":ota",
+        "@player_crates//:p256",
+    ],
+)
+
 # Which public key the loader trusts. "release": firmware/ota/keys/release.pub,
 # whose private half is the OTA_SIGNING_KEY Actions secret (release builds).
 # "test": the checked-in TEST key (keys/test.key is public knowledge — HITL and
@@ -133,6 +165,49 @@ genrule(
         "//conditions:default": ring_cmd(RELEASE_RING),
     }),
     tools = [":gen_key_header"],
+)
+
+# The debug ring (docs/design/ota.md "Debug mode") as `ota_key_debug::kRing`: the public
+# test keys, which a release verifier accepts only while the device's debug flag is on.
+# Release trust: DEBUG_RING, checked against the release ring (the build fails if a debug
+# key IS a release key). Test trust: empty (the trusted ring already is the test ring).
+genrule(
+    name = "ota_key_debug_h",
+    srcs = select({
+        ":trust_test": [],
+        "//conditions:default": DEBUG_RING.values() + RELEASE_RING.values(),
+    }),
+    outs = ["ota_key_debug.h"],
+    cmd = select({
+        ":trust_test": "$(execpath :gen_key_header) --namespace ota_key_debug --out $@",
+        "//conditions:default": ring_cmd(
+            DEBUG_RING,
+            exclude = RELEASE_RING,
+            namespace = "ota_key_debug",
+        ),
+    }),
+    tools = [":gen_key_header"],
+)
+
+cc_library(
+    name = "ota_key_debug",
+    hdrs = [":ota_key_debug_h"],
+)
+
+# An empty debug ring, whatever --trust: the *_testkey loader (it trusts the test ring
+# itself).
+genrule(
+    name = "ota_key_debug_h_none",
+    outs = ["none/ota_key_debug.h"],
+    cmd = "$(execpath :gen_key_header) --namespace ota_key_debug --out $@",
+    tools = [":gen_key_header"],
+)
+
+cc_library(
+    name = "ota_key_debug_none",
+    hdrs = [":ota_key_debug_h_none"],
+    include_prefix = "firmware/ota",
+    strip_include_prefix = "none",
 )
 
 genrule(

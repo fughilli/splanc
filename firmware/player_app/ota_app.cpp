@@ -49,6 +49,7 @@ bool g_version_checked = false;
 char g_last[24] = "";
 uint32_t g_loader_version = 0;
 uint32_t g_key_epoch = 0, g_revoked = 0, g_floor = 0;  // the loader's key state (NVS)
+bool g_debug = false;  // NVS splanc_ota/debug: the loader accepts debug-signed images
 
 uint8_t reset_class() {
   switch (esp_reset_reason()) {
@@ -187,7 +188,12 @@ void ota_app_boot() {
     g_key_epoch = p.getUInt("kepoch", 0);
     g_revoked = p.getUInt("krevoked", 0);
     g_floor = p.getUChar("sfloor", 0);
+    g_debug = p.getUChar("debug", 0) != 0;
     p.end();
+  }
+  if (g_debug) {
+    Log().printf("[ota] !!! DEBUG MODE ON: the loader accepts firmware signed with the PUBLIC debug "
+                 "(test) key. Turn it off after the show (app, or console OTA DEBUG OFF). !!!\n");
   }
 
   esp_ota_img_states_t st;
@@ -294,4 +300,19 @@ int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
     default:
       return 0;
   }
+}
+
+bool ota_debug_mode() { return g_debug; }
+
+bool ota_debug_set(bool on, const char *why) {
+  Preferences p;
+  bool ok = p.begin(kOtaNs, false);
+  if (ok) {
+    ok = p.putUChar("debug", on ? 1 : 0) == 1;
+    p.end();
+  }
+  if (ok) g_debug = on;
+  Log().printf("[ota] debug mode %s (%s)%s\n", on ? "ON: debug-signed firmware is accepted" : "off",
+               why ? why : "?", ok ? "" : " -- NVS write FAILED");
+  return ok;
 }

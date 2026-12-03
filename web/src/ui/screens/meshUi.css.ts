@@ -35,6 +35,12 @@ const CSS = `
 .mesh-member-dot--ok { background: var(--ok); }
 .mesh-member-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mesh-member-detail { font-size: var(--f-caption); color: var(--text-dim); }
+.mesh-member-nameline { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* A fixture whose debug mode is on (it also accepts debug-signed firmware). */
+.mesh-debug-badge {
+  flex-shrink: 0; font-size: var(--f-caption); line-height: 1.2; font-weight: 600;
+  color: var(--warn); border: 1px solid var(--warn); border-radius: 999px; padding: 1px 8px;
+}
 /* The kit chevron already points right ("opens a sheet"); no rotation. */
 .mesh-member-chev { color: var(--text-dim); display: inline-flex; }
 .mesh-member-chev svg { width: 16px; height: 16px; }

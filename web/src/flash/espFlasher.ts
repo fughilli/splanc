@@ -27,7 +27,8 @@ import type {
 } from "esptool-js";
 import type { Flasher, FlashHooks, FlashOptions, FlashRequest, FlashResult } from "./flasher";
 import { detectedBoardLabel, fitProblem, normChip, type DetectedBoard } from "./boardMatch";
-import { appResetSequence, connectPlanFor, connectWithReconnect, errMessage } from "./reconnect";
+import { appResetSequence, connectPlanFor, connectWithReconnect, errMessage, waitForPort } from "./reconnect";
+import { runConsoleSteps, type ConsoleIo } from "./consoleSetup";
 import { isPolyfillActive } from "./webserial";
 import {
   hasLittlefsSuperblock,
@@ -200,7 +201,10 @@ export function createEspFlasher(): Flasher {
         // covers where littlefs used to live, so write everything BELOW it first,
         // let the new loader boot and copy littlefs (maps, the TLS identity) to its
         // new home, check it did, and only then write the app.
+        // A workshop set is the release images (saved settings kept), so it migrates a
+        // legacy board like any OTA bundle; its settings go in over the console after.
         const ota = req.manifest.ota;
+        if (req.manifest.workshop) hooks.log("Workshop setup: writing the firmware (saved settings are kept), then turning debug mode on.");
         let legacy = false;
         if (ota) {
           try {
@@ -252,10 +256,63 @@ export function createEspFlasher(): Flasher {
         } catch (err) {
           hooks.log(`Port closed during the reset (expected — the board is rebooting): ${errMessage(err)}`);
         }
+        const steps = req.manifest.workshop?.console ?? [];
+        if (steps.length > 0) {
+          await closeTransport();
+          await consoleSetup(livePort, steps, hooks);
+        }
         return { chipDescription, entry: req.entry, ...(mac ? { mac } : {}) };
       } finally {
         await closeTransport();
       }
     },
   };
+}
+
+/** The workshop's console steps (consoleSetup.ts) on the freshly flashed board: the port
+ * found again (the native USB-Serial-JTAG re-enumerates on reset), opened at 115200 with
+ * DTR and RTS released (both low = run, on the USB-JTAG and on a UART bridge's
+ * auto-reset), the steps typed and confirmed, the port closed. */
+async function consoleSetup(original: SerialPort, steps: NonNullable<FlashRequest["manifest"]["workshop"]>["console"], hooks: FlashHooks): Promise<void> {
+  const serial = typeof navigator !== "undefined" && "serial" in navigator ? navigator.serial : null;
+  const port = await waitForPort(serial, original);
+  if (!port) throw new Error("The board didn't come back on USB after flashing, so debug mode was NOT turned on. Replug it and run Workshop setup again.");
+  await port.open({ baudRate: 115200 });
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  } catch {
+    /* not every transport has the lines */
+  }
+  const reader = port.readable!.getReader();
+  const writer = port.writable!.getWriter();
+  const dec = new TextDecoder();
+  let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
+  const io: ConsoleIo = {
+    async read(timeoutMs) {
+      pending ??= reader.read();
+      const r = await Promise.race([pending, new Promise<null>((res) => setTimeout(() => res(null), timeoutMs))]);
+      if (r === null) return null;
+      pending = null;
+      return r.value ? dec.decode(r.value, { stream: true }) : null;
+    },
+    async write(text) {
+      await writer.write(new TextEncoder().encode(text));
+    },
+  };
+  try {
+    await runConsoleSteps(io, steps, (l) => hooks.log(l));
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      /* closing anyway */
+    }
+    reader.releaseLock();
+    writer.releaseLock();
+    try {
+      await port.close();
+    } catch {
+      /* already gone */
+    }
+  }
 }

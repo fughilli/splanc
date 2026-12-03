@@ -218,6 +218,15 @@ export async function setMeshMode(c: MeshAdminClient, mode: "open" | "closed"): 
   await admin(c, { setMode: { mode: MESH_MODE[mode] } });
 }
 
+/** Turn debug mode on or off for the whole mesh and the connected fixture (while on, they
+ * also accept firmware signed with the public debug key). Through a gateway unlocked with
+ * the admin key's own grant: a delegate's grant is refused (MESH_ADMIN_ADMIN_ONLY).
+ * Resolves with the mesh packets the gateway sent. */
+export async function setMeshDebugMode(c: MeshAdminClient, on: boolean): Promise<number> {
+  const r = await admin(c, { debugMode: { on } });
+  return r.value ?? 0;
+}
+
 /** The connected fixture leaves its mesh: with its provisioner token (D-324), or on a
  * connection unlocked with a grant. */
 export async function leaveMesh(c: MeshAdminClient, provisionerToken?: Uint8Array | null): Promise<void> {

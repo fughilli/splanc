@@ -168,6 +168,9 @@ pub enum Event<'a> {
     /// A newer show epoch (§6.3, M4) arrived in a time beacon: map it onto this device's
     /// time base.
     ShowEpoch(ShowEpoch),
+    /// The admin key's own session switched debug mode (docs/design/ota.md "Debug mode"):
+    /// the firmware persists its OTA debug flag. Never raised for a delegate's session.
+    DebugMode { on: bool },
     /// An admin session's gateway confirmed our freshness: its commands are accepted.
     SessionSynced { session: u32, gateway: NodeId },
     /// Gateway: this session's grant expires at `not_after` (mesh seconds); the app should
@@ -370,6 +373,14 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// Signed `TIME_BASE` commands sent (gateway) and taken (member).
     pub epochs_sent: u32,
     pub epochs_signed: u32,
+    /// Debug-mode commands ignored: not from the admin key's own session (a delegate's).
+    pub debug_refused: u32,
+    /// Gateway: the debug mode the owner last set here (docs/design/ota.md "Debug mode").
+    /// A member that syncs the session later (slow to ack, rebooted, or joined an open
+    /// mesh since) gets it on its confirm; only while the session is the owner's own.
+    debug_sticky: Option<bool>,
+    /// Debug-mode commands this gateway re-sent to members that synced late.
+    pub debug_resent: u32,
     /// Blobs and scenes (M6): the bulk side, the scene this member works on, the gateway's
     /// share in progress, its scene generation and the members to catch up.
     pub blobs: Blobs,
@@ -498,6 +509,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(epoch_announce, false);
         w!(epochs_sent, 0);
         w!(epochs_signed, 0);
+        w!(debug_refused, 0);
+        w!(debug_sticky, None);
+        w!(debug_resent, 0);
         w!(blobs, Blobs::new());
         w!(scene, None);
         w!(dist, None);
@@ -567,6 +581,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.pending_deleg = None;
         self.pending_acks = [None; CRYPTO_ACKS];
         self.epoch_announce = false;
+        self.debug_sticky = None;
         self.time.epoch_allowed = None;
         self.scene = None;
         self.dist = None;
@@ -578,6 +593,45 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         match (self.gate.session(conn), self.gateway.as_ref()) {
             (Some(s), Some(g)) => s != SESSION_ENVELOPE && g.grant.session == s,
             _ => false,
+        }
+    }
+
+    /// Connection `conn` holds the live gateway session of a grant signed by the admin key
+    /// itself: not a share-link delegate's grant (`by`), not envelope trust (no admin key).
+    /// Owner-only commands (debug mode) need it.
+    pub fn owner_session(&self, conn: usize) -> bool {
+        self.signing_session(conn)
+            && self.membership.admin_key().is_some()
+            && self.gateway.as_ref().is_some_and(|g| g.grant.by.is_none())
+    }
+
+    /// Debug mode on every member (docs/design/ota.md "Debug mode"): an admin-signed
+    /// `MEMBERSHIP` command. Owner only ([`MeshStack::owner_session`]; else `Locked`). The
+    /// gateway applies it to itself (the caller: it owns the flag).
+    pub fn set_debug_mode(&mut self, now_us: i64, conn: usize, on: bool) -> Result<usize, SendError> {
+        if !self.owner_session(conn) {
+            return Err(SendError::Locked);
+        }
+        let r = self.command(now_us, conn, &MemberCommand::SetDebug { on });
+        if r.is_ok() {
+            self.debug_sticky = Some(on);
+        }
+        r
+    }
+
+    /// The owner's debug mode to a member that just synced the owner's session (see
+    /// `debug_sticky`): MAC'd for it alone.
+    fn resend_debug(&mut self, now_us: i64, to: NodeId) {
+        let Some(on) = self.debug_sticky else { return };
+        if self.gateway.as_ref().is_none_or(|g| g.grant.by.is_some()) {
+            return;
+        }
+        let Some(session) = self.gateway.as_ref().map(|g| g.grant.session) else { return };
+        let Some(conn) = (0..admin::MAX_CONNECTIONS).chain(core::iter::once(admin::DETACHED)).find(|&c| self.gate.session(c) == Some(session)) else { return };
+        let mut b = [0u8; 8];
+        let Some(n) = MemberCommand::SetDebug { on }.encode(&mut b) else { return };
+        if self.send_admin(now_us, conn, Port::Membership, &b[..n], Some(&[to])).is_ok_and(|p| p > 0) {
+            self.debug_resent += 1;
         }
     }
 
@@ -1218,7 +1272,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             envelope_trust: self.envelope_trust(),
         };
         let r = self.router.route(&ctx, &mut self.sessions, origin, port, payload);
-        let Inbound { origin, port, body, admin } = match r {
+        let Inbound { origin, port, body, admin, owner } = match r {
             Ok(i) => i,
             Err(RouteReject::Held { session }) => {
                 // Hold it (the newest wins) and ask the gateway for the grant if we lack it.
@@ -1260,6 +1314,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                             self.mode_refused += 1;
                             return;
                         }
+                    }
+                    if let MemberCommand::SetDebug { on: flag } = c {
+                        // Owner-only: the admin key's own session; a delegate's is ignored.
+                        if owner {
+                            on(Event::DebugMode { on: flag });
+                        } else {
+                            self.debug_refused += 1;
+                        }
+                        return;
                     }
                     if let MemberCommand::Eject { node, key_hash } = c {
                         // Only an authenticated command reaches here (admin session, or
@@ -1457,6 +1520,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             return true;
         }
         if let Some(m) = self.pending_acks.iter_mut().find_map(|a| a.take()) {
+            let mut pending_debug = None;
             self.crypto_jobs += 1;
             let counter = self.node.guard.current_counter();
             if let Some(gs) = self.gateway.as_mut() {
@@ -1467,7 +1531,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     if self.scene_gen != 0 {
                         self.queue_catch_up(to);
                     }
+                    pending_debug = Some(to);
                 }
+            }
+            if let Some(to) = pending_debug {
+                self.resend_debug(now_us, to);
             }
             return true;
         }

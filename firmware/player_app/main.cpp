@@ -4824,9 +4824,41 @@ static void loop_priority_follow_data_plane() {
   }
 }
 
+// Debug mode (docs/design/ota.md "Debug mode"; mesh_glue.h): the admin's mesh command or
+// mesh_admin.debug_mode persists the OTA debug flag here (a C6 player: its loader reads it;
+// the P4: its own verifier), and the mesh's status reports it.
+extern "C" void lm_debug_mode_set(bool on) {
+  // loopTask, the task that handles messages (and builds the welcome): a plain flag, no
+  // render lock needed.
+  if (ota_debug_set(on, "mesh admin")) lm_player_set_debug_mode(on);
+}
+extern "C" bool lm_debug_mode_get() { return ota_debug_mode(); }
+
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
 // own link diagnostics first and passes the rest here).
 void netstack_console_hook(const char *line, size_t len) {
+  // "OTA DEBUG ON|OFF|STATUS" (docs/design/ota.md "Debug mode"): physical access, like
+  // MESH LEAVE: set or clear the OTA debug flag without the admin key.
+  if (len >= 9 && strncasecmp(line, "OTA DEBUG", 9) == 0) {
+    const char *arg = line + 9;
+    size_t an = len - 9;
+    while (an > 0 && *arg == ' ') {
+      arg++;
+      an--;
+    }
+    if (an >= 2 && strncasecmp(arg, "ON", 2) == 0 && (an == 2 || arg[2] == ' ')) {
+      if (ota_debug_set(true, "console")) lm_player_set_debug_mode(true);
+    } else if (an >= 3 && strncasecmp(arg, "OFF", 3) == 0) {
+      if (ota_debug_set(false, "console")) lm_player_set_debug_mode(false);
+    } else if (an != 0 && strncasecmp(arg, "STATUS", 6) != 0) {
+      Log().printf("[ota] console: OTA DEBUG ON | OTA DEBUG OFF | OTA DEBUG STATUS\n");
+      return;
+    }
+    // Log(), not Serial: on a P4 the console the flasher reads is UART0 (the workshop
+    // flash waits for this line), and Serial is the P4's native USB.
+    Log().printf("[ota] debug mode %s\n", ota_debug_mode() ? "ON (debug-signed firmware is accepted)" : "off");
+    return;
+  }
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
     char kr[160];
@@ -5094,6 +5126,8 @@ void setup() {
   lm_player_set_build_info(reinterpret_cast<const uint8_t *>(LM_GIT_COMMIT), strlen(LM_GIT_COMMIT),
                            LM_GIT_DIRTY, reinterpret_cast<const uint8_t *>(kFwVersion),
                            strlen(kFwVersion));
+  // Debug mode (docs/design/ota.md "Debug mode"): welcome.features says so.
+  lm_player_set_debug_mode(ota_debug_mode());
 #if defined(LM_FLASH_SUSPEND)
   {
     // The app and agent read the flash and its auto-suspend from welcome.features (PR-41).

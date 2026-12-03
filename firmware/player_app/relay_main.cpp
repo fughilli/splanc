@@ -213,6 +213,15 @@ extern "C" void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_
 
 // Background mesh work (the tick, session crypto) runs below the render task on a player
 // (PR-40). Nothing renders here: loopTask keeps its priority.
+// Debug mode (docs/design/ota.md "Debug mode"; mesh_glue.h): the flag is the P4's (its
+// verifier takes the updates): the admin's command goes over the link, the status bit
+// comes back in the P4's heartbeat.
+extern "C" void lm_debug_mode_set(bool on) {
+  const int r = frontend_mesh_debug(on);
+  Log().printf("[relay] debug mode %s -> P4 %s\n", on ? "ON" : "off", r < 0 ? "NO ANSWER" : r ? "on" : "off");
+}
+extern "C" bool lm_debug_mode_get() { return frontend_p4_debug(); }
+
 extern "C" uint32_t lm_prio_below_render() { return (uint32_t)uxTaskPriorityGet(nullptr); }
 extern "C" void lm_prio_restore(uint32_t) {}
 

@@ -63,6 +63,9 @@ export interface MeshMemberInfo {
   neighbours?: MeshNeighbourInfo[];
   /** Since its last topology report; absent: none (older firmware, or not yet). */
   topologyMsAgo?: number;
+  /** Its debug mode is on: it also accepts firmware signed with the public debug key
+   * (MeshMember.debug_mode; absent from older firmware). */
+  debugMode?: boolean;
 }
 
 /** A member's room pose as the mesh carries it (FixturePose: room, translation, rotation). */
@@ -232,7 +235,10 @@ export type MeshAdminOp =
   | { leave: { provisionerToken?: Uint8Array } }
   | { groups: { node: number; groups: number[] } }
   | { eject: { node: number; keyHash: Uint8Array } }
-  | { setMode: { mode: number } };
+  | { setMode: { mode: number } }
+  /** Debug mode for the whole mesh and the gateway (admin key only: a delegate's grant
+   * gets MESH_ADMIN_ADMIN_ONLY). `value` in the answer: mesh packets sent. */
+  | { debugMode: { on: boolean } };
 
 /** MeshMode values (ledmapper.proto). */
 export const MESH_MODE = { closed: 0, locked: 1, open: 2 } as const;
@@ -258,7 +264,10 @@ const ADMIN_ERRORS: Record<string, string> = {
   MESH_ADMIN_NO_MEMORY: "the fixture does not have enough free memory to turn its mesh on",
   MESH_ADMIN_ADMIN_ONLY: "only the mesh's owner can do that",
 };
-const ADMIN_ERROR_NUM = ["", ...Object.keys(ADMIN_ERRORS)];
+/** MeshAdminError numbers -> names (1..11, in enum order). */
+const ADMIN_ERROR_NUM: Record<number, string> = {
+  ...Object.fromEntries(Object.keys(ADMIN_ERRORS).map((k, i) => [i + 1, k])),
+};
 
 /** A `mesh_admin` answer's error as a sentence, or null when it was done. */
 export function meshAdminError(r: MeshAdminResultInfo | undefined): string | null {

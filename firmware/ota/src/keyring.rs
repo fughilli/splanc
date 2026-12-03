@@ -173,3 +173,113 @@ pub fn apply_epoch(
     }
     Ok(KeyState { epoch: rec.epoch, revoked: rec.revoked, ..*st })
 }
+
+// -- Debug mode (docs/design/ota.md "Debug mode") ------------------------------------------
+//
+// A release verifier (the C6 loader, the P4 app) also compiles in the DEBUG ring: the
+// checked-in, PUBLIC test keys. It accepts a manifest signed by a debug-ring key only while
+// the device's persisted debug flag is on, and such a manifest never changes the persisted
+// key state: it raises no security floor ([`floor_after`]), and a key-epoch record is only
+// ever checked against the release ring ([`apply_epoch_verified`] takes no debug ring at
+// all). With the flag off, [`verify_manifest`] is exactly [`select_key`] + the release key's
+// signature check, as before debug mode existed.
+
+/// The ring whose key verified a manifest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ring {
+    Release,
+    Debug,
+}
+
+impl Ring {
+    /// 1 release, 2 debug (the C ABI's numbering; 0 = none).
+    pub fn code(self) -> u8 {
+        match self {
+            Ring::Release => 1,
+            Ring::Debug => 2,
+        }
+    }
+
+    pub fn from_code(c: u8) -> Option<Ring> {
+        match c {
+            1 => Some(Ring::Release),
+            2 => Some(Ring::Debug),
+            _ => None,
+        }
+    }
+}
+
+/// Pick and check the key for manifest `m`. The release ring first, as always: its id must
+/// be in the ring (`in_release`), not revoked, at/above the security floor, and its key must
+/// verify the signature (`verify(Ring::Release, id)`). Only if that fails, and only while
+/// `debug_on`, the debug ring's key with the same id (`in_debug`) may verify it instead
+/// (`verify(Ring::Debug, id)`); the floor applies there too (revocations name release keys
+/// and don't apply to the debug ring). The refusal is the release path's, so a device with
+/// the flag off answers exactly as before.
+pub fn verify_manifest(
+    m: &Manifest,
+    in_release: impl Fn(u8) -> bool,
+    in_debug: impl Fn(u8) -> bool,
+    debug_on: bool,
+    st: &KeyState,
+    mut verify: impl FnMut(Ring, u8) -> bool,
+) -> Result<Ring, KeyRefusal> {
+    let refusal = match select_key(m, in_release, st) {
+        Ok(id) if verify(Ring::Release, id) => return Ok(Ring::Release),
+        Ok(_) => KeyRefusal::BadSignature,
+        // Below the floor is below it for every ring.
+        Err(KeyRefusal::SecurityFloor) => return Err(KeyRefusal::SecurityFloor),
+        Err(e) => e,
+    };
+    let id = key_id(m);
+    if debug_on && id < MAX_KEYS && in_debug(id) {
+        if security_version(m) < st.security_floor {
+            return Err(KeyRefusal::SecurityFloor);
+        }
+        if verify(Ring::Debug, id) {
+            return Ok(Ring::Debug);
+        }
+    }
+    Err(refusal)
+}
+
+/// The key state after installing `m`, verified by `ring`: a release image raises the floor
+/// ([`raise_floor`]); a debug image changes nothing.
+pub fn floor_after(st: &KeyState, m: &Manifest, ring: Ring) -> KeyState {
+    match ring {
+        Ring::Release => raise_floor(st, m),
+        Ring::Debug => *st,
+    }
+}
+
+/// Apply a key-epoch record whose signature is checked here against the RELEASE ring only:
+/// `verify(signer, signed_bytes, signature)` is the release ring's key `signer`. There is
+/// deliberately no debug ring and no debug flag in this signature: a record signed by a
+/// debug (public test) key fails as a bad signature (or an unknown key), whatever the flag.
+pub fn apply_epoch_verified(
+    st: &KeyState,
+    rec: &EpochRecord,
+    in_release: impl Fn(u8) -> bool,
+    verify: impl FnOnce(u8, &[u8; EPOCH_SIGNED_LEN], &[u8; 64]) -> bool,
+) -> Result<KeyState, KeyRefusal> {
+    let ok = in_release(rec.signer) && verify(rec.signer, &rec.signed_bytes(), &rec.signature);
+    apply_epoch(st, rec, ok, in_release)
+}
+
+/// How many debug-ring keys equal a release-ring key (by value, whatever their ids). A
+/// release verifier must have none: such a key would make a debug-signed image pass as a
+/// release one with the flag off. (The ids overlap by design: a manifest's key id picks the
+/// release key first, then the debug key with that id.)
+pub fn ring_collisions(release: &[(u8, Option<[u8; 65]>)], debug: &[(u8, Option<[u8; 65]>)]) -> usize {
+    let mut n = 0;
+    for (_, r) in release {
+        for (_, d) in debug {
+            if let (Some(r), Some(d)) = (r, d) {
+                if r[..] == d[..] {
+                    n += 1;
+                }
+            }
+        }
+    }
+    n
+}

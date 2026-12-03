@@ -1037,8 +1037,9 @@ impl Membership {
                 }
                 Note::StateChanged
             }
-            // The stack acts on an eject for this device (it knows its own key).
-            Command::Eject { .. } => Note::None,
+            // The stack acts on an eject for this device (it knows its own key), and on debug
+            // mode (it knows whether the admin key's own session sent it).
+            Command::Eject { .. } | Command::SetDebug { .. } => Note::None,
         }
     }
 

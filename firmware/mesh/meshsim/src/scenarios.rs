@@ -1197,3 +1197,34 @@ fn a_device_in_a_mesh_does_not_discover() {
     let asked: u32 = (0..2).map(|i| w.nodes[i].stack.membership.stats.join_requests_heard).sum();
     assert_eq!(asked, 0, "it never asked the open mesh");
 }
+
+fn debug_seen(w: &World, i: usize) -> Option<bool> {
+    w.nodes[i].events.iter().rev().find_map(|(_, e)| if let Ev::DebugMode { on } = e { Some(*on) } else { None })
+}
+
+/// Debug mode (docs/design/ota.md "Debug mode") reaches members that sync the owner's
+/// session after the switch: one sent right after an unlock (nobody acked yet), and a device
+/// that joins the open mesh later (the show: every device in debug mode).
+#[test]
+fn debug_mode_reaches_members_that_sync_late() {
+    let mut w = room(5, 41);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 0, 30_000);
+    // Switched the moment the app unlocks: no member is in the session yet.
+    let g = w.grant(GW, SESSION);
+    let t = w.local(GW);
+    w.nodes[GW].stack.unlock(t, CONN, &g, None).expect("grant");
+    assert_eq!(w.nodes[GW].stack.set_debug_mode(t, CONN, true), Ok(0), "nobody to send to yet");
+    w.run_until(20_000, |w| (1..3).all(|i| debug_seen(w, i) == Some(true))).expect("members get it as they sync");
+    // Open the mesh; a device that joins later gets it too.
+    let t = w.local(GW);
+    w.nodes[GW].stack.set_mode(t, CONN, Mode::Open).expect("open");
+    power_on_discovering(&mut w, 3);
+    w.run_until(15_000, |w| is_member(w, 3)).expect("joins");
+    w.run_until(20_000, |w| debug_seen(w, 3) == Some(true)).expect("the late joiner gets debug mode");
+    // Off again: everyone in the session now, at once.
+    let t = w.local(GW);
+    w.nodes[GW].stack.set_debug_mode(t, CONN, false).expect("off");
+    w.run_until(5_000, |w| (1..4).all(|i| debug_seen(w, i) == Some(false))).expect("off everywhere");
+    assert!(w.nodes[GW].stack.debug_resent >= 3, "re-sent to the late ones: {}", w.nodes[GW].stack.debug_resent);
+}

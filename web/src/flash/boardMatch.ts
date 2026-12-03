@@ -238,3 +238,23 @@ export function unsupportedMessage(index: FirmwareIndex, selected: FirmwareEntry
   }
   return `This board is an ${detectedBoardLabel(board)}, which Splanc has no firmware for (supported: ${supportedChips(index).join(", ")}).` + tail;
 }
+
+// -- Workshop setup (owner only; a clean install with debug mode on) ----------
+
+/** The workshop sets as an index of their own, for candidatesFor / unsupportedMessage
+ * while flashing one (null: this source has none). Ordinary flashing never sees them. */
+export function workshopIndex(index: FirmwareIndex): FirmwareIndex | null {
+  const ws = index.workshop ?? [];
+  return ws.length ? { ...index, entries: ws } : null;
+}
+
+/** The workshop set to start a workshop flash with for `selected` (the picked version):
+ * one from the same release (or the same bundled build), preferring `selected`'s chip; the
+ * board's own chip is then chosen when it connects (candidatesFor on workshopIndex). Null
+ * when that release ships none: the option is not offered. */
+export function workshopEntryFor(index: FirmwareIndex, selected: FirmwareEntry): FirmwareEntry | null {
+  const ws = workshopIndex(index);
+  if (!ws) return null;
+  const same = sameSource(ws, selected);
+  return same.find((e) => normChip(e.chip) === normChip(selected.chip)) ?? same[0] ?? null;
+}

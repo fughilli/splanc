@@ -337,6 +337,7 @@ pub unsafe extern "C" fn ota_encode_loader_welcome(
     fw_git_dirty: bool,
     fw_version: *const c_char,
     s: *const OtaStatusC,
+    debug_mode: bool,
     out: *mut u8,
     cap: usize,
 ) -> i32 {
@@ -344,6 +345,7 @@ pub unsafe extern "C" fn ota_encode_loader_welcome(
         return -1;
     }
     let wl = LoaderWelcome {
+        debug_mode,
         mac: str_or_empty(mac),
         device_name: str_or_empty(device_name),
         fw_git_commit: str_or_empty(fw_git_commit),
@@ -763,3 +765,95 @@ pub unsafe extern "C" fn ota_epoch_apply(
 }
 
 const _: () = assert!(EPOCH_LEN == 80);
+
+// -- debug mode (keyring.rs "Debug mode"; docs/design/ota.md "Debug mode") -------------
+
+/// Verify a manifest's signature: ring 1 = release, 2 = debug; key id; the 44 signed
+/// bytes; r || s. True when that ring's key `id` verifies it.
+pub type OtaVerifyFn = unsafe extern "C" fn(ctx: *mut core::ffi::c_void, ring: u8, id: u8, signed: *const u8, sig: *const u8) -> bool;
+
+/// Pick the key for `manifest` and check its signature through `verify`: the release
+/// ring first; the debug ring (`debug_mask`) only while `debug_on`
+/// ([`keyring::verify_manifest`]). Null on success, with `*out_ring` 1 (release) or 2
+/// (debug); else the refusal code (`bad_signature` included).
+///
+/// # Safety
+/// Pointers valid for the stated sizes; `verify` callable with `ctx`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn ota_key_verify(
+    manifest: *const u8,
+    len: usize,
+    release_mask: u32,
+    debug_mask: u32,
+    debug_on: bool,
+    st: *const OtaKeyStateC,
+    verify: Option<OtaVerifyFn>,
+    ctx: *mut core::ffi::c_void,
+    out_ring: *mut u8,
+) -> *const c_char {
+    let Some(m) = Manifest::decode(bytes(manifest, len)) else { return c("bad_manifest") };
+    let (Some(verify), false, false) = (verify, st.is_null(), out_ring.is_null()) else { return c("error") };
+    let signed = m.signed_bytes();
+    let r = keyring::verify_manifest(&m, ring(release_mask), ring(debug_mask), debug_on, &ks(&*st), |rg, id| {
+        verify(ctx, rg.code(), id, signed.as_ptr(), m.signature.as_ptr())
+    });
+    match r {
+        Ok(rg) => {
+            *out_ring = rg.code();
+            core::ptr::null()
+        }
+        Err(e) => {
+            *out_ring = 0;
+            c(e.code())
+        }
+    }
+}
+
+/// The security-version floor after installing this manifest, verified by ring `ring`
+/// (1 release: raised; 2 debug: unchanged).
+///
+/// # Safety
+/// Pointers valid for the stated sizes.
+#[no_mangle]
+pub unsafe extern "C" fn ota_floor_after_ring(st: *const OtaKeyStateC, manifest: *const u8, len: usize, ring_code: u8) -> u8 {
+    if st.is_null() {
+        return 0;
+    }
+    let s = ks(&*st);
+    let Some(m) = Manifest::decode(bytes(manifest, len)) else { return s.security_floor };
+    match keyring::Ring::from_code(ring_code) {
+        Some(rg) => keyring::floor_after(&s, &m, rg).security_floor,
+        None => s.security_floor,
+    }
+}
+
+/// Apply a key-epoch record, its signature checked through `verify` against the RELEASE
+/// ring only (`verify` is called with ring 1; there is no debug ring here:
+/// [`keyring::apply_epoch_verified`]). Null on success (`out` = the state to persist).
+///
+/// # Safety
+/// Pointers valid for the stated sizes; `verify` callable with `ctx`.
+#[no_mangle]
+pub unsafe extern "C" fn ota_epoch_apply_verified(
+    st: *const OtaKeyStateC,
+    p: *const u8,
+    len: usize,
+    release_mask: u32,
+    verify: Option<OtaVerifyFn>,
+    ctx: *mut core::ffi::c_void,
+    out: *mut OtaKeyStateC,
+) -> *const c_char {
+    let Some(r) = EpochRecord::decode(bytes(p, len)) else { return c("bad_epoch") };
+    let (Some(verify), false, false) = (verify, st.is_null(), out.is_null()) else { return c("error") };
+    let res = keyring::apply_epoch_verified(&ks(&*st), &r, ring(release_mask), |id, signed, sig| {
+        verify(ctx, keyring::Ring::Release.code(), id, signed.as_ptr(), sig.as_ptr())
+    });
+    match res {
+        Ok(n) => {
+            *out = OtaKeyStateC { epoch: n.epoch, revoked: n.revoked, security_floor: n.security_floor };
+            core::ptr::null()
+        }
+        Err(e) => c(e.code()),
+    }
+}

@@ -956,6 +956,9 @@ _MESH_FFI_SYMS = [
     "ns_mesh_xfer",
     "ns_mesh_status_due",
     "ns_mesh_conns",
+    # Debug mode (docs/design/ota.md "Debug mode").
+    "ns_mesh_take_debug",
+    "ns_mesh_set_debug",
     # Membership and administration (mesh M7).
     "ns_mesh_restore",
     "ns_mesh_persist",
@@ -1534,6 +1537,43 @@ flash_bundle(
     tags = ["manual"],
 )
 
+# The workshop USB flash (docs/design/ota.md "Workshop USB flash"): the release images
+# (saved settings kept: Wi-Fi, name, mesh, key state), then OTA DEBUG ON typed on the
+# console and confirmed (debug mode: the loader also accepts images signed with the public
+# debug key). Published as esp32c6-workshop-<ver>.tar; the app's flasher offers it to
+# mesh owners only.
+WORKSHOP_CONSOLE = {"OTA DEBUG ON": ["[ota] debug mode ON"]}
+
+WORKSHOP_JSON = {
+    "console": [{
+        "expect": "[ota] debug mode ON",
+        "send": "OTA DEBUG ON",
+    }],
+    "debug_mode": True,
+    "erases_settings": False,
+}
+
+ota_flash(
+    name = "flash_esp32c6_workshop",
+    app = ":esp32c6_netstack",
+    console = WORKSHOP_CONSOLE,
+    loader = "//firmware/loader:esp32c6_loader",
+    otadata = "//firmware/loader:otadata_erased",
+    partitions = "//firmware/loader:partitions_ota_bin",
+    tags = ["manual"],
+    tool_from = ":flash_esp32c6_netstack",
+)
+
+flash_bundle(
+    name = "esp32c6_workshop_flashbundle",
+    extra_json = json.encode({
+        "ota": json.decode(OTA_BUNDLE_JSON)["ota"],
+        "workshop": WORKSHOP_JSON,
+    }),
+    flash = ":flash_esp32c6_workshop",
+    tags = ["manual"],
+)
+
 # Test-signed .ota packages (manifest || image, signed with the public TEST key) for
 # the HITL OTA gate and local development, and a bundle whose loader trusts that key.
 OTA_TEST_PACKAGES = [
@@ -1705,6 +1745,7 @@ cc_binary(
         "//firmware/netout:netout_ffi_hdr",
         "//firmware/ota:ota_ffi_hdr",
         "//firmware/ota:ota_key",
+        "//firmware/ota:ota_key_debug",
         "//firmware/p4/c6flash:c6_bundle_frontend_res",
         "//firmware/p4/c6flash:c6_flasher",
         "//firmware/p4/link:link_codec",
@@ -1754,6 +1795,38 @@ flash_bundle(
         "min": 301,
     }}),
     flash = ":flash_esp32p4_player_c6",
+    tags = ["manual"],
+)
+
+# The P4+C6 lamp's workshop USB flash (docs/design/ota.md "Workshop USB flash"): the P4
+# bootloader, the A/B table, erased otadata (the bootloader then boots app0, whatever slot
+# ran before) and the P4 image (which carries and flashes the C6 front end), then OTA DEBUG
+# ON on the console. Published as esp32p4-workshop-<ver>.tar, built with the
+# same flags as esp32p4_player_c6_flashbundle.
+ota_flash(
+    name = "flash_esp32p4_workshop",
+    app = ":esp32p4_player_c6",
+    app_offset = "0x10000",
+    bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
+    bootloader_offset = "0x2000",
+    chip = "esp32p4",
+    console = WORKSHOP_CONSOLE,
+    otadata = "//firmware/loader:otadata_erased",
+    partitions = "//firmware/p4:partitions_p4_ota_bin",
+    tags = ["manual"],
+    tool_from = ":flash_esp32p4_player_c6",
+)
+
+flash_bundle(
+    name = "esp32p4_workshop_flashbundle",
+    extra_json = json.encode({
+        "chip_rev": {
+            "max": 399,
+            "min": 301,
+        },
+        "workshop": WORKSHOP_JSON,
+    }),
+    flash = ":flash_esp32p4_workshop",
     tags = ["manual"],
 )
 
