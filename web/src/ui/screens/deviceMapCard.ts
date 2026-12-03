@@ -126,7 +126,15 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   let imu = false;
   let busy: { label: string; frac: number } | null = null;
   let seq = 0;
+  let relinkVersion = 0;
   let connKey = "";
+
+  const calibrate = Button({
+    label: "Calibrate IMU",
+    icon: "camera",
+    variant: "quiet",
+    onClick: () => run("Copying the map…", (p) => calibrateFromDevice((r) => router.navigate(r), p)),
+  });
 
   const currentKey = (): string => {
     const c = appState.client;
@@ -136,25 +144,36 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   async function probe(): Promise<void> {
     const my = ++seq;
     const c = appState.client;
+    const key = currentKey();
+    const changedConnection = key !== connKey;
+    connKey = key;
     if (!c?.isConnected) {
       state = { kind: "hidden" };
       imu = false;
       render();
       return;
     }
-    if (state.kind === "hidden") {
+    if (state.kind === "hidden" || changedConnection) {
       state = { kind: "loading", deviceName: c.welcome?.deviceName || "device" };
+      imu = false;
       render();
     }
-    const next = await deviceMaps.probe(c);
-    // The effect editor previews on this fixture's map (store/previewMap.ts).
     const dev = deviceStore.activeId();
+    const isCurrent = (): boolean => my === seq && c === appState.client && key === currentKey();
+    const next = await deviceMaps.probe(c);
+    if (!isCurrent()) return;
+    // The effect editor previews on this fixture's map (store/previewMap.ts).
     if (next.kind === "saved" && dev) learnDeviceMap(dev, next.local.id);
-    const ready = next.kind === "saved" || next.kind === "unsaved" ? await deviceImuReady(c) : false;
-    if (my !== seq) return;
     state = next;
-    imu = ready;
+    imu = false;
     render();
+
+    if (next.kind !== "saved" && next.kind !== "unsaved") return;
+    // Sensor readiness only controls the optional calibration action.
+    const ready = await deviceImuReady(c);
+    if (!ready || !isCurrent()) return;
+    imu = true;
+    el.querySelector(".devmap-actions")?.appendChild(calibrate);
   }
 
   function run(label: string, fn: (progress: (frac: number) => void) => Promise<void>): void {
@@ -273,16 +292,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         );
         break;
     }
-    if (imu) {
-      actions.append(
-        Button({
-          label: "Calibrate IMU",
-          icon: "camera",
-          variant: "quiet",
-          onClick: () => run("Copying the map…", (p) => calibrateFromDevice((r) => router.navigate(r), p)),
-        }),
-      );
-    }
+    if (imu) actions.append(calibrate);
     if (busy) {
       const prog = document.createElement("div");
       prog.className = "devmap-progress";
@@ -305,10 +315,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   // Re-probe when the connection changes (another device, a reconnect), not on
   // every status-text tick; re-match against the library when it changes.
   const unsubState = appState.subscribe(() => {
-    const k = currentKey();
-    if (k === connKey) return;
-    connKey = k;
-    void probe();
+    if (currentKey() !== connKey) void probe();
   });
   const unsubStore = mapStore.subscribe(() => {
     if (!busy && (state.kind === "saved" || state.kind === "unsaved")) void relink();
@@ -319,9 +326,10 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   async function relink(): Promise<void> {
     const s = state;
     if (s.kind !== "saved" && s.kind !== "unsaved") return;
-    const my = ++seq;
+    const probeVersion = seq;
+    const my = ++relinkVersion;
     const local = s.info.mapId ? await library.findByMapId(s.info.mapId) : undefined;
-    if (my !== seq) return;
+    if (probeVersion !== seq || my !== relinkVersion || s !== state) return;
     if (local) state = { kind: "saved", info: s.info, local };
     else if (s.kind === "saved") state = { kind: "unsaved", info: s.info };
     else return;
@@ -330,10 +338,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
 
   return {
     el,
-    refresh: () => {
-      connKey = currentKey();
-      void probe();
-    },
+    refresh: () => void probe(),
     dispose: () => {
       seq++;
       unsubState();
