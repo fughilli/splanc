@@ -12,6 +12,7 @@
  */
 
 import { Button, PasswordReveal, icon, type IconName } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import { installCreditsFlowStyles } from "./creditsFlow.css";
@@ -192,7 +193,7 @@ export function BridgeSetupScreen(router: Router): Screen {
       body.push(e);
     }
     page({
-      hero: "link",
+      hero: "bridge",
       title: "Set up a bridge",
       lead: "A bridge (the Splanc Raspberry Pi) holds the connection to each of your fixtures, so the app can drive them all at once.",
       body,
@@ -361,7 +362,7 @@ export function BridgeSetupScreen(router: Router): Screen {
       go.disabled = s.pairBusy || !pairingCodeComplete(code);
     });
     codeIn.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !go.disabled) go.click();
+      if (e.key === "Enter" && !isImeComposing(e) && !go.disabled) go.click();
     });
     const codeField = h("label", "cf-field");
     codeField.append(h("span", "", "Pairing code (on the bridge's screen)"), codeIn);
@@ -401,7 +402,7 @@ export function BridgeSetupScreen(router: Router): Screen {
         : `It's online on ${net} and paired with this app.`,
       body: [stageList(s), ...playerList(s.players)],
       actions: actions(
-        Button({ label: "Open the bridge", icon: "play", onClick: () => router.navigate("/bridge") }),
+        Button({ label: "Open the bridge", icon: "bridge", onClick: () => router.navigate("/bridge") }),
         Button({ label: "Done", onClick: () => router.navigate("/") }),
       ),
     });
