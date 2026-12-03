@@ -43,7 +43,7 @@ export const STARTER_ORDER: readonly string[] = [
 const BLURBS: Record<string, string> = {
   "builtin-rainbow-sweep": "Drifting rainbow",
   "builtin-breathing-pulse": "A slow colour fade",
-  "builtin-comet": "A bright moving streak",
+  "builtin-comet": "Bright moving streak",
   "builtin-trails": "Fading sparks",
   "builtin-pulse": "Outward pulses",
   "builtin-agentic-pulse": "Roaming sparks",

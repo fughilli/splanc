@@ -4126,6 +4126,13 @@ input.device-name-input {
   }
 }
 
+/* Touch tablets keep their full viewport width in either orientation. */
+@media (any-pointer: coarse) {
+  .shell:not(.shell--overlay, :has(.screen--fxedit)) {
+    max-width: none;
+  }
+}
+
 /* --- app menu drawer --- */
 .appbar-menu-layer {
   position: absolute;
