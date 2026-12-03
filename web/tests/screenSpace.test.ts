@@ -493,12 +493,14 @@ test("tab-specific actions fold into the app menu instead of taking screen space
   document.body.appendChild(shell.root);
   try {
     const menu = shell.root.querySelector<HTMLElement>(".appbar-menu")!;
+    const layer = shell.root.querySelector<HTMLElement>(".appbar-menu-layer")!;
     const trigger = root.querySelector('.app-bar-leading button[aria-controls="appbar-menu"]')!;
     const labels = (): string[] => asFake(menu).querySelectorAll(".appbar-menu-item").map((b) => textOf(b));
     const assertOpen = (open: boolean): void => {
       assert.equal(trigger.getAttribute("aria-expanded"), String(open));
-      assert.equal(menu.classList.contains("appbar-menu--open"), open);
+      assert.equal(layer.classList.contains("appbar-menu-layer--open"), open);
       assert.equal(menu.inert, !open);
+      assert.equal(Boolean(shell.outlet.inert), open);
     };
     const appWide = labels();
     assertOpen(false);
@@ -512,6 +514,10 @@ test("tab-specific actions fold into the app menu instead of taking screen space
     trigger.click();
     assertOpen(true);
     trigger.click();
+    assertOpen(false);
+    trigger.click();
+    assertOpen(true);
+    root.querySelector(".appbar-menu-scrim")!.click();
     assertOpen(false);
     trigger.click();
     assertOpen(true);

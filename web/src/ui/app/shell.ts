@@ -1,6 +1,6 @@
 /**
  * App shell (design doc §3.2 / §7.3) — the persistent chrome around screens:
- * the app header, a menu for app-wide and tab actions, and the navigation
+ * the app header, a drawer for app-wide and tab actions, and the navigation
  * dock on the main tabs. The router mounts screens into the shell's outlet.
  */
 
@@ -53,6 +53,7 @@ export class Shell {
   private appBar!: HTMLElement;
   private router: Router | null = null;
   private menuTrigger!: HTMLButtonElement;
+  private menuLayer!: HTMLElement;
   private menu!: HTMLElement;
   private menuOpen = false;
   // Actions for the current tab, below the app-wide items.
@@ -87,12 +88,23 @@ export class Shell {
     this.titleEl = document.createElement("h1");
     this.titleEl.className = "app-bar-title";
     this.titleEl.textContent = "Splanc";
-    this.pill = StatusPill(() => openDeviceSheet());
+    this.pill = StatusPill(() => {
+      this.closeMenu();
+      openDeviceSheet();
+    });
+    this.menuLayer = document.createElement("div");
+    this.menuLayer.className = "appbar-menu-layer";
+    const scrim = document.createElement("div");
+    scrim.className = "appbar-menu-scrim";
+    scrim.setAttribute("aria-hidden", "true");
     this.menu = document.createElement("div");
     this.menu.id = "appbar-menu";
     this.menu.className = "appbar-menu";
     this.menu.inert = true;
-    leading.append(this.menuTrigger, this.backBtn, this.menu);
+    this.menu.setAttribute("role", "region");
+    this.menu.setAttribute("aria-label", "App menu");
+    this.menuLayer.append(scrim, this.menu);
+    leading.append(this.menuTrigger, this.backBtn, this.menuLayer);
     this.appBar.append(leading, this.titleEl, this.pill.el);
     this.rebuildMenu();
     onInstallChange(() => this.rebuildMenu());
@@ -177,7 +189,9 @@ export class Shell {
     this.menuOpen = true;
     this.menuTrigger.setAttribute("aria-expanded", "true");
     this.menu.inert = false;
-    this.menu.classList.add("appbar-menu--open");
+    this.outlet.inert = this.bottomDock.inert = true;
+    this.menuLayer.classList.add("appbar-menu-layer--open");
+    this.menuTrigger.focus({ preventScroll: true });
     this.menu.scrollTop = 0;
     document.addEventListener("click", this.onDocClick);
     document.addEventListener("keydown", this.onDocKeyDown);
@@ -188,13 +202,16 @@ export class Shell {
     this.menuTrigger.setAttribute("aria-expanded", "false");
     if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
     this.menu.inert = true;
-    this.menu.classList.remove("appbar-menu--open");
+    this.outlet.inert = this.bottomDock.inert = false;
+    this.menuLayer.classList.remove("appbar-menu-layer--open");
     document.removeEventListener("click", this.onDocClick);
     document.removeEventListener("keydown", this.onDocKeyDown);
   }
   private onDocClick = (ev: MouseEvent): void => {
     const target = ev.target as Node;
-    if (!this.menu.contains(target) && !this.menuTrigger.contains(target)) this.closeMenu();
+    if (!this.menu.contains(target) && !this.menuTrigger.contains(target)) {
+      this.closeMenu(this.menuLayer.contains(target));
+    }
   };
   private onDocKeyDown = (ev: KeyboardEvent): void => {
     if (ev.key !== "Escape" || ev.defaultPrevented) return;
