@@ -4847,9 +4847,9 @@ void netstack_console_hook(const char *line, size_t len) {
       an--;
     }
     if (an >= 2 && strncasecmp(arg, "ON", 2) == 0 && (an == 2 || arg[2] == ' ')) {
-      lm_debug_mode_set(true);
+      if (ota_debug_set(true, "console")) lm_player_set_debug_mode(true);
     } else if (an >= 3 && strncasecmp(arg, "OFF", 3) == 0) {
-      lm_debug_mode_set(false);
+      if (ota_debug_set(false, "console")) lm_player_set_debug_mode(false);
     } else if (an != 0 && strncasecmp(arg, "STATUS", 6) != 0) {
       Serial.printf("[ota] console: OTA DEBUG ON | OTA DEBUG OFF | OTA DEBUG STATUS\n");
       return;
