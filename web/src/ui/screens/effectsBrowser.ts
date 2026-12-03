@@ -190,16 +190,13 @@ export function EffectsBrowserScreen(router: Router): Screen {
 
   el.append(toolbar, card, tagRow, listEl);
 
-  let refreshVersion = 0;
   async function refresh(): Promise<void> {
-    const version = ++refreshVersion;
     // Which effects live on the connected device (drives the badge + section).
     const devId = appState.client?.isConnected ? deviceStore.activeId() : null;
     onDeviceIds = new Set(devId ? deviceEffects.list(devId) : []);
     deviceName = appState.client?.welcome?.deviceName || deviceStore.active()?.label || "";
 
     const all = await effectStore.list();
-    if (version !== refreshVersion) return;
     namesById = new Map(all.map((e) => [e.id, e.name]));
     renderCard();
     // Chips only for the user's own tags (plus any filter already on): the
@@ -221,7 +218,6 @@ export function EffectsBrowserScreen(router: Router): Screen {
     }
 
     const rows = await effectStore.list({ search, tags: activeTags, sort });
-    if (version !== refreshVersion) return;
     // Rebuilding the list: drop the old tiles' observers/URLs before re-observing.
     tiles.reset();
     listEl.replaceChildren();
