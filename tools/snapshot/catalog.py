@@ -732,11 +732,7 @@ GROUPS = (
                         "/maps",
                         '.k-sheet:has-text("Rename device") input',
                         demo="device",
-                        steps=(
-                            *devices,
-                            click('.device-library-card:has-text("Living Room")'),
-                            click('button[aria-label="Rename device"]'),
-                        ),
+                        steps=(*device_summary, click('button[aria-label="Rename device"]')),
                     ),
                     capture(
                         "fixtures-detail",
