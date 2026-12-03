@@ -875,3 +875,16 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
   opacity: 0.4;
   pointer-events: none;
 }
+
+/* Keep actions in place while their availability is checked. */
+.k-fade-disabled:disabled {
+  color: var(--text);
+  opacity: 0.5;
+  cursor: default;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .k-fade-disabled {
+    transition: opacity var(--motion-micro) var(--ease), filter var(--motion-micro) var(--ease),
+      transform var(--motion-micro) var(--ease);
+  }
+}
