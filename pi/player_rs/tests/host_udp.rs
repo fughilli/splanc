@@ -6,7 +6,8 @@
 //! `/p4g`, 16 floats each) at 40 Hz, plus `/mode ,f` and `/scode ,ffff`. Every
 //! datagram must be applied (one uniform write each, none dropped), each within
 //! one 40 Hz period of being sent, the last values must be what the effect
-//! holds, and the render loop must keep its frame rate while it runs.
+//! holds, and the render loop must keep the frame rate it reaches without the
+//! load while it runs.
 //!
 //! ffi.rs state is process-global (one player per process), so this is its own
 //! test binary with ONE test.
@@ -170,7 +171,7 @@ fn osc_four_mat4_at_40hz() {
                 while !stop.load(Ordering::Relaxed) {
                     let t0 = Instant::now();
                     let f = fx.render(epoch.elapsed().as_millis() as i64, LEDS);
-                    times.push(t0.elapsed());
+                    times.push((t0, t0.elapsed()));
                     lit = lit.max(f.px.iter().filter(|c| **c != [0; 3]).count());
                     next += period;
                     let now = Instant::now();
@@ -184,6 +185,11 @@ fn osc_four_mat4_at_40hz() {
             })
             .unwrap()
     };
+
+    // First the render loop alone, as the baseline its rate under load is held
+    // to (a shared CI runner may not reach the target rate at all).
+    let baseline_from = Instant::now();
+    std::thread::sleep(Duration::from_secs(2));
 
     // The demo's sender: each 25 ms tick, the four matrices as four datagrams
     // (one message each, no bundles), and every 10th tick /mode and /scode.
@@ -247,25 +253,31 @@ fn osc_four_mat4_at_40hz() {
     assert_eq!(u[SLOT_MODE], (TICKS - 1) as f32 / TICKS as f32);
     assert_eq!(&u[SLOT_SCODE..SLOT_SCODE + 4], &[0.1, 0.2, 0.3, (TICKS - 1) as f32]);
 
-    // The render loop kept going: its frame count over the run, and how long a
-    // frame took (including any wait for the lock an OSC write held).
-    let mut rt = render_times.clone();
+    // The render loop kept going: its frame rate under the load against its
+    // rate alone just before, and how long a frame took (including any wait for
+    // the lock an OSC write held).
+    let fps_in = |from: Instant, to: Instant| {
+        let n = render_times.iter().filter(|(t, _)| *t >= from && *t < to).count();
+        n as f64 / (to - from).as_secs_f64()
+    };
+    let base_fps = fps_in(baseline_from, start);
+    let load_fps = fps_in(start, start + span);
+    let mut rt: Vec<Duration> = render_times.iter().filter(|(t, _)| *t >= start).map(|(_, d)| *d).collect();
     rt.sort();
-    let frames = render_times.len();
-    let expect = span.as_secs_f64() * RENDER_FPS;
+    let frames = rt.len();
     eprintln!(
         "40 Hz x 4 mat4 (+ mode/scode): {total} datagrams in {:.2} s, all applied; \
          send->applied p50 {p50:?} p99 {p99:?} max {max:?}; \
-         render {frames} frames ({:.1} fps, target {RENDER_FPS}), frame p50 {:?} p99 {:?} max {:?}; {lit} LEDs lit",
+         render {frames} frames under load ({load_fps:.1} fps; alone {base_fps:.1}; target {RENDER_FPS}), \
+         frame p50 {:?} p99 {:?} max {:?}; {lit} LEDs lit",
         span.as_secs_f64(),
-        frames as f64 / span.as_secs_f64(),
         pct(&rt, 0.5),
         pct(&rt, 0.99),
         rt.last().unwrap(),
     );
     assert!(p99 < period, "p99 send->applied {p99:?} is past one 40 Hz period");
     assert!(max < Duration::from_millis(500), "an update waited {max:?}");
-    assert!(frames as f64 >= expect * 0.8, "render loop starved: {frames} frames, expected ~{expect:.0}");
+    assert!(load_fps >= base_fps * 0.8, "render loop slowed by OSC: {load_fps:.1} fps under load, {base_fps:.1} alone");
     assert!(lit > 0, "the effect rendered");
 
     // A bundle is taken too (the firmware's parser flattens one; senders that
