@@ -48,6 +48,7 @@ import {
   driverActive,
   driverCapture,
   driverUsesSyntheticCamera,
+  driverForcesDiffuse,
   registerDriverCapture,
   driverFixtureScene,
   setDriverCaptureError,
@@ -163,7 +164,8 @@ function resolveCaptureConfig(forceDiffuse?: boolean): CaptureEngineConfig {
   const bp = prefs.getDiffuseParams();
   // Diffuse mode: ?diffuse=1 forces it on; otherwise the persisted toggle. A
   // per-channel capture stage (capture/channelCapture.ts) decides it outright.
-  const diffuse = forceDiffuse ?? (qs.get("diffuse") === "1" || prefs.getDiffuseEnabled());
+  const diffuse =
+    forceDiffuse ?? (qs.get("diffuse") === "1" || driverForcesDiffuse() || prefs.getDiffuseEnabled());
   const forcedThreshold = qs.get("threshold") !== null;
   // Stride is per-device (Hardware Setup); URL ?stride= overrides, else default.
   const activeId = deviceStore.activeId();

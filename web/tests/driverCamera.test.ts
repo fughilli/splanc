@@ -10,14 +10,17 @@ import { afterEach, test } from "node:test";
 
 import {
   driverCamera,
+  driverForcesDiffuse,
   driverUsesSyntheticCamera,
   setDriverActive,
   setDriverCamera,
+  setDriverDiffuse,
 } from "../src/driver/guard";
 
 afterEach(() => {
   setDriverActive(false);
   setDriverCamera("synthetic");
+  setDriverDiffuse(false);
 });
 
 test("a driven capture defaults to the synthetic scene", () => {
@@ -37,4 +40,13 @@ test("an undriven app never takes the synthetic scene", () => {
   assert.equal(driverUsesSyntheticCamera(), false);
   setDriverCamera("synthetic");
   assert.equal(driverUsesSyntheticCamera(), false);
+});
+
+test("diffuse is forced only for a driven capture that asked for it", () => {
+  setDriverActive(true);
+  assert.equal(driverForcesDiffuse(), false);
+  setDriverDiffuse(true);
+  assert.equal(driverForcesDiffuse(), true);
+  setDriverActive(false);
+  assert.equal(driverForcesDiffuse(), false);
 });

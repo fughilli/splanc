@@ -73,6 +73,18 @@ export function driverUsesSyntheticCamera(): boolean {
   return active && camera === "synthetic";
 }
 
+let diffuseCapture = false;
+
+/** Set per `openCapture` by the harness: map a diffused fixture in diffuse mode. */
+export function setDriverDiffuse(value: boolean): void {
+  diffuseCapture = value;
+}
+
+/** True when a driven capture must run in diffuse mode (the harness asked for it). */
+export function driverForcesDiffuse(): boolean {
+  return active && diffuseCapture;
+}
+
 /** Live decode health from the running capture (what the on-screen HUD shows):
  * how many distinct LED ids the real detector+decoder has recovered so far. This
  * is the part the synthetic camera uniquely exercises through the real app. */

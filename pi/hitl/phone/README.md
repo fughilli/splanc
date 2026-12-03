@@ -295,7 +295,9 @@ synthetic camera through the real detector + decoder): `openCapture` navigates t
 (returns `{ ids, total, tracks, observations }`), and `finishCapture` ends the sweep and runs
 the VIO solve, returning `{ mapId, ledCount, solved }` (timeout-bounded — see the note above).
 
-`openCapture` with `camera: "real"` swaps the synthetic scene for the phone's own camera, for
+`openCapture` with `diffuse: true` runs the capture in diffuse mode (for a diffused fixture,
+without persisting the app's diffuse pref). `openCapture` with `camera: "real"` swaps the
+synthetic scene for the phone's own camera, for
 a bench phone physically aimed at a real fixture (the hitl-rig-mac-2 tripods around the
 COIL). The `mapping_real` journey uses it: connect to the fixture (`--device-ws
 wss://<fixture>/ws`), capture with the real camera, require `min_ids` decoded ids, then
