@@ -578,20 +578,17 @@ class IosDeviceTarget(PhoneTarget):
             subprocess.run(argv, check=True)
 
     def close_plan(self) -> list[list[str]]:
-        """Quit the app, then sleep the display.
+        """Quit the app.
 
         Quitting lets go of the device under test: the app would otherwise keep its
         wss open, and a player serves one session at a time, so the next run's phone
-        could not connect. Sleeping leaves the display OFF between runs (mirrors the
-        Android KEYCODE_SLEEP), since the bench otherwise idles burning panel
-        lifetime; idevicediagnostics works over usbmux (no Xcode / Developer Mode).
+        could not connect. The display is NOT put to sleep: `idevicediagnostics
+        sleep` is a deep sleep that takes the iPhone off USB for 30-60 s, and the
+        next run's install then fails ("device disconnected immediately after
+        connecting"). Seen on both bench iPhones, 2026-12-03.
         """
-        sleep = ["idevicediagnostics"]
-        if self.udid:
-            sleep += ["-u", self.udid]
         return [
-            self._ios.run("device-terminate", target=self.udid or "device", bundle=self.bundle_id),
-            sleep + ["sleep"],
+            self._ios.run("device-terminate", target=self.udid or "device", bundle=self.bundle_id)
         ]
 
     async def close(self) -> None:
