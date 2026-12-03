@@ -47,6 +47,7 @@ import {
   type DriverDecodeStats,
   driverActive,
   driverCapture,
+  driverUsesSyntheticCamera,
   registerDriverCapture,
   driverFixtureScene,
   setDriverCaptureError,
@@ -1263,7 +1264,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         manualExposureSupported?(): boolean;
       };
       let detectGl: WebGL2RenderingContext;
-      if (driverActive()) {
+      if (driverUsesSyntheticCamera()) {
         // HITL app-driver: a hardware-free synthetic scene. Like the native path it
         // ships pre-reduced frames, so the detector skips its GPU pass — give it a
         // throwaway context and a no-op exposure target.
