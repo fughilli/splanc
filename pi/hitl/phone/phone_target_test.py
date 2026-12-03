@@ -320,7 +320,9 @@ class CommandPlanTests(unittest.TestCase):
             for e in os.listdir(dist):
                 os.symlink(os.path.join(dist, e), os.path.join(root, e))
             t = IosDeviceTarget(udid="X")
-            app = t._stage_web(root)
+            with patch.dict(os.environ, {"HITL_IOS_STAGE_DIR": src_base}):
+                app = t._stage_web(root)
+            self.assertTrue(app.startswith(src_base))
             self.assertTrue(os.path.isfile(os.path.join(app, "index.html")))
             self.assertFalse(os.path.islink(os.path.join(app, "index.html")))
             self.assertEqual(os.stat(os.path.dirname(app)).st_mode & 0o777, 0o755)
