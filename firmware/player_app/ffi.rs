@@ -134,8 +134,13 @@ static mut PLAYER: BssOption<Player> = BssOption::NONE;
 /// manifest) — a rich shader is well under 2 KiB. Keep this tight: it is static
 /// RAM out of the heap pool the TLS record buffers need (mbedtls_ssl_setup
 /// fails with -0x7F00 when the heap can't spare ~28 KiB for a session).
-/// submit_effect rejects a larger upload with `effect_too_large`.
-const FX_MAX_BYTES: usize = 4 * 1024;
+/// submit_effect rejects a larger upload with `effect_too_large`. The desktop
+/// host player (`:player_ffi_host_player`) overrides it with the
+/// `LM_FX_MAX_BYTES` rustc_env (led_caps.bzl): it has the RAM for any effect.
+const FX_MAX_BYTES: usize = match option_env!("LM_FX_MAX_BYTES") {
+    Some(s) => parse_cap(s),
+    None => 4 * 1024,
+};
 
 // -- FX decks (docs/design/uniform-keypoints.md) -----------------------------
 // Two effects run at once — deck A (0) and deck B (1) — and lm_fx_shade blends
@@ -551,8 +556,13 @@ unsafe fn osc_write(mask: u8, slot: u16, vals: &[f32]) {
 /// fixed8 vec4 trail on 256 LEDs is 1 KB, an f32 one 4 KB; the VM clamps a
 /// program that would need more. Static, so its pointer is stable for the
 /// process; bound once per effect load. Persists across frames (buffer
-/// semantics) and is zeroed on (re)load for a clean start.
-const FX_ARENA_BYTES: usize = 24 * 1024; // 24 KB
+/// semantics) and is zeroed on (re)load for a clean start. The desktop host
+/// player (`:player_ffi_host_player`) overrides the size with the
+/// `LM_FX_ARENA_BYTES` rustc_env: its per-LED buffers span a far larger map.
+const FX_ARENA_BYTES: usize = match option_env!("LM_FX_ARENA_BYTES") {
+    Some(s) => parse_cap(s),
+    None => 24 * 1024, // 24 KB
+};
 static mut FX_ARENA: [u8; FX_ARENA_BYTES] = [0; FX_ARENA_BYTES];
 
 // -- per-LED memo cache (fx_compiler::memo / fx_vm LoadLedCache) --------------
@@ -3153,6 +3163,8 @@ const ARM_GET_WIFI_POLICY: u32 = 91;
 /// The protocol features this firmware serves: welcome.features and the agent
 /// manifest's protocol.features (/.well-known/splanc.json), so a client needn't
 /// infer them from fw_version.
+// The host player (`lm_host_player`) lists its own set instead.
+#[cfg_attr(lm_host_player, allow(unused_macros))]
 macro_rules! features {
     ($($extra:literal),*) => { &[
         "effects",
@@ -3220,7 +3232,7 @@ macro_rules! features {
     ] };
 }
 
-#[cfg(not(any(lm_ota_inapp, lm_mesh)))]
+#[cfg(not(any(lm_ota_inapp, lm_mesh, lm_host_player)))]
 pub const FEATURES: &[&str] = features!();
 /// The C6 players carry the mesh (off by default; mesh_ffi.rs) and answer its arms
 /// (`mesh_send` / `get_mesh` -> `mesh`, mesh M5; mesh_gw.rs): the app shows its mesh UI only
@@ -3232,6 +3244,41 @@ pub const FEATURES: &[&str] = features!("mesh");
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 #[cfg(lm_ota_inapp)]
 pub const FEATURES: &[&str] = features!("ota_inapp");
+/// The desktop host player (`//pi/player_rs:player_host --engine firmware`, via
+/// `:player_ffi_host_player`) runs this effects layer over network LED outputs.
+/// Its render loop (pi/player_rs/src/firmware_fx.rs) serves what it calls into:
+/// effects + decks + crossfade + keypoints + textures, the stored map, the
+/// pattern / counting probe, time_base and apply_at. The loop task's services
+/// (power, kiosk, schedules, the wall clock, the effect store, the FX debugger,
+/// the live mailbox) have no driver there, so they are not advertised.
+#[cfg(lm_host_player)]
+pub const FEATURES: &[&str] = &[
+    "effects",
+    "perf",
+    "textures",
+    "stored_map",
+    "uniform_commit",
+    "list_effects",
+    "fixture_pose",
+    "time_base",
+    "decks",
+    "crossfade",
+    "keypoints",
+    "tls_info",
+    "fps",
+    "sensors",
+    "drivers",
+    "imu_extrinsic",
+    "capture_profile",
+    "ota",
+    "group_capture",
+    "texture_ack",
+    "wifi_policy",
+    "control_ack",
+    "apply_at",
+    "hue_stagger_pilot",
+    "stride_rolling",
+];
 
 /// Read a base-128 varint at `buf[*o..]`, advancing `*o`. None on truncation.
 /// (The set_texture RLE payload's run lengths; protobuf fields go through

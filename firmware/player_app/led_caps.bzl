@@ -35,6 +35,21 @@ MAX_LEDS = LED_CHANNELS * MAX_LEDS_PER_CHANNEL
 C3_MAX_LEDS_PER_CHANNEL = 256
 C3_MAX_LEDS = LED_CHANNELS * C3_MAX_LEDS_PER_CHANNEL
 
+# The desktop host player's firmware effects engine (//pi/player_rs:player_host
+# --engine firmware, `:player_ffi_host_player`) runs this same ffi.rs over network
+# outputs (Art-Net, DDP) with RAM to spare: one index space of up to 64Ki LEDs (a
+# 20x20x20 voxel cube is 8,000; a 40x20x40 world 32,000) on one channel, and a
+# 16 MiB FX arena so per-LED effect buffers (an f32 vec4 trail is 16 B/LED) fit
+# that map. Static, zero-initialised .bss: pages are only touched as used.
+#
+# Effects (.fxb) are capped at 1 MiB there, past anything the format's header can
+# address (u16 manifest / code lengths, u16 x 4 B consts: ~385 KiB + the buffer
+# table and memo trailer), so in practice any compiled effect loads. (The C6
+# keeps its tight 4 KiB.)
+HOST_PLAYER_MAX_LEDS = 65536
+HOST_PLAYER_FX_ARENA_BYTES = 16 * 1024 * 1024
+HOST_PLAYER_FX_MAX_BYTES = 1024 * 1024
+
 def _defines(total, per_channel):
     return ["LM_MAX_LEDS=%d" % total, "LM_MAX_LEDS_PER_CHANNEL=%d" % per_channel]
 
@@ -54,3 +69,14 @@ def led_cap_rustc_env():
         "@embedded//platforms:is_esp32c3": _env(C3_MAX_LEDS, C3_MAX_LEDS_PER_CHANNEL),
         "//conditions:default": _env(MAX_LEDS, MAX_LEDS_PER_CHANNEL),
     })
+
+def host_player_rustc_env():
+    """`rustc_env` for the desktop host player's ffi.rs (`:player_ffi_host_player`).
+
+    Returns:
+      The rustc_env dict: the LED caps plus the FX arena and effect-size caps.
+    """
+    env = _env(HOST_PLAYER_MAX_LEDS, HOST_PLAYER_MAX_LEDS)
+    env["LM_FX_ARENA_BYTES"] = "%d" % HOST_PLAYER_FX_ARENA_BYTES
+    env["LM_FX_MAX_BYTES"] = "%d" % HOST_PLAYER_FX_MAX_BYTES
+    return env
