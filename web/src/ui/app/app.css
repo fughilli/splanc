@@ -908,10 +908,10 @@ body.is-locked {
   font-size: var(--f-caption);
   cursor: pointer;
 }
-.screen--detail .detail-panel :is(.k-btn, .k-iconbtn, .toggle-chip) {
+.detail-controls .detail-panel :is(.k-btn, .k-iconbtn, .toggle-chip) {
   min-block-size: 2.75rem;
 }
-.screen--detail .detail-panel .k-iconbtn {
+.detail-controls .detail-panel .k-iconbtn {
   min-inline-size: 2.75rem;
 }
 .toggle-chip--on {

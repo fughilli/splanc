@@ -1,10 +1,11 @@
 /**
  * App shell (design doc §3.2 / §7.3) — the persistent chrome around screens:
- * the app header, a drawer for app-wide and tab actions, and the navigation
- * dock on the main tabs. The router mounts screens into the shell's outlet.
+ * the app header, desktop navigation rail, and the compact layout's drawer
+ * and bottom dock. The router mounts screens into the shell's outlet.
  */
 
-import { IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
+import { Button, IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
+import { clearDetails, DESKTOP_QUERY } from "../kit/details";
 import { openConnectionSheet } from "../screens/deviceSheet";
 import { installMenuItem, onInstallChange } from "./pwa";
 import { appState } from "./state";
@@ -13,28 +14,65 @@ import type { Router } from "./router";
 
 type TabId = "effects" | "maps" | "device";
 
-interface Tab {
-  id: TabId;
+interface AppLink {
   label: string;
   icon: IconName;
   route: string;
 }
 
 // Effects first: it's the home (see my fixture → pick an effect → tune it).
-const TABS: Tab[] = [
+const TABS: (AppLink & { id: TabId })[] = [
   { id: "effects", label: "Effects", icon: "sparkles", route: "/effects" },
   { id: "maps", label: "Maps", icon: "map", route: "/maps" },
   { id: "device", label: "Devices", icon: "device", route: "/devices" },
 ];
 
+const APP_LINKS: AppLink[] = [
+  { icon: "settings", label: "Settings", route: "/settings" },
+  { icon: "midi", label: "MIDI controllers", route: "/settings/midi" },
+  { icon: "link", label: "Live via bridge", route: "/bridge" },
+  { icon: "graph", label: "Performance", route: "/perf" },
+  { icon: "help", label: "Docs", route: "/about?tab=docs" },
+  { icon: "info", label: "About", route: "/about" },
+  { icon: "mic", label: "Acid mode", route: "/acid" },
+];
+
+const RAIL_KEY = "splanc.desktop-nav.collapsed";
+
+function brand(): HTMLElement {
+  const el = document.createElement("span");
+  el.className = "appbar-menu-brand";
+  const mark = document.createElement("img");
+  mark.src = "icons/splash-mark.svg";
+  mark.alt = "";
+  const wordmark = document.createElement("span");
+  wordmark.textContent = "SPLANC";
+  el.append(mark, wordmark);
+  return el;
+}
+
+function sectionRoute(hash: string): string {
+  const [path = "", query] = hash.split("?");
+  if (/^\/(map|device-map|room)(\/|$)/.test(path)) return "/maps";
+  if (path === "/show") return "/effects";
+  if (path === "/about" && new URLSearchParams(query).get("tab") === "docs") return "/about?tab=docs";
+  return path;
+}
+
 export interface AddAction {
   label: string;
   run: () => void;
+  desktop?: "details";
 }
 
-type Chrome = { title: string | HTMLElement } & (
+interface DesktopParent {
+  to: string;
+  label: string;
+}
+
+type Chrome = { title: string | HTMLElement; details?: { title: string; el?: HTMLElement } } & (
   | { view: "tab"; activeTab: TabId; search: HTMLElement; add?: AddAction }
-  | { view: "subpage"; backTo?: string; workspace?: boolean; hideStatus?: boolean; action?: HTMLElement }
+  | { view: "subpage"; backTo?: string; desktopParent?: DesktopParent; workspace?: boolean; hideStatus?: boolean; action?: HTMLElement }
   | { view: "standalone" | "immersive" }
 );
 
@@ -47,7 +85,9 @@ export class Shell {
   private subpageAction: HTMLElement | undefined;
   private titleEl!: HTMLElement;
   private backBtn!: HTMLButtonElement;
+  private backLabel!: HTMLElement;
   private backTo: string | undefined;
+  private desktopParent: DesktopParent | undefined;
   private pill!: PillHandle;
   private bottomDock!: HTMLElement;
   private tabBar!: HTMLElement;
@@ -61,6 +101,21 @@ export class Shell {
   private menu!: HTMLElement;
   private menuItems!: HTMLElement;
   private menuOpen = false;
+  private rail!: HTMLElement;
+  private railToggle!: HTMLButtonElement;
+  private railLinks = new Map<string, HTMLAnchorElement>();
+  private railActions!: HTMLElement;
+  private railInstall!: HTMLElement;
+  private desktopStatus!: PillHandle;
+  private desktopAction!: HTMLButtonElement;
+  private details!: HTMLElement;
+  private detailsTitle!: HTMLElement;
+  private detailsAction!: HTMLButtonElement;
+  private detailsContent!: HTMLElement;
+  private detailsActions!: HTMLElement;
+  private detailsSelection!: HTMLElement;
+  private detailsView: { el: HTMLElement; anchor: Comment } | undefined;
+  private desktop = window.matchMedia(DESKTOP_QUERY);
   // Actions for the current tab, below the app-wide items.
   private tabItems: TabMenuItem[] = [];
 
@@ -69,6 +124,8 @@ export class Shell {
     this.root.className = "shell";
     this.outlet = document.createElement("main");
     this.outlet.className = "shell-outlet";
+    this.buildDetails();
+    this.buildRail();
     this.buildAppBar();
     this.buildTabBar();
     this.page = document.createElement("div");
@@ -76,8 +133,14 @@ export class Shell {
     const content = document.createElement("div");
     content.className = "shell-page-content";
     content.append(this.appBar, this.outlet, this.bottomDock);
-    this.page.appendChild(content);
+    this.page.append(this.rail, content, this.details);
     this.root.append(this.page, this.menuLayer);
+    this.desktop.addEventListener("change", () => {
+      this.closeMenu();
+      clearDetails(this.detailsSelection);
+      this.placeDetails();
+      this.syncBackLabel();
+    });
     appState.subscribe(() => this.syncPill());
     this.syncPill();
   }
@@ -91,7 +154,10 @@ export class Shell {
     this.appBar.className = "app-bar";
     const leading = document.createElement("div");
     leading.className = "app-bar-leading";
-    this.backBtn = IconButton("back", { title: "Back", onClick: () => this.goBack() });
+    this.backBtn = IconButton("back", { title: "Back", className: "app-bar-back", onClick: () => this.goBack() });
+    this.backLabel = document.createElement("span");
+    this.backLabel.className = "app-bar-back-label";
+    this.backBtn.append(this.backLabel);
     this.backBtn.hidden = true;
     this.menuTrigger = IconButton("menu", { className: "app-bar-menu-toggle", onClick: () => this.toggleMenu() });
     this.menuTrigger.setAttribute("aria-controls", "appbar-menu");
@@ -110,7 +176,7 @@ export class Shell {
     this.pill.el.setAttribute("aria-haspopup", "dialog");
     this.appBarTrailing = document.createElement("div");
     this.appBarTrailing.className = "app-bar-trailing";
-    this.appBarTrailing.appendChild(this.pill.el);
+    this.appBarTrailing.append(this.pill.el);
     this.menuLayer = document.createElement("div");
     this.menuLayer.className = "appbar-menu-layer";
     this.menu = document.createElement("div");
@@ -119,68 +185,160 @@ export class Shell {
     this.menu.inert = true;
     this.menu.setAttribute("role", "region");
     this.menu.setAttribute("aria-label", "App menu");
-    const brand = document.createElement("div");
-    brand.className = "appbar-menu-brand";
-    const mark = document.createElement("img");
-    mark.src = "icons/splash-mark.svg";
-    mark.alt = "";
-    const wordmark = document.createElement("span");
-    wordmark.textContent = "SPLANC";
-    brand.append(mark, wordmark);
     this.menuItems = document.createElement("div");
     this.menuItems.className = "appbar-menu-items";
-    this.menu.append(brand, this.menuItems);
+    this.menu.append(brand(), this.menuItems);
     this.menuLayer.appendChild(this.menu);
     leading.append(this.menuTrigger, this.backBtn);
     this.appBar.append(leading, this.appBarCenter, this.appBarTrailing);
-    this.rebuildMenu();
-    onInstallChange(() => this.rebuildMenu());
+    this.updateInstall();
+    onInstallChange(() => this.updateInstall());
     // Screens register/clear their tab-specific items; reflect them live.
     subscribeTabMenu((items) => {
       this.tabItems = items;
       this.rebuildMenu();
+      this.rebuildDesktopActions();
     });
+  }
+
+  private buildDetails(): void {
+    this.details = document.createElement("aside");
+    this.details.className = "desktop-details";
+    this.details.setAttribute("aria-label", "Details");
+    const home = document.createElement("div");
+    home.className = "desktop-details-home";
+    const header = document.createElement("header");
+    header.className = "desktop-details-header";
+    this.detailsTitle = document.createElement("h2");
+    header.append(this.detailsTitle);
+    const body = document.createElement("div");
+    body.className = "desktop-details-body";
+    this.detailsAction = this.createAddButton();
+    this.detailsAction.classList.add("desktop-details-primary");
+    this.detailsActions = document.createElement("div");
+    this.detailsActions.className = "desktop-details-actions";
+    this.detailsContent = document.createElement("div");
+    this.detailsContent.className = "desktop-details-content";
+    body.append(this.detailsAction, this.detailsActions, this.detailsContent);
+    home.append(header, body);
+    this.detailsSelection = document.createElement("div");
+    this.detailsSelection.className = "desktop-details-selection";
+    this.details.append(home, this.detailsSelection);
+  }
+
+  private placeDetails(): void {
+    if (!this.detailsView) return;
+    const { el, anchor } = this.detailsView;
+    const focused = document.activeElement;
+    if (this.desktop.matches) this.detailsContent.append(el);
+    else anchor.parentNode?.insertBefore(el, anchor.nextSibling);
+    if (focused instanceof HTMLElement && el.contains(focused)) focused.focus({ preventScroll: true });
+  }
+
+  private createAddButton(): HTMLButtonElement {
+    const button = Button({ label: "", icon: "plus", onClick: () => this.addAction?.run() });
+    button.classList.add("desktop-add");
+    button.hidden = true;
+    return button;
+  }
+
+  private buildRail(): void {
+    this.rail = document.createElement("aside");
+    this.rail.className = "desktop-rail";
+    const header = document.createElement("div");
+    header.className = "desktop-rail-header";
+    this.railToggle = IconButton("sidebar", {
+      className: "desktop-rail-toggle",
+      onClick: () => {
+        const collapsed = !this.root.classList.contains("shell--rail-collapsed");
+        this.setRailCollapsed(collapsed);
+        try {
+          localStorage.setItem(RAIL_KEY, String(collapsed));
+        } catch { /* Storage can be unavailable in a private context. */ }
+      },
+    });
+    this.railToggle.setAttribute("aria-controls", "desktop-nav");
+    const railBrand = brand();
+    railBrand.setAttribute("aria-hidden", "true");
+    this.railToggle.prepend(railBrand);
+    header.append(this.railToggle);
+    const railAction = document.createElement("div");
+    railAction.className = "desktop-rail-action";
+    this.desktopAction = this.createAddButton();
+    railAction.append(this.desktopAction);
+    const nav = document.createElement("nav");
+    nav.id = "desktop-nav";
+    nav.setAttribute("aria-label", "Main navigation");
+    const primary = document.createElement("div");
+    primary.className = "desktop-nav-primary";
+    for (const tab of TABS) primary.append(this.railLink(tab));
+    const secondary = document.createElement("div");
+    secondary.className = "desktop-nav-secondary";
+    for (const link of APP_LINKS) secondary.append(this.railLink(link));
+    this.railActions = document.createElement("div");
+    this.railActions.className = "desktop-nav-actions";
+    this.railInstall = document.createElement("div");
+    this.railInstall.className = "desktop-nav-install";
+    secondary.append(this.railActions, this.railInstall);
+    nav.append(primary, secondary);
+    this.desktopStatus = StatusPill(() => openConnectionSheet());
+    this.desktopStatus.el.classList.add("desktop-connection");
+    this.desktopStatus.el.setAttribute("aria-haspopup", "dialog");
+    this.rail.append(header, railAction, nav, this.desktopStatus.el);
+    let collapsed = false;
+    try {
+      collapsed = localStorage.getItem(RAIL_KEY) === "true";
+    } catch { /* Use the default when storage is unavailable. */ }
+    this.setRailCollapsed(collapsed);
+  }
+
+  private setRailCollapsed(collapsed: boolean): void {
+    this.root.classList.toggle("shell--rail-collapsed", collapsed);
+    const label = collapsed ? "Expand navigation" : "Collapse navigation";
+    this.railToggle.title = label;
+    this.railToggle.setAttribute("aria-label", label);
+    this.railToggle.setAttribute("aria-expanded", String(!collapsed));
+  }
+
+  private railLink(link: AppLink): HTMLAnchorElement {
+    const el = document.createElement("a");
+    el.className = "desktop-nav-link";
+    el.href = `#${link.route}`;
+    el.title = link.label;
+    el.setAttribute("aria-label", link.label);
+    const label = document.createElement("span");
+    label.textContent = link.label;
+    el.append(icon(link.icon), label);
+    el.addEventListener("click", (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (this.router) {
+        event.preventDefault();
+        if (location.hash !== `#${link.route}`) this.router.navigate(link.route);
+      }
+    });
+    this.railLinks.set(link.route, el);
+    return el;
+  }
+
+  private updateInstall(): void {
+    this.rebuildMenu();
+    const item = installMenuItem(() => {});
+    if (item) {
+      item.className = "desktop-nav-link desktop-install-action";
+      item.title = "Install app";
+      item.setAttribute("aria-label", item.title);
+    }
+    this.railInstall.replaceChildren(...(item ? [item] : []));
   }
 
   private rebuildMenu(): void {
     const restoreFocus = this.menuItems.contains(document.activeElement);
     this.menuItems.replaceChildren();
-    // Settings (Appearance + Capture tabs) — always available.
-    this.menuItems.appendChild(
-      this.menuItem("settings", "Settings", () => this.router?.navigate("/settings")),
-    );
-    // MIDI controllers (connect + name controls) — always available.
-    this.menuItems.appendChild(
-      this.menuItem("midi", "MIDI controllers", () => this.router?.navigate("/settings/midi")),
-    );
-    // Live VJ through a bridge (all fixtures from one place, via the relay or the LAN).
-    this.menuItems.appendChild(
-      this.menuItem("link", "Live via bridge", () => this.router?.navigate("/bridge")),
-    );
-    // Performance (FUG-11): the live/predicted frame-budget panel + budget bar,
-    // and from there device calibration + the profile manager. Always available
-    // so it's discoverable (offline it shows the predicted cost model).
-    this.menuItems.appendChild(
-      this.menuItem("graph", "Performance", () => this.router?.navigate("/perf")),
-    );
     const install = installMenuItem(() => this.closeMenu(true));
-    if (install) this.menuItems.appendChild(install);
-    // Docs: deep-links to the About screen's Documentation tab, which links out
-    // to the published developer docs (and, soon, the user guide) — FUG-104.
-    this.menuItems.appendChild(
-      this.menuItem("help", "Docs", () => this.router?.navigate("/about?tab=docs")),
-    );
-    // About: project description, licensing/copyright, and open-source
-    // disclosures (FUG-96). Always available.
-    this.menuItems.appendChild(
-      this.menuItem("info", "About", () => this.router?.navigate("/about")),
-    );
-    // Acid mode (FUG-106): the hands-free "just talk to your lights" surface.
-    this.menuItems.appendChild(
-      this.menuItem("mic", "Acid mode", () => this.router?.navigate("/acid")),
-    );
-    // Below the divider: actions relevant to the current tab (Maps import/export,
-    // Effects "send library to debug server"), registered by the mounted screen.
+    for (const link of APP_LINKS) {
+      if (link.route === "/about?tab=docs" && install) this.menuItems.appendChild(install);
+      this.menuItems.appendChild(this.menuItem(link.icon, link.label, () => this.router?.navigate(link.route)));
+    }
     if (this.tabItems.length > 0) {
       const divider = document.createElement("div");
       divider.className = "appbar-menu-divider";
@@ -190,6 +348,24 @@ export class Shell {
       }
     }
     if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
+  }
+
+  private rebuildDesktopActions(): void {
+    this.detailsActions.replaceChildren();
+    this.railActions.replaceChildren();
+    for (const item of this.tabItems) {
+      if (item.desktop === "sidebar") {
+        const button = this.menuItem(item.icon, item.label, item.onClick);
+        button.className = "desktop-nav-link";
+        button.title = item.label;
+        button.setAttribute("aria-label", item.label);
+        this.railActions.append(button);
+        continue;
+      }
+      const button = Button({ label: item.label, icon: item.icon, onClick: item.onClick, variant: "quiet", block: true });
+      button.classList.add("desktop-details-action");
+      this.detailsActions.append(button);
+    }
   }
 
   /** Close the menu before running the action. */
@@ -267,8 +443,16 @@ export class Shell {
   private goBack(): void {
     const router = this.router;
     if (!router) return;
-    if (this.backTo && router.origin() !== this.backTo) router.replace(this.backTo);
+    const to = (this.desktop.matches ? this.desktopParent?.to : undefined) ?? this.backTo;
+    if (to && router.origin() !== to) router.replace(to);
     else router.back();
+  }
+
+  private syncBackLabel(): void {
+    const parent = this.desktop.matches ? this.desktopParent : undefined;
+    const label = parent ? `Back to ${parent.label}` : "Back";
+    this.backBtn.title = label;
+    this.backBtn.setAttribute("aria-label", label);
   }
 
   private buildTabBar(): void {
@@ -305,9 +489,16 @@ export class Shell {
     this.closeMenu();
     const focused = document.activeElement;
     const headerFocused = focused === this.backBtn || focused === this.menuTrigger ||
+      focused === this.desktopAction || this.details.contains(focused) ||
       this.titleEl.contains(focused) || this.subpageAction?.contains(focused);
+    clearDetails(this.detailsSelection);
+    this.details.scrollTop = 0;
+    this.detailsView?.anchor.remove();
+    this.detailsContent.replaceChildren();
+    this.detailsView = undefined;
     const subpage = opts.view === "subpage";
     const tab = opts.view === "tab";
+    this.outlet.setAttribute("aria-label", typeof opts.title === "string" ? opts.title : opts.title.textContent ?? "");
     this.titleEl.replaceChildren(opts.title);
     this.appBar.classList.toggle("app-bar--search", tab);
     this.appBarCenter.replaceChildren(this.titleEl, ...(tab ? [opts.search] : []));
@@ -318,16 +509,55 @@ export class Shell {
     this.backBtn.hidden = !subpage;
     this.menuTrigger.hidden = subpage;
     this.backTo = subpage ? opts.backTo : undefined;
+    const parentTab = this.backTo ? TABS.find((item) => item.route === this.backTo) : undefined;
+    this.desktopParent = (subpage ? opts.desktopParent : undefined) ??
+      (parentTab ? { to: parentTab.route, label: parentTab.label } : undefined);
+    this.backLabel.textContent = this.desktopParent?.label ?? "";
+    const workspace = subpage && opts.workspace === true;
+    const desktopIdle = subpage && !workspace && !this.desktopParent && !opts.action;
+    this.appBar.classList.toggle("app-bar--desktop-idle", desktopIdle);
+    this.appBar.classList.toggle("app-bar--desktop-context", subpage && !workspace && Boolean(this.desktopParent));
+    this.syncBackLabel();
     this.bottomDock.hidden = !tab;
     this.root.classList.toggle("shell--overlay", opts.view === "immersive");
-    this.root.classList.toggle("shell--workspace", subpage && opts.workspace === true);
+    this.root.classList.toggle("shell--workspace", workspace);
+    this.root.classList.toggle("shell--desktop-nav", tab || subpage);
+    this.root.classList.toggle("shell--details", tab || Boolean(opts.details));
+    this.detailsTitle.textContent = opts.details?.title ?? "Details";
+    const detailsEl = opts.details?.el;
+    if (detailsEl?.parentNode) {
+      const anchor = document.createComment("Details");
+      detailsEl.parentNode.insertBefore(anchor, detailsEl);
+      this.detailsView = { el: detailsEl, anchor };
+      this.placeDetails();
+    }
     this.addAction = tab ? opts.add : undefined;
     this.addButton.hidden = !this.addAction;
     this.addButton.title = this.addAction?.label ?? "";
     this.addButton.setAttribute("aria-label", this.addButton.title);
+    this.desktopAction.hidden = !this.addAction;
+    this.detailsAction.hidden = this.addAction?.desktop !== "details";
+    for (const button of [this.desktopAction, this.detailsAction]) {
+      button.title = this.addButton.title;
+      button.setAttribute("aria-label", this.addButton.title);
+      button.querySelector("span")!.textContent = this.addButton.title;
+    }
     this.syncTabs(tab ? opts.activeTab : undefined);
+    const path = sectionRoute(location.hash.slice(1));
+    const section = this.desktopParent?.to ?? path;
+    const activeRoute = tab ? TABS.find((item) => item.id === opts.activeTab)?.route :
+      [...this.railLinks.keys()].filter((route) => section === route || section.startsWith(`${route}/`))
+        .sort((a, b) => b.length - a.length)[0];
+    for (const [route, link] of this.railLinks) {
+      if (route === activeRoute) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
     if (headerFocused && opts.view !== "immersive") {
-      (subpage ? this.backBtn : this.menuTrigger).focus({ preventScroll: true });
+      if (this.desktop.matches && desktopIdle) {
+        if (activeRoute) this.railLinks.get(activeRoute)?.focus({ preventScroll: true });
+      } else {
+        (subpage ? this.backBtn : this.menuTrigger).focus({ preventScroll: true });
+      }
     }
   }
 
@@ -351,5 +581,8 @@ export class Shell {
     const label = `Connection: ${s.text}`;
     this.pill.el.setAttribute("aria-label", label);
     this.pill.el.title = label;
+    this.desktopStatus.set(s.state, s.text);
+    this.desktopStatus.el.setAttribute("aria-label", label);
+    this.desktopStatus.el.title = label;
   }
 }

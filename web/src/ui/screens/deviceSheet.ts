@@ -83,6 +83,7 @@ const CONN_ANIM_MS = 1200;
 function showDeviceSheet(title: string, mount: (sheet: SheetHandle) => () => void): void {
   if (openHandle) return; // already open — don't stack
   const sheet = Sheet(title, {
+    desktop: "details",
     onClose: () => {
       dispose();
       openHandle = null;
@@ -373,7 +374,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
     const heading = document.createElement("h2");
     heading.textContent = "No devices yet";
     const hint = document.createElement("p");
-    hint.textContent = "Tap + to connect a fixture.";
+    hint.textContent = "Connect a fixture to get started.";
     if (discovery.reach() === "browser") {
       hint.append(document.createElement("br"), "The Splanc app or a paired bridge can find fixtures automatically.");
     }
@@ -649,7 +650,7 @@ function connectedMeta(status = appState.status): string {
 function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   const cur = deviceStore.get(dev.id) ?? dev;
   const fwFields = firmwareCardFields(cur);
-  const sheet = Sheet("Device");
+  const sheet = Sheet(cur.label || "Device", { desktop: "details" });
   sheet.body.className = "device-detail";
   const isActive = deviceStore.activeId() === dev.id && (appState.client?.isConnected ?? false);
   let currentLabel = cur.label;

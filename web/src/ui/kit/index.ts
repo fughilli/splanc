@@ -9,6 +9,7 @@ import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
 import { wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
+import { DESKTOP_QUERY, mountDetails } from "./details";
 
 export { icon, installIconSprite, type IconName } from "./icons";
 
@@ -383,28 +384,36 @@ export interface SheetHandle {
 
 let sheetTitleId = 0;
 
-/** Open a bottom sheet. Returns a handle whose `body` you populate; the sheet
- * animates in immediately and closes on scrim tap / the ✕ button / handle. */
-export function Sheet(title: string, opts: { onClose?: () => void } = {}): SheetHandle {
-  const layer = document.createElement("div");
-  layer.className = "k-sheet-layer";
-  const scrim = document.createElement("div");
-  scrim.className = "k-sheet-scrim";
+/** Present a sheet, or place contextual content in the desktop details column. */
+export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "details" } = {}): SheetHandle {
+  const host = opts.desktop === "details" && window.matchMedia(DESKTOP_QUERY).matches
+    ? document.querySelector<HTMLElement>(".shell--desktop-nav .desktop-details-selection")
+    : null;
   const sheet = document.createElement("div");
-  sheet.className = "k-sheet";
+  sheet.className = host ? "desktop-detail-panel" : "k-sheet";
   sheet.tabIndex = -1;
-  sheet.setAttribute("role", "dialog");
-  sheet.setAttribute("aria-modal", "true");
+  sheet.setAttribute("role", host ? "region" : "dialog");
+  if (!host) sheet.setAttribute("aria-modal", "true");
   const head = document.createElement("div");
-  head.className = "k-sheet-head";
+  head.className = host ? "desktop-details-header" : "k-sheet-head";
   const h = document.createElement("h2");
   h.textContent = title;
   h.id = `k-sheet-title-${++sheetTitleId}`;
   sheet.setAttribute("aria-labelledby", h.id);
-  const x = IconButton("close", { title: "Close", onClick: () => close() });
+  let dismiss = () => close();
+  const x = IconButton("close", { title: "Close", onClick: () => dismiss() });
   head.append(h, x);
   const body = document.createElement("div");
   sheet.append(head, body);
+  if (host) {
+    dismiss = mountDetails(host, sheet, opts.onClose);
+    return { body, close: dismiss };
+  }
+
+  const layer = document.createElement("div");
+  layer.className = "k-sheet-layer";
+  const scrim = document.createElement("div");
+  scrim.className = "k-sheet-scrim";
   layer.append(scrim, sheet);
   document.body.append(layer);
   const previous = document.activeElement;

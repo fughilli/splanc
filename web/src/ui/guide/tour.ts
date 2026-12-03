@@ -176,13 +176,14 @@ function waitForTarget(selector: string, maxFrames = 40): Promise<HTMLElement | 
   return new Promise((resolve) => {
     let frames = 0;
     const tick = (): void => {
-      const el = document.querySelector<HTMLElement>(selector);
-      if (el && (el.offsetWidth > 0 || el.offsetHeight > 0)) {
+      const el = Array.from(document.querySelectorAll<HTMLElement>(selector))
+        .find((target) => target.offsetWidth > 0 || target.offsetHeight > 0);
+      if (el) {
         resolve(el);
         return;
       }
       if (++frames >= maxFrames) {
-        resolve(el ?? null);
+        resolve(null);
         return;
       }
       requestAnimationFrame(tick);

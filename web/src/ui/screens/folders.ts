@@ -16,7 +16,7 @@ export function openFolderPicker(opts: {
   existing: string[];
   onPick: (folder: string) => void;
 }): void {
-  const sheet = Sheet(opts.title ?? "Move to folder");
+  const sheet = Sheet(opts.title ?? "Move to folder", { desktop: "details" });
   sheet.body.className = "folder-picker";
   const pick = (folder: string): void => {
     sheet.close();

@@ -7,7 +7,7 @@ export function openLibraryTextEditor(
   value: string,
   save: (value: string) => Promise<void>,
 ): void {
-  const sheet = Sheet(title);
+  const sheet = Sheet(title, { desktop: "details" });
   sheet.body.className = "sheet-form library-text-editor";
   const field = document.createElement("label");
   field.className = "k-field";

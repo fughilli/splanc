@@ -35,7 +35,7 @@ import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name";
 
-export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLElement; addAction: AddAction } {
+export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLElement; addAction: AddAction; details: HTMLElement } {
   installEffectsHomeStyles();
   const el = document.createElement("div");
   el.className = "screen screen--effects-lib";
@@ -118,12 +118,13 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   const tabMenuItems: TabMenuItem[] = [
     {
       icon: "effect-to-device",
-      label: "Show mode (cue + crossfade)",
+      label: "Show mode",
       onClick: () => router.navigate("/show"),
+      desktop: "sidebar",
     },
   ];
   if (!isAiConfigured()) {
-    tabMenuItems.push({ icon: "sparkles", label: "Set up AI", onClick: () => void openModelSetup() });
+    tabMenuItems.push({ icon: "sparkles", label: "Set up AI", onClick: () => void openModelSetup(), desktop: "sidebar" });
   }
 
   const tagRow = document.createElement("div");
@@ -286,7 +287,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   }
 
   function openContextSheet(e: StoredEffect): void {
-    const sheet = Sheet(e.name);
+    const sheet = Sheet(e.name, { desktop: "details" });
     const act = (fn: () => void) => (): void => {
       sheet.close();
       fn();
@@ -377,6 +378,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
 
   return {
     el,
+    details: card,
     search: toolbar.el,
     addAction: { label: "New effect", run: () => void newEffect() },
     onMount: () => {
