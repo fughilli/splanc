@@ -35,7 +35,7 @@ import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
 import type { Screen } from "../app/router";
 import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
-import { deviceImuReady } from "../../store/deviceMap";
+import { deviceImuReady, deviceSupportsImuCalibration } from "../../store/deviceMap";
 import { inLoader } from "../../net/otaUpdate";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
@@ -864,21 +864,35 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       SheetRow({ label: "Color correction", icon: "gamma", onClick: () => navigate("#/settings/color-correction") }),
       SheetRow({ label: "Hardware", icon: "chip", onClick: () => navigate("#/settings/hardware") }),
     );
-    void (async () => {
-      if (!(await deviceImuReady(client))) return;
-      const { calibrateFromDevice, deviceMaps } = await import("./deviceMapCard");
-      const st = await deviceMaps.probe(client);
-      if (closed || shownClient !== client || (st.kind !== "saved" && st.kind !== "unsaved")) return;
+    if (deviceSupportsImuCalibration(w)) {
+      const session = w?.sessionId;
+      const isCurrent = (): boolean => !closed && shownClient === client &&
+        client.welcome?.sessionId === session;
       const calibrate = SheetRow({
         label: "Calibrate IMU",
         icon: "camera",
         onClick: () => {
+          if (!isCurrent()) return;
           calibrate.disabled = true;
-          void calibrateFromDevice((route) => navigate(`#${route}`)).finally(() => { calibrate.disabled = false; });
+          void import("./deviceMapCard")
+            .then(({ calibrateFromDevice }) => {
+              if (isCurrent()) return calibrateFromDevice((route) => {
+                if (isCurrent()) navigate(`#${route}`);
+              });
+            })
+            .finally(() => { calibrate.disabled = !isCurrent(); });
         },
       });
+      calibrate.classList.add("k-fade-disabled");
+      calibrate.disabled = true;
       settings.append(calibrate);
-    })().catch(() => undefined);
+      void (async () => {
+        if (!(await deviceImuReady(client)) || !isCurrent()) return;
+        const { deviceMaps } = await import("./deviceMapCard");
+        const state = await deviceMaps.probe(client);
+        if (isCurrent()) calibrate.disabled = state.kind !== "saved" && state.kind !== "unsaved";
+      })().catch(() => undefined);
+    }
 
     if (deviceHasPower(w)) {
       live.append(PowerSection(client, {
