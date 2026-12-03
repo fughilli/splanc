@@ -79,6 +79,16 @@ class Buttons(unittest.TestCase):
             time.sleep(0.05)
         self.fail("fit did not finish")
 
+    def await_pick(self):
+        """After a fit: the next LED is picked, or the fit converged. The fit thread does
+        either under the app's lock, but a loaded CI runner can get here first."""
+        for _ in range(600):
+            with self.app.lock:
+                if self.app.pick_row is not None or self.app.converged:
+                    return
+            time.sleep(0.05)
+        self.fail("no pick and not converged; events: %s" % self.app.events[-6:])
+
     def kinds(self):
         return [e["kind"] for e in self.app.events]
 
@@ -106,6 +116,7 @@ class Buttons(unittest.TestCase):
         self.assertNotEqual(a.pick_row, skipped)
 
         for _ in range(14):
+            self.await_pick()
             if a.converged and a.pick_row is None:
                 break
             target = self.sim.touch_pose(a.pick_row)

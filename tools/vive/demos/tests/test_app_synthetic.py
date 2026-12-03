@@ -1,6 +1,7 @@
 """End-to-end smoke test of the app over HTTP, in --synthetic mode (simulated tracker and
 fixture, OSC only to the simulated fixture and the dry-run log). Runs in real time,
-about a minute: rub -> fit -> touches until converged -> mount -> live -> plane.
+about a minute (several on a loaded CI runner, hence the long waits):
+rub -> fit -> touches until converged -> mount -> live -> plane.
 
     python3 tools/vive/demos/tests/test_app_synthetic.py
 """
@@ -127,12 +128,12 @@ class AppSynthetic(unittest.TestCase):
 
     def test_full_flow(self):
         self.post("/api/mode", {"mode": "rub"})
-        self.wait(lambda s: s["rubs"] > 1800, 30, "rubs")
+        self.wait(lambda s: s["rubs"] > 1800, 180, "rubs")
         self.post("/api/mode", {"mode": "idle"})
-        s = self.wait(lambda s: s["fit"] is not None and not s["fitting"], 30, "rub fit")
+        s = self.wait(lambda s: s["fit"] is not None and not s["fitting"], 180, "rub fit")
         print("rub fit: rub rms %.2f mm" % s["fit"]["rub_rms_mm"])
         self.post("/api/mode", {"mode": "touch"})
-        s = self.wait(lambda s: s["converged"] and not s["fitting"], 120, "convergence")
+        s = self.wait(lambda s: s["converged"] and not s["fitting"], 300, "convergence")
         print(
             "converged after %d touches, touch rms %.2f mm, s %.4f"
             % (len(s["touches"]), s["fit"]["touch_rms_mm"], s["fit"]["s"])
@@ -141,7 +142,7 @@ class AppSynthetic(unittest.TestCase):
         self.post("/api/mode", {"mode": "mount"})
         time.sleep(1.5)  # the simulated tracker moves onto the fixture
         self.post("/api/mount_record")
-        s = self.wait(lambda s: s["mode"] == "live" and s["mount"] is not None, 20, "mount record")
+        s = self.wait(lambda s: s["mode"] == "live" and s["mount"] is not None, 60, "mount record")
         self.assertTrue(os.path.exists(os.path.join(HERE, "mounts", "synthetic-test.json")))
         # A plane through the fixture's centre, tilted; the simulated fixture lights what the preview predicts.
         T_WF = np.array(s["T_WF"])

@@ -50,11 +50,18 @@ py_binary(
 )
 
 # The tests import app.py and flashlight.py as modules next to them.
-# test_calib_synth runs the calibration solver ~3 minutes.
+# test_calib_synth runs the calibration solver ~3 minutes; test_buttons and
+# test_app_synthetic run the app in real time, several minutes on a loaded CI runner.
+LARGE_TESTS = [
+    "tests/test_app_synthetic.py",
+    "tests/test_buttons.py",
+    "tests/test_calib_synth.py",
+]
+
 [
     py_test(
         name = f.removeprefix("tests/").removesuffix(".py"),
-        size = "large" if f == "tests/test_calib_synth.py" else "medium",
+        size = "large" if f in LARGE_TESTS else "medium",
         srcs = [
             "app.py",
             "flashlight.py",
