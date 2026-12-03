@@ -167,17 +167,20 @@ async function main(): Promise<void> {
       return screen;
     })
     .add("/map/:id", (m) => {
-      shell.setChrome({ title: "Map", view: "subpage", backTo: "/maps" });
-      return MapDetailScreen(router, m.params["id"]!);
+      const screen = MapDetailScreen(router, m.params["id"]!);
+      shell.setChrome({ title: screen.title, view: "subpage", backTo: "/maps" });
+      return screen;
     })
     .add("/device-map", () => {
       // Read-only preview of the connected device's map (Maps ▸ On <device>).
-      shell.setChrome({ title: "Device map", view: "subpage", backTo: "/maps" });
-      return MapDetailScreen(router, "", { preview: true });
+      const screen = MapDetailScreen(router, "", { preview: true });
+      shell.setChrome({ title: screen.title, view: "subpage", backTo: "/maps" });
+      return screen;
     })
     .add("/map/:id/topology", (m) => {
-      shell.setChrome({ title: "Topology", view: "subpage", backTo: "/maps" });
-      return MapDetailScreen(router, m.params["id"]!, { topologyOpen: true });
+      const screen = MapDetailScreen(router, m.params["id"]!, { topologyOpen: true });
+      shell.setChrome({ title: screen.title, view: "subpage", backTo: "/maps" });
+      return screen;
     })
     .add("/effects", effectsHome)
     .add("/devices", () => {

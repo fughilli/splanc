@@ -12,8 +12,8 @@
  *    its expand control inside an existing corner strip (FUG-58).
  *  - MapView: the 3D preview tracks its pane's box and frames the fixture to
  *    the box's short side, so a bigger pane shows a bigger fixture (FUG-34).
- *  - Map Detail: the view toggles overlay the 3D stage; opening an editor panel
- *    keeps the 3D view's size (the page scrolls) and closing releases it.
+ *  - Map Detail: view toggles overlay the 3D stage and a single row opens
+ *    bounded editor panels between the preview and the tools.
  *  - App shell: tab-specific actions fold into the ⋯ menu; immersive screens
  *    hide the tab bar.
  *
@@ -27,7 +27,7 @@ import { mock, test } from "node:test";
 
 import type { OutputMap } from "@ledmapper/protocol";
 import { recordCanvas, type CanvasRecorder } from "./canvasRecorder";
-import { asFake, fire, installFakeDom, textOf, FakeElement, type FakeNode } from "./fakeDom";
+import { asFake, installFakeDom, textOf, FakeElement, type FakeNode } from "./fakeDom";
 import { resetAppearance } from "../src/store/appearance";
 import { mapStore, type StoredMap } from "../src/store/mapStore";
 import { generateFixture } from "../src/effects/fixtures";
@@ -415,7 +415,7 @@ async function openMapDetail(): Promise<{ el: FakeElement; dispose: () => void }
 test("Map Detail overlays its 3D-view toggles on the viewport instead of adding a control row [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
-    const stage = el.querySelector(".detail-main > .detail-stage")!;
+    const stage = el.querySelector(".screen--detail > .detail-stage")!;
     const toggles = el.querySelector(".detail-viewtoggles")!;
     const canvas = el.querySelector("canvas.detail-canvas")!;
     assert.ok(
@@ -432,40 +432,45 @@ test("Map Detail overlays its 3D-view toggles on the viewport instead of adding 
   }
 });
 
-test("opening a Map Detail editor panel keeps the 3D view's size and closing releases it [rr:PR-4]", async () => {
+test("Map Detail expands controls between the preview and the tool row [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
-    const stage = el.querySelector(".detail-stage")!;
-    stage.rect = { x: 0, y: 0, width: 390, height: 420 }; // the view's current fill height
     const region = el.querySelector(".detail-panelregion")!;
-    const tile = (label: string): FakeElement =>
-      el.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
-    tile("Transform").click();
-    assert.equal(stage.style.getPropertyValue("height"), "420px", "the 3D view keeps its size; the page scrolls");
-    assert.ok(el.classList.contains("detail--panel-open"));
-    assert.ok(region.classList.contains("detail-panelregion--open"));
-    tile("Transform").click(); // close: the region rolls up…
-    assert.equal(region.style.getPropertyValue("height"), "0px");
-    fire(region, "transitionend", { propertyName: "height" }); // …then the view is released
-    assert.equal(stage.style.getPropertyValue("height"), "");
-    assert.ok(!el.classList.contains("detail--panel-open"));
+    assert.deepEqual(el.children.map((node) => node.className), [
+      "detail-stage", "detail-panelregion", "detail-actions",
+    ]);
+    const transform = el.querySelector("#map-tool-xform")!;
+    const panel = el.querySelector("#map-panel-xform")! as unknown as HTMLElement;
+    const content = asFake(panel).querySelector(".detail-panel-content")!;
+    dom.resize(content, 390, 220);
+    transform.click();
+    const height = (): string => region.style.getPropertyValue("--detail-panel-content-height");
+    assert.equal(height(), "220px");
+    assert.equal(transform.getAttribute("aria-controls"), panel.id);
+    assert.equal(transform.getAttribute("aria-expanded"), "true");
+    assert.equal(panel.inert, false);
+    dom.resize(content, 320, 260);
+    assert.equal(height(), "260px");
+    transform.click();
+    assert.equal(height(), "0px");
+    assert.equal(transform.getAttribute("aria-expanded"), "false");
+    assert.equal(panel.inert, true);
   } finally {
     dispose();
   }
 });
 
-test("Map Detail's Digital twin is a panel tile beside Transform and Topology, and there is no Pull [rr:PR-4]", async () => {
+test("Map Detail puts actions in one row and activates one editor panel at a time [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
-    const labels = el.querySelectorAll(".detail-actions .k-actiontile").map((t) => textOf(t));
-    assert.deepEqual(labels.slice(0, 4), ["Transform", "Topology", "Digital twin", "Push"]);
-    assert.ok(!labels.includes("Pull"), "copying the device's map lives on the Maps tab's device card");
-    assert.ok(el.querySelector(".detail-actions details") === null, "no collapsible card under the tiles");
+    const toolRow = el.querySelector(".detail-toolrow > .detail-tools")!;
+    const labels = toolRow.querySelectorAll(".k-actiontile").map((t) => textOf(t));
+    assert.deepEqual(labels, ["Transform", "Topology", "Digital twin", "Push", "Export", "Supplement"]);
 
     const tile = (label: string): FakeElement =>
-      el.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
-    const mesh = el.querySelector(".detail-panelregion > .detail-mesh")!;
-    const xform = el.querySelector(".detail-panelregion > .detail-xform")!;
+      toolRow.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
+    const mesh = el.querySelector(".detail-panelregion > #map-panel-mesh")!;
+    const xform = el.querySelector(".detail-panelregion > #map-panel-xform")!;
     assert.ok(textOf(mesh).includes("Digital twin"), "the mesh controls live in the editor-panel region");
     assert.ok(!mesh.classList.contains("detail-panel--show"));
 
@@ -474,8 +479,7 @@ test("Map Detail's Digital twin is a panel tile beside Transform and Topology, a
     assert.ok(mesh.classList.contains("detail-panel--show"));
     assert.ok(!xform.classList.contains("detail-panel--show"));
     assert.ok(tile("Digital twin").classList.contains("k-actiontile--on"));
-    assert.ok(!tile("Transform").classList.contains("k-actiontile--on"));
-    assert.ok(el.querySelector(".detail-panelregion")!.classList.contains("detail-panelregion--open"));
+    assert.equal(tile("Transform").getAttribute("aria-expanded"), "false");
 
     tile("Digital twin").click(); // toggles closed
     assert.ok(!mesh.classList.contains("detail-panel--show"));
@@ -547,7 +551,10 @@ test("subpages and immersive screens hide the dock while the main tabs restore i
   let origin: string | null = null;
   const navigation: string[] = [];
   shell.attach({ origin: () => origin, back: () => navigation.push("back"), replace: (p: string) => navigation.push(p) } as unknown as Router);
-  shell.setChrome({ title: "Map", view: "subpage", backTo: "/maps" });
+  const mapTitle = document.createElement("span");
+  mapTitle.textContent = "Map";
+  shell.setChrome({ title: mapTitle, view: "subpage", backTo: "/maps" });
+  assert.equal(shell.root.querySelector(".app-bar-title > span"), mapTitle);
   assert.equal(dock.hidden, true);
   assert.equal(back.hidden, false);
   assert.equal(menu.hidden, true);
@@ -556,6 +563,7 @@ test("subpages and immersive screens hide the dock while the main tabs restore i
   back.click();
   assert.deepEqual(navigation, ["/maps", "back"]);
   shell.setChrome({ title: "Edit effect", view: "immersive" });
+  assert.equal(mapTitle.parentElement, null);
   assert.equal(dock.hidden, true);
   assert.ok(shell.root.classList.contains("shell--overlay"));
   const search = document.createElement("input");

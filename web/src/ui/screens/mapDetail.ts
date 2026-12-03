@@ -70,11 +70,28 @@ function cleanupToOptions(cleanup: number, base: RawOpts): RawOpts {
   };
 }
 
+function editorPanel(id: string, contentClass = "") {
+  const el = document.createElement("div");
+  el.className = "detail-panel";
+  el.id = `map-panel-${id}`;
+  el.tabIndex = -1;
+  el.inert = true;
+  el.setAttribute("role", "region");
+  el.setAttribute("aria-labelledby", `map-tool-${id}`);
+  const content = document.createElement("div");
+  content.className = `detail-panel-content ${contentClass}`.trim();
+  el.append(content);
+  return { el, content, tool: null as HTMLButtonElement | null };
+}
+
 export function MapDetailScreen(
   router: Router,
   mapId: string,
   opts: { topologyOpen?: boolean; preview?: boolean } = {},
-): Screen {
+): Screen & { title: HTMLElement } {
+  const title = document.createElement("span");
+  title.className = "detail-title";
+  title.textContent = opts.preview ? "Device map" : opts.topologyOpen ? "Topology" : "Map";
   const el = document.createElement("div");
   el.className = "screen screen--detail";
 
@@ -91,51 +108,41 @@ export function MapDetailScreen(
   const viewToggles = document.createElement("div");
   viewToggles.className = "detail-viewtoggles";
 
-  // The viewport "stage": the canvas plus its corner overlay controls. In the
-  // wide layout this sits beside the editor panels (see .detail-main).
   const stage = document.createElement("div");
   stage.className = "detail-stage";
   stage.append(canvas, viewToggles, metaStrip);
 
   const actions = document.createElement("div");
   actions.className = "detail-actions";
+  const toolRow = document.createElement("div");
+  toolRow.className = "detail-toolrow";
+  const tools = document.createElement("div");
+  tools.className = "detail-tools";
+  tools.setAttribute("role", "group");
+  tools.setAttribute("aria-label", opts.preview ? "Map actions" : "Map editor tools");
+  toolRow.append(tools);
+  actions.append(toolRow);
 
-  // Editor panels live stacked (absolutely) inside a collapsible region between
-  // the 3D view and the action tiles. The region's split divider rolls the active
-  // panel out/up (animated height); the two panels crossfade when switching.
-  const topoPanel = document.createElement("div");
-  topoPanel.className = "detail-topo detail-panel";
-
-  const xformPanel = document.createElement("div");
-  xformPanel.className = "detail-topo detail-xform detail-panel";
-
-  // Digital twin (mesh overlay) — filled in load() once the record is known.
-  const meshPanel = document.createElement("div");
-  meshPanel.className = "detail-topo detail-mesh detail-panel";
-
+  const panels = {
+    xform: editorPanel("xform", "detail-xform"),
+    topo: editorPanel("topo"),
+    mesh: editorPanel("mesh"),
+  };
+  type PanelId = keyof typeof panels;
+  let activePanel: PanelId | null = null;
+  let panelObserver: ResizeObserver | null = null;
   const panelRegion = document.createElement("div");
   panelRegion.className = "detail-panelregion";
-  panelRegion.append(xformPanel, topoPanel, meshPanel);
-  // Once the region has fully rolled up (height reached 0), drop scroll mode and
-  // release the frozen 3D-view height — deferred to here (not on the toggle) so
-  // closing rolls up cleanly instead of the view snapping back mid-animation.
-  panelRegion.addEventListener("transitionend", (e) => {
-    if (e.propertyName === "height" && activePanel === "none") {
-      el.classList.remove("detail--panel-open");
-      stage.style.height = "";
-    }
-  });
-
-  const main = document.createElement("div");
-  main.className = "detail-main";
-  main.append(stage);
-
-  el.append(main, panelRegion, actions);
+  panelRegion.append(panels.xform.el, panels.topo.el, panels.mesh.el);
+  el.append(stage);
+  if (!opts.preview) el.append(panelRegion);
+  el.append(actions);
 
   // The map + topology being edited live on `rec`/`currentTopology` (in memory);
   // transforms mutate those and re-render, and Save persists them. `dirty` gates
   // the Save button; Reset re-reads the stored record.
   let dirty = false;
+  let disposed = false;
 
   let view: MapView | null = null;
   let rec: StoredMap | null = null;
@@ -145,18 +152,12 @@ export function MapDetailScreen(
   let cleanup = 0.5;
   const raw = { ...DEFAULTS };
 
-  // The Transform / Topology / Digital twin action tiles double as mutually-
-  // exclusive toggles: the open panel's tile lights up (accent), and opening one
-  // closes the others.
-  let xformTile: HTMLElement | null = null;
-  let topoTile: HTMLElement | null = null;
-  let meshTile: HTMLElement | null = null;
   // Topology "Save" (floppy) — greyed until the working topology differs from the
   // one stored in the record. `storedTopoSig` is that record's signature.
   let topoSaveBtn: HTMLButtonElement | null = null;
   let storedTopoSig = "";
   // Transform "Save" tile — greyed until there are unsaved transform edits.
-  let xformSaveTile: HTMLElement | null = null;
+  let xformSaveTile: HTMLButtonElement | null = null;
   // Cleanup slider (the all-in-one) — greyed while the Fine-tune section is open,
   // since fine-tune drives the extraction directly then.
   let cleanupSliderEl: HTMLElement | null = null;
@@ -215,7 +216,7 @@ export function MapDetailScreen(
 
   // An icon+label action tile (shared `.k-actiontile` look). Toggle tiles get
   // their `--on` (accent) state driven by setActivePanel().
-  const actionTile = (name: IconName, label: string, onClick: () => void): HTMLElement => {
+  const actionTile = (name: IconName, label: string, onClick: (event: MouseEvent) => void): HTMLButtonElement => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "k-actiontile";
@@ -225,6 +226,22 @@ export function MapDetailScreen(
     b.appendChild(s);
     b.addEventListener("click", onClick);
     return b;
+  };
+
+  const panelTool = (id: PanelId, name: IconName, label: string): HTMLButtonElement => {
+    const panel = panels[id];
+    const button = actionTile(name, label, (event) => {
+      const next = activePanel === id ? null : id;
+      setActivePanel(next);
+      // The panel sits above its trigger in tab order. Move keyboard activation
+      // into the panel so the next Tab reaches its controls.
+      if (next && event.detail === 0) panel.el.focus({ preventScroll: true });
+    });
+    button.id = `map-tool-${id}`;
+    button.setAttribute("aria-controls", panel.el.id);
+    button.setAttribute("aria-expanded", "false");
+    panel.tool = button;
+    return button;
   };
 
   // Grey out a tile that can't run, keeping it visible: a tap says why (and its
@@ -251,6 +268,7 @@ export function MapDetailScreen(
     const b = document.createElement("button");
     b.type = "button";
     b.className = "topo-disclosure" + (open ? " topo-disclosure--open" : "");
+    b.setAttribute("aria-expanded", String(open));
     b.append(icon("chevron"));
     const s = document.createElement("span");
     s.textContent = label;
@@ -276,16 +294,20 @@ export function MapDetailScreen(
     topoSaveBtn.disabled = cur === "none" || cur === storedTopoSig;
   };
   const refreshXformSave = (): void => {
-    xformSaveTile?.classList.toggle("k-actiontile--disabled", !dirty);
+    if (xformSaveTile) xformSaveTile.disabled = !dirty;
   };
 
   async function load(): Promise<void> {
     if (opts.preview) return loadPreview();
-    rec = (await mapStore.get(mapId)) ?? null;
-    if (rec === null) {
-      el.append(Card("Map not found."));
+    const saved = await mapStore.get(mapId);
+    if (disposed) return;
+    if (!saved) {
+      el.replaceChildren(Card("Map not found."));
       return;
     }
+    rec = saved;
+    title.textContent = rec.name || "Map";
+    title.title = title.textContent;
     appState.setSelectedMap(mapId);
     const map: OutputMap = rec.map;
     view = new MapView(canvas, map);
@@ -306,22 +328,11 @@ export function MapDetailScreen(
       }),
     );
 
-    // Primary paths — icon+label tiles (like the app's other action grids).
-    // Transform / Topology / Digital twin are toggles (light up when their panel
-    // is open); Push is a one-shot action. Copying the device's map into the
-    // library lives on the Maps tab's "On <device>" card (Save to this phone),
-    // which adds a map rather than replacing one. Effects navigation lives in
-    // the bottom tab strip, so it's not repeated here.
-    const grid = document.createElement("div");
-    grid.className = "k-actiongrid";
-    xformTile = actionTile("move", "Transform", toggleXform);
-    topoTile = actionTile("tree", "Topology", toggleTopo);
-    meshTile = actionTile("cube", "Digital twin", toggleMesh);
-    meshPanel.append(MeshPanel(mapId, rec.mesh ?? null, (mesh) => view?.setMesh(mesh), () => refreshPanelHeight()));
-    grid.append(
-      xformTile,
-      topoTile,
-      meshTile,
+    panels.mesh.content.append(MeshPanel(mapId, rec.mesh ?? null, (mesh) => view?.setMesh(mesh)));
+    tools.append(
+      panelTool("xform", "move", "Transform"),
+      panelTool("topo", "tree", "Topology"),
+      panelTool("mesh", "cube", "Digital twin"),
       actionTile("map-to-device", "Push", () => void sendToDevice()),
       // Export for other show software (TouchDesigner CSV / Chromatik .lxf).
       // Exports what's on screen, including unsaved transform edits.
@@ -335,7 +346,7 @@ export function MapDetailScreen(
     // before FUG-112) is registered to its stored positions and fused with
     // them. Shown for every map; disabled (with the reason) only when it can't run.
     const noLeds = rec.map.leds.length === 0;
-    grid.append(
+    tools.append(
       disabledReason(
         actionTile("camera", "Supplement", () =>
           router.navigate(`/capture?supplement=${encodeURIComponent(mapId)}`),
@@ -348,7 +359,7 @@ export function MapDetailScreen(
     // bundles existed, or one that saved a degenerate map, can be replayed.
     // Needs the raw observations, so it's disabled (with why) without them.
     if (debugModeEnabled()) {
-      grid.append(
+      tools.append(
         disabledReason(
           actionTile("alert", "Bundle", () => void saveCaptureBundle()),
           rec.supplementable
@@ -357,15 +368,14 @@ export function MapDetailScreen(
         ),
       );
     }
-    actions.append(grid);
     // Calibrate IMU (sensor-core.md §7.3): only offered when the connected
     // fixture reports a running motion sensor.
     // Gated on the device serving the extrinsic calibration (imu_extrinsic), so
     // older firmware is never sent a get_sensors it would leave unanswered.
     const imuLabel = rec.imuCalibration?.yawResolved ? "Recalibrate IMU" : "Calibrate IMU";
     void deviceImuReady(appState.client).then((ready) => {
-      if (!ready) return;
-      grid.append(
+      if (disposed || !ready) return;
+      tools.append(
         actionTile("camera", imuLabel, () => router.navigate(`/capture?calibrate=${encodeURIComponent(mapId)}`)),
       );
     });
@@ -382,7 +392,7 @@ export function MapDetailScreen(
     // Deep-linked / remounted onto the topology route: open the panel WITHOUT
     // navigating — navigating to the route we're already on would re-resolve the
     // router and remount this screen in an infinite loop (blank/thrashing page).
-    if (opts.topologyOpen) openTopoPanel();
+    if (opts.topologyOpen) setActivePanel("topo");
   }
 
   // Read-only preview of the connected device's map, pulled into memory but not
@@ -391,7 +401,7 @@ export function MapDetailScreen(
   function loadPreview(): void {
     rec = devicePreviewRecord();
     if (rec === null) {
-      el.append(Card("Nothing to preview. Open the Maps tab with the device connected."));
+      el.replaceChildren(Card("Nothing to preview. Open the Maps tab with the device connected."));
       return;
     }
     const map: OutputMap = rec.map;
@@ -438,17 +448,17 @@ export function MapDetailScreen(
           });
       },
     });
-    const grid = document.createElement("div");
-    grid.className = "k-actiongrid";
-    grid.append(
+    tools.append(
       actionTile("download", "Export", () => {
         if (rec) openMapExportSheet({ name: rec.name, map: rec.map, topology: currentTopology ?? null });
       }),
     );
     void deviceImuReady(appState.client).then((ready) => {
-      if (ready) grid.append(actionTile("camera", "Calibrate IMU", () => void calibrateFromDevice((r) => router.navigate(r))));
+      if (!disposed && ready) {
+        tools.append(actionTile("camera", "Calibrate IMU", () => void calibrateFromDevice((r) => router.navigate(r))));
+      }
     });
-    actions.append(Card(note, save), grid);
+    actions.prepend(Card(note, save));
   }
 
   function setViewFlag(flag: "showGrid" | "showTriad", v: boolean): void {
@@ -457,80 +467,44 @@ export function MapDetailScreen(
     if (view) (view as unknown as Record<string, boolean>)[flag] = v;
   }
 
-  // Only one editor panel is open at a time. Switching crossfades the panels
-  // while the region's split divider animates to the new height (roll out / up).
-  type PanelId = "none" | "xform" | "topo" | "mesh";
-  let activePanel: PanelId = "none";
-  const panelEl = (which: Exclude<PanelId, "none">): HTMLElement =>
-    which === "xform" ? xformPanel : which === "topo" ? topoPanel : meshPanel;
-
-  // Set the region to the active panel's full natural height (absolute panels
-  // size to their content) — the region never scrolls internally; the overall
-  // screen scrolls. Open/close/switch and in-panel expansions animate the height.
+  // Measure the content independently of the animated scrollport. CSS caps the
+  // panel against the available height so the canvas always has room.
   function refreshPanelHeight(): void {
-    if (activePanel === "none") {
-      panelRegion.style.height = "0px";
-      return;
-    }
-    panelRegion.style.height = `${panelEl(activePanel).scrollHeight}px`;
+    const height = activePanel ? panels[activePanel].content.offsetHeight : 0;
+    panelRegion.style.setProperty("--detail-panel-content-height", `${height}px`);
   }
 
-  function setActivePanel(which: PanelId): void {
-    const wasOpen = activePanel !== "none";
+  function setActivePanel(which: PanelId | null): void {
+    const previous = activePanel ? panels[activePanel] : null;
+    const next = which ? panels[which] : null;
+    if (previous?.el.contains(document.activeElement)) {
+      (next?.tool ?? previous.tool)?.focus({ preventScroll: true });
+    }
     activePanel = which;
     if (which === "xform" && !xformBuilt) {
       buildTransformPanel();
       xformBuilt = true;
     }
-    // On first open: freeze the 3D view at its current fill height and switch to
-    // scroll mode, so the view keeps its size and the tiles displace downward
-    // instead of the view shrinking. Released once the region fully rolls up
-    // (finalizeClose, on the height transition end) so closing doesn't jump.
-    if (which !== "none" && !wasOpen) {
-      stage.style.height = `${stage.offsetHeight}px`;
-      el.classList.add("detail--panel-open");
+    for (const panel of Object.values(panels)) {
+      const open = panel === next;
+      panel.el.inert = !open;
+      panel.el.classList.toggle("detail-panel--show", open);
+      panel.tool?.classList.toggle("k-actiontile--on", open);
+      panel.tool?.setAttribute("aria-expanded", String(open));
     }
-    // Crossfade to the active panel; roll the divider to the new height.
-    xformPanel.classList.toggle("detail-panel--show", which === "xform");
-    topoPanel.classList.toggle("detail-panel--show", which === "topo");
-    meshPanel.classList.toggle("detail-panel--show", which === "mesh");
-    panelRegion.classList.toggle("detail-panelregion--open", which !== "none");
+    panelObserver?.disconnect();
+    if (next) panelObserver?.observe(next.content);
     refreshPanelHeight();
-    // Light up the active toggle tile (the panels are mutually exclusive).
-    xformTile?.classList.toggle("k-actiontile--on", which === "xform");
-    topoTile?.classList.toggle("k-actiontile--on", which === "topo");
-    meshTile?.classList.toggle("k-actiontile--on", which === "mesh");
-  }
-
-  // Open the topology panel (no routing — the /topology route deep-links it on
-  // mount via opts.topologyOpen). Opening it closes the Transform panel.
-  function openTopoPanel(): void {
-    setActivePanel("topo");
-    if (currentTopology === null) void previewTopology();
-  }
-
-  function toggleTopo(): void {
-    if (activePanel === "topo") setActivePanel("none");
-    else openTopoPanel();
-  }
-
-  function toggleMesh(): void {
-    setActivePanel(activePanel === "mesh" ? "none" : "mesh");
+    if (which === "topo" && currentTopology === null) void previewTopology();
   }
 
   // -- transform tools (translate / rotate / scale + auto-fixes) --------------
   // A purely local panel (no routing — it isn't deep-linked). Transforms mutate
   // the in-memory rec.map (+ currentTopology) and re-render; Save persists.
   let xformBuilt = false;
-  const xformDirty = document.createElement("span");
-
-  function toggleXform(): void {
-    setActivePanel(activePanel === "xform" ? "none" : "xform");
-  }
 
   function markDirty(): void {
     dirty = true;
-    xformDirty.textContent = "• unsaved";
     refreshTopoSave(); // a transform also moves/scales the topology
     refreshXformSave();
   }
@@ -604,7 +578,6 @@ export function MapDetailScreen(
     view?.update(rec.map);
     view?.setTopology(currentTopology);
     dirty = false;
-    xformDirty.textContent = "";
     refreshTopoSave();
     refreshXformSave();
     toast("Reverted edits");
@@ -614,7 +587,6 @@ export function MapDetailScreen(
     if (rec === null || !dirty) return;
     await mapStore.setMap(mapId, rec.map, currentTopology ?? undefined);
     dirty = false;
-    xformDirty.textContent = "";
     refreshXformSave();
     // The record now holds these edits, so the topology matches too.
     storedTopoSig = topoSig(currentTopology);
@@ -672,7 +644,7 @@ export function MapDetailScreen(
     // Icon+label tools: Center (bullseye), Autoscale (fit-to-bounds), Reset, Save.
     xformSaveTile = actionTile("save", "Save", () => void saveEdits());
     const tools = document.createElement("div");
-    tools.className = "k-actiongrid xform-tools";
+    tools.className = "xform-tools";
     tools.append(
       actionTile("center", "Center", autoSnap),
       actionTile("autoscale", "Autoscale", autoScale),
@@ -680,7 +652,7 @@ export function MapDetailScreen(
       xformSaveTile,
     );
 
-    xformPanel.append(move, rotate, scale, tools);
+    panels.xform.content.append(move, rotate, scale, tools);
     refreshXformSave();
   }
 
@@ -740,7 +712,7 @@ export function MapDetailScreen(
   }
 
   function buildTopoPanel(): void {
-    topoPanel.innerHTML = "";
+    const topoPanel = panels.topo.content;
     const head = document.createElement("div");
     head.className = "topo-head";
     head.textContent = "Topology";
@@ -778,8 +750,8 @@ export function MapDetailScreen(
       fineTune = !fineTune;
       fine.style.display = fineTune ? "" : "none";
       disclosure.classList.toggle("topo-disclosure--open", fineTune);
+      disclosure.setAttribute("aria-expanded", String(fineTune));
       syncCleanup();
-      refreshPanelHeight();
     });
     const addRaw = (
       key: keyof RawOpts,
@@ -821,7 +793,7 @@ export function MapDetailScreen(
       dbgOpen = !dbgOpen;
       dbgBody.style.display = dbgOpen ? "" : "none";
       dbgDisclosure.classList.toggle("topo-disclosure--open", dbgOpen);
-      refreshPanelHeight();
+      dbgDisclosure.setAttribute("aria-expanded", String(dbgOpen));
     });
 
     // Layer sub-toggles live in their own row; disabled visually until the
@@ -889,7 +861,6 @@ export function MapDetailScreen(
         view?.setStage(null);
         view?.setDebugOverlay(null, debugFlags);
         refreshDebugReport();
-        refreshPanelHeight();
       }
     });
 
@@ -937,7 +908,6 @@ export function MapDetailScreen(
       applyStage(); // refresh the stage overlay against the new report
       refreshDebugReport();
       refreshTopoSave();
-      refreshPanelHeight(); // summary/diagnostics may have changed the panel height
       const verts = topo.segments.reduce((n, s) => n + s.polyline.length, 0);
       const lenM = topo.segments.reduce((a, s) => a + s.length, 0);
       summaryEl.textContent =
@@ -1014,18 +984,16 @@ export function MapDetailScreen(
   // (No in-body ⋯ menu: metadata/duplicate/export/delete live in the per-map ⋯
   // in the Maps tab, so they aren't duplicated here.)
 
-  // Keep the rolled-out region sized correctly across viewport changes (the cap
-  // and the panel's wrapped height both depend on the viewport).
-  const onResize = (): void => refreshPanelHeight();
-
   return {
     el,
+    title,
     onMount: () => {
-      window.addEventListener("resize", onResize);
+      if (!opts.preview) panelObserver = new ResizeObserver(refreshPanelHeight);
       void load();
     },
     onUnmount: () => {
-      window.removeEventListener("resize", onResize);
+      disposed = true;
+      panelObserver?.disconnect();
       topoAbort?.abort();
       view?.stop();
       view = null;

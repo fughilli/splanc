@@ -32,7 +32,7 @@ export interface AddAction {
   run: () => void;
 }
 
-type Chrome = { title: string } & (
+type Chrome = { title: string | HTMLElement } & (
   | { view: "tab"; activeTab: TabId; search: HTMLElement; add?: AddAction }
   | { view: "subpage"; backTo?: string }
   | { view: "standalone" | "immersive" }
@@ -304,7 +304,7 @@ export class Shell {
     const headerFocused = document.activeElement === this.backBtn || document.activeElement === this.menuTrigger;
     const subpage = opts.view === "subpage";
     const tab = opts.view === "tab";
-    this.titleEl.textContent = opts.title;
+    this.titleEl.replaceChildren(opts.title);
     this.appBar.classList.toggle("app-bar--search", tab);
     this.appBarCenter.replaceChildren(this.titleEl, ...(tab ? [opts.search] : []));
     this.backBtn.hidden = !subpage;
