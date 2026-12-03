@@ -523,7 +523,9 @@ default.
   `//firmware/ota:nvs_image_test` reads it back with an independent reader written to
   the IDF page format. Both partition tables put NVS at 0x9000, size 0x5000.
 - **It is a clean install.** Writing NVS replaces the Wi-Fi credentials, the device name
-  and the key state (epoch and security floor). The whole set is written in one pass,
+  and the key state (epoch and security floor). On a P4+C6 lamp it is the P4's NVS: the Wi-Fi
+  credentials and the device name live on the C6 front end and are kept (bench, 2026-12-03);
+  a C6 lamp has to be put back on Wi-Fi after its workshop flash. The whole set is written in one pass,
   with no legacy two-phase migration, so maps on a legacy-layout C6 are not kept.
 - **Each bundle's `flash.json`** carries
   `"workshop": {"debug_mode": true, "nvs_offset": "0x9000", "erases_settings": true}`.
