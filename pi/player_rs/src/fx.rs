@@ -16,6 +16,7 @@
 //! offer them.
 
 use crate::clock::{EffectClock, FrameTime};
+use crate::state_file::{Store, SETTLE};
 use crate::wire::Rgb;
 use ledmapper_fx_vm::{Frame, Led, Program, Vm};
 use ledmapper_pb::ledmapper_::v1_ as pb;
@@ -100,13 +101,22 @@ pub struct HostFx {
     /// Per-LED positions by LED id (unmapped LEDs interpolated from neighbours).
     positions: Vec<[f32; 3]>,
     upload: Option<Upload>,
-    /// Where the map and effect persist (None = memory only).
-    state_dir: Option<PathBuf>,
+    /// Where the map, the effect and its committed selection / uniforms persist
+    /// (None = memory only). See [`HostFx::restore`].
+    store: Option<Store>,
 }
 
 impl HostFx {
     pub fn new(state_dir: Option<PathBuf>) -> Self {
-        Self { state_dir, ..Default::default() }
+        // Header-less files are the raw frames an earlier player_host wrote.
+        Self { store: state_dir.map(|d| Store::with_settle(d, SETTLE, true)), ..Default::default() }
+    }
+
+    /// Write out a settling uniform save now and wait for every queued write.
+    pub fn flush(&self) {
+        if let Some(s) = &self.store {
+            s.flush();
+        }
     }
 
     /// Whether this layer handles `frame` (else it goes to the session core).
@@ -131,21 +141,57 @@ impl HostFx {
             Some(ARM_UPLOAD_CHUNK) => self.handle_chunk(player, frame),
             Some(ARM_SUBMIT_MAP) => reply_h(self.submit_map(player, frame, true)),
             Some(ARM_SUBMIT_EFFECT) => reply_h(self.submit_effect(frame, true)),
-            Some(ARM_SET_EFFECT) => reply_h(self.set_effect(player, frame)),
-            Some(ARM_SET_UNIFORMS) => reply_h(self.set_uniforms(player, frame)),
+            Some(ARM_SET_EFFECT) => reply_h(self.set_effect(player, frame, true)),
+            Some(ARM_SET_UNIFORMS) => reply_h(self.set_uniforms(player, frame, true)),
             Some(ARM_GET_EFFECT_UNIFORMS) => self.get_effect_uniforms(frame),
             Some(ARM_LIST_EFFECTS) => reply_h(self.list_effects()),
             _ => Handled::Forward(frame.to_vec()),
         }
     }
 
-    /// Replay the persisted map + effect (call once at startup).
+    /// Replay the persisted state (call once at startup, before the first frame),
+    /// as the device does at boot (main.cpp `fs_begin_and_restore`): the map, the
+    /// deck-A effect (its submit_effect frame), then its last selection / committed
+    /// uniforms (the set_effect / set_uniforms frame), each through the same path
+    /// a live frame takes. What is persisted, as on the device:
+    ///
+    /// * `map.pb`: every accepted submit_map.
+    /// * `effect.pb`: every accepted deck-A submit_effect (it clears `fx_sel.pb`,
+    ///   which belonged to the previous effect).
+    /// * `fx_sel.pb`: the LATEST deck-A set_effect, or set_uniforms unless it has
+    ///   `commit: false` (a live preview / a ramp's intermediate steps), written
+    ///   once the controls have been quiet for [`SETTLE`] (one write per settled
+    ///   edit, not per slider tick).
+    ///
+    /// Not persisted, as on the device: the output brightness (a restart comes
+    /// back at full), the shared time base. A missing, unreadable or corrupt file
+    /// is skipped with a log line.
     pub fn restore(&mut self, player: &mut Player) {
-        if let Some(f) = self.read_state("map.pb") {
-            let _ = self.submit_map(player, &f, false);
+        let Some(store) = &self.store else { return };
+        let (map, effect, sel) = (store.read("map.pb"), store.read("effect.pb"), store.read("fx_sel.pb"));
+        let rejected = |name: &str, r: &pb::ServerMessage| {
+            if let Some(SMsg::Error(e)) = &r.r#msg {
+                eprintln!("player_host: restoring {name}: rejected ({}: {})", e.r#code.as_str(), e.r#message.as_str());
+                true
+            } else {
+                false
+            }
+        };
+        if let Some(f) = map {
+            rejected("map.pb", &self.submit_map(player, &f, false));
         }
-        if let Some(f) = self.read_state("effect.pb") {
-            let _ = self.submit_effect(&f, false);
+        if let Some(f) = effect {
+            if !rejected("effect.pb", &self.submit_effect(&f, false)) {
+                eprintln!("player_host: resumed the persisted effect {:?}", self.effect.as_ref().map_or("", |e| &e.id));
+            }
+        }
+        if let Some(f) = sel {
+            let r = match ledmapper_store::envelope_arm(&f) {
+                Some(ARM_SET_EFFECT) => self.set_effect(player, &f, false),
+                Some(ARM_SET_UNIFORMS) => self.set_uniforms(player, &f, false),
+                _ => fx_error("bad_state", "not a set_effect / set_uniforms frame"),
+            };
+            rejected("fx_sel.pb", &r);
         }
     }
 
@@ -335,14 +381,16 @@ impl HostFx {
             frame: 0,
         });
         if persist {
+            // A new effect supersedes the old one's selection / uniforms.
             self.write_state("effect.pb", frame);
+            self.remove_state("fx_sel.pb");
         }
         let mut r = pb::ResultReady::default();
         let _ = r.r#map_id.push_str(id);
         reply(SMsg::ResultReady(r))
     }
 
-    fn set_effect(&mut self, player: &mut Player, frame: &[u8]) -> pb::ServerMessage {
+    fn set_effect(&mut self, player: &mut Player, frame: &[u8], persist: bool) -> pb::ServerMessage {
         let (id, deck) = match client_arm(frame) {
             Some(CArm::SetEffect(m)) => (m.effect_id(), m.deck()),
             _ => ("", 0),
@@ -350,15 +398,21 @@ impl HostFx {
         if deck == 0 {
             if id.is_empty() || id == "off" {
                 self.effect = None;
-                self.remove_state("effect.pb");
+                if persist {
+                    self.remove_state("effect.pb");
+                    self.remove_state("fx_sel.pb");
+                }
             } else if let Some(e) = self.effect.as_mut() {
                 e.active = true;
+                if persist {
+                    self.write_settled("fx_sel.pb", frame);
+                }
             }
         }
         player.playback_reply()
     }
 
-    fn set_uniforms(&mut self, player: &mut Player, frame: &[u8]) -> pb::ServerMessage {
+    fn set_uniforms(&mut self, player: &mut Player, frame: &[u8], persist: bool) -> pb::ServerMessage {
         let Some(CArm::SetUniforms(m)) = client_arm(frame) else {
             return player.playback_reply();
         };
@@ -370,6 +424,18 @@ impl HostFx {
                         e.vm.set_uniform(uv.slot() as usize, &vals);
                     }
                 }
+                // commit unset = persist (the device's lm_set_uniforms_commit);
+                // commit: false is a live preview, never saved.
+                if persist && m.commit().unwrap_or(true) {
+                    self.write_settled("fx_sel.pb", frame);
+                }
+            }
+        }
+        // A live-control update (seq'd), committed or not, holds the settled save
+        // off until the controls stop moving (main.cpp fx_live_at).
+        if persist && m.seq() != 0 {
+            if let Some(s) = &self.store {
+                s.note_live();
             }
         }
         match m.seq() {
@@ -425,26 +491,23 @@ impl HostFx {
         reply(SMsg::EffectList(list))
     }
 
-    fn read_state(&self, name: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.state_dir.as_ref()?.join(name)).ok()
+    /// Queued on the store's thread (state_file.rs: temp + fsync + rename), so
+    /// neither this lock nor the render loop ever waits on the disk.
+    fn write_state(&self, name: &str, data: &[u8]) {
+        if let Some(s) = &self.store {
+            s.write(name, data);
+        }
     }
 
-    /// Write temp + rename, so a crash mid-write never leaves half a file.
-    fn write_state(&self, name: &str, data: &[u8]) {
-        let Some(dir) = &self.state_dir else { return };
-        let path = dir.join(name);
-        let tmp = path.with_extension("tmp");
-        let res = std::fs::create_dir_all(dir)
-            .and_then(|()| std::fs::write(&tmp, data))
-            .and_then(|()| std::fs::rename(&tmp, &path));
-        if let Err(e) = res {
-            eprintln!("player_host: saving {} failed: {e}", path.display());
+    fn write_settled(&self, name: &str, data: &[u8]) {
+        if let Some(s) = &self.store {
+            s.write_settled(name, data);
         }
     }
 
     fn remove_state(&self, name: &str) {
-        if let Some(dir) = &self.state_dir {
-            let _ = std::fs::remove_file(dir.join(name));
+        if let Some(s) = &self.store {
+            s.remove(name);
         }
     }
 }
@@ -746,10 +809,29 @@ mod tests {
         assert!(list.r#effects[0].r#active);
     }
 
+    /// set_uniforms with an explicit `commit` (field 2).
+    fn uniforms_commit_frame(slot: u32, v: f32, commit: bool) -> Vec<u8> {
+        let mut uv = Vec::new();
+        pb_key(&mut uv, 1, 0);
+        pb_varint(&mut uv, u64::from(slot));
+        pb_bytes(&mut uv, 2, &v.to_le_bytes());
+        let mut b = Vec::new();
+        pb_bytes(&mut b, 1, &uv);
+        pb_key(&mut b, 2, 0);
+        pb_varint(&mut b, u64::from(commit));
+        envelope(ARM_SET_UNIFORMS, &b)
+    }
+
+    fn state_dir(tag: &str) -> PathBuf {
+        let base = std::env::var_os("TEST_TMPDIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let dir = base.join(format!("player_host_fx_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
     #[test]
     fn restores_the_map_and_effect() {
-        let dir = std::env::temp_dir().join(format!("player_host_fx_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = state_dir("restore");
         {
             let mut player = Player::new("host-0001", 3);
             let mut fx = HostFx::new(Some(dir.clone()));
@@ -761,6 +843,63 @@ mod tests {
         assert_eq!(fx.mapped_leds(), 3);
         assert!(fx.active());
         assert_eq!(fx.render(local(0.0), 3, 1.0).unwrap()[2], [255, 0, 255]);
+        drop(fx);
+
+        // Files an earlier player_host wrote (raw frames, no header) still restore.
+        let legacy = state_dir("legacy");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("map.pb"), map_frame(3, &[(0, [0.0, 0.0, 0.0]), (2, [1.0, 0.0, 0.0])])).unwrap();
+        std::fs::write(legacy.join("effect.pb"), effect_frame("ramp", &fxb())).unwrap();
+        let mut fx = HostFx::new(Some(legacy.clone()));
+        fx.restore(&mut player);
+        assert_eq!(fx.render(local(0.0), 3, 1.0).unwrap()[2], [255, 0, 255]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&legacy);
+    }
+
+    #[test]
+    fn resumes_committed_uniforms_not_live_previews() {
+        let dir = state_dir("uniforms");
+        let running = {
+            let mut player = Player::new("host-0001", 3);
+            let mut fx = HostFx::new(Some(dir.clone()));
+            mapped_with_effect(&mut fx, &mut player);
+            // A committed set (commit unset = commit, as the device).
+            fx.handle(&mut player, &uniforms_frame(0, 0.5, 0));
+            let running = fx.render(local(0.0), 3, 1.0).unwrap();
+            assert!((126..=129).contains(&running[2][0]), "level 0.5: {running:?}");
+            // Let the settled save land the way it does live (no flush).
+            let t0 = std::time::Instant::now();
+            while fx.store.as_ref().unwrap().settle_pending() {
+                assert!(t0.elapsed() < std::time::Duration::from_secs(10), "the settled save never landed");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // A live preview (commit: false) shows, but is never saved.
+            fx.handle(&mut player, &uniforms_commit_frame(0, 0.25, false));
+            let preview = fx.render(local(0.1), 3, 1.0).unwrap();
+            assert!((62..=66).contains(&preview[2][0]), "level 0.25: {preview:?}");
+            running
+        };
+        let mut player = Player::new("host-0001", 3);
+        let mut fx = HostFx::new(Some(dir.clone()));
+        fx.restore(&mut player);
+        assert_eq!(fx.render(local(0.0), 3, 1.0).unwrap(), running, "the committed look, not the preview");
+        drop(fx);
+
+        // Corrupt files are ignored with a log line; the player still starts (the
+        // map, intact, still restores).
+        let path = dir.join("effect.pb");
+        let mut bytes = std::fs::read(&path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0xff;
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::write(dir.join("fx_sel.pb"), b"SPS1 garbage").unwrap();
+        let mut fx = HostFx::new(Some(dir.clone()));
+        fx.restore(&mut player);
+        assert_eq!(fx.mapped_leds(), 3);
+        assert!(!fx.active());
+        assert_eq!(fx.render(local(0.0), 3, 1.0), None);
+        drop(fx);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
