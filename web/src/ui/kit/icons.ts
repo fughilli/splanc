@@ -26,6 +26,7 @@ export type IconName =
   | "upload"
   | "download"
   | "search"
+  | "sort"
   | "tag"
   | "trash"
   | "edit"
@@ -113,6 +114,8 @@ const PATHS: Record<IconName, string> = {
   upload: `<path d="M12 16V5"/><path d="M7 9l5-5 5 5"/><path d="M5 19h14"/>`,
   download: `<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 19h14"/>`,
   search: `<circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/>`,
+  // Tabler Icons 3.55.0, sort-descending. See web/public/licenses/tabler-icons.txt.
+  sort: `<g stroke-width="2"><path d="M4 6l9 0"/><path d="M4 12l7 0"/><path d="M4 18l7 0"/><path d="M15 15l3 3l3 -3"/><path d="M18 6l0 12"/></g>`,
   tag: `<path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.2"/>`,
   trash: `<path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/>`,
   edit: `<path d="M4 20h4l10-10-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>`,

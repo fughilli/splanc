@@ -1,4 +1,4 @@
-import { icon } from "../kit";
+import { IconButton, icon } from "../kit";
 
 export function librarySearchBar(label: string, onSearch: (query: string) => void): HTMLElement {
   const bar = document.createElement("div");
@@ -43,20 +43,16 @@ export function librarySearch<Sort extends string>(opts: {
   const bar = librarySearchBar(opts.label, opts.onSearch);
   const sortControl = document.createElement("div");
   sortControl.className = "library-sort";
-  const trigger = document.createElement("button");
-  trigger.type = "button";
-  trigger.className = "library-sort-trigger";
+  const trigger = IconButton("sort", { className: "library-sort-trigger" });
   trigger.setAttribute("aria-haspopup", "menu");
   trigger.setAttribute("aria-expanded", "false");
   trigger.setAttribute("aria-controls", "library-sort-menu");
-  const sortLabel = document.createTextNode("");
-  function showSortLabel(text?: string): void {
-    sortLabel.data = text ?? "Sort";
-    trigger.setAttribute("aria-label", text ? `Sort by ${text}` : "Sort");
+  function setSortLabel(text?: string): void {
+    const label = text ? `Sort by ${text}` : "Sort";
+    trigger.setAttribute("aria-label", label);
+    trigger.title = label;
   }
-  showSortLabel(opts.sorts[0]?.[1]);
-  const arrow = icon("chevron");
-  trigger.append(sortLabel, arrow);
+  setSortLabel(opts.sorts[0]?.[1]);
 
   const menu = document.createElement("div");
   menu.id = "library-sort-menu";
@@ -80,7 +76,7 @@ export function librarySearch<Sort extends string>(opts: {
         choices[selected]?.setAttribute("aria-checked", "false");
         selected = index;
         option.setAttribute("aria-checked", "true");
-        showSortLabel(text);
+        setSortLabel(text);
         opts.onSort(value);
       }
       closeSort(true);

@@ -102,6 +102,7 @@ body.is-locked {
 /* --- app bar --- */
 .app-bar {
   --app-bar-button-size: 2.75rem;
+  --app-bar-icon-size: 20px;
   position: sticky;
   top: 0;
   z-index: 50;
@@ -150,8 +151,8 @@ body.is-locked {
   display: none;
 }
 .app-bar .app-bar-menu-toggle svg {
-  width: 20px;
-  height: 20px;
+  width: var(--app-bar-icon-size);
+  height: var(--app-bar-icon-size);
 }
 .app-bar-status.k-pill {
   display: grid;
@@ -402,6 +403,7 @@ body.is-locked {
 
 /* --- map browser --- */
 .library-toolbar {
+  --library-control-height: 2.125rem;
   display: flex;
   align-items: center;
   max-width: 36rem;
@@ -423,8 +425,8 @@ body.is-locked {
   padding-inline: var(--sp-3) var(--sp-1);
 }
 .library-search-field svg {
-  width: 17px;
-  height: 17px;
+  width: var(--app-bar-icon-size);
+  height: var(--app-bar-icon-size);
   fill: none;
   stroke: var(--text-dim);
   stroke-width: 1.5;
@@ -434,7 +436,7 @@ body.is-locked {
   flex: 1;
   width: 100%;
   min-width: 0;
-  min-height: 2.75rem;
+  min-height: var(--library-control-height);
   padding: 0;
   background: transparent;
   border: 0;
@@ -463,38 +465,28 @@ body.is-locked {
 .library-sort::before {
   content: "";
   position: absolute;
-  inset-block: var(--sp-3);
+  inset-block: var(--sp-2);
   inset-inline-start: 0;
   width: 1px;
   background: var(--border);
   pointer-events: none;
 }
-.library-sort-trigger {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  min-height: 2.75rem;
-  padding-inline: var(--sp-2) var(--sp-3);
-  background: transparent;
+.library-sort-trigger.k-iconbtn {
+  width: 2.75rem;
+  height: var(--library-control-height);
   color: var(--text-dim);
-  border: 0;
   border-radius: 999px;
-  font: inherit;
-  font-size: var(--f-caption);
-  cursor: pointer;
 }
 .library-sort-trigger:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .library-sort-trigger svg {
-  width: 14px;
-  height: 14px;
-  transform: rotate(90deg);
-  transition: transform var(--motion-micro) var(--ease);
+  width: var(--app-bar-icon-size);
+  height: var(--app-bar-icon-size);
 }
-.library-sort--open .library-sort-trigger svg {
-  transform: rotate(-90deg);
+.library-sort-trigger[aria-expanded="true"] {
+  color: var(--accent);
 }
 .library-sort-menu {
   --sort-menu-duration: var(--motion-micro);
@@ -557,16 +549,10 @@ body.is-locked {
     gap: var(--sp-1);
     padding-inline-start: var(--sp-2);
   }
-  .library-sort-trigger {
-    padding-inline-end: var(--sp-2);
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .library-sort-menu {
     transform: none;
-    transition: none;
-  }
-  .library-sort-trigger svg {
     transition: none;
   }
 }
