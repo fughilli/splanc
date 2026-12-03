@@ -207,21 +207,6 @@ _IOS_BUILD_SH = (
     '-sdk iphonesimulator -destination "generic/platform=iOS Simulator" build'
 )
 
-# Device build (a real iPhone) — mirrors _IOS_BUILD_SH but targets the iphoneos
-# SDK and writes to a fixed -derivedDataPath so `device-install` can find the
-# signed .app. `generic/platform=iOS` builds WITHOUT the device attached (only
-# install + launch need it), which keeps this robust over a flaky Wi-Fi link;
-# `-allowProvisioningUpdates` lets automatic signing register/refresh the
-# provisioning profile — the same signing `cap run` already set up over USB.
-# Headless signing (bench): when a reservation injects a DEDICATED signing keychain
-# (HITL_SIGN_KEYCHAIN = its path, HITL_SIGN_KEYCHAIN_PASS = its own password — never
-# the user's login password), unlock it and put it on the user search list so
-# xcodebuild finds the Apple Development identity without a GUI login session or an
-# interactive prompt. Optional HITL_SIGN_TEAM pins DEVELOPMENT_TEAM for automatic
-# signing on a multi-team account. All three are unset for local GUI dev, where this
-# whole preamble is a no-op and xcodebuild uses the interactive login keychain.
-# NOTE: _fill() does literal-token replace (not str.format), so shell `${VAR}` here
-# is safe — only the exact `{scheme}`/`{configuration}` placeholders are substituted.
 # Quit an app on a device (the end of a HITL run). devicectl terminates by pid
 # only, so find the app's install location and kill the processes running from it.
 # An app that is installed but not running, or not installed, is already "quit".
@@ -249,6 +234,21 @@ for pid in pids:
 print(f"[device-terminate] {app}: quit {len(pids)} process(es)")
 """
 
+# Device build (a real iPhone) — mirrors _IOS_BUILD_SH but targets the iphoneos
+# SDK and writes to a fixed -derivedDataPath so `device-install` can find the
+# signed .app. `generic/platform=iOS` builds WITHOUT the device attached (only
+# install + launch need it), which keeps this robust over a flaky Wi-Fi link;
+# `-allowProvisioningUpdates` lets automatic signing register/refresh the
+# provisioning profile — the same signing `cap run` already set up over USB.
+# Headless signing (bench): when a reservation injects a DEDICATED signing keychain
+# (HITL_SIGN_KEYCHAIN = its path, HITL_SIGN_KEYCHAIN_PASS = its own password — never
+# the user's login password), unlock it and put it on the user search list so
+# xcodebuild finds the Apple Development identity without a GUI login session or an
+# interactive prompt. Optional HITL_SIGN_TEAM pins DEVELOPMENT_TEAM for automatic
+# signing on a multi-team account. All three are unset for local GUI dev, where this
+# whole preamble is a no-op and xcodebuild uses the interactive login keychain.
+# NOTE: _fill() does literal-token replace (not str.format), so shell `${VAR}` here
+# is safe — only the exact `{scheme}`/`{configuration}` placeholders are substituted.
 _DEVICE_BUILD_SH = (
     "set -e; "
     'if [ -n "$HITL_SIGN_KEYCHAIN" ] && [ -n "$HITL_SIGN_KEYCHAIN_PASS" ]; then '
