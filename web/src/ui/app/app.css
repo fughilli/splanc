@@ -598,9 +598,31 @@ body.is-locked {
 }
 .map-row {
   cursor: pointer;
+  padding-inline-end: var(--sp-2);
 }
 .map-row:active {
   background: var(--surface-2);
+}
+.map-row:has(> .library-card-more:active) {
+  background: var(--surface);
+}
+.screen--devices-lib .device-btns:has(> .library-card-more) {
+  margin-inline-end: calc(var(--sp-2) - var(--sp-3));
+}
+.shell .library-card-more.k-iconbtn {
+  flex: 0 0 auto;
+  width: 2.75rem;
+  height: 2.75rem;
+  justify-content: flex-end;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.shell .library-card-more.k-iconbtn:hover {
+  background: transparent;
+}
+.shell .library-card-more.k-iconbtn svg {
+  width: var(--shell-icon-size);
+  height: var(--shell-icon-size);
 }
 .map-thumb {
   width: 56px;
@@ -634,6 +656,9 @@ body.is-locked {
   flex: 1;
   min-width: 0;
 }
+.map-info--with-date {
+  container-type: inline-size;
+}
 .map-name {
   font-weight: 600;
   white-space: nowrap;
@@ -646,6 +671,17 @@ body.is-locked {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Keep room for the date when the card is narrow. Details stay in its tooltip. */
+@container (max-width: 11rem) {
+  .map-row .map-card-meta--dated .map-card-meta-detail {
+    display: none;
+  }
+}
+@container (max-width: 16rem) {
+  .devmap .map-card-meta--dated .map-card-meta-detail {
+    display: none;
+  }
 }
 .map-rowtags {
   color: var(--accent);

@@ -71,6 +71,7 @@ import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
 import { librarySearchBar } from "./librarySearch";
+import { libraryCardMore } from "./libraryCard";
 
 let openHandle: { close: () => void } | null = null;
 
@@ -589,7 +590,7 @@ function deviceRow(
   // The 3-dots menu opens the device config (rename, folder, color correction,
   // and Forget). Delete lives in there rather than as a top-level trash button,
   // so it isn't a one-tap action next to Connect.
-  btns.append(IconButton("more", { title: "Options", onClick: () => openDeviceDetail(dev, actions) }));
+  btns.append(libraryCardMore(() => openDeviceDetail(dev, actions), "Options"));
 
   row.append(dot, info, btns);
 

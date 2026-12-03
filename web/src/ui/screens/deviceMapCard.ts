@@ -26,6 +26,7 @@ import { appState } from "../app/state";
 import { Button, icon, toast } from "../kit";
 import type { Router } from "../app/router";
 import { loadCreds } from "./bridgeLive";
+import { formatMapCardDate, renderMapCardMeta, type MapCardMeta } from "./libraryCard";
 
 /** mapStore as the service's library. */
 const library: DeviceMapLibrary = {
@@ -75,11 +76,12 @@ export function deviceMapTitle(info: Pick<DeviceMapInfo, "deviceName">): string 
   return `${info.deviceName}'s map`;
 }
 
-/** The card's meta line: LED count and mapping coverage, or size before coverage is available. */
-export function deviceMapMeta(info: DeviceMapInfo): string {
-  const leds = `${info.ledCount} LEDs`;
-  if (info.mapped === undefined) return `${leds} · ${Math.max(1, Math.round(info.totalLen / 1024))} KB`;
-  return `${leds} · ${info.interpolated ? `${info.interpolated} interpolated` : "all mapped"}`;
+/** The card's meta line shows when the map was created and its coverage or size. */
+export function deviceMapMeta(info: DeviceMapInfo): MapCardMeta {
+  const detail = info.mapped === undefined
+    ? `${Math.max(1, Math.round(info.totalLen / 1024))} KB`
+    : info.interpolated ? `${info.interpolated} interpolated` : "all mapped";
+  return { ledCount: info.ledCount, detail, date: formatMapCardDate(info.createdAt, true) };
 }
 
 /** Pull + save the device's map (when needed), then open Calibrate IMU on it. */
@@ -216,6 +218,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     thumb.className = "map-thumb devmap-thumb";
     const info = document.createElement("div");
     info.className = "map-info";
+    if (s.kind === "saved" || s.kind === "unsaved") info.classList.add("map-info--with-date");
     const name = document.createElement("div");
     name.className = "map-name";
     const meta = document.createElement("div");
@@ -252,7 +255,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
       case "saved":
         name.textContent = sampleMapCardTitle(s.info.mapId, s.local.name);
         if (name.textContent !== s.local.name) name.title = s.local.name;
-        meta.textContent = deviceMapMeta(s.info);
+        renderMapCardMeta(meta, deviceMapMeta(s.info));
         info.append(badge("Saved on this phone", "ok"));
         if (s.local.thumbnail) setThumb(thumb, s.local.thumbnail);
         actions.append(
@@ -261,7 +264,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         break;
       case "unsaved":
         name.textContent = deviceMapTitle(s.info);
-        meta.textContent = deviceMapMeta(s.info);
+        renderMapCardMeta(meta, deviceMapMeta(s.info));
         info.append(badge("Not on this phone", "warn"));
         if (s.bundle) void thumbFromBundle(thumb, s.bundle);
         actions.append(

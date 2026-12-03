@@ -58,28 +58,6 @@ const CSS = `
 }
 
 /* -- effect rows -- */
-.screen--effects-lib .map-row {
-  /* The dots sit inside the SVG's view box, so use a smaller inset on their side. */
-  padding-inline-end: var(--sp-2);
-}
-.screen--effects-lib .map-row:has(> .fxhome-row-more:active) {
-  background: var(--surface);
-}
-.fxhome-row-more.k-iconbtn {
-  flex: 0 0 auto;
-  width: 2.75rem;
-  height: 2.75rem;
-  justify-content: flex-end;
-  -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
-}
-.fxhome-row-more.k-iconbtn:hover {
-  background: transparent;
-}
-.fxhome-row-more.k-iconbtn svg {
-  width: var(--shell-icon-size);
-  height: var(--shell-icon-size);
-}
 /* User-authored names can take a second line in narrow cells. */
 .screen--effects-lib .map-row:not(.fxhome-row--builtin) .map-name {
   white-space: normal;

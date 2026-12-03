@@ -11,7 +11,7 @@
  * to a flat list. The toolbar's "+" creates a new effect.
  */
 
-import { ActionGrid, Button, Chip, EmptyState, IconButton, Sheet, confirmDialog, toast, icon } from "../kit";
+import { ActionGrid, Button, Chip, EmptyState, Sheet, confirmDialog, toast, icon } from "../kit";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore } from "../../store/deviceStore";
@@ -28,6 +28,7 @@ import { openEffectTune } from "./effectTune";
 import { openDeviceSheet } from "./deviceSheet";
 import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
+import { libraryCardMore } from "./libraryCard";
 import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
 import type { AddAction } from "../app/shell";
@@ -278,11 +279,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       info.append(tags);
     }
 
-    const more = IconButton("more", { title: "More", className: "fxhome-row-more" });
-    more.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      openContextSheet(e);
-    });
+    const more = libraryCardMore(() => openContextSheet(e));
 
     r.append(thumb, info, more);
     return r;

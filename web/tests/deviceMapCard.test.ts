@@ -200,7 +200,11 @@ test("a small map not on this phone: unsaved, pulled once for counts, cached acr
   assert.equal(st.info.mapped, 37);
   assert.equal(st.info.interpolated, 3);
   assert.equal(st.info.totalLen, bytes.length);
-  assert.equal(deviceMapMeta(st.info), "40 LEDs · 3 interpolated");
+  assert.deepEqual(deviceMapMeta(st.info), {
+    ledCount: 40,
+    detail: "3 interpolated",
+    date: new Date("2026-10-02T09:30:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }),
+  });
   const afterFirst = p.count("get_stored_map");
 
   const again = await drive(svc.probe(appState.client));

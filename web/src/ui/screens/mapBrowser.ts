@@ -4,7 +4,7 @@
  * NEW screen (no equivalent in main.ts).
  */
 
-import { ActionGrid, Button, Chip, EmptyState, IconButton, Sheet, confirmDialog, toast, icon } from "../kit";
+import { ActionGrid, Button, Chip, EmptyState, Sheet, confirmDialog, toast, icon } from "../kit";
 import { mapStore, renderThumbnail, isThumbnailStale, type StoredMapSummary } from "../../store/mapStore";
 import { sampleMapCardTitle } from "../../store/sampleNames";
 import {
@@ -19,6 +19,7 @@ import { setTabMenuItems } from "../app/tabMenu";
 import { prefs } from "../../store/prefs";
 import { saveFile } from "../saveFile";
 import { librarySearch } from "./librarySearch";
+import { formatMapCardDate, libraryCardMore, renderMapCardMeta } from "./libraryCard";
 import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
 import type { AddAction } from "../app/shell";
@@ -282,7 +283,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     if (isThumbnailStale(m)) void lazyThumb(m.id, thumb);
 
     const info = document.createElement("div");
-    info.className = "map-info";
+    info.className = "map-info map-info--with-date";
     const name = document.createElement("div");
     name.className = "map-name";
     name.textContent = sampleMapCardTitle(m.deviceMapId, m.name);
@@ -290,7 +291,11 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     const meta = document.createElement("div");
     meta.className = "map-meta metric";
     const rms = Number(m.rmsReprojPx.toFixed(1));
-    meta.textContent = `${m.ledCount} LEDs · rms ${rms}px`;
+    renderMapCardMeta(meta, {
+      ledCount: m.ledCount,
+      detail: `rms ${rms}px`,
+      date: formatMapCardDate(m.updatedAt),
+    });
     info.append(name, meta);
     if (m.tags.length > 0) {
       const tags = document.createElement("div");
@@ -299,14 +304,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
       info.append(tags);
     }
 
-    const more = IconButton("more", {
-      title: "More",
-      onClick: () => {},
-    });
-    more.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openContextSheet(m);
-    });
+    const more = libraryCardMore(() => openContextSheet(m));
 
     r.append(thumb, info, more);
     return r;
