@@ -447,13 +447,6 @@ body.is-locked {
 }
 
 /* --- startup splash (src/ui/app/splash.ts) --- */
-@font-face {
-  font-family: "Bangers";
-  font-style: normal;
-  font-weight: 400;
-  font-display: block;
-  src: url("/fonts/bangers-latin-400.woff2") format("woff2");
-}
 .splash {
   --splash-background: #0e0e12;
   --splash-accent: #5b7cfa;
