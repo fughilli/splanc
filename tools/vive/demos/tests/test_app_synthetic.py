@@ -142,7 +142,12 @@ class AppSynthetic(unittest.TestCase):
         self.post("/api/mode", {"mode": "mount"})
         time.sleep(1.5)  # the simulated tracker moves onto the fixture
         self.post("/api/mount_record")
-        s = self.wait(lambda s: s["mode"] == "live" and s["mount"] is not None, 60, "mount record")
+        # T_WF too: it comes with the first live pose after the mount, later on a slow runner.
+        s = self.wait(
+            lambda s: s["mode"] == "live" and s["mount"] is not None and s["T_WF"] is not None,
+            60,
+            "mount record",
+        )
         self.assertTrue(os.path.exists(os.path.join(HERE, "mounts", "synthetic-test.json")))
         # A plane through the fixture's centre, tilted; the simulated fixture lights what the preview predicts.
         T_WF = np.array(s["T_WF"])
@@ -150,12 +155,22 @@ class AppSynthetic(unittest.TestCase):
         n = np.array([0.2, -0.3, 1.0])
         self.post("/api/params", {"width": 0.006, "halo": 0.02, "glow": [1, 0.4, 0.1]})
         self.post("/api/plane", {"n": n.tolist(), "d": float(n @ centre)})
-        time.sleep(0.5)
-        s = self.get("/state")
         p = np.array(self.get("/map")["p"])
-        nF, dF = np.array(s["plane"]["n_F"]), s["plane"]["d_F"]
-        preview = set(np.nonzero(np.abs(p @ nF - dF) < s["plane"]["width"])[0].tolist())
-        fixture = set(s["fake"]["lit"])
+
+        def plane_sets(s):
+            nF, dF = np.array(s["plane"]["n_F"]), s["plane"]["d_F"]
+            preview = set(np.nonzero(np.abs(p @ nF - dF) < s["plane"]["width"])[0].tolist())
+            return preview, set(s["fake"]["lit"])
+
+        # The simulated fixture lights from the streamed plane a frame or more later.
+        s = self.wait(
+            lambda s: s["plane"]["n_F"] is not None
+            and "/plane" in s["osc"]["values"]
+            and len(plane_sets(s)[0] ^ plane_sets(s)[1]) <= max(4, len(plane_sets(s)[0]) // 4),
+            20,
+            "the fixture lit the plane",
+        )
+        preview, fixture = plane_sets(s)
         print("live: preview lit %d, simulated fixture lit %d" % (len(preview), len(fixture)))
         self.assertGreater(len(preview), 5)
         # The fixture has the plane from <= 1/120 s earlier while the fixture is moving; allow a few at the edge.
@@ -171,15 +186,20 @@ class AppSynthetic(unittest.TestCase):
         r = 0.6 * np.linalg.norm(p - p.mean(0), axis=1).max()
         self.post("/api/sphere", {"c": centre.tolist(), "r": r})
         self.post("/api/shape", {"shape": "sphere"})
-        time.sleep(0.5)
-        s = self.get("/state")
-        cF, rF = np.array(s["sphere"]["c_F"]), s["sphere"]["r_F"]
-        preview = set(
-            np.nonzero(np.abs(np.linalg.norm(p - cF, axis=1) - rF) < s["plane"]["width"])[
-                0
-            ].tolist()
+
+        def sphere_sets(s):
+            cF, rF = np.array(s["sphere"]["c_F"]), s["sphere"]["r_F"]
+            d = np.abs(np.linalg.norm(p - cF, axis=1) - rF)
+            return set(np.nonzero(d < s["plane"]["width"])[0].tolist()), set(s["fake"]["lit"])
+
+        s = self.wait(
+            lambda s: s["sphere"]["c_F"] is not None
+            and "/sphere" in s["osc"]["values"]
+            and len(sphere_sets(s)[0] ^ sphere_sets(s)[1]) <= max(4, len(sphere_sets(s)[0]) // 4),
+            20,
+            "the fixture lit the sphere",
         )
-        fixture = set(s["fake"]["lit"])
+        preview, fixture = sphere_sets(s)
         print(
             "live sphere: preview lit %d, simulated fixture lit %d" % (len(preview), len(fixture))
         )
