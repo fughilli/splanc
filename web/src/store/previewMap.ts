@@ -10,6 +10,8 @@
  * `device` records the library id of each fixture's own map as it is learned.
  */
 
+import { mapStore } from "./mapStore";
+
 const KEY = "fxedit.previewMap.v1";
 /** The editor's menu value for the connected fixture's map when it isn't saved. */
 export const DEVICE_MAP = "__device__";
@@ -76,4 +78,15 @@ export function initialPreviewMap(
   const own = deviceMap(deviceId);
   if (own && available.has(own)) return own;
   return fallback;
+}
+
+/** Load a scene's map by its stable id, including bundled examples. */
+export async function loadSceneLayout(mapId: string) {
+  const saved = await mapStore.findByMapId(mapId)
+    .then((summary) => summary ? mapStore.get(summary.id) : undefined)
+    .catch(() => undefined);
+  if (saved?.map.leds.length) return saved;
+  if (!mapId.startsWith("sample-")) return undefined;
+  const { SHOWCASE_SAMPLES } = await import("./showcaseData");
+  return SHOWCASE_SAMPLES.find((sample) => sample.map.mapId === mapId);
 }

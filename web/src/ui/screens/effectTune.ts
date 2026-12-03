@@ -33,6 +33,12 @@ export function setTuneCompiler(fn: Compile): void {
   compileFx = fn;
 }
 
+export function compileEffectForPlayback(source: string): Promise<FxCompiled> {
+  return compileFx
+    ? compileFx(source)
+    : Promise.resolve({ ok: false, bytecode: new Uint8Array(), uniforms: [], diagnostics: [] });
+}
+
 function msg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -185,10 +191,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
 
   let compiled: Promise<FxCompiled> | null = null;
   const compile = (): Promise<FxCompiled> => {
-    compiled ??= compileFx
-      ? compileFx(e.source)
-      : Promise.resolve({ ok: false, bytecode: new Uint8Array(), uniforms: [], diagnostics: [] });
-    return compiled;
+    return (compiled ??= compileEffectForPlayback(e.source));
   };
 
   let played = false;
@@ -197,6 +200,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
   async function play(): Promise<void> {
     const c = appState.client;
     if (disposed || playing || !c?.isConnected) return;
+    const devId = deviceStore.activeId();
     playing = true;
     actionSlot.replaceChildren();
     setStatus("connecting", `Starting on ${fixtureName()}…`);
@@ -209,14 +213,15 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
       }
       panel.setManifest(r.uniforms);
       await withDeviceLock(async () => {
-        if (!disposed && appState.client === c) await c.submitEffect(e.id, r.bytecode, true);
+        if (disposed || appState.client !== c || !c.isConnected) return;
+        await c.submitEffect(e.id, r.bytecode, true);
+        if (appState.client !== c || !c.isConnected) return;
+        const values = panel.values();
+        if (values.length > 0) c.setUniforms(values);
+        deviceEffects.markSent(devId, e.id);
+        nowPlaying.set(devId, e.id);
       });
-      if (disposed || appState.client !== c) return;
-      const values = panel.values();
-      if (values.length > 0) c.setUniforms(values);
-      const devId = deviceStore.activeId();
-      deviceEffects.markSent(devId, e.id);
-      nowPlaying.set(devId, e.id);
+      if (disposed || appState.client !== c || !c.isConnected) return;
       played = true;
       adjust.hidden = false;
       // Whole-mesh control (mesh M6): every member switched with it.

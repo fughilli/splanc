@@ -81,6 +81,9 @@ export class MapView {
    * current orbit pose (rather than the conservative 3D bounding sphere) so the
    * fixture fills the frame. Used for thumbnails; see useThumbnailFraming(). */
   fitTight = false;
+  /** Per-view detail for dense LED layouts. */
+  ledPointScale = 1;
+  showLedGlow = true;
 
   // Extracted topology overlay: the segment polylines drawn over the LEDs, for
   // live preview while tuning the extraction (topology/extract.ts).
@@ -262,8 +265,8 @@ export class MapView {
   }
 
   /** Render once for externally driven effects and static reduced-motion scenes. */
-  renderFrame(): void {
-    this.resizeToDisplay();
+  renderFrame(width?: number, height?: number): void {
+    this.resizeToDisplay(width, height);
     this.draw();
   }
 
@@ -285,11 +288,9 @@ export class MapView {
 
   /** Match the canvas backing store to its CSS display size × devicePixelRatio.
    * Draw code works in CSS px (the context is scaled by dpr in `draw`). */
-  private resizeToDisplay(): void {
+  private resizeToDisplay(cssW = this.canvas.clientWidth, cssH = this.canvas.clientHeight): void {
     this.resizePending = false;
     const c = this.canvas;
-    const cssW = c.clientWidth;
-    const cssH = c.clientHeight;
     if (cssW === 0 || cssH === 0) return; // not laid out yet
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5); // cap for fill-rate
     this.dpr = dpr;
@@ -420,8 +421,8 @@ export class MapView {
     const rs = renderSettings();
     const showGrid = this.showGrid;
     const showTriad = this.showTriad;
-    const ledScale = rs.ledSize;
-    const glow = rs.glow;
+    const ledScale = rs.ledSize * this.ledPointScale;
+    const glow = this.showLedGlow ? rs.glow : 0;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = rs.viewBg;
     ctx.fillRect(0, 0, w, h);
