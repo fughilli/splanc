@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 
+from connect_scenarios import DEVICE_DETAILS
 from layout_guard import Scenario
 
 LAMPS = [
@@ -107,14 +108,10 @@ SCENARIOS += [
         "#/maps",
         search="?demo=device,meshtopo",
         steps=[
-            ("wait_for", ".tab[data-tab=device]", 15000),
-            ("click", ".tab[data-tab=device]"),
-            ("wait_for", ".k-sheet button[title=Options]", 15000),
-            ("click", ".k-sheet button[title=Options]"),
+            *DEVICE_DETAILS,
             ("wait_for", 'button:has-text("Show the mesh map")', 15000),
         ],
-        # The detail sheet only (the device list sheet stays open under it).
-        root=".k-sheet:has(.mesh-section)",
+        root=".device-detail",
         expect='button:has-text("Show the mesh map")',
     ),
 ]
