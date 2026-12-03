@@ -57,8 +57,30 @@ const CSS = `
   .fxhome-card .k-btn { align-self: flex-start; min-width: 14rem; }
 }
 
-/* Effect rows: names wrap to two lines instead of clipping to "Agentic c…"
- * in a narrow desktop grid cell; a one-line description for built-ins. */
+/* -- effect rows -- */
+.screen--effects-lib .map-row {
+  /* The dots sit inside the SVG's view box, so use a smaller inset on their side. */
+  padding-inline-end: var(--sp-2);
+}
+.screen--effects-lib .map-row:has(> .fxhome-row-more:active) {
+  background: var(--surface);
+}
+.fxhome-row-more.k-iconbtn {
+  flex: 0 0 auto;
+  width: 2.75rem;
+  height: 2.75rem;
+  justify-content: flex-end;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.fxhome-row-more.k-iconbtn:hover {
+  background: transparent;
+}
+.fxhome-row-more.k-iconbtn svg {
+  width: var(--shell-icon-size);
+  height: var(--shell-icon-size);
+}
+/* Wrap names in narrow cells, with a short description for built-ins. */
 .screen--effects-lib .map-name {
   white-space: normal;
   display: -webkit-box;

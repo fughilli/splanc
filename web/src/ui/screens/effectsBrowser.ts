@@ -217,6 +217,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     const open = (): void => openEffectTune(router, e);
     r.addEventListener("click", open);
     r.addEventListener("keydown", (ev) => {
+      if (ev.target !== r) return;
       if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();
         open();
@@ -274,7 +275,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       info.append(tags);
     }
 
-    const more = IconButton("more", { title: "More" });
+    const more = IconButton("more", { title: "More", className: "fxhome-row-more" });
     more.addEventListener("click", (ev) => {
       ev.stopPropagation();
       openContextSheet(e);
