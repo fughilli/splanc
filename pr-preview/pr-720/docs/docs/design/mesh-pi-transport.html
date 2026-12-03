@@ -631,9 +631,18 @@ fixtures (the firmware’s <code class="docutils literal notranslate"><span clas
 over real localhost UDP. The host finds the mesh, is listed pending and is admitted. It
 then gets control through either fixture (from <code class="docutils literal notranslate"><span class="pre">b</span></code> it goes over the air to <code class="docutils literal notranslate"><span class="pre">a</span></code>, then over
 IP), a 1.5 KB shared effect at its show-clock time, and the show epoch. A stranger’s frames
-get nothing in. On hardware, <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_host_member</span></code> runs one C6 gateway on a
-rig and <code class="docutils literal notranslate"><span class="pre">pimesh</span> <span class="pre">serve</span> <span class="pre">--gateway</span></code> (the same member code) in the reservation container as
-the Mac.</p>
+get nothing in. <code class="docutils literal notranslate"><span class="pre">//pi/player_rs:host_mesh_firmware_test</span></code> runs the same path with the
+host’s fixture being <code class="docutils literal notranslate"><span class="pre">--engine</span> <span class="pre">firmware</span></code>’s effects layer: the effect lights at its frame and
+not before, and relayed brightness changes the output. On hardware,
+<code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_host_member</span></code> runs one C6 gateway on a rig, with a static aarch64
+<code class="docutils literal notranslate"><span class="pre">player_host</span> <span class="pre">--engine</span> <span class="pre">firmware</span> <span class="pre">--mesh-gateway</span> <span class="pre">&lt;DUT&gt;</span></code> in the reservation container as the
+Mac. The engine’s state is checked over the player’s own wss. <code class="docutils literal notranslate"><span class="pre">--host</span> <span class="pre">pimesh</span></code> runs
+<code class="docutils literal notranslate"><span class="pre">pimesh</span> <span class="pre">serve</span> <span class="pre">--gateway</span></code> instead (the same member, with a logging fixture).</p>
+<p>Either engine is the member’s fixture through the wss socket’s own seam
+(<code class="docutils literal notranslate"><span class="pre">server::FrameHandler</span></code>). Control goes through <code class="docutils literal notranslate"><span class="pre">handle</span></code>, and the show epoch goes in as a
+<code class="docutils literal notranslate"><span class="pre">set_time_base</span></code> frame. A shared effect is queued on <code class="docutils literal notranslate"><span class="pre">server::SCHEDULE</span></code>, and the render loop
+drains it at the frame boundary: <code class="docutils literal notranslate"><span class="pre">apply_due</span></code> for the session core, <code class="docutils literal notranslate"><span class="pre">apply_due_on</span></code> for the
+firmware engine.</p>
 </section>
 </section>
 <section id="category-4-public-action-checked-in-source">

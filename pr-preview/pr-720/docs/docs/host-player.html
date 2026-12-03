@@ -383,6 +383,24 @@ bazel-bin/pi/player_rs/player_host<span class="w"> </span>--output<span class="w
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--output-latency-ms</span> <span class="pre">MS</span></code></p></td>
 <td><p>Render effects MS milliseconds ahead of the shared time base, to cancel the network and controller latency to the LEDs. Default 0. See <a class="reference internal" href="#shared-time-and-output-latency">Shared time and output latency</a>.</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--engine</span> <span class="pre">host|firmware</span></code></p></td>
+<td><p>The effects layer. <code class="docutils literal notranslate"><span class="pre">host</span></code> (<code class="docutils literal notranslate"><span class="pre">fx.rs</span></code>) is the default. <code class="docutils literal notranslate"><span class="pre">firmware</span></code> runs the device’s own effects layer; it is the default with <code class="docutils literal notranslate"><span class="pre">--artnet-layout</span></code>. See <a class="reference internal" href="#voxel-cubes-over-art-net-the-firmware-engine">Voxel cubes over Art-Net</a>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--artnet-layout</span> <span class="pre">FILE</span></code></p></td>
+<td><p>An Art-Net output laid out by a voxel-cube layout file. <code class="docutils literal notranslate"><span class="pre">--output</span> <span class="pre">artnet</span></code> (no <code class="docutils literal notranslate"><span class="pre">://</span></code>) marks where it sits among other outputs.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--artnet-bind</span> <span class="pre">IP</span></code></p></td>
+<td><p>Send the layout’s Art-Net from this local address (the interface on the controllers’ network).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--fx-fps</span> <span class="pre">F</span></code></p></td>
+<td><p>The same as <code class="docutils literal notranslate"><span class="pre">--fps</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--voxel-pitch-m</span> <span class="pre">M</span></code></p></td>
+<td><p>Voxel spacing for the map seeded from the layout. Default 0.05.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--no-mdns</span></code></p></td>
+<td><p>Don’t advertise <code class="docutils literal notranslate"><span class="pre">_splanc._tcp</span></code> (firmware engine on macOS).</p></td>
+</tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--mesh-gateway</span> <span class="pre">G</span></code></p></td>
 <td><p>Join the lamps’ mesh through a meshed fixture on this LAN: <code class="docutils literal notranslate"><span class="pre">auto</span></code> (any one), or <code class="docutils literal notranslate"><span class="pre">HOST[:PORT]</span></code> (port 47811). See <a class="reference internal" href="#mesh-joining-the-lamps-through-a-gateway">Mesh</a>.</p></td>
 </tr>
@@ -538,8 +556,17 @@ drawn as a fixture, with the welcome MAC it shows over wss.</p></li>
 Shared effects switch at their show-clock time, and its time base follows the mesh’s
 show epoch.</p></li>
 </ol>
-<p>Its mesh key and state live in <code class="docutils literal notranslate"><span class="pre">--mesh-state-dir</span></code> (default <code class="docutils literal notranslate"><span class="pre">&lt;state-dir&gt;/mesh</span></code>). Keep that
-directory to stay admitted across restarts. With <code class="docutils literal notranslate"><span class="pre">auto</span></code>, the player uses the first lamp
+<p>It works with either engine. With <code class="docutils literal notranslate"><span class="pre">--engine</span> <span class="pre">firmware</span></code> (the voxel cube), relayed control
+and shared effects go into the firmware’s own effects layer. A shared effect is applied at
+the frame boundary of its show-clock time. The mesh MAC is the TLS identity’s device id,
+the same one the app sees.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>player_host<span class="w"> </span>--output<span class="w"> </span>artnet<span class="w"> </span>--artnet-layout<span class="w"> </span>&lt;dir&gt;/artnet_cube.tsv<span class="w"> </span>--artnet-bind<span class="w"> </span><span class="m">2</span>.0.99.189<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--fx-fps<span class="w"> </span><span class="m">83</span><span class="w"> </span>--mesh-gateway<span class="w"> </span>auto
+</pre></div>
+</div>
+<p>Its mesh key and state live in <code class="docutils literal notranslate"><span class="pre">--mesh-state-dir</span></code>. The default is <code class="docutils literal notranslate"><span class="pre">&lt;state-dir&gt;/mesh</span></code>:
+<code class="docutils literal notranslate"><span class="pre">~/.splanc-player/mesh</span></code> with the firmware engine. Keep that directory to stay admitted
+across restarts. With <code class="docutils literal notranslate"><span class="pre">auto</span></code>, the player uses the first lamp
 that answers, and looks for another one if that lamp is silent for 15 s.</p>
 <p>The lamp needs firmware with the IP leg (this change, or later). Nothing needs to be set on
 it: the leg is on by default, accepts at most 2 hosts, and lets in only frames of its own
@@ -571,6 +598,47 @@ offer them:</p>
 </ul>
 <p>Uniform values are not saved. After a restart the effect starts from its
 manifest defaults.</p>
+</section>
+<section id="voxel-cubes-over-art-net-the-firmware-engine">
+<h2>Voxel cubes over Art-Net (the firmware engine)<a class="headerlink" href="#voxel-cubes-over-art-net-the-firmware-engine" title="Link to this heading">¶</a></h2>
+<p>A volumetric display (a 20×20×20 voxel cube fed by two GICO-6612PRO Art-Net
+controllers, each carrying half of its Z slices) runs on <code class="docutils literal notranslate"><span class="pre">player_host</span></code> with
+the layout output and the firmware engine:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>bazel<span class="w"> </span>build<span class="w"> </span>-c<span class="w"> </span>opt<span class="w"> </span>//pi/player_rs:player_host
+bazel-bin/pi/player_rs/player_host<span class="w"> </span>--output<span class="w"> </span>artnet<span class="w"> </span>--artnet-layout<span class="w"> </span>pi/player_rs/artnet_cube.tsv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--artnet-bind<span class="w"> </span><span class="m">2</span>.0.99.189<span class="w"> </span>--fx-fps<span class="w"> </span><span class="m">83</span>
+</pre></div>
+</div>
+<p><strong>The layout file</strong> (<code class="docutils literal notranslate"><span class="pre">pi/player_rs/artnet_cube.tsv</span></code>; format in
+<code class="docutils literal notranslate"><span class="pre">pi/player_rs/src/artnet_cube.rs</span></code>) has one row per controller: address, port,
+cube size, the cube’s offset in a world voxel grid, the Z slices it carries
+(<code class="docutils literal notranslate"><span class="pre">start:stop:step</span></code>) and the cube’s axis orientation (<code class="docutils literal notranslate"><span class="pre">Y,X,-Z</span></code>), plus an optional
+base universe. The player’s LEDs are the world grid, <code class="docutils literal notranslate"><span class="pre">i</span> <span class="pre">=</span> <span class="pre">(z·H</span> <span class="pre">+</span> <span class="pre">y)·W</span> <span class="pre">+</span> <span class="pre">x</span></code>.
+Each controller gets its slices as layers, row-major RGB, 170 pixels per
+ArtDmx universe (sequence 0) from its base universe, then an ArtSync. The bytes
+match the volumetric-display sender (<code class="docutils literal notranslate"><span class="pre">vd-prod</span></code>) and the earlier
+<code class="docutils literal notranslate"><span class="pre">player</span> <span class="pre">--output</span> <span class="pre">artnet</span></code> this replaces; <code class="docutils literal notranslate"><span class="pre">//pi/player_rs:artnet_cube_test</span></code> checks
+that against the old code, compiled in as a frozen oracle. If the <code class="docutils literal notranslate"><span class="pre">--artnet-bind</span></code>
+address is not up yet (at login), the bind is retried each frame.</p>
+<p><strong>The firmware engine</strong> (<code class="docutils literal notranslate"><span class="pre">--engine</span> <span class="pre">firmware</span></code>, <code class="docutils literal notranslate"><span class="pre">pi/player_rs/src/firmware_fx.rs</span></code>)
+links the device’s <code class="docutils literal notranslate"><span class="pre">firmware/player_app/ffi.rs</span></code> at a host capacity profile
+(64Ki LEDs, a 16 MiB FX arena and 1 MiB effects; <code class="docutils literal notranslate"><span class="pre">led_caps.bzl</span></code>) and drives it
+the way the device’s render loop does. Every client frame goes to it, so it
+serves what the device’s effects layer serves and <code class="docutils literal notranslate"><span class="pre">fx.rs</span></code> does not: both decks
+and crossfades, keypoints, textures, uniform commits, the stored-map dump,
+fixture poses, <code class="docutils literal notranslate"><span class="pre">apply_at</span></code> scheduling and the agent manifest
+(<code class="docutils literal notranslate"><span class="pre">/.well-known/splanc.json</span></code>). With a layout, the voxel map is seeded at start
+(<code class="docutils literal notranslate"><span class="pre">voxels-WxHxD-&lt;pitch&gt;mm-yup</span></code>, +Y up), so effects run with no capture. The
+loop-task services the device also runs (lamp power, kiosk, schedules, the wall
+clock, the effect store, the FX debugger, the live mailbox) are not driven on a
+host, and the welcome leaves them out (<code class="docutils literal notranslate"><span class="pre">lm_host_player</span></code> in <code class="docutils literal notranslate"><span class="pre">ffi.rs</span></code>).</p>
+<p>Its defaults follow the device: WSS on port 443 (<code class="docutils literal notranslate"><span class="pre">--serve-port</span></code> to change), the
+name <code class="docutils literal notranslate"><span class="pre">splanc-player</span></code>, and an <code class="docutils literal notranslate"><span class="pre">_splanc._tcp</span></code> mDNS advert through <code class="docutils literal notranslate"><span class="pre">dns-sd</span></code> on
+macOS. Its TLS identity (key, certificate and device id) persists in
+<code class="docutils literal notranslate"><span class="pre">--state-dir</span></code>, default <code class="docutils literal notranslate"><span class="pre">~/.splanc-player</span></code>, so the app’s trust survives
+restarts. Effects and the map are not persisted: the app or agent redeploys
+the effect after a restart. Every 5 s it logs the frame rate and the render
+and send times.</p>
 </section>
 <section id="virtual-led-wall-map-a-screen-from-the-phone-app">
 <h2>Virtual LED wall: map a screen from the phone app<a class="headerlink" href="#virtual-led-wall-map-a-screen-from-the-phone-app" title="Link to this heading">¶</a></h2>
@@ -628,6 +696,9 @@ frame is the one the player’s clock has due.</p>
 <section id="testing">
 <h2>Testing<a class="headerlink" href="#testing" title="Link to this heading">¶</a></h2>
 <ul class="simple">
+<li><p>Art-Net cube output: <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//pi/player_rs:artnet_cube_test</span></code> (byte-exact
+against the earlier sender, on packet lists and real UDP sockets). The
+firmware engine end to end: <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//pi/player_rs:firmware_fx_test</span></code>.</p></li>
 <li><p>Unit tests: <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//pi/player_rs:player_rs_test</span></code>. These cover the DDP and
 Art-Net packet formats, output specs and pixel layout, and the effects layer
 end to end with a real compiled shader (map, chunked upload, uniforms,
@@ -743,6 +814,7 @@ at login.</p></li>
 </li>
 <li><a class="reference internal" href="#mesh-joining-the-lamps-through-a-gateway">Mesh: joining the lamps through a gateway</a></li>
 <li><a class="reference internal" href="#what-is-supported">What is supported</a></li>
+<li><a class="reference internal" href="#voxel-cubes-over-art-net-the-firmware-engine">Voxel cubes over Art-Net (the firmware engine)</a></li>
 <li><a class="reference internal" href="#virtual-led-wall-map-a-screen-from-the-phone-app">Virtual LED wall: map a screen from the phone app</a></li>
 <li><a class="reference internal" href="#testing">Testing</a></li>
 <li><a class="reference internal" href="#handoff-where-this-stands-2026-11-11">Handoff: where this stands (2026-11-11)</a></li>

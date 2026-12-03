@@ -282,9 +282,19 @@ fixtures (the firmware's `WithIp` over `WifiP2p` on a simulated air) and the hos
 over real localhost UDP. The host finds the mesh, is listed pending and is admitted. It
 then gets control through either fixture (from `b` it goes over the air to `a`, then over
 IP), a 1.5 KB shared effect at its show-clock time, and the show epoch. A stranger's frames
-get nothing in. On hardware, `//pi/hitl/harness:mesh_host_member` runs one C6 gateway on a
-rig and `pimesh serve --gateway` (the same member code) in the reservation container as
-the Mac.
+get nothing in. `//pi/player_rs:host_mesh_firmware_test` runs the same path with the
+host's fixture being `--engine firmware`'s effects layer: the effect lights at its frame and
+not before, and relayed brightness changes the output. On hardware,
+`//pi/hitl/harness:mesh_host_member` runs one C6 gateway on a rig, with a static aarch64
+`player_host --engine firmware --mesh-gateway <DUT>` in the reservation container as the
+Mac. The engine's state is checked over the player's own wss. `--host pimesh` runs
+`pimesh serve --gateway` instead (the same member, with a logging fixture).
+
+Either engine is the member's fixture through the wss socket's own seam
+(`server::FrameHandler`). Control goes through `handle`, and the show epoch goes in as a
+`set_time_base` frame. A shared effect is queued on `server::SCHEDULE`, and the render loop
+drains it at the frame boundary: `apply_due` for the session core, `apply_due_on` for the
+firmware engine.
 
 ## 3. Category 4 (Public Action), checked in source
 
