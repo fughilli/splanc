@@ -126,14 +126,12 @@ export function openConnectionSheet(): void {
 export function DeviceBrowserScreen(): Screen & { search: HTMLElement } {
   const el = document.createElement("div");
   el.className = "screen screen--devices-lib";
-  const results = document.createElement("div");
   let list: DeviceListHandle | undefined;
-  el.appendChild(results);
   return {
     el,
     search: librarySearchBar("Search devices", (query) => list?.search(query)),
     onMount: () => {
-      list = mountDeviceList(results);
+      list = mountDeviceList(el);
       setTabMenuItems([{ label: "Flash a new device", icon: "chip", onClick: openFlashEntry }]);
     },
     onUnmount: () => {
@@ -369,7 +367,19 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
     return wrap;
   }
   if (devices.length === 0 && found.fresh.length === 0 && !actions.close) {
-    wrap.append(EmptyState({ icon: "device", title: "No devices yet" }));
+    wrap.className = "device-browser-list--empty";
+    const empty = document.createElement("section");
+    empty.className = "k-empty device-browser-empty";
+    const heading = document.createElement("h2");
+    heading.textContent = "No devices yet";
+    const hint = document.createElement("p");
+    hint.textContent = "Tap + to connect a fixture.";
+    if (discovery.reach() === "browser") {
+      hint.append(document.createElement("br"), "The Splanc app or a paired bridge can find fixtures automatically.");
+    }
+    empty.append(icon("device"), heading, hint);
+    wrap.append(empty);
+    return wrap;
   } else if (devices.length === 0 && found.fresh.length === 0) {
     const empty = document.createElement("div");
     empty.className = "device-empty";

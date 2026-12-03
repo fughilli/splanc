@@ -215,17 +215,20 @@ body.is-locked {
 .bottom-dock[hidden] {
   display: none;
 }
-.tab-bar {
+.tab-bar,
+.detail-dock {
   --tab-bar-padding: 2px;
   --tab-ease: cubic-bezier(0.3, 0, 0.2, 1);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.tab-bar {
   position: relative;
   isolation: isolate;
   display: flex;
   align-items: center;
   gap: var(--sp-1);
   padding: var(--tab-bar-padding);
-  background: var(--surface);
-  border: 1px solid var(--border);
   border-radius: 999px;
   pointer-events: auto;
 }
@@ -242,10 +245,12 @@ body.is-locked {
     width var(--motion-screen) var(--tab-ease),
     opacity var(--motion-micro) var(--tab-ease);
 }
-.tab-bar:has(> .tab--active) .tab-highlight {
+.tab-bar:has(> .tab--active) .tab-highlight,
+.detail-tools:has(> .k-actiontile--on) .tab-highlight {
   opacity: 1;
 }
-.tab {
+.tab,
+.detail-tools .k-actiontile {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -264,10 +269,12 @@ body.is-locked {
   cursor: pointer;
   transition: color var(--motion-screen) var(--tab-ease);
 }
-.tab--active {
+.tab--active,
+.detail-tools .k-actiontile--on {
   color: var(--accent);
 }
 .tab-icon,
+.detail-tools .k-actiontile svg,
 .bottom-dock .tab-add svg {
   width: 24px;
   height: 24px;
@@ -294,7 +301,8 @@ body.is-locked {
 }
 @media (prefers-reduced-motion: reduce) {
   .tab-highlight,
-  .tab {
+  .tab,
+  .detail-tools .k-actiontile {
     transition: none;
   }
 }
@@ -698,39 +706,47 @@ body.is-locked {
 }
 
 /* --- map detail --- */
-/* Wide layout: viewport (stage) beside the editor panels; narrow: they wrap to
-   a single column. align-items:start so a tall panel doesn't stretch the
-   viewport. */
-.detail-main {
+.app-bar-title:has(.detail-title) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.screen--detail {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--sp-3);
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  container-type: size;
+  padding-block: var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0px))
+    max(var(--sp-4), env(safe-area-inset-right, 0px));
 }
 .detail-stage {
   position: relative;
-  flex: 1 1 360px;
-  min-width: 0;
-}
-/* Editor panels (topology / transform) become the side column when open. */
-.detail-main > .detail-topo {
-  flex: 1 1 300px;
-  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
 }
 .detail-canvas {
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  /* MapView updates the backing size as the preview flexes. Its intrinsic
+     height must stay out of the layout calculation. */
+  flex: 1 1 0;
+  min-height: 0;
   border-radius: var(--r-card);
   background: #000;
 }
 .detail-meta {
   color: var(--text-dim);
   font-size: var(--f-caption);
-  margin: var(--sp-2) 0;
+  margin-block: var(--sp-2);
 }
-/* View toggles: small round buttons overlaid in the viewport's top-right
-   corner (no longer occupying scroll-column height). */
+.detail-meta:empty {
+  display: none;
+}
+/* View toggles sit over the canvas, leaving more room for the map. */
 .detail-viewtoggles {
   position: absolute;
   top: var(--sp-2);
@@ -739,13 +755,19 @@ body.is-locked {
   display: flex;
   gap: var(--sp-1);
 }
+@media (max-width: 26rem) {
+  .detail-viewtoggles {
+    top: var(--sp-6);
+  }
+}
 .viewtoggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 2.75rem;
+  height: 2.75rem;
   padding: 0;
+  touch-action: manipulation;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: rgba(10, 10, 14, 0.55);
@@ -772,103 +794,109 @@ body.is-locked {
   margin: 0 0 var(--sp-3);
   color: var(--text-dim);
 }
-.detail-actions {
-  margin-bottom: var(--sp-3);
-}
-
-/* Fit the 3D view + action tiles into the viewport (no scroll) while no editor
-   panel is open: the screen fills the outlet as a column and the canvas flexes
-   to take whatever height the tiles/meta leave. When a panel opens there's much
-   more content, so these rules drop out and the screen scrolls normally. */
-/* Map detail is a flex column. CLOSED: the 3D view flexes to fill and the whole
-   screen fits the viewport (no scroll). OPEN: the 3D view is frozen at its fill
-   height (JS sets an inline height) and the panel + tiles push the screen taller,
-   so the outlet scrolls — the 3D view keeps its size instead of shrinking. */
-.screen--detail {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.screen--detail:not(.detail--panel-open) {
-  height: 100%;
-}
-.screen--detail.detail--panel-open {
-  min-height: 100%;
-}
-.screen--detail .detail-main {
-  min-height: 0;
-  /* Column (not the base row): main holds only the stage now, so the stage's
-     flex governs its HEIGHT and its width just stretches. In a row flex, a
-     flex:0 0 auto stage shrink-wraps its width, which feeds back into the
-     canvas's intrinsic width (MapView rewrites it each frame) and explodes. */
-  flex-direction: column;
-  align-items: stretch;
-}
-.screen--detail:not(.detail--panel-open) .detail-main {
-  flex: 1 1 auto;
-}
-.screen--detail.detail--panel-open .detail-main {
-  flex: 0 0 auto; /* natural height = the frozen stage */
-}
-.screen--detail .detail-stage {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.screen--detail:not(.detail--panel-open) .detail-stage {
-  flex: 1 1 auto;
-}
-.screen--detail.detail--panel-open .detail-stage {
-  flex: 0 0 auto; /* holds the inline (frozen) height */
-}
-.screen--detail .detail-canvas {
-  /* basis 0 (not auto) so the canvas's own backing-store size — which MapView's
-     ResizeObserver rewrites each frame — can't feed back into the flex sizing
-     (that caused a ResizeObserver resize loop). */
-  flex: 1 1 0;
-  min-height: 140px;
-  aspect-ratio: auto;
-}
-.screen--detail .detail-actions {
+.detail-dock {
   flex: 0 0 auto;
-  /* Even spacing above (from the divider) and below (from the tab strip = the
-     screen's bottom padding). */
-  margin-top: var(--sp-4);
-  margin-bottom: 0;
+  align-self: center;
+  inline-size: fit-content;
+  max-inline-size: min(100%, 44rem);
+  margin-top: var(--sp-2);
+  border-radius: calc(var(--dock-control-size) / 2);
+  overflow: clip;
 }
-
-/* Collapsible editor-panel region between the 3D view and the tiles. A "split"
-   divider — a top border always, a bottom border once open — rolls apart as the
-   height animates; the two panels crossfade; tall content scrolls inside. */
-.detail-panelregion {
-  flex: 0 0 auto;
+@media (max-height: 30rem) {
+  .detail-meta {
+    margin-block: var(--sp-1);
+  }
+  .detail-dock {
+    margin-top: var(--sp-1);
+  }
+}
+.detail-toolrow {
+  --detail-fade-width: min(3.5rem, 22%);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.detail-toolrow:is([data-scroll-left], [data-scroll-right]) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--detail-fade-left, 0px),
+    black calc(100% - var(--detail-fade-right, 0px)),
+    transparent
+  );
+}
+.detail-toolrow[data-scroll-left] {
+  --detail-fade-left: var(--detail-fade-width);
+}
+.detail-toolrow[data-scroll-right] {
+  --detail-fade-right: var(--detail-fade-width);
+}
+.detail-tools {
   position: relative;
-  height: 0;
-  /* Clip while rolling; the region grows to the panel's full height (no internal
-     scroll) — the overall screen scrolls instead. */
-  overflow: hidden;
-  border-top: 1px solid var(--border);
-  transition: height var(--motion-screen) var(--ease);
+  isolation: isolate;
+  display: flex;
+  gap: var(--sp-1);
+  width: max-content;
+  padding: var(--tab-bar-padding);
 }
-.detail-panelregion--open {
-  border-bottom: 1px solid var(--border);
+.detail-tools .k-actiontile {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  touch-action: manipulation;
 }
-.detail-panelregion .detail-panel {
+@media (hover: hover) {
+  .detail-tools .k-actiontile:hover:not(.k-actiontile--on) {
+    color: var(--text);
+  }
+}
+
+/* The panel grows up from the tool row. Cap the animated height itself so
+   tall panels scroll internally and the preview always keeps part of the page. */
+.detail-panelregion {
+  --detail-panel-gap: var(--sp-3);
+  --detail-panel-height: var(--detail-panel-content-height, 0px);
+  position: relative;
+  height: min(var(--detail-panel-height), 55cqh, max(3.5rem, calc(100cqh - 12rem)));
+  overflow: clip;
+  transition: height var(--motion-screen) var(--tab-ease);
+}
+.detail-panelregion:has(.detail-panel--show) {
+  --detail-panel-height: calc(var(--detail-panel-content-height, 0px) + var(--detail-panel-gap));
+}
+.detail-panel {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  /* Flat inside the region (the region + its split divider are the container). */
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  inset: 0 0 var(--detail-panel-gap);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
   opacity: 0;
+  translate: 0 var(--sp-2);
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--motion-screen) var(--ease);
+  transition: opacity var(--motion-screen) var(--ease),
+    translate var(--motion-screen) var(--ease),
+    visibility 0s var(--motion-screen);
 }
-.detail-panelregion .detail-panel--show {
+.detail-panel--show {
   opacity: 1;
+  translate: none;
+  visibility: visible;
   pointer-events: auto;
+  transition-delay: 0s;
+}
+.detail-panel:focus-visible {
+  outline-offset: -2px;
+}
+.detail-panel-content {
+  padding: var(--sp-4);
+}
+@media (prefers-reduced-motion: reduce) {
+  .detail-panelregion,
+  .detail-panel {
+    transition: none;
+  }
 }
 .toggle-chip {
   background: var(--surface-2);
@@ -880,16 +908,16 @@ body.is-locked {
   font-size: var(--f-caption);
   cursor: pointer;
 }
+.screen--detail .detail-panel :is(.k-btn, .k-iconbtn, .toggle-chip) {
+  min-block-size: 2.75rem;
+}
+.screen--detail .detail-panel .k-iconbtn {
+  min-inline-size: 2.75rem;
+}
 .toggle-chip--on {
   background: var(--accent-quiet);
   color: var(--text);
   border-color: var(--accent);
-}
-.detail-topo {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-card);
-  padding: var(--sp-3);
 }
 .topo-head {
   font-weight: 600;
@@ -990,26 +1018,24 @@ body.is-locked {
   gap: var(--sp-2);
 }
 .xform-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  align-items: end;
   gap: var(--sp-2);
 }
 .xform-label {
   color: var(--text-dim);
   font-size: var(--f-caption);
-  width: 3.5rem;
-  flex: 0 0 auto;
+  padding-block-end: 0.65rem;
 }
 .xform-fields {
   display: flex;
   gap: var(--sp-2);
-  flex: 1 1 auto;
   min-width: 0;
 }
 .xform-field {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--sp-1);
   flex: 1 1 0;
   min-width: 0;
@@ -1021,6 +1047,7 @@ body.is-locked {
 .xform-field input {
   width: 100%;
   min-width: 0;
+  min-height: 2.75rem;
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
@@ -1029,10 +1056,17 @@ body.is-locked {
   font: inherit;
 }
 .xform-row .k-btn {
-  flex: 0 0 auto;
+  padding: var(--sp-1) 0.75rem;
+  font-size: var(--f-caption);
 }
 .xform-tools {
+  display: flex;
+  gap: var(--sp-1);
   margin-top: var(--sp-3);
+}
+.xform-tools .k-actiontile {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 /* --- effects --- */
@@ -3830,6 +3864,39 @@ input.device-name-input {
 }
 
 /* --- Devices tab --- */
+.screen--devices-lib:has(> .device-browser-list--empty),
+.device-browser-list--empty {
+  display: flex;
+  flex-direction: column;
+}
+.screen--devices-lib:has(> .device-browser-list--empty) {
+  min-block-size: 100%;
+}
+.device-browser-list--empty,
+.device-browser-empty {
+  flex: 1 0 auto;
+}
+.device-browser-empty {
+  gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-3);
+}
+.device-browser-empty > svg {
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  margin-block-end: var(--sp-1);
+  opacity: 0.7;
+}
+.device-browser-empty > h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--f-title);
+  font-weight: 600;
+}
+.device-browser-empty > p {
+  max-inline-size: 18rem;
+  margin: 0;
+  text-wrap: balance;
+}
 .device-browser-section + .device-browser-section {
   margin-top: var(--sp-4);
 }

@@ -4,7 +4,7 @@
  * dock on the main tabs. The router mounts screens into the shell's outlet.
  */
 
-import { IconButton, StatusPill, icon, type IconName, type PillHandle } from "../kit";
+import { IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
 import { openConnectionSheet } from "../screens/deviceSheet";
 import { installMenuItem, onInstallChange } from "./pwa";
 import { appState } from "./state";
@@ -51,7 +51,7 @@ export class Shell {
   private pill!: PillHandle;
   private bottomDock!: HTMLElement;
   private tabBar!: HTMLElement;
-  private tabHighlight!: HTMLElement;
+  private tabHighlight!: ReturnType<typeof TabHighlight>;
   private addButton!: HTMLButtonElement;
   private addAction: AddAction | undefined;
   private appBar!: HTMLElement;
@@ -277,11 +277,8 @@ export class Shell {
     this.tabBar = document.createElement("nav");
     this.tabBar.className = "tab-bar";
     this.tabBar.setAttribute("aria-label", "Main navigation");
-    this.tabHighlight = document.createElement("span");
-    this.tabHighlight.className = "tab-highlight";
-    this.tabHighlight.setAttribute("aria-hidden", "true");
-    this.tabHighlight.hidden = true;
-    this.tabBar.appendChild(this.tabHighlight);
+    this.tabHighlight = TabHighlight();
+    this.tabBar.appendChild(this.tabHighlight.el);
     for (const tab of TABS) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -345,12 +342,7 @@ export class Shell {
   }
 
   private positionTabHighlight(): void {
-    const tab = this.tabBar.querySelector<HTMLElement>(".tab--active");
-    const width = tab?.offsetWidth;
-    if (!tab || !width) return;
-    this.tabHighlight.style.transform = `translateX(${tab.offsetLeft}px)`;
-    this.tabHighlight.style.width = `${width}px`;
-    this.tabHighlight.hidden = false;
+    this.tabHighlight.position(this.tabBar.querySelector(".tab--active"));
   }
 
   private syncPill(): void {
