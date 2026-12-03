@@ -1561,6 +1561,16 @@ pub unsafe extern "C" fn lm_player_set_extra_feature(f: *const u8, len: usize) {
     player().set_extra_feature(s);
 }
 
+/// The device's OTA debug flag (docs/design/ota.md "Debug mode"), reported as the welcome
+/// feature "debug_mode". Call at boot and whenever it changes.
+///
+/// # Safety
+/// After `lm_player_init`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_player_set_debug_mode(on: bool) {
+    player().set_debug_mode(on);
+}
+
 /// The per-device TLS identity as the firmware last published it (lm_set_tls_info):
 /// "generating" | "ready" ("" = never published) + the cert pin.
 struct TlsIdentity {

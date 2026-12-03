@@ -44,6 +44,8 @@ void lm_player_set_build_info(const uint8_t *commit, size_t commit_len, bool dir
 // A run-time feature appended to welcome.features and the agent manifest (the flash:
 // "flash_<jedec>_suspend_on|off").
 void lm_player_set_extra_feature(const uint8_t *f, size_t len);
+// The OTA debug flag (docs/design/ota.md "Debug mode"): welcome feature "debug_mode".
+void lm_player_set_debug_mode(bool on);
 // Render the agent discovery manifest (GET /.well-known/splanc.json, schema
 // "splanc-agent/1") into out (cap bytes); returns its length, or -2 when it
 // doesn't fit. cert_sha256: the TLS certificate's SHA-256, lowercase hex.

@@ -146,6 +146,14 @@ void ns_mesh_conns(void *m, uint32_t ws, uint32_t ble) __attribute__((weak));
 int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) __attribute__((weak));
 void lm_mesh_push(uint32_t conn, uint8_t *frame, uint32_t len) __attribute__((weak));
 void lm_mesh_status_fill(uint32_t *fps, uint32_t *brightness, uint32_t *firmware) __attribute__((weak));
+// Debug mode (docs/design/ota.md "Debug mode"): the device's OTA debug flag. main.cpp (a C6
+// player: its NVS, which its loader reads) or relay_main.cpp (the P4's C6: the P4's flag,
+// over the link). set: from the admin's mesh_admin.debug_mode / the owner's mesh command
+// (mesh_gw.rs ns_mesh_take_debug). get: the status bit members broadcast.
+void lm_debug_mode_set(bool on) __attribute__((weak));
+bool lm_debug_mode_get() __attribute__((weak));
+uint32_t ns_mesh_take_debug(void *m) __attribute__((weak));
+void ns_mesh_set_debug(void *m, uint32_t on) __attribute__((weak));
 // The fixture's room pose for the mesh topology (the app's mesh map; later effects'
 // peer_pos), asked at the same 1 Hz point on loopTask: -1 = no pose source (nothing is
 // reported), 0 = unposed, 1 = posed: t[3] translation (m), q[4] rotation (x, y, z, w), the room
@@ -494,8 +502,14 @@ void service(bool assoc) {
   }
   // The status members broadcast (and the gateway lists), once a second.
   int64_t snow = esp_timer_get_time();
+  // Debug mode (docs/design/ota.md "Debug mode"): persist an admin's change, report the flag.
+  if (ns_mesh_take_debug) {
+    const uint32_t d = ns_mesh_take_debug(g_mesh);
+    if (d != 0 && lm_debug_mode_set) lm_debug_mode_set(d == 2);
+  }
   if (ns_mesh_status_due(g_mesh, snow)) {
     uint32_t fps = 0, bright = 0, fw = 0;
+    if (ns_mesh_set_debug && lm_debug_mode_get) ns_mesh_set_debug(g_mesh, lm_debug_mode_get() ? 1 : 0);
     if (lm_mesh_status_fill) lm_mesh_status_fill(&fps, &bright, &fw);
     ns_mesh_status(g_mesh, fps, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(), bright,
                    (uint32_t)(snow / 1000000), fw);

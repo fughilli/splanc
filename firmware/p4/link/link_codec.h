@@ -63,6 +63,10 @@ enum {
   LK_MQ_CANCEL = 2,
   // The persisted deck-A effect frame (/lfs/fx.pb). REPLY: its bytes (empty: none).
   LK_MQ_EFFECT_FILE = 3,
+  // Debug mode (docs/design/ota.md "Debug mode"): the admin's mesh command reached this
+  // fixture; the P4 (whose verifier it is) persists its OTA debug flag. Payload: op, on (0/1).
+  // REPLY: one byte, the P4's flag afterwards. Older P4 images answer empty.
+  LK_MQ_DEBUG = 4,
 };
 enum { LK_STAGE_HDR = 9, LK_STAGE_RESULT_LEN = 5 };
 
@@ -134,6 +138,9 @@ enum {
   // the BLE central, and wss sessions 1..3 (lk_unlock_bit).
   LK_ST_UNLOCKED_BLE = 1 << 1,
   LK_ST_UNLOCKED_WS1 = 1 << 2,
+  // (bits 2..4: wss sessions 1..3.) The P4's OTA debug flag is on (docs/design/ota.md
+  // "Debug mode"): the front end's mesh status reports it.
+  LK_ST_DEBUG = 1 << 15,
 };
 
 // The LK_ST_UNLOCKED_* bit of front-end session `session` (0: none, never unlocked).

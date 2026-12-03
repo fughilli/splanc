@@ -138,7 +138,8 @@ jobs:
         run: |
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             //firmware/player_app:esp32c6_netstack \
-            //firmware/player_app:esp32c6_netstack_flashbundle
+            //firmware/player_app:esp32c6_netstack_flashbundle \
+            //firmware/player_app:esp32c6_workshop_flashbundle
           # The mesh is in every C6 player (off by default), its dev-only site key never
           # (owner desk #67): the key's entry point exists only in the _meshdev HITL image.
           if grep -qa ns_mesh_dev_provision bazel-bin/firmware/player_app/esp32c6_netstack.elf; then
@@ -184,7 +185,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: esp32c6-flashbundle
-          path: bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar
+          # The workshop set (docs/design/ota.md "Workshop USB flash") rides along.
+          path: |
+            bazel-bin/firmware/player_app/esp32c6_netstack_flashbundle.tar
+            bazel-bin/firmware/player_app/esp32c6_workshop_flashbundle.tar
           retention-days: 3
           if-no-files-found: error
 
@@ -444,6 +448,7 @@ jobs:
         # docs built above so they're staged under /docs/.
         env:
           LEDMAPPER_FLASHBUNDLE_NETSTACK: ${{ github.workspace }}/_flashbundle/esp32c6_netstack_flashbundle.tar
+          LEDMAPPER_FLASHBUNDLE_WORKSHOP_C6: ${{ github.workspace }}/_flashbundle/esp32c6_workshop_flashbundle.tar
           LEDMAPPER_DOCS_SITE: ${{ github.workspace }}/docs/site/html
           LEDMAPPER_WHATSNEW_DIR: ${{ github.workspace }}/_whatsnew
         run: bazel run //web:stage_site --disk_cache="$HOME/.cache/bazel-disk" -- "$GITHUB_WORKSPACE/_site"

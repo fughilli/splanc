@@ -73,6 +73,12 @@ pub struct Gw {
     pub last_error: u16,
     pub last_error_op: u32,
     pub stats: GwStats,
+    /// Debug mode (docs/design/ota.md "Debug mode"): a change for the firmware to persist
+    /// (the admin's `mesh_admin.debug_mode` here, or the owner's mesh command as a member;
+    /// [`ns_mesh_take_debug`]), and the flag as the firmware last reported it (the status
+    /// bit members broadcast; [`ns_mesh_set_debug`]).
+    pub debug_req: Option<bool>,
+    pub debug_local: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -106,6 +112,8 @@ impl Gw {
         f!((*g).last_error).write(0);
         f!((*g).last_error_op).write(0);
         f!((*g).stats).write(GwStats::default());
+        f!((*g).debug_req).write(None);
+        f!((*g).debug_local).write(false);
     }
 
     fn note_local(&mut self, op: u32, status: u32, apply_at: Option<u32>) {
@@ -560,6 +568,9 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                         e.u(11, x.time_err_us.into());
                         e.u(12, x.last_error.into());
                         e.u(13, x.last_error_op.into());
+                        if x.debug {
+                            e.u(30, 1); // MeshMember.debug_mode
+                        }
                     }
                     if with_topo {
                         write_member_topo(e, &mb.topo, now_us);
@@ -794,6 +805,8 @@ pub mod op {
     pub const EJECT: u32 = 7;
     /// MeshSetMode: the whole mesh open or closed (admin only, mesh.md §7.3a).
     pub const SET_MODE: u32 = 8;
+    /// docs/design/ota.md "Debug mode" (owner only).
+    pub const DEBUG_MODE: u32 = 20;
 }
 
 /// `MeshAdminError` values.
@@ -809,6 +822,7 @@ pub mod aerr {
     pub const BAD_ORDER: u32 = 8;
     pub const UNSUPPORTED: u32 = 9;
     pub const NO_MEMORY: u32 = 10;
+    /// Only the admin key's own grant (not a delegate's, not envelope trust): set_mode, debug_mode.
     pub const ADMIN_ONLY: u32 = 11;
 }
 
@@ -879,7 +893,7 @@ pub fn parse_admin(frame: &[u8]) -> Option<Admin<'_>> {
     while o < b.len() {
         let key = varint(b, &mut o)?;
         let (f, w) = ((key >> 3) as u32, key & 7);
-        if w == 2 && (op::PROVISION..=op::SET_MODE).contains(&f) {
+        if w == 2 && ((op::PROVISION..=op::SET_MODE).contains(&f) || f == op::DEBUG_MODE) {
             let n = varint(b, &mut o)? as usize;
             let end = o.checked_add(n).filter(|&e| e <= b.len())?;
             // A oneof: the last op wins.
@@ -1052,6 +1066,29 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
             m.dirty = true;
             m.log(format_args!("[mesh] left the mesh (app, conn={conn}{})", if by_token { ", provisioner token" } else { "" }));
             (aerr::OK, 0)
+        }
+        op::DEBUG_MODE => {
+            // Owner only (docs/design/ota.md "Debug mode"): this connection unlocked with a
+            // grant the admin key itself signed. Sent to every member and applied here too.
+            let on = a.v[1] != 0;
+            if !m.stack.membership.is_member() {
+                return (aerr::NO_MESH, 0);
+            }
+            if !m.stack.gate.is_unlocked(conn) {
+                return (aerr::LOCKED, 0);
+            }
+            if !m.stack.owner_session(conn) {
+                m.log(format_args!("[mesh] debug mode {} refused: not the admin key's own grant (conn={conn})", on as u8));
+                return (aerr::ADMIN_ONLY, 0);
+            }
+            match m.stack.set_debug_mode(now_us, conn, on) {
+                Ok(n) => {
+                    m.gw.debug_req = Some(on);
+                    m.log(format_args!("[mesh] debug mode {} by the admin (conn={conn}): sent={n}", if on { "ON" } else { "off" }));
+                    (aerr::OK, n as u32)
+                }
+                Err(e) => (admin_err(e), 0),
+            }
         }
         _ => {
             // Admin commands to the mesh: a grant's session (or envelope trust on a dev mesh).
@@ -1396,9 +1433,35 @@ pub unsafe extern "C" fn ns_mesh_status(m: *mut Mesh, fps: u32, heap_free: u32, 
         time_err_us: (t.err_us as i64).clamp(0, u16::MAX as i64) as u16,
         last_error: m.gw.last_error,
         last_error_op: m.gw.last_error_op,
+        debug: m.gw.debug_local,
     };
     m.gw.status = st;
     m.stack.set_status(st);
+}
+
+/// Debug mode (docs/design/ota.md "Debug mode"): a change the firmware must persist, taken
+/// once: 0 none, 1 off, 2 on (the admin's `mesh_admin.debug_mode` on this gateway, or the
+/// owner's mesh command on a member).
+///
+/// # Safety
+/// `m` is the mesh.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_take_debug(m: *mut Mesh) -> u32 {
+    match (*m).gw.debug_req.take() {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    }
+}
+
+/// The device's debug flag as the firmware has it (the status bit members broadcast, the
+/// gateway's member list shows).
+///
+/// # Safety
+/// `m` is the mesh.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_set_debug(m: *mut Mesh, on: u32) {
+    (*m).gw.debug_local = on != 0;
 }
 
 /// This device's room pose for its topology broadcasts (splanc_mesh::topo), from the
@@ -1605,6 +1668,11 @@ mod tests {
         assert_eq!((a.op, a.v[1], a.n_list, a.list[0], a.by[2]), (op::GROUPS, 5, 1, 4, None));
         // leave(5){}; a truncated frame; another arm.
         assert_eq!(parse_admin(&[0xaa, 0x06, 2, 0x2a, 0]).map(|a| a.op), Some(op::LEAVE));
+        // debug_mode (20){on: true} (docs/design/ota.md "Debug mode").
+        let a = parse_admin(&[0xaa, 0x06, 5, 0xa2, 0x01, 2, 0x08, 0x01]).unwrap();
+        assert_eq!((a.op, a.v[1]), (op::DEBUG_MODE, 1));
+        let a = parse_admin(&[0xaa, 0x06, 3, 0xa2, 0x01, 0]).unwrap();
+        assert_eq!((a.op, a.v[1]), (op::DEBUG_MODE, 0));
         assert!(parse_admin(&g[..g.len() - 1]).is_none());
         assert!(parse_admin(&[0xa2, 0x06, 0x00]).is_none(), "get_mesh");
         // The mesh off: provision and leave turn it on first; anything else is NO_MESH.
@@ -1760,7 +1828,7 @@ mod tests {
         let base = golden_topo();
         for i in 0..15u16 {
             let mb = m.stack.fanout.touch(t, 0x4000 + i);
-            mb.status = Some(StatusMsg { firmware: 0xdead_beef, uptime_s: 3600, heap_free: 52_000, heap_min: 31_000, fps: 80, brightness: 255, sync: 2, time_err_us: 40, last_error: 0, last_error_op: 0 });
+            mb.status = Some(StatusMsg { firmware: 0xdead_beef, uptime_s: 3600, heap_free: 52_000, heap_min: 31_000, fps: 80, brightness: 255, sync: 2, time_err_us: 40, last_error: 0, last_error_op: 0, debug: false });
             let mut tp = base;
             tp.n = topo::NEIGHBOURS as u8;
             for (k, l) in tp.links.iter_mut().enumerate() {

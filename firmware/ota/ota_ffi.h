@@ -110,7 +110,7 @@ int32_t ota_encode_tls_info(const char *state, const char *cert_sha256, bool per
                             uint8_t *out, size_t cap);
 int32_t ota_encode_loader_welcome(const char *mac, const char *device_name,
                                   const char *fw_git_commit, bool fw_git_dirty,
-                                  const char *fw_version, const OtaStatusC *s, uint8_t *out,
+                                  const char *fw_version, const OtaStatusC *s, bool debug_mode, uint8_t *out,
                                   size_t cap);
 
 // The loader's receive session (one at a time).
@@ -193,6 +193,24 @@ typedef struct {
 bool ota_epoch_parse(const uint8_t *p, size_t len, OtaEpochC *out);
 const char *ota_epoch_apply(const OtaKeyStateC *st, const uint8_t *p, size_t len, bool signature_ok,
                             uint32_t ring_mask, OtaKeyStateC *out);
+
+// Debug mode (keyring.rs "Debug mode"; docs/design/ota.md "Debug mode"). Rings: 1 release,
+// 2 debug (the public test keys, accepted only while the persisted debug flag is on).
+#define OTA_RING_RELEASE 1
+#define OTA_RING_DEBUG 2
+typedef bool (*OtaVerifyFn)(void *ctx, uint8_t ring, uint8_t id, const uint8_t *signed_bytes,
+                            const uint8_t *sig);
+// Null when the manifest verifies (*out_ring = the ring that verified it); else the refusal.
+const char *ota_key_verify(const uint8_t *manifest, size_t len, uint32_t release_mask,
+                           uint32_t debug_mask, bool debug_on, const OtaKeyStateC *st,
+                           OtaVerifyFn verify, void *ctx, uint8_t *out_ring);
+// The floor after installing it: raised for a release image, unchanged for a debug one.
+uint8_t ota_floor_after_ring(const OtaKeyStateC *st, const uint8_t *manifest, size_t len,
+                             uint8_t ring);
+// A key-epoch record, verified against the RELEASE ring only (verify gets ring 1).
+const char *ota_epoch_apply_verified(const OtaKeyStateC *st, const uint8_t *p, size_t len,
+                                     uint32_t release_mask, OtaVerifyFn verify, void *ctx,
+                                     OtaKeyStateC *out);
 
 #ifdef __cplusplus
 }

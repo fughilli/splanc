@@ -50,6 +50,9 @@ extern "C" uint32_t lm_mesh_staged_take(const uint8_t **frame);
 extern "C" void lm_mesh_staged_cancel();
 extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap);
 extern "C" int32_t lm_mesh_tb(int32_t op, int64_t *epoch_ms, int64_t shift_ms);
+// main.cpp: the OTA debug flag (docs/design/ota.md "Debug mode"), persisted by ota_p4.cpp.
+extern "C" void lm_debug_mode_set(bool on);
+extern "C" bool lm_debug_mode_get();
 // main.cpp (LM_LINK): one player message from a front-end session, gated as connection
 // `src` (the P4's kiosk unlock is per session); the mesh's time base applied in one go
 // under the player mutex; a counter of /lfs/fx.pb writes.
@@ -381,6 +384,7 @@ void send_heartbeat() {
   lk_status s = {};
   lm_mesh_status_fill(&s.fps, &s.brightness, &s.firmware);
   if (lm_kiosk_enabled()) s.flags |= LK_ST_KIOSK;
+  if (lm_debug_mode_get()) s.flags |= LK_ST_DEBUG;
   g_hb_unlock = unlock_bits();
   s.flags |= g_hb_unlock;
   int64_t e = 0;
@@ -475,6 +479,13 @@ void on_mesh_req(uint16_t session, const uint8_t *msg, size_t len) {
       g_n_staged = 0;
       send_msg(LK_REPLY, session, nullptr, 0);
       return;
+    case LK_MQ_DEBUG: {
+      // The admin key's own mesh command (the front end's mesh layer checked it).
+      if (len >= 2) lm_debug_mode_set(msg[1] != 0);
+      const uint8_t r = lm_debug_mode_get() ? 1 : 0;
+      send_msg(LK_REPLY, session, &r, 1);
+      return;
+    }
     case LK_MQ_EFFECT_FILE: {
       const uint32_t n = lm_mesh_effect_file(nullptr, 0);
       uint8_t *b = n ? static_cast<uint8_t *>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) : nullptr;

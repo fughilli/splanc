@@ -149,7 +149,8 @@ then drops the association before the same MAC comes back.
 | `last` | both | `installed` → `ok` / `rolled_back` / `verify_failed` |
 | `ldr_ver` | loader | the loader's version, so the app can report it |
 | `kepoch`, `krevoked` | loader | accepted key epoch and revoked key ids, never lowered ("Key rotation") |
-| `sfloor` | loader | security-version floor, raised at every install |
+| `sfloor` | loader | security-version floor, raised at every install (not by a debug-key image) |
+| `debug` | app / console / workshop flash | debug mode: the debug ring may verify manifests ("Debug mode") |
 
 The app reports `app_version` only while the slot still holds the image the loader
 recorded. It re-hashes the slot once, lazily, so after a USB flash the version
@@ -437,6 +438,115 @@ updating the loader over the air isn't safe in this layout:
   `FLAG_LOADER` stays reserved and refused until then, so a loader image can't be
   installed by accident.
 
+## Debug mode
+
+For shows and workshops, the owner can let devices take firmware signed with the
+**public debug key** (`keys/test.key`, the HITL key) without building test-trust
+loaders. Debug mode is a **per-device runtime flag**. With the flag off, a device
+behaves exactly as before.
+
+**What it is.** A release verifier (the C6 loader and the P4 app's in-app updater)
+compiles in a second keyring, the **debug ring** (`ring.bzl` `DEBUG_RING` = the test
+keys, header `ota_key_debug.h`). The persisted flag is NVS `splanc_ota/debug` (u8).
+
+- **Flag off:** `keyring::verify_manifest` is exactly `select_key` plus the release key's
+  signature check. The debug ring is never consulted, and the refusal codes are
+  unchanged (a test-signed image gets `bad_signature` or `unknown_key`).
+- **Flag on:** the release ring is tried first. Only if it doesn't verify the manifest
+  may the debug-ring key with the same id verify it instead. The security floor still
+  applies. Revocations name release keys, so they don't apply to the debug ring.
+- **A debug key never changes persisted key state, flag or not:**
+  - an image it verified raises no security floor (`floor_after` / `ota_floor_after_ring`);
+  - key-epoch records are checked against the release ring only.
+    `apply_epoch_verified` / `ota_epoch_apply_verified` take no debug ring, so a
+    test-signed epoch fails with `bad_signature` or `unknown_key`.
+- **Key-id collisions:** the debug ring reuses ids 0 and 1, by design. A manifest's id
+  picks the release key first, then the debug key with that id. Key *values* must never
+  collide: the `ota_key_debug_h` genrule fails the build if a debug key equals a
+  release key, and the loader and P4 app check again at boot. On a collision they
+  disable the debug ring and log it.
+- **Test-trust builds** (`--//firmware/ota:trust=test`, `*_testkey`) carry an empty
+  debug ring, because their trusted ring already is the test ring.
+- **The boot known-answer test** is unchanged.
+- **Loud logs:** the loader and the app print
+  `!!! DEBUG MODE ON: firmware signed with the PUBLIC debug (test) key is accepted … !!!`
+  at every boot while the flag is on, and
+  `DEBUG MODE: manifest verified by the debug (test) key` for each such image.
+
+**Who can switch it:**
+
+| Path | Who | How |
+|---|---|---|
+| App, mesh-wide | the mesh **owner**: a connection unlocked with a grant the admin key itself signed | `mesh_admin{debug_mode{on}}` (`MeshAdmin` field 20). The gateway applies it and sends `MemberCommand::SetDebug` (tag 0x1E) on the `MEMBERSHIP` port to every member, with per-receiver MACs like every admin command. |
+| USB console | physical access, like `MESH LEAVE` | `OTA DEBUG ON` / `OTA DEBUG OFF` / `OTA DEBUG STATUS` (the C6 player's console, and the P4's) |
+| Workshop USB flash | physical access | the NVS image sets it at the first boot (below) |
+
+- **Share-link delegates are refused.** A grant with `by: Some(_)` gets
+  `MESH_ADMIN_ADMIN_ONLY` (11) at the gateway, and so does a mesh with no admin key
+  (envelope trust). Members act on `SetDebug` only when the session that carried it was
+  opened by the admin key itself (`Inbound::owner`). A delegate's command is dropped and
+  counted (`debug_refused`).
+- **On a P4+C6 lamp** the mesh runs on the C6 front end, but the flag belongs to the P4,
+  whose updater checks it. The front end forwards the command over the link
+  (`LK_MESH_REQ` / `LK_MQ_DEBUG`), and the P4 reports its flag back in its heartbeat
+  (`LK_ST_DEBUG`).
+
+**Reporting:**
+
+- The device's welcome lists the feature `debug_mode`. This covers the player on a C6,
+  the P4 player and the loader.
+- Members broadcast the flag in their status: the top bit of the sync byte, so the
+  status length is unchanged. The gateway lists it as `MeshMember.debug_mode`.
+- The app shows a **Debug** badge on these devices. The mesh owner sees a "Debug mode
+  (accept debug-signed firmware)" switch in the mesh section.
+
+**The risk, plainly:** while the flag is on, anyone who can reach a device over the
+network (the same reach that can start an update) can install any firmware signed with
+the debug key. That key is public: it is in this repository. Turn debug mode off after
+the show. Turning it off doesn't undo an image already installed: reinstall a release
+image over the air or by USB.
+
+## Workshop USB flash
+
+Workshop guests' devices are set up with **one** USB flash. It writes the release loader,
+the app and an NVS image with the debug flag on, so the device is in debug mode from its
+first boot. Open-mesh discovery needs no flag: a device that isn't in a mesh discovers by
+default.
+
+| Set | Images |
+|---|---|
+| `esp32c6-workshop-<ver>.tar` (`//firmware/player_app:esp32c6_workshop_flashbundle`) | bootloader 0x0, table 0x8000, **NVS 0x9000**, erased otadata 0xe000, loader 0x10000, app 0x1c0000 |
+| `esp32p4-workshop-<ver>.tar` (`:esp32p4_workshop_flashbundle`, built with the release P4 flags) | P4 bootloader 0x2000, A/B table 0x8000, **NVS 0x9000**, erased otadata 0xe000 (so app0 boots), P4 image 0x10000 (it carries and flashes the C6 front end) |
+
+- **The NVS image** is `//firmware/ota:nvs_debug_on`. `gen_nvs.py` writes ESP-IDF's NVS
+  format v2 with stdlib Python: the IDF's `nvs_partition_gen` isn't in the toolchain.
+  `//firmware/ota:nvs_image_test` reads it back with an independent reader written to
+  the IDF page format. Both partition tables put NVS at 0x9000, size 0x5000.
+- **It is a clean install.** Writing NVS replaces the Wi-Fi credentials, the device name
+  and the key state (epoch and security floor). The whole set is written in one pass,
+  with no legacy two-phase migration, so maps on a legacy-layout C6 are not kept.
+- **Each bundle's `flash.json`** carries
+  `"workshop": {"debug_mode": true, "nvs_offset": "0x9000", "erases_settings": true}`.
+- **Publishing:** the release workflow publishes both sets next to the release firmware.
+  PR previews stage the C6 set as image `esp32c6_workshop`
+  (`LEDMAPPER_FLASHBUNDLE_WORKSHOP_C6` / `_P4` in `web/stage_site.lib.sh`).
+  `tools/stage_firmware.py` marks such entries `"workshop": true`.
+- **In the app:** the USB flasher offers **"Workshop setup (debug mode on)"** only to a
+  user who owns a mesh (role `admin`). It never picks a workshop set by itself, and it
+  confirms the risk before writing.
+
+**Workshop flow:**
+
+1. Before the workshop, the owner tags a release (or uses a PR preview) so the workshop
+   sets are published.
+2. At the bench, the owner opens the flasher on each guest device and runs **Workshop
+   setup (debug mode on)**. The device boots in debug mode, as its log and the app's
+   Debug badge show.
+3. Guests' devices take debug-signed images over the air (`esp32c6-netstack-*_testsigned.ota`,
+   or any image signed with `keys/test.key`).
+4. After the show, the owner turns debug mode off mesh-wide from the app (or `OTA DEBUG OFF`
+   on each console), then reinstalls a release image.
+
 ## Transport (player protocol, `ledmapper.proto`)
 
 | ClientMessage | # | | ServerMessage | # |
@@ -574,6 +684,10 @@ anything could copy them. The migration runs in **two phases**:
   - the health verdicts.
 - `:wire_test` checks the hand codec against the generated bindings.
 - `:sign_test` uses real P-256: sign, verify, tampering, wrong key, and KAT drift.
+- `:debug_mode_test` (real P-256, through the C ABI): test-key manifests refused with the
+  debug flag off and accepted with it on (no floor raised); test-key epochs refused either way;
+  the release path unchanged; no release key in the debug ring.
+- `:nvs_image_test` reads the workshop NVS image back (`splanc_ota/debug` = 1).
 - `//firmware/loader:layout_test` holds the size and layout invariants above.
 - `//web:otaUpdate_test` and `//pi/hitl/tests:hitl_test` (`test_ota_core.py`) run
   the web and Python drivers against a simulated device: handoff, reset mid-stream

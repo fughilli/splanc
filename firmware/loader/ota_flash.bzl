@@ -24,11 +24,15 @@ def _rloc(ctx, f):
 
 def _ota_flash_impl(ctx):
     images = [
-        ("0x0", ctx.file.bootloader),
+        (ctx.attr.bootloader_offset, ctx.file.bootloader),
         ("0x8000", ctx.file.partitions),
-        ("0xe000", ctx.file.otadata),
-        (ctx.attr.loader_offset, ctx.file.loader),
     ]
+    if ctx.file.nvs:
+        # A whole NVS partition image (the workshop flash: docs/design/ota.md).
+        images.append((ctx.attr.nvs_offset, ctx.file.nvs))
+    images.append(("0xe000", ctx.file.otadata))
+    if ctx.file.loader:
+        images.append((ctx.attr.loader_offset, ctx.file.loader))
     if ctx.file.app:
         images.append((ctx.attr.app_offset, ctx.file.app))
 
@@ -43,7 +47,7 @@ def _ota_flash_impl(ctx):
         '"$(rlocation %s)"' % _rloc(ctx, tool),
         '"$@"',
         "'--chip'",
-        "'esp32c6'",
+        "'%s'" % ctx.attr.chip,
         "'write-flash'",
         "'--flash-mode'",
         "'keep'",
@@ -66,14 +70,22 @@ def _ota_flash_impl(ctx):
 ota_flash = rule(
     implementation = _ota_flash_impl,
     executable = True,
-    doc = "Flash the OTA layout (bootloader + table + otadata + loader [+ app]).",
+    doc = "Flash the OTA layout (bootloader + table [+ nvs] + otadata [+ loader] [+ app]).",
     attrs = {
+        "chip": attr.string(default = "esp32c6"),
         "bootloader": attr.label(default = "@embedded//libs/board:esp32c6_bootloader_bin", allow_single_file = True),
+        # 0x0 on the C6; 0x2000 on the P4.
+        "bootloader_offset": attr.string(default = "0x0"),
+        # Optional: a whole NVS partition image (the workshop flash sets, with the debug flag
+        # on). Replaces everything in NVS (Wi-Fi credentials, the name, the key state).
+        "nvs": attr.label(allow_single_file = True),
+        "nvs_offset": attr.string(default = "0x9000"),
         "partitions": attr.label(mandatory = True, allow_single_file = True),
         # Erased otadata: the bootloader boots the factory LOADER first, which runs the
         # littlefs migration and then selects the app.
         "otadata": attr.label(mandatory = True, allow_single_file = True),
-        "loader": attr.label(mandatory = True, allow_single_file = True),
+        # The C6's factory loader (none on a P4: it updates in its app).
+        "loader": attr.label(allow_single_file = True),
         "loader_offset": attr.string(default = "0x10000"),
         # Optional: a migration's phase-1 bundle leaves the app slot alone.
         "app": attr.label(allow_single_file = True),

@@ -53,6 +53,10 @@ int32_t frontend_mesh_tb(int32_t op, int64_t *epoch_ms, int64_t shift_ms);
 int frontend_mesh_stage(uint32_t id, uint32_t apply_at_ms, const uint8_t *frame, size_t len, int8_t *r,
                         uint32_t *replaced_id);
 void frontend_mesh_cancel();
+// Debug mode (docs/design/ota.md "Debug mode"): set the P4's OTA debug flag (LK_MQ_DEBUG;
+// the P4's flag afterwards, or -1: no answer), and the flag its heartbeat last reported.
+int frontend_mesh_debug(bool on);
+bool frontend_p4_debug();
 int frontend_mesh_effect_file(uint8_t *out, size_t cap);
 bool frontend_take_staged(uint32_t *id, uint8_t *r);
 // How many times the P4 has come up (a new value: it restarted, and lost what it staged).

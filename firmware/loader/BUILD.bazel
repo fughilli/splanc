@@ -59,6 +59,7 @@ rust_static_library(
     deps = [
         ":loader_ffi",
         key,
+        debug,
         "//firmware/ota:ota_ffi_hdr",
         "//firmware/player_app:device_cert",
         "//firmware/player_app:improv_codec",
@@ -66,9 +67,10 @@ rust_static_library(
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
     ],
-) for suffix, key in [
-    ("", "//firmware/ota:ota_key"),
-    ("_testkey", "//firmware/ota:ota_key_test"),
+) for suffix, key, debug in [
+    # A release loader also carries the debug ring (docs/design/ota.md "Debug mode").
+    ("", "//firmware/ota:ota_key", "//firmware/ota:ota_key_debug"),
+    ("_testkey", "//firmware/ota:ota_key_test", "//firmware/ota:ota_key_debug_none"),
 ]]
 
 # The loader that trusts --//firmware/ota:trust (release by default).

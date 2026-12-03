@@ -46,6 +46,7 @@ def _family_for(chip: str) -> str:
 # Prettier display names for known chips (else the raw id, upper-cased).
 _CHIP_NAMES = {
     "esp32c6": "ESP32-C6",
+    "esp32p4": "ESP32-P4",
     "esp32c3": "ESP32-C3",
     "esp32s3": "ESP32-S3",
     "esp32s2": "ESP32-S2",
@@ -123,15 +124,18 @@ def main() -> None:
         chip = flash.get("chip")
         if not chip:
             sys.exit("stage_firmware: %s flash.json has no chip" % image_id)
-        entries.append(
-            {
-                "id": image_id,
-                "label": _label_for(chip, image_id),
-                "chip": chip,
-                "family": _family_for(chip),
-                "manifest": "flash.json",
-            }
-        )
+        entry = {
+            "id": image_id,
+            "label": _label_for(chip, image_id),
+            "chip": chip,
+            "family": _family_for(chip),
+            "manifest": "flash.json",
+        }
+        # A workshop flash set (docs/design/ota.md "Workshop USB flash": debug mode on, a
+        # clean install): flagged, so the app never offers it as an ordinary image.
+        if isinstance(flash.get("workshop"), dict):
+            entry["workshop"] = True
+        entries.append(entry)
 
     index = {
         "revision": a.revision or None,

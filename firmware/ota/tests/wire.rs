@@ -202,6 +202,7 @@ fn loader_welcome_error_pong_and_tls_info_encode() {
         fw_git_dirty: true,
         fw_version: "loader-1.9.0",
         status: sample_status(),
+        debug_mode: false,
     };
     let n = wire::encode_loader_welcome(&wl, &mut out).unwrap();
     // welcome.ota (field 16) isn't in the generated Welcome (skipped: it would sit
@@ -219,6 +220,16 @@ fn loader_welcome_error_pong_and_tls_info_encode() {
             assert_eq!(w.r#fw_version.as_str(), "loader-1.9.0");
             let feats: Vec<&str> = w.r#features.iter().map(|f| f.as_str()).collect();
             assert_eq!(feats, wire::LOADER_FEATURES);
+        }
+        other => panic!("{other:?}"),
+    }
+    // Debug mode adds its feature (docs/design/ota.md "Debug mode").
+    let n = wire::encode_loader_welcome(&LoaderWelcome { debug_mode: true, ..wl }, &mut out).unwrap();
+    match decode_server(&out[..n]) {
+        SMsg::Welcome(w) => {
+            let feats: Vec<&str> = w.r#features.iter().map(|f| f.as_str()).collect();
+            assert_eq!(feats.last().copied(), Some(wire::DEBUG_MODE_FEATURE));
+            assert_eq!(feats.len(), wire::LOADER_FEATURES.len() + 1);
         }
         other => panic!("{other:?}"),
     }

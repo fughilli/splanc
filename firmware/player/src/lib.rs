@@ -539,6 +539,9 @@ pub struct Player {
     /// One feature set at run time after the static ones (the firmware's flash: its JEDEC id
     /// and whether erase auto-suspend is on, PR-41), empty for none.
     extra_feature: micropb::heapless::String<32>,
+    /// The device's OTA debug flag (docs/design/ota.md "Debug mode"): welcome.features
+    /// adds "debug_mode" while it is on.
+    debug_mode: bool,
     /// The .fxb format version the effects VM accepts (welcome.fxb_format).
     fxb_format: u32,
     /// This fixture's room pose (set_fixture_pose); None = unposed. `pose_gen`
@@ -607,6 +610,7 @@ impl Player {
             board_caps_sets: (false, false, false),
             features: &[],
             extra_feature: micropb::heapless::String::new(),
+            debug_mode: false,
             fxb_format: 0,
             pose: None,
             pose_gen: 0,
@@ -1648,9 +1652,23 @@ impl Player {
         let _ = self.extra_feature.push_str(f);
     }
 
-    /// The static features, then the run-time one.
+    /// The device's OTA debug flag as the firmware read or set it (docs/design/ota.md
+    /// "Debug mode"): reported as the welcome feature "debug_mode".
+    pub fn set_debug_mode(&mut self, on: bool) {
+        self.debug_mode = on;
+    }
+
+    pub fn debug_mode(&self) -> bool {
+        self.debug_mode
+    }
+
+    /// The static features, then the run-time ones.
     fn all_features(&self) -> impl Iterator<Item = &str> {
-        self.features.iter().copied().chain(Some(self.extra_feature.as_str()).filter(|f| !f.is_empty()))
+        self.features
+            .iter()
+            .copied()
+            .chain(Some(self.extra_feature.as_str()).filter(|f| !f.is_empty()))
+            .chain(Some("debug_mode").filter(|_| self.debug_mode))
     }
 
     /// The features declared by [`Player::set_features`].

@@ -435,10 +435,17 @@ pub struct LoaderWelcome<'a> {
     pub fw_git_dirty: bool,
     pub fw_version: &'a str,
     pub status: Status<'a>,
+    /// The device's debug flag is on (docs/design/ota.md "Debug mode"): the welcome
+    /// features add [`DEBUG_MODE_FEATURE`].
+    pub debug_mode: bool,
 }
 
 /// The loader's feature list (`Welcome.features`).
 pub const LOADER_FEATURES: &[&str] = &["ota", "loader", "tls_info"];
+
+/// The welcome feature a device in debug mode reports (the loader here, the player in its
+/// own welcome).
+pub const DEBUG_MODE_FEATURE: &str = "debug_mode";
 
 /// `ServerMessage{time_sync_pong{t0, t1, t2}}`.
 pub fn encode_time_sync_pong(t0: f64, t1: f64, t2: f64, out: &mut [u8]) -> Option<usize> {
@@ -473,6 +480,9 @@ pub fn encode_loader_welcome(wl: &LoaderWelcome<'_>, out: &mut [u8]) -> Option<u
         w.bytes(9, wl.fw_version.as_bytes());
         for f in LOADER_FEATURES {
             w.repeated_str(10, f);
+        }
+        if wl.debug_mode {
+            w.repeated_str(10, DEBUG_MODE_FEATURE);
         }
         w.message(WELCOME_OTA, |w| wl.status.write(w));
     });

@@ -53,14 +53,22 @@ stage_site() {
   # reports "no bundled firmware".
   local -a images=()
   local var id
-  for var in LEDMAPPER_FLASHBUNDLE LEDMAPPER_FLASHBUNDLE_NETSTACK; do
+  # The workshop flash sets (docs/design/ota.md "Workshop USB flash": loader + app + an NVS
+  # image with the debug flag on) ride along as their own ids when handed in
+  # ($LEDMAPPER_FLASHBUNDLE_WORKSHOP_C6 / _P4); the app offers them to mesh owners only.
+  for var in LEDMAPPER_FLASHBUNDLE LEDMAPPER_FLASHBUNDLE_NETSTACK \
+    LEDMAPPER_FLASHBUNDLE_WORKSHOP_C6 LEDMAPPER_FLASHBUNDLE_WORKSHOP_P4; do
     [[ -n "${!var:-}" ]] || continue
     if [[ ! -f "${!var}" ]]; then
       echo "stage_site: \$$var=${!var} does not exist" >&2
       return 1
     fi
-    id=esp32c6
-    [[ "$var" == LEDMAPPER_FLASHBUNDLE_NETSTACK ]] && id=esp32c6_netstack
+    case "$var" in
+      LEDMAPPER_FLASHBUNDLE_NETSTACK) id=esp32c6_netstack ;;
+      LEDMAPPER_FLASHBUNDLE_WORKSHOP_C6) id=esp32c6_workshop ;;
+      LEDMAPPER_FLASHBUNDLE_WORKSHOP_P4) id=esp32p4_workshop ;;
+      *) id=esp32c6 ;;
+    esac
     images+=(--image "$id=${!var}")
   done
   if ((${#images[@]})); then
