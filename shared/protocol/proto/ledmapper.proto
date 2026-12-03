@@ -1577,6 +1577,9 @@ message MeshState {
   uint32 clock_err_ms = 31;
   uint32 clock_gen = 32;
   uint32 clock_origin = 33;
+  // In no mesh, listening for an open one to join (§7.3a; `on` is false then: the mesh
+  // runs only to listen), or asking to join the open mesh `mesh_id` it heard.
+  bool discovering = 34;
 }
 
 // The mesh gateway's replies: `result` answers mesh_send (and is pushed when its member
@@ -1603,7 +1606,9 @@ message MeshInfo {
 enum MeshMode {
   MESH_MODE_CLOSED = 0;
   MESH_MODE_LOCKED = 1;
-  // Open mode (guests) is M7b.
+  // Open ("show mode", docs/design/mesh.md §7.3a): any Splanc device in no mesh that hears
+  // it joins as a full member, without the site secret or approval (revoked keys excepted).
+  // It never gets the admin secret. Set mesh-wide with MeshAdmin.set_mode (admin only).
   MESH_MODE_OPEN = 2;
 }
 
@@ -1694,7 +1699,15 @@ message MeshAdmin {
     MeshLeave leave = 5;
     MeshAssignGroups groups = 6;
     MeshEject eject = 7;
+    MeshSetMode set_mode = 8;
   }
+}
+
+// Switch the whole mesh between closed and open ("show mode", §7.3a): a command to every
+// member of the admin session. Admin only: refused (MESH_ADMIN_ADMIN_ONLY) on a connection
+// a delegate's grant unlocked (share links); members refuse a delegate's too.
+message MeshSetMode {
+  MeshMode mode = 1;
 }
 
 enum MeshAdminError {
@@ -1718,6 +1731,8 @@ enum MeshAdminError {
   // The mesh could not turn on: not enough free memory on the fixture (MeshAdminResult.value:
   // the bytes it needed in one block).
   MESH_ADMIN_NO_MEMORY = 10;
+  // Only the mesh's owner (the admin key's own grant) may do this; a delegate may not.
+  MESH_ADMIN_ADMIN_ONLY = 11;
 }
 
 message MeshAdminResult {

@@ -199,6 +199,11 @@ pub enum Event<'a> {
     FollowStarted { mesh_id: u32 },
     #[cfg(feature = "open_mode")]
     FollowStopped,
+    /// Discovery (§7.3a): this device, in no mesh, heard open mesh `mesh_id` and is asking
+    /// to join it ([`Event::Joined`] follows once a member admits it).
+    Discovered { mesh_id: u32 },
+    /// Discovery gave up on open mesh `mesh_id` (not admitted in time) and listens again.
+    DiscoveryLost { mesh_id: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +221,9 @@ pub enum SendError {
     Counter,
     /// The rekey order does not verify or does not match the keys.
     BadOrder,
+    /// Only the admin key's own session may do this (a delegate's may not): switching the
+    /// mesh between open and closed (§7.3a).
+    AdminOnly,
 }
 
 /// Where a custodian keeps relays its C6-side queue cannot hold: P4 RAM over SDIO, or a Pi's
@@ -358,6 +366,8 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     rx_hops: u8,
     /// Epoch requests refused by [`EPOCH_POLICY`].
     pub epochs_refused: u32,
+    /// Mode switches refused: not from the admin key's own session (§7.3a).
+    pub mode_refused: u32,
     /// Gateway on a signed mesh (M7): the epoch it originated still has to go out as the
     /// session's `TIME_BASE` (it is also re-sent with every grant broadcast).
     epoch_announce: bool,
@@ -490,6 +500,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(topo, TopoLocal::new());
         w!(rx_hops, 0);
         w!(epochs_refused, 0);
+        w!(mode_refused, 0);
         w!(epoch_announce, false);
         w!(epochs_sent, 0);
         w!(epochs_signed, 0);
@@ -591,6 +602,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.follower.setting = f;
     }
 
+    /// Discovery (§7.3a): while in no mesh, join the first open mesh heard. Off by default;
+    /// the firmware turns it on for a device that is in no mesh.
+    pub fn set_discover(&mut self, on: bool) {
+        self.membership.discover = on;
+    }
+
     fn sync_keys(&mut self, now_us: i64) {
         let Some(s) = self.membership.state else { return };
         let g = &mut self.node.guard;
@@ -626,6 +643,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Note::StateChanged => on(Event::StateChanged),
             Note::Pending(p) => on(Event::Pending(p)),
+            Note::Discovered(mesh_id) => {
+                // Plain frames now go out under the open mesh's id (the join request).
+                self.sync_keys(now_us);
+                on(Event::Discovered { mesh_id });
+            }
             #[cfg(feature = "open_mode")]
             Note::Guest(g) => on(Event::Guest(g)),
         }
@@ -751,6 +773,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         for _ in 0..4 {
             let was = self.membership.phase();
             let out = self.membership.poll(now_us, &self.dev, &mut self.rng, &mut self.plain_tx);
+            if let Some(mesh_id) = self.membership.take_lost() {
+                on(Event::DiscoveryLost { mesh_id });
+            }
             if self.membership.phase() != was {
                 self.sync_keys(now_us);
                 if self.membership.is_member() {
@@ -1226,7 +1251,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.note_neighbour(now_us, h.src, a.capacity, a.diameter, a.channel);
                 }
                 #[cfg(feature = "open_mode")]
-                if self.membership.state.is_none() {
+                if self.membership.state.is_none() && !self.membership.discover {
                     match self.follower.on_advert(now_us, h, &a) {
                         FollowEvent::Started { mesh_id, open_key } => {
                             self.node.guard.set_guest(mesh_id, open_key);
@@ -1301,6 +1326,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Port::Membership => {
                 if let Some(c) = MemberCommand::decode(body) {
+                    if let MemberCommand::SetMode { .. } = c {
+                        // Admin-only (§7.3a): a session the admin key itself granted, never a
+                        // delegate's (share links). Envelope trust (a dev mesh) has neither.
+                        let delegated = admin && admin::Command::parse(payload).is_none_or(|sc| self.sessions.get(sc.session).is_none_or(|s| s.by.is_some()));
+                        if delegated {
+                            self.mode_refused += 1;
+                            return;
+                        }
+                    }
                     if let MemberCommand::Eject { node, key_hash } = c {
                         // Only an authenticated command reaches here (admin session, or
                         // envelope trust on a dev mesh); it names this device by id and key.
@@ -1575,6 +1609,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if !self.membership.is_member() {
             return Err(SendError::NotMember);
         }
+        if port == Port::Membership && body.first() == Some(&crate::msg::T_SET_MODE) {
+            // Admin-only (§7.3a): the admin key's own session, never a delegate's (members
+            // refuse one anyway). Envelope trust (a dev mesh, no admin key) has no delegates.
+            if session != SESSION_ENVELOPE && self.gateway.as_ref().is_none_or(|g| g.grant.session != session || g.grant.by.is_some()) {
+                return Err(SendError::AdminOnly);
+            }
+        }
         if session == SESSION_ENVELOPE {
             // Envelope trust (a dev closed mesh): one packet, no per-receiver MACs; targets
             // are in the control header. Refused here if an admin key appeared since.
@@ -1771,8 +1812,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         Ok(n)
     }
 
+    /// Switch the whole mesh's mode (open / closed / locked; admin-only, §7.3a). The
+    /// generation is mesh seconds (or one more than this gateway's, if that is later), so a
+    /// later switch from any gateway supersedes an earlier one from another, members that
+    /// joined since included (they start at 0).
     pub fn set_mode(&mut self, now_us: i64, conn: usize, mode: Mode) -> Result<usize, SendError> {
-        let generation = self.membership.state.map(|s| s.generation).unwrap_or(0).wrapping_add(1);
+        let generation = self.membership.state.map(|s| s.generation).unwrap_or(0).wrapping_add(1).max(self.mesh_s(now_us));
         self.command(now_us, conn, &MemberCommand::SetMode { mode, generation })
     }
 
