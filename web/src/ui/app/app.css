@@ -375,7 +375,7 @@ body.is-locked {
   flex: 0 0 auto;
 }
 .bottom-dock .tab-add {
-  --plus-stroke-width: 1.75;
+  --plus-stroke-width: 2.25;
   flex: 0 0 var(--dock-control-size);
   width: var(--dock-control-size);
   height: var(--dock-control-size);
@@ -1582,6 +1582,16 @@ body.is-locked {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.show-cue {
+  flex: none;
+  gap: 2px;
+  font-size: var(--f-caption);
+  font-weight: 600;
+}
+.show-cue svg {
+  width: 16px;
+  height: 16px;
 }
 .show-cue-a {
   color: var(--accent);
@@ -4139,6 +4149,7 @@ body.is-locked {
 .appbar-menu-item svg {
   width: 18px;
   height: 18px;
+  flex: none;
 }
 .appbar-menu-divider {
   flex-shrink: 0;

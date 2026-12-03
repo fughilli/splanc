@@ -406,7 +406,7 @@ function paidCard(done: () => void, away: () => void): HTMLElement {
   const err = errorLine();
   const b = Button({
     label: `Use ${CREDITS_LABEL}`,
-    icon: "sparkles",
+    icon: "ai",
     onClick: () => {
       if (!selectPaidTier()) return err.set("Splanc AI credits aren't available in this version yet.");
       if (isAiConfigured()) return done();
@@ -499,7 +499,7 @@ export function modelSetupRow(onChange: () => void): HTMLElement {
     : "No AI tier chosen yet";
   const b = Button({
     label: "Model setup…",
-    icon: "sparkles",
+    icon: "ai",
     variant: "quiet",
     onClick: () => void openModelSetup().then(() => onChange()),
   });

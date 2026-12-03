@@ -599,7 +599,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
   {
     id: "show-mode",
     title: "Show Mode & the mixing deck",
-    icon: "midi",
+    icon: "show-mode",
     tab: "effects",
     route: "/show",
     summary: "Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.",
@@ -815,7 +815,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
   {
     id: "performance",
     title: "Performance & calibration",
-    icon: "graph",
+    icon: "performance",
     tab: "device",
     route: "/perf",
     summary: "Watch the live frame budget and calibrate a device's cost model.",

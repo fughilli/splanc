@@ -101,7 +101,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
         updateDetails(effectStore.rename(e.id, name || "Untitled effect")),
       ),
     }),
-    IconButton("copy", {
+    IconButton("duplicate", {
       title: "Duplicate effect",
       onClick: () => void effectStore.duplicate(e.id).then(async (copy) => {
         if (!copy) return;

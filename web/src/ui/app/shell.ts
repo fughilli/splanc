@@ -32,14 +32,14 @@ const TABS: (AppLink & { id: TabId })[] = [
 const APP_LINKS: AppLink[] = [
   { icon: "settings", label: "Settings", route: "/settings" },
   { icon: "midi", label: "MIDI controllers", route: "/settings/midi" },
-  { icon: "link", label: "Live via bridge", route: "/bridge" },
-  { icon: "graph", label: "Performance", route: "/perf" },
-  { icon: "help", label: "Docs", route: "/about?tab=docs" },
+  { icon: "bridge", label: "Live via bridge", route: "/bridge" },
+  { icon: "performance", label: "Performance", route: "/perf" },
+  { icon: "docs", label: "Docs", route: "/about?tab=docs" },
   { icon: "info", label: "About", route: "/about" },
   { icon: "mic", label: "Acid mode", route: "/acid" },
 ];
 
-const SHOW_MODE: AppLink = { icon: "effect-to-device", label: "Show mode", route: "/show" };
+const SHOW_MODE: AppLink = { icon: "show-mode", label: "Show mode", route: "/show" };
 const RAIL_KEY = "splanc.desktop-nav.collapsed";
 const COMPACT_RAIL_QUERY = "(width < 720px)";
 
@@ -273,7 +273,7 @@ export class Shell {
     for (const link of APP_LINKS) secondary.append(this.railLink(link));
     const tools = document.createElement("div");
     tools.className = "desktop-nav-tools";
-    this.aiSetup = Button({ label: "Set up AI", icon: "sparkles", onClick: () => this.openAiSetup() });
+    this.aiSetup = Button({ label: "Set up AI", icon: "ai", onClick: () => this.openAiSetup() });
     this.aiSetup.className = "desktop-nav-link";
     this.aiSetup.title = "Set up AI";
     this.aiSetup.hidden = isAiConfigured();
