@@ -18,6 +18,7 @@ package(default_visibility = ["//visibility:public"])
 rust_library(
     name = "player_rs",
     srcs = [
+        "src/artnet_cube.rs",
         "src/clock.rs",
         "src/fx.rs",
         "src/health.rs",
@@ -32,6 +33,8 @@ rust_library(
         "src/spi_retry.rs",
         "src/wire.rs",
     ],
+    # The cube layout the voxel cube runs (artnet_cube.rs tests read it).
+    compile_data = ["artnet_cube.tsv"],
     crate_name = "ledmapper_player_rs",
     edition = "2021",
     deps = [
@@ -90,14 +93,31 @@ rust_binary(
     ],
 )
 
+# `player_host --engine firmware`: the firmware's own effects layer (ffi.rs, at
+# the host player's capacity profile) behind the WSS server: decks, crossfade,
+# keypoints, textures, the stored map, the agent manifest. Its own crate so the
+# Pi `player` binary (which links :player_rs) doesn't carry ffi.rs.
+rust_library(
+    name = "firmware_fx",
+    srcs = ["src/firmware_fx.rs"],
+    crate_name = "ledmapper_player_rs_firmware_fx",
+    edition = "2021",
+    deps = [
+        ":player_rs",
+        "//firmware/player_app:player_ffi_host_player",
+    ],
+)
+
 # The player on a desktop host (macOS / Linux): the same WSS player + the
-# effects layer, driving network LED controllers (DDP / Art-Net, src/output.rs)
-# instead of SPI. See docs/host-player.md.
+# effects layer, driving network LED controllers (DDP / Art-Net, src/output.rs;
+# Art-Net voxel cube layouts, src/artnet_cube.rs) instead of SPI. See
+# docs/host-player.md.
 rust_binary(
     name = "player_host",
     srcs = ["src/host_main.rs"],
     edition = "2021",
     deps = [
+        ":firmware_fx",
         ":player_rs",
         "//firmware/fx_vm",
         "//firmware/player",
@@ -107,6 +127,8 @@ rust_binary(
 
 rust_test(
     name = "player_rs_test",
+    # The cube layout file (artnet_cube.rs tests read it).
+    compile_data = ["artnet_cube.tsv"],
     crate = ":player_rs",
     edition = "2021",
     # Envelope structs carry inline heapless storage (see //shared/protocol/rust)
@@ -114,6 +136,48 @@ rust_test(
     env = {"RUST_MIN_STACK": "33554432"},
     # The effects layer's tests compile a real shader.
     deps = ["//fx_compiler"],
+)
+
+# The Art-Net cube output against the earlier player's sender, compiled in as a
+# frozen oracle (tests/oracle/artnet_v0.rs): packet lists and real UDP sockets.
+rust_test(
+    name = "artnet_cube_test",
+    srcs = [
+        "tests/artnet_cube.rs",
+        "tests/oracle/artnet_v0.rs",
+    ],
+    compile_data = ["artnet_cube.tsv"],
+    crate_root = "tests/artnet_cube.rs",
+    edition = "2021",
+    deps = [":player_rs"],
+)
+
+# The firmware effects engine end to end (firmware_fx.rs + server.rs): seeded
+# voxel map, a sharded effect upload, colour correction, a frame out over UDP,
+# and the WS / HTTPS network face. Own binary: ffi.rs state is process-global.
+# Unoptimized decode frames are large (see //firmware/player_app:ffi_test),
+# hence the stack.
+rust_test(
+    name = "firmware_fx_test",
+    srcs = [
+        "tests/firmware_fx.rs",
+        "tests/oracle/artnet_v0.rs",
+    ],
+    crate_root = "tests/firmware_fx.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":firmware_fx",
+        ":player_rs",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+        "@player_crates//:futures-util",
+        "@player_crates//:rustls-rustcrypto",
+        "@player_crates//:tokio",
+        "@player_crates//:tokio-rustls",
+        "@player_crates//:tokio-tungstenite",
+    ],
 )
 
 # The virtual LED wall as an addable player (docs/host-player.md "Virtual LED

@@ -29,16 +29,22 @@ bazel-bin/pi/player_rs/player_host --output ddp://wled-desk.local --leds 300 --n
 
 `bazel run //pi/player_rs:player_host -- --output … --leds …` works too.
 
-| Flag                     | Meaning                                                                                                                                                                                                   |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--output SPEC`          | An output driver. Repeat it to split one strip across several controllers, in order. Default `null`.                                                                                                      |
-| `--leds N`               | The strip length. Defaults to the outputs' `#N` counts added together.                                                                                                                                    |
-| `--fps F`                | The output frame rate. Default 40.                                                                                                                                                                        |
-| `--name NAME`            | The device name the app shows. Default "Splanc Host".                                                                                                                                                     |
-| `--serve-port P`         | The WSS port. Default 8443. Use a different port for each process.                                                                                                                                        |
-| `--state-dir DIR`        | Where the map and effect are saved (`""` keeps them in memory only). Default `~/Library/Application Support/Splanc/player_host/<port>` on macOS, `~/.local/state/splanc/player_host/<port>` on Linux.     |
-| `--start N`              | Show an N-LED mapping pattern at startup without the app, to check wiring.                                                                                                                                |
-| `--output-latency-ms MS` | Render effects MS milliseconds ahead of the shared time base, to cancel the network and controller latency to the LEDs. Default 0. See [Shared time and output latency](#shared-time-and-output-latency). |
+| Flag                      | Meaning                                                                                                                                                                                                                      |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--output SPEC`           | An output driver. Repeat it to split one strip across several controllers, in order. Default `null`.                                                                                                                         |
+| `--leds N`                | The strip length. Defaults to the outputs' `#N` counts added together.                                                                                                                                                       |
+| `--fps F`                 | The output frame rate. Default 40.                                                                                                                                                                                           |
+| `--name NAME`             | The device name the app shows. Default "Splanc Host".                                                                                                                                                                        |
+| `--serve-port P`          | The WSS port. Default 8443. Use a different port for each process.                                                                                                                                                           |
+| `--state-dir DIR`         | Where the map and effect are saved (`""` keeps them in memory only). Default `~/Library/Application Support/Splanc/player_host/<port>` on macOS, `~/.local/state/splanc/player_host/<port>` on Linux.                        |
+| `--start N`               | Show an N-LED mapping pattern at startup without the app, to check wiring.                                                                                                                                                   |
+| `--output-latency-ms MS`  | Render effects MS milliseconds ahead of the shared time base, to cancel the network and controller latency to the LEDs. Default 0. See [Shared time and output latency](#shared-time-and-output-latency).                    |
+| `--engine host\|firmware` | The effects layer. `host` (`fx.rs`) is the default. `firmware` runs the device's own effects layer; it is the default with `--artnet-layout`. See [Voxel cubes over Art-Net](#voxel-cubes-over-art-net-the-firmware-engine). |
+| `--artnet-layout FILE`    | An Art-Net output laid out by a voxel-cube layout file. `--output artnet` (no `://`) marks where it sits among other outputs.                                                                                                |
+| `--artnet-bind IP`        | Send the layout's Art-Net from this local address (the interface on the controllers' network).                                                                                                                               |
+| `--fx-fps F`              | The same as `--fps`.                                                                                                                                                                                                         |
+| `--voxel-pitch-m M`       | Voxel spacing for the map seeded from the layout. Default 0.05.                                                                                                                                                              |
+| `--no-mdns`               | Don't advertise `_splanc._tcp` (firmware engine on macOS).                                                                                                                                                                   |
 
 ### Output specs (`pi/player_rs/src/output.rs`)
 
@@ -174,6 +180,51 @@ offer them:
 Uniform values are not saved. After a restart the effect starts from its
 manifest defaults.
 
+## Voxel cubes over Art-Net (the firmware engine)
+
+A volumetric display (a 20×20×20 voxel cube fed by two GICO-6612PRO Art-Net
+controllers, each carrying half of its Z slices) runs on `player_host` with
+the layout output and the firmware engine:
+
+```sh
+bazel build -c opt //pi/player_rs:player_host
+bazel-bin/pi/player_rs/player_host --output artnet --artnet-layout pi/player_rs/artnet_cube.tsv \
+  --artnet-bind 2.0.99.189 --fx-fps 83
+```
+
+**The layout file** (`pi/player_rs/artnet_cube.tsv`; format in
+`pi/player_rs/src/artnet_cube.rs`) has one row per controller: address, port,
+cube size, the cube's offset in a world voxel grid, the Z slices it carries
+(`start:stop:step`) and the cube's axis orientation (`Y,X,-Z`), plus an optional
+base universe. The player's LEDs are the world grid, `i = (z·H + y)·W + x`.
+Each controller gets its slices as layers, row-major RGB, 170 pixels per
+ArtDmx universe (sequence 0) from its base universe, then an ArtSync. The bytes
+match the volumetric-display sender (`vd-prod`) and the earlier
+`player --output artnet` this replaces; `//pi/player_rs:artnet_cube_test` checks
+that against the old code, compiled in as a frozen oracle. If the `--artnet-bind`
+address is not up yet (at login), the bind is retried each frame.
+
+**The firmware engine** (`--engine firmware`, `pi/player_rs/src/firmware_fx.rs`)
+links the device's `firmware/player_app/ffi.rs` at a host capacity profile
+(64Ki LEDs, a 16 MiB FX arena and 1 MiB effects; `led_caps.bzl`) and drives it
+the way the device's render loop does. Every client frame goes to it, so it
+serves what the device's effects layer serves and `fx.rs` does not: both decks
+and crossfades, keypoints, textures, uniform commits, the stored-map dump,
+fixture poses, `apply_at` scheduling and the agent manifest
+(`/.well-known/splanc.json`). With a layout, the voxel map is seeded at start
+(`voxels-WxHxD-<pitch>mm-yup`, +Y up), so effects run with no capture. The
+loop-task services the device also runs (lamp power, kiosk, schedules, the wall
+clock, the effect store, the FX debugger, the live mailbox) are not driven on a
+host, and the welcome leaves them out (`lm_host_player` in `ffi.rs`).
+
+Its defaults follow the device: WSS on port 443 (`--serve-port` to change), the
+name `splanc-player`, and an `_splanc._tcp` mDNS advert through `dns-sd` on
+macOS. Its TLS identity (key, certificate and device id) persists in
+`--state-dir`, default `~/.splanc-player`, so the app's trust survives
+restarts. Effects and the map are not persisted: the app or agent redeploys
+the effect after a restart. Every 5 s it logs the frame rate and the render
+and send times.
+
 ## Virtual LED wall: map a screen from the phone app
 
 `//pi/player_rs:wall` turns a laptop screen into a fixture the installed phone
@@ -232,6 +283,9 @@ frame is the one the player's clock has due.
 
 ## Testing
 
+- Art-Net cube output: `bazel test //pi/player_rs:artnet_cube_test` (byte-exact
+  against the earlier sender, on packet lists and real UDP sockets). The
+  firmware engine end to end: `bazel test //pi/player_rs:firmware_fx_test`.
 - Unit tests: `bazel test //pi/player_rs:player_rs_test`. These cover the DDP and
   Art-Net packet formats, output specs and pixel layout, and the effects layer
   end to end with a real compiled shader (map, chunked upload, uniforms,

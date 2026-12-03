@@ -24,7 +24,7 @@ load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
 load(":agent_bundle.bzl", "agent_bundle_info")
-load(":led_caps.bzl", "led_cap_defines", "led_cap_rustc_env")
+load(":led_caps.bzl", "host_player_rustc_env", "led_cap_defines", "led_cap_rustc_env")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -195,6 +195,61 @@ rust_library(
     edition = "2021",
     # LED cap SSOT (led_caps.bzl): ffi.rs FX_TOPO_CAP reads env!("LM_MAX_LEDS").
     rustc_env = led_cap_rustc_env(),
+    deps = [
+        "//firmware/arena",
+        "//firmware/bss",
+        "//firmware/clock",
+        "//firmware/fps",
+        "//firmware/fx_jit",
+        "//firmware/fx_vm",
+        "//firmware/keypoint",
+        "//firmware/mdns",
+        "//firmware/netout",
+        "//firmware/osc",
+        "//firmware/ota",
+        "//firmware/player",
+        "//firmware/power",
+        "//firmware/rtc",
+        "//firmware/schedule",
+        "//firmware/sensor",
+        "//firmware/sntp",
+        "//firmware/store",
+        "//firmware/sysmode",
+        "//shared/protocol/rust:ledmapper_pb",
+        "//shared/protocol/rust:ledmapper_view",
+        "@crates//:micropb",
+        "@pbview",
+    ],
+)
+
+# The same ffi.rs for the desktop host player's firmware effects engine
+# (//pi/player_rs:player_host --engine firmware): the host store, at the host
+# player's capacity profile (64Ki LEDs on one channel, 16 MiB FX arena, 1 MiB
+# effects; led_caps.bzl) and its own welcome feature list (`lm_host_player`).
+# One player per process, like the device.
+rust_library(
+    name = "player_ffi_host_player",
+    srcs = [
+        "clock_ffi.rs",
+        "driver_ffi.rs",
+        "effect_store.rs",
+        "ffi.rs",
+        "fxdbg.rs",
+        "kiosk_ffi.rs",
+        "power_ffi.rs",
+        "rtc_ffi.rs",
+        "sched_ffi.rs",
+        "sensor_ffi.rs",
+        "sntp_ffi.rs",
+        "uniform_pool.rs",
+        "wifi_ffi.rs",
+    ],
+    crate_features = ["host_store"],
+    crate_name = "ledmapper_player_ffi",
+    crate_root = "ffi.rs",
+    edition = "2021",
+    rustc_env = host_player_rustc_env(),
+    rustc_flags = ["--cfg=lm_host_player"],
     deps = [
         "//firmware/arena",
         "//firmware/bss",
