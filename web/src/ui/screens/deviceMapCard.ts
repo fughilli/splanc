@@ -436,11 +436,16 @@ const CSS = `
 .devmap-badge--ok { color: var(--ok); }
 .devmap-badge--warn { color: var(--warn); }
 .devmap-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--sp-2);
 }
-.devmap-actions .k-btn { flex: 1 1 auto; }
+.devmap-actions .k-btn {
+  min-width: 0;
+  padding-inline: var(--sp-1);
+  overflow-wrap: anywhere;
+}
 .devmap-progress {
   display: flex;
   flex-direction: column;
