@@ -82,6 +82,7 @@ maps_demo = "devmap-unsaved"
 mesh_demo = "device,meshtopo"
 editor_route = "/effects/edit/builtin-rainbow-sweep"
 map_open = (click(".library-card.map-row"), click(button("Open map details")))
+device_summary = tuple(connect_scenarios.DEVICE_SUMMARY)
 device_detail = tuple(connect_scenarios.DEVICE_DETAILS)
 mesh_create_demo = (
     *device_detail,
@@ -731,11 +732,7 @@ GROUPS = (
                         "/maps",
                         '.k-sheet:has-text("Rename device") input',
                         demo="device",
-                        steps=(
-                            *devices,
-                            click('.device-library-card:has-text("Living Room")'),
-                            click('button[aria-label="Rename device"]'),
-                        ),
+                        steps=(*device_summary, click('button[aria-label="Rename device"]')),
                     ),
                     capture(
                         "fixtures-detail",
@@ -1149,7 +1146,7 @@ GROUPS = (
                         "/maps",
                         '.k-sheet:has-text("Share “Living Room”")',
                         demo="device",
-                        steps=(*device_detail, click(button("Share"))),
+                        steps=(*device_summary, click('[aria-label="Share device"]')),
                     ),
                     capture(
                         "mesh-share-invalid",
