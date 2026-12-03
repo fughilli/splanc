@@ -132,6 +132,9 @@ export interface MeshStateInfo {
   sessionsSynced?: number;
   /** Mesh time in seconds: what a grant's expiry is in. */
   meshS?: number;
+  /** In no mesh and listening for an open one to join (show mode, mesh.md §7.3a); `on` is
+   * false then. Also true while it asks to join the open mesh it heard. */
+  discovering?: boolean;
   // The topology (get_mesh{topology}): this fixture's own pose and neighbours, and the
   // next page of member topology (0 = this reply had them all).
   pose?: MeshPoseInfo;
@@ -228,7 +231,19 @@ export type MeshAdminOp =
   | { revoke: { order: Uint8Array; meshKey: Uint8Array; siteSecret: Uint8Array; exclude?: number[] } }
   | { leave: { provisionerToken?: Uint8Array } }
   | { groups: { node: number; groups: number[] } }
-  | { eject: { node: number; keyHash: Uint8Array } };
+  | { eject: { node: number; keyHash: Uint8Array } }
+  | { setMode: { mode: number } };
+
+/** MeshMode values (ledmapper.proto). */
+export const MESH_MODE = { closed: 0, locked: 1, open: 2 } as const;
+export type MeshModeName = keyof typeof MESH_MODE;
+
+/** A state's mode by name ("closed" when absent: the proto default). */
+export function meshModeName(mode: string | number | undefined): MeshModeName {
+  if (mode === 2 || mode === "MESH_MODE_OPEN") return "open";
+  if (mode === 1 || mode === "MESH_MODE_LOCKED") return "locked";
+  return "closed";
+}
 
 const ADMIN_ERRORS: Record<string, string> = {
   MESH_ADMIN_BAD_REQUEST: "the fixture did not understand the request",
@@ -241,6 +256,7 @@ const ADMIN_ERRORS: Record<string, string> = {
   MESH_ADMIN_BAD_ORDER: "the key rotation was refused",
   MESH_ADMIN_UNSUPPORTED: "this fixture cannot do that",
   MESH_ADMIN_NO_MEMORY: "the fixture does not have enough free memory to turn its mesh on",
+  MESH_ADMIN_ADMIN_ONLY: "only the mesh's owner can do that",
 };
 const ADMIN_ERROR_NUM = ["", ...Object.keys(ADMIN_ERRORS)];
 
