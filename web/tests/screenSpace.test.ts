@@ -487,13 +487,13 @@ test("Map Detail's Digital twin is a panel tile beside Transform and Topology, a
 
 // -- app shell ----------------------------------------------------------------------
 
-test("tab-specific actions fold into the app bar's ⋯ menu instead of taking screen space [rr:PR-4]", () => {
+test("tab-specific actions fold into the app menu instead of taking screen space [rr:PR-4]", () => {
   const shell = new Shell();
   const root = asFake(shell.root);
   document.body.appendChild(shell.root);
   try {
     const menu = shell.root.querySelector<HTMLElement>(".appbar-menu")!;
-    const trigger = root.querySelector('.appbar-menu-wrap button[title="More"]')!;
+    const trigger = root.querySelector('.app-bar-leading button[aria-controls="appbar-menu"]')!;
     const labels = (): string[] => asFake(menu).querySelectorAll(".appbar-menu-item").map((b) => textOf(b));
     const assertOpen = (open: boolean): void => {
       assert.equal(trigger.getAttribute("aria-expanded"), String(open));
@@ -527,15 +527,31 @@ test("tab-specific actions fold into the app bar's ⋯ menu instead of taking sc
   }
 });
 
-test("immersive screens hide the tab bar so the workspace gets the full height [rr:PR-4]", () => {
+test("subpages and immersive screens hide the dock while the main tabs restore it [rr:PR-4]", () => {
   const shell = new Shell();
   const dock = shell.root.querySelector<HTMLElement>(".bottom-dock")!;
+  const back = shell.root.querySelector<HTMLButtonElement>('.app-bar-leading button[title="Back"]')!;
+  const menu = shell.root.querySelector<HTMLButtonElement>('.app-bar-leading button[title="Menu"]')!;
   assert.ok(dock.querySelector(".tab-bar"));
   assert.ok(dock.querySelector(":scope > .tab-add"));
-  shell.setChrome({ title: "Edit effect", back: true, tabs: false, overlay: true });
+  let origin: string | null = null;
+  const navigation: string[] = [];
+  shell.attach({ origin: () => origin, back: () => navigation.push("back"), replace: (p: string) => navigation.push(p) } as unknown as Router);
+  shell.setChrome({ title: "Map", view: "subpage", backTo: "/maps" });
+  assert.equal(dock.hidden, true);
+  assert.equal(back.hidden, false);
+  assert.equal(menu.hidden, true);
+  back.click();
+  origin = "/maps";
+  back.click();
+  assert.deepEqual(navigation, ["/maps", "back"]);
+  shell.setChrome({ title: "Edit effect", view: "immersive" });
   assert.equal(dock.hidden, true);
   assert.ok(shell.root.classList.contains("shell--overlay"));
-  shell.setChrome({ title: "Maps", tabs: true });
+  shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps" });
   assert.equal(dock.hidden, false);
+  assert.equal(back.hidden, true);
+  assert.equal(menu.hidden, false);
+  assert.ok(dock.querySelector('.tab[data-tab="maps"][aria-current="page"]'));
   assert.ok(!shell.root.classList.contains("shell--overlay"));
 });

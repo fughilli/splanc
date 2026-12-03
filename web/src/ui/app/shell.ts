@@ -1,11 +1,7 @@
 /**
  * App shell (design doc §3.2 / §7.3) — the persistent chrome around screens:
- * a top app bar (contextual title + back affordance + device status pill) and
- * a bottom tab bar (Effects / Maps / Device). The router mounts screens into
- * the shell's outlet.
- *
- * Per the owner's DECISION (§9 Q1): the device surface is BOTH an app-bar pill
- * AND a tab — tapping either opens the device sheet.
+ * the app header, a menu for app-wide and tab actions, and the navigation
+ * dock on the main tabs. The router mounts screens into the shell's outlet.
  */
 
 import { IconButton, StatusPill, icon, type IconName, type PillHandle } from "../kit";
@@ -36,11 +32,18 @@ export interface AddAction {
   run: () => void;
 }
 
+type Chrome = { title: string } & (
+  | { view: "tab"; activeTab: TabId; add?: AddAction }
+  | { view: "subpage"; backTo?: string }
+  | { view: "standalone" | "immersive" }
+);
+
 export class Shell {
   readonly root: HTMLElement;
   readonly outlet: HTMLElement;
   private titleEl!: HTMLElement;
   private backBtn!: HTMLButtonElement;
+  private backTo: string | undefined;
   private pill!: PillHandle;
   private bottomDock!: HTMLElement;
   private tabBar!: HTMLElement;
@@ -49,12 +52,10 @@ export class Shell {
   private addAction: AddAction | undefined;
   private appBar!: HTMLElement;
   private router: Router | null = null;
-  // App-bar ⋯ overflow menu (currently the PWA install entry).
-  private menuWrap!: HTMLElement;
-  private kebab!: HTMLButtonElement;
+  private menuTrigger!: HTMLButtonElement;
   private menu!: HTMLElement;
   private menuOpen = false;
-  // Context-relevant ⋯ items for the current tab (below the divider).
+  // Actions for the current tab, below the app-wide items.
   private tabItems: TabMenuItem[] = [];
 
   constructor() {
@@ -76,25 +77,23 @@ export class Shell {
   private buildAppBar(): void {
     this.appBar = document.createElement("header");
     this.appBar.className = "app-bar";
-    this.backBtn = IconButton("back", { title: "Back", onClick: () => this.router?.back() });
-    this.backBtn.style.display = "none";
+    const leading = document.createElement("div");
+    leading.className = "app-bar-leading";
+    this.backBtn = IconButton("back", { title: "Back", onClick: () => this.goBack() });
+    this.backBtn.hidden = true;
+    this.menuTrigger = IconButton("menu", { title: "Menu", onClick: () => this.toggleMenu() });
+    this.menuTrigger.setAttribute("aria-expanded", "false");
+    this.menuTrigger.setAttribute("aria-controls", "appbar-menu");
     this.titleEl = document.createElement("h1");
     this.titleEl.className = "app-bar-title";
     this.titleEl.textContent = "Splanc";
     this.pill = StatusPill(() => openDeviceSheet());
-    // ⋯ overflow menu (anchored popup). Holds the PWA install action; the whole
-    // affordance hides itself when there's nothing to offer.
-    this.menuWrap = document.createElement("div");
-    this.menuWrap.className = "appbar-menu-wrap";
-    this.kebab = IconButton("more", { title: "More", onClick: () => this.toggleMenu() });
-    this.kebab.setAttribute("aria-expanded", "false");
-    this.kebab.setAttribute("aria-controls", "appbar-menu");
     this.menu = document.createElement("div");
     this.menu.id = "appbar-menu";
     this.menu.className = "appbar-menu";
     this.menu.inert = true;
-    this.menuWrap.append(this.kebab, this.menu);
-    this.appBar.append(this.backBtn, this.titleEl, this.pill.el, this.menuWrap);
+    leading.append(this.menuTrigger, this.backBtn, this.menu);
+    this.appBar.append(leading, this.titleEl, this.pill.el);
     this.rebuildMenu();
     onInstallChange(() => this.rebuildMenu());
     // Screens register/clear their tab-specific items; reflect them live.
@@ -104,8 +103,8 @@ export class Shell {
     });
   }
 
-  /** Repopulate the ⋯ menu and hide the whole affordance when it's empty. */
   private rebuildMenu(): void {
+    const restoreFocus = this.menu.contains(document.activeElement);
     this.menu.replaceChildren();
     // Settings (Appearance + Capture tabs) — always available.
     this.menu.appendChild(
@@ -125,7 +124,7 @@ export class Shell {
     this.menu.appendChild(
       this.menuItem("graph", "Performance", () => this.router?.navigate("/perf")),
     );
-    const install = installMenuItem(() => this.closeMenu());
+    const install = installMenuItem(() => this.closeMenu(true));
     if (install) this.menu.appendChild(install);
     // Docs: deep-links to the About screen's Documentation tab, which links out
     // to the published developer docs (and, soon, the user guide) — FUG-104.
@@ -151,12 +150,10 @@ export class Shell {
         this.menu.appendChild(this.menuItem(it.icon, it.label, it.onClick));
       }
     }
-    const hasItems = this.menu.childElementCount > 0;
-    this.menuWrap.style.display = hasItems ? "" : "none";
-    if (!hasItems) this.closeMenu();
+    if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
   }
 
-  /** Build a ⋯-menu row (icon + label) that closes the menu, then runs `onPick`. */
+  /** Close the menu before running the action. */
   private menuItem(iconName: IconName, label: string, onPick: () => void): HTMLButtonElement {
     const item = document.createElement("button");
     item.type = "button";
@@ -166,41 +163,51 @@ export class Shell {
     span.textContent = label;
     item.appendChild(span);
     item.addEventListener("click", () => {
-      this.closeMenu();
+      this.closeMenu(true);
       onPick();
     });
     return item;
   }
 
   private toggleMenu(): void {
-    if (this.menuOpen) this.closeMenu();
-    else this.openMenu();
-  }
-  private openMenu(): void {
+    if (this.menuOpen) {
+      this.closeMenu();
+      return;
+    }
     this.menuOpen = true;
-    this.kebab.setAttribute("aria-expanded", "true");
+    this.menuTrigger.setAttribute("aria-expanded", "true");
     this.menu.inert = false;
     this.menu.classList.add("appbar-menu--open");
+    this.menu.scrollTop = 0;
     document.addEventListener("click", this.onDocClick);
     document.addEventListener("keydown", this.onDocKeyDown);
   }
-  private closeMenu(): void {
+  private closeMenu(restoreFocus = false): void {
+    if (!this.menuOpen) return;
     this.menuOpen = false;
-    this.kebab.setAttribute("aria-expanded", "false");
+    this.menuTrigger.setAttribute("aria-expanded", "false");
+    if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
     this.menu.inert = true;
     this.menu.classList.remove("appbar-menu--open");
     document.removeEventListener("click", this.onDocClick);
     document.removeEventListener("keydown", this.onDocKeyDown);
   }
   private onDocClick = (ev: MouseEvent): void => {
-    if (!this.menuWrap.contains(ev.target as Node)) this.closeMenu();
+    const target = ev.target as Node;
+    if (!this.menu.contains(target) && !this.menuTrigger.contains(target)) this.closeMenu();
   };
   private onDocKeyDown = (ev: KeyboardEvent): void => {
     if (ev.key !== "Escape" || ev.defaultPrevented) return;
     ev.preventDefault();
-    this.closeMenu();
-    this.kebab.focus();
+    this.closeMenu(true);
   };
+
+  private goBack(): void {
+    const router = this.router;
+    if (!router) return;
+    if (this.backTo && router.origin() !== this.backTo) router.replace(this.backTo);
+    else router.back();
+  }
 
   private buildTabBar(): void {
     this.bottomDock = document.createElement("div");
@@ -235,24 +242,24 @@ export class Shell {
   }
 
   /** Configure the app bar for the mounted screen. */
-  setChrome(opts: {
-    title: string;
-    back?: boolean;
-    tabs?: boolean;
-    overlay?: boolean;
-    activeTab?: TabId;
-    add?: AddAction;
-  }): void {
+  setChrome(opts: Chrome): void {
     this.closeMenu();
+    const headerFocused = document.activeElement === this.backBtn || document.activeElement === this.menuTrigger;
+    const subpage = opts.view === "subpage";
     this.titleEl.textContent = opts.title;
-    this.backBtn.style.display = opts.back ? "" : "none";
-    this.bottomDock.hidden = opts.tabs === false || opts.overlay === true;
-    this.root.classList.toggle("shell--overlay", opts.overlay === true);
-    this.addAction = opts.add;
-    this.addButton.hidden = !opts.add;
-    this.addButton.title = opts.add?.label ?? "";
+    this.backBtn.hidden = !subpage;
+    this.menuTrigger.hidden = subpage;
+    this.backTo = subpage ? opts.backTo : undefined;
+    this.bottomDock.hidden = opts.view !== "tab";
+    this.root.classList.toggle("shell--overlay", opts.view === "immersive");
+    this.addAction = opts.view === "tab" ? opts.add : undefined;
+    this.addButton.hidden = !this.addAction;
+    this.addButton.title = this.addAction?.label ?? "";
     this.addButton.setAttribute("aria-label", this.addButton.title);
-    this.syncTabs(opts.activeTab);
+    this.syncTabs(opts.view === "tab" ? opts.activeTab : undefined);
+    if (headerFocused && opts.view !== "immersive") {
+      (subpage ? this.backBtn : this.menuTrigger).focus({ preventScroll: true });
+    }
   }
 
   private syncTabs(tab?: TabId): void {

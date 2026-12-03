@@ -268,7 +268,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "Tap a map to open its **mapping workspace** (the 3D solve + topology tools).",
           "The **+ New** button starts a fresh camera capture.",
           "A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.",
-          "The tab's ⋯ menu **imports and exports** the whole library as a bundle, so " +
+          "The app menu **imports and exports** the whole library as a bundle, so " +
             "you can move maps between phones or back them up.",
         ],
       },
@@ -501,7 +501,6 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "(off by default — they're heavy on mobile).",
           "**AI key** — a discoverable affordance to bring your own API key for the " +
             "editor's AI assistant (optional; see the effect editor).",
-          "The tab's ⋯ menu can **send the whole library to a debug server**.",
         ],
       },
     ],
@@ -613,7 +612,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     sections: [
       {
         body: [
-          "Show Mode (**Effects ▸ ⋯ ▸ Show mode**) is the live mixing deck: cue an effect onto Deck A " +
+          "Show Mode (**Effects ▸ Menu ▸ Show mode**) is the live mixing deck: cue an effect onto Deck A " +
             "or Deck B and crossfade between them on the device, which runs both at once and " +
             "blends their output per LED. Each deck carries its effect's keypoint pads and " +
             "morph fader.",
@@ -829,7 +828,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         body: [
           "Effects have to fit inside the device's per-frame time budget. The Performance " +
-            "panel (from the ⋯ menu) shows the running effect's frame budget live when a " +
+            "panel (from the app menu) shows the running effect's frame budget live when a " +
             "device is connected: a frame-time-vs-budget graph, a per-phase breakdown " +
             "(update / shade / show), and a headroom gauge.",
         ],
@@ -1008,7 +1007,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       },
       {
         body: [
-          "The **About** page (⋯ menu) describes the project, states the license and " +
+          "The **About** page (from the app menu) describes the project, states the license and " +
             "copyright, links to the source, and lists the open-source components the app " +
             "ships.",
         ],
