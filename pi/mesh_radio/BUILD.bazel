@@ -9,6 +9,9 @@ new crates.
   bazel test //pi/mesh_radio:mesh_radio_test
   bazel build //pi/mesh_radio:pimesh_musl     # static aarch64 probe tool for a Pi
 
+`pimesh serve --gateway HOST|auto` runs the same member through a fixture's IP leg (no
+radio of its own: docs/design/mesh-pi-transport.md §2.6), as the host player does.
+
 `pimesh serve` is the Pi bridge's mesh member (src/bridge.rs, issue #697): the bridge image
 runs it as the splanc-mesh service, from the agent bundle (//pi/bridge:bundle_files).
 """
@@ -37,7 +40,8 @@ rust_library(
     crate_name = "splanc_mesh_linux",
     crate_root = "src/lib.rs",
     edition = "2021",
-    target_compatible_with = ["@platforms//os:linux"],
+    # Any host: the Linux radios are cfg-gated (src/lib.rs); the member and the IP radio
+    # also run in the host player on macOS (//pi/player_rs:host_mesh).
     deps = [
         "//firmware/mesh",
         "//firmware/mesh/swarm:swarm_net",

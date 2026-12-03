@@ -45,6 +45,8 @@ bazel-bin/pi/player_rs/player_host --output ddp://wled-desk.local --leds 300 --n
 | `--fx-fps F`              | The same as `--fps`.                                                                                                                                                                                                         |
 | `--voxel-pitch-m M`       | Voxel spacing for the map seeded from the layout. Default 0.05.                                                                                                                                                              |
 | `--no-mdns`               | Don't advertise `_splanc._tcp` (firmware engine on macOS).                                                                                                                                                                   |
+| `--mesh-gateway G`        | Join the lamps' mesh through a meshed fixture on this LAN: `auto` (any one), or `HOST[:PORT]` (port 47811). See [Mesh](#mesh-joining-the-lamps-through-a-gateway).                                                           |
+| `--mesh-state-dir DIR`    | The mesh device key and mesh state. Default `<state-dir>/mesh`, or a new identity per run with `--state-dir ""`.                                                                                                             |
 
 ### Output specs (`pi/player_rs/src/output.rs`)
 
@@ -152,6 +154,46 @@ Scheduled commands: `pi/player_rs/src/schedule.rs` and `server::apply_due` hold
 the seam for an `apply_at` time on control commands. The render loop applies due
 commands at each frame boundary, at now + the output latency, so a scheduled
 change lands ahead by the same offset as the effect clock.
+
+## Mesh: joining the lamps through a gateway
+
+A Mac has no way to send the mesh's 802.11 frames, so the player joins the mesh through
+one lamp that is already in it, on the same network: a C6 netstack lamp or a P4 + C6
+lamp. That lamp carries the player's mesh frames over UDP 47811 (its "IP leg", see
+`docs/design/mesh-pi-transport.md` §2.6). The player is then a normal member: you can
+control it through any gateway, and it gets shared effects, the show epoch and time.
+
+```sh
+bazel-bin/pi/player_rs/player_host --output ddp://wled-desk.local --leds 300 --name "Desk" \
+    --mesh-gateway auto            # or --mesh-gateway 192.168.1.42 (the lamp's address)
+```
+
+1. The player asks the lamp which mesh it is in, then asks to join. The log says
+   `mesh … found through …: asked to join`.
+2. In the app, admit it like a new lamp: it is listed as a pending join. The player is
+   drawn as a fixture, with the welcome MAC it shows over wss.
+3. From then on, controls sent to the mesh (brightness, uniforms, effects) reach it.
+   Shared effects switch at their show-clock time, and its time base follows the mesh's
+   show epoch.
+
+It works with either engine. With `--engine firmware` (the voxel cube), relayed control
+and shared effects go into the firmware's own effects layer. A shared effect is applied at
+the frame boundary of its show-clock time. The mesh MAC is the TLS identity's device id,
+the same one the app sees.
+
+```sh
+player_host --output artnet --artnet-layout <dir>/artnet_cube.tsv --artnet-bind 2.0.99.189 \
+    --fx-fps 83 --mesh-gateway auto
+```
+
+Its mesh key and state live in `--mesh-state-dir`. The default is `<state-dir>/mesh`:
+`~/.splanc-player/mesh` with the firmware engine. Keep that directory to stay admitted
+across restarts. With `auto`, the player uses the first lamp
+that answers, and looks for another one if that lamp is silent for 15 s.
+
+The lamp needs firmware with the IP leg (this change, or later). Nothing needs to be set on
+it: the leg is on by default, accepts at most 2 hosts, and lets in only frames of its own
+mesh. The console command `MESH IP off` turns it off.
 
 ## What is supported
 
