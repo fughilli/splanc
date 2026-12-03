@@ -247,7 +247,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       info.append(tags);
     }
 
-    const r = libraryCard("map-row", () => openEffectTune(router, e, refresh), thumb, info);
+    const r = libraryCard("map-row", e.id, () => openEffectTune(router, e, refresh), thumb, info);
     if (builtin) r.classList.add("fxhome-row--builtin");
     if (isPlaying) r.classList.add("fxhome-row--playing");
     return r;

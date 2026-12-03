@@ -1,10 +1,13 @@
-export function libraryCard(className: string, onClick: () => void, ...content: Node[]): HTMLButtonElement {
+export function libraryCard(className: string, key: string, onClick: () => void, ...content: Node[]): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
   button.className = `library-card ${className}`;
-  button.setAttribute("aria-haspopup", "dialog");
+  button.dataset["libraryKey"] = key;
   button.append(...content);
-  button.addEventListener("click", onClick);
+  button.addEventListener("click", () => {
+    button.focus({ preventScroll: true });
+    onClick();
+  });
   return button;
 }
 

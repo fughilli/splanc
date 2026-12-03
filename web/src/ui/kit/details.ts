@@ -1,3 +1,5 @@
+import { isImeComposing } from "./keyboard";
+
 export const WIDE_NAV_QUERY = "(min-width: 600px)";
 
 const selections = new WeakMap<HTMLElement, (restoreFocus: boolean) => void>();
@@ -7,8 +9,26 @@ export function clearDetails(host: HTMLElement): void {
   selections.get(host)?.(false);
 }
 
-export function mountDetails(host: HTMLElement, panel: HTMLElement, onClose?: () => void): () => void {
+/** Find the opener again if a library refresh rebuilt its card while it was open. */
+export function sheetFocusTarget(): () => HTMLElement | null {
   const opener = document.activeElement;
+  if (!(opener instanceof HTMLElement) || opener === document.body) return () => null;
+  const region = opener.closest<HTMLElement>(".k-sheet, .desktop-detail-panel, .shell-outlet");
+  const key = opener.dataset["libraryKey"];
+  return () => {
+    if (opener.isConnected) return opener;
+    if (!region?.isConnected) return null;
+    if (key) {
+      const card = Array.from(region.querySelectorAll<HTMLElement>("[data-library-key]"))
+        .find((el) => el.dataset["libraryKey"] === key);
+      if (card) return card;
+    }
+    return region.matches(".k-sheet, .desktop-detail-panel") ? region : null;
+  };
+}
+
+export function mountDetails(host: HTMLElement, panel: HTMLElement, onClose?: () => void): () => void {
+  const focusTarget = sheetFocusTarget();
   clearDetails(host);
   function close(restoreFocus: boolean): void {
     if (selections.get(host) !== close) return;
@@ -16,13 +36,11 @@ export function mountDetails(host: HTMLElement, panel: HTMLElement, onClose?: ()
     selections.delete(host);
     panel.remove();
     onClose?.();
-    if (restoreFocus && hadFocus && opener instanceof HTMLElement && opener.isConnected) {
-      opener.focus({ preventScroll: true });
-    }
+    if (restoreFocus && hadFocus) focusTarget()?.focus({ preventScroll: true });
   }
   selections.set(host, close);
   panel.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (event.key !== "Escape" || event.defaultPrevented || isImeComposing(event)) return;
     event.preventDefault();
     close(true);
   });

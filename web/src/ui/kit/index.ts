@@ -7,9 +7,9 @@
 
 import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
-import { wantsKeyboard } from "./keyboard";
+import { isImeComposing, wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
-import { WIDE_NAV_QUERY, mountDetails } from "./details";
+import { WIDE_NAV_QUERY, mountDetails, sheetFocusTarget } from "./details";
 
 export { icon, installIconSprite, type IconName } from "./icons";
 
@@ -432,12 +432,18 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
   const scrim = document.createElement("div");
   scrim.className = "k-sheet-scrim";
   layer.append(scrim, sheet);
-  const previous = document.activeElement;
+  const focusTarget = sheetFocusTarget();
   document.body.append(layer);
   sheet.focus({ preventScroll: true });
 
   sheet.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab" || event.defaultPrevented) return;
+    if (event.defaultPrevented || isImeComposing(event)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key !== "Tab") return;
     const controls = Array.from(sheet.querySelectorAll<HTMLElement>(
       "button, input, select, textarea, a[href], summary, [tabindex], [contenteditable=true]",
     )).filter((el) =>
@@ -496,12 +502,15 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
     sheet.classList.remove("k-sheet--in");
     setTimeout(() => {
       layer.remove();
-      if (hadFocus && previous instanceof HTMLElement && previous !== document.body) {
+      if (hadFocus) {
         // The parent sheet becomes focusable again after the closing layer is gone.
         const deadline = performance.now() + 250;
         const restore = (): void => {
-          if (document.activeElement !== document.body || !previous.isConnected) return;
-          if (getComputedStyle(previous).visibility === "visible") previous.focus({ preventScroll: true });
+          if (document.activeElement !== document.body) return;
+          const previous = focusTarget();
+          if (!previous) return;
+          const visibility = getComputedStyle(previous).visibility;
+          if (visibility !== "hidden" && visibility !== "collapse") previous.focus({ preventScroll: true });
           else if (performance.now() < deadline) requestAnimationFrame(restore);
         };
         requestAnimationFrame(restore);

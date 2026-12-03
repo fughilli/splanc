@@ -36,9 +36,6 @@ export function openLibraryTextEditor(
     if (event.key === "Enter") {
       event.preventDefault();
       button.click();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      sheet.close();
     }
   });
   sheet.body.append(field, button);

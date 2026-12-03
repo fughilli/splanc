@@ -178,7 +178,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     if (!c?.isConnected) return;
     try {
       const id = await deviceMaps.save(c, (d, t) => progress(t > 0 ? d / t : 0));
-      toast("Map saved to this phone");
+      toast("Map saved to library");
       router.navigate(`/map/${id}`);
     } catch (e) {
       toast(`Couldn't copy the map: ${msg(e)}`, { error: true });
@@ -256,7 +256,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         name.textContent = sampleMapCardTitle(s.info.mapId, s.local.name);
         if (name.textContent !== s.local.name) name.title = s.local.name;
         renderMapCardMeta(meta, deviceMapMeta(s.info));
-        info.append(badge("Saved on this phone", "ok"));
+        info.append(badge("Saved in library", "ok"));
         if (s.local.thumbnail) setThumb(thumb, s.local.thumbnail);
         actions.append(
           Button({ label: "Open", icon: "map", onClick: () => router.navigate(`/map/${s.local.id}`) }),
@@ -265,10 +265,10 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
       case "unsaved":
         name.textContent = deviceMapTitle(s.info);
         renderMapCardMeta(meta, deviceMapMeta(s.info));
-        info.append(badge("Not on this phone", "warn"));
+        info.append(badge("Not in library", "warn"));
         if (s.bundle) void thumbFromBundle(thumb, s.bundle);
         actions.append(
-          Button({ label: "Save to this phone", icon: "download", onClick: () => run("Copying the map…", save) }),
+          Button({ label: "Save to library", icon: "download", onClick: () => run("Copying the map…", save) }),
           Button({ label: "Preview", icon: "eye", variant: "quiet", onClick: () => run("Reading the map…", preview) }),
         );
         break;
