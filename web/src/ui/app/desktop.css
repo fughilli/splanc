@@ -818,7 +818,8 @@
   @media (prefers-reduced-motion: no-preference) {
     .desktop-details .detail-tools .k-actiontile {
       transition: background-color var(--motion-micro) var(--ease),
-        border-color var(--motion-micro) var(--ease), color var(--motion-micro) var(--ease);
+        border-color var(--motion-micro) var(--ease), color var(--motion-micro) var(--ease),
+        opacity var(--detail-tool-fade-duration, 0ms) var(--ease);
     }
   }
   .desktop-details .detail-panelregion {

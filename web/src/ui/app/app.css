@@ -355,7 +355,13 @@ body.is-locked {
   font-size: 0.6875rem;
   line-height: 1;
   cursor: pointer;
-  transition: color var(--motion-screen) var(--tab-ease);
+  transition: color var(--motion-screen) var(--tab-ease),
+    opacity var(--detail-tool-fade-duration, 0ms) var(--ease);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .detail-tools .k-fade-disabled {
+    --detail-tool-fade-duration: var(--motion-micro);
+  }
 }
 .tab--active,
 .detail-tools .k-actiontile--on {
