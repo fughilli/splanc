@@ -16,13 +16,13 @@ export const SHOWCASE_SCENES: ShowcaseScene[] = [
     source: MAXA_DEMO_SOURCE, scene: MAXA_DEMO_SCENE, tags: ["demo", "topology", "spatial"],
   },
   {
-    id: "builtin-tenere-acid", name: "Tree of Light: spatial bands + topology flood",
+    id: "builtin-tenere-acid", name: "Tree of Light",
     label: "Tree of Light", source: MAXA_DEMO_SOURCE,
     scene: { mapId: "sample-tenere", uniforms: structuredClone(MAXA_DEMO_SCENE.uniforms) },
     tags: ["demo", "topology", "spatial"],
   },
   {
-    id: "builtin-primitive-spatial", name: "Primitive Obsession: spatial bands",
+    id: "builtin-primitive-spatial", name: "Volume waves",
     label: "Primitive Obsession", source: MAXA_DEMO_SOURCE,
     // A volume has no graph. Keep the captured spatial effect, and disable the
     // graph flood rather than inventing connectivity through neighboring LEDs.

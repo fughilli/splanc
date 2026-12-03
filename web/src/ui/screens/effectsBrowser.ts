@@ -22,7 +22,7 @@ import { isAiConfigured } from "../../effects/ai/provider";
 import { openModelSetup } from "./aiTierSheet";
 import { setTabMenuItems, type TabMenuItem } from "../app/tabMenu";
 import { getAppearance } from "../../store/appearance";
-import { effectSections, fixtureCard, isExample, isStarter, starterBlurb, userTags } from "../../effects/quickPlay";
+import { effectSections, fixtureCard, starterBlurb, userTags } from "../../effects/quickPlay";
 import { nowPlaying } from "../../store/nowPlaying";
 import { openEffectTune } from "./effectTune";
 import { openDeviceSheet } from "./deviceSheet";
@@ -210,6 +210,8 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   function row(e: StoredEffect): HTMLElement {
     const r = document.createElement("div");
     r.className = "map-row";
+    const builtin = isBuiltinEffect(e.id);
+    if (builtin) r.classList.add("fxhome-row--builtin");
     r.setAttribute("role", "button");
     r.tabIndex = 0;
     r.setAttribute("aria-label", `Play ${e.name}`);
@@ -240,6 +242,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     const name = document.createElement("div");
     name.className = "map-name";
     name.textContent = e.name;
+    info.appendChild(name);
     // Green "on device" badge (FUG-110) when this effect has been pushed to the
     // connected device.
     if (onDeviceIds.has(e.id) && !isPlaying) {
@@ -255,12 +258,12 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       const b = document.createElement("div");
       b.className = "fxhome-blurb";
       b.textContent = blurb;
-      info.append(name, b);
-    } else {
+      info.appendChild(b);
+    } else if (!builtin) {
       const meta = document.createElement("div");
       meta.className = "map-meta metric";
       meta.textContent = shortDate(e.updatedAt);
-      info.append(name, meta);
+      info.appendChild(meta);
     }
     if (isPlaying) {
       const p = document.createElement("div");
@@ -268,7 +271,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       p.textContent = "Playing";
       info.append(p);
     }
-    if (e.tags.length > 0 && !isStarter(e) && !isExample(e)) {
+    if (e.tags.length > 0 && !builtin) {
       const tags = document.createElement("div");
       tags.className = "map-rowtags";
       tags.textContent = e.tags.map((t) => `#${t}`).join(" ");

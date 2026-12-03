@@ -643,6 +643,9 @@ body.is-locked {
 .map-meta {
   color: var(--text-dim);
   font-size: var(--f-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .map-rowtags {
   color: var(--accent);
@@ -3817,6 +3820,10 @@ input.device-name-input {
     grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
     gap: var(--sp-3);
     align-content: start;
+  }
+  .screen--effects-lib .maps-list,
+  .screen--maps .maps-list {
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
   }
   .device-browser-section .maps-list {
     align-items: start;

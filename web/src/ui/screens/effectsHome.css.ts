@@ -80,8 +80,8 @@ const CSS = `
   width: var(--shell-icon-size);
   height: var(--shell-icon-size);
 }
-/* Wrap names in narrow cells, with a short description for built-ins. */
-.screen--effects-lib .map-name {
+/* User-authored names can take a second line in narrow cells. */
+.screen--effects-lib .map-row:not(.fxhome-row--builtin) .map-name {
   white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -93,6 +93,9 @@ const CSS = `
   font-size: var(--f-caption);
   line-height: 1.35;
   margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .fxhome-playing {
   display: inline-flex;

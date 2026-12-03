@@ -12,7 +12,7 @@
 import { effectStore, type StoredEffect } from "./effectStore";
 import { COLOR_TEST_ID, COLOR_TEST_NAME, COLOR_TEST_SOURCE } from "../color/colorTestEffect";
 import { SHOWCASE_SCENES } from "../demo/showcaseScenes";
-import { migrateSampleEffectNames } from "./sampleNames";
+import { migrateSampleEffectNames, SHORT_STARTER_NAMES } from "./sampleNames";
 
 // Bumped v5 -> v6 to seed the built-in "Color test" gradient (FUG-75).
 const SEED_FLAG = "ledmapper.seededEffects.v6";
@@ -67,7 +67,7 @@ vec3 shade(Led led) { return base * glow; }
   },
   {
     id: "builtin-comet",
-    name: "Comet along the run",
+    name: SHORT_STARTER_NAMES["builtin-comet"],
     tags: ["starter"],
     source: `uniform float speed : 0.0 .. 5.0 = 1.0;
 uniform float width : 0.02 .. 0.5 = 0.12;
@@ -131,7 +131,7 @@ vec3 shade(Led led) {
     // choice) — the native "agentic pulse". Uses the graph-query intrinsics
     // (seg_len / seg_node / node_deg / node_seg) over `state` agents.
     id: "builtin-agentic-pulse",
-    name: "Agentic chaser",
+    name: SHORT_STARTER_NAMES["builtin-agentic-pulse"],
     tags: ["starter", "topology"],
     source: `uniform float speed : 0.05 .. 2.0 = 0.5;
 uniform float glow : 0.01 .. 0.3 = 0.08;

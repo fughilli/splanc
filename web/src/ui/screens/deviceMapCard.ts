@@ -21,6 +21,7 @@ import {
 import { mapStore, renderThumbnail, type StoredMap } from "../../store/mapStore";
 import { deviceStore } from "../../store/deviceStore";
 import { learnDeviceMap } from "../../store/previewMap";
+import { sampleMapCardTitle } from "../../store/sampleNames";
 import { appState } from "../app/state";
 import { Button, icon, toast } from "../kit";
 import type { Router } from "../app/router";
@@ -74,20 +75,11 @@ export function deviceMapTitle(info: Pick<DeviceMapInfo, "deviceName">): string 
   return `${info.deviceName}'s map`;
 }
 
-/** The card's meta line: LED count, mapped vs interpolated, date, size. */
+/** The card's meta line: LED count and mapping coverage, or size before coverage is available. */
 export function deviceMapMeta(info: DeviceMapInfo): string {
-  const bits = [`${info.ledCount} LEDs`];
-  if (info.mapped !== undefined) {
-    bits.push(info.interpolated ? `${info.mapped} mapped · ${info.interpolated} interpolated` : "all mapped");
-  }
-  if (info.createdAt) {
-    const d = new Date(info.createdAt);
-    if (!Number.isNaN(d.getTime())) {
-      bits.push(`mapped ${d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`);
-    }
-  }
-  if (info.mapped === undefined) bits.push(`${Math.max(1, Math.round(info.totalLen / 1024))} KB`);
-  return bits.join(" · ");
+  const leds = `${info.ledCount} LEDs`;
+  if (info.mapped === undefined) return `${leds} · ${Math.max(1, Math.round(info.totalLen / 1024))} KB`;
+  return `${leds} · ${info.interpolated ? `${info.interpolated} interpolated` : "all mapped"}`;
 }
 
 /** Pull + save the device's map (when needed), then open Calibrate IMU on it. */
@@ -258,7 +250,8 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         el.append(body, actions);
         return;
       case "saved":
-        name.textContent = s.local.name;
+        name.textContent = sampleMapCardTitle(s.info.mapId, s.local.name);
+        if (name.textContent !== s.local.name) name.title = s.local.name;
         meta.textContent = deviceMapMeta(s.info);
         info.append(badge("Saved on this phone", "ok"));
         if (s.local.thumbnail) setThumb(thumb, s.local.thumbnail);
@@ -428,7 +421,7 @@ const CSS = `
   align-items: center;
   gap: var(--sp-3);
 }
-.devmap .map-meta { white-space: normal; }
+.devmap:not([data-state="saved"], [data-state="unsaved"]) .map-meta { white-space: normal; }
 .devmap-badge {
   display: inline-block;
   margin-top: var(--sp-1);

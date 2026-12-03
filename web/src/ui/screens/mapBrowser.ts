@@ -6,6 +6,7 @@
 
 import { ActionGrid, Button, Chip, EmptyState, IconButton, Sheet, confirmDialog, toast, icon } from "../kit";
 import { mapStore, renderThumbnail, isThumbnailStale, type StoredMapSummary } from "../../store/mapStore";
+import { sampleMapCardTitle } from "../../store/sampleNames";
 import {
   decodeLibraryBundle,
   looksLikeLibraryBundle,
@@ -284,10 +285,12 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     info.className = "map-info";
     const name = document.createElement("div");
     name.className = "map-name";
-    name.textContent = m.name;
+    name.textContent = sampleMapCardTitle(m.deviceMapId, m.name);
+    if (name.textContent !== m.name) name.title = m.name;
     const meta = document.createElement("div");
     meta.className = "map-meta metric";
-    meta.textContent = `${m.ledCount} LEDs · rms ${m.rmsReprojPx.toFixed(1)}px · ${shortDate(m.updatedAt)}`;
+    const rms = Number(m.rmsReprojPx.toFixed(1));
+    meta.textContent = `${m.ledCount} LEDs · rms ${rms}px`;
     info.append(name, meta);
     if (m.tags.length > 0) {
       const tags = document.createElement("div");
@@ -456,9 +459,4 @@ function pickFile(accept: string): Promise<File | null> {
 
 export function downloadBytes(bytes: Uint8Array, name: string): void {
   void saveFile(bytes, name, "application/octet-stream");
-}
-
-function shortDate(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
