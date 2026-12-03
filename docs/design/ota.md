@@ -477,7 +477,7 @@ keys, header `ota_key_debug.h`). The persisted flag is NVS `splanc_ota/debug` (u
 
 | Path | Who | How |
 |---|---|---|
-| App, mesh-wide | the mesh **owner**: a connection unlocked with a grant the admin key itself signed | `mesh_admin{debug_mode{on}}` (`MeshAdmin` field 20). The gateway applies it and sends `MemberCommand::SetDebug` (tag 0x1E) on the `MEMBERSHIP` port to every member, with per-receiver MACs like every admin command. |
+| App, mesh-wide | the mesh **owner**: a connection unlocked with a grant the admin key itself signed | `mesh_admin{debug_mode{on}}` (`MeshAdmin` field 20). The gateway applies it and sends `MemberCommand::SetDebug` (tag 0x1E) on the `MEMBERSHIP` port to every member, with per-receiver MACs like every admin command. The gateway remembers the setting and re-sends it to each member that syncs the owner's session later (one slow to ack, rebooted, or newly joined to an open mesh) until it reboots or leaves. |
 | USB console | physical access, like `MESH LEAVE` | `OTA DEBUG ON` / `OTA DEBUG OFF` / `OTA DEBUG STATUS` (the C6 player's console, and the P4's) |
 | Workshop USB flash | physical access | the NVS image sets it at the first boot (below) |
 
