@@ -1537,22 +1537,27 @@ flash_bundle(
     tags = ["manual"],
 )
 
-# The workshop USB flash (docs/design/ota.md "Workshop USB flash"): ONE write of the
-# release loader + app + an NVS image with the debug flag on (debug mode from the first
-# boot: the loader also accepts images signed with the public debug key). A clean install:
-# the NVS image replaces Wi-Fi credentials, the name and the key state. Published as
-# esp32c6-workshop-<ver>.tar; the app's flasher offers it to mesh owners only.
+# The workshop USB flash (docs/design/ota.md "Workshop USB flash"): the release images
+# (saved settings kept: Wi-Fi, name, mesh, key state), then OTA DEBUG ON typed on the
+# console and confirmed (debug mode: the loader also accepts images signed with the public
+# debug key). Published as esp32c6-workshop-<ver>.tar; the app's flasher offers it to
+# mesh owners only.
+WORKSHOP_CONSOLE = {"OTA DEBUG ON": ["[ota] debug mode ON"]}
+
 WORKSHOP_JSON = {
+    "console": [{
+        "expect": "[ota] debug mode ON",
+        "send": "OTA DEBUG ON",
+    }],
     "debug_mode": True,
-    "erases_settings": True,
-    "nvs_offset": "0x9000",
+    "erases_settings": False,
 }
 
 ota_flash(
     name = "flash_esp32c6_workshop",
     app = ":esp32c6_netstack",
+    console = WORKSHOP_CONSOLE,
     loader = "//firmware/loader:esp32c6_loader",
-    nvs = "//firmware/ota:nvs_debug_on",
     otadata = "//firmware/loader:otadata_erased",
     partitions = "//firmware/loader:partitions_ota_bin",
     tags = ["manual"],
@@ -1794,9 +1799,9 @@ flash_bundle(
 )
 
 # The P4+C6 lamp's workshop USB flash (docs/design/ota.md "Workshop USB flash"): the P4
-# bootloader, the A/B table, the NVS image with the debug flag on, erased otadata (the
-# bootloader then boots app0, whatever slot ran before) and the P4 image (which carries
-# and flashes the C6 front end). Published as esp32p4-workshop-<ver>.tar, built with the
+# bootloader, the A/B table, erased otadata (the bootloader then boots app0, whatever slot
+# ran before) and the P4 image (which carries and flashes the C6 front end), then OTA DEBUG
+# ON on the console. Published as esp32p4-workshop-<ver>.tar, built with the
 # same flags as esp32p4_player_c6_flashbundle.
 ota_flash(
     name = "flash_esp32p4_workshop",
@@ -1805,7 +1810,7 @@ ota_flash(
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",
-    nvs = "//firmware/ota:nvs_debug_on",
+    console = WORKSHOP_CONSOLE,
     otadata = "//firmware/loader:otadata_erased",
     partitions = "//firmware/p4:partitions_p4_ota_bin",
     tags = ["manual"],

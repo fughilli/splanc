@@ -526,13 +526,13 @@ function normalEntryFor(index: FirmwareIndex, ws: FirmwareEntry): FirmwareEntry 
   return same.find((e) => e.chip === ws.chip) ?? same[0] ?? index.entries[0]!;
 }
 
-/** Ask, then flash the workshop setup set: a clean install with debug mode on. */
+/** Ask, then flash the workshop setup set: the firmware, then debug mode on over USB. */
 async function confirmWorkshopFlash(sheet: SheetHandle, index: FirmwareIndex, ws: FirmwareEntry): Promise<void> {
   const ok = await confirmDialog({
     title: "Workshop setup: debug mode on?",
     message:
-      "This writes a clean install with debug mode ON. It erases the board's saved settings (Wi-Fi, name): " +
-      "it is set up from scratch, like a new board. While debug mode is on, anyone who can reach the device " +
+      "This installs the firmware and turns debug mode ON over USB. The board keeps its saved settings " +
+      "(Wi-Fi, name, mesh). While debug mode is on, anyone who can reach the device " +
       "can install firmware signed with the public debug key. Turn it off after the show.",
     confirmLabel: "Flash workshop setup",
     danger: true,
@@ -633,7 +633,7 @@ async function startFlash(
   // A workshop set resolves among the workshop sets only (the board's own chip's), and an
   // ordinary image never falls back to one: the two lists never mix.
   const pool = entry.workshop ? workshopIndex(index) ?? { ...index, entries: [entry] } : index;
-  if (entry.workshop) appendLog("Workshop setup: a clean install with debug mode on.");
+  if (entry.workshop) appendLog("Workshop setup: the firmware, then debug mode on over USB.");
 
   try {
     status.textContent = "Downloading firmware…";

@@ -4851,10 +4851,12 @@ void netstack_console_hook(const char *line, size_t len) {
     } else if (an >= 3 && strncasecmp(arg, "OFF", 3) == 0) {
       if (ota_debug_set(false, "console")) lm_player_set_debug_mode(false);
     } else if (an != 0 && strncasecmp(arg, "STATUS", 6) != 0) {
-      Serial.printf("[ota] console: OTA DEBUG ON | OTA DEBUG OFF | OTA DEBUG STATUS\n");
+      Log().printf("[ota] console: OTA DEBUG ON | OTA DEBUG OFF | OTA DEBUG STATUS\n");
       return;
     }
-    Serial.printf("[ota] debug mode %s\n", ota_debug_mode() ? "ON (debug-signed firmware is accepted)" : "off");
+    // Log(), not Serial: on a P4 the console the flasher reads is UART0 (the workshop
+    // flash waits for this line), and Serial is the P4's native USB.
+    Log().printf("[ota] debug mode %s\n", ota_debug_mode() ? "ON (debug-signed firmware is accepted)" : "off");
     return;
   }
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.

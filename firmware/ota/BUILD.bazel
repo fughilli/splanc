@@ -10,7 +10,7 @@ ota_ffi.h. The signer (:ota_sign) is host-only.
 
 load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary")
 load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
@@ -232,37 +232,6 @@ cc_library(
     hdrs = [":ota_key_h_test"],
     include_prefix = "firmware/ota",
     strip_include_prefix = "test",
-)
-
-# -- the workshop USB flash (docs/design/ota.md "Workshop USB flash") -------------------
-
-# An ESP-IDF NVS partition image (stdlib; the IDF's nvs_partition_gen isn't in the
-# toolchain) and the one the workshop flash sets write at 0x9000 on a C6 and a P4 alike
-# (both tables: nvs 0x9000, 0x5000): splanc_ota/debug = 1, debug mode on from first boot.
-py_binary(
-    name = "gen_nvs",
-    srcs = ["gen_nvs.py"],
-)
-
-genrule(
-    name = "nvs_debug_on",
-    outs = ["nvs_debug_on.bin"],
-    cmd = "$(execpath :gen_nvs) --size 0x5000 --u8 splanc_ota:debug=1 --out $@",
-    tools = [":gen_nvs"],
-)
-
-py_library(
-    name = "gen_nvs_lib",
-    srcs = ["gen_nvs.py"],
-    imports = ["."],
-)
-
-py_test(
-    name = "nvs_image_test",
-    srcs = ["nvs_image_test.py"],
-    data = [":nvs_debug_on"],
-    env = {"NVS_DEBUG_ON": "$(rootpath :nvs_debug_on)"},
-    deps = [":gen_nvs_lib"],
 )
 
 exports_files(glob(["keys/*"]))

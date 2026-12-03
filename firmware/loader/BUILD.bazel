@@ -7,6 +7,7 @@ app is bad. Same heapless netstack + TLS identity as the player
 """
 
 load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@pypi//:requirements.bzl", "requirement")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_rust//rust:defs.bzl", "rust_static_library")
@@ -152,4 +153,12 @@ py_library(
     name = "gen_partitions_lib",
     srcs = ["gen_partitions.py"],
     imports = ["."],
+)
+
+# Console steps after a flash (ota_flash `console`: the workshop sets type OTA DEBUG ON).
+py_binary(
+    name = "flash_console",
+    srcs = ["flash_console.py"],
+    visibility = ["//visibility:public"],
+    deps = [requirement("pyserial")],
 )

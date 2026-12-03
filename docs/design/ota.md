@@ -479,7 +479,7 @@ keys, header `ota_key_debug.h`). The persisted flag is NVS `splanc_ota/debug` (u
 |---|---|---|
 | App, mesh-wide | the mesh **owner**: a connection unlocked with a grant the admin key itself signed | `mesh_admin{debug_mode{on}}` (`MeshAdmin` field 20). The gateway applies it and sends `MemberCommand::SetDebug` (tag 0x1E) on the `MEMBERSHIP` port to every member, with per-receiver MACs like every admin command. The gateway remembers the setting and re-sends it to each member that syncs the owner's session later (one slow to ack, rebooted, or newly joined to an open mesh) until it reboots or leaves. |
 | USB console | physical access, like `MESH LEAVE` | `OTA DEBUG ON` / `OTA DEBUG OFF` / `OTA DEBUG STATUS` (the C6 player's console, and the P4's) |
-| Workshop USB flash | physical access | the NVS image sets it at the first boot (below) |
+| Workshop USB flash | physical access | the flasher types `OTA DEBUG ON` on the console after the flash (below) |
 
 - **Share-link delegates are refused.** A grant with `by: Some(_)` gets
   `MESH_ADMIN_ADMIN_ONLY` (11) at the gateway, and so does a mesh with no admin key
@@ -508,27 +508,27 @@ image over the air or by USB.
 
 ## Workshop USB flash
 
-Workshop guests' devices are set up with **one** USB flash. It writes the release loader,
-the app and an NVS image with the debug flag on, so the device is in debug mode from its
-first boot. Open-mesh discovery needs no flag: a device that isn't in a mesh discovers by
-default.
+Workshop guests' devices are set up with **one** USB flash: the release firmware, then
+debug mode turned on through the device's own console. The device keeps every saved
+setting (Wi-Fi, name, mesh, key state): the flash writes no NVS. Open-mesh discovery needs
+no flag: a device that isn't in a mesh discovers by default.
 
 | Set | Images |
 |---|---|
-| `esp32c6-workshop-<ver>.tar` (`//firmware/player_app:esp32c6_workshop_flashbundle`) | bootloader 0x0, table 0x8000, **NVS 0x9000**, erased otadata 0xe000, loader 0x10000, app 0x1c0000 |
-| `esp32p4-workshop-<ver>.tar` (`:esp32p4_workshop_flashbundle`, built with the release P4 flags) | P4 bootloader 0x2000, A/B table 0x8000, **NVS 0x9000**, erased otadata 0xe000 (so app0 boots), P4 image 0x10000 (it carries and flashes the C6 front end) |
+| `esp32c6-workshop-<ver>.tar` (`//firmware/player_app:esp32c6_workshop_flashbundle`) | the release OTA bundle: bootloader 0x0, table 0x8000, erased otadata 0xe000, loader 0x10000, app 0x1c0000 (a legacy-layout C6 migrates as with any OTA bundle) |
+| `esp32p4-workshop-<ver>.tar` (`:esp32p4_workshop_flashbundle`, built with the release P4 flags) | P4 bootloader 0x2000, A/B table 0x8000, erased otadata 0xe000 (so app0 boots), P4 image 0x10000 (it carries and flashes the C6 front end) |
 
-- **The NVS image** is `//firmware/ota:nvs_debug_on`. `gen_nvs.py` writes ESP-IDF's NVS
-  format v2 with stdlib Python: the IDF's `nvs_partition_gen` isn't in the toolchain.
-  `//firmware/ota:nvs_image_test` reads it back with an independent reader written to
-  the IDF page format. Both partition tables put NVS at 0x9000, size 0x5000.
-- **It is a clean install.** Writing NVS replaces the Wi-Fi credentials, the device name
-  and the key state (epoch and security floor). On a P4+C6 lamp it is the P4's NVS: the Wi-Fi
-  credentials and the device name live on the C6 front end and are kept (bench, 2026-12-03);
-  a C6 lamp has to be put back on Wi-Fi after its workshop flash. The whole set is written in one pass,
-  with no legacy two-phase migration, so maps on a legacy-layout C6 are not kept.
-- **Each bundle's `flash.json`** carries
-  `"workshop": {"debug_mode": true, "nvs_offset": "0x9000", "erases_settings": true}`.
+- **The console step.** Each bundle's `flash.json` carries
+  `"workshop": {"debug_mode": true, "erases_settings": false, "console": [{"send": "OTA DEBUG ON", "expect": "[ota] debug mode ON"}]}`.
+  After the reset, the flasher reopens the port with DTR and RTS released (no reset),
+  waits for the boot (8 s), types `OTA DEBUG ON` and waits for the confirming line,
+  typing it again up to 8 times. A board that never confirms is reported as a failed
+  workshop setup: its firmware is installed, debug mode is not on.
+  - The app: `web/src/flash/consoleSetup.ts`, run by `espFlasher.ts`.
+  - `bazel run` of `flash_esp32c6_workshop` / `flash_esp32p4_workshop`: esptool, then
+    `//firmware/loader:flash_console` on the same `--port` (`ota_flash`'s `console`).
+  - On a P4+C6 lamp the console is the P4's (UART0 behind the board's USB serial chip);
+    the P4 answers through its log, which goes there.
 - **Publishing:** the release workflow publishes both sets next to the release firmware.
   PR previews stage the C6 set as image `esp32c6_workshop`
   (`LEDMAPPER_FLASHBUNDLE_WORKSHOP_C6` / `_P4` in `web/stage_site.lib.sh`).
@@ -689,7 +689,7 @@ anything could copy them. The migration runs in **two phases**:
 - `:debug_mode_test` (real P-256, through the C ABI): test-key manifests refused with the
   debug flag off and accepted with it on (no floor raised); test-key epochs refused either way;
   the release path unchanged; no release key in the debug ring.
-- `:nvs_image_test` reads the workshop NVS image back (`splanc_ota/debug` = 1).
+- `//web:debugMode_test` runs the workshop console steps against a fake console (typed after the boot, retried, a never-confirmed step is an error).
 - `//firmware/loader:layout_test` holds the size and layout invariants above.
 - `//web:otaUpdate_test` and `//pi/hitl/tests:hitl_test` (`test_ota_core.py`) run
   the web and Python drivers against a simulated device: handoff, reset mid-stream

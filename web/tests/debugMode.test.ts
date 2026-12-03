@@ -15,6 +15,7 @@ import { ownsAMesh, type MeshRecord } from "../src/store/meshStore";
 import { adminErrorText, canSetDebugMode, meshSectionModel, welcomeDebugMode } from "../src/ui/screens/meshModel";
 import { releasesToFirmwareIndex } from "../src/flash/githubReleaseRepo";
 import { parseFirmwareIndex, parseFlashManifest } from "../src/flash/manifest";
+import { ConsoleStepError, DEFAULT_CONSOLE_TIMING, runConsoleSteps, type ConsoleIo } from "../src/flash/consoleSetup";
 import { candidatesFor, entriesForBoard, newestForBoard, updateState, workshopEntryFor, workshopIndex, type DetectedBoard } from "../src/flash/boardMatch";
 
 // -- the mesh switch ----------------------------------------------------------------
@@ -206,24 +207,70 @@ test("a workshop flash.json: the workshop block, alongside the ota / chip_rev bl
     images: [
       { offset: "0x0", file: "bootloader.bin" },
       { offset: "0x8000", file: "partition-table.bin" },
-      { offset: "0x9000", file: "nvs-debug.bin" },
       { offset: "0xe000", file: "otadata.bin" },
       { offset: "0x10000", file: "loader.bin" },
       { offset: "0x1c0000", file: "app.bin" },
     ],
     ota: { layout: "loader-app-v1", app_offset: "0x1c0000", legacy_migration: { phase1_below: "0x1c0000", wait_seconds: 30 } },
-    workshop: { debug_mode: true, nvs_offset: "0x9000", erases_settings: true },
+    workshop: { debug_mode: true, erases_settings: false, console: [{ send: "OTA DEBUG ON", expect: "[ota] debug mode ON" }] },
   });
-  assert.deepEqual(c6.workshop, { debugMode: true, nvsOffset: 0x9000, erasesSettings: true });
+  assert.deepEqual(c6.workshop, { debugMode: true, erasesSettings: false, console: [{ send: "OTA DEBUG ON", expect: "[ota] debug mode ON" }] });
   assert.equal(c6.ota?.appOffset, 0x1c0000);
   const p4 = parseFlashManifest({
     chip: "esp32p4",
     images: [{ offset: "0x2000", file: "bootloader.bin" }],
     chip_rev: { min: 301, max: 399 },
-    workshop: { debug_mode: true, nvs_offset: "0x9000", erases_settings: true },
+    workshop: { debug_mode: true, console: [{ send: "OTA DEBUG ON", expect: "[ota] debug mode ON" }, { send: 7 }] },
   });
+  assert.deepEqual(p4.workshop?.console, [{ send: "OTA DEBUG ON", expect: "[ota] debug mode ON" }], "a malformed step is dropped");
+  assert.equal(p4.workshop?.erasesSettings, false);
   assert.deepEqual(p4.chipRev, { min: 301, max: 399 });
   assert.equal(p4.workshop?.debugMode, true);
   // Ordinary bundles carry none.
   assert.equal(parseFlashManifest({ chip: "esp32c6", images: [{ offset: "0x0", file: "a.bin" }] }).workshop, undefined);
+});
+
+// -- the workshop's console steps (consoleSetup.ts) ----------------------------------
+
+function fakeConsole(reply: (line: string, typed: number) => string | null, boot = "") {
+  let t = 0;
+  const queue: string[] = boot ? [boot] : [];
+  const typed: string[] = [];
+  const io: ConsoleIo = {
+    async read(ms) {
+      const next = queue.shift();
+      if (next !== undefined) return next;
+      t += ms;
+      return null;
+    },
+    async write(text) {
+      typed.push(text);
+      const r = reply(text.trim(), typed.length);
+      if (r !== null) queue.push(r);
+    },
+  };
+  return { io, typed, now: () => t };
+}
+
+test("workshop console steps: typed after the boot, confirmed by their line", async () => {
+  const f = fakeConsole((l) => (l === "OTA DEBUG ON" ? "[t=1] [ota] debug mode ON: debug-signed firmware is accepted (console)\n" : null), "boot log\n");
+  const log: string[] = [];
+  await runConsoleSteps(f.io, [{ send: "OTA DEBUG ON", expect: "[ota] debug mode ON" }], (l) => log.push(l), { ...DEFAULT_CONSOLE_TIMING, now: f.now });
+  assert.deepEqual(f.typed, ["OTA DEBUG ON\r\n"]);
+  assert.ok(log.includes("Confirmed: [ota] debug mode ON"));
+});
+
+test("workshop console steps: a console still booting gets the line again", async () => {
+  const f = fakeConsole((_, n) => (n < 3 ? null : "[ota] debug mode ON (debug-signed firmware is accepted)\n"));
+  await runConsoleSteps(f.io, [{ send: "OTA DEBUG ON", expect: "[ota] debug mode ON" }], () => {}, { ...DEFAULT_CONSOLE_TIMING, now: f.now });
+  assert.equal(f.typed.length, 3);
+});
+
+test("workshop console steps: never confirmed is an error naming the step", async () => {
+  const f = fakeConsole(() => "[ota] debug mode off\n");
+  await assert.rejects(
+    runConsoleSteps(f.io, [{ send: "OTA DEBUG ON", expect: "[ota] debug mode ON" }], () => {}, { ...DEFAULT_CONSOLE_TIMING, now: f.now }),
+    (e: Error) => e instanceof ConsoleStepError && /OTA DEBUG ON/.test(e.message),
+  );
+  assert.equal(f.typed.length, DEFAULT_CONSOLE_TIMING.tries);
 });

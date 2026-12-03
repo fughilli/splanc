@@ -22,14 +22,14 @@ def _rloc(ctx, f):
         return sp[len("../"):]
     return ctx.workspace_name + "/" + sp
 
+def _sq(s):
+    return "'" + s.replace("'", "'\\''") + "'"
+
 def _ota_flash_impl(ctx):
     images = [
         (ctx.attr.bootloader_offset, ctx.file.bootloader),
         ("0x8000", ctx.file.partitions),
     ]
-    if ctx.file.nvs:
-        # A whole NVS partition image (the workshop flash: docs/design/ota.md).
-        images.append((ctx.attr.nvs_offset, ctx.file.nvs))
     images.append(("0xe000", ctx.file.otadata))
     if ctx.file.loader:
         images.append((ctx.attr.loader_offset, ctx.file.loader))
@@ -62,24 +62,39 @@ def _ota_flash_impl(ctx):
         argv.append('"$(rlocation %s)"' % _rloc(ctx, f))
         files.append(f)
     out = ctx.actions.declare_file(ctx.label.name + ".sh")
-    ctx.actions.write(out, _RUNFILES_INIT + "exec " + " ".join(argv) + "\n", is_executable = True)
+    if ctx.attr.console:
+        # esptool, then the console steps on the same --port (flash_console.py).
+        steps = []
+        for send, expect in sorted(ctx.attr.console.items()):
+            if len(expect) != 1:
+                fail("console: one expect text per command (%s)" % send)
+            steps.append("--step %s %s" % (_sq(send), _sq(expect[0])))
+        console = ctx.executable._console_tool
+        script = _RUNFILES_INIT + " ".join(argv) + "\n" + 'exec "$(rlocation %s)" %s "$@"\n' % (_rloc(ctx, console), " ".join(steps))
+        files.append(console)
+    else:
+        script = _RUNFILES_INIT + "exec " + " ".join(argv) + "\n"
+    ctx.actions.write(out, script, is_executable = True)
     runfiles = ctx.runfiles(files = files).merge(tool_rf)
+    if ctx.attr.console:
+        runfiles = runfiles.merge(ctx.attr._console_tool[DefaultInfo].default_runfiles)
     runfiles = runfiles.merge(ctx.attr._bash_runfiles[DefaultInfo].default_runfiles)
     return [DefaultInfo(executable = out, runfiles = runfiles)]
 
 ota_flash = rule(
     implementation = _ota_flash_impl,
     executable = True,
-    doc = "Flash the OTA layout (bootloader + table [+ nvs] + otadata [+ loader] [+ app]).",
+    doc = "Flash the OTA layout (bootloader + table + otadata [+ loader] [+ app]) [, then console steps].",
     attrs = {
         "chip": attr.string(default = "esp32c6"),
         "bootloader": attr.label(default = "@embedded//libs/board:esp32c6_bootloader_bin", allow_single_file = True),
         # 0x0 on the C6; 0x2000 on the P4.
         "bootloader_offset": attr.string(default = "0x0"),
-        # Optional: a whole NVS partition image (the workshop flash sets, with the debug flag
-        # on). Replaces everything in NVS (Wi-Fi credentials, the name, the key state).
-        "nvs": attr.label(allow_single_file = True),
-        "nvs_offset": attr.string(default = "0x9000"),
+        # Console steps after the flash (the workshop sets: docs/design/ota.md "Workshop USB
+        # flash"): each typed on the board's console once it boots, and confirmed by a line
+        # containing its expect text. Saved settings are kept (nothing writes NVS).
+        "console": attr.string_list_dict(),
+        "_console_tool": attr.label(default = "//firmware/loader:flash_console", executable = True, cfg = "target"),
         "partitions": attr.label(mandatory = True, allow_single_file = True),
         # Erased otadata: the bootloader boots the factory LOADER first, which runs the
         # littlefs migration and then selects the app.
