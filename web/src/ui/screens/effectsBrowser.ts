@@ -12,6 +12,7 @@
  */
 
 import { Button, Chip, EmptyState, icon } from "../kit";
+import { sheetFocusTarget } from "../kit/details";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore } from "../../store/deviceStore";
@@ -156,6 +157,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
 
     const rows = await effectStore.list({ search, tags: activeTags, sort });
     if (version !== refreshVersion) return;
+    const focusTarget = listEl.contains(document.activeElement) ? sheetFocusTarget() : undefined;
     // Rebuilding the list: drop the old tiles' observers/URLs before re-observing.
     tiles.reset();
     listEl.replaceChildren();
@@ -174,23 +176,20 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       listEl.append(EmptyState({ icon: "sparkles", title: "No effects match your search" }));
       return;
     }
-    // Ephemeral device section first (only when unfiltered, so the search view
-    // stays a flat match list), then the normal folder-grouped library.
     if (search || activeTags.length > 0) {
       appendGrouped(listEl, rows, (e) => e.folder, row, { scope: "effects" });
-      return;
+    } else {
+      for (const sec of effectSections(rows)) {
+        const head = document.createElement("h3");
+        head.className = "library-section-head";
+        head.dataset["section"] = sec.id;
+        head.textContent = sec.title;
+        listEl.append(head);
+        if (sec.id === "mine") appendGrouped(listEl, sec.items, (e) => e.folder, row, { scope: "effects" });
+        else for (const e of sec.items) listEl.append(row(e));
+      }
     }
-    // (No FUG-110 "On <device>" list here any more: the fixture card and the
-    // Playing mark say what's on the lights; the green dot marks effects sent.)
-    for (const sec of effectSections(rows)) {
-      const head = document.createElement("h3");
-      head.className = "library-section-head";
-      head.dataset["section"] = sec.id;
-      head.textContent = sec.title;
-      listEl.append(head);
-      if (sec.id === "mine") appendGrouped(listEl, sec.items, (e) => e.folder, row, { scope: "effects" });
-      else for (const e of sec.items) listEl.append(row(e));
-    }
+    focusTarget?.()?.focus({ preventScroll: true });
   }
 
   function row(e: StoredEffect): HTMLElement {
