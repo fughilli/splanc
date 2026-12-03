@@ -18,6 +18,7 @@ import { nowPlaying } from "../../store/nowPlaying";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import type { FxCompiled } from "../../fx/preview";
 import { appState } from "../app/state";
+import type { LedMapperClient } from "../../net/client";
 import { meshPeers } from "../../net/mesh";
 import { openDeviceSheet } from "./deviceSheet";
 import { openFolderPicker } from "./folders";
@@ -191,59 +192,66 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
 
   let compiled: Promise<FxCompiled> | null = null;
   const compile = (): Promise<FxCompiled> => {
-    return (compiled ??= compileEffectForPlayback(e.source));
+    return (compiled ??= compileEffectForPlayback(e.source).catch((error: unknown) => {
+      compiled = null;
+      throw error;
+    }));
   };
 
-  let played = false;
-  let playing = false;
+  type Playback = { client: LedMapperClient; pending: boolean };
+  let playback: Playback | undefined;
 
-  async function play(): Promise<void> {
-    const c = appState.client;
-    if (disposed || playing || !c?.isConnected) return;
+  async function play(attempt: Playback): Promise<void> {
+    const c = attempt.client;
+    const current = (): boolean => !disposed && playback === attempt && appState.client === c && c.isConnected;
+    if (!current() || attempt.pending) return;
     const devId = deviceStore.activeId();
-    playing = true;
+    attempt.pending = true;
     actionSlot.replaceChildren();
     setStatus("connecting", `Starting on ${fixtureName()}…`);
     try {
       const r = await compile();
-      if (disposed) return;
+      if (!current()) return;
       if (!r.ok) {
         setStatus("error", "This effect has an error. Open it in the editor to fix it.");
         return;
       }
       panel.setManifest(r.uniforms);
       await withDeviceLock(async () => {
-        if (disposed || appState.client !== c || !c.isConnected) return;
+        if (!current()) return;
         await c.submitEffect(e.id, r.bytecode, true);
-        if (appState.client !== c || !c.isConnected) return;
+        if (!current()) return;
         const values = panel.values();
         if (values.length > 0) c.setUniforms(values);
         deviceEffects.markSent(devId, e.id);
         nowPlaying.set(devId, e.id);
       });
-      if (disposed || appState.client !== c || !c.isConnected) return;
-      played = true;
+      if (!current()) return;
       adjust.hidden = false;
       // Whole-mesh control (mesh M6): every member switched with it.
       const peers = c.meshAll ? meshPeers(c.meshState).length : 0;
       setStatus("connected", peers ? `Playing on ${fixtureName()} + ${peers} fixture${peers === 1 ? "" : "s"}` : `Playing on ${fixtureName()}`);
     } catch (err) {
-      if (disposed) return;
+      if (!current()) return;
       setStatus("error", `Couldn't start it on ${fixtureName()}: ${msg(err)}`);
-      actionSlot.replaceChildren(Button({ label: "Try again", variant: "quiet", block: true, onClick: () => void play() }));
+      actionSlot.replaceChildren(Button({ label: "Try again", variant: "quiet", block: true, onClick: () => void play(attempt) }));
     } finally {
-      playing = false;
+      attempt.pending = false;
     }
   }
 
   function render(): void {
     if (disposed) return;
-    const connected = appState.client?.isConnected === true && appState.status.state === "connected";
-    if (connected) {
-      if (!played) void play();
+    const client = appState.client;
+    if (client?.isConnected && appState.status.state === "connected") {
+      if (playback?.client !== client) {
+        adjust.hidden = true;
+        playback = { client, pending: false };
+        void play(playback);
+      }
       return;
     }
-    played = false;
+    playback = undefined;
     adjust.hidden = true;
     if (appState.status.state === "connecting") {
       setStatus("connecting", `Connecting to ${fixtureName()}…`);

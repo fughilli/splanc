@@ -37,6 +37,7 @@ import type { Router } from "../src/ui/app/router";
 import { Shell } from "../src/ui/app/shell";
 import { setTabMenuItems } from "../src/ui/app/tabMenu";
 import { MapDetailScreen } from "../src/ui/screens/mapDetail";
+import { libraryCard } from "../src/ui/screens/libraryCard";
 import { Sheet } from "../src/ui/kit";
 import { WIDE_NAV_QUERY } from "../src/ui/kit/details";
 
@@ -771,6 +772,33 @@ test("desktop selections replace the previous panel and close on navigation", ()
   } finally {
     shell.root.remove();
     viewport(1280);
+  }
+});
+
+test("Escape returns focus to a library card rebuilt behind a sheet", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const shell = new Shell();
+  document.body.append(shell.root);
+  const open = () => Sheet("Saved map", { desktop: "details" });
+  const card = libraryCard("map-row", "map-a", open);
+  try {
+    shell.outlet.append(card);
+    card.click();
+    const dialog = document.querySelector(".k-sheet")!;
+    const replacement = libraryCard("map-row", "map-a", open);
+    shell.outlet.replaceChildren(replacement);
+    const close = dialog.querySelector("button")!;
+    close.focus();
+    fire(close, "keydown", { key: "Escape", isComposing: true });
+    assert.equal(document.querySelector(".k-sheet-layer--closing"), null);
+    fire(close, "keydown", { key: "Escape" });
+    mock.timers.tick(320);
+    dom.flushAnimationFrames();
+    assert.equal(document.querySelector(".k-sheet-layer"), null);
+    assert.equal(document.activeElement, replacement);
+  } finally {
+    shell.root.remove();
+    mock.timers.reset();
   }
 });
 

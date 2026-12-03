@@ -9,6 +9,7 @@
  */
 
 import { Button, Chip, EmptyState, icon, toast } from "../kit";
+import { sheetFocusTarget } from "../kit/details";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceSupportsStoredMap } from "../../store/deviceMap";
@@ -325,12 +326,14 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
 
     const rows = await effectStore.list({ search, tags: activeTags, sort });
     if (version !== refreshVersion) return;
+    const focusTarget = listEl.contains(document.activeElement) ? sheetFocusTarget() : undefined;
     effectsById = new Map(all.map((e) => [e.id, e]));
     tiles.reset();
     cards.clear();
     listEl.replaceChildren();
     renderLibrary(rows, all.length);
     renderPlayback();
+    focusTarget?.()?.focus({ preventScroll: true });
   }
 
   function renderLibrary(rows: StoredEffect[], total: number): void {
@@ -414,7 +417,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       info.append(tags);
     }
 
-    const open = libraryCard("map-row", () => openEffectTune(router, e, refresh), thumb, info);
+    const open = libraryCard("map-row", e.id, () => openEffectTune(router, e, refresh), thumb, info);
     open.setAttribute("aria-label", `Open ${e.name}`);
     if (builtin) open.classList.add("fxhome-row--builtin");
     const r = document.createElement("div");

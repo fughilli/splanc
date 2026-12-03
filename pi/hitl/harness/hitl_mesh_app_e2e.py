@@ -739,7 +739,7 @@ def run(args: argparse.Namespace) -> int:
             def push_effect(s: dict, name: str) -> None:
                 app.close_sheets()
                 app.go("#/effects")
-                app.click("[aria-label='New effect']")
+                app.click("[aria-label='New effect']:visible")
                 app.wait("textarea.fxedit-code", 20_000)
                 page.locator("textarea.fxedit-code").first.fill(effect_src)
                 # Compiled: the uniforms pane lists the effect's sliders.

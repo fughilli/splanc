@@ -524,7 +524,7 @@ function deviceRow(
   const tag = ambiguousName ? deviceDisambiguator(dev) : "";
   meta.textContent = tag ? `${connection.text} · ${tag}` : connection.text;
   info.append(name, meta);
-  return libraryCard("device-row device-library-card", () => openDeviceSummary(dev, actions), dot, info);
+  return libraryCard("device-row device-library-card", dev.id, () => openDeviceSummary(dev, actions), dot, info);
 }
 
 function savedDeviceStatus(

@@ -148,7 +148,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       },
       {
         heading: "The three tabs",
-        body: ["The main navigation has three destinations:"],
+        body: ["Use the bottom dock on phones and the sidebar on wider screens."],
         bullets: [
           "**Maps** — your library of captured fixtures and the 3D mapping workspace.",
           "**Effects** — the effect library and the in-app shader editor.",
@@ -205,8 +205,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       },
       {
         body: [
-          "The dot in the header shows the connection state. Tap it to open the Connection sheet " +
-            "and see the current status, connect a fixture, or flash a new device.",
+          "Select the header dot or sidebar status to see the connection state, connect a fixture, or flash a new device.",
         ],
       },
       {
@@ -233,7 +232,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "network. No hardware yet? Skip and explore offline.",
       },
       {
-        target: ".tab[data-tab='device']",
+        target: ".tab[data-tab='device'], .desktop-rail a[href='#/devices']",
         placement: "top",
         title: "The Devices tab",
         body:
@@ -262,25 +261,25 @@ export const GUIDE_TOPICS: GuideTopic[] = [
         heading: "Managing the library",
         bullets: [
           "Tap a map for its summary, then choose **Open map details** for the 3D solve and topology tools.",
-          "The **+ New** button starts a fresh camera capture.",
+          "**New map** starts a fresh camera capture. Use the bottom **+** button on phones or **New map** in the details column.",
           "Rename, duplicate, and delete from the header. Tap **Folder** or **Tags** to organize the map.",
-          "The app menu **imports and exports** the whole library as a bundle, so " +
+          "The app menu on phones and the details column on wider screens **import and export** the whole library as a bundle, so " +
             "you can move maps between phones or back them up.",
         ],
       },
       {
         heading: "The map on your connected device",
         body: [
-          "While a device is connected, a card at the top of the tab shows the map stored " +
+          "While a device is connected, a card in Maps shows the map stored " +
             "**on the device**: its LED count, how many LEDs were mapped versus interpolated, " +
             "and when it was mapped (when the device knows). A fresh install, or a second phone, " +
             "starts with an empty library, but the fixture still has its map. Use this card to " +
             "copy it here.",
         ],
         bullets: [
-          "**Saved on this phone**: the library already has this map (it was captured or saved " +
+          "**Saved in library**: the library already has this map (it was captured or saved " +
             "here). **Open** goes to it.",
-          "**Not on this phone**: **Save to this phone** copies the map into the library and " +
+          "**Not in library**: **Save to library** copies the map into the library and " +
             "opens it. **Preview** loads it without saving, so you can look at it in 3D or " +
             "export it first.",
           "**Calibrate IMU** appears when the device's motion sensor is running. It copies the " +
@@ -412,8 +411,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "single Cleanup knob handles most fixtures; a Fine-tune disclosure exposes " +
             "the full extraction options.",
           "**Push to a device** so the fixture gets this map and its topology. To copy a " +
-            "device's map into your library, use **Save to this phone** on the device card " +
-            "at the top of the Maps tab.",
+            "device's map into your library, use **Save to library** on its card in Maps.",
           "**Digital twin** imports an OBJ or STL mesh of the fixture so you can align it " +
             "with the LEDs as a gray overlay. It never moves the LEDs.",
           "**Supplement** re-scans part of the fixture and merges the new scan into the map, to " +
@@ -610,7 +608,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     sections: [
       {
         body: [
-          "Show Mode (**Effects ▸ Menu ▸ Show mode**) is the live mixing deck: cue an effect onto Deck A " +
+          "Open **Show mode** from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A " +
             "or Deck B and crossfade between them on the device, which runs both at once and " +
             "blends their output per LED. Each deck carries its effect's keypoint pads and " +
             "morph fader.",

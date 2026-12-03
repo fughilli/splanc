@@ -223,10 +223,10 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     if (version !== refreshVersion) return;
     // Tag chips from all maps (not the filtered set) so filtering never hides
     // the very chip that would clear the filter.
-    const tagCounts = new Map<string, number>();
-    for (const m of all) for (const t of m.tags) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
-    tagRow.innerHTML = "";
-    for (const [tag] of [...tagCounts.entries()].sort()) {
+    const tags = new Set(activeTags);
+    for (const m of all) for (const tag of m.tags) tags.add(tag);
+    tagRow.replaceChildren();
+    for (const tag of [...tags].sort()) {
       tagRow.appendChild(
         Chip({
           label: `#${tag}`,
@@ -301,7 +301,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
       info.append(tags);
     }
 
-    return libraryCard("map-row", () => openMapSheet(m), thumb, info);
+    return libraryCard("map-row", m.id, () => openMapSheet(m), thumb, info);
   }
 
   function openMapSheet(m: StoredMapSummary): void {

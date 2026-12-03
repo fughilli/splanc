@@ -44,7 +44,7 @@
     --details-open: 0;
     display: grid;
     grid-template-columns:
-      calc(var(--rail-width) + (5rem - var(--rail-width)) * var(--rail-collapse))
+      calc(var(--rail-width) + (4.25rem - var(--rail-width)) * var(--rail-collapse))
       minmax(0, 1fr)
       calc(var(--details-width) * var(--details-open));
   }
@@ -246,7 +246,7 @@
     white-space: nowrap;
   }
   .shell--rail-collapsed .desktop-rail {
-    --rail-item-size: 3rem;
+    padding-inline: 0.625rem;
   }
   .shell--rail-collapsed .desktop-rail nav {
     scrollbar-width: none;

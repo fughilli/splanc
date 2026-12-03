@@ -151,7 +151,7 @@
 <p>Splanc turns a phone into the control surface for addressable LED art. You point the camera at a running fixture, the app watches the LEDs blink out their addresses, and it reconstructs where every LED sits in 3D space. That map then drives real-time effects on the fixture — authored on the phone and played back by the on-device firmware.</p>
 <p>Everything lives on the device in front of you: maps and effects are stored locally in the browser, and the app works fully offline once loaded. It is an installable PWA, so you can add it to your home screen and launch it like a native app.</p>
 <h4>The three tabs</h4>
-<p>The main navigation has three destinations:</p>
+<p>Use the bottom dock on phones and the sidebar on wider screens.</p>
 <ul>
 <li><strong>Maps</strong> — your library of captured fixtures and the 3D mapping workspace.</li>
 <li><strong>Effects</strong> — the effect library and the in-app shader editor.</li>
@@ -171,15 +171,15 @@
 <h4>Managing the library</h4>
 <ul>
 <li>Tap a map for its summary, then choose <strong>Open map details</strong> for the 3D solve and topology tools.</li>
-<li>The <strong>+ New</strong> button starts a fresh camera capture.</li>
+<li><strong>New map</strong> starts a fresh camera capture. Use the bottom <strong>+</strong> button on phones or <strong>New map</strong> in the details column.</li>
 <li>Rename, duplicate, and delete from the header. Tap <strong>Folder</strong> or <strong>Tags</strong> to organize the map.</li>
-<li>The app menu <strong>imports and exports</strong> the whole library as a bundle, so you can move maps between phones or back them up.</li>
+<li>The app menu on phones and the details column on wider screens <strong>import and export</strong> the whole library as a bundle, so you can move maps between phones or back them up.</li>
 </ul>
 <h4>The map on your connected device</h4>
-<p>While a device is connected, a card at the top of the tab shows the map stored <strong>on the device</strong>: its LED count, how many LEDs were mapped versus interpolated, and when it was mapped (when the device knows). A fresh install, or a second phone, starts with an empty library, but the fixture still has its map. Use this card to copy it here.</p>
+<p>While a device is connected, a card in Maps shows the map stored <strong>on the device</strong>: its LED count, how many LEDs were mapped versus interpolated, and when it was mapped (when the device knows). A fresh install, or a second phone, starts with an empty library, but the fixture still has its map. Use this card to copy it here.</p>
 <ul>
-<li><strong>Saved on this phone</strong>: the library already has this map (it was captured or saved here). <strong>Open</strong> goes to it.</li>
-<li><strong>Not on this phone</strong>: <strong>Save to this phone</strong> copies the map into the library and opens it. <strong>Preview</strong> loads it without saving, so you can look at it in 3D or export it first.</li>
+<li><strong>Saved in library</strong>: the library already has this map (it was captured or saved here). <strong>Open</strong> goes to it.</li>
+<li><strong>Not in library</strong>: <strong>Save to library</strong> copies the map into the library and opens it. <strong>Preview</strong> loads it without saving, so you can look at it in 3D or export it first.</li>
 <li><strong>Calibrate IMU</strong> appears when the device's motion sensor is running. It copies the map first if needed, then opens the calibration. It's also in the device's detail sheet. Tap the fixture in <strong>Devices</strong>, then choose <strong>Open device details</strong>.</li>
 <li><strong>No map on this device yet</strong>: map the fixture with <strong>+</strong>, or open a map and <strong>Push</strong> it.</li>
 <li>Large maps show a short summary first. The whole map is only downloaded when you save or preview it.</li>
@@ -224,7 +224,7 @@
 <ul>
 <li><strong>Inspect the solve</strong> in 3D: orbit, zoom, and auto-scale/recenter the view.</li>
 <li><strong>Edit topology</strong> — the skeleton graph that says which LEDs are neighbors. A single Cleanup knob handles most fixtures; a Fine-tune disclosure exposes the full extraction options.</li>
-<li><strong>Push to a device</strong> so the fixture gets this map and its topology. To copy a device's map into your library, use <strong>Save to this phone</strong> on the device card at the top of the Maps tab.</li>
+<li><strong>Push to a device</strong> so the fixture gets this map and its topology. To copy a device's map into your library, use <strong>Save to library</strong> on its card in Maps.</li>
 <li><strong>Digital twin</strong> imports an OBJ or STL mesh of the fixture so you can align it with the LEDs as a gray overlay. It never moves the LEDs.</li>
 <li><strong>Supplement</strong> re-scans part of the fixture and merges the new scan into the map, to fill gaps or improve weak LEDs. If the map kept its raw capture data, weak LEDs are re-solved from both captures. A map without that data (copied from a device, imported, or captured before it was kept) still works: the new scan is aligned to the stored positions and averaged with them.</li>
 <li><strong>Calibrate IMU</strong> (when the connected device's motion sensor is running) aligns the sensor to this map. A map copied from the device works too.</li>
@@ -285,7 +285,7 @@
 <div class="topic-body">
 <h3>Show Mode &amp; the mixing deck</h3>
 <p class="summary">Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.</p>
-<p>Show Mode (<strong>Effects ▸ Menu ▸ Show mode</strong>) is the live mixing deck: cue an effect onto Deck A or Deck B and crossfade between them on the device, which runs both at once and blends their output per LED. Each deck carries its effect's keypoint pads and morph fader.</p>
+<p>Open <strong>Show mode</strong> from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A or Deck B and crossfade between them on the device, which runs both at once and blends their output per LED. Each deck carries its effect's keypoint pads and morph fader.</p>
 <p>The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight; <strong>Enter</strong> loads the highlighted effect onto the deck that was browsing, <strong>A</strong>/<strong>B</strong> load it onto that deck.</p>
 <h4>MIDI: browse with a knob</h4>
 <ul>
@@ -322,7 +322,7 @@
 <li><strong>Flash a blank board</strong> — commission a brand-new board over USB (see Flashing firmware), then provision it.</li>
 <li><strong>Skip / go offline</strong> — explore maps and effects with no hardware; connect later from the Devices tab.</li>
 </ul>
-<p>The dot in the header shows the connection state. Tap it to open the Connection sheet and see the current status, connect a fixture, or flash a new device.</p>
+<p>Select the header dot or sidebar status to see the connection state, connect a fixture, or flash a new device.</p>
 <h4>The device's security certificate</h4>
 <ul>
 <li>Each device creates its <strong>own</strong> security certificate the first time it starts (it takes well under a second), and keeps it for life. Your browser asks you to trust it once per device.</li>

@@ -14,7 +14,7 @@ from __future__ import annotations
 from layout_guard import Scenario
 
 TO_EDITOR = [
-    ("click", "[aria-label='New effect']"),
+    ("click", "[aria-label='New effect']:visible"),
     ("wait_for", "textarea.fxedit-code", 15000),
     ("wait", 800),
 ]
