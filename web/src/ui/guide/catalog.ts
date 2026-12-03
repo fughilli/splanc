@@ -77,11 +77,8 @@ export interface GuideTopic {
    * place of the schematic figure. Only set it for screens that render standalone
    * headless (no live device / camera / specific record id). */
   screenshot?: string;
-  /** Optional CSS selector the capturer clicks after loading `screenshot`, for
-   * screens reached by interaction rather than a direct route — e.g. the mapping
-   * workspace and the effect editor open by tapping a library `.map-row`, and the
-   * Devices view opens from the Devices tab. */
-  screenshotClick?: string;
+  /** Optional selector or click sequence for screens reached by interaction. */
+  screenshotClick?: string | string[];
   /** Optional extra settle time (ms) before the shot, for screens with a heavier
    * mount (3D solve, editor compile). */
   screenshotWaitMs?: number;
@@ -265,9 +262,9 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         heading: "Managing the library",
         bullets: [
-          "Tap a map to open its **mapping workspace** (the 3D solve + topology tools).",
+          "Tap a map for its summary, then choose **Open map details** for the 3D solve and topology tools.",
           "The **+ New** button starts a fresh camera capture.",
-          "A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.",
+          "Rename, duplicate, and delete from the header. Tap **Folder** or **Tags** to organize the map.",
           "The app menu **imports and exports** the whole library as a bundle, so " +
             "you can move maps between phones or back them up.",
         ],
@@ -289,7 +286,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "export it first.",
           "**Calibrate IMU** appears when the device's motion sensor is running. It copies the " +
             "map first if needed, then opens the calibration. It's also in the device's detail " +
-            "sheet (Devices ▸ the fixture's ⋯ menu).",
+            "sheet. Tap the fixture in **Devices**, then choose **Open device details**.",
           "**No map on this device yet**: map the fixture with **+**, or open a map and **Push** it.",
           "Large maps show a short summary first. The whole map is only downloaded when you " +
             "save or preview it.",
@@ -399,7 +396,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     route: "/maps",
     summary: "Inspect the 3D solve, clean up topology, and push maps to a device.",
     screenshot: "#/maps",
-    screenshotClick: ".map-row",
+    screenshotClick: [".map-row", ".k-sheet >> text=Open map details"],
     screenshotWaitMs: 2000,
     sections: [
       {
@@ -490,7 +487,8 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "The Effects tab is the app's home: a card on top says which fixture is " +
             "connected and what it's playing, then the library: Starters, Examples and " +
             "your own effects. Tap one to play it on your fixture and adjust its sliders " +
-            "and colours; Open in editor changes its code. The + button creates a new effect.",
+            "and colours. Tap the pencil to rename it or **Open editor** to see its code. " +
+            "The + button creates a new effect.",
         ],
       },
       {
@@ -509,7 +507,8 @@ export const GUIDE_TOPICS: GuideTopic[] = [
         title: "The effects library",
         body:
           "Animations live here, starters first. Tap one to play it on your fixture and " +
-          "adjust it; Open in editor changes its code. The + button starts a new one.",
+          "adjust it. Tap the pencil to rename it or Open editor to see its code. " +
+          "The + button starts a new one.",
       },
       {
         target: ".tab-add",
@@ -687,7 +686,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     sections: [
       {
         body: [
-          "Open the Devices tab to see your controllers and check which ones are reachable.",
+          "Open Devices to see which controllers are reachable. Tap a saved device for connection controls.",
         ],
       },
       {
@@ -697,9 +696,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "effects.",
           "**Re-discover over Bluetooth** when a device has moved networks or gone " +
             "unreachable.",
-          "**Rename** — the display name is reflected to the device itself.",
-          "A row's ⋮ menu shows the recorded LAN address, MAC, and Bluetooth name, and " +
-            "can **forget** the device.",
+          "Use the header icons to **rename**, **share**, or **forget** a device. Renaming also " +
+            "updates its Bluetooth name.",
+          "Choose **Open device details** for fixture settings and **Device information**, which shows " +
+            "the recorded LAN address, MAC address, and firmware.",
           "**Wi-Fi rejoin** (device settings) picks how a board finds its network again: " +
             "**Auto** (the default) retries quickly, then once a minute for as long as it " +
             "takes; **Fixed**, **Manual**, or **Offline** for a unit that will never see its " +

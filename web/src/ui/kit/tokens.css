@@ -573,10 +573,10 @@ body:has(.k-sheet-layer) {
   position: sticky;
   z-index: 1;
   top: 0;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
+  column-gap: var(--sp-2);
   margin-inline: calc(-1 * var(--sp-4));
   padding: var(--sp-4) var(--sp-4) var(--sp-3);
   background: var(--surface);
@@ -584,6 +584,122 @@ body:has(.k-sheet-layer) {
 .k-sheet-head h2 {
   margin: 0;
   font-size: var(--f-title);
+  overflow-wrap: anywhere;
+}
+.k-sheet-subtitle {
+  grid-column: 1 / -1;
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.k-sheet-controls,
+.k-sheet-actions {
+  display: flex;
+}
+.k-sheet-controls {
+  gap: var(--sp-1);
+}
+.k-sheet-actions .k-iconbtn {
+  width: 36px;
+}
+.k-sheet-actions .k-iconbtn svg {
+  width: 20px;
+  height: 20px;
+}
+.k-sheet-head .k-iconbtn {
+  flex-shrink: 0;
+}
+.k-sheet-danger:not(:disabled) {
+  color: var(--err);
+}
+.k-sheet-fields {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.k-sheet-subtitle:empty,
+.k-sheet-actions:empty,
+.k-sheet-fields:empty,
+.k-sheet-actions .k-iconbtn[hidden] {
+  display: none;
+}
+.k-sheet-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--f-caption);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.k-sheet-field--empty {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-dim);
+}
+.k-sheet-field:hover {
+  border-color: var(--text-dim);
+}
+.k-sheet-field svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
+.k-sheet-field span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-sheet-footer {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+}
+.k-sheet-footer:empty {
+  display: none;
+}
+.k-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.k-sheet-row:hover,
+.k-sheet-row:active {
+  background: var(--surface-2);
+}
+.k-sheet-row svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+.k-sheet-row-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: end;
 }
 
 /* -- Confirm dialog: centered modal + dimmed/blurred backdrop -- */

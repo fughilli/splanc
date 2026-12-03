@@ -181,11 +181,84 @@ body.is-locked {
 .app-bar-status span:last-child {
   display: none;
 }
-.connection-sheet-status {
+.sheet-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.sheet-status .device-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 0.38em;
+}
+.sheet-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.sheet-stack > div:empty {
+  display: none;
+}
+.connection-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.connection-sheet-actions .k-btn {
+  width: auto;
+  min-height: 40px;
+  padding-inline: var(--sp-2);
+  font-size: var(--f-caption);
+}
+.sheet-section {
+  border-top: 1px solid var(--border);
+  padding-top: var(--sp-2);
+}
+.sheet-details > summary {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--sp-2);
-  margin: 0 0 var(--sp-3);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-ctrl);
+  list-style: none;
+  cursor: pointer;
+}
+.sheet-details > summary::-webkit-details-marker {
+  display: none;
+}
+.sheet-details > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border: solid var(--text-dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.sheet-details[open] > summary::after {
+  transform: rotate(225deg);
+}
+.sheet-details > summary:hover {
+  background: var(--surface-2);
+}
+.sheet-details[open] > summary {
+  margin-bottom: var(--sp-1);
+}
+.map-description-row {
+  flex-direction: column;
+  align-items: flex-start;
+  row-gap: var(--sp-1);
+}
+.map-description-row .k-sheet-row-value {
+  display: -webkit-box;
+  flex: none;
+  max-width: 100%;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  text-align: start;
   overflow-wrap: anywhere;
 }
 
@@ -613,33 +686,17 @@ body.is-locked {
   border-radius: var(--r-card);
   padding: var(--sp-3);
 }
-.map-row {
+.library-card {
+  width: 100%;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
   cursor: pointer;
-  padding-inline-end: var(--sp-2);
-}
-.map-row:active {
-  background: var(--surface-2);
-}
-.map-row:has(> .library-card-more:active) {
-  background: var(--surface);
-}
-.screen--devices-lib .device-btns:has(> .library-card-more) {
-  margin-inline-end: calc(var(--sp-2) - var(--sp-3));
-}
-.shell .library-card-more.k-iconbtn {
-  flex: 0 0 auto;
-  width: 2.75rem;
-  height: 2.75rem;
-  justify-content: flex-end;
-  -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
-.shell .library-card-more.k-iconbtn:hover {
-  background: transparent;
-}
-.shell .library-card-more.k-iconbtn svg {
-  width: var(--shell-icon-size);
-  height: var(--shell-icon-size);
+.library-card:hover,
+.library-card:active {
+  background: var(--surface-2);
 }
 .map-thumb {
   width: 56px;
@@ -672,6 +729,10 @@ body.is-locked {
 .map-info {
   flex: 1;
   min-width: 0;
+}
+.library-card .map-info > span,
+.library-card .device-info > span {
+  display: block;
 }
 .map-info--with-date {
   container-type: inline-size;
@@ -949,7 +1010,7 @@ body.is-locked {
   transition: transform var(--motion-micro) var(--ease);
 }
 .topo-disclosure--open svg {
-  transform: rotate(90deg);
+  transform: rotate(180deg);
 }
 .topo-progress {
   color: var(--warn);
@@ -1860,10 +1921,10 @@ body.is-locked {
   width: 14px;
   height: 14px;
   transition: transform var(--motion-micro) var(--ease);
-  transform: rotate(-90deg); /* expanded → points up (tap to collapse) */
+  transform: rotate(180deg); /* expanded → points up (tap to collapse) */
 }
 .fxedit-perf-toggle--collapsed svg {
-  transform: rotate(90deg); /* collapsed → points down (tap to reveal) */
+  transform: none;
 }
 /* Collapsed: just the colored strip — hide the percent + ms detail, no padding. */
 .fxedit-perf--collapsed .perf-budget-pct,
@@ -1920,9 +1981,6 @@ body.is-locked {
 .fxedit-name > [hidden],
 .fxedit-menu-item[hidden] {
   display: none;
-}
-.fxlayout-expand-toggle svg {
-  transform: rotate(90deg);
 }
 .fxedit-name {
   display: flex;
@@ -3435,12 +3493,13 @@ body.is-locked {
   background: var(--warn);
 }
 
-/* --- device detail popup (long-press) --- */
-.device-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
+.device-library-card {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
 }
+
+/* --- device details --- */
 .device-detail-field {
   display: flex;
   flex-direction: column;
@@ -3461,48 +3520,7 @@ body.is-locked {
   word-break: break-all;
   text-align: right;
 }
-/* Inline-editable display name: value/label with a pencil, or input with a
-   floppy, sharing one row. */
-.device-name-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-.device-name-val {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Match .sheet-input's box exactly (transparent border + same padding +
-     line-height) so toggling edit mode keeps the row the same height — the
-     content below doesn't shift and the pencil/floppy stays centered. */
-  padding: 0.6rem 0.7rem;
-  border: 1px solid transparent;
-  line-height: 1.4;
-}
-/* `input.` (type + class) outranks the plain `.sheet-input` rule that comes later
-   in the file — otherwise its margin-bottom (edit-mode-only nudge) and `font:
-   inherit` (which resets line-height) win and the row still grows/shifts. */
-input.device-name-input {
-  flex: 1;
-  min-width: 0;
-  line-height: 1.4;
-  margin-bottom: 0;
-}
-.device-detail-divider {
-  width: 100%;
-  border: 0;
-  border-top: 1px solid var(--border);
-  margin: var(--sp-1) 0;
-}
-/* Wi-Fi rejoin policy: the card's status line + the settings section. */
-.device-detail-wifi {
-  color: var(--text);
-}
-.device-detail-wifi[data-state="offline"],
-.device-detail-wifi[data-ota-pending="true"] {
+.wifi-policy-status--warning {
   color: var(--warn);
 }
 .wifi-policy {
@@ -3524,6 +3542,7 @@ input.device-name-input {
   min-width: 0;
 }
 .device-name {
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .device-url,
@@ -3533,23 +3552,6 @@ input.device-name-input {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.device-btns {
-  display: flex;
-  align-items: center;
-  /* ≥ 8 px between Disconnect / Connect and the ⋮ (layout guard). */
-  gap: var(--sp-2);
-  flex-shrink: 0;
-}
-/* A row with a second line of its own (the connected fixture's "Choose an
-   effect", an unreachable fixture's note) wraps it under the row. */
-.device-row--lead,
-.device-row--stale {
-  flex-wrap: wrap;
-}
-.device-next,
-.device-stale {
-  flex-basis: 100%;
 }
 .device-stale {
   display: flex;
@@ -3564,26 +3566,6 @@ input.device-name-input {
   color: var(--text-dim);
   font-size: var(--f-caption);
   line-height: 1.4;
-}
-.device-row--stale .device-url {
-  color: var(--err);
-}
-/* The row's plug: accent to connect, red to disconnect. */
-.k-iconbtn.device-connect {
-  background: var(--accent);
-  color: #fff;
-}
-.k-iconbtn.device-connect:hover {
-  background: var(--accent);
-  filter: brightness(1.12);
-}
-.k-iconbtn.device-disconnect {
-  background: var(--err);
-  color: #fff;
-}
-.k-iconbtn.device-disconnect:hover {
-  background: var(--err);
-  filter: brightness(1.12);
 }
 /* A mesh: the gateway's row, its members in a collapsible group under it. */
 .device-mesh-group .device-collapse-head {
@@ -3605,71 +3587,6 @@ input.device-name-input {
 .device-inactive-list > .device-stale {
   padding: var(--sp-2) 0;
 }
-/* Connecting: gray plug that breathes, with a slash "wave" sweeping across —
-   reads as in-progress, before it settles to the red disconnect. */
-.k-iconbtn.device-connecting {
-  background: var(--surface-2);
-  color: var(--text-dim);
-  position: relative;
-  overflow: hidden;
-  cursor: progress;
-}
-.k-iconbtn.device-connecting:hover {
-  background: var(--surface-2);
-}
-.k-iconbtn.device-connecting svg {
-  animation: plug-pulse 1.2s ease-in-out infinite;
-  /* Negative delay = current phase of the global cycle (set per-render in JS), so
-     re-rendering the button mid-connect doesn't restart the animation. */
-  animation-delay: var(--conn-phase, 0ms);
-}
-.k-iconbtn.device-connecting::after {
-  content: "";
-  position: absolute;
-  top: -20%;
-  left: -30%;
-  width: 2px;
-  height: 140%;
-  background: var(--text);
-  transform: rotate(-45deg);
-  animation: plug-slash-wave 1.2s ease-in-out infinite;
-  animation-delay: var(--conn-phase, 0ms);
-}
-@keyframes plug-pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-/* Static -45° rotation; sweep horizontally by animating `left` so the slash
-   travels straight across (translateX would move along the rotated axis). */
-@keyframes plug-slash-wave {
-  0% {
-    left: -30%;
-    opacity: 0;
-  }
-  35%,
-  65% {
-    opacity: 0.55;
-  }
-  100% {
-    left: 130%;
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .k-iconbtn.device-connecting svg {
-    animation: none;
-    opacity: 0.6;
-  }
-  .k-iconbtn.device-connecting::after {
-    display: none;
-  }
-}
-
 .device-empty {
   color: var(--text-dim);
   text-align: center;
@@ -3962,10 +3879,10 @@ input.device-name-input {
 }
 .folder-chevron {
   transition: transform 0.15s var(--ease);
-  transform: rotate(90deg); /* expanded → points down */
+  transform: rotate(180deg);
 }
 .folder-header--collapsed .folder-chevron {
-  transform: rotate(0deg); /* collapsed → points right */
+  transform: none;
 }
 .folder-header--muted {
   opacity: 0.75;

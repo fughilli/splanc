@@ -16,6 +16,8 @@ import type { EffectScene } from "../effects/scene";
 export interface StoredEffect {
   id: string;
   name: string;
+  /** A renamed preset keeps its display name when the app refreshes its source. */
+  nameCustomized?: true;
   /** GLSL-ish effect source (the same string the fx_compiler compiles). */
   source: string;
   /** Optional canned preview scene, including its exact live uniform values. */
@@ -218,13 +220,12 @@ class EffectStore {
   }
 
   async save(id: string, source: string): Promise<void> {
-    if (isBuiltinEffect(id)) return; // built-ins are immutable — duplicate to edit
+    if (isBuiltinEffect(id)) return; // Duplicate a preset to edit its source.
     await this.patch(id, { source });
   }
 
   async rename(id: string, name: string): Promise<void> {
-    if (isBuiltinEffect(id)) return;
-    await this.patch(id, { name });
+    await this.patch(id, isBuiltinEffect(id) ? { name, nameCustomized: true } : { name });
   }
 
   async setTags(id: string, tags: string[]): Promise<void> {

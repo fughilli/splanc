@@ -6,18 +6,18 @@
  * This is the app's home (docs/ux/oobe-review.md): a fixture card on top (what
  * the app is connected to, and the next step), then the library in sections —
  * Starters, Examples, Your effects. Tapping an effect plays it on the fixture
- * and opens the tune sheet (effectTune.ts); the code editor is one step in from
- * there (or the row's ⋯ menu). Search + tag chips (the user's own tags) filter
+ * and opens the tune sheet (effectTune.ts), which also leads to the code editor
+ * and the item's library actions. Search + tag chips (the user's own tags) filter
  * to a flat list. The toolbar's "+" creates a new effect.
  */
 
-import { ActionGrid, Button, Chip, EmptyState, Sheet, confirmDialog, toast, icon } from "../kit";
+import { Button, Chip, EmptyState, icon } from "../kit";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore } from "../../store/deviceStore";
 import { appState } from "../app/state";
 import { EffectPreviewTiles } from "./effectPreviewTiles";
-import { appendGrouped, openFolderPicker } from "./folders";
+import { appendGrouped } from "./folders";
 import { isAiConfigured } from "../../effects/ai/provider";
 import { openModelSetup } from "./aiTierSheet";
 import { setTabMenuItems, type TabMenuItem } from "../app/tabMenu";
@@ -28,8 +28,7 @@ import { openEffectTune } from "./effectTune";
 import { openDeviceSheet } from "./deviceSheet";
 import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
-import { libraryCardMore } from "./libraryCard";
-import { openLibraryTextEditor } from "./libraryTextEditor";
+import { libraryCard } from "./libraryCard";
 import type { Router, Screen } from "../app/router";
 import type { AddAction } from "../app/shell";
 
@@ -209,28 +208,11 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   }
 
   function row(e: StoredEffect): HTMLElement {
-    const r = document.createElement("div");
-    r.className = "map-row";
     const builtin = isBuiltinEffect(e.id);
-    if (builtin) r.classList.add("fxhome-row--builtin");
-    r.setAttribute("role", "button");
-    r.tabIndex = 0;
-    r.setAttribute("aria-label", `Play ${e.name}`);
-    // Tap = play it on the fixture + tune (the editor is one step in).
-    const open = (): void => openEffectTune(router, e);
-    r.addEventListener("click", open);
-    r.addEventListener("keydown", (ev) => {
-      if (ev.target !== r) return;
-      if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        open();
-      }
-    });
     const devId = appState.client?.isConnected ? deviceStore.activeId() : null;
     const isPlaying = devId !== null && nowPlaying.get(devId) === e.id;
-    if (isPlaying) r.classList.add("fxhome-row--playing");
 
-    const thumb = document.createElement("div");
+    const thumb = document.createElement("span");
     thumb.className = "map-thumb";
     thumb.appendChild(icon("sparkles"));
     // Lazily swap the placeholder icon for a looping 64×64 preview clip — gated
@@ -238,9 +220,9 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     // preview rendering is slow/buggy on mobile). Off keeps the static icon.
     if (getAppearance().renderFxPreviews) tiles.observe(thumb, e.id, e.source);
 
-    const info = document.createElement("div");
+    const info = document.createElement("span");
     info.className = "map-info";
-    const name = document.createElement("div");
+    const name = document.createElement("span");
     name.className = "map-name";
     name.textContent = e.name;
     info.appendChild(name);
@@ -256,119 +238,33 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     // Built-ins: one plain line about the look (their seed date means nothing).
     const blurb = starterBlurb(e.id);
     if (blurb) {
-      const b = document.createElement("div");
+      const b = document.createElement("span");
       b.className = "fxhome-blurb";
       b.textContent = blurb;
       info.appendChild(b);
     } else if (!builtin) {
-      const meta = document.createElement("div");
+      const meta = document.createElement("span");
       meta.className = "map-meta metric";
       meta.textContent = shortDate(e.updatedAt);
       info.appendChild(meta);
     }
     if (isPlaying) {
-      const p = document.createElement("div");
+      const p = document.createElement("span");
       p.className = "fxhome-playing";
       p.textContent = "Playing";
       info.append(p);
     }
     if (e.tags.length > 0 && !builtin) {
-      const tags = document.createElement("div");
+      const tags = document.createElement("span");
       tags.className = "map-rowtags";
       tags.textContent = e.tags.map((t) => `#${t}`).join(" ");
       info.append(tags);
     }
 
-    const more = libraryCardMore(() => openContextSheet(e));
-
-    r.append(thumb, info, more);
+    const r = libraryCard("map-row", () => openEffectTune(router, e, refresh), thumb, info);
+    if (builtin) r.classList.add("fxhome-row--builtin");
+    if (isPlaying) r.classList.add("fxhome-row--playing");
     return r;
-  }
-
-  function openContextSheet(e: StoredEffect): void {
-    const sheet = Sheet(e.name);
-    const act = (fn: () => void) => (): void => {
-      sheet.close();
-      fn();
-    };
-    // Built-in starters are immutable: open read-only and drop the in-place
-    // mutators (Rename/Tags) — Duplicate makes an editable fork.
-    const builtin = isBuiltinEffect(e.id);
-    sheet.body.append(
-      ActionGrid([
-        {
-          label: builtin ? "Open in editor" : "Edit",
-          icon: "edit",
-          onClick: act(() => router.navigate(`/effects/edit/${e.id}`)),
-        },
-        ...(builtin
-          ? []
-          : [
-              {
-                label: "Rename",
-                icon: "edit" as const,
-                onClick: act(() =>
-                  openLibraryTextEditor("Rename", "Effect name", e.name, (v) =>
-                    effectStore.rename(e.id, v).then(refresh),
-                  ),
-                ),
-              },
-              {
-                label: "Tags",
-                icon: "tag" as const,
-                onClick: act(() =>
-                  openLibraryTextEditor("Tags", "Effect tags (space-separated)", e.tags.join(" "), (v) =>
-                    effectStore.setTags(e.id, v.split(/\s+/)).then(refresh),
-                  ),
-                ),
-              },
-            ]),
-        {
-          label: "Move",
-          icon: "folder",
-          onClick: act(() =>
-            void effectStore.folders().then((existing) =>
-              openFolderPicker({
-                current: e.folder ?? "",
-                existing,
-                onPick: (folder) => void effectStore.setFolder(e.id, folder).then(refresh),
-              }),
-            ),
-          ),
-        },
-        {
-          label: "Duplicate",
-          icon: "sparkles",
-          onClick: act(() =>
-            void effectStore.duplicate(e.id).then(() => {
-              toast("Duplicated");
-              void refresh();
-            }),
-          ),
-        },
-        {
-          label: "Delete",
-          icon: "trash",
-          variant: "danger",
-          onClick: () => {
-            void confirmDialog({
-              title: "Delete effect",
-              message: `Delete "${e.name}"? This cannot be undone.`,
-              confirmLabel: "Delete",
-              danger: true,
-            }).then((ok) => {
-              if (!ok) return;
-              sheet.close();
-              void effectStore.delete(e.id).then(() => {
-                deviceEffects.forgetEverywhere(e.id); // no stale badge/section entry
-                toast("Deleted");
-                void refresh();
-              });
-            });
-          },
-        },
-      ]),
-    );
   }
 
   // Repaint the badge + device section when the device connection or the

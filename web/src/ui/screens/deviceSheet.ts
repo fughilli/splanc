@@ -5,37 +5,18 @@
  * uses — a device answers `welcome` with its MAC + name), and lets the user
  * connect, re-discover over Bluetooth when unreachable, rename, and forget.
  *
- * Fixtures on the network are found by themselves (net/discovery.ts: native mDNS
- * in the iOS app, a paired bridge's view, the background prober): known ones
- * light up as reachable with their current address, new ones are listed under
- * "On this network" with a Connect button. Nothing to pull down or refresh.
- * Adding one more goes through the one labelled "Connect a fixture" button (the
- * connect picker, shared with the welcome screen), with "Flash a new device" on
- * its own row below it (D-72).
- *
- * The connected fixture's row leads on with one primary "Choose an effect" (the
- * Effects tab), so connecting here is never a dead end. Known fixtures that were
- * looked for and not found go in a collapsed "Inactive" section at the bottom, with
- * ONE note on what to do (a network move needs Wi-Fi set up again over Bluetooth,
- * never a reflash) and one "Set up Wi-Fi again" action, not a note per row.
+ * Tapping a saved fixture opens connection controls and a shortcut to its settings.
+ * New fixtures discovered on the network have a direct Connect action. Known
+ * fixtures that aren't reachable go in a collapsed "Inactive" section with
+ * Wi-Fi setup guidance.
  *
  * Meshes (mesh M7, meshStore): the fixtures of a mesh this app administers are listed
  * under their gateway (the connected member, else one on the network), in a
  * collapsible "Mesh members" group, rather than as separate top-level rows.
- *
- * Each row connects and disconnects with a plug icon button (accent: connect, red:
- * disconnect, grey and pulsing: connecting).
- *
- * Each row's 3-dots (⋮) menu opens a detail popup with the recorded LAN address,
- * MAC, Bluetooth name (rows don't repeat the address: it clips on a phone), the editable display name (reflected to the device — and
- * its Bluetooth advertisement — on connect), Update firmware (the connected fixture,
- * over Wi-Fi) and Forget. Delete lives in there, not as a one-tap top-level button, so
- * it can't be hit by accident.
  */
 
 import { firmwareCardFields, type FirmwareCardFields } from "../../buildInfo";
-import { ActionGrid, Button, EmptyState, IconButton, Sheet, icon, toast, type SheetHandle } from "../kit";
-import { isImeComposing } from "../kit/keyboard";
+import { Button, EmptyState, IconButton, Sheet, SheetField, SheetRow, confirmDialog, icon, toast, type SheetHandle } from "../kit";
 import { ClockSection } from "./clockSection";
 import { deviceHasWallClock } from "../../net/wallClock";
 import { ScheduleSection } from "./scheduleSection";
@@ -49,14 +30,13 @@ import {
   type KnownDevice,
 } from "../../store/deviceStore";
 import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
-import { discovery, type FoundFixture } from "../../net/discovery";
+import { discovery, normalizeMac, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
 import type { Screen } from "../app/router";
 import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
 import { deviceImuReady } from "../../store/deviceMap";
 import { inLoader } from "../../net/otaUpdate";
-import { formatWifiStatus } from "../../net/wifiPolicy";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
 import { MeshSection } from "./meshSection";
@@ -71,14 +51,10 @@ import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
 import { librarySearchBar } from "./librarySearch";
-import { libraryCardMore } from "./libraryCard";
+import { libraryCard } from "./libraryCard";
+import { openLibraryTextEditor } from "./libraryTextEditor";
 
 let openHandle: { close: () => void } | null = null;
-
-// Connecting-plug animation period (ms). The button is recreated on every
-// re-render (one per status change while connecting), so its animation is phase-
-// synced to a global clock via the --conn-phase delay to avoid restarting.
-const CONN_ANIM_MS = 1200;
 
 function showDeviceSheet(title: string, mount: (sheet: SheetHandle) => () => void): void {
   if (openHandle) return; // already open — don't stack
@@ -98,28 +74,45 @@ export function openDeviceSheet(): void {
 
 export function openConnectionSheet(): void {
   showDeviceSheet("Connection", (sheet) => {
-    const summary = document.createElement("p");
-    summary.className = "connection-sheet-status";
-    summary.setAttribute("role", "status");
-    const dot = document.createElement("span");
-    dot.className = "device-dot";
-    dot.setAttribute("aria-hidden", "true");
-    const label = document.createElement("span");
-    summary.append(dot, label);
+    const setStatus = connectionSubtitle(sheet);
+    const renderHeader = deviceHeader(sheet);
+    const details = Button({
+      label: "Open device details",
+      icon: "device",
+      block: true,
+      onClick: () => {
+        const dev = deviceStore.active();
+        if (dev) openDeviceDetail(dev, { close: sheet.close });
+      },
+    });
+    details.setAttribute("aria-haspopup", "dialog");
     const notices = document.createElement("div");
+    const connectedActions = document.createElement("div");
+    const setup = document.createElement("div");
+    let hadDevice: boolean | undefined;
     const sync = (): void => {
       const status = appState.status;
-      const fixture = deviceStore.active()?.label || appState.client?.welcome?.deviceName;
-      const text = status.text.charAt(0).toUpperCase() + status.text.slice(1);
-      const description = fixture ? `${text} · ${fixture}` : text;
-      dot.dataset["state"] = status.state;
-      if (label.textContent !== description) label.textContent = description;
+      const dev = deviceStore.active();
+      const title = dev?.label || appState.client?.welcome?.deviceName || "Connection";
+      if (sheet.title.textContent !== title) sheet.title.textContent = title;
+      setStatus(status.state, dev ? connectedMeta(status) : status.text);
+      renderHeader(dev);
       notices.replaceChildren();
       appendConnectionNotices(notices);
+      connectedActions.replaceChildren();
+      if (dev) appendDisconnect(connectedActions);
+      if (hadDevice !== !!dev) {
+        hadDevice = !!dev;
+        setup.replaceChildren(ConnectActions({ quietConnect: hadDevice, beforeOpen: sheet.close }));
+        sheet.footer.replaceChildren(...(dev ? [details] : []));
+      }
     };
     sync();
-    sheet.body.append(summary, notices, ConnectActions({ beforeOpen: sheet.close }));
-    return appState.subscribe(sync);
+    sheet.body.className = "sheet-stack";
+    sheet.body.append(notices, connectedActions, setup);
+    const unsubApp = appState.subscribe(sync);
+    const unsubDev = deviceStore.subscribe(sync);
+    return () => { unsubApp(); unsubDev(); };
   });
 }
 
@@ -148,7 +141,7 @@ interface DeviceListHandle {
 
 interface DeviceListActions {
   close: (() => void) | undefined;
-  refresh: () => void;
+  refresh?: () => void;
 }
 
 function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandle {
@@ -253,7 +246,7 @@ function collapsible(key: string, label: string, count: number, body: HTMLElemen
   const header = document.createElement("button");
   header.type = "button";
   header.className = "folder-header device-collapse-head";
-  const chev = icon("chevron");
+  const chev = icon("chevron-down");
   chev.classList.add("folder-chevron");
   const name = document.createElement("span");
   name.className = "folder-header-name";
@@ -513,121 +506,70 @@ function deviceRow(
   // finding, not just "not asked yet".
   probed = false,
 ): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "device-row";
-
-  // Fully connected only once the handshake AND clock sync are done (status
-  // "connected"). "connecting…" and "syncing clock…" both report state
-  // "connecting", so both keep the in-progress affordance below.
-  const fullyConnected = isActive && status.state === "connected";
-  // A Wi-Fi fixture that was looked for and isn't there (not one only ever
-  // reached over Bluetooth: that has no network to have moved off).
-  const stale = !isActive && !isReachable && !isBleUrl(dev.wssUrl);
+  const connection = savedDeviceStatus(dev, isActive, status, isReachable, probed);
   const dot = document.createElement("span");
   dot.className = "device-dot";
-  dot.dataset["state"] = isActive
-    ? status.state // connecting (incl. syncing) / connected / error / offline
-    : isReachable
-      ? "reachable" // on the LAN, MAC known — yellow
-      : "offline";
+  dot.dataset["state"] = connection.state;
+  dot.setAttribute("aria-hidden", "true");
 
-  const info = document.createElement("div");
+  const info = document.createElement("span");
   info.className = "device-info";
-  const name = document.createElement("div");
+  const name = document.createElement("span");
   name.className = "device-name";
   name.textContent = dev.label;
-  const meta = document.createElement("div");
+  const meta = document.createElement("span");
   meta.className = "device-url";
-  // No IP in the subtitle: next to the row's buttons it clips on a phone. The
-  // address is in the ⋮ details (and the tooltip).
-  const base = isActive
-    ? connectedMeta(status) + (appState.client?.welcome && inLoader(appState.client.welcome) ? " · in its updater: update it from ⋮" : "")
-    : isReachable
-      ? "on this network"
-      : stale
-        ? probed
-          ? "Can't reach it"
-          : "Looking for it…"
-        : "Bluetooth";
   meta.title = found ? found.host : deviceHost(dev);
-  // Disambiguate colliding display names with the stable MAC suffix so two
-  // devices both called "Kitchen" are still tellable apart.
   const tag = ambiguousName ? deviceDisambiguator(dev) : "";
-  meta.textContent = tag ? `${base} · ${tag}` : base;
+  meta.textContent = tag ? `${connection.text} · ${tag}` : connection.text;
   info.append(name, meta);
-
-  const btns = document.createElement("div");
-  btns.className = "device-btns";
-  if (fullyConnected) {
-    btns.append(
-      IconButton("plug-off", {
-        title: "Disconnect",
-        className: "device-disconnect",
-        onClick: () => appState.disconnect(),
-      }),
-    );
-  } else if (isActive) {
-    // Active but not fully connected yet (connecting, syncing clock, or awaiting
-    // cert trust): a gray, pulsing plug so it reads as in-progress. Tap cancels.
-    // Phase-sync the animation to a global clock so the re-render on each status
-    // change doesn't restart it (negative delay = current phase of a 1.2s cycle).
-    const connectingBtn = IconButton("plug", {
-      title: "Connecting… (tap to cancel)",
-      className: "device-connecting",
-      onClick: () => appState.disconnect(),
-    });
-    const nowMs = typeof performance !== "undefined" ? performance.now() : 0;
-    connectingBtn.style.setProperty("--conn-phase", `-${nowMs % CONN_ANIM_MS}ms`);
-    btns.append(connectingBtn);
-  } else if (isReachable) {
-    // A device heard on the network connects at the address it was heard at
-    // (it may have moved since this record was made).
-    const url = found?.url ?? dev.wssUrl;
-    btns.append(plug("Connect", () => appState.connect(url, dev.label)));
-  } else if (isBleUrl(dev.wssUrl) && dev.lanUrl) {
-    // Reached over Bluetooth before, with a known Wi-Fi address: going back to
-    // Wi-Fi is one tap, not a re-add by IP (#444 — the BLE fallback used to swallow
-    // the device's Wi-Fi record).
-    const lanUrl = dev.lanUrl;
-    btns.append(
-      plug(`Connect over Wi-Fi (${hostOfUrl(lanUrl)})`, () => appState.connect(lanUrl, dev.label)),
-      IconButton("ble-search", { title: "Find over Bluetooth", onClick: () => bleRediscover(dev) }),
-    );
-  } else if (!stale) {
-    // Reached only over Bluetooth before: find it there again.
-    btns.append(IconButton("ble-search", { title: "Find over Bluetooth", onClick: () => bleRediscover(dev) }));
-  }
-  // The 3-dots menu opens the device config (rename, folder, color correction,
-  // and Forget). Delete lives in there rather than as a top-level trash button,
-  // so it isn't a one-tap action next to Connect.
-  btns.append(libraryCardMore(() => openDeviceDetail(dev, actions), "Options"));
-
-  row.append(dot, info, btns);
-
-  // The connected fixture leads on: the one primary action in the sheet.
-  if (fullyConnected) {
-    const next = Button({
-      label: "Choose an effect",
-      icon: "sparkles",
-      block: true,
-      onClick: () => {
-        actions.close?.();
-        location.hash = "#/effects";
-      },
-    });
-    next.classList.add("device-next");
-    row.classList.add("device-row--lead");
-    row.append(next);
-  }
-  return row;
+  return libraryCard("device-row device-library-card", () => openDeviceSummary(dev, actions), dot, info);
 }
 
-/** The row's connect button: an accent plug; `title` names the action in full
- * (tooltip, accessible name). */
-function plug(title: string, onClick: () => void): HTMLButtonElement {
-  const b = IconButton("plug", { title, className: "device-connect", onClick });
-  b.setAttribute("aria-label", title);
-  return b as HTMLButtonElement;
+function savedDeviceStatus(
+  dev: KnownDevice,
+  isActive: boolean,
+  status: typeof appState.status,
+  reachable: boolean,
+  probed: boolean,
+): { state: string; text: string } {
+  if (isActive) {
+    const w = appState.client?.welcome;
+    return {
+      state: status.state,
+      text: w && inLoader(w) ? `${connectedMeta(status)} · firmware updater` : connectedMeta(status),
+    };
+  }
+  if (reachable) return { state: "reachable", text: "on this network" };
+  if (isBleUrl(dev.wssUrl)) return { state: "offline", text: "Bluetooth" };
+  return { state: "offline", text: probed ? "Can't reach it" : "Looking for it…" };
+}
+
+function connectionSubtitle(sheet: SheetHandle): (state: string, text: string) => void {
+  sheet.subtitle.classList.add("sheet-status");
+  sheet.subtitle.setAttribute("role", "status");
+  const dot = document.createElement("span");
+  dot.className = "device-dot";
+  dot.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  sheet.subtitle.append(dot, label);
+  return (state, text) => {
+    dot.dataset["state"] = state;
+    const sentence = text.charAt(0).toUpperCase() + text.slice(1);
+    if (label.textContent !== sentence) label.textContent = sentence;
+  };
+}
+
+function appendDisconnect(host: HTMLElement): void {
+  if (appState.status.certChanged) return; // The certificate notice has its own Disconnect.
+  const label = appState.status.state === "connected" ? "Disconnect" : "Cancel connection";
+  host.append(Button({
+    label,
+    icon: "plug-off",
+    variant: "quiet",
+    block: true,
+    onClick: () => appState.disconnect(),
+  }));
 }
 
 function connectedMeta(status = appState.status): string {
@@ -641,348 +583,356 @@ function connectedMeta(status = appState.status): string {
   const base = Number.isFinite(rtt) ? `${status.text} · ${Math.round(rtt)} ms RTT` : status.text;
   // Whole-mesh control (mesh M5): say so wherever this fixture's connection is shown.
   const peers = meshPeers(c.meshState).length;
-  return c.meshAll && peers > 0 ? `${base} · controls ${peers + 1} meshed fixtures` : base;
+  return c.meshAll && peers > 0 ? `${base} · controls ${peers + 1} fixtures` : base;
 }
 
-/** Detail popup: an inline-editable display name, quick actions, and the recorded
- * LAN address / MAC / folder. */
-function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
-  const cur = deviceStore.get(dev.id) ?? dev;
-  const fwFields = firmwareCardFields(cur);
-  const sheet = Sheet("Device");
-  sheet.body.className = "device-detail";
-  const isActive = deviceStore.activeId() === dev.id && (appState.client?.isConnected ?? false);
-  let currentLabel = cur.label;
+function findDeviceRecord(dev: KnownDevice): KnownDevice | undefined {
+  const mac = normalizeMac(dev.bleMac);
+  const saved = deviceStore.get(dev.id);
+  if (saved && (!mac || normalizeMac(saved.bleMac) === mac)) return saved;
+  if (mac) return deviceStore.list().find((d) => normalizeMac(d.bleMac) === mac);
+  return undefined;
+}
 
-  const rowFor = (cap: string, value: string): HTMLElement => {
-    const r = document.createElement("div");
-    r.className = "device-detail-row";
-    const c = document.createElement("span");
-    c.className = "device-detail-cap";
-    c.textContent = cap;
-    const v = document.createElement("span");
-    v.className = "device-detail-val metric";
-    v.textContent = value;
-    r.append(c, v);
-    return r;
-  };
-
-  // Like rowFor, but the value is a link to the GitHub commit page (FUG-126).
-  // Values come pre-computed in FirmwareCardFields so the version + build rows
-  // stay in lockstep with buildInfo.firmwareCardFields (which the unit test pins).
-  const buildRowFor = (cap: string, fw: FirmwareCardFields): HTMLElement => {
-    if (!fw.buildUrl) return rowFor(cap, fw.build);
-    const r = document.createElement("div");
-    r.className = "device-detail-row";
-    const c = document.createElement("span");
-    c.className = "device-detail-cap";
-    c.textContent = cap;
-    const a = document.createElement("a");
-    a.className = "device-detail-val metric about-link";
-    a.href = fw.buildUrl;
-    a.textContent = fw.build;
-    a.title = fw.commit;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    r.append(c, a);
-    return r;
-  };
-
-  // -- display name: a label with a pencil; tapping swaps in an input + floppy.
-  const nameField = document.createElement("div");
-  nameField.className = "device-detail-field";
-  const nameCap = document.createElement("span");
-  nameCap.className = "device-detail-cap";
-  nameCap.textContent = "Display name (also the Bluetooth name)";
-  const nameRow = document.createElement("div");
-  nameRow.className = "device-name-row";
-  nameField.append(nameCap, nameRow);
-
-  const commit = (name: string): void => {
-    // Optimistic + queued for next connect; push live if connected now.
-    deviceStore.rename(dev.id, name);
-    if (isActive && appState.client) {
-      void appState.client
-        .setDeviceName(name)
-        .then((w) => {
-          deviceStore.applyWelcome(dev.id, {
-            mac: w.mac,
-            deviceName: w.deviceName,
-            fwGitCommit: w.fwGitCommit,
-            fwGitDirty: w.fwGitDirty,
-            fwVersion: w.fwVersion,
-          });
-          deviceStore.takePending(dev.id);
-          toast("Device renamed");
-        })
-        .catch(() => toast("Rename will apply on next connection"));
-    } else {
-      toast("Name saved — applies on next connection");
+/** Render the management controls for a device in either connection entry point. */
+function deviceHeader(sheet: SheetHandle, onForget?: () => void): (dev: KnownDevice | undefined) => void {
+  let record: KnownDevice | undefined;
+  const rename = IconButton("edit", {
+    title: "Rename device",
+    onClick: () => {
+      const dev = record;
+      if (!dev) return;
+      openLibraryTextEditor("Rename device", "Display name (also used over Bluetooth)", dev.label, (name) =>
+        renameDevice(dev, name),
+      );
+    },
+  });
+  const share = IconButton("share", {
+    title: "Share device",
+    onClick: () => {
+      const dev = record;
+      if (dev) shareFixture(dev, deviceStore.activeId() === dev.id ? appState.client : null);
+    },
+  });
+  const forget = IconButton("trash", {
+    title: "Forget device",
+    className: "k-sheet-danger",
+    onClick: () => void remove(),
+  });
+  async function remove(): Promise<void> {
+    const target = record;
+    if (!target) return;
+    const ok = await confirmDialog({
+      title: "Forget device",
+      message: `Remove “${target.label}” from your saved devices?`,
+      confirmLabel: "Forget",
+      danger: true,
+    });
+    if (!ok) return;
+    const dev = findDeviceRecord(target);
+    if (!dev) return;
+    onForget?.();
+    if (deviceStore.activeId() === dev.id) appState.disconnect();
+    deviceStore.forget(dev.id);
+  }
+  return (dev) => {
+    const previous = record;
+    record = dev;
+    if (!dev) {
+      if (previous) {
+        sheet.actions.replaceChildren();
+        sheet.fields.replaceChildren();
+      }
+      return;
     }
-  };
-
-  const showLabel = (): void => {
-    const val = document.createElement("span");
-    val.className = "device-name-val";
-    val.textContent = currentLabel;
-    const edit = IconButton("edit", { title: "Rename", onClick: () => showEditor() });
-    nameRow.replaceChildren(val, edit);
-  };
-
-  const showEditor = (): void => {
-    const input = document.createElement("input");
-    input.className = "sheet-input device-name-input";
-    input.value = currentLabel;
-    const saveBtn = IconButton("save", { title: "Save", onClick: () => finish(true) });
-    // Save on pointerdown, which fires BEFORE the input's blur. On iOS WKWebView
-    // the pointerdown preventDefault doesn't reliably keep the input focused, so
-    // tapping the floppy blurs first → the blur's cancel (finish(false)) runs and
-    // swallows the save (the rename "flips back" to the old name). Committing in
-    // pointerdown guarantees the save lands regardless of blur/click ordering;
-    // preventDefault still suppresses the focus flicker. (The click handler stays
-    // as a harmless no-op fallback via the `done` guard.)
-    saveBtn.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      finish(true);
-    });
-    let done = false;
-    const finish = (save: boolean): void => {
-      if (done) return;
-      done = true;
-      const name = input.value.trim();
-      if (save && name && name !== currentLabel) {
-        currentLabel = name;
-        commit(name);
-      }
-      showLabel();
-    };
-    input.addEventListener("blur", () => finish(false)); // tap away cancels
-    input.addEventListener("keydown", (e) => {
-      if (isImeComposing(e)) return;
-      if (e.key === "Enter") {
-        e.preventDefault();
-        finish(true);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        finish(false);
-      }
-    });
-    nameRow.replaceChildren(input, saveBtn);
-    input.focus({ preventScroll: true });
-    input.select();
-  };
-
-  showLabel();
-
-  const divider = document.createElement("hr");
-  divider.className = "device-detail-divider";
-
-  // The connected fixture's firmware update over Wi-Fi (welcome feature "ota", or it
-  // sits in its updater); the flash sheet checks for a layout that needs USB once.
-  const w = isActive ? appState.client?.welcome : undefined;
-  const canUpdate = !!w && ((w.features ?? []).includes("ota") || inLoader(w));
-  const actionGrid = ActionGrid([
-      ...(canUpdate
-        ? [
-            {
-              label: "Update firmware",
-              icon: "chip" as const,
-              onClick: () => {
-                sheet.close();
-                void import("./flashSheet").then((m) => m.openFlashSheet());
-              },
-            },
-          ]
-        : []),
-      ...(isBleUrl(cur.wssUrl)
-        ? []
-        : [
-            {
-              label: "Share",
-              icon: "share" as const,
-              onClick: () => {
-                sheet.close();
-                shareFixture(cur, isActive ? appState.client : null);
-              },
-            },
-          ]),
-      {
-        label: "Gamma",
-        icon: "gamma",
-        onClick: () => {
-          sheet.close();
-          location.hash = "#/settings/color-correction";
+    share.hidden = isBleUrl(dev.wssUrl);
+    if (!previous) sheet.actions.replaceChildren(rename, share, forget);
+    if (previous?.id === dev.id && previous.folder === dev.folder) return;
+    sheet.fields.replaceChildren(SheetField({
+      label: "Folder",
+      value: dev.folder ?? "",
+      emptyLabel: "Add folder",
+      icon: "folder",
+      onClick: () => openFolderPicker({
+        current: dev.folder ?? "",
+        existing: deviceStore.folders(),
+        onPick: (folder) => {
+          const saved = findDeviceRecord(dev);
+          if (saved) deviceStore.setFolder(saved.id, folder);
         },
-      },
-      {
-        label: "Hardware",
+      }),
+    }));
+  };
+}
+
+async function renameDevice(target: KnownDevice, name: string): Promise<void> {
+  const dev = findDeviceRecord(target);
+  if (!dev || !name || name === dev.label) return;
+  // Queue the new name for the next connection, and push it now when possible.
+  deviceStore.rename(dev.id, name);
+  const client = deviceStore.activeId() === dev.id ? appState.client : null;
+  if (!client?.isConnected) {
+    toast("Name saved — applies on next connection");
+    return;
+  }
+  try {
+    const w = await client.setDeviceName(name);
+    deviceStore.applyWelcome(dev.id, {
+      mac: w.mac,
+      deviceName: w.deviceName,
+      fwGitCommit: w.fwGitCommit,
+      fwGitDirty: w.fwGitDirty,
+      fwVersion: w.fwVersion,
+    });
+    deviceStore.takePending(dev.id);
+    toast("Device renamed");
+  } catch {
+    toast("Rename will apply on next connection");
+  }
+}
+
+/** Quick actions for a saved fixture from the device list. */
+function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
+  const sheet = Sheet(dev.label, { onClose: () => { for (const stop of subscriptions) stop(); } });
+  sheet.body.className = "sheet-stack device-summary";
+  const setStatus = connectionSubtitle(sheet);
+  const renderHeader = deviceHeader(sheet, sheet.close);
+  const notices = document.createElement("div");
+  const connectionActions = document.createElement("div");
+  connectionActions.className = "connection-sheet-actions";
+  sheet.body.append(notices, connectionActions);
+
+  function closeSummary(): void {
+    sheet.close();
+    actions.close?.();
+  }
+  let record = dev;
+  let connectingUrl: string | undefined;
+  const details = Button({
+    label: "Open device details",
+    icon: "device",
+    block: true,
+    onClick: () => openDeviceDetail(record, { ...actions, close: closeSummary }),
+  });
+  details.setAttribute("aria-haspopup", "dialog");
+  sheet.footer.append(details);
+
+  function sync(): void {
+    record = findDeviceRecord(record) ?? record;
+    const status = appState.status;
+    const active = deviceStore.activeId() === record.id;
+    // Its library ID may change once the welcome confirms the MAC.
+    const connecting = connectingUrl !== undefined && appState.client?.url === connectingUrl && status.state !== "connected";
+    const found = discovery.view().matched.get(record.id);
+    const reachable = !!found || deviceProber.isReachable(record.id);
+    const connection = savedDeviceStatus(record, active || connecting, status, reachable, deviceProber.hasProbed(record.id));
+    sheet.title.textContent = record.label;
+    setStatus(connection.state, connection.text);
+    renderHeader(record);
+    notices.replaceChildren();
+    connectionActions.replaceChildren();
+    if (active || connecting || (connectingUrl && !appState.client && status.error)) appendConnectionNotices(notices);
+    if (active || connecting) {
+      if (active && status.state === "connected" && appState.client?.isConnected) {
+        const welcome = appState.client.welcome;
+        if (!welcome || !inLoader(welcome)) {
+          connectionActions.append(Button({
+            label: "Choose an effect",
+            icon: "sparkles",
+            variant: "quiet",
+            onClick: () => {
+              closeSummary();
+              location.hash = "#/effects";
+            },
+          }));
+        }
+      }
+      appendDisconnect(connectionActions);
+      return;
+    }
+    const bluetooth = isBleUrl(record.wssUrl);
+    const url = found?.url ?? (bluetooth ? record.lanUrl : reachable ? record.wssUrl : undefined);
+    if (url) {
+      connectionActions.append(Button({
+        label: bluetooth ? "Connect over Wi-Fi" : "Connect",
+        icon: "plug",
+        variant: "quiet",
+        onClick: () => {
+          connectingUrl = url;
+          appState.connect(url, record.label);
+        },
+      }));
+    }
+    if (bluetooth) {
+      connectionActions.append(Button({
+        label: "Find over Bluetooth",
+        icon: "ble-search",
+        variant: "quiet",
+        onClick: () => bleRediscover(record),
+      }));
+    }
+  }
+  sync();
+  const subscriptions = [appState, deviceStore, discovery, deviceProber].map((source) => source.subscribe(sync));
+}
+
+/** Technical information and controls for one saved fixture. */
+function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
+  let closed = false;
+  const sheet = Sheet(dev.label, {
+    onClose: () => {
+      closed = true;
+      for (const stop of subscriptions) stop();
+    },
+  });
+  sheet.body.className = "sheet-stack device-detail";
+  const setStatus = connectionSubtitle(sheet);
+  let record = dev;
+  const current = (): KnownDevice => {
+    record = findDeviceRecord(record) ?? record;
+    return record;
+  };
+  const navigate = (hash: string): void => {
+    sheet.close();
+    actions.close?.();
+    location.hash = hash;
+  };
+
+  const live = document.createElement("div");
+  live.className = "sheet-stack";
+  const settings = document.createElement("div");
+  settings.className = "sheet-section";
+  const extras = document.createElement("div");
+  extras.className = "sheet-stack";
+  const info = document.createElement("details");
+  info.className = "sheet-section sheet-details";
+  info.open = deviceStore.activeId() !== dev.id || appState.status.state !== "connected";
+  const infoTitle = document.createElement("summary");
+  infoTitle.textContent = "Device information";
+  const facts = document.createElement("div");
+  facts.className = "sheet-stack";
+  info.append(infoTitle, facts);
+  sheet.body.append(live, settings, extras, info);
+
+  function renderRecord(): void {
+    const cur = current();
+    sheet.title.textContent = cur.label;
+    const fw = firmwareCardFields(cur);
+    const address = isBleUrl(cur.wssUrl) ? cur.lanUrl : cur.wssUrl;
+    facts.replaceChildren(
+      deviceFact("LAN address", address ? deviceHost({ ...cur, wssUrl: address }) : "Unknown"),
+      deviceFact("MAC address", cur.bleMac || "Unknown"),
+      deviceFact("Firmware version", fw.version),
+      deviceFact("Firmware build", fw.build, fw),
+    );
+  }
+
+  let shownClient: typeof appState.client = null;
+  function sync(): void {
+    const cur = current();
+    const status = appState.status;
+    const active = deviceStore.activeId() === cur.id;
+    const reachable = discovery.view().matched.has(cur.id) || deviceProber.isReachable(cur.id);
+    const connection = savedDeviceStatus(cur, active, status, reachable, deviceProber.hasProbed(cur.id));
+    setStatus(connection.state, connection.text);
+    const client = active && status.state === "connected" && appState.client?.isConnected ? appState.client : null;
+
+    if (shownClient === client) return;
+    shownClient = client;
+    live.replaceChildren();
+    settings.replaceChildren();
+    extras.replaceChildren();
+    if (!client) return;
+    const w = client.welcome;
+    if (w && ((w.features ?? []).includes("ota") || inLoader(w))) {
+      settings.append(SheetRow({
+        label: "Update firmware",
         icon: "chip",
         onClick: () => {
           sheet.close();
-          location.hash = "#/settings/hardware";
+          actions.close?.();
+          void import("./flashSheet").then((m) => m.openFlashSheet());
         },
-      },
-      {
-        label: "Move",
-        icon: "folder",
-        onClick: () => {
-          sheet.close();
-          openFolderPicker({
-            current: cur.folder ?? "",
-            existing: deviceStore.folders(),
-            onPick: (folder) => deviceStore.setFolder(dev.id, folder),
-          });
-        },
-      },
-      {
-        label: "Forget",
-        icon: "trash",
-        variant: "danger",
-        onClick: () => {
-          deviceStore.forget(dev.id);
-          sheet.close();
-        },
-      },
-    ]);
-  // Calibrate IMU straight from the device (no local map needed: it copies the
-  // device's map into the library first). Offered once the connected device
-  // reports a running IMU and holds a map.
-  const client = appState.client;
-  if (isActive && client) {
+      }));
+    }
+    settings.append(
+      SheetRow({ label: "Color correction", icon: "gamma", onClick: () => navigate("#/settings/color-correction") }),
+      SheetRow({ label: "Hardware", icon: "chip", onClick: () => navigate("#/settings/hardware") }),
+    );
     void (async () => {
       if (!(await deviceImuReady(client))) return;
-      // Lazy: the card module pulls in the map library + 3D thumbnail renderer.
       const { calibrateFromDevice, deviceMaps } = await import("./deviceMapCard");
       const st = await deviceMaps.probe(client);
-      if (st.kind !== "saved" && st.kind !== "unsaved") return;
-      const tile = document.createElement("button");
-      tile.type = "button";
-      tile.className = "k-actiontile";
-      tile.append(icon("camera"));
-      const lbl = document.createElement("span");
-      lbl.textContent = "Calibrate IMU";
-      tile.append(lbl);
-      tile.addEventListener("click", () => {
-        tile.disabled = true;
-        lbl.textContent = "Copying map…";
-        void calibrateFromDevice((route) => {
-          sheet.close();
-          location.hash = `#${route}`;
-        }).finally(() => {
-          tile.disabled = false;
-          lbl.textContent = "Calibrate IMU";
-        });
+      if (closed || shownClient !== client || (st.kind !== "saved" && st.kind !== "unsaved")) return;
+      const calibrate = SheetRow({
+        label: "Calibrate IMU",
+        icon: "camera",
+        onClick: () => {
+          calibrate.disabled = true;
+          void calibrateFromDevice((route) => navigate(`#${route}`)).finally(() => { calibrate.disabled = false; });
+        },
       });
-      actionGrid.insertBefore(tile, actionGrid.lastElementChild);
-    })();
+      settings.append(calibrate);
+    })().catch(() => undefined);
+
+    if (deviceHasPower(w)) {
+      live.append(PowerSection(client, {
+        onTransitions: () => navigate("#/device/transitions"),
+        onSensors: () => navigate("#/sensors"),
+      }));
+    }
+    if (deviceHasWallClock(w)) live.append(ClockSection(client));
+    if (deviceHasSchedule(w)) live.append(ScheduleSection(client, { onOpen: () => navigate("#/device/schedule") }));
+    if ((w?.features ?? []).includes("wifi_policy")) {
+      const wifi = document.createElement("div");
+      wifi.className = "sheet-stack sheet-section";
+      wifi.append(WifiPolicySection(client));
+      extras.append(wifi);
+    }
+    if (deviceHasMesh(w)) {
+      extras.append(MeshSection(client, {
+        deviceId: cur.id,
+        deviceName: cur.label,
+        ...(actions.refresh ? { onChange: actions.refresh } : {}),
+        navigate,
+      }));
+    }
+    if (deviceHasEffectStore(w)) extras.append(StoredEffectsSection(client));
+    if (deviceHasKiosk(w)) extras.append(KioskSection(client));
   }
 
-  // -- Lamp power (firmware advertising "power"): the on/off toggle, live with
-  // the device's power_state pushes (a tap on the lid flips it here too).
-  const powerCard =
-    isActive && client && deviceHasPower(client.welcome)
-      ? PowerSection(client, {
-          onTransitions: () => {
-            sheet.close();
-            location.hash = "#/device/transitions";
-          },
-          onSensors: () => {
-            sheet.close();
-            location.hash = "#/sensors";
-          },
-        })
-      : null;
-
-  // -- Wall clock (firmware advertising "wall_clock"): the lamp's local time, its
-  // zone and where the time came from; the app pushes it on every connect.
-  const clockCard = isActive && client && deviceHasWallClock(client.welcome) ? ClockSection(client) : null;
-
-  // -- Schedule (firmware advertising "schedule"): a summary + the way into the
-  // dedicated #/device/schedule flow (docs/design/schedule.md).
-  const scheduleCard =
-    isActive && client && deviceHasSchedule(client.welcome)
-      ? ScheduleSection(client, {
-          onOpen: () => {
-            sheet.close();
-            location.hash = "#/device/schedule";
-          },
-        })
-      : null;
-
-  sheet.body.append(
-    nameField,
-    ...(powerCard ? [powerCard] : []),
-    ...(clockCard ? [clockCard] : []),
-    ...(scheduleCard ? [scheduleCard] : []),
-    actionGrid,
-    divider,
-    rowFor("LAN address", deviceHost(cur)),
-    rowFor("MAC address", cur.bleMac || "unknown (connect once)"),
-    rowFor("Firmware version", fwFields.version),
-    buildRowFor("Firmware build", fwFields),
-    rowFor("Folder", cur.folder || "Ungrouped"),
-  );
-
-  // -- Wi-Fi rejoin policy (firmware advertising "wifi_policy"): a status line on
-  // the card and the settings section. Over BLE too — an offline unit is only
-  // reachable that way, and this is how it is switched back.
-  if (isActive && client && (client.welcome?.features ?? []).includes("wifi_policy")) {
-    const wifiLine = document.createElement("div");
-    wifiLine.className = "device-detail-wifi";
-    wifiLine.textContent = "Wi-Fi: …";
-    const section = WifiPolicySection(client, (p) => {
-      wifiLine.textContent = formatWifiStatus(p);
-      wifiLine.dataset["state"] = p.mode === "offline" ? "offline" : p.state;
-      wifiLine.dataset["otaPending"] = String(p.otaPending);
-    });
-    const wifiDivider = document.createElement("hr");
-    wifiDivider.className = "device-detail-divider";
-    sheet.body.append(wifiLine, wifiDivider, section);
-  }
-
-  // -- Mesh (firmware advertising "mesh", the mesh variant; mesh M5 + M7): create a mesh or
-  // add this fixture to one; in a mesh this app administers, its members, joiners to admit,
-  // add / remove, and the switch that sends live control through this fixture to all of them.
-  if (isActive && client && deviceHasMesh(client.welcome)) {
-    const meshDivider = document.createElement("hr");
-    meshDivider.className = "device-detail-divider";
-    meshDivider.hidden = true;
-    const section = MeshSection(client, {
-      deviceId: cur.id,
-      deviceName: currentLabel,
-      onShown: (shown) => (meshDivider.hidden = !shown),
-      onChange: actions.refresh,
-      navigate: (hash) => {
-        sheet.close();
-        actions.close?.();
-        location.hash = hash;
-      },
-    });
-    sheet.body.append(meshDivider, section);
-  }
-
-  // -- The effect store (firmware advertising "effect_store"): effects kept on the
-  // device, opened onto deck A with their uniforms as live controls.
-  if (isActive && client && deviceHasEffectStore(client.welcome)) {
-    const storeDivider = document.createElement("hr");
-    storeDivider.className = "device-detail-divider";
-    sheet.body.append(storeDivider, StoredEffectsSection(client));
-  }
-
-  // -- Kiosk mode (firmware advertising "kiosk"): the owner's public-install controls.
-  if (isActive && client && deviceHasKiosk(client.welcome)) {
-    const kioskDivider = document.createElement("hr");
-    kioskDivider.className = "device-detail-divider";
-    sheet.body.append(kioskDivider, KioskSection(client));
-  }
+  renderRecord();
+  sync();
+  const subscriptions = [
+    appState.subscribe(sync),
+    deviceStore.subscribe(() => { renderRecord(); sync(); }),
+    discovery.subscribe(sync),
+    deviceProber.subscribe(sync),
+  ];
 }
 
-function hostOfUrl(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
+function deviceFact(label: string, value: string, fw?: FirmwareCardFields): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "device-detail-row";
+  const caption = document.createElement("span");
+  caption.className = "device-detail-cap";
+  caption.textContent = label;
+  if (fw?.buildUrl) {
+    const link = document.createElement("a");
+    link.className = "device-detail-val metric about-link";
+    link.href = fw.buildUrl;
+    link.textContent = value;
+    link.title = fw.commit;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    row.append(caption, link);
+  } else {
+    const text = document.createElement("span");
+    text.className = "device-detail-val metric";
+    text.textContent = value;
+    row.append(caption, text);
   }
+  return row;
 }
 
 /** The trust card's explanation (#444). A browser WebSocket can't tell an untrusted

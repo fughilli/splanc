@@ -271,7 +271,7 @@ export function MapDetailScreen(
     b.type = "button";
     b.className = "topo-disclosure" + (open ? " topo-disclosure--open" : "");
     b.setAttribute("aria-expanded", String(open));
-    b.append(icon("chevron"));
+    b.append(icon("chevron-down"));
     const s = document.createElement("span");
     s.textContent = label;
     b.appendChild(s);
@@ -994,9 +994,6 @@ export function MapDetailScreen(
       toast(`Send failed: ${e instanceof Error ? e.message : e}`, { error: true });
     }
   }
-
-  // (No in-body ⋯ menu: metadata/duplicate/export/delete live in the per-map ⋯
-  // in the Maps tab, so they aren't duplicated here.)
 
   return {
     el,

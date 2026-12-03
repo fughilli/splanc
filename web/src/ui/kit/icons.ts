@@ -25,6 +25,7 @@ export type IconName =
   | "pause"
   | "upload"
   | "download"
+  | "copy"
   | "search"
   | "sort"
   | "tag"
@@ -48,7 +49,7 @@ export type IconName =
   | "info"
   | "arrow-up"
   | "folder"
-  | "chevron"
+  | "chevron-down"
   | "move"
   | "grid"
   | "triad"
@@ -113,6 +114,7 @@ const PATHS: Record<IconName, string> = {
   pause: `<rect x="7" y="5" width="3" height="14"/><rect x="14" y="5" width="3" height="14"/>`,
   upload: `<path d="M12 16V5"/><path d="M7 9l5-5 5 5"/><path d="M5 19h14"/>`,
   download: `<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 19h14"/>`,
+  copy: `<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>`,
   search: `<circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/>`,
   // Tabler Icons 3.55.0, sort-descending. See web/public/licenses/tabler-icons.txt.
   sort: `<g stroke-width="2"><path d="M4 6l9 0"/><path d="M4 12l7 0"/><path d="M4 18l7 0"/><path d="M15 15l3 3l3 -3"/><path d="M18 6l0 12"/></g>`,
@@ -141,7 +143,7 @@ const PATHS: Record<IconName, string> = {
   info: `<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>`,
   "arrow-up": `<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>`,
   folder: `<path d="M3 7a2 2 0 0 1 2-2h3.5l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`,
-  chevron: `<path d="M9 6l6 6-6 6"/>`,
+  "chevron-down": `<path d="m6 9 6 6 6-6"/>`,
   // Four-way move arrows (relocate a pane between regions).
   // Isometric wireframe cube (the digital-twin mesh overlay).
   cube: `<path d="M12 2.8 20 7.4V16.6L12 21.2 4 16.6V7.4Z"/><path d="M4 7.4 12 12 20 7.4M12 12V21.2"/>`,

@@ -64,6 +64,7 @@ import { LedMapperClient, ServerErrorReply } from "../net/client";
 import { BRIDGE_FIRMWARE } from "../net/mesh";
 import { decodeMappingBundle, encodeMappingBundle } from "../net/proto";
 import { mapStore } from "../store/mapStore";
+import type { CompileRequest } from "../effects/editor/compile-worker";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
@@ -141,9 +142,14 @@ function stubPresetCompiler(): void {
     if (!String(url).includes("compile-worker")) return new Orig(url, opts);
     const w = {
       onmessage: null as ((ev: { data: unknown }) => void) | null,
-      postMessage(req: { id: number; kind?: string; src: string }) {
+      postMessage(req: CompileRequest) {
         if (req.kind === "warm") return;
-        setTimeout(() => w.onmessage?.({ data: { id: req.id, kind: "compile", result: compile(req.src) } }), 20);
+        setTimeout(() => {
+          const data = req.kind === "disassemble"
+            ? { id: req.id, kind: "disassemble", text: "; Demo compiler uses placeholder bytecode." }
+            : { id: req.id, kind: "compile", result: compile(req.src) };
+          w.onmessage?.({ data });
+        }, 20);
       },
       terminate() {},
       addEventListener() {},

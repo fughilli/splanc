@@ -97,9 +97,9 @@ installations.
 
 #### Managing the library
 
-- Tap a map to open its **mapping workspace** (the 3D solve + topology tools).
+- Tap a map for its summary, then choose **Open map details** for the 3D solve and topology tools.
 - The **+ New** button starts a fresh camera capture.
-- A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.
+- Rename, duplicate, and delete from the header. Tap **Folder** or **Tags** to organize the map.
 - The app menu **imports and exports** the whole library as a bundle, so you can move maps between
   phones or back them up.
 
@@ -115,8 +115,8 @@ still has its map. Use this card to copy it here.
 - **Not on this phone**: **Save to this phone** copies the map into the library and opens it.
   **Preview** loads it without saving, so you can look at it in 3D or export it first.
 - **Calibrate IMU** appears when the device's motion sensor is running. It copies the map first if
-  needed, then opens the calibration. It's also in the device's detail sheet (Devices ▸ the
-  fixture's ⋯ menu).
+  needed, then opens the calibration. It's also in the device's detail sheet. Tap the fixture in
+  **Devices**, then choose **Open device details**.
 - **No map on this device yet**: map the fixture with **+**, or open a map and **Push** it.
 - Large maps show a short summary first. The whole map is only downloaded when you save or preview
   it.
@@ -243,8 +243,8 @@ _Browse, create, tag, and test the shader effects that drive your LEDs._
 
 The Effects tab is the app's home: a card on top says which fixture is connected and what it's
 playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
-fixture and adjust its sliders and colours; Open in editor changes its code. The + button creates a
-new effect.
+fixture and adjust its sliders and colours. Tap the pencil to rename it or **Open editor** to see
+its code. The + button creates a new effect.
 
 #### In the library
 
@@ -383,15 +383,16 @@ _Connect, rename, re-discover, and forget the controllers you know._
 
 ![Managing devices — Splanc app screen](user-guide/img/device-management.png)
 
-Open the Devices tab to see your controllers and check which ones are reachable.
+Open Devices to see which controllers are reachable. Tap a saved device for connection controls.
 
 #### Per-device actions
 
 - **Connect** to a reachable device to make it the active target for maps and effects.
 - **Re-discover over Bluetooth** when a device has moved networks or gone unreachable.
-- **Rename** — the display name is reflected to the device itself.
-- A row's ⋮ menu shows the recorded LAN address, MAC, and Bluetooth name, and can **forget** the
-  device.
+- Use the header icons to **rename**, **share**, or **forget** a device. Renaming also updates its
+  Bluetooth name.
+- Choose **Open device details** for fixture settings and **Device information**, which shows the
+  recorded LAN address, MAC address, and firmware.
 - **Wi-Fi rejoin** (device settings) picks how a board finds its network again: **Auto** (the
   default) retries quickly, then once a minute for as long as it takes; **Fixed**, **Manual**, or
   **Offline** for a unit that will never see its network again. To save airtime when an Auto board's

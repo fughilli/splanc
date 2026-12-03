@@ -85,9 +85,7 @@ export async function migrateSampleEffectNames(): Promise<void> {
     ];
     for (const rename of renames) {
       const record = await effectStore.get(rename.id);
-      if (record && rename.oldNames.includes(record.name)) {
-        // Built-ins cannot be renamed via the editing API; preserve every
-        // other field, including captured values and tutorial source edits.
+      if (record && !record.nameCustomized && rename.oldNames.includes(record.name)) {
         await effectStore.createWithId({ ...record, name: rename.name });
       }
     }
