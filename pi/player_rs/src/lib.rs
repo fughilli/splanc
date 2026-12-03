@@ -22,6 +22,7 @@ pub mod render;
 pub mod schedule;
 pub mod server;
 pub mod session;
+pub mod udp_control;
 pub mod wire;
 
 pub use render::{render_colors, render_fpga, tick_fpga, RecordingSink, Sink};
