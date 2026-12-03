@@ -1,20 +1,68 @@
 {
   "name": "mapping_real",
-  "description": "Real-camera mapping on a bench phone aimed at a real fixture (the hitl-rig-mac-2 tripod phones around the COIL): connect to the fixture's player socket (--device-ws), open the capture screen with the phone's OWN camera (openCapture camera=real, not the synthetic scene), wait for the real detector + decoder to recover min_ids LED ids, then end the capture and run the on-device solve. A phone on a tripod doesn't move, so the decode is the signal here; the VIO solve needs camera motion and is expected to fail or come back degenerate, which the final step reports rather than asserts. Needs a connected real device, and the app's camera permission granted on the phone.",
-  "inputs": { "min_ids": 10, "decode_timeout_ms": 90000, "capture_ms": 20000, "max_capture_ms": 60000, "solve_ms": 120000 },
+  "description": "Real-camera mapping on a bench phone aimed at a real fixture (the hitl-rig-mac-2 tripod phones around the COIL): dial the fixture's player socket directly (--device-ws; no BLE provisioning) and accept its self-signed cert (run with --ble-mode real so trustCert taps through), open the capture screen with the phone's OWN camera (openCapture camera=real, not the synthetic scene), wait for the real detector + decoder to recover min_ids LED ids, then end the capture and run the on-device solve. A phone on a tripod doesn't move, so the decode is the signal here; the VIO solve needs camera motion and is expected to fail or come back degenerate, which the final step reports rather than asserts. Needs a connected real device, and the app's camera permission granted on the phone.",
+  "inputs": {
+    "min_ids": 10,
+    "decode_timeout_ms": 90000,
+    "capture_ms": 20000,
+    "max_capture_ms": 60000,
+    "solve_ms": 120000
+  },
   "steps": [
-    { "runFlow": "connect" },
+    {
+      "description": "dial the fixture's player socket directly (it is already on the LAN; no BLE provisioning)",
+      "do": "connect",
+      "with": {
+        "wssUrl": "${device_ws}",
+        "label": "device"
+      }
+    },
+    {
+      "description": "accept the fixture's self-signed cert (real target: taps through the browser's interstitial; run with --ble-mode real)",
+      "do": "trustCert",
+      "with": {
+        "host": "${device_host}"
+      },
+      "timeout": 90
+    },
+    {
+      "description": "reconnect after the certificate is accepted",
+      "do": "connect",
+      "with": {
+        "wssUrl": "${device_ws}",
+        "label": "device"
+      }
+    },
+    {
+      "await": "connected",
+      "timeout": 60
+    },
+    {
+      "description": "the fixture's welcome must carry a hardware MAC",
+      "query": "welcome",
+      "expect": {
+        "mac": "present"
+      }
+    },
     {
       "description": "open the capture screen with the phone's real camera; it auto-starts mapping on the fixture",
       "do": "openCapture",
-      "with": { "camera": "real" }
+      "with": {
+        "camera": "real"
+      }
     },
     {
       "description": "wait until the real camera + decoder recover min_ids distinct LED ids",
       "do": "awaitDecode",
-      "with": { "minIds": "${min_ids}", "timeoutMs": "${decode_timeout_ms}" },
+      "with": {
+        "minIds": "${min_ids}",
+        "timeoutMs": "${decode_timeout_ms}"
+      },
       "timeout": 150,
-      "expect": { "ids": "present", "observations": "present" }
+      "expect": {
+        "ids": "present",
+        "observations": "present"
+      }
     },
     {
       "description": "record decode health (ids, tracks, observations, exposure/decoder state) before solving",
