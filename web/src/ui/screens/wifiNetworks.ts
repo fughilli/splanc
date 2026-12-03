@@ -12,6 +12,7 @@
  */
 
 import { Button, PasswordReveal, Sheet, confirmDialog, toast } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import { savedNetworks, type SavedNetwork } from "../../store/savedNetworks";
 import type { Router, Screen } from "../app/router";
 import { installConnectStyles } from "./connectPicker.css";
@@ -112,11 +113,13 @@ export function openNetworkEditor(n: SavedNetwork | null): void {
   ssidInput.setAttribute("autocapitalize", "off");
   ssidInput.setAttribute("autocorrect", "off");
   ssidInput.setAttribute("spellcheck", "false");
+  ssidInput.enterKeyHint = "next";
   ssidInput.value = n?.ssid ?? "";
   const passInput = document.createElement("input");
   passInput.className = "sheet-input";
   passInput.id = "saved-network-password";
   passInput.setAttribute("aria-label", "Wi-Fi password");
+  passInput.enterKeyHint = "done";
   passInput.value = n?.password ?? "";
   const pass = PasswordReveal(passInput, { className: "sheet-pw" });
 
@@ -152,6 +155,16 @@ export function openNetworkEditor(n: SavedNetwork | null): void {
     ssidInput.removeAttribute("aria-invalid");
     status.textContent = "";
   });
+  ssidInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || isImeComposing(event)) return;
+    event.preventDefault();
+    passInput.focus({ preventScroll: true });
+  });
+  passInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || isImeComposing(event)) return;
+    event.preventDefault();
+    save.click();
+  });
 
   const ssidLabel = document.createElement("label");
   ssidLabel.htmlFor = ssidInput.id;
@@ -160,6 +173,7 @@ export function openNetworkEditor(n: SavedNetwork | null): void {
   passwordLabel.htmlFor = passInput.id;
   passwordLabel.textContent = "Wi-Fi password";
   sheet.body.append(ssidLabel, ssidInput, passwordLabel, pass.el, status, save);
+  sheet.setPrimaryAction(save);
 
   if (n) {
     const isDefault = savedNetworks.list()[0]?.ssid === n.ssid;

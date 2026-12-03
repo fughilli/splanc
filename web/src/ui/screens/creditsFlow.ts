@@ -16,6 +16,7 @@
  */
 
 import { Button, icon, toast, type IconName } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import type { Router, Screen } from "../app/router";
 import { installCreditsFlowStyles } from "./creditsFlow.css";
 import {
@@ -373,7 +374,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
         );
         f.input.addEventListener("input", () => (send.disabled = busy || !isValidEmail(f.input.value)));
         f.input.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !send.disabled) send.click();
+          if (e.key === "Enter" && !isImeComposing(e) && !send.disabled) send.click();
         });
         const changing = state.mode === "email" && creditsEmail(balance) !== null;
         return page({
@@ -409,7 +410,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
         );
         f.input.addEventListener("input", () => (verify.disabled = busy || f.input.value.trim().length < 4));
         f.input.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !verify.disabled) verify.click();
+          if (e.key === "Enter" && !isImeComposing(e) && !verify.disabled) verify.click();
         });
         const resend = quietBtn("Resend code", () =>
           void run(async () => {
