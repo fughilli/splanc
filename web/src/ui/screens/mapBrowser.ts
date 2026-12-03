@@ -123,6 +123,7 @@ export function MapBrowserScreen(router: Router): Screen {
       },
     });
     sheet.body.append(label, hint, go);
+    sheet.setPrimaryAction(go);
   }
 
   // Prompt for a file, then route it: a multi-map library bundle opens the

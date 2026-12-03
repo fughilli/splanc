@@ -37,6 +37,7 @@ export function openLibraryTextEditor(
     button.click();
   });
   sheet.body.append(field, button);
+  sheet.setPrimaryAction(button);
   // Choosing Rename, Description, or Tags is already an explicit edit action.
   input.focus({ preventScroll: true });
 }

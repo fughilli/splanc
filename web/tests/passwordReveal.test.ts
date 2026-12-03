@@ -15,6 +15,8 @@ const dom = installFakeDom();
 import { PasswordReveal } from "../src/ui/kit";
 import { prefs } from "../src/store/prefs";
 import { openAddDevice } from "../src/ui/screens/addDevice";
+import { openNetworkEditor } from "../src/ui/screens/wifiNetworks";
+import { savedNetworks } from "../src/store/savedNetworks";
 import { all, clearOverlays } from "./deviceFakes";
 
 beforeEach(() => {
@@ -101,6 +103,24 @@ test("pressing the eye keeps focus and the caret in the input", () => {
   } finally {
     el.remove();
   }
+});
+
+test("saved Wi-Fi advances to the password and saves only after composition", () => {
+  openNetworkEditor(null);
+  const [ssid, password] = all(".saved-network-form input");
+  assert.ok(ssid && password);
+  typeInto(ssid, "Test network");
+  ssid.focus();
+  fire(ssid, "keydown", { key: "Enter", isComposing: true });
+  assert.equal(document.activeElement, ssid);
+  fire(ssid, "keydown", { key: "Enter" });
+  assert.equal(document.activeElement, password);
+
+  typeInto(password, "example-password");
+  fire(password, "keydown", { key: "Enter", keyCode: 229 });
+  assert.deepEqual(savedNetworks.list(), []);
+  fire(password, "keydown", { key: "Enter" });
+  assert.equal(savedNetworks.get("Test network")?.password, "example-password");
 });
 
 test("add-device Wi-Fi password has the eye toggle, and picking a saved network keeps visibility", () => {

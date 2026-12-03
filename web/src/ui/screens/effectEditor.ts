@@ -2378,6 +2378,30 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     chatBody.appendChild(note);
   }
   chatBody.append(chatLog, chatInputWrap);
+  // Keep the existing focused input usable when its dock is too short.
+  const fitKeyboardInputs = (): void => {
+    const active = document.activeElement;
+    const keyboard = document.documentElement.hasAttribute("data-ime");
+    const dockComposer = keyboard && active === chatInput &&
+      chatBody.getBoundingClientRect().bottom - chatLog.getBoundingClientRect().top < chatInputWrap.offsetHeight;
+    chatBody.toggleAttribute("data-ime-dock-composer", dockComposer);
+    let dockCode = false;
+    if (keyboard && active === codeEl) {
+      const viewport = el.getBoundingClientRect();
+      const pane = editorWrap.getBoundingClientRect();
+      const available = Math.min(viewport.bottom, pane.bottom) - Math.max(viewport.top, pane.top);
+      const style = getComputedStyle(codeEl);
+      const line = parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      dockCode = available < line;
+    }
+    editorWrap.toggleAttribute("data-ime-dock-code", dockCode);
+  };
+  const keyboardResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitKeyboardInputs);
+  keyboardResize?.observe(el);
+  keyboardResize?.observe(chatBody);
+  keyboardResize?.observe(editorWrap);
+  el.addEventListener("focusin", fitKeyboardInputs);
+  el.addEventListener("focusout", () => requestAnimationFrame(fitKeyboardInputs));
 
   // "Device" pane content: the upload/download (send/hydrate) controls are the
   // primary surface; the compiler diagnostics list lives below under its own
@@ -2686,6 +2710,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     },
     onUnmount: () => {
       disposed = true;
+      keyboardResize?.disconnect();
       chatAbort.abort();
       disposeTour?.();
       unregisterChatDriver?.();

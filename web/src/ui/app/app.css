@@ -7,7 +7,7 @@
 
 /* Safari can pan the visual viewport while a fixed sheet owns the keyboard.
    Move the dimmed app with the viewport so the screen behind the sheet stays put. */
-body:has(.k-sheet-layer[data-ime-owner]) #app {
+html:not([data-ime-resized]) body:has(.k-sheet-layer[data-ime-owner]) #app {
   translate: 0 var(--ime-top);
 }
 
@@ -33,12 +33,13 @@ body.is-locked {
   margin: 0 auto;
 }
 
-[data-ime] .shell[data-ime-owner] {
+[data-ime]:not([data-ime-resized]) .shell[data-ime-owner] {
   position: relative;
   top: var(--ime-top);
   height: var(--ime-height);
 }
-[data-ime] .shell[data-ime-owner] .tab-bar {
+[data-ime] .shell[data-ime-owner] .tab-bar,
+[data-ime-resized] :is(.tab-bar, .library-fab) {
   display: none;
 }
 
@@ -1214,7 +1215,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   animation: none;
   z-index: 40;
 }
-[data-ime] .screen--fxedit:focus-within {
+[data-ime]:not([data-ime-resized]) .screen--fxedit:focus-within {
   top: var(--ime-top);
   bottom: var(--ime-bottom);
 }
@@ -1267,6 +1268,9 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
    * co-located and scroll-synced). */
   flex: 1;
   overflow: hidden;
+}
+[data-ime] .fxedit-codewrap:focus-within {
+  min-height: min(8rem, 100%);
 }
 .fxedit-code,
 .fxedit-backdrop {
@@ -2570,6 +2574,26 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   max-height: none;
   min-height: 6rem;
 }
+[data-ime] .fxedit-chatbody:focus-within .fxedit-chatlog {
+  min-height: 0;
+}
+[data-ime] .fxedit-chatbody[data-ime-dock-composer] .fxedit-askwrap,
+[data-ime] .fxedit-editor[data-ime-dock-code] .fxedit-codewrap {
+  position: fixed;
+  inset-inline: max(var(--sp-2), env(safe-area-inset-left), env(safe-area-inset-right));
+  bottom: var(--ime-bottom, 0px);
+  /* The focused control can overlap the toolbar in a short viewport. */
+  z-index: 62;
+}
+[data-ime] .fxedit-chatbody[data-ime-dock-composer] .fxedit-askwrap {
+  width: auto;
+  max-width: 36rem;
+  margin-inline: auto;
+}
+[data-ime] .fxedit-editor[data-ime-dock-code] .fxedit-codewrap {
+  top: var(--ime-top, 0px);
+  min-height: 0;
+}
 .fxedit-disasmbody .fxedit-disasm {
   flex: 1;
   max-height: none;
@@ -3572,6 +3596,7 @@ input.device-name-input {
     border-left: 1px solid var(--border);
     transform: translateX(100%);
     padding-bottom: var(--sp-4);
+    padding-right: max(var(--sp-4), env(safe-area-inset-right, 0px));
   }
   .k-sheet.k-sheet--in {
     transform: none;

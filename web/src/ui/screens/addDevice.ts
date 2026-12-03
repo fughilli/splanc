@@ -320,6 +320,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
     sheet.body.append(cap, picks);
   }
   sheet.body.append(ssidInput, pass.el, nameInput, status, go, stopBtn, blinkBtn, otherBtn);
+  sheet.setPrimaryAction(go);
   if (opts.error !== undefined) showFailure(opts.error);
 }
 
@@ -558,6 +559,7 @@ export function openAddressSheet(onDone?: () => void): void {
     input.removeAttribute("aria-invalid");
   });
   sheet.body.append(lead, field, status, go);
+  sheet.setPrimaryAction(go);
 }
 
 function msg(e: unknown): string {
