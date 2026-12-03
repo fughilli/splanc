@@ -66,7 +66,9 @@ class CertificateTests(unittest.TestCase):
         self.assertFalse(AndroidBleProvisioner._cert_accepted("192.168.100.184", warning))
 
     def test_another_hosts_chip_is_not_accepted(self):
-        other = parse_nodes('<node text="10.0.0.9. Connection is not secure" bounds="[10,10][400,80]" />')
+        other = parse_nodes(
+            '<node text="10.0.0.9. Connection is not secure" bounds="[10,10][400,80]" />'
+        )
         self.assertFalse(AndroidBleProvisioner._cert_accepted("192.168.100.184", other))
 
 
