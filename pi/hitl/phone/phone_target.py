@@ -606,7 +606,9 @@ class IosDeviceTarget(PhoneTarget):
 
         # Not the default temp dir: on macOS that is a per-user /var/folders/… path
         # other users cannot traverse.
-        base = tempfile.mkdtemp(prefix="hitl-ios-web-", dir=os.environ.get("HITL_IOS_STAGE_DIR", "/tmp"))
+        base = tempfile.mkdtemp(
+            prefix="hitl-ios-web-", dir=os.environ.get("HITL_IOS_STAGE_DIR", "/tmp")
+        )
         dst = os.path.join(base, "app")
         shutil.copytree(root, dst, symlinks=False)
         for d, _dirs, files in os.walk(base):

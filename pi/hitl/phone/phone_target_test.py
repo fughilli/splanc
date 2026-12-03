@@ -262,7 +262,9 @@ class CommandPlanTests(unittest.TestCase):
         t = AndroidDeviceTarget()
         calls: list[str] = []
         with (
-            patch.object(t, "_close_previous_driver_tabs", side_effect=lambda: calls.append("tabs")),
+            patch.object(
+                t, "_close_previous_driver_tabs", side_effect=lambda: calls.append("tabs")
+            ),
             patch("phone_target._adb_prefix", return_value=["adb"]),
             patch(
                 "phone_target.subprocess.run",
@@ -292,10 +294,7 @@ class CommandPlanTests(unittest.TestCase):
         with patch.dict(os.environ, {"HITL_STATION_IP": "192.168.100.17"}):
             plan = t.command_plan(PORTS, web_dir="/tmp/hitl-ios-web-x/app")
         self.assertEqual(len(plan), 1)
-        q = dict(
-            p.split("=", 1)
-            for p in plan[0][-1].split("?", 1)[1].split("&")
-        )
+        q = dict(p.split("=", 1) for p in plan[0][-1].split("?", 1)[1].split("&"))
         self.assertEqual(
             q["task"], "cap-sync%2Chitl-driver%2Cdevice-build%2Cdevice-install%2Cdevice-launch"
         )
