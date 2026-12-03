@@ -117,8 +117,7 @@ export class Shell {
   private detailsSelection!: HTMLElement;
   private detailsView: { el: HTMLElement; anchor: Comment } | undefined;
   private wideNav = window.matchMedia(WIDE_NAV_QUERY);
-  private compactRail = window.matchMedia(COMPACT_RAIL_QUERY);
-  private railPreference: boolean | undefined;
+  private railCollapsed: boolean | undefined;
   private activeTab: TabId | undefined;
   // Actions for the current tab, below the app-wide items.
   private tabItems: TabMenuItem[] = [];
@@ -145,10 +144,10 @@ export class Shell {
     this.wideNav.addEventListener("change", () => {
       this.closeMenu();
       this.syncBackLabel();
+      this.syncRailCollapsed();
       clearDetails(this.detailsSelection);
       this.placeDetails();
     });
-    this.compactRail.addEventListener("change", () => this.syncRailCollapsed());
     appState.subscribe(() => this.syncPill());
     this.syncPill();
   }
@@ -252,17 +251,17 @@ export class Shell {
     this.railToggle = IconButton("sidebar", {
       className: "desktop-rail-toggle",
       onClick: () => {
-        this.railPreference = !this.root.classList.contains("shell--rail-collapsed");
+        this.railCollapsed = !this.root.classList.contains("shell--rail-collapsed");
         this.syncRailCollapsed();
         try {
-          localStorage.setItem(RAIL_KEY, String(this.railPreference));
+          localStorage.setItem(RAIL_KEY, String(this.railCollapsed));
         } catch { /* Storage can be unavailable in a private context. */ }
       },
     });
     this.railToggle.setAttribute("aria-controls", "desktop-nav");
     const railBrand = brand();
     railBrand.setAttribute("aria-hidden", "true");
-    header.append(railBrand, this.railToggle);
+    header.append(this.railToggle, railBrand);
     const nav = document.createElement("nav");
     nav.id = "desktop-nav";
     nav.setAttribute("aria-label", "Main navigation");
@@ -289,13 +288,16 @@ export class Shell {
     this.rail.append(header, nav, this.desktopStatus.el);
     try {
       const stored = localStorage.getItem(RAIL_KEY);
-      if (stored !== null) this.railPreference = stored === "true";
+      if (stored !== null) this.railCollapsed = stored === "true";
     } catch { /* Use the default when storage is unavailable. */ }
     this.syncRailCollapsed();
   }
 
   private syncRailCollapsed(): void {
-    const collapsed = this.railPreference ?? this.compactRail.matches;
+    if (this.railCollapsed === undefined && this.wideNav.matches) {
+      this.railCollapsed = window.matchMedia(COMPACT_RAIL_QUERY).matches;
+    }
+    const collapsed = this.railCollapsed ?? false;
     this.root.classList.toggle("shell--rail-collapsed", collapsed);
     const label = collapsed ? "Expand navigation" : "Collapse navigation";
     this.railToggle.title = label;
