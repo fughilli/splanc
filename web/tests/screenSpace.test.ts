@@ -27,7 +27,7 @@ import { mock, test } from "node:test";
 
 import type { OutputMap } from "@ledmapper/protocol";
 import { recordCanvas, type CanvasRecorder } from "./canvasRecorder";
-import { asFake, installFakeDom, textOf, FakeElement, type FakeNode } from "./fakeDom";
+import { asFake, fire, installFakeDom, textOf, FakeElement, type FakeNode } from "./fakeDom";
 import { resetAppearance } from "../src/store/appearance";
 import { mapStore, type StoredMap } from "../src/store/mapStore";
 import { generateFixture } from "../src/effects/fixtures";
@@ -368,12 +368,15 @@ test("the 3D preview tracks its pane's box and frames the fixture to fill it [rr
     a.forEach(([x, y], i) => {
       assert.ok(near(b[i]![0]!, x! * 1.8, 1e-6) && near(b[i]![1]!, y! * 1.8, 1e-6), `LED ${i}`);
     });
-    // The small pane grows (splitter drag / rotation): backing store and framing follow.
-    dom.resize(small.canvas, 640, 360);
-    assert.deepEqual([small.canvas.width, small.canvas.height], [640, 360]);
     small.rec.clear();
     big.rec.clear();
+    // Layout notifications leave the previous bitmap intact until it can be
+    // replaced with a complete frame at the new size.
+    dom.resize(small.canvas, 640, 360);
+    assert.deepEqual([small.canvas.width, small.canvas.height], [300, 200]);
+    assert.equal(small.rec.calls.length, 0);
     dom.flushAnimationFrames();
+    assert.deepEqual([small.canvas.width, small.canvas.height], [640, 360]);
     assert.deepEqual(small.rec.of("fillRect")[0]!.args, [0, 0, 640, 360], "the background fills the new box");
     assert.deepEqual(offsets(small.rec, 640, 360), offsets(big.rec, 640, 360));
   } finally {
@@ -426,7 +429,7 @@ test("Map Detail overlays its 3D-view toggles on the viewport instead of adding 
       toggles.querySelectorAll(".viewtoggle").map((b) => b.getAttribute("title")),
       ["Grid", "World triad", "Camera path"],
     );
-    assert.ok(el.querySelector(".detail-actions .viewtoggle") === null, "not in the action row below");
+    assert.ok(el.querySelector(".detail-dock .viewtoggle") === null, "not in the action row below");
   } finally {
     dispose();
   }
@@ -435,10 +438,10 @@ test("Map Detail overlays its 3D-view toggles on the viewport instead of adding 
 test("Map Detail expands controls between the preview and the tool row [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
-    const region = el.querySelector(".detail-panelregion")!;
-    assert.deepEqual(el.children.map((node) => node.className), [
-      "detail-stage", "detail-panelregion", "detail-actions",
-    ]);
+    assert.deepEqual(el.children.map((node) => node.className), ["detail-stage", "detail-dock"]);
+    const dock = el.querySelector(".detail-dock")!;
+    assert.deepEqual(dock.children.map((node) => node.className), ["detail-panelregion", "detail-toolrow"]);
+    const region = dock.querySelector(".detail-panelregion")!;
     const transform = el.querySelector("#map-tool-xform")!;
     const panel = el.querySelector("#map-panel-xform")! as unknown as HTMLElement;
     const content = asFake(panel).querySelector(".detail-panel-content")!;
@@ -469,13 +472,24 @@ test("Map Detail puts actions in one row and activates one editor panel at a tim
 
     const tile = (label: string): FakeElement =>
       toolRow.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
+    const transformTool = tile("Transform");
+    const meshTool = tile("Digital twin");
+    transformTool.rect.width = 64;
+    meshTool.rect.width = 80;
+    Object.defineProperty(transformTool, "offsetLeft", { value: 2 });
+    Object.defineProperty(meshTool, "offsetLeft", { value: 138 });
+    const highlight = toolRow.querySelector(".tab-highlight")!;
     const mesh = el.querySelector(".detail-panelregion > #map-panel-mesh")!;
     const xform = el.querySelector(".detail-panelregion > #map-panel-xform")!;
     assert.ok(textOf(mesh).includes("Digital twin"), "the mesh controls live in the editor-panel region");
     assert.ok(!mesh.classList.contains("detail-panel--show"));
 
-    tile("Transform").click();
-    tile("Digital twin").click(); // switching closes Transform
+    transformTool.click();
+    assert.equal(highlight.style.getPropertyValue("transform"), "translateX(2px)");
+    assert.equal(highlight.style.getPropertyValue("width"), "64px");
+    meshTool.click();
+    assert.equal(highlight.style.getPropertyValue("transform"), "translateX(138px)");
+    assert.equal(highlight.style.getPropertyValue("width"), "80px");
     assert.ok(mesh.classList.contains("detail-panel--show"));
     assert.ok(!xform.classList.contains("detail-panel--show"));
     assert.ok(tile("Digital twin").classList.contains("k-actiontile--on"));
@@ -484,6 +498,36 @@ test("Map Detail puts actions in one row and activates one editor panel at a tim
     tile("Digital twin").click(); // toggles closed
     assert.ok(!mesh.classList.contains("detail-panel--show"));
     assert.ok(!tile("Digital twin").classList.contains("k-actiontile--on"));
+  } finally {
+    dispose();
+  }
+});
+
+test("Map Detail fades the sides with more tools, even at a full-tool boundary", async () => {
+  const { el, dispose } = await openMapDetail();
+  try {
+    const row = el.querySelector(".detail-toolrow")!;
+    const tools = row.querySelector(".detail-tools")!;
+    const sides = (): boolean[] => [
+      row.hasAttribute("data-scroll-left"), row.hasAttribute("data-scroll-right"),
+    ];
+    row.scrollWidth = 288;
+    dom.resize(row, 288, 48);
+    assert.deepEqual(sides(), [false, false]);
+
+    row.scrollWidth = 432;
+    dom.resize(tools, 432, 48);
+    assert.deepEqual(sides(), [false, true]);
+    row.scrollLeft = 72;
+    fire(row, "scroll");
+    assert.deepEqual(sides(), [true, true]);
+    row.scrollLeft = 144;
+    fire(row, "scroll");
+    assert.deepEqual(sides(), [true, false]);
+
+    row.scrollLeft = 0;
+    dom.resize(row, 432, 48);
+    assert.deepEqual(sides(), [false, false]);
   } finally {
     dispose();
   }

@@ -26,7 +26,7 @@ import {
 } from "../../geom/mapTransform";
 import { MeshPanel } from "./meshPanel";
 import { MapView } from "../mapview";
-import { Button, Card, Slider, toast, icon, type IconName } from "../kit";
+import { Button, Card, Slider, TabHighlight, toast, icon, type IconName } from "../kit";
 import { mapStore, type StoredMap } from "../../store/mapStore";
 import { appState } from "../app/state";
 import { openDeviceSheet } from "./deviceSheet";
@@ -112,16 +112,18 @@ export function MapDetailScreen(
   stage.className = "detail-stage";
   stage.append(canvas, viewToggles, metaStrip);
 
-  const actions = document.createElement("div");
-  actions.className = "detail-actions";
+  const dock = document.createElement("div");
+  dock.className = "detail-dock";
   const toolRow = document.createElement("div");
   toolRow.className = "detail-toolrow";
+  toolRow.addEventListener("scroll", updateToolRowFade, { passive: true });
   const tools = document.createElement("div");
   tools.className = "detail-tools";
   tools.setAttribute("role", "group");
   tools.setAttribute("aria-label", opts.preview ? "Map actions" : "Map editor tools");
+  const toolHighlight = TabHighlight();
+  if (!opts.preview) tools.append(toolHighlight.el);
   toolRow.append(tools);
-  actions.append(toolRow);
 
   const panels = {
     xform: editorPanel("xform", "detail-xform"),
@@ -130,13 +132,13 @@ export function MapDetailScreen(
   };
   type PanelId = keyof typeof panels;
   let activePanel: PanelId | null = null;
-  let panelObserver: ResizeObserver | null = null;
+  let dockObserver: ResizeObserver | null = null;
   const panelRegion = document.createElement("div");
   panelRegion.className = "detail-panelregion";
   panelRegion.append(panels.xform.el, panels.topo.el, panels.mesh.el);
-  el.append(stage);
-  if (!opts.preview) el.append(panelRegion);
-  el.append(actions);
+  if (!opts.preview) dock.append(panelRegion);
+  dock.append(toolRow);
+  el.append(stage, dock);
 
   // The map + topology being edited live on `rec`/`currentTopology` (in memory);
   // transforms mutate those and re-render, and Save persists them. `dirty` gates
@@ -458,7 +460,7 @@ export function MapDetailScreen(
         tools.append(actionTile("camera", "Calibrate IMU", () => void calibrateFromDevice((r) => router.navigate(r))));
       }
     });
-    actions.prepend(Card(note, save));
+    el.insertBefore(Card(note, save), dock);
   }
 
   function setViewFlag(flag: "showGrid" | "showTriad", v: boolean): void {
@@ -472,6 +474,17 @@ export function MapDetailScreen(
   function refreshPanelHeight(): void {
     const height = activePanel ? panels[activePanel].content.offsetHeight : 0;
     panelRegion.style.setProperty("--detail-panel-content-height", `${height}px`);
+  }
+
+  function positionToolHighlight(): void {
+    toolHighlight.position(activePanel ? panels[activePanel].tool : null);
+  }
+
+  function updateToolRowFade(): void {
+    const { scrollLeft, scrollWidth, clientWidth } = toolRow;
+    const remaining = scrollWidth - clientWidth - scrollLeft;
+    toolRow.toggleAttribute("data-scroll-left", scrollLeft > 1);
+    toolRow.toggleAttribute("data-scroll-right", remaining > 1);
   }
 
   function setActivePanel(which: PanelId | null): void {
@@ -492,9 +505,10 @@ export function MapDetailScreen(
       panel.tool?.classList.toggle("k-actiontile--on", open);
       panel.tool?.setAttribute("aria-expanded", String(open));
     }
-    panelObserver?.disconnect();
-    if (next) panelObserver?.observe(next.content);
+    if (previous) dockObserver?.unobserve(previous.content);
+    if (next) dockObserver?.observe(next.content);
     refreshPanelHeight();
+    positionToolHighlight();
     if (which === "topo" && currentTopology === null) void previewTopology();
   }
 
@@ -988,12 +1002,20 @@ export function MapDetailScreen(
     el,
     title,
     onMount: () => {
-      if (!opts.preview) panelObserver = new ResizeObserver(refreshPanelHeight);
+      dockObserver = new ResizeObserver(() => {
+        updateToolRowFade();
+        if (activePanel) {
+          refreshPanelHeight();
+          positionToolHighlight();
+        }
+      });
+      dockObserver.observe(toolRow);
+      dockObserver.observe(tools);
       void load();
     },
     onUnmount: () => {
       disposed = true;
-      panelObserver?.disconnect();
+      dockObserver?.disconnect();
       topoAbort?.abort();
       view?.stop();
       view = null;

@@ -57,6 +57,24 @@ export function IconButton(
   return b;
 }
 
+/** Sliding selection behind a row of buttons in a positioned container. */
+export function TabHighlight(): { el: HTMLElement; position: (button: HTMLElement | null) => void } {
+  const el = document.createElement("span");
+  el.className = "tab-highlight";
+  el.setAttribute("aria-hidden", "true");
+  el.hidden = true;
+  return {
+    el,
+    position: (button) => {
+      const width = button?.offsetWidth;
+      if (!button || !width) return;
+      el.style.transform = `translateX(${button.offsetLeft}px)`;
+      el.style.width = `${width}px`;
+      el.hidden = false;
+    },
+  };
+}
+
 // -- ActionGrid --------------------------------------------------------------
 
 export interface ActionItem {
