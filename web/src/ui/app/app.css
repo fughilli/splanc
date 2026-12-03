@@ -2586,6 +2586,7 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   z-index: 62;
 }
 [data-ime] .fxedit-chatbody[data-ime-dock-composer] .fxedit-askwrap {
+  bottom: calc(var(--ime-bottom, 0px) + var(--sp-2));
   width: auto;
   max-width: 36rem;
   margin-inline: auto;

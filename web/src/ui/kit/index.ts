@@ -411,16 +411,17 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
     const fieldRect = field.getBoundingClientRect();
     const sheetRect = sheet.getBoundingClientRect();
     const gap = 8;
+    const bottomInset = parseFloat(getComputedStyle(sheet).paddingBottom);
     const actionHeight = primaryAction?.getBoundingClientRect().height ?? 0;
-    const fieldAndActionHeight = fieldRect.height + actionHeight + gap * 3;
-    const compact = sheetRect.height < head.getBoundingClientRect().height + fieldAndActionHeight;
-    const pinAction = compact && actionHeight > 0 && sheetRect.height >= fieldAndActionHeight;
+    const fieldAndActionHeight = fieldRect.height + actionHeight + gap * 2 + bottomInset;
+    const compact = sheet.clientHeight < head.getBoundingClientRect().height + fieldAndActionHeight;
+    const pinAction = compact && actionHeight > 0 && sheet.clientHeight >= fieldAndActionHeight;
     sheet.classList.toggle("k-sheet--compact", compact);
     sheet.classList.toggle("k-sheet--pin-action", pinAction);
     if (sheet.scrollHeight <= sheet.clientHeight) return;
     const actionTop = pinAction && primaryAction ? primaryAction.getBoundingClientRect().top : sheetRect.bottom;
     const top = (compact ? sheetRect.top : head.getBoundingClientRect().bottom) + gap;
-    const bottom = Math.min(sheetRect.bottom, actionTop) - gap;
+    const bottom = Math.min(sheetRect.bottom - bottomInset, actionTop - gap);
     // Keep a focus label in view when the compact sheet has room for both.
     const label = compact && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)
       ? field.labels?.[0]

@@ -565,9 +565,6 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
 .k-sheet-layer[data-ime-owner] > .k-sheet {
   padding-bottom: var(--sp-4);
 }
-.k-sheet-layer[data-ime-owner] > .k-sheet--compact {
-  padding-bottom: var(--sp-2);
-}
 .k-sheet-layer[data-ime-owner] .k-sheet--compact .k-sheet-head {
   position: static;
 }
