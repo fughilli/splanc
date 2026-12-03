@@ -261,7 +261,9 @@ class CommandPlanTests(unittest.TestCase):
         t = AndroidDeviceTarget()
         calls: list[str] = []
         with (
-            patch.object(t, "_close_previous_driver_tabs", side_effect=lambda: calls.append("tabs")),
+            patch.object(
+                t, "_close_previous_driver_tabs", side_effect=lambda: calls.append("tabs")
+            ),
             patch("phone_target._adb_prefix", return_value=["adb"]),
             patch(
                 "phone_target.subprocess.run",
