@@ -170,9 +170,9 @@
 <p>The Maps tab is your library of captured fixtures. Each row is one map — a solved 3D reconstruction of a fixture's LEDs. Search by name, filter by tag, and group maps into folders for larger installations.</p>
 <h4>Managing the library</h4>
 <ul>
-<li>Tap a map to open its <strong>mapping workspace</strong> (the 3D solve + topology tools).</li>
+<li>Tap a map for its summary, then choose <strong>Open map details</strong> for the 3D solve and topology tools.</li>
 <li>The <strong>+ New</strong> button starts a fresh camera capture.</li>
-<li>A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.</li>
+<li>Rename, duplicate, and delete from the header. Tap <strong>Folder</strong> or <strong>Tags</strong> to organize the map.</li>
 <li>The app menu <strong>imports and exports</strong> the whole library as a bundle, so you can move maps between phones or back them up.</li>
 </ul>
 <h4>The map on your connected device</h4>
@@ -180,7 +180,7 @@
 <ul>
 <li><strong>Saved on this phone</strong>: the library already has this map (it was captured or saved here). <strong>Open</strong> goes to it.</li>
 <li><strong>Not on this phone</strong>: <strong>Save to this phone</strong> copies the map into the library and opens it. <strong>Preview</strong> loads it without saving, so you can look at it in 3D or export it first.</li>
-<li><strong>Calibrate IMU</strong> appears when the device's motion sensor is running. It copies the map first if needed, then opens the calibration. It's also in the device's detail sheet (Devices ▸ the fixture's ⋯ menu).</li>
+<li><strong>Calibrate IMU</strong> appears when the device's motion sensor is running. It copies the map first if needed, then opens the calibration. It's also in the device's detail sheet. Tap the fixture in <strong>Devices</strong>, then choose <strong>Open device details</strong>.</li>
 <li><strong>No map on this device yet</strong>: map the fixture with <strong>+</strong>, or open a map and <strong>Push</strong> it.</li>
 <li>Large maps show a short summary first. The whole map is only downloaded when you save or preview it.</li>
 <li>Through <strong>Live via bridge</strong>, a fixture's stored map can't be copied yet. Connect to the fixture directly to copy it.</li>
@@ -253,7 +253,7 @@
 <div class="topic-body">
 <h3>The effects library</h3>
 <p class="summary">Browse, create, tag, and test the shader effects that drive your LEDs.</p>
-<p>The Effects tab is the app's home: a card on top says which fixture is connected and what it's playing, then the library: Starters, Examples and your own effects. Tap one to play it on your fixture and adjust its sliders and colours; Open in editor changes its code. The + button creates a new effect.</p>
+<p>The Effects tab is the app's home: a card on top says which fixture is connected and what it's playing, then the library: Starters, Examples and your own effects. Tap one to play it on your fixture and adjust its sliders and colours. Tap the pencil to rename it or <strong>Open editor</strong> to see its code. The + button creates a new effect.</p>
 <h4>In the library</h4>
 <ul>
 <li><strong>Search and tag</strong> effects, and group them into folders.</li>
@@ -336,13 +336,13 @@
 <div class="topic-body">
 <h3>Managing devices</h3>
 <p class="summary">Connect, rename, re-discover, and forget the controllers you know.</p>
-<p>Open the Devices tab to see your controllers and check which ones are reachable.</p>
+<p>Open Devices to see which controllers are reachable. Tap a saved device for connection controls.</p>
 <h4>Per-device actions</h4>
 <ul>
 <li><strong>Connect</strong> to a reachable device to make it the active target for maps and effects.</li>
 <li><strong>Re-discover over Bluetooth</strong> when a device has moved networks or gone unreachable.</li>
-<li><strong>Rename</strong> — the display name is reflected to the device itself.</li>
-<li>A row's ⋮ menu shows the recorded LAN address, MAC, and Bluetooth name, and can <strong>forget</strong> the device.</li>
+<li>Use the header icons to <strong>rename</strong>, <strong>share</strong>, or <strong>forget</strong> a device. Renaming also updates its Bluetooth name.</li>
+<li>Choose <strong>Open device details</strong> for fixture settings and <strong>Device information</strong>, which shows the recorded LAN address, MAC address, and firmware.</li>
 <li><strong>Wi-Fi rejoin</strong> (device settings) picks how a board finds its network again: <strong>Auto</strong> (the default) retries quickly, then once a minute for as long as it takes; <strong>Fixed</strong>, <strong>Manual</strong>, or <strong>Offline</strong> for a unit that will never see its network again. To save airtime when an Auto board's network may be gone for a long time, set <strong>Slow down after unseen for</strong> (hours) to opt in to one scan per <strong>Slowed scan interval</strong> (15 min by default). It is off (0) unless you set it.</li>
 </ul>
 </div>

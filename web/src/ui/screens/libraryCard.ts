@@ -1,11 +1,10 @@
-import { IconButton } from "../kit";
-
-export function libraryCardMore(onClick: () => void, title = "More"): HTMLButtonElement {
-  const button = IconButton("more", { title, className: "library-card-more" });
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    onClick();
-  });
+export function libraryCard(className: string, onClick: () => void, ...content: Node[]): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `library-card ${className}`;
+  button.setAttribute("aria-haspopup", "dialog");
+  button.append(...content);
+  button.addEventListener("click", onClick);
   return button;
 }
 

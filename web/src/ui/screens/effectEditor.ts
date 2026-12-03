@@ -781,11 +781,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   perfToggle.className = "fxedit-perf-toggle";
   perfToggle.title = "Show / hide budget details";
   perfToggle.setAttribute("aria-label", "Toggle budget details");
-  perfToggle.append(icon("chevron"));
+  perfToggle.append(icon("chevron-down"));
   const isPerfCollapsed = (): boolean => perfWrap.classList.contains("fxedit-perf--collapsed");
   const setPerfCollapsed = (collapsed: boolean): void => {
     perfWrap.classList.toggle("fxedit-perf--collapsed", collapsed);
     perfToggle.classList.toggle("fxedit-perf-toggle--collapsed", collapsed);
+    perfToggle.setAttribute("aria-expanded", String(!collapsed));
     try {
       localStorage.setItem(PERF_COLLAPSE_KEY, collapsed ? "1" : "0");
     } catch {
@@ -2540,17 +2541,15 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       return;
     }
     setNameText(rec.name);
-    nameLabel.disabled = isBuiltinEffect(effectId);
+    nameLabel.disabled = false;
     codeEl.value = rec.source;
     loaded = true;
     initialScene = rec.scene;
     paintHighlight();
 
-    // Built-in starter effects are IMMUTABLE: show them read-only and offer a
-    // one-tap fork. (effectStore.save is a no-op for them too, as a backstop.)
+    // Preset source is read-only. Offer a copy for editing it.
     if (isBuiltinEffect(effectId)) {
       codeEl.readOnly = true;
-      nameInput.readOnly = true;
       // The banner lives INSIDE the code-wrap (not the screen root) so it's
       // confined to the Code pane: it grays out the read-only code behind a
       // centered card and leaves every other control — uniform sliders,

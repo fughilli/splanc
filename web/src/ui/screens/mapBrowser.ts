@@ -1,10 +1,10 @@
 /**
  * Map browser (design doc §4/§5.5 / §7.4) — search/filter/sort the local map
- * library, tap a row to open Map Detail, ⋯ for CRUD, toolbar + → capture.
+ * library, tap a row to inspect the map and open its editor, toolbar + → capture.
  * NEW screen (no equivalent in main.ts).
  */
 
-import { ActionGrid, Button, Chip, EmptyState, Sheet, confirmDialog, toast, icon } from "../kit";
+import { ActionGrid, Button, Chip, EmptyState, IconButton, Sheet, SheetField, SheetRow, confirmDialog, toast, icon } from "../kit";
 import { mapStore, renderThumbnail, isThumbnailStale, type StoredMapSummary } from "../../store/mapStore";
 import { sampleMapCardTitle } from "../../store/sampleNames";
 import {
@@ -19,7 +19,7 @@ import { setTabMenuItems } from "../app/tabMenu";
 import { prefs } from "../../store/prefs";
 import { saveFile } from "../saveFile";
 import { librarySearch } from "./librarySearch";
-import { formatMapCardDate, libraryCardMore, renderMapCardMeta } from "./libraryCard";
+import { formatMapCardDate, libraryCard, renderMapCardMeta } from "./libraryCard";
 import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
 import type { AddAction } from "../app/shell";
@@ -261,17 +261,14 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
   }
 
   function row(m: StoredMapSummary): HTMLElement {
-    const r = document.createElement("div");
-    r.className = "map-row";
-    r.addEventListener("click", () => router.navigate(`/map/${m.id}`));
-
-    const thumb = document.createElement("div");
+    const thumb = document.createElement("span");
     thumb.className = "map-thumb";
     // Show the cached image immediately when present (even if stale, to avoid an
     // icon flash), otherwise a placeholder icon.
     if (m.thumbnail) {
       const img = document.createElement("img");
       img.src = m.thumbnail;
+      img.alt = "";
       thumb.appendChild(img);
     } else {
       thumb.appendChild(icon("map"));
@@ -282,13 +279,13 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     // triad renderer.
     if (isThumbnailStale(m)) void lazyThumb(m.id, thumb);
 
-    const info = document.createElement("div");
+    const info = document.createElement("span");
     info.className = "map-info map-info--with-date";
-    const name = document.createElement("div");
+    const name = document.createElement("span");
     name.className = "map-name";
     name.textContent = sampleMapCardTitle(m.deviceMapId, m.name);
     if (name.textContent !== m.name) name.title = m.name;
-    const meta = document.createElement("div");
+    const meta = document.createElement("span");
     meta.className = "map-meta metric";
     const rms = Number(m.rmsReprojPx.toFixed(1));
     renderMapCardMeta(meta, {
@@ -298,97 +295,125 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     });
     info.append(name, meta);
     if (m.tags.length > 0) {
-      const tags = document.createElement("div");
+      const tags = document.createElement("span");
       tags.className = "map-rowtags";
       tags.textContent = m.tags.map((t) => `#${t}`).join(" ");
       info.append(tags);
     }
 
-    const more = libraryCardMore(() => openContextSheet(m));
-
-    r.append(thumb, info, more);
-    return r;
+    return libraryCard("map-row", () => openMapSheet(m), thumb, info);
   }
 
-  function openContextSheet(m: StoredMapSummary): void {
-    const sheet = Sheet(m.name);
-    const act = (fn: () => void) => (): void => {
-      sheet.close();
-      fn();
-    };
-    sheet.body.append(
-      ActionGrid([
-        {
-          label: "Rename",
-          icon: "edit",
-          onClick: act(() =>
-            openLibraryTextEditor("Rename", "Map name", m.name, (v) => mapStore.rename(m.id, v).then(refresh)),
-          ),
-        },
-        {
-          label: "Description",
-          icon: "edit",
-          onClick: act(() =>
-            openLibraryTextEditor("Description", "Map description", m.description, (v) =>
-              mapStore.setDescription(m.id, v).then(refresh),
-            ),
-          ),
-        },
-        {
+  function openMapSheet(m: StoredMapSummary): void {
+    let current = m;
+    let closed = false;
+    const sheet = Sheet(sampleMapCardTitle(m.deviceMapId, m.name), {
+      onClose: () => { closed = true; },
+    });
+    sheet.body.className = "sheet-stack";
+    sheet.actions.append(
+      IconButton("edit", {
+        title: "Rename map",
+        onClick: () => openLibraryTextEditor("Rename map", "Map name", current.name, (name) =>
+          updateDetails(mapStore.rename(m.id, name)),
+        ),
+      }),
+      IconButton("copy", {
+        title: "Duplicate map",
+        onClick: () => void mapStore.duplicate(m.id).then(async (copy) => {
+          if (!copy) return;
+          await refresh();
+          toast("Map duplicated");
+        }).catch(() => toast("Couldn’t duplicate the map", { error: true })),
+      }),
+      IconButton("trash", { title: "Delete map", className: "k-sheet-danger", onClick: () => void remove() }),
+    );
+    const description = document.createElement("div");
+    description.className = "sheet-section";
+    const renderDetails = (): void => {
+      sheet.title.textContent = sampleMapCardTitle(current.deviceMapId, current.name);
+      sheet.subtitle.textContent = [
+        `${current.ledCount} LEDs`,
+        `RMS ${Number(current.rmsReprojPx.toFixed(1))} px`,
+        formatMapCardDate(current.updatedAt, true),
+      ].filter(Boolean).join(" · ");
+      const descriptionRow = SheetRow({
+        label: current.description ? "Description" : "Add description",
+        ...(current.description ? { value: current.description } : {}),
+        onClick: () => openLibraryTextEditor("Edit description", "Map description", current.description, (value) =>
+          updateDetails(mapStore.setDescription(m.id, value)),
+        ),
+      });
+      if (current.description) descriptionRow.classList.add("map-description-row");
+      description.replaceChildren(descriptionRow);
+      sheet.fields.replaceChildren(
+        SheetField({
+          label: "Folder",
+          icon: "folder",
+          value: current.folder ?? "",
+          emptyLabel: "Add folder",
+          onClick: () => void mapStore.folders().then((existing) => {
+            if (closed) return;
+            openFolderPicker({
+              current: current.folder ?? "",
+              existing,
+              onPick: (folder) => void updateDetails(mapStore.setFolder(m.id, folder))
+                .catch(() => toast("Couldn’t move the map", { error: true })),
+            });
+          }).catch(() => toast("Couldn’t load folders", { error: true })),
+        }),
+        SheetField({
           label: "Tags",
           icon: "tag",
-          onClick: act(() =>
-            openLibraryTextEditor("Tags", "Map tags (space-separated)", m.tags.join(" "), (v) =>
-              mapStore.setTags(m.id, v.split(/\s+/)).then(refresh),
-            ),
+          value: current.tags.map((tag) => `#${tag}`).join(" "),
+          emptyLabel: "Add tags",
+          onClick: () => openLibraryTextEditor("Edit tags", "Tags (space-separated)", current.tags.join(" "), (tags) =>
+            updateDetails(mapStore.setTags(m.id, tags.split(/\s+/))),
           ),
-        },
-        {
-          label: "Move",
-          icon: "folder",
-          onClick: act(() =>
-            void mapStore.folders().then((existing) =>
-              openFolderPicker({
-                current: m.folder ?? "",
-                existing,
-                onPick: (folder) => void mapStore.setFolder(m.id, folder).then(refresh),
-              }),
-            ),
-          ),
-        },
-        {
-          label: "Duplicate",
-          icon: "map",
-          onClick: act(() =>
-            void mapStore.duplicate(m.id).then(() => {
-              toast("Duplicated");
-              void refresh();
-            }),
-          ),
-        },
-        { label: "Export", icon: "download", onClick: act(() => void exportMap(m)) },
-        {
-          label: "Delete",
-          icon: "trash",
-          variant: "danger",
-          onClick: () => {
-            void confirmDialog({
-              title: "Delete map",
-              message: `Delete "${m.name}"? This cannot be undone.`,
-              confirmLabel: "Delete",
-              danger: true,
-            }).then((ok) => {
-              if (!ok) return;
-              sheet.close();
-              void mapStore.delete(m.id).then(() => {
-                toast("Deleted");
-                void refresh();
-              });
-            });
-          },
-        },
-      ]),
+        }),
+      );
+    };
+    async function updateDetails(save: Promise<void>): Promise<void> {
+      await save;
+      await refresh();
+      const saved = await mapStore.getSummary(m.id);
+      if (!saved || closed) return;
+      current = saved;
+      renderDetails();
+    }
+    renderDetails();
+    sheet.body.append(
+      description,
+      SheetRow({ label: "Export map bundle", icon: "download", onClick: () => void exportMap(current) }),
     );
+    sheet.footer.append(
+      Button({
+        label: "Open map details",
+        icon: "map",
+        block: true,
+        onClick: () => {
+          sheet.close();
+          router.navigate(`/map/${m.id}`);
+        },
+      }),
+    );
+    async function remove(): Promise<void> {
+      const ok = await confirmDialog({
+        title: "Delete map",
+        message: `Delete “${current.name}”? This cannot be undone.`,
+        confirmLabel: "Delete",
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await mapStore.delete(m.id);
+        sheet.close();
+        await refresh();
+        toast("Map deleted");
+      } catch {
+        toast("Couldn’t delete the map", { error: true });
+      }
+    }
   }
 
   return {
@@ -417,6 +442,7 @@ async function lazyThumb(id: string, thumb: HTMLElement): Promise<void> {
   thumb.innerHTML = "";
   const img = document.createElement("img");
   img.src = url;
+  img.alt = "";
   thumb.appendChild(img);
 }
 

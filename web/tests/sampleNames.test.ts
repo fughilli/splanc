@@ -15,17 +15,24 @@ test("name migration preserves custom names and edited tutorial source, and runs
   ] as StoredMapSummary[]);
   mock.method(mapStore, "get", async () => undefined);
   mock.method(mapStore, "rename", async (_id: string, name: string) => { renamed.push(name); });
-  const effects = [
-    { id: "builtin-comet", name: "Comet along the run", updatedAt: "2026-10-02T00:00:00Z" },
-    { id: "builtin-maxa-acid", name: "Resting Deer: spatial bands + topology flood" },
-    { id: "builtin-tenere-acid", name: "My edited tree" },
+  const existing = {
+    source: "",
+    tags: [],
+    createdAt: "2026-10-02T00:00:00Z",
+    updatedAt: "2026-10-02T00:00:00Z",
+  };
+  const effects: StoredEffect[] = [
+    { ...existing, id: "builtin-comet", name: "Comet along the run" },
+    { ...existing, id: "builtin-maxa-acid", name: "Resting Deer: spatial bands + topology flood" },
+    { ...existing, id: "builtin-tenere-acid", name: "Tree of Tenere: spatial bands + topology flood", nameCustomized: true },
     {
+      ...existing,
       id: "tutorial-maxa-acid",
       name: "Maxa: spatial bands + topology flood (tutorial)",
       source: "edited source",
       scene: { mapId: "sample-maxa", uniforms: {} },
     },
-  ] as StoredEffect[];
+  ];
   mock.method(effectStore, "get", async (id: string) => effects.find((effect) => effect.id === id));
   mock.method(effectStore, "createWithId", async (record: StoredEffect) => { written.push(record); });
   try {

@@ -556,7 +556,7 @@ export class FxLayout {
     btn.className = "fxpane-btn fxlayout-expand-toggle";
     btn.title = "Show toolbar";
     btn.setAttribute("aria-label", "Show toolbar");
-    btn.appendChild(icon("chevron"));
+    btn.appendChild(icon("chevron-down"));
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       cfg.onExpand();
