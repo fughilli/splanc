@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import unittest
+import urllib.parse
 from unittest.mock import patch
 
 os.environ.setdefault("HITL_ANDROID_SERIAL", "")  # keep _adb_base() deterministic
@@ -285,6 +286,48 @@ class CommandPlanTests(unittest.TestCase):
         ):
             asyncio.run(t.close())
         self.assertEqual(ran[-1], "adb shell input keyevent KEYCODE_SLEEP")
+
+    def test_ios_device_bundles_the_staged_app_with_the_driver_query(self) -> None:
+        t = IosDeviceTarget(udid="00008110-DEADBEEF")
+        with patch.dict(os.environ, {"HITL_STATION_IP": "192.168.100.17"}):
+            plan = t.command_plan(PORTS, web_dir="/tmp/hitl-ios-web-x/app")
+        self.assertEqual(len(plan), 1)
+        q = dict(
+            p.split("=", 1)
+            for p in plan[0][-1].split("?", 1)[1].split("&")
+        )
+        self.assertEqual(
+            q["task"], "cap-sync%2Chitl-driver%2Cdevice-build%2Cdevice-install%2Cdevice-launch"
+        )
+        self.assertEqual(q["web_dir"], "%2Ftmp%2Fhitl-ios-web-x%2Fapp")
+        # The query the app starts with: driver + real BLE, dialing the station IP.
+        self.assertEqual(
+            urllib.parse.unquote(q["driver_query"]),
+            "driver=ws://192.168.100.17:9000/&ble=real",
+        )
+        self.assertNotIn("server_url", q)
+
+    def test_ios_device_stages_a_readable_copy_and_removes_it(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as src_base:
+            dist = os.path.join(src_base, "dist")
+            os.makedirs(os.path.join(dist, "assets"))
+            with open(os.path.join(dist, "index.html"), "w") as f:
+                f.write("<html><head></head></html>")
+            root = os.path.join(src_base, "root")
+            os.makedirs(root)
+            for e in os.listdir(dist):
+                os.symlink(os.path.join(dist, e), os.path.join(root, e))
+            t = IosDeviceTarget(udid="X")
+            app = t._stage_web(root)
+            self.assertTrue(os.path.isfile(os.path.join(app, "index.html")))
+            self.assertFalse(os.path.islink(os.path.join(app, "index.html")))
+            self.assertEqual(os.stat(os.path.dirname(app)).st_mode & 0o777, 0o755)
+            self.assertEqual(os.stat(os.path.join(app, "index.html")).st_mode & 0o777, 0o644)
+            with patch("phone_target.subprocess.run"):
+                asyncio.run(t.close())
+            self.assertFalse(os.path.exists(os.path.dirname(app)))
 
     def test_ios_device_dials_station_ip_when_set(self) -> None:
         os.environ["HITL_STATION_IP"] = "100.64.0.9"

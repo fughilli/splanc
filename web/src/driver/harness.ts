@@ -25,6 +25,8 @@ import {
   type ImprovDevice,
 } from "../net/improv";
 import { isNativePlatform } from "../net/native";
+import { nativeSocketFactory } from "../net/nativeSocket";
+import type { SocketLike } from "../net/client";
 import { deviceStore } from "../store/deviceStore";
 import { mapStore } from "../store/mapStore";
 import { appState } from "../ui/app/state";
@@ -138,7 +140,7 @@ interface Incoming {
   params?: Json;
 }
 
-let sock: WebSocket | null = null;
+let sock: SocketLike | null = null;
 
 function send(obj: Json): void {
   try {
@@ -506,7 +508,13 @@ export async function initDriver(wsUrl: string, router: Router): Promise<void> {
   driverRouter = router;
 
   await new Promise<void>((resolve) => {
-    const ws = new WebSocket(wsUrl);
+    // In the native wrapper the app is served from capacitor://localhost (a secure
+    // context), where WebKit blocks a plain ws:// to the station as mixed content.
+    // The native socket bridge is not subject to that (and ATS allows local hosts).
+    const nativeFactory = nativeSocketFactory();
+    const ws: SocketLike = nativeFactory
+      ? nativeFactory(wsUrl)
+      : (new WebSocket(wsUrl) as unknown as SocketLike);
     sock = ws;
     let settled = false;
     const done = (): void => {
@@ -524,7 +532,7 @@ export async function initDriver(wsUrl: string, router: Router): Promise<void> {
     // Don't block bootstrap forever if the station isn't up yet.
     ws.onerror = () => done();
     ws.onclose = () => done();
-    ws.onmessage = (ev: MessageEvent) => {
+    ws.onmessage = (ev: { data: unknown }) => {
       let msg: Incoming;
       try {
         msg = JSON.parse(String(ev.data)) as Incoming;

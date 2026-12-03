@@ -51,6 +51,9 @@ class PhoneTarget(abc.ABC):
     name: str = "base"
     #: "virtual" (app-seam mock BLE) or "real" (device OS BLE stack)
     ble_mode: str = "virtual"
+    #: the station's served app dir (web/dist + solver/), set by phone_e2e before
+    #: launch, for targets that bundle the app instead of loading it over the LAN
+    serve_root: str | None = None
 
     @property
     def host_alias(self) -> str:
@@ -546,14 +549,36 @@ class IosDeviceTarget(PhoneTarget):
         self.udid = udid or os.environ.get("HITL_IOS_UDID", "")
         self.bundle_id = bundle_id or os.environ.get("IOS_BUNDLE_ID", "dev.splanc.app")
         self._ios = IosBuildClient()
+        self._staged: str | None = None  # temp dir holding the bundled app copy
+        self._web_dir = ""
 
     @property
     def host_alias(self) -> str:
         return os.environ.get("HITL_STATION_IP", "127.0.0.1")
 
-    def command_plan(self, ports: StationPorts, app_url: str = "") -> list[list[str]]:
+    def command_plan(
+        self, ports: StationPorts, app_url: str = "", web_dir: str = ""
+    ) -> list[list[str]]:
         url = app_url or self.app_url(ports)
         tgt = self.udid or "device"
+        web_dir = web_dir or self._web_dir
+        if web_dir:
+            # Bundled (preferred): cap-sync copies the station's app (web_dir) into
+            # the native app, so the WKWebView loads it from capacitor://localhost/,
+            # a secure context like the shipped app; hitl-driver then restores this
+            # run's ?driver=… query before the app starts. Loading the app over LAN
+            # http instead (below) is not a secure context (no crypto.randomUUID,
+            # so captures can't be saved) and iOS 27 swaps such a page between
+            # EnhancedSecurity web processes mid-session, dropping the driver.
+            return [
+                self._ios.run(
+                    "cap-sync,hitl-driver,device-build,device-install,device-launch",
+                    web_dir=web_dir,
+                    driver_query=urllib.parse.urlsplit(url).query,
+                    target=tgt,
+                    bundle=self.bundle_id,
+                ),
+            ]
         # A native WKWebView loads the BUNDLED web/dist (capacitor://localhost/) with
         # no query string, so the ?driver=/&ble=real seam (web/src/ui/app/main.ts) can
         # never see them there. Instead we point Capacitor's `server.url` at the
@@ -573,7 +598,25 @@ class IosDeviceTarget(PhoneTarget):
             ),
         ]
 
+    def _stage_web(self, root: str) -> str:
+        """Copy the served app (symlinks resolved) somewhere the build server, which
+        runs as another user, can read: a world-readable temp dir."""
+        import shutil
+        import tempfile
+
+        base = tempfile.mkdtemp(prefix="hitl-ios-web-")
+        dst = os.path.join(base, "app")
+        shutil.copytree(root, dst, symlinks=False)
+        for d, _dirs, files in os.walk(base):
+            os.chmod(d, 0o755)
+            for f in files:
+                os.chmod(os.path.join(d, f), 0o644)
+        self._staged = base
+        return dst
+
     async def launch(self, ports: StationPorts) -> None:
+        if self.serve_root and not self._web_dir:
+            self._web_dir = self._stage_web(self.serve_root)
         for argv in self.command_plan(ports):
             subprocess.run(argv, check=True)
 
@@ -595,6 +638,11 @@ class IosDeviceTarget(PhoneTarget):
         ]
 
     async def close(self) -> None:
+        if self._staged:
+            import shutil
+
+            shutil.rmtree(self._staged, ignore_errors=True)
+            self._staged, self._web_dir = None, ""
         for argv in self.close_plan():
             subprocess.run(argv, check=False)
 
