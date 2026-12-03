@@ -38,7 +38,7 @@ import { Shell } from "../src/ui/app/shell";
 import { setTabMenuItems } from "../src/ui/app/tabMenu";
 import { MapDetailScreen } from "../src/ui/screens/mapDetail";
 import { Sheet } from "../src/ui/kit";
-import { DESKTOP_QUERY } from "../src/ui/kit/details";
+import { DESKTOP_QUERY, WIDE_NAV_QUERY } from "../src/ui/kit/details";
 
 const dom = installFakeDom();
 const router = { navigate: () => undefined, path: () => "/", back: () => undefined } as unknown as Router;
@@ -774,7 +774,7 @@ test("desktop selections replace the previous panel and close on navigation", ()
 });
 
 test("desktop destinations can omit the header and nested flows link back to their section", () => {
-  dom.window.mediaMatcher = (query) => query === DESKTOP_QUERY;
+  dom.window.mediaMatcher = (query) => query === DESKTOP_QUERY || query === WIDE_NAV_QUERY;
   const initialHash = location.hash;
   try {
     const shell = new Shell();
@@ -802,6 +802,26 @@ test("desktop destinations can omit the header and nested flows link back to the
     assert.deepEqual(visits, ["/perf", "history"]);
   } finally {
     location.hash = initialHash;
+    viewport(1280);
+  }
+});
+
+test("tablet navigation keeps tab actions available when there is no details column", () => {
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
+  const shell = new Shell();
+  const root = asFake(shell.root);
+  let imported = false;
+  try {
+    setTabMenuItems([
+      { label: "Import…", icon: "upload", onClick: () => { imported = true; } },
+    ]);
+    const action = root.querySelector(".desktop-nav-actions button")!;
+    assert.equal(textOf(action), "Import…");
+    assert.equal(root.querySelector(".desktop-details-actions")!.childElementCount, 0);
+    action.click();
+    assert.equal(imported, true);
+  } finally {
+    setTabMenuItems([]);
     viewport(1280);
   }
 });

@@ -77,7 +77,7 @@ home screen and launch it like a native app.
 
 #### The three tabs
 
-The bottom bar is the whole app in miniature:
+The main navigation has three destinations:
 
 - **Maps** — your library of captured fixtures and the 3D mapping workspace.
 - **Effects** — the effect library and the in-app shader editor.

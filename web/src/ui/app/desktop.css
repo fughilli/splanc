@@ -15,7 +15,7 @@
   display: contents;
 }
 
-@media (min-width: 960px) {
+@media (min-width: 600px) {
   .shell.shell--desktop-nav {
     --rail-width: min(13rem, 25vw);
     --details-width: clamp(min(18.5rem, 34vw), 25vw, 25rem);
@@ -23,7 +23,6 @@
     --desktop-control-height: 2.5rem;
     --desktop-bar-height: calc(var(--desktop-control-height) + 2 * var(--library-gutter));
     --workspace-gutter: clamp(1.25rem, 2.1vw, 2rem);
-    max-width: none;
   }
   .shell--desktop-nav.shell--rail-collapsed {
     --rail-width: 4.25rem;
@@ -32,8 +31,10 @@
     display: grid;
     grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
-  .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) > .shell-page {
-    grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--details-width);
+  @media (min-width: 960px) {
+    .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) > .shell-page {
+      grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--details-width);
+    }
   }
   @media (prefers-reduced-motion: no-preference) {
     .shell--desktop-nav > .shell-page {
@@ -350,14 +351,16 @@
   .desktop-rail-action .desktop-add:focus-visible {
     outline-color: var(--on-accent, #fff);
   }
-  .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) .desktop-details {
-    display: block;
-    min-width: 0;
-    overflow: hidden auto;
-    background: var(--surface);
-    border-inline-start: 1px solid var(--border);
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
+  @media (min-width: 960px) {
+    .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) .desktop-details {
+      display: block;
+      min-width: 0;
+      overflow: hidden auto;
+      background: var(--surface);
+      border-inline-start: 1px solid var(--border);
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+    }
   }
   .desktop-details:has(.desktop-details-selection:not(:empty)) .desktop-details-home {
     display: none;
@@ -443,7 +446,7 @@
     width: min(6rem, 30%);
   }
 
-  /* Workflows that require a modal share the centered desktop presentation. */
+  /* Center dialogs when the app uses the sidebar. */
   .k-sheet-layer > .k-sheet {
     inset: 50% auto auto 50%;
     width: min(34rem, calc(100% - 2rem));
@@ -747,23 +750,23 @@
     border-radius: 0;
     overflow: visible;
   }
-  .detail-toolrow,
-  .detail-toolrow:is([data-scroll-left], [data-scroll-right]) {
+  .desktop-details .detail-toolrow,
+  .desktop-details .detail-toolrow:is([data-scroll-left], [data-scroll-right]) {
     flex: 0 0 auto;
     overflow: visible;
     mask-image: none;
   }
-  .detail-tools {
+  .desktop-details .detail-tools {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     width: auto;
     gap: var(--sp-1);
     padding: 0;
   }
-  .detail-tools .tab-highlight {
+  .desktop-details .detail-tools .tab-highlight {
     display: none;
   }
-  .detail-tools .k-actiontile {
+  .desktop-details .detail-tools .k-actiontile {
     min-width: 0;
     min-height: 3.25rem;
     gap: var(--sp-1);
@@ -774,24 +777,24 @@
     border: 1px solid var(--border);
     border-radius: var(--r-ctrl);
   }
-  .detail-tools .k-actiontile > svg {
+  .desktop-details .detail-tools .k-actiontile > svg {
     width: 20px;
     height: 20px;
   }
-  .detail-tools .k-actiontile > span {
+  .desktop-details .detail-tools .k-actiontile > span {
     min-block-size: 0;
   }
-  .detail-tools .k-actiontile:hover,
-  .detail-tools .k-actiontile--on {
+  .desktop-details .detail-tools .k-actiontile:hover,
+  .desktop-details .detail-tools .k-actiontile--on {
     background: var(--surface-2);
     border-color: var(--accent);
   }
-  .detail-tools .k-actiontile--on {
+  .desktop-details .detail-tools .k-actiontile--on {
     background: var(--accent-quiet);
     color: var(--text);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .detail-tools .k-actiontile {
+    .desktop-details .detail-tools .k-actiontile {
       transition: background-color var(--motion-micro) var(--ease),
         border-color var(--motion-micro) var(--ease), color var(--motion-micro) var(--ease);
     }
@@ -806,10 +809,10 @@
     overflow: visible;
     scrollbar-gutter: auto;
   }
-  .detail-panel-content {
+  .desktop-details .detail-panel-content {
     padding: var(--sp-4) 0 0;
   }
-  .detail-panel-content input[type="file"] {
+  .desktop-details .detail-panel-content input[type="file"] {
     max-width: 100%;
   }
 }

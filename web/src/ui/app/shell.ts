@@ -5,7 +5,7 @@
  */
 
 import { Button, IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
-import { clearDetails, DESKTOP_QUERY } from "../kit/details";
+import { clearDetails, DESKTOP_QUERY, WIDE_NAV_QUERY } from "../kit/details";
 import { openConnectionSheet } from "../screens/deviceSheet";
 import { installMenuItem, onInstallChange } from "./pwa";
 import { appState } from "./state";
@@ -115,6 +115,7 @@ export class Shell {
   private detailsActions!: HTMLElement;
   private detailsSelection!: HTMLElement;
   private detailsView: { el: HTMLElement; anchor: Comment } | undefined;
+  private wideNav = window.matchMedia(WIDE_NAV_QUERY);
   private desktop = window.matchMedia(DESKTOP_QUERY);
   // Actions for the current tab, below the app-wide items.
   private tabItems: TabMenuItem[] = [];
@@ -138,11 +139,15 @@ export class Shell {
     content.append(this.appBar, this.outlet, this.bottomDock);
     this.page.append(this.rail, content, this.details);
     this.root.append(this.page, this.menuLayer);
-    this.desktop.addEventListener("change", () => {
+    this.wideNav.addEventListener("change", () => {
       this.closeMenu();
+      this.syncBackLabel();
+      this.rebuildDesktopActions();
+    });
+    this.desktop.addEventListener("change", () => {
       clearDetails(this.detailsSelection);
       this.placeDetails();
-      this.syncBackLabel();
+      this.rebuildDesktopActions();
     });
     appState.subscribe(() => this.syncPill());
     this.syncPill();
@@ -357,7 +362,7 @@ export class Shell {
     this.detailsActions.replaceChildren();
     this.railActions.replaceChildren();
     for (const item of this.tabItems) {
-      if (item.desktop === "sidebar") {
+      if (item.desktop === "sidebar" || (this.wideNav.matches && !this.desktop.matches)) {
         const button = this.menuItem(item.icon, item.label, item.onClick);
         button.className = "desktop-nav-link";
         button.title = item.label;
@@ -446,13 +451,13 @@ export class Shell {
   private goBack(): void {
     const router = this.router;
     if (!router) return;
-    const to = (this.desktop.matches ? this.desktopParent?.to : undefined) ?? this.backTo;
+    const to = (this.wideNav.matches ? this.desktopParent?.to : undefined) ?? this.backTo;
     if (to && router.origin() !== to) router.replace(to);
     else router.back();
   }
 
   private syncBackLabel(): void {
-    const parent = this.desktop.matches ? this.desktopParent : undefined;
+    const parent = this.wideNav.matches ? this.desktopParent : undefined;
     const label = parent ? `Back to ${parent.label}` : "Back";
     this.backBtn.title = label;
     this.backBtn.setAttribute("aria-label", label);
@@ -557,7 +562,7 @@ export class Shell {
       else link.removeAttribute("aria-current");
     }
     if (headerFocused && opts.view !== "immersive") {
-      if (this.desktop.matches && desktopIdle) {
+      if (this.wideNav.matches && desktopIdle) {
         if (activeRoute) this.railLinks.get(activeRoute)?.focus({ preventScroll: true });
       } else {
         (subpage ? this.backBtn : this.menuTrigger).focus({ preventScroll: true });
