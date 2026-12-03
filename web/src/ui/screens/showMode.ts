@@ -326,7 +326,7 @@ export function ShowModeScreen(_router: Router): Screen {
     pp.addEventListener("click", () => playPauseDeck(deck));
     const cue = Button({
       label: "Cue selected",
-      icon: "effect-to-device",
+      icon: "cue",
       variant: "quiet",
       onClick: () => {
         if (library[focusIndex]) void cueDeck(deck, library[focusIndex]!);
@@ -415,14 +415,16 @@ export function ShowModeScreen(_router: Router): Screen {
       const nm = document.createElement("span");
       nm.className = "show-row-name";
       nm.textContent = e.name;
-      const cueA = IconButton("effect-to-device", { title: "Cue → Deck A" });
-      cueA.classList.add("show-cue-a");
+      const cueA = IconButton("cue", { title: "Cue → Deck A" });
+      cueA.classList.add("show-cue", "show-cue-a");
+      cueA.append("A");
       cueA.addEventListener("click", (ev) => {
         ev.stopPropagation();
         void cueDeck(0, e);
       });
-      const cueB = IconButton("effect-to-device", { title: "Cue → Deck B" });
-      cueB.classList.add("show-cue-b");
+      const cueB = IconButton("cue", { title: "Cue → Deck B" });
+      cueB.classList.add("show-cue", "show-cue-b");
+      cueB.append("B");
       cueB.addEventListener("click", (ev) => {
         ev.stopPropagation();
         void cueDeck(1, e);

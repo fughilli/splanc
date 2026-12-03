@@ -11,6 +11,7 @@
  */
 
 import { Button, icon } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import type { Router, Screen } from "../app/router";
 import {
   midiManager,
@@ -155,7 +156,7 @@ export function MidiScreen(_router: Router): Screen {
       rerender();
     }
     nameInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !isImeComposing(e)) {
         e.preventDefault();
         doAssign();
       }

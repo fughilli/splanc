@@ -343,11 +343,16 @@ export interface SensorSource {
   getSensors(): Promise<{ status?: string }>;
 }
 
+/** Whether the fixture firmware offers IMU calibration. */
+export function deviceSupportsImuCalibration(welcome?: SensorSource["welcome"]): boolean {
+  return welcome?.features?.includes("imu_extrinsic") ?? false;
+}
+
 /** Whether Calibrate IMU can run against this device: it serves the extrinsic
  * calibration (`imu_extrinsic`) and its sensor is running. Firmware without the
  * feature is never asked (an unknown get_sensors would never be answered). */
 export async function deviceImuReady(src: SensorSource | null, timeoutMs = 4000): Promise<boolean> {
-  if (!src || !(src.welcome?.features ?? []).includes("imu_extrinsic")) return false;
+  if (!src || !deviceSupportsImuCalibration(src.welcome)) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((r) => {
     timer = setTimeout(() => r(null), timeoutMs);

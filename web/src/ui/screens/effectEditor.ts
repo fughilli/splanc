@@ -22,7 +22,7 @@
  *  5. Key config moved into a ⋯ overflow menu in the
  *     editor header (out of the main body).
  *  6. A MIDI pane (FUG-9): bind hardware controls to this effect's uniforms via
- *     the mapping layer (never the source), with a ✨ AI "Remap" button. The
+ *     the mapping layer (never the source), with an AI "Remap" button. The
  *     shared MidiRouter moves the uniform controls live as knobs turn.
  */
 
@@ -1798,7 +1798,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     if (chatBusy) return;
     // Surface the AI-chat pane so the user sees what the remap is doing.
     if (!layout.isVisible("chat")) layout.setVisible("chat", true);
-    await submitChat(REMAP_PROMPT, { label: "✨ Remap MIDI controls" });
+    await submitChat(REMAP_PROMPT, { label: "Remap MIDI controls" });
   }
 
   /** Build the always-included MIDI context for the AI: the effect's drivable
@@ -2159,7 +2159,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       if (left !== null) {
         const low = appendChat("assistant", `Heads-up: ${formatCredits(Math.max(0, left))} left on your Splanc AI account.`);
         low.classList.add("fxedit-msg--warn");
-        low.append(Button({ label: "Buy more", icon: "sparkles", variant: "quiet", onClick: () => openCreditsFlow("buy") }));
+        low.append(Button({ label: "Buy more", icon: "ai", variant: "quiet", onClick: () => openCreditsFlow("buy") }));
       }
     } catch (e) {
       clearChatStatus();
@@ -2170,13 +2170,13 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       // Free-tier limit / revoked key: offer the tier picker right there.
       if (isFreeTierLimit(e) || (e instanceof OpenRouterError && e.kind === "auth")) {
         replyRow.append(
-          Button({ label: "Model setup…", icon: "sparkles", variant: "quiet", onClick: () => void openModelSetup() }),
+          Button({ label: "Model setup…", icon: "ai", variant: "quiet", onClick: () => void openModelSetup() }),
         );
       }
       // Splanc AI credits ran out (402): straight into the buy flow.
       if (isOutOfCredits(e)) {
         replyRow.append(
-          Button({ label: "Buy credits", icon: "sparkles", variant: "quiet", onClick: () => openCreditsFlow("buy") }),
+          Button({ label: "Buy credits", icon: "ai", variant: "quiet", onClick: () => openCreditsFlow("buy") }),
         );
       }
       // Signed out (restored on another device, or deleted): restore here.
@@ -2401,6 +2401,30 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     chatBody.appendChild(note);
   }
   chatBody.append(chatLog, chatInputWrap);
+  // Keep the existing focused input usable when its dock is too short.
+  const fitKeyboardInputs = (): void => {
+    const active = document.activeElement;
+    const keyboard = document.documentElement.hasAttribute("data-ime");
+    const dockComposer = keyboard && active === chatInput &&
+      chatBody.getBoundingClientRect().bottom - chatLog.getBoundingClientRect().top < chatInputWrap.offsetHeight;
+    chatBody.toggleAttribute("data-ime-dock-composer", dockComposer);
+    let dockCode = false;
+    if (keyboard && active === codeEl) {
+      const viewport = el.getBoundingClientRect();
+      const pane = editorWrap.getBoundingClientRect();
+      const available = Math.min(viewport.bottom, pane.bottom) - Math.max(viewport.top, pane.top);
+      const style = getComputedStyle(codeEl);
+      const line = parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      dockCode = available < line;
+    }
+    editorWrap.toggleAttribute("data-ime-dock-code", dockCode);
+  };
+  const keyboardResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitKeyboardInputs);
+  keyboardResize?.observe(el);
+  keyboardResize?.observe(chatBody);
+  keyboardResize?.observe(editorWrap);
+  el.addEventListener("focusin", fitKeyboardInputs);
+  el.addEventListener("focusout", () => requestAnimationFrame(fitKeyboardInputs));
 
   // "Device" pane content: the upload/download (send/hydrate) controls are the
   // primary surface; the compiler diagnostics list lives below under its own
@@ -2568,7 +2592,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
         sep,
         Button({
           label: "Duplicate",
-          icon: "sparkles",
+          icon: "duplicate",
           onClick: async () => {
             const nid = await effectStore.duplicate(effectId);
             if (nid) router.navigate(`/effects/edit/${nid}`);
@@ -2708,6 +2732,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     },
     onUnmount: () => {
       disposed = true;
+      keyboardResize?.disconnect();
       chatAbort.abort();
       disposeTour?.();
       unregisterChatDriver?.();

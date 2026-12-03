@@ -301,6 +301,10 @@ export function applyAppearance(s: AppearanceSettings = current): void {
     if (k === "color-scheme") root.style.setProperty("color-scheme", v);
     else root.style.setProperty(k, v);
   }
+  // Match the system bars to the background used by the app header and its fade.
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  const background = BASE[s.mode].bg;
+  if (themeColor && themeColor.content !== background) themeColor.content = background;
   // UI scale rescales the root font-size; every rem-based token (--f-*, spacing
   // that uses rem, control padding) tracks it. tokens.css already draws the body
   // font from --font-ui / --font-mono, so those swap live via the vars above.

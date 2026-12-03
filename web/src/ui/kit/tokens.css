@@ -81,7 +81,6 @@ a {
   justify-content: center;
   gap: var(--sp-2);
   background: var(--accent);
-  --icon-cut: var(--accent); /* transfer-icon "cut" halo matches the button bg */
   color: #fff;
   border: 0;
   border-radius: var(--r-ctrl);
@@ -103,12 +102,10 @@ a {
 }
 .k-btn--quiet {
   background: var(--surface-2);
-  --icon-cut: var(--surface-2);
   color: var(--text);
 }
 .k-btn--danger {
   background: var(--err);
-  --icon-cut: var(--err);
   color: #fff;
 }
 .k-btn--block {
@@ -490,6 +487,11 @@ a {
   opacity: 0.5;
 }
 
+/* Fixed surfaces measure their bottom inset from their own containing block. */
+html[data-ime]:not([data-ime-resized]) {
+  --ime-bottom: calc(100% - var(--ime-top) - var(--ime-height));
+}
+
 /* --- bottom sheet (§2.6) --------------------------------------------- */
 html:has(.k-sheet-layer),
 body:has(.k-sheet-layer) {
@@ -505,8 +507,10 @@ body:has(.k-sheet-layer) {
 .k-sheet-layer:has(~ .k-sheet-layer) {
   visibility: hidden;
 }
-.k-sheet-layer[data-ime-owner] {
+html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-ime-owner] {
   top: var(--ime-top);
+  /* The fixed containing block can be taller than the document's client
+     height on iOS. Place the sheet at the measured visual viewport edge. */
   bottom: var(--ime-bottom);
 }
 /* Apply a growing keyboard inset immediately to keep controls above it.
@@ -558,14 +562,24 @@ body:has(.k-sheet-layer) {
 .k-sheet-layer[data-ime-owner] > .k-sheet {
   padding-bottom: var(--sp-4);
 }
+.k-sheet-layer[data-ime-owner] > .k-sheet--compact {
+  padding-bottom: var(--sp-2);
+}
+.k-sheet-layer[data-ime-owner] .k-sheet--compact .k-sheet-head {
+  position: static;
+}
+.k-sheet-layer[data-ime-owner] .k-sheet--pin-action .k-sheet-primary-action {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  box-shadow: 0 0 0 var(--sp-2) var(--surface);
+}
 @media (width < 720px) {
   /* Continue the panel behind translucent keyboard accessory controls. */
-  .k-sheet-layer[data-ime-owner]:not(.k-sheet-layer--closing)::after {
+  html:not([data-ime-resized]) .k-sheet-layer[data-ime-owner]:not(.k-sheet-layer--closing)::after {
     content: "";
-    position: absolute;
-    top: 100%;
-    inset-inline: 0;
-    height: var(--ime-bottom);
+    position: fixed;
+    inset: calc(var(--ime-top) + var(--ime-height)) 0 0;
     background: var(--surface);
   }
 }
@@ -857,4 +871,17 @@ body:has(.k-sheet-layer) {
 .k-actiontile:disabled {
   opacity: 0.4;
   pointer-events: none;
+}
+
+/* Keep actions in place while their availability is checked. */
+.k-fade-disabled:disabled {
+  color: var(--text);
+  opacity: 0.5;
+  cursor: default;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .k-fade-disabled {
+    transition: opacity var(--motion-micro) var(--ease), filter var(--motion-micro) var(--ease),
+      transform var(--motion-micro) var(--ease);
+  }
 }

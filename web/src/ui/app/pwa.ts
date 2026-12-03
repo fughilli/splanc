@@ -71,6 +71,15 @@ function isStandalone(): boolean {
   );
 }
 
+/** Skip the web intro when launching from an installed app. The manifest's
+ * start URL marks PWA launches even if the browser falls back to a tab. A Play
+ * Store Trusted Web Activity can mark its start URL with `?source=twa`. */
+export function usesPlatformLaunchScreen(): boolean {
+  if (isNativePlatform() || isStandalone()) return true;
+  const source = new URLSearchParams(location.search).get("source");
+  return source === "pwa" || source === "twa";
+}
+
 /** iOS/iPadOS Safari — no beforeinstallprompt; install is manual (Share → A2HS). */
 function isIosSafari(): boolean {
   const ua = navigator.userAgent;

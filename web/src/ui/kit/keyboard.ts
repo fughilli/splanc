@@ -21,9 +21,13 @@ export function initKeyboardViewport(): void {
   const viewport = window.visualViewport;
   if (!viewport) return;
   const root = document.documentElement;
+  const resizesContent = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
+    ?.content.split(",").some((entry) => entry.trim() === "interactive-widget=resizes-content");
   let frame = 0;
   let open = false;
   let owner: Element | null = null;
+  let restingWidth = root.clientWidth;
+  let restingHeight = root.clientHeight;
 
   const update = (): void => {
     frame = 0;
@@ -31,13 +35,27 @@ export function initKeyboardViewport(): void {
     // viewport to finish recovering after focus leaves or a sheet closes.
     const focused = document.activeElement;
     const editable = wantsKeyboard(focused);
-    const focusOwner = focused?.closest(".k-sheet-layer, .shell") ?? null;
-    // Safari can report an innerHeight already reduced by the keyboard after
-    // panning. Fixed sheets are still laid out against the root client height.
+    const focusOwner = focused?.closest(".k-sheet-layer, .shell, [data-keyboard-surface]") ?? null;
+    // Detect keyboard occlusion in a sheet against the root client height.
+    // Safari can report a smaller innerHeight after panning.
     const sheet = (editable ? focusOwner : owner)?.classList.contains("k-sheet-layer");
-    const height = sheet ? root.clientHeight : window.innerHeight;
+    const layoutHeight = root.clientHeight;
+    const layoutWidth = root.clientWidth;
+    const height = sheet ? layoutHeight : window.innerHeight;
     const covered = height - viewport.height;
-    const next = viewport.scale === 1 && covered >= 48 && (open || editable);
+    // When the browser resizes the layout itself, the visual and layout
+    // viewports shrink together. Use the last unoccluded layout size to keep
+    // track of keyboard state while the browser positions the surfaces.
+    if (layoutWidth !== restingWidth || (!open && !editable)) {
+      restingWidth = layoutWidth;
+      restingHeight = layoutHeight;
+    } else {
+      restingHeight = Math.max(restingHeight, layoutHeight);
+    }
+    const editing = viewport.scale === 1 && (open || editable);
+    const resized = editing && resizesContent === true && restingHeight - layoutHeight >= 100;
+    const inset = editing && !resized && covered >= 48;
+    const next = resized || inset;
     // Keep the same surface docked until the keyboard has finished closing.
     const nextOwner = next ? (editable ? focusOwner : owner) : null;
     if (nextOwner !== owner) {
@@ -45,16 +63,15 @@ export function initKeyboardViewport(): void {
       owner = nextOwner;
       owner?.setAttribute("data-ime-owner", "");
     }
-    if (next) {
+    if (inset) {
       const top = Math.max(0, viewport.offsetTop);
       root.style.setProperty("--ime-top", `${top}px`);
       root.style.setProperty("--ime-height", `${viewport.height}px`);
-      root.style.setProperty("--ime-bottom", `${Math.max(0, covered - top)}px`);
     } else if (open) {
       root.style.removeProperty("--ime-top");
       root.style.removeProperty("--ime-height");
-      root.style.removeProperty("--ime-bottom");
     }
+    root.toggleAttribute("data-ime-resized", resized);
     if (next !== open) root.toggleAttribute("data-ime", next);
     open = next;
   };
