@@ -545,9 +545,12 @@ namespace lm_mesh {
 
 // Discovery (open meshes, "show mode", docs/design/mesh.md §7.3a): a fixture in no mesh runs
 // its mesh only to listen for an open mesh's adverts, and joins the first it hears (as a full
-// member, persisted like a provisioned one). Only when the heap can spare the mesh block and
-// still leave this much for the player (effects, TLS); otherwise it stays off, as before.
-constexpr uint32_t kDiscoverHeadroom = 48 * 1024;
+// member, persisted like a provisioned one). Only when the mesh block fits (as for a member:
+// the device runs the same mesh once it joins) and the heap keeps this much besides for the
+// player (effects, TLS); otherwise it stays off, as before. Total free, not contiguous: on a
+// C6 player the largest block is only just the mesh's (bench, 2026-12-03: 63 KB of 85 KB
+// free), and a member there runs at about 34 KB free.
+constexpr uint32_t kDiscoverHeadroom = 16 * 1024;
 // `MESH DISCOVER off`: no discovery until the next boot (or `MESH DISCOVER on`).
 bool g_discover_off = false;
 
@@ -562,11 +565,13 @@ bool has_state() {
 
 void discover(const char *why) {
   if (g_mesh || g_discover_off || !ns_mesh_size || !ns_mesh_set) return;
-  const uint32_t need = block_len() + kTickStack + kDiscoverHeadroom;
+  const uint32_t block = block_len() + kTickStack;
   const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
-  if (largest < need) {
-    Serial.printf("[mesh] discovery: off (%s; largest free block %lu < %lu)\n", why, (unsigned long)largest,
-                  (unsigned long)need);
+  const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  if (largest < block || free_now < block + kDiscoverHeadroom) {
+    Serial.printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu)\n", why,
+                  (unsigned long)largest, (unsigned long)free_now, (unsigned long)block,
+                  (unsigned long)(block + kDiscoverHeadroom));
     return;
   }
   if (!on()) return;
