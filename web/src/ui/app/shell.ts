@@ -82,9 +82,17 @@ export class Shell {
     leading.className = "app-bar-leading";
     this.backBtn = IconButton("back", { title: "Back", onClick: () => this.goBack() });
     this.backBtn.hidden = true;
-    this.menuTrigger = IconButton("menu", { title: "Menu", onClick: () => this.toggleMenu() });
-    this.menuTrigger.setAttribute("aria-expanded", "false");
+    this.menuTrigger = document.createElement("button");
+    this.menuTrigger.type = "button";
+    this.menuTrigger.className = "k-iconbtn app-bar-menu-toggle";
     this.menuTrigger.setAttribute("aria-controls", "appbar-menu");
+    this.menuTrigger.addEventListener("click", () => this.toggleMenu());
+    const menuGlyph = document.createElement("span");
+    menuGlyph.className = "app-bar-menu-glyph";
+    menuGlyph.setAttribute("aria-hidden", "true");
+    menuGlyph.appendChild(document.createElement("span"));
+    this.menuTrigger.appendChild(menuGlyph);
+    this.updateMenuTrigger();
     this.titleEl = document.createElement("h1");
     this.titleEl.className = "app-bar-title";
     this.titleEl.textContent = "Splanc";
@@ -187,9 +195,10 @@ export class Shell {
       return;
     }
     this.menuOpen = true;
-    this.menuTrigger.setAttribute("aria-expanded", "true");
+    this.updateMenuTrigger();
     this.menu.inert = false;
     this.outlet.inert = this.bottomDock.inert = true;
+    this.titleEl.inert = this.pill.el.inert = true;
     this.menuLayer.classList.add("appbar-menu-layer--open");
     this.menuTrigger.focus({ preventScroll: true });
     this.menu.scrollTop = 0;
@@ -199,13 +208,20 @@ export class Shell {
   private closeMenu(restoreFocus = false): void {
     if (!this.menuOpen) return;
     this.menuOpen = false;
-    this.menuTrigger.setAttribute("aria-expanded", "false");
+    this.updateMenuTrigger();
     if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
     this.menu.inert = true;
     this.outlet.inert = this.bottomDock.inert = false;
+    this.titleEl.inert = this.pill.el.inert = false;
     this.menuLayer.classList.remove("appbar-menu-layer--open");
     document.removeEventListener("click", this.onDocClick);
     document.removeEventListener("keydown", this.onDocKeyDown);
+  }
+  private updateMenuTrigger(): void {
+    const label = this.menuOpen ? "Close menu" : "Menu";
+    this.menuTrigger.title = label;
+    this.menuTrigger.setAttribute("aria-label", label);
+    this.menuTrigger.setAttribute("aria-expanded", String(this.menuOpen));
   }
   private onDocClick = (ev: MouseEvent): void => {
     const target = ev.target as Node;
@@ -214,9 +230,19 @@ export class Shell {
     }
   };
   private onDocKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key !== "Escape" || ev.defaultPrevented) return;
-    ev.preventDefault();
-    this.closeMenu(true);
+    if (ev.defaultPrevented) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      this.closeMenu(true);
+    } else if (ev.key === "Tab") {
+      const last = this.menu.querySelector<HTMLButtonElement>("button:last-child");
+      if (!last) return;
+      const from = ev.shiftKey ? this.menuTrigger : last;
+      if (document.activeElement === from) {
+        ev.preventDefault();
+        (ev.shiftKey ? last : this.menuTrigger).focus();
+      }
+    }
   };
 
   private goBack(): void {

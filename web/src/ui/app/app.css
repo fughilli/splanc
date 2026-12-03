@@ -63,6 +63,9 @@ body.is-locked {
 
 /* --- app bar --- */
 .app-bar {
+  --app-bar-safe-top: max(env(safe-area-inset-top, 0px), var(--sp-1));
+  --app-bar-button-size: 2.75rem;
+  --appbar-menu-ease: cubic-bezier(0.35, 0, 0.28, 1);
   position: sticky;
   top: 0;
   z-index: 50;
@@ -70,11 +73,12 @@ body.is-locked {
   grid-template-columns: minmax(6rem, 1fr) minmax(0, 1.5fr) minmax(6rem, 1fr);
   align-items: center;
   gap: var(--sp-1);
-  padding: max(env(safe-area-inset-top, 0px), var(--sp-1)) var(--sp-4) var(--sp-1);
+  padding: var(--app-bar-safe-top) var(--sp-4) var(--sp-1);
   background: var(--bg);
 }
 .app-bar-leading {
   display: flex;
+  align-self: start;
   align-items: center;
   /* Align the hamburger strokes with the content edge without shrinking the button. */
   margin-inline-start: -0.875rem;
@@ -89,15 +93,52 @@ body.is-locked {
   overflow-wrap: anywhere;
 }
 .app-bar .k-iconbtn {
-  flex: 0 0 2.75rem;
-  width: 2.75rem;
-  height: 2.75rem;
+  flex: 0 0 var(--app-bar-button-size);
+  width: var(--app-bar-button-size);
+  height: var(--app-bar-button-size);
   background: transparent;
   border-color: transparent;
   touch-action: manipulation;
 }
 .app-bar .k-iconbtn[hidden] {
   display: none;
+}
+.app-bar-menu-toggle {
+  position: relative;
+  z-index: 2;
+}
+.app-bar-menu-glyph {
+  position: relative;
+  width: 16px;
+  height: 16px;
+}
+.app-bar-menu-glyph::before,
+.app-bar-menu-glyph::after,
+.app-bar-menu-glyph > span {
+  position: absolute;
+  inset: calc(50% - 0.75px) 0 auto;
+  height: 1.5px;
+  background: currentColor;
+  border-radius: 1px;
+  transition: transform var(--motion-screen) var(--appbar-menu-ease),
+    opacity var(--motion-micro) var(--appbar-menu-ease);
+}
+.app-bar-menu-glyph::before {
+  content: "";
+  transform: translateY(-6px);
+}
+.app-bar-menu-glyph::after {
+  content: "";
+  transform: translateY(6px);
+}
+.app-bar-menu-toggle[aria-expanded="true"] .app-bar-menu-glyph::before {
+  transform: rotate(45deg);
+}
+.app-bar-menu-toggle[aria-expanded="true"] .app-bar-menu-glyph::after {
+  transform: rotate(-45deg);
+}
+.app-bar-menu-toggle[aria-expanded="true"] .app-bar-menu-glyph > span {
+  opacity: 0;
 }
 .app-bar .k-pill {
   justify-self: end;
@@ -3793,11 +3834,11 @@ input.device-name-input {
   z-index: 130;
 }
 .appbar-menu-layer {
-  --appbar-menu-ease: cubic-bezier(0.35, 0, 0.28, 1);
   position: absolute;
-  inset: 100% 0 auto;
-  height: calc(100vh - 100%);
-  height: calc(var(--ime-height, 100dvh) - 100%);
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 100vh;
+  height: var(--ime-height, 100dvh);
   overflow: hidden;
   visibility: hidden;
   pointer-events: none;
@@ -3825,7 +3866,8 @@ input.device-name-input {
   display: flex;
   flex-direction: column;
   width: min(15rem, 100% - 3rem);
-  padding: var(--sp-2) var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  padding: calc(var(--app-bar-safe-top) + var(--app-bar-button-size) + var(--sp-1) + var(--sp-2))
+    var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
   padding-left: max(var(--sp-2), env(safe-area-inset-left, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -3839,6 +3881,9 @@ input.device-name-input {
   transform: translateX(0);
 }
 @media (prefers-reduced-motion: reduce) {
+  .app-bar-menu-glyph::before,
+  .app-bar-menu-glyph::after,
+  .app-bar-menu-glyph > span,
   .appbar-menu-layer,
   .appbar-menu-scrim,
   .appbar-menu {

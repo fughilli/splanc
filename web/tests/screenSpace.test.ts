@@ -498,6 +498,7 @@ test("tab-specific actions fold into the app menu instead of taking screen space
     const labels = (): string[] => asFake(menu).querySelectorAll(".appbar-menu-item").map((b) => textOf(b));
     const assertOpen = (open: boolean): void => {
       assert.equal(trigger.getAttribute("aria-expanded"), String(open));
+      assert.equal(trigger.getAttribute("aria-label"), open ? "Close menu" : "Menu");
       assert.equal(layer.classList.contains("appbar-menu-layer--open"), open);
       assert.equal(menu.inert, !open);
       assert.equal(Boolean(shell.outlet.inert), open);
