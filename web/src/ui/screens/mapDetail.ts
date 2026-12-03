@@ -88,7 +88,7 @@ export function MapDetailScreen(
   router: Router,
   mapId: string,
   opts: { topologyOpen?: boolean; preview?: boolean } = {},
-): Screen & { title: HTMLElement } {
+): Screen & { title: HTMLElement; details: HTMLElement } {
   const title = document.createElement("span");
   title.className = "detail-title";
   title.textContent = opts.preview ? "Device map" : opts.topologyOpen ? "Topology" : "Map";
@@ -138,7 +138,10 @@ export function MapDetailScreen(
   panelRegion.append(panels.xform.el, panels.topo.el, panels.mesh.el);
   if (!opts.preview) dock.append(panelRegion);
   dock.append(toolRow);
-  el.append(stage, dock);
+  const controls = document.createElement("div");
+  controls.className = "detail-controls";
+  controls.append(dock);
+  el.append(stage, controls);
 
   // The map + topology being edited live on `rec`/`currentTopology` (in memory);
   // transforms mutate those and re-render, and Save persists them. `dirty` gates
@@ -304,6 +307,7 @@ export function MapDetailScreen(
     const saved = await mapStore.get(mapId);
     if (disposed) return;
     if (!saved) {
+      controls.hidden = true;
       el.replaceChildren(Card("Map not found."));
       return;
     }
@@ -403,6 +407,7 @@ export function MapDetailScreen(
   function loadPreview(): void {
     rec = devicePreviewRecord();
     if (rec === null) {
+      controls.hidden = true;
       el.replaceChildren(Card("Nothing to preview. Open the Maps tab with the device connected."));
       return;
     }
@@ -425,9 +430,9 @@ export function MapDetailScreen(
 
     const note = document.createElement("p");
     note.className = "detail-preview-note";
-    note.textContent = `Preview of the map on ${counts?.deviceName ?? "the device"}. It isn't saved on this phone.`;
+    note.textContent = `Preview of the map on ${counts?.deviceName ?? "the device"}. It hasn't been saved to your library.`;
     const save = Button({
-      label: "Save to this phone",
+      label: "Save to library",
       icon: "download",
       block: true,
       onClick: () => {
@@ -441,7 +446,7 @@ export function MapDetailScreen(
         void deviceMaps
           .save(c)
           .then((id) => {
-            toast("Map saved to this phone");
+            toast("Map saved to library");
             router.navigate(`/map/${id}`);
           })
           .catch((e: unknown) => {
@@ -460,7 +465,7 @@ export function MapDetailScreen(
         tools.append(actionTile("camera", "Calibrate IMU", () => void calibrateFromDevice((r) => router.navigate(r))));
       }
     });
-    el.insertBefore(Card(note, save), dock);
+    controls.prepend(Card(note, save));
   }
 
   function setViewFlag(flag: "showGrid" | "showTriad", v: boolean): void {
@@ -998,6 +1003,7 @@ export function MapDetailScreen(
   return {
     el,
     title,
+    details: controls,
     onMount: () => {
       dockObserver = new ResizeObserver(() => {
         updateToolRowFade();

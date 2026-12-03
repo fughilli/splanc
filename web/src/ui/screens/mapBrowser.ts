@@ -26,7 +26,7 @@ import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name" | "leds";
 
-export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement; addAction: AddAction } {
+export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement; addAction: AddAction; details: HTMLElement } {
   const el = document.createElement("div");
   el.className = "screen screen--maps";
 
@@ -69,7 +69,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
   function startNewMap(): void {
     const prefill =
       prefs.getCaptureLedCount() ?? appState.client?.welcome?.codeParams.ledCount ?? 64;
-    const sheet = Sheet("New map");
+    const sheet = Sheet("New map", { desktop: "details" });
     sheet.body.className = "sheet-form";
     const label = document.createElement("label");
     label.className = "k-field";
@@ -308,6 +308,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     let current = m;
     let closed = false;
     const sheet = Sheet(sampleMapCardTitle(m.deviceMapId, m.name), {
+      desktop: "details",
       onClose: () => { closed = true; },
     });
     sheet.body.className = "sheet-stack";
@@ -418,6 +419,7 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
 
   return {
     el,
+    details: overview,
     search: toolbar.el,
     addAction: { label: "New map", run: startNewMap },
     onMount: () => {

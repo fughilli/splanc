@@ -147,7 +147,9 @@ export function BridgeLiveScreen(router: Router): Screen {
       onClick: () => router.navigate("/bridge/setup"),
     });
     setup.classList.add("bridge-setup-link");
-    el.replaceChildren(Card(intro, code.el, name.el, adv, go, setup));
+    const pairing = Card(intro, code.el, name.el, adv, go, setup);
+    pairing.classList.add("bridge-pairing");
+    el.replaceChildren(pairing);
   }
 
   // -- live --------------------------------------------------------------------------
@@ -245,14 +247,21 @@ export function BridgeLiveScreen(router: Router): Screen {
   const fixturesEl = document.createElement("div");
   fixturesEl.className = "bridge-fixtures";
   const controlsEl = document.createElement("div");
+  controlsEl.className = "bridge-controls";
   const uniformsEl = document.createElement("div");
   uniformsEl.className = "bridge-uniforms";
+  const liveControls = document.createElement("div");
+  liveControls.className = "bridge-live-controls";
+  liveControls.append(controlsEl, uniformsEl);
+  const workspace = document.createElement("div");
+  workspace.className = "bridge-live-workspace";
+  workspace.append(fixturesEl, liveControls);
   const footer = document.createElement("div");
   footer.className = "bridge-footer";
 
   function renderShell(): void {
     head.replaceChildren(pill.el);
-    el.replaceChildren(head, lanNote, fixturesEl, controlsEl, uniformsEl, footer);
+    el.replaceChildren(head, lanNote, workspace, footer);
     renderControls();
     renderFooter();
     render();

@@ -59,7 +59,7 @@ async function deviceChannelLayout(ledCount: number): Promise<number[] | null> {
 export function openMapExportSheet(input: { name: string; map: OutputMap; topology: Topology | null }): void {
   installStyles();
   const { name, map, topology } = input;
-  const sheet = Sheet("Export map");
+  const sheet = Sheet("Export map", { desktop: "details" });
   const n = exportLedCount(map);
   let channels: number[] | null = null;
   let up: UpAxis = "y";

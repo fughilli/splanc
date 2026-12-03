@@ -12,6 +12,7 @@ import { installFeedbackFlusher } from "../../feedback/appFeedback";
 import "../kit/fonts.css";
 import "../kit/tokens.css";
 import "./app.css";
+import "./desktop.css";
 
 import { codeKernelReady } from "../../code/kernel";
 import { installIconSprite } from "../kit";
@@ -56,7 +57,7 @@ import { HardwareSetupScreen } from "../screens/hardwareSetup";
 import { NewFixtureScreen } from "../screens/newFixture";
 import { installNewFixtureWatch } from "./newFixtureWatch";
 import { AboutScreen } from "../screens/about";
-import { CreditsFlowScreen } from "../screens/creditsFlow";
+import { CreditsFlowScreen, creditsReturnRoute } from "../screens/creditsFlow";
 import { MeshFlowScreen } from "../screens/meshFlow";
 import { MeshTopologyScreen } from "../screens/meshTopology";
 import { warmActiveProvider } from "../../effects/ai/generate";
@@ -152,8 +153,25 @@ async function main(): Promise<void> {
 
   const effectsHome = () => {
     const screen = EffectsBrowserScreen(router);
-    shell.setChrome({ title: "Effects", view: "tab", activeTab: "effects", search: screen.search, add: screen.addAction });
+    shell.setChrome({
+      title: "Effects", view: "tab", activeTab: "effects", search: screen.search, add: screen.addAction,
+      details: { title: "Fixture", el: screen.details },
+    });
     return screen;
+  };
+
+  const effectsParent = { to: "/effects", label: "Effects" };
+  const mapsParent = { to: "/maps", label: "Maps" };
+  const devicesParent = { to: "/devices", label: "Devices" };
+  const performanceParent = { to: "/perf", label: "Performance" };
+  const bridgeParent = { to: "/bridge", label: "Live via bridge" };
+  const settingsParent = { to: "/settings", label: "Settings" };
+  const creditsParent = () => {
+    const to = creditsReturnRoute().slice(1);
+    const label = to.startsWith("/effects/edit/") ? "Effect editor"
+      : to === "/settings/ai" ? "AI settings"
+      : to === "/effects" ? "Effects" : "Previous screen";
+    return { to, label };
   };
 
   router
@@ -163,23 +181,35 @@ async function main(): Promise<void> {
     })
     .add("/maps", () => {
       const screen = MapBrowserScreen(router);
-      shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps", search: screen.search, add: screen.addAction });
+      shell.setChrome({
+        title: "Maps", view: "tab", activeTab: "maps", search: screen.search, add: screen.addAction,
+        details: { title: "Map library", el: screen.details },
+      });
       return screen;
     })
     .add("/map/:id", (m) => {
       const screen = MapDetailScreen(router, m.params["id"]!);
-      shell.setChrome({ title: screen.title, view: "subpage", backTo: "/maps" });
+      shell.setChrome({
+        title: screen.title, view: "subpage", backTo: "/maps",
+        details: { title: "Map tools", el: screen.details },
+      });
       return screen;
     })
     .add("/device-map", () => {
       // Read-only preview of the connected device's map (Maps ▸ On <device>).
       const screen = MapDetailScreen(router, "", { preview: true });
-      shell.setChrome({ title: screen.title, view: "subpage", backTo: "/maps" });
+      shell.setChrome({
+        title: screen.title, view: "subpage", backTo: "/maps",
+        details: { title: "Map actions", el: screen.details },
+      });
       return screen;
     })
     .add("/map/:id/topology", (m) => {
       const screen = MapDetailScreen(router, m.params["id"]!, { topologyOpen: true });
-      shell.setChrome({ title: screen.title, view: "subpage", backTo: "/maps" });
+      shell.setChrome({
+        title: screen.title, view: "subpage", backTo: "/maps",
+        details: { title: "Map tools", el: screen.details },
+      });
       return screen;
     })
     .add("/effects", effectsHome)
@@ -190,18 +220,19 @@ async function main(): Promise<void> {
         view: "tab",
         activeTab: "device",
         search: screen.search,
-        add: { label: "Connect a fixture", run: () => openConnectPicker() },
+        add: { label: "Connect a fixture", run: () => openConnectPicker(), desktop: "details" },
+        details: { title: "Fixtures" },
       });
       return screen;
     })
     .add("/show", () => {
       // Live performance workspace (FUG-110): cue two decks + crossfade.
-      shell.setChrome({ title: "Show mode", view: "subpage" });
+      shell.setChrome({ title: "Show mode", view: "subpage", desktopParent: effectsParent });
       return ShowModeScreen(router);
     })
     .add("/bridge/setup", () => {
       // Set up a bridge (#698): Wi-Fi over Bluetooth, online in four checked stages, pair.
-      shell.setChrome({ title: "Set up a bridge", view: "subpage" });
+      shell.setChrome({ title: "Set up a bridge", view: "subpage", desktopParent: bridgeParent });
       return BridgeSetupScreen(router);
     })
     .add("/bridge", () => {
@@ -228,11 +259,11 @@ async function main(): Promise<void> {
       return PerfPanelScreen(router);
     })
     .add("/perf/calibrate", () => {
-      shell.setChrome({ title: "Calibrate", view: "subpage" });
+      shell.setChrome({ title: "Calibrate", view: "subpage", desktopParent: performanceParent });
       return CalibrateScreen(router);
     })
     .add("/perf/profiles", () => {
-      shell.setChrome({ title: "Performance profiles", view: "subpage" });
+      shell.setChrome({ title: "Profiles", view: "subpage", desktopParent: performanceParent });
       return PerfProfilesScreen(router);
     })
     .add("/settings", () => {
@@ -244,37 +275,37 @@ async function main(): Promise<void> {
       return MidiScreen(router);
     })
     .add("/settings/color-correction", () => {
-      shell.setChrome({ title: "Color correction", view: "subpage" });
+      shell.setChrome({ title: "Color correction", view: "subpage", desktopParent: devicesParent });
       return ColorCorrectionScreen(router);
     })
     .add("/settings/wifi", () => {
       // Saved Wi-Fi networks (D-72): also reached from the connect picker.
-      shell.setChrome({ title: "Wi-Fi networks", view: "subpage" });
+      shell.setChrome({ title: "Wi-Fi networks", view: "subpage", desktopParent: settingsParent });
       return WifiNetworksScreen(router);
     })
     .add("/new-fixture", () => {
       // A new fixture's setup (D-259): name, LED count, colour order — one step
       // per screen, opened by installNewFixtureWatch on a fixture with no map.
-      shell.setChrome({ title: "New fixture", view: "subpage" });
+      shell.setChrome({ title: "New fixture", view: "subpage", desktopParent: devicesParent });
       return NewFixtureScreen(router);
     })
     .add("/settings/hardware", () => {
-      shell.setChrome({ title: "Hardware Setup", view: "subpage" });
+      shell.setChrome({ title: "Hardware setup", view: "subpage", desktopParent: devicesParent });
       return HardwareSetupScreen(router);
     })
     .add("/device/transitions", () => {
       // Lamp power: the dedicated ON / OFF transitions flow (docs/design/lamp-power.md).
-      shell.setChrome({ title: "Transitions", view: "subpage" });
+      shell.setChrome({ title: "Transitions", view: "subpage", desktopParent: devicesParent });
       return PowerTransitionsScreen(router);
     })
     .add("/device/schedule", () => {
       // Wall-clock schedules: the rule list + stepped editor (docs/design/schedule.md).
-      shell.setChrome({ title: "Schedule", view: "subpage" });
+      shell.setChrome({ title: "Schedule", view: "subpage", desktopParent: devicesParent });
       return ScheduleScreen(router);
     })
     .add("/sensors", () => {
       // Sensor modules (a touch lid toggling power): agent chat + form + live test.
-      shell.setChrome({ title: "Sensors", view: "subpage" });
+      shell.setChrome({ title: "Sensors", view: "subpage", desktopParent: devicesParent });
       return SensorsScreen(router);
     })
     .add("/kit/:id", (m) => {
@@ -294,7 +325,7 @@ async function main(): Promise<void> {
     })
     .add("/credits", () => {
       // The dedicated Splanc AI credits flow (one step per screen).
-      shell.setChrome({ title: "Splanc AI credits", view: "subpage" });
+      shell.setChrome({ title: "Splanc AI credits", view: "subpage", desktopParent: creditsParent() });
       return CreditsFlowScreen(router, "buy");
     })
     .add("/credits/:mode", (m) => {
@@ -310,27 +341,28 @@ async function main(): Promise<void> {
         mode === "unlinkApple" ||
         mode === "unlinkGoogle";
       // Coming back from Stripe: no app-bar Back (it would return to Stripe).
-      shell.setChrome({ title: "Splanc AI credits", view: mode === "return" ? "standalone" : "subpage" });
+      if (mode === "return") shell.setChrome({ title: "Splanc AI credits", view: "standalone" });
+      else shell.setChrome({ title: "Splanc AI credits", view: "subpage", desktopParent: creditsParent() });
       return CreditsFlowScreen(router, known ? mode : "buy");
     })
     .add("/mesh/new", (m) => {
       // The dedicated "Create a mesh" flow (mesh M7; one step per screen).
-      shell.setChrome({ title: "Create a mesh", view: "subpage" });
+      shell.setChrome({ title: "Create a mesh", view: "subpage", desktopParent: devicesParent });
       const from = m.query.get("from");
       return MeshFlowScreen(router, "new", from ? { from } : {});
     })
     .add("/mesh/add/:id", (m) => {
-      shell.setChrome({ title: "Add to mesh", view: "subpage" });
+      shell.setChrome({ title: "Add to mesh", view: "subpage", desktopParent: devicesParent });
       const from = m.query.get("from");
       return MeshFlowScreen(router, "add", { meshId: Number(m.params["id"]) >>> 0, ...(from ? { from } : {}) });
     })
     .add("/mesh/topology", () => {
       // The mesh map: the connected fixture's mesh in 3D (room positions, links, health).
-      shell.setChrome({ title: "Mesh map", view: "subpage" });
+      shell.setChrome({ title: "Mesh map", view: "subpage", desktopParent: devicesParent });
       return MeshTopologyScreen(router);
     })
     .add("/room", () => {
-      shell.setChrome({ title: "Localize room", view: "subpage" });
+      shell.setChrome({ title: "Localize room", view: "subpage", desktopParent: mapsParent });
       return RoomLocalizeScreen(router);
     })
     .add("/capture", (m) => {

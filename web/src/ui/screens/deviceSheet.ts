@@ -59,6 +59,7 @@ let openHandle: { close: () => void } | null = null;
 function showDeviceSheet(title: string, mount: (sheet: SheetHandle) => () => void): void {
   if (openHandle) return; // already open — don't stack
   const sheet = Sheet(title, {
+    desktop: "details",
     onClose: () => {
       dispose();
       openHandle = null;
@@ -366,7 +367,7 @@ function render(meshes: readonly MeshRecord[], actions: DeviceListActions, query
     const heading = document.createElement("h2");
     heading.textContent = "No devices yet";
     const hint = document.createElement("p");
-    hint.textContent = "Tap + to connect a fixture.";
+    hint.textContent = "Connect a fixture to get started.";
     if (discovery.reach() === "browser") {
       hint.append(document.createElement("br"), "The Splanc app or a paired bridge can find fixtures automatically.");
     }
@@ -693,7 +694,10 @@ async function renameDevice(target: KnownDevice, name: string): Promise<void> {
 
 /** Quick actions for a saved fixture from the device list. */
 function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
-  const sheet = Sheet(dev.label, { onClose: () => { for (const stop of subscriptions) stop(); } });
+  const sheet = Sheet(dev.label, {
+    desktop: "details",
+    onClose: () => { for (const stop of subscriptions) stop(); },
+  });
   sheet.body.className = "sheet-stack device-summary";
   const setStatus = connectionSubtitle(sheet);
   const renderHeader = deviceHeader(sheet, sheet.close);
@@ -780,6 +784,7 @@ function openDeviceSummary(dev: KnownDevice, actions: DeviceListActions): void {
 function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   let closed = false;
   const sheet = Sheet(dev.label, {
+    desktop: "details",
     onClose: () => {
       closed = true;
       for (const stop of subscriptions) stop();

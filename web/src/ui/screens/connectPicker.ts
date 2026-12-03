@@ -79,6 +79,7 @@ export function openConnectPicker(onDone?: () => void): void {
   const stop = discovery.start();
   let unsub: () => void = () => {};
   const sheet = Sheet("Connect a fixture", {
+    desktop: "details",
     onClose: () => {
       unsub();
       stop();

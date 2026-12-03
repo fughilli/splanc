@@ -93,10 +93,7 @@ body.is-locked {
   display: none;
 }
 
-/* Capture is full-bleed; drop the centered column + chrome. */
-.shell--overlay {
-  max-width: none;
-}
+/* Capture is full-bleed and hides the app chrome. */
 .shell--overlay .app-bar,
 .shell--workspace:has(.fxedit-toolbar-hidden) .app-bar {
   display: none;
@@ -987,10 +984,10 @@ body.is-locked {
   font-size: var(--f-caption);
   cursor: pointer;
 }
-.screen--detail .detail-panel :is(.k-btn, .k-iconbtn, .toggle-chip) {
+.detail-controls .detail-panel :is(.k-btn, .k-iconbtn, .toggle-chip) {
   min-block-size: 2.75rem;
 }
-.screen--detail .detail-panel .k-iconbtn {
+.detail-controls .detail-panel .k-iconbtn {
   min-inline-size: 2.75rem;
 }
 .toggle-chip--on {
@@ -3985,15 +3982,9 @@ body.is-locked {
 }
 
 /* ===========================================================================
-   Wide viewports — desktop and unfolded foldables. Use the horizontal space
-   instead of a narrow phone column; dock drawers to the side as a narrow panel
-   with fixed-width (not full-bleed) controls.
+   Wide viewports fit multiple cards and dock sheets to the side.
    =========================================================================== */
 @media (min-width: 720px) {
-  .shell:not(.shell--overlay, :has(.screen--fxedit)) {
-    max-width: 900px;
-  }
-
   /* The map library becomes a responsive card grid rather than one tall
      single column, so a wide screen shows many maps at once. */
   .maps-list {
@@ -4034,19 +4025,6 @@ body.is-locked {
      full-width buttons look oversized in a narrow side panel. */
   .k-sheet .k-btn {
     padding: 0.5rem 0.9rem;
-  }
-}
-
-@media (min-width: 1200px) {
-  .shell:not(.shell--overlay, :has(.screen--fxedit)) {
-    max-width: 1040px;
-  }
-}
-
-/* Touch tablets keep their full viewport width in either orientation. */
-@media (any-pointer: coarse) {
-  .shell:not(.shell--overlay, :has(.screen--fxedit)) {
-    max-width: none;
   }
 }
 

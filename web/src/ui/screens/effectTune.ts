@@ -45,6 +45,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
   installEffectsHomeStyles();
   let disposed = false;
   const sheet = Sheet(e.name, {
+    desktop: "details",
     onClose: () => {
       disposed = true;
       unsub();
@@ -207,8 +208,10 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
         return;
       }
       panel.setManifest(r.uniforms);
-      await withDeviceLock(() => c.submitEffect(e.id, r.bytecode, true));
-      if (disposed) return;
+      await withDeviceLock(async () => {
+        if (!disposed && appState.client === c) await c.submitEffect(e.id, r.bytecode, true);
+      });
+      if (disposed || appState.client !== c) return;
       const values = panel.values();
       if (values.length > 0) c.setUniforms(values);
       const devId = deviceStore.activeId();

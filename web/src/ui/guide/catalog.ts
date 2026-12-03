@@ -148,7 +148,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       },
       {
         heading: "The three tabs",
-        body: ["The bottom bar is the whole app in miniature:"],
+        body: ["The main navigation has three destinations:"],
         bullets: [
           "**Maps** — your library of captured fixtures and the 3D mapping workspace.",
           "**Effects** — the effect library and the in-app shader editor.",
@@ -165,8 +165,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "Settings ▸ Help & tutorial.",
       },
       {
-        target: ".tab-bar",
-        placement: "top",
+        target: ".tab-bar, .desktop-nav-primary",
         title: "The three tabs",
         body:
           "Effects is where you author animations, Maps is your fixture library, and Devices " +
@@ -303,7 +302,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "and the whole library imports/exports as a bundle for backup or transfer.",
       },
       {
-        target: ".tab-add",
+        target: ".tab-add, .desktop-add",
         placement: "left",
         title: "Map a new fixture",
         body: "The + button starts a camera capture — the subject of the next section.",
@@ -511,7 +510,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "The + button starts a new one.",
       },
       {
-        target: ".tab-add",
+        target: ".tab-add, .desktop-add",
         placement: "left",
         title: "Create an effect",
         body: "Starts a new effect from a template and opens it in the editor.",
