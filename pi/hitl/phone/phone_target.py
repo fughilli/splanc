@@ -468,6 +468,12 @@ class AndroidDeviceTarget(PhoneTarget):
         asyncio.run(reload())
 
     async def close(self) -> None:
+        # Let go of the device under test: close this run's app tab, so it stops
+        # holding (and retrying) the device's wss once the run is over.
+        try:
+            self._close_previous_driver_tabs()
+        except Exception as e:  # noqa: BLE001 — teardown is best effort
+            print(f"[chrome] could not close the app tab: {e}", file=sys.stderr)
         for p in self._reversed:
             subprocess.run(_adb_prefix() + ["reverse", "--remove", f"tcp:{p}"], check=False)
         self._reversed.clear()
@@ -571,14 +577,26 @@ class IosDeviceTarget(PhoneTarget):
         for argv in self.command_plan(ports):
             subprocess.run(argv, check=True)
 
-    async def close(self) -> None:
-        # Leave the iPhone display OFF between runs (mirrors the Android
-        # KEYCODE_SLEEP) — the bench idles otherwise, burning panel lifetime.
-        # idevicediagnostics sleep works over usbmux (no Xcode / Developer Mode).
-        argv = ["idevicediagnostics"]
+    def close_plan(self) -> list[list[str]]:
+        """Quit the app, then sleep the display.
+
+        Quitting lets go of the device under test: the app would otherwise keep its
+        wss open, and a player serves one session at a time, so the next run's phone
+        could not connect. Sleeping leaves the display OFF between runs (mirrors the
+        Android KEYCODE_SLEEP), since the bench otherwise idles burning panel
+        lifetime; idevicediagnostics works over usbmux (no Xcode / Developer Mode).
+        """
+        sleep = ["idevicediagnostics"]
         if self.udid:
-            argv += ["-u", self.udid]
-        subprocess.run(argv + ["sleep"], check=False)
+            sleep += ["-u", self.udid]
+        return [
+            self._ios.run("device-terminate", target=self.udid or "device", bundle=self.bundle_id),
+            sleep + ["sleep"],
+        ]
+
+    async def close(self) -> None:
+        for argv in self.close_plan():
+            subprocess.run(argv, check=False)
 
 
 _TARGETS: dict[str, type[PhoneTarget]] = {

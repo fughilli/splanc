@@ -222,6 +222,33 @@ _IOS_BUILD_SH = (
 # whole preamble is a no-op and xcodebuild uses the interactive login keychain.
 # NOTE: _fill() does literal-token replace (not str.format), so shell `${VAR}` here
 # is safe — only the exact `{scheme}`/`{configuration}` placeholders are substituted.
+# Quit an app on a device (the end of a HITL run). devicectl terminates by pid
+# only, so find the app's install location and kill the processes running from it.
+# An app that is installed but not running, or not installed, is already "quit".
+# (_fill substitutes {placeholders} in every argv token, so the script avoids them.)
+_DEVICE_TERMINATE_PY = r"""
+import json, subprocess, sys, tempfile
+dev, app = sys.argv[1], sys.argv[2]
+
+def info(*what):
+    with tempfile.NamedTemporaryFile(suffix=".json") as f:
+        subprocess.run(["xcrun", "devicectl", "device", "info", *what, "--device", dev,
+                        "-q", "-j", f.name], check=True, stdout=subprocess.DEVNULL)
+        return json.load(open(f.name))["result"]
+
+apps = info("apps", "--bundle-id", app).get("apps", [])
+if not apps:
+    print(f"[device-terminate] {app} is not installed")
+    sys.exit(0)
+root = apps[0]["url"].rstrip("/") + "/"
+pids = [p["processIdentifier"] for p in info("processes").get("runningProcesses", [])
+        if p.get("executable", "").startswith(root)]
+for pid in pids:
+    subprocess.run(["xcrun", "devicectl", "device", "process", "terminate", "--device", dev,
+                    "--pid", str(pid), "-q"], check=True)
+print(f"[device-terminate] {app}: quit {len(pids)} process(es)")
+"""
+
 _DEVICE_BUILD_SH = (
     "set -e; "
     'if [ -n "$HITL_SIGN_KEYCHAIN" ] && [ -n "$HITL_SIGN_KEYCHAIN_PASS" ]; then '
@@ -624,6 +651,14 @@ def _tasks() -> dict:
             ],
             "cwd": ".",
             "desc": "launch {bundle} on {target} over USB/Wi-Fi (devicectl; no console)",
+        },
+        "device-terminate": {
+            # The end of a HITL run: quit the app so it lets go of the device under
+            # test (a player serves ONE wss session, so a leftover app blocks the
+            # next run's phone).
+            "argv": ["python3", "-c", _DEVICE_TERMINATE_PY, "{target}", "{bundle}"],
+            "cwd": ".",
+            "desc": "quit {bundle} on {target} (devicectl), if it is running",
         },
         # --- TestFlight distribution (tf-*): archive → export .ipa → upload. --- #
         "tf-build-number": {

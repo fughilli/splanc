@@ -6,6 +6,7 @@ CI/in-container and pins the adb/simctl/devicectl invocations each station will 
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -246,6 +247,44 @@ class CommandPlanTests(unittest.TestCase):
         self.assertIn("server_url=", run)
         self.assertNotIn("url%3D&", run)
         self.assertIn("ble%3Dreal", run)  # url-encoded &ble=real inside server_url
+
+    def test_ios_device_close_quits_the_app_then_sleeps(self) -> None:
+        t = IosDeviceTarget(udid="00008110-DEADBEEF")
+        quit_app, sleep = t.close_plan()
+        run = " ".join(quit_app)
+        self.assertIn("task=device-terminate", run)
+        self.assertIn("target=00008110-DEADBEEF", run)
+        self.assertIn("bundle=dev.splanc.app", run)
+        self.assertEqual(sleep, ["idevicediagnostics", "-u", "00008110-DEADBEEF", "sleep"])
+
+    def test_android_close_closes_the_app_tab_before_sleeping(self) -> None:
+        t = AndroidDeviceTarget()
+        calls: list[str] = []
+        with (
+            patch.object(t, "_close_previous_driver_tabs", side_effect=lambda: calls.append("tabs")),
+            patch("phone_target._adb_prefix", return_value=["adb"]),
+            patch(
+                "phone_target.subprocess.run",
+                side_effect=lambda argv, **kw: calls.append(" ".join(argv)),
+            ),
+        ):
+            asyncio.run(t.close())
+        self.assertEqual(calls[0], "tabs")
+        self.assertEqual(calls[-1], "adb shell input keyevent KEYCODE_SLEEP")
+
+    def test_android_close_still_sleeps_when_chrome_is_unreachable(self) -> None:
+        t = AndroidDeviceTarget()
+        ran: list[str] = []
+        with (
+            patch.object(t, "_close_previous_driver_tabs", side_effect=OSError("no chrome")),
+            patch("phone_target._adb_prefix", return_value=["adb"]),
+            patch(
+                "phone_target.subprocess.run",
+                side_effect=lambda argv, **kw: ran.append(" ".join(argv)),
+            ),
+        ):
+            asyncio.run(t.close())
+        self.assertEqual(ran[-1], "adb shell input keyevent KEYCODE_SLEEP")
 
     def test_ios_device_dials_station_ip_when_set(self) -> None:
         os.environ["HITL_STATION_IP"] = "100.64.0.9"
