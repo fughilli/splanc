@@ -1009,7 +1009,7 @@ that design (its code is still compiled out behind the `open_mode` feature).
   are still refused. Each member admits at most one proof-less device per 250 ms (each admission
   is an ECDH on its receive path); a throttled joiner gets in on its next request (every 2 s).
 - **Discovery.** A device in **no mesh** (never provisioned, or after a reboot following a leave)
-  turns its mesh on at boot only to listen (when the heap can spare the block with 48 KB left;
+  turns its mesh on at boot only to listen (when the mesh block fits and 16 KB of heap stays free besides, as for a member;
   console `MESH DISCOVER on|off`). The beacon flag is the advert's mode field: only `Open`
   adverts (at a key epoch, 1..=254) attract it, so closed and locked meshes never do. The
   **first** open mesh heard wins: the device takes its mesh id and channel from the advert and
