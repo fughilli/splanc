@@ -31,6 +31,7 @@ rust_library(
         "src/server.rs",
         "src/session.rs",
         "src/spi_retry.rs",
+        "src/state_file.rs",
         "src/wire.rs",
     ],
     # The cube layout the voxel cube runs (artnet_cube.rs tests read it).
@@ -221,6 +222,26 @@ rust_test(
         "@player_crates//:tokio",
         "@player_crates//:tokio-rustls",
         "@player_crates//:tokio-tungstenite",
+    ],
+)
+
+# The firmware engine resumes its show after a restart (firmware_fx.rs
+# FxEngine::restore): each boot is this test re-run as a child process over one
+# state directory (ffi.rs state is process-global): the effect, committed vs.
+# uncommitted uniforms, keypoints, the seeded vs. the app's map, corrupt files.
+rust_test(
+    name = "firmware_fx_resume_test",
+    size = "medium",
+    srcs = ["tests/firmware_fx_resume.rs"],
+    crate_root = "tests/firmware_fx_resume.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":firmware_fx",
+        ":player_rs",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
     ],
 )
 

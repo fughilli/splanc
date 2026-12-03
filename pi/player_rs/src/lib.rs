@@ -18,6 +18,7 @@ pub mod http;
 pub mod ota;
 pub mod output;
 pub mod spi_retry;
+pub mod state_file;
 pub mod render;
 pub mod schedule;
 pub mod server;

@@ -36,7 +36,7 @@ bazel-bin/pi/player_rs/player_host --output ddp://wled-desk.local --leds 300 --n
 | `--fps F`                 | The output frame rate. Default 40.                                                                                                                                                                                           |
 | `--name NAME`             | The device name the app shows. Default "Splanc Host".                                                                                                                                                                        |
 | `--serve-port P`          | The WSS port. Default 8443. Use a different port for each process.                                                                                                                                                           |
-| `--state-dir DIR`         | Where the map and effect are saved (`""` keeps them in memory only). Default `~/Library/Application Support/Splanc/player_host/<port>` on macOS, `~/.local/state/splanc/player_host/<port>` on Linux.                        |
+| `--state-dir DIR`         | Where the map, effect and committed uniforms are saved (`""`: memory only). Default `~/Library/Application Support/Splanc/player_host/<port>` on macOS, `~/.local/state/splanc/player_host/<port>` on Linux.                 |
 | `--start N`               | Show an N-LED mapping pattern at startup without the app, to check wiring.                                                                                                                                                   |
 | `--output-latency-ms MS`  | Render effects MS milliseconds ahead of the shared time base, to cancel the network and controller latency to the LEDs. Default 0. See [Shared time and output latency](#shared-time-and-output-latency).                    |
 | `--engine host\|firmware` | The effects layer. `host` (`fx.rs`) is the default. `firmware` runs the device's own effects layer; it is the default with `--artnet-layout`. See [Voxel cubes over Art-Net](#voxel-cubes-over-art-net-the-firmware-engine). |
@@ -92,8 +92,11 @@ applied on top of that.
    camera, and solve. The player shows the mapping patterns over DDP or Art-Net
    and reports back which frame it showed, as the devices do. Effects need the
    solved map on the player, so make sure the app uploads it.
-4. Push effects from the Effects tab. The map and the active effect are saved to
-   the state directory and come back after a restart.
+4. Push effects from the Effects tab. The map, the active effect and its
+   committed uniforms are saved to the state directory (`map.pb`, `effect.pb`,
+   `fx_sel.pb`, with the same rules as the firmware engine; see
+   [Resume after a restart](#resume-after-a-restart)) and come back after a
+   restart.
 
 ## Shared time and output latency
 
@@ -263,9 +266,37 @@ Its defaults follow the device: WSS on port 443 (`--serve-port` to change), the
 name `splanc-player`, and an `_splanc._tcp` mDNS advert through `dns-sd` on
 macOS. Its TLS identity (key, certificate and device id) persists in
 `--state-dir`, default `~/.splanc-player`, so the app's trust survives
-restarts. Effects and the map are not persisted: the app or agent redeploys
-the effect after a restart. Every 5 s it logs the frame rate and the render
-and send times.
+restarts. Every 5 s it logs the frame rate and the render and send times.
+
+### Resume after a restart
+
+Like a fixture after a power cycle, the player comes back showing the effect it
+was running. It keeps what the device keeps in littlefs, under
+`<state-dir>/fx`, and replays it before the first frame renders, so there is
+no dark gap and no flash of a default:
+
+| What                              | Saved when                                                                                       | File                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------- |
+| The deck-A effect                 | an effect is deployed onto deck A (this clears the saved uniforms of the old one)                | `fx.pb`             |
+| Its selection and uniforms        | the latest `set_effect`, or `set_uniforms` unless `commit: false`, once controls are quiet 1.5 s | `fx_sel.pb`         |
+| A committed keypoint blend        | its target, as uniforms, through the same 1.5 s save                                             | `fx_sel.pb`         |
+| Keypoints                         | saved or deleted                                                                                 | `kp_<effect>.<n>`   |
+| The map and topology the app sent | accepted (a new map clears the topology)                                                         | `map.pb`, `topo.pb` |
+| The fixture pose                  | set, unless `commit: false`                                                                      | `pose.pb`           |
+| Colour correction                 | committed                                                                                        | `cc.pb`             |
+
+As on the device, the output brightness, uncommitted (live-preview) uniforms,
+deck B, the crossfade and the shared time base are not kept: a restart comes
+back at full brightness with the last committed look. Effect time restarts at 0.
+
+The voxel map seeded from `--artnet-layout` is never saved. A map the app sends
+replaces it and is saved with the layout's map id; after a restart it is used
+only while the layout is the same. Change the layout file and the layout's map
+wins, and the stale app map is dropped.
+
+Every file is written to a temp file, fsync'd and renamed, and carries a
+checksum. A corrupt or unreadable file is logged and skipped, and the player
+still starts. `--state-dir ""` keeps everything in memory only.
 
 ## Virtual LED wall: map a screen from the phone app
 

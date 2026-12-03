@@ -19,7 +19,9 @@
 //!   --fps F           output frame rate (default 40).
 //!   --name NAME       the device name the app shows (default "Splanc Host").
 //!   --serve-port P    WSS port (default 8443).
-//!   --state-dir DIR   where the map + effect persist ("" = memory only).
+//!   --state-dir DIR   where the fixture's state persists ("" = memory only): the
+//!                     map, the effect and its committed uniforms, so a restart
+//!                     or reboot resumes the show (see "Resume" below).
 //!   --start N         self-drive an N-LED mapping pattern at boot (bring-up).
 //!   --output-latency-ms MS
 //!                     render ahead of the shared time base by MS (the network +
@@ -52,6 +54,15 @@
 //! With `--engine firmware` the defaults follow the device: port 443, name
 //! "splanc-player", and a persisted TLS identity (cert + device id) in
 //! `--state-dir`, default `~/.splanc-player`, so the app's trust survives restarts.
+//!
+//! Resume: like a fixture after a power cycle, the player comes back showing the
+//! effect it was running, with its committed uniforms, restored before the first
+//! frame renders. The firmware engine keeps what the device keeps in littlefs
+//! (firmware_fx.rs `FxEngine::restore`, in `<state-dir>/fx`); the host engine its
+//! map, effect and committed uniforms (fx.rs `HostFx::restore`). Neither keeps
+//! the output brightness or uncommitted (live-preview) uniforms, as the device
+//! doesn't. Files are written temp + fsync + rename and checksummed; a corrupt
+//! one is logged and skipped.
 
 use ledmapper_player::{color_order_index, Player};
 use ledmapper_player_rs::artnet_cube::{ArtNetCubeOutput, Layout};
@@ -440,6 +451,17 @@ fn run_firmware(
         let id = l.map_id(pitch_m);
         fx.seed_map(&id, &l.positions(pitch_m))?;
         eprintln!("player_host: seeded map {id}: {} LEDs, {pitch_m} m pitch", l.led_count());
+    }
+    // Resume the show (the effect, its committed uniforms, an app-submitted map,
+    // keypoints ...) before the render loop starts, so the first frame out is the
+    // effect: no dark blip, no default.
+    match &state_dir {
+        Some(d) => {
+            let dir = d.join("fx");
+            eprintln!("player_host: effect state in {}", dir.display());
+            fx.restore(dir);
+        }
+        None => eprintln!("player_host: no state dir; the effect is memory-only (a restart comes up dark)"),
     }
     if start_leds > 0 {
         let frame = session::start_mapping_frame(start_leds, 1000.0 / fps, 1.0).ok_or("start_mapping encodes")?;
