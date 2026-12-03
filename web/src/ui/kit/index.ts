@@ -9,7 +9,7 @@ import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
 import { wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
-import { DESKTOP_QUERY, mountDetails } from "./details";
+import { WIDE_NAV_QUERY, mountDetails } from "./details";
 
 export { icon, installIconSprite, type IconName } from "./icons";
 
@@ -391,7 +391,7 @@ let sheetTitleId = 0;
 
 /** Present a sheet, or place contextual content in the desktop details column. */
 export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "details" } = {}): SheetHandle {
-  const host = opts.desktop === "details" && window.matchMedia(DESKTOP_QUERY).matches &&
+  const host = opts.desktop === "details" && window.matchMedia(WIDE_NAV_QUERY).matches &&
     !document.querySelector(".k-sheet-layer:not(.k-sheet-layer--closing)")
     ? document.querySelector<HTMLElement>(".shell--desktop-nav .desktop-details-selection")
     : null;

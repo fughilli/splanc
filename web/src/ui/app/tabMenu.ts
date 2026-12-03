@@ -1,7 +1,5 @@
 /**
- * Per-tab actions for the compact app menu and the desktop shell. The tab
- * can put an action in the desktop sidebar. Other actions use the details
- * column.
+ * Per-tab actions for the app drawer and details column.
  *
  * A screen sets its items in `onMount` and clears them (`setTabMenuItems([])`)
  * in `onUnmount`, so leaving the tab drops them.
@@ -13,7 +11,6 @@ export interface TabMenuItem {
   icon: IconName;
   label: string;
   onClick: () => void;
-  desktop?: "sidebar";
 }
 
 let current: TabMenuItem[] = [];

@@ -1,5 +1,4 @@
 export const WIDE_NAV_QUERY = "(min-width: 600px)";
-export const DESKTOP_QUERY = "(min-width: 960px)";
 
 const selections = new WeakMap<HTMLElement, (restoreFocus: boolean) => void>();
 

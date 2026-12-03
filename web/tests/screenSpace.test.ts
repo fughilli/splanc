@@ -38,7 +38,7 @@ import { Shell } from "../src/ui/app/shell";
 import { setTabMenuItems } from "../src/ui/app/tabMenu";
 import { MapDetailScreen } from "../src/ui/screens/mapDetail";
 import { Sheet } from "../src/ui/kit";
-import { DESKTOP_QUERY, WIDE_NAV_QUERY } from "../src/ui/kit/details";
+import { WIDE_NAV_QUERY } from "../src/ui/kit/details";
 
 const dom = installFakeDom();
 const router = { navigate: () => undefined, path: () => "/", back: () => undefined } as unknown as Router;
@@ -656,7 +656,8 @@ test("desktop navigation marks the current section and remembers the collapsed r
     const shell = new Shell();
     const rail = shell.root.querySelector<HTMLElement>(".desktop-rail")!;
     const toggle = rail.querySelector<HTMLButtonElement>(".desktop-rail-toggle")!;
-    assert.ok(toggle.querySelector("img"), "the brand mark is part of the rail toggle");
+    assert.ok(rail.querySelector(".desktop-rail-header .appbar-menu-brand img"));
+    assert.equal(toggle.querySelector("img"), null, "the brand is outside the toggle hit area");
     const current = () => rail.querySelector("a[aria-current=page]")?.getAttribute("href");
     location.hash = "#/map/example/topology";
     shell.setChrome({ title: "Topology", view: "subpage" });
@@ -682,32 +683,29 @@ test("desktop navigation marks the current section and remembers the collapsed r
   }
 });
 
-test("Effects actions use the desktop sidebar and the compact app menu", () => {
+test("sidebar navigation stays in place as the current library changes", () => {
   const shell = new Shell();
   const root = asFake(shell.root);
-  const labels = (selector: string) => root.querySelectorAll(selector).map((button) => textOf(button));
-  let selected = false;
+  const links = root.querySelectorAll(".desktop-rail .desktop-nav-link");
+  const showMode = root.querySelector('.desktop-rail a[href="#/show"]');
   try {
+    shell.setChrome({ title: "Effects", view: "tab", activeTab: "effects", search: document.createElement("input") });
+    assert.ok(root.querySelectorAll(".appbar-menu-items button").some((button) => textOf(button) === "Show mode"));
+    assert.ok(showMode);
+    shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps", search: document.createElement("input") });
     setTabMenuItems([
-      { icon: "effect-to-device", label: "Show mode", onClick() { selected = true; }, desktop: "sidebar" },
-      { icon: "sparkles", label: "Set up AI", onClick() {}, desktop: "sidebar" },
+      { icon: "upload", label: "Import…", onClick() {} },
     ]);
-    assert.deepEqual(labels(".desktop-nav-actions button"), ["Show mode", "Set up AI"]);
-    assert.deepEqual(root.querySelector(".desktop-nav-secondary")!.children.slice(-3).map((el) =>
-      el.tagName === "A" ? textOf(el) : el.className
-    ), ["Acid mode", "desktop-nav-actions", "desktop-nav-install"]);
-    assert.deepEqual(labels(".appbar-menu-items button").slice(-2), ["Show mode", "Set up AI"]);
-    assert.equal(root.querySelector(".desktop-details-actions")!.childElementCount, 0);
-    root.querySelector(".desktop-nav-actions button")!.click();
-    assert.equal(selected, true);
-    setTabMenuItems([]);
-    assert.deepEqual(labels(".desktop-nav-actions button"), []);
+    assert.deepEqual(root.querySelectorAll(".desktop-rail .desktop-nav-link"), links);
+    assert.equal(textOf(root.querySelector(".desktop-details-actions button")!), "Import…");
+    assert.equal(root.querySelector(".desktop-nav-secondary")!.children.at(-1)!.className, "desktop-nav-install");
   } finally {
     setTabMenuItems([]);
   }
 });
 
-test("Library creation uses the rail and device connection uses the details column", () => {
+test("Tab add actions share one button at the top of the details column", () => {
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
   const shell = new Shell();
   const root = asFake(shell.root);
   const desktop = root.querySelector(".desktop-add")!;
@@ -720,7 +718,8 @@ test("Library creation uses the rail and device connection uses the details colu
     search: document.createElement("input"),
     add: { label: "New effect", run: () => { newEffects++; } },
   });
-  assert.equal(root.querySelector(".desktop-rail-action > .desktop-add"), desktop);
+  assert.equal(root.querySelector(".desktop-details-body")!.children[0], desktop);
+  assert.equal(root.querySelector(".desktop-rail .desktop-add"), null);
   assert.equal(desktop.getAttribute("aria-label"), "New effect");
   desktop.click();
   mobile.click();
@@ -733,7 +732,7 @@ test("Library creation uses the rail and device connection uses the details colu
     search: document.createElement("input"),
     add: { label: "New map", run: () => undefined },
   });
-  assert.equal(root.querySelector(".desktop-rail-action > .desktop-add"), desktop);
+  assert.equal(root.querySelector(".desktop-details-body > .desktop-add"), desktop);
   assert.equal(desktop.getAttribute("aria-label"), "New map");
 
   shell.setChrome({
@@ -741,16 +740,18 @@ test("Library creation uses the rail and device connection uses the details colu
     view: "tab",
     activeTab: "device",
     search: document.createElement("input"),
-    add: { label: "Connect a fixture", run: () => undefined, desktop: "details" },
+    add: { label: "Connect a fixture", run: () => undefined },
   });
-  assert.equal(root.querySelector(".desktop-rail-action > .desktop-add"), desktop);
-  const connectInDetails = root.querySelector(".desktop-details > .desktop-details-home .desktop-details-primary")!;
-  assert.equal(connectInDetails.hidden, false);
-  assert.equal(connectInDetails.getAttribute("aria-label"), desktop.getAttribute("aria-label"));
+  assert.equal(root.querySelector(".desktop-details-body > .desktop-add"), desktop);
+  assert.equal(desktop.hidden, false);
+  assert.equal(desktop.getAttribute("aria-label"), "Connect a fixture");
+  shell.setChrome({ title: "Settings", view: "subpage" });
+  assert.equal(desktop.hidden, true);
+  viewport(1280);
 });
 
 test("desktop selections replace the previous panel and close on navigation", () => {
-  dom.window.mediaMatcher = (query) => query === DESKTOP_QUERY;
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
   const shell = new Shell();
   const root = asFake(shell.root);
   shell.setChrome({ title: "Effects", view: "tab", activeTab: "effects", search: document.createElement("input") });
@@ -774,7 +775,7 @@ test("desktop selections replace the previous panel and close on navigation", ()
 });
 
 test("desktop destinations can omit the header and nested flows link back to their section", () => {
-  dom.window.mediaMatcher = (query) => query === DESKTOP_QUERY || query === WIDE_NAV_QUERY;
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
   const initialHash = location.hash;
   try {
     const shell = new Shell();
@@ -806,22 +807,19 @@ test("desktop destinations can omit the header and nested flows link back to the
   }
 });
 
-test("tablet navigation keeps tab actions available when there is no details column", () => {
-  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
-  const shell = new Shell();
-  const root = asFake(shell.root);
-  let imported = false;
+test("the narrow sidebar starts collapsed and honors an explicit expansion", () => {
+  const key = "splanc.desktop-nav.collapsed";
+  localStorage.removeItem(key);
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY || query === "(width < 720px)";
   try {
-    setTabMenuItems([
-      { label: "Import…", icon: "upload", onClick: () => { imported = true; } },
-    ]);
-    const action = root.querySelector(".desktop-nav-actions button")!;
-    assert.equal(textOf(action), "Import…");
-    assert.equal(root.querySelector(".desktop-details-actions")!.childElementCount, 0);
-    action.click();
-    assert.equal(imported, true);
+    const shell = new Shell();
+    const toggle = shell.root.querySelector<HTMLButtonElement>(".desktop-rail-toggle")!;
+    assert.equal(toggle.getAttribute("aria-label"), "Expand navigation");
+    toggle.click();
+    assert.equal(toggle.getAttribute("aria-label"), "Collapse navigation");
+    assert.equal(new Shell().root.classList.contains("shell--rail-collapsed"), false);
   } finally {
-    setTabMenuItems([]);
+    localStorage.removeItem(key);
     viewport(1280);
   }
 });
