@@ -558,10 +558,12 @@ test("subpages and immersive screens hide the dock while the main tabs restore i
   shell.setChrome({ title: "Edit effect", view: "immersive" });
   assert.equal(dock.hidden, true);
   assert.ok(shell.root.classList.contains("shell--overlay"));
-  shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps" });
+  const search = document.createElement("input");
+  shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps", search });
   assert.equal(dock.hidden, false);
   assert.equal(back.hidden, true);
   assert.equal(menu.hidden, false);
+  assert.equal(shell.root.querySelector(".app-bar input"), search);
   assert.ok(dock.querySelector('.tab[data-tab="maps"][aria-current="page"]'));
   assert.ok(!shell.root.classList.contains("shell--overlay"));
 });

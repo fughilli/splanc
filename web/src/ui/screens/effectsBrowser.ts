@@ -34,7 +34,7 @@ import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name";
 
-export function EffectsBrowserScreen(router: Router): Screen & { addAction: AddAction } {
+export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLElement; addAction: AddAction } {
   installEffectsHomeStyles();
   const el = document.createElement("div");
   el.className = "screen screen--effects-lib";
@@ -136,7 +136,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { addAction: AddA
     router.navigate(`/effects/edit/${id}`);
   }
 
-  el.append(toolbar.el, card, tagRow, listEl);
+  el.append(card, tagRow, listEl);
 
   let refreshVersion = 0;
   async function refresh(): Promise<void> {
@@ -376,6 +376,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { addAction: AddA
 
   return {
     el,
+    search: toolbar.el,
     addAction: { label: "New effect", run: () => void newEffect() },
     onMount: () => {
       setTabMenuItems(tabMenuItems);

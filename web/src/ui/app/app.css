@@ -106,18 +106,20 @@ body.is-locked {
   top: 0;
   z-index: 50;
   display: grid;
-  grid-template-columns: minmax(6rem, 1fr) minmax(0, 1.5fr) minmax(6rem, 1fr);
+  grid-template-columns: var(--app-bar-button-size) minmax(0, 1fr) var(--app-bar-button-size);
   align-items: center;
   gap: var(--sp-1);
-  padding: var(--app-bar-safe-top) var(--sp-4) var(--sp-1);
+  padding-block: var(--app-bar-safe-top) var(--sp-1);
+  padding-left: max(var(--sp-1), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--sp-1), env(safe-area-inset-right, 0px));
   background: var(--bg);
 }
 .app-bar-leading {
   display: flex;
-  align-self: start;
   align-items: center;
-  /* Align the hamburger strokes with the content edge without shrinking the button. */
-  margin-inline-start: -0.875rem;
+}
+.app-bar-center {
+  min-width: 0;
 }
 .app-bar-title {
   min-width: 0;
@@ -127,6 +129,14 @@ body.is-locked {
   line-height: 1.2;
   text-align: center;
   overflow-wrap: anywhere;
+}
+.app-bar--search .app-bar-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .app-bar .k-iconbtn {
   flex: 0 0 var(--app-bar-button-size);
@@ -139,19 +149,32 @@ body.is-locked {
 .app-bar .k-iconbtn[hidden] {
   display: none;
 }
-.app-bar .k-pill {
-  justify-self: end;
-  min-width: 0;
-  max-width: 100%;
-  padding-inline: var(--sp-2);
-  text-align: start;
+.app-bar .app-bar-menu-toggle svg {
+  width: 20px;
+  height: 20px;
 }
-.app-bar .k-pill-dot {
-  flex-shrink: 0;
+.app-bar-status.k-pill {
+  display: grid;
+  place-items: center;
+  width: var(--app-bar-button-size);
+  height: var(--app-bar-button-size);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  touch-action: manipulation;
 }
-.app-bar .k-pill span:last-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.app-bar-status.k-pill .k-pill-dot {
+  width: 12px;
+  height: 12px;
+}
+.app-bar-status span:last-child {
+  display: none;
+}
+.device-sheet-status {
+  margin: 0 0 var(--sp-3);
+  color: var(--text-dim);
+  font-size: var(--f-caption);
 }
 
 /* --- main navigation --- */
@@ -285,6 +308,10 @@ body.is-locked {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .shell-outlet {
+    /* The global 1ms transition must not animate the dock's scroll clearance. */
+    transition-property: none;
+  }
   .screen {
     animation: none;
   }
@@ -375,44 +402,40 @@ body.is-locked {
 
 /* --- map browser --- */
 .library-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  background: var(--bg);
-  margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-1);
-  padding: var(--sp-1) var(--sp-4) var(--sp-2);
+  max-width: 36rem;
+  margin-inline: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
 }
-.maps-search {
+.library-toolbar:has(input:focus) {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.library-search-field {
   display: flex;
   flex: 1;
   min-width: 0;
   align-items: center;
   gap: var(--sp-2);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding-inline: var(--sp-3);
+  padding-inline: var(--sp-3) var(--sp-1);
 }
-.maps-search:focus-within {
-  border-color: var(--accent);
-  outline: 1px solid var(--accent);
-}
-.maps-search svg {
-  width: 20px;
-  height: 20px;
+.library-search-field svg {
+  width: 17px;
+  height: 17px;
   fill: none;
   stroke: var(--text-dim);
   stroke-width: 1.5;
   flex-shrink: 0;
 }
-.maps-search input {
+.library-search-field input {
   flex: 1;
   width: 100%;
   min-width: 0;
   min-height: 2.75rem;
+  padding: 0;
   background: transparent;
   border: 0;
   color: var(--text);
@@ -420,28 +443,41 @@ body.is-locked {
   font-size: max(16px, 1rem);
   font-weight: 400;
 }
-.maps-search input:focus {
+.library-search-field input:focus {
   outline: none;
 }
-.maps-search input::placeholder {
+.library-search-field input::placeholder {
   color: var(--text-dim);
   opacity: 1;
+}
+.library-search-field input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+.library-search-field input:placeholder-shown::-webkit-search-cancel-button {
+  display: none;
 }
 .library-sort {
   position: relative;
   flex: 0 0 auto;
 }
+.library-sort::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--sp-3);
+  inset-inline-start: 0;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
 .library-sort-trigger {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--sp-1);
-  min-inline-size: 5.5rem;
-  min-height: calc(2.75rem + 2px);
-  padding-inline: var(--sp-3);
-  background: var(--surface-2);
-  color: var(--text);
-  border: 1px solid var(--border);
+  min-height: 2.75rem;
+  padding-inline: var(--sp-2) var(--sp-3);
+  background: transparent;
+  color: var(--text-dim);
+  border: 0;
   border-radius: 999px;
   font: inherit;
   font-size: var(--f-caption);
@@ -449,7 +485,7 @@ body.is-locked {
 }
 .library-sort-trigger:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .library-sort-trigger svg {
   width: 14px;
@@ -466,11 +502,11 @@ body.is-locked {
   inset-inline-end: 0;
   top: calc(100% + var(--sp-1));
   z-index: 3;
-  width: 9.5rem;
+  width: 7rem;
   padding: var(--sp-1);
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: calc(var(--r-card) + var(--sp-2));
+  border-radius: var(--r-card);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
   opacity: 0;
   transform: translateY(-4px) scale(0.97);
@@ -491,13 +527,13 @@ body.is-locked {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  min-height: 2.75rem;
+  min-height: 2.5rem;
   width: 100%;
   padding-inline: var(--sp-2);
   background: transparent;
   color: var(--text);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--r-ctrl);
   font: inherit;
   font-size: var(--f-caption);
   text-align: start;
@@ -515,6 +551,15 @@ body.is-locked {
 }
 .library-sort-menu[role="menu"] [aria-checked="true"] svg {
   visibility: inherit;
+}
+@media (max-width: 360px) {
+  .library-search-field {
+    gap: var(--sp-1);
+    padding-inline-start: var(--sp-2);
+  }
+  .library-sort-trigger {
+    padding-inline-end: var(--sp-2);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .library-sort-menu {

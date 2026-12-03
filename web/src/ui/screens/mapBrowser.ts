@@ -24,7 +24,7 @@ import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name" | "leds";
 
-export function MapBrowserScreen(router: Router): Screen & { addAction: AddAction } {
+export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement; addAction: AddAction } {
   const el = document.createElement("div");
   el.className = "screen screen--maps";
 
@@ -32,7 +32,7 @@ export function MapBrowserScreen(router: Router): Screen & { addAction: AddActio
   let activeTags: string[] = [];
   let sort: Sort = "updated";
 
-  // Library import / export-all live in the app-bar ⋯ menu (below the divider,
+  // Library import / export-all live in the app drawer (below the divider,
   // as tab-context actions); registered on mount, cleared on unmount.
   const tabMenuItems = [
     { icon: "upload" as const, label: "Import…", onClick: () => void importFromFile() },
@@ -212,7 +212,7 @@ export function MapBrowserScreen(router: Router): Screen & { addAction: AddActio
   overview.className = "library-overview";
   overview.append(deviceCard.el);
   if (bridgeNote) overview.append(bridgeNote);
-  el.append(toolbar.el, overview, tagRow, listEl);
+  el.append(overview, tagRow, listEl);
 
   let refreshVersion = 0;
   async function refresh(): Promise<void> {
@@ -392,6 +392,7 @@ export function MapBrowserScreen(router: Router): Screen & { addAction: AddActio
 
   return {
     el,
+    search: toolbar.el,
     addAction: { label: "New map", run: startNewMap },
     onMount: () => {
       setTabMenuItems(tabMenuItems);

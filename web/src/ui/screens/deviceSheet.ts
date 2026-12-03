@@ -1,6 +1,6 @@
 /**
  * Device sheet (design doc §6.2 / §7.4) — a bottom sheet reachable everywhere
- * (the app-bar pill and the Device tab both open it). Lists known devices by
+ * from the app-bar status dot. Lists known devices by
  * their display name, shows reachability (probed over the wss the app already
  * uses — a device answers `welcome` with its MAC + name), and lets the user
  * connect, re-discover over Bluetooth when unreachable, rename, and forget.
@@ -81,24 +81,38 @@ const CONN_ANIM_MS = 1200;
 
 export function openDeviceSheet(): void {
   if (openHandle) return; // already open — don't stack
+  const status = document.createElement("p");
+  status.className = "device-sheet-status";
+  status.setAttribute("role", "status");
+  const syncStatus = (): void => {
+    const text = appState.status.text;
+    const label = `Connection: ${text}`;
+    if (status.textContent !== label) status.textContent = label;
+  };
+  syncStatus();
+  const stopStatus = appState.subscribe(syncStatus);
   const sheet = Sheet("Devices", {
     onClose: () => {
+      stopStatus();
       list.dispose();
       openHandle = null;
     },
   });
   openHandle = sheet;
-  const list = mountDeviceList(sheet.body, sheet.close);
+  const rows = document.createElement("div");
+  sheet.body.append(status, rows);
+  const list = mountDeviceList(rows, sheet.close);
 }
 
-export function DeviceBrowserScreen(): Screen {
+export function DeviceBrowserScreen(): Screen & { search: HTMLElement } {
   const el = document.createElement("div");
   el.className = "screen screen--devices-lib";
   const results = document.createElement("div");
   let list: DeviceListHandle | undefined;
-  el.append(librarySearchBar("Search devices", "Name or address", (query) => list?.search(query)), results);
+  el.appendChild(results);
   return {
     el,
+    search: librarySearchBar("Search devices", (query) => list?.search(query)),
     onMount: () => {
       list = mountDeviceList(results);
       setTabMenuItems([{ label: "Flash a new device", icon: "chip", onClick: openFlashEntry }]);

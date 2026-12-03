@@ -152,7 +152,7 @@ async function main(): Promise<void> {
 
   const effectsHome = () => {
     const screen = EffectsBrowserScreen(router);
-    shell.setChrome({ title: "Effects", view: "tab", activeTab: "effects", add: screen.addAction });
+    shell.setChrome({ title: "Effects", view: "tab", activeTab: "effects", search: screen.search, add: screen.addAction });
     return screen;
   };
 
@@ -163,7 +163,7 @@ async function main(): Promise<void> {
     })
     .add("/maps", () => {
       const screen = MapBrowserScreen(router);
-      shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps", add: screen.addAction });
+      shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps", search: screen.search, add: screen.addAction });
       return screen;
     })
     .add("/map/:id", (m) => {
@@ -181,13 +181,15 @@ async function main(): Promise<void> {
     })
     .add("/effects", effectsHome)
     .add("/devices", () => {
+      const screen = DeviceBrowserScreen();
       shell.setChrome({
         title: "Devices",
         view: "tab",
         activeTab: "device",
+        search: screen.search,
         add: { label: "Connect a fixture", run: () => openConnectPicker() },
       });
-      return DeviceBrowserScreen();
+      return screen;
     })
     .add("/show", () => {
       // Live performance workspace (FUG-110): cue two decks + crossfade.

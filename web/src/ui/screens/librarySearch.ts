@@ -1,17 +1,17 @@
 import { icon } from "../kit";
 
-export function librarySearchBar(label: string, placeholder: string, onSearch: (query: string) => void): HTMLElement {
+export function librarySearchBar(label: string, onSearch: (query: string) => void): HTMLElement {
   const bar = document.createElement("div");
   bar.className = "library-toolbar";
   bar.setAttribute("role", "search");
 
   const field = document.createElement("label");
-  field.className = "maps-search";
+  field.className = "library-search-field";
   const glyph = icon("search");
   glyph.setAttribute("aria-hidden", "true");
   const input = document.createElement("input");
   input.type = "search";
-  input.placeholder = placeholder;
+  input.placeholder = label;
   input.setAttribute("aria-label", label);
   input.enterKeyHint = "search";
   input.autocomplete = "off";
@@ -22,7 +22,7 @@ export function librarySearchBar(label: string, placeholder: string, onSearch: (
     onSearch(query);
     // A query starts at the first match. Focusing the field or resizing the
     // viewport leaves the user's scroll position alone.
-    const outlet = bar.closest(".shell-outlet");
+    const outlet = bar.closest(".shell")?.querySelector(".shell-outlet");
     if (outlet) outlet.scrollTop = 0;
   };
   input.addEventListener("input", (event) => {
@@ -40,7 +40,7 @@ export function librarySearch<Sort extends string>(opts: {
   onSearch: (query: string) => void;
   onSort: (sort: Sort) => void;
 }): { el: HTMLElement; closeSort: () => void } {
-  const bar = librarySearchBar(opts.label, "Name or #tag", opts.onSearch);
+  const bar = librarySearchBar(opts.label, opts.onSearch);
   const sortControl = document.createElement("div");
   sortControl.className = "library-sort";
   const trigger = document.createElement("button");

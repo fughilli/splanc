@@ -33,7 +33,7 @@ export interface AddAction {
 }
 
 type Chrome = { title: string } & (
-  | { view: "tab"; activeTab: TabId; add?: AddAction }
+  | { view: "tab"; activeTab: TabId; search: HTMLElement; add?: AddAction }
   | { view: "subpage"; backTo?: string }
   | { view: "standalone" | "immersive" }
 );
@@ -42,6 +42,7 @@ export class Shell {
   readonly root: HTMLElement;
   readonly outlet: HTMLElement;
   private page!: HTMLElement;
+  private appBarCenter!: HTMLElement;
   private titleEl!: HTMLElement;
   private backBtn!: HTMLButtonElement;
   private backTo: string | undefined;
@@ -96,10 +97,15 @@ export class Shell {
     this.titleEl = document.createElement("h1");
     this.titleEl.className = "app-bar-title";
     this.titleEl.textContent = "Splanc";
+    this.appBarCenter = document.createElement("div");
+    this.appBarCenter.className = "app-bar-center";
+    this.appBarCenter.appendChild(this.titleEl);
     this.pill = StatusPill(() => {
       this.closeMenu();
       openDeviceSheet();
     });
+    this.pill.el.classList.add("app-bar-status");
+    this.pill.el.setAttribute("aria-haspopup", "dialog");
     this.menuLayer = document.createElement("div");
     this.menuLayer.className = "appbar-menu-layer";
     this.menu = document.createElement("div");
@@ -121,7 +127,7 @@ export class Shell {
     this.menu.append(brand, this.menuItems);
     this.menuLayer.appendChild(this.menu);
     leading.append(this.menuTrigger, this.backBtn);
-    this.appBar.append(leading, this.titleEl, this.pill.el);
+    this.appBar.append(leading, this.appBarCenter, this.pill.el);
     this.rebuildMenu();
     onInstallChange(() => this.rebuildMenu());
     // Screens register/clear their tab-specific items; reflect them live.
@@ -206,7 +212,7 @@ export class Shell {
     this.updateMenuTrigger();
     this.menu.inert = false;
     this.outlet.inert = this.bottomDock.inert = true;
-    this.titleEl.inert = this.pill.el.inert = true;
+    this.appBarCenter.inert = this.pill.el.inert = true;
     this.menuLayer.classList.add("appbar-menu-layer--open");
     this.menuTrigger.focus({ preventScroll: true });
     this.menu.scrollTop = 0;
@@ -220,7 +226,7 @@ export class Shell {
     if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
     this.menu.inert = true;
     this.outlet.inert = this.bottomDock.inert = false;
-    this.titleEl.inert = this.pill.el.inert = false;
+    this.appBarCenter.inert = this.pill.el.inert = false;
     this.menuLayer.classList.remove("appbar-menu-layer--open");
     document.removeEventListener("click", this.onDocClick);
     document.removeEventListener("keydown", this.onDocKeyDown);
@@ -297,17 +303,20 @@ export class Shell {
     this.closeMenu();
     const headerFocused = document.activeElement === this.backBtn || document.activeElement === this.menuTrigger;
     const subpage = opts.view === "subpage";
+    const tab = opts.view === "tab";
     this.titleEl.textContent = opts.title;
+    this.appBar.classList.toggle("app-bar--search", tab);
+    this.appBarCenter.replaceChildren(this.titleEl, ...(tab ? [opts.search] : []));
     this.backBtn.hidden = !subpage;
     this.menuTrigger.hidden = subpage;
     this.backTo = subpage ? opts.backTo : undefined;
-    this.bottomDock.hidden = opts.view !== "tab";
+    this.bottomDock.hidden = !tab;
     this.root.classList.toggle("shell--overlay", opts.view === "immersive");
-    this.addAction = opts.view === "tab" ? opts.add : undefined;
+    this.addAction = tab ? opts.add : undefined;
     this.addButton.hidden = !this.addAction;
     this.addButton.title = this.addAction?.label ?? "";
     this.addButton.setAttribute("aria-label", this.addButton.title);
-    this.syncTabs(opts.view === "tab" ? opts.activeTab : undefined);
+    this.syncTabs(tab ? opts.activeTab : undefined);
     if (headerFocused && opts.view !== "immersive") {
       (subpage ? this.backBtn : this.menuTrigger).focus({ preventScroll: true });
     }
@@ -335,5 +344,8 @@ export class Shell {
   private syncPill(): void {
     const s = appState.status;
     this.pill.set(s.state, s.text);
+    const label = `Connection: ${s.text}`;
+    this.pill.el.setAttribute("aria-label", label);
+    this.pill.el.title = label;
   }
 }
