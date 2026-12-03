@@ -5,7 +5,9 @@
  */
 
 import { Button, IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
-import { clearDetails, DESKTOP_QUERY, WIDE_NAV_QUERY } from "../kit/details";
+import { isAiConfigured } from "../../effects/ai/provider";
+import { clearDetails, WIDE_NAV_QUERY } from "../kit/details";
+import { openModelSetup } from "../screens/aiTierSheet";
 import { openConnectionSheet } from "../screens/deviceSheet";
 import { installMenuItem, onInstallChange } from "./pwa";
 import { appState } from "./state";
@@ -37,7 +39,9 @@ const APP_LINKS: AppLink[] = [
   { icon: "mic", label: "Acid mode", route: "/acid" },
 ];
 
+const SHOW_MODE: AppLink = { icon: "effect-to-device", label: "Show mode", route: "/show" };
 const RAIL_KEY = "splanc.desktop-nav.collapsed";
+const COMPACT_RAIL_QUERY = "(width < 720px)";
 
 function brand(): HTMLElement {
   const el = document.createElement("span");
@@ -54,7 +58,6 @@ function brand(): HTMLElement {
 function sectionRoute(hash: string): string {
   const [path = "", query] = hash.split("?");
   if (/^\/(map|device-map|room)(\/|$)/.test(path)) return "/maps";
-  if (path === "/show") return "/effects";
   if (path === "/about" && new URLSearchParams(query).get("tab") === "docs") return "/about?tab=docs";
   return path;
 }
@@ -62,7 +65,6 @@ function sectionRoute(hash: string): string {
 export interface AddAction {
   label: string;
   run: () => void;
-  desktop?: "details";
 }
 
 interface DesktopParent {
@@ -104,10 +106,9 @@ export class Shell {
   private rail!: HTMLElement;
   private railToggle!: HTMLButtonElement;
   private railLinks = new Map<string, HTMLAnchorElement>();
-  private railActions!: HTMLElement;
   private railInstall!: HTMLElement;
+  private aiSetup!: HTMLButtonElement;
   private desktopStatus!: PillHandle;
-  private desktopAction!: HTMLButtonElement;
   private details!: HTMLElement;
   private detailsTitle!: HTMLElement;
   private detailsAction!: HTMLButtonElement;
@@ -116,7 +117,9 @@ export class Shell {
   private detailsSelection!: HTMLElement;
   private detailsView: { el: HTMLElement; anchor: Comment } | undefined;
   private wideNav = window.matchMedia(WIDE_NAV_QUERY);
-  private desktop = window.matchMedia(DESKTOP_QUERY);
+  private compactRail = window.matchMedia(COMPACT_RAIL_QUERY);
+  private railPreference: boolean | undefined;
+  private activeTab: TabId | undefined;
   // Actions for the current tab, below the app-wide items.
   private tabItems: TabMenuItem[] = [];
 
@@ -142,13 +145,10 @@ export class Shell {
     this.wideNav.addEventListener("change", () => {
       this.closeMenu();
       this.syncBackLabel();
-      this.rebuildDesktopActions();
-    });
-    this.desktop.addEventListener("change", () => {
       clearDetails(this.detailsSelection);
       this.placeDetails();
-      this.rebuildDesktopActions();
     });
+    this.compactRail.addEventListener("change", () => this.syncRailCollapsed());
     appState.subscribe(() => this.syncPill());
     this.syncPill();
   }
@@ -205,7 +205,7 @@ export class Shell {
     subscribeTabMenu((items) => {
       this.tabItems = items;
       this.rebuildMenu();
-      this.rebuildDesktopActions();
+      this.rebuildDetailsActions();
     });
   }
 
@@ -221,8 +221,9 @@ export class Shell {
     header.append(this.detailsTitle);
     const body = document.createElement("div");
     body.className = "desktop-details-body";
-    this.detailsAction = this.createAddButton();
-    this.detailsAction.classList.add("desktop-details-primary");
+    this.detailsAction = Button({ label: "", icon: "plus", block: true, onClick: () => this.addAction?.run() });
+    this.detailsAction.classList.add("desktop-add");
+    this.detailsAction.hidden = true;
     this.detailsActions = document.createElement("div");
     this.detailsActions.className = "desktop-details-actions";
     this.detailsContent = document.createElement("div");
@@ -238,16 +239,9 @@ export class Shell {
     if (!this.detailsView) return;
     const { el, anchor } = this.detailsView;
     const focused = document.activeElement;
-    if (this.desktop.matches) this.detailsContent.append(el);
+    if (this.wideNav.matches) this.detailsContent.append(el);
     else anchor.parentNode?.insertBefore(el, anchor.nextSibling);
     if (focused instanceof HTMLElement && el.contains(focused)) focused.focus({ preventScroll: true });
-  }
-
-  private createAddButton(): HTMLButtonElement {
-    const button = Button({ label: "", icon: "plus", onClick: () => this.addAction?.run() });
-    button.classList.add("desktop-add");
-    button.hidden = true;
-    return button;
   }
 
   private buildRail(): void {
@@ -258,22 +252,17 @@ export class Shell {
     this.railToggle = IconButton("sidebar", {
       className: "desktop-rail-toggle",
       onClick: () => {
-        const collapsed = !this.root.classList.contains("shell--rail-collapsed");
-        this.setRailCollapsed(collapsed);
+        this.railPreference = !this.root.classList.contains("shell--rail-collapsed");
+        this.syncRailCollapsed();
         try {
-          localStorage.setItem(RAIL_KEY, String(collapsed));
+          localStorage.setItem(RAIL_KEY, String(this.railPreference));
         } catch { /* Storage can be unavailable in a private context. */ }
       },
     });
     this.railToggle.setAttribute("aria-controls", "desktop-nav");
     const railBrand = brand();
     railBrand.setAttribute("aria-hidden", "true");
-    this.railToggle.prepend(railBrand);
-    header.append(this.railToggle);
-    const railAction = document.createElement("div");
-    railAction.className = "desktop-rail-action";
-    this.desktopAction = this.createAddButton();
-    railAction.append(this.desktopAction);
+    header.append(railBrand, this.railToggle);
     const nav = document.createElement("nav");
     nav.id = "desktop-nav";
     nav.setAttribute("aria-label", "Main navigation");
@@ -283,24 +272,30 @@ export class Shell {
     const secondary = document.createElement("div");
     secondary.className = "desktop-nav-secondary";
     for (const link of APP_LINKS) secondary.append(this.railLink(link));
-    this.railActions = document.createElement("div");
-    this.railActions.className = "desktop-nav-actions";
+    const tools = document.createElement("div");
+    tools.className = "desktop-nav-tools";
+    this.aiSetup = Button({ label: "Set up AI", icon: "sparkles", onClick: () => this.openAiSetup() });
+    this.aiSetup.className = "desktop-nav-link";
+    this.aiSetup.title = "Set up AI";
+    this.aiSetup.hidden = isAiConfigured();
+    tools.append(this.railLink(SHOW_MODE), this.aiSetup);
     this.railInstall = document.createElement("div");
     this.railInstall.className = "desktop-nav-install";
-    secondary.append(this.railActions, this.railInstall);
+    secondary.append(tools, this.railInstall);
     nav.append(primary, secondary);
     this.desktopStatus = StatusPill(() => openConnectionSheet());
     this.desktopStatus.el.classList.add("desktop-connection");
     this.desktopStatus.el.setAttribute("aria-haspopup", "dialog");
-    this.rail.append(header, railAction, nav, this.desktopStatus.el);
-    let collapsed = false;
+    this.rail.append(header, nav, this.desktopStatus.el);
     try {
-      collapsed = localStorage.getItem(RAIL_KEY) === "true";
+      const stored = localStorage.getItem(RAIL_KEY);
+      if (stored !== null) this.railPreference = stored === "true";
     } catch { /* Use the default when storage is unavailable. */ }
-    this.setRailCollapsed(collapsed);
+    this.syncRailCollapsed();
   }
 
-  private setRailCollapsed(collapsed: boolean): void {
+  private syncRailCollapsed(): void {
+    const collapsed = this.railPreference ?? this.compactRail.matches;
     this.root.classList.toggle("shell--rail-collapsed", collapsed);
     const label = collapsed ? "Expand navigation" : "Collapse navigation";
     this.railToggle.title = label;
@@ -347,10 +342,16 @@ export class Shell {
       if (link.route === "/about?tab=docs" && install) this.menuItems.appendChild(install);
       this.menuItems.appendChild(this.menuItem(link.icon, link.label, () => this.router?.navigate(link.route)));
     }
-    if (this.tabItems.length > 0) {
+    if (this.activeTab === "effects" || this.tabItems.length > 0) {
       const divider = document.createElement("div");
       divider.className = "appbar-menu-divider";
       this.menuItems.appendChild(divider);
+      if (this.activeTab === "effects") {
+        this.menuItems.appendChild(this.menuItem(SHOW_MODE.icon, SHOW_MODE.label, () => this.router?.navigate(SHOW_MODE.route)));
+        if (!this.aiSetup.hidden) {
+          this.menuItems.appendChild(this.menuItem("sparkles", "Set up AI", () => this.openAiSetup()));
+        }
+      }
       for (const it of this.tabItems) {
         this.menuItems.appendChild(this.menuItem(it.icon, it.label, it.onClick));
       }
@@ -358,18 +359,16 @@ export class Shell {
     if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
   }
 
-  private rebuildDesktopActions(): void {
+  private openAiSetup(): void {
+    void openModelSetup().then(() => {
+      this.aiSetup.hidden = isAiConfigured();
+      this.rebuildMenu();
+    });
+  }
+
+  private rebuildDetailsActions(): void {
     this.detailsActions.replaceChildren();
-    this.railActions.replaceChildren();
     for (const item of this.tabItems) {
-      if (item.desktop === "sidebar" || (this.wideNav.matches && !this.desktop.matches)) {
-        const button = this.menuItem(item.icon, item.label, item.onClick);
-        button.className = "desktop-nav-link";
-        button.title = item.label;
-        button.setAttribute("aria-label", item.label);
-        this.railActions.append(button);
-        continue;
-      }
       const button = Button({ label: item.label, icon: item.icon, onClick: item.onClick, variant: "quiet", block: true });
       button.classList.add("desktop-details-action");
       this.detailsActions.append(button);
@@ -497,8 +496,7 @@ export class Shell {
     this.closeMenu();
     this.appBar.classList.remove("app-bar--scrolled");
     const focused = document.activeElement;
-    const headerFocused = focused === this.backBtn || focused === this.menuTrigger ||
-      focused === this.desktopAction || this.details.contains(focused) ||
+    const headerFocused = focused === this.backBtn || focused === this.menuTrigger || this.details.contains(focused) ||
       this.titleEl.contains(focused) || this.subpageAction?.contains(focused);
     clearDetails(this.detailsSelection);
     this.details.scrollTop = 0;
@@ -507,6 +505,9 @@ export class Shell {
     this.detailsView = undefined;
     const subpage = opts.view === "subpage";
     const tab = opts.view === "tab";
+    this.activeTab = tab ? opts.activeTab : undefined;
+    this.aiSetup.hidden = isAiConfigured();
+    this.rebuildMenu();
     this.outlet.setAttribute("aria-label", typeof opts.title === "string" ? opts.title : opts.title.textContent ?? "");
     this.titleEl.replaceChildren(opts.title);
     this.appBar.classList.toggle("app-bar--search", tab);
@@ -525,7 +526,7 @@ export class Shell {
     const workspace = subpage && opts.workspace === true;
     const desktopIdle = subpage && !workspace && !this.desktopParent && !opts.action;
     this.appBar.classList.toggle("app-bar--desktop-idle", desktopIdle);
-    this.appBar.classList.toggle("app-bar--desktop-context", subpage && !workspace && Boolean(this.desktopParent));
+    this.appBar.classList.toggle("app-bar--desktop-context", subpage && Boolean(this.desktopParent));
     this.syncBackLabel();
     this.bottomDock.hidden = !tab;
     this.root.classList.toggle("shell--overlay", opts.view === "immersive");
@@ -544,16 +545,13 @@ export class Shell {
     this.addButton.hidden = !this.addAction;
     this.addButton.title = this.addAction?.label ?? "";
     this.addButton.setAttribute("aria-label", this.addButton.title);
-    this.desktopAction.hidden = !this.addAction;
-    this.detailsAction.hidden = this.addAction?.desktop !== "details";
-    for (const button of [this.desktopAction, this.detailsAction]) {
-      button.title = this.addButton.title;
-      button.setAttribute("aria-label", this.addButton.title);
-      button.querySelector("span")!.textContent = this.addButton.title;
-    }
-    this.syncTabs(tab ? opts.activeTab : undefined);
+    this.detailsAction.hidden = !this.addAction;
+    this.detailsAction.title = this.addButton.title;
+    this.detailsAction.setAttribute("aria-label", this.addButton.title);
+    this.detailsAction.querySelector("span")!.textContent = this.addButton.title;
+    this.syncTabs(this.activeTab);
     const path = sectionRoute(location.hash.slice(1));
-    const section = this.desktopParent?.to ?? path;
+    const section = this.railLinks.has(path) ? path : this.desktopParent?.to ?? path;
     const activeRoute = tab ? TABS.find((item) => item.id === opts.activeTab)?.route :
       [...this.railLinks.keys()].filter((route) => section === route || section.startsWith(`${route}/`))
         .sort((a, b) => b.length - a.length)[0];

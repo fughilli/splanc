@@ -18,9 +18,6 @@ import { deviceStore } from "../../store/deviceStore";
 import { appState } from "../app/state";
 import { EffectPreviewTiles } from "./effectPreviewTiles";
 import { appendGrouped } from "./folders";
-import { isAiConfigured } from "../../effects/ai/provider";
-import { openModelSetup } from "./aiTierSheet";
-import { setTabMenuItems, type TabMenuItem } from "../app/tabMenu";
 import { getAppearance } from "../../store/appearance";
 import { effectSections, fixtureCard, starterBlurb, userTags } from "../../effects/quickPlay";
 import { nowPlaying } from "../../store/nowPlaying";
@@ -130,18 +127,6 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       void refresh();
     },
   });
-
-  const tabMenuItems: TabMenuItem[] = [
-    {
-      icon: "effect-to-device",
-      label: "Show mode",
-      onClick: () => router.navigate("/show"),
-      desktop: "sidebar",
-    },
-  ];
-  if (!isAiConfigured()) {
-    tabMenuItems.push({ icon: "sparkles", label: "Set up AI", onClick: () => void openModelSetup(), desktop: "sidebar" });
-  }
 
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
@@ -297,7 +282,6 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     search: toolbar.el,
     addAction: { label: "New effect", run: () => void newEffect() },
     onMount: () => {
-      setTabMenuItems(tabMenuItems);
       unsubs.push(
         appState.subscribe(() => {
           hydratePlaying();
@@ -315,7 +299,6 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       playbackRows.clear();
       toolbar.closeSort();
       tiles.dispose();
-      setTabMenuItems([]);
       for (const u of unsubs) u();
       unsubs.length = 0;
     },

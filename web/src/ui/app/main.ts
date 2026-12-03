@@ -220,7 +220,7 @@ async function main(): Promise<void> {
         view: "tab",
         activeTab: "device",
         search: screen.search,
-        add: { label: "Connect a fixture", run: () => openConnectPicker(), desktop: "details" },
+        add: { label: "Connect a fixture", run: () => openConnectPicker() },
         details: { title: "Fixtures" },
       });
       return screen;

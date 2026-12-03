@@ -400,6 +400,12 @@ body.is-locked {
   flex: 1;
   position: relative;
   overflow-y: auto;
+  /* The entering screen slides sideways inside the vertical scrollport. */
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.shell-outlet::-webkit-scrollbar {
+  display: none;
 }
 .screen {
   display: block;
