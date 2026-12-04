@@ -155,13 +155,29 @@ export class StridePlanner {
     if (this.settled && this.rotate && fresh < STRIDE_STALL_NEW) {
       // Nothing new at this stride: try the next one round the ladder.
       this.rotating = true;
-      const i = this.ladder.indexOf(this.stride);
-      const next = this.ladder[(i + 1) % this.ladder.length]!;
-      return next === this.stride ? null : next;
+      return this.rotateFrom(this.stride);
     }
     // Still finding new ids while rotating: stay on this stride.
     if (this.rotating) return null;
     return this.decide(score);
+  }
+
+  /** The next stride round the ladder after `s`, preferring one no window has
+   * measured yet: the climb only explores towards better throughput, and the
+   * coverage a stride adds is largest the first time it runs (hitl-rig-mac-2
+   * iPhone 16e: the climb went 8 -> 12 -> 16; rotating 12 -> 16 -> 4 spent ~2
+   * minutes on strides that had stopped adding ids before stride 4, never
+   * measured, added 30). */
+  private rotateFrom(s: number): number | null {
+    const n = this.ladder.length;
+    const i = this.ladder.indexOf(s);
+    const measured = new Set(this.history.map((w) => w.stride));
+    for (let k = 1; k < n; k++) {
+      const r = this.ladder[(i + k + n) % n]!;
+      if (!measured.has(r)) return r;
+    }
+    const next = this.ladder[(i + 1 + n) % n]!;
+    return next === s ? null : next;
   }
 
   private decide(score: number): number | null {

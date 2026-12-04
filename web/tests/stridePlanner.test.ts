@@ -134,15 +134,16 @@ test("settled, a stride that stops finding new ids hands over to the next one (c
   assert.equal(window(p, t, [...range(0, 20), 100, 101, 102]), 6);
   assert.equal(window(p, t, [...range(0, 20), 200, 201, 202]), 8);
   assert.equal(p.isSettled, true);
-  // Back on 8: still new ids this window? (no: the same 30) -> rotate on.
-  assert.equal(window(p, t, range(0, 30)), 12);
+  // Back on 8: still new ids this window? (no: the same 30) -> rotate on, to
+  // the first rung no window has measured yet (the climb skipped 16).
+  assert.equal(window(p, t, range(0, 30)), 16);
   assert.equal(p.isRotating, true);
-  // 12 finds new ids again (300..309): stay.
+  // 16 finds new ids (300..309): stay.
   assert.equal(window(p, t, [...range(0, 20), ...range(300, 10)]), null);
-  // Then nothing new: next rung up.
-  assert.equal(window(p, t, range(0, 20)), 16);
-  // Round the end of the ladder back to the bottom.
-  assert.equal(window(p, t, range(0, 10)), 4);
+  // Then nothing new: the other never-measured rung, round the ladder's end.
+  assert.equal(window(p, t, range(0, 20)), 4);
+  // Every rung measured: plain round-robin.
+  assert.equal(window(p, t, range(0, 10)), 6);
   assert.equal(p.history[p.history.length - 1]!.fresh, 0);
 });
 
