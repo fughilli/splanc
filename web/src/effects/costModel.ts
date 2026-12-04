@@ -30,6 +30,8 @@
  * node:test unit build and is exercised by tests/costModel.test.ts.
  */
 
+import { FXB_FORMAT_WIDE, fxbHeaderLen } from "../net/fxbTextures";
+
 // -- Opcode model -----------------------------------------------------------
 // Names mirror firmware/fx_vm/src/lib.rs `enum Op` (discriminant order is the
 // wire encoding). Keep in sync with the VM; the abstract interpreter decodes
@@ -174,6 +176,12 @@ export const OPCODE_NAMES = [
   "PushConsts",
   "LoadCtxLanes",
   "MulAdd", // 124
+  // Wide slots (.fxb format 3): the narrow forms with a u16 slot / base.
+  "LoadUniformW", // 125
+  "LoadStateW",
+  "StoreStateW",
+  "LoadStateIdxW",
+  "StoreStateIdxW", // 129
 ] as const;
 
 export type OpcodeName = (typeof OPCODE_NAMES)[number];
@@ -375,6 +383,12 @@ const OP_META: Record<string, OpMeta> = {
   PushConsts: { operandBytes: 1, lanesAt: -1, constTail: true }, // n, n x u16
   LoadCtxLanes: { operandBytes: 4, lanesAt: -1 }, // id, src, k, m
   MulAdd: { operandBytes: 1, lanesAt: 0 },
+  // Wide slots: priced as their narrow forms (see `fusedFeatures`).
+  LoadUniformW: { operandBytes: 3, lanesAt: 2 }, // u16 slot, n
+  LoadStateW: { operandBytes: 3, lanesAt: 2 },
+  StoreStateW: { operandBytes: 3, lanesAt: 2 },
+  LoadStateIdxW: { operandBytes: 6, lanesAt: 4 }, // u16 base, stride, off, n, count
+  StoreStateIdxW: { operandBytes: 6, lanesAt: 4 },
 };
 
 const FUSED_SRC = ["PushConst", "LoadLocal", "LoadState", "LoadUniform"] as const;
@@ -413,6 +427,17 @@ export function fusedFeatures(name: string, code: Uint8Array, at: number): Array
         ["Mul", Math.max(1, b(0))],
         ["Add", Math.max(1, b(0))],
       ];
+    // Wide slots cost what their narrow forms do (only the operand is wider).
+    case "LoadUniformW":
+      return [["LoadUniform", Math.max(1, b(2))]];
+    case "LoadStateW":
+      return [["LoadState", Math.max(1, b(2))]];
+    case "StoreStateW":
+      return [["StoreState", Math.max(1, b(2))]];
+    case "LoadStateIdxW":
+      return [["LoadStateIdx", Math.max(1, b(4))]];
+    case "StoreStateIdxW":
+      return [["StoreStateIdx", Math.max(1, b(4))]];
     default:
       return undefined;
   }
@@ -498,22 +523,26 @@ export function manifestDefaults(buf: Uint8Array): number[] {
 
 /** Parse the `.fxb` header and slice out the code segment. Throws on a bad or
  * truncated buffer. Layout: magic(4) ver(1) flags(1) n_state(1) n_uniform(1)
- * manifest_len(2) n_consts(2) code_len(2) update_entry(2) shade_entry(2). */
+ * manifest_len(2) n_consts(2) code_len(2) update_entry(2) shade_entry(2), then
+ * from format 3 on n_state(2) n_uniform_slots(2). Formats 1..=3, like the VM
+ * (format 2 differs only in the manifest). */
 export function parseFxb(buf: Uint8Array): FxbHeader {
   if (buf.length < 18) throw new Error("fxb too short");
   if (buf[0] !== 0x46 || buf[1] !== 0x58 || buf[2] !== 0x42 || buf[3] !== 0x31)
     throw new Error("bad fxb magic");
-  if (buf[4] !== 1) throw new Error("bad fxb version");
+  if (!(buf[4]! >= 1 && buf[4]! <= FXB_FORMAT_WIDE)) throw new Error("bad fxb version");
+  const hdr = fxbHeaderLen(buf);
+  if (buf.length < hdr) throw new Error("fxb too short");
   const manifestLen = rdU16(buf, 8);
   const nConsts = rdU16(buf, 10);
   const codeLen = rdU16(buf, 12);
   const updateEntry = rdU16(buf, 14);
   const shadeEntry = rdU16(buf, 16);
   const flags = buf[5]!;
-  const o = 18 + manifestLen + nConsts * 4;
+  const o = hdr + manifestLen + nConsts * 4;
   const code = buf.subarray(o, o + codeLen);
   const consts = new Uint32Array(nConsts);
-  const c0 = 18 + manifestLen;
+  const c0 = hdr + manifestLen;
   for (let i = 0; i < nConsts; i++) {
     const b = c0 + i * 4;
     consts[i] = (buf[b]! | (buf[b + 1]! << 8) | (buf[b + 2]! << 16) | (buf[b + 3]! << 24)) >>> 0;

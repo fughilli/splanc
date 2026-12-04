@@ -176,6 +176,16 @@ function effect(o: DecodedOp, p: Prog): [number, number] {
     case "StoreState":
     case "StoreLocal":
       return [a(1), 0];
+    // Wide slots (format 3): u16 slot, then n.
+    case "LoadUniformW":
+    case "LoadStateW":
+      return [0, a(2)];
+    case "StoreStateW":
+      return [a(2), 0];
+    case "LoadStateIdxW":
+      return [1, a(4)];
+    case "StoreStateIdxW":
+      return [a(4) + 1, 0];
     case "TeeLocal":
       return [a(1), a(1)];
     case "FillLocal":
@@ -368,6 +378,8 @@ class Variance {
         }
         case "LoadUniform":
         case "LoadState":
+        case "LoadUniformW":
+        case "LoadStateW":
           out = new Array<V>(pushes).fill(F);
           break;
         case "LoadLocal":
@@ -397,6 +409,7 @@ class Variance {
           break;
         }
         case "LoadStateIdx":
+        case "LoadStateIdxW":
           out = new Array<V>(pushes).fill(join(F, joinAll(args)));
           break;
         case "LoadCtx":

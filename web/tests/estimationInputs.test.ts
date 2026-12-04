@@ -121,8 +121,18 @@ test("the estimator rejects short, foreign and wrong-version containers like the
   magic[3] = 0x32; // "FXB2"
   assert.throws(() => parseFxb(magic), /bad fxb magic/);
   const version = ok.slice();
-  version[4] = 2;
+  version[4] = 4; // newer than the VM's format 3 (wide slots)
   assert.throws(() => parseFxb(version), /bad fxb version/);
+  const v2 = ok.slice();
+  v2[4] = 2; // format 2 (newer widget kinds) is format 1's bytecode
+  assert.doesNotThrow(() => parseFxb(v2));
+  // Format 3 (wide slots): two u16 counts after the 18-byte header; the code is the same.
+  const v3 = new Uint8Array(ok.length + 4);
+  v3.set(ok.subarray(0, 18));
+  v3[4] = 3;
+  v3.set([0x2c, 0x01, 0x40, 0x01], 18); // n_state 300, n_uniform_slots 320
+  v3.set(ok.subarray(18), 22);
+  assert.deepEqual(Array.from(parseFxb(v3).code), Array.from(parseFxb(ok).code));
 });
 
 test("integer and fixed-point effects are costed op by op to the end of shade() [rr:PR-17]", () => {
