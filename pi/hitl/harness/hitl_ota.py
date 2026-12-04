@@ -320,9 +320,7 @@ def run(args) -> int:
         if not creds:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
-        res.ssh("mkdir -p /tmp/ota")
-        res.scp_to([args.legacy, phase1, phase2], "/tmp/ota/")
-        legacy_r = f"/tmp/ota/{os.path.basename(args.legacy)}"
+        legacy_r, phase1_r, phase2_r = res.scp_to([args.legacy, phase1, phase2])
 
         # -- 1. migrate ------------------------------------------------------------
         _log("[migrate] legacy bundle, clean (--erase-fs)")
@@ -337,11 +335,11 @@ def run(args) -> int:
         _log(
             "[migrate] USB phase 1: table + erased otadata + loader (nothing at/after the app slot)"
         )
-        p1 = flash("/tmp/ota/ota-phase1.tar", False, args.migrate_seconds, "migrate_phase1")
+        p1 = flash(phase1_r, False, args.migrate_seconds, "migrate_phase1")
         m = _MIGRATE_RE.search(p1)
         _log(f"[migrate] loader: {m.group(0) if m else 'NO migrate line'}")
         _log("[migrate] USB phase 2: the app")
-        p2 = flash("/tmp/ota/ota-phase2.tar", False, args.boot_seconds, "migrate_phase2")
+        p2 = flash(phase2_r, False, args.boot_seconds, "migrate_phase2")
         ip2 = last_lease(p2) or ip
         after: dict[str, Any] = {"leased": last_lease(p2) is not None, "ip": ip2}
         after["migrated_files"] = int(m.group(2)) if m else 0

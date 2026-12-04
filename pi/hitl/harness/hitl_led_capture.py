@@ -92,9 +92,9 @@ def _log(msg: str) -> None:
 
 def flash(res: Reservation, bundle: str, monitor_seconds: float) -> str:
     """scp the bundle to the rig and flash + monitor; assert boot + BLE came up."""
-    remote = "/tmp/" + os.path.basename(bundle)
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
     _log(f"[flash] {os.path.basename(bundle)} -> {res.host}:{remote}")
-    res.scp_to([bundle], "/tmp/")
+    res.scp_to([bundle])
     proc = res.ssh(
         [
             "hitl-flash",

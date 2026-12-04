@@ -142,7 +142,7 @@ def run_probe(
     args,
 ) -> str:
     cmd = (
-        f"python3 /tmp/ctrl_budget_probe.py --host {host} --transport {transport} "
+        f"python3 {res.tmp}/ctrl_budget_probe.py --host {host} --transport {transport} "
         f"--windows {args.windows} --window-s {args.window_s:g} --noise-pps {noise:g} "
         f"--min-interval-ms {min_iv_ms:.1f} --inflight {inflight} "
         f"--ack-timeout-ms {ack_ms:g}" + (" --no-nodelay" if args.no_nodelay else "")
@@ -193,11 +193,10 @@ def run_on_hardware(args) -> int:
         if not ssid:
             _log("[budget] the rig serves no AP — SKIP")
             return 0
-        res.scp_to([probe], "/tmp/")
+        res.scp_to([probe])
         for b_label, bundle in bundles:
             if bundle:
-                remote = f"/tmp/cb{len(budgets)}_{os.path.basename(bundle)}"
-                res.scp_to([bundle], remote)
+                remote = res.put(bundle, f"cb{len(budgets)}_{os.path.basename(bundle)}")
                 fp = res.ssh_serialized(
                     f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds 8",
                     capture=True,

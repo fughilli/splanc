@@ -404,9 +404,9 @@ def run(args) -> int:
             _log("[power] the rig serves no AP — SKIP")
             return 0
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )

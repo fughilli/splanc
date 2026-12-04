@@ -48,8 +48,8 @@ _SHIP = [
     os.path.join(_HERE, n)
     for n in ("ble_name_watch.py", "hitl_ble_player.py", "hitl_improv.py", "improv.py")
 ]
-# /tmp: provision._run_provisioner runs /tmp/hitl_improv.py (the shared layout).
-REMOTE = "/tmp"
+# Shipped into the reservation's scratch dir (res.tmp), where
+# provision._run_provisioner runs hitl_improv.py from (the shared layout).
 
 
 def _log(msg: str) -> None:
@@ -82,7 +82,7 @@ def _json_tail(out: str) -> dict:
 def _watch(res, address: str, want: str, timeout: float, prefix: bool = False) -> dict:
     # The name travels base64'd (no shell quoting); the watcher decodes it.
     cmd = (
-        f"PYTHONPATH={REMOTE} python3 {REMOTE}/ble_name_watch.py --address {address} "
+        f"PYTHONPATH={res.tmp} python3 {res.tmp}/ble_name_watch.py --address {address} "
         f"--want {base64.b64encode(want.encode()).decode()} --b64 --timeout {timeout:g}"
         + (" --prefix" if prefix else "")
     )
@@ -175,7 +175,7 @@ def _conn_phase(res, address: str, name: str, args) -> dict:
     rename = proto_wire.encode_client({"type": "set_device_name", "name": name})
     frames = ",".join(base64.b64encode(f).decode("ascii") for f in (hello, rename, hello))
     cmd = (
-        f"PYTHONPATH={REMOTE} python3 {REMOTE}/hitl_ble_player.py exchange "
+        f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_ble_player.py exchange "
         f"--frames-b64 {frames} --timeout 30 --address {address}"
     )
     try:
@@ -230,10 +230,10 @@ def run(args) -> int:
         if not creds:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
-        res.scp_to([args.bundle, *_SHIP], f"{REMOTE}/")
+        res.scp_to([args.bundle, *_SHIP])
         _log("[setup] flash --erase-fs")
         proc = res.ssh_serialized(
-            f"hitl-flash {REMOTE}/{os.path.basename(args.bundle)} --erase-fs "
+            f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs "
             "--monitor --monitor-seconds 10",
             capture=True,
             timeout=320,

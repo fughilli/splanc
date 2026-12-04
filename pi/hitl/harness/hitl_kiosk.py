@@ -510,9 +510,9 @@ def run(args) -> int:
             _log("[kiosk] the rig serves no AP — SKIP")
             return 0
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )
@@ -543,9 +543,9 @@ def run(args) -> int:
 
         here = os.path.dirname(os.path.abspath(__file__))
         r.scp_to(
-            [os.path.join(here, f) for f in ("hitl_ble_player.py", "hitl_improv.py", "improv.py")],
-            "/tmp/",
+            [os.path.join(here, f) for f in ("hitl_ble_player.py", "hitl_improv.py", "improv.py")]
         )
+        rt = r.tmp
 
         def _rig_json(cmd: str, timeout: float) -> dict:
             if "mac" not in dut:
@@ -561,17 +561,17 @@ def run(args) -> int:
         def ble(frames: list[bytes]) -> dict:
             b64 = ",".join(base64.b64encode(f).decode("ascii") for f in frames)
             return _rig_json(
-                "PYTHONPATH=/tmp python3 /tmp/hitl_ble_player.py exchange "
+                f"PYTHONPATH={rt} python3 {rt}/hitl_ble_player.py exchange "
                 f"--frames-b64 {b64} --timeout 20",
                 300,
             )
 
         def adv() -> dict:
-            return _rig_json("PYTHONPATH=/tmp python3 -c " + shlex.quote(ADV_SCAN), 120)
+            return _rig_json(f"PYTHONPATH={rt} python3 -c " + shlex.quote(ADV_SCAN), 120)
 
         def improv() -> dict:
             return _rig_json(
-                f"PYTHONPATH=/tmp python3 /tmp/hitl_improv.py provision --ssid {shlex.quote(ssid)} "
+                f"PYTHONPATH={rt} python3 {rt}/hitl_improv.py provision --ssid {shlex.quote(ssid)} "
                 f"--pass {shlex.quote(pw or '')} --timeout 30",
                 200,
             )

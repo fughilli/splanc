@@ -140,11 +140,11 @@ def _ship(res, include_flash: bool) -> None:
     try:
         _log(f"[ship] staging bundle -> {res.host}:{REMOTE_ROOT}")
         res.ssh(f"rm -rf {REMOTE_ROOT} && mkdir -p {REMOTE_ROOT}")
-        res.scp_to([tar], "/tmp/hitl-android-bundle.tar")
+        remote_tar = res.put(tar, "hitl-android-bundle.tar")
         # The phone image has python3 but no tar(1) — extract with python.
         res.ssh(
             'python3 -c "import tarfile; '
-            f"tarfile.open('/tmp/hitl-android-bundle.tar').extractall('{REMOTE_ROOT}')\""
+            f"tarfile.open('{remote_tar}').extractall('{REMOTE_ROOT}')\""
         )
     finally:
         try:

@@ -311,10 +311,10 @@ def _stream_rigside(res, device_ip: str, port: int, args) -> bool:
     streamer = default_wss_stream()
     if not streamer:
         raise SystemExit("wss streamer (pi/hitl/harness/wss_stream.py) not found in runfiles")
-    res.scp_to([streamer], "/tmp/")
+    res.scp_to([streamer])
     fmt = _TEX_FORMAT_CODE.get(args.format, 1)
     cmd = (
-        f"python3 /tmp/{os.path.basename(streamer)} {device_ip} {port} {args.tex_index} "
+        f"python3 {res.tmp}/{os.path.basename(streamer)} {device_ip} {port} {args.tex_index} "
         f"{args.width} {args.height} {fmt} {args.seconds:g} {args.sync_every} {args.min_fps:g}"
     )
     _log(f"[stream] rig-side: {cmd}")
@@ -462,9 +462,9 @@ def run_on_hardware(args) -> bool:
 
         if args.bundle:
             _log(f"[flash] {os.path.basename(args.bundle)} → {res.host}")
-            res.scp_to([args.bundle], "/tmp/")
+            res.scp_to([args.bundle])
             res.ssh(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs "
+                f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs "
                 f"--monitor --monitor-seconds {args.monitor_seconds:g}",
                 capture=True,
                 timeout=args.monitor_seconds + 120,
