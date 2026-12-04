@@ -36,7 +36,12 @@ import { debugModeEnabled } from "../../store/debugMode";
 import { captureBundleStore } from "../../store/captureBundleStore";
 import { bundleFromSavedMap, deviceInfo } from "../../solver/captureBundle";
 import { appBuildInfo } from "../../buildInfo";
-import { calibrateRoute, deviceImuReady, deviceSupportsImuCalibration } from "../../store/deviceMap";
+import {
+  calibrateRoute,
+  deviceImuAvailability,
+  deviceSupportsImuCalibration,
+  knownImuAvailability,
+} from "../../store/deviceMap";
 import { calibrateFromDevice, deviceMaps, devicePreviewRecord } from "./deviceMapCard";
 
 // The five raw ExtractOptions and the single-knob "Cleanup" curve over them.
@@ -473,14 +478,24 @@ export function MapDetailScreen(
       checkedClient = eligible;
       checkedSession = session;
       const check = ++revision;
+      // Shown only once the sensor probe found an IMU (every firmware advertises
+      // imu_extrinsic); the answer is kept per connection, so it doesn't flicker.
+      const show = (imu: string | undefined): void => {
+        if (imu === undefined) return;
+        tile.disabled = imu !== "ready";
+        if (imu === "none") tile.remove();
+        else if (!tile.parentNode) container.append(tile);
+      };
       tile.disabled = true;
       if (!eligible) {
         tile.remove();
         return;
       }
-      if (!tile.parentNode) container.append(tile);
-      void deviceImuReady(eligible).then((ready) => {
-        if (check === revision) tile.disabled = !ready;
+      const known = knownImuAvailability(eligible);
+      if (known === undefined) tile.remove();
+      show(known);
+      void deviceImuAvailability(eligible).then((imu) => {
+        if (check === revision) show(imu);
       });
     }
 

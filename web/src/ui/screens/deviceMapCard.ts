@@ -12,8 +12,9 @@ import type { MappingBundle } from "../../net/proto";
 import {
   DeviceMapService,
   deviceCalibrationRoute,
-  deviceImuReady,
-  deviceSupportsImuCalibration,
+  deviceImuAvailability,
+  knownImuAvailability,
+  type ImuAvailability,
   ledCounts,
   type DeviceMapCardState,
   type DeviceMapInfo,
@@ -124,6 +125,9 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   el.hidden = true;
 
   let state: DeviceMapCardState = { kind: "hidden" };
+  // Calibrate IMU: shown only once the sensor probe says there is an IMU (every
+  // firmware advertises imu_extrinsic), and kept as it is across refreshes.
+  let imu: ImuAvailability = "none";
   let busy: { label: string; frac: number } | null = null;
   let seq = 0;
   let relinkVersion = 0;
@@ -149,29 +153,30 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     const key = currentKey();
     const changedConnection = key !== connKey;
     connKey = key;
-    calibrate.disabled = true;
     if (!c?.isConnected) {
       state = { kind: "hidden" };
+      imu = "none";
       render();
       return;
     }
+    if (changedConnection) imu = knownImuAvailability(c) ?? "none";
     if (state.kind === "hidden" || changedConnection) {
       state = { kind: "loading", deviceName: c.welcome?.deviceName || "device" };
       render();
     }
     const dev = deviceStore.activeId();
     const isCurrent = (): boolean => my === seq && c === appState.client && key === currentKey();
-    const next = await deviceMaps.probe(c);
+    // Ask for the map and the sensor together and show both at once, so the
+    // action row is laid out once (no button popping in after the card).
+    const [next, sensor] = await Promise.all([deviceMaps.probe(c), deviceImuAvailability(c)]);
     if (!isCurrent()) return;
     // The effect editor previews on this fixture's map (store/previewMap.ts).
     if (next.kind === "saved" && dev) learnDeviceMap(dev, next.local.id);
+    // A refresh that finds the same map and sensor leaves the card alone.
+    const changed = viewKey(next) !== viewKey(state) || sensor !== imu;
     state = next;
-    render();
-
-    if ((next.kind !== "saved" && next.kind !== "unsaved") || !deviceSupportsImuCalibration(c.welcome)) return;
-    // Keep the action in place so a slow sensor reply does not move the other buttons.
-    const ready = await deviceImuReady(c);
-    if (isCurrent()) calibrate.disabled = !ready;
+    imu = sensor;
+    if (changed) render();
   }
 
   function run(label: string, fn: (progress: (frac: number) => void) => Promise<void>): void {
@@ -290,7 +295,10 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         );
         break;
     }
-    if (deviceSupportsImuCalibration(appState.client?.welcome)) actions.append(calibrate);
+    if (imu !== "none") {
+      calibrate.disabled = imu !== "ready";
+      actions.append(calibrate);
+    }
     if (busy) {
       const prog = document.createElement("div");
       prog.className = "devmap-progress";
@@ -363,6 +371,11 @@ function badge(text: string, tone: "ok" | "warn"): HTMLElement {
   b.className = `devmap-badge devmap-badge--${tone}`;
   b.textContent = text;
   return b;
+}
+
+/** What the card shows for a state (a re-pulled bundle with the same content is the same). */
+function viewKey(s: DeviceMapCardState): string {
+  return JSON.stringify(s, (k, v: unknown) => (k === "bundle" ? (v ? 1 : 0) : v));
 }
 
 function setThumb(thumb: HTMLElement, url: string): void {

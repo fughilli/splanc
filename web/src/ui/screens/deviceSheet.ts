@@ -36,7 +36,7 @@ import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
 import type { Screen } from "../app/router";
 import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
-import { deviceImuReady, deviceSupportsImuCalibration } from "../../store/deviceMap";
+import { deviceImuAvailability, deviceSupportsImuCalibration, knownImuAvailability } from "../../store/deviceMap";
 import { inLoader } from "../../net/otaUpdate";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
@@ -174,6 +174,7 @@ function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandl
   };
   const unsubMesh = meshStore.subscribe(loadMeshes);
   loadMeshes();
+  if (appState.client?.isConnected) void deviceImuAvailability(appState.client);
   refresh();
   return {
     search: (value) => {
@@ -873,7 +874,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     if (deviceSupportsImuCalibration(w)) {
       const session = w?.sessionId;
       const isCurrent = (): boolean => !closed && shownClient === client &&
-        client.welcome?.sessionId === session;
+        client.isConnected && client.welcome?.sessionId === session;
       const calibrate = SheetRow({
         label: "Calibrate IMU",
         icon: "camera",
@@ -896,9 +897,16 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       });
       calibrate.classList.add("k-fade-disabled");
       calibrate.disabled = true;
-      settings.append(calibrate);
+      const place = (): void => {
+        if (!calibrate.parentNode) settings.append(calibrate);
+      };
+      const known = knownImuAvailability(client);
+      if (known && known !== "none") place();
       void (async () => {
-        if (!(await deviceImuReady(client)) || !isCurrent()) return;
+        const imu = await deviceImuAvailability(client);
+        if (!isCurrent() || imu === "none") return;
+        place();
+        if (imu !== "ready") return;
         const { deviceMaps } = await import("./deviceMapCard");
         const state = await deviceMaps.probe(client);
         if (isCurrent()) calibrate.disabled = state.kind !== "saved" && state.kind !== "unsaved";
