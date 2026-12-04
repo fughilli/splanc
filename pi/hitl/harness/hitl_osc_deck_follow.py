@@ -270,7 +270,7 @@ def run(args) -> int:
     }
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, wire_provision_dut
+    from provision import HarnessError, dut_target, provision_dut, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -292,8 +292,8 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                reasons = [f"flash failed rc={fp.returncode} (bench)"]
-                return 0
+                status, reasons = core.FAIL, [f"flash failed rc={fp.returncode}"]
+                return setup_failed("osc-deck", reasons[0], (fp.stdout or "") + (fp.stderr or ""))
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
@@ -301,8 +301,8 @@ def run(args) -> int:
             try:
                 redirect = provision_dut(r, ssid, pw, 90)
             except Exception as e2:  # noqa: BLE001
-                reasons = [f"provisioning failed ({e2}) (bench)"]
-                return 0
+                status, reasons = core.FAIL, [f"provisioning failed ({e2})"]
+                return setup_failed("osc-deck", reasons[0])
         host, port = dut_target(redirect, "wss")
 
         def send(msgs: list[tuple[str, list[float]]]) -> None:

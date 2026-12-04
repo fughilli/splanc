@@ -564,7 +564,7 @@ def run_on_hardware(args) -> int:
         return 0 if result["ok"] else 1
 
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut
+    from provision import check_flash, dut_target, provision_dut
 
     res = Reservation(server=args.server, owner=args.owner)
     res.acquire()
@@ -580,11 +580,13 @@ def run_on_hardware(args) -> int:
         if args.bundle:
             _log(f"[flash] {os.path.basename(args.bundle)} -> {res.host}")
             res.scp_to([args.bundle])
-            res.ssh(
-                f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs "
-                f"--monitor --monitor-seconds {args.monitor_seconds:g}",
-                capture=True,
-                timeout=args.monitor_seconds + 120,
+            check_flash(
+                res.ssh(
+                    f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs "
+                    f"--monitor --monitor-seconds {args.monitor_seconds:g}",
+                    capture=True,
+                    timeout=args.monitor_seconds + 120,
+                )
             )
 
         redirect = provision_dut(res, ssid, password, args.improv_timeout, args.improv_attempts)

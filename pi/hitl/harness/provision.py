@@ -104,6 +104,39 @@ def ensure_booted(res, log: str, monitor_seconds: float, attempts: int = BOOT_AT
     return log  # unreachable: the loop returns on boot or raises when spent
 
 
+def setup_failed(tag: str, what: str, output: str = "", lines: int = 40) -> int:
+    """Report a failed flash or provisioning of the DUT as a test FAILURE and return
+    the exit code (1). It is never a SKIP (owner rule, 2026-12-04; see
+    pi/hitl/ci/README.md): the image under test may not flash or join, and a broken
+    bench is a failure to fix, not noise to hide.
+
+    Prints `[tag] FAIL: <what>` (a failure marker the CI verdict reads) and the tail of
+    the flash / provisioning output. Return it from the driver while the reservation
+    is still open: `release()` saves the DUT serial log, and hitl_client's exit hook
+    prints its tail when the process exits non-zero."""
+    print(f"[{tag}] FAIL: {what}", flush=True)
+    tail = "\n".join((output or "").strip().splitlines()[-lines:])
+    if tail:
+        print(f"[{tag}] flash/provisioning output (last {lines} lines):\n{tail}", flush=True)
+    return 1
+
+
+class FlashError(RuntimeError):
+    """hitl-flash failed. Deliberately NOT a HarnessError, so no driver's bench
+    handler can turn it into a SKIP: it propagates and fails the test."""
+
+
+def check_flash(proc, lines: int = 40):
+    """Raise FlashError (with the tail of hitl-flash's output) unless the flash
+    succeeded; return `proc`. Wrap every `hitl-flash` call whose result a driver would
+    otherwise ignore: a failed flash must FAIL, not test whatever image was already on
+    the board (owner rule, 2026-12-04; pi/hitl/ci/README.md)."""
+    if proc.returncode != 0:
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()[-lines:]
+        raise FlashError(f"FAIL: flash failed rc={proc.returncode}\n" + "\n".join(out))
+    return proc
+
+
 def dut_target(redirect: str, scheme: str) -> tuple[str, int]:
     """Device redirect (http://<ip>/) -> (host, ws_port) for the player socket.
 

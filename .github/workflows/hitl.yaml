@@ -41,6 +41,8 @@
 # unhealthy rig; no reachable rig with a matching unit; the rig's daemon/ssh/tunnel
 # failed; killed while still queued) is reported as RIG_DOWN naming the rig, and
 # fails the job even if a retry passed elsewhere; it is never re-queued or skipped.
+# A failed flash or provisioning of the DUT fails the test (never a SKIP). A test that
+# passes only on a retry is FLAKY: the job passes, but it warns and lists the flake.
 # A test in pi/hitl/ci/quarantine.toml runs and reports but doesn't gate, unless its
 # rig was down.
 #
@@ -525,9 +527,13 @@ jobs:
           # (reservation never activated, no reachable rig with a matching unit, rig
           # daemon/ssh/tunnel failure, killed while still queued) is reported as
           # RIG_DOWN with the rig's name and gates even if a retry passed on another
-          # rig. Nothing is re-queued or skipped: a down rig is an outage to fix. A
-          # test listed in pi/hitl/ci/quarantine.toml runs and reports but doesn't fail
-          # the job (unless its rig was down). See pi/hitl/ci/README.md.
+          # rig. Nothing is re-queued or skipped: a down rig is an outage to fix, and a
+          # failed flash or provisioning of the DUT is a test FAIL. A test that passes
+          # only on a retry is FLAKY: it passes, with a ::warning and a line in the
+          # summary's flake list (hitl-flakes.json, in the hitl-verdict artifact, is the
+          # record to file). A test listed in pi/hitl/ci/quarantine.toml runs and
+          # reports but doesn't fail the job (unless its rig was down). See
+          # pi/hitl/ci/README.md.
           echo "::group::HITL tests (GATING)"
           t="$RUNNER_TEMP"
           if [ -n "$all" ]; then
@@ -540,7 +546,8 @@ jobs:
           echo "::endgroup::"
           if [ -n "$all" ]; then
             python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
-              --json-out "$t/hitl-verdict.json" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+              --json-out "$t/hitl-verdict.json" --flakes-out "$t/hitl-flakes.json" \
+              --summary "$GITHUB_STEP_SUMMARY" || rc=1
           fi
 
           # The web-OTA journey (//pi/hitl/harness:web_ota_journey, tagged `hitl_web`):
@@ -715,7 +722,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: hitl-verdict
-          path: ${{ runner.temp }}/hitl-verdict.json
+          path: |
+            ${{ runner.temp }}/hitl-verdict.json
+            ${{ runner.temp }}/hitl-flakes.json
           retention-days: 14
           if-no-files-found: ignore
 

@@ -18,9 +18,10 @@ still work afterwards. Phases:
   running the serial log from the first rename on: no reset, the [fx] frame counter
           keeps advancing.
 
-Infra (a BLE scan/connect that never got going, the rig's provisioner hanging) grades
-SKIP, never FAIL (pi/hitl gate rules); a phase whose transport worked but whose
-assertion did not is a FAIL.
+Infra in a rename phase (a BLE scan/connect that never got going) grades SKIP; a phase
+whose transport worked but whose assertion did not is a FAIL. A failed flash or
+provisioning (the setup, or the improv phase, even with the rig's provisioner hanging)
+is a FAIL, never a SKIP (owner rule, 2026-12-04; pi/hitl/ci/README.md).
 """
 
 from __future__ import annotations
@@ -184,12 +185,13 @@ def grade_long(p: dict | None) -> tuple[str, str]:
 
 
 def grade_improv(p: dict | None) -> tuple[str, str]:
+    """A failed Improv provisioning is a FAIL even when the rig's BLE side never got
+    going (owner rule, 2026-12-04: a failed provisioning never SKIPs)."""
     if p is None:
         return "SKIP", "not run"
     if p.get("ok"):
         return "PASS", "provisioned"
-    err = p.get("error") or "provisioning failed"
-    return ("SKIP" if is_infra(err) else "FAIL"), err
+    return "FAIL", p.get("error") or "provisioning failed"
 
 
 def after_first_rename(log: str) -> str:
