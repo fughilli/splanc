@@ -230,6 +230,7 @@ fn red_trace(
     let opts = CompileOptions {
         optimize: true,
         memo: memo.then(MemoConfig::default),
+        ..Default::default()
     };
     let c = compile_with(src, &opts).unwrap_or_else(|d| panic!("{d:?}"));
     let prog = Program::parse(&c.fxb).expect("parse");

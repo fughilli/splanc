@@ -2118,7 +2118,7 @@ const LIVE_SLOTS: usize = 16;
 #[derive(Clone, Copy)]
 struct LiveVal {
     deck: u8,
-    slot: u8,
+    slot: u16,
     n: u8,
     vals: [f32; 4],
 }
@@ -2135,7 +2135,7 @@ impl LiveMailbox {
     fn clear(&mut self) {
         self.len = 0;
     }
-    fn find(&self, deck: u8, slot: u8) -> Option<usize> {
+    fn find(&self, deck: u8, slot: u16) -> Option<usize> {
         self.e[..self.len].iter().position(|v| v.deck == deck && v.slot == slot)
     }
 }
@@ -2173,11 +2173,11 @@ pub unsafe extern "C" fn lm_live_post(data: *const u8, len: usize) -> u32 {
     let mut fresh = 0;
     for uv in m.values() {
         let n = uv.value().count();
-        if n > osc::MAX_WIDTH || uv.slot() as usize + n > u8::MAX as usize {
+        if n > osc::MAX_WIDTH || uv.slot() as usize + n > ledmapper_fx_vm::MAX_UNIFORM_SLOTS {
             return 0;
         }
         for k in 0..chunks(n) {
-            if mb.find(d, (uv.slot() as usize + 4 * k) as u8).is_none() {
+            if mb.find(d, (uv.slot() as usize + 4 * k) as u16).is_none() {
                 fresh += 1;
             }
         }
@@ -2197,7 +2197,7 @@ pub unsafe extern "C" fn lm_live_post(data: *const u8, len: usize) -> u32 {
         }
         for k in 0..chunks(n) {
             let part = &all[4 * k..(4 * k + 4).min(n)];
-            let mut v = LiveVal { deck: d, slot: (uv.slot() as usize + 4 * k) as u8, n: part.len() as u8, vals: [0.0; 4] };
+            let mut v = LiveVal { deck: d, slot: (uv.slot() as usize + 4 * k) as u16, n: part.len() as u8, vals: [0.0; 4] };
             v.vals[..part.len()].copy_from_slice(part);
             match mb.find(d, v.slot) {
                 Some(i) => mb.e[i] = v,
@@ -3231,8 +3231,17 @@ pub const FEATURES: &[&str] = features!();
 pub const FEATURES: &[&str] = features!("mesh");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
+///
+/// It also runs wide effects ("fx_wide"): 512 state and uniform slots (`.fxb` format
+/// 3) and up to 16 KiB of bytecode (led_caps.bzl), so a host compiles for it with
+/// fx_compiler `Limits::WIDE`. The C6 keeps 128 / 4 KiB and doesn't say it.
 #[cfg(lm_ota_inapp)]
-pub const FEATURES: &[&str] = features!("ota_inapp");
+pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide");
+#[cfg(lm_ota_inapp)]
+const _: () = assert!(
+    ledmapper_fx_vm::MAX_UNIFORM_SLOTS == 512 && ledmapper_fx_vm::MAX_STATE == 512 && FX_MAX_BYTES >= 16 * 1024,
+    "the P4 says fx_wide: its VM must be built with fx_wide and its effect buffer 16 KiB"
+);
 
 /// Read a base-128 varint at `buf[*o..]`, advancing `*o`. None on truncation.
 /// (The set_texture RLE payload's run lengths; protobuf fields go through

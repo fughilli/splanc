@@ -578,6 +578,9 @@ pub fn op_len(code: &[u8], pc: usize) -> Option<usize> {
         MulAdd => 2,
         PushConsts => 2 + 2 * *code.get(pc + 1).unwrap_or(&0) as usize,
         LoadStateIdx | StoreStateIdx | LoadLocalIdx | StoreLocalIdx => 6,
+        // Wide slots (format 3): never JIT-compiled, only sized.
+        LoadUniformW | LoadStateW | StoreStateW => 4,
+        LoadStateIdxW | StoreStateIdxW => 7,
     })
 }
 

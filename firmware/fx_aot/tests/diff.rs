@@ -62,7 +62,7 @@ fn make_frame(fi: u32, n: usize) -> Frame {
 
 /// Run `n` LEDs over `frames` frames through the native image; compare each RGB
 /// to the VM. Returns Err on the first mismatch.
-fn differential(name: &str, fxb: &[u8], uniforms: &[(u8, Vec<f32>)]) -> Result<bool, String> {
+fn differential(name: &str, fxb: &[u8], uniforms: &[(u16, Vec<f32>)]) -> Result<bool, String> {
     let prog = Program::parse(fxb).map_err(|e| format!("{name}: parse {e:?}"))?;
     let Some(img) = lower(&prog) else {
         return Ok(false); // refused — VM fallback, nothing to compare
@@ -402,7 +402,7 @@ const STUDY: &[(&str, &str)] = &[
     ),
 ];
 
-fn compile(src: &str) -> Option<(Vec<u8>, Vec<(u8, Vec<f32>)>)> {
+fn compile(src: &str) -> Option<(Vec<u8>, Vec<(u16, Vec<f32>)>)> {
     let c = ledmapper_fx_compiler::compile(src).ok()?;
     let u = c
         .uniforms

@@ -64,6 +64,7 @@ import { renderedChannels } from "./channels";
 import { P4_KIND } from "./firmware";
 import type { Pose } from "./config";
 import { FxDebugger } from "../../web/src/fx/fxDebug";
+import { fxLimitsFor } from "../../web/src/fx/preview";
 import { compile, type CompileOutcome, type Toolchain } from "./fxhost";
 import { cancellation, progress } from "./progress";
 import type { ClockSync } from "./timesync";
@@ -1687,7 +1688,7 @@ export class DeviceSession {
 
   /** Compile with this player's toolchain (no device traffic). */
   async compile(source: string): Promise<CompileOutcome> {
-    return compile(source, await this.getToolchain());
+    return compile(source, await this.getToolchain(), fxLimitsFor(this.features()));
   }
 
   /** Compile, then upload + (optionally) activate on deck A (the persisted deck).

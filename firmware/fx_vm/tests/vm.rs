@@ -860,6 +860,8 @@ fn classify(op: Op) -> Cov {
         | Swap | Pop | BrFalse | Jmp | Logic | Call | RetFn | LoadStateIdx | StoreStateIdx
         | LoadLocalIdx | StoreLocalIdx | GraphQuery | LoadBuf | StoreBuf | FloodFrom
         | FillLocal => TypeAgnostic,
+        // Wide-slot forms (format 3) of the typed-storage moves above.
+        LoadUniformW | LoadStateW | StoreStateW | LoadStateIdxW | StoreStateIdxW => TypeAgnostic,
         // FUG-125 superinstructions: fusions of existing sequences. TeeLocal is a
         // typed-storage move; IncLocalI/BrCmpI are strictly-integer (no soft-float).
         TeeLocal | IncLocalI | BrCmpI => TypeAgnostic,

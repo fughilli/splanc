@@ -76,6 +76,11 @@ mod reg {
 
 /// Frame layout in words (each 4 bytes), based at `s1`.
 const LOCALS_WORDS: usize = fxv::MAX_LOCALS; // 128
+/// State words native code may address: the C6's fx_vm state array (128; an
+/// fx_wide build has 512, so every caller's state buffer holds at least this).
+/// The AOT targets the C6, and a program with state past it bails to the VM.
+pub const STATE_WORDS: usize = 128;
+const _: () = assert!(fxv::MAX_STATE >= STATE_WORDS);
 const DEEP_WORDS: usize = fxv::MAX_STACK; // operand slots 8.. (over-provisioned)
 const WIN_WORDS: usize = 16; // helper I/O window (max single-op pop/push < 16)
 /// Word offset of deep operand slot `i` (i >= 8) in the frame.
@@ -245,6 +250,12 @@ fn effect(code: &[u8], pc: usize) -> Option<(usize, usize, Kind)> {
         Op::FillLocal => (0, 0, Inline),
         // Unsupported — fall back to the VM.
         Op::GraphQuery
+        // Wide slots (format 3): the AOT's slot arrays are the C6's.
+        | Op::LoadUniformW
+        | Op::LoadStateW
+        | Op::StoreStateW
+        | Op::LoadStateIdxW
+        | Op::StoreStateIdxW
         | Op::LoadBuf
         | Op::StoreBuf
         | Op::SampleTex
