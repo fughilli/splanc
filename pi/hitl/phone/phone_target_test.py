@@ -249,14 +249,15 @@ class CommandPlanTests(unittest.TestCase):
         self.assertNotIn("url%3D&", run)
         self.assertIn("ble%3Dreal", run)  # url-encoded &ble=real inside server_url
 
-    def test_ios_device_close_quits_the_app_then_sleeps(self) -> None:
+    def test_ios_device_close_quits_the_app_and_does_not_deep_sleep(self) -> None:
         t = IosDeviceTarget(udid="00008110-DEADBEEF")
-        quit_app, sleep = t.close_plan()
-        run = " ".join(quit_app)
+        plan = t.close_plan()
+        self.assertEqual(len(plan), 1)  # no idevicediagnostics sleep: it drops USB
+        run = " ".join(plan[0])
         self.assertIn("task=device-terminate", run)
         self.assertIn("target=00008110-DEADBEEF", run)
         self.assertIn("bundle=dev.splanc.app", run)
-        self.assertEqual(sleep, ["idevicediagnostics", "-u", "00008110-DEADBEEF", "sleep"])
+        self.assertNotIn("idevicediagnostics", run)
 
     def test_android_close_closes_the_app_tab_before_sleeping(self) -> None:
         t = AndroidDeviceTarget()
