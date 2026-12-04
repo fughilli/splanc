@@ -18,6 +18,7 @@
 //  - one WebSocket client at a time; a second connect replaces the first.
 //  - one reassembly buffer bounds the largest inbound message (a ~1024-LED
 //    submit_map is ~45 KB); larger -> close 1009 (message too big).
+#include <sdkconfig.h>
 #if CONFIG_IDF_TARGET_ESP32P4
 #include <esp_task_wdt.h>
 #endif
