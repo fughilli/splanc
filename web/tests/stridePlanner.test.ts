@@ -169,3 +169,23 @@ test("rotation off: settled stays settled", () => {
   assert.equal(p.isRotating, false);
   assert.equal(p.current, 8);
 });
+
+test("a same-stride decoder restart (LED brightness) pauses the window instead of restarting it", () => {
+  const p = new StridePlanner(8, undefined, false);
+  p.noteReconfigured(0, 8);
+  const t0 = STRIDE_SETTLE_MS;
+  // Brightness restarts every 4 s: noteReconfigured would never let a 10 s window finish.
+  let t = t0;
+  let want: number | null = null;
+  for (let i = 0; i < 6 && p.history.length === 0; i++) {
+    p.noteDecoded([i * 2, i * 2 + 1], t + 100);
+    p.noteRestart(t + 1000);
+    p.noteDecoded([99], t + 1500); // inside the restart's settle: not counted
+    t += 4000;
+    want = p.plan(t, 0);
+  }
+  assert.equal(p.history.length, 1, "a window completed despite the restarts");
+  // Only the pairs counted: id 99 always landed inside a restart's settle.
+  assert.equal(p.history[0]!.fresh % 2, 0);
+  assert.equal(want, 12, "and the climb goes on from it");
+});

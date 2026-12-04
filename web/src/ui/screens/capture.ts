@@ -2138,7 +2138,11 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
             params = ps.codeParams;
             epoch = ps.patternClockEpoch;
             renegotiations++;
-            stridePlanner.noteReconfigured(performance.now(), params.strideSpacing ?? strideSpacing);
+            const strideNow = params.strideSpacing ?? strideSpacing;
+            // Same stride (an LED-brightness or phase change): pause the planner's
+            // window over the decoder restart rather than starting it again.
+            if (strideNow === stridePlanner.current && opts.strideSpacing === undefined) stridePlanner.noteRestart(performance.now());
+            else stridePlanner.noteReconfigured(performance.now(), strideNow);
             pipeline = makePipeline(params, epoch);
             // The player now plays the new code book from the restamped epoch; the
             // synthetic scene must too, or it keeps rendering the old code (a symbol

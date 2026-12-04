@@ -74,6 +74,8 @@ export class StridePlanner {
   private readonly seen = new Set<number>();
   private readonly everSeen = new Set<number>();
   private rotating = false;
+  private deadUntil = 0;
+  private deadMs = 0;
   /** Every completed window, oldest first (telemetry). */
   readonly history: StrideWindow[] = [];
 
@@ -106,12 +108,23 @@ export class StridePlanner {
   noteReconfigured(tMs: number, stride: number): void {
     this.stride = stride;
     this.windowStart = tMs + STRIDE_SETTLE_MS;
+    this.deadMs = 0;
     this.seen.clear();
+  }
+
+  /** The decoder restarted with the SAME stride (an LED-brightness change, say):
+   * keep the window, but don't count the settle time after it. */
+  noteRestart(tMs: number): void {
+    if (this.windowStart === null) return;
+    const from = Math.max(tMs, this.deadUntil, this.windowStart);
+    const until = tMs + STRIDE_SETTLE_MS;
+    if (until > from) this.deadMs += until - from;
+    this.deadUntil = Math.max(this.deadUntil, until);
   }
 
   /** LED ids decoded at `tMs`. */
   noteDecoded(ids: Iterable<number>, tMs: number): void {
-    if (this.windowStart === null || tMs < this.windowStart) return;
+    if (this.windowStart === null || tMs < this.windowStart || tMs < this.deadUntil) return;
     for (const id of ids) this.seen.add(id);
   }
 
@@ -125,7 +138,7 @@ export class StridePlanner {
       this.windowStart = tMs + STRIDE_SETTLE_MS;
       return null;
     }
-    const span = tMs - this.windowStart;
+    const span = tMs - this.windowStart - this.deadMs;
     if (span < Math.max(STRIDE_WINDOW_MIN_MS, windowMs)) return null;
     const score = this.seen.size / (span / 1000);
     let fresh = 0;
@@ -137,6 +150,7 @@ export class StridePlanner {
     }
     this.history.push({ stride: this.stride, idsPerSec: score, fresh });
     this.windowStart = tMs;
+    this.deadMs = 0;
     this.seen.clear();
     if (this.settled && this.rotate && fresh < STRIDE_STALL_NEW) {
       // Nothing new at this stride: try the next one round the ladder.
