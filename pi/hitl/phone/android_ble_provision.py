@@ -429,8 +429,9 @@ class AndroidBleProvisioner:
             f"https://{host}/",
         )
         time.sleep(8)
-        # Already trusted? the landing page says "Certificate accepted".
-        if any(n.text.strip().lower().startswith("certificate accepted") for n in self.dump()):
+        # Already trusted? the landing page says "Certificate accepted" (netstack test
+        # firmware), or Chrome is showing a production player's page past the warning.
+        if self._cert_accepted(host, self.dump()):
             return True
 
         # Chrome's interstitial renders "Advanced" then a "Proceed to <host> (unsafe)"
@@ -463,13 +464,33 @@ class AndroidBleProvisioner:
         # on the interstitial, and a contended device can refuse the page load.
         for _ in range(12):
             time.sleep(1)
-            if any(n.text.strip().lower().startswith("certificate accepted") for n in self.dump()):
+            if self._cert_accepted(host, self.dump()):
                 return True
             proc = by_text("proceed")
             if proc:
                 self.tap_node(proc)
         print("[cert] certificate landing page did not confirm acceptance", file=sys.stderr)
         return False
+
+    @staticmethod
+    def _cert_accepted(host: str, nodes) -> bool:
+        """True when Chrome is past the self-signed-cert warning for `host`: the netstack
+        test firmware's "Certificate accepted" landing page, OR any page loaded under the
+        per-host exception. A production player (e.g. the COIL) serves its own page, whose
+        WebView content uiautomator often can't read; what Chrome does show then is its
+        address-bar security chip ("<host>. Connection is not secure"), and none of the
+        interstitial's own text (which is what's on screen while it is NOT accepted)."""
+        texts = [n.text.strip().lower() for n in nodes if n.text.strip()]
+        if any(t.startswith("certificate accepted") for t in texts):
+            return True
+        on_interstitial = any(
+            t.startswith(("advanced", "proceed", "hide advanced"))
+            or "connection is not private" in t
+            or "net::err_cert" in t
+            for t in texts
+        )
+        chip = f"{host.lower()}. connection is not secure"
+        return not on_interstitial and any(t.startswith(chip) for t in texts)
 
     def dismiss_dialogs(self) -> None:
         """Cancel any Bluetooth chooser / dialog left open by a prior run — it's a modal

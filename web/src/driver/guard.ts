@@ -50,6 +50,41 @@ export function driverUsesVirtualBle(): boolean {
   return active && bleMode === "virtual";
 }
 
+/** Which camera a driven capture uses: the `synthetic` hardware-free scene (the
+ * default, and the only option CI has), or the phone's `real` camera, for a bench
+ * whose phones are physically aimed at a real fixture (the tripod rig around the
+ * COIL). Set per `openCapture` by the harness, so a real-camera journey can't leak
+ * into the next synthetic one. */
+export type DriverCamera = "synthetic" | "real";
+
+let camera: DriverCamera = "synthetic";
+
+export function setDriverCamera(mode: DriverCamera): void {
+  camera = mode;
+}
+
+export function driverCamera(): DriverCamera {
+  return camera;
+}
+
+/** True when a capture should take the synthetic scene instead of a camera — i.e.
+ * driven AND not in real-camera mode. The capture screen's single swap point. */
+export function driverUsesSyntheticCamera(): boolean {
+  return active && camera === "synthetic";
+}
+
+let diffuseCapture = false;
+
+/** Set per `openCapture` by the harness: map a diffused fixture in diffuse mode. */
+export function setDriverDiffuse(value: boolean): void {
+  diffuseCapture = value;
+}
+
+/** True when a driven capture must run in diffuse mode (the harness asked for it). */
+export function driverForcesDiffuse(): boolean {
+  return active && diffuseCapture;
+}
+
 /** Live decode health from the running capture (what the on-screen HUD shows):
  * how many distinct LED ids the real detector+decoder has recovered so far. This
  * is the part the synthetic camera uniquely exercises through the real app. */
