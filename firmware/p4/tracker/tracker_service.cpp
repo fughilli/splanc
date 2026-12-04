@@ -251,6 +251,10 @@ void take_profile() {
 }
 
 int g_prio = 0, g_tracking_prio = 0;
+// An iteration of the task loop longer than this gives the core up for a tick after it:
+// above render, a long one back to back with the next (a backlog) starves render on this
+// core. Longer than kLongUs is reported on the console (the longest, every 5 s).
+constexpr int64_t kYieldUs = 4000, kLongUs = 50000;
 
 // Runs the kernel's slow solves (lh_job_run is pure: no tracker state), below the tracker
 // task on its core, so a report always preempts it.
@@ -277,7 +281,10 @@ void task(void*) {
   uint16_t vid = 0, pid = 0;
   bool high = false;
   bool open = false, configured = false;
+  int64_t long_max_us = 0, long_logged_us = 0;
+  uint32_t longs = 0;
   while (true) {
+    const int64_t iter_us = esp_timer_get_time();
     if (!open && tracker_usb_open(&vid, &pid)) {
       open = true;
       configured = false;
@@ -349,6 +356,19 @@ void task(void*) {
       last_profile_us = now;
       take_profile();
     }
+    const int64_t took = esp_timer_get_time() - iter_us;
+    if (configured && took > kLongUs) {  // not the handshake's waits
+      longs++;
+      if (took > long_max_us) long_max_us = took;
+    }
+    if (longs && now - long_logged_us >= 5000000) {
+      printf("[tracker] %lu iterations over %lld ms, longest %lld ms\n", (unsigned long)longs, kLongUs / 1000,
+             long_max_us / 1000);
+      long_logged_us = now;
+      longs = 0;
+      long_max_us = 0;
+    }
+    if (took > kYieldUs) vTaskDelay(1);
   }
 }
 

@@ -507,7 +507,8 @@ git_override(
 # Lighthouse (Vive Tracker) tracking: lh_kernel, lh_protocol, lh_device (no_std)
 # from fughilli/lighthouse, pinned (re-sync, not fork: bump the commit). The
 # ESP32-P4 player runs them with the tracker wired to the P4's USB OTG port.
-# @db0b4b2 = fughilli/lighthouse#9 (KernelConfig::stations_fixed: a fixed install's stations move
+# @8e672ea = fughilli/lighthouse#9 (KernelConfig::catchup_per_input: a fresh track's backlog a
+# few sweeps per input, not all at once; KernelConfig::stations_fixed: a fixed install's stations move
 # only on their OOTX, tilt or unlock count; Kernel::no_start: why a tracker hasn't started).
 # @8ed0b77 = main after fughilli/lighthouse#8 (station lifecycle: expiry, tilt, a station moved
 # under a still tracker solved again, lone-station relock; no bootstrap while spinning, a
@@ -524,9 +525,9 @@ git_override(
 bazel_dep(name = "lighthouse", version = "0.0.0")
 archive_override(
     module_name = "lighthouse",
-    integrity = "sha256-F4foFxDzLoOnGN43wpSyWb9PHn9R0dteWPhNiAi34Y4=",
-    strip_prefix = "lighthouse-db0b4b21a31ff1d03f960e738b04be7f41f3b037",
-    urls = ["https://github.com/fughilli/lighthouse/archive/db0b4b21a31ff1d03f960e738b04be7f41f3b037.tar.gz"],
+    integrity = "sha256-NzY3ghbjkanO8d7vMLuKB0GouSkXjkHL/BOo+JkscQQ=",
+    strip_prefix = "lighthouse-8e672ea1f285d74e6bfc52343f82a0c359092655",
+    urls = ["https://github.com/fughilli/lighthouse/archive/8e672ea1f285d74e6bfc52343f82a0c359092655.tar.gz"],
 )
 
 bazel_dep(name = "firmware", version = "0.0.0", repo_name = "embedded")

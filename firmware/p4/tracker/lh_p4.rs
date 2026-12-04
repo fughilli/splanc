@@ -241,6 +241,11 @@ fn tracker() -> &'static mut Tracker {
                 cfg.lost_sigma_pos = lh_health::COAST_GIVE_UP_M as _;
                 // Hits into the filter as their report comes in, not at the next sync.
                 cfg.timing.stream_sweeps = true;
+                // A fresh track's backlog (up to max_backlog sweeps, ~2-3 ms each here) a
+                // few sweeps per input: all at once in the input that started it held this
+                // task for 1.6-3.9 s every start, render stalled and the USB reports
+                // dropped (Silence), and the lamp hung (PixieLamp2, 2026-12-03).
+                cfg.catchup_per_input = 4;
                 cfg
             }),
             kind: None,
