@@ -15,7 +15,7 @@
  * Re-decodes count, so the score doesn't fall as the map fills up (unlike "new
  * ids per second"), and it rewards exactly what a stride changes: how many LEDs
  * the camera can read per unit time. A window spans at least
- * STRIDE_WINDOW_PERIODS rolling periods (every LED lit at least that often), and
+ * STRIDE_WINDOW_PERIODS rolling periods (every LED lit at least once), and
  * starts STRIDE_SETTLE_MS after a reconfigure (the decoder restarts).
  *
  * Climb: measure the current stride; try the next rung up; keep going up while
@@ -26,10 +26,15 @@
  * asks it once per servo tick.
  */
 
-export const STRIDE_LADDER: readonly number[] = [4, 6, 8, 10, 12, 16];
-/** A window lasts at least this long, and at least STRIDE_WINDOW_PERIODS rolling periods. */
+export const STRIDE_LADDER: readonly number[] = [4, 6, 8, 12, 16];
+/** Where capture starts when the device has no saved stride and the planner is on:
+ * the bench's best measured region (8-12), one rung from either side. */
+export const STRIDE_PLAN_START = 8;
+/** A window lasts at least this long, and at least STRIDE_WINDOW_PERIODS rolling
+ * periods (every LED lit once per period; ~2.8 s x stride at the usual 0.7 s cycle,
+ * so one period keeps a full climb to ~2 minutes). */
 export const STRIDE_WINDOW_MIN_MS = 10_000;
-export const STRIDE_WINDOW_PERIODS = 2;
+export const STRIDE_WINDOW_PERIODS = 1;
 /** Decodes this soon after a reconfigure don't count (the decoder restarts). */
 export const STRIDE_SETTLE_MS = 2_000;
 /** A move is kept only when it scores this much better than the incumbent. */

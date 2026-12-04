@@ -62,7 +62,7 @@ import {
   rollingLitOracle,
 } from "../../code/stride";
 import { cycleMs } from "../../code/timing";
-import { StridePlanner, STRIDE_WINDOW_MIN_MS, STRIDE_WINDOW_PERIODS } from "../../cv/stridePlanner";
+import { STRIDE_PLAN_START, StridePlanner, STRIDE_WINDOW_MIN_MS, STRIDE_WINDOW_PERIODS } from "../../cv/stridePlanner";
 import {
   fillChannelGaps,
   planChannelCapture,
@@ -173,7 +173,8 @@ function resolveCaptureConfig(forceDiffuse?: boolean): CaptureEngineConfig {
   const deviceStride = activeId ? deviceStore.getCaptureStride(activeId) : undefined;
   const strideSpacing = Math.max(
     1,
-    Math.floor(numParam("stride", deviceStride ?? DEFAULT_CAPTURE_STRIDE)),
+    // No saved stride: the stride planner (on unless ?strideplan=0) starts mid-ladder.
+    Math.floor(numParam("stride", deviceStride ?? (qs.get("strideplan") !== "0" ? STRIDE_PLAN_START : DEFAULT_CAPTURE_STRIDE))),
   );
   const anchorDensity = Math.max(3, Math.floor(numParam("anchor", bp.anchorDensity)));
   const detectorOpts = {

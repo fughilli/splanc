@@ -37,6 +37,7 @@ function climb(start: number, rate: (s: number) => number, windows: number): { r
 test("nearestRung snaps to the ladder", () => {
   assert.equal(nearestRung(4), 4);
   assert.equal(nearestRung(7), 8);
+  assert.equal(nearestRung(10), 12);
   assert.equal(nearestRung(30), 16);
   assert.equal(nearestRung(1), 4);
 });
@@ -60,33 +61,33 @@ test("decodes during the settle after a reconfigure don't count", () => {
 
 test("climbs from stride 4 to the peak and settles there (the bench's COIL shape)", () => {
   // hitl-rig-mac-2 COIL: 4 is poor, 8-12 good, 16 worse.
-  const rate: Record<number, number> = { 4: 0.4, 6: 0.6, 8: 0.8, 10: 0.9, 12: 1.0, 16: 0.7 };
+  const rate: Record<number, number> = { 4: 0.4, 6: 0.6, 8: 0.8, 12: 1.0, 16: 0.7 };
   const { ran, p } = climb(4, (s) => rate[s]!, 12);
-  assert.deepEqual(ran.slice(0, 6), [4, 6, 8, 10, 12, 16]);
-  assert.equal(ran[6], 12, "back to the best after 16 didn't pay");
+  assert.deepEqual(ran.slice(0, 5), [4, 6, 8, 12, 16]);
+  assert.equal(ran[5], 12, "back to the best after 16 didn't pay");
   assert.equal(p.isSettled, true);
   assert.equal(p.current, 12);
 });
 
 test("a step that gains less than STRIDE_GAIN is not taken", () => {
-  // 8 -> 10 is only +5%: stay at 8; then 6 is worse: settle on 8.
-  const rate: Record<number, number> = { 4: 0.3, 6: 0.5, 8: 1.0, 10: 1.05, 12: 0.9, 16: 0.6 };
+  // 8 -> 12 is only +5%: stay at 8; then 6 is worse: settle on 8.
+  const rate: Record<number, number> = { 4: 0.3, 6: 0.5, 8: 1.0, 12: 1.05, 16: 0.6 };
   const { ran, p } = climb(8, (s) => rate[s]!, 8);
-  assert.deepEqual(ran.slice(0, 4), [8, 10, 6, 8]);
+  assert.deepEqual(ran.slice(0, 4), [8, 12, 6, 8]);
   assert.equal(p.isSettled, true);
   assert.equal(p.current, 8);
 });
 
 test("climbs down when the diffuser is sharp (small strides win)", () => {
-  const rate: Record<number, number> = { 4: 1.4, 6: 1.2, 8: 1.0, 10: 0.8, 12: 0.7, 16: 0.5 };
+  const rate: Record<number, number> = { 4: 1.4, 6: 1.2, 8: 1.0, 12: 0.7, 16: 0.5 };
   const { ran, p } = climb(8, (s) => rate[s]!, 8);
-  assert.deepEqual(ran.slice(0, 4), [8, 10, 6, 4]);
+  assert.deepEqual(ran.slice(0, 4), [8, 12, 6, 4]);
   assert.equal(p.current, 4);
   assert.equal(p.isSettled, true);
 });
 
 test("settled, a large drop in the incumbent's score re-explores", () => {
-  let scene: Record<number, number> = { 4: 0.4, 6: 0.6, 8: 1.0, 10: 0.7, 12: 0.6, 16: 0.5 };
+  let scene: Record<number, number> = { 4: 0.4, 6: 0.6, 8: 1.0, 12: 0.7, 16: 0.5 };
   const p = new StridePlanner(8);
   let t = 0;
   p.noteReconfigured(t, 8);
@@ -103,8 +104,8 @@ test("settled, a large drop in the incumbent's score re-explores", () => {
   assert.equal(p.isSettled, true);
   assert.equal(p.current, 8);
   // The phone moved closer: 8 now blends, and big strides win.
-  scene = { 4: 0.1, 6: 0.2, 8: (STRIDE_RECHECK_DROP - 0.2) * 1.0, 10: 0.6, 12: 0.9, 16: 1.0 };
+  scene = { 4: 0.1, 6: 0.2, 8: (STRIDE_RECHECK_DROP - 0.2) * 1.0, 12: 0.9, 16: 1.0 };
   const want = step();
   assert.equal(p.isSettled, false);
-  assert.equal(want, 10, "re-explores upward from the incumbent");
+  assert.equal(want, 12, "re-explores upward from the incumbent");
 });
