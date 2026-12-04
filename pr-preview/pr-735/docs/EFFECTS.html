@@ -563,7 +563,9 @@ accumulator loses the per-frame step once it is large (at 20 fps and 0.15/s the
 ~0.0075 step vanishes past 2^17 ≈ 131k, after ~10 days; one frame with a huge
 <code class="docutils literal notranslate"><span class="pre">dt</span></code> gets there at once), and a <code class="docutils literal notranslate"><span class="pre">fixed</span></code> (Q16.16) one wraps at 32768 and jumps.
 Raw <code class="docutils literal notranslate"><span class="pre">time</span></code> degrades the same way (1/32 s resolution after ~3 days, 1/8 s after
-~12), so long-running motion comes from wrapped state phases. Patterns:
+~12), so long-running motion comes from wrapped state phases, also on fixtures
+kept in step by a shared time base (see <code class="docutils literal notranslate"><span class="pre">set_time_base</span></code> below for the forms that
+stay exact there). Patterns:
 <code class="docutils literal notranslate"><span class="pre">ga</span> <span class="pre">=</span> <span class="pre">fract(ga</span> <span class="pre">+</span> <span class="pre">gimbal</span> <span class="pre">*</span> <span class="pre">dt);</span></code> (used via <code class="docutils literal notranslate"><span class="pre">sin(ga</span> <span class="pre">*</span> <span class="pre">6.2832)</span></code> / <code class="docutils literal notranslate"><span class="pre">fract</span></code>, the wrap
 is invisible), <code class="docutils literal notranslate"><span class="pre">ox</span> <span class="pre">=</span> <span class="pre">mod(ox</span> <span class="pre">+</span> <span class="pre">dt</span> <span class="pre">*</span> <span class="pre">speed,</span> <span class="pre">8.0);</span></code> (noise lattice period), and,
 when whole cycles matter, a carried offset:
@@ -905,7 +907,18 @@ room.min(3), room.max(3). A program reading the room frame sets <code class="doc
 <p><code class="docutils literal notranslate"><span class="pre">time</span></code> is seconds since the effect started — or, once a host sends
 <code class="docutils literal notranslate"><span class="pre">set_time_base</span> <span class="pre">{</span> <span class="pre">epoch_ms</span> <span class="pre">}</span></code> (the multi-fixture shared time base, in the device’s
 own clock), <code class="docutils literal notranslate"><span class="pre">(now</span> <span class="pre">-</span> <span class="pre">epoch_ms)</span> <span class="pre">/</span> <span class="pre">1000</span></code>, held at 0 before the epoch, so fixtures
-animate in step. A fixture’s room pose (<code class="docutils literal notranslate"><span class="pre">set_fixture_pose</span></code>: translation, rotation
+animate in step. On the time base, <code class="docutils literal notranslate"><span class="pre">dt</span></code> is the
+change of that shared time, a whole number of Q16.16 ticks (<code class="docutils literal notranslate"><span class="pre">time_base_frame</span></code>), so
+integrated phases advance alike on every fixture. Effects still keep raw <code class="docutils literal notranslate"><span class="pre">time</span></code>
+out of their motion (it judders after days): a phase whose rate is rounded to
+1/128 turn/s, <code class="docutils literal notranslate"><span class="pre">ph</span> <span class="pre">=</span> <span class="pre">fract(ph</span> <span class="pre">+</span> <span class="pre">dt</span> <span class="pre">*</span> <span class="pre">floor(speed</span> <span class="pre">*</span> <span class="pre">128.0)</span> <span class="pre">/</span> <span class="pre">128.0);</span></code>, adds exactly
+and stays identical on every fixture that started it on the same frame; a clock
+wrapped at 128 s and seeded once in <code class="docutils literal notranslate"><span class="pre">init()</span></code>,
+<code class="docutils literal notranslate"><span class="pre">clk</span> <span class="pre">=</span> <span class="pre">floor(mod(time,</span> <span class="pre">128.0)</span> <span class="pre">*</span> <span class="pre">65536.0)</span> <span class="pre">/</span> <span class="pre">65536.0;</span></code> then
+<code class="docutils literal notranslate"><span class="pre">clk</span> <span class="pre">=</span> <span class="pre">clk</span> <span class="pre">+</span> <span class="pre">dt;</span> <span class="pre">if</span> <span class="pre">(clk</span> <span class="pre">&gt;=</span> <span class="pre">128.0)</span> <span class="pre">{</span> <span class="pre">clk</span> <span class="pre">=</span> <span class="pre">clk</span> <span class="pre">-</span> <span class="pre">128.0;</span> <span class="pre">}</span></code>, also lands in step when
+started late, off only by <code class="docutils literal notranslate"><span class="pre">time</span></code>’s f32 rounding at the seed
+(<code class="docutils literal notranslate"><span class="pre">fx_compiler/tests/synced_phase.rs</span></code>).</p>
+<p>A fixture’s room pose (<code class="docutils literal notranslate"><span class="pre">set_fixture_pose</span></code>: translation, rotation
 quaternion, scale) maps each LED as <code class="docutils literal notranslate"><span class="pre">room</span> <span class="pre">=</span> <span class="pre">t</span> <span class="pre">+</span> <span class="pre">R(q)</span> <span class="pre">*</span> <span class="pre">(scale</span> <span class="pre">*</span> <span class="pre">pos)</span></code>; the device
 caches it per LED in millimetres (6 B/LED).</p>
 </section>
