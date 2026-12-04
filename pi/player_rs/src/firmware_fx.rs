@@ -29,6 +29,7 @@
 
 use ledmapper_player_ffi as ffi;
 use ledmapper_player_rs::server::FrameHandler;
+use ledmapper_player_rs::udp_control::OscSink;
 use ledmapper_player_rs::wire::{to_wire, Rgb, RGB_ORDER};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -312,6 +313,21 @@ impl FxEngine {
         inner.fx_last_ms = None;
         inner.frame.iter_mut().for_each(|c| *c = [0; 3]);
         Frame { px: vec![[0; 3]; n], seq: None }
+    }
+}
+
+/// OSC on udp/9000 (`udp_control`): each datagram straight into ffi.rs
+/// `lm_osc_ingest` under the engine lock, as the firmware's lwIP `osc_task`
+/// does under `player_mutex`. It writes the visible deck's uniforms (both decks
+/// when they hold the same effect), resolving `/name`, `/name/x`, `/name/i`,
+/// `/name/c/r` through the active effect's manifest; it is applied on arrival,
+/// so the next frame's update() reads it.
+impl OscSink for FxEngine {
+    fn osc(&self, datagram: &[u8]) -> u32 {
+        let _g = self.inner.lock().expect("fx engine mutex poisoned");
+        // SAFETY: under the engine lock (the firmware's player_mutex); `datagram`
+        // is live for the call.
+        unsafe { ffi::lm_osc_ingest(datagram.as_ptr(), datagram.len()) }
     }
 }
 
