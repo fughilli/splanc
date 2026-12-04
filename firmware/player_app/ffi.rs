@@ -134,8 +134,9 @@ static mut PLAYER: BssOption<Player> = BssOption::NONE;
 /// manifest) — a rich shader is well under 2 KiB. Keep this tight: it is static
 /// RAM out of the heap pool the TLS record buffers need (mbedtls_ssl_setup
 /// fails with -0x7F00 when the heap can't spare ~28 KiB for a session).
-/// submit_effect rejects a larger upload with `effect_too_large`.
-const FX_MAX_BYTES: usize = 4 * 1024;
+/// submit_effect rejects a larger upload with `effect_too_large`. Per chip, from
+/// led_caps.bzl: 4 KiB on the C6 (and the host tests), 16 KiB on the P4.
+const FX_MAX_BYTES: usize = parse_cap(env!("LM_FX_MAX_BYTES"));
 
 // -- FX decks (docs/design/uniform-keypoints.md) -----------------------------
 // Two effects run at once — deck A (0) and deck B (1) — and lm_fx_shade blends

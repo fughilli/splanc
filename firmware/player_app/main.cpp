@@ -449,14 +449,14 @@ static const uint32_t kXmitTaskStack = 1536;
 // g_ws_rx, the BLE frame ring) dispatch every message in place. The only whole
 // frames it stages are the two read back off flash — a persisted control/effect
 // frame at boot (fs_replay) and a reassembled sharded effect upload — and an
-// effect frame is bounded by the VM's 4 KiB bytecode cap (ffi.rs FX_MAX_BYTES)
-// plus its envelope, so 4.5 KiB covers it (a larger effect is refused either
+// effect frame is bounded by the player's bytecode cap (ffi.rs FX_MAX_BYTES, from
+// led_caps.bzl: 4 KiB on the C6, 16 KiB on the P4) plus its envelope, so 512 B over the cap covers it (a larger effect is refused either
 // way). Both are rare, one-shot and run on loopTask, so on that build the stage
 // is a heap block of the frame's exact size for the duration of the dispatch
 // (rx_stage_get/put) instead of 4.5 KiB of .bss held for the whole process — the
 // boot heap that sizes max_leds (led_store_begin runs before the boot replay).
 #if defined(LM_NETSTACK)
-static const size_t kRxCap = 4608;
+static const size_t kRxCap = LM_FX_MAX_BYTES + 512;
 static uint8_t *rx_stage_get(size_t n) { return static_cast<uint8_t *>(malloc(n ? n : 1)); }
 static void rx_stage_put(uint8_t *p) { free(p); }
 #else
@@ -619,7 +619,7 @@ static bool upload_active = false;    // a window sequence is in progress
 #if defined(LM_NETSTACK)
 // EFFECT uploads (kind 2) reassemble in RAM instead (owner rule: no blipping): a flash
 // write stalls the whole chip, so appending each window to upload.tmp dropped frames on the
-// connected fixture. An effect frame is at most kRxCap (4.5 KiB): one heap block of that,
+// connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6): one heap block of that,
 // held only while its windows arrive (freed at the last one, on a reset, or when idle).
 static uint8_t *upload_ram = nullptr;
 static int64_t upload_ram_ms = 0;
@@ -1764,8 +1764,8 @@ static void poll_kiosk_config() {
   g_kiosk_gen = gen;
   if (!fs_ok) return;
   if (lm_kiosk_take_capture()) {
-    // A submit_effect frame of up to the 4 KB .fxb + its id; heap-staged (rare).
-    const size_t cap = 4096 + 256;
+    // A submit_effect frame of up to the player's .fxb cap + its id; heap-staged (rare).
+    const size_t cap = LM_FX_MAX_BYTES + 256;
     uint8_t *buf = static_cast<uint8_t *>(malloc(cap));
     if (buf == nullptr) {
       Log().printf("[kiosk] no heap to capture the attract snapshot\n");
