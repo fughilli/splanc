@@ -451,7 +451,20 @@ static mut OSC_XF_TOWARD: usize = DECK_A_IDX;
 /// datagram (lm_osc_mailbox_bytes / lm_osc_mailbox_bind), so a board that never
 /// sees OSC pays nothing and the boot-time LED sizing (board.max_leds, derived
 /// from the heap left after the image's .data/.bss) is untouched.
+/// 12 entries on the C6 (60 B each). The P4 has the internal RAM for 32: a host
+/// driving several mat4 uniforms (4 entries each) per frame overflowed 12 and
+/// dropped whole matrices (lamp stutter).
+#[cfg(not(lm_ota_inapp))]
 type OscMailbox = osc::Mailbox<12>;
+#[cfg(lm_ota_inapp)]
+type OscMailbox = osc::Mailbox<32>;
+/// OSC counters since boot for the console (lm_osc_stats): datagrams posted,
+/// messages kept, frames whose drain applied something, most entries waiting at
+/// one drain. Touched only under the firmware's OSC critical section.
+static mut OSC_RX: u32 = 0;
+static mut OSC_POSTED: u32 = 0;
+static mut OSC_DRAINS: u32 = 0;
+static mut OSC_FILL_MAX: u32 = 0;
 static mut OSC_MAILBOX: *mut OscMailbox = core::ptr::null_mut();
 
 /// The OSC mailbox, if one has been bound.
@@ -5887,9 +5900,38 @@ pub unsafe extern "C" fn lm_osc_post(data: *const u8, len: usize) -> u32 {
         return 0;
     }
     match osc_mailbox() {
-        Some(mb) => mb.post(core::slice::from_raw_parts(data, len)) as u32,
+        Some(mb) => {
+            let kept = mb.post(core::slice::from_raw_parts(data, len)) as u32;
+            OSC_RX = OSC_RX.wrapping_add(1);
+            OSC_POSTED = OSC_POSTED.wrapping_add(kept);
+            kept
+        }
         None => 0,
     }
+}
+
+/// The OSC mailbox's counters since boot, for the console: `out` gets rx (datagrams
+/// posted), posted (messages kept), coalesced, dropped (`osc::Mailbox`), drains
+/// (frames that applied something), fill_max (most entries waiting at one drain),
+/// capacity (entries). Returns false (all zero) before the mailbox is bound.
+///
+/// # Safety
+/// `out` must be valid for 7 writes; serialized with [`lm_osc_post`] / [`lm_osc_drain`].
+#[no_mangle]
+pub unsafe extern "C" fn lm_osc_stats(out: *mut u32) -> bool {
+    let o = core::slice::from_raw_parts_mut(out, 7);
+    o.fill(0);
+    let Some(mb) = osc_mailbox() else { return false };
+    o.copy_from_slice(&[
+        OSC_RX,
+        OSC_POSTED,
+        mb.coalesced,
+        mb.dropped,
+        OSC_DRAINS,
+        OSC_FILL_MAX,
+        OscMailbox::CAPACITY as u32,
+    ]);
+    true
 }
 
 /// Apply the OSC waiting in the mailbox to the visible deck's uniforms (at a frame
@@ -5900,9 +5942,12 @@ pub unsafe extern "C" fn lm_osc_post(data: *const u8, len: usize) -> u32 {
 #[no_mangle]
 pub unsafe extern "C" fn lm_osc_drain() -> u32 {
     let Some(mb) = osc_mailbox() else { return 0 };
-    if mb.is_empty() {
+    let fill = mb.len() as u32;
+    if fill == 0 {
         return 0;
     }
+    OSC_DRAINS = OSC_DRAINS.wrapping_add(1);
+    OSC_FILL_MAX = OSC_FILL_MAX.max(fill);
     if !lm_fx_active() {
         mb.clear();
         return 0;
