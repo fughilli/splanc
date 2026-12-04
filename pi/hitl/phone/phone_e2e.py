@@ -181,6 +181,13 @@ async def run(args: argparse.Namespace, target) -> int:
                 results[name] = await run_journey(drv, journey, registry, context, target)
                 print(f"[phone] PASS {name}", flush=True)
         finally:
+            # Release the device under test before the target goes away: a player
+            # serves one wss session at a time. Best effort — the app may already
+            # be gone (that is often why we are here).
+            try:
+                await drv.command("disconnect", timeout=5)
+            except Exception as e:  # noqa: BLE001
+                print(f"[phone] app disconnect skipped: {e}", flush=True)
             await target.close()
 
     print("[phone] ALL JOURNEYS PASSED", flush=True)
