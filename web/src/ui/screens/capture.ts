@@ -21,6 +21,8 @@ import {
   ExposureMonitor,
   AE_BIAS_MAX,
   AE_BIAS_MIN,
+  SPOT_SNR_STARVED,
+  LED_BRIGHTNESS_MAX,
   AE_BIAS_STEP,
   DiffuseServo,
   EXPOSURE_FINE_STEP,
@@ -59,8 +61,12 @@ import {
   isRollingStride,
   phaseCount as stridePhaseCount,
   requestedStrideMode,
+  ROLLING_DWELL_CYCLES,
+  rollingDwell,
   rollingLitOracle,
 } from "../../code/stride";
+import { cycleMs } from "../../code/timing";
+import { STRIDE_PLAN_START, StridePlanner, STRIDE_WINDOW_MIN_MS, STRIDE_WINDOW_PERIODS } from "../../cv/stridePlanner";
 import {
   fillChannelGaps,
   planChannelCapture,
@@ -172,7 +178,8 @@ function resolveCaptureConfig(forceDiffuse?: boolean): CaptureEngineConfig {
   const deviceStride = activeId ? deviceStore.getCaptureStride(activeId) : undefined;
   const strideSpacing = Math.max(
     1,
-    Math.floor(numParam("stride", deviceStride ?? DEFAULT_CAPTURE_STRIDE)),
+    // No saved stride: the stride planner (on unless ?strideplan=0) starts mid-ladder.
+    Math.floor(numParam("stride", deviceStride ?? (qs.get("strideplan") !== "0" ? STRIDE_PLAN_START : DEFAULT_CAPTURE_STRIDE))),
   );
   const anchorDensity = Math.max(3, Math.floor(numParam("anchor", bp.anchorDensity)));
   const detectorOpts = {
@@ -303,7 +310,18 @@ const DIFFUSE_EXPOSURE_CAP_MS = 55;
 /** The diffuse servo's range for the manual pin: the band the 2026-11-18 rope
  * sweep covered (shorter starves every spot into quantisation; longer blooms). */
 const DIFFUSE_EXPOSURE_MIN = 0.15;
-const DIFFUSE_EXPOSURE_MAX = 0.65;
+/** 0.6, not higher: the hitl-rig-mac-2 Moto's Chrome took 0.65 as 0.3 ms (0.58 as 1.8 ms). */
+const DIFFUSE_EXPOSURE_MAX = 0.6;
+/** Biased AE on its floor with spot SNR starved for this many servo ticks (~2 s
+ * each): the camera's AE can't go dark enough, so take the manual pin instead.
+ * On the hitl-rig-mac-2 Moto (Chrome, 30 fps either way) AE at -6 EV held SNR ~3
+ * and found 43 LEDs in 240 s; the pin started at DIFFUSE_EXPOSURE_FROM_AE ran SNR
+ * ~20 and found 123. */
+const AE_STARVED_TICKS = 5;
+/** Where that switch starts the pin: on the Moto a start of 0.35-0.45 lit too few
+ * spots to decode (0 LEDs in 60 s at 0.42) though SNR read in band, so the servo
+ * never moved it; 0.55 decoded from the first window. */
+const DIFFUSE_EXPOSURE_FROM_AE = 0.55;
 const forcedExposure = ((): number | null => {
   const v = parseFloat(qs.get("exposure") ?? "");
   return Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
@@ -1252,6 +1270,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       let diffuseClipTicks = 0;
       /** The diffuse servo's AE bias (EV) while on biased auto exposure. */
       let diffuseBiasEv = DIFFUSE_AE_BIAS_EV;
+      let aeStarvedTicks = 0;
       let servoedExposure = initialExposure ?? EXPOSURE_SERVO_START;
       // iOS takes the camera natively: WebKit's getUserMedia offers no exposure
       // control at all and its camera is unreachable from this process, so the
@@ -1264,6 +1283,8 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         setExposureBias?(ev: number): Promise<boolean>;
         /** True when the camera takes a hard manual exposure lock (the light servo's precondition). */
         manualExposureSupported?(): boolean;
+        /** What the last exposure call actually set (e.g. "manual exposureTime 34 (3.4ms)"). */
+        exposureApplied?: string | null;
       };
       let detectGl: WebGL2RenderingContext;
       if (driverUsesSyntheticCamera()) {
@@ -1495,7 +1516,12 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           exposureServoOn = false;
           lightServo = { ...lightServo, mode: "brightness-only", expProbe: null, lastReason: "diffuse: exposure negotiated" };
         }
-        if (exposureTarget.setExposureBias) {
+        // ?diffuseexp=pin: the manual short-exposure pin even where biased AE
+        // exists (it costs 60 fps on some cameras, but AE can't go dark enough on
+        // others: the hitl-rig-mac-2 Moto sits at SNR ~3 on its -6 EV floor).
+        if (qs.get("diffuseexp") === "pin" && exposureTarget.manualExposureSupported?.() === true) {
+          pinDiffuseExposure("?diffuseexp=pin");
+        } else if (exposureTarget.setExposureBias) {
           diffuseExposure = "ae-bias";
           void exposureTarget.setExposureBias(DIFFUSE_AE_BIAS_EV);
           nativeLog(`[capture] diffuse exposure: auto, bias ${DIFFUSE_AE_BIAS_EV} EV`);
@@ -1503,10 +1529,12 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           pinDiffuseExposure("no exposure bias on this camera path");
         }
       };
-      const pinDiffuseExposure = (why: string): void => {
+      const pinDiffuseExposure = (why: string, start = DIFFUSE_EXPOSURE): void => {
         diffuseExposure = "pinned";
-        servoedExposure = DIFFUSE_EXPOSURE;
-        void exposureTarget.setExposure(DIFFUSE_EXPOSURE, DIFFUSE_EXPOSURE_CAP_MS);
+        // ?diffusepin=<0..1>: where the pin (and its servo) starts.
+        const pinAt = parseFloat(qs.get("diffusepin") ?? "");
+        servoedExposure = Math.min(DIFFUSE_EXPOSURE_MAX, Math.max(DIFFUSE_EXPOSURE_MIN, Number.isFinite(pinAt) ? pinAt : start));
+        void exposureTarget.setExposure(servoedExposure, DIFFUSE_EXPOSURE_CAP_MS);
         nativeLog(`[capture] diffuse exposure: manual pin (${why})`);
       };
       if (diffuse) enterDiffuseExposure();
@@ -1519,6 +1547,11 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       const alphabetPlanner = new AlphabetPlanner([2, 4]);
       // Frames per code window, earned from decode yield (cv/exposure.ts).
       const ratePlanner = new BitRatePlanner();
+      // Stride negotiation (cv/stridePlanner.ts): climbs the diffuse stride on
+      // distinct LEDs decoded per second. Off when a stride was pinned (URL,
+      // the calibrate slider, a per-channel plan) or with ?strideplan=0.
+      const stridePlanner = new StridePlanner(strideSpacing, undefined, qs.get("striderotate") !== "0");
+      const strideUrlPinned = qs.get("stride") !== null && Number.isFinite(Number(qs.get("stride")));
       const makePipeline = (p: CodeParams, e: number): CvPipeline => {
         const pl = new CvPipeline(p, e, (t) => c.clock.toServerTime(t), {
           denseRecords: true,
@@ -1528,6 +1561,10 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         });
         pl.onDetections((records: DetectionRecord[]) => {
           for (const r of records) decodedIds.add(r.ledId);
+          stridePlanner.noteDecoded(
+            records.map((r) => r.ledId),
+            performance.now(),
+          );
           // Embedded players discard capture telemetry and have no host solver.
           // Keep their observations local rather than filling the TLS receive
           // buffers with data that only the phone's solver can use.
@@ -1827,9 +1864,15 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
                 exposureMode: diffuse ? diffuseExposure : legacyLightServo ? "legacy-ae" : lightServo.mode,
                 aeBiasEv: diffuseExposure === "ae-bias" ? diffuseBiasEv : null,
                 exposure: diffuseExposure === "ae-bias" ? null : servoedExposure,
+                exposureApplied: exposureTarget.exposureApplied ?? null,
                 spots: monitor.spotSignals(),
                 scene: scn,
                 framesPerBit: ratePlanner.framesPerBit,
+                stridePlan: {
+                  settled: stridePlanner.isSettled,
+                  rotating: stridePlanner.isRotating,
+                  windows: stridePlanner.history.slice(-6).map((w) => [w.stride, Math.round(w.idsPerSec * 100) / 100, w.fresh]),
+                },
                 channel: channelSnapshot(channelQuality, params),
               },
             };
@@ -2122,6 +2165,11 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
             params = ps.codeParams;
             epoch = ps.patternClockEpoch;
             renegotiations++;
+            const strideNow = params.strideSpacing ?? strideSpacing;
+            // Same stride (an LED-brightness or phase change): pause the planner's
+            // window over the decoder restart rather than starting it again.
+            if (strideNow === stridePlanner.current && opts.strideSpacing === undefined) stridePlanner.noteRestart(performance.now());
+            else stridePlanner.noteReconfigured(performance.now(), strideNow);
             pipeline = makePipeline(params, epoch);
             // The player now plays the new code book from the restamped epoch; the
             // synthetic scene must too, or it keeps rendering the old code (a symbol
@@ -2368,6 +2416,20 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
               void exposureTarget.setExposure(st.exposure, DIFFUSE_EXPOSURE_CAP_MS);
             }
           }
+          // AE on its floor and still starved: switch to the manual pin.
+          aeStarvedTicks =
+            diffuseExposure === "ae-bias" && diffuseBiasEv <= AE_BIAS_MIN && spots.snr < SPOT_SNR_STARVED ? aeStarvedTicks + 1 : 0;
+          if (aeStarvedTicks >= AE_STARVED_TICKS && qs.get("diffuseexp") !== "ae" && exposureTarget.manualExposureSupported?.() === true) {
+            aeStarvedTicks = 0;
+            pinDiffuseExposure(`AE bias at its floor, spot SNR ${spots.snr.toFixed(1)}`, DIFFUSE_EXPOSURE_FROM_AE);
+            // Brightness may have hunted under AE: the pinned camera is a new loop,
+            // and it starts where a pinned capture does, at full LED brightness.
+            // Left to climb from the AE-dimmed level, the servo stops once SNR is
+            // in band (the Moto: LED 55%, SNR ~11, 59-68 LEDs in 240 s) well short
+            // of full brightness (SNR ~20, 123 LEDs).
+            diffuseServo.resetHunt();
+            if ((params.brightness ?? 1) < LED_BRIGHTNESS_MAX) applyReconfigure({ brightness: LED_BRIGHTNESS_MAX });
+          }
           // Settle stage only; afterwards brightness waits for a phase boundary.
           if (st.brightness !== undefined) applyReconfigure({ brightness: st.brightness });
           if (st.exposure !== undefined || st.brightness !== undefined) {
@@ -2464,6 +2526,30 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         if (servoNow && !renegotiating && performance.now() - lastPhaseAt > 3 * Math.max(3000, 4 * params.cycleFrames * params.bitPeriodMs)) {
           const held = diffuseServo.takeHeld(HELD_ALONE_TICKS);
           if (held !== null) applyReconfigure({ brightness: held });
+        }
+        // Stride negotiation: one window at a time, and only on a tick nothing
+        // else reconfigured (its window restarts on every reconfigure anyway).
+        const strideAuto =
+          qs.get("strideplan") !== "0" &&
+          diffuse &&
+          isRollingStride(params) &&
+          !strideLocked &&
+          !strideUrlPinned &&
+          channelPlan === null &&
+          !manualMode;
+        if (strideAuto && !renegotiating) {
+          const periodMs =
+            Math.max(1, strideSpacing) * rollingDwell(params.dwellCycles ?? ROLLING_DWELL_CYCLES) * cycleMs(params);
+          const want = stridePlanner.plan(performance.now(), Math.max(STRIDE_WINDOW_MIN_MS, STRIDE_WINDOW_PERIODS * periodMs));
+          if (want !== null && want !== strideSpacing) {
+            const last = stridePlanner.history[stridePlanner.history.length - 1];
+            nativeLog(
+              `[stride] ${strideSpacing} -> ${want}` +
+                (last ? ` (stride ${last.stride}: ${last.idsPerSec.toFixed(2)} ids/s)` : "") +
+                (stridePlanner.isSettled ? " settled" : ""),
+            );
+            strideHook?.(want);
+          }
         }
       }, 2000);
     } catch (e) {
