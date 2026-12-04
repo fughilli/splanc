@@ -271,6 +271,12 @@
     },
     {
       "kind": "untraced-failure",
+      "entity": "//:requirements.test",
+      "message": "//:requirements.test requirements.test error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:ble_capture_e2e_netstack",
       "message": "//pi/hitl/harness:ble_capture_e2e_netstack pi/hitl/harness/ble_capture_e2e_netstack error and traces to no requirement",
       "route": "autonomous"
