@@ -451,6 +451,15 @@ export const SPOT_SNR_LOW = 8;
  * below CORE_CLIP_OK the servo may step up. */
 export const CORE_CLIP_HIGH = 0.15;
 export const CORE_CLIP_OK = 0.05;
+/** Clipping steers the servo only when at least this many blobs' cores clip. A
+ * strided diffuse frame holds ~10 blobs, so ONE hot spot (the LED nearest the
+ * camera) already reads 10-20% "clipped": on hitl-rig-mac-2 that pinned the
+ * exposure at ~0.32 for whole runs while the median spot sat at SNR ~3.3. */
+export const CLIP_MIN_BLOBS = 2;
+/** Below this spot SNR (half of SPOT_SNR_LOW) most spots are too weak to decode;
+ * exposure may then rise while clipping stays under CORE_CLIP_HIGH (a few
+ * washed cores cost less than every other spot starving). */
+export const SPOT_SNR_STARVED = SPOT_SNR_LOW / 2;
 /** A blob's core counts as clipped at this peak (the CCL saturation cut, ~0.98). */
 const CORE_SAT = 250 / 255;
 /** A channel is "used" by a blob at this fraction of its dominant channel, and
@@ -468,6 +477,8 @@ export interface SpotSignals {
   coreClip: number;
   /** Which channel that was (0 r, 1 g, 2 b), or -1 when nothing clips. */
   clipChannel: number;
+  /** How many blobs clip in that channel (absent: treat clipping as well-supported). */
+  clippedBlobs?: number;
   blobs: number;
 }
 
@@ -507,7 +518,8 @@ export function spotSignals(blobs: readonly Blob[], floor: number | null): SpotS
       clipChannel = k;
     }
   }
-  return { snr: select(spotPeaks, n, n >> 1) / f, coreClip, clipChannel, blobs: n };
+  const clippedBlobs = clipChannel >= 0 ? clipped[clipChannel]! : 0;
+  return { snr: select(spotPeaks, n, n >> 1) / f, coreClip, clipChannel, clippedBlobs, blobs: n };
 }
 let spotPeaks = new Float64Array(256);
 
@@ -525,8 +537,13 @@ export type ServoMove = "down" | "up" | null;
 
 /** Which way the spot signals want the light to move (null = in band). */
 export function spotMove(s: SpotSignals): ServoMove {
-  if (s.coreClip > CORE_CLIP_HIGH) return "down";
-  if (s.snr < SPOT_SNR_LOW && s.coreClip <= CORE_CLIP_OK) return "up";
+  // A lone clipped blob is an outlier, not the scene: it doesn't steer.
+  const clipCounts = (s.clippedBlobs ?? Infinity) >= CLIP_MIN_BLOBS;
+  if (clipCounts && s.coreClip > CORE_CLIP_HIGH) return "down";
+  if (s.snr >= SPOT_SNR_LOW) return null;
+  if (!clipCounts || s.coreClip <= CORE_CLIP_OK) return "up";
+  // Starved spots: brighten through moderate clipping (still under HIGH).
+  if (s.snr < SPOT_SNR_STARVED && s.coreClip <= CORE_CLIP_HIGH) return "up";
   return null;
 }
 

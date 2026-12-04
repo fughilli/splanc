@@ -32,15 +32,19 @@ import {
   AE_BIAS_STEP,
   blobPopulation,
   type BlobPopulation,
+  CLIP_MIN_BLOBS,
   CORE_CLIP_HIGH,
+  CORE_CLIP_OK,
   DiffuseServo,
   DIFFUSE_SETTLE_MS,
   HELD_ALONE_TICKS,
   planDiffuseServo,
   planLedBrightness,
   type SpotSignals,
+  spotMove,
   spotSignals,
   SPOT_SNR_LOW,
+  SPOT_SNR_STARVED,
 } from "../src/cv/exposure";
 import { blobCrowding, type BlobCrowding, initialLightServo, planLightServo } from "../src/cv/lightServo";
 import type { Blob } from "../src/cv/types";
@@ -303,4 +307,30 @@ test("closed loop on the rope frames: the diffuse servo decodes more and restart
   assert.ok(tot.diffuseServo >= best + 0.05, `mean yield ${tot.diffuseServo} vs ${best}`);
   assert.ok(restarts.diffuseServo <= Math.max(restarts.planLedBrightness, restarts.lightServo) / 2, "restarts");
   assert.ok(worst >= -0.03, `worst start loses ${worst}`);
+});
+
+test("spotMove: one clipped blob among ~10 doesn't hold the exposure down (hitl-rig-mac-2)", () => {
+  // The bench's strided COIL frames: ~10 blobs, the nearest LED clipping, the
+  // median spot at SNR ~3.3. Before, 1 clipped blob read coreClip 0.2 and the
+  // servo stepped exposure DOWN; now a lone clipped blob doesn't steer.
+  const lone: SpotSignals = { snr: 3.3, coreClip: 0.2, clipChannel: 0, clippedBlobs: 1, blobs: 10 };
+  assert.equal(spotMove(lone), "up");
+  // Two or more clipped blobs are a real bloom: still down above CORE_CLIP_HIGH.
+  assert.equal(spotMove({ ...lone, clippedBlobs: CLIP_MIN_BLOBS, coreClip: CORE_CLIP_HIGH + 0.05 }), "down");
+});
+
+test("spotMove: starved spots raise exposure through moderate clipping, marginal ones don't", () => {
+  const mid = (CORE_CLIP_OK + CORE_CLIP_HIGH) / 2;
+  assert.equal(spotMove({ snr: SPOT_SNR_STARVED - 0.5, coreClip: mid, clipChannel: 1, clippedBlobs: 3, blobs: 20 }), "up");
+  assert.equal(spotMove({ snr: SPOT_SNR_STARVED + 0.5, coreClip: mid, clipChannel: 1, clippedBlobs: 3, blobs: 20 }), null);
+  assert.equal(spotMove({ snr: SPOT_SNR_LOW + 1, coreClip: 0, clipChannel: -1, clippedBlobs: 0, blobs: 20 }), null);
+});
+
+test("spotSignals: reports how many blobs clip in the worst channel", () => {
+  const hot = blob({ r: 1, g: 0.1, b: 0.1, peak: 1 });
+  const cool = blob({ r: 0.4, g: 0.05, b: 0.05, peak: 0.4 });
+  const s = spotSignals([hot, cool, cool, cool, cool], 0.1)!; // median SNR 4: marginal
+  assert.equal(s.clipChannel, 0);
+  assert.equal(s.clippedBlobs, 1);
+  assert.equal(spotMove(s), "up", "a single hot core among dim spots doesn't steer down");
 });

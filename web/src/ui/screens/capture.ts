@@ -57,8 +57,12 @@ import {
   isRollingStride,
   phaseCount as stridePhaseCount,
   requestedStrideMode,
+  ROLLING_DWELL_CYCLES,
+  rollingDwell,
   rollingLitOracle,
 } from "../../code/stride";
+import { cycleMs } from "../../code/timing";
+import { StridePlanner, STRIDE_WINDOW_MIN_MS, STRIDE_WINDOW_PERIODS } from "../../cv/stridePlanner";
 import {
   fillChannelGaps,
   planChannelCapture,
@@ -1516,6 +1520,11 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       const alphabetPlanner = new AlphabetPlanner([2, 4]);
       // Frames per code window, earned from decode yield (cv/exposure.ts).
       const ratePlanner = new BitRatePlanner();
+      // Stride negotiation (cv/stridePlanner.ts): climbs the diffuse stride on
+      // distinct LEDs decoded per second. Off when a stride was pinned (URL,
+      // the calibrate slider, a per-channel plan) or with ?strideplan=0.
+      const stridePlanner = new StridePlanner(strideSpacing);
+      const strideUrlPinned = qs.get("stride") !== null && Number.isFinite(Number(qs.get("stride")));
       const makePipeline = (p: CodeParams, e: number): CvPipeline => {
         const pl = new CvPipeline(p, e, (t) => c.clock.toServerTime(t), {
           denseRecords: true,
@@ -1525,6 +1534,10 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         });
         pl.onDetections((records: DetectionRecord[]) => {
           for (const r of records) decodedIds.add(r.ledId);
+          stridePlanner.noteDecoded(
+            records.map((r) => r.ledId),
+            performance.now(),
+          );
           // Embedded players discard capture telemetry and have no host solver.
           // Keep their observations local rather than filling the TLS receive
           // buffers with data that only the phone's solver can use.
@@ -1827,6 +1840,10 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
                 spots: monitor.spotSignals(),
                 scene: scn,
                 framesPerBit: ratePlanner.framesPerBit,
+                stridePlan: {
+                  settled: stridePlanner.isSettled,
+                  windows: stridePlanner.history.slice(-6).map((w) => [w.stride, Math.round(w.idsPerSec * 100) / 100]),
+                },
                 channel: channelSnapshot(channelQuality, params),
               },
             };
@@ -2119,6 +2136,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
             params = ps.codeParams;
             epoch = ps.patternClockEpoch;
             renegotiations++;
+            stridePlanner.noteReconfigured(performance.now(), params.strideSpacing ?? strideSpacing);
             pipeline = makePipeline(params, epoch);
             // The player now plays the new code book from the restamped epoch; the
             // synthetic scene must too, or it keeps rendering the old code (a symbol
@@ -2461,6 +2479,30 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         if (servoNow && !renegotiating && performance.now() - lastPhaseAt > 3 * Math.max(3000, 4 * params.cycleFrames * params.bitPeriodMs)) {
           const held = diffuseServo.takeHeld(HELD_ALONE_TICKS);
           if (held !== null) applyReconfigure({ brightness: held });
+        }
+        // Stride negotiation: one window at a time, and only on a tick nothing
+        // else reconfigured (its window restarts on every reconfigure anyway).
+        const strideAuto =
+          qs.get("strideplan") !== "0" &&
+          diffuse &&
+          isRollingStride(params) &&
+          !strideLocked &&
+          !strideUrlPinned &&
+          channelPlan === null &&
+          !manualMode;
+        if (strideAuto && !renegotiating) {
+          const periodMs =
+            Math.max(1, strideSpacing) * rollingDwell(params.dwellCycles ?? ROLLING_DWELL_CYCLES) * cycleMs(params);
+          const want = stridePlanner.plan(performance.now(), Math.max(STRIDE_WINDOW_MIN_MS, STRIDE_WINDOW_PERIODS * periodMs));
+          if (want !== null && want !== strideSpacing) {
+            const last = stridePlanner.history[stridePlanner.history.length - 1];
+            nativeLog(
+              `[stride] ${strideSpacing} -> ${want}` +
+                (last ? ` (stride ${last.stride}: ${last.idsPerSec.toFixed(2)} ids/s)` : "") +
+                (stridePlanner.isSettled ? " settled" : ""),
+            );
+            strideHook?.(want);
+          }
         }
       }, 2000);
     } catch (e) {

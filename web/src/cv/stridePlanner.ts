@@ -1,0 +1,166 @@
+/**
+ * Stride negotiation for diffuse (strided) capture: hill-climb the LED stride `S`
+ * on what mapping actually wants, distinct LEDs decoded per second.
+ *
+ * The stride trades two things the capture can't see directly: a small `S` lights
+ * more LEDs per frame (each is revisited sooner) but their diffused spots blend
+ * into each other; a large `S` keeps spots apart but each LED's turn comes round
+ * less often. Where the balance sits depends on the fixture's diffuser, the
+ * camera's distance and the light, so it's measured, not assumed: on the
+ * hitl-rig-mac-2 COIL (250 LEDs behind a braided sleeve) stride 4 found 28-39
+ * LEDs in 90 s and stride 8-12 found 59-71, while bit rate and alphabet barely
+ * mattered.
+ *
+ * The score is the number of DISTINCT LED ids decoded in a window, per second.
+ * Re-decodes count, so the score doesn't fall as the map fills up (unlike "new
+ * ids per second"), and it rewards exactly what a stride changes: how many LEDs
+ * the camera can read per unit time. A window spans at least
+ * STRIDE_WINDOW_PERIODS rolling periods (every LED lit at least that often), and
+ * starts STRIDE_SETTLE_MS after a reconfigure (the decoder restarts).
+ *
+ * Climb: measure the current stride; try the next rung up; keep going up while
+ * each step beats the incumbent by STRIDE_GAIN, else try down from the
+ * incumbent; settle on the best. Settled, it keeps scoring the incumbent and
+ * re-explores if the score drops below STRIDE_RECHECK_DROP of what it was (the
+ * phone moved, the light changed). Pure: the capture loop feeds it decodes and
+ * asks it once per servo tick.
+ */
+
+export const STRIDE_LADDER: readonly number[] = [4, 6, 8, 10, 12, 16];
+/** A window lasts at least this long, and at least STRIDE_WINDOW_PERIODS rolling periods. */
+export const STRIDE_WINDOW_MIN_MS = 10_000;
+export const STRIDE_WINDOW_PERIODS = 2;
+/** Decodes this soon after a reconfigure don't count (the decoder restarts). */
+export const STRIDE_SETTLE_MS = 2_000;
+/** A move is kept only when it scores this much better than the incumbent. */
+export const STRIDE_GAIN = 1.1;
+/** Settled: re-explore when the incumbent scores below this fraction of its best. */
+export const STRIDE_RECHECK_DROP = 0.6;
+
+/** The rung nearest `s` (ties go to the larger stride). */
+export function nearestRung(s: number, ladder: readonly number[] = STRIDE_LADDER): number {
+  let best = ladder[0]!;
+  for (const r of ladder) if (Math.abs(r - s) <= Math.abs(best - s)) best = r;
+  return best;
+}
+
+export interface StrideWindow {
+  stride: number;
+  idsPerSec: number;
+}
+
+export class StridePlanner {
+  private stride: number;
+  private incumbent: number;
+  private readonly scores = new Map<number, number>();
+  private readonly tried = new Set<number>();
+  private dir: 1 | -1 = 1;
+  private settled = false;
+  private windowStart: number | null = null;
+  private readonly seen = new Set<number>();
+  /** Every completed window, oldest first (telemetry). */
+  readonly history: StrideWindow[] = [];
+
+  constructor(
+    start: number,
+    private readonly ladder: readonly number[] = STRIDE_LADDER,
+  ) {
+    this.stride = nearestRung(start, ladder);
+    this.incumbent = this.stride;
+  }
+
+  /** The stride the planner believes is running. */
+  get current(): number {
+    return this.stride;
+  }
+
+  get isSettled(): boolean {
+    return this.settled;
+  }
+
+  /** The code was reconfigured (by this planner or anything else): restart the
+   * window. `stride` is what now runs (it may differ from what was asked). */
+  noteReconfigured(tMs: number, stride: number): void {
+    this.stride = stride;
+    this.windowStart = tMs + STRIDE_SETTLE_MS;
+    this.seen.clear();
+  }
+
+  /** LED ids decoded at `tMs`. */
+  noteDecoded(ids: Iterable<number>, tMs: number): void {
+    if (this.windowStart === null || tMs < this.windowStart) return;
+    for (const id of ids) this.seen.add(id);
+  }
+
+  /**
+   * One tick: when the current window is complete, score it and return the
+   * stride to switch to, or null to keep the current one. `windowMs` is the
+   * window length the caller wants (see STRIDE_WINDOW_*).
+   */
+  plan(tMs: number, windowMs: number): number | null {
+    if (this.windowStart === null) {
+      this.windowStart = tMs + STRIDE_SETTLE_MS;
+      return null;
+    }
+    const span = tMs - this.windowStart;
+    if (span < Math.max(STRIDE_WINDOW_MIN_MS, windowMs)) return null;
+    const score = this.seen.size / (span / 1000);
+    this.history.push({ stride: this.stride, idsPerSec: score });
+    this.windowStart = tMs;
+    this.seen.clear();
+    return this.decide(score);
+  }
+
+  private decide(score: number): number | null {
+    const s = this.stride;
+    if (!this.ladder.includes(s)) {
+      // Something else set an off-ladder stride: score it as the incumbent.
+      this.incumbent = s;
+      this.scores.set(s, score);
+      return this.next();
+    }
+    this.tried.add(s);
+    if (this.settled) {
+      const best = this.scores.get(s) ?? score;
+      if (s === this.incumbent && score < STRIDE_RECHECK_DROP * best) {
+        // The scene changed: forget the old scores and climb again from here.
+        this.scores.clear();
+        this.tried.clear();
+        this.tried.add(s);
+        this.scores.set(s, score);
+        this.settled = false;
+        this.dir = 1;
+        return this.next();
+      }
+      if (s === this.incumbent) this.scores.set(s, Math.max(best, score));
+      return s === this.incumbent ? null : this.incumbent;
+    }
+    const inc = this.scores.get(this.incumbent);
+    if (s === this.incumbent || inc === undefined) {
+      this.incumbent = s;
+      this.scores.set(s, score);
+    } else if (score > STRIDE_GAIN * inc) {
+      this.incumbent = s;
+      this.scores.set(s, score);
+    } else {
+      this.scores.set(s, score);
+      if (this.dir === 1) this.dir = -1; // up didn't pay: try down from the incumbent
+    }
+    return this.next();
+  }
+
+  /** The next stride to measure, or the incumbent once nothing is left to try. */
+  private next(): number | null {
+    for (;;) {
+      const i = this.ladder.indexOf(this.incumbent);
+      const cand = i < 0 ? undefined : this.ladder[i + this.dir];
+      if (cand !== undefined && !this.tried.has(cand)) return cand === this.stride ? null : cand;
+      if (this.dir === 1) {
+        this.dir = -1;
+        continue;
+      }
+      this.settled = true;
+      return this.incumbent === this.stride ? null : this.incumbent;
+    }
+  }
+}
