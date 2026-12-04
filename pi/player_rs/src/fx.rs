@@ -40,7 +40,11 @@ pub const FEATURES: &[&str] = &[
     crate::clock::FEATURE_TIME_BASE,
     "hue_stagger_pilot",
     "stride_rolling",
+    // 512 state / uniform slots (.fxb format 3) and effects past 4 KiB: the host
+    // VM is built with fx_wide (firmware/fx_vm/fx_wide.bzl).
+    "fx_wide",
 ];
+const _: () = assert!(ledmapper_fx_vm::MAX_UNIFORM_SLOTS == 512 && ledmapper_fx_vm::MAX_STATE == 512);
 
 /// ClientMessage oneof field numbers this layer handles.
 const ARM_SUBMIT_MAP: u32 = 13;

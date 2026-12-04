@@ -215,6 +215,18 @@ rust_test(
     ],
 )
 
+# Wide slots (.fxb format 3): 512 state / uniform slots on a Limits::WIDE target,
+# byte-identical output for everything that fits in 255, on the real (fx_wide) VM.
+rust_test(
+    name = "wide_test",
+    srcs = ["tests/wide.rs"],
+    edition = "2021",
+    deps = [
+        ":fx_compiler",
+        "//firmware/fx_vm",
+    ],
+)
+
 # The Halloween play-mode effect pack (web/src/halloween/presets.ts): every
 # preset compiles warning-free and renders (never all-black) on the real VM.
 rust_test(
