@@ -109,7 +109,16 @@ def test_serial_must_show_the_report_and_never_the_password():
     assert g["problems"] == ["serial: a Wi-Fi password appeared in the DUT log"]
 
 
-def test_infra_is_skip_not_fail():
-    assert core.grade(NO_DEVICE, None, [], None, 15.0, 20.0)["verdict"] == "SKIP"
+def test_failed_provisioning_fails_never_skips():
+    # Owner rule (2026-12-04): a failed flash or provisioning FAILS, even when the BLE
+    # link never reached the DUT.
+    g = core.grade(NO_DEVICE, None, [], None, 15.0, 20.0)
+    assert g["verdict"] == "FAIL" and g["problems"][0].startswith("setup:")
     g = _grade([{"wrong": NO_DEVICE, "fixed": OK}], _serial(0, fallbacks=""))
-    assert g["verdict"] == "SKIP" and "wrong#1" in g["skip"]
+    assert g["verdict"] == "FAIL"
+    assert g["problems"][0].startswith("wrong#1: provisioning never reached the DUT")
+
+
+def test_a_phase_that_did_not_run_is_still_skip():
+    g = _grade([{"wrong": None, "fixed": OK}], _serial(0, fallbacks=""))
+    assert g["verdict"] == "SKIP" and "wrong#1: did not run" in g["skip"]

@@ -17,8 +17,8 @@ With an effect rendering on a netstack C6:
 
 Every gated phase must show render running (`[ft]` lines) and no `[late]` frame in the DUT
 serial log. Verdict (clock_app_core): PASS / FAIL (the DUT serial log is printed and saved);
-SKIP on bench failures (no AP, flash or provisioning failure, no reconnect); no DUT
-at all fails.
+SKIP on bench failures (no AP, no reconnect); no DUT, or a failed flash or
+provisioning, FAILS.
 
     bazel run //pi/hitl/harness:clock_app_netstack -- --server http://hitl-rig-2:8087
 """
@@ -187,7 +187,7 @@ def run(args) -> int:
     fx = compile_src(args.fx_compile, RUN)
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -212,13 +212,13 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[clk] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "clk", f"flash failed rc={fp.returncode}", (fp.stdout or "") + (fp.stderr or "")
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[clk] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("clk", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
 
         def restart() -> str:
@@ -242,8 +242,7 @@ def run(args) -> int:
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        _log("[clk] the DUT was never reached — SKIP (bench)")
-        return 0
+        return setup_failed("clk", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
     if bench and not rep.readings:
         _log(f"[clk] RESULT SKIP (bench: {bench})")

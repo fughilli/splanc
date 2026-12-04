@@ -16,7 +16,8 @@ over 1.5 frame periods) in each phase from the DUT serial log:
    late frames only).
 
 Verdict (flash_render_core): PASS = auto-suspend on and no late frame in any writer phase,
-with a flash write seen in each; FAIL otherwise (the DUT serial log is printed); SKIP on bench failures, or a flash
+with a flash write seen in each; FAIL otherwise, including a failed flash or provisioning
+(the DUT serial log is printed); SKIP when the rig serves no AP, or on a flash
 without suspend support (`--allow-no-suspend` runs the phases anyway: the A/B baseline on an
 image without auto-suspend).
 
@@ -171,7 +172,7 @@ def run(args) -> int:
     _log(f"[flr] stored effect sizes {[len(fx[f's{i}']) for i in range(4)]} B")
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -181,6 +182,7 @@ def run(args) -> int:
         return 1
     phases: dict[str, tuple[float, float]] = {}
     reached = False
+    bench = ""
     boot = ""
     try:
         ssid, pw = r.wifi() or (None, None)
@@ -195,24 +197,26 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[flr] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "flr", f"flash failed rc={fp.returncode}", (fp.stdout or "") + (fp.stderr or "")
+                )
             boot = (fp.stdout or "") + (fp.stderr or "")
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[flr] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("flr", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
         with r.forward(host, port) as lp:
             reached = True
             asyncio.run(drive(f"wss://localhost:{lp}/ws", fx, args.leds, phases))
     except Exception as e:  # noqa: BLE001
-        _log(f"[flr] driver: {type(e).__name__}: {e}" + ("" if reached else " — SKIP (bench)"))
+        bench = f"{type(e).__name__}: {e}"
+        _log(f"[flr] driver: {bench}")
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        return 0
+        # Flash, provisioning or the tunnel failed before the DUT was reached: a FAIL.
+        return setup_failed("flr", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
     rep = core.report(text, phases, boot=boot)
     if rep.suspend is not None and rep.suspend != "on" and not args.allow_no_suspend:

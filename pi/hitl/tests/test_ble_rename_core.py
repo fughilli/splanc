@@ -109,6 +109,11 @@ def test_grade_overall():
     # Infra on the core phase: SKIP, not PASS.
     g = core.grade(dict(phases, adv=name_phase("new", [], None)), RUNNING, 5.0)
     assert g["verdict"] == "SKIP"
+    # A failed Improv provisioning is a FAIL even when the rig's BLE side never got
+    # going (owner rule: a failed provisioning never SKIPs).
+    hung = {"ok": False, "error": "BLE transport failed: provisioner hung"}
+    g = core.grade(dict(phases, improv=hung), RUNNING, 5.0)
+    assert g["verdict"] == "FAIL" and g["problems"][0].startswith("improv")
 
 
 # Serial capture lines are stamped with the container's UTC clock (seconds of day here:

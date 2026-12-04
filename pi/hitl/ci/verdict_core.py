@@ -1,9 +1,15 @@
-"""The HITL lane's verdict: a down rig fails the job; quarantined tests don't gate.
+"""The HITL lane's verdict: a down rig fails the job; a flake passes but is flagged;
+quarantined tests don't gate.
 
 `bazel test` (with --flaky_test_attempts) says PASSED / FLAKY / FAILED / TIMEOUT per
 target. The lane turns each target's attempts into one of:
 
-  PASS         passed (possibly after a retry: FLAKY counts as a pass, as before).
+  PASS         passed, every attempt.
+  FLAKY        passed on a retry after a failing attempt of its own (owner decision,
+               2026-12-04: "mark flaky but pass"). It doesn't gate, but it is never
+               silent: the job prints a ::warning per flake and the summary lists each
+               one with its failing attempts, ready to file (see `flakes()` and
+               pi/hitl/ci/README.md "Flakes").
   FAIL         failed: at least one failing attempt and no passing one.
   RIG_DOWN     at least one attempt hit a rig-availability failure (the reservation
                never activated, no reachable rig had a matching unit, the rig's
@@ -12,12 +18,13 @@ target. The lane turns each target's attempts into one of:
                another rig, and the summary names the rig so a down rig is plain to
                see. Never re-queued or skipped: a down rig is an addressable outage
                (power, network), not noise to hide (owner rule, 2026-12-04).
-  QUARANTINED  listed in quarantine.toml: still runs and reports PASS/FAIL, never
+  QUARANTINED  listed in quarantine.toml: still runs and reports PASS/FLAKY/FAIL, never
                gates. A RIG_DOWN still gates under quarantine: quarantine excuses the
                test's own flakiness, not the bench.
 
 A DUT that won't boot, join Wi-Fi or open its socket is an ordinary FAIL (it can be
-the firmware under test); see the flake budget policy in pi/hitl/ci/README.md.
+the firmware under test), and so is a failed flash or provisioning of the DUT (the
+drivers print `FAIL:`, never SKIP); see the flake budget policy in pi/hitl/ci/README.md.
 
 Stdlib only (runs on the runner's python3; unit-tested in //pi/hitl/tests).
 """
@@ -31,7 +38,7 @@ import re
 import tomllib
 from typing import Callable, Iterable, Mapping
 
-PASS, FAIL, RIG_DOWN, QUARANTINED = "PASS", "FAIL", "RIG_DOWN", "QUARANTINED"
+PASS, FLAKY, FAIL, RIG_DOWN, QUARANTINED = "PASS", "FLAKY", "FAIL", "RIG_DOWN", "QUARANTINED"
 
 # A failing attempt is a rig-availability failure when it carries one of these and no
 # test-failure marker.
@@ -222,10 +229,10 @@ def merge(runs: Iterable[Mapping[str, Outcome]]) -> dict[str, Outcome]:
 @dataclasses.dataclass
 class Result:
     label: str
-    verdict: str  # PASS / FAIL / RIG_DOWN / QUARANTINED
+    verdict: str  # PASS / FLAKY / FAIL / RIG_DOWN / QUARANTINED
     status: str  # bazel's overall status of the deciding run
     why: str
-    quarantined_outcome: str = ""  # PASS/FAIL under quarantine
+    quarantined_outcome: str = ""  # PASS/FLAKY/FAIL under quarantine
     attempts: list[dict] = dataclasses.field(default_factory=list)
 
 
@@ -250,8 +257,10 @@ def judge(
         whys = ", ".join(sorted({r["why"] for r in rig}))
         return RIG_DOWN, f"rig availability failure: {whys}", rows
     if o.overall in ("PASSED", "FLAKY"):
-        flaky = [r for r in rows if r.get("kind") == "test"]
-        return PASS, ("passed after a retry" if flaky else "passed"), rows
+        failed = [r for r in rows if r.get("kind") == "test"]
+        if failed:
+            return FLAKY, _flaky_why(failed), rows
+        return PASS, "passed", rows
     if not rows:
         return FAIL, f"no attempt recorded (bazel status {o.overall})", rows
     return FAIL, f"bazel {o.overall}", rows
@@ -291,6 +300,11 @@ def verdict(
         rig = sorted({r["why"] for r in all_rows if r.get("kind") == "rig"})
         if rig and v != RIG_DOWN:
             v, why = RIG_DOWN, "rig availability failure: " + ", ".join(rig)
+        elif v == PASS:
+            # A failing attempt in an earlier invocation also makes the pass a flake.
+            failed = [r for r in all_rows if r.get("kind") == "test"]
+            if failed:
+                v, why = FLAKY, _flaky_why(failed)
         if label in quarantine and v != RIG_DOWN:  # quarantine never hides a down rig
             results.append(Result(label, QUARANTINED, status, why, v, all_rows or rows))
         else:
@@ -298,8 +312,43 @@ def verdict(
     return results
 
 
+def _flaky_why(failed: list[dict]) -> str:
+    n = len(failed)
+    whys = ", ".join(sorted({r.get("why", "failed") for r in failed}))
+    return f"passed after {n} failing attempt{'s' if n != 1 else ''} ({whys})"
+
+
 def gating_failures(results: Iterable[Result]) -> list[Result]:
     return [r for r in results if r.verdict in (FAIL, RIG_DOWN)]
+
+
+def flakes(results: Iterable[Result]) -> list[Result]:
+    """Tests that passed only on a retry (FLAKY, quarantined or not): each one is a
+    flake to file. They don't gate."""
+    return [
+        r
+        for r in results
+        if r.verdict == FLAKY or (r.verdict == QUARANTINED and r.quarantined_outcome == FLAKY)
+    ]
+
+
+def flake_record(r: Result) -> dict:
+    """One flake, in the shape an issue filer needs: the test, its failing attempts
+    (number, bazel status, why) and the attempt that passed. The DUT serial logs are
+    in the run's hitl-serial-logs artifact, named after the test."""
+    return {
+        "test": r.label,
+        "why": r.why,
+        "quarantined": r.verdict == QUARANTINED,
+        "failed_attempts": [
+            {k: a.get(k) for k in ("invocation", "attempt", "status", "why") if k in a}
+            for a in r.attempts
+            if a.get("kind") == "test"
+        ],
+        "passed_attempt": next(
+            (a.get("attempt") for a in reversed(r.attempts) if a.get("status") == "PASSED"), None
+        ),
+    }
 
 
 def down_rigs(results: Iterable[Result]) -> list[str]:
@@ -317,6 +366,7 @@ def summary_markdown(
 ) -> str:
     icon = {
         PASS: "pass",
+        FLAKY: "pass (**flaky**)",
         FAIL: "**FAIL**",
         RIG_DOWN: "**FAIL (rig down)**",
         QUARANTINED: "quarantined",
@@ -331,6 +381,22 @@ def summary_markdown(
         if r.verdict == QUARANTINED:
             v += f" ({r.quarantined_outcome})"
         lines.append(f"| `{r.label}` | {v} | {r.status} | {r.why} |")
+    fl = flakes(results)
+    if fl:
+        lines += [
+            "",
+            f"**Flaky: {len(fl)} test(s) passed only on a retry** (they don't gate; file "
+            "each one as a flake, with its DUT serial log from the hitl-serial-logs "
+            "artifact):",
+            "",
+        ]
+        for r in fl:
+            rec = flake_record(r)
+            tries = "; ".join(
+                f"attempt {a.get('attempt')}: {a.get('status')}, {a.get('why')}"
+                for a in rec["failed_attempts"]
+            )
+            lines.append(f"- `{r.label}`: passed on attempt {rec['passed_attempt']} after {tries}")
     q = [quarantine[r.label] for r in results if r.label in quarantine]
     if q:
         lines += ["", "Quarantined (runs, reports, doesn't gate):", ""]

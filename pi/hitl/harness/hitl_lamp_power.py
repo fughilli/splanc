@@ -15,7 +15,8 @@
    with its transitions and trigger binding;
 7. fps: on again; the effect runs at the rate it had before (within 10%).
 
-Verdict (power_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (bench).
+Verdict (power_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (no AP, a reboot
+that never reconnects). No DUT, or a failed flash or provisioning, FAILS.
 DUT serial is captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:lamp_power_netstack
@@ -388,7 +389,7 @@ def run(args) -> int:
         return 1 if core.verdict(r_) == core.FAIL else 0
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, wire_provision_dut
+    from provision import HarnessError, dut_target, provision_dut, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -397,6 +398,7 @@ def run(args) -> int:
         _log(f"[power] FAIL: no DUT ({e})")
         return 1
     run_ = core.Run()
+    unreached = 0  # 1 once flash / provisioning / the tunnel failed (a FAIL)
     fw = None
     try:
         ssid, pw = r.wifi() or (None, None)
@@ -411,8 +413,11 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[power] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "power",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
@@ -420,8 +425,7 @@ def run(args) -> int:
             try:
                 redirect = provision_dut(r, ssid, pw, 90)
             except Exception as e2:  # noqa: BLE001
-                _log(f"[power] provisioning failed ({e2}) — SKIP (bench)")
-                return 0
+                return setup_failed("power", f"provisioning failed ({e2})")
         host, port = dut_target(redirect, "wss")
 
         def reboot() -> str:
@@ -436,7 +440,8 @@ def run(args) -> int:
         if run_.reached:
             run_.check("driver", "exception", False, f"{type(e).__name__}: {e}")
         else:
-            _log(f"[power] never reached the DUT ({type(e).__name__}: {e}) — SKIP (bench)")
+            # Flash, provisioning or the tunnel failed: a FAIL, never a SKIP.
+            unreached = setup_failed("power", f"never reached the DUT ({type(e).__name__}: {e})")
     finally:
         r.release()
         _log(core.result_line(run_, fw))
@@ -444,7 +449,7 @@ def run(args) -> int:
             for f in core.failures(run_):
                 _log(f"[power] FAIL {f}")
             _log(r.serial_tail())
-    return 1 if core.verdict(run_) == core.FAIL else 0
+    return 1 if unreached or core.verdict(run_) == core.FAIL else 0
 
 
 def main() -> int:

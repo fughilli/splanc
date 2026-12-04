@@ -34,6 +34,7 @@ import identify_blink_core as core
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 REMOTE = "/tmp"
+NO_AP = "rig serves no AP"
 # The longest WS2812 strip that refreshes at 60 fps (firmware identify_blink.h).
 MAX_LEDS_60FPS = 539
 
@@ -122,7 +123,7 @@ def run(args) -> int:
     try:
         creds = res.wifi()
         if not creds:
-            raise HarnessError("rig serves no AP")
+            raise HarnessError(NO_AP)
         ssid, password = creds
         res.scp_to(
             [args.bundle]
@@ -172,7 +173,7 @@ def run(args) -> int:
         time.sleep(4.0)  # the blink + a few [fx] seconds after it
     except HarnessError as e:
         setup["error"] = str(e)
-        _log(f"[setup] {e}")
+        _log(f"[setup] {e}" if str(e) == NO_AP else f"[setup] FAIL: {e}")
     finally:
         res.release()
 
@@ -180,7 +181,9 @@ def run(args) -> int:
     want_len = min((cap or 2 * args.per_channel) // 2, MAX_LEDS_60FPS)
     g = core.grade(ble, log, want_len, 2)
     if setup.get("error") and g["verdict"] != "FAIL":
-        g["verdict"] = "SKIP"
+        # A failed flash / provisioning (or no BLE address after the flash) FAILS, never
+        # a SKIP (pi/hitl/ci/README.md); only a rig without an AP is still a SKIP.
+        g["verdict"] = "SKIP" if setup["error"] == NO_AP else "FAIL"
         g["problems"].append(f"setup: {setup['error']}")
     if g["verdict"] != "PASS" and log:
         _log("----- DUT serial log (tail) -----")

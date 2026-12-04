@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut
+    from provision import check_flash, dut_target, provision_dut
 
     probe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "preconnect_probe.py")
     res = Reservation(server=a.server, owner=a.owner)
@@ -67,10 +67,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit(f"no flash bundle: {a.bundle}")
             _log(f"[flash] {os.path.basename(a.bundle)} -> {res.host}")
             res.scp_to([a.bundle], "/tmp/")
-            res.ssh(
-                f"hitl-flash /tmp/{os.path.basename(a.bundle)} --erase-fs --monitor --monitor-seconds 6",
-                capture=True,
-                timeout=200,
+            check_flash(
+                res.ssh(
+                    f"hitl-flash /tmp/{os.path.basename(a.bundle)} --erase-fs --monitor --monitor-seconds 6",
+                    capture=True,
+                    timeout=200,
+                )
             )
         redirect = provision_dut(res, ssid, password, a.improv_timeout, a.improv_attempts)
         host, port = dut_target(redirect, "wss")

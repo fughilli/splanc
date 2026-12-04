@@ -392,6 +392,8 @@ class RigLink(DutLink):
             self._fwd = None
 
     def _flash(self) -> None:
+        from provision import check_flash
+
         args, res = self.args, self.res
         _log(f"[flash] {os.path.basename(args.bundle)} → {res.host}")
         # Copy to a UNIQUE remote filename, never the fixed /tmp/<basename>. A prior flash
@@ -404,11 +406,13 @@ class RigLink(DutLink):
         # --erase-fs boots the DUT into a clean first-provision state (empty NVS, no
         # auto-join short-circuit, no persisted effect) — the reliably-provisionable
         # path, and the one that breaks a crash-looping persisted effect on recover.
-        res.ssh(
-            f"hitl-flash {remote} --erase-fs "
-            f"--monitor --monitor-seconds {args.monitor_seconds:g}",
-            capture=True,
-            timeout=args.monitor_seconds + 120,
+        check_flash(
+            res.ssh(
+                f"hitl-flash {remote} --erase-fs "
+                f"--monitor --monitor-seconds {args.monitor_seconds:g}",
+                capture=True,
+                timeout=args.monitor_seconds + 120,
+            )
         )
 
     def bring_up(self, flash: bool) -> bool:
