@@ -276,8 +276,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[osc-deck] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[osc-deck] FAIL: no DUT ({e})")
+        return 1
     status, checks, reasons = core.SKIP, [], ["no run"]
     try:
         ssid, pw = r.wifi() or (None, None)

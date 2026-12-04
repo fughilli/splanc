@@ -1,21 +1,23 @@
-"""The HITL lane's verdict: infra outcomes don't fail, quarantined tests don't gate.
+"""The HITL lane's verdict: a down rig fails the job; quarantined tests don't gate.
 
 `bazel test` (with --flaky_test_attempts) says PASSED / FLAKY / FAILED / TIMEOUT per
-target. On the shared bench that conflates three different things, so the lane turns
-each target's attempts into one of:
+target. The lane turns each target's attempts into one of:
 
   PASS         passed (possibly after a retry: FLAKY counts as a pass, as before).
-  FAIL         failed on its own merits: at least one failing attempt that wasn't infra.
-  INFRA        every failing attempt was infrastructure — the test never got a fair
-               run (the reservation never activated, no rig had a matching unit, the
-               rig's ssh/tunnel failed, or bazel killed it while it was still queued).
-               The lane re-queues these once; if still INFRA they are SKIPPED: reported
-               loudly, but they don't fail the job.
-  QUARANTINED  listed in quarantine.toml: still runs and reports PASS/FAIL, never gates.
+  FAIL         failed: at least one failing attempt and no passing one.
+  RIG_DOWN     at least one attempt hit a rig-availability failure (the reservation
+               never activated, no reachable rig had a matching unit, the rig's
+               daemon / ssh / tunnel failed, or bazel killed the test while it was
+               still queued). It FAILS the job even when a later attempt passed on
+               another rig, and the summary names the rig so a down rig is plain to
+               see. Never re-queued or skipped: a down rig is an addressable outage
+               (power, network), not noise to hide (owner rule, 2026-12-04).
+  QUARANTINED  listed in quarantine.toml: still runs and reports PASS/FAIL, never
+               gates. A RIG_DOWN still gates under quarantine: quarantine excuses the
+               test's own flakiness, not the bench.
 
-The infra taxonomy is deliberately narrow: a DUT that won't boot, join Wi-Fi or open
-its socket is NOT infra (it can be the firmware under test); see the flake budget
-policy in pi/hitl/ci/README.md.
+A DUT that won't boot, join Wi-Fi or open its socket is an ordinary FAIL (it can be
+the firmware under test); see the flake budget policy in pi/hitl/ci/README.md.
 
 Stdlib only (runs on the runner's python3; unit-tested in //pi/hitl/tests).
 """
@@ -29,10 +31,11 @@ import re
 import tomllib
 from typing import Callable, Iterable, Mapping
 
-PASS, FAIL, INFRA, QUARANTINED = "PASS", "FAIL", "INFRA", "QUARANTINED"
+PASS, FAIL, RIG_DOWN, QUARANTINED = "PASS", "FAIL", "RIG_DOWN", "QUARANTINED"
 
-# A failing attempt is infra when it carries one of these and no test-failure marker.
-_INFRA = [
+# A failing attempt is a rig-availability failure when it carries one of these and no
+# test-failure marker.
+_RIG_DOWN = [
     # hitl_client's progress-driven give-ups all read "reservation X did not activate
     # <reason>" (#376): the CI deadline, a stalled queue, an unhealthy rig (daemon
     # unreachable / no unit can serve), the safety cap, or the legacy fixed timeout.
@@ -60,21 +63,45 @@ _TEST_FAILURE = re.compile(
 _SERIAL_TAIL = "===== DUT serial log:"  # the attached serial log isn't the test's output
 
 
+_HOST = [
+    # the rig named in the error itself
+    re.compile(r"\(rig (https?://[^\s:;/)]+(?::\d+)?)\)"),
+    re.compile(r"(https?://[^\s:;/]+(?::\d+)?): <urlopen error"),
+    re.compile(r"ReserveError: (https?://[^\s:;/]+(?::\d+)?)/"),
+    re.compile(r"via (\S+) did not come up"),
+    # else the rig it reserved / queued on
+    re.compile(r"(?m)^reserved: id=\S+ on (\S+)"),
+    re.compile(r"(?m)^\[reserve\] .* on (\S+)"),
+    re.compile(r"(?m)^rebalanced: .* started on (\S+)"),
+]
+
+
+def rig_of(log: str) -> str:
+    """The rig an attempt's rig failure points at ('' if the log doesn't say)."""
+    for rx in _HOST:
+        found = rx.findall(log)
+        if found:
+            return re.sub(r"^https?://|:\d+$", "", found[-1])
+    return ""
+
+
 def classify_attempt(log: str) -> tuple[str, str]:
-    """-> ("infra", why) or ("test", why) for one FAILED/TIMEOUT attempt's test.log."""
+    """-> ("rig", why) or ("test", why) for one FAILED/TIMEOUT attempt's test.log.
+    A rig `why` is "<class> on <rig>" (or just the class if no rig is named)."""
     own = log.split(_SERIAL_TAIL)[0]
     # A harness reports its reserve error as "FAIL: <error>": judge the failure
-    # markers only on lines that aren't themselves an infra error.
-    rest = "\n".join(ln for ln in own.splitlines() if not any(rx.search(ln) for _, rx in _INFRA))
+    # markers only on lines that aren't themselves a rig error.
+    rest = "\n".join(ln for ln in own.splitlines() if not any(rx.search(ln) for _, rx in _RIG_DOWN))
     if _TEST_FAILURE.search(rest):
         return "test", "test failure marker"
-    for name, rx in _INFRA:
-        if rx.search(own):
-            return "infra", name
+    name = next((n for n, rx in _RIG_DOWN if rx.search(own)), None)
     # Killed (bazel TIMEOUT) while still waiting in the rig queue: it never reserved.
-    if re.search(r"(?m)^queued:", own) and not re.search(r"(?m)^reserved:", own):
-        return "infra", "killed_while_queued"
-    return "test", "failed"
+    if name is None and re.search(r"(?m)^queued:", own) and not re.search(r"(?m)^reserved:", own):
+        name = "killed_while_queued"
+    if name is None:
+        return "test", "failed"
+    rig = rig_of(own)
+    return "rig", f"{name} on {rig}" if rig else name
 
 
 @dataclasses.dataclass(frozen=True)
@@ -195,10 +222,10 @@ def merge(runs: Iterable[Mapping[str, Outcome]]) -> dict[str, Outcome]:
 @dataclasses.dataclass
 class Result:
     label: str
-    verdict: str  # PASS / FAIL / INFRA / QUARANTINED
+    verdict: str  # PASS / FAIL / RIG_DOWN / QUARANTINED
     status: str  # bazel's overall status of the deciding run
     why: str
-    quarantined_outcome: str = ""  # PASS/FAIL/INFRA under quarantine
+    quarantined_outcome: str = ""  # PASS/FAIL under quarantine
     attempts: list[dict] = dataclasses.field(default_factory=list)
 
 
@@ -207,7 +234,6 @@ def judge(
 ) -> tuple[str, str, list[dict]]:
     """Verdict of one target from its deciding run's attempts."""
     rows = []
-    kinds = []
     for a in last_attempts:
         row = {"attempt": a.n, "status": a.status}
         if a.status != "PASSED":
@@ -217,14 +243,15 @@ def judge(
                 text = ""
             kind, why = classify_attempt(text) if text else ("test", "no log")
             row.update(kind=kind, why=why)
-            kinds.append(kind)
         rows.append(row)
+    rig = [r for r in rows if r.get("kind") == "rig"]
+    if rig:
+        # Even if a later attempt passed (on another rig): the outage must show.
+        whys = ", ".join(sorted({r["why"] for r in rig}))
+        return RIG_DOWN, f"rig availability failure: {whys}", rows
     if o.overall in ("PASSED", "FLAKY"):
         flaky = [r for r in rows if r.get("kind") == "test"]
-        return PASS, ("passed after a non-infra retry" if flaky else "passed"), rows
-    if kinds and all(k == "infra" for k in kinds):
-        whys = sorted({r["why"] for r in rows if r.get("kind") == "infra"})
-        return INFRA, "every failing attempt was infra: " + ", ".join(whys), rows
+        return PASS, ("passed after a retry" if flaky else "passed"), rows
     if not rows:
         return FAIL, f"no attempt recorded (bazel status {o.overall})", rows
     return FAIL, f"bazel {o.overall}", rows
@@ -237,7 +264,8 @@ def verdict(
     read_log: Callable[[str], str],
 ) -> list[Result]:
     """One Result per requested target. `runs` are the BEP outcomes of each bazel
-    invocation in order (the second one, if any, is the infra re-queue)."""
+    invocation in order; the last one with the target decides, except that a rig
+    failure in ANY invocation makes it RIG_DOWN."""
     results = []
     for label in sorted(set(requested)):
         deciding = None
@@ -260,26 +288,44 @@ def verdict(
             if label in run
             for r in judge(run[label], read_log, run[label].attempts)[2]
         ]
-        if label in quarantine:
+        rig = sorted({r["why"] for r in all_rows if r.get("kind") == "rig"})
+        if rig and v != RIG_DOWN:
+            v, why = RIG_DOWN, "rig availability failure: " + ", ".join(rig)
+        if label in quarantine and v != RIG_DOWN:  # quarantine never hides a down rig
             results.append(Result(label, QUARANTINED, status, why, v, all_rows or rows))
         else:
             results.append(Result(label, v, status, why, "", all_rows or rows))
     return results
 
 
-def requeue(results: Iterable[Result]) -> list[str]:
-    return [r.label for r in results if r.verdict == INFRA]
-
-
 def gating_failures(results: Iterable[Result]) -> list[Result]:
-    return [r for r in results if r.verdict == FAIL]
+    return [r for r in results if r.verdict in (FAIL, RIG_DOWN)]
+
+
+def down_rigs(results: Iterable[Result]) -> list[str]:
+    """The rigs named by the run's rig-availability failures (sorted, unique)."""
+    rigs = set()
+    for r in results:
+        for row in r.attempts:
+            if row.get("kind") == "rig" and " on " in row["why"]:
+                rigs.add(row["why"].rsplit(" on ", 1)[1])
+    return sorted(rigs)
 
 
 def summary_markdown(
     results: list[Result], quarantine: Mapping[str, Entry], today: _dt.date
 ) -> str:
-    icon = {PASS: "pass", FAIL: "**FAIL**", INFRA: "skipped (infra)", QUARANTINED: "quarantined"}
-    lines = ["### HITL verdict", "", "| test | verdict | bazel | why |", "|---|---|---|---|"]
+    icon = {
+        PASS: "pass",
+        FAIL: "**FAIL**",
+        RIG_DOWN: "**FAIL (rig down)**",
+        QUARANTINED: "quarantined",
+    }
+    lines = ["### HITL verdict", ""]
+    rigs = down_rigs(results)
+    if rigs:
+        lines += [f"**Rig availability failure on: {', '.join(rigs)}**", ""]
+    lines += ["| test | verdict | bazel | why |", "|---|---|---|---|"]
     for r in results:
         v = icon[r.verdict]
         if r.verdict == QUARANTINED:

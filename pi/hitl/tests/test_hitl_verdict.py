@@ -1,9 +1,12 @@
 """HITL lane verdict (pi/hitl/ci/verdict_core.py) and the flake report's parsing.
 
-Pinned: which failing attempts count as infra (and so re-queue, then SKIP instead of
-failing the job), that quarantined tests run and report but never gate, that a
-malformed quarantine list is rejected, and that the workflow wires the verdict in.
-The attempt logs below are trimmed from real hitl_tests job logs (2026-10).
+Pinned: which failing attempts are rig availability failures (RIG_DOWN: they FAIL the
+job, name the rig, are never re-queued or skipped, and still gate when a retry passed
+or the test is quarantined), that quarantined tests otherwise run and report but never
+gate, that a malformed quarantine list is rejected, and that the workflow wires the
+verdict in. The attempt logs below are trimmed from real hitl_tests job logs
+(2026-10, and 2026-12-04's PR #736 run with amd-rig down after a power cut); the rest
+are built from hitl_client's exact error formats.
 """
 
 import datetime as dt
@@ -86,38 +89,92 @@ non-zero exit status 1.
 """
 
 
+# 2026-12-04, PR #736: the Android lane's one pinned rig was down after a power cut.
+AMD_RIG_DOWN = """\
+[reserve] 'android-phone' on http://amd-rig:8088
+Traceback (most recent call last):
+  File "hitl_client.py", line 673, in _pick_server
+    raise ReserveError(
+hitl_client.ReserveError: no reachable host with a matching unit (device=android-phone, \
+sku=any, caps=[]); http://amd-rig:8088: <urlopen error timed out>
+"""
+QUEUED_ON = "queued: position 2 class=pr-ci eta~1m00s\n"
+RESERVED_ON_MAC2 = "reserved: id=1 on http://hitl-rig-mac-2:8087 unit=c6-red class=pr-ci\n"
+
+
 @pytest.mark.parametrize(
     "log,kind,why",
     [
-        (ACTIVATION_TIMEOUT, "infra", "reservation_timeout"),
+        (ACTIVATION_TIMEOUT, "rig", "reservation_timeout"),
         # hitl_client's progress-driven give-ups (#376)
         (
-            "queued: position 2\nhitl_client.ReserveError: reservation ab12 did not activate "
+            "[x] reserving on http://hitl-rig-2:8087\n"
+            + QUEUED_ON
+            + "hitl_client.ReserveError: reservation ab12 did not activate "
             "before the CI deadline (HITL_DEADLINE; waited 14400s)\n",
-            "infra",
+            "rig",
             "ci_deadline",
         ),
         (
-            "hitl_client.ReserveError: reservation ab12 did not activate (queue stalled: no "
-            "progress for 3600s, HITL_QUEUE_STALL_TIMEOUT=3600; waited 5000s)\n",
-            "infra",
-            "queue_stalled",
+            "[reserve] 'c6' on http://hitl-rig-2:8087\n"
+            + QUEUED_ON
+            + "hitl_client.ReserveError: reservation ab12 did not activate (queue stalled: "
+            "no progress for 3600s, HITL_QUEUE_STALL_TIMEOUT=3600; waited 5000s)\n",
+            "rig",
+            "queue_stalled on hitl-rig-2",
         ),
         (
             "FAIL: reservation ab12 did not activate (rig unhealthy: daemon unreachable for 301s)\n",
-            "infra",
+            "rig",
             "rig_unreachable",
         ),
+        # hitl_client now names the rig in every give-up
         (
-            "reservation ab12 did not activate (rig unhealthy: no unit can serve this request "
-            "for 600s)\n",
-            "infra",
-            "no_unit_can_serve",
+            "FAIL: reservation ab12 did not activate (rig unhealthy: daemon unreachable for "
+            "301s) (rig http://hitl-rig-1:8087)\n",
+            "rig",
+            "rig_unreachable on hitl-rig-1",
+        ),
+        (
+            "hitl_client.ReserveError: reservation released before activating: rig restarting "
+            "(rig http://hitl-rig-2:8087)\n",
+            "rig",
+            "released_before_activating on hitl-rig-2",
+        ),
+        (
+            "rebalanced: http://hitl-rig-1:8087 still queued; started on http://hitl-rig-2:8087 "
+            "as ab12\nreservation ab12 did not activate (rig unhealthy: no unit can serve this "
+            "request for 600s)\n",
+            "rig",
+            "no_unit_can_serve on hitl-rig-2",
         ),
         (
             "reservation ab12 did not activate within the 21600s safety cap (HITL_ACTIVATE_MAX)\n",
-            "infra",
+            "rig",
             "reservation_timeout",
+        ),
+        (
+            "hitl_client.ReserveError: reservation released before activating: rig restarting\n",
+            "rig",
+            "released_before_activating",
+        ),
+        (
+            "hitl_client.ReserveError: no hosts: set --server, $HITL_HOSTS/$HITL_SERVERS, or "
+            "join a tailnet with rigs tagged tag:splanc-hitl\n",
+            "rig",
+            "no_matching_unit",
+        ),
+        (
+            RESERVED_ON_MAC2 + "hitl_client.ReserveError: http://hitl-rig-mac-2:8087/reservation"
+            "/1/wifi: 501 no AP\n",
+            "rig",
+            "rig_http on hitl-rig-mac-2",
+        ),
+        (
+            RESERVED_ON_MAC2 + "hitl_client.ReserveError: tunnel to 10.42.0.5:443 via "
+            "hitl-rig-mac-2 did not come up (ssh exited 255)\n",
+            "rig",
+            "rig_ssh on hitl-rig-mac-2",
         ),
         # HITL_HOLD_MAX expiry: the test held its unit too long -> a test problem
         (
@@ -126,14 +183,13 @@ non-zero exit status 1.
             "test",
             "failed",
         ),
-        (NO_UNIT_REPORTED_AS_FAIL, "infra", "no_matching_unit"),
-        (KILLED_WHILE_QUEUED, "infra", "killed_while_queued"),
-        (RIG_SSH, "infra", "rig_ssh"),
-        (NO_AP_E2E, "test", "test failure marker"),
-        (NO_AP_FX_BENCH, "test", "failed"),
-        (SCP_DENIED, "test", "failed"),
-        # A DUT that never opens its socket can be the firmware: not infra (and the
-        # attached serial log's text doesn't count as the test's output).
+        # every candidate unreachable (the real #736 amd-rig line) names the rig
+        (AMD_RIG_DOWN, "rig", "no_matching_unit on amd-rig"),
+        (NO_UNIT_REPORTED_AS_FAIL, "rig", "no_matching_unit on tentacle-lamp-1"),
+        (KILLED_WHILE_QUEUED, "rig", "killed_while_queued"),
+        (RIG_SSH, "rig", "rig_ssh on hitl-rig-2"),
+        # A DUT that never opens its socket can be the firmware: an ordinary failure
+        # (and the attached serial log's text doesn't count as the test's output).
         (WSS_NEVER_UP, "test", "failed"),
         (OFF_MARGIN, "test", "test failure marker"),
         (TIMEOUT_MID_RUN, "test", "failed"),
@@ -144,7 +200,7 @@ def test_classify_attempt(log, kind, why):
     assert vc.classify_attempt(log) == (kind, why)
 
 
-def test_a_failure_marker_beats_an_infra_line():
+def test_a_failure_marker_beats_a_rig_line():
     log = OFF_MARGIN + "hitl_client.ReserveError: reservation y did not activate within 60s\n"
     assert vc.classify_attempt(log)[0] == "test"
 
@@ -184,6 +240,8 @@ LOGS = {
     "/l/queued": KILLED_WHILE_QUEUED,
     "/l/wss": WSS_NEVER_UP,
     "/l/margin": OFF_MARGIN,
+    "/l/amd": AMD_RIG_DOWN,
+    "/l/ssh": RIG_SSH,
     "/l/ok": "reserved: id=1\nPASS\n",
 }
 
@@ -196,31 +254,66 @@ def _v(runs, quarantine=None, requested=(E2E, FX, REJOIN)):
     return {r.label: r for r in vc.verdict(requested, runs, quarantine or {}, _read)}
 
 
-def test_pass_flaky_fail_and_infra():
+def test_pass_flaky_fail_and_rig_down():
     run = _bep(
         (E2E, [("FAILED", "/l/wss"), ("PASSED", "/l/ok")], "FLAKY"),
-        (FX, [("FAILED", "/l/act"), ("FAILED", "/l/margin"), ("FAILED", "/l/act")], "FAILED"),
+        (FX, [("FAILED", "/l/margin")] * 3, "FAILED"),
         (REJOIN, [("FAILED", "/l/act"), ("TIMEOUT", "/l/queued"), ("FAILED", "/l/act")], "FAILED"),
     )
     v = _v([run])
-    assert v[E2E].verdict == vc.PASS and "non-infra retry" in v[E2E].why
-    assert v[FX].verdict == vc.FAIL, "one real failure among infra attempts still fails"
-    assert v[REJOIN].verdict == vc.INFRA
-    assert vc.requeue(v.values()) == [REJOIN]
-    assert [r.label for r in vc.gating_failures(v.values())] == [FX]
+    assert v[E2E].verdict == vc.PASS and "after a retry" in v[E2E].why
+    assert v[FX].verdict == vc.FAIL
+    assert v[REJOIN].verdict == vc.RIG_DOWN
+    assert v[REJOIN].why == ("rig availability failure: killed_while_queued, reservation_timeout")
+    assert [r.label for r in vc.gating_failures(v.values())] == [FX, REJOIN]
 
 
-def test_requeue_outcome_decides():
-    first = _bep((REJOIN, [("FAILED", "/l/act")] * 3, "FAILED"))
+def test_a_rig_down_attempt_fails_even_when_a_retry_passed_elsewhere():
+    # rig-2's tunnel died; the retry landed on a healthy rig and passed. The job
+    # must still go red and name rig-2.
+    run = _bep((E2E, [("FAILED", "/l/ssh"), ("PASSED", "/l/ok")], "FLAKY"))
+    v = _v([run], requested=(E2E,))
+    assert v[E2E].verdict == vc.RIG_DOWN
+    assert v[E2E].why == "rig availability failure: rig_ssh on hitl-rig-2"
+    assert vc.gating_failures(v.values()) == [v[E2E]]
+    assert vc.down_rigs(v.values()) == ["hitl-rig-2"]
+
+
+def test_a_rig_down_beats_a_test_failure_in_the_same_target():
+    run = _bep((FX, [("FAILED", "/l/margin"), ("FAILED", "/l/amd")], "FAILED"))
+    v = _v([run], requested=(FX,))
+    assert v[FX].verdict == vc.RIG_DOWN and "amd-rig" in v[FX].why
+
+
+def test_a_rig_down_in_any_invocation_counts():
+    first = _bep((REJOIN, [("FAILED", "/l/amd")], "FAILED"))
     passed = _bep((REJOIN, [("PASSED", "/l/ok")], "PASSED"))
-    still = _bep((REJOIN, [("FAILED", "/l/act")] * 3, "FAILED"))
-    broke = _bep((REJOIN, [("FAILED", "/l/margin")] * 3, "FAILED"))
-    one = (REJOIN,)
-    assert _v([first, passed], requested=one)[REJOIN].verdict == vc.PASS
-    assert _v([first, still], requested=one)[REJOIN].verdict == vc.INFRA
-    assert _v([first, broke], requested=one)[REJOIN].verdict == vc.FAIL
+    v = _v([first, passed], requested=(REJOIN,))
+    assert v[REJOIN].verdict == vc.RIG_DOWN
     # every attempt of both invocations is in the report
-    assert len(_v([first, broke], requested=one)[REJOIN].attempts) == 6
+    assert len(v[REJOIN].attempts) == 2
+
+
+def test_quarantine_never_hides_a_down_rig():
+    run = _bep((FX, [("FAILED", "/l/amd")] * 3, "FAILED"))
+    v = _v([run], {FX: _entry(FX)}, requested=(FX,))
+    assert v[FX].verdict == vc.RIG_DOWN
+    assert vc.gating_failures(v.values()) == [v[FX]]
+
+
+def test_summary_names_the_down_rigs():
+    run = _bep(
+        (E2E, [("FAILED", "/l/ssh"), ("PASSED", "/l/ok")], "FLAKY"),
+        (FX, [("FAILED", "/l/amd")] * 2, "FAILED"),
+        (REJOIN, [("PASSED", "/l/ok")], "PASSED"),
+    )
+    res = list(_v([run]).values())
+    md = vc.summary_markdown(res, {}, dt.date(2026, 12, 4))
+    assert "**Rig availability failure on: amd-rig, hitl-rig-2**" in md
+    assert (
+        f"| `{E2E}` | **FAIL (rig down)** | FLAKY | rig availability failure: rig_ssh on hitl-rig-2 |"
+        in md
+    )
 
 
 def test_a_requested_test_with_no_result_fails():
@@ -306,8 +399,22 @@ def test_checked_in_quarantine_list_is_valid():
 def test_workflow_runs_the_verdict_on_the_build_events():
     wf = _repo_file(".github/workflows/hitl.yaml").read_text()
     assert "--build_event_json_file=" in wf
-    assert re.search(r"pi/hitl/ci/hitl_verdict\.py .*--requeue-out", wf, re.S)
+    # Nothing is re-queued or skipped any more.
+    assert "--requeue-out" not in wf and "hitl-bep-2" not in wf
     assert re.search(r"hitl_verdict\.py \"\$\{verdict_args\[@\]\}\" \\\s*\n\s*--json-out", wf)
+
+
+_SWALLOWED = re.compile(
+    r"except (?:hitl_client\.)?ReserveError\b[^\n]*\n(?:[^\n]*\n){0,3}?\s*return 0\b"
+)
+
+
+def test_no_driver_turns_a_failed_reservation_into_a_pass():
+    hitl_e2e = _repo_file("pi/hitl/harness/hitl_e2e.py")
+    drivers = sorted(hitl_e2e.parent.glob("hitl_*.py"))
+    assert len(drivers) > 20, drivers
+    bad = [p.name for p in drivers if _SWALLOWED.search(p.read_text(encoding="utf-8"))]
+    assert not bad, f"a failed reservation (rig down) must fail, not exit 0: {bad}"
 
 
 # --- flake report ----------------------------------------------------------
@@ -336,5 +443,5 @@ def test_flake_report_splits_a_job_log_into_attempts():
     r = out[REJOIN]
     assert (r["status"], r["attempts"], r["failed"], len(r["blocks"])) == ("FLAKY", 3, 2, 2)
     s = flake_report.tally([("pull_request", t, x) for t, x in out.items()])
-    assert s[REJOIN]["infra"] == 1 and s[REJOIN]["fail"] == 1 and s[REJOIN]["attempts"] == 2
+    assert s[REJOIN]["rig_down"] == 1 and s[REJOIN]["fail"] == 1 and s[REJOIN]["attempts"] == 2
     assert s[REJOIN]["flaky_runs"] == 1 and not s[REJOIN]["candidate"]

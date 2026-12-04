@@ -14,7 +14,7 @@
    filesystem keeps its map-upload room first); replacing a stored id still works.
 
 Verdict (effect_store_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (bench:
-no DUT, flash / provisioning failure, a reboot that never reconnects). The DUT serial log
+flash / provisioning failure, a reboot that never reconnects); no DUT at all fails. The DUT serial log
 is captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:effect_store_netstack -- --server http://hitl-rig-2:8087
@@ -321,8 +321,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[fxs] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[fxs] FAIL: no DUT ({e})")
+        return 1
     run_ = core.Run()
     fw = None
     try:

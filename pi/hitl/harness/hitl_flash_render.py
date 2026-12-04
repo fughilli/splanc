@@ -177,8 +177,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[flr] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[flr] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     reached = False
     boot = ""

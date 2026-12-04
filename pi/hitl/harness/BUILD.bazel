@@ -21,6 +21,13 @@ load(":hitl_test.bzl", "hitl_test")
 
 package(default_visibility = ["//visibility:public"])
 
+# The HITL driver scripts, for //pi/hitl/tests' check that no driver turns a failed
+# reservation (a down rig) into a passing SKIP.
+filegroup(
+    name = "driver_sources",
+    srcs = glob(["hitl_*.py"]),
+)
+
 # Cross-hardware Improv-provisioning contract test. Fans out (via the SKU registry
 # in //pi/hitl:skus.bzl) to one hitl-tagged target per SKU with the "improv"
 # capability — today improv_e2e_esp32c6 + improv_e2e_led-mapper-pi. Reuses

@@ -6,55 +6,68 @@ run into the job's result.
 
 ## Verdicts
 
-| verdict     | when                                                                   | gates? |
-| ----------- | ---------------------------------------------------------------------- | ------ |
-| PASS        | passed, possibly after a retry                                         | —      |
-| FAIL        | at least one failing attempt that was not infra, and no attempt passed | yes    |
-| INFRA       | every failing attempt was infra; re-queued once, then SKIPPED          | no     |
-| QUARANTINED | listed in `quarantine.toml`; runs and reports PASS/FAIL/INFRA          | no     |
+| verdict     | when                                                                      | gates? |
+| ----------- | ------------------------------------------------------------------------- | ------ |
+| PASS        | passed, possibly after a retry                                            | —      |
+| FAIL        | at least one failing attempt, and no attempt passed                       | yes    |
+| RIG_DOWN    | any attempt hit a rig availability failure, even if a later one passed    | yes    |
+| QUARANTINED | listed in `quarantine.toml`; runs and reports PASS/FAIL (not if RIG_DOWN) | no     |
 
-Infra (`verdict_core.classify_attempt`) is deliberately narrow — the test never got a
-fair run:
+A down or broken rig fails the job. It is never re-queued or skipped: a power cut or
+a lost network link is an outage to fix (battery backup, a durable connection), and
+hiding it lets the bench rot (owner rule, 2026-12-04). The summary names every rig
+that failed (`Rig availability failure on: …`) and each RIG_DOWN row says which class
+and rig. RIG_DOWN gates even when a retry later passed on another rig, and even for a
+quarantined test: quarantine excuses a test's own flakiness, not the bench.
+
+A rig availability failure (`verdict_core.classify_attempt` -> `rig`) is:
 
 - the reservation never activated, i.e. any of hitl_client's give-ups
-  (`did not activate …`): the CI deadline (`HITL_DEADLINE`), a stalled queue, an
-  unhealthy rig (daemon unreachable, or no unit can serve the request), the safety
-  cap, or a fixed timeout; or it was released before activating;
-- no reachable rig had a matching unit;
+  (`did not activate …`): the CI deadline (`HITL_DEADLINE`, `ci_deadline`), a
+  stalled queue (`queue_stalled`), an unhealthy rig (daemon unreachable,
+  `rig_unreachable`; or no unit can serve the request, `no_unit_can_serve`), the
+  safety cap or a fixed timeout (`reservation_timeout`); or it was released before
+  activating (`released_before_activating`);
+- no reachable rig had a matching unit, including every candidate rig being
+  unreachable (`no_matching_unit`);
 - the rig's ssh or tunnel failed (`could not probe DUT … from the rig (ssh …)`,
-  `tunnel … did not come up`), or its daemon answered with an HTTP error;
-- bazel killed the test while it was still queued (a `queued:` line, no `reserved:`).
+  `tunnel … did not come up`, `rig_ssh`), or its daemon answered with an HTTP error
+  (`rig_http`);
+- bazel killed the test while it was still queued (a `queued:` line, no `reserved:`,
+  `killed_while_queued`).
 
 A DUT that won't boot, join Wi-Fi, lease, open its socket, or that drops off the
-network is **not** infra: that can be the firmware under test. Those count against
-the test's flake budget. A failure marker in the test's own output (`AssertionError`,
-`FAIL`, `verdict=FAIL`, `PROBLEM:`, `off-margin`) always makes the attempt a test
-failure, unless the line is itself the reserve error the harness reports.
+network is an ordinary FAIL: that can be the firmware under test, and it counts
+against the test's flake budget. A failure marker in the test's own output
+(`AssertionError`, `FAIL`, `verdict=FAIL`, `PROBLEM:`, `off-margin`) always makes the
+attempt a test failure, unless the line is itself the reserve error the harness
+reports.
 
 ## Flake budget
 
 Measured with `flake_report.py` over the trailing 7 days of hitl.yaml runs (main
-pushes, the periodic dispatch runs, PRs and merge groups), counting only non-infra
-attempts:
+pushes, the periodic dispatch runs, PRs and merge groups), counting only the test's
+own attempts (rig availability failures fail the job, but they are the bench's, not
+the test's):
 
-- **attempt failure rate** = non-infra failing attempts / non-infra attempts;
+- **attempt failure rate** = own failing attempts / own attempts;
 - **flaky runs** = runs where the test failed and then passed on the same commit
   (proof the failure isn't the change under test);
-- **red runs on main** = push/dispatch runs where every attempt failed, not on infra.
+- **red runs on main** = push/dispatch runs where every attempt failed on its own.
 
 A test is a **quarantine candidate** when all of:
 
-1. at least 20 non-infra attempts in the window (enough data), and
+1. at least 20 own attempts in the window (enough data), and
 2. at least 3 flaky runs (it fails without a code change), and
 3. an attempt failure rate of 20% or more, **or** at least 2 red runs on main.
 
-The lane's budget is a non-infra attempt failure rate under 5% per test; anything
+The lane's budget is an own-attempt failure rate under 5% per test; anything
 above that is worth an issue even below the quarantine bar.
 
 Quarantining is a reviewed change to `quarantine.toml`: every entry names the test,
 the reason (with the numbers), an issue, an owner, the date and a review date at
 most 14 days out. Quarantined tests keep running, so the data keeps coming. **Exit**
-when a fix has landed and the test has had 20 consecutive runs without a non-infra
-failure, or re-decide at the review date (the verdict summary flags entries past it).
+when a fix has landed and the test has had 20 consecutive runs without a failure of its
+own, or re-decide at the review date (the verdict summary flags entries past it).
 Never quarantine a test whose failures started with a specific change: that's a
 regression, revert or fix it.

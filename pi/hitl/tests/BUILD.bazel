@@ -114,6 +114,7 @@ py_test(
         "//pi/hitl/ci:overrides.toml",
         "//pi/hitl/harness:py_sources",
         "//pi/hitl/phone:py_sources",
+        "//pi/hitl/harness:driver_sources",
         "//pi/hitl/reserve:catalog.json",
         "//pi/hitl/reserve:catalog-mac.json",
         "//pi/hitl/reserve:catalog-meshbench.json",

@@ -14,8 +14,8 @@ a fixture pose (`/pose` + 16 floats, column-major) over OSC udp/9000, and the ap
    translation), `/pose/0/1` (one element) — read back;
 6. the effect keeps rendering (perf report: frames, fps > 0).
 
-Verdict: PASS / FAIL (a value didn't land, or rendering stopped) / SKIP (bench
-infra: no DUT, flash or provisioning failed). The DUT serial log is captured with
+Verdict: PASS / FAIL (a value didn't land, or rendering stopped) / SKIP (bench:
+flash or provisioning failed); no DUT at all fails. The DUT serial log is captured with
 the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:wide_uniforms_netstack
@@ -281,8 +281,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[wide] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[wide] FAIL: no DUT ({e})")
+        return 1
     res: dict[str, Any] = {"status": SKIP, "steps": ["no-run"]}
     try:
         ssid, pw = r.wifi() or (None, None)
