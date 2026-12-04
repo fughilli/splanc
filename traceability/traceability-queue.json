@@ -295,6 +295,12 @@
     },
     {
       "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:fx_bench_jit_netstack",
+      "message": "//pi/hitl/harness:fx_bench_jit_netstack pi/hitl/harness/fx_bench_jit_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:fx_bench_netstack",
       "message": "//pi/hitl/harness:fx_bench_netstack pi/hitl/harness/fx_bench_netstack error and traces to no requirement",
       "route": "autonomous"
@@ -319,26 +325,14 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:ota_gate",
-      "message": "//pi/hitl/harness:ota_gate pi/hitl/harness/ota_gate error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:tls_churn_netstack",
-      "message": "//pi/hitl/harness:tls_churn_netstack pi/hitl/harness/tls_churn_netstack error and traces to no requirement",
+      "entity": "//pi/hitl/harness:no_reboot_no_park",
+      "message": "//pi/hitl/harness:no_reboot_no_park pi/hitl/harness/no_reboot_no_park error and traces to no requirement",
       "route": "autonomous"
     },
     {
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:video_latency_netstack",
       "message": "//pi/hitl/harness:video_latency_netstack pi/hitl/harness/video_latency_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:video_stream_netstack",
-      "message": "//pi/hitl/harness:video_stream_netstack pi/hitl/harness/video_stream_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {
