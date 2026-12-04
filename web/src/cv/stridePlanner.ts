@@ -42,11 +42,12 @@ export const STRIDE_GAIN = 1.1;
 /** Settled: re-explore when the incumbent scores below this fraction of its best. */
 export const STRIDE_RECHECK_DROP = 0.6;
 /** Settled, a window that adds fewer than this many never-seen ids means the
- * current stride has decoded all it can: move on round the ladder (coverage).
- * Each stride groups the LEDs differently, so ids one stride can't separate,
- * another can: on the hitl-rig-mac-2 COIL a climb that visited 12 and 6 before
- * settling on 8 found 102-104 LEDs in 240 s, against 82 for stride 8 held. */
-export const STRIDE_STALL_NEW = 2;
+ * current stride has decoded most of what it can: move on round the ladder
+ * (coverage). Each stride groups the LEDs differently, so ids one stride can't
+ * separate, another can: on the hitl-rig-mac-2 COIL (iPhone 15, 240 s) rotation
+ * found 110 and 136 LEDs against 103 and 99 without (one window at stride 16 added
+ * 34). At 2 a stride trickling 1-4 new ids a window held the rotation for minutes. */
+export const STRIDE_STALL_NEW = 5;
 
 /** The rung nearest `s` (ties go to the larger stride). */
 export function nearestRung(s: number, ladder: readonly number[] = STRIDE_LADDER): number {
