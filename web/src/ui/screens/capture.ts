@@ -47,6 +47,8 @@ import {
   type DriverDecodeStats,
   driverActive,
   driverCapture,
+  driverUsesSyntheticCamera,
+  driverForcesDiffuse,
   registerDriverCapture,
   driverFixtureScene,
   setDriverCaptureError,
@@ -162,7 +164,8 @@ function resolveCaptureConfig(forceDiffuse?: boolean): CaptureEngineConfig {
   const bp = prefs.getDiffuseParams();
   // Diffuse mode: ?diffuse=1 forces it on; otherwise the persisted toggle. A
   // per-channel capture stage (capture/channelCapture.ts) decides it outright.
-  const diffuse = forceDiffuse ?? (qs.get("diffuse") === "1" || prefs.getDiffuseEnabled());
+  const diffuse =
+    forceDiffuse ?? (qs.get("diffuse") === "1" || driverForcesDiffuse() || prefs.getDiffuseEnabled());
   const forcedThreshold = qs.get("threshold") !== null;
   // Stride is per-device (Hardware Setup); URL ?stride= overrides, else default.
   const activeId = deviceStore.activeId();
@@ -1263,7 +1266,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         manualExposureSupported?(): boolean;
       };
       let detectGl: WebGL2RenderingContext;
-      if (driverActive()) {
+      if (driverUsesSyntheticCamera()) {
         // HITL app-driver: a hardware-free synthetic scene. Like the native path it
         // ships pre-reduced frames, so the detector skips its GPU pass — give it a
         // throwaway context and a no-op exposure target.

@@ -280,7 +280,7 @@ def _run(args: argparse.Namespace) -> int:
     res = hitl_client.Reservation(
         server=args.server or os.environ.get("HITL_SERVER"),
         owner=args.owner,
-        device="ios-phone",
+        device=args.unit,
     )
     res.acquire()
     try:
@@ -399,6 +399,12 @@ def main(argv=None) -> int:
         help="pin the Mac daemon, e.g. http://mac-mini:8087",
     )
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER"))
+    ap.add_argument(
+        "--unit",
+        default=os.environ.get("HITL_DEVICE") or "ios-phone",
+        help="unit to reserve by name (default ios-phone, the home bench's one iPhone; "
+        "hitl-rig-mac-2 names each phone: ios-16e, ios-15, and ios-16e+coil etc.)",
+    )
     ap.add_argument("--journeys", default="smoke", help="comma list (default: smoke)")
     ap.add_argument("--ble-mode", default="", choices=["", "virtual", "real"])
     ap.add_argument("--device-ws", default="", help="C6 wss URL for connect+ journeys")

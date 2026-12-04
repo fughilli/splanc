@@ -35,6 +35,8 @@ import {
   driverUsesVirtualBle,
   setDriverActive,
   setDriverFixtureScene,
+  setDriverCamera,
+  setDriverDiffuse,
 } from "./guard";
 
 type Json = Record<string, unknown>;
@@ -251,6 +253,13 @@ async function handle(msg: Incoming): Promise<unknown> {
     // SOLVED map (how many LED positions were actually recovered). ----------------
     case "openCapture": {
       const leds = Number(p.ledCount ?? 0);
+      // `camera: "real"` maps with the phone's own camera (a bench phone aimed at a
+      // real fixture); anything else keeps the synthetic scene. Set before the
+      // screen mounts, since that is where the capture source is chosen.
+      setDriverCamera(p.camera === "real" ? "real" : "synthetic");
+      // `diffuse: true` maps a diffused fixture (e.g. the COIL) in diffuse mode, as the
+      // capture-settings toggle would, without persisting that pref on the bench phone.
+      setDriverDiffuse(p.diffuse === true);
       // Wait for THIS navigation's capture screen. The previous one (a cancelled
       // capture) unmounts only on a later hashchange; on a slow phone the next
       // command would otherwise drive the old, stopped capture's controller.
