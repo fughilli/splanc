@@ -77,6 +77,9 @@ struct Effect {
     /// Effect time + dt across frames (shared time base aware), and the frame counter.
     clock: EffectClock,
     frame: u32,
+    /// The uniform manifest as OSC's `name -> (slot, width)` table, built once
+    /// at load (firmware ffi.rs `OSC_TABLE`).
+    osc: Box<ledmapper_osc::PortTable>,
 }
 
 // SAFETY: `Vm` holds raw pointers only into memory this struct owns (the arena
@@ -152,6 +155,16 @@ impl HostFx {
     /// Whether an effect is rendering.
     pub fn active(&self) -> bool {
         self.effect.as_ref().is_some_and(|e| e.active)
+    }
+
+    /// Apply one OSC datagram to the active effect's uniforms, as the firmware's
+    /// `lm_osc_ingest` does (by uniform name, prefix `/`; see
+    /// crate::udp_control). Returns the uniform writes (0: no active effect).
+    pub fn osc_ingest(&mut self, datagram: &[u8]) -> u32 {
+        let Some(e) = self.effect.as_mut().filter(|e| e.active) else { return 0 };
+        let cfg = ledmapper_osc::Config { prefix: "/", by_name: true };
+        let vm = &mut e.vm;
+        ledmapper_osc::ingest(datagram, &cfg, &e.osc, &mut |slot, vals| vm.set_uniform(slot as usize, vals)) as u32
     }
 
     /// The stored map's LED count (0 = no map).
@@ -320,6 +333,7 @@ impl HostFx {
                 vm.set_uniform(u.slot as usize, &u.default[..u.n_default as usize]);
             }
         });
+        let osc = Box::new(ledmapper_osc::parse_manifest(prog.manifest));
         let id = if pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_EFFECT_ID) {
             m.effect_id()
         } else {
@@ -333,6 +347,7 @@ impl HostFx {
             arena: Vec::new(),
             clock: EffectClock::default(),
             frame: 0,
+            osc,
         });
         if persist {
             self.write_state("effect.pb", frame);
@@ -523,6 +538,14 @@ fn pb_bytes(out: &mut Vec<u8>, field: u32, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
+/// OSC on udp/9000 (crate::udp_control) drives the host engine under its lock,
+/// as the render loop takes it.
+impl crate::udp_control::OscSink for std::sync::Mutex<HostFx> {
+    fn osc(&self, datagram: &[u8]) -> u32 {
+        self.lock().unwrap().osc_ingest(datagram)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,6 +724,26 @@ mod tests {
         let off = envelope(ARM_SET_EFFECT, &[]);
         assert!(matches!(reply_msg(fx.handle(&mut player, &off)), SMsg::PlaybackState(_)));
         assert!(!fx.active());
+    }
+
+    #[test]
+    fn osc_sets_uniforms_by_name() {
+        use crate::udp_control::osc_message;
+        let mut player = Player::new("host-0001", 3);
+        let mut fx = HostFx::new(None);
+        assert_eq!(fx.osc_ingest(&osc_message("/level", &[0.0])), 0, "no effect yet");
+        mapped_with_effect(&mut fx, &mut player);
+        assert_eq!(fx.render(local(0.0), 3, 1.0).unwrap()[2], [255, 0, 255]);
+        assert_eq!(fx.osc_ingest(&osc_message("/level", &[0.0])), 1);
+        assert_eq!(fx.render(local(0.1), 3, 1.0).unwrap()[2], [0, 0, 255], "applied by the next frame");
+        assert_eq!(fx.osc_ingest(&osc_message("/nope", &[1.0])), 0, "an unknown name writes nothing");
+        assert_eq!(fx.osc_ingest(b"garbage"), 0);
+        // Through the sink the listener calls.
+        let shared = std::sync::Mutex::new(fx);
+        let sink: &dyn crate::udp_control::OscSink = &shared;
+        assert_eq!(sink.osc(&osc_message("/level", &[0.5])), 1);
+        let px = shared.lock().unwrap().render(local(0.2), 3, 1.0).unwrap();
+        assert!((127..=128).contains(&px[2][0]), "{px:?}");
     }
 
     #[test]
