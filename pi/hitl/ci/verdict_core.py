@@ -8,8 +8,7 @@ each target's attempts into one of:
   FAIL         failed on its own merits: at least one failing attempt that wasn't infra.
   INFRA        every failing attempt was infrastructure — the test never got a fair
                run (the reservation never activated, no rig had a matching unit, the
-               rig's ssh/tunnel/scp failed, the rig offers no provisioning AP, or bazel
-               killed it while it was still queued).
+               rig's ssh/tunnel failed, or bazel killed it while it was still queued).
                The lane re-queues these once; if still INFRA they are SKIPPED: reported
                loudly, but they don't fail the job.
   QUARANTINED  listed in quarantine.toml: still runs and reports PASS/FAIL, never gates.
@@ -54,21 +53,6 @@ _INFRA = [
         ),
     ),
     ("rig_http", re.compile(r"ReserveError: https?://\S+: \d{3}\b")),
-    # The rig has no provisioning AP for the DUT to join (/status offers none), so the
-    # test can't start: a rig property, not the firmware. hitl_client keeps such rigs
-    # out of the pool; this catches a pinned run or a rig whose AP config vanished.
-    (
-        "rig_no_ap",
-        re.compile(
-            r"rig serves no AP|the rig offered none \(its /status failed, or it runs no "
-            r"provisioning AP\)"
-        ),
-    ),
-    # Copying the bundle / helper scripts onto the rig failed (scp to the unit).
-    (
-        "rig_scp",
-        re.compile(r"^scp: |CalledProcessError: Command '\['scp',", re.M),
-    ),
 ]
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M
