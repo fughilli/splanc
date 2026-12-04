@@ -36,7 +36,12 @@ import { debugModeEnabled } from "../../store/debugMode";
 import { captureBundleStore } from "../../store/captureBundleStore";
 import { bundleFromSavedMap, deviceInfo } from "../../solver/captureBundle";
 import { appBuildInfo } from "../../buildInfo";
-import { deviceImuReady } from "../../store/deviceMap";
+import {
+  calibrateRoute,
+  deviceImuAvailability,
+  deviceSupportsImuCalibration,
+  knownImuAvailability,
+} from "../../store/deviceMap";
 import { calibrateFromDevice, deviceMaps, devicePreviewRecord } from "./deviceMapCard";
 
 // The five raw ExtractOptions and the single-knob "Cleanup" curve over them.
@@ -138,6 +143,7 @@ export function MapDetailScreen(
   let dirty = false;
 
   let view: MapView | null = null;
+  let stopCalibrationCheck: (() => void) | undefined;
   let rec: StoredMap | null = null;
   let currentTopology: Topology | null = null;
   let topoAbort: AbortController | null = null;
@@ -215,7 +221,7 @@ export function MapDetailScreen(
 
   // An icon+label action tile (shared `.k-actiontile` look). Toggle tiles get
   // their `--on` (accent) state driven by setActivePanel().
-  const actionTile = (name: IconName, label: string, onClick: () => void): HTMLElement => {
+  const actionTile = (name: IconName, label: string, onClick: () => void): HTMLButtonElement => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "k-actiontile";
@@ -358,17 +364,8 @@ export function MapDetailScreen(
       );
     }
     actions.append(grid);
-    // Calibrate IMU (sensor-core.md §7.3): only offered when the connected
-    // fixture reports a running motion sensor.
-    // Gated on the device serving the extrinsic calibration (imu_extrinsic), so
-    // older firmware is never sent a get_sensors it would leave unanswered.
     const imuLabel = rec.imuCalibration?.yawResolved ? "Recalibrate IMU" : "Calibrate IMU";
-    void deviceImuReady(appState.client).then((ready) => {
-      if (!ready) return;
-      grid.append(
-        actionTile("camera", imuLabel, () => router.navigate(`/capture?calibrate=${encodeURIComponent(mapId)}`)),
-      );
-    });
+    addCalibrationAction(grid, imuLabel, () => router.navigate(calibrateRoute(mapId)));
 
     // Seed topology: prefer a stored one (pulled/imported maps carry it) over
     // re-extraction, matching §4.3 "skip re-extraction unless the user opts to".
@@ -445,10 +442,54 @@ export function MapDetailScreen(
         if (rec) openMapExportSheet({ name: rec.name, map: rec.map, topology: currentTopology ?? null });
       }),
     );
-    void deviceImuReady(appState.client).then((ready) => {
-      if (ready) grid.append(actionTile("camera", "Calibrate IMU", () => void calibrateFromDevice((r) => router.navigate(r))));
-    });
+    addCalibrationAction(grid, "Calibrate IMU", () => void calibrateFromDevice((r) => router.navigate(r)));
     actions.append(Card(note, save), grid);
+  }
+
+  function addCalibrationAction(container: HTMLElement, label: string, run: () => void): void {
+    if (!el.isConnected) return;
+    const tile = actionTile("camera", label, run);
+    tile.disabled = true;
+    tile.classList.add("k-fade-disabled");
+    let checkedClient: typeof appState.client = null;
+    let checkedSession: string | undefined;
+    let revision = 0;
+
+    function sync(): void {
+      const client = appState.client;
+      const eligible = client?.isConnected && deviceSupportsImuCalibration(client.welcome) ? client : null;
+      const session = eligible?.welcome?.sessionId;
+      if (eligible === checkedClient && session === checkedSession) return;
+      checkedClient = eligible;
+      checkedSession = session;
+      const check = ++revision;
+      // Shown only once the sensor probe found an IMU (every firmware advertises
+      // imu_extrinsic); the answer is kept per connection, so it doesn't flicker.
+      const show = (imu: string | undefined): void => {
+        if (imu === undefined) return;
+        tile.disabled = imu !== "ready";
+        if (imu === "none") tile.remove();
+        else if (!tile.parentNode) container.append(tile);
+      };
+      tile.disabled = true;
+      if (!eligible) {
+        tile.remove();
+        return;
+      }
+      const known = knownImuAvailability(eligible);
+      if (known === undefined) tile.remove();
+      show(known);
+      void deviceImuAvailability(eligible).then((imu) => {
+        if (check === revision) show(imu);
+      });
+    }
+
+    const unsubscribe = appState.subscribe(sync);
+    stopCalibrationCheck = () => {
+      revision++;
+      unsubscribe();
+    };
+    sync();
   }
 
   function setViewFlag(flag: "showGrid" | "showTriad", v: boolean): void {
@@ -1026,6 +1067,7 @@ export function MapDetailScreen(
     },
     onUnmount: () => {
       window.removeEventListener("resize", onResize);
+      stopCalibrationCheck?.();
       topoAbort?.abort();
       view?.stop();
       view = null;

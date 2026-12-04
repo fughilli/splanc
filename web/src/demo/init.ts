@@ -17,6 +17,8 @@
  *   devmap-none / devmap-saved / devmap-unsaved — `device`, plus a stored map
  *                on it (none; one this phone already has; one it doesn't) and a
  *                running IMU, for the Maps tab's "On <device>" card.
+ *   noimu      — (with `devmap-*`) the same firmware (it still advertises
+ *                imu_extrinsic) on a fixture with no IMU fitted: no Calibrate IMU.
  *   imu        — (with `device`) the connected controller has a running motion
  *                sensor, no saved capture settings, and answers the capture
  *                requests, so `#/capture?calibrate=__demo__` (the first library
@@ -84,6 +86,10 @@ export function initDemoMode(scenarios: Set<string>): void {
     }
   }
   if (devmap) setupDeviceMap(devmap);
+  if (scenarios.has("noimu") && appState.client) {
+    const c = appState.client as unknown as Record<string, unknown>;
+    c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
+  }
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();
   if (scenarios.has("effect")) setupEffectEditor();
