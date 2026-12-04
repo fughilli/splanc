@@ -155,7 +155,7 @@ pub static LANG: &[LangEntry] = &[
         category: "declaration",
         sigs: &["state T name;", "state T name = constant;", "state T name[N];"],
         summary: "declare a value persisted across frames (written in update()/init()); starts at zero or a constant initial value: `state float level = 0.5;` (compute from uniforms/time in `void init()`)",
-        doc: "A state variable keeps its value from frame to frame. Write it in update() (or init()); shade() may only read it. It starts at zero, or at an initial value that must be a compile-time constant (literals, maths over them, `vec3(...)`, the constant built-ins); anything computed from uniforms, `time` or other state goes in `void init()`. State may be a scalar, vector, matrix, struct or a fixed-size array, and is the place for integrated phases, agents and anything hoisted out of shade(). State and locals are each limited to about 128 slots.",
+        doc: "A state variable keeps its value from frame to frame. Write it in update() (or init()); shade() may only read it. It starts at zero, or at an initial value that must be a compile-time constant (literals, maths over them, `vec3(...)`, the constant built-ins); anything computed from uniforms, `time` or other state goes in `void init()`. State may be a scalar, vector, matrix, struct or a fixed-size array, and is the place for integrated phases, agents and anything hoisted out of shade(). Effects run indefinitely, so every state update() advances must stay bounded (`ph = fract(ph + dt * speed)`, `mod` for a noise offset): a bare `x = x + dt * rate` stalls after days of uptime (the compiler warns). State and locals are each limited to about 128 slots.",
         example: "uniform float rate : 0.05 .. 1.0 = 0.2;\nstate float ph;\nstate float glow;\nvoid update() {\n  ph = fract(ph + dt * rate);\n  glow = 0.5 + 0.5 * sin(ph * 6.2832);\n}\nvec3 shade(Led led) { return vec3(1.0, 0.4, 0.1) * glow; }",
         related: &["shared", "init", "update", "uniform", "buffer"],
         ..E
@@ -304,7 +304,7 @@ pub static LANG: &[LangEntry] = &[
         category: "program",
         sigs: &["void update() { ... }"],
         summary: "optional: runs once per frame before shade(); advance state here",
-        doc: "update() runs once per frame, before the LEDs are shaded. Integrate rate uniforms here (`ph = fract(ph + dt * speed)`), step simulations, and compute anything every LED shares, then store it in state. It takes no parameters, returns nothing and cannot read `led`.",
+        doc: "update() runs once per frame, before the LEDs are shaded. Integrate rate uniforms here (`ph = fract(ph + dt * speed)`), step simulations, and compute anything every LED shares, then store it in state. Effects run indefinitely: keep every state you advance bounded (`fract`, `mod` to a period, or a reset), never `x = x + dt * rate` alone: after days of uptime the step falls below float precision and the effect stalls (a `fixed` one wraps and jumps); the compiler warns. It takes no parameters, returns nothing and cannot read `led`.",
         example: "uniform float speed : 0.0 .. 3.0 = 1.0;\nstate float ph;\nvoid update() { ph = fract(ph + dt * speed); }\nvec3 shade(Led led) { return vec3(fract(led.s - ph)); }",
         related: &["state", "init", "shade", "dt"],
         ..E
@@ -524,7 +524,7 @@ pub static LANG: &[LangEntry] = &[
         category: "input",
         ty: "float",
         summary: "seconds since effect start (float)",
-        doc: "Seconds since the effect started. Fixtures aligned with `align_time` share it. Use it for motion with a constant rate (`fract(led.s - time)`, `sin(time * 0.7)`), never multiplied by a rate uniform: `time * speed` jumps when the slider moves. Integrate rate uniforms in update() with `dt` instead.",
+        doc: "Seconds since the effect started. Fixtures aligned with `align_time` share it. Never multiply it by a rate uniform: `time * speed` jumps when the slider moves. And it is an f32 that only grows: its precision is 1/32 s after ~3 days (visible judder) and 1/8 s or worse after ~12, so motion meant to run for days (every effect) comes from a wrapped state phase advanced in update() with `dt` (`ph = fract(ph + dt * 0.7)`), not raw `time`. Use raw `time` only where that is acceptable, such as fixtures that must stay in lockstep through `align_time` (a mesh can share an integrated phase with `shared state` instead).",
         example: "float wave = fract(led.s - time * 0.25);",
         related: &["dt", "frame", "update"],
         ..E
@@ -1354,7 +1354,7 @@ pub static LANG: &[LangEntry] = &[
         ],
         summary: "uniform annotation `: vector [lo .. hi] [step s]`: an XY pad for a vec2 (a vec3 adds a z slider); needs .fxb format 2",
         doc: "Shows a vec2 or vec3 uniform as an XY pad (a vec3 adds a z slider) instead of one slider per component. Without a range every axis is -1..1; the optional range and `step s` take the same forms as a slider's, including a per-component `vecN(...) .. vecN(...)`. Only valid on a vec2/vec3. An effect that uses it is stamped `.fxb` format 2, so firmware from before format 2 refuses it; on those players use a plain range.",
-        example: "uniform vec2 wind : vector -2.0 .. 2.0 = 0.5, 0.0;\nstate vec2 off;\nvoid update() { off = off + wind * dt; }\nvec3 shade(Led led) { return vec3(fract(dot(led.pos.xy, vec2(1.0)) - off.x - off.y)); }",
+        example: "uniform vec2 wind : vector -2.0 .. 2.0 = 0.5, 0.0;\nstate vec2 off;\nvoid update() { off = fract(off + wind * dt); }\nvec3 shade(Led led) { return vec3(fract(dot(led.pos.xy, vec2(1.0)) - off.x - off.y)); }",
         related: &["uniform", "range", "direction", "vec2", "vec3"],
         ..E
     },

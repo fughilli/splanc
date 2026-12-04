@@ -28,10 +28,21 @@ test("every prompt states the rate-control rule with the integrator idiom", () =
     assert.ok(p.includes("ph = fract(ph + dt * speed);"), `${name}: integrator idiom`);
     assert.match(p, /jump/, `${name}: says why`);
   }
-  // The full prompt also teaches oscillators, non-periodic offsets, fixed point
-  // and when plain time is fine.
-  for (const s of ["sin(ph * 6.2832)", "drift = drift + dt * speed;", "fract(ph + fixed(dt) * fixed(speed))", "sin(time * 0.7)"]) {
+  // The full prompt also teaches oscillators, wrapped non-periodic offsets and
+  // fixed point.
+  for (const s of ["sin(ph * 6.2832)", "ox = mod(ox + dt * speed, 8.0);", "fract(ph + fixed(dt) * fixed(speed))"]) {
     assert.ok(SYSTEM_PROMPT.includes(s), s);
+  }
+});
+
+test("every effect prompt says effects run indefinitely (bounded state)", () => {
+  for (const [name, p] of Object.entries({ SYSTEM_PROMPT, SYSTEM_PROMPT_COMPACT })) {
+    assert.match(p, /days/, name);
+    assert.ok(p.includes("x = x + dt * rate;"), `${name}: names the unbounded accumulator`);
+  }
+  // No prompt teaches an unwrapped accumulator any more.
+  for (const [name, p] of Object.entries(PROMPTS)) {
+    assert.ok(!p.includes("drift = drift + dt * speed;"), name);
   }
 });
 

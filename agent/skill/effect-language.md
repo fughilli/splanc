@@ -60,22 +60,62 @@ vec3 shade(Led led) {
 - `dt` is seconds since the last frame (the device measures it; the preview
   steps it). `fract(phase + dt * rate)` wraps a periodic phase so it never loses
   float precision; use `phase * 6.2832` for float `sin`/`cos` (radians).
-- Scrolling NOISE or any non-periodic offset: integrate without wrapping,
-  `drift = drift + dt * speed;` (see `examples/noise_field.fx`).
-- Epochs (`floor`/`hash` of a moving phase): wrap by hand and count the wraps,
-  `ph = ph + dt * rate; if (ph >= 1.0) { ph = ph - 1.0; epoch = epoch + 1.0; }`.
+- Scrolling NOISE or any non-periodic offset: integrate it wrapped to the
+  noise's period, `ox = mod(ox + dt * speed, 8.0);` for an 8-cell lattice (see
+  `examples/noise_field.fx`) — never a bare `drift = drift + dt * speed;` (see
+  [Run indefinitely](#run-indefinitely-keep-every-state-bounded)).
+- Epochs (`floor`/`hash` of a moving phase, a count of whole cycles): carry the
+  whole cycles out of the phase into a BOUNDED value, or fold them into a
+  bounded offset (`hueOff = fract(hueOff + n * hueShift);`):
+
+  ```glsl
+  float s = ph + dt * rate;
+  float n = floor(s);
+  ph = s - n;
+  epoch = mod(epoch + n, 1024.0);   // hash(epoch) still changes every cycle
+  ```
+
 - Fixed point: `state fixed ph;` with `ph = fract(ph + fixed(dt) * fixed(speed));`,
   then `sin(fixed16(ph))` is the integer LUT in TURNS (no `* 6.2832`).
-- `time` alone is fine when nothing scales it: `fract(led.s - time)`,
-  `sin(time * 0.7)` — a literal rate can't jump. So is `time` plus a uniform
-  offset. Only rate × time is the bug.
+- A literal rate on `time` (`fract(led.s - time)`, `sin(time * 0.7)`) can't jump
+  when a knob moves, but `time` itself loses precision after days (below), so an
+  effect meant to run for days takes even constant-rate motion from a wrapped
+  state phase: `ph = fract(ph + dt * 0.7 * 0.159155);` then `sin(ph * 6.2832)`.
 - Several fixtures that must stay in lockstep (`align_time`) share `time`, not
-  integrated phases; there, prefer a fixed rate on `time` over a rate knob.
+  integrated phases; there, prefer a fixed rate on `time` over a rate knob (and
+  accept its slow precision loss), or use `shared state` phases on a mesh.
 
 `compile_effect` reports this pattern as a `warning:` with the line (`kind:
 "correctness"`); treat it like an error. Perf warnings (`kind: "perf"`, msg
 `warning: perf: …`) mean the effect runs, but slower than it should — fix those
 too (see Performance below).
+
+## Run indefinitely: keep every state bounded
+
+An effect must run for days or months without changing character. Every `state`
+value `update()` advances must therefore stay BOUNDED: never `x = x + dt * rate;`
+on its own. A float accumulator grows until the per-frame step is below half its
+precision and is lost: at 20 fps and a rate of 0.15/s the step (~0.0075) vanishes
+once the value passes 2^17 ≈ 131k, i.e. after ~10 days, and a single frame with
+a huge `dt` (a clock glitch) gets there at once. The effect freezes. A `fixed`
+(Q16.16) accumulator instead wraps at 32768: a visible jump after hours. Raw
+`time` (f32 seconds) degrades the same way: its resolution is 1/32 s after ~3
+days (judder) and 1/8 s or worse after ~12.
+
+```glsl
+bp = fract(bp + pulse * dt);           // a phase used through sin/cos/fract: fract is invisible
+ga = fract(ga + gimbal * dt);          // sin(ga * 6.2832): same look, bounded
+ox = mod(ox + dt * speed, 8.0);        // a noise offset: wrap to the lattice period
+float s = scroll + speed * dt / sp;    // the whole part of scroll picks a hue:
+float n = floor(s);
+scroll = s - n;                        //   keep the fraction...
+hueOff = fract(hueOff - n * hueShift); //   ...and fold the dropped whole cycles into a bounded offset
+```
+
+Also bounded: a value reset by its own `if` (`if (front > 1.0) { front = 0.0; }`),
+`clamp`/`min`/`max`, and decays (`mix(x, target, k)`, `x * 0.9 + e`).
+`compile_effect` warns (`kind: "correctness"`) on a `state` that `update()` only
+ever grows (`x = x + …` with no wrap or reset anywhere); fix it like an error.
 
 ## Types
 
@@ -122,7 +162,8 @@ a `dot` per LED (`examples/plane_slice_pose.fx`).
   Starts at zero, or at an initial value: `state float level = 0.5;` (scalar /
   vector / matrix). The initial value must be a compile-time constant (literals,
   maths over them, `vec3(...)`); a uniform, `time` or another state there is an
-  error: set those in `init()`.
+  error: set those in `init()`. Keep every state `update()` advances bounded
+  (`fract`, `mod`, a reset): see [Run indefinitely](#run-indefinitely-keep-every-state-bounded).
 - `void init() { ... }` — optional; runs once before the first `update()` after
   the effect loads (after the initial values). Seed arrays / structs here
   instead of a hand-rolled `state bool inited;` flag.

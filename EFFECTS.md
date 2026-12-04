@@ -127,6 +127,8 @@ opcode):
   starts at zero unless it has an initial value: `state float level = 0.5;`
   (scalars, vectors and matrices; a compile-time constant; set arrays and
   structs, and anything computed from uniforms or time, in `init()`).
+  Effects run indefinitely, so every state `update()` advances must stay
+  bounded — see [Run indefinitely](#run-indefinitely-keep-every-state-bounded).
 - **`void init()`** — optional; runs once when the effect loads. See
   [State initialisation](#state-initialisation).
 - **Buffers** — `buffer vec3 trail;` is a hidden per-LED buffer (one element per
@@ -193,14 +195,33 @@ whole elapsed time, so moving the `speed` slider jumps the phase by
 Δspeed × time (whole cycles after a few minutes) and the effect stutters while
 the knob moves. Keep one `state` phase per rate uniform, advance it in
 `update()` with `ph = fract(ph + dt * speed);` (the `fract` bounds float
-precision; integrate non-periodic offsets such as a noise scroll without it),
-and use `ph` in `shade()` — `fract(led.s - ph)`, `sin(ph * 6.2832)`. In fixed
-point: `ph = fract(ph + fixed(dt) * fixed(speed));` and `sin(fixed16(ph))`
-(turns). `time` alone, or times a literal, is fine. The compiler warns when a
+precision; wrap non-periodic offsets such as a noise scroll to the noise's
+period, `ox = mod(ox + dt * speed, 8.0);`), and use `ph` in `shade()` —
+`fract(led.s - ph)`, `sin(ph * 6.2832)`. In fixed point:
+`ph = fract(ph + fixed(dt) * fixed(speed));` and `sin(fixed16(ph))` (turns).
+`time` times a literal can't jump, but loses precision after days (below). The compiler warns when a
 value it can trace to `time` × a uniform reaches a phase builtin (`fract`,
 `sin`/`cos`, `mod`/`%`, `floor`/`ceil`, `hash`, `hsv2rgb`, `palette*`):
 `Compiled::warnings` (`fx_compiler/src/lint.rs`), surfaced by the editor, its
 AI and the agent's `compile_effect` / `deploy_effect`.
+
+### Run indefinitely: keep every state bounded
+
+An effect must run for days or months unchanged, so every `state` value
+`update()` advances stays bounded. A bare `x = x + dt * rate;` stalls: an f32
+accumulator loses the per-frame step once it is large (at 20 fps and 0.15/s the
+~0.0075 step vanishes past 2^17 ≈ 131k, after ~10 days; one frame with a huge
+`dt` gets there at once), and a `fixed` (Q16.16) one wraps at 32768 and jumps.
+Raw `time` degrades the same way (1/32 s resolution after ~3 days, 1/8 s after
+~12), so long-running motion comes from wrapped state phases. Patterns:
+`ga = fract(ga + gimbal * dt);` (used via `sin(ga * 6.2832)` / `fract`, the wrap
+is invisible), `ox = mod(ox + dt * speed, 8.0);` (noise lattice period), and,
+when whole cycles matter, a carried offset:
+`float s = scroll + speed * dt; float n = floor(s); scroll = s - n; hueOff = fract(hueOff - n * hueShift);`.
+Resets (`if (front > 1.0) { front = 0.0; }`), `clamp`/`min`/`max` and decays
+(`mix(x, target, k)`) are bounded too. The compiler warns (a correctness
+warning, `lint.rs`) on a scalar/vector `state` that `update()` only ever grows
+with `x = x ± e` and never wraps or resets.
 
 The compiler entry point is `compile(src) -> Result<Compiled, Vec<Diagnostic>>`
 where `Compiled { fxb: Vec<u8>, uniforms: Vec<UniformInfo>, warnings, .. }`; `disassemble(fxb)`
