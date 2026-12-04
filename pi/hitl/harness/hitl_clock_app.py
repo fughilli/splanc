@@ -17,7 +17,8 @@ With an effect rendering on a netstack C6:
 
 Every gated phase must show render running (`[ft]` lines) and no `[late]` frame in the DUT
 serial log. Verdict (clock_app_core): PASS / FAIL (the DUT serial log is printed and saved);
-SKIP on bench failures (no DUT, no AP, flash or provisioning failure, no reconnect).
+SKIP on bench failures (no AP, flash or provisioning failure, no reconnect); no DUT
+at all fails.
 
     bazel run //pi/hitl/harness:clock_app_netstack -- --server http://hitl-rig-2:8087
 """
@@ -192,8 +193,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[clk] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[clk] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     rep = core.Report()
     reached = False

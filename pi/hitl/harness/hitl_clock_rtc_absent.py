@@ -14,7 +14,7 @@ the absent path every lamp without a chip takes. With an effect rendering on a n
 
 Gates (clock_rtc_absent_core): every clock_state says no chip; the serial log shows only
 `[rtc] none` lines and the bus released; render ran in every gated phase with no late frame.
-SKIP on bench failures (no DUT, no AP, flash or provisioning failure).
+SKIP on bench failures (no AP, flash or provisioning failure); no DUT at all fails.
 
     bazel run //pi/hitl/harness:clock_rtc_absent_netstack -- --server http://hitl-rig-2:8087
 """
@@ -139,8 +139,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[rtc-absent] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[rtc-absent] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     rep = core.Report()
     reached = False

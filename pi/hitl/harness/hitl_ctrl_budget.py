@@ -185,9 +185,11 @@ def run_on_hardware(args) -> int:
     try:
         res.acquire()
     except ReserveError as e:
-        # Infra, not the firmware: a contended rig that never handed us a DUT. SKIP.
-        _log(f"[budget] no DUT ({e}) — SKIP (bench)")
-        return 0
+        # No DUT = the rig is down or broken: a failure to fix, never a SKIP
+
+        # (pi/hitl/ci/README.md, RIG_DOWN).
+        _log(f"[budget] FAIL: no DUT ({e})")
+        return 1
     try:
         ssid, pw = res.wifi() or (None, None)
         if not ssid:

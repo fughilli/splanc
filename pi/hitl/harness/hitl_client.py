@@ -816,7 +816,10 @@ class Reservation:
                 _wait_port(self.host, int(self.port), timeout=45)
                 return
             if state == "released":
-                raise ReserveError(f"reservation released before activating: {r.get('message')}")
+                raise ReserveError(
+                    f"reservation released before activating: {r.get('message')} "
+                    f"(rig {self.server})"
+                )
             line = watch.observe(r, time.time())
             if line:
                 print(line, flush=True)
@@ -832,12 +835,13 @@ class Reservation:
                 watch.reset_progress(time.time())
                 continue
             time.sleep(2)
-        reservation_id = self.id
+        reservation_id, server = self.id, self.server
         try:
             self.release()
         except Exception:  # noqa: BLE001
             pass
-        raise ReserveError(f"reservation {reservation_id} did not activate {reason}")
+        # "(rig <url>)" lets the CI verdict name the rig that is down.
+        raise ReserveError(f"reservation {reservation_id} did not activate {reason} (rig {server})")
 
     def _migrate_off_cordoned(self) -> bool:
         """Our host went into maintenance while we were queued (a redeploy drain can

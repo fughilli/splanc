@@ -19,7 +19,7 @@
 10. console: re-enable, then the USB console's "kiosk off" disables it.
 
 Verdict (kiosk_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (bench:
-no DUT, flash / provisioning failure, a reboot that never reconnects). DUT serial
+flash / provisioning failure, a reboot that never reconnects); no DUT at all fails. DUT serial
 is captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:kiosk_netstack
@@ -500,8 +500,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[kiosk] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[kiosk] FAIL: no DUT ({e})")
+        return 1
     run_ = core.Run()
     fw = None
     try:
