@@ -261,9 +261,7 @@ def main() -> int:
         default=os.environ.get("HITL_APP_QUERY", ""),
         help="extra app URL params, e.g. 'stride=6&bitms=140' (capture lever overrides)",
     )
-    ap.add_argument(
-        "--app-port", type=int, default=int(os.environ.get("HITL_APP_PORT", "0") or 0)
-    )
+    ap.add_argument("--app-port", type=int, default=int(os.environ.get("HITL_APP_PORT", "0") or 0))
     ap.add_argument("--ready-timeout", type=float, default=60.0)
     args = ap.parse_args()
     needs_device = any(
