@@ -51,7 +51,7 @@ import { bleRediscover, connectOverBle, openAddDevice } from "./addDevice";
 import { discovery, type FoundFixture } from "../../net/discovery";
 import { ConnectActions, FoundList } from "./connectPicker";
 import { appendGrouped, openFolderPicker } from "./folders";
-import { deviceImuReady, deviceSupportsImuCalibration } from "../../store/deviceMap";
+import { deviceImuAvailability, deviceSupportsImuCalibration, knownImuAvailability } from "../../store/deviceMap";
 import { inLoader } from "../../net/otaUpdate";
 import { formatWifiStatus } from "../../net/wifiPolicy";
 import { WifiPolicySection } from "./wifiPolicySection";
@@ -130,6 +130,9 @@ export function openDeviceSheet(): void {
   };
   unsubMesh = meshStore.subscribe(loadMeshes);
   loadMeshes();
+  // Ask the connected fixture about its IMU now, so its detail sheet knows
+  // whether to show Calibrate IMU when it opens.
+  if (appState.client?.isConnected) void deviceImuAvailability(appState.client);
   rerender();
 }
 
@@ -736,6 +739,10 @@ function openDeviceDetail(dev: KnownDevice): void {
         },
       },
     ]);
+  // Calibrate IMU straight from the device (it copies the device's map into the
+  // library first). Shown only for a fixture whose sensor probe found an IMU
+  // (every firmware advertises imu_extrinsic); usable once it runs and the
+  // device holds a map.
   const client = appState.client;
   if (isActive && client && deviceSupportsImuCalibration(client.welcome)) {
     const tile = document.createElement("button");
@@ -745,7 +752,6 @@ function openDeviceDetail(dev: KnownDevice): void {
     const label = document.createElement("span");
     label.textContent = "Calibrate IMU";
     tile.append(icon("camera"), label);
-    actionGrid.insertBefore(tile, actionGrid.lastElementChild);
 
     const session = client.welcome?.sessionId;
     const isCurrent = (): boolean =>
@@ -754,9 +760,18 @@ function openDeviceDetail(dev: KnownDevice): void {
     stopCalibrationCheck = appState.subscribe(() => {
       if (!isCurrent()) tile.disabled = true;
     });
+    const place = (): void => {
+      if (!tile.parentNode) actionGrid.insertBefore(tile, actionGrid.lastElementChild);
+    };
+    // Usually known already (the device list asked): placed with the sheet.
+    const known = knownImuAvailability(client);
+    if (known !== undefined && known !== "none") place();
 
     void (async () => {
-      if (!(await deviceImuReady(client)) || !isCurrent()) return;
+      const imu = await deviceImuAvailability(client);
+      if (!isCurrent() || imu === "none") return;
+      place();
+      if (imu !== "ready") return;
       // Lazy: the card module pulls in the map library and thumbnail renderer.
       const { calibrateFromDevice, deviceMaps } = await import("./deviceMapCard");
       const state = await deviceMaps.probe(client);

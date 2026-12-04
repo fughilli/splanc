@@ -23,7 +23,9 @@ import { encodeMappingBundle, type MappingBundle } from "../src/net/proto";
 import {
   DeviceMapService,
   deviceCalibrationRoute,
+  deviceImuAvailability,
   deviceImuReady,
+  knownImuAvailability,
   ledCounts,
   parseBundleHeader,
   type DeviceMapLibrary,
@@ -297,6 +299,35 @@ test("Calibrate IMU is offered only when the device serves the extrinsic calibra
   assert.equal(await drive(deviceImuReady(appState.client)), true);
   assert.equal(await deviceImuReady({ welcome: { features: ["sensors"] }, getSensors: async () => ({ status: "SENSOR_STATUS_RUNNING" }) }), false, "older firmware without imu_extrinsic");
   assert.equal(await deviceImuReady(null), false);
+});
+
+test("Calibrate IMU is hidden on a fixture without an IMU, and asked once per connection", async () => {
+  // Every firmware advertises imu_extrinsic: the sensor probe decides.
+  const p = await connect((p) => {
+    p.storedMap = bundleBytes("dev-noimu", 5);
+    p.sensorStatus = "SENSOR_STATUS_ABSENT";
+  });
+  assert.equal(knownImuAvailability(appState.client), undefined, "not asked yet");
+  assert.equal(await drive(deviceImuAvailability(appState.client)), "none");
+  assert.equal(knownImuAvailability(appState.client), "none");
+  const asked = p.count("get_sensors");
+  assert.equal(await drive(deviceImuAvailability(appState.client)), "none");
+  assert.equal(p.count("get_sensors"), asked, "a refresh reuses the answer (no flicker)");
+});
+
+test("Calibrate IMU: a running IMU is ready (kept); a starting one is shown disabled and asked again", async () => {
+  const p = await connect((p) => {
+    p.storedMap = bundleBytes("dev-imu3", 5);
+    p.sensorStatus = "SENSOR_STATUS_STARTING";
+  });
+  assert.equal(await drive(deviceImuAvailability(appState.client)), "busy");
+  assert.equal(knownImuAvailability(appState.client), undefined, "busy isn't final");
+  p.sensorStatus = "SENSOR_STATUS_RUNNING";
+  assert.equal(await drive(deviceImuAvailability(appState.client)), "ready");
+  const asked = p.count("get_sensors");
+  assert.equal(await drive(deviceImuAvailability(appState.client)), "ready");
+  assert.equal(p.count("get_sensors"), asked);
+  assert.equal(await deviceImuAvailability(null), "none");
 });
 
 test("a device with no map can't be calibrated against: the error says so", async () => {
