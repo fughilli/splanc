@@ -524,8 +524,8 @@ pub static LANG: &[LangEntry] = &[
         category: "input",
         ty: "float",
         summary: "seconds since effect start (float)",
-        doc: "Seconds since the effect started. Fixtures aligned with `align_time` share it. Never multiply it by a rate uniform: `time * speed` jumps when the slider moves. And it is an f32 that only grows: its precision is 1/32 s after ~3 days (visible judder) and 1/8 s or worse after ~12, so motion meant to run for days (every effect) comes from a wrapped state phase advanced in update() with `dt` (`ph = fract(ph + dt * 0.7)`), not raw `time`. Use raw `time` only where that is acceptable, such as fixtures that must stay in lockstep through `align_time` (a mesh can share an integrated phase with `shared state` instead).",
-        example: "float wave = fract(led.s - time * 0.25);",
+        doc: "Seconds since the effect started (on fixtures aligned with `align_time`: since the shared epoch). Never multiply it by a rate uniform: `time * speed` jumps when the slider moves. And it is an f32 that only grows: its precision is 1/32 s after ~3 days (visible judder) and 1/8 s or worse after ~12, so motion comes from a wrapped state phase advanced in update() with `dt` (`ph = fract(ph + dt * 0.7)`), never raw `time` — fixtures kept in step by `align_time` included. On a shared time base `dt` is the shared clock's exact step, so a phase whose rate is rounded to 1/128 turn/s (`ph = fract(ph + dt * floor(speed * 128.0) / 128.0)`) stays identical on every fixture that started it together; to land in step when started late, seed a clock wrapped at 128 s from `time` in init() (`clk = floor(mod(time, 128.0) * 65536.0) / 65536.0;`, then `clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; }`).",
+        example: "state float clk; // shared seconds mod 128, exact\nvoid init() { clk = floor(mod(time, 128.0) * 65536.0) / 65536.0; }\nvoid update() { clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; } }\nvec3 shade(Led led) { return hsv2rgb(fract(led.s - clk * 0.25), 0.9, 1.0); }",
         related: &["dt", "frame", "update"],
         ..E
     },

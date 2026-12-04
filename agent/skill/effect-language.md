@@ -81,9 +81,8 @@ vec3 shade(Led led) {
   when a knob moves, but `time` itself loses precision after days (below), so an
   effect meant to run for days takes even constant-rate motion from a wrapped
   state phase: `ph = fract(ph + dt * 0.7 * 0.159155);` then `sin(ph * 6.2832)`.
-- Several fixtures that must stay in lockstep (`align_time`) share `time`, not
-  integrated phases; there, prefer a fixed rate on `time` over a rate knob (and
-  accept its slow precision loss), or use `shared state` phases on a mesh.
+- Fixtures kept in step by `align_time` follow the same rule: no raw `time`.
+  Use the exact forms in [Fixtures in step](#fixtures-in-step-align_time).
 
 `compile_effect` reports this pattern as a `warning:` with the line (`kind:
 "correctness"`); treat it like an error. Perf warnings (`kind: "perf"`, msg
@@ -116,6 +115,43 @@ Also bounded: a value reset by its own `if` (`if (front > 1.0) { front = 0.0; }`
 `clamp`/`min`/`max`, and decays (`mix(x, target, k)`, `x * 0.9 + e`).
 `compile_effect` warns (`kind: "correctness"`) on a `state` that `update()` only
 ever grows (`x = x + …` with no wrap or reset anywhere); fix it like an error.
+
+## Fixtures in step (`align_time`)
+
+Fixtures that must animate as one (a chase across several lamps) share a time
+base: `time` counts from the room's shared epoch, and `dt` is the exact step of
+that shared clock (a whole number of 2^-16 s ticks). Raw `time` would stay in
+step but judders after days like anywhere else, so it is not the answer here
+either. Two bounded forms stay in step for months:
+
+```glsl
+// 1. A phase, rate knob allowed. Rounding the rate to 1/128 turn/s makes every
+//    add exact, so every fixture that started the effect together holds the
+//    same phase bit for bit, whatever its frame rate. (A plain
+//    `fract(ph + dt * speed)` rounds each frame: fixtures at different frame
+//    rates walk apart by tenths of a turn a month.) Keep the rate under 2 turns/s.
+uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second
+state float ph;
+void update() { ph = fract(ph + dt * floor(speed * 128.0) / 128.0); }
+
+// 2. A constant rate that also lands in step when started late (a fixture that
+//    rebooted or got the effect later): a clock wrapped at 128 s, seeded from
+//    `time` once in init() (quantized to the 2^-16 s tick so every later add is
+//    exact). The seed is off by f32 `time`'s rounding: ~8 ms a day into the
+//    show, 0.25 s a month in, and that never grows.
+state float clk;
+void init()   { clk = floor(mod(time, 128.0) * 65536.0) / 65536.0; }
+void update() { clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; } }
+// k whole cycles per 128 s: fract(led.s - clk * (k / 128.0)), e.g. k = 32 for 0.25/s.
+```
+
+Form 1 only agrees across fixtures that start it on the same frame: switch them
+together with `set_effect` or `crossfade_to` (several players switch on one
+frame), or redeploy to the whole group after one fixture restarts. A
+`deploy_effect` activates on arrival, so phases start apart by the arrival skew.
+Integer `fixed` phases are no substitute: `fixed(dt) * fixed(speed)` rounds down
+every frame, so fixtures at different frame rates drift apart quickly. On a mesh,
+`shared state` hands a rejoining fixture the gateway's phase.
 
 ## Types
 

@@ -213,7 +213,9 @@ accumulator loses the per-frame step once it is large (at 20 fps and 0.15/s the
 ~0.0075 step vanishes past 2^17 ≈ 131k, after ~10 days; one frame with a huge
 `dt` gets there at once), and a `fixed` (Q16.16) one wraps at 32768 and jumps.
 Raw `time` degrades the same way (1/32 s resolution after ~3 days, 1/8 s after
-~12), so long-running motion comes from wrapped state phases. Patterns:
+~12), so long-running motion comes from wrapped state phases, also on fixtures
+kept in step by a shared time base (see `set_time_base` below for the forms that
+stay exact there). Patterns:
 `ga = fract(ga + gimbal * dt);` (used via `sin(ga * 6.2832)` / `fract`, the wrap
 is invisible), `ox = mod(ox + dt * speed, 8.0);` (noise lattice period), and,
 when whole cycles matter, a carried offset:
@@ -367,7 +369,19 @@ room.min(3), room.max(3). A program reading the room frame sets `.fxb` flags bit
 `time` is seconds since the effect started — or, once a host sends
 `set_time_base { epoch_ms }` (the multi-fixture shared time base, in the device's
 own clock), `(now - epoch_ms) / 1000`, held at 0 before the epoch, so fixtures
-animate in step. A fixture's room pose (`set_fixture_pose`: translation, rotation
+animate in step. On the time base, `dt` is the
+change of that shared time, a whole number of Q16.16 ticks (`time_base_frame`), so
+integrated phases advance alike on every fixture. Effects still keep raw `time`
+out of their motion (it judders after days): a phase whose rate is rounded to
+1/128 turn/s, `ph = fract(ph + dt * floor(speed * 128.0) / 128.0);`, adds exactly
+and stays identical on every fixture that started it on the same frame; a clock
+wrapped at 128 s and seeded once in `init()`,
+`clk = floor(mod(time, 128.0) * 65536.0) / 65536.0;` then
+`clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; }`, also lands in step when
+started late, off only by `time`'s f32 rounding at the seed
+(`fx_compiler/tests/synced_phase.rs`).
+
+A fixture's room pose (`set_fixture_pose`: translation, rotation
 quaternion, scale) maps each LED as `room = t + R(q) * (scale * pos)`; the device
 caches it per LED in millimetres (6 B/LED).
 
