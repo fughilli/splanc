@@ -23,11 +23,6 @@ fair run:
 - no reachable rig had a matching unit;
 - the rig's ssh or tunnel failed (`could not probe DUT … from the rig (ssh …)`,
   `tunnel … did not come up`), or its daemon answered with an HTTP error;
-- copying the bundle or a helper script onto the rig failed (`scp: …`);
-- the rig offers no provisioning AP for the DUT to join (`rig serves no AP`, or the
-  e2e's `the rig offered none …`). Unpinned reservations never route to such a rig
-  (`hitl_client.needs_rig_ap`), so this only catches a pinned run or a rig whose AP
-  config went missing;
 - bazel killed the test while it was still queued (a `queued:` line, no `reserved:`).
 
 A DUT that won't boot, join Wi-Fi, lease, open its socket, or that drops off the

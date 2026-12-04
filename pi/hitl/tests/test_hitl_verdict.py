@@ -57,7 +57,10 @@ reserved: id=1 on http://hitl-rig-2:8087 unit=c6-a
 hitl_client.ReserveError: could not probe DUT 10.42.0.5 from the rig (ssh exited 255)
 """
 
-# 2026-12-04, PR #719 on hitl-rig-mac-2 (a phone bench with no provisioning AP).
+# 2026-12-04, PR #719 on hitl-rig-mac-2 (a phone bench with no provisioning AP). The
+# causes are fixed in hitl_client (no AP-less rig in the unpinned pool, a private
+# scratch dir per reservation), so if either comes back it must FAIL loudly, not be
+# skipped as infra (owner: CI hygiene).
 NO_AP_E2E = """\
 reserved: id=02e50694676dd5fa on http://hitl-rig-mac-2:8087 unit=c6-red class=pr-ci
 [serial] serial-capture: none
@@ -126,9 +129,9 @@ non-zero exit status 1.
         (NO_UNIT_REPORTED_AS_FAIL, "infra", "no_matching_unit"),
         (KILLED_WHILE_QUEUED, "infra", "killed_while_queued"),
         (RIG_SSH, "infra", "rig_ssh"),
-        (NO_AP_E2E, "infra", "rig_no_ap"),
-        (NO_AP_FX_BENCH, "infra", "rig_no_ap"),
-        (SCP_DENIED, "infra", "rig_scp"),
+        (NO_AP_E2E, "test", "test failure marker"),
+        (NO_AP_FX_BENCH, "test", "failed"),
+        (SCP_DENIED, "test", "failed"),
         # A DUT that never opens its socket can be the firmware: not infra (and the
         # attached serial log's text doesn't count as the test's output).
         (WSS_NEVER_UP, "test", "failed"),
