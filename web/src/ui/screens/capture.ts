@@ -1524,7 +1524,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       // Stride negotiation (cv/stridePlanner.ts): climbs the diffuse stride on
       // distinct LEDs decoded per second. Off when a stride was pinned (URL,
       // the calibrate slider, a per-channel plan) or with ?strideplan=0.
-      const stridePlanner = new StridePlanner(strideSpacing);
+      const stridePlanner = new StridePlanner(strideSpacing, undefined, qs.get("striderotate") !== "0");
       const strideUrlPinned = qs.get("stride") !== null && Number.isFinite(Number(qs.get("stride")));
       const makePipeline = (p: CodeParams, e: number): CvPipeline => {
         const pl = new CvPipeline(p, e, (t) => c.clock.toServerTime(t), {
@@ -1843,7 +1843,8 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
                 framesPerBit: ratePlanner.framesPerBit,
                 stridePlan: {
                   settled: stridePlanner.isSettled,
-                  windows: stridePlanner.history.slice(-6).map((w) => [w.stride, Math.round(w.idsPerSec * 100) / 100]),
+                  rotating: stridePlanner.isRotating,
+                  windows: stridePlanner.history.slice(-6).map((w) => [w.stride, Math.round(w.idsPerSec * 100) / 100, w.fresh]),
                 },
                 channel: channelSnapshot(channelQuality, params),
               },

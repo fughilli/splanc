@@ -41,6 +41,12 @@ export const STRIDE_SETTLE_MS = 2_000;
 export const STRIDE_GAIN = 1.1;
 /** Settled: re-explore when the incumbent scores below this fraction of its best. */
 export const STRIDE_RECHECK_DROP = 0.6;
+/** Settled, a window that adds fewer than this many never-seen ids means the
+ * current stride has decoded all it can: move on round the ladder (coverage).
+ * Each stride groups the LEDs differently, so ids one stride can't separate,
+ * another can: on the hitl-rig-mac-2 COIL a climb that visited 12 and 6 before
+ * settling on 8 found 102-104 LEDs in 240 s, against 82 for stride 8 held. */
+export const STRIDE_STALL_NEW = 2;
 
 /** The rung nearest `s` (ties go to the larger stride). */
 export function nearestRung(s: number, ladder: readonly number[] = STRIDE_LADDER): number {
@@ -52,6 +58,8 @@ export function nearestRung(s: number, ladder: readonly number[] = STRIDE_LADDER
 export interface StrideWindow {
   stride: number;
   idsPerSec: number;
+  /** Ids decoded for the first time in this window. */
+  fresh: number;
 }
 
 export class StridePlanner {
@@ -63,12 +71,16 @@ export class StridePlanner {
   private settled = false;
   private windowStart: number | null = null;
   private readonly seen = new Set<number>();
+  private readonly everSeen = new Set<number>();
+  private rotating = false;
   /** Every completed window, oldest first (telemetry). */
   readonly history: StrideWindow[] = [];
 
   constructor(
     start: number,
     private readonly ladder: readonly number[] = STRIDE_LADDER,
+    /** Settled: rotate strides once the current one stops finding new ids. */
+    private readonly rotate = true,
   ) {
     this.stride = nearestRung(start, ladder);
     this.incumbent = this.stride;
@@ -81,6 +93,11 @@ export class StridePlanner {
 
   get isSettled(): boolean {
     return this.settled;
+  }
+
+  /** Settled and stepping round the ladder for coverage. */
+  get isRotating(): boolean {
+    return this.rotating;
   }
 
   /** The code was reconfigured (by this planner or anything else): restart the
@@ -110,9 +127,25 @@ export class StridePlanner {
     const span = tMs - this.windowStart;
     if (span < Math.max(STRIDE_WINDOW_MIN_MS, windowMs)) return null;
     const score = this.seen.size / (span / 1000);
-    this.history.push({ stride: this.stride, idsPerSec: score });
+    let fresh = 0;
+    for (const id of this.seen) {
+      if (!this.everSeen.has(id)) {
+        this.everSeen.add(id);
+        fresh++;
+      }
+    }
+    this.history.push({ stride: this.stride, idsPerSec: score, fresh });
     this.windowStart = tMs;
     this.seen.clear();
+    if (this.settled && this.rotate && fresh < STRIDE_STALL_NEW) {
+      // Nothing new at this stride: try the next one round the ladder.
+      this.rotating = true;
+      const i = this.ladder.indexOf(this.stride);
+      const next = this.ladder[(i + 1) % this.ladder.length]!;
+      return next === this.stride ? null : next;
+    }
+    // Still finding new ids while rotating: stay on this stride.
+    if (this.rotating) return null;
     return this.decide(score);
   }
 

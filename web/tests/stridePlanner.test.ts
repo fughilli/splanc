@@ -5,6 +5,7 @@ import {
   StridePlanner,
   STRIDE_RECHECK_DROP,
   STRIDE_SETTLE_MS,
+  STRIDE_STALL_NEW,
   STRIDE_WINDOW_MIN_MS,
 } from "../src/cv/stridePlanner";
 
@@ -12,7 +13,9 @@ import {
  * each window, `rate(stride)` distinct ids/s are decoded. Returns the strides
  * it ran, in order, and the planner. */
 function climb(start: number, rate: (s: number) => number, windows: number): { ran: number[]; p: StridePlanner } {
-  const p = new StridePlanner(start);
+  // Rotation off: these windows re-decode the same ids, so a rotating planner
+  // would (rightly) move on once settled. Rotation has its own tests below.
+  const p = new StridePlanner(start, undefined, false);
   let t = 0;
   p.noteReconfigured(t, p.current);
   const ran = [p.current];
@@ -88,7 +91,7 @@ test("climbs down when the diffuser is sharp (small strides win)", () => {
 
 test("settled, a large drop in the incumbent's score re-explores", () => {
   let scene: Record<number, number> = { 4: 0.4, 6: 0.6, 8: 1.0, 12: 0.7, 16: 0.5 };
-  const p = new StridePlanner(8);
+  const p = new StridePlanner(8, undefined, false);
   let t = 0;
   p.noteReconfigured(t, 8);
   const step = (): number | null => {
@@ -108,4 +111,61 @@ test("settled, a large drop in the incumbent's score re-explores", () => {
   const want = step();
   assert.equal(p.isSettled, false);
   assert.equal(want, 12, "re-explores upward from the incumbent");
+});
+
+/** One window at the planner's current stride, decoding `ids`; returns plan(). */
+function window(p: StridePlanner, t: { now: number }, ids: number[]): number | null {
+  p.noteDecoded(ids, t.now + STRIDE_SETTLE_MS + 1);
+  t.now += STRIDE_SETTLE_MS + STRIDE_WINDOW_MIN_MS;
+  const want = p.plan(t.now, 0);
+  if (want !== null) p.noteReconfigured(t.now, want);
+  else t.now -= STRIDE_SETTLE_MS;
+  return want;
+}
+
+const range = (a: number, n: number): number[] => Array.from({ length: n }, (_, i) => a + i);
+
+test("settled, a stride that stops finding new ids hands over to the next one (coverage)", () => {
+  const p = new StridePlanner(8);
+  const t = { now: 0 };
+  p.noteReconfigured(0, 8);
+  // Climb: 8 best (30 ids), 12 and 6 worse (they also find a few ids 8 can't).
+  assert.equal(window(p, t, range(0, 30)), 12);
+  assert.equal(window(p, t, [...range(0, 20), 100, 101, 102]), 6);
+  assert.equal(window(p, t, [...range(0, 20), 200, 201, 202]), 8);
+  assert.equal(p.isSettled, true);
+  // Back on 8: still new ids this window? (no: the same 30) -> rotate on.
+  assert.equal(window(p, t, range(0, 30)), 12);
+  assert.equal(p.isRotating, true);
+  // 12 finds new ids again (300..309): stay.
+  assert.equal(window(p, t, [...range(0, 20), ...range(300, 10)]), null);
+  // Then nothing new: next rung up.
+  assert.equal(window(p, t, range(0, 20)), 16);
+  // Round the end of the ladder back to the bottom.
+  assert.equal(window(p, t, range(0, 10)), 4);
+  assert.equal(p.history[p.history.length - 1]!.fresh, 0);
+});
+
+test("a window with STRIDE_STALL_NEW or more new ids is not a stall", () => {
+  const p = new StridePlanner(8);
+  const t = { now: 0 };
+  p.noteReconfigured(0, 8);
+  window(p, t, range(0, 30)); // -> 12
+  window(p, t, range(0, 10)); // 12 worse -> 6
+  window(p, t, range(0, 10)); // 6 worse -> settle on 8
+  assert.equal(p.isSettled, true);
+  assert.equal(window(p, t, [...range(0, 30), ...range(500, STRIDE_STALL_NEW)]), null, "still growing: stay");
+  assert.equal(p.isRotating, false);
+});
+
+test("rotation off: settled stays settled", () => {
+  const p = new StridePlanner(8, undefined, false);
+  const t = { now: 0 };
+  p.noteReconfigured(0, 8);
+  window(p, t, range(0, 30));
+  window(p, t, range(0, 10));
+  window(p, t, range(0, 10));
+  assert.equal(window(p, t, range(0, 30)), null);
+  assert.equal(p.isRotating, false);
+  assert.equal(p.current, 8);
 });
