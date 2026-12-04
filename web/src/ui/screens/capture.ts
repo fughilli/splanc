@@ -21,6 +21,7 @@ import {
   ExposureMonitor,
   AE_BIAS_MAX,
   AE_BIAS_MIN,
+  SPOT_SNR_STARVED,
   AE_BIAS_STEP,
   DiffuseServo,
   EXPOSURE_FINE_STEP,
@@ -305,7 +306,18 @@ const DIFFUSE_EXPOSURE_CAP_MS = 55;
 /** The diffuse servo's range for the manual pin: the band the 2026-11-18 rope
  * sweep covered (shorter starves every spot into quantisation; longer blooms). */
 const DIFFUSE_EXPOSURE_MIN = 0.15;
-const DIFFUSE_EXPOSURE_MAX = 0.65;
+/** 0.6, not higher: the hitl-rig-mac-2 Moto's Chrome took 0.65 as 0.3 ms (0.58 as 1.8 ms). */
+const DIFFUSE_EXPOSURE_MAX = 0.6;
+/** Biased AE on its floor with spot SNR starved for this many servo ticks (~2 s
+ * each): the camera's AE can't go dark enough, so take the manual pin instead.
+ * On the hitl-rig-mac-2 Moto (Chrome, 30 fps either way) AE at -6 EV held SNR ~3
+ * and found 43 LEDs in 240 s; the pin started at DIFFUSE_EXPOSURE_FROM_AE ran SNR
+ * ~20 and found 123. */
+const AE_STARVED_TICKS = 5;
+/** Where that switch starts the pin: on the Moto a start of 0.35-0.45 lit too few
+ * spots to decode (0 LEDs in 60 s at 0.42) though SNR read in band, so the servo
+ * never moved it; 0.55 decoded from the first window. */
+const DIFFUSE_EXPOSURE_FROM_AE = 0.55;
 const forcedExposure = ((): number | null => {
   const v = parseFloat(qs.get("exposure") ?? "");
   return Number.isFinite(v) && v >= 0 && v <= 1 ? v : null;
@@ -1254,6 +1266,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       let diffuseClipTicks = 0;
       /** The diffuse servo's AE bias (EV) while on biased auto exposure. */
       let diffuseBiasEv = DIFFUSE_AE_BIAS_EV;
+      let aeStarvedTicks = 0;
       let servoedExposure = initialExposure ?? EXPOSURE_SERVO_START;
       // iOS takes the camera natively: WebKit's getUserMedia offers no exposure
       // control at all and its camera is unreachable from this process, so the
@@ -1512,12 +1525,11 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           pinDiffuseExposure("no exposure bias on this camera path");
         }
       };
-      const pinDiffuseExposure = (why: string): void => {
+      const pinDiffuseExposure = (why: string, start = DIFFUSE_EXPOSURE): void => {
         diffuseExposure = "pinned";
         // ?diffusepin=<0..1>: where the pin (and its servo) starts.
         const pinAt = parseFloat(qs.get("diffusepin") ?? "");
-        servoedExposure =
-          Number.isFinite(pinAt) ? Math.min(DIFFUSE_EXPOSURE_MAX, Math.max(DIFFUSE_EXPOSURE_MIN, pinAt)) : DIFFUSE_EXPOSURE;
+        servoedExposure = Math.min(DIFFUSE_EXPOSURE_MAX, Math.max(DIFFUSE_EXPOSURE_MIN, Number.isFinite(pinAt) ? pinAt : start));
         void exposureTarget.setExposure(DIFFUSE_EXPOSURE, DIFFUSE_EXPOSURE_CAP_MS);
         nativeLog(`[capture] diffuse exposure: manual pin (${why})`);
       };
@@ -2399,6 +2411,15 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
               servoedExposure = st.exposure;
               void exposureTarget.setExposure(st.exposure, DIFFUSE_EXPOSURE_CAP_MS);
             }
+          }
+          // AE on its floor and still starved: switch to the manual pin.
+          aeStarvedTicks =
+            diffuseExposure === "ae-bias" && diffuseBiasEv <= AE_BIAS_MIN && spots.snr < SPOT_SNR_STARVED ? aeStarvedTicks + 1 : 0;
+          if (aeStarvedTicks >= AE_STARVED_TICKS && qs.get("diffuseexp") !== "ae" && exposureTarget.manualExposureSupported?.() === true) {
+            aeStarvedTicks = 0;
+            pinDiffuseExposure(`AE bias at its floor, spot SNR ${spots.snr.toFixed(1)}`, DIFFUSE_EXPOSURE_FROM_AE);
+            // Brightness may have hunted under AE: the pinned camera is a new loop.
+            diffuseServo.resetHunt();
           }
           // Settle stage only; afterwards brightness waits for a phase boundary.
           if (st.brightness !== undefined) applyReconfigure({ brightness: st.brightness });
