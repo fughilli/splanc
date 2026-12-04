@@ -132,11 +132,18 @@ In the test body, reuse the harness rather than reimplementing the rig dance
 
 - `hitl_client.Reservation(server, owner).acquire()` reserves a **free** rig from
   the pool (owner defaults to `$HITL_OWNER`; rig selection is automatic via
-  tailnet tag discovery). Always `release()` in a `finally`.
-- flash the bundle (`res.scp_to` + `res.ssh("hitl-flash …")`), then
+  tailnet tag discovery, and skips a rig that serves no provisioning AP unless
+  you pin a server/unit or set `HITL_NEEDS_AP=0`). Always `release()` in a
+  `finally`.
+- flash the bundle (`remote = res.put(bundle)`, then
+  `res.ssh(f"hitl-flash {remote} …")`), then
   `provision.provision_dut(res, ssid, password, …)` (SSID/PSK default to the
   rig's own AP via `res.wifi()`), then `res.forward(host, port)` to tunnel the
   DUT's player socket to a localhost port.
+- copy files onto the rig only into `res.tmp`, the reservation's own scratch
+  dir (`res.put` / `res.scp_to` default to it), never to a fixed `/tmp/` name: a
+  Mac rig runs every reservation as one user on a shared `/tmp`, where a stale
+  read-only copy from an earlier holder blocks yours.
 - to read the DUT's real radio link as the rig's AP sees it (tx/rx bitrate,
   retries, tx_failed, signal), call `res.wifi_station(dut_ip)`. It claims that
   station for your reservation and returns its `iw station dump` stats, e.g.

@@ -392,9 +392,9 @@ def run(args) -> int:
         ssid, password = creds
         if bundle:
             _log(f"[flash] {os.path.basename(bundle)} -> {res.host}")
-            res.scp_to([bundle], "/tmp/")
+            res.scp_to([bundle])
             res.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 6",
+                f"hitl-flash {res.tmp}/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 6",
                 capture=True,
                 timeout=200,
             )

@@ -10,7 +10,7 @@ The `Reservation` API is unchanged from the previous CLI-shelling version, so
 callers (the e2e driver, the reach probe, the benches) stay put:
 
     r = Reservation(); r.acquire()          # pick a free rig, reserve, hold it
-    r.scp_to([bundle], "/tmp/"); r.ssh("hitl-flash …", capture=True)
+    remote = r.put(bundle); r.ssh(f"hitl-flash … {remote}", capture=True)
     with r.forward(dut_ip, 81) as port: ...  # tunnel to the DUT via the rig
     r.release()                             # or use it as a context manager
 
@@ -455,6 +455,34 @@ def host_slot(base: str, st: dict, queue: dict | None, matches, priority: str = 
     return HostSlot(base, admit, ahead, capacity, bool(st.get("cordoned")))
 
 
+def serves_ap(status: dict) -> bool:
+    """True if a rig's /status advertises a provisioning AP (ssid) for its DUTs."""
+    p = status.get("provisioning") or {}
+    return bool(p.get("ssid"))
+
+
+def needs_rig_ap(pinned_server: bool, device: str | None) -> bool:
+    """Whether a reservation must land on a rig that serves a provisioning AP.
+
+    $HITL_NEEDS_AP=1/0 decides outright. Otherwise: yes, unless the caller brings
+    its own network ($HITL_WIFI_SSID), pinned a rig ($HITL_SERVER / server=) or a
+    unit (device=) — a pin is an explicit choice the pool must not override (the
+    phone/SDR benches have no AP and are only ever reached pinned)."""
+    env = os.environ.get("HITL_NEEDS_AP", "").strip()
+    if env:
+        return env not in ("0", "false", "no")
+    if os.environ.get("HITL_WIFI_SSID"):
+        return False
+    return not pinned_server and not device
+
+
+def reservation_tmp_dir(res_id: str) -> str:
+    """The rig-side scratch dir of reservation `res_id` (see Reservation.tmp)."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", res_id or ""):
+        raise ReserveError(f"unexpected reservation id {res_id!r}")
+    return f"/tmp/hitl-res-{res_id}"
+
+
 class Reservation:
     """One reservation held for the session; see the module docstring."""
 
@@ -515,6 +543,12 @@ class Reservation:
         self.serial_capture = os.environ.get("HITL_SERIAL_CAPTURE", "1") != "0"
         self._serial_on = False
         self.serial_logs: dict[str, str] = {}
+        # Route only to rigs that serve a provisioning AP (see needs_rig_ap).
+        self.needs_ap = needs_rig_ap(self._pinned_server, self.device)
+        # This reservation's private scratch dir on the rig (see `tmp`); created on
+        # first use, removed at release().
+        self._tmp: str | None = None
+        self._shipped: set[str] = set()  # remote paths scp_to wrote this reservation
 
     # --- lifecycle -------------------------------------------------------
     def acquire(self) -> None:
@@ -572,6 +606,13 @@ class Reservation:
                 errs.append(f"{base}: {e}")
                 continue
             units = st.get("units") or []
+            if self.needs_ap and not serves_ap(st):
+                # The netstack tests provision the DUT onto the rig's own AP. A rig
+                # with no AP (a phone bench's C6s) can only SKIP or fail them in
+                # seconds, which frees the unit again at once, so the pick keeps
+                # handing it the next test: keep such a rig out of the pool.
+                inventories.append(f"{base}: skipped (serves no provisioning AP)")
+                continue
             inventories.append(
                 f"{base}: "
                 + ", ".join(
@@ -942,6 +983,7 @@ class Reservation:
             self._hold_timer.cancel()
             self._hold_timer = None
         self._serial_fetch()
+        self._tmp_cleanup()
         if failing:
             _dump_serial_logs()
         if self._hb_stop:
@@ -1245,7 +1287,69 @@ class Reservation:
                 except subprocess.TimeoutExpired:
                     proc.kill()
 
-    def scp_to(self, locals_: list[str], remote_dir: str) -> None:
+    # --- the reservation's private scratch dir --------------------------------
+    @property
+    def tmp(self) -> str:
+        """This reservation's own scratch dir on the rig, made on first use and
+        removed at release(). Copy bundles and helper scripts here, never to a fixed
+        name in /tmp: on a container rig /tmp is private to the reservation, but a
+        darwin (Mac) rig runs every reservation as the same user on the host's one
+        /tmp. A fixed name there collides with whatever an earlier holder left
+        behind (scp keeps the source's read-only 0555 mode from bazel-out, so the
+        next copy over it fails "Permission denied", 2026-12-03 on hitl-rig-mac-2),
+        and two units of one Mac flashing at once would swap bundles."""
+        if self._tmp is None:
+            if not self.id or not self.user:
+                raise ReserveError("tmp: no active reservation")
+            path = reservation_tmp_dir(self.id)
+            p = self.ssh(
+                f"rm -rf {shlex.quote(path)} && mkdir -m 700 -p {shlex.quote(path)}",
+                capture=True,
+                timeout=60,
+                _raw=True,
+            )
+            if p.returncode != 0:
+                raise ReserveError(
+                    f"could not create {path} on the rig (ssh rc={p.returncode}): "
+                    + ((p.stderr or "") + (p.stdout or "")).strip()
+                )
+            self._tmp = path
+        return self._tmp
+
+    def _tmp_cleanup(self) -> None:
+        path, self._tmp = self._tmp, None
+        self._shipped.clear()
+        if not path:
+            return
+        try:  # best effort: a container rig drops it anyway, a Mac would keep it
+            self.ssh(f"rm -rf {shlex.quote(path)}", capture=True, timeout=30, _raw=True)
+        except Exception as e:  # noqa: BLE001 — cleanup must never fail the test
+            print(f"[tmp] could not remove {path}: {e}", flush=True)
+
+    def put(self, local: str, name: str | None = None) -> str:
+        """Copy one local file into the reservation's scratch dir (`tmp`), as `name`
+        (default: its basename), and return its remote path."""
+        dest = f"{self.tmp}/{name or os.path.basename(local)}"
+        self._scp([local], dest, [dest])
+        return dest
+
+    def scp_to(self, locals_: list[str], remote_dir: str | None = None) -> list[str]:
+        """Copy files into a rig dir and return their remote paths. `remote_dir`
+        defaults to the reservation's scratch dir (`tmp`); pass one only for a dir
+        this reservation owns. Never a bare /tmp/ (see `tmp`)."""
+        if remote_dir is None:
+            remote_dir = self.tmp
+        remote_dir = remote_dir.rstrip("/") + "/"
+        targets = [remote_dir + os.path.basename(p) for p in locals_]
+        self._scp(locals_, remote_dir, targets)
+        return targets
+
+    def _scp(self, locals_: list[str], dest: str, targets: list[str]) -> None:
+        again = [t for t in targets if t in self._shipped]
+        if again:
+            # scp gives a new file the source's mode, and a bazel-out bundle is 0555:
+            # scp can't reopen our own earlier copy for writing, so remove it first.
+            self.ssh(shlex.join(["rm", "-f", *again]), capture=True, timeout=60, _raw=True)
         argv = [
             "scp",
             "-i",
@@ -1261,9 +1365,10 @@ class Reservation:
             "-P",
             str(self.port),
             *locals_,
-            f"{self.user}@{self.host}:{remote_dir}",
+            f"{self.user}@{self.host}:{dest}",
         ]
         subprocess.run(argv, check=True)
+        self._shipped.update(targets)
 
     def wifi(self) -> tuple[str, str] | None:
         """The rig's provisioning-network creds as (ssid, psk), or None if it runs

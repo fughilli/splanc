@@ -141,7 +141,7 @@ def _run_provisioner(
     # Run with the container's python3 (has bleak); PYTHONPATH lets the shipped
     # hitl_improv import the shipped improv codec.
     cmd = (
-        f"PYTHONPATH=/tmp python3 /tmp/hitl_improv.py provision "
+        f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_improv.py provision "
         f"--ssid {json.dumps(ssid)} --pass {json.dumps(password)} --timeout {timeout:g}"
     )
     if address:
@@ -248,7 +248,7 @@ def provision_dut(
     to override; None auto-derives it, and a failed read falls back to name scan.
     """
     print("[improv] shipping provisioner + provisioning DUT over BLE…", flush=True)
-    res.scp_to([_PROVISIONER, _CODEC], "/tmp/")
+    res.scp_to([_PROVISIONER, _CODEC])
     if address is None:
         address = reserved_board_ble_mac(res)
         if address:

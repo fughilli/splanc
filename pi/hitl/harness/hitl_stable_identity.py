@@ -202,8 +202,8 @@ def run(args) -> int:
         if not creds:
             raise SystemExit("rig serves no AP (pass --wifi-ssid/--wifi-pass)")
         ssid, password = creds
-        res.scp_to([args.bundle], "/tmp/")
-        remote = f"/tmp/{os.path.basename(args.bundle)}"
+        res.scp_to([args.bundle])
+        remote = f"{res.tmp}/{os.path.basename(args.bundle)}"
         _log(f"[1/4] flash {os.path.basename(args.bundle)} --erase-fs + wired PROV")
         logs["flash"] = _flash(res, remote, 12.0)
         tee = _Tee(sys.stdout)

@@ -595,9 +595,7 @@ def run(args) -> int:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
         if not args.no_flash:
-            res.ssh("mkdir -p /tmp/heavyreach")
-            res.scp_to([args.bundle], "/tmp/heavyreach/")
-            remote = f"/tmp/heavyreach/{os.path.basename(args.bundle)}"
+            remote = res.put(args.bundle)
             _log("[1/6] flash --erase-fs + wired PROV onto the rig AP")
             proc = res.ssh_serialized(
                 f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds 10",
