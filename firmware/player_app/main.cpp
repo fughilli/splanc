@@ -5639,8 +5639,12 @@ void loop() {
       TaskHandle_t h = xTaskGetHandle(name);
       return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0u;
     };
-    Log().printf("[stack] free loopTask=%u render=%u xmit=%u logdrain=%u\n", stk_free("loopTask"),
-                 stk_free("render"), stk_free("xmit"), stk_free("logdrain"));
+    // Internal RAM too: the USB host, SDIO and the caches' DMA buffers need it, and
+    // when it ran out the tracker's IMU endpoint silently failed to open.
+    Log().printf("[stack] free loopTask=%u render=%u xmit=%u logdrain=%u internal=%u dma_max=%u\n",
+                 stk_free("loopTask"), stk_free("render"), stk_free("xmit"), stk_free("logdrain"),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
 #endif
 #if defined(LM_SENSORS)
     sensor_log_status();
