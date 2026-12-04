@@ -37,6 +37,8 @@ import {
   driverUsesVirtualBle,
   setDriverActive,
   setDriverFixtureScene,
+  setDriverCamera,
+  setDriverDiffuse,
 } from "./guard";
 
 type Json = Record<string, unknown>;
@@ -253,6 +255,13 @@ async function handle(msg: Incoming): Promise<unknown> {
     // SOLVED map (how many LED positions were actually recovered). ----------------
     case "openCapture": {
       const leds = Number(p.ledCount ?? 0);
+      // `camera: "real"` maps with the phone's own camera (a bench phone aimed at a
+      // real fixture); anything else keeps the synthetic scene. Set before the
+      // screen mounts, since that is where the capture source is chosen.
+      setDriverCamera(p.camera === "real" ? "real" : "synthetic");
+      // `diffuse: true` maps a diffused fixture (e.g. the COIL) in diffuse mode, as the
+      // capture-settings toggle would, without persisting that pref on the bench phone.
+      setDriverDiffuse(p.diffuse === true);
       // Wait for THIS navigation's capture screen. The previous one (a cancelled
       // capture) unmounts only on a later hashchange; on a slow phone the next
       // command would otherwise drive the old, stopped capture's controller.
@@ -278,6 +287,10 @@ async function handle(msg: Incoming): Promise<unknown> {
       // or the timeout elapses. Returns the final stats either way.
       const minIds = Number(p.minIds ?? 0);
       const deadline = Date.now() + Number(p.timeoutMs ?? 30000);
+      // Optional time series for HITL sweeps: a "progress" milestone (ids, tracks,
+      // decoder counters, adaptation state) every sampleEveryMs while waiting.
+      const sampleEveryMs = Number(p.sampleEveryMs ?? 0);
+      let nextSample = sampleEveryMs > 0 ? Date.now() + sampleEveryMs : Infinity;
       for (;;) {
         const error = driverCaptureError();
         if (error) throw new Error(`capture startup failed: ${error}`);
@@ -287,10 +300,15 @@ async function handle(msg: Incoming): Promise<unknown> {
           emit("milestone", { name: "decoded", detail: st as unknown as Json });
           return st as unknown as Json;
         }
+        if (Date.now() >= nextSample) {
+          emit("milestone", { name: "progress", detail: st as unknown as Json });
+          nextSample += sampleEveryMs;
+        }
         if (Date.now() >= deadline) {
           throw new Error(
             `decode timeout: ${st.ids}/${minIds} ids after ${p.timeoutMs ?? 30000}ms` +
-              ` (phase ${st.phase ?? "?"}, tracks ${st.tracks}, decoder ${JSON.stringify(st.decoder ?? null)})`,
+              ` (phase ${st.phase ?? "?"}, tracks ${st.tracks}, decoder ${JSON.stringify(st.decoder ?? null)}` +
+              `, link ${JSON.stringify(st.link ?? null)})`,
           );
         }
         await new Promise((r) => setTimeout(r, 250));
