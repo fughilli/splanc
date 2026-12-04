@@ -191,11 +191,20 @@
       "demanded_level": "simulation"
     },
     {
-      "kind": "unverified",
+      "kind": "stale",
       "entity": "PR-35",
-      "message": "no test evidence",
+      "message": "only passing evidence is against an older build",
       "route": "human-gate",
-      "demanded_level": "hitl"
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "pyramid",
+      "entity": "PR-35",
+      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
+      "route": "autonomous",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -289,12 +298,6 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:e2e_netstack",
-      "message": "//pi/hitl/harness:e2e_netstack hitl_e2e::rig error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:fx_bench_jit_netstack",
       "message": "//pi/hitl/harness:fx_bench_jit_netstack pi/hitl/harness/fx_bench_jit_netstack error and traces to no requirement",
       "route": "autonomous"
@@ -309,6 +312,12 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:heavy_effect_reachability",
       "message": "//pi/hitl/harness:heavy_effect_reachability pi/hitl/harness/heavy_effect_reachability error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:improv_fresh_join",
+      "message": "//pi/hitl/harness:improv_fresh_join pi/hitl/harness/improv_fresh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {
@@ -349,8 +358,8 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:video_stream_netstack",
-      "message": "//pi/hitl/harness:video_stream_netstack pi/hitl/harness/video_stream_netstack error and traces to no requirement",
+      "entity": "//pi/hitl/phone:android_journeys",
+      "message": "//pi/hitl/phone:android_journeys pi/hitl/phone/android_journeys error and traces to no requirement",
       "route": "autonomous"
     },
     {
