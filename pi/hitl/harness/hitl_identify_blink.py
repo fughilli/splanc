@@ -172,7 +172,7 @@ def run(args) -> int:
         time.sleep(4.0)  # the blink + a few [fx] seconds after it
     except HarnessError as e:
         setup["error"] = str(e)
-        _log(f"[setup] {e}" if str(e) == NO_AP else f"[setup] FAIL: {e}")
+        _log(f"[setup] FAIL: {e}" + (f" (rig {res.server})" if str(e) == NO_AP else ""))
     finally:
         res.release()
 
@@ -180,9 +180,9 @@ def run(args) -> int:
     want_len = min((cap or 2 * args.per_channel) // 2, MAX_LEDS_60FPS)
     g = core.grade(ble, log, want_len, 2)
     if setup.get("error") and g["verdict"] != "FAIL":
-        # A failed flash / provisioning (or no BLE address after the flash) FAILS, never
-        # a SKIP (pi/hitl/ci/README.md); only a rig without an AP is still a SKIP.
-        g["verdict"] = "SKIP" if setup["error"] == NO_AP else "FAIL"
+        # A failed flash / provisioning (or no BLE address after the flash), or a rig
+        # without an AP, FAILS: never a SKIP (pi/hitl/ci/README.md).
+        g["verdict"] = "FAIL"
         g["problems"].append(f"setup: {setup['error']}")
     if g["verdict"] != "PASS" and log:
         _log("----- DUT serial log (tail) -----")

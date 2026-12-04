@@ -18,8 +18,8 @@
    this connection: rename then works; disable the kiosk;
 10. console: re-enable, then the USB console's "kiosk off" disables it.
 
-Verdict (kiosk_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (no AP, a reboot
-that never reconnects). No DUT, or a failed flash or provisioning, FAILS. DUT serial is
+Verdict (kiosk_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (a reboot that
+never reconnects). No DUT, a rig without an AP, or a failed flash or provisioning FAILS. DUT serial is
 captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:kiosk_netstack
@@ -492,6 +492,7 @@ def run(args) -> int:
         _IDENTITY_MAC_RE,
         HarnessError,
         dut_target,
+        no_ap,
         provision_dut,
         setup_failed,
         wire_provision_dut,
@@ -509,8 +510,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[kiosk] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("kiosk", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(

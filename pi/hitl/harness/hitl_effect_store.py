@@ -13,8 +13,9 @@
 8. capacity: fill to 8 records; a 9th is `store_full` (or `store_no_space` when the
    filesystem keeps its map-upload room first); replacing a stored id still works.
 
-Verdict (effect_store_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (no AP, a
-reboot that never reconnects). No DUT, or a failed flash or provisioning, FAILS. The DUT
+Verdict (effect_store_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (a reboot
+that never reconnects). No DUT, a rig without an AP, or a failed flash or provisioning
+FAILS. The DUT
 serial log is captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:effect_store_netstack -- --server http://hitl-rig-2:8087
@@ -315,7 +316,7 @@ def run(args) -> int:
         return 1 if core.verdict(run_) == core.FAIL else 0
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -329,8 +330,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[fxs] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("fxs", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(

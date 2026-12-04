@@ -19,7 +19,7 @@ C6, in one reservation:
 Verdict (connect_render_core): PASS = no late frame (`[late]`: an interval over 1.5 periods
 of the live rung) in any phase, every client connected within 8 s, and the reserve engaged
 (`[rsv]`) during the connects; FAIL otherwise (the DUT serial log is printed and saved);
-a failed flash or provisioning FAILS too; SKIP when the rig serves no AP or the baseline
+a failed flash or provisioning, or a rig without an AP, FAILS too; SKIP when the baseline
 connection / calibration never worked. `--baseline` grades an image without the reserve (the A/B: it
 reports the late frames and never requires `[rsv]`).
 
@@ -66,7 +66,7 @@ def run(args) -> int:
     import hitl_ws
     from hitl_client import Reservation, ReserveError
     from hitl_heavy_effect_reachability import _attempt, _calibrate
-    from provision import HarnessError, ensure_booted, setup_failed, wire_provision_dut
+    from provision import HarnessError, ensure_booted, no_ap, setup_failed, wire_provision_dut
 
     with open(args.fxb, "rb") as fh:
         fxb = fh.read()
@@ -84,8 +84,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[cnr] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("cnr", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(
