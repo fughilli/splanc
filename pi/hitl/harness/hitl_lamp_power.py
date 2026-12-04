@@ -15,8 +15,8 @@
    with its transitions and trigger binding;
 7. fps: on again; the effect runs at the rate it had before (within 10%).
 
-Verdict (power_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (no AP, a reboot
-that never reconnects). No DUT, or a failed flash or provisioning, FAILS.
+Verdict (power_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (a reboot that
+never reconnects). No DUT, a rig without an AP, or a failed flash or provisioning FAILS.
 DUT serial is captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:lamp_power_netstack
@@ -389,7 +389,14 @@ def run(args) -> int:
         return 1 if core.verdict(r_) == core.FAIL else 0
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, setup_failed, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -403,8 +410,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[power] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("power", r)
         if args.bundle:
             r.scp_to([args.bundle], "/tmp/")
             fp = r.ssh_serialized(

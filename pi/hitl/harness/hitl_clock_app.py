@@ -17,8 +17,8 @@ With an effect rendering on a netstack C6:
 
 Every gated phase must show render running (`[ft]` lines) and no `[late]` frame in the DUT
 serial log. Verdict (clock_app_core): PASS / FAIL (the DUT serial log is printed and saved);
-SKIP on bench failures (no AP, no reconnect); no DUT, or a failed flash or
-provisioning, FAILS.
+SKIP when the DUT never reconnects; no DUT, a rig without an AP, or a failed flash or
+provisioning FAILS.
 
     bazel run //pi/hitl/harness:clock_app_netstack -- --server http://hitl-rig-2:8087
 """
@@ -187,7 +187,7 @@ def run(args) -> int:
     fx = compile_src(args.fx_compile, RUN)
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -202,8 +202,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[clk] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("clk", r)
         if args.bundle:
             r.scp_to([args.bundle], "/tmp/")
             fp = r.ssh_serialized(

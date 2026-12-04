@@ -363,7 +363,7 @@ def run(args) -> int:
         return core.run_status(status)
 
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut, setup_failed
+    from provision import dut_target, no_ap, provision_dut, setup_failed
 
     bundle = args.bundle or _runfile(
         os.environ.get(
@@ -386,9 +386,10 @@ def run(args) -> int:
     try:
         creds = res.wifi()
         if not creds:
-            _log("[dut] the rig serves no AP — SKIP")
-            _log("RESULT fx_debug verdict=SKIP bit_exact=0/0 auto_resume=none")
-            return 0
+            status = core.FAIL
+            no_ap("dut", res)
+            _log("RESULT fx_debug verdict=FAIL bit_exact=0/0 auto_resume=none")
+            return core.run_status(status)
         ssid, password = creds
         if bundle:
             _log(f"[flash] {os.path.basename(bundle)} -> {res.host}")

@@ -17,7 +17,7 @@ over 1.5 frame periods) in each phase from the DUT serial log:
 
 Verdict (flash_render_core): PASS = auto-suspend on and no late frame in any writer phase,
 with a flash write seen in each; FAIL otherwise, including a failed flash or provisioning
-(the DUT serial log is printed); SKIP when the rig serves no AP, or on a flash
+(the DUT serial log is printed); a rig without an AP FAILS too; SKIP on a flash
 without suspend support (`--allow-no-suspend` runs the phases anyway: the A/B baseline on an
 image without auto-suspend).
 
@@ -172,7 +172,7 @@ def run(args) -> int:
     _log(f"[flr] stored effect sizes {[len(fx[f's{i}']) for i in range(4)]} B")
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -187,8 +187,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[flr] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("flr", r)
         if args.bundle:
             r.scp_to([args.bundle], "/tmp/")
             fp = r.ssh_serialized(

@@ -14,7 +14,7 @@ the absent path every lamp without a chip takes. With an effect rendering on a n
 
 Gates (clock_rtc_absent_core): every clock_state says no chip; the serial log shows only
 `[rtc] none` lines and the bus released; render ran in every gated phase with no late frame.
-SKIP when the rig serves no AP; no DUT, or a failed flash or provisioning, FAILS.
+No DUT, a rig without an AP, or a failed flash or provisioning FAILS.
 
     bazel run //pi/hitl/harness:clock_rtc_absent_netstack -- --server http://hitl-rig-2:8087
 """
@@ -133,7 +133,7 @@ def run(args) -> int:
     fx = compile_src(args.fx_compile, RUN)
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -148,8 +148,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[rtc-absent] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("rtc-absent", r)
         if args.bundle:
             r.scp_to([args.bundle], "/tmp/")
             fp = r.ssh_serialized(

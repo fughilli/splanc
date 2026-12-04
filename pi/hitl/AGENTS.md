@@ -153,6 +153,8 @@ In the test body, reuse the harness rather than reimplementing the rig dance
   print it as `FAIL: …`). The lane's verdict reports it as **RIG_DOWN** with the
   rig's name, and that fails the job; it is never re-queued or skipped
   (`pi/hitl/ci/README.md`). Treat a rig outage as an outage to fix.
+- a rig that serves no AP is a broken rig (or a routing bug), not a SKIP:
+  `return provision.no_ap(tag, res)`, which prints a FAIL naming the rig.
 - don't turn a failed flash or provisioning into a SKIP either: check `hitl-flash`'s
   exit status (wrap it in `provision.check_flash`) and report a failed flash or
   provisioning with `return provision.setup_failed(tag, what, output)` while the
