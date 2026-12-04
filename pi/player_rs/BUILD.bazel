@@ -121,10 +121,54 @@ rust_binary(
     edition = "2021",
     deps = [
         ":firmware_fx",
+        ":host_mesh",
         ":player_rs",
         "//firmware/fx_vm",
         "//firmware/player",
         "@player_crates//:tokio",
+    ],
+)
+
+# The host player as a mesh member through a gateway fixture's IP leg (src/host_mesh.rs,
+# docs/design/mesh-pi-transport.md §2.6): the Pi bridge's member node (//pi/mesh_radio,
+# portable) with the player attached. player_host --mesh-gateway auto|HOST.
+rust_library(
+    name = "host_mesh",
+    srcs = ["src/host_mesh.rs"],
+    crate_name = "ledmapper_host_mesh",
+    edition = "2021",
+    deps = [
+        ":player_rs",
+        "//firmware/mesh",
+        "//firmware/player",
+        "//pi/mesh_radio",
+    ],
+)
+
+rust_test(
+    name = "host_mesh_test",
+    size = "small",
+    crate = ":host_mesh",
+    edition = "2021",
+)
+
+# The mesh member driving the firmware effects engine (src/host_mesh.rs over
+# src/firmware_fx.rs) through a simulated C6 gateway's IP leg: admitted, the show
+# epoch, a shared effect at its frame, relayed control.
+rust_test(
+    name = "host_mesh_firmware_test",
+    size = "medium",
+    srcs = ["tests/host_mesh_firmware.rs"],
+    crate_root = "tests/host_mesh_firmware.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":firmware_fx",
+        ":host_mesh",
+        ":player_rs",
+        "//firmware/mesh",
+        "//fx_compiler",
+        "//pi/mesh_radio",
     ],
 )
 

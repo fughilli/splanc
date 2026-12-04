@@ -42,6 +42,13 @@
 //!   --voxel-pitch-m M voxel spacing for the seeded map (default 0.05).
 //!   --no-mdns         don't advertise `_splanc._tcp` (firmware engine, macOS).
 //!
+//! Mesh (src/host_mesh.rs; docs/host-player.md "Mesh"), either engine:
+//!   --mesh-gateway auto|HOST[:PORT]
+//!                     join the lamps' mesh through a meshed fixture's IP leg (UDP
+//!                     47811; src/host_mesh.rs). `auto` finds one on the LAN.
+//!   --mesh-state-dir DIR
+//!                     the mesh device key + state (default: <state-dir>/mesh).
+//!
 //! The firmware's UDP control surfaces (udp_control.rs; docs/host-player.md
 //! "UDP control"), on with either engine:
 //!   --osc-port P      OSC to the active effect's uniforms (default 9000; 0 = off).
@@ -91,7 +98,8 @@ fn usage(msg: &str) -> ! {
          [--output ...] [--leds N] [--fps F] [--name NAME] [--serve-port P] [--state-dir DIR] [--start N] \
          [--output-latency-ms MS] [--web-root DIR] \
          [--artnet-layout FILE [--output artnet] [--artnet-bind IP]] [--fx-fps F] [--engine host|firmware] \
-         [--voxel-pitch-m M] [--no-mdns] [--osc-port P] [--console-port P] [--udp-bind IP]"
+         [--voxel-pitch-m M] [--no-mdns] [--mesh-gateway auto|HOST[:PORT]] [--mesh-state-dir DIR] \
+         [--osc-port P] [--console-port P] [--udp-bind IP]"
     );
     std::process::exit(2);
 }
@@ -163,8 +171,8 @@ fn real_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 specs.push(OutArg::Spec(spec, n));
             }
             "--leds" | "--fps" | "--name" | "--serve-port" | "--state-dir" | "--start" | "--output-latency-ms"
-            | "--web-root" | "--artnet-layout" | "--artnet-bind" | "--engine" | "--voxel-pitch-m" | "--osc-port"
-            | "--console-port" | "--udp-bind" => {
+            | "--web-root" | "--artnet-layout" | "--artnet-bind" | "--engine" | "--voxel-pitch-m"
+            | "--mesh-gateway" | "--mesh-state-dir" | "--osc-port" | "--console-port" | "--udp-bind" => {
                 flags.insert(a.as_str(), v.clone());
             }
             "--fx-fps" => {
@@ -244,6 +252,13 @@ fn real_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         None => default_state_dir(port),
     };
 
+    // Mesh membership through a gateway fixture (docs/host-player.md "Mesh"), either
+    // engine: the key + mesh state default to <state-dir>/mesh.
+    let mesh = flags.get("--mesh-gateway").map(|g| MeshArgs {
+        gateway: ledmapper_host_mesh::parse_gateway(g).unwrap_or_else(|e| usage(&e)),
+        state_dir: flags.get("--mesh-state-dir").map(PathBuf::from).or_else(|| state_dir.as_ref().map(|d| d.join("mesh"))),
+    });
+
     let ranges = output::layout(&counts, leds);
     let mut outs: Vec<(Box<dyn output::Output>, _)> = Vec::new();
     let mut cube_layout = cube.clone();
@@ -263,7 +278,7 @@ fn real_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
 
     if firmware {
-        let fw = FirmwareRun { leds, fps, port, start_leds, name, state_dir, cube, pitch_m, mdns: !no_mdns, udp };
+        let fw = FirmwareRun { leds, fps, port, start_leds, name, state_dir, cube, pitch_m, mdns: !no_mdns, mesh, udp };
         return run_firmware(fw, outputs, flags.get("--web-root").cloned());
     }
 
@@ -352,6 +367,11 @@ fn real_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             })?;
     }
 
+    // The mesh member, its link address the welcome's MAC (the app ties the two).
+    if let Some(m) = mesh {
+        m.spawn(&pseudo_mac(&name, port), fps, player.clone(), epoch)?;
+    }
+
     if let Some(root) = flags.get("--web-root") {
         let root = std::fs::canonicalize(root).unwrap_or_else(|e| usage(&format!("--web-root {root}: {e}")));
         hlog!("player_host: serving {} over https", root.display());
@@ -381,7 +401,30 @@ struct FirmwareRun {
     cube: Option<Layout>,
     pitch_m: f32,
     mdns: bool,
+    mesh: Option<MeshArgs>,
     udp: UdpRun,
+}
+
+/// `--mesh-gateway` / `--mesh-state-dir`.
+struct MeshArgs {
+    gateway: ledmapper_host_mesh::GatewaySpec,
+    state_dir: Option<PathBuf>,
+}
+
+impl MeshArgs {
+    /// Start the mesh member on `engine` (src/host_mesh.rs), link address `mac`.
+    fn spawn<H: server::FrameHandler + ?Sized>(
+        self,
+        mac: &str,
+        fps: f64,
+        engine: Arc<H>,
+        epoch: Instant,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let mac = ledmapper_host_mesh::parse_mac(mac).ok_or_else(|| format!("mesh: bad MAC {mac}"))?;
+        let o = ledmapper_host_mesh::MeshOpts { gateway: self.gateway, state_dir: self.state_dir, mac, fps: fps.round() as u16 };
+        ledmapper_host_mesh::spawn(o, engine, epoch)?;
+        Ok(())
+    }
 }
 
 /// The UDP listeners' settings (`--udp-bind`, `--osc-port`, `--console-port`).
@@ -428,7 +471,7 @@ fn run_firmware(
     mut outputs: Outputs,
     web_root: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let FirmwareRun { leds, fps, port, start_leds, name, state_dir, cube, pitch_m, mdns, udp } = run;
+    let FirmwareRun { leds, fps, port, start_leds, name, state_dir, cube, pitch_m, mdns, mesh, udp } = run;
     // The TLS identity persists (cert + device id), so the app's trust and its
     // per-device state survive restarts, as on a device.
     let tls = match &state_dir {
@@ -479,7 +522,11 @@ fn run_firmware(
                 let mut err_logged = false;
                 loop {
                     let t0 = Instant::now();
-                    let frame = fx.render(server::now_ms(epoch), leds);
+                    let now_ms = server::now_ms(epoch);
+                    // Frames the mesh member scheduled (a shared effect at its show-clock
+                    // time) land at this frame boundary, before it renders.
+                    server::apply_due_on(&*fx, now_ms);
+                    let frame = fx.render(now_ms, leds);
                     let t_render = t0.elapsed();
                     match outputs.send(&frame.px) {
                         Ok(()) => err_logged = false,
@@ -499,6 +546,12 @@ fn run_firmware(
                     }
                 }
             })?;
+    }
+
+    // The mesh member on the firmware engine, its link address the TLS identity's
+    // device id (the welcome's MAC, so the app ties the two).
+    if let Some(m) = mesh {
+        m.spawn(&tls.mac, fps, fx.clone(), epoch)?;
     }
 
     if let Some(root) = web_root {

@@ -35,12 +35,19 @@ pub trait FrameHandler: Send + Sync + 'static {
     fn manifest(&self) -> Option<Vec<u8>> {
         None
     }
+    /// Output brightness 0..=1, if the engine reports it (the mesh member's status).
+    fn brightness(&self) -> Option<f32> {
+        None
+    }
 }
 
 /// The shared session core: [`handle_frame`].
 impl FrameHandler for Mutex<Player> {
     fn handle(&self, frame: &[u8], recv_ms: i64, send_ms: i64) -> Result<Option<Vec<u8>>, &'static str> {
         handle_frame(self, frame, recv_ms, send_ms)
+    }
+    fn brightness(&self) -> Option<f32> {
+        self.lock().ok().map(|p| p.output_brightness())
     }
 }
 
@@ -265,6 +272,26 @@ pub fn apply_due(player: &Mutex<Player>, render_ms: i64) -> usize {
     };
     for f in &due {
         if let Err(e) = dispatch(player, f, render_ms, render_ms) {
+            eprintln!("player_rs: scheduled frame failed ({e})");
+        }
+    }
+    due.len()
+}
+
+/// [`apply_due`] for any engine: the [`SCHEDULE`]d frames due by `render_ms`, each
+/// through [`FrameHandler::handle`] (replies dropped). Call at a frame boundary,
+/// before rendering it (`player_host --engine firmware`'s render loop; frames the
+/// mesh member scheduled, src/host_mesh.rs). Returns how many were applied.
+pub fn apply_due_on<H: FrameHandler + ?Sized>(h: &H, render_ms: i64) -> usize {
+    let due = {
+        let mut s = SCHEDULE.lock().expect("schedule mutex poisoned");
+        if s.is_empty() {
+            return 0;
+        }
+        s.take_due(render_ms)
+    };
+    for f in &due {
+        if let Err(e) = h.handle(f, render_ms, render_ms) {
             eprintln!("player_rs: scheduled frame failed ({e})");
         }
     }

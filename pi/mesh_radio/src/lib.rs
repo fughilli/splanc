@@ -13,21 +13,31 @@
 //! - [`bridge`]: the Pi bridge as a mesh member (`pimesh serve`, the image's `splanc-mesh`
 //!   service): the full mesh stack, its device key and state on disk, a control socket.
 //!
-//! std, Linux. No dependencies beyond the mesh crates (libc calls are declared in [`sys`]).
+//! std. The radios ([`radio`], [`ktap`], [`nl80211`], [`sys`]) are Linux; the rest (the
+//! frame, the IP radio, the backhaul and the member) builds on any host, macOS included, for
+//! the host player's membership through a gateway fixture. No dependencies beyond the mesh crates (libc calls are declared in [`sys`]).
 
 pub mod bridge;
 pub mod frame;
+#[cfg(target_os = "linux")]
 pub mod ktap;
+#[cfg(target_os = "linux")]
 pub mod nl80211;
+#[cfg(target_os = "linux")]
 pub mod radio;
 pub mod radiotap;
+pub mod raw;
 pub mod serial;
+#[cfg(target_os = "linux")]
 pub mod sys;
 pub mod udp;
 pub mod wifi;
 
-pub use radio::{RawRadio, RawRx};
+pub use raw::{RawRadio, RawRx};
 pub use wifi::{WifiBackhaul, WifiConfig, WifiStats};
 
+#[cfg(test)]
+mod host_gateway_tests;
+pub mod sim_gateway;
 #[cfg(test)]
 mod tests;
