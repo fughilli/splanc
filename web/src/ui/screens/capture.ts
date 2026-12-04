@@ -1697,7 +1697,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           scene: measured,
           blobs: blobPopulation(blobs),
           // Diffuse servo (D-178): spot SNR over the detector's own noise floor.
-          ...(diffuse ? { spots: spotSignals(blobs, detector.lastNoise?.floor ?? null) ?? undefined } : {}),
+          ...(diffuse ? { spots: spotSignals(blobs, detector.lastNoise?.floor ?? f.reduced?.noiseFloor ?? null) ?? undefined } : {}),
         });
         if (measured !== undefined) crowding.push(f.tCaptureMs, blobCrowding(blobs));
         lastAmbient = f.ambientIntensity ?? lastAmbient;
@@ -1818,6 +1818,19 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
                 phaseK: s.phaseK,
                 phaseRejects: s.phaseRejects,
                 rejectedPhaseUnlocked: s.rejectedPhaseUnlocked,
+              },
+              // What the adaptation chose and what it measured, so a HITL sweep can
+              // see which lever limits a capture (not only that it decoded slowly).
+              link: {
+                stride: diffuse ? strideSpacing : null,
+                ledBrightness: params.brightness ?? 1,
+                exposureMode: diffuse ? diffuseExposure : legacyLightServo ? "legacy-ae" : lightServo.mode,
+                aeBiasEv: diffuseExposure === "ae-bias" ? diffuseBiasEv : null,
+                exposure: diffuseExposure === "ae-bias" ? null : servoedExposure,
+                spots: monitor.spotSignals(),
+                scene: scn,
+                framesPerBit: ratePlanner.framesPerBit,
+                channel: channelSnapshot(channelQuality, params),
               },
             };
             hudStats.textContent =
