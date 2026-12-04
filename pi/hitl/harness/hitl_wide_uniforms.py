@@ -14,8 +14,8 @@ a fixture pose (`/pose` + 16 floats, column-major) over OSC udp/9000, and the ap
    translation), `/pose/0/1` (one element) — read back;
 6. the effect keeps rendering (perf report: frames, fps > 0).
 
-Verdict: PASS / FAIL (a value didn't land, or rendering stopped) / SKIP (the rig serves
-no AP); no DUT, or a failed flash or provisioning, FAILS. The DUT serial log is captured with
+Verdict: PASS / FAIL (a value didn't land, or rendering stopped). No DUT, a rig without
+an AP, or a failed flash or provisioning FAILS too. The DUT serial log is captured with
 the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:wide_uniforms_netstack
@@ -275,7 +275,14 @@ def run(args) -> int:
         return 1 if res["status"] == FAIL else 0
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, setup_failed, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -287,8 +294,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[wide] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("wide", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(

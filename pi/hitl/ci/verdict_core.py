@@ -63,6 +63,9 @@ _RIG_DOWN = [
         ),
     ),
     ("rig_http", re.compile(r"ReserveError: https?://\S+: \d{3}\b")),
+    # The reserved rig serves no AP (provision.no_ap / the drivers' SystemExit): a broken
+    # rig, or a routing bug sending an AP test to a rig without one.
+    ("no_ap", re.compile(r"\brig serves no AP\b")),
 ]
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M

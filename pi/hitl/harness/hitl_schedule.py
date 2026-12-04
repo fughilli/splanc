@@ -226,7 +226,7 @@ def run(args) -> int:
     fx = {"day": compile_src(args.fx_compile, DAY), "night": compile_src(args.fx_compile, NIGHT)}
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -241,8 +241,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[sched] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("sched", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(

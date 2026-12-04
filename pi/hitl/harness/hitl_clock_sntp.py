@@ -13,7 +13,7 @@ With an effect rendering on a netstack C6:
 
 Every gated phase must show render running (`[ft]`) and no `[late]` frame in the DUT serial
 log. Verdict (clock_sntp_core): PASS / FAIL (the DUT serial log is printed and saved; a
-failed flash or provisioning FAILS too); SKIP when the rig serves no AP, the session drops
+failed flash or provisioning, or a rig without an AP, FAILS too); SKIP when the session drops
 before any sync, or the rig offers no reachable time server (the client's own result
 says which: that is a bench gap, the host is never changed for it).
 
@@ -117,7 +117,7 @@ def run(args) -> int:
     fx = compile_src(args.fx_compile, RUN)
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -132,8 +132,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[sntp] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("sntp", r)
         if args.bundle:
             r.scp_to([args.bundle])
             # --erase-fs: no stored NTP config; a fresh flash is a cold boot (no carried time).

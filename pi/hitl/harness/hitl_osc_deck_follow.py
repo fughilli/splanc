@@ -270,7 +270,14 @@ def run(args) -> int:
     }
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, setup_failed, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -282,8 +289,8 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            reasons = ["the rig serves no AP"]
-            return 0
+            status, reasons = core.FAIL, [f"the rig serves no AP (rig {r.server})"]
+            return no_ap("osc-deck", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(

@@ -206,6 +206,22 @@ def test_classify_attempt(log, kind, why):
     assert vc.classify_attempt(log) == (kind, why)
 
 
+def test_a_rig_without_an_ap_is_rig_down_naming_the_rig():
+    # provision.no_ap's line (the ~15 drivers that used to SKIP) and the SystemExit form.
+    log = (
+        "reserved: id=29d04b6e604b4350 on http://hitl-rig-mac-2:8087 unit=c6-red class=pr-ci\n"
+        "[serial] serial-capture: none\n"
+        "[wide] FAIL: the rig serves no AP (rig http://hitl-rig-mac-2:8087)\n"
+        "released\n"
+    )
+    assert vc.classify_attempt(log) == ("rig", "no_ap on hitl-rig-mac-2")
+    log = (
+        "reserved: id=1 on http://hitl-rig-mac-2:8087 unit=c6-blue class=pr-ci\n"
+        "released\nrig serves no AP (pass --wifi-ssid/--wifi-pass)\n"
+    )
+    assert vc.classify_attempt(log) == ("rig", "no_ap on hitl-rig-mac-2")
+
+
 def test_a_failure_marker_beats_a_rig_line():
     log = OFF_MARGIN + "hitl_client.ReserveError: reservation y did not activate within 60s\n"
     assert vc.classify_attempt(log)[0] == "test"
@@ -535,6 +551,11 @@ _SETUP_SKIPPED = re.compile(
     r"|(?:flash|provisioning)[^\n\"]* failed[^\n]*\n\s*return 0\b"
     r"|never leased \(infra\)|setup provision never joined \(infra\)"
 )
+# A rig without an AP graded as a SKIP / exit 0 (it is a broken rig or a routing bug).
+_NO_AP_SKIPPED = re.compile(
+    r"serves no AP[^\n]*SKIP|serves no AP[^\n]*\n(?:[^\n]*\n)?\s*return 0\b"
+    r"|\"SKIP\" if setup\[\"error\"\] == NO_AP"
+)
 # A hitl-flash run as a bare statement: its exit status is thrown away.
 _FLASH_DISCARDED = re.compile(
     r"(?m)^(?P<prev>[^\n]*)\n[ ]*\w+\.(?:ssh|ssh_serialized)\(\s*\n?\s*f?\"hitl-flash "
@@ -558,6 +579,17 @@ def test_no_driver_turns_a_failed_flash_or_provisioning_into_a_skip():
         if m
     }
     assert not bad, f"a failed flash / provisioning must FAIL, not SKIP: {bad}"
+
+
+def test_no_driver_turns_a_rig_without_an_ap_into_a_skip():
+    # A no-AP rig is a broken rig (or a routing bug, once #736 routes around them): FAIL.
+    bad = {
+        p.name: m.group(0)[:80]
+        for p in _harness_sources()
+        for m in [_NO_AP_SKIPPED.search(p.read_text(encoding="utf-8"))]
+        if m
+    }
+    assert not bad, f"a rig that serves no AP must FAIL (provision.no_ap), not SKIP: {bad}"
 
 
 def test_no_driver_ignores_a_failed_flash():

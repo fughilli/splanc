@@ -121,6 +121,17 @@ def setup_failed(tag: str, what: str, output: str = "", lines: int = 40) -> int:
     return 1
 
 
+def no_ap(tag: str, res) -> int:
+    """The reserved rig serves no AP: report a FAIL naming the rig and return 1.
+
+    A broken rig is a CI failure, never a SKIP (owner rule; pi/hitl/ci/README.md), and
+    unpinned reservations are routed away from rigs without an AP, so reaching one is a
+    rig fault or a routing bug: both must be loud. The `(rig <url>)` suffix lets the
+    CI verdict name the rig (verdict_core `no_ap`, a RIG_DOWN)."""
+    print(f"[{tag}] FAIL: the rig serves no AP (rig {getattr(res, 'server', None)})", flush=True)
+    return 1
+
+
 class FlashError(RuntimeError):
     """hitl-flash failed. Deliberately NOT a HarnessError, so no driver's bench
     handler can turn it into a SKIP: it propagates and fails the test."""

@@ -34,6 +34,10 @@ A rig availability failure (`verdict_core.classify_attempt` -> `rig`) is:
 - the rig's ssh or tunnel failed (`could not probe DUT … from the rig (ssh …)`,
   `tunnel … did not come up`, `rig_ssh`), or its daemon answered with an HTTP error
   (`rig_http`);
+- the reserved rig serves no AP (`no_ap`; the drivers print
+  `FAIL: the rig serves no AP (rig <url>)` via `provision.no_ap`, never SKIP). Unpinned
+  reservations are routed away from rigs without an AP, so reaching one is a broken rig
+  or a routing bug, and both must be loud;
 - bazel killed the test while it was still queued (a `queued:` line, no `reserved:`,
   `killed_while_queued`).
 

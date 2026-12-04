@@ -598,7 +598,14 @@ def run_on_hardware(args) -> int:
         return 1 if res["status"] == core.FAIL else 0
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, setup_failed, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -615,8 +622,7 @@ def run_on_hardware(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[live] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("live", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(
