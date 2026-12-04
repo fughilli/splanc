@@ -5,6 +5,8 @@
  *
  *  - Not in a mesh: "Create a mesh" (the dedicated flow, meshFlow.ts) and, when this app
  *    already administers a mesh, "Add to <mesh>".
+ *  - In a mesh: its mode (closed, or open = show mode, mesh.md §7.3a). The owner (the admin
+ *    key on this phone, not shared access) has the "Open mesh (show mode)" switch.
  *  - In a mesh this app administers: the connection is unlocked with the stored admin key
  *    automatically; the members (name, time sync, signal), "Show the mesh map"
  *    (#/mesh/topology), fixtures waiting to join with Admit, "Add a fixture to this mesh", "Remove from mesh", and the "Control the whole
@@ -15,10 +17,10 @@
 
 import { Button, Sheet, Switch, confirmDialog, icon, toast } from "../kit";
 import { isBridgeFirmware, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
-import { admitPending, ejectMember, ensureUnlocked, leaveMesh, revokeMembers, MeshAdminFailure } from "../../net/meshAdmin";
+import { admitPending, ejectMember, ensureUnlocked, leaveMesh, revokeMembers, setMeshMode, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
-import { meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
+import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
@@ -96,6 +98,7 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       return;
     }
     if (m.kind === "joining") return;
+    if (m.mode) el.append(h("div", "mesh-row-hint", meshModeLine(m.mode)));
 
     if (m.canControl) el.append(controlRow(m.members.length - 1));
 
@@ -185,8 +188,63 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
         );
       }
       el.append(actions);
+      // Show mode is the owner's alone (mesh.md §7.3a): a delegate's gateway refuses it.
+      if (rec.role === "admin") el.append(openModeRow(m, rec));
       if (rec.role === "admin" && rec.delegates.length) el.append(peopleBox(rec));
     }
+  };
+
+  /** "Open mesh (show mode)": the owner switches the whole mesh open (any Splanc fixture
+   * nearby that is in no mesh joins by itself, as a full member) or closed again. */
+  const openModeRow = (m: MeshSectionModel, rec: MeshRecord): HTMLElement => {
+    const row = h("div", "mesh-row");
+    const text = h("div", "mesh-row-text");
+    const title = h("span", "mesh-row-title", "Open mesh (show mode)");
+    title.id = "mesh-open-title";
+    text.append(
+      title,
+      h(
+        "span",
+        "mesh-row-hint",
+        "For a show or a workshop: any Splanc fixture nearby that is not in a mesh joins this one by itself and plays along. " +
+          "Only this phone can turn it on or off.",
+      ),
+    );
+    const open = m.mode === "open";
+    const sw = Switch({
+      on: open,
+      label: "Open mesh (show mode)",
+      onChange: (v) =>
+        void (async () => {
+          if (busy) return sw.set(!v);
+          if (v) {
+            const ok = await confirmDialog({
+              title: `Open “${rec.name}” to every fixture nearby?`,
+              message:
+                "Any Splanc fixture nearby that is not in a mesh will join this mesh by itself, without asking you, " +
+                "and play everything you send to the mesh. It can't administer the mesh. Turn this off to stop new " +
+                "fixtures joining; the ones that joined stay until you remove them.",
+              confirmLabel: "Open the mesh",
+            });
+            if (!ok) return sw.set(false);
+          }
+          busy = true;
+          try {
+            await setMeshMode(client, v ? "open" : "closed");
+            toast(v ? `“${rec.name}” is open: fixtures nearby that are not in a mesh join it` : `“${rec.name}” is closed again`);
+          } catch (e) {
+            sw.set(!v);
+            toast(e instanceof MeshAdminFailure ? `The fixture said: ${e.message}` : `Couldn't do that: ${(e as Error).message}`, { error: true });
+          } finally {
+            busy = false;
+            lastKey = "";
+            void refresh().catch(() => undefined);
+          }
+        })(),
+    });
+    sw.el.setAttribute("aria-labelledby", title.id);
+    row.append(text, sw.el);
+    return row;
   };
 
   /** The mesh's admin access as a share link (docs/design/share-links.md): revocable

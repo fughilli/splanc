@@ -43,6 +43,9 @@
 //                                 (the HITL's proof that members refuse what it leaves out)
 //   MESH LEAVE                    leave the mesh: erase its state (and admin key), mesh off
 //                                 (physical access: the recovery when the admin secret is lost)
+//   MESH DISCOVER [on|off]        open-mesh discovery (mesh.md §7.3a): a fixture in no mesh
+//                                 listens for an open mesh and joins it; on by default at boot
+//                                 (heap permitting); off lasts until the next boot
 //   MESH FORGE CTL <hex> | MESH FORGE EPOCH <ms>
 //                                 (dev image) what an insider could send: envelope-trust control
 //                                 (no grant) / a show epoch in our beacons; members of a mesh
@@ -534,17 +537,58 @@ extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, 
   return ns_mesh_report(g_mesh, what, idx, reinterpret_cast<uint8_t *>(out), cap, esp_timer_get_time());
 }
 
-// Whether the mesh is on (the front end keeps its P4's effect frame only while it is).
-extern "C" uint32_t lm_mesh_on_now() { return g_mesh != nullptr; }
+// Whether the mesh is on (the front end keeps its P4's effect frame only while it is): in a
+// mesh, not only listening for an open one to join (discovery, mesh.md §7.3a).
+extern "C" uint32_t lm_mesh_on_now() { return g_mesh != nullptr && !ns_mesh_get(g_mesh, 10); }
 
 namespace lm_mesh {
 
+// Discovery (open meshes, "show mode", docs/design/mesh.md §7.3a): a fixture in no mesh runs
+// its mesh only to listen for an open mesh's adverts, and joins the first it hears (as a full
+// member, persisted like a provisioned one). Only when the mesh block fits (as for a member:
+// the device runs the same mesh once it joins) and the heap keeps this much besides for the
+// player (effects, TLS); otherwise it stays off, as before. Total free, not contiguous: on a
+// C6 player the largest block is only just the mesh's (bench, 2026-12-03: 63 KB of 85 KB
+// free), and a member there runs at about 34 KB free.
+constexpr uint32_t kDiscoverHeadroom = 16 * 1024;
+// `MESH DISCOVER off`: no discovery until the next boot (or `MESH DISCOVER on`).
+bool g_discover_off = false;
+
+// A membership is persisted (this fixture is in a mesh).
+bool has_state() {
+  if (!lm_mesh_state_load) return false;
+  uint8_t probe[8];
+  const bool any = lm_mesh_state_load(probe, sizeof probe) != 0;
+  memset(probe, 0, sizeof probe);
+  return any;
+}
+
+void discover(const char *why) {
+  if (g_mesh || g_discover_off || !ns_mesh_size || !ns_mesh_set) return;
+  const uint32_t block = block_len() + kTickStack;
+  const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  if (largest < block || free_now < block + kDiscoverHeadroom) {
+    Serial.printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu)\n", why,
+                  (unsigned long)largest, (unsigned long)free_now, (unsigned long)block,
+                  (unsigned long)(block + kDiscoverHeadroom));
+    return;
+  }
+  if (!on()) return;
+  ns_mesh_set(g_mesh, 13, 1);
+  Serial.printf("[mesh] discovery: in no mesh (%s); listening for an open mesh to join\n", why);
+}
+
 // The device key is installed (boot, or a regenerated identity): a fixture that is in a mesh
-// (its state persisted) turns the mesh back on. Nothing at all otherwise (off by default).
+// (its state persisted) turns the mesh back on; one in no mesh listens for an open mesh
+// (discovery, above).
 void boot() {
   if (g_mesh || !ns_mesh_size || !lm_mesh_state_load || !ns_mesh_state_len) return;
   uint8_t probe[8];
-  if (lm_mesh_state_load(probe, sizeof probe) == 0) return;
+  if (lm_mesh_state_load(probe, sizeof probe) == 0) {
+    discover("boot");
+    return;
+  }
   memset(probe, 0, sizeof probe);
   Serial.printf("[mesh] boot: this fixture is in a mesh; turning it on\n");
   if (on() && lm_mesh_state_load(probe, sizeof probe) == 0) off();  // its state was unusable
@@ -580,6 +624,22 @@ bool console(const char *line) {
   }
   if (!strcmp(a, "OFF")) {
     off();
+    return true;
+  }
+  if (!strncmp(a, "DISCOVER", 8)) {
+    // MESH DISCOVER [on|off]: open-mesh discovery (mesh.md §7.3a); bare: its state.
+    const char *v = a[8] == ' ' ? a + 9 : "";
+    if (!strcmp(v, "off")) {
+      g_discover_off = true;
+      if (g_mesh && ns_mesh_get(g_mesh, 10) && ns_mesh_get(g_mesh, 11) == 0) off();  // listening only
+      else if (g_mesh) ns_mesh_set(g_mesh, 13, 0);
+    } else if (!strcmp(v, "on")) {
+      g_discover_off = false;
+      if (g_mesh) ns_mesh_set(g_mesh, 13, 1);
+      else if (!has_state()) discover("console");
+    }
+    Serial.printf("[mesh] discovery %s%s\n", g_discover_off ? "off" : "on",
+                  g_mesh && ns_mesh_get(g_mesh, 10) ? " (listening)" : "");
     return true;
   }
   if (!strcmp(a, "LEAVE")) {

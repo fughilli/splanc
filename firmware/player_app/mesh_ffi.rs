@@ -688,6 +688,10 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
         7 => m.want_off as u32,
         8 => m.stack.crypto_pending() as u32,
         9 => (m.dirty && m.persist) as u32,
+        // Discovering: in no mesh and listening for an open one (or asking to join it).
+        10 => m.stack.membership.discovering() as u32,
+        // Holds a mesh state (provisioned, restored, or latched onto an open mesh).
+        11 => m.stack.membership.state.is_some() as u32,
         _ => 0,
     }
 }
@@ -933,6 +937,9 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut synced: Option<(u32, NodeId)> = None;
     let mut renew: Option<(u32, u32)> = None;
     let mut blob_log: Option<(NodeId, u32, u16)> = None;
+    // Discovery (open meshes, mesh.md §7.3a): latched onto / gave up on this mesh id.
+    let mut discovered: Option<u32> = None;
+    let mut lost: Option<u32> = None;
     {
         let Mesh { stack, scratch, test_rx, blobs, bs, .. } = m;
         blobs.now_us = now_us;
@@ -978,8 +985,24 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             Event::Fetched { op_id, have, of } => bs.work.fetched = Some((op_id, have, of)),
             Event::CatchUp { node } => bs.work.catch_up = Some(node),
             Event::SceneFailed { origin, op_id, code } => blob_log = Some((origin, op_id, code)),
+            Event::Discovered { mesh_id } => discovered = Some(mesh_id),
+            Event::DiscoveryLost { mesh_id } => lost = Some(mesh_id),
             _ => {}
         });
+    }
+    if let Some(id) = lost {
+        // Not admitted in time: listen to every mesh again.
+        m.stack.node.backhaul.cfg.mesh_id = None;
+        m.provisioned_us = None;
+        m.log(format_args!("[mesh] discovery: not admitted to open mesh {id:08x}; listening again"));
+    }
+    if let Some(id) = discovered {
+        // Asking to join an open mesh: its frames only from now on, and its membership is
+        // persisted once admitted, as an app-provisioned one is.
+        m.stack.node.backhaul.cfg.mesh_id = Some(id);
+        m.provisioned_us = Some(now_us);
+        m.persist = true;
+        m.log(format_args!("[mesh] discovery: heard open mesh {id:08x}; asking to join"));
     }
     m.dirty |= changed || ejected;
     if ejected {
@@ -1181,6 +1204,8 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         // 11: force the phase on enable (1/0); 12: force it again now (when TX is idle).
         11 => m.stack.node.backhaul.ranging.cfg.force_phase = v != 0,
         12 => m.stack.node.backhaul.ranging.force_pending = true,
+        // 13: discovery (mesh.md §7.3a): while in no mesh, join the first open mesh heard.
+        13 => m.stack.set_discover(v != 0),
         _ => return 0,
     }
     1
@@ -1707,6 +1732,140 @@ mod tests {
             let s = (*m2).stack.membership.state.unwrap();
             assert_eq!((s.mesh_id, s.admin_key, s.site_secret), (MESH, Some(pk), Some([0x51; 32])));
             ns_mesh_destroy(m2);
+        }
+    }
+
+    /// Open mode (mesh.md §7.3a) over the FFI: a fixture in no mesh with discovery on reports
+    /// itself not on (the app offers to create / add as when off) and discovering; the mesh
+    /// switch is the owner's only: a delegate's connection is refused, the admin's opens the
+    /// mesh (applied here, persisted), locked is not offered.
+    #[test]
+    fn set_mode_is_admin_only_and_discovery_reports_off() {
+        use splanc_mesh::admin::{Delegation, SessionMsg, NO_EXPIRY};
+        use splanc_mesh::crypto::DeviceKey;
+        use splanc_mesh::host_keys::AdminSigner;
+        fn frame(op: u32, body: impl FnOnce(&mut mesh_gw::Pb<'_>)) -> std::vec::Vec<u8> {
+            let mut b = [0u8; 600];
+            let n = {
+                let mut w = mesh_gw::Pb::new(&mut b);
+                w.msg(101, |a| a.msg(op, body));
+                assert!(w.ok);
+                w.n
+            };
+            b[..n].to_vec()
+        }
+        let app = |m: *mut Mesh, conn: u32, f: &[u8]| -> std::vec::Vec<u8> {
+            let mut out = [0u8; 1024];
+            let (mut ip, mut il) = (core::ptr::null(), 0u32);
+            let n = unsafe { mesh_gw::ns_mesh_app(m, conn, f.as_ptr(), f.len() as u32, 0, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il) };
+            assert!(n > 0, "a reply");
+            out[..n as usize].to_vec()
+        };
+        let error = |r: &[u8]| -> u8 {
+            let r = &r[..r.windows(2).position(|w| w == [0x22, 16]).unwrap_or(r.len())];
+            r.windows(1).zip(r.iter().skip(1)).find(|(w, _)| w[0] == 0x10).map_or(0, |(_, e)| *e)
+        };
+        const MESH: u32 = 0x5350_4c38;
+        let admin = AdminSigner::from_secret(b"m7-admin-secret!", MESH);
+        let delegate = AdminSigner::from_secret(b"a delegate's key", MESH);
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x71];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+        assert!(!m.is_null());
+        unsafe {
+            // Discovery: listening, and not "on" to the app (MeshState.on = field 1 absent).
+            assert_eq!(ns_mesh_get(m, 10), 0);
+            assert_eq!(ns_mesh_set(m, 13, 1), 1);
+            assert_eq!((ns_mesh_get(m, 10), ns_mesh_get(m, 11)), (1, 0));
+            // ServerMessage.mesh (55) -> MeshInfo.state (2) -> its varint fields.
+            fn varint(b: &[u8], o: &mut usize) -> u64 {
+                let (mut v, mut s) = (0u64, 0);
+                loop {
+                    let x = b[*o];
+                    *o += 1;
+                    v |= u64::from(x & 0x7f) << s;
+                    s += 7;
+                    if x & 0x80 == 0 {
+                        return v;
+                    }
+                }
+            }
+            fn field(b: &[u8], want: u64) -> Option<(u64, &[u8])> {
+                let mut o = 0;
+                while o < b.len() {
+                    let k = varint(b, &mut o);
+                    match k & 7 {
+                        0 => {
+                            let v = varint(b, &mut o);
+                            if k >> 3 == want {
+                                return Some((v, &[]));
+                            }
+                        }
+                        2 => {
+                            let n = varint(b, &mut o) as usize;
+                            if k >> 3 == want {
+                                return Some((0, &b[o..o + n]));
+                            }
+                            o += n;
+                        }
+                        _ => panic!("wire type"),
+                    }
+                }
+                None
+            }
+            let reply = app(m, 1, &[0xa2, 0x06, 0x00]);
+            let st = field(field(&reply, 55).unwrap().1, 2).unwrap().1;
+            assert_eq!(field(st, 1).map_or(0, |f| f.0), 0, "on is false while only listening");
+            assert_eq!(field(st, 30).map_or(0, |f| f.0), 1, "discovering");
+            // Provisioned by the app: no longer discovering.
+            let pk = admin.public();
+            let prov = frame(mesh_gw::op::PROVISION, |p| {
+                p.u(1, MESH.into());
+                p.bytes(2, &[0x52; 32]);
+                p.bytes(3, &pk);
+            });
+            assert_eq!(error(&app(m, 1, &prov)), 0);
+            assert_eq!(ns_mesh_get(m, 10), 0);
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member());
+            let me = (*m).stack.me();
+            let dk = (*m).stack.dev.public_key();
+            let open = frame(mesh_gw::op::SET_MODE, |p| p.u(1, 2));
+            assert_eq!(error(&app(m, 1, &open)) as u32, mesh_gw::aerr::LOCKED, "no session yet");
+            // A delegate's grant (with its certificate) unlocks, but may not switch the mode.
+            let cert = admin.delegation(MESH, delegate.public(), NO_EXPIRY);
+            let g = delegate.delegated_grant(MESH, 9, me, dk, 3_600);
+            let mut gb = [0u8; 200];
+            let gn = SessionMsg::Grant(g).encode(&mut gb).unwrap();
+            let mut cb = [0u8; Delegation::LEN];
+            let cn = cert.encode(&mut cb).unwrap();
+            let unlock = frame(mesh_gw::op::UNLOCK, |p| {
+                p.bytes(1, &gb[..gn]);
+                p.bytes(2, &cb[..cn]);
+            });
+            assert_eq!(error(&app(m, 1, &unlock)), 0);
+            assert_eq!(error(&app(m, 1, &open)) as u32, mesh_gw::aerr::ADMIN_ONLY);
+            assert_eq!((*m).stack.membership.mode(), Some(Mode::Closed));
+            // The owner's grant: opens the mesh (here at once: no other member), persisted.
+            let g = admin.grant(MESH, 7, me, dk, 3_600);
+            let gn = SessionMsg::Grant(g).encode(&mut gb).unwrap();
+            let unlock = frame(mesh_gw::op::UNLOCK, |p| p.bytes(1, &gb[..gn]));
+            assert_eq!(error(&app(m, 1, &unlock)), 0);
+            let mut st = vec![0u8; ns_mesh_state_len() as usize];
+            ns_mesh_persist(m, st.as_mut_ptr(), st.len() as u32);
+            assert_eq!(error(&app(m, 1, &open)), 0);
+            assert_eq!((*m).stack.membership.mode(), Some(Mode::Open));
+            assert_eq!(ns_mesh_get(m, 9), 1, "to persist");
+            let locked = frame(mesh_gw::op::SET_MODE, |p| p.u(1, 1));
+            assert_eq!(error(&app(m, 1, &locked)) as u32, mesh_gw::aerr::UNSUPPORTED);
+            let close = frame(mesh_gw::op::SET_MODE, |p| p.u(1, 0));
+            assert_eq!(error(&app(m, 1, &close)), 0);
+            assert_eq!((*m).stack.membership.mode(), Some(Mode::Closed));
+            ns_mesh_destroy(m);
         }
     }
 

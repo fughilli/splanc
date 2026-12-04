@@ -3,7 +3,7 @@
  * the meshes this app administers (pure: no DOM, unit-tested).
  */
 
-import { isBridgeFirmware, meshPeers, type MeshMemberInfo, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
+import { isBridgeFirmware, meshModeName, meshPeers, type MeshMemberInfo, type MeshModeName, type MeshPendingInfo, type MeshStateInfo } from "../../net/mesh";
 import { isMemberOf } from "../../net/meshAdmin";
 import type { MeshRecord } from "../../store/meshStore";
 
@@ -39,6 +39,20 @@ export interface MeshSectionModel {
   pending: MeshPendingInfo[];
   /** The "Control the whole mesh" switch works on this connection. */
   canControl: boolean;
+  /** The mesh's mode (members only; null otherwise): "open" is show mode (§7.3a). */
+  mode: MeshModeName | null;
+}
+
+/** One line on what the mode means, for the Mesh section. */
+export function meshModeLine(mode: MeshModeName): string {
+  switch (mode) {
+    case "open":
+      return "Open (show mode): any Splanc fixture nearby that is not in a mesh joins this one by itself.";
+    case "locked":
+      return "Locked: only fixtures you approved can join.";
+    default:
+      return "Closed: only fixtures you add join.";
+  }
 }
 
 const SYNC = ["time not synced yet", "syncing time", "time synced"];
@@ -69,9 +83,10 @@ function memberDetail(m: MeshMemberInfo, self: boolean): string {
 /** The section for `s` (the connected fixture's state), `rec` (this app's record of its
  * mesh, if any) and `selfName` (the connected fixture's name). */
 export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string): MeshSectionModel {
-  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false };
+  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false, mode: null };
   if (!s || !s.on) {
-    return { ...base, status: "Link this fixture with your other Splanc fixtures so they change together, on the same frame." };
+    const link = "Link this fixture with your other Splanc fixtures so they change together, on the same frame.";
+    return { ...base, status: s?.discovering ? `${link} Until then it joins any open mesh (show mode) it hears nearby.` : link };
   }
   const meshName = rec?.name ?? "Mesh";
   if (!isMemberOf(s)) {
@@ -80,7 +95,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
       ...base,
       kind: "joining",
       meshName,
-      status: waiting ? `Waiting to be admitted to “${meshName}”` : `Looking for “${meshName}”…`,
+      status: s.discovering ? "Joining an open mesh nearby…" : waiting ? `Waiting to be admitted to “${meshName}”` : `Looking for “${meshName}”…`,
     };
   }
   const closed = !!s.adminKey;
@@ -111,6 +126,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
     members: rows,
     pending: kind === "admin" ? s.pending ?? [] : [],
     canControl: n > 1 && (kind === "dev" || (kind === "admin" && !!s.session)),
+    mode: meshModeName(s.mode),
   };
 }
 
