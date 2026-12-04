@@ -19,10 +19,10 @@ the device JIT on, as shipped):
 and then that a paused engine AUTO-RESUMES: after its hold lease lapses (session
 open), and a few seconds after its client disconnects.
 
-Verdict (fx_debug_core): SKIP when the DUT never became reachable or no effect
-completed (infra); FAIL on any mismatch or a pause that doesn't lapse; PASS
-otherwise. One `RESULT fx_debug verdict=...` line; the DUT serial log is captured
-by the Reservation and its tail printed on a failure.
+Verdict (fx_debug_core): FAIL when flashing or provisioning the DUT failed; SKIP
+when the provisioned DUT's wss never answered or no effect completed; FAIL on any
+mismatch or a pause that doesn't lapse; PASS otherwise. One `RESULT fx_debug verdict=...`
+line; the DUT serial log is captured by the Reservation and its tail printed on a failure.
 
     bazel run //pi/hitl/harness:fx_debug_netstack -- --server http://hitl-rig-2:8087
 """
@@ -363,7 +363,7 @@ def run(args) -> int:
         return core.run_status(status)
 
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut
+    from provision import dut_target, provision_dut, setup_failed
 
     bundle = args.bundle or _runfile(
         os.environ.get(
@@ -393,11 +393,18 @@ def run(args) -> int:
         if bundle:
             _log(f"[flash] {os.path.basename(bundle)} -> {res.host}")
             res.scp_to([bundle])
-            res.ssh_serialized(
+            fp = res.ssh_serialized(
                 f"hitl-flash {res.tmp}/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 6",
                 capture=True,
                 timeout=200,
             )
+            if fp.returncode != 0:
+                status = core.FAIL
+                setup_failed(
+                    "dut", f"flash failed rc={fp.returncode}", (fp.stdout or "") + (fp.stderr or "")
+                )
+                _log("RESULT fx_debug verdict=FAIL bit_exact=0/0 auto_resume=none")
+                return core.run_status(status)
         redirect = provision_dut(res, ssid, password, args.improv_timeout, args.improv_attempts)
         host, port = dut_target(redirect, "wss")
         _log(f"[dut] {host}:{port}")
@@ -409,10 +416,11 @@ def run(args) -> int:
         for r in reasons:
             _log(f"[{status}] {r}")
         _log(core.result_line(status, effects, resumes))
-    except Exception as e:  # noqa: BLE001 - provisioning / reservation trouble = infra
-        _log(f"[infra] {type(e).__name__}: {e} — SKIP")
-        _log("RESULT fx_debug verdict=SKIP bit_exact=0/0 auto_resume=none")
-        status = core.SKIP
+    except Exception as e:  # noqa: BLE001
+        # Flash / provisioning / tunnel trouble: a FAIL, never a SKIP (pi/hitl/ci/README.md).
+        status = core.FAIL
+        setup_failed("dut", f"{type(e).__name__}: {e}")
+        _log("RESULT fx_debug verdict=FAIL bit_exact=0/0 auto_resume=none")
     finally:
         res.release()
         if status == core.FAIL:

@@ -8,7 +8,8 @@ run into the job's result.
 
 | verdict     | when                                                                      | gates? |
 | ----------- | ------------------------------------------------------------------------- | ------ |
-| PASS        | passed, possibly after a retry                                            | —      |
+| PASS        | passed, every attempt                                                     | —      |
+| FLAKY       | passed on a retry after a failing attempt of its own                      | no     |
 | FAIL        | at least one failing attempt, and no attempt passed                       | yes    |
 | RIG_DOWN    | any attempt hit a rig availability failure, even if a later one passed    | yes    |
 | QUARANTINED | listed in `quarantine.toml`; runs and reports PASS/FAIL (not if RIG_DOWN) | no     |
@@ -38,10 +39,41 @@ A rig availability failure (`verdict_core.classify_attempt` -> `rig`) is:
 
 A DUT that won't boot, join Wi-Fi, lease, open its socket, or that drops off the
 network is an ordinary FAIL: that can be the firmware under test, and it counts
-against the test's flake budget. A failure marker in the test's own output
-(`AssertionError`, `FAIL`, `verdict=FAIL`, `PROBLEM:`, `off-margin`) always makes the
-attempt a test failure, unless the line is itself the reserve error the harness
-reports.
+against the test's flake budget. So is a **failed flash or provisioning of the DUT**
+(owner decision, 2026-12-04): the drivers report it as `[tag] FAIL: flash failed …` /
+`FAIL: provisioning failed …` (`provision.setup_failed`, `provision.check_flash`) and
+exit non-zero, never SKIP, and the DUT serial log is printed and uploaded
+(`hitl-serial-logs`) as for any failure. A driver may not ignore `hitl-flash`'s exit
+status (that would test whatever image was already on the board); a unit test fails
+if one does, or if one logs a flash/provisioning failure as a SKIP.
+
+A failure marker in the test's own output (`AssertionError`, `FAIL`, `verdict=FAIL`,
+`PROBLEM:`, `off-margin`) always makes the attempt a test failure, unless the line is
+itself the reserve error the harness reports.
+
+## Flakes
+
+A test that fails and then passes on a retry (`--flaky_test_attempts`) is **FLAKY**
+(owner decision, 2026-12-04: "mark flaky but pass"). The job passes, but the flake is
+never silent:
+
+- the verdict row reads `pass (flaky)` with the failing attempts' classes;
+- the job prints `::warning title=HITL flaky <test>::passed after N failing attempt(s) (…)`,
+  which shows on the run and the PR's checks;
+- the step summary lists every flake ("Flaky: N test(s) passed only on a retry") with
+  its failing attempts;
+- `hitl-flakes.json` (in the `hitl-verdict` artifact) holds one record per flake: the
+  test, each failing attempt (number, bazel status, class) and the attempt that passed.
+  The DUT serial logs of the failing attempts are in `hitl-serial-logs`.
+
+A quarantined test that flaked is listed too. A rig availability failure is never
+downgraded to FLAKY: it stays RIG_DOWN and gates.
+
+Filing is not automatic yet: nothing in the repo files issues from CI today (the only
+issue filer is the product's in-app bug report). `hitl-flakes.json` is the input an
+auto-filer would take; it needs `issues: write` on the HITL job and a step that, per
+record, finds the open `hitl-flake` issue for that test (title `HITL flake: <test>`)
+and comments on it, or opens one, linking the run and the serial logs.
 
 ## Flake budget
 

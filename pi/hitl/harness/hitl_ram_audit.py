@@ -32,7 +32,7 @@ import hitl_ws
 from hitl_client import Reservation
 from hitl_loaded_tls import _drive, compile_fx_src, default_flashbundle, default_fx_compile
 from loaded_tls_core import bars_effect_src
-from provision import dut_target, provision_dut
+from provision import check_flash, dut_target, provision_dut
 
 
 def _log(msg: str) -> None:
@@ -200,10 +200,12 @@ def main() -> int:
         ssid, password = res.wifi() or ("", "")
         res.scp_to([args.bundle, args.watch_tcl])
         _log(f"[flash] {os.path.basename(args.bundle)}")
-        res.ssh(
-            f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
-            capture=True,
-            timeout=200,
+        check_flash(
+            res.ssh(
+                f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                capture=True,
+                timeout=200,
+            )
         )
         wout: dict = {}
         watcher = _watcher(res, args, wout)

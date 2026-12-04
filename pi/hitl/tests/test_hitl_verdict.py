@@ -2,8 +2,10 @@
 
 Pinned: which failing attempts are rig availability failures (RIG_DOWN: they FAIL the
 job, name the rig, are never re-queued or skipped, and still gate when a retry passed
-or the test is quarantined), that quarantined tests otherwise run and report but never
-gate, that a malformed quarantine list is rejected, and that the workflow wires the
+or the test is quarantined), that a pass after a failing attempt is FLAKY (passes, but
+warns and is listed as a flake to file), that quarantined tests otherwise run and report
+but never gate, that a malformed quarantine list is rejected, that no driver turns a
+failed reservation, flash or provisioning into a pass, and that the workflow wires the
 verdict in. The attempt logs below are trimmed from real hitl_tests job logs
 (2026-10, and 2026-12-04's PR #736 run with amd-rig down after a power cut); the rest
 are built from hitl_client's exact error formats.
@@ -15,6 +17,7 @@ import re
 from pathlib import Path
 
 import flake_report
+import hitl_verdict
 import pytest
 import verdict_core as vc
 
@@ -264,7 +267,8 @@ def test_pass_flaky_fail_and_rig_down():
         (REJOIN, [("FAILED", "/l/act"), ("TIMEOUT", "/l/queued"), ("FAILED", "/l/act")], "FAILED"),
     )
     v = _v([run])
-    assert v[E2E].verdict == vc.PASS and "after a retry" in v[E2E].why
+    assert v[E2E].verdict == vc.FLAKY
+    assert v[E2E].why == "passed after 1 failing attempt (failed)"
     assert v[FX].verdict == vc.FAIL
     assert v[REJOIN].verdict == vc.RIG_DOWN
     assert v[REJOIN].why == ("rig availability failure: killed_while_queued, reservation_timeout")
@@ -317,6 +321,111 @@ def test_summary_names_the_down_rigs():
         f"| `{E2E}` | **FAIL (rig down)** | FLAKY | rig availability failure: rig_ssh on hitl-rig-2 |"
         in md
     )
+
+
+def test_a_pass_after_a_failing_attempt_is_flaky_and_never_gates():
+    run = _bep(
+        (E2E, [("FAILED", "/l/wss"), ("TIMEOUT", "/l/margin"), ("PASSED", "/l/ok")], "FLAKY"),
+        (REJOIN, [("PASSED", "/l/ok")], "PASSED"),
+    )
+    v = _v([run], requested=(E2E, REJOIN))
+    assert v[E2E].verdict == vc.FLAKY
+    assert v[E2E].why == "passed after 2 failing attempts (failed, test failure marker)"
+    assert v[REJOIN].verdict == vc.PASS and v[REJOIN].why == "passed"
+    assert vc.gating_failures(v.values()) == []
+    assert vc.flakes(v.values()) == [v[E2E]]
+    assert vc.flake_record(v[E2E]) == {
+        "test": E2E,
+        "why": v[E2E].why,
+        "quarantined": False,
+        "failed_attempts": [
+            {"invocation": 0, "attempt": 1, "status": "FAILED", "why": "failed"},
+            {"invocation": 0, "attempt": 2, "status": "TIMEOUT", "why": "test failure marker"},
+        ],
+        "passed_attempt": 3,
+    }
+
+
+def test_a_rig_down_attempt_is_never_downgraded_to_flaky():
+    run = _bep((E2E, [("FAILED", "/l/ssh"), ("FAILED", "/l/wss"), ("PASSED", "/l/ok")], "FLAKY"))
+    v = _v([run], requested=(E2E,))
+    assert v[E2E].verdict == vc.RIG_DOWN and vc.flakes(v.values()) == []
+
+
+def test_a_failure_in_an_earlier_invocation_makes_the_pass_flaky():
+    first = _bep((REJOIN, [("FAILED", "/l/margin")], "FAILED"))
+    passed = _bep((REJOIN, [("PASSED", "/l/ok")], "PASSED"))
+    v = _v([first, passed], requested=(REJOIN,))
+    assert v[REJOIN].verdict == vc.FLAKY and not vc.gating_failures(v.values())
+
+
+def test_a_quarantined_flake_is_still_listed():
+    run = _bep((FX, [("FAILED", "/l/margin"), ("PASSED", "/l/ok")], "FLAKY"))
+    v = _v([run], {FX: _entry(FX)}, requested=(FX,))
+    assert v[FX].verdict == vc.QUARANTINED and v[FX].quarantined_outcome == vc.FLAKY
+    assert vc.flakes(v.values()) == [v[FX]] and vc.flake_record(v[FX])["quarantined"]
+
+
+def test_summary_lists_the_flakes():
+    run = _bep(
+        (E2E, [("FAILED", "/l/wss"), ("PASSED", "/l/ok")], "FLAKY"),
+        (REJOIN, [("PASSED", "/l/ok")], "PASSED"),
+    )
+    md = vc.summary_markdown(list(_v([run]).values()), {}, dt.date(2026, 12, 4))
+    assert f"| `{E2E}` | pass (**flaky**) | FLAKY | passed after 1 failing attempt (failed) |" in md
+    assert "**Flaky: 1 test(s) passed only on a retry**" in md
+    assert f"- `{E2E}`: passed on attempt 2 after attempt 1: FAILED, failed" in md
+    clean = _bep((REJOIN, [("PASSED", "/l/ok")], "PASSED"))
+    assert "Flaky" not in vc.summary_markdown(
+        list(_v([clean], requested=(REJOIN,)).values()), {}, dt.date(2026, 12, 4)
+    )
+
+
+def test_cli_passes_a_flaky_run_with_a_warning_and_writes_the_flakes(tmp_path, capsys, monkeypatch):
+    # Attempt logs come from LOGS; every other path (targets, BEP, quarantine) is real.
+    monkeypatch.setattr(
+        hitl_verdict, "_read", lambda p: LOGS[p] if p in LOGS else Path(p).read_text()
+    )
+    bep = tmp_path / "bep.json"
+    lines = []
+    for n, (st, log) in enumerate([("FAILED", "/l/wss"), ("PASSED", "/l/ok")], 1):
+        lines.append(
+            json.dumps(
+                {
+                    "id": {"testResult": {"label": E2E, "attempt": n}},
+                    "testResult": {
+                        "status": st,
+                        "testActionOutput": [{"name": "test.log", "uri": f"file://{log}"}],
+                    },
+                }
+            )
+        )
+    lines.append(
+        json.dumps(
+            {
+                "id": {"testSummary": {"label": E2E}},
+                "testSummary": {"overallStatus": "FLAKY", "attemptCount": 2},
+            }
+        )
+    )
+    bep.write_text("\n".join(lines) + "\n")
+    targets = tmp_path / "targets.txt"
+    targets.write_text(E2E + "\n")
+    q = tmp_path / "q.toml"
+    q.write_text("")
+    flakes_out, summary = tmp_path / "flakes.json", tmp_path / "summary.md"
+    rc = hitl_verdict.main(
+        [
+            "--targets", str(targets), "--bep", str(bep), "--bazel-exit", "0",
+            "--quarantine", str(q), "--flakes-out", str(flakes_out), "--summary", str(summary),
+        ]
+    )  # fmt: skip
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert f"::warning title=HITL flaky {E2E}::passed after 1 failing attempt (failed)" in out
+    assert "::error" not in out
+    assert [f["test"] for f in json.loads(flakes_out.read_text())] == [E2E]
+    assert "Flaky: 1 test(s)" in summary.read_text()
 
 
 def test_a_requested_test_with_no_result_fails():
@@ -418,6 +527,48 @@ def test_no_driver_turns_a_failed_reservation_into_a_pass():
     assert len(drivers) > 20, drivers
     bad = [p.name for p in drivers if _SWALLOWED.search(p.read_text(encoding="utf-8"))]
     assert not bad, f"a failed reservation (rig down) must fail, not exit 0: {bad}"
+
+
+# A flash / provisioning failure logged as a SKIP, or graded "(infra)" by a core.
+_SETUP_SKIPPED = re.compile(
+    r"(?:flash|provisioning)[^\n\"]* failed[^\n]*— SKIP"
+    r"|(?:flash|provisioning)[^\n\"]* failed[^\n]*\n\s*return 0\b"
+    r"|never leased \(infra\)|setup provision never joined \(infra\)"
+)
+# A hitl-flash run as a bare statement: its exit status is thrown away.
+_FLASH_DISCARDED = re.compile(
+    r"(?m)^(?P<prev>[^\n]*)\n[ ]*\w+\.(?:ssh|ssh_serialized)\(\s*\n?\s*f?\"hitl-flash "
+)
+
+
+def _harness_sources():
+    hitl_e2e = _repo_file("pi/hitl/harness/hitl_e2e.py")
+    srcs = sorted(hitl_e2e.parent.glob("hitl_*.py")) + sorted(hitl_e2e.parent.glob("*_core.py"))
+    srcs.append(hitl_e2e.parent / "fx_bench.py")
+    assert len(srcs) > 40, srcs
+    return srcs
+
+
+def test_no_driver_turns_a_failed_flash_or_provisioning_into_a_skip():
+    # Owner rule (2026-12-04): a failed flash or provisioning of the DUT FAILS.
+    bad = {
+        p.name: m.group(0)[:80]
+        for p in _harness_sources()
+        for m in [_SETUP_SKIPPED.search(p.read_text(encoding="utf-8"))]
+        if m
+    }
+    assert not bad, f"a failed flash / provisioning must FAIL, not SKIP: {bad}"
+
+
+def test_no_driver_ignores_a_failed_flash():
+    # Ignoring hitl-flash's exit status tests whatever image was already on the board.
+    bad = [
+        p.name
+        for p in _harness_sources()
+        for m in _FLASH_DISCARDED.finditer(p.read_text(encoding="utf-8"))
+        if not m["prev"].rstrip().endswith("check_flash(")
+    ]
+    assert not bad, f"wrap hitl-flash in provision.check_flash (or check returncode): {bad}"
 
 
 # --- flake report ----------------------------------------------------------

@@ -128,6 +128,7 @@ py_test(
     main = "pytest_main.py",
     deps = [
         "//pi/hitl/ci:flake_report_lib",
+        "//pi/hitl/ci:hitl_verdict_lib",
         "//pi/hitl/ci:select_core",
         "//pi/hitl/ci:verdict_core",
         "//pi/hitl/harness",

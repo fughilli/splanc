@@ -14,7 +14,7 @@ the absent path every lamp without a chip takes. With an effect rendering on a n
 
 Gates (clock_rtc_absent_core): every clock_state says no chip; the serial log shows only
 `[rtc] none` lines and the bus released; render ran in every gated phase with no late frame.
-SKIP on bench failures (no AP, flash or provisioning failure); no DUT at all fails.
+SKIP when the rig serves no AP; no DUT, or a failed flash or provisioning, FAILS.
 
     bazel run //pi/hitl/harness:clock_rtc_absent_netstack -- --server http://hitl-rig-2:8087
 """
@@ -133,7 +133,7 @@ def run(args) -> int:
     fx = compile_src(args.fx_compile, RUN)
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
@@ -158,8 +158,11 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[rtc-absent] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "rtc-absent",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
             _log(
                 "[rtc-absent] boot:\n"
                 + "\n".join(
@@ -169,8 +172,7 @@ def run(args) -> int:
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[rtc-absent] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("rtc-absent", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
         with r.forward(host, port) as lp:
             reached = True
@@ -181,8 +183,9 @@ def run(args) -> int:
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        _log("[rtc-absent] the DUT was never reached — SKIP (bench)")
-        return 0
+        return setup_failed(
+            "rtc-absent", f"the DUT was never reached ({bench or 'no error recorded'})"
+        )
     text = "\n".join(r.serial_logs.values())
     if bench and not rep.readings:
         _log(f"[rtc-absent] RESULT SKIP (bench: {bench})")

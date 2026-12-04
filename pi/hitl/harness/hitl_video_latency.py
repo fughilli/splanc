@@ -145,7 +145,7 @@ def judge(text: str, fps: float, args) -> tuple[str, str]:
 
 def run_on_hardware(args) -> int:
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut
+    from provision import check_flash, dut_target, provision_dut
 
     plan = parse_plan(args.plan, args.noise_pps)
     probe = _probe_path()
@@ -174,11 +174,13 @@ def run_on_hardware(args) -> int:
             if bundle:
                 _log(f"[flash] {prefix}{os.path.basename(bundle)} -> {res.host}")
                 remote = res.put(bundle, f"vl{b}_{os.path.basename(bundle)}")
-                res.ssh(
-                    f"hitl-flash {remote} --erase-fs "
-                    f"--monitor --monitor-seconds {args.monitor_seconds:g}",
-                    capture=True,
-                    timeout=args.monitor_seconds + 120,
+                check_flash(
+                    res.ssh(
+                        f"hitl-flash {remote} --erase-fs "
+                        f"--monitor --monitor-seconds {args.monitor_seconds:g}",
+                        capture=True,
+                        timeout=args.monitor_seconds + 120,
+                    )
                 )
             redirect = provision_dut(res, ssid, password, args.improv_timeout, args.improv_attempts)
             host, port = dut_target(redirect, "wss")
