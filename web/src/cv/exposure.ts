@@ -655,6 +655,12 @@ export class DiffuseServo {
     return this.reversals >= BRIGHT_HUNT_REVERSALS;
   }
 
+  /** Forget the brightness hunt (the camera's exposure mode changed). */
+  resetHunt(): void {
+    this.reversals = 0;
+    this.lastUp = null;
+  }
+
   /** Record a brightness move that is being applied; returns it. */
   private applied(value: number, from: number): number {
     const up = value > from;
