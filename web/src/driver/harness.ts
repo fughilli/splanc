@@ -276,6 +276,10 @@ async function handle(msg: Incoming): Promise<unknown> {
       // or the timeout elapses. Returns the final stats either way.
       const minIds = Number(p.minIds ?? 0);
       const deadline = Date.now() + Number(p.timeoutMs ?? 30000);
+      // Optional time series for HITL sweeps: a "progress" milestone (ids, tracks,
+      // decoder counters, adaptation state) every sampleEveryMs while waiting.
+      const sampleEveryMs = Number(p.sampleEveryMs ?? 0);
+      let nextSample = sampleEveryMs > 0 ? Date.now() + sampleEveryMs : Infinity;
       for (;;) {
         const error = driverCaptureError();
         if (error) throw new Error(`capture startup failed: ${error}`);
@@ -285,10 +289,15 @@ async function handle(msg: Incoming): Promise<unknown> {
           emit("milestone", { name: "decoded", detail: st as unknown as Json });
           return st as unknown as Json;
         }
+        if (Date.now() >= nextSample) {
+          emit("milestone", { name: "progress", detail: st as unknown as Json });
+          nextSample += sampleEveryMs;
+        }
         if (Date.now() >= deadline) {
           throw new Error(
             `decode timeout: ${st.ids}/${minIds} ids after ${p.timeoutMs ?? 30000}ms` +
-              ` (phase ${st.phase ?? "?"}, tracks ${st.tracks}, decoder ${JSON.stringify(st.decoder ?? null)})`,
+              ` (phase ${st.phase ?? "?"}, tracks ${st.tracks}, decoder ${JSON.stringify(st.decoder ?? null)}` +
+              `, link ${JSON.stringify(st.link ?? null)})`,
           );
         }
         await new Promise((r) => setTimeout(r, 250));

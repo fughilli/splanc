@@ -62,6 +62,10 @@ export interface DriverDecodeStats {
   perf?: CapturePerfSnapshot;
   /** Code book + decoder counters, so a stuck decode says why (HITL timeouts). */
   decoder?: Record<string, string | number | null>;
+  /** The capture's adaptation state: chosen levers (stride, LED brightness,
+   * exposure) and what they measured (spot SNR / clipping, scene luma, channel
+   * hue noise, decode yield). */
+  link?: Record<string, unknown>;
   /** Capture startup phase (probe, clock sync, start_mapping, capturing). */
   phase?: string;
 }
