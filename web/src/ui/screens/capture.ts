@@ -1266,6 +1266,8 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         setExposureBias?(ev: number): Promise<boolean>;
         /** True when the camera takes a hard manual exposure lock (the light servo's precondition). */
         manualExposureSupported?(): boolean;
+        /** What the last exposure call actually set (e.g. "manual exposureTime 34 (3.4ms)"). */
+        exposureApplied?: string | null;
       };
       let detectGl: WebGL2RenderingContext;
       if (driverActive()) {
@@ -1497,7 +1499,12 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           exposureServoOn = false;
           lightServo = { ...lightServo, mode: "brightness-only", expProbe: null, lastReason: "diffuse: exposure negotiated" };
         }
-        if (exposureTarget.setExposureBias) {
+        // ?diffuseexp=pin: the manual short-exposure pin even where biased AE
+        // exists (it costs 60 fps on some cameras, but AE can't go dark enough on
+        // others: the hitl-rig-mac-2 Moto sits at SNR ~3 on its -6 EV floor).
+        if (qs.get("diffuseexp") === "pin" && exposureTarget.manualExposureSupported?.() === true) {
+          pinDiffuseExposure("?diffuseexp=pin");
+        } else if (exposureTarget.setExposureBias) {
           diffuseExposure = "ae-bias";
           void exposureTarget.setExposureBias(DIFFUSE_AE_BIAS_EV);
           nativeLog(`[capture] diffuse exposure: auto, bias ${DIFFUSE_AE_BIAS_EV} EV`);
@@ -1507,7 +1514,10 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       };
       const pinDiffuseExposure = (why: string): void => {
         diffuseExposure = "pinned";
-        servoedExposure = DIFFUSE_EXPOSURE;
+        // ?diffusepin=<0..1>: where the pin (and its servo) starts.
+        const pinAt = parseFloat(qs.get("diffusepin") ?? "");
+        servoedExposure =
+          Number.isFinite(pinAt) ? Math.min(DIFFUSE_EXPOSURE_MAX, Math.max(DIFFUSE_EXPOSURE_MIN, pinAt)) : DIFFUSE_EXPOSURE;
         void exposureTarget.setExposure(DIFFUSE_EXPOSURE, DIFFUSE_EXPOSURE_CAP_MS);
         nativeLog(`[capture] diffuse exposure: manual pin (${why})`);
       };
@@ -1838,6 +1848,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
                 exposureMode: diffuse ? diffuseExposure : legacyLightServo ? "legacy-ae" : lightServo.mode,
                 aeBiasEv: diffuseExposure === "ae-bias" ? diffuseBiasEv : null,
                 exposure: diffuseExposure === "ae-bias" ? null : servoedExposure,
+                exposureApplied: exposureTarget.exposureApplied ?? null,
                 spots: monitor.spotSignals(),
                 scene: scn,
                 framesPerBit: ratePlanner.framesPerBit,
