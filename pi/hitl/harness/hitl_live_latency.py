@@ -604,9 +604,11 @@ def run_on_hardware(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        # Infra, not the firmware: a contended rig that never handed us a DUT. SKIP.
-        _log(f"[live] no DUT ({e}) — SKIP (bench)")
-        return 0
+        # No DUT = the rig is down or broken: a failure to fix, never a SKIP
+
+        # (pi/hitl/ci/README.md, RIG_DOWN).
+        _log(f"[live] FAIL: no DUT ({e})")
+        return 1
     result: dict[str, Any] = {
         "status": core.SKIP,
         "result_line": "RESULT live_latency verdict=SKIP (no run)",

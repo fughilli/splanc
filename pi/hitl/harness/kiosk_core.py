@@ -1,8 +1,8 @@
 """Pure verdict for the kiosk-mode HITL gate (hitl_kiosk.py, docs/design/kiosk-mode.md).
 
 The driver records one `Check` per assertion, grouped by phase. Only the phases
-that ran on a reachable, provisioned DUT are graded: the bench (no DUT, flash or
-provisioning failure, a reboot that never comes back) is SKIP, never FAIL.
+that ran on a reachable, provisioned DUT are graded: the bench (flash or provisioning
+failure, a reboot that never comes back) is SKIP; no DUT at all fails in the driver.
 """
 
 from __future__ import annotations

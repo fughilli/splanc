@@ -394,8 +394,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[power] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[power] FAIL: no DUT ({e})")
+        return 1
     run_ = core.Run()
     fw = None
     try:

@@ -110,6 +110,7 @@ py_test(
         "//firmware/player_app:board_caps.textproto",
         "//pi/hitl/ci:quarantine.toml",
         "//pi/hitl/ci:overrides.toml",
+        "//pi/hitl/harness:driver_sources",
         "//pi/hitl/reserve:catalog.json",
         "//pi/hitl/reserve:catalog-mac.json",
         "//pi/hitl/reserve:catalog-meshbench.json",

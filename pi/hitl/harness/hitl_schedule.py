@@ -232,8 +232,8 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[sched] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[sched] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     rep = core.Report()
     reached = False
