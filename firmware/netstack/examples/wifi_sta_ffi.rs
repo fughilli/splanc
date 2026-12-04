@@ -25,6 +25,9 @@ static mut RX: RxRing<RX_SLOTS> = RxRing::new();
 static RX_BUSY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 /// Frames freed by `ns_mac_rx_shed` (read + reset by `ns_mac_rx_shed_count`).
 static mut RX_SHED: u32 = 0;
+/// Frames our AP transmitted that the shed freed (its beacons, mostly): the link-liveness
+/// watch's view of an AP whose frames never reach the loop (read by `ns_mac_ap_shed_count`).
+static mut RX_SHED_AP: u32 = 0;
 /// Kept frames moved off the ring's head while loopTask was stalled (`ns_mac_rx_shed`), so
 /// the ring keeps draining behind them in arrival order; always served before the ring.
 /// Whole reaped buffers (RX vector included): ~3 full-size frames or dozens of small ones.
@@ -590,7 +593,14 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
         let own = &*(own as *const [u8; 6]);
         let bssid = &*(bssid as *const [u8; 6]);
         rx_reap();
-        let junk = |buf: &[u8]| ledmapper_netstack::mac::is_junk(rx_frame(buf), own, bssid, keep_ap_beacons != 0);
+        let junk = |buf: &[u8]| {
+            let f = rx_frame(buf);
+            let j = ledmapper_netstack::mac::is_junk(f, own, bssid, keep_ap_beacons != 0);
+            if j && ledmapper_netstack::mac::from_bssid(f, bssid) {
+                RX_SHED_AP = RX_SHED_AP.wrapping_add(1);
+            }
+            j
+        };
         let mut n = RX.shed_head(junk) as u32;
         // loopTask stalled, or falling behind (the ring half full: a reply burst services RX
         // one frame at a time while frames keep arriving): move the kept frame pinning the
@@ -627,6 +637,13 @@ pub extern "C" fn ns_mac_rx_shed(own: *const u8, bssid: *const u8, keep_ap_beaco
         }
         n
     }
+}
+
+/// Frames from our AP that [`ns_mac_rx_shed`] freed, a free-running (wrapping) count: a
+/// change means the AP is still on the air. Never reset.
+#[no_mangle]
+pub extern "C" fn ns_mac_ap_shed_count() -> u32 {
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(RX_SHED_AP)) }
 }
 
 /// Frames freed by [`ns_mac_rx_shed`] since the last call (then reset); `side` (if

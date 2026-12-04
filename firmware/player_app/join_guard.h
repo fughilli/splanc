@@ -105,4 +105,46 @@ class AuthWatch {
   uint32_t tries_ = 0;
 };
 
+// Link liveness while associated (desk D-646). An AP that loses power sends no deauth,
+// and nothing else used to take the join out of DONE: the board stayed "associated" to an
+// AP that was gone, never scanned, and when the router came back (often on another
+// channel) never heard it again until it was power-cycled. Any frame the AP transmits
+// proves it on the air, and it beacons ~10 times a second, so kApSilentMs of silence is
+// ~150 consecutive beacons missed: the AP is gone, not merely a few frames lost to BLE
+// coex slices or a 1.6 s diagnostic sweep. The caller drops the link and goes back to the
+// background sweeps (the rejoin policy's backoff).
+constexpr uint32_t kApSilentMs = 15000;
+
+class ApWatch {
+ public:
+  // Called every loop pass: `associated` = the join is past the 4-way (DONE); `ap_frames` a
+  // free-running count of frames our AP transmitted (any change = it is on the air). True
+  // once, when the AP has been silent kApSilentMs while associated; the watch then rests
+  // until the next association.
+  bool poll(uint32_t now, bool associated, uint32_t ap_frames) {
+    if (!associated) {
+      armed_ = false;
+      return false;
+    }
+    if (!armed_ || ap_frames != count_) {
+      armed_ = true;
+      count_ = ap_frames;
+      last_ = now;
+      return false;
+    }
+    if (at_or_after(now, last_ + kApSilentMs)) {
+      armed_ = false;
+      return true;
+    }
+    return false;
+  }
+  // How long the AP has been silent (0 while not associated).
+  uint32_t silent_ms(uint32_t now) const { return armed_ ? now - last_ : 0; }
+
+ private:
+  bool armed_ = false;
+  uint32_t count_ = 0;
+  uint32_t last_ = 0;
+};
+
 }  // namespace lm_join

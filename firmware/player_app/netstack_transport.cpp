@@ -74,6 +74,7 @@ uint32_t ns_mac_rx_pending(void);
 uint32_t ns_mac_rx_shed(const uint8_t *own, const uint8_t *bssid, uint32_t keep_ap_beacons,
                         uint32_t stalled);  // esp_timer task only
 uint32_t ns_mac_rx_shed_count(uint32_t *side);  // side: [moved aside, side queue full]
+uint32_t ns_mac_ap_shed_count(void);  // frames from our AP the shed freed (free-running)
 void ns_mac_rx_head_kept(uint32_t *out);  // [data to us, AP group data, mgmt to us, action, other]
 uint32_t ns_mac_send(const uint8_t *frame, uint32_t len, uint32_t queue);
 uint32_t ns_mac_send_sec(const uint8_t *frame, uint32_t len, uint32_t queue); // HW CCMP encrypt
@@ -390,6 +391,34 @@ bool g_sweep_forced = false;  // the running sweep was forced (not scheduled)
 bool g_force_giveup = false;  // console WIFI GIVEUP: take the random-MAC fallback now
 uint32_t g_scan_blind = 0;    // console WIFI SCANMISS n: the next n sweeps hear nothing (HITL)
 
+// --- Link liveness while associated (join_guard.h ApWatch; desk D-646) -----------------
+// An AP that loses power sends no deauth. Nothing else took the board out of DONE, so it
+// sat "associated" to an AP that was gone, never scanned, and when the router came back
+// (often on another channel: auto channel selection at boot) it never heard it again —
+// until a power cycle. Every frame our AP transmits (its beacons, ~10/s, included) proves
+// it is on the air: the loop's RX drain counts what reaches it, the RX shed what it frees.
+lm_join::ApWatch g_apw;
+uint32_t g_ap_rx_loop = 0;    // frames from our AP the loop's RX drain saw
+uint32_t g_ap_shed_seen = 0;  // ns_mac_ap_shed_count() as of the last pass outside an outage
+// Console WIFI APOUT <s> [moved] (HITL, ap_outage gate): the AP "loses power" for s seconds
+// without touching the rig's AP — every frame from its BSSID is dropped on receipt (the
+// sweeps' too), and nothing is transmitted. `moved`: it "comes back on another channel"
+// (the board's idea of the AP's channel is moved off it when the outage starts).
+uint32_t g_sim_out_until = 0;  // ms; 0 = no simulated outage
+bool g_sim_out_logged_end = true;
+bool sim_outage() {
+  return g_sim_out_until != 0 && !lm_wifi_scan::at_or_after((uint32_t)millis(), g_sim_out_until);
+}
+// A received frame from our AP that a simulated outage hides.
+bool sim_drop_rx(const uint8_t *rx, uint32_t n) {
+  return n >= 24 && sim_outage() && (memcmp(rx + 10, g_bssid, 6) == 0 || memcmp(rx + 16, g_bssid, 6) == 0);
+}
+// Every management / unencrypted transmit goes through here (a simulated outage mutes it).
+uint32_t mac_send(const uint8_t *frame, uint32_t len, uint32_t queue) {
+  if (sim_outage()) return len;
+  return ns_mac_send(frame, len, queue);
+}
+
 // --- Rejoin policy (wifi_scan.h Policy; set by the app via netstack_set_wifi_policy) ----
 lm_wifi_scan::Policy g_policy;
 bool g_radio_up = false;         // esp_wifi started + MAC hijacked (never, in offline mode)
@@ -438,7 +467,7 @@ void bgscan_tune(uint8_t ch) {
   esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
   uint8_t f[80];
   size_t n = lm_wifi_scan::build_probe_req(f, sizeof f, OUR_MAC, g_ssid, g_seq.next());
-  if (n) ns_mac_send(f, (uint32_t)n, 0);
+  if (n) mac_send(f, (uint32_t)n, 0);
 }
 
 // A frame from the RX drain: while a sweep runs, note a beacon / probe response for our SSID.
@@ -843,6 +872,7 @@ static void tx_send_acked(uint8_t *frame, uint32_t flen) {
 
 uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
   if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2)) return 0;
+  if (sim_outage()) return (uint32_t)(8 + 26 + plen);  // HITL: the AP is "gone" (WIFI APOUT)
   if (payload != g_txf + kTxL2) memmove(g_txf + kTxL2, payload, plen);
   payload = g_txf + kTxL2;
   if (g_hwkey) {
@@ -1928,6 +1958,8 @@ static void tcp_tick_all() {
 static void pump_link_once() {
   if (!g_rx_draining) g_rx_service_us = (uint32_t)esp_timer_get_time();
   uint32_t n = g_rx_draining ? 0 : link_recv(g_rxf, sizeof(g_rxf));
+  if (sim_drop_rx(g_rxf, n)) n = 0;
+  if (n >= 24 && memcmp(g_rxf + 10, g_bssid, 6) == 0) g_ap_rx_loop++;
   NS_TRACE(if (!g_rx_draining) {  // a skipped RX (see g_rx_draining) is not an empty ring
     if (n == 0) g_ns_rx_stamps.empty_poll_us = ns_now_us();
     else g_ns_rx_stamps.reap_us = ns_now_us();
@@ -2298,9 +2330,9 @@ void netstack_prepare_restart() {
     uint8_t f[32];
     for (int i = 0; i < 2; i++) {
       int n = build_disassoc(f);
-      ns_mac_send(f, n, 0);
+      mac_send(f, n, 0);
       n = build_deauth(f);
-      ns_mac_send(f, n, 0);
+      mac_send(f, n, 0);
       delay(20);
     }
   }
@@ -3261,6 +3293,8 @@ void netstack_loop() {
   g_rx_service_us = (uint32_t)esp_timer_get_time();
   while (g_radio_up && drained++ < 32 && (n = link_recv(rx, kRxFrameCap)) > 0) {
   NS_TRACE(g_ns_rx_stamps.reap_us = ns_now_us());
+  if (sim_drop_rx(rx, n)) continue;  // HITL WIFI APOUT: the AP is "gone"
+  if (n >= 24 && memcmp(rx + 10, g_bssid, 6) == 0) g_ap_rx_loop++;  // link liveness (ApWatch)
   bgscan_on_frame(rx, n);  // a background sweep listens to every BSS (wifi_scan.h)
   // Broad DONE-state RX trace: what frames actually reach our ring post-link?
   static uint32_t allf = 0;
@@ -3301,7 +3335,7 @@ void netstack_loop() {
         mark_seen();
       }
       if (status == 0) {
-        int a = build_assoc(f); ns_mac_send(f, a, 0); st = ASSOC; t = millis();
+        int a = build_assoc(f); mac_send(f, a, 0); st = ASSOC; t = millis();
         Serial.printf("[t=%lu] auth ok -> assoc\n", (unsigned long)millis());
       } else {
         static uint32_t arl = 0;
@@ -3375,11 +3409,11 @@ void netstack_loop() {
         Serial.printf("4-way: EAPOL %dB key_info=%04x -> code=%u reply=%u\n", elen, kinfo, code, rl);
         if (code >= 1 && rl > 0) {
           int dl = build_eapol_data(f, reply, rl);
-          ns_mac_send(f, dl, 0);
+          mac_send(f, dl, 0);
           delayMicroseconds(500);
           static bool once = false;
           if (!once) { once = true; dump_txstat("eapol-good"); } // baseline: this TX succeeds
-          for (int k = 0; k < 2; k++) { delay(3); ns_mac_send(f, dl, 0); }
+          for (int k = 0; k < 2; k++) { delay(3); mac_send(f, dl, 0); }
         }
         // M1 (ACK, no MIC) answered with our M2: an AP that keeps re-sending M1 is refusing
         // that M2 — the wrong-password watch (psk_reject.h) may abandon this session
@@ -3434,6 +3468,36 @@ void netstack_loop() {
   }
   } // end RX drain loop
   g_rx_draining = false;
+  // Link liveness (ApWatch): associated, and nothing at all from our AP — not one of its
+  // ~10 beacons a second — for kApSilentMs: it lost power or went away without a goodbye.
+  // Drop the link the way a deauth does, and forget the match, so the join goes back to the
+  // background sweeps (the rejoin policy's backoff, forever in auto) and authenticates only
+  // once a sweep sees the SSID again — on whatever channel the AP came back on. Effects
+  // keep running; the sweeps and the rejoin run below render (wifi-rejoin-policy.md).
+  {
+    uint32_t now_ms = (uint32_t)millis();
+    if (g_sim_out_until != 0 && !sim_outage() && !g_sim_out_logged_end) {
+      g_sim_out_logged_end = true;
+      g_sim_out_until = 0;
+      Serial.printf("[t=%lu] [wifi] simulated AP outage over\n", (unsigned long)now_ms);
+    }
+    if (!sim_outage()) g_ap_shed_seen = ns_mac_ap_shed_count();
+    if (g_apw.poll(now_ms, st == DONE, g_ap_rx_loop + g_ap_shed_seen)) {
+      Serial.printf("[t=%lu] [wifi] AP silent for %lu ms — link lost, rejoining in the "
+                    "background (effect keeps running)\n", (unsigned long)now_ms,
+                    (unsigned long)lm_join::kApSilentMs);
+      st = AUTH;
+      inited = false;
+      t = 0;
+      g_leased = false;
+      g_rx_shed_ok = false;  // no shedding until the next lease (coex_timer_cb)
+      g_tcp_started = false;
+      if (TLS_SERVER) sessions_clear_all();
+      else g_s->bio_tx = g_s->bio_rx = 0;
+      g_scan_matched = false;  // authenticate again only once a sweep sees the SSID
+      g_authw.reset();
+    }
+  }
   NS_TRACE(if (n == 0) g_ns_rx_stamps.empty_poll_us = ns_now_us());
 #if defined(LM_MESH_SPIKE)
   mesh_spike_tick();
@@ -3525,6 +3589,8 @@ void netstack_loop() {
           //   WIFI TXTRIES <n>    data TX attempts per frame (1-15, default 7)
           //   WIFI SCANMISS <n>  the next n sweeps hear nothing (0 clears): the HITL
           //                improv_fresh_join gate's "AP not seen by the first sweeps"
+          //   WIFI APOUT <s> [moved]  the AP "loses power" for s seconds (0 ends it): the
+          //                HITL ap_outage gate (D-646); moved = back on another channel
           // Anything else goes to the app's console hook (Wi-Fi policy: WIFI MODE …).
           const char *arg = pbuf + 5;
           uint32_t nowc = (uint32_t)millis();
@@ -3562,6 +3628,20 @@ void netstack_loop() {
             g_scan_blind = (uint32_t)strtoul(arg + 9, nullptr, 10);
             Serial.printf("[t=%lu] [wifi] console: the next %lu sweep(s) hear nothing\n",
                           (unsigned long)nowc, (unsigned long)g_scan_blind);
+          } else if (strncmp(arg, "APOUT ", 6) == 0) {
+            // HITL (ap_outage gate): simulate the AP losing power for <s> seconds
+            // (g_sim_out_until); "moved": it comes back on another channel.
+            uint32_t secs = (uint32_t)strtoul(arg + 6, nullptr, 10);
+            bool moved = strstr(arg + 6, "moved") != nullptr;
+            g_sim_out_until = secs ? (nowc + secs * 1000u) | 1u : 0;
+            g_sim_out_logged_end = secs == 0;
+            if (moved && secs) {
+              g_chan = (uint8_t)(g_chan <= 6 ? g_chan + 5 : g_chan - 5);
+              esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
+            }
+            Serial.printf("[t=%lu] [wifi] console: simulated AP outage for %lu s%s\n",
+                          (unsigned long)nowc, (unsigned long)secs,
+                          moved && secs ? " (the AP comes back on another channel)" : "");
           } else if (strcmp(arg, "GIVEUP") == 0) {
             st = AUTH;
             inited = false;
@@ -3785,9 +3865,9 @@ void netstack_loop() {
       // re-send, first jump the sequence counter out of any "already seen" window.
       if (resend) g_seq.jump();
       int d = build_disassoc(f);
-      ns_mac_send(f, d, 0);
+      mac_send(f, d, 0);
       d = build_deauth(f);
-      ns_mac_send(f, d, 0);
+      mac_send(f, d, 0);
       if (!deauthed) {
         Serial.printf("[t=%lu] deauth sent to clear any stale association for our MAC\n",
                       (unsigned long)now_ms);
@@ -3817,7 +3897,7 @@ void netstack_loop() {
                     OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
     }
     g_authw.on_auth_sent(now_ms);
-    t = millis(); int a = build_auth(f); ns_mac_send(f, a, 0);
+    t = millis(); int a = build_auth(f); mac_send(f, a, 0);
   }
 
   // Join watchdog: auth is re-sent every 200ms above, but the Association Request and the

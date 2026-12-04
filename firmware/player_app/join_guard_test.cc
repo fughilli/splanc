@@ -78,6 +78,49 @@ static void test_wrap_safe() {
   assert(w.give_up(t0 + lm_join::kGiveUpMs, false));
 }
 
+static void test_ap_watch_silence_is_link_loss() {
+  lm_join::ApWatch w;
+  uint32_t t = 1000, c = 7;
+  assert(!w.poll(t, true, c));  // arms on association
+  // Beacons keep arriving: never lost, however long.
+  for (int i = 0; i < 1000; i++) {
+    t += 100;
+    assert(!w.poll(t, true, ++c));
+  }
+  // The AP loses power: nothing for kApSilentMs - 1 is still fine...
+  uint32_t quiet = t;
+  assert(!w.poll(quiet + lm_join::kApSilentMs - 1, true, c));
+  assert(w.silent_ms(quiet + 5000) == 5000);
+  // ...then lost, exactly once.
+  assert(w.poll(quiet + lm_join::kApSilentMs, true, c));
+  assert(!w.poll(quiet + lm_join::kApSilentMs + 1, true, c));
+  assert(!w.poll(quiet + 3 * lm_join::kApSilentMs, true, c));
+}
+
+static void test_ap_watch_rests_while_not_associated() {
+  lm_join::ApWatch w;
+  // Joining / sweeping for minutes with no AP: never "lost" (there is no link to lose).
+  for (uint32_t t = 0; t < 600000; t += 1000) assert(!w.poll(t, false, 0));
+  assert(w.silent_ms(600000) == 0);
+  // A fresh association starts a fresh clock, even with an unchanged count.
+  assert(!w.poll(600000, true, 0));
+  assert(!w.poll(600000 + lm_join::kApSilentMs - 1, true, 0));
+  assert(w.poll(600000 + lm_join::kApSilentMs, true, 0));
+  // Re-association after the loss: armed again from then.
+  assert(!w.poll(700000, false, 0));
+  assert(!w.poll(700001, true, 0));
+  assert(!w.poll(700001 + lm_join::kApSilentMs - 1, true, 0));
+}
+
+static void test_ap_watch_wrap_safe() {
+  lm_join::ApWatch w;
+  uint32_t t0 = 0xFFFFF000u;
+  assert(!w.poll(t0, true, 0xFFFFFFFFu));
+  assert(!w.poll(t0 + 4000, true, 0u));  // the count wraps: still a change
+  assert(!w.poll(t0 + 4000 + lm_join::kApSilentMs - 1, true, 0u));
+  assert(w.poll(t0 + 4000 + lm_join::kApSilentMs, true, 0u));
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(argc, argv, "join_guard",
                       {
@@ -89,5 +132,8 @@ int main(int argc, char **argv) {
                           {"unanswered_auth_resends_every_period", test_unanswered_auth_resends_every_period},
                           {"gives_up_once_after_the_long_timeout", test_gives_up_once_after_the_long_timeout},
                           {"wrap_safe", test_wrap_safe},
+                          {"ap_watch_silence_is_link_loss", test_ap_watch_silence_is_link_loss},
+                          {"ap_watch_rests_while_not_associated", test_ap_watch_rests_while_not_associated},
+                          {"ap_watch_wrap_safe", test_ap_watch_wrap_safe},
                       });
 }

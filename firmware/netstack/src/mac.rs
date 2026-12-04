@@ -432,6 +432,18 @@ pub fn is_junk(frame: &[u8], own: &[u8; 6], bssid: &[u8; 6], keep_ap_beacons: bo
     !(from_ds && a2 == bssid)
 }
 
+/// Whether `frame` (RX vector stripped) was transmitted by our AP `bssid`: a management
+/// frame (its beacons, probe responses, deauths) or a data frame whose transmitter (A2)
+/// is the AP. The link-liveness watch counts these (beacons included, even when the shed
+/// frees them) to notice an AP that went away without a goodbye (powered off).
+pub fn from_bssid(frame: &[u8], bssid: &[u8; 6]) -> bool {
+    if frame.len() < 24 {
+        return false;
+    }
+    let ftype = (frame[0] >> 2) & 3;
+    (ftype == 0 || ftype == 2) && &frame[10..16] == bssid
+}
+
 /// Minimal 802.11 frame-control classification for dispatch.
 fn is_beacon(frame: &[u8]) -> bool {
     // FC byte 0: type(2 bits)=mgmt(0), subtype(4 bits)=beacon(8) -> 0x80.
@@ -497,6 +509,13 @@ mod tests {
         assert!(!is_junk(&hdr(0xc0, 0, BCAST, AP, AP), &OWN, &AP, true));
         // Action frames from anyone (the mesh), group or unicast.
         assert!(!is_junk(&hdr(0xd0, 0, BCAST, STA2, BCAST), &OWN, &AP, true));
+        // from_bssid: anything our AP transmitted (A2), management or data.
+        assert!(from_bssid(&hdr(0x80, 0, BCAST, AP, AP), &AP)); // its beacon
+        assert!(from_bssid(&hdr(0x08, 0x42, BCAST, AP, STA2), &AP)); // its group data
+        assert!(from_bssid(&hdr(0x88, 0x42, OWN, AP, STA2), &AP)); // data to us
+        assert!(!from_bssid(&hdr(0x80, 0, BCAST, STA2, STA2), &AP)); // another AP's beacon
+        assert!(!from_bssid(&hdr(0x88, 0x41, AP, OWN, AP), &AP)); // our own uplink
+        assert!(!from_bssid(&[0x80, 0, 0, 0], &AP)); // truncated
         assert!(!is_junk(&hdr(0xd0, 0, OWN, STA2, BCAST), &OWN, &AP, true));
     }
 

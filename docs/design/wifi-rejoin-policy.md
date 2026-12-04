@@ -167,6 +167,7 @@ transport (the same protocol arms), and the wired console:
 WIFI MODE <auto|fixed|manual|offline> [cap=S] [every=S] [decay=H] [sparse=S] [force]
 WIFI REJOIN        WIFI STATUS
 WIFI SCAN | DHCP | GIVEUP   (link diagnostics)
+WIFI APOUT <s> [moved]      (HITL: simulate the AP going away for s seconds)
 ```
 
 | Mode | Behaviour when the network is missing |
@@ -175,6 +176,39 @@ WIFI SCAN | DHCP | GIVEUP   (link diagnostics)
 | `fixed` | One sweep every `interval_s` (default 300). |
 | `manual` | Never scans or joins on its own. A rejoin command or a new provision opens a 2 min join window (the auto backoff inside it). A dropped link stays down until told. |
 | `offline` | The radio is off: never started at boot, no scans, no RF. Switching to offline at runtime goes silent at once (goodbye to the AP, no TX, MAC released to sleep); the radio is fully off from the next boot. The show plays; BLE and the console stay up. Credentials are kept. |
+
+### Losing the AP while joined (desk D-646)
+
+A router that loses power sends no deauth. Until D-646 the netstack left the joined
+state only when the AP deauthenticated it, so a board whose router was power-cycled
+stayed "joined" to an AP that was gone: it never swept, and if the router came back on
+another channel (common: many routers pick their channel at boot) it never heard it
+again. Unplugging the board fixed it, because the boot scan found the AP.
+
+Now the board watches its AP while joined. Every frame the AP sends counts, including
+its ~10 beacons a second, which the RX shed otherwise frees unread (`ns_mac_ap_shed_count`).
+After 15 s with nothing from the AP (`kApSilentMs`, join_guard.h `ApWatch`, about 150
+missed beacons in a row), the board drops the link the way a deauth does. It also forgets
+the scan match, so it does not authenticate to the AP blindly: it goes back to the
+background sweeps on the policy's schedule and joins only after a sweep sees the SSID
+again, on whatever channel the AP is now using. In `auto` (the default) the sweeps never
+stop: 5 s, 10, 20, 40, then every 60 s. So a board rejoins at most about a minute after its
+router is back, however long the router was off. No mode gives up on its own. Only
+`manual` and `offline`, both explicit choices, stay off the air.
+
+Crypto during a rejoin. The PMK (PBKDF2, about 1.8 s of CPU) is derived once per set of
+credentials and kept in RAM, so a rejoin never derives it again. The 4-way handshake's
+PTK and MICs are a handful of HMACs. DHCP has no crypto. All of this runs in the netstack
+loop below render, because a rejoin always tears the session down first, so
+`netstack_data_plane_active` is false. The TLS handshake of the client that reconnects
+afterwards runs below render inside the D-460 reserved slice (#700).
+
+HITL: `//pi/hitl/harness:ap_outage` simulates the outage on the DUT (console
+`WIFI APOUT <s> [moved]`: every frame from the AP is dropped and nothing is sent, so the
+rig's shared AP is untouched; `moved` = the AP comes back on another channel). It
+requires the loss to be detected, sweeps to continue for the whole outage, a lease within
+90 s of the AP's return, no reboot, a new wss client served afterwards, and frame timing
+at the steady level throughout.
 
 ### Decay is opt-in
 

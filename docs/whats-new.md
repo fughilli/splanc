@@ -3,6 +3,20 @@
 Notable changes, newest first. Each entry links the PRs and the doc that covers
 it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md).
 
+## December 2026
+
+### Fixtures come back on Wi-Fi after a router restart
+
+- **A fixture whose router was switched off now rejoins by itself once the router is
+  back**, without being unplugged. Before this fix it only noticed a lost network when
+  the router said goodbye, and a router that loses power can't. If the router came back
+  on a different channel, the fixture never found it. Now the fixture treats 15 s with
+  nothing from the router as a lost link and searches in the background. In the default
+  Wi-Fi rejoin mode (auto) it looks every 60 s for as long as the router is gone, so it
+  is back within about a minute of the router returning. The effect keeps playing
+  throughout. Firmware update needed. See
+  [wifi-rejoin-policy.md](design/wifi-rejoin-policy.md#losing-the-ap-while-joined-desk-d-646).
+
 ## November 2026
 
 ### MIDI: 14-bit controls, colours and vectors on knobs
