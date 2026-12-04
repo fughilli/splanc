@@ -31,6 +31,7 @@ rust_library(
         "src/server.rs",
         "src/session.rs",
         "src/spi_retry.rs",
+        "src/udp_control.rs",
         "src/wire.rs",
     ],
     # The cube layout the voxel cube runs (artnet_cube.rs tests read it).
@@ -44,6 +45,8 @@ rust_library(
         # effects layer (src/fx.rs) runs: the same crates the device links.
         "//firmware/fx_vm",
         "//firmware/keypoint",
+        # Native OSC (udp_control.rs, fx.rs): the firmware's parser + name->slot table.
+        "//firmware/osc",
         "//firmware/ota",
         "//firmware/player",
         "//firmware/store",
@@ -177,6 +180,25 @@ rust_test(
         "@player_crates//:tokio",
         "@player_crates//:tokio-rustls",
         "@player_crates//:tokio-tungstenite",
+    ],
+)
+
+# OSC on udp/9000 into the firmware effects engine over a real socket, with the
+# render loop running (udp_control.rs + firmware_fx.rs): four mat4 uniforms at
+# 40 Hz, every update applied within a period, the render rate kept. Own binary:
+# ffi.rs state is process-global.
+rust_test(
+    name = "host_udp_test",
+    srcs = ["tests/host_udp.rs"],
+    crate_root = "tests/host_udp.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":firmware_fx",
+        ":player_rs",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
     ],
 )
 
