@@ -22,6 +22,7 @@ import {
   AE_BIAS_MAX,
   AE_BIAS_MIN,
   SPOT_SNR_STARVED,
+  LED_BRIGHTNESS_MAX,
   AE_BIAS_STEP,
   DiffuseServo,
   EXPOSURE_FINE_STEP,
@@ -2418,8 +2419,13 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           if (aeStarvedTicks >= AE_STARVED_TICKS && qs.get("diffuseexp") !== "ae" && exposureTarget.manualExposureSupported?.() === true) {
             aeStarvedTicks = 0;
             pinDiffuseExposure(`AE bias at its floor, spot SNR ${spots.snr.toFixed(1)}`, DIFFUSE_EXPOSURE_FROM_AE);
-            // Brightness may have hunted under AE: the pinned camera is a new loop.
+            // Brightness may have hunted under AE: the pinned camera is a new loop,
+            // and it starts where a pinned capture does, at full LED brightness.
+            // Left to climb from the AE-dimmed level, the servo stops once SNR is
+            // in band (the Moto: LED 55%, SNR ~11, 59-68 LEDs in 240 s) well short
+            // of full brightness (SNR ~20, 123 LEDs).
             diffuseServo.resetHunt();
+            if ((params.brightness ?? 1) < LED_BRIGHTNESS_MAX) applyReconfigure({ brightness: LED_BRIGHTNESS_MAX });
           }
           // Settle stage only; afterwards brightness waits for a phase boundary.
           if (st.brightness !== undefined) applyReconfigure({ brightness: st.brightness });
