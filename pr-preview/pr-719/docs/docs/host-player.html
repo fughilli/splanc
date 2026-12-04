@@ -401,6 +401,15 @@ bazel-bin/pi/player_rs/player_host<span class="w"> </span>--output<span class="w
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--no-mdns</span></code></p></td>
 <td><p>Don’t advertise <code class="docutils literal notranslate"><span class="pre">_splanc._tcp</span></code> (firmware engine on macOS).</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--osc-port</span> <span class="pre">P</span></code></p></td>
+<td><p>OSC input to the active effect’s uniforms, as on the device. Default 9000; <code class="docutils literal notranslate"><span class="pre">0</span></code> turns it off. See <a class="reference internal" href="#udp-control-osc-and-the-console">UDP control</a>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--console-port</span> <span class="pre">P</span></code></p></td>
+<td><p>The log, to whoever last sent a datagram to this port (for 2 minutes). Default 9001; <code class="docutils literal notranslate"><span class="pre">0</span></code> turns it off.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--udp-bind</span> <span class="pre">IP</span></code></p></td>
+<td><p>The local address the OSC and console ports listen on. Default <code class="docutils literal notranslate"><span class="pre">0.0.0.0</span></code> (every interface).</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -552,7 +561,7 @@ offer them:</p>
 <li><p>Topology (<code class="docutils literal notranslate"><span class="pre">led.seg</span></code> / <code class="docutils literal notranslate"><span class="pre">led.s</span></code> / <code class="docutils literal notranslate"><span class="pre">led.branch</span></code> read as “none”).</p></li>
 <li><p>The stored-map dump back to the phone (<code class="docutils literal notranslate"><span class="pre">stored_map</span></code>).</p></li>
 <li><p>Per-fixture room poses (the room box is the map’s own box).</p></li>
-<li><p>Perf reports, the FX debugger and OSC.</p></li>
+<li><p>Perf reports and the FX debugger.</p></li>
 </ul>
 <p>Uniform values are not saved. After a restart the effect starts from its
 manifest defaults.</p>
@@ -597,6 +606,111 @@ macOS. Its TLS identity (key, certificate and device id) persists in
 restarts. Effects and the map are not persisted: the app or agent redeploys
 the effect after a restart. Every 5 s it logs the frame rate and the render
 and send times.</p>
+</section>
+<section id="udp-control-osc-and-the-console">
+<h2>UDP control: OSC and the console<a class="headerlink" href="#udp-control-osc-and-the-console" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">player_host</span></code> listens on the UDP ports the ESP32 player firmware listens on,
+with either engine (<code class="docutils literal notranslate"><span class="pre">pi/player_rs/src/udp_control.rs</span></code>):</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>bazel<span class="w"> </span>build<span class="w"> </span>-c<span class="w"> </span>opt<span class="w"> </span>//pi/player_rs:player_host
+bazel-bin/pi/player_rs/player_host<span class="w"> </span>--output<span class="w"> </span>artnet<span class="w"> </span>--artnet-layout<span class="w"> </span>pi/player_rs/artnet_cube.tsv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--artnet-bind<span class="w"> </span><span class="m">2</span>.0.99.189<span class="w"> </span>--fx-fps<span class="w"> </span><span class="m">83</span><span class="w"> </span>--osc-port<span class="w"> </span><span class="m">9000</span><span class="w"> </span>--console-port<span class="w"> </span><span class="m">9001</span>
+</pre></div>
+</div>
+<p>(<code class="docutils literal notranslate"><span class="pre">--osc-port</span> <span class="pre">9000</span> <span class="pre">--console-port</span> <span class="pre">9001</span></code> are the defaults; they are spelled out
+here.) If another process already has a port, the player logs it and runs on
+without that listener, as the firmware’s <code class="docutils literal notranslate"><span class="pre">osc_task</span></code> does. Run several players
+on one host with different ports.</p>
+<p><strong>OSC on udp/9000.</strong> The firmware’s native OSC input (FUG-121). Each datagram
+sets uniforms of the <strong>active effect</strong> as it arrives, so the next frame’s
+<code class="docutils literal notranslate"><span class="pre">update()</span></code> reads it:</p>
+<ul class="simple">
+<li><p>With <code class="docutils literal notranslate"><span class="pre">--engine</span> <span class="pre">firmware</span></code> the datagram goes to the device’s own
+<code class="docutils literal notranslate"><span class="pre">lm_osc_ingest</span></code> (ffi.rs) under the engine lock, which is what the device’s
+lwIP build does under <code class="docutils literal notranslate"><span class="pre">player_mutex</span></code>. It writes the visible deck (both decks
+when they hold the same effect). With <code class="docutils literal notranslate"><span class="pre">--engine</span> <span class="pre">host</span></code>, <code class="docutils literal notranslate"><span class="pre">fx.rs</span></code> runs the same
+parser and name table (<code class="docutils literal notranslate"><span class="pre">//firmware/osc</span></code>) against its one deck.</p></li>
+<li><p>The address is the uniform’s name: <code class="docutils literal notranslate"><span class="pre">/&lt;name&gt;</span></code> with k float args writes
+components <code class="docutils literal notranslate"><span class="pre">0..k</span></code>. A mat4 is 16 floats, column-major (<code class="docutils literal notranslate"><span class="pre">/p1g</span> <span class="pre">,ffffffffffffffff</span></code>),
+a vec4 4 (<code class="docutils literal notranslate"><span class="pre">/scode</span> <span class="pre">,ffff</span></code>), a float 1 (<code class="docutils literal notranslate"><span class="pre">/mode</span> <span class="pre">,f</span></code>). Parts work too:
+<code class="docutils literal notranslate"><span class="pre">/&lt;name&gt;/x|y|z|w</span></code> or <code class="docutils literal notranslate"><span class="pre">/&lt;name&gt;/&lt;i&gt;</span></code> writes from that component, and
+<code class="docutils literal notranslate"><span class="pre">/&lt;name&gt;/&lt;c&gt;/&lt;r&gt;</span></code> writes one matrix element. Integer args are taken as floats.
+An unknown name writes nothing. The full table is in
+<code class="docutils literal notranslate"><span class="pre">firmware/osc/src/lib.rs</span></code>.</p></li>
+<li><p>One message per datagram is the convention. A bundle is also accepted
+(its messages are applied in order), as on the device.</p></li>
+<li><p>An empty datagram, or one larger than 1472 bytes (one Ethernet MTU, the
+firmware’s <code class="docutils literal notranslate"><span class="pre">kOscRxCap</span></code>), is dropped.</p></li>
+<li><p>The last sender is remembered. OSC the player sends goes back to it from
+udp/9000, as on the device. No host component sends OSC today: the only
+firmware sender is the P4’s Vive tracker module (<code class="docutils literal notranslate"><span class="pre">/lh/pose</span></code>,
+<code class="docutils literal notranslate"><span class="pre">/lh/fixture_pose</span></code>), which needs the tracker wired to a P4.</p></li>
+<li><p>Every 5 s the firmware engine’s stats line adds
+<code class="docutils literal notranslate"><span class="pre">osc</span> <span class="pre">N</span> <span class="pre">datagrams</span> <span class="pre">M</span> <span class="pre">writes</span></code> for the window. M is lower than N when messages
+name no uniform of the active effect, or when no effect is active.</p></li>
+</ul>
+<p>The two applied paths on the device differ. The lwIP build applies each
+datagram on arrival (<code class="docutils literal notranslate"><span class="pre">lm_osc_ingest</span></code>), and the netstack build stashes it in a
+latest-value-per-address mailbox that the next frame drains (<code class="docutils literal notranslate"><span class="pre">lm_osc_post</span></code> and
+<code class="docutils literal notranslate"><span class="pre">lm_osc_drain</span></code>). The host does what the lwIP build does. A host has real
+sockets and threads, so it doesn’t need the mailbox, and the mailbox’s 12
+entries hold three mat4 updates (4 entries each) per frame, not four.</p>
+<p><code class="docutils literal notranslate"><span class="pre">//pi/player_rs:host_udp_test</span></code> sends the hand-tracking demo’s load over a real
+socket while the render loop runs at 83 fps: four mat4 uniforms at 40 Hz plus
+<code class="docutils literal notranslate"><span class="pre">/mode</span></code> and <code class="docutils literal notranslate"><span class="pre">/scode</span></code>. It checks that every update is applied once, within one
+40 Hz period of being sent (p99), that the effect ends with the last values
+sent, and that the render loop keeps its frame rate.</p>
+<p><strong>The console on udp/9001.</strong> Any datagram to the console port subscribes its
+sender (address and source port) to the player’s log for two minutes. Send
+another datagram to stay subscribed. Each log line goes to the subscriber as
+one plain-text datagram from udp/9001, as <code class="docutils literal notranslate"><span class="pre">netstack_log_send</span></code> does on the
+device. A later sender replaces the earlier one. To watch the log from another
+machine:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python3<span class="w"> </span>-c<span class="w"> </span><span class="s1">&#39;import socket,sys; s=socket.socket(2,2); s.sendto(b&quot;&quot;, (sys.argv[1], 9001))</span>
+<span class="s1">while True: print(s.recv(2048).decode(), end=&quot;&quot;)&#39;</span><span class="w"> </span>&lt;player-host-ip&gt;
+</pre></div>
+</div>
+<p><strong>What the firmware listens on, and what the host does with it:</strong></p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Firmware (UDP)</p></th>
+<th class="head"><p>On the host</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>OSC in, udp/9000 (all builds)</p></td>
+<td><p>Served (above).</p></td>
+</tr>
+<tr class="row-odd"><td><p>OSC out to the last sender, from udp/9000</p></td>
+<td><p>Served (<code class="docutils literal notranslate"><span class="pre">OscServer::send</span></code>). Nothing on a host sends OSC yet; the P4 tracker module is the only firmware sender.</p></td>
+</tr>
+<tr class="row-even"><td><p>Console, udp/9001 (netstack build, P4 via the C6)</p></td>
+<td><p>Served (above).</p></td>
+</tr>
+<tr class="row-odd"><td><p>Module-claimed OSC addresses (<code class="docutils literal notranslate"><span class="pre">/lh/...</span></code>, the P4 tracker)</p></td>
+<td><p>Not served. The tracker module drives a Vive tracker on the P4’s USB; a host has no module hooks. These addresses fall through to the uniforms and match nothing.</p></td>
+</tr>
+<tr class="row-even"><td><p>mDNS responder, udp/5353</p></td>
+<td><p>Not ported. macOS’s mDNSResponder owns udp/5353; the firmware engine registers <code class="docutils literal notranslate"><span class="pre">_splanc._tcp</span></code> through <code class="docutils literal notranslate"><span class="pre">dns-sd</span></code> instead (<code class="docutils literal notranslate"><span class="pre">--no-mdns</span></code> to skip).</p></td>
+</tr>
+<tr class="row-odd"><td><p>SNTP client replies (its own ephemeral port)</p></td>
+<td><p>Not ported. It is a client, not a listener; the host’s OS keeps its clock, and the wall clock is not driven on a host.</p></td>
+</tr>
+<tr class="row-even"><td><p>DHCP client, udp/68</p></td>
+<td><p>Not ported. The OS does it.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">/probe</span></code> budget-probe timestamps (<code class="docutils literal notranslate"><span class="pre">LM_CTRL_TRACE</span></code> builds)</p></td>
+<td><p>Not ported. HITL instrumentation of the netstack’s receive path; a <code class="docutils literal notranslate"><span class="pre">/probe</span></code> message is plain OSC here and sets nothing.</p></td>
+</tr>
+<tr class="row-even"><td><p>The C6 relay forwarding udp/9000 to the P4 (<code class="docutils literal notranslate"><span class="pre">relay_main.cpp</span></code>)</p></td>
+<td><p>Not applicable. The host is the player, not a front end.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The firmware’s other UDP traffic is outgoing (DDP and Art-Net to WLED boards in
+<code class="docutils literal notranslate"><span class="pre">//firmware/netout</span></code>, which the host’s own outputs cover). The mesh runs on
+802.11 frames, not UDP.</p>
 </section>
 <section id="virtual-led-wall-map-a-screen-from-the-phone-app">
 <h2>Virtual LED wall: map a screen from the phone app<a class="headerlink" href="#virtual-led-wall-map-a-screen-from-the-phone-app" title="Link to this heading">¶</a></h2>
@@ -657,6 +771,9 @@ frame is the one the player’s clock has due.</p>
 <li><p>Art-Net cube output: <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//pi/player_rs:artnet_cube_test</span></code> (byte-exact
 against the earlier sender, on packet lists and real UDP sockets). The
 firmware engine end to end: <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//pi/player_rs:firmware_fx_test</span></code>.</p></li>
+<li><p>OSC and the console: <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//pi/player_rs:host_udp_test</span></code> (the 40 Hz
+four-mat4 load into the firmware engine over UDP; above), plus the
+listener and host-engine OSC unit tests in <code class="docutils literal notranslate"><span class="pre">player_rs_test</span></code>.</p></li>
 <li><p>Unit tests: <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//pi/player_rs:player_rs_test</span></code>. These cover the DDP and
 Art-Net packet formats, output specs and pixel layout, and the effects layer
 end to end with a real compiled shader (map, chunked upload, uniforms,
@@ -772,6 +889,7 @@ at login.</p></li>
 </li>
 <li><a class="reference internal" href="#what-is-supported">What is supported</a></li>
 <li><a class="reference internal" href="#voxel-cubes-over-art-net-the-firmware-engine">Voxel cubes over Art-Net (the firmware engine)</a></li>
+<li><a class="reference internal" href="#udp-control-osc-and-the-console">UDP control: OSC and the console</a></li>
 <li><a class="reference internal" href="#virtual-led-wall-map-a-screen-from-the-phone-app">Virtual LED wall: map a screen from the phone app</a></li>
 <li><a class="reference internal" href="#testing">Testing</a></li>
 <li><a class="reference internal" href="#handoff-where-this-stands-2026-11-11">Handoff: where this stands (2026-11-11)</a></li>
