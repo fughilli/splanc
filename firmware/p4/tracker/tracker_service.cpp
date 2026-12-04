@@ -181,14 +181,14 @@ portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 TrackerPose g_pose = {};
 // How far behind the tracker task runs: a report's age when the kernel gets it.
 uint32_t g_lag_us = 0, g_lag_max_us = 0, g_depth_max = 0, g_skipped = 0;
-// While not tracking, a backlog beyond this many reports (~1 ms each) is stale: the oldest
-// are dropped down to kBacklogKeep, so a failed pose bootstrap (~0.6 s of CPU here) doesn't
-// leave the next one further behind. While tracking it is worked off instead: the backlog
-// after a successful bootstrap is the light the new track needs (0.6 s costs ~0.1 s to
-// catch up). Skipping it handed the fresh track a hole: it coasted across it and was lost
-// at once (Drifted), or the sweep timing lost its lock (Silence), every attempt; ~15 s
-// without a lock on PixieLamp2 (2026-11-13). Only a nearly full queue is cut then.
-constexpr UBaseType_t kBacklogMax = 48, kBacklogKeep = 8, kBacklogTrackingMax = 900;
+// A backlog is worked off, not skipped: it is the light a bootstrap that's out needs (the
+// kernel runs it through the track the bootstrap starts), and a hole in it is a fresh track
+// lost at once (NoLight: dark past lost_after_dark) with the sweep timing lost too (Silence).
+// Skipping down to 8 reports past 48 while not tracking did exactly that on PixieLamp2
+// (2026-12-02): every start died the moment it was made, at spots only just in view. It
+// dates from bootstraps inline on this task (~0.6 s each); they're on the worker now. Only
+// a nearly full queue is cut.
+constexpr UBaseType_t kBacklogMax = 900, kBacklogKeep = 8;
 // The profile, taken from lh_profile once a second on this task and summed here until
 // tracker_service_profile collects it.
 LhProfile g_profile = {};
@@ -251,6 +251,10 @@ void take_profile() {
 }
 
 int g_prio = 0, g_tracking_prio = 0;
+// An iteration of the task loop longer than this gives the core up for a tick after it:
+// above render, a long one back to back with the next (a backlog) starves render on this
+// core. Longer than kLongUs is reported on the console (the longest, every 5 s).
+constexpr int64_t kYieldUs = 4000, kLongUs = 50000;
 
 // Runs the kernel's slow solves (lh_job_run is pure: no tracker state), below the tracker
 // task on its core, so a report always preempts it.
@@ -277,7 +281,10 @@ void task(void*) {
   uint16_t vid = 0, pid = 0;
   bool high = false;
   bool open = false, configured = false;
+  int64_t long_max_us = 0, long_logged_us = 0;
+  uint32_t longs = 0;
   while (true) {
+    const int64_t iter_us = esp_timer_get_time();
     if (!open && tracker_usb_open(&vid, &pid)) {
       open = true;
       configured = false;
@@ -302,7 +309,7 @@ void task(void*) {
     // Wait for the first report, then take only what is queued (one arrives every ~1 ms),
     // at most a batch: publish between batches, or a backlog (after anything slow on this
     // task) is worked off with no pose out until the queue is empty.
-    if (uxQueueMessagesWaiting(g_reports) > (high ? kBacklogTrackingMax : kBacklogMax)) {
+    if (uxQueueMessagesWaiting(g_reports) > kBacklogMax) {
       uint32_t k = 0;
       while (uxQueueMessagesWaiting(g_reports) > kBacklogKeep && xQueueReceive(g_reports, &r, 0) == pdTRUE) k++;
       taskENTER_CRITICAL(&g_mux);
@@ -333,10 +340,13 @@ void task(void*) {
       LhStatus s;
       lh_status(&s);
       publish(s);
-      // Above render while tracking; back down as soon as it isn't (the next sweep may
-      // start a bootstrap).
-      if ((s.tracking != 0) != high) {
-        high = s.tracking != 0;
+      // Above render once the tracker is configured, tracking or not: the per-report work
+      // is tens of µs (bootstraps and calibrations are on the worker), and below render
+      // (10) and xmit (11), which can hold both cores at 125 fps, this task went without
+      // the CPU for over a second at a time before a lock (the USB queue full, reports
+      // dropped), so hard spots never locked (PixieLamp2, 2026-12-02).
+      if (configured != high) {
+        high = configured;
         vTaskPrioritySet(nullptr, high ? g_tracking_prio : g_prio);
       }
     }
@@ -346,6 +356,19 @@ void task(void*) {
       last_profile_us = now;
       take_profile();
     }
+    const int64_t took = esp_timer_get_time() - iter_us;
+    if (configured && took > kLongUs) {  // not the handshake's waits
+      longs++;
+      if (took > long_max_us) long_max_us = took;
+    }
+    if (longs && now - long_logged_us >= 5000000) {
+      printf("[tracker] %lu iterations over %lld ms, longest %lld ms\n", (unsigned long)longs, kLongUs / 1000,
+             long_max_us / 1000);
+      long_logged_us = now;
+      longs = 0;
+      long_max_us = 0;
+    }
+    if (took > kYieldUs) vTaskDelay(1);
   }
 }
 
