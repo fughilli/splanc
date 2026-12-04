@@ -54,6 +54,9 @@ class PhoneTarget(abc.ABC):
     #: the station's served app dir (web/dist + solver/), set by phone_e2e before
     #: launch, for targets that bundle the app instead of loading it over the LAN
     serve_root: str | None = None
+    # Extra app URL parameters (`stride=6&bitms=140`): the capture screen's lever
+    # overrides, so a HITL sweep can pin a lever without rebuilding the app.
+    app_query: str = ""
 
     @property
     def host_alias(self) -> str:
@@ -71,6 +74,8 @@ class PhoneTarget(abc.ABC):
         url = f"http://{alias}:{ports.http}/?driver=ws://{alias}:{ports.driver}/"
         if self.ble_mode == "real":
             url += "&ble=real"
+        if self.app_query:
+            url += "&" + self.app_query.lstrip("&?")
         return url
 
     def rewrite_device_ws(self, device_ws: str) -> str:

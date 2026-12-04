@@ -44,6 +44,14 @@ class AppUrlTests(unittest.TestCase):
         self.assertIn("http://10.0.2.2:8000/?driver=ws://10.0.2.2:9000/", t.app_url(PORTS))
         self.assertEqual(t.rewrite_device_ws("wss://127.0.0.1:8443/ws"), "wss://10.0.2.2:8443/ws")
 
+    def test_app_query_appends_lever_overrides(self) -> None:
+        t = BrowserTarget()
+        t.app_query = "?stride=8&strideplan=0"
+        self.assertEqual(
+            t.app_url(PORTS),
+            "http://127.0.0.1:8000/?driver=ws://127.0.0.1:9000/&stride=8&strideplan=0",
+        )
+
     def test_real_targets_request_real_ble(self) -> None:
         for t in (AndroidDeviceTarget(), IosDeviceTarget(udid="UDID")):
             self.assertEqual(t.ble_mode, "real")
