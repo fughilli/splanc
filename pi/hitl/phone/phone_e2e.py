@@ -135,7 +135,8 @@ async def run(args: argparse.Namespace, target) -> int:
             mock = await stack.enter_async_context(MockDeviceServer())
             args.device_ws = mock.url
             print(f"[phone] mock device at {mock.url}", flush=True)
-        base, _httpd = launcher.serve_dir(_serve_root())
+        target.serve_root = _serve_root()
+        base, _httpd = launcher.serve_dir(target.serve_root)
         http_port = int(base.rstrip("/").rsplit(":", 1)[1])
         ports = StationPorts(http=http_port, driver=port, device=_device_port(args.device_ws))
         # The target makes the station reachable from the phone's vantage point and
