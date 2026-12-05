@@ -93,6 +93,14 @@ rust_test(
     deps = [":fx_compiler"],
 )
 
+# Effects run indefinitely: the unbounded-`state` accumulator lint.
+rust_test(
+    name = "unbounded_state_test",
+    srcs = ["tests/unbounded_state.rs"],
+    edition = "2021",
+    deps = [":fx_compiler"],
+)
+
 # FUG-107 sensor drivers: export / poll() / i2c intrinsics, FLAG_DRIVER .fxb,
 # and the MPU-6050 driver program against a register-file bus.
 rust_test(
@@ -205,6 +213,18 @@ rust_test(
 
 # `shared state` (docs/design/fx-mesh-state-and-agents.md): the .fxb footer and the
 # VM's snapshot / restore of exactly the shared slots (a mesh rejoin).
+# Fixtures in step (align_time): the exact shared-dt phase and the seeded wrapped
+# clock the effect guide teaches instead of raw `time`, on the real VM.
+rust_test(
+    name = "synced_phase_test",
+    srcs = ["tests/synced_phase.rs"],
+    edition = "2021",
+    deps = [
+        ":fx_compiler",
+        "//firmware/fx_vm",
+    ],
+)
+
 rust_test(
     name = "shared_state_test",
     srcs = ["tests/shared_state.rs"],

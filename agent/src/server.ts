@@ -1396,7 +1396,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "Compile effect source with the compiler matching each selected player's firmware (one compile per distinct " +
         "firmware). Returns diagnostics, warnings, the uniform manifest and the bytecode size. Each warning has a " +
         "kind. kind \"correctness\": fix these, e.g. a rate uniform multiplying `time` inside a phase makes the " +
-        "effect jump when the slider moves (integrate it in update()). kind \"perf\" (msg \"warning: perf: …\"): " +
+        "effect jump when the slider moves (integrate it in update()), and a `state` update() only ever grows stalls " +
+        "after days of uptime (effects run indefinitely: wrap it, `x = fract(x + dt * rate)`). kind \"perf\" (msg \"warning: perf: …\"): " +
         "it runs, but slower than it should (e.g. a float literal in fixed maths) — fix them too. Touches nothing " +
         "on the device.",
       inputSchema: { source: z.string(), effect_id: z.string().optional(), players },
