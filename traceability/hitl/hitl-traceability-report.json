@@ -19,7 +19,7 @@
     "mitigations": 12,
     "mitigations_verified": 0,
     "test_cases": 43,
-    "gaps": 64
+    "gaps": 63
   },
   "levels": [
     {
@@ -1662,6 +1662,12 @@
     },
     {
       "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:fx_bench_netstack",
+      "message": "//pi/hitl/harness:fx_bench_netstack pi/hitl/harness/fx_bench_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:heavy_effect_reachability",
       "message": "//pi/hitl/harness:heavy_effect_reachability pi/hitl/harness/heavy_effect_reachability error and traces to no requirement",
       "route": "autonomous"
@@ -1698,20 +1704,8 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:stable_identity",
-      "message": "//pi/hitl/harness:stable_identity pi/hitl/harness/stable_identity error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:tls_churn_netstack",
-      "message": "//pi/hitl/harness:tls_churn_netstack pi/hitl/harness/tls_churn_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:upgrade_keeps_wifi",
-      "message": "//pi/hitl/harness:upgrade_keeps_wifi pi/hitl/harness/upgrade_keeps_wifi error and traces to no requirement",
+      "entity": "//pi/hitl/harness:video_latency_netstack",
+      "message": "//pi/hitl/harness:video_latency_netstack pi/hitl/harness/video_latency_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {
