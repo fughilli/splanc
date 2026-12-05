@@ -46,18 +46,18 @@ SCENARIOS = [
     # ...plus a known fixture that isn't on this network: what to do about it.
     Scenario(
         "connect-3-drawer-stale",
-        "#/maps",
+        "#/devices",
         search="?demo=device,discovered,stale",
-        steps=[*DEVICES, INACTIVE],
+        steps=[INACTIVE],
         root=".screen--devices-lib",
         expect=".device-stale",
     ),
     # Nothing connected: the library shows discovered and saved fixtures.
     Scenario(
         "connect-4-drawer-offline",
-        "#/maps",
+        "#/devices",
         search="?demo=discovered,stale",
-        steps=[*DEVICES, INACTIVE],
+        steps=[INACTIVE],
         root=".screen--devices-lib",
         expect=".device-stale",
     ),
