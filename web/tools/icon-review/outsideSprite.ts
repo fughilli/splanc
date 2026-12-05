@@ -1,6 +1,6 @@
 /** Screen marks whose sources are outside the shared IconName registry. */
 export const outsideSprite = [
-  ["Splanc identity and install", "Splash mark, favicon, install and stale-install prompt, iOS home icon, maskable and Apple touch variants. These are brand assets.", "web/src/ui/app/iconMark.ts · web/src/ui/app/pwa.ts · web/public/icons/ · web/ios-config/ · web/index.html"],
+  ["Splanc identity and install", "Splash mark, favicon, install and stale-install prompt, iOS home icon, maskable and Apple touch variants. These are brand assets.", "web/src/ui/app/splash.ts · web/src/ui/app/pwa.ts · web/public/icons/ · web/ios-config/ · web/index.html"],
   ["Sign-in provider marks", "Apple monochrome, Google four-color mark and browser-rendered Google sign-in button. These identify the providers.", "web/src/ui/screens/signinButtons.ts · web/src/ui/screens/creditsFlow.ts"],
   ["Connection illustrations", "Setup over Bluetooth, direct Bluetooth, network address, and flash over USB. These explain real hardware and cabling.", "web/src/ui/screens/connectPicker.ts · web/public/connect/ · tools/connect_diagrams/"],
   ["Connection and state indicators", "App-bar pill and device-row dots, Wi-Fi/bridge/mesh state colors, and stored status chips. Check or add a word where a dot is carrying state on its own.", "web/src/ui/kit/index.ts · web/src/ui/kit/tokens.css · web/src/ui/screens/deviceSheet.ts · web/src/ui/screens/meshSection.ts · web/src/ui/screens/bridgeLive.ts"],
