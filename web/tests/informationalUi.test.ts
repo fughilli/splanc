@@ -293,33 +293,42 @@ const splashSamples = Array.from({ length: 19 }, (_, i) => ({
   markup: `<path d="M0 0 H${i} V1 Z"/>`,
 }));
 
-test("the startup splash hands off to the app automatically and respects startup preferences [rr:PR-5]", (t) => {
+test("the startup splash hands off to the app automatically and respects startup preferences [rr:PR-5]", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.mock.method(performance, "now", () => 0);
   resetAppearance();
   const splash = () => body().querySelector(".splash");
+  const image = dom.document.createElement("img");
+  const createElement = dom.document.createElement.bind(dom.document);
+  let finishDecode!: () => void;
+  const imageReady = new Promise<void>((resolve) => { finishDecode = resolve; });
+  const decode = t.mock.fn(() => imageReady);
+  const fakeAnimate = image.animate.bind(image);
+  const animate = t.mock.fn((_frames: Keyframe[], _options: KeyframeAnimationOptions) => fakeAnimate());
+  Object.assign(image, { decode, animate });
+  t.mock.method(dom.document, "createElement", (tag: string) => tag === "img" ? image : createElement(tag));
 
   try {
-    maybeShowSplash(splashSamples);
+    const pending = maybeShowSplash(splashSamples);
+    assert.equal(decode.mock.callCount(), 1);
+    assert.equal(splash(), null, "the splash waits for the prepared image");
+    assert.equal(animate.mock.callCount(), 0);
+    finishDecode();
+    await pending;
     const overlay = splash()!;
-    assert.ok(overlay, "shown at launch");
+    assert.ok(overlay, "shown once the image is decoded");
     assert.equal(overlay.getAttribute("aria-hidden"), "true");
     const art = overlay.querySelector(".splash-art")!;
     assert.equal(art.querySelector(".splash-wordmark")!.textContent, "SPLANC");
-    const badge = art.querySelector(".splash-badge")!;
-    const drop = art.querySelector(".splash-drop")!;
-    const startX = Number(drop.getAttribute("cx"));
-    const startY = Number(drop.getAttribute("cy"));
-    assert.equal(badge.getAttribute("width"), null, "only the outlined drop is visible during entry");
-    dom.flushAnimationFrames(100);
-    assert.ok(Number(drop.getAttribute("cx")) < startX && Number(drop.getAttribute("cy")) > startY, "falls down and left");
-
-    dom.flushAnimationFrames(215);
-    assert.ok(Number(badge.getAttribute("width")) > 0, "the filled badge forms on impact");
-    assert.equal(art.querySelector(".splash-ink")!.innerHTML, splashSamples[8]!.markup, "the splash forms with the badge");
-    dom.flushAnimationFrames(400);
-    assert.equal(badge.getAttribute("width"), "62");
-    assert.equal(art.querySelector(".splash-ink")!.innerHTML, splashSamples[18]!.markup);
+    assert.equal(art.querySelector(".splash-frames"), image);
+    const sprite = decodeURIComponent(image.getAttribute("src")!.split(",")[1]!);
+    const samples = sprite.match(/<g>.*?<\/g>/g);
+    assert.deepEqual(samples, splashSamples.map(({ markup }) => `<g>${markup}</g>`));
+    assert.equal(animate.mock.callCount(), 1);
+    const [frames, timing] = animate.mock.calls[0]!.arguments;
+    const endTime = splashSamples.at(-1)!.time;
+    assert.deepEqual(frames.map(({ offset }) => offset), splashSamples.map(({ time }) => time / endTime));
+    assert.ok(frames.every(({ easing }) => easing === "steps(1, end)"));
+    assert.equal(timing.duration, endTime * 1000);
 
     t.mock.timers.tick(1300);
     assert.ok(overlay.classList.contains("splash--out"), "starts the exit without user action");
@@ -329,12 +338,13 @@ test("the startup splash hands off to the app automatically and respects startup
     assert.equal(splash(), null, "the overlay is removed after the backdrop fades");
 
     updateAppearance({ splash: false });
-    maybeShowSplash(splashSamples);
+    await maybeShowSplash(splashSamples);
     assert.equal(splash(), null, "switched off");
     updateAppearance({ splash: true });
     dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
-    maybeShowSplash(splashSamples);
+    await maybeShowSplash(splashSamples);
     assert.equal(splash(), null, "skipped for reduced motion");
+    assert.equal(decode.mock.callCount(), 1, "skipped launches never decode the artwork");
   } finally {
     splash()?.remove();
     dom.window.mediaMatcher = () => false;
@@ -342,33 +352,35 @@ test("the startup splash hands off to the app automatically and respects startup
   }
 });
 
-test("installed launches skip the web splash even when the saved setting is on [rr:PR-5]", () => {
+test("installed launches skip the web splash even when the saved setting is on [rr:PR-5]", async (t) => {
   resetAppearance();
   const savedSearch = location.search;
   const env = globalThis as { Capacitor?: { isNativePlatform(): boolean; getPlatform(): string } };
   const savedCapacitor = env.Capacitor;
-  const checkSkipped = (label: string): void => {
-    maybeShowSplash(splashSamples);
+  const createElement = t.mock.method(dom.document, "createElement");
+  const checkSkipped = async (label: string): Promise<void> => {
+    await maybeShowSplash(splashSamples);
     assert.equal(body().querySelector(".splash"), null, label);
+    assert.equal(createElement.mock.callCount(), 0, label);
   };
 
   try {
     for (const platform of ["ios", "android"]) {
       env.Capacitor = { isNativePlatform: () => true, getPlatform: () => platform };
-      checkSkipped(`Capacitor on ${platform}`);
+      await checkSkipped(`Capacitor on ${platform}`);
     }
     delete env.Capacitor;
 
     for (const mode of ["standalone", "minimal-ui", "fullscreen"]) {
       dom.window.mediaMatcher = (query) => query === `(display-mode: ${mode})`;
-      checkSkipped(`installed in ${mode} mode`);
+      await checkSkipped(`installed in ${mode} mode`);
     }
     dom.window.mediaMatcher = () => false;
 
     location.search = "?source=pwa";
-    checkSkipped("PWA launch URL even when the browser falls back to a tab");
+    await checkSkipped("PWA launch URL even when the browser falls back to a tab");
     location.search = "?source=twa";
-    checkSkipped("Play wrapper explicitly supplied its launch source");
+    await checkSkipped("Play wrapper explicitly supplied its launch source");
   } finally {
     body().querySelector(".splash")?.remove();
     if (savedCapacitor) env.Capacitor = savedCapacitor;
