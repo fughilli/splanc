@@ -60,7 +60,9 @@ export class UniformPanel {
        * the place to persist (LiveControl.commit) without waiting for idle. */
       onCommit?: (slot: number, value: number[]) => void;
     } = {},
-  ) {}
+  ) {
+    root.classList.add("uniform-panel");
+  }
 
   private label(name: string): string {
     return this.opts.label ? this.opts.label(name) : name;
@@ -197,15 +199,16 @@ export class UniformPanel {
       row.className = "upanel-row";
       const name = document.createElement("span");
       name.className = "upanel-name";
-      name.textContent = `${this.label(u.name)}.${COMPONENT[c] ?? c}`;
-      name.title = name.textContent;
+      const label = `${this.label(u.name)}.${COMPONENT[c] ?? c}`;
+      name.textContent = label;
+      name.title = label;
       const ctrl = document.createElement("span");
       ctrl.className = "upanel-ctrl";
       const value = document.createElement("span");
       value.className = "upanel-val";
       const r = ranges?.[c] ?? { min: ui.min, max: ui.max };
       movers.push(
-        this.sliderPair(ctrl, value, r.min, r.max, ui.step, () => s.value[c] ?? r.min, (v) => {
+        this.sliderPair(ctrl, value, label, r.min, r.max, ui.step, () => s.value[c] ?? r.min, (v) => {
           const next = s.value.slice();
           next[c] = v;
           this.set(i, clampUniformValue(u, next));
@@ -325,6 +328,7 @@ export class UniformPanel {
   private sliderPair(
     ctrl: HTMLElement,
     value: HTMLElement,
+    label: string,
     min: number,
     max: number,
     step: number,
@@ -335,6 +339,8 @@ export class UniformPanel {
     const cur = current();
     const el = document.createElement("input");
     el.type = "range";
+    el.className = "upanel-range";
+    el.setAttribute("aria-label", label);
     el.min = String(min);
     el.max = String(max);
     el.step = stepAttr(step);
@@ -343,13 +349,21 @@ export class UniformPanel {
     const num = document.createElement("input");
     num.type = "number";
     num.className = "upanel-num";
+    num.setAttribute("aria-label", `${label} value`);
     num.min = String(min);
     num.max = String(max);
     num.step = stepAttr(step);
     num.value = fmtNum(cur);
 
+    const syncTrack = (): void => {
+      const fraction = max > min ? (Number(el.value) - min) / (max - min) : 0;
+      el.style.setProperty("--upanel-progress", String(Math.max(0, Math.min(1, fraction))));
+    };
+    syncTrack();
+
     el.addEventListener("input", () => {
       const v = parseFloat(el.value);
+      syncTrack();
       num.value = fmtNum(v);
       onValue(v);
     });
@@ -363,6 +377,7 @@ export class UniformPanel {
       if (!Number.isFinite(v)) v = current();
       v = snapToStep(v, min, max, step);
       el.value = String(v);
+      syncTrack();
       num.value = fmtNum(v);
       onValue(v);
       onRelease?.();
@@ -380,6 +395,7 @@ export class UniformPanel {
     value.appendChild(num);
     return (n: number) => {
       el.value = String(n);
+      syncTrack();
       num.value = fmtNum(n);
     };
   }
@@ -483,6 +499,7 @@ export class UniformPanel {
     const move = this.sliderPair(
       ctrl,
       value,
+      this.label(s.uniform.name),
       ui.min,
       ui.max,
       ui.step,

@@ -41,15 +41,18 @@ export const STARTER_ORDER: readonly string[] = [
 ];
 
 const BLURBS: Record<string, string> = {
-  "builtin-rainbow-sweep": "A slow rainbow drifting through the lights",
-  "builtin-breathing-pulse": "One colour gently fading in and out",
-  "builtin-comet": "A bright comet racing along the strip",
-  "builtin-trails": "Sparks that leave fading trails",
-  "builtin-pulse": "Pulses travelling outward along the strip",
-  "builtin-agentic-pulse": "Little chasers wandering the strip",
-  "builtin-flood": "Colour flooding out from one point",
-  "builtin-texture-map": "A soft gradient image laid over the lights",
-  "builtin-color-test": "A test gradient for checking colour and order",
+  "builtin-rainbow-sweep": "Drifting rainbow",
+  "builtin-breathing-pulse": "A slow colour fade",
+  "builtin-comet": "Bright moving streak",
+  "builtin-trails": "Fading sparks",
+  "builtin-pulse": "Outward pulses",
+  "builtin-agentic-pulse": "Roaming sparks",
+  "builtin-flood": "A spreading wash",
+  "builtin-texture-map": "Soft colour gradient",
+  "builtin-color-test": "Colour and order",
+  "builtin-maxa-acid": "Edge pulses",
+  "builtin-tenere-acid": "Branch pulses",
+  "builtin-primitive-spatial": "Primitive Obsession",
 };
 
 /** Seeded showcase scenes (made for the sample maps; some carry builtin- ids),
@@ -85,7 +88,7 @@ export function effectSections<T extends EffectLike>(all: T[]): EffectSection<T>
   const out: EffectSection<T>[] = [
     { id: "mine", title: "Your effects", items: mine },
     { id: "starters", title: "Starters", items: starters },
-    { id: "examples", title: "Examples for the sample maps", items: examples },
+    { id: "examples", title: "Samples", items: examples },
   ];
   // A brand-new user has no effects of their own: Starters lead. Someone who
   // has made effects sees theirs first.

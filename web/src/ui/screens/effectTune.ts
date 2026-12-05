@@ -2,25 +2,28 @@
  * Tune sheet (docs/ux/oobe-review.md): tapping an effect on the Effects tab
  * plays it on the connected fixture and opens this sheet with its adjustments
  * (the effect's sliders and colours, with readable names). The code editor is
- * one step further in ("Open in editor"), not the first thing a tap shows.
+ * available from the "Open editor" action at the bottom of the sheet.
  *
  * Not connected: the sheet says so and offers "Connect a fixture" (the device
  * drawer). If a fixture connects while the sheet is open, the effect starts.
  */
 
-import { Button, Sheet } from "../kit";
+import { Button, IconButton, Sheet, SheetField, confirmDialog, toast } from "../kit";
 import { UniformPanel } from "../../effects/editor/uniform-panel";
 import { withDeviceLock } from "../../effects/devicePerf";
-import { friendlyUniformName, starterBlurb } from "../../effects/quickPlay";
+import { friendlyUniformName } from "../../effects/quickPlay";
 import { deviceEffects } from "../../store/deviceEffects";
 import { deviceStore } from "../../store/deviceStore";
 import { nowPlaying } from "../../store/nowPlaying";
-import type { StoredEffect } from "../../store/effectStore";
+import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import type { FxCompiled } from "../../fx/preview";
 import { appState } from "../app/state";
+import type { LedMapperClient } from "../../net/client";
 import { meshPeers } from "../../net/mesh";
 import { openDeviceSheet } from "./deviceSheet";
+import { openFolderPicker } from "./folders";
 import { installEffectsHomeStyles } from "./effectsHome.css";
+import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router } from "../app/router";
 
 // The effect compiler, wired by app/main.ts (the worker client is browser-only,
@@ -39,10 +42,11 @@ function fixtureName(): string {
   return appState.client?.welcome?.deviceName || deviceStore.active()?.label || "your fixture";
 }
 
-export function openEffectTune(router: Router, e: StoredEffect): void {
+export function openEffectTune(router: Router, e: StoredEffect, onChange: () => Promise<void>): void {
   installEffectsHomeStyles();
   let disposed = false;
   const sheet = Sheet(e.name, {
+    desktop: "details",
     onClose: () => {
       disposed = true;
       unsub();
@@ -50,21 +54,13 @@ export function openEffectTune(router: Router, e: StoredEffect): void {
   });
   sheet.body.classList.add("fxtune");
 
-  const blurb = starterBlurb(e.id);
-  if (blurb) {
-    const p = document.createElement("p");
-    p.className = "fxtune-blurb";
-    p.textContent = blurb;
-    sheet.body.append(p);
-  }
-
-  const status = document.createElement("div");
-  status.className = "fxtune-status";
-  status.setAttribute("role", "status");
+  sheet.subtitle.classList.add("sheet-status");
+  sheet.subtitle.setAttribute("role", "status");
   const statusDot = document.createElement("span");
-  statusDot.className = "fxtune-dot";
+  statusDot.className = "device-dot";
+  statusDot.setAttribute("aria-hidden", "true");
   const statusText = document.createElement("span");
-  status.append(statusDot, statusText);
+  sheet.subtitle.append(statusDot, statusText);
 
   // The one primary action slot (Connect / Try again), empty while playing.
   const actionSlot = document.createElement("div");
@@ -96,94 +92,174 @@ export function openEffectTune(router: Router, e: StoredEffect): void {
     },
   );
 
-  const editor = Button({
-    label: "Open in editor",
-    icon: "edit",
-    variant: "quiet",
+  let current = e;
+  const builtin = isBuiltinEffect(e.id);
+  sheet.actions.append(
+    IconButton("edit", {
+      title: "Rename effect",
+      onClick: () => openLibraryTextEditor("Rename effect", "Effect name", current.name, (name) =>
+        updateDetails(effectStore.rename(e.id, name || "Untitled effect")),
+      ),
+    }),
+    IconButton("copy", {
+      title: "Duplicate effect",
+      onClick: () => void effectStore.duplicate(e.id).then(async (copy) => {
+        if (!copy) return;
+        await onChange();
+        toast("Effect duplicated");
+      }).catch(() => toast("Couldn’t duplicate the effect", { error: true })),
+    }),
+    IconButton("trash", { title: "Delete effect", className: "k-sheet-danger", onClick: () => void remove() }),
+  );
+  const renderFields = (): void => {
+    sheet.fields.replaceChildren(SheetField({
+      label: "Folder",
+      icon: "folder",
+      value: current.folder ?? "",
+      emptyLabel: "Add folder",
+      onClick: () => void effectStore.folders().then((existing) => {
+        if (disposed) return;
+        openFolderPicker({
+          current: current.folder ?? "",
+          existing,
+          onPick: (folder) => void updateDetails(effectStore.setFolder(e.id, folder))
+            .catch(() => toast("Couldn’t move the effect", { error: true })),
+        });
+      }).catch(() => toast("Couldn’t load folders", { error: true })),
+    }));
+    if (!builtin) {
+      sheet.fields.append(SheetField({
+        label: "Tags",
+        icon: "tag",
+        value: current.tags.map((tag) => `#${tag}`).join(" "),
+        emptyLabel: "Add tags",
+        onClick: () => openLibraryTextEditor("Edit tags", "Tags (space-separated)", current.tags.join(" "), (tags) =>
+          updateDetails(effectStore.setTags(e.id, tags.split(/\s+/))),
+        ),
+      }));
+    }
+  };
+  async function updateDetails(save: Promise<void>): Promise<void> {
+    await save;
+    await onChange();
+    const saved = await effectStore.get(e.id);
+    if (!saved || disposed) return;
+    current = saved;
+    sheet.title.textContent = current.name;
+    renderFields();
+  }
+  renderFields();
+  async function remove(): Promise<void> {
+    const ok = await confirmDialog({
+      title: "Delete effect",
+      message: `Delete “${current.name}”? This cannot be undone.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await effectStore.delete(e.id);
+      deviceEffects.forgetEverywhere(e.id);
+      sheet.close();
+      await onChange();
+      toast("Effect deleted");
+    } catch {
+      toast("Couldn’t delete the effect", { error: true });
+    }
+  }
+
+  sheet.body.append(actionSlot, adjust);
+  sheet.footer.append(Button({
+    label: "Open editor",
+    icon: "code",
     block: true,
     onClick: () => {
       sheet.close();
       router.navigate(`/effects/edit/${e.id}`);
     },
-  });
-  const editorNote = document.createElement("p");
-  editorNote.className = "fxtune-note";
-  editorNote.textContent = "Change the code, preview it on a map, or ask AI to remix it.";
-  const footer = document.createElement("div");
-  footer.className = "fxtune-footer";
-  footer.append(editor, editorNote);
+  }));
 
-  sheet.body.append(status, actionSlot, adjust, footer);
-
-  const setStatus = (kind: "ok" | "busy" | "off" | "err", text: string): void => {
-    status.dataset["kind"] = kind;
+  const setStatus = (kind: "connected" | "connecting" | "offline" | "error", text: string): void => {
+    statusDot.dataset["state"] = kind;
     statusText.textContent = text;
   };
 
   let compiled: Promise<FxCompiled> | null = null;
   const compile = (): Promise<FxCompiled> => {
     compiled ??= compileFx
-      ? compileFx(e.source)
+      ? compileFx(e.source).catch((error: unknown) => {
+          compiled = null;
+          throw error;
+        })
       : Promise.resolve({ ok: false, bytecode: new Uint8Array(), uniforms: [], diagnostics: [] });
     return compiled;
   };
 
-  let played = false;
-  let playing = false;
+  type Playback = { client: LedMapperClient; pending: boolean };
+  let playback: Playback | undefined;
 
-  async function play(): Promise<void> {
-    const c = appState.client;
-    if (disposed || playing || !c?.isConnected) return;
-    playing = true;
+  async function play(attempt: Playback): Promise<void> {
+    const c = attempt.client;
+    const current = (): boolean => !disposed && playback === attempt && appState.client === c && c.isConnected;
+    if (!current() || attempt.pending) return;
+    attempt.pending = true;
     actionSlot.replaceChildren();
-    setStatus("busy", `Starting on ${fixtureName()}…`);
+    setStatus("connecting", `Starting on ${fixtureName()}…`);
     try {
       const r = await compile();
-      if (disposed) return;
+      if (!current()) return;
       if (!r.ok) {
-        setStatus("err", "This effect has an error. Open it in the editor to fix it.");
+        setStatus("error", "This effect has an error. Open it in the editor to fix it.");
         return;
       }
       panel.setManifest(r.uniforms);
-      await withDeviceLock(() => c.submitEffect(e.id, r.bytecode, true));
-      if (disposed) return;
-      const values = panel.values();
-      if (values.length > 0) c.setUniforms(values);
+      await withDeviceLock(async () => {
+        if (!current()) return;
+        await c.submitEffect(e.id, r.bytecode, true);
+        if (!current()) return;
+        const values = panel.values();
+        if (values.length > 0) c.setUniforms(values);
+      });
+      if (!current()) return;
       const devId = deviceStore.activeId();
       deviceEffects.markSent(devId, e.id);
       nowPlaying.set(devId, e.id);
-      played = true;
       adjust.hidden = false;
       // Whole-mesh control (mesh M6): every member switched with it.
       const peers = c.meshAll ? meshPeers(c.meshState).length : 0;
-      setStatus("ok", peers ? `Playing on ${fixtureName()} and ${peers} meshed fixture${peers === 1 ? "" : "s"}` : `Playing on ${fixtureName()}`);
+      setStatus("connected", peers ? `Playing on ${fixtureName()} + ${peers} fixture${peers === 1 ? "" : "s"}` : `Playing on ${fixtureName()}`);
     } catch (err) {
-      if (disposed) return;
-      setStatus("err", `Couldn't start it on ${fixtureName()}: ${msg(err)}`);
-      actionSlot.replaceChildren(Button({ label: "Try again", block: true, onClick: () => void play() }));
+      if (!current()) return;
+      setStatus("error", `Couldn't start it on ${fixtureName()}: ${msg(err)}`);
+      actionSlot.replaceChildren(Button({ label: "Try again", variant: "quiet", block: true, onClick: () => void play(attempt) }));
     } finally {
-      playing = false;
+      attempt.pending = false;
     }
   }
 
   function render(): void {
     if (disposed) return;
-    const connected = appState.client?.isConnected === true && appState.status.state === "connected";
-    if (connected) {
-      if (!played) void play();
+    const client = appState.client;
+    if (client?.isConnected && appState.status.state === "connected") {
+      if (playback?.client !== client) {
+        adjust.hidden = true;
+        playback = { client, pending: false };
+        void play(playback);
+      }
       return;
     }
-    played = false;
+    playback = undefined;
     adjust.hidden = true;
     if (appState.status.state === "connecting") {
-      setStatus("busy", `Connecting to ${fixtureName()}…`);
+      setStatus("connecting", `Connecting to ${fixtureName()}…`);
       actionSlot.replaceChildren();
       return;
     }
-    setStatus("off", "No fixture connected. Connect one to play this on your lights.");
+    setStatus("offline", "No fixture connected");
     actionSlot.replaceChildren(
       Button({
         label: "Connect a fixture",
+        variant: "quiet",
         block: true,
         onClick: () => {
           sheet.close();

@@ -7,7 +7,9 @@
 
 import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
+import { isImeComposing, wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
+import { WIDE_NAV_QUERY, mountDetails, sheetFocusTarget } from "./details";
 
 export { icon, installIconSprite, type IconName } from "./icons";
 
@@ -54,6 +56,24 @@ export function IconButton(
   b.appendChild(icon(name));
   if (opts.onClick) b.addEventListener("click", opts.onClick);
   return b;
+}
+
+/** Sliding selection behind a row of buttons in a positioned container. */
+export function TabHighlight(): { el: HTMLElement; position: (button: HTMLElement | null) => void } {
+  const el = document.createElement("span");
+  el.className = "tab-highlight";
+  el.setAttribute("aria-hidden", "true");
+  el.hidden = true;
+  return {
+    el,
+    position: (button) => {
+      const width = button?.offsetWidth;
+      if (!button || !width) return;
+      el.style.transform = `translateX(${button.offsetLeft}px)`;
+      el.style.width = `${width}px`;
+      el.hidden = false;
+    },
+  };
 }
 
 // -- ActionGrid --------------------------------------------------------------
@@ -139,9 +159,8 @@ export interface PasswordRevealHandle {
  * flips the input between `password` and `text` without touching its value,
  * and keeps focus + caret in the input (the press never takes focus). The
  * input is also told not to autocorrect / autocapitalize / spellcheck — which
- * matters once it shows cleartext on a phone keyboard — and to keep password
- * managers out (`autocomplete`: "new-password" for credentials the user types
- * for another device, "off" for API keys).
+ * matters once it shows cleartext on a phone keyboard. Autocomplete defaults
+ * to "off" for Wi-Fi credentials and API keys.
  */
 export function PasswordReveal(
   input: HTMLInputElement,
@@ -359,27 +378,113 @@ export function EmptyState(opts: {
 // -- Sheet (bottom sheet / modal) --------------------------------------------
 
 export interface SheetHandle {
+  title: HTMLHeadingElement;
+  subtitle: HTMLElement;
+  actions: HTMLElement;
+  fields: HTMLElement;
   body: HTMLElement;
+  footer: HTMLElement;
   close: () => void;
 }
 
-/** Open a bottom sheet. Returns a handle whose `body` you populate; the sheet
- * animates in immediately and closes on scrim tap / the ✕ button / handle. */
-export function Sheet(title: string, opts: { onClose?: () => void } = {}): SheetHandle {
-  const scrim = document.createElement("div");
-  scrim.className = "k-sheet-scrim";
+let sheetTitleId = 0;
+
+/** Present a sheet, or place contextual content in the desktop details column. */
+export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "details" } = {}): SheetHandle {
+  const host = opts.desktop === "details" && window.matchMedia(WIDE_NAV_QUERY).matches &&
+    !document.querySelector(".k-sheet-layer:not(.k-sheet-layer--closing)")
+    ? document.querySelector<HTMLElement>(".shell--desktop-nav .desktop-details-selection")
+    : null;
   const sheet = document.createElement("div");
-  sheet.className = "k-sheet";
+  sheet.className = host ? "desktop-detail-panel" : "k-sheet";
+  sheet.tabIndex = -1;
+  sheet.setAttribute("role", host ? "region" : "dialog");
+  if (!host) sheet.setAttribute("aria-modal", "true");
   const head = document.createElement("div");
   head.className = "k-sheet-head";
   const h = document.createElement("h2");
   h.textContent = title;
-  const x = IconButton("close", { title: "Close", onClick: () => close() });
-  head.append(h, x);
+  h.id = `k-sheet-title-${++sheetTitleId}`;
+  sheet.setAttribute("aria-labelledby", h.id);
+  const subtitle = document.createElement("div");
+  subtitle.className = "k-sheet-subtitle";
+  const controls = document.createElement("div");
+  controls.className = "k-sheet-controls";
+  const actions = document.createElement("div");
+  actions.className = "k-sheet-actions";
+  const fields = document.createElement("div");
+  fields.className = "k-sheet-fields";
+  let dismiss = () => close();
+  const x = IconButton("close", { title: "Close", onClick: () => dismiss() });
+  controls.append(actions, x);
+  head.append(h, controls, subtitle, fields);
   const body = document.createElement("div");
-  sheet.append(head, body);
-  document.body.append(scrim, sheet);
+  const footer = document.createElement("div");
+  footer.className = "k-sheet-footer";
+  sheet.append(head, body, footer);
+  if (host) {
+    dismiss = mountDetails(host, sheet, opts.onClose);
+    return { title: h, subtitle, actions, fields, body, footer, close: dismiss };
+  }
+
+  const layer = document.createElement("div");
+  layer.className = "k-sheet-layer";
+  const scrim = document.createElement("div");
+  scrim.className = "k-sheet-scrim";
+  layer.append(scrim, sheet);
+  const focusTarget = sheetFocusTarget();
+  document.body.append(layer);
+  sheet.focus({ preventScroll: true });
+
+  sheet.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || isImeComposing(event)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const controls = Array.from(sheet.querySelectorAll<HTMLElement>(
+      "button, input, select, textarea, a[href], summary, [tabindex], [contenteditable=true]",
+    )).filter((el) =>
+      el.tabIndex >= 0 && !el.matches(":disabled") &&
+      el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible",
+    );
+    const edge = event.shiftKey ? controls[0] : controls.at(-1);
+    if (edge && document.activeElement !== edge && !(event.shiftKey && document.activeElement === sheet)) return;
+    event.preventDefault();
+    (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+  });
+
+  // Docking only changes the available space. Reveal the focused control
+  // inside this sheet if that space actually clips it.
+  const revealField = (): void => {
+    const field = document.activeElement;
+    if (!layer.hasAttribute("data-ime-owner") || !field?.matches("input, textarea, [contenteditable]") ||
+        !body.contains(field) || sheet.scrollHeight <= sheet.clientHeight) return;
+    const fieldRect = field.getBoundingClientRect();
+    const top = head.getBoundingClientRect().bottom + 8;
+    const bottom = sheet.getBoundingClientRect().bottom - 8;
+    if (fieldRect.top < top) sheet.scrollTop += fieldRect.top - top;
+    else if (fieldRect.bottom > bottom) sheet.scrollTop += Math.min(fieldRect.bottom - bottom, fieldRect.top - top);
+  };
+  if (typeof CSS !== "undefined" && CSS.supports("-webkit-touch-callout", "none")) {
+    // Focus without scrolling before Safari's default pointer handling.
+    // The default handling still places the caret at the point the user tapped.
+    sheet.addEventListener("mousedown", (event) => {
+      const field = event.target;
+      if (event.button === 0 && field instanceof HTMLElement &&
+          field !== document.activeElement && wantsKeyboard(field)) {
+        field.focus({ preventScroll: true });
+      }
+    });
+  }
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(revealField);
+  observer?.observe(sheet);
+  sheet.addEventListener("focusin", () => requestAnimationFrame(revealField));
+
   requestAnimationFrame(() => {
+    if (closed) return;
     scrim.classList.add("k-sheet--in");
     sheet.classList.add("k-sheet--in");
   });
@@ -387,16 +492,80 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
   function close(): void {
     if (closed) return;
     closed = true;
+    const focused = document.activeElement;
+    const hadFocus = focused instanceof HTMLElement && sheet.contains(focused);
+    if (hadFocus) focused.blur();
+    layer.classList.add("k-sheet-layer--closing");
+    observer?.disconnect();
     opts.onClose?.();
     scrim.classList.remove("k-sheet--in");
     sheet.classList.remove("k-sheet--in");
     setTimeout(() => {
-      scrim.remove();
-      sheet.remove();
+      layer.remove();
+      if (hadFocus) {
+        // The parent sheet becomes focusable again after the closing layer is gone.
+        const deadline = performance.now() + 250;
+        const restore = (): void => {
+          if (document.activeElement !== document.body) return;
+          const previous = focusTarget();
+          if (!previous) return;
+          const visibility = getComputedStyle(previous).visibility;
+          if (visibility !== "hidden" && visibility !== "collapse") previous.focus({ preventScroll: true });
+          else if (performance.now() < deadline) requestAnimationFrame(restore);
+        };
+        requestAnimationFrame(restore);
+      }
     }, 320);
   }
   scrim.addEventListener("click", () => close());
-  return { body, close };
+  return { title: h, subtitle, actions, fields, body, footer, close };
+}
+
+/** An editable metadata value in a sheet header. */
+export function SheetField(opts: {
+  label: string;
+  value: string;
+  emptyLabel: string;
+  icon: IconName;
+  onClick: () => void;
+}): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "k-sheet-field";
+  const value = document.createElement("span");
+  value.textContent = opts.value || opts.emptyLabel;
+  const name = opts.value ? `${opts.label}: ${opts.value}` : opts.emptyLabel;
+  button.title = name;
+  button.setAttribute("aria-label", name);
+  button.setAttribute("aria-haspopup", "dialog");
+  button.classList.toggle("k-sheet-field--empty", !opts.value);
+  button.append(icon(opts.icon), value);
+  button.addEventListener("click", opts.onClick);
+  return button;
+}
+
+/** A sheet row for a secondary action or an editable value. */
+export function SheetRow(opts: {
+  label: string;
+  value?: string;
+  icon?: IconName;
+  onClick: () => void;
+}): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "k-sheet-row";
+  if (opts.icon) button.append(icon(opts.icon));
+  const label = document.createElement("span");
+  label.textContent = opts.label;
+  button.append(label);
+  if (opts.value !== undefined) {
+    const value = document.createElement("span");
+    value.className = "k-sheet-row-value";
+    value.textContent = opts.value;
+    button.append(value);
+  }
+  button.addEventListener("click", opts.onClick);
+  return button;
 }
 
 // -- Confirm dialog ----------------------------------------------------------
@@ -669,7 +838,7 @@ export function HelpTip(opts: {
     if (!el.contains(ev.target as Node)) dismiss();
   }
   function onKey(ev: KeyboardEvent): void {
-    if (ev.key === "Escape") {
+    if (!ev.defaultPrevented && ev.key === "Escape") {
       dismiss();
       btn.focus();
     }

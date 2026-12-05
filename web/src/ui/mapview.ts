@@ -54,6 +54,7 @@ export class MapView {
   private dpr = 1;
   private cssW = 0;
   private cssH = 0;
+  private resizePending = true;
   private resizeObs: ResizeObserver | null = null;
 
   // Ground-truth overlay: truth points are aligned to the solve via a
@@ -224,10 +225,10 @@ export class MapView {
   start(): void {
     this.stop();
     this.attach();
-    this.resizeToDisplay();
-    // Track the element's displayed size so the backing store always matches it
-    // (wide layouts, splitter drags, orientation changes, DPR shifts on zoom).
-    this.resizeObs = new ResizeObserver(() => this.resizeToDisplay());
+    this.resizePending = true;
+    this.resizeObs = new ResizeObserver(() => {
+      this.resizePending = true;
+    });
     this.resizeObs.observe(this.canvas);
     const loop = () => {
       this.raf = requestAnimationFrame(loop);
@@ -243,6 +244,9 @@ export class MapView {
         this.yaw += 0.005;
         if (this.resumeAfterMs > 0) this.settleHome();
       }
+      // Resizing clears the canvas. Reallocate immediately before drawing so
+      // the browser can keep presenting the previous image until this frame.
+      if (this.resizePending) this.resizeToDisplay();
       this.draw();
     };
     loop();
@@ -282,6 +286,7 @@ export class MapView {
   /** Match the canvas backing store to its CSS display size × devicePixelRatio.
    * Draw code works in CSS px (the context is scaled by dpr in `draw`). */
   private resizeToDisplay(): void {
+    this.resizePending = false;
     const c = this.canvas;
     const cssW = c.clientWidth;
     const cssH = c.clientHeight;

@@ -48,6 +48,30 @@ test("an installation with Maxa already seeded receives the other two scenes", a
   } finally { mock.restoreAll(); localStorage.clear(); }
 });
 
+test("refreshing a starter's source preserves its custom display name", async () => {
+  localStorage.clear();
+  const id = "builtin-rainbow-sweep";
+  const existing: StoredEffect = {
+    id,
+    name: "Stage rainbow",
+    nameCustomized: true,
+    source: "old source",
+    tags: [],
+    createdAt: "2024-01-01T00:00:00Z",
+    updatedAt: "2024-01-01T00:00:00Z",
+  };
+  const effects = new Map([[id, existing]]);
+  mock.method(effectStore, "get", async (id: string) => effects.get(id));
+  mock.method(effectStore, "createWithId", async (effect: StoredEffect) => { effects.set(effect.id, effect); });
+  try {
+    await seedBuiltinEffects();
+    const saved = effects.get(id)!;
+    assert.equal(saved.name, existing.name);
+    assert.equal(saved.nameCustomized, true);
+    assert.notEqual(saved.source, existing.source);
+  } finally { mock.restoreAll(); localStorage.clear(); }
+});
+
 test("existing installs get the canned scene once, and deletion stays respected", async () => {
   localStorage.clear();
   localStorage.setItem("ledmapper.seededEffects.v6", "1");

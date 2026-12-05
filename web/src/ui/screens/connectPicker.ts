@@ -79,6 +79,7 @@ export function openConnectPicker(onDone?: () => void): void {
   const stop = discovery.start();
   let unsub: () => void = () => {};
   const sheet = Sheet("Connect a fixture", {
+    desktop: "details",
     onClose: () => {
       unsub();
       stop();
@@ -208,6 +209,7 @@ export function FoundList(fresh: readonly FoundFixture[], onConnect?: () => void
       },
     });
     go.classList.add("device-act");
+    go.dataset["libraryKey"] = `found-device:${f.id}`;
     go.title = `Connect to ${f.name}`;
     row.append(dot, info, go);
     list.append(row);
@@ -219,7 +221,11 @@ export function FoundList(fresh: readonly FoundFixture[], onConnect?: () => void
 
 /** "Connect a fixture" (primary unless `quietConnect`) and "Flash a new device"
  * (secondary), each a full-width button on its own row. */
-export function ConnectActions(opts: { quietConnect?: boolean; onDone?: () => void } = {}): HTMLElement {
+export function ConnectActions(opts: {
+  quietConnect?: boolean;
+  onDone?: () => void;
+  beforeOpen?: () => void;
+} = {}): HTMLElement {
   installConnectStyles();
   const wrap = document.createElement("div");
   wrap.className = "connect-actions";
@@ -228,7 +234,10 @@ export function ConnectActions(opts: { quietConnect?: boolean; onDone?: () => vo
     icon: "plus",
     block: true,
     ...(opts.quietConnect ? { variant: "quiet" as const } : {}),
-    onClick: () => openConnectPicker(opts.onDone),
+    onClick: () => {
+      opts.beforeOpen?.();
+      openConnectPicker(opts.onDone);
+    },
   });
   connect.classList.add("connect-primary");
   connect.title = "Connect a fixture";
@@ -237,7 +246,10 @@ export function ConnectActions(opts: { quietConnect?: boolean; onDone?: () => vo
     icon: "chip",
     variant: "quiet",
     block: true,
-    onClick: () => openFlashEntry(),
+    onClick: () => {
+      opts.beforeOpen?.();
+      openFlashEntry();
+    },
   });
   flash.classList.add("connect-flash");
   flash.title = "Flash a new device";

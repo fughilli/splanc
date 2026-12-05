@@ -38,6 +38,7 @@ export function MidiScreen(_router: Router): Screen {
   el.append(head, sub);
 
   const body = document.createElement("div");
+  body.className = "midi-controls";
   el.appendChild(body);
 
   // -- live wiring --------------------------------------------------------

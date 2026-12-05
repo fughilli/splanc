@@ -13,7 +13,7 @@
  *  - A dev mesh (no admin key): the M5 status + switch, as before.
  */
 
-import { Button, Sheet, Switch, confirmDialog, icon, toast } from "../kit";
+import { Button, Sheet, Switch, confirmDialog, toast } from "../kit";
 import { isBridgeFirmware, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
 import { admitPending, ejectMember, ensureUnlocked, leaveMesh, revokeMembers, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
@@ -406,9 +406,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     const dot = h("span", row.synced ? "mesh-member-dot mesh-member-dot--ok" : "mesh-member-dot");
     const text = h("span", "mesh-row-text");
     text.append(h("span", "mesh-member-name", row.self ? `${row.name} (this one)` : row.name), h("span", "mesh-member-detail", row.detail));
-    const chev = h("span", "mesh-member-chev");
-    chev.append(icon("chevron"));
-    b.append(dot, text, chev);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.append(dot, text);
     b.addEventListener("click", () => openMemberSheet(row, m, rec));
     li.append(b);
     return li;

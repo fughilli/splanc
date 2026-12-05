@@ -1,6 +1,6 @@
 """Layout-guard scenarios: the connect flow (D-72) and its way forward (D-219).
 
-The welcome screen and the device drawer, connected and not, with fixtures
+The welcome screen and Devices library, connected and offline, with fixtures
 heard on the network and a known one that isn't (docs/ux/oobe-review.md,
 requests for #577). Everything runs on the app's `?demo=` seams (a fake
 connected "Living Room", `discovered` mDNS adverts, a `stale` known fixture),
@@ -11,12 +11,16 @@ from __future__ import annotations
 
 from layout_guard import Scenario
 
-# Open the device drawer from the Device tab.
-DRAWER = [
-    ("wait_for", ".tab[data-tab=device]", 15000),
-    ("click", ".tab[data-tab=device]"),
-    ("wait", 600),
+DEVICES = [
+    ("click", '.tab[data-tab=device]:visible, .desktop-rail a[href="#/devices"]:visible'),
+    ("wait_for", ".screen--devices-lib"),
 ]
+DEVICE_SUMMARY = [
+    *DEVICES,
+    ("click", '.device-library-card:has-text("Living Room")'),
+]
+DEVICE_DETAILS = [*DEVICE_SUMMARY, ("click", 'button:has-text("Open device details")')]
+INACTIVE = ("click", ".device-inactive .device-collapse-head")
 
 SCENARIOS = [
     # Fresh install, nothing connected: Connect a fixture leads.
@@ -29,32 +33,32 @@ SCENARIOS = [
         steps=[("wait_for", ".onboard-cta button", 15000)],
         expect=".onboard-cta .k-btn",
     ),
-    # The drawer: a connected fixture (Choose an effect), a known one at a new
+    # The library: a connected fixture, a known one at a new
     # address, and two new ones on the network.
     Scenario(
         "connect-2-drawer",
         "#/maps",
         search="?demo=device,discovered",
-        steps=DRAWER,
-        root=".k-sheet",
-        expect=".device-next",
+        steps=DEVICES,
+        root=".screen--devices-lib",
+        expect=".device-library-card",
     ),
     # ...plus a known fixture that isn't on this network: what to do about it.
     Scenario(
         "connect-3-drawer-stale",
-        "#/maps",
+        "#/devices",
         search="?demo=device,discovered,stale",
-        steps=DRAWER,
-        root=".k-sheet",
+        steps=[INACTIVE],
+        root=".screen--devices-lib",
         expect=".device-stale",
     ),
-    # Nothing connected: the drawer with only heard + stale fixtures.
+    # Nothing connected: the library shows discovered and saved fixtures.
     Scenario(
         "connect-4-drawer-offline",
-        "#/maps",
+        "#/devices",
         search="?demo=discovered,stale",
-        steps=DRAWER,
-        root=".k-sheet",
+        steps=[INACTIVE],
+        root=".screen--devices-lib",
         expect=".device-stale",
     ),
     # The picker itself.

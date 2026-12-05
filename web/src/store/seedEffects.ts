@@ -12,7 +12,7 @@
 import { effectStore, type StoredEffect } from "./effectStore";
 import { COLOR_TEST_ID, COLOR_TEST_NAME, COLOR_TEST_SOURCE } from "../color/colorTestEffect";
 import { SHOWCASE_SCENES } from "../demo/showcaseScenes";
-import { migrateSampleEffectNames } from "./sampleNames";
+import { migrateSampleEffectNames, SHORT_STARTER_NAMES } from "./sampleNames";
 
 // Bumped v5 -> v6 to seed the built-in "Color test" gradient (FUG-75).
 const SEED_FLAG = "ledmapper.seededEffects.v6";
@@ -67,7 +67,7 @@ vec3 shade(Led led) { return base * glow; }
   },
   {
     id: "builtin-comet",
-    name: "Comet along the run",
+    name: SHORT_STARTER_NAMES["builtin-comet"],
     tags: ["starter"],
     source: `uniform float speed : 0.0 .. 5.0 = 1.0;
 uniform float width : 0.02 .. 0.5 = 0.12;
@@ -131,7 +131,7 @@ vec3 shade(Led led) {
     // choice) — the native "agentic pulse". Uses the graph-query intrinsics
     // (seg_len / seg_node / node_deg / node_seg) over `state` agents.
     id: "builtin-agentic-pulse",
-    name: "Agentic chaser",
+    name: SHORT_STARTER_NAMES["builtin-agentic-pulse"],
     tags: ["starter", "topology"],
     source: `uniform float speed : 0.05 .. 2.0 = 0.5;
 uniform float glow : 0.01 .. 0.3 = 0.08;
@@ -297,15 +297,12 @@ export async function seedBuiltinEffects(): Promise<void> {
     if (localStorage.getItem(SEED_FLAG)) return;
     const now = new Date().toISOString();
     for (const s of STARTERS) {
-      // Builtins are immutable (the editor blocks edits), so on a version bump
-      // OVERWRITE them — this refreshes a starter's source for existing users
-      // (e.g. Flood/Agentic gaining flood_from) rather than leaving the old
-      // copy. A user's own duplicates have non-builtin ids and are untouched.
-      // createdAt is preserved so the library ordering doesn't churn.
+      // Refresh the preset's read-only source while preserving its display name
+      // if the user changed it and keeping its place in the library.
       const existing = await effectStore.get(s.id);
       const rec: StoredEffect = {
         id: s.id,
-        name: s.name,
+        ...(existing?.nameCustomized ? { name: existing.name, nameCustomized: true } : { name: s.name }),
         source: s.source,
         tags: s.tags,
         createdAt: existing?.createdAt ?? now,

@@ -491,46 +491,213 @@ a {
 }
 
 /* --- bottom sheet (§2.6) --------------------------------------------- */
+html:has(.k-sheet-layer),
+body:has(.k-sheet-layer) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.k-sheet-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 300;
+}
+.k-sheet-layer:has(~ .k-sheet-layer) {
+  visibility: hidden;
+}
+.k-sheet-layer[data-ime-owner] {
+  top: var(--ime-top);
+  bottom: var(--ime-bottom);
+}
+/* Apply a growing keyboard inset immediately to keep controls above it.
+   Once the keyboard clears, the sheet can ease into the space it released. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-ime]) .k-sheet-layer:not(.k-sheet-layer--closing) {
+    transition: bottom 160ms ease-out;
+  }
+}
 .k-sheet-scrim {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
   opacity: 0;
   transition: opacity var(--motion-sheet) var(--ease);
-  z-index: 300;
+  pointer-events: auto;
+  touch-action: none;
 }
-.k-sheet-scrim.k-sheet--in {
+.k-sheet-scrim.k-sheet--in,
+.k-sheet-layer:not(.k-sheet-layer--closing) ~ .k-sheet-layer--closing > .k-sheet-scrim {
   opacity: 1;
 }
 .k-sheet {
-  position: fixed;
+  position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  max-height: 85vh;
+  max-height: min(85vh, calc(100% - max(8px, env(safe-area-inset-top, 0px))));
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border-top-left-radius: var(--r-card);
   border-top-right-radius: var(--r-card);
   border-top: 1px solid var(--border);
-  padding: var(--sp-4);
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
+  padding: 0 var(--sp-4) calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
   transform: translateY(100%);
   transition: transform var(--motion-sheet) var(--ease);
-  z-index: 301;
+  pointer-events: auto;
+}
+.k-sheet:focus {
+  outline: none;
 }
 .k-sheet.k-sheet--in {
   transform: none;
 }
+.k-sheet-layer--closing > .k-sheet {
+  pointer-events: none;
+}
+.k-sheet-layer[data-ime-owner] > .k-sheet {
+  padding-bottom: var(--sp-4);
+}
+@media (width < 720px) {
+  /* Continue the panel behind translucent keyboard accessory controls. */
+  .k-sheet-layer[data-ime-owner]:not(.k-sheet-layer--closing)::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    height: var(--ime-bottom);
+    background: var(--surface);
+  }
+}
 .k-sheet-head {
-  display: flex;
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--sp-3);
+  column-gap: var(--sp-2);
+  margin-inline: calc(-1 * var(--sp-4));
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  background: var(--surface);
 }
 .k-sheet-head h2 {
   margin: 0;
   font-size: var(--f-title);
+  overflow-wrap: anywhere;
+}
+.k-sheet-subtitle {
+  grid-column: 1 / -1;
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.k-sheet-controls,
+.k-sheet-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+.k-sheet-actions .k-iconbtn {
+  width: 36px;
+}
+.k-sheet-actions .k-iconbtn svg {
+  width: 20px;
+  height: 20px;
+}
+.k-sheet-head .k-iconbtn {
+  flex-shrink: 0;
+}
+.k-sheet-danger:not(:disabled) {
+  color: var(--err);
+}
+.k-sheet-fields {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+.k-sheet-subtitle:empty,
+.k-sheet-actions:empty,
+.k-sheet-fields:empty,
+.k-sheet-actions .k-iconbtn[hidden] {
+  display: none;
+}
+.k-sheet-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--f-caption);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.k-sheet-field--empty {
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-dim);
+}
+.k-sheet-field:hover {
+  border-color: var(--text-dim);
+}
+.k-sheet-field svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+}
+.k-sheet-field span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-sheet-footer {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+}
+.k-sheet-footer:empty {
+  display: none;
+}
+.k-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.k-sheet-row:hover,
+.k-sheet-row:active {
+  background: var(--surface-2);
+}
+.k-sheet-row svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+.k-sheet-row-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: end;
 }
 
 /* -- Confirm dialog: centered modal + dimmed/blurred backdrop -- */
