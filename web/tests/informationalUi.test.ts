@@ -304,18 +304,24 @@ test("the startup splash hands off to the app automatically and respects startup
   const decode = t.mock.fn(() => imageReady);
   const fakeAnimate = image.animate.bind(image);
   const animate = t.mock.fn((_frames: Keyframe[], _options: KeyframeAnimationOptions) => fakeAnimate());
+  const loadTitleFrames = t.mock.fn(async () => splashSamples);
   Object.assign(image, { decode, animate });
   t.mock.method(dom.document, "createElement", (tag: string) => tag === "img" ? image : createElement(tag));
 
   try {
-    const pending = maybeShowSplash(splashSamples);
+    const pending = maybeShowSplash(loadTitleFrames);
+    const overlay = splash()!;
+    assert.ok(overlay, "the backdrop is mounted before the frame chunk resolves");
+    assert.equal(overlay.querySelector(".splash-art"), null);
+    assert.equal(decode.mock.callCount(), 0);
+    await Promise.resolve();
     assert.equal(decode.mock.callCount(), 1);
-    assert.equal(splash(), null, "the splash waits for the prepared image");
+    assert.equal(splash(), overlay, "the same backdrop covers the app during image decode");
+    assert.equal(overlay.querySelector(".splash-art"), null);
     assert.equal(animate.mock.callCount(), 0);
     finishDecode();
     await pending;
-    const overlay = splash()!;
-    assert.ok(overlay, "shown once the image is decoded");
+    assert.equal(splash(), overlay, "the artwork animates on the original backdrop");
     assert.equal(overlay.getAttribute("aria-hidden"), "true");
     const art = overlay.querySelector(".splash-art")!;
     assert.equal(art.querySelector(".splash-wordmark")!.textContent, "SPLANC");
@@ -338,18 +344,38 @@ test("the startup splash hands off to the app automatically and respects startup
     assert.equal(splash(), null, "the overlay is removed after the backdrop fades");
 
     updateAppearance({ splash: false });
-    await maybeShowSplash(splashSamples);
+    await maybeShowSplash(loadTitleFrames);
     assert.equal(splash(), null, "switched off");
     updateAppearance({ splash: true });
     dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
-    await maybeShowSplash(splashSamples);
+    await maybeShowSplash(loadTitleFrames);
     assert.equal(splash(), null, "skipped for reduced motion");
-    assert.equal(decode.mock.callCount(), 1, "skipped launches never decode the artwork");
+    assert.equal(loadTitleFrames.mock.callCount(), 1, "skipped launches never load the artwork");
   } finally {
     splash()?.remove();
     dom.window.mediaMatcher = () => false;
     resetAppearance();
   }
+});
+
+test("a missing or stalled splash chunk releases the startup backdrop", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  resetAppearance();
+  const splash = () => body().querySelector(".splash");
+
+  const missing = maybeShowSplash(async () => { throw new Error("missing chunk"); });
+  assert.ok(splash());
+  await missing;
+  assert.equal(splash(), null);
+
+  let finishLoading!: (frames: typeof splashSamples) => void;
+  const stalled = maybeShowSplash(() => new Promise((resolve) => { finishLoading = resolve; }));
+  assert.ok(splash());
+  t.mock.timers.tick(1500);
+  assert.equal(splash(), null);
+  finishLoading(splashSamples);
+  await stalled;
+  assert.equal(splash(), null, "late frames never re-cover the app");
 });
 
 test("installed launches skip the web splash even when the saved setting is on [rr:PR-5]", async (t) => {
@@ -358,10 +384,12 @@ test("installed launches skip the web splash even when the saved setting is on [
   const env = globalThis as { Capacitor?: { isNativePlatform(): boolean; getPlatform(): string } };
   const savedCapacitor = env.Capacitor;
   const createElement = t.mock.method(dom.document, "createElement");
+  const loadTitleFrames = t.mock.fn(async () => splashSamples);
   const checkSkipped = async (label: string): Promise<void> => {
-    await maybeShowSplash(splashSamples);
+    await maybeShowSplash(loadTitleFrames);
     assert.equal(body().querySelector(".splash"), null, label);
     assert.equal(createElement.mock.callCount(), 0, label);
+    assert.equal(loadTitleFrames.mock.callCount(), 0, label);
   };
 
   try {

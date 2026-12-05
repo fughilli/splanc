@@ -2,6 +2,7 @@ import { getAppearance, resolveAccent } from "../../store/appearance";
 import { usesPlatformLaunchScreen } from "./pwa";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const PREPARE_TIMEOUT_MS = 1500;
 const HOLD_MS = 1300;
 const ZOOM_MS = 140;
 const FADE_MS = 325;
@@ -21,7 +22,7 @@ interface SplashFrame {
   markup: string;
 }
 
-export function shouldShowSplash(): boolean {
+function shouldShowSplash(): boolean {
   return typeof document !== "undefined"
     && !usesPlatformLaunchScreen()
     && getAppearance().splash
@@ -80,20 +81,47 @@ function splashLayer(): SVGSVGElement {
   return layer;
 }
 
-/** Play the approved incoming drop and impact on the browser's animation timeline. */
-export async function maybeShowSplash(titleFrames: readonly SplashFrame[]): Promise<void> {
+/** Cover the app before loading the artwork, then play it on the same surface. */
+export async function maybeShowSplash(loadTitleFrames: () => Promise<readonly SplashFrame[]>): Promise<void> {
   if (!shouldShowSplash()) return;
-  const impact = titleFrames[IMPACT_FRAME];
-  const last = titleFrames.at(-1);
-  if (!impact || !last || impact === last) return;
-  const rows = Math.ceil(titleFrames.length / SPRITE_COLUMNS);
-  const image = await splashFrames(titleFrames, rows, impact.time, last.time).catch(() => undefined);
-  if (!image || !shouldShowSplash()) return;
-  const duration = last.time * 1000;
 
   const overlay = document.createElement("div");
   overlay.className = "splash";
   overlay.setAttribute("aria-hidden", "true");
+  document.body.append(overlay);
+
+  // Release the app if the optional frame chunk or image decode stalls.
+  const prepareTimeout = window.setTimeout(() => overlay.remove(), PREPARE_TIMEOUT_MS);
+  try {
+    const titleFrames = await loadTitleFrames();
+    if (!overlay.isConnected) return;
+    const impact = titleFrames[IMPACT_FRAME];
+    const last = titleFrames.at(-1);
+    if (!impact || !last || impact === last) {
+      overlay.remove();
+      return;
+    }
+    const rows = Math.ceil(titleFrames.length / SPRITE_COLUMNS);
+    const image = await splashFrames(titleFrames, rows, impact.time, last.time);
+    if (!overlay.isConnected || !shouldShowSplash()) {
+      overlay.remove();
+      return;
+    }
+    playSplash(overlay, image, titleFrames, rows, last.time);
+  } catch {
+    overlay.remove();
+  } finally {
+    window.clearTimeout(prepareTimeout);
+  }
+}
+
+function playSplash(
+  overlay: HTMLElement,
+  image: HTMLImageElement,
+  titleFrames: readonly SplashFrame[],
+  rows: number,
+  endTime: number,
+): void {
   overlay.style.setProperty("--splash-zoom-ms", `${ZOOM_MS}ms`);
   overlay.style.setProperty("--splash-fade-ms", `${FADE_MS}ms`);
 
@@ -114,7 +142,6 @@ export async function maybeShowSplash(titleFrames: readonly SplashFrame[]): Prom
 
   art.append(viewport, titleLayer);
   overlay.append(art);
-  document.body.append(overlay);
 
   // Move the prepared image between cells. Each step keeps the exact source
   // contour and timestamp without parsing or rebuilding SVG on animation ticks.
@@ -122,11 +149,11 @@ export async function maybeShowSplash(titleFrames: readonly SplashFrame[]): Prom
     const x = -(index % SPRITE_COLUMNS) * 100 / SPRITE_COLUMNS;
     const y = -Math.floor(index / SPRITE_COLUMNS) * 100 / rows;
     return {
-      offset: time / last.time,
+      offset: time / endTime,
       easing: "steps(1, end)",
       transform: `translate3d(${x}%, ${y}%, 0)`,
     };
-  }), { duration, fill: "both" });
+  }), { duration: endTime * 1000, fill: "both" });
 
   window.setTimeout(() => {
     overlay.classList.add("splash--out");
