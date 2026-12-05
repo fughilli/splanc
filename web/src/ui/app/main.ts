@@ -185,7 +185,7 @@ async function main(): Promise<void> {
       const screen = MapBrowserScreen(router);
       shell.setChrome({
         title: "Maps", view: "tab", activeTab: "maps", search: screen.search, add: screen.addAction,
-        details: { title: "Map library", el: screen.details },
+        details: { title: "Map library", el: screen.details, contentBeforeActions: true },
       });
       return screen;
     })
