@@ -72,7 +72,6 @@ import { installShakeToEnter } from "../acid/shake";
 import { shakeConfirmLine, SHAKE_CONFIRM_LINES } from "../acid/narrate";
 import { confirmDialog, toast } from "../kit";
 import { initAppearance } from "../../store/appearance";
-import { titleFrames } from "../../../../shared/brand/splash/frames.json";
 import { maybeShowSplash } from "./splash";
 import { maybeShowFirstRunHint } from "../guide/tour";
 import { initWhatsNew } from "../whatsnew/whatsNew";
@@ -97,7 +96,7 @@ async function main(): Promise<void> {
   const startedInPlay = isPlayHash(location.hash);
 
   // The startup splash plays over the shell as the app boots.
-  if (!startedInPlay) maybeShowSplash(titleFrames);
+  if (!startedInPlay) maybeShowSplash();
 
   installIconSprite();
 

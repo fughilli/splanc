@@ -451,8 +451,8 @@ body.is-locked {
 
 /* --- startup splash (src/ui/app/splash.ts) --- */
 .splash {
-  --splash-background: #0e0e12;
-  --splash-accent: #5b7cfa;
+  --splash-background: var(--bg);
+  --splash-accent: var(--accent);
   --splash-motion: cubic-bezier(0.333333, 0, 0.666667, 1);
   position: fixed;
   inset: 0;
@@ -486,10 +486,10 @@ body.is-locked {
   fill: #000;
 }
 .splash-wordmark {
-  fill: #e8e8ea;
+  fill: var(--text);
   font: 400 22px "Bangers", sans-serif;
   letter-spacing: 0.06em;
-  text-shadow: 1.1px 1.1px 0 #000;
+  text-shadow: 1.1px 1.1px 0 var(--splash-background);
   animation: splash-wordmark-in 300ms ease-out 325ms both;
 }
 .splash--out {
