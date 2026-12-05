@@ -22,10 +22,17 @@ interface SplashFrame {
 }
 
 /** Display the branded startup over the live app, using the approved title samples at impact. */
-export function maybeShowSplash(titleFrames: readonly SplashFrame[]): void {
+export function maybeShowSplash(titleFrames?: readonly SplashFrame[]): void {
   if (typeof document === "undefined") return;
   if (usesPlatformLaunchScreen() || !getAppearance().splash) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!titleFrames) {
+    void import("../../../../shared/brand/splash/frames.json").then(
+      ({ titleFrames: frames }) => maybeShowSplash(frames),
+      () => undefined, // The app stays usable if the optional animation fails to load.
+    );
+    return;
+  }
 
   const impactFrame = titleFrames[IMPACT_FRAME];
   const nextFrame = titleFrames[IMPACT_FRAME + 1];
