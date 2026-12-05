@@ -112,3 +112,16 @@ test("nowPlaying tracks per device and notifies on change only", () => {
   assert.equal(n, 2);
   off();
 });
+
+test("pausing a preview preserves fixture playback and clears on an effect change", () => {
+  nowPlaying.set("preview-device", "fx1");
+  nowPlaying.togglePreview("preview-device");
+  assert.equal(nowPlaying.isPreviewPaused("preview-device"), true);
+  assert.equal(nowPlaying.get("preview-device"), "fx1");
+  assert.equal(nowPlaying.isPreviewPaused("other-device"), false);
+  nowPlaying.set("preview-device", "fx1"); // polling the same effect preserves the pause
+  assert.equal(nowPlaying.isPreviewPaused("preview-device"), true);
+  nowPlaying.set("preview-device", "fx2");
+  assert.equal(nowPlaying.isPreviewPaused("preview-device"), false);
+  nowPlaying.set("preview-device", null);
+});

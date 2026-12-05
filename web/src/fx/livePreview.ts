@@ -21,6 +21,7 @@ export class LiveEffectPreview {
   constructor(
     private readonly preview: FxPreview,
     private readonly draw: (frame: number, steps: number) => void,
+    private readonly drawFps = DRAW_FPS,
   ) {}
 
   /**
@@ -64,7 +65,7 @@ export class LiveEffectPreview {
       if (this.lastDrawMs === 0) {
         this.lastDrawMs = now;
         this.step(1);
-      } else if (now - this.lastDrawMs >= 1000 / DRAW_FPS) {
+      } else if (now - this.lastDrawMs >= 1000 / this.drawFps) {
         // Advance the VM by however many 60 fps steps really elapsed (capped so a
         // background stall doesn't cause a huge catch-up burst), draw the last.
         const steps = Math.min(4, Math.max(1, Math.round(((now - this.lastDrawMs) / 1000) * PREVIEW_FPS)));

@@ -72,7 +72,29 @@ export class EffectThumbnailLoops {
   private preparingPoster = false;
   private raf = 0;
 
-  constructor(private readonly animate: boolean) {}
+  constructor(private animate: boolean) {
+    document.addEventListener("visibilitychange", this.onVisibility);
+  }
+
+  setAnimate(animate: boolean): void {
+    if (animate === this.animate) return;
+    this.animate = animate;
+    this.cache.clear();
+    this.cachedBytes = 0;
+    for (const tile of this.visible) {
+      this.stopRecording(tile);
+      delete tile.loop;
+      delete tile.playbackStart;
+    }
+    this.pump();
+  }
+
+  private onVisibility = (): void => {
+    if (document.hidden) {
+      for (const tile of this.visible) delete tile.playbackStart;
+    }
+    this.pump();
+  };
 
   observe(host: HTMLElement, id: string, source: string, scene?: EffectScene): void {
     const tile: Thumbnail = {
@@ -140,6 +162,10 @@ export class EffectThumbnailLoops {
   }
 
   private pump(): void {
+    if (document.hidden) {
+      this.syncClock();
+      return;
+    }
     for (const tile of this.visible) {
       if (this.recordings + this.preparing.size >= MAX_RECORDINGS || this.preparing.size >= MAX_PREPARATIONS) break;
       if (!tile.host.isConnected || tile.loop || tile.recording || tile.failed || this.preparing.has(tile)) continue;
@@ -162,11 +188,11 @@ export class EffectThumbnailLoops {
     try {
       const scene = tile.scene;
       const layout = scene ? await loadSceneLayout(scene.mapId) : undefined;
-      if (!this.visible.has(tile) || !tile.host.isConnected) return;
+      if (document.hidden || !this.visible.has(tile) || !tile.host.isConnected) return;
       const producer = await prepareEffectFrames(tile.source, {
         size: SIZE, showUnlit: true, preferStrip: true, layout, uniforms: scene?.uniforms,
       });
-      if (!this.visible.has(tile) || !tile.host.isConnected) {
+      if (document.hidden || !this.visible.has(tile) || !tile.host.isConnected) {
         producer?.preview.dispose();
         return;
       }
@@ -260,6 +286,7 @@ export class EffectThumbnailLoops {
 
   private tick = (now: number): void => {
     this.raf = 0;
+    if (document.hidden) return;
     const due: Array<{ tile: Thumbnail; recording: Recording }> = [];
     for (const tile of this.visible) {
       if (tile.recording) {
@@ -290,7 +317,8 @@ export class EffectThumbnailLoops {
   };
 
   private syncClock(): void {
-    const playing = this.recordings > 0 || [...this.visible].some((tile) => (tile.loop?.length ?? 0) > 1);
+    const playing = !document.hidden &&
+      (this.recordings > 0 || [...this.visible].some((tile) => (tile.loop?.length ?? 0) > 1));
     if (playing && !this.raf) this.raf = requestAnimationFrame(this.tick);
     if (!playing && this.raf) {
       cancelAnimationFrame(this.raf);
@@ -306,6 +334,7 @@ export class EffectThumbnailLoops {
   }
 
   dispose(): void {
+    document.removeEventListener("visibilitychange", this.onVisibility);
     this.reset();
     this.cache.clear();
     this.cachedBytes = 0;

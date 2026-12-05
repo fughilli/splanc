@@ -155,8 +155,8 @@ const CSS = `
 .fxhome-playback:focus-visible {
   outline-offset: -2px;
 }
-.fxhome-playback[aria-disabled="true"] {
-  cursor: wait;
+@media (prefers-reduced-motion: reduce) {
+  .fxhome-playback { display: none; }
 }
 .fxhome-playback svg {
   box-sizing: content-box;

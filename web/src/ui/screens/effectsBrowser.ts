@@ -8,7 +8,7 @@
  * details with its adjustments, editor, and library actions.
  */
 
-import { Button, Chip, EmptyState, icon, toast } from "../kit";
+import { Button, Chip, EmptyState, icon } from "../kit";
 import { sheetFocusTarget } from "../kit/details";
 import { effectStore, isBuiltinEffect, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
@@ -18,16 +18,15 @@ import { appState } from "../app/state";
 import { EffectThumbnailLoops } from "./effectThumbnailLoops";
 import { EffectFixturePreview, type FixtureLayout } from "./effectFixturePreview";
 import { appendGrouped } from "./folders";
-import { getAppearance } from "../../store/appearance";
+import { getAppearance, subscribeAppearance } from "../../store/appearance";
 import { effectSections, fixtureCard, starterBlurb, userTags } from "../../effects/quickPlay";
 import { nowPlaying } from "../../store/nowPlaying";
-import { compileEffectForPlayback, openEffectTune } from "./effectTune";
+import { openEffectTune } from "./effectTune";
 import { deviceMaps } from "./deviceMapCard";
 import { openDeviceSheet } from "./deviceSheet";
 import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
-import { withDeviceLock } from "../../effects/devicePerf";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
 import { inLoader } from "../../net/otaUpdate";
 import type { UniformValueFlat } from "../../net/proto";
@@ -35,6 +34,9 @@ import type { Router, Screen } from "../app/router";
 import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name";
+const PLAYBACK_POLL_MS = 2000;
+const PLAYBACK_TIMEOUT_MS = 1500;
+const NO_UNIFORMS: readonly UniformValueFlat[] = [];
 
 interface Playback {
   id: string;
@@ -48,10 +50,7 @@ interface Fixture {
   layout: FixtureLayout | null;
   loadingLayout: boolean;
   playback: Playback | null;
-  paused: Playback | null;
-  pending: string | null;
   reading: boolean;
-  revision: number;
 }
 
 interface EffectCard {
@@ -78,22 +77,22 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   card.append(preview.el, summary);
 
   const playingId = (): string | null => nowPlaying.get(fixture?.deviceId);
-  const selectedId = (): string | null => playingId() ?? fixture?.paused?.id ?? null;
+  const previewPaused = (): boolean => !!fixture && nowPlaying.isPreviewPaused(fixture.deviceId);
 
   function updatePreview(): void {
-    const id = selectedId();
-    const playback = playingId() ? fixture?.playback : fixture?.paused;
+    const id = playingId();
+    const playback = fixture?.playback;
     preview.update(
       id ? effectsById.get(id) ?? null : null,
       fixture?.layout ?? null,
-      !!playingId(),
-      playback && playback.id === id ? playback.uniforms : [],
+      !!id && !previewPaused(),
+      playback && playback.id === id ? playback.uniforms : NO_UNIFORMS,
       id ? cards.get(id)?.mirror ?? null : null,
     );
   }
 
   function renderCard(): void {
-    const id = selectedId();
+    const id = playingId();
     const effect = id ? effectsById.get(id) : undefined;
     const m = fixtureCard({
       state: appState.status.state,
@@ -117,7 +116,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       const current = document.createElement("h2");
       current.className = "fxhome-current";
       current.textContent = effect.name;
-      const status = playingId() ? "Playing" : "Paused";
+      const status = previewPaused() ? "Playing · Preview paused" : "Playing";
       body.textContent = fixture?.loadingLayout
         ? `${status} · Loading fixture layout…`
         : fixture?.layout ? status : `${status} · Sample preview`;
@@ -134,21 +133,19 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   function renderPlayback(): void {
     renderCard();
     const active = playingId();
-    const current = selectedId();
+    const mode = previewPaused() ? "play" : "pause";
     const onDevice = new Set(fixture ? deviceEffects.list(fixture.deviceId) : []);
     for (const [id, row] of cards) {
       const effect = effectsById.get(id);
       if (!effect) continue;
-      const mode = id === active ? "pause" : "play";
       row.badge.hidden = id === active || !onDevice.has(id);
       row.badge.title = `On ${fixture?.client.welcome?.deviceName || deviceStore.active()?.label || "device"}`;
       row.badge.setAttribute("aria-label", row.badge.title);
-      row.control.hidden = id !== current;
+      row.control.hidden = id !== active;
       if (row.control.hidden) continue;
-      row.control.setAttribute("aria-disabled", String(!!fixture?.pending));
       if (row.control.dataset["mode"] !== mode) {
         row.control.dataset["mode"] = mode;
-        row.control.setAttribute("aria-label", `${mode === "pause" ? "Pause" : "Play"} ${effect.name}`);
+        row.control.setAttribute("aria-label", `${mode === "pause" ? "Pause" : "Resume"} ${effect.name} preview`);
         row.control.replaceChildren(icon(mode));
       }
     }
@@ -156,19 +153,17 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   }
 
   async function readPlayback(target: Fixture): Promise<void> {
-    if (target.reading || target.pending || document.hidden) return;
+    if (target.reading || document.hidden) return;
     target.reading = true;
-    const revision = target.revision;
     const previousId = playingId();
     try {
-      const result = await target.client.getEffectUniforms().catch((err: unknown) => {
+      const result = await target.client.getEffectUniforms(undefined, 0, PLAYBACK_TIMEOUT_MS).catch((err: unknown) => {
         if (err instanceof ServerErrorReply && err.code === "no_effect") return null;
         throw err;
       });
-      if (fixture !== target || target.revision !== revision || playingId() !== previousId) return;
+      if (fixture !== target || playingId() !== previousId) return;
       const id = result?.effectId || null;
       target.playback = id ? { id, uniforms: result?.current ?? [] } : null;
-      if (id) target.paused = null;
       if (previousId !== id) nowPlaying.set(target.deviceId, id);
       else updatePreview();
     } catch {
@@ -176,6 +171,15 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     } finally {
       target.reading = false;
     }
+  }
+
+  function syncPolling(): void {
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+    const target = fixture;
+    if (!target || document.hidden) return;
+    void readPlayback(target);
+    pollTimer = setInterval(() => void readPlayback(target), PLAYBACK_POLL_MS);
   }
 
   async function loadLayout(target: Fixture): Promise<void> {
@@ -195,11 +199,11 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     const deviceId = deviceStore.activeId();
     const session = client?.welcome?.sessionId;
     if (!client?.isConnected || !deviceId || appState.status.state !== "connected" || inLoader(client.welcome)) {
-      fixture = null;
-      clearInterval(pollTimer);
-      pollTimer = undefined;
+      if (fixture) {
+        fixture = null;
+        syncPolling();
+      }
     } else if (fixture?.client !== client || fixture.deviceId !== deviceId || fixture.session !== session) {
-      clearInterval(pollTimer);
       const target: Fixture = {
         client,
         deviceId,
@@ -207,72 +211,23 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
         layout: null,
         loadingLayout: deviceSupportsStoredMap(client.welcome),
         playback: null,
-        paused: null,
-        pending: null,
         reading: false,
-        revision: 0,
       };
       fixture = target;
-      void readPlayback(target);
+      syncPolling();
       if (target.loadingLayout) void loadLayout(target);
-      pollTimer = setInterval(() => void readPlayback(target), 2000);
     }
     renderPlayback();
-  }
-
-  async function togglePlayback(e: StoredEffect): Promise<void> {
-    const target = fixture;
-    if (!target || target.pending || selectedId() !== e.id) return;
-    const { client, deviceId } = target;
-    const isCurrent = (): boolean => fixture === target && appState.client === client && client.isConnected;
-    const pausing = playingId() === e.id;
-    target.pending = e.id;
-    target.revision++;
-    renderPlayback();
-    try {
-      const compiled = pausing ? null : await compileEffectForPlayback(e.source);
-      if (compiled && !compiled.ok) throw new Error("Open it in the editor to fix the effect.");
-      await withDeviceLock(async () => {
-        if (!isCurrent()) return;
-        if (!compiled) {
-          if (playingId() !== e.id) return;
-          await client.setEffect("");
-          if (!isCurrent()) return;
-          target.paused = target.playback?.id === e.id ? target.playback : { id: e.id, uniforms: [] };
-          target.playback = null;
-          nowPlaying.set(deviceId, null);
-          return;
-        }
-        const uniforms = target.paused?.id === e.id ? target.paused.uniforms : [];
-        await client.submitEffect(e.id, compiled.bytecode, true);
-        if (!isCurrent()) return;
-        if (uniforms.length) client.setUniforms(uniforms);
-        target.paused = null;
-        target.playback = { id: e.id, uniforms };
-        deviceEffects.markSent(deviceId, e.id);
-        nowPlaying.set(deviceId, e.id);
-      });
-    } catch (err) {
-      if (isCurrent()) {
-        const why = err instanceof Error ? err.message : String(err);
-        toast(`Couldn't ${pausing ? "pause" : "play"} ${e.name}. ${why}`, { error: true });
-      }
-    } finally {
-      target.pending = null;
-      if (isCurrent()) {
-        renderPlayback();
-        void readPlayback(target);
-      }
-    }
   }
 
   let search = "";
   let activeTags: string[] = [];
   let sort: Sort = "updated";
 
-  const animateThumbnails = getAppearance().animateEffectThumbnails &&
-    !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  const tiles = new EffectThumbnailLoops(animateThumbnails);
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const animateThumbnails = (): boolean => getAppearance().animateEffectThumbnails && !reduceMotion?.matches;
+  const tiles = new EffectThumbnailLoops(animateThumbnails());
+  const syncThumbnailMotion = (): void => tiles.setAnimate(animateThumbnails());
 
   const toolbar = librarySearch<Sort>({
     label: "Search effects",
@@ -383,7 +338,9 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     control.className = "fxhome-playback";
     control.type = "button";
     control.hidden = true;
-    control.addEventListener("click", () => void togglePlayback(e));
+    control.addEventListener("click", () => {
+      if (fixture && playingId() === e.id) nowPlaying.togglePreview(fixture.deviceId);
+    });
     thumb.append(media, mirror);
     tiles.observe(media, e.id, e.source, e.scene);
 
@@ -435,6 +392,9 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     search: toolbar.el,
     addAction: { label: "New effect", run: () => void newEffect() },
     onMount: () => {
+      document.addEventListener("visibilitychange", syncPolling);
+      reduceMotion?.addEventListener("change", syncThumbnailMotion);
+      unsubs.push(subscribeAppearance(syncThumbnailMotion));
       unsubs.push(appState.subscribe(syncConnection));
       unsubs.push(deviceEffects.subscribe(renderPlayback));
       unsubs.push(nowPlaying.subscribe(renderPlayback));
@@ -444,8 +404,9 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     onUnmount: () => {
       refreshVersion++;
       fixture = null;
-      clearInterval(pollTimer);
-      pollTimer = undefined;
+      document.removeEventListener("visibilitychange", syncPolling);
+      reduceMotion?.removeEventListener("change", syncThumbnailMotion);
+      syncPolling();
       preview.dispose();
       toolbar.closeSort();
       tiles.dispose();

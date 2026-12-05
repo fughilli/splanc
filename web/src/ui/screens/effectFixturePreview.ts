@@ -17,13 +17,15 @@ export interface FixtureLayout {
   topology?: Topology | undefined;
 }
 
-const HIDDEN_STAGE_SIZE = 192;
+const MAX_STAGE_EDGE = 384;
+const MIRROR_SIZE = 96;
 
 /** One running VM supplies both the fixture stage and its matching card. */
 export class EffectFixturePreview {
   readonly el = document.createElement("div");
   private readonly canvas = document.createElement("canvas");
   private readonly hint = document.createElement("span");
+  private readonly reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   private readonly visible = new Set<Element>();
   private readonly observer = typeof IntersectionObserver === "undefined" ? null :
     new IntersectionObserver((entries) => {
@@ -32,12 +34,16 @@ export class EffectFixturePreview {
         if (isIntersecting) this.visible.add(target);
         else this.visible.delete(target);
       }
-      this.copyFrame();
+      if (this.hasFrame && entries.some(({ target, isIntersecting }) => target === this.el && isIntersecting)) {
+        this.redraw?.();
+      } else {
+        this.copyFrame();
+      }
       this.updateMotion();
     });
   private readonly resizeObserver = typeof ResizeObserver === "undefined" ? null :
     new ResizeObserver(() => {
-      if (this.hasFrame && this.el.clientWidth) this.redraw?.();
+      if (this.hasFrame && this.stageVisible()) this.redraw?.();
     });
   private effect: StoredEffect | null = null;
   private layout: FixtureLayout | null = null;
@@ -46,6 +52,7 @@ export class EffectFixturePreview {
   private mirror: HTMLCanvasElement | null = null;
   private uniforms: readonly UniformValueFlat[] = [];
   private version = 0;
+  private preparing = false;
   private playing = false;
   private hasFrame = false;
 
@@ -58,6 +65,8 @@ export class EffectFixturePreview {
     this.el.hidden = true;
     this.observer?.observe(this.el);
     this.resizeObserver?.observe(this.el);
+    document.addEventListener("visibilitychange", this.updateMotion);
+    this.reduceMotion?.addEventListener("change", this.updateMotion);
   }
 
   update(
@@ -79,15 +88,14 @@ export class EffectFixturePreview {
       this.mirror = mirror;
       if (mirror?.parentElement) this.observer?.observe(mirror.parentElement);
       this.copyFrame();
-      this.updateMotion();
     }
     const changed = effect?.id !== this.effect?.id || effect?.source !== this.effect?.source || layout !== this.layout;
-    const restarting = playing && !this.playing;
     const uniformsChanged = this.uniforms !== uniforms;
     this.playing = playing;
     this.uniforms = uniforms;
-    if (changed || restarting) {
-      const version = ++this.version;
+    if (changed) {
+      this.version++;
+      this.preparing = false;
       this.live?.dispose();
       this.live = null;
       this.redraw = null;
@@ -102,12 +110,11 @@ export class EffectFixturePreview {
         this.canvas.setAttribute("aria-label", layout ? "Fixture preview" : "Sample effect preview");
         this.hint.textContent = "Loading preview…";
         this.hint.hidden = false;
-        void this.prepare(effect, layout, version);
       }
-    } else if (this.live) {
-      if (uniformsChanged) this.applyUniforms(this.live);
-      this.updateMotion();
+    } else if (uniformsChanged && this.live) {
+      this.applyUniforms(this.live);
     }
+    this.updateMotion();
   }
 
   private paint = (): void => {
@@ -119,7 +126,7 @@ export class EffectFixturePreview {
 
   private copyFrame(): void {
     const mirror = this.mirror;
-    if (!this.hasFrame || !mirror?.parentElement) return;
+    if (document.hidden || !this.hasFrame || !mirror?.parentElement) return;
     if (this.observer && !this.visible.has(mirror.parentElement)) return;
     const ctx = mirror.getContext("2d");
     if (!ctx) return;
@@ -135,10 +142,26 @@ export class EffectFixturePreview {
     for (const { slot, value } of this.uniforms) live.setUniform(slot, value);
   }
 
-  private updateMotion(): void {
-    if (this.playing && (!this.observer || this.visible.size)) this.live?.play();
-    else this.live?.pause();
+  private stageVisible(): boolean {
+    return !document.hidden && (!this.observer || this.visible.has(this.el));
   }
+
+  private updateMotion = (): void => {
+    if (document.hidden || (this.observer && this.visible.size === 0)) {
+      this.live?.pause();
+      return;
+    }
+    if (this.effect && !this.preparing) {
+      this.preparing = true;
+      void this.prepare(this.effect, this.layout, this.version);
+    }
+    if (this.playing && !this.reduceMotion?.matches) {
+      this.live?.play();
+    } else {
+      this.live?.pause();
+      if (!this.hasFrame) this.live?.drawStill();
+    }
+  };
 
   private async prepare(effect: StoredEffect, layout: FixtureLayout | null, version: number): Promise<void> {
     try {
@@ -164,14 +187,17 @@ export class EffectFixturePreview {
       view.setOrbit(0.22, 0.18);
       // Keep dense maps legible in the desktop details rail at 1× pixel density.
       view.ledPointScale = Math.max(0.45, Math.min(1, Math.sqrt(450 / ledCount)));
-      view.showLedGlow = ledCount <= 1800;
       const preview = await FxPreview.create(compiled.bytecode);
       if (version !== this.version) {
         preview.dispose();
         return;
       }
       const redraw = (): void => {
-        view.renderFrame(this.el.clientWidth || HIDDEN_STAGE_SIZE, this.el.clientHeight || HIDDEN_STAGE_SIZE);
+        const stageVisible = this.stageVisible();
+        const width = stageVisible ? this.el.clientWidth || MIRROR_SIZE : MIRROR_SIZE;
+        const height = stageVisible ? this.el.clientHeight || MIRROR_SIZE : MIRROR_SIZE;
+        view.showLedGlow = stageVisible && ledCount <= 1024;
+        view.renderFrame(width, height, Math.min(1, MAX_STAGE_EDGE / Math.max(width, height)));
         this.paint();
       };
       const dt = 1 / PREVIEW_FPS;
@@ -179,7 +205,7 @@ export class EffectFixturePreview {
         for (let i = frame; i < frame + steps; i++) preview.tick(i * dt, dt, i, ledCount);
         view.setLedColors(preview.shadeAll(positions));
         redraw();
-      });
+      }, ledCount > 4096 ? 15 : ledCount > 1024 ? 20 : 30);
       this.live = live;
       this.redraw = redraw;
       preview.setTopology(deriveLedTopology(map, topology));
@@ -187,8 +213,7 @@ export class EffectFixturePreview {
         live.setUniform(slot, value);
       }
       this.applyUniforms(live);
-      if (this.playing) this.updateMotion();
-      else live.drawStill();
+      this.updateMotion();
     } catch {
       if (version !== this.version) return;
       this.live?.dispose();
@@ -203,5 +228,7 @@ export class EffectFixturePreview {
     this.observer?.disconnect();
     this.resizeObserver?.disconnect();
     this.visible.clear();
+    document.removeEventListener("visibilitychange", this.updateMotion);
+    this.reduceMotion?.removeEventListener("change", this.updateMotion);
   }
 }

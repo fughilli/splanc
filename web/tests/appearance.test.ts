@@ -45,9 +45,10 @@ test("default render settings match MapView's original constants", () => {
   });
 });
 
-test("thumbnail loops default on and honor the new animation setting", () => {
-  assert.equal(normalizeSettings({}).animateEffectThumbnails, true);
-  assert.equal(normalizeSettings({ renderFxPreviews: false }).animateEffectThumbnails, true);
+test("thumbnail loops are opt-in", () => {
+  assert.equal(normalizeSettings({}).animateEffectThumbnails, false);
+  assert.equal(normalizeSettings({ renderFxPreviews: false }).animateEffectThumbnails, false);
+  assert.equal(normalizeSettings({ animateEffectThumbnails: true }).animateEffectThumbnails, true);
   assert.equal(normalizeSettings({ animateEffectThumbnails: false }).animateEffectThumbnails, false);
 });
 

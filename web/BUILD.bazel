@@ -653,7 +653,6 @@ js_run_devserver(
         "vite.config.ts",
         "package.json",
         "tsconfig.json",
-        "public/fonts/bangers-latin-400.woff2",
         "public/icons/splash-mark.svg",
         # Stamped git build info, same as :dist. Synced into the run tree next to
         # vite.config.ts (chdir=web) so resolveBuildInfo() reads it directly —

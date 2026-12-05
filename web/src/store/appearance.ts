@@ -77,7 +77,7 @@ export const DEFAULTS: Readonly<AppearanceSettings> = {
   mono: "system",
   uiScale: 1,
   splash: true,
-  animateEffectThumbnails: true,
+  animateEffectThumbnails: false,
   ledSize: 1,
   viewBg: "",
   glow: 1,
@@ -189,7 +189,7 @@ export function normalizeSettings(raw: unknown): AppearanceSettings {
     uiScale: clampNum(o["uiScale"], 0.85, 1.4, DEFAULTS.uiScale),
     // Default on: only an explicit `false` disables the startup splash.
     splash: o["splash"] !== false,
-    animateEffectThumbnails: o["animateEffectThumbnails"] !== false,
+    animateEffectThumbnails: o["animateEffectThumbnails"] === true,
     ledSize: clampNum(o["ledSize"], 0.5, 2.5, DEFAULTS.ledSize),
     viewBg: typeof o["viewBg"] === "string" && (o["viewBg"] === "" || HEX_RE.test(o["viewBg"])) ? o["viewBg"] : DEFAULTS.viewBg,
     glow: clampNum(o["glow"], 0, 2, DEFAULTS.glow),

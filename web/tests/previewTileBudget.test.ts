@@ -22,7 +22,7 @@ import { stubModule } from "./moduleStubs";
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
 
-import { installFakeDom, asFake, type FakeDomHandle, type FakeElement } from "./fakeDom";
+import { installFakeDom, asFake, fire, type FakeDomHandle, type FakeElement } from "./fakeDom";
 
 const dom: FakeDomHandle = installFakeDom();
 
@@ -79,6 +79,7 @@ stubModule(/\/fx_vm_wasm_pkg\.js$/, { __esModule: true, default: async () => und
 
 import { EffectPreviewTiles } from "../src/ui/screens/effectPreviewTiles";
 import { EffectThumbnailLoops } from "../src/ui/screens/effectThumbnailLoops";
+import { EffectFixturePreview } from "../src/ui/screens/effectFixturePreview";
 import { LiveEffectPreview } from "../src/fx/livePreview";
 import { previewCache } from "../src/store/previewCache";
 
@@ -251,6 +252,61 @@ test("still thumbnails paint their effect and release the VM without scheduling 
   assert.equal(vm.created, 1);
   assert.equal(vm.freed, 1);
   assert.equal(dom.pendingAnimationFrames, 0);
+});
+
+test("the fixture preview keeps one VM and only animates while visible and playing", async () => {
+  const preview = new EffectFixturePreview();
+  controllers.push(preview);
+  document.body.append(preview.el);
+  const effect = { id: "fx", name: "Example", source: SRC(0), tags: [], createdAt: "", updatedAt: "" };
+  const update = (playing: boolean) => preview.update(effect, null, playing, [], null);
+  update(true);
+  await settle();
+  assert.equal(vm.created, 0, "off-screen fixtures do not compile");
+
+  dom.intersect(asFake(preview.el), true);
+  await settle();
+  assert.equal(vm.created, 1);
+  dom.flushAnimationFrames(1000);
+  const instance = vm.instances[0]!;
+  assert.ok(instance.ticks > 0);
+
+  update(false);
+  assert.equal(dom.pendingAnimationFrames, 0);
+  update(true);
+  assert.equal(vm.created, 1, "resume uses the paused VM");
+
+  dom.document.hidden = true;
+  try {
+    fire(document, "visibilitychange");
+    const ticks = instance.ticks;
+    dom.flushAnimationFrames(2000);
+    assert.equal(instance.ticks, ticks);
+  } finally {
+    dom.document.hidden = false;
+    fire(document, "visibilitychange");
+  }
+  dom.flushAnimationFrames(3000);
+  dom.intersect(asFake(preview.el), false);
+  assert.equal(dom.pendingAnimationFrames, 0);
+});
+
+test("the fixture preview paints a still under reduced motion", async () => {
+  const mediaMatcher = dom.window.mediaMatcher;
+  dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
+  try {
+    const preview = new EffectFixturePreview();
+    controllers.push(preview);
+    document.body.append(preview.el);
+    preview.update({ id: "fx", name: "Example", source: SRC(0), tags: [], createdAt: "", updatedAt: "" }, null, true, [], null);
+    dom.intersect(asFake(preview.el), true);
+    await settle();
+    const canvas = asFake(preview.el).querySelector("canvas")!;
+    assert.equal(canvas.hidden, false);
+    assert.equal(dom.pendingAnimationFrames, 0);
+  } finally {
+    dom.window.mediaMatcher = mediaMatcher;
+  }
 });
 
 test("library loops find a recurring cycle beyond two seconds and reuse its pixels after a list rebuild", async () => {
