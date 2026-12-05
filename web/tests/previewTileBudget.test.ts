@@ -95,7 +95,7 @@ let cachedClips = new Map<string, Blob>();
 const realRevoke = URL.revokeObjectURL;
 let revoked: string[] = [];
 
-let controllers: Array<EffectPreviewTiles | EffectThumbnailLoops> = [];
+let controllers: Array<{ dispose(): void }> = [];
 function tilesController(): EffectPreviewTiles {
   const t = new EffectPreviewTiles();
   controllers.push(t);
