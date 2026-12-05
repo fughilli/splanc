@@ -87,6 +87,8 @@ write_source_files(
 
 SRCS = glob(["src/**/*.ts"])
 
+SPLASH_FRAMES = "//shared/brand/splash:app_frames"
+
 # The protocol client + effects-preview modules the MCP bridge (//agent) bundles
 # by relative import, so it speaks /ws through the same code as the app rather
 # than a copy. Keep this the closure of what agent/src imports from web/src.
@@ -214,7 +216,7 @@ ts_project(
     no_emit = True,
     resolve_json_module = True,
     tsconfig = ":tsconfig",
-    deps = TYPE_DEPS + [":node_modules/vite"],
+    deps = TYPE_DEPS + [SPLASH_FRAMES, ":node_modules/vite"],
 )
 
 # Unit-test build: src + tests compiled to CommonJS that Node runs directly
@@ -510,6 +512,7 @@ genrule(
 vite_bin.vite(
     name = "dist",
     srcs = SRCS + CSS + glob(["public/**"]) + [
+        SPLASH_FRAMES,
         "effects.html",
         "index.html",
         "scene.html",
@@ -641,7 +644,9 @@ js_run_devserver(
     args = ["dev"],
     chdir = package_name(),
     data = SRCS + CSS + [
+        SPLASH_FRAMES,
         "index.html",
+        "public/fonts/bangers-latin-400.woff2",
         "wall.html",
         "effects.html",
         "scene.html",

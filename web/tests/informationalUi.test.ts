@@ -287,44 +287,134 @@ test("skipping the tutorial removes its whole overlay and remembers the choice [
 
 // -- startup splash --------------------------------------------------------------------
 
-/** The fake DOM has no HTML parser: hand the splash its logo as one parsed <svg>. */
-function withTemplateParsing<T>(fn: () => T): T {
-  const d = dom.document;
-  const realCreate = d.createElement.bind(d);
-  d.createElement = (tag: string) => {
-    const el = realCreate(tag);
-    if (tag === "template") {
-      const frag = d.createDocumentFragment();
-      frag.appendChild(d.createElementNS("http://www.w3.org/2000/svg", "svg"));
-      Object.defineProperty(el, "content", { value: frag });
-    }
-    return el;
-  };
-  try {
-    return fn();
-  } finally {
-    Reflect.deleteProperty(d, "createElement");
-  }
-}
+// Short vector fixtures. The app entry supplies the approved shared samples.
+const splashSamples = Array.from({ length: 19 }, (_, i) => ({
+  time: (i * 1001) / 60_000,
+  markup: `<path d="M0 0 H${i} V1 Z"/>`,
+}));
 
-test("the startup splash fades out on its own and can be switched off [rr:PR-5]", () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
+test("the startup splash hands off to the app automatically and respects startup preferences [rr:PR-5]", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   resetAppearance();
-  const splash = (): FakeElement | null => body().querySelector(".splash");
+  const splash = () => body().querySelector(".splash");
+  const image = dom.document.createElement("img");
+  const createElement = dom.document.createElement.bind(dom.document);
+  let finishDecode!: () => void;
+  const imageReady = new Promise<void>((resolve) => { finishDecode = resolve; });
+  const decode = t.mock.fn(() => imageReady);
+  const fakeAnimate = image.animate.bind(image);
+  const animate = t.mock.fn((_frames: Keyframe[], _options: KeyframeAnimationOptions) => fakeAnimate());
+  const loadTitleFrames = t.mock.fn(async () => splashSamples);
+  Object.assign(image, { decode, animate });
+  t.mock.method(dom.document, "createElement", (tag: string) => tag === "img" ? image : createElement(tag));
+
   try {
-    withTemplateParsing(() => maybeShowSplash());
-    assert.ok(splash(), "shown at launch");
-    assert.equal(splash()!.getAttribute("role"), "presentation");
-    mock.timers.tick(1400);
-    assert.ok(splash()!.classList.contains("splash--out"), "fades without any user action");
-    mock.timers.tick(420);
-    assert.ok(splash() === null, "then removes itself");
-    updateAppearance({ splash: false }); // Appearance ▸ Startup ▸ Off
-    withTemplateParsing(() => maybeShowSplash());
-    assert.ok(splash() === null, "switched off: never shown");
+    const pending = maybeShowSplash(loadTitleFrames);
+    const overlay = splash()!;
+    assert.ok(overlay, "the backdrop is mounted before the frame chunk resolves");
+    assert.equal(overlay.querySelector(".splash-art"), null);
+    assert.equal(decode.mock.callCount(), 0);
+    await Promise.resolve();
+    assert.equal(decode.mock.callCount(), 1);
+    assert.equal(splash(), overlay, "the same backdrop covers the app during image decode");
+    assert.equal(overlay.querySelector(".splash-art"), null);
+    assert.equal(animate.mock.callCount(), 0);
+    finishDecode();
+    await pending;
+    assert.equal(splash(), overlay, "the artwork animates on the original backdrop");
+    assert.equal(overlay.getAttribute("aria-hidden"), "true");
+    const art = overlay.querySelector(".splash-art")!;
+    assert.equal(art.querySelector(".splash-wordmark")!.textContent, "SPLANC");
+    assert.equal(art.querySelector(".splash-frames"), image);
+    const sprite = decodeURIComponent(image.getAttribute("src")!.split(",")[1]!);
+    const samples = sprite.match(/<g>.*?<\/g>/g);
+    assert.deepEqual(samples, splashSamples.map(({ markup }) => `<g>${markup}</g>`));
+    assert.equal(animate.mock.callCount(), 1);
+    const [frames, timing] = animate.mock.calls[0]!.arguments;
+    const endTime = splashSamples.at(-1)!.time;
+    assert.deepEqual(frames.map(({ offset }) => offset), splashSamples.map(({ time }) => time / endTime));
+    assert.ok(frames.every(({ easing }) => easing === "steps(1, end)"));
+    assert.equal(timing.duration, endTime * 1000);
+
+    t.mock.timers.tick(1300);
+    assert.ok(overlay.classList.contains("splash--out"), "starts the exit without user action");
+    fire(art, "animationend");
+    assert.equal(splash(), overlay, "the artwork ending leaves the backdrop in place");
+    fire(overlay, "animationend");
+    assert.equal(splash(), null, "the overlay is removed after the backdrop fades");
+
+    updateAppearance({ splash: false });
+    await maybeShowSplash(loadTitleFrames);
+    assert.equal(splash(), null, "switched off");
+    updateAppearance({ splash: true });
+    dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
+    await maybeShowSplash(loadTitleFrames);
+    assert.equal(splash(), null, "skipped for reduced motion");
+    assert.equal(loadTitleFrames.mock.callCount(), 1, "skipped launches never load the artwork");
   } finally {
     splash()?.remove();
+    dom.window.mediaMatcher = () => false;
     resetAppearance();
-    mock.timers.reset();
+  }
+});
+
+test("a missing or stalled splash chunk releases the startup backdrop", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  resetAppearance();
+  const splash = () => body().querySelector(".splash");
+
+  const missing = maybeShowSplash(async () => { throw new Error("missing chunk"); });
+  assert.ok(splash());
+  await missing;
+  assert.equal(splash(), null);
+
+  let finishLoading!: (frames: typeof splashSamples) => void;
+  const stalled = maybeShowSplash(() => new Promise((resolve) => { finishLoading = resolve; }));
+  assert.ok(splash());
+  t.mock.timers.tick(1500);
+  assert.equal(splash(), null);
+  finishLoading(splashSamples);
+  await stalled;
+  assert.equal(splash(), null, "late frames never re-cover the app");
+});
+
+test("installed launches skip the web splash even when the saved setting is on [rr:PR-5]", async (t) => {
+  resetAppearance();
+  const savedSearch = location.search;
+  const env = globalThis as { Capacitor?: { isNativePlatform(): boolean; getPlatform(): string } };
+  const savedCapacitor = env.Capacitor;
+  const createElement = t.mock.method(dom.document, "createElement");
+  const loadTitleFrames = t.mock.fn(async () => splashSamples);
+  const checkSkipped = async (label: string): Promise<void> => {
+    await maybeShowSplash(loadTitleFrames);
+    assert.equal(body().querySelector(".splash"), null, label);
+    assert.equal(createElement.mock.callCount(), 0, label);
+    assert.equal(loadTitleFrames.mock.callCount(), 0, label);
+  };
+
+  try {
+    for (const platform of ["ios", "android"]) {
+      env.Capacitor = { isNativePlatform: () => true, getPlatform: () => platform };
+      await checkSkipped(`Capacitor on ${platform}`);
+    }
+    delete env.Capacitor;
+
+    for (const mode of ["standalone", "minimal-ui", "fullscreen"]) {
+      dom.window.mediaMatcher = (query) => query === `(display-mode: ${mode})`;
+      await checkSkipped(`installed in ${mode} mode`);
+    }
+    dom.window.mediaMatcher = () => false;
+
+    location.search = "?source=pwa";
+    await checkSkipped("PWA launch URL even when the browser falls back to a tab");
+    location.search = "?source=twa";
+    await checkSkipped("Play wrapper explicitly supplied its launch source");
+  } finally {
+    body().querySelector(".splash")?.remove();
+    if (savedCapacitor) env.Capacitor = savedCapacitor;
+    else delete env.Capacitor;
+    dom.window.mediaMatcher = () => false;
+    location.search = savedSearch;
+    resetAppearance();
   }
 });
