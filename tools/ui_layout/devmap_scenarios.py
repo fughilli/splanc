@@ -5,6 +5,7 @@ advertises imu_extrinsic, so the sensor probe decides)."""
 from layout_guard import Scenario
 
 MAPS = [("wait_for", ".devmap-actions", 15000), ("wait", 600)]
+DETAIL_ROOT = ":is(.k-sheet, .desktop-detail-panel):has(.device-detail)"
 DETAIL = [
     ("wait_for", ".screen--devices-lib button.device-row", 15000),
     ("click", ".screen--devices-lib button.device-row"),
@@ -33,7 +34,7 @@ SCENARIOS = [
         "#/devices",
         search="?demo=devmap-saved",
         steps=DETAIL,
-        root=".k-sheet:has(.device-detail)",
+        root=DETAIL_ROOT,
         expect='.device-detail button:has-text("Calibrate IMU")',
     ),
     Scenario(
@@ -41,7 +42,7 @@ SCENARIOS = [
         "#/devices",
         search="?demo=devmap-saved,noimu",
         steps=DETAIL,
-        root=".k-sheet:has(.device-detail)",
+        root=DETAIL_ROOT,
         expect=".device-detail",
     ),
 ]
