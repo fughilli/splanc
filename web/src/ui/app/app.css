@@ -959,7 +959,6 @@ body.is-locked {
 }
 .detail-tools .k-actiontile {
   flex: 1 0 auto;
-  padding-inline: var(--sp-3);
   white-space: nowrap;
   touch-action: manipulation;
 }
