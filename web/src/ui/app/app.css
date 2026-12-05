@@ -152,23 +152,23 @@ body.is-locked {
   );
 }
 .splash-art {
-  display: block;
+  position: relative;
   width: min(68vw, 72vh, 270px);
-  height: auto;
-  overflow: visible;
+  aspect-ratio: 96 / 108;
   transform-origin: center;
 }
-.splash-badge {
-  fill: var(--splash-accent);
+.splash-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
-.splash-badge,
-.splash-drop {
-  stroke: var(--splash-accent);
-  stroke-width: 1.15;
+.splash-frame-window {
+  overflow: hidden;
 }
-.splash-ink,
-.splash-ink [fill] {
-  fill: #000;
+.splash-frames {
+  display: block;
+  max-width: none;
 }
 .splash-wordmark {
   fill: var(--text);
