@@ -121,7 +121,7 @@ export function openNetworkEditor(n: SavedNetwork | null): void {
   passInput.setAttribute("aria-label", "Wi-Fi password");
   passInput.enterKeyHint = "done";
   passInput.value = n?.password ?? "";
-  const pass = PasswordReveal(passInput, { className: "sheet-pw" });
+  const pass = PasswordReveal(passInput, { autocomplete: "new-password", className: "sheet-pw" });
 
   const status = document.createElement("div");
   status.className = "wifi-status metric";
