@@ -91,6 +91,11 @@
     height: var(--rail-brand-size);
     color: var(--text);
   }
+  @media (hover: none) {
+    .desktop-rail-toggle.k-iconbtn:hover {
+      background: transparent;
+    }
+  }
   .desktop-rail .appbar-menu-brand {
     order: -1;
     min-width: 0;
@@ -133,12 +138,21 @@
   .shell--rail-collapsed .desktop-rail-toggle svg {
     opacity: 0;
   }
-  .shell--rail-collapsed .desktop-rail-toggle:is(:hover, :focus-visible) + .appbar-menu-brand img {
+  .shell--rail-collapsed .desktop-rail-toggle:focus-visible + .appbar-menu-brand img {
     opacity: 0;
   }
-  .shell--rail-collapsed .desktop-rail-toggle:is(:hover, :focus-visible) svg {
+  .shell--rail-collapsed .desktop-rail-toggle:focus-visible svg {
     color: var(--text);
     opacity: 1;
+  }
+  @media (hover: hover) {
+    .shell--rail-collapsed .desktop-rail-toggle:hover + .appbar-menu-brand img {
+      opacity: 0;
+    }
+    .shell--rail-collapsed .desktop-rail-toggle:hover svg {
+      color: var(--text);
+      opacity: 1;
+    }
   }
   .desktop-rail nav {
     flex: 1;
@@ -274,11 +288,19 @@
     .shell--rail-collapsed .desktop-rail-toggle svg {
       transform: translateY(0.375rem) scale(0.82);
     }
-    .shell--rail-collapsed .desktop-rail-toggle:is(:hover, :focus-visible) + .appbar-menu-brand img {
+    .shell--rail-collapsed .desktop-rail-toggle:focus-visible + .appbar-menu-brand img {
       transform: translateY(-0.375rem) scale(0.82);
     }
-    .shell--rail-collapsed .desktop-rail-toggle:is(:hover, :focus-visible) svg {
+    .shell--rail-collapsed .desktop-rail-toggle:focus-visible svg {
       transform: none;
+    }
+    @media (hover: hover) {
+      .shell--rail-collapsed .desktop-rail-toggle:hover + .appbar-menu-brand img {
+        transform: translateY(-0.375rem) scale(0.82);
+      }
+      .shell--rail-collapsed .desktop-rail-toggle:hover svg {
+        transform: none;
+      }
     }
     .desktop-rail :is(.desktop-nav-link, .desktop-connection) > span:last-child {
       transition: opacity var(--motion-micro) var(--ease);
@@ -312,7 +334,7 @@
   }
   .shell--desktop-nav .app-bar--desktop-context {
     min-height: 0;
-    padding-block: var(--sp-1);
+    padding: var(--sp-1) var(--sp-2);
   }
   .shell--desktop-nav .app-bar-back:has(> .app-bar-back-label:not(:empty)) {
     flex-basis: auto;
