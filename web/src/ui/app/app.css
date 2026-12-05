@@ -46,7 +46,7 @@ body.is-locked {
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   padding-top: calc(env(safe-area-inset-top, 0px) + var(--sp-2));
-  background: var(--bg);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 .app-bar-title {
