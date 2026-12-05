@@ -802,7 +802,7 @@ body.is-locked {
   height: 100%;
   min-height: 0;
   container-type: size;
-  padding-block: var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  padding-block: var(--sp-2) var(--dock-bottom-inset);
   padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0px))
     max(var(--sp-4), env(safe-area-inset-right, 0px));
 }
