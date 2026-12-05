@@ -840,16 +840,18 @@ test("desktop destinations can omit the header and nested flows link back to the
   }
 });
 
-test("the narrow sidebar starts collapsed and honors an explicit expansion", () => {
+test("a narrow or touch sidebar starts collapsed and honors an explicit expansion", () => {
   const key = "splanc.desktop-nav.collapsed";
   localStorage.removeItem(key);
-  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY || query === "(width < 720px)";
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY || query === "(width < 720px), (pointer: coarse)";
   try {
     const shell = new Shell();
     const toggle = shell.root.querySelector<HTMLButtonElement>(".desktop-rail-toggle")!;
     assert.equal(toggle.getAttribute("aria-label"), "Expand navigation");
+    assert.equal(localStorage.getItem(key), null, "the automatic default is not a saved preference");
     toggle.click();
     assert.equal(toggle.getAttribute("aria-label"), "Collapse navigation");
+    assert.equal(localStorage.getItem(key), "false");
     assert.equal(new Shell().root.classList.contains("shell--rail-collapsed"), false);
   } finally {
     localStorage.removeItem(key);
