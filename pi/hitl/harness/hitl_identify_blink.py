@@ -33,7 +33,6 @@ import hitl_ws
 import identify_blink_core as core
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-REMOTE = "/tmp"
 # The longest WS2812 strip that refreshes at 60 fps (firmware identify_blink.h).
 MAX_LEDS_60FPS = 539
 
@@ -126,12 +125,11 @@ def run(args) -> int:
         ssid, password = creds
         res.scp_to(
             [args.bundle]
-            + [os.path.join(_HERE, n) for n in ("ble_identify.py", "hitl_improv.py", "improv.py")],
-            f"{REMOTE}/",
+            + [os.path.join(_HERE, n) for n in ("ble_identify.py", "hitl_improv.py", "improv.py")]
         )
         _log("[setup] flash --erase-fs")
         proc = res.ssh_serialized(
-            f"hitl-flash {REMOTE}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 10",
+            f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 10",
             capture=True,
             timeout=320,
         )
@@ -156,7 +154,7 @@ def run(args) -> int:
         _log("[blink] Improv Identify over BLE")
         try:
             p = res.ssh(
-                f"PYTHONPATH={REMOTE} python3 {REMOTE}/ble_identify.py --address {address}",
+                f"PYTHONPATH={res.tmp} python3 {res.tmp}/ble_identify.py --address {address}",
                 capture=True,
                 timeout=240,
             )

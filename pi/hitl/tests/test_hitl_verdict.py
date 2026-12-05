@@ -57,6 +57,34 @@ reserved: id=1 on http://hitl-rig-2:8087 unit=c6-a
 hitl_client.ReserveError: could not probe DUT 10.42.0.5 from the rig (ssh exited 255)
 """
 
+# 2026-12-04, PR #719 on hitl-rig-mac-2 (a phone bench with no provisioning AP). The
+# causes are fixed in hitl_client (no AP-less rig in the unpinned pool, a private
+# scratch dir per reservation), so if either comes back it must FAIL loudly, not be
+# skipped as infra (owner: CI hygiene).
+NO_AP_E2E = """\
+reserved: id=02e50694676dd5fa on http://hitl-rig-mac-2:8087 unit=c6-red class=pr-ci
+[serial] serial-capture: none
+
+FAIL: no WiFi credentials for provisioning: pass --wifi-ssid (or $HITL_WIFI_SSID); \
+the rig offered none (its /status failed, or it runs no provisioning AP)
+released
+"""
+NO_AP_FX_BENCH = """\
+reserved: id=6c0289a80fce71c9 on http://hitl-rig-mac-2:8087 unit=c6-green class=pr-ci
+released
+no WiFi: rig serves no AP; pass --wifi-ssid or --device-ws
+"""
+SCP_DENIED = """\
+reserved: id=5d5e568d7fcc42e7 on http://hitl-rig-mac-2:8087 unit=c6-blue class=pr-ci
+[flash] copying esp32c6_netstack_flashbundle.tar -> hitl-rig-mac-2:/tmp/esp32c6_netstack_flashbundle.tar
+scp: dest open "/tmp/esp32c6_netstack_flashbundle.tar": Permission denied
+released
+Traceback (most recent call last):
+    res.scp_to([bundle], "/tmp/")
+subprocess.CalledProcessError: Command '['scp', '-i', '/tmp/hitl-key-9h5ecjhy/id']' returned \
+non-zero exit status 1.
+"""
+
 
 @pytest.mark.parametrize(
     "log,kind,why",
@@ -101,6 +129,9 @@ hitl_client.ReserveError: could not probe DUT 10.42.0.5 from the rig (ssh exited
         (NO_UNIT_REPORTED_AS_FAIL, "infra", "no_matching_unit"),
         (KILLED_WHILE_QUEUED, "infra", "killed_while_queued"),
         (RIG_SSH, "infra", "rig_ssh"),
+        (NO_AP_E2E, "test", "test failure marker"),
+        (NO_AP_FX_BENCH, "test", "failed"),
+        (SCP_DENIED, "test", "failed"),
         # A DUT that never opens its socket can be the firmware: not infra (and the
         # attached serial log's text doesn't count as the test's output).
         (WSS_NEVER_UP, "test", "failed"),

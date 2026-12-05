@@ -312,9 +312,9 @@ def run_on_hardware(args) -> bool:
 
         if args.bundle:
             _log(f"[flash] {os.path.basename(args.bundle)} -> {res.host}")
-            res.scp_to([args.bundle], "/tmp/")
+            res.scp_to([args.bundle])
             res.ssh(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs "
+                f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs "
                 f"--monitor --monitor-seconds {args.monitor_seconds:g}",
                 capture=True,
                 timeout=args.monitor_seconds + 120,

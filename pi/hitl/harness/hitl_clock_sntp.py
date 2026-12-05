@@ -134,10 +134,10 @@ def run(args) -> int:
             _log("[sntp] the rig serves no AP — SKIP")
             return 0
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             # --erase-fs: no stored NTP config; a fresh flash is a cold boot (no carried time).
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )

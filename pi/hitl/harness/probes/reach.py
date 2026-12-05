@@ -29,8 +29,8 @@ res = Reservation(server=os.environ.get("HITL_SERVER"))
 res.acquire()
 print(f"[diag] reserved {res.host}", flush=True)
 try:
-    res.scp_to([bundle], "/tmp/")
-    remote = "/tmp/" + os.path.basename(bundle)
+    res.scp_to([bundle])
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
     fp = res.ssh(f"hitl-flash {remote} --monitor --monitor-seconds 12", capture=True, timeout=180)
     serial = (fp.stdout or "") + (fp.stderr or "")
     m = re.search(r"joined, http://([0-9.]+)/", serial)
@@ -51,9 +51,9 @@ try:
 
     # App-layer: does the DUT actually complete the ws upgrade on :81?
     here = os.path.dirname(os.path.abspath(__file__))
-    res.scp_to([os.path.join(here, "ws_handshake.py")], "/tmp/")
+    res.scp_to([os.path.join(here, "ws_handshake.py")])
     print("-- ws upgrade on :81 --", flush=True)
-    h = res.ssh(f"python3 /tmp/ws_handshake.py {ip} 81", capture=True, timeout=40)
+    h = res.ssh(f"python3 {res.tmp}/ws_handshake.py {ip} 81", capture=True, timeout=40)
     print((h.stdout or "") + (h.stderr or ""), flush=True)
 finally:
     res.release()

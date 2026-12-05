@@ -464,9 +464,7 @@ def run(args) -> int:
         if not creds:
             raise HarnessError("rig serves no AP")
         ssid, password = creds
-        res.ssh("mkdir -p /tmp/webota")
-        res.scp_to([args.bundle], "/tmp/webota/")
-        remote = f"/tmp/webota/{os.path.basename(args.bundle)}"
+        remote = res.put(args.bundle)
         _log("[flash] test-key OTA bundle, clean")
         proc = res.ssh_serialized(
             f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds 12",
