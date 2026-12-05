@@ -35,6 +35,10 @@
  *                this app created, and Stair Rail asking to join (Admit, remove, block).
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
  *                effect change reports each member's answer (mesh M6 effect sharing).
+ *   meshjoinbridge — `meshadmin` without the joiner, plus a paired Splanc bridge in no mesh
+ *                (simulated `mesh` live query): "Add bridge to mesh" (#/mesh/bridge/<id>,
+ *                desk D-629) runs end to end. `meshjoinbridge-noradio`: its software has no
+ *                mesh radio; `meshjoinbridge-deaf`: no fixture ever hears it.
  *   discovered — fixtures heard on the network (net/discovery.ts): two new ones
  *                ("Porch Arch", "Stair Rail") and a known "Kitchen" at a new
  *                address, so the lists show "On this network".
@@ -99,9 +103,11 @@ export function initDemoMode(scenarios: Set<string>): void {
   const play = [...scenarios].find((s) => s === "play" || s.startsWith("play-"));
   if (play) void setupPlayDemo(play);
   // Last: it wraps the (possibly fxstub'd) effect upload for whole-mesh control.
-  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall")) {
-    const admin = scenarios.has("meshadmin") || scenarios.has("meshall");
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall") }));
+  const joinBridge = [...scenarios].find((s) => s === "meshjoinbridge" || s.startsWith("meshjoinbridge-"));
+  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || joinBridge) {
+    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || !!joinBridge;
+    const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge }));
   }
 }
 
