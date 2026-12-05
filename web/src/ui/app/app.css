@@ -1,7 +1,7 @@
 /* App shell + screen layout. Complements kit/tokens.css. */
 
 :root {
-  --dock-control-size: 3.125rem;
+  --dock-control-size: max(54px, 3.5rem);
   --dock-gutter: var(--sp-4);
   --dock-bottom-inset: calc(var(--dock-gutter) + env(safe-area-inset-bottom, 0px));
   --dock-clearance: calc(var(--dock-control-size) + var(--dock-bottom-inset) + var(--sp-2));
@@ -113,6 +113,15 @@ body.is-locked {
   padding-left: max(var(--sp-1), env(safe-area-inset-left, 0px));
   padding-right: max(var(--sp-1), env(safe-area-inset-right, 0px));
   background: var(--bg);
+}
+@media (width < 600px) {
+  .app-bar {
+    --app-bar-button-size: max(48px, 3rem);
+    padding-block: max(var(--app-bar-safe-top), var(--sp-2)) var(--sp-2);
+  }
+  .app-bar .k-iconbtn {
+    --shell-icon-size: 22px;
+  }
 }
 .app-bar::after {
   content: "";
@@ -319,6 +328,7 @@ body.is-locked {
   padding: var(--tab-bar-padding);
 }
 .tab-bar {
+  min-inline-size: 0;
   align-items: center;
   border-radius: 999px;
   pointer-events: auto;
@@ -363,6 +373,13 @@ body.is-locked {
 .tab--active,
 .detail-tools .k-actiontile--on {
   color: var(--accent);
+}
+.tab {
+  flex: 1;
+  inline-size: 4.5rem;
+  min-inline-size: 0;
+  gap: var(--sp-1);
+  font-size: max(12px, 0.8125rem);
 }
 .tab-icon,
 .detail-tools .k-actiontile svg,
@@ -520,7 +537,7 @@ body.is-locked {
 
 /* --- map browser --- */
 .library-toolbar {
-  --library-control-height: 2.125rem;
+  --library-control-height: max(42px, 2.75rem);
   display: flex;
   align-items: center;
   max-width: 36rem;
