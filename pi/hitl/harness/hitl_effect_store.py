@@ -13,9 +13,10 @@
 8. capacity: fill to 8 records; a 9th is `store_full` (or `store_no_space` when the
    filesystem keeps its map-upload room first); replacing a stored id still works.
 
-Verdict (effect_store_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (bench:
-no DUT, flash / provisioning failure, a reboot that never reconnects). The DUT serial log
-is captured with the reservation and its tail printed on FAIL.
+Verdict (effect_store_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (a reboot
+that never reconnects). No DUT, a rig without an AP, or a failed flash or provisioning
+FAILS. The DUT
+serial log is captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:effect_store_netstack -- --server http://hitl-rig-2:8087
 """
@@ -315,21 +316,21 @@ def run(args) -> int:
         return 1 if core.verdict(run_) == core.FAIL else 0
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[fxs] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[fxs] FAIL: no DUT ({e})")
+        return 1
     run_ = core.Run()
+    unreached = 0  # 1 once flash / provisioning / the tunnel failed (a FAIL)
     fw = None
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[fxs] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("fxs", r)
         if args.bundle:
             r.scp_to([args.bundle], "/tmp/")
             fp = r.ssh_serialized(
@@ -338,13 +339,13 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[fxs] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "fxs", f"flash failed rc={fp.returncode}", (fp.stdout or "") + (fp.stderr or "")
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[fxs] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("fxs", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
 
         def reboot() -> str:
@@ -361,7 +362,8 @@ def run(args) -> int:
         if run_.reached:
             run_.check("driver", "exception", False, f"{type(e).__name__}: {e}")
         else:
-            _log(f"[fxs] never reached the DUT ({type(e).__name__}: {e}) — SKIP (bench)")
+            # Flash, provisioning or the tunnel failed: a FAIL, never a SKIP.
+            unreached = setup_failed("fxs", f"never reached the DUT ({type(e).__name__}: {e})")
     finally:
         r.release()
         _log(core.result_line(run_, fw, len(big) if big else None))
@@ -369,7 +371,7 @@ def run(args) -> int:
             for f in core.failures(run_):
                 _log(f"[fxs] FAIL {f}")
             _log(r.serial_tail())
-    return 1 if core.verdict(run_) == core.FAIL else 0
+    return 1 if unreached or core.verdict(run_) == core.FAIL else 0
 
 
 def main() -> int:

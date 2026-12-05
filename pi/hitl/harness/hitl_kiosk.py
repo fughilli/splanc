@@ -18,9 +18,9 @@
    this connection: rename then works; disable the kiosk;
 10. console: re-enable, then the USB console's "kiosk off" disables it.
 
-Verdict (kiosk_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (bench:
-no DUT, flash / provisioning failure, a reboot that never reconnects). DUT serial
-is captured with the reservation and its tail printed on FAIL.
+Verdict (kiosk_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (a reboot that
+never reconnects). No DUT, a rig without an AP, or a failed flash or provisioning FAILS. DUT serial is
+captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:kiosk_netstack
     bazel run //pi/hitl/harness:kiosk_netstack -- --device-ws wss://<ip>/ws   (no reboot/console)
@@ -492,7 +492,9 @@ def run(args) -> int:
         _IDENTITY_MAC_RE,
         HarnessError,
         dut_target,
+        no_ap,
         provision_dut,
+        setup_failed,
         wire_provision_dut,
     )
 
@@ -500,15 +502,15 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[kiosk] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[kiosk] FAIL: no DUT ({e})")
+        return 1
     run_ = core.Run()
+    unreached = 0  # 1 once flash / provisioning / the tunnel failed (a FAIL)
     fw = None
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[kiosk] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("kiosk", r)
         if args.bundle:
             r.scp_to([args.bundle], "/tmp/")
             fp = r.ssh_serialized(
@@ -517,8 +519,11 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[kiosk] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "kiosk",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
@@ -526,8 +531,7 @@ def run(args) -> int:
             try:
                 redirect = provision_dut(r, ssid, pw, 90)
             except Exception as e2:  # noqa: BLE001
-                _log(f"[kiosk] provisioning failed ({e2}) — SKIP (bench)")
-                return 0
+                return setup_failed("kiosk", f"provisioning failed ({e2})")
         host, port = dut_target(redirect, "wss")
 
         dut: dict[str, str] = {}
@@ -606,7 +610,8 @@ def run(args) -> int:
         if run_.reached:
             run_.check("driver", "exception", False, f"{type(e).__name__}: {e}")
         else:
-            _log(f"[kiosk] never reached the DUT ({type(e).__name__}: {e}) — SKIP (bench)")
+            # Flash, provisioning or the tunnel failed: a FAIL, never a SKIP.
+            unreached = setup_failed("kiosk", f"never reached the DUT ({type(e).__name__}: {e})")
     finally:
         r.release()
         _log(core.result_line(run_, fw))
@@ -614,7 +619,7 @@ def run(args) -> int:
             for f in core.failures(run_):
                 _log(f"[kiosk] FAIL {f}")
             _log(r.serial_tail())
-    return 1 if core.verdict(run_) == core.FAIL else 0
+    return 1 if unreached or core.verdict(run_) == core.FAIL else 0
 
 
 def main() -> int:

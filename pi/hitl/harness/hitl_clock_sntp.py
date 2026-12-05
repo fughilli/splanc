@@ -12,8 +12,9 @@ With an effect rendering on a netstack C6:
    run another round.
 
 Every gated phase must show render running (`[ft]`) and no `[late]` frame in the DUT serial
-log. Verdict (clock_sntp_core): PASS / FAIL (the DUT serial log is printed and saved); SKIP on
-bench failures and when the rig offers no reachable time server (the client's own result
+log. Verdict (clock_sntp_core): PASS / FAIL (the DUT serial log is printed and saved; a
+failed flash or provisioning, or a rig without an AP, FAILS too); SKIP when the session drops
+before any sync, or the rig offers no reachable time server (the client's own result
 says which: that is a bench gap, the host is never changed for it).
 
     bazel run //pi/hitl/harness:clock_sntp_netstack -- --server http://hitl-rig-2:8087
@@ -116,14 +117,14 @@ def run(args) -> int:
     fx = compile_src(args.fx_compile, RUN)
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[sntp] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[sntp] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     rep = core.Report()
     reached = False
@@ -131,8 +132,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[sntp] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("sntp", r)
         if args.bundle:
             r.scp_to([args.bundle], "/tmp/")
             # --erase-fs: no stored NTP config; a fresh flash is a cold boot (no carried time).
@@ -142,13 +142,15 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[sntp] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "sntp",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[sntp] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("sntp", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
         with r.forward(host, port) as lp:
             reached = True
@@ -161,8 +163,7 @@ def run(args) -> int:
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        _log("[sntp] the DUT was never reached — SKIP (bench)")
-        return 0
+        return setup_failed("sntp", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
     if bench and "sync" not in phases:
         _log(f"[sntp] RESULT SKIP (bench: {bench})")

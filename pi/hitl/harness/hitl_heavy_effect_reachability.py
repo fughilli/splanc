@@ -10,7 +10,8 @@ frame left of its period: too little CPU for a TLS handshake, the Wi-Fi join or 
 This gate reproduces it on a rig C6 inside ONE reservation:
 
   1. flash this tree's netstack bundle --erase-fs, wire-provision onto the rig AP,
-     open one tunnel to :443 and prove a baseline connection (else SKIP);
+     open one tunnel to :443 and prove a baseline connection (a failed flash or
+     provisioning FAILS; no baseline connection on a provisioned DUT is SKIP);
   2. calibrate: load a Swirl-like effect (swirlHeavy.fx: branchy atan2 + sqrt + sin +
      hsv2rgb per LED) on a probe map, read its frame cost (perf BASIC), and resize
      the map so one frame costs ~93 % of the 25 fps floor's 40 ms period;
@@ -578,13 +579,14 @@ def _session_phase(res, ws_url: str, args, phases: dict, logs: dict, consoles: d
 
 def run(args) -> int:
     from hitl_client import Reservation
-    from provision import HarnessError, ensure_booted, wire_provision_dut
+    from provision import HarnessError, ensure_booted, setup_failed, wire_provision_dut
 
     with open(args.fxb, "rb") as fh:
         fxb = fh.read()
     res = Reservation(server=args.server, owner=args.owner, device=args.device, sku="esp32c6")
     res.acquire()
     baseline_ok = False
+    setup_err = ""  # a failed provisioning: a FAIL, never a SKIP (pi/hitl/ci/README.md)
     cal: dict = {}
     phases: dict[str, dict] = {}
     logs: dict[str, str] = {}
@@ -610,7 +612,7 @@ def run(args) -> int:
         try:
             url = wire_provision_dut(res, ssid, password, args.lease_timeout)
         except HarnessError as e:
-            _log(f"  provisioning failed: {e}")
+            setup_err = f"provisioning failed: {e}"
             url = ""
         if url:
             ip = urlparse(url).hostname
@@ -734,6 +736,13 @@ def run(args) -> int:
     finally:
         res.release()
 
+    if setup_err:
+        rc = setup_failed("heavy", setup_err)
+        tail = res.serial_tail()
+        if tail:
+            _log(tail)
+        _log(f"RESULT unit={res._unit or '?'} verdict=FAIL problems=[{setup_err!r}]")
+        return rc
     g = core.verdict(baseline_ok, bool(cal), phases)
     if g["verdict"] == "FAIL":
         for name, whole in core.windows_to_print(phases, list(logs)):

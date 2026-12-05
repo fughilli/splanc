@@ -198,7 +198,10 @@ def run(args) -> int:
             try:
                 url = wire_provision_dut(res, ssid, password, args.lease_timeout)
             except HarnessError as e:
-                _log(f"[{name}] provisioning failed: {e} — skipping this effect")
+                # A failed provisioning FAILS the gate (never a skip): record it, and
+                # measure the remaining effects.
+                _log(f"[{name}] FAIL: provisioning failed: {e}")
+                policy_problems.append(f"{name}: provisioning failed: {e}")
                 continue
             with res.forward(urlparse(url).hostname, 443) as port:
                 asyncio.run(_load_effect(f"wss://localhost:{port}/ws", fxb, args.leds))

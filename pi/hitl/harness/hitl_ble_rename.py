@@ -283,15 +283,17 @@ def run(args) -> int:
         time.sleep(5.0)
     except HarnessError as e:
         setup["error"] = str(e)
-        _log(f"[setup] {e}")
+        _log(f"[setup] FAIL: {e}")
     finally:
         res.release()
 
     log = "\n".join(res.serial_logs.values()) if res.serial_logs else ""
     g = core.grade(phases, log, args.budget)
     if setup.get("error") and g["verdict"] != "FAIL":
-        g["verdict"] = "SKIP"
-        g["skips"].append(f"setup: {setup['error']}")
+        # A failed flash / provisioning (or no BLE address after the flash) FAILS, never
+        # a SKIP (owner rule, 2026-12-04; pi/hitl/ci/README.md).
+        g["verdict"] = "FAIL"
+        g["problems"].append(f"setup: {setup['error']}")
     if g["verdict"] != "PASS" and log:
         _log("----- DUT serial log (tail) -----")
         _log(log[-12000:])

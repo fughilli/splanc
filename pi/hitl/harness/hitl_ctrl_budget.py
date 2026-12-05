@@ -167,7 +167,14 @@ def _out_dir(args) -> str:
 
 def run_on_hardware(args) -> int:
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     plan = parse_plan(args.plan, args.inflight, args.ack_timeout_ms)
     out_dir = _out_dir(args)
@@ -185,14 +192,14 @@ def run_on_hardware(args) -> int:
     try:
         res.acquire()
     except ReserveError as e:
-        # Infra, not the firmware: a contended rig that never handed us a DUT. SKIP.
-        _log(f"[budget] no DUT ({e}) — SKIP (bench)")
-        return 0
+        # No DUT = the rig is down or broken: a failure to fix, never a SKIP
+        # (pi/hitl/ci/README.md, RIG_DOWN).
+        _log(f"[budget] FAIL: no DUT ({e})")
+        return 1
     try:
         ssid, pw = res.wifi() or (None, None)
         if not ssid:
-            _log("[budget] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("budget", res)
         res.scp_to([probe], "/tmp/")
         for b_label, bundle in bundles:
             if bundle:
@@ -204,8 +211,11 @@ def run_on_hardware(args) -> int:
                     timeout=240,
                 )
                 if fp.returncode != 0:
-                    _log(f"[budget] flash {b_label or 'main'} failed rc={fp.returncode} — skipped")
-                    continue
+                    return setup_failed(
+                        "budget",
+                        f"flash {b_label or 'main'} failed rc={fp.returncode}",
+                        (fp.stdout or "") + (fp.stderr or ""),
+                    )
             try:
                 redirect = wire_provision_dut(res, ssid, pw, 60)
             except HarnessError as e:

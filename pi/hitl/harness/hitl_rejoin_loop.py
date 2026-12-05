@@ -53,13 +53,14 @@ class _Tee:
 
 def run(args) -> int:
     from hitl_client import Reservation
-    from provision import HarnessError, ensure_booted, wire_provision_dut
+    from provision import HarnessError, ensure_booted, setup_failed, wire_provision_dut
 
     res = Reservation(server=args.server, owner=args.owner, device=args.device)
     res.acquire()
     boots: list[dict] = []
     logs: list[str] = []
     provisioned = False
+    setup = ""
     try:
         creds = (args.wifi_ssid, args.wifi_pass) if args.wifi_ssid else res.wifi()
         if not creds:
@@ -73,6 +74,8 @@ def run(args) -> int:
                 capture=True,
                 timeout=400,
             )
+            if proc.returncode != 0:
+                raise HarnessError(f"flash failed rc={proc.returncode}")
             ensure_booted(res, (proc.stdout or "") + (proc.stderr or ""), 12)
         tee = _Tee(sys.stdout)
         sys.stdout = tee
@@ -80,7 +83,7 @@ def run(args) -> int:
             wire_provision_dut(res, ssid, password, args.prov_timeout)
             provisioned = True
         except HarnessError as e:
-            _log(f"provisioning failed: {e}")
+            setup = f"provisioning failed: {e}"
         finally:
             sys.stdout = tee.inner
         if provisioned:
@@ -103,8 +106,11 @@ def run(args) -> int:
     finally:
         res.release()
     if not provisioned:
-        _log("RESULT verdict=SKIP skip='provisioning never leased (infra)'")
-        return 0
+        # A failed flash or provisioning FAILS the gate, never a SKIP (pi/hitl/ci/README.md).
+        rc = setup_failed("rejoin", setup or "provisioning never leased")
+        _log(res.serial_tail())
+        _log("RESULT verdict=FAIL problem='provisioning never leased'")
+        return rc
     g = core.grade(
         boots, int(args.window * 1000), int(args.p95_limit * 1000), min(args.boots, args.min_boots)
     )

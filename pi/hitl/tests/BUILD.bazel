@@ -110,6 +110,7 @@ py_test(
         "//firmware/player_app:board_caps.textproto",
         "//pi/hitl/ci:quarantine.toml",
         "//pi/hitl/ci:overrides.toml",
+        "//pi/hitl/harness:driver_sources",
         "//pi/hitl/reserve:catalog.json",
         "//pi/hitl/reserve:catalog-mac.json",
         "//pi/hitl/reserve:catalog-meshbench.json",
@@ -124,6 +125,7 @@ py_test(
     main = "pytest_main.py",
     deps = [
         "//pi/hitl/ci:flake_report_lib",
+        "//pi/hitl/ci:hitl_verdict_lib",
         "//pi/hitl/ci:select_core",
         "//pi/hitl/ci:verdict_core",
         "//pi/hitl/harness",
