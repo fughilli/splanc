@@ -507,7 +507,7 @@ body:has(.k-sheet-layer) {
   pointer-events: none;
   z-index: 300;
 }
-.k-sheet-layer:has(~ .k-sheet-layer) {
+.k-sheet-layer:has(~ .k-sheet-layer:not(.k-sheet-layer--closing)) {
   visibility: hidden;
 }
 html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-ime-owner] {

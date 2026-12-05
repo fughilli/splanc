@@ -28,6 +28,8 @@ export function initKeyboardViewport(): void {
   let owner: Element | null = null;
   let restingWidth = root.clientWidth;
   let restingHeight = root.clientHeight;
+  let imeTop: number | undefined;
+  let imeHeight: number | undefined;
 
   const update = (): void => {
     frame = 0;
@@ -64,10 +66,18 @@ export function initKeyboardViewport(): void {
       owner?.setAttribute("data-ime-owner", "");
     }
     if (inset) {
-      const top = Math.max(0, viewport.offsetTop);
-      root.style.setProperty("--ime-top", `${top}px`);
-      root.style.setProperty("--ime-height", `${viewport.height}px`);
-    } else if (open) {
+      const top = Math.round(Math.max(0, viewport.offsetTop));
+      const height = Math.round(viewport.height);
+      if (top !== imeTop) {
+        imeTop = top;
+        root.style.setProperty("--ime-top", `${top}px`);
+      }
+      if (height !== imeHeight) {
+        imeHeight = height;
+        root.style.setProperty("--ime-height", `${height}px`);
+      }
+    } else if (imeHeight !== undefined) {
+      imeTop = imeHeight = undefined;
       root.style.removeProperty("--ime-top");
       root.style.removeProperty("--ime-height");
     }

@@ -7,7 +7,7 @@
 
 import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
-import { wantsKeyboard } from "./keyboard";
+import { isImeComposing, wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
 
 export { icon, installIconSprite, type IconName } from "./icons";
@@ -390,11 +390,28 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
   const body = document.createElement("div");
   sheet.append(head, body);
   layer.append(scrim, sheet);
-  document.body.append(layer);
   const previous = document.activeElement;
-  if (previous?.closest(".k-sheet-layer") || wantsKeyboard(previous)) {
-    sheet.focus({ preventScroll: true });
-  }
+  document.body.append(layer);
+  sheet.focus({ preventScroll: true });
+  sheet.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || isImeComposing(event)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const controls = Array.from(sheet.querySelectorAll<HTMLElement>(
+      "button, input, select, textarea, a[href], summary, [tabindex], [contenteditable=true]",
+    )).filter((el) =>
+      el.tabIndex >= 0 && !el.matches(":disabled") &&
+      el.getClientRects().length > 0 && getComputedStyle(el).visibility === "visible",
+    );
+    const edge = event.shiftKey ? controls[0] : controls.at(-1);
+    if (edge && document.activeElement !== edge && !(event.shiftKey && document.activeElement === sheet)) return;
+    event.preventDefault();
+    (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
+  });
   let primaryAction: HTMLButtonElement | undefined;
   const setPrimaryAction = (button: HTMLButtonElement): void => {
     primaryAction?.classList.remove("k-sheet-primary-action");
@@ -456,13 +473,20 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
     if (closed) return;
     closed = true;
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && sheet.contains(focused)) focused.blur();
+    const hadFocus = focused instanceof HTMLElement && sheet.contains(focused);
+    if (hadFocus) focused.blur();
     layer.classList.add("k-sheet-layer--closing");
     observer?.disconnect();
     opts.onClose?.();
     scrim.classList.remove("k-sheet--in");
     sheet.classList.remove("k-sheet--in");
-    setTimeout(() => layer.remove(), 320);
+    setTimeout(() => {
+      layer.remove();
+      if (hadFocus && document.activeElement === document.body && previous instanceof HTMLElement &&
+        previous.isConnected && getComputedStyle(previous).visibility === "visible") {
+        previous.focus({ preventScroll: true });
+      }
+    }, 320);
   }
   scrim.addEventListener("click", () => close());
   return { body, close, setPrimaryAction };

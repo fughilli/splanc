@@ -131,7 +131,7 @@ test("add-device Wi-Fi password has the eye toggle, and picking a saved network 
   const [ssid, pass] = all(".wifi-sheet .sheet-input");
   assert.ok(ssid && pass);
   assert.equal(pass.getAttribute("type"), "password", "hidden by default");
-  assert.equal(pass.getAttribute("autocomplete"), "off", "does not request a generated account password");
+  assert.equal(pass.getAttribute("autocomplete"), "new-password", "do not save Wi-Fi credentials as a site login");
   assert.equal(pass.getAttribute("autocapitalize"), "off");
   assert.equal(ssid.getAttribute("autocapitalize"), "off", "SSIDs are case-sensitive");
   const toggle = asFake(pass.parentElement).querySelector(".k-pw-toggle");
