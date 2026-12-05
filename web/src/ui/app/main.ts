@@ -15,6 +15,7 @@ import "./app.css";
 
 import { codeKernelReady } from "../../code/kernel";
 import { installIconSprite } from "../kit";
+import { initKeyboardViewport } from "../kit/keyboard";
 import { Router } from "./router";
 import { Shell } from "./shell";
 import { initPwa } from "./pwa";
@@ -84,6 +85,7 @@ async function main(): Promise<void> {
   // Apply the saved appearance (theme / fonts / scale) before the shell mounts
   // so there's no flash of the default palette.
   initAppearance();
+  initKeyboardViewport();
 
   // Halloween play mode (`#/play?f=…` from a QR code): a visitor goes straight to
   // the effects — no splash, no onboarding, no tour hint.

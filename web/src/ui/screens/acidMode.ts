@@ -109,6 +109,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
 
   const el = document.createElement("div");
   el.className = play ? "screen screen--acid acid--play" : "screen screen--acid";
+  el.setAttribute("data-keyboard-surface", "");
   el.dataset["state"] = "idle";
 
   // No provider configured → the hosted demo AI (docs/design/effects-demo.md):

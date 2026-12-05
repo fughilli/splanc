@@ -276,6 +276,19 @@ test("manual URL Connect failure shows the panel; Enter while pending is ignored
   t.h.close();
 });
 
+test("manual URL Enter waits until text composition is finished", async () => {
+  const t = await open({ getUserMedia: null });
+  const input = q(t.h, ".dbgconn-input") as HTMLInputElement;
+  input.value = GOOD;
+  input.dispatchEvent(Object.assign(new Event("keydown"), { key: "Enter", isComposing: true }));
+  input.dispatchEvent(Object.assign(new Event("keydown"), { key: "Enter", keyCode: 229 }));
+  assert.deepEqual(t.calls, []);
+
+  input.dispatchEvent(Object.assign(new Event("keydown"), { key: "Enter" }));
+  assert.deepEqual(t.calls, [GOOD]);
+  t.h.close();
+});
+
 // -- failure descriptions ------------------------------------------------------
 
 test("failure copy is honest about what is known", () => {

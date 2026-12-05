@@ -43,6 +43,7 @@ import {
 } from "../../geom/trs";
 import { drawAxes, fitCanvas, line, type Projected } from "../orbit";
 import { Sheet } from "./index";
+import { isImeComposing } from "./keyboard";
 import { prefersSheet } from "./vectorPicker";
 
 export type GizmoMode = "move" | "rotate" | "scale";
@@ -593,7 +594,7 @@ export function MatGizmo(opts: MatGizmoOpts): MatGizmoHandle {
     };
     inp.addEventListener("change", commit);
     inp.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !isImeComposing(e)) {
         e.preventDefault();
         commit();
         inp.blur();

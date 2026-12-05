@@ -2,10 +2,16 @@
 
 #app {
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
-/* While the editor is mounted the document scroll is frozen so the soft
- * keyboard overlays (position:fixed root) instead of reflowing the whole app. */
+/* Safari can pan the visual viewport while a fixed sheet owns the keyboard.
+   Move the dimmed app with the viewport so the screen behind the sheet stays put. */
+html:not([data-ime-resized]) body:has(.k-sheet-layer[data-ime-owner]) #app {
+  translate: 0 var(--ime-top);
+}
+
+/* While the editor is mounted only its individual panes scroll. */
 html.is-locked,
 body.is-locked {
   overflow: hidden;
@@ -25,6 +31,16 @@ body.is-locked {
      content grids inside are responsive and pick up the extra columns. */
   width: 100%;
   margin: 0 auto;
+}
+
+[data-ime]:not([data-ime-resized]) .shell[data-ime-owner] {
+  position: relative;
+  top: var(--ime-top);
+  height: var(--ime-height);
+}
+[data-ime] .shell[data-ime-owner] .tab-bar,
+[data-ime-resized] :is(.tab-bar, .library-fab) {
+  display: none;
 }
 
 /* Capture is full-bleed; drop the centered column + chrome. */
@@ -203,6 +219,27 @@ body.is-locked {
 }
 
 /* --- map browser --- */
+.library-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  background: var(--bg);
+  margin: calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+}
+.library-search-label {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: var(--sp-1);
+  color: var(--text);
+  font-size: var(--f-caption);
+  font-weight: 600;
+}
 .maps-search {
   display: flex;
   align-items: center;
@@ -210,8 +247,11 @@ body.is-locked {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-ctrl);
-  padding: 0 var(--sp-2);
-  margin-bottom: var(--sp-3);
+  padding-inline: var(--sp-2);
+}
+.maps-search:focus-within {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
 }
 .maps-search svg {
   width: 20px;
@@ -223,20 +263,52 @@ body.is-locked {
 }
 .maps-search input {
   flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
   background: transparent;
   border: 0;
   color: var(--text);
-  padding: 0.55rem 0;
   font: inherit;
+  font-size: max(16px, 1rem);
+  font-weight: 400;
 }
 .maps-search input:focus {
   outline: none;
 }
+.library-sort {
+  position: relative;
+  flex: 0 0 auto;
+}
+.library-sort svg {
+  position: absolute;
+  right: var(--sp-2);
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateY(-50%) rotate(90deg);
+  pointer-events: none;
+}
 .maps-sort {
-  background: transparent;
-  color: var(--text-dim);
-  border: 0;
+  appearance: none;
+  min-height: calc(2.75rem + 2px);
+  padding-inline: var(--sp-2) calc(var(--sp-4) + var(--sp-2));
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
   font: inherit;
+  font-size: var(--f-caption);
+}
+[data-searching] > .library-overview,
+body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
+  display: none;
+}
+.shell[data-ime-owner] .screen--effects-lib {
+  padding-bottom: var(--sp-4);
+}
+.maps-tags:empty {
+  display: none;
 }
 .maps-tags {
   display: flex;
@@ -804,18 +876,6 @@ body.is-locked {
 }
 
 /* --- effects library (browser) --- */
-/* Toolbar row: the search field flexes to fill; the AI "?" help tip floats at
- * its trailing edge and collapses to nothing once a key is configured. */
-.fxlib-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-3);
-}
-.fxlib-toolbar .maps-search {
-  flex: 1;
-  margin-bottom: 0;
-}
 .fxlib-aihelp {
   flex: 0 0 auto;
 }
@@ -1139,9 +1199,7 @@ body.is-locked {
 }
 
 /* --- effect editor (in-shell) --- */
-/* The editor is a full-viewport workspace: it is PINNED to the layout viewport
- * (fixed; inset:0) so nothing outside it scrolls and the soft keyboard overlays
- * instead of reflowing the app. Only individual pane bodies scroll internally.
+/* The editor is pinned to the viewport. Only individual pane bodies scroll.
  * No page padding — panes butt flush to the viewport edges. */
 .screen--fxedit {
   /* Height of the top drawer bar; also the workspace's top inset while the
@@ -1156,6 +1214,10 @@ body.is-locked {
   background: var(--bg);
   animation: none;
   z-index: 40;
+}
+[data-ime]:not([data-ime-resized]) .screen--fxedit:focus-within {
+  top: var(--ime-top);
+  bottom: var(--ime-bottom);
 }
 .screen--fxedit .fxlayout {
   position: absolute;
@@ -1206,6 +1268,9 @@ body.is-locked {
    * co-located and scroll-synced). */
   flex: 1;
   overflow: hidden;
+}
+[data-ime] .fxedit-codewrap:focus-within {
+  min-height: min(8rem, 100%);
 }
 .fxedit-code,
 .fxedit-backdrop {
@@ -2509,6 +2574,27 @@ body.is-locked {
   max-height: none;
   min-height: 6rem;
 }
+[data-ime] .fxedit-chatbody:focus-within .fxedit-chatlog {
+  min-height: 0;
+}
+[data-ime] .fxedit-chatbody[data-ime-dock-composer] .fxedit-askwrap,
+[data-ime] .fxedit-editor[data-ime-dock-code] .fxedit-codewrap {
+  position: fixed;
+  inset-inline: max(var(--sp-2), env(safe-area-inset-left), env(safe-area-inset-right));
+  bottom: var(--ime-bottom, 0px);
+  /* The focused control can overlap the toolbar in a short viewport. */
+  z-index: 62;
+}
+[data-ime] .fxedit-chatbody[data-ime-dock-composer] .fxedit-askwrap {
+  bottom: calc(var(--ime-bottom, 0px) + var(--sp-2));
+  width: auto;
+  max-width: 36rem;
+  margin-inline: auto;
+}
+[data-ime] .fxedit-editor[data-ime-dock-code] .fxedit-codewrap {
+  top: var(--ime-top, 0px);
+  min-height: 0;
+}
 .fxedit-disasmbody .fxedit-disasm {
   flex: 1;
   max-height: none;
@@ -3259,6 +3345,34 @@ input.device-name-input {
   flex-direction: column;
   gap: var(--sp-2);
 }
+.address-sheet {
+  gap: var(--sp-3);
+}
+.address-sheet .k-field,
+.address-sheet .sheet-input {
+  margin-bottom: 0;
+}
+.wifi-sheet .sheet-input {
+  font-size: max(16px, 1rem);
+}
+.wifi-sheet .sheet-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+.address-sheet .sheet-input[aria-invalid="true"] {
+  border-color: var(--err);
+}
+.saved-network-form > label {
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+}
+.saved-network-form > .sheet-input,
+.saved-network-form > .sheet-pw {
+  margin-bottom: var(--sp-1);
+}
+.saved-network-form .wifi-status:empty {
+  display: none;
+}
 .wifi-lead {
   color: var(--text-dim);
   font-size: var(--f-caption);
@@ -3407,10 +3521,24 @@ input.device-name-input {
 }
 .folder-new {
   display: flex;
+  align-items: flex-end;
   gap: var(--sp-2);
 }
-.folder-new .sheet-input {
+.folder-new .k-field {
+  flex: 1;
+  min-width: 0;
   margin-bottom: 0;
+}
+.sheet-form input,
+.folder-new input {
+  font-size: max(16px, 1rem);
+}
+.sheet-form input:focus,
+.folder-new input:focus {
+  outline: 1px solid var(--accent);
+}
+.sheet-form:has(input[aria-invalid="true"]) .sheet-hint {
+  color: var(--err);
 }
 
 /* --- context / edit sheets --- */
@@ -3469,6 +3597,7 @@ input.device-name-input {
     border-left: 1px solid var(--border);
     transform: translateX(100%);
     padding-bottom: var(--sp-4);
+    padding-right: max(var(--sp-4), env(safe-area-inset-right, 0px));
   }
   .k-sheet.k-sheet--in {
     transform: none;

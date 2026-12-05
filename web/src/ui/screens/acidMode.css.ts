@@ -53,6 +53,16 @@ const CSS = `
   pointer-events: none;
 }
 .acid-overlay > * { pointer-events: auto; }
+.screen--acid[data-ime-owner] .acid-overlay {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--sp-3);
+}
+.screen--acid[data-ime-owner] .acid-fallback {
+  position: sticky;
+  bottom: var(--sp-3);
+  flex: none;
+}
 
 /* Top row: connectivity pill (left) + a quiet exit (right). */
 .acid-top {

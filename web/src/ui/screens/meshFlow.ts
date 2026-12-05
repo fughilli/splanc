@@ -12,6 +12,7 @@
  */
 
 import { Button, icon, type IconName } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import { installCreditsFlowStyles } from "./creditsFlow.css";
@@ -266,7 +267,7 @@ export function MeshFlowScreen(router: Router, mode: MeshFlowMode, opts: { meshI
     input.autocomplete = "off";
     input.addEventListener("input", () => (meshName = input.value));
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") void startSetup();
+      if (e.key === "Enter" && !isImeComposing(e)) void startSetup();
     });
     field.append(input);
     page({
