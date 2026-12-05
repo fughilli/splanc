@@ -7,7 +7,7 @@
 import { Button, IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
 import { isAiConfigured } from "../../effects/ai/provider";
 import { clearDetails, WIDE_NAV_QUERY } from "../kit/details";
-import { openModelSetup } from "../screens/aiTierSheet";
+import { AI_SETUP_ROUTE, AI_SETUP_TITLE } from "../screens/aiTierSheet";
 import { openConnectionSheet } from "../screens/deviceSheet";
 import { installMenuItem, onInstallChange } from "./pwa";
 import { appState } from "./state";
@@ -40,6 +40,7 @@ const APP_LINKS: AppLink[] = [
 ];
 
 const SHOW_MODE: AppLink = { icon: "show-mode", label: "Show mode", route: "/show" };
+const AI_SETUP: AppLink = { icon: "ai", label: AI_SETUP_TITLE, route: AI_SETUP_ROUTE };
 const RAIL_KEY = "splanc.desktop-nav.collapsed";
 const COMPACT_RAIL_QUERY = "(width < 720px)";
 
@@ -107,7 +108,7 @@ export class Shell {
   private railToggle!: HTMLButtonElement;
   private railLinks = new Map<string, HTMLAnchorElement>();
   private railInstall!: HTMLElement;
-  private aiSetup!: HTMLButtonElement;
+  private aiSetup!: HTMLAnchorElement;
   private desktopStatus!: PillHandle;
   private details!: HTMLElement;
   private detailsTitle!: HTMLElement;
@@ -273,9 +274,7 @@ export class Shell {
     for (const link of APP_LINKS) secondary.append(this.railLink(link));
     const tools = document.createElement("div");
     tools.className = "desktop-nav-tools";
-    this.aiSetup = Button({ label: "Set up AI", icon: "ai", onClick: () => this.openAiSetup() });
-    this.aiSetup.className = "desktop-nav-link";
-    this.aiSetup.title = "Set up AI";
+    this.aiSetup = this.railLink(AI_SETUP);
     this.aiSetup.hidden = isAiConfigured();
     tools.append(this.railLink(SHOW_MODE), this.aiSetup);
     this.railInstall = document.createElement("div");
@@ -351,7 +350,7 @@ export class Shell {
       if (this.activeTab === "effects") {
         this.menuItems.appendChild(this.menuItem(SHOW_MODE.icon, SHOW_MODE.label, () => this.router?.navigate(SHOW_MODE.route)));
         if (!this.aiSetup.hidden) {
-          this.menuItems.appendChild(this.menuItem("sparkles", "Set up AI", () => this.openAiSetup()));
+          this.menuItems.appendChild(this.menuItem(AI_SETUP.icon, AI_SETUP.label, () => this.router?.navigate(AI_SETUP.route)));
         }
       }
       for (const it of this.tabItems) {
@@ -359,13 +358,6 @@ export class Shell {
       }
     }
     if (restoreFocus) this.menuTrigger.focus({ preventScroll: true });
-  }
-
-  private openAiSetup(): void {
-    void openModelSetup().then(() => {
-      this.aiSetup.hidden = isAiConfigured();
-      this.rebuildMenu();
-    });
   }
 
   private rebuildDetailsActions(): void {

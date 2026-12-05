@@ -15,6 +15,7 @@
  */
 
 import { Button, Card, PasswordReveal, icon, toast, type IconName } from "../kit";
+import type { Router } from "../app/router";
 import { installSettingsStyles } from "./settings.css";
 import { installAiSettingsStyles } from "./aiSettings.css";
 import { modelSetupRow, openRouterAllowance } from "./aiTierSheet";
@@ -98,7 +99,7 @@ const VENDORS = Object.keys(CLOUD_VENDORS) as CloudVendor[];
  * Settings, not inside the effects workspace (owner, 2026-11-18); the editor
  * keeps a shortcut that deep-links here (#/settings/ai).
  */
-export function aiSettingsPanel(): HTMLElement {
+export function aiSettingsPanel(router: Router): HTMLElement {
   installSettingsStyles();
   installAiSettingsStyles();
 
@@ -167,7 +168,7 @@ export function aiSettingsPanel(): HTMLElement {
 
   rerender();
   // Model setup (docs/design/ai-tiers.md): the tier picker, reachable any time.
-  el.append(sub, modelSetupRow(rerender), status, body);
+  el.append(sub, modelSetupRow(router), status, body);
   return el;
 }
 

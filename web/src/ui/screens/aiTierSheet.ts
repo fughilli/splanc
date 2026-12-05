@@ -1,9 +1,8 @@
 /**
- * "Set up AI" — the model-setup sheet (docs/design/ai-tiers.md).
+ * "Set up AI" — the model-setup page and editor sheet (docs/design/ai-tiers.md).
  *
- * Opens on the user's first AI prompt when nothing is configured (and from
- * Settings ▸ AI ▸ Model setup at any time). Three tiers, each with what it
- * costs, what to expect, privacy and limits:
+ * App navigation and Settings ▸ AI open the page. The editor opens the sheet
+ * in place so the user's first prompt can resume after setup. Three tiers:
  *   - Free: OpenRouter free models with the user's own OpenRouter key, via
  *     one-click OAuth PKCE (or a pasted key);
  *   - Splanc AI credits: the managed paid tier (agent/ai-billing), only when
@@ -17,6 +16,8 @@
  */
 
 import { Button, PasswordReveal, Sheet, toast } from "../kit";
+import type { Router, Screen } from "../app/router";
+import { WIDE_NAV_QUERY } from "../kit/details";
 import { getAiConfig, isAiConfigured, normalizeConfig, updateAiConfig } from "../../effects/ai/provider";
 import {
   DEFAULT_FREE_MODEL,
@@ -55,6 +56,9 @@ import { storeKitAvailable } from "../../net/storeKit";
 import { openCreditsFlow } from "./creditsFlow";
 
 const CONFIG_STORAGE = "ledmapper.ai.config";
+
+export const AI_SETUP_ROUTE = "/setup-ai";
+export const AI_SETUP_TITLE = "Set up AI";
 
 /** Copy shown per tier. Limits/privacy are the honest one-liners from the
  * design doc; keep them in sync with docs/design/ai-tiers.md. */
@@ -96,6 +100,36 @@ export interface ModelSetupOptions {
 
 let open: Promise<boolean> | null = null;
 
+export function AiSetupScreen(router: Router, origin: string | null): Screen {
+  const el = document.createElement("div");
+  el.className = "screen screen--ai-setup";
+  const heading = document.createElement("h1");
+  heading.className = "screen-headline aitier-heading";
+  heading.textContent = AI_SETUP_TITLE;
+  let stopWatching: (() => void) | undefined;
+  const stop = (): void => {
+    stopWatching?.();
+    stopWatching = undefined;
+  };
+  const done = (): void => {
+    // An asynchronous key check can finish after the user leaves the page.
+    if (!stopWatching || router.path() !== AI_SETUP_ROUTE) return;
+    stop();
+    if (origin) router.back();
+    else router.replace("/effects");
+  };
+  // Settings can switch to its AI tab with replaceState, without remounting.
+  const returnHash = `#${origin === "/settings" ? "/settings/ai" : origin ?? "/effects"}`;
+  const content = modelSetupContent(done, () => {}, returnHash);
+  content.prepend(heading);
+  el.append(content);
+  return {
+    el,
+    onMount: () => { stopWatching = watchSetup(done); },
+    onUnmount: stop,
+  };
+}
+
 /**
  * Show the model-setup sheet. Resolves true when a provider is configured from
  * inside the sheet (the caller then sends its prompt), false when dismissed or
@@ -104,7 +138,6 @@ let open: Promise<boolean> | null = null;
  */
 export function openModelSetup(opts: ModelSetupOptions = {}): Promise<boolean> {
   if (open) return open;
-  installStyles();
   const route = opts.route ?? (typeof location !== "undefined" ? location.hash : "");
   if (opts.ask) savePendingAsk(route, opts.ask);
   open = new Promise<boolean>((resolve) => {
@@ -113,13 +146,12 @@ export function openModelSetup(opts: ModelSetupOptions = {}): Promise<boolean> {
     const finish = (ok: boolean): void => {
       if (settled) return;
       settled = true;
-      window.removeEventListener("storage", onStorage);
+      stopWatching();
       if (!ok && !keepPending) clearPendingAsk();
       open = null;
       resolve(ok);
     };
-    const sheet = Sheet("Set up AI", { onClose: () => finish(false) });
-    sheet.body.classList.add("aitier");
+    const sheet = Sheet(AI_SETUP_TITLE, { onClose: () => finish(false) });
     const done = (): void => {
       // ok → the caller sends the prompt now; the pending copy is not needed.
       clearPendingAsk();
@@ -132,45 +164,56 @@ export function openModelSetup(opts: ModelSetupOptions = {}): Promise<boolean> {
       sheet.close();
     };
 
-    // Another tab (e.g. the OpenRouter redirect landing in a browser tab next to
-    // an installed PWA) finished setup: adopt its config.
-    const onStorage = (ev: StorageEvent): void => {
-      if (ev.key !== CONFIG_STORAGE || !ev.newValue) return;
-      try {
-        const cfg = normalizeConfig(JSON.parse(ev.newValue));
-        if (!isAiConfigured(cfg)) return;
-        updateAiConfig(cfg);
-        toast("AI is set up.");
-        done();
-      } catch {
-        /* not parseable — ignore */
-      }
-    };
-    window.addEventListener("storage", onStorage);
-
-    const intro = document.createElement("p");
-    intro.className = "aitier-intro";
-    intro.textContent = "Choose how Splanc's AI runs. You can switch any time in Settings ▸ AI.";
-    sheet.body.append(intro);
-    if (opts.ask) {
-      const q = document.createElement("p");
-      q.className = "aitier-ask";
-      q.textContent = `Your prompt will be sent when you're set up: “${opts.ask.length > 120 ? `${opts.ask.slice(0, 117)}…` : opts.ask}”`;
-      sheet.body.append(q);
-    }
-
-    const current = tierOf() ?? rememberedTier() ?? "free";
-    const cards: Record<AiTier, HTMLElement> = {
-      free: freeCard(done, away),
-      paid: paidCard(done, away),
-      self: selfCard(done, away),
-    };
-    for (const t of ["free", "paid", "self"] as const) {
-      if (t === current) cards[t].classList.add("aitier-card--current");
-      sheet.body.append(cards[t]);
-    }
+    const stopWatching = watchSetup(done);
+    sheet.body.append(modelSetupContent(done, away, location.hash, opts.ask));
   });
   return open;
+}
+
+/** Adopt a configuration saved by another tab, such as an OAuth return in a PWA. */
+function watchSetup(done: () => void): () => void {
+  const onStorage = (ev: StorageEvent): void => {
+    if (ev.key !== CONFIG_STORAGE || !ev.newValue) return;
+    try {
+      const cfg = normalizeConfig(JSON.parse(ev.newValue));
+      if (!isAiConfigured(cfg)) return;
+      updateAiConfig(cfg);
+      toast("AI is set up.");
+      done();
+    } catch {
+      /* not parseable — ignore */
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}
+
+function modelSetupContent(done: () => void, away: () => void, returnHash: string, ask?: string): HTMLElement {
+  installStyles();
+  const el = document.createElement("div");
+  el.className = "aitier";
+  const intro = document.createElement("p");
+  intro.className = "aitier-intro";
+  intro.textContent = "Choose how Splanc's AI runs. You can switch any time in Settings ▸ AI.";
+  el.append(intro);
+  if (ask) {
+    const q = document.createElement("p");
+    q.className = "aitier-ask";
+    q.textContent = `Your prompt will be sent when you're set up: “${ask.length > 120 ? `${ask.slice(0, 117)}…` : ask}”`;
+    el.append(q);
+  }
+
+  const current = tierOf() ?? rememberedTier() ?? "free";
+  const cards: Record<AiTier, HTMLElement> = {
+    free: freeCard(done, away, returnHash),
+    paid: paidCard(done, away),
+    self: selfCard(done, away),
+  };
+  for (const t of ["free", "paid", "self"] as const) {
+    if (t === current) cards[t].classList.add("aitier-card--current");
+    el.append(cards[t]);
+  }
+  return el;
 }
 
 // -- cards ---------------------------------------------------------------------------
@@ -180,7 +223,7 @@ function card(tier: AiTier, badgeText?: string): { el: HTMLElement; actions: HTM
   const el = document.createElement("section");
   el.className = `aitier-card aitier-card--${tier}`;
   el.dataset.tier = tier;
-  const h = document.createElement("h3");
+  const h = document.createElement("h2");
   h.textContent = c.title;
   if (badgeText) {
     const b = document.createElement("span");
@@ -257,7 +300,7 @@ function msg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function freeCard(done: () => void, away: () => void): HTMLElement {
+function freeCard(done: () => void, away: () => void, returnHash: string): HTMLElement {
   const { el, actions } = card("free");
   const cfg = getAiConfig();
   const sel = modelSelect(cfg.cloud.vendors.openrouter.model);
@@ -269,12 +312,12 @@ function freeCard(done: () => void, away: () => void): HTMLElement {
     icon: "link",
     onClick: () => {
       err.set("");
+      connect.disabled = true;
       void (async () => {
         try {
           if (ios && webAuthAvailable()) {
             // iOS app, one tap: the system sign-in sheet (shares Safari's
             // OpenRouter login) returns straight to the app.
-            connect.disabled = true;
             const { url } = await beginOAuth({ mode: "native", returnHash: location.hash, model: sel.value });
             const back = await startWebAuth(url, NATIVE_CALLBACK_SCHEME);
             const { key } = await completeOAuthNative(back);
@@ -287,7 +330,9 @@ function freeCard(done: () => void, away: () => void): HTMLElement {
             // shows a code to paste back.
             await startCodeFlow();
           } else {
-            const { url } = await beginOAuth({ mode: "redirect", returnHash: location.hash, model: sel.value });
+            const here = location.hash;
+            const { url } = await beginOAuth({ mode: "redirect", returnHash, model: sel.value });
+            if (!el.isConnected || location.hash !== here) return;
             rememberTier("free");
             away();
             location.assign(url);
@@ -488,7 +533,7 @@ export async function finishOpenRouterRedirect(): Promise<void> {
 // -- Settings ▸ AI extras ---------------------------------------------------------------
 
 /** The "Model setup" row at the top of Settings ▸ AI: current tier + reopen. */
-export function modelSetupRow(onChange: () => void): HTMLElement {
+export function modelSetupRow(router: Router): HTMLElement {
   installStyles();
   const row = document.createElement("div");
   row.className = "aitier-setrow";
@@ -501,7 +546,7 @@ export function modelSetupRow(onChange: () => void): HTMLElement {
     label: "Model setup…",
     icon: "ai",
     variant: "quiet",
-    onClick: () => void openModelSetup().then(() => onChange()),
+    onClick: () => router.navigate(AI_SETUP_ROUTE),
   });
   row.append(label, b);
   return row;
@@ -544,6 +589,10 @@ function installStyles(): void {
 
 const CSS = `
 .aitier { display: flex; flex-direction: column; gap: var(--sp-3); max-width: 640px; margin: 0 auto; }
+.aitier-heading { display: none; margin: 0; }
+@media ${WIDE_NAV_QUERY} {
+  .shell--desktop-nav .app-bar--desktop-idle + .shell-outlet .aitier-heading { display: block; }
+}
 .aitier-intro, .aitier-ask { margin: 0; color: var(--text-dim); font-size: var(--f-body); line-height: 1.4; }
 .aitier-ask { color: var(--text); font-style: italic; }
 .aitier-card {
@@ -554,7 +603,7 @@ const CSS = `
 }
 .aitier-card--current { border-color: var(--accent); }
 .aitier-card--soon { opacity: 0.7; }
-.aitier-card h3 { margin: 0; font-size: var(--f-title); display: flex; align-items: center; gap: var(--sp-2); }
+.aitier-card h2 { margin: 0; font-size: var(--f-title); display: flex; align-items: center; gap: var(--sp-2); }
 .aitier-badge {
   font-size: var(--f-caption); font-weight: 500; color: var(--warn);
   border: 1px solid currentColor; border-radius: 999px; padding: 0 var(--sp-2);
