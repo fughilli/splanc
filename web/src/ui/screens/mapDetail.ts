@@ -512,8 +512,10 @@ export function MapDetailScreen(
   function updateToolRowFade(): void {
     const { scrollLeft, scrollWidth, clientWidth } = toolRow;
     const remaining = scrollWidth - clientWidth - scrollLeft;
-    toolRow.toggleAttribute("data-scroll-left", scrollLeft > 1);
-    toolRow.toggleAttribute("data-scroll-right", remaining > 1);
+    // Focusing a tool can scroll away the row's padding without hiding a button.
+    const inset = tools.querySelector("button")?.offsetLeft ?? 0;
+    toolRow.toggleAttribute("data-scroll-left", scrollLeft > inset + 1);
+    toolRow.toggleAttribute("data-scroll-right", remaining > inset + 1);
   }
 
   function setActivePanel(which: PanelId | null): void {
