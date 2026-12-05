@@ -29,16 +29,25 @@ bazel-bin/pi/player_rs/player_host --output ddp://wled-desk.local --leds 300 --n
 
 `bazel run //pi/player_rs:player_host -- --output … --leds …` works too.
 
-| Flag                     | Meaning                                                                                                                                                                                                   |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--output SPEC`          | An output driver. Repeat it to split one strip across several controllers, in order. Default `null`.                                                                                                      |
-| `--leds N`               | The strip length. Defaults to the outputs' `#N` counts added together.                                                                                                                                    |
-| `--fps F`                | The output frame rate. Default 40.                                                                                                                                                                        |
-| `--name NAME`            | The device name the app shows. Default "Splanc Host".                                                                                                                                                     |
-| `--serve-port P`         | The WSS port. Default 8443. Use a different port for each process.                                                                                                                                        |
-| `--state-dir DIR`        | Where the map and effect are saved (`""` keeps them in memory only). Default `~/Library/Application Support/Splanc/player_host/<port>` on macOS, `~/.local/state/splanc/player_host/<port>` on Linux.     |
-| `--start N`              | Show an N-LED mapping pattern at startup without the app, to check wiring.                                                                                                                                |
-| `--output-latency-ms MS` | Render effects MS milliseconds ahead of the shared time base, to cancel the network and controller latency to the LEDs. Default 0. See [Shared time and output latency](#shared-time-and-output-latency). |
+| Flag                      | Meaning                                                                                                                                                                                                                      |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--output SPEC`           | An output driver. Repeat it to split one strip across several controllers, in order. Default `null`.                                                                                                                         |
+| `--leds N`                | The strip length. Defaults to the outputs' `#N` counts added together.                                                                                                                                                       |
+| `--fps F`                 | The output frame rate. Default 40.                                                                                                                                                                                           |
+| `--name NAME`             | The device name the app shows. Default "Splanc Host".                                                                                                                                                                        |
+| `--serve-port P`          | The WSS port. Default 8443. Use a different port for each process.                                                                                                                                                           |
+| `--state-dir DIR`         | Where the map and effect are saved (`""` keeps them in memory only). Default `~/Library/Application Support/Splanc/player_host/<port>` on macOS, `~/.local/state/splanc/player_host/<port>` on Linux.                        |
+| `--start N`               | Show an N-LED mapping pattern at startup without the app, to check wiring.                                                                                                                                                   |
+| `--output-latency-ms MS`  | Render effects MS milliseconds ahead of the shared time base, to cancel the network and controller latency to the LEDs. Default 0. See [Shared time and output latency](#shared-time-and-output-latency).                    |
+| `--engine host\|firmware` | The effects layer. `host` (`fx.rs`) is the default. `firmware` runs the device's own effects layer; it is the default with `--artnet-layout`. See [Voxel cubes over Art-Net](#voxel-cubes-over-art-net-the-firmware-engine). |
+| `--artnet-layout FILE`    | An Art-Net output laid out by a voxel-cube layout file. `--output artnet` (no `://`) marks where it sits among other outputs.                                                                                                |
+| `--artnet-bind IP`        | Send the layout's Art-Net from this local address (the interface on the controllers' network).                                                                                                                               |
+| `--fx-fps F`              | The same as `--fps`.                                                                                                                                                                                                         |
+| `--voxel-pitch-m M`       | Voxel spacing for the map seeded from the layout. Default 0.05.                                                                                                                                                              |
+| `--no-mdns`               | Don't advertise `_splanc._tcp` (firmware engine on macOS).                                                                                                                                                                   |
+| `--osc-port P`            | OSC input to the active effect's uniforms, as on the device. Default 9000; `0` turns it off. See [UDP control](#udp-control-osc-and-the-console).                                                                            |
+| `--console-port P`        | The log, to whoever last sent a datagram to this port (for 2 minutes). Default 9001; `0` turns it off.                                                                                                                       |
+| `--udp-bind IP`           | The local address the OSC and console ports listen on. Default `0.0.0.0` (every interface).                                                                                                                                  |
 
 ### Output specs (`pi/player_rs/src/output.rs`)
 
@@ -169,10 +178,142 @@ offer them:
 - Topology (`led.seg` / `led.s` / `led.branch` read as "none").
 - The stored-map dump back to the phone (`stored_map`).
 - Per-fixture room poses (the room box is the map's own box).
-- Perf reports, the FX debugger and OSC.
+- Perf reports and the FX debugger.
 
 Uniform values are not saved. After a restart the effect starts from its
 manifest defaults.
+
+## Voxel cubes over Art-Net (the firmware engine)
+
+A volumetric display (a 20×20×20 voxel cube fed by two GICO-6612PRO Art-Net
+controllers, each carrying half of its Z slices) runs on `player_host` with
+the layout output and the firmware engine:
+
+```sh
+bazel build -c opt //pi/player_rs:player_host
+bazel-bin/pi/player_rs/player_host --output artnet --artnet-layout pi/player_rs/artnet_cube.tsv \
+  --artnet-bind 2.0.99.189 --fx-fps 83
+```
+
+**The layout file** (`pi/player_rs/artnet_cube.tsv`; format in
+`pi/player_rs/src/artnet_cube.rs`) has one row per controller: address, port,
+cube size, the cube's offset in a world voxel grid, the Z slices it carries
+(`start:stop:step`) and the cube's axis orientation (`Y,X,-Z`), plus an optional
+base universe. The player's LEDs are the world grid, `i = (z·H + y)·W + x`.
+Each controller gets its slices as layers, row-major RGB, 170 pixels per
+ArtDmx universe (sequence 0) from its base universe, then an ArtSync. The bytes
+match the volumetric-display sender (`vd-prod`) and the earlier
+`player --output artnet` this replaces; `//pi/player_rs:artnet_cube_test` checks
+that against the old code, compiled in as a frozen oracle. If the `--artnet-bind`
+address is not up yet (at login), the bind is retried each frame.
+
+**The firmware engine** (`--engine firmware`, `pi/player_rs/src/firmware_fx.rs`)
+links the device's `firmware/player_app/ffi.rs` at a host capacity profile
+(64Ki LEDs, a 16 MiB FX arena and 1 MiB effects; `led_caps.bzl`) and drives it
+the way the device's render loop does. Every client frame goes to it, so it
+serves what the device's effects layer serves and `fx.rs` does not: both decks
+and crossfades, keypoints, textures, uniform commits, the stored-map dump,
+fixture poses, `apply_at` scheduling and the agent manifest
+(`/.well-known/splanc.json`). With a layout, the voxel map is seeded at start
+(`voxels-WxHxD-<pitch>mm-yup`, +Y up), so effects run with no capture. The
+loop-task services the device also runs (lamp power, kiosk, schedules, the wall
+clock, the effect store, the FX debugger, the live mailbox) are not driven on a
+host, and the welcome leaves them out (`lm_host_player` in `ffi.rs`).
+
+Its defaults follow the device: WSS on port 443 (`--serve-port` to change), the
+name `splanc-player`, and an `_splanc._tcp` mDNS advert through `dns-sd` on
+macOS. Its TLS identity (key, certificate and device id) persists in
+`--state-dir`, default `~/.splanc-player`, so the app's trust survives
+restarts. Effects and the map are not persisted: the app or agent redeploys
+the effect after a restart. Every 5 s it logs the frame rate and the render
+and send times.
+
+## UDP control: OSC and the console
+
+`player_host` listens on the UDP ports the ESP32 player firmware listens on,
+with either engine (`pi/player_rs/src/udp_control.rs`):
+
+```sh
+bazel build -c opt //pi/player_rs:player_host
+bazel-bin/pi/player_rs/player_host --output artnet --artnet-layout pi/player_rs/artnet_cube.tsv \
+  --artnet-bind 2.0.99.189 --fx-fps 83 --osc-port 9000 --console-port 9001
+```
+
+(`--osc-port 9000 --console-port 9001` are the defaults; they are spelled out
+here.) If another process already has a port, the player logs it and runs on
+without that listener, as the firmware's `osc_task` does. Run several players
+on one host with different ports.
+
+**OSC on udp/9000.** The firmware's native OSC input (FUG-121). Each datagram
+sets uniforms of the **active effect** as it arrives, so the next frame's
+`update()` reads it:
+
+- With `--engine firmware` the datagram goes to the device's own
+  `lm_osc_ingest` (ffi.rs) under the engine lock, which is what the device's
+  lwIP build does under `player_mutex`. It writes the visible deck (both decks
+  when they hold the same effect). With `--engine host`, `fx.rs` runs the same
+  parser and name table (`//firmware/osc`) against its one deck.
+- The address is the uniform's name: `/<name>` with k float args writes
+  components `0..k`. A mat4 is 16 floats, column-major (`/p1g ,ffffffffffffffff`),
+  a vec4 4 (`/scode ,ffff`), a float 1 (`/mode ,f`). Parts work too:
+  `/<name>/x|y|z|w` or `/<name>/<i>` writes from that component, and
+  `/<name>/<c>/<r>` writes one matrix element. Integer args are taken as floats.
+  An unknown name writes nothing. The full table is in
+  `firmware/osc/src/lib.rs`.
+- One message per datagram is the convention. A bundle is also accepted
+  (its messages are applied in order), as on the device.
+- An empty datagram, or one larger than 1472 bytes (one Ethernet MTU, the
+  firmware's `kOscRxCap`), is dropped.
+- The last sender is remembered. OSC the player sends goes back to it from
+  udp/9000, as on the device. No host component sends OSC today: the only
+  firmware sender is the P4's Vive tracker module (`/lh/pose`,
+  `/lh/fixture_pose`), which needs the tracker wired to a P4.
+- Every 5 s the firmware engine's stats line adds
+  `osc N datagrams M writes` for the window. M is lower than N when messages
+  name no uniform of the active effect, or when no effect is active.
+
+The two applied paths on the device differ. The lwIP build applies each
+datagram on arrival (`lm_osc_ingest`), and the netstack build stashes it in a
+latest-value-per-address mailbox that the next frame drains (`lm_osc_post` and
+`lm_osc_drain`). The host does what the lwIP build does. A host has real
+sockets and threads, so it doesn't need the mailbox, and the mailbox's 12
+entries hold three mat4 updates (4 entries each) per frame, not four.
+
+`//pi/player_rs:host_udp_test` sends the hand-tracking demo's load over a real
+socket while the render loop runs at 83 fps: four mat4 uniforms at 40 Hz plus
+`/mode` and `/scode`. It checks that every update is applied once, within one
+40 Hz period of being sent (p99), that the effect ends with the last values
+sent, and that the render loop keeps its frame rate.
+
+**The console on udp/9001.** Any datagram to the console port subscribes its
+sender (address and source port) to the player's log for two minutes. Send
+another datagram to stay subscribed. Each log line goes to the subscriber as
+one plain-text datagram from udp/9001, as `netstack_log_send` does on the
+device. A later sender replaces the earlier one. To watch the log from another
+machine:
+
+```sh
+python3 -c 'import socket,sys; s=socket.socket(2,2); s.sendto(b"", (sys.argv[1], 9001))
+while True: print(s.recv(2048).decode(), end="")' <player-host-ip>
+```
+
+**What the firmware listens on, and what the host does with it:**
+
+| Firmware (UDP)                                                | On the host                                                                                                                                                       |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OSC in, udp/9000 (all builds)                                 | Served (above).                                                                                                                                                   |
+| OSC out to the last sender, from udp/9000                     | Served (`OscServer::send`). Nothing on a host sends OSC yet; the P4 tracker module is the only firmware sender.                                                   |
+| Console, udp/9001 (netstack build, P4 via the C6)             | Served (above).                                                                                                                                                   |
+| Module-claimed OSC addresses (`/lh/...`, the P4 tracker)      | Not served. The tracker module drives a Vive tracker on the P4's USB; a host has no module hooks. These addresses fall through to the uniforms and match nothing. |
+| mDNS responder, udp/5353                                      | Not ported. macOS's mDNSResponder owns udp/5353; the firmware engine registers `_splanc._tcp` through `dns-sd` instead (`--no-mdns` to skip).                     |
+| SNTP client replies (its own ephemeral port)                  | Not ported. It is a client, not a listener; the host's OS keeps its clock, and the wall clock is not driven on a host.                                            |
+| DHCP client, udp/68                                           | Not ported. The OS does it.                                                                                                                                       |
+| `/probe` budget-probe timestamps (`LM_CTRL_TRACE` builds)     | Not ported. HITL instrumentation of the netstack's receive path; a `/probe` message is plain OSC here and sets nothing.                                           |
+| The C6 relay forwarding udp/9000 to the P4 (`relay_main.cpp`) | Not applicable. The host is the player, not a front end.                                                                                                          |
+
+The firmware's other UDP traffic is outgoing (DDP and Art-Net to WLED boards in
+`//firmware/netout`, which the host's own outputs cover). The mesh runs on
+802.11 frames, not UDP.
 
 ## Virtual LED wall: map a screen from the phone app
 
@@ -232,6 +373,12 @@ frame is the one the player's clock has due.
 
 ## Testing
 
+- Art-Net cube output: `bazel test //pi/player_rs:artnet_cube_test` (byte-exact
+  against the earlier sender, on packet lists and real UDP sockets). The
+  firmware engine end to end: `bazel test //pi/player_rs:firmware_fx_test`.
+- OSC and the console: `bazel test //pi/player_rs:host_udp_test` (the 40 Hz
+  four-mat4 load into the firmware engine over UDP; above), plus the
+  listener and host-engine OSC unit tests in `player_rs_test`.
 - Unit tests: `bazel test //pi/player_rs:player_rs_test`. These cover the DDP and
   Art-Net packet formats, output specs and pixel layout, and the effects layer
   end to end with a real compiled shader (map, chunked upload, uniforms,
