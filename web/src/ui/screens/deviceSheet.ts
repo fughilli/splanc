@@ -851,7 +851,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     const w = client.welcome;
     if (w && ((w.features ?? []).includes("ota") || inLoader(w))) {
       settings.append(SheetRow({
-        label: "Update firmware",
+        label: "Firmware",
         icon: "chip",
         onClick: () => {
           sheet.close();
@@ -874,13 +874,18 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
         onClick: () => {
           if (!isCurrent()) return;
           calibrate.disabled = true;
+          const label = calibrate.querySelector("span");
+          if (label) label.textContent = "Copying…";
           void import("./deviceMapCard")
             .then(({ calibrateFromDevice }) => {
               if (isCurrent()) return calibrateFromDevice((route) => {
                 if (isCurrent()) navigate(`#${route}`);
               });
             })
-            .finally(() => { calibrate.disabled = !isCurrent(); });
+            .finally(() => {
+              if (label) label.textContent = "Calibrate IMU";
+              calibrate.disabled = !isCurrent();
+            });
         },
       });
       calibrate.classList.add("k-fade-disabled");

@@ -822,14 +822,16 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
 /* -- ActionGrid: compact icon+label tiles for context ("⋯") menus -- */
 .k-actiongrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
+  /* Keep a common tile width, even if a row has space left over. */
+  grid-template-columns: repeat(auto-fill, min(100%, 4.75rem));
   gap: var(--sp-2);
 }
 .k-actiontile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sp-1);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  justify-items: center;
+  row-gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-1);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -840,9 +842,33 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
   text-align: center;
   cursor: pointer;
 }
-.k-actiontile svg {
+.k-actiontile > svg {
   width: 22px;
   height: 22px;
+}
+.k-actiontile > span {
+  justify-self: stretch;
+  line-height: 1.2;
+  /* Reserve two lines so short labels use the same tile height. */
+  min-block-size: 2lh;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+/* Share the icon and label tracks across each row of tiles. Equal top and
+   bottom padding centers single-line stacks, and wrapped labels grow the row. */
+@supports (grid-template-rows: subgrid) {
+  .k-actiongrid > .k-actiontile {
+    grid-template-rows: subgrid;
+    grid-row: span 2;
+    padding-block: var(--sp-4);
+  }
+  .k-actiongrid > .k-actiontile > svg {
+    align-self: end;
+  }
+  .k-actiongrid > .k-actiontile > span {
+    align-self: start;
+    min-block-size: 0;
+  }
 }
 .k-actiontile:hover {
   border-color: var(--accent);

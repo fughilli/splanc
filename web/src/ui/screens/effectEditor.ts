@@ -1151,7 +1151,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const hydrateBtn = deviceTile("effect-from-device", "Pull", () => void hydrateFromDevice());
   // Store (firmware "effect_store"): keep this effect in the device's own store
   // without running it (Device settings → Stored effects opens it later).
-  const storeBtn = deviceTile("save", "Store on device", () => void storeOnDevice());
+  const storeBtn = deviceTile("save", "Save", () => void storeOnDevice());
   const devTiles = document.createElement("div");
   devTiles.className = "k-actiongrid fxedit-devtiles";
   devTiles.append(sendBtn, hydrateBtn, storeBtn);

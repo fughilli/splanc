@@ -165,17 +165,17 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
     sheet.body.append(
       ActionGrid([
         {
-          label: "Overwrite same-name",
+          label: "Replace",
           icon: "download",
           onClick: () => void run("overwrite"),
         },
         {
-          label: "Keep both (rename)",
+          label: "Keep both",
           icon: "duplicate",
           onClick: () => void run("rename"),
         },
         {
-          label: "Into new folder…",
+          label: "Folder…",
           icon: "folder",
           onClick: () => {
             sheet.close();

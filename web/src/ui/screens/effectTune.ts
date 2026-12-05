@@ -2,7 +2,7 @@
  * Tune sheet (docs/ux/oobe-review.md): tapping an effect on the Effects tab
  * plays it on the connected fixture and opens this sheet with its adjustments
  * (the effect's sliders and colours, with readable names). The code editor is
- * available from the "Open editor" action at the bottom of the sheet.
+ * available from the Open or Edit action at the bottom of the sheet.
  *
  * Not connected: the sheet says so and offers "Connect a fixture" (the device
  * drawer). If a fixture connects while the sheet is open, the effect starts.
@@ -176,7 +176,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
 
   sheet.body.append(actionSlot, adjust);
   sheet.footer.append(Button({
-    label: "Open editor",
+    label: builtin ? "Open" : "Edit",
     icon: "code",
     block: true,
     onClick: () => {

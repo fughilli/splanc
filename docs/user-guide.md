@@ -131,7 +131,7 @@ _Tell a fixture with an IMU which way its LED map is up, so tilt effects follow 
 ![Calibrating a fixture's motion sensor — Splanc app screen](user-guide/img/calibrate-imu.png)
 
 A fixture with a motion sensor (an MPU-6050 on its I2C pins) learns its tilt automatically when you
-map it. To also fix its heading, open the map and tap Calibrate IMU: the LEDs play the mapping code
+map it. To also fix its heading, open the map and tap **Calibrate**. The LEDs play the mapping code
 and the camera locks onto the known map. There are no buttons to press. Each time the map registers
 and the fixture and phone hold still, a pose is taken, and the screen asks for the next one: first
 the normal position, then tilted about 45° to one side, then about 45° toward or away from you. A
@@ -193,12 +193,12 @@ refine and use the map.
   your library, use **Save to library** on its card in Maps.
 - **Digital twin** imports an OBJ or STL mesh of the fixture so you can align it with the LEDs as a
   gray overlay. It never moves the LEDs.
-- **Supplement** re-scans part of the fixture and merges the new scan into the map, to fill gaps or
+- **Add scan** re-scans part of the fixture and merges the new scan into the map, to fill gaps or
   improve weak LEDs. If the map kept its raw capture data, weak LEDs are re-solved from both
   captures. A map without that data (copied from a device, imported, or captured before it was kept)
   still works: the new scan is aligned to the stored positions and averaged with them.
-- **Calibrate IMU** (when the connected device's motion sensor is running) aligns the sensor to this
-  map. A map copied from the device works too.
+- When the connected device's motion sensor is running, **Calibrate** aligns it to this map. Use
+  **Recalibrate** to repeat the process. A map copied from the device works too.
 - **Jump to Effects** to start animating this fixture.
 - **Export** the LED map for other show software — a CSV for TouchDesigner or a Chromatik (LX
   Studio) fixture file. See below.
@@ -244,8 +244,8 @@ _Browse, create, tag, and test the shader effects that drive your LEDs._
 
 The Effects tab is the app's home: a card on top says which fixture is connected and what it's
 playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
-fixture and adjust its sliders and colours. Tap the pencil to rename it or **Open editor** to see
-its code. The + button creates a new effect.
+fixture and adjust its sliders and colours. In the effect details, tap **Open** for a built-in
+effect or **Edit** for your own effect. The + button creates a new effect.
 
 #### In the library
 
