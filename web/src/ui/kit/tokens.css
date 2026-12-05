@@ -596,9 +596,7 @@ body:has(.k-sheet-layer) {
 .k-sheet-controls,
 .k-sheet-actions {
   display: flex;
-}
-.k-sheet-controls {
-  gap: var(--sp-1);
+  gap: var(--sp-2);
 }
 .k-sheet-actions .k-iconbtn {
   width: 36px;

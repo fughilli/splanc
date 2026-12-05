@@ -166,6 +166,19 @@ test("the connected fixture's sheet opens device details and offers a shortcut t
   assert.equal(all(".k-sheet").length, 0, "the sheet closed");
 });
 
+test("refreshing the device list restores focus to the same saved fixture", () => {
+  const id = known("10.0.0.47", "58:E6:C5:00:00:47", "Den");
+  openDeviceSheet();
+  const original = row("Den");
+  original.focus();
+
+  deviceStore.rename(id, "Reading room");
+
+  const refreshed = row("Reading room");
+  assert.notEqual(refreshed, original);
+  assert.equal(dom.document.activeElement, refreshed);
+});
+
 test("before a known device was looked for, its row says so instead of Can't reach it (D-219)", () => {
   known("10.0.0.48", "58:E6:C5:00:00:48", "Loft");
   openDeviceSheet(); // the look starts now; nothing has answered or timed out yet

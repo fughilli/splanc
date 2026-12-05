@@ -17,6 +17,7 @@
 
 import { firmwareCardFields, type FirmwareCardFields } from "../../buildInfo";
 import { Button, EmptyState, IconButton, Sheet, SheetField, SheetRow, confirmDialog, icon, toast, type SheetHandle } from "../kit";
+import { sheetFocusTarget } from "../kit/details";
 import { ClockSection } from "./clockSection";
 import { deviceHasWallClock } from "../../net/wallClock";
 import { ScheduleSection } from "./scheduleSection";
@@ -146,11 +147,15 @@ interface DeviceListActions {
 }
 
 function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandle {
+  list.tabIndex = -1;
   let active = true;
   let query = "";
   let meshes: MeshRecord[] = [];
   const refresh = (): void => {
-    if (active) list.replaceChildren(render(meshes, { close, refresh }, query));
+    if (!active) return;
+    const restoreFocus = list.contains(document.activeElement) ? sheetFocusTarget() : null;
+    list.replaceChildren(render(meshes, { close, refresh }, query));
+    if (restoreFocus) (restoreFocus() ?? list).focus({ preventScroll: true });
   };
   const unsubDev = deviceStore.subscribe(refresh);
   const unsubApp = appState.subscribe(refresh);
@@ -247,6 +252,7 @@ function collapsible(key: string, label: string, count: number, body: HTMLElemen
   const header = document.createElement("button");
   header.type = "button";
   header.className = "folder-header device-collapse-head";
+  header.dataset["libraryKey"] = `device-section:${key}`;
   const chev = icon("chevron-down");
   chev.classList.add("folder-chevron");
   const name = document.createElement("span");

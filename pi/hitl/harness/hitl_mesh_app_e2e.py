@@ -250,7 +250,9 @@ class App:
 
     def close_sheets(self) -> None:
         for _ in range(4):
-            close = self.page.locator(".k-sheet .k-sheet-head button[title='Close']")
+            close = self.page.locator(
+                ":is(.k-sheet, .desktop-detail-panel) .k-sheet-head button[title='Close']"
+            )
             if close.count() == 0:
                 return
             try:
@@ -261,13 +263,11 @@ class App:
 
     def open_device_sheet(self) -> None:
         self.close_sheets()
-        if not self.visible(".tab:has-text('Device')"):
-            self.go("#/maps")  # full-screen screens (the editor) hide the tab bar
-        self.click(".tab:has-text('Device')")
-        # Devices ▸ the connected fixture's ⋮ (Options): its detail sheet, Mesh section.
-        row = ".device-row:has(.device-dot[data-state='connected'])"
+        self.go("#/devices")
+        row = ".screen--devices-lib button.device-row:has(.device-dot[data-state='connected'])"
         self.wait(row, 20_000)
-        self.click(f"{row} button[title='Options'], {row} button[aria-label='Options']")
+        self.click(row)
+        self.page.get_by_role("button", name="Open device details", exact=True).click()
         self.wait(".mesh-section:not([hidden])", 20_000)
         self.page.locator(".mesh-section").first.scroll_into_view_if_needed(timeout=3000)
         self.page.wait_for_timeout(800)
@@ -596,8 +596,8 @@ def run(args: argparse.Namespace) -> int:
                 s["pill_states"] = seen
                 s["pill"] = app.text(".k-pill")
                 app.shot("connected")
-                app.click(".tab:has-text('Device')")
-                app.wait(".device-row", 20_000)
+                app.go("#/devices")
+                app.wait(".screen--devices-lib button.device-row", 20_000)
                 page.wait_for_timeout(1500)
                 app.shot("devices")
                 app.open_device_sheet()

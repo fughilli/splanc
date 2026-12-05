@@ -209,6 +209,7 @@ export function FoundList(fresh: readonly FoundFixture[], onConnect?: () => void
       },
     });
     go.classList.add("device-act");
+    go.dataset["libraryKey"] = `found-device:${f.id}`;
     go.title = `Connect to ${f.name}`;
     row.append(dot, info, go);
     list.append(row);

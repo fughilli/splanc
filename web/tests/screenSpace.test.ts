@@ -526,7 +526,7 @@ test("Map Detail puts actions in one row and activates one editor panel at a tim
   try {
     const toolRow = el.querySelector(".detail-toolrow > .detail-tools")!;
     const labels = toolRow.querySelectorAll(".k-actiontile").map((t) => textOf(t));
-    assert.deepEqual(labels, ["Transform", "Topology", "Digital twin", "Push", "Export", "Supplement"]);
+    assert.deepEqual(labels, ["Transform", "Topology", "Digital twin", "Export", "Push", "Supplement"]);
 
     const tile = (label: string): FakeElement =>
       toolRow.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
