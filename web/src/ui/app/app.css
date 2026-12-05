@@ -1205,7 +1205,8 @@ body.is-locked {
   gap: var(--sp-1);
   margin-top: var(--sp-3);
 }
-@container (width < 18.75rem) {
+/* Four tiles need room for Autoscale, including padding and the grid gaps. */
+@container (width < 17.75rem) {
   .xform-tools {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
