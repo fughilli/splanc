@@ -99,6 +99,15 @@ def find_network_row(nodes: list[Node], ssid: str) -> Node | None:
     the largest node) so tapping it opens the connect sheet, not a sub-label."""
     key = ssid.lower()
     cands = [n for n in nodes if key in n.text.lower() or key in n.desc.lower()]
+
+    def exact(n: Node) -> bool:
+        # The SSID as a whole label/field, not a prefix of a longer one ("CoolerKids"
+        # must not pick "CoolerKids_Guest" and type our PSK into the wrong network).
+        fields = [n.text.strip().lower()] + [f.strip() for f in re.split(r"[,\n]", n.desc.lower())]
+        return key in fields
+
+    exacts = [n for n in cands if exact(n)]
+    cands = exacts or cands
     cands.sort(key=lambda n: (not n.clickable, -n.area))
     return cands[0] if cands else None
 
@@ -179,6 +188,18 @@ def parse_connectivity_ssid(dumpsys_connectivity: str) -> str:
     read of association used to confirm `parse_wifi_ssid`. Pure (unit-tested)."""
     m = re.search(r'WIFI[^\n]*?extra:\s*"([^"]+)"', dumpsys_connectivity)
     return m.group(1).strip() if m else ""
+
+
+def parse_keyguard_locked(dumpsys_window: str) -> bool | None:
+    """Whether the keyguard (lock screen) is up, from `dumpsys window`: True/False, or
+    None when the dump carries no keyguard state at all. Same markers as
+    phone_target._keyguard_locked. Pure (unit-tested)."""
+    states = re.findall(
+        r"\b(?:mDreamingLockscreen|mShowingLockscreen|mKeyguardShowing|isStatusBarKeyguard)"
+        r"\s*=\s*(true|false)\b",
+        dumpsys_window,
+    )
+    return "true" in states if states else None
 
 
 class AndroidBleProvisioner:
@@ -304,6 +325,39 @@ class AndroidBleProvisioner:
         self._shell("input", "keyevent", "4")
         time.sleep(1.0)
 
+    def unlock(self, timeout: float = 10.0) -> bool:
+        """Wake the phone and dismiss the keyguard so UI automation sees the real
+        screen, not the lock screen (a uiautomator dump of the keyguard has no Wi-Fi
+        list, so every Settings-UI step silently finds nothing). A secure lock needs
+        the PIN ($HITL_ANDROID_PIN, injected at run time — never in the repo). Returns
+        True once `dumpsys window` reports the keyguard down (or carries no keyguard
+        state to check)."""
+
+        def locked() -> bool | None:
+            return parse_keyguard_locked(self._shell("dumpsys", "window", capture=True, timeout=25))
+
+        if locked() is not True:
+            return True
+        pin = os.environ.get("HITL_ANDROID_PIN", "")
+        for _attempt in range(2):
+            self._shell("input", "keyevent", "KEYCODE_WAKEUP")
+            self._shell("input", "swipe", "360", "1200", "360", "300")
+            time.sleep(1.0)
+            if pin:
+                self._shell("input", "text", pin)
+                self._shell("input", "keyevent", "66")  # ENTER
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if locked() is not True:
+                    return True
+                time.sleep(0.5)
+        print(
+            "[unlock] phone still locked after wake/unlock"
+            + ("" if pin else " (HITL_ANDROID_PIN is not set)"),
+            file=sys.stderr,
+        )
+        return False
+
     def current_ssid(self) -> str:
         """The SSID the phone is currently associated to (empty if none). Read-only;
         works on Android 10, where `cmd wifi status` is root-gated for the shell uid.
@@ -360,6 +414,13 @@ class AndroidBleProvisioner:
             print(f"[wifi] auto-reconnected to saved {ssid!r}", flush=True)
             return True
 
+        # The Settings UI is driven by taps + view dumps, which only see the Wi-Fi
+        # list on an UNLOCKED phone. Normally the phone sits associated to the AP and
+        # never gets here; after the AP drops (e.g. the rig lost power) the phone
+        # falls back to another saved network and this UI path is the only way back.
+        if not self.unlock():
+            print(f"[wifi] cannot join {ssid!r}: the phone is locked", file=sys.stderr)
+            return False
         self._join_wifi_ui(ssid, psk)
         if self._wait_assoc(ssid, verify_timeout):
             print(f"[wifi] associated to {ssid!r}", flush=True)
@@ -375,7 +436,9 @@ class AndroidBleProvisioner:
         """Drive the Wi-Fi settings list: open it (which kicks a scan), find the SSID
         (scrolling to reveal it), tap it, type the PSK if prompted, Connect, then leave
         the settings screen. Best-effort — association is verified by the caller."""
-        self._shell("am", "start", "-a", "android.settings.WIFI_SETTINGS")
+        # -S: force-stop Settings first so the list opens fresh, not resumed on a
+        # sub-page (a connect sheet) a previous, interrupted join left open.
+        self._shell("am", "start", "-S", "-a", "android.settings.WIFI_SETTINGS")
         time.sleep(4)
         net = None
         for _ in range(8):
