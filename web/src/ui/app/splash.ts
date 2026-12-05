@@ -21,20 +21,16 @@ interface SplashFrame {
   markup: string;
 }
 
-/** Display the branded startup over the live app, using the approved title samples at impact. */
-export function maybeShowSplash(samples?: readonly SplashFrame[]): void {
-  if (typeof document === "undefined") return;
-  if (usesPlatformLaunchScreen() || !getAppearance().splash) return;
-  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const titleFrames = samples;
-  if (!titleFrames) {
-    void import("../../../../shared/brand/splash/frames.json").then(
-      ({ titleFrames: frames }) => maybeShowSplash(frames),
-      () => undefined, // The app stays usable if the optional animation fails to load.
-    );
-    return;
-  }
+export function shouldShowSplash(): boolean {
+  return typeof document !== "undefined"
+    && !usesPlatformLaunchScreen()
+    && getAppearance().splash
+    && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
+/** Display the branded startup over the live app, using the approved title samples at impact. */
+export function maybeShowSplash(titleFrames: readonly SplashFrame[]): void {
+  if (!shouldShowSplash()) return;
   const impactFrame = titleFrames[IMPACT_FRAME];
   const nextFrame = titleFrames[IMPACT_FRAME + 1];
   const lastFrame = titleFrames.at(-1);
