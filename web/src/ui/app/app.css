@@ -310,13 +310,16 @@ body.is-locked {
   background: var(--surface);
   border: 1px solid var(--border);
 }
-.tab-bar {
+.tab-bar,
+.detail-tools {
   position: relative;
   isolation: isolate;
   display: flex;
-  align-items: center;
   gap: var(--sp-1);
   padding: var(--tab-bar-padding);
+}
+.tab-bar {
+  align-items: center;
   border-radius: 999px;
   pointer-events: auto;
 }
@@ -884,7 +887,7 @@ body.is-locked {
   );
   flex: 0 0 auto;
   align-self: center;
-  inline-size: fit-content;
+  inline-size: max-content;
   max-inline-size: min(calc(100% + 2 * var(--detail-dock-outset)), 44rem);
   margin-top: var(--sp-2);
   border-radius: calc(var(--dock-control-size) / 2);
@@ -920,18 +923,12 @@ body.is-locked {
   --detail-fade-right: var(--detail-fade-width);
 }
 .detail-tools {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  gap: var(--tab-bar-padding);
-  min-inline-size: min-content;
-  /* Keep the first and last labels clear of the dock's rounded ends. */
-  padding: var(--tab-bar-padding) var(--sp-3);
+  inline-size: max-content;
+  min-inline-size: 100%;
 }
 .detail-tools .k-actiontile {
-  flex: 1 0 2.75rem;
-  min-inline-size: min-content;
-  padding: 0.375rem;
+  flex: 1 0 auto;
+  padding-inline: var(--sp-3);
   white-space: nowrap;
   touch-action: manipulation;
 }
