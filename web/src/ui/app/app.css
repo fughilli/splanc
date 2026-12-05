@@ -1146,6 +1146,24 @@ body.is-locked {
   padding: var(--sp-1) 0.75rem;
   font-size: var(--f-caption);
 }
+@container (width < 17.5rem) {
+  .xform-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--sp-1);
+  }
+  .xform-label {
+    grid-column: 1 / -1;
+    padding-block-end: 0;
+  }
+}
+@container (width < 13.5rem) {
+  .xform-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .xform-row .k-btn {
+    justify-self: end;
+  }
+}
 .xform-tools {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
