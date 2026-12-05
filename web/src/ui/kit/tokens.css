@@ -607,9 +607,7 @@ html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-i
 .k-sheet-controls,
 .k-sheet-actions {
   display: flex;
-}
-.k-sheet-controls {
-  gap: var(--sp-1);
+  gap: var(--sp-2);
 }
 .k-sheet-actions .k-iconbtn {
   width: 36px;

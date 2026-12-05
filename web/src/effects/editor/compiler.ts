@@ -10,7 +10,7 @@
  */
 
 import type { FxCompiled } from "../../fx/preview";
-import type { CompileRequest, CompileResponse } from "./compile-worker";
+import type { CompileRequest, CompileResponse } from "./compilerMessages";
 import type { WasmLoadStatus } from "../../fx/wasmLoad";
 
 export class FxCompilerWorker {

@@ -340,12 +340,12 @@ export function MapDetailScreen(
       panelTool("xform", "move", "Transform"),
       panelTool("topo", "tree", "Topology"),
       panelTool("mesh", "cube", "Digital twin"),
-      actionTile("map-to-device", "Push", () => void sendToDevice()),
       // Export for other show software (TouchDesigner CSV / Chromatik .lxf).
-      // Exports what's on screen, including unsaved transform edits.
+      // Keep it in the first phone-width span of the dock.
       actionTile("download", "Export", () => {
         if (rec) openMapExportSheet({ name: rec.name, map: rec.map, topology: currentTopology ?? rec.topology ?? null });
       }),
+      actionTile("map-to-device", "Push", () => void sendToDevice()),
     );
     // Supplemental capture (FUG-112): re-scan and fuse into this map to fill
     // gaps / raise confidence. A map that kept its raw observations also gets a

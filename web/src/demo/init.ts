@@ -64,7 +64,7 @@ import { LedMapperClient, ServerErrorReply } from "../net/client";
 import { BRIDGE_FIRMWARE } from "../net/mesh";
 import { decodeMappingBundle, encodeMappingBundle } from "../net/proto";
 import { mapStore } from "../store/mapStore";
-import type { CompileRequest } from "../effects/editor/compile-worker";
+import type { CompileRequest } from "../effects/editor/compilerMessages";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
