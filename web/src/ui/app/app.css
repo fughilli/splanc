@@ -955,13 +955,20 @@ body.is-locked {
   isolation: isolate;
   display: flex;
   gap: var(--sp-1);
-  width: max-content;
+  min-inline-size: min-content;
   padding: var(--tab-bar-padding);
 }
 .detail-tools .k-actiontile {
-  flex: 0 0 auto;
+  flex: 1 0 3.25rem;
+  min-inline-size: min-content;
+  padding-inline: var(--tab-bar-padding);
   white-space: nowrap;
   touch-action: manipulation;
+}
+.detail-tools .k-actiontile > span {
+  min-block-size: 0;
+  line-height: inherit;
+  white-space: inherit;
 }
 @media (hover: hover) {
   .detail-tools .k-actiontile:hover:not(.k-actiontile--on) {

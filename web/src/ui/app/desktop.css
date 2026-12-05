@@ -822,6 +822,7 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     width: auto;
+    min-inline-size: 0;
     gap: var(--sp-1);
     padding: 0;
   }
@@ -842,9 +843,6 @@
   .desktop-details .detail-tools .k-actiontile > svg {
     width: 20px;
     height: 20px;
-  }
-  .desktop-details .detail-tools .k-actiontile > span {
-    min-block-size: 0;
   }
   .desktop-details .detail-tools .k-actiontile:hover,
   .desktop-details .detail-tools .k-actiontile--on {
