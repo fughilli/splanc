@@ -812,7 +812,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   const live = document.createElement("div");
   live.className = "sheet-stack";
   const settings = document.createElement("div");
-  settings.className = "sheet-section";
+  settings.className = "sheet-stack sheet-section";
   const extras = document.createElement("div");
   extras.className = "sheet-stack";
   const info = document.createElement("details");
