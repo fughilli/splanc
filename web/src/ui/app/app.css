@@ -877,10 +877,15 @@ body.is-locked {
   color: var(--text-dim);
 }
 .detail-dock {
+  /* Let the dock use the canvas gutters without crossing either safe area. */
+  --detail-dock-outset: max(
+    0px,
+    var(--sp-4) - max(var(--sp-1), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))
+  );
   flex: 0 0 auto;
   align-self: center;
   inline-size: fit-content;
-  max-inline-size: min(100%, 44rem);
+  max-inline-size: min(calc(100% + 2 * var(--detail-dock-outset)), 44rem);
   margin-top: var(--sp-2);
   border-radius: calc(var(--dock-control-size) / 2);
   overflow: clip;
@@ -920,7 +925,8 @@ body.is-locked {
   display: flex;
   gap: var(--sp-1);
   min-inline-size: min-content;
-  padding: var(--tab-bar-padding);
+  /* Keep the first and last labels clear of the dock's rounded ends. */
+  padding: var(--tab-bar-padding) var(--sp-3);
 }
 .detail-tools .k-actiontile {
   flex: 1 0 3.25rem;
