@@ -566,6 +566,8 @@ test("Map Detail fades the sides with more tools, even at a full-tool boundary",
   try {
     const row = el.querySelector(".detail-toolrow")!;
     const tools = row.querySelector(".detail-tools")!;
+    const firstTool = tools.querySelector("button")!;
+    Object.defineProperty(firstTool, "offsetLeft", { value: 2 });
     const sides = (): boolean[] => [
       row.hasAttribute("data-scroll-left"), row.hasAttribute("data-scroll-right"),
     ];
@@ -576,10 +578,13 @@ test("Map Detail fades the sides with more tools, even at a full-tool boundary",
     row.scrollWidth = 432;
     dom.resize(tools, 432, 48);
     assert.deepEqual(sides(), [false, true]);
+    row.scrollLeft = 2;
+    fire(row, "scroll");
+    assert.deepEqual(sides(), [false, true]);
     row.scrollLeft = 72;
     fire(row, "scroll");
     assert.deepEqual(sides(), [true, true]);
-    row.scrollLeft = 144;
+    row.scrollLeft = 142;
     fire(row, "scroll");
     assert.deepEqual(sides(), [true, false]);
 
