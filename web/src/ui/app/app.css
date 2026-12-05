@@ -1137,6 +1137,7 @@ body.is-locked {
 .detail-xform {
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
   gap: var(--sp-2);
 }
 .xform-row {
@@ -1182,13 +1183,15 @@ body.is-locked {
   font-size: var(--f-caption);
 }
 .xform-tools {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--sp-1);
   margin-top: var(--sp-3);
 }
-.xform-tools .k-actiontile {
-  flex: 1 1 0;
-  min-width: 0;
+@container (width < 18.75rem) {
+  .xform-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* --- effects --- */
