@@ -22,10 +22,11 @@ interface SplashFrame {
 }
 
 /** Display the branded startup over the live app, using the approved title samples at impact. */
-export function maybeShowSplash(titleFrames?: readonly SplashFrame[]): void {
+export function maybeShowSplash(samples?: readonly SplashFrame[]): void {
   if (typeof document === "undefined") return;
   if (usesPlatformLaunchScreen() || !getAppearance().splash) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const titleFrames = samples;
   if (!titleFrames) {
     void import("../../../../shared/brand/splash/frames.json").then(
       ({ titleFrames: frames }) => maybeShowSplash(frames),
