@@ -3,354 +3,841 @@
  "product": "app",
  "releases": [
   {
-   "version": "1.17.1",
-   "tag": "app-v1.17.1",
-   "name": "app-v1.17.1",
-   "date": "2026-11-25T09:39:23Z",
-   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.17.1",
+   "version": "1.18.0",
+   "tag": "app-v1.18.0",
+   "name": "app-v1.18.0",
+   "date": "2026-12-05T07:51:53Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.18.0",
    "prerelease": false,
    "body": [
     {
      "t": "h2",
      "c": [
-      "Feature previews"
+      "What's Changed"
      ]
     },
     {
-     "t": "h3",
-     "c": [
-      "Set up AI in one place"
-     ]
-    },
-    {
-     "t": "p",
+     "t": "ul",
      "c": [
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/ai-model-setup-phone.gif"
-       },
+       "t": "li",
        "c": [
-        "Set up AI in one place"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      "Model setup compares the AI options side by side: free OpenRouter models, Splanc AI credits, or your own key. Each lists its cost, quality, limits and privacy. (",
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/644"
-       },
-       "c": [
-        "#644"
+        "P4+C6 lamp as a mesh member (steps 1-2): mesh on the C6 front end, control through the P4 by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/635"
+         },
+         "c": [
+          "#635"
+         ]
+        }
        ]
       },
-      ") · ",
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/ai-model-setup-phone.mp4"
-       },
+       "t": "li",
        "c": [
-        "phone video (MP4)"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "h3",
-     "c": [
-      "AI settings have their own tab"
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/ai-settings-tab-phone.gif"
-       },
-       "c": [
-        "AI settings have their own tab"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      "Pick where effect generation runs (cloud, a local server, or in the browser) from Settings → AI, available from anywhere in the app. (",
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/644"
-       },
-       "c": [
-        "#644"
+        "iOS release: turn on universal links (Associated Domains) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/692"
+         },
+         "c": [
+          "#692"
+         ]
+        }
        ]
       },
-      ") · ",
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/ai-settings-tab-phone.mp4"
-       },
+       "t": "li",
        "c": [
-        "phone video (MP4)"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "h3",
-     "c": [
-      "Create a mesh of your fixtures"
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-create-phone.gif"
-       },
-       "c": [
-        "Create a mesh of your fixtures"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      "Link fixtures so they play together: pick them and name the mesh. The app sets each one up and shows them joining and syncing. (",
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/649"
-       },
-       "c": [
-        "#649"
+        "Matter bridge in the Splanc bridge (uncertified, matter.js) + certification prep by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/600"
+         },
+         "c": [
+          "#600"
+         ]
+        }
        ]
       },
-      ") · ",
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-create-phone.mp4"
-       },
+       "t": "li",
        "c": [
-        "phone video (MP4)"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "h3",
-     "c": [
-      "Mesh fixtures grouped in Devices"
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-devices-phone.gif"
-       },
-       "c": [
-        "Mesh fixtures grouped in Devices"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      "The Devices list shows a mesh's fixtures together, under the one this phone is connected to. Open the group to see and connect to each member. (",
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/642"
-       },
-       "c": [
-        "#642"
+        "P4+C6 lamp as a mesh member (step 3): per-session kiosk, mesh time on the P4 clock, synced shared-effect load by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/645"
+         },
+         "c": [
+          "#645"
+         ]
+        }
        ]
       },
-      " ",
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/649"
-       },
+       "t": "li",
        "c": [
-        "#649"
+        "agent: isolate stdio_test from the developer's real Splanc config by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/696"
+         },
+         "c": [
+          "#696"
+         ]
+        }
        ]
       },
-      ") · ",
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-devices-phone.mp4"
-       },
+       "t": "li",
        "c": [
-        "phone video (MP4)"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "h3",
-     "c": [
-      "One effect, every fixture in the mesh"
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-effects-phone.gif"
-       },
-       "c": [
-        "One effect, every fixture in the mesh"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      "With Control the whole mesh on, an effect you start goes to every fixture in the mesh and they switch on the same frame. The Mesh section shows who got it. (",
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/649"
-       },
-       "c": [
-        "#649"
+        "relay: SPLANC statement suffix; the shared Stripe account's other events stay quiet by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/701"
+         },
+         "c": [
+          "#701"
+         ]
+        }
        ]
       },
-      ") · ",
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-effects-phone.mp4"
-       },
+       "t": "li",
        "c": [
-        "phone video (MP4)"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "h3",
-     "c": [
-      "See your mesh on a map"
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-map-phone.gif"
-       },
-       "c": [
-        "See your mesh on a map"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      "The mesh map shows each fixture where it sits in the room, the radio links between them and their health. Tap a fixture for its details. (",
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/640"
-       },
-       "c": [
-        "#640"
+        "relay: web checkout only in BILLING_WEB_COUNTRIES (US-only launch) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/703"
+         },
+         "c": [
+          "#703"
+         ]
+        }
        ]
       },
-      " ",
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/649"
-       },
+       "t": "li",
        "c": [
-        "#649"
+        "P4 lamp: console lines for the C6 front end (MESH LEAVE without the admin key) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/647"
+         },
+         "c": [
+          "#647"
+         ]
+        }
        ]
       },
-      ") · ",
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-map-phone.mp4"
-       },
+       "t": "li",
        "c": [
-        "phone video (MP4)"
+        "mesh: a lone gateway applies whole-mesh control itself; the app falls back and says so by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/708"
+         },
+         "c": [
+          "#708"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "p4: remove the UART bridge player (D-540) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/664"
+         },
+         "c": [
+          "#664"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Network time: SNTP on the netstack C6 + esp_sntp on the P4 (D-561) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/677"
+         },
+         "c": [
+          "#677"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "release: agent-v* matches a firmware's toolchain when its sources are unchanged by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/702"
+         },
+         "c": [
+          "#702"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "App: dedicated bridge setup flow that confirms the bridge is online and pairs it (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/issues/698"
+         },
+         "c": [
+          "#698"
+         ]
+        },
+        ") by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/707"
+         },
+         "c": [
+          "#707"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Hardware RTC (DS3231 / PCF8563 / RV-3028) as a clock source + module time-source ABI by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/672"
+         },
+         "c": [
+          "#672"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/bridge: the bridge as a mesh member (pimesh serve + splanc-mesh.service) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/704"
+         },
+         "c": [
+          "#704"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: TLS handshake below render + a reserved slice render keeps by lowering its rate (D-460) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/700"
+         },
+         "c": [
+          "#700"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Schedules: wall-clock rules fired on the lamp (engine, arms, actions, HITL) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/674"
+         },
+         "c": [
+          "#674"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "agent: the bridge in the mesh (member control, LAN gateway, delegate) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/705"
+         },
+         "c": [
+          "#705"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "web: the bridge on the mesh map, as its own kind of node by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/706"
+         },
+         "c": [
+          "#706"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Schedules in the app and the agent: stepped editor, MCP tools, live-show hold (RTC PR-7) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/676"
+         },
+         "c": [
+          "#676"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "p4/tracker: follow lhd's stations as they come and go; lighthouse with station expiry and tilt by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/492"
+         },
+         "c": [
+          "#492"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "tools/vive: Vive Tracker demos and pose server, moved from indoor_localization by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/634"
+         },
+         "c": [
+          "#634"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "agent: say why a released session won't reopen, not that another client holds it by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/737"
+         },
+         "c": [
+          "#737"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl/phone: real-camera capture mode and mapping_real journey by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/730"
+         },
+         "c": [
+          "#730"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "iOS: fix diffuse capture crashing on its first camera frame by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/731"
+         },
+         "c": [
+          "#731"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "phone HITL: release the device under test when a run ends by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/732"
+         },
+         "c": [
+          "#732"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "capture: link telemetry, the iOS detector's noise floor, and a wake lock by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/738"
+         },
+         "c": [
+          "#738"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "capture: negotiate the diffuse stride, and stop one hot spot pinning the exposure by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/739"
+         },
+         "c": [
+          "#739"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "phone HITL (iOS): run the bundled app, not a LAN http page by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/733"
+         },
+         "c": [
+          "#733"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "phone HITL: lever sweeps (app query, fixed app port, unit) and per-sample probe lines by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/740"
+         },
+         "c": [
+          "#740"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "capture: stride rotation tries never-measured strides first by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/745"
+         },
+         "c": [
+          "#745"
+         ]
+        }
        ]
       }
-     ]
-    },
-    {
-     "t": "h3",
-     "c": [
-      "Admit, remove and block mesh fixtures"
      ]
     },
     {
      "t": "p",
      "c": [
       {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-members-phone.gif"
-       },
+       "t": "strong",
        "c": [
-        "Admit, remove and block mesh fixtures"
-       ]
-      }
-     ]
-    },
-    {
-     "t": "p",
-     "c": [
-      "A fixture asking to join your mesh waits for you to admit it. Remove a fixture, or block a lost one for good: the mesh changes its keys. (",
-      {
-       "t": "a",
-       "a": {
-        "href": "https://github.com/fughilli/splanc/pull/649"
-       },
-       "c": [
-        "#649"
+        "Full Changelog"
        ]
       },
-      ") · ",
+      ": ",
       {
        "t": "a",
        "a": {
-        "href": "https://github.com/fughilli/splanc/releases/download/untagged-bac859e86a8257175916/mesh-members-phone.mp4"
+        "href": "https://github.com/fughilli/splanc/compare/pi-bridge-v1.3.2...app-v1.18.0"
        },
        "c": [
-        "phone video (MP4)"
+        "pi-bridge-v1.3.2...app-v1.18.0"
        ]
       }
      ]
-    },
+    }
+   ],
+   "media": []
+  },
+  {
+   "version": "1.17.1",
+   "tag": "app-v1.17.1",
+   "name": "app-v1.17.1",
+   "date": "2026-11-25T20:39:27Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.17.1",
+   "prerelease": false,
+   "body": [
     {
      "t": "h2",
      "c": [
@@ -709,7 +1196,159 @@
      ]
     }
    ],
-   "media": []
+   "media": [
+    "media/2b4042a11e5c7d537882.webm",
+    "media/36376b91d35aef8c31b8.jpg",
+    "media/37a55e4facd4b3b3d2b6.mp4",
+    "media/3ffbf95c27bea8cddf84.jpg",
+    "media/4ddce37330628c077400.mp4",
+    "media/4f417c364490fb8a975c.mp4",
+    "media/4f9dcd60b69300a10ca8.jpg",
+    "media/5c62d3c3dca6d777d9c6.mp4",
+    "media/6e6590fc45666db047ce.mp4",
+    "media/7f5570266e8b497af677.webm",
+    "media/885695c5959d2ecd4091.mp4",
+    "media/9073bc90e1558c06b602.jpg",
+    "media/90a9ff49553d78e49268.webm",
+    "media/a26090f7bf605fa3782d.jpg",
+    "media/ba2cd116e7c4af53de27.mp4",
+    "media/bad5b4f53a200a5b9a66.webm",
+    "media/bd24a4778a34f02d1bfe.webm",
+    "media/c3d4bcf719ff002cf6df.webm",
+    "media/cf4a2760906dcf2764a5.jpg",
+    "media/ec32456e77c771203ac1.webm",
+    "media/ef894e850e8f1dca783d.jpg"
+   ],
+   "clips": [
+    {
+     "id": "ai-model-setup",
+     "title": "Set up AI in one place",
+     "summary": "Model setup compares the AI options side by side: free OpenRouter models, Splanc AI credits, or your own key. Each lists its cost, quality, limits and privacy.",
+     "prs": [
+      644
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/4ddce37330628c077400.mp4",
+       "webm": "media/90a9ff49553d78e49268.webm",
+       "poster": "media/cf4a2760906dcf2764a5.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "ai-settings-tab",
+     "title": "AI settings have their own tab",
+     "summary": "Pick where effect generation runs (cloud, a local server, or in the browser) from Settings → AI, available from anywhere in the app.",
+     "prs": [
+      644
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/5c62d3c3dca6d777d9c6.mp4",
+       "webm": "media/7f5570266e8b497af677.webm",
+       "poster": "media/ef894e850e8f1dca783d.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-create",
+     "title": "Create a mesh of your fixtures",
+     "summary": "Link fixtures so they play together: pick them and name the mesh. The app sets each one up and shows them joining and syncing.",
+     "prs": [
+      649
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/ba2cd116e7c4af53de27.mp4",
+       "webm": "media/ec32456e77c771203ac1.webm",
+       "poster": "media/9073bc90e1558c06b602.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-devices",
+     "title": "Mesh fixtures grouped in Devices",
+     "summary": "The Devices list shows a mesh's fixtures together, under the one this phone is connected to. Open the group to see and connect to each member.",
+     "prs": [
+      642,
+      649
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/6e6590fc45666db047ce.mp4",
+       "webm": "media/bad5b4f53a200a5b9a66.webm",
+       "poster": "media/a26090f7bf605fa3782d.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-effects",
+     "title": "One effect, every fixture in the mesh",
+     "summary": "With Control the whole mesh on, an effect you start goes to every fixture in the mesh and they switch on the same frame. The Mesh section shows who got it.",
+     "prs": [
+      649
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/885695c5959d2ecd4091.mp4",
+       "webm": "media/bd24a4778a34f02d1bfe.webm",
+       "poster": "media/4f9dcd60b69300a10ca8.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-map",
+     "title": "See your mesh on a map",
+     "summary": "The mesh map shows each fixture where it sits in the room, the radio links between them and their health. Tap a fixture for its details.",
+     "prs": [
+      640,
+      649
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/37a55e4facd4b3b3d2b6.mp4",
+       "webm": "media/c3d4bcf719ff002cf6df.webm",
+       "poster": "media/3ffbf95c27bea8cddf84.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-members",
+     "title": "Admit, remove and block mesh fixtures",
+     "summary": "A fixture asking to join your mesh waits for you to admit it. Remove a fixture, or block a lost one for good: the mesh changes its keys.",
+     "prs": [
+      649
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/4f417c364490fb8a975c.mp4",
+       "webm": "media/2b4042a11e5c7d537882.webm",
+       "poster": "media/36376b91d35aef8c31b8.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    }
+   ]
   },
   {
    "version": "1.17.0",

@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
@@ -330,9 +331,8 @@
 <p>A player keeps a small library of compiled effects on its own flash, beside the deck-A effect it
 resumes on boot. An app (or any client) stores an effect without running it, lists the store, opens
 one onto a deck, and deletes one. This is how a fixture carries a set of shows that need no phone
-library to replay, for example the tracker demos in <code class="docutils literal notranslate"><span class="pre">lighthouse/demos/splanc</span></code> of
-fughilli/indoor_localization (<code class="docutils literal notranslate"><span class="pre">hot_spots_pose.glsl</span></code>, <code class="docutils literal notranslate"><span class="pre">tracker_demo_pose.glsl</span></code>,
-<code class="docutils literal notranslate"><span class="pre">flashlight_pose.glsl</span></code>). They are installed by storing them; they aren’t built into the firmware.</p>
+library to replay, for example the tracker demos in <code class="docutils literal notranslate"><span class="pre">tools/vive/demos/effects</span></code>
+(<code class="docutils literal notranslate"><span class="pre">hot_spots_pose.glsl</span></code>, <code class="docutils literal notranslate"><span class="pre">tracker_demo_pose.glsl</span></code>, <code class="docutils literal notranslate"><span class="pre">flashlight_pose.glsl</span></code>). They are installed by storing them; they aren’t built into the firmware.</p>
 <p>Firmware: <code class="docutils literal notranslate"><span class="pre">firmware/player_app/effect_store.rs</span></code> (record format, protocol) and <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> (the
 littlefs hooks, the staged load, persistence). Protocol: <code class="docutils literal notranslate"><span class="pre">shared/protocol/proto/ledmapper.proto</span></code>
 (“effect store”). App: <code class="docutils literal notranslate"><span class="pre">web/src/net/effectStore.ts</span></code>, Device settings → <strong>Stored effects</strong>
