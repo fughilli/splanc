@@ -86,6 +86,9 @@ export interface ReducedFrame {
   measure: Uint8Array;
   measureW: number;
   measureH: number;
+  /** The adaptive detector's noise floor for this frame, when the source ran it
+   * natively (iOS FrameReducer); the in-browser detector reports its own. */
+  noiseFloor?: number;
 }
 
 /** The subset of a CaptureFrame the detector needs; kept structural so cv/ doesn't
