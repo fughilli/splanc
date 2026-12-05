@@ -1105,7 +1105,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       if (pose === null) return;
       await c.setSensorMount(pose.q, { residualDeg: pose.residualDeg, poses: 1, yawResolved: false, atMs: pose.atMs });
       await mapStore.setImuCalibration(id, pose);
-      toast("Motion sensor levelled to the new map — Calibrate IMU on the map to fix its heading too.");
+      toast("Motion sensor levelled to the new map. Tap Calibrate on the map to fix its heading too.");
     } catch {
       /* no sensor core on this firmware */
     }

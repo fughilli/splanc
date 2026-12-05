@@ -77,11 +77,11 @@ home screen and launch it like a native app.
 
 #### The three tabs
 
-The bottom bar is the whole app in miniature:
+Use the bottom dock on phones and the sidebar on wider screens.
 
 - **Maps** — your library of captured fixtures and the 3D mapping workspace.
 - **Effects** — the effect library and the in-app shader editor.
-- **Device** — connect to, name, flash, and tune the physical controllers.
+- **Devices** — connect to, name, flash, and tune the physical controllers.
 
 ## Maps
 
@@ -97,25 +97,27 @@ installations.
 
 #### Managing the library
 
-- Tap a map to open its **mapping workspace** (the 3D solve + topology tools).
-- The **+ New** button starts a fresh camera capture.
-- A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.
-- The tab's ⋯ menu **imports and exports** the whole library as a bundle, so you can move maps
-  between phones or back them up.
+- Tap a map for its summary, then choose **Open map details** for the 3D solve and topology tools.
+- **New map** starts a fresh camera capture. Use the bottom **+** button on phones or **New map** in
+  the details column.
+- Rename, duplicate, and delete from the header. Tap **Folder** or **Tags** to organize the map.
+- The app menu on phones and the details column on wider screens **import and export** the whole
+  library as a bundle, so you can move maps between phones or back them up.
 
 #### The map on your connected device
 
-While a device is connected, a card at the top of the tab shows the map stored **on the device**:
-its LED count, how many LEDs were mapped versus interpolated, and when it was mapped (when the
-device knows). A fresh install, or a second phone, starts with an empty library, but the fixture
-still has its map. Use this card to copy it here.
+While a device is connected, a card in Maps shows the map stored **on the device**: its LED count,
+how many LEDs were mapped versus interpolated, and when it was mapped (when the device knows). A
+fresh install, or a second phone, starts with an empty library, but the fixture still has its map.
+Use this card to copy it here.
 
-- **Saved on this phone**: the library already has this map (it was captured or saved here).
-  **Open** goes to it.
-- **Not on this phone**: **Save to this phone** copies the map into the library and opens it.
-  **Preview** loads it without saving, so you can look at it in 3D or export it first.
+- **Saved in library**: the library already has this map (it was captured or saved here). **Open**
+  goes to it.
+- **Not in library**: **Save to library** copies the map into the library and opens it. **Preview**
+  loads it without saving, so you can look at it in 3D or export it first.
 - **Calibrate IMU** appears when the device's motion sensor is running. It copies the map first if
-  needed, then opens the calibration. It's also in the device's detail sheet (Device tab ▸ ⋯).
+  needed, then opens the calibration. It's also in the device's detail sheet. Tap the fixture in
+  **Devices**, then choose **Open device details**.
 - **No map on this device yet**: map the fixture with **+**, or open a map and **Push** it.
 - Large maps show a short summary first. The whole map is only downloaded when you save or preview
   it.
@@ -129,7 +131,7 @@ _Tell a fixture with an IMU which way its LED map is up, so tilt effects follow 
 ![Calibrating a fixture's motion sensor — Splanc app screen](user-guide/img/calibrate-imu.png)
 
 A fixture with a motion sensor (an MPU-6050 on its I2C pins) learns its tilt automatically when you
-map it. To also fix its heading, open the map and tap Calibrate IMU: the LEDs play the mapping code
+map it. To also fix its heading, open the map and tap **Calibrate**. The LEDs play the mapping code
 and the camera locks onto the known map. There are no buttons to press. Each time the map registers
 and the fixture and phone hold still, a pose is taken, and the screen asks for the next one: first
 the normal position, then tilted about 45° to one side, then about 45° toward or away from you. A
@@ -188,15 +190,15 @@ refine and use the map.
 - **Edit topology** — the skeleton graph that says which LEDs are neighbors. A single Cleanup knob
   handles most fixtures; a Fine-tune disclosure exposes the full extraction options.
 - **Push to a device** so the fixture gets this map and its topology. To copy a device's map into
-  your library, use **Save to this phone** on the device card at the top of the Maps tab.
+  your library, use **Save to library** on its card in Maps.
 - **Digital twin** imports an OBJ or STL mesh of the fixture so you can align it with the LEDs as a
   gray overlay. It never moves the LEDs.
-- **Supplement** re-scans part of the fixture and merges the new scan into the map, to fill gaps or
+- **Add scan** re-scans part of the fixture and merges the new scan into the map, to fill gaps or
   improve weak LEDs. If the map kept its raw capture data, weak LEDs are re-solved from both
   captures. A map without that data (copied from a device, imported, or captured before it was kept)
   still works: the new scan is aligned to the stored positions and averaged with them.
-- **Calibrate IMU** (when the connected device's motion sensor is running) aligns the sensor to this
-  map. A map copied from the device works too.
+- When the connected device's motion sensor is running, **Calibrate** aligns it to this map. Use
+  **Recalibrate** to repeat the process. A map copied from the device works too.
 - **Jump to Effects** to start animating this fixture.
 - **Export** the LED map for other show software — a CSV for TouchDesigner or a Chromatik (LX
   Studio) fixture file. See below.
@@ -242,8 +244,8 @@ _Browse, create, tag, and test the shader effects that drive your LEDs._
 
 The Effects tab is the app's home: a card on top says which fixture is connected and what it's
 playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
-fixture and adjust its sliders and colours; Open in editor changes its code. The + button creates a
-new effect.
+fixture and adjust its sliders and colours. In the effect details, tap **Open** for a built-in
+effect or **Edit** for your own effect. The + button creates a new effect.
 
 #### In the library
 
@@ -252,7 +254,6 @@ new effect.
   they're heavy on mobile).
 - **AI key** — a discoverable affordance to bring your own API key for the editor's AI assistant
   (optional; see the effect editor).
-- The tab's ⋯ menu can **send the whole library to a debug server**.
 
 ### The effect editor
 
@@ -295,9 +296,9 @@ _Cue effects onto two decks, crossfade live, and browse with a MIDI encoder._
 
 ![Show Mode & the mixing deck — Splanc app screen](user-guide/img/show-mode.png)
 
-Show Mode (**Effects ▸ ⋯ ▸ Show mode**) is the live mixing deck: cue an effect onto Deck A or Deck B
-and crossfade between them on the device, which runs both at once and blends their output per LED.
-Each deck carries its effect's keypoint pads and morph fader.
+Open **Show mode** from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A or
+Deck B and crossfade between them on the device, which runs both at once and blends their output per
+LED. Each deck carries its effect's keypoint pads and morph fader.
 
 The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without
 moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight;
@@ -361,11 +362,11 @@ address.
 - **Manual address** — type a device's LAN address directly if you already know it.
 - **Flash a blank board** — commission a brand-new board over USB (see Flashing firmware), then
   provision it.
-- **Skip / go offline** — explore maps and effects with no hardware; connect later from the Device
+- **Skip / go offline** — explore maps and effects with no hardware; connect later from the Devices
   tab.
 
-Once linked, the connection status shows in the app-bar pill at the top of every screen. Tap it (or
-the Device tab) any time to reopen the device sheet.
+Select the header dot or sidebar status to see the connection state, connect a fixture, or flash a
+new device.
 
 #### The device's security certificate
 
@@ -383,17 +384,16 @@ _Connect, rename, re-discover, and forget the controllers you know._
 
 ![Managing devices — Splanc app screen](user-guide/img/device-management.png)
 
-The device sheet — reachable from the app-bar pill and the Device tab on every screen — lists the
-controllers you've added, each with a live reachability indicator probed over the same WebSocket the
-app uses.
+Open Devices to see which controllers are reachable. Tap a saved device for connection controls.
 
 #### Per-device actions
 
 - **Connect** to a reachable device to make it the active target for maps and effects.
 - **Re-discover over Bluetooth** when a device has moved networks or gone unreachable.
-- **Rename** — the display name is reflected to the device itself.
-- A row's ⋮ menu shows the recorded LAN address, MAC, and Bluetooth name, and can **forget** the
-  device.
+- Use the header icons to **rename**, **share**, or **forget** a device. Renaming also updates its
+  Bluetooth name.
+- Choose **Open device details** for fixture settings and **Device information**, which shows the
+  recorded LAN address, MAC address, and firmware.
 - **Wi-Fi rejoin** (device settings) picks how a board finds its network again: **Auto** (the
   default) retries quickly, then once a minute for as long as it takes; **Fixed**, **Manual**, or
   **Offline** for a unit that will never see its network again. To save airtime when an Auto board's
@@ -470,7 +470,7 @@ _Watch the live frame budget and calibrate a device's cost model._
 
 ![Performance & calibration — Splanc app screen](user-guide/img/performance.png)
 
-Effects have to fit inside the device's per-frame time budget. The Performance panel (from the ⋯
+Effects have to fit inside the device's per-frame time budget. The Performance panel (from the app
 menu) shows the running effect's frame budget live when a device is connected: a
 frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a headroom gauge.
 
@@ -588,5 +588,5 @@ The interactive tutorial you can launch in the app is dismissible — once you s
 won't nag you again. You can restart it any time from **Settings ▸ Help & tutorial**, which also
 links back to this documentation.
 
-The **About** page (⋯ menu) describes the project, states the license and copyright, links to the
-source, and lists the open-source components the app ships.
+The **About** page (from the app menu) describes the project, states the license and copyright,
+links to the source, and lists the open-source components the app ships.

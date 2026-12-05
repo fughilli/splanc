@@ -1,11 +1,24 @@
 /* App shell + screen layout. Complements kit/tokens.css. */
 
-#app {
-  min-height: 100vh;
+:root {
+  --dock-control-size: 3.125rem;
+  --dock-gutter: var(--sp-4);
+  --dock-bottom-inset: calc(var(--dock-gutter) + env(safe-area-inset-bottom, 0px));
+  --dock-clearance: calc(var(--dock-control-size) + var(--dock-bottom-inset) + var(--sp-2));
 }
 
-/* While the editor is mounted the document scroll is frozen so the soft
- * keyboard overlays (position:fixed root) instead of reflowing the whole app. */
+#app {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Safari can pan the visual viewport while a fixed sheet owns the keyboard.
+   Move the dimmed app with the viewport so the screen behind the sheet stays put. */
+html:not([data-ime-resized]) body:has(.k-sheet-layer[data-ime-owner]) #app {
+  translate: 0 var(--ime-top);
+}
+
+/* While the editor is mounted only its individual panes scroll. */
 html.is-locked,
 body.is-locked {
   overflow: hidden;
@@ -14,8 +27,12 @@ body.is-locked {
 }
 
 .shell {
-  display: flex;
-  flex-direction: column;
+  --shell-icon-size: 20px;
+  --shell-fade-tint: color-mix(in srgb, var(--bg) 88%, transparent);
+  --app-bar-safe-top: max(env(safe-area-inset-top, 0px), var(--sp-1));
+  --appbar-menu-width: min(15rem, 100% - 3rem);
+  --appbar-menu-ease: cubic-bezier(0.35, 0, 0.28, 1);
+  position: relative;
   /* Definite viewport height (not just min-height) so the scrollable outlet has
      a resolvable height — lets a screen use height:100% to fit without scroll
      (e.g. the map detail 3D view). Falls back to vh where dvh is unsupported. */
@@ -25,71 +42,366 @@ body.is-locked {
      content grids inside are responsive and pick up the extra columns. */
   width: 100%;
   margin: 0 auto;
+  overflow-x: clip;
 }
 
-/* Capture is full-bleed; drop the centered column + chrome. */
-.shell--overlay {
-  max-width: none;
+.shell-page {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  overflow: clip;
+  background: light-dark(#fff, #343434);
+  transition: transform var(--motion-screen) var(--appbar-menu-ease),
+    box-shadow var(--motion-screen) var(--appbar-menu-ease),
+    border-radius var(--motion-screen) var(--appbar-menu-ease);
 }
+.shell-page-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  /* The header, sticky search and dock fade blend with the same page background. */
+  background: var(--bg);
+  transition: opacity var(--motion-screen) var(--appbar-menu-ease);
+}
+.shell:has(> .appbar-menu-layer--open) {
+  z-index: 130;
+}
+.shell:has(> .appbar-menu-layer--open) > .shell-page {
+  transform: translateX(var(--appbar-menu-width));
+  box-shadow: -12px 0 30px rgb(0 0 0 / 40%);
+  border-radius: 1.25rem;
+  touch-action: none;
+}
+.shell:has(> .appbar-menu-layer--open) .shell-page-content {
+  opacity: 0.66;
+}
+
+.shell:has(.bottom-dock:not([hidden])) .shell-outlet {
+  /* The last row can scroll above the dock while the scrollport stays full-height. */
+  padding-bottom: var(--dock-clearance);
+  scroll-padding-bottom: var(--dock-clearance);
+}
+[data-ime]:not([data-ime-resized]) .shell[data-ime-owner] {
+  top: var(--ime-top);
+  height: var(--ime-height);
+}
+[data-ime] .shell[data-ime-owner] .shell-outlet {
+  padding-bottom: 0;
+  scroll-padding-bottom: 0;
+}
+[data-ime] .shell[data-ime-owner] .bottom-dock {
+  display: none;
+}
+
+/* Capture is full-bleed and hides the app chrome. */
 .shell--overlay .app-bar,
-.shell--overlay .tab-bar {
+.shell--workspace:has(.fxedit-toolbar-hidden) .app-bar {
   display: none;
 }
 
 /* --- app bar --- */
 .app-bar {
+  --app-bar-button-size: 2.75rem;
   position: sticky;
   top: 0;
   z-index: 50;
+  display: grid;
+  grid-template-columns: var(--app-bar-button-size) minmax(0, 1fr) var(--app-bar-button-size);
+  align-items: center;
+  gap: var(--sp-1);
+  padding-block: var(--app-bar-safe-top) var(--sp-1);
+  padding-left: max(var(--sp-1), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--sp-1), env(safe-area-inset-right, 0px));
+  background: var(--bg);
+}
+.app-bar::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--sp-6);
+  z-index: -1;
+  background: linear-gradient(to top, transparent, var(--shell-fade-tint) 60%, var(--bg));
+  opacity: 0;
+  pointer-events: none;
+}
+.app-bar--scrolled::after {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-bar::after {
+    transition: opacity var(--motion-micro) var(--ease);
+  }
+}
+.app-bar-leading {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
-  padding-top: calc(env(safe-area-inset-top, 0px) + var(--sp-2));
-  background: var(--bg);
-  border-bottom: 1px solid var(--border);
+}
+.app-bar-center {
+  min-width: 0;
+}
+.app-bar-trailing {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
 }
 .app-bar-title {
+  min-width: 0;
   margin: 0;
   font-size: var(--f-title);
   font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.app-bar--search .app-bar-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.app-bar .k-iconbtn {
+  flex: 0 0 var(--app-bar-button-size);
+  width: var(--app-bar-button-size);
+  height: var(--app-bar-button-size);
+  background: transparent;
+  border-color: transparent;
+  touch-action: manipulation;
+}
+.app-bar .k-iconbtn[hidden] {
+  display: none;
+}
+.app-bar .k-iconbtn svg {
+  width: var(--shell-icon-size);
+  height: var(--shell-icon-size);
+}
+.app-bar-status.k-pill {
+  display: grid;
+  place-items: center;
+  width: var(--app-bar-button-size);
+  height: var(--app-bar-button-size);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  touch-action: manipulation;
+}
+.app-bar-status.k-pill[hidden] {
+  display: none;
+}
+.app-bar-status.k-pill .k-pill-dot {
+  width: 12px;
+  height: 12px;
+}
+.app-bar-status span:last-child {
+  display: none;
+}
+.sheet-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+}
+.sheet-status .device-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 0.38em;
+}
+.sheet-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+.sheet-stack > div:empty {
+  display: none;
+}
+.connection-sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.connection-sheet-actions .k-btn {
+  width: auto;
+  min-height: 40px;
+  padding-inline: var(--sp-2);
+  font-size: var(--f-caption);
+}
+.sheet-section {
+  border-top: 1px solid var(--border);
+  padding-top: var(--sp-2);
+}
+.sheet-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-ctrl);
+  list-style: none;
+  cursor: pointer;
+}
+.sheet-details > summary::-webkit-details-marker {
+  display: none;
+}
+.sheet-details > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border: solid var(--text-dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.sheet-details[open] > summary::after {
+  transform: rotate(225deg);
+}
+.sheet-details > summary:hover {
+  background: var(--surface-2);
+}
+.sheet-details[open] > summary {
+  margin-bottom: var(--sp-1);
+}
+.map-description-row {
+  flex-direction: column;
+  align-items: flex-start;
+  row-gap: var(--sp-1);
+}
+.map-description-row .k-sheet-row-value {
+  display: -webkit-box;
+  flex: none;
+  max-width: 100%;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
-/* --- tab bar --- */
-.tab-bar {
-  position: sticky;
+/* --- main navigation --- */
+.bottom-dock {
+  position: absolute;
+  inset-inline: 0;
   bottom: 0;
-  z-index: 50;
+  z-index: 45;
   display: flex;
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding-left: calc(var(--dock-gutter) + env(safe-area-inset-left, 0px));
+  padding-right: calc(var(--dock-gutter) + env(safe-area-inset-right, 0px));
+  padding-bottom: var(--dock-bottom-inset);
+  pointer-events: none;
 }
-.tab {
-  flex: 1;
+.bottom-dock::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--sp-6)) 0 0;
+  z-index: -1;
+  background: linear-gradient(to bottom, transparent, var(--shell-fade-tint) 60%, var(--bg));
+}
+.bottom-dock[hidden] {
+  display: none;
+}
+.tab-bar,
+.detail-dock {
+  --tab-bar-padding: 2px;
+  --tab-ease: cubic-bezier(0.3, 0, 0.2, 1);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.tab-bar,
+.detail-tools {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  gap: var(--sp-1);
+  padding: var(--tab-bar-padding);
+}
+.tab-bar {
+  align-items: center;
+  border-radius: 999px;
+  pointer-events: auto;
+}
+.tab-highlight {
+  position: absolute;
+  inset-block: var(--tab-bar-padding);
+  left: 0;
+  z-index: -1;
+  background: var(--surface-2);
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0;
+  transition: transform var(--motion-screen) var(--tab-ease),
+    width var(--motion-screen) var(--tab-ease),
+    opacity var(--motion-micro) var(--tab-ease);
+}
+.tab-bar:has(> .tab--active) .tab-highlight,
+.detail-tools:has(> .k-actiontile--on) .tab-highlight {
+  opacity: 1;
+}
+.tab,
+.detail-tools .k-actiontile {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  padding: var(--sp-2) 0;
+  min-inline-size: 4rem;
+  min-height: calc(var(--dock-control-size) - 6px);
+  padding: 0 var(--sp-2);
+  border-radius: 999px;
   background: transparent;
   border: 0;
   color: var(--text-dim);
   font: inherit;
-  font-size: var(--f-caption);
+  font-size: 0.6875rem;
+  line-height: 1;
   cursor: pointer;
+  transition: color var(--motion-screen) var(--tab-ease),
+    opacity var(--detail-tool-fade-duration, 0ms) var(--ease);
 }
-.tab--active {
+@media (prefers-reduced-motion: no-preference) {
+  .detail-tools .k-fade-disabled {
+    --detail-tool-fade-duration: var(--motion-micro);
+  }
+}
+.tab--active,
+.detail-tools .k-actiontile--on {
   color: var(--accent);
 }
-.tab-icon svg {
+.tab-icon,
+.detail-tools .k-actiontile svg,
+.bottom-dock .tab-add svg {
   width: 24px;
   height: 24px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  flex: 0 0 auto;
+}
+.bottom-dock .tab-add {
+  --plus-stroke-width: 2.25;
+  flex: 0 0 var(--dock-control-size);
+  width: var(--dock-control-size);
+  height: var(--dock-control-size);
+  border-radius: 50%;
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  pointer-events: auto;
+}
+.tab-add[hidden] {
+  display: none;
+}
+@media (max-width: 360px) {
+  :root {
+    --dock-gutter: var(--sp-3);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-highlight,
+  .tab,
+  .detail-tools .k-actiontile {
+    transition: none;
+  }
 }
 
 /* --- outlet + screens --- */
@@ -97,6 +409,12 @@ body.is-locked {
   flex: 1;
   position: relative;
   overflow-y: auto;
+  /* The entering screen slides sideways inside the vertical scrollport. */
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.shell-outlet::-webkit-scrollbar {
+  display: none;
 }
 .screen {
   display: block;
@@ -114,6 +432,10 @@ body.is-locked {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .shell-outlet {
+    /* The global 1ms transition must not animate the dock's scroll clearance. */
+    transition-property: none;
+  }
   .screen {
     animation: none;
   }
@@ -127,61 +449,91 @@ body.is-locked {
   margin: 0 0 var(--sp-4);
 }
 
-/* --- first-run splash (src/ui/app/splash.ts) --- */
+/* --- startup splash (src/ui/app/splash.ts) --- */
 .splash {
+  --splash-background: var(--bg);
+  --splash-accent: var(--accent);
+  --splash-motion: cubic-bezier(0.333333, 0, 0.666667, 1);
   position: fixed;
   inset: 0;
   z-index: 100;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-6);
-  background: var(--bg);
-  opacity: 1;
-  transition: opacity 420ms var(--ease);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 90% 58% at 50% 48%,
+    color-mix(in srgb, var(--splash-accent) 7%, var(--splash-background)),
+    var(--splash-background) 82%
+  );
+}
+.splash-art {
+  display: block;
+  width: min(68vw, 72vh, 270px);
+  height: auto;
+  overflow: visible;
+  transform-origin: center;
+}
+.splash-badge {
+  fill: var(--splash-accent);
+}
+.splash-badge,
+.splash-drop {
+  stroke: var(--splash-accent);
+  stroke-width: 1.15;
+}
+.splash-ink,
+.splash-ink [fill] {
+  fill: #000;
+}
+.splash-wordmark {
+  fill: var(--text);
+  font: 400 22px "Bangers", sans-serif;
+  letter-spacing: 0.06em;
+  text-shadow: 1.1px 1.1px 0 var(--splash-background);
+  animation: splash-wordmark-in 300ms ease-out 325ms both;
 }
 .splash--out {
-  opacity: 0;
-  pointer-events: none;
+  animation: splash-backdrop-out var(--splash-fade-ms) cubic-bezier(0.22, 0.61, 0.36, 1) var(--splash-zoom-ms) both;
 }
-.splash-logo {
-  width: 128px;
-  height: 128px;
-  border-radius: 28px;
-  animation: splash-pop 520ms var(--ease) both;
+.splash--out .splash-art {
+  animation: splash-art-out var(--splash-zoom-ms) var(--splash-motion) both;
 }
-.splash-word {
-  font-size: 2rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--text);
-  animation: splash-rise 520ms var(--ease) both;
-}
-@keyframes splash-pop {
+@keyframes splash-wordmark-in {
   from {
     opacity: 0;
-    transform: scale(0.86);
+    transform: translateY(2px);
   }
-  to {
+}
+@keyframes splash-art-out {
+  0% {
     opacity: 1;
     transform: scale(1);
   }
-}
-@keyframes splash-rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
+  33% {
     opacity: 1;
-    transform: translateY(0);
+    transform: scale(0.9);
+  }
+  66% {
+    opacity: 0.55;
+    transform: scale(0.64);
+  }
+  96% {
+    opacity: 0;
+    transform: scale(0.38);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.36);
+  }
+}
+@keyframes splash-backdrop-out {
+  to {
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .splash-logo,
-  .splash-word {
-    animation: none;
+  .splash {
+    display: none;
   }
 }
 
@@ -203,40 +555,161 @@ body.is-locked {
 }
 
 /* --- map browser --- */
-.maps-search {
+.library-toolbar {
+  --library-control-height: 2.125rem;
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  max-width: 36rem;
+  margin-inline: auto;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: var(--r-ctrl);
-  padding: 0 var(--sp-2);
-  margin-bottom: var(--sp-3);
+  border-radius: 999px;
 }
-.maps-search svg {
-  width: 20px;
-  height: 20px;
+.library-toolbar:has(input:focus) {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.library-search-field {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-inline: var(--sp-3) var(--sp-1);
+}
+.library-search-field svg {
+  width: var(--shell-icon-size);
+  height: var(--shell-icon-size);
   fill: none;
   stroke: var(--text-dim);
   stroke-width: 1.5;
   flex-shrink: 0;
 }
-.maps-search input {
+.library-search-field input {
   flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--library-control-height);
+  padding: 0;
   background: transparent;
   border: 0;
   color: var(--text);
-  padding: 0.55rem 0;
   font: inherit;
+  font-size: max(16px, 1rem);
+  font-weight: 400;
 }
-.maps-search input:focus {
+.library-search-field input:focus {
   outline: none;
 }
-.maps-sort {
-  background: transparent;
+.library-search-field input::placeholder {
   color: var(--text-dim);
+  opacity: 1;
+}
+.library-search-field input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+.library-search-field input:placeholder-shown::-webkit-search-cancel-button {
+  display: none;
+}
+.library-sort {
+  position: relative;
+  flex: 0 0 auto;
+}
+.library-sort::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--sp-2);
+  inset-inline-start: 0;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+.library-sort-trigger.k-iconbtn {
+  width: 2.75rem;
+  height: var(--library-control-height);
+  color: var(--text-dim);
+  border-radius: 999px;
+}
+.library-sort-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.library-sort-trigger[aria-expanded="true"] {
+  color: var(--accent);
+}
+.library-sort-menu {
+  --sort-menu-duration: var(--motion-micro);
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + var(--sp-1));
+  z-index: 3;
+  width: 7rem;
+  padding: var(--sp-1);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+  transform-origin: top right;
+  visibility: hidden;
+  transition: opacity var(--sort-menu-duration) var(--ease),
+    transform var(--sort-menu-duration) var(--ease),
+    visibility 0s linear var(--sort-menu-duration);
+}
+.library-sort--open .library-sort-menu {
+  --sort-menu-duration: 160ms;
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.library-sort-menu button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 2.5rem;
+  width: 100%;
+  padding-inline: var(--sp-2);
+  background: transparent;
+  color: var(--text);
   border: 0;
+  border-radius: var(--r-ctrl);
   font: inherit;
+  font-size: var(--f-caption);
+  text-align: start;
+  cursor: pointer;
+}
+.library-sort-menu button:hover,
+.library-sort-menu button:focus-visible {
+  background: var(--surface);
+}
+.library-sort-menu svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  visibility: hidden;
+}
+.library-sort-menu[role="menu"] [aria-checked="true"] svg {
+  visibility: inherit;
+}
+@media (max-width: 360px) {
+  .library-search-field {
+    gap: var(--sp-1);
+    padding-inline-start: var(--sp-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-sort-menu {
+    transform: none;
+    transition: none;
+  }
+}
+[data-searching] > .library-overview {
+  display: none;
+}
+.maps-tags:empty {
+  display: none;
 }
 .maps-tags {
   display: flex;
@@ -249,7 +722,22 @@ body.is-locked {
   flex-direction: column;
   gap: var(--sp-2);
 }
-.map-row {
+.library-section-head {
+  grid-column: 1 / -1;
+  margin: var(--sp-4) 0 var(--sp-1);
+  padding: 0 var(--sp-1);
+  font-size: var(--f-caption);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.library-section-head:first-child {
+  margin-top: 0;
+}
+.map-row,
+.screen--devices-lib .device-row,
+.screen--devices-lib .connect-found .device-row:last-child {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
@@ -257,9 +745,17 @@ body.is-locked {
   border: 1px solid var(--border);
   border-radius: var(--r-card);
   padding: var(--sp-3);
-  cursor: pointer;
 }
-.map-row:active {
+.library-card {
+  width: 100%;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.library-card:hover,
+.library-card:active {
   background: var(--surface-2);
 }
 .map-thumb {
@@ -294,6 +790,13 @@ body.is-locked {
   flex: 1;
   min-width: 0;
 }
+.library-card .map-info > span,
+.library-card .device-info > span {
+  display: block;
+}
+.map-info--with-date {
+  container-type: inline-size;
+}
 .map-name {
   font-weight: 600;
   white-space: nowrap;
@@ -303,72 +806,68 @@ body.is-locked {
 .map-meta {
   color: var(--text-dim);
   font-size: var(--f-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Keep room for the date when the card is narrow. Details stay in its tooltip. */
+@container (max-width: 11rem) {
+  .map-row .map-card-meta--dated .map-card-meta-detail {
+    display: none;
+  }
+}
+@container (max-width: 16rem) {
+  .devmap .map-card-meta--dated .map-card-meta-detail {
+    display: none;
+  }
 }
 .map-rowtags {
   color: var(--accent);
   font-size: var(--f-caption);
 }
 
-.fab {
-  position: fixed;
-  right: var(--sp-4);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 4.5rem);
-  width: 3.5rem;
-  height: 3.5rem;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: var(--accent);
-  color: #fff;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
-  z-index: 40;
-  transition: transform 0.08s var(--ease);
-}
-.fab:active {
-  transform: scale(0.93);
-}
-.fab svg {
-  width: 1.6rem;
-  height: 1.6rem;
-}
-
 /* --- map detail --- */
-/* Wide layout: viewport (stage) beside the editor panels; narrow: they wrap to
-   a single column. align-items:start so a tall panel doesn't stretch the
-   viewport. */
-.detail-main {
+.app-bar-title:has(.detail-title) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.screen--detail {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--sp-3);
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  container-type: size;
+  padding-block: var(--sp-2) var(--dock-bottom-inset);
+  padding-inline: max(var(--sp-4), env(safe-area-inset-left, 0px))
+    max(var(--sp-4), env(safe-area-inset-right, 0px));
 }
 .detail-stage {
   position: relative;
-  flex: 1 1 360px;
-  min-width: 0;
-}
-/* Editor panels (topology / transform) become the side column when open. */
-.detail-main > .detail-topo {
-  flex: 1 1 300px;
-  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
 }
 .detail-canvas {
   display: block;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  /* MapView updates the backing size as the preview flexes. Its intrinsic
+     height must stay out of the layout calculation. */
+  flex: 1 1 0;
+  min-height: 0;
   border-radius: var(--r-card);
   background: #000;
 }
 .detail-meta {
   color: var(--text-dim);
   font-size: var(--f-caption);
-  margin: var(--sp-2) 0;
+  margin-block: var(--sp-2);
 }
-/* View toggles: small round buttons overlaid in the viewport's top-right
-   corner (no longer occupying scroll-column height). */
+.detail-meta:empty {
+  display: none;
+}
+/* View toggles sit over the canvas, leaving more room for the map. */
 .detail-viewtoggles {
   position: absolute;
   top: var(--sp-2);
@@ -377,13 +876,19 @@ body.is-locked {
   display: flex;
   gap: var(--sp-1);
 }
+@media (max-width: 26rem) {
+  .detail-viewtoggles {
+    top: var(--sp-6);
+  }
+}
 .viewtoggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 2.75rem;
+  height: 2.75rem;
   padding: 0;
+  touch-action: manipulation;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: rgba(10, 10, 14, 0.55);
@@ -410,103 +915,110 @@ body.is-locked {
   margin: 0 0 var(--sp-3);
   color: var(--text-dim);
 }
-.detail-actions {
-  margin-bottom: var(--sp-3);
-}
-
-/* Fit the 3D view + action tiles into the viewport (no scroll) while no editor
-   panel is open: the screen fills the outlet as a column and the canvas flexes
-   to take whatever height the tiles/meta leave. When a panel opens there's much
-   more content, so these rules drop out and the screen scrolls normally. */
-/* Map detail is a flex column. CLOSED: the 3D view flexes to fill and the whole
-   screen fits the viewport (no scroll). OPEN: the 3D view is frozen at its fill
-   height (JS sets an inline height) and the panel + tiles push the screen taller,
-   so the outlet scrolls — the 3D view keeps its size instead of shrinking. */
-.screen--detail {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.screen--detail:not(.detail--panel-open) {
-  height: 100%;
-}
-.screen--detail.detail--panel-open {
-  min-height: 100%;
-}
-.screen--detail .detail-main {
-  min-height: 0;
-  /* Column (not the base row): main holds only the stage now, so the stage's
-     flex governs its HEIGHT and its width just stretches. In a row flex, a
-     flex:0 0 auto stage shrink-wraps its width, which feeds back into the
-     canvas's intrinsic width (MapView rewrites it each frame) and explodes. */
-  flex-direction: column;
-  align-items: stretch;
-}
-.screen--detail:not(.detail--panel-open) .detail-main {
-  flex: 1 1 auto;
-}
-.screen--detail.detail--panel-open .detail-main {
-  flex: 0 0 auto; /* natural height = the frozen stage */
-}
-.screen--detail .detail-stage {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.screen--detail:not(.detail--panel-open) .detail-stage {
-  flex: 1 1 auto;
-}
-.screen--detail.detail--panel-open .detail-stage {
-  flex: 0 0 auto; /* holds the inline (frozen) height */
-}
-.screen--detail .detail-canvas {
-  /* basis 0 (not auto) so the canvas's own backing-store size — which MapView's
-     ResizeObserver rewrites each frame — can't feed back into the flex sizing
-     (that caused a ResizeObserver resize loop). */
-  flex: 1 1 0;
-  min-height: 140px;
-  aspect-ratio: auto;
-}
-.screen--detail .detail-actions {
+.detail-dock {
   flex: 0 0 auto;
-  /* Even spacing above (from the divider) and below (from the tab strip = the
-     screen's bottom padding). */
-  margin-top: var(--sp-4);
-  margin-bottom: 0;
+  align-self: center;
+  inline-size: max-content;
+  max-inline-size: min(100%, 44rem);
+  margin-top: var(--sp-2);
+  border-radius: calc(var(--dock-control-size) / 2);
+  overflow: clip;
+}
+@media (max-height: 30rem) {
+  .detail-meta {
+    margin-block: var(--sp-1);
+  }
+  .detail-dock {
+    margin-top: var(--sp-1);
+  }
+}
+.detail-toolrow {
+  --detail-fade-width: min(3.5rem, 22%);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.detail-toolrow:is([data-scroll-left], [data-scroll-right]) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--detail-fade-left, 0px),
+    black calc(100% - var(--detail-fade-right, 0px)),
+    transparent
+  );
+}
+.detail-toolrow[data-scroll-left] {
+  --detail-fade-left: var(--detail-fade-width);
+}
+.detail-toolrow[data-scroll-right] {
+  --detail-fade-right: var(--detail-fade-width);
+}
+.detail-tools {
+  inline-size: max-content;
+  min-inline-size: 100%;
+}
+.detail-tools .k-actiontile {
+  flex: 1 0 auto;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.detail-tools .k-actiontile > span {
+  min-block-size: 0;
+  line-height: inherit;
+  white-space: inherit;
+}
+@media (hover: hover) {
+  .detail-tools .k-actiontile:hover:not(.k-actiontile--on) {
+    color: var(--text);
+  }
 }
 
-/* Collapsible editor-panel region between the 3D view and the tiles. A "split"
-   divider — a top border always, a bottom border once open — rolls apart as the
-   height animates; the two panels crossfade; tall content scrolls inside. */
+/* The panel grows up from the tool row. Cap the animated height itself so
+   tall panels scroll internally and the preview always keeps part of the page. */
 .detail-panelregion {
-  flex: 0 0 auto;
+  --detail-panel-gap: var(--sp-3);
+  --detail-panel-height: var(--detail-panel-content-height, 0px);
   position: relative;
-  height: 0;
-  /* Clip while rolling; the region grows to the panel's full height (no internal
-     scroll) — the overall screen scrolls instead. */
-  overflow: hidden;
-  border-top: 1px solid var(--border);
-  transition: height var(--motion-screen) var(--ease);
+  height: min(var(--detail-panel-height), 55cqh, max(3.5rem, calc(100cqh - 12rem)));
+  overflow: clip;
+  transition: height var(--motion-screen) var(--tab-ease);
 }
-.detail-panelregion--open {
-  border-bottom: 1px solid var(--border);
+.detail-panelregion:has(.detail-panel--show) {
+  --detail-panel-height: calc(var(--detail-panel-content-height, 0px) + var(--detail-panel-gap));
 }
-.detail-panelregion .detail-panel {
+.detail-panel {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  /* Flat inside the region (the region + its split divider are the container). */
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  inset: 0 0 var(--detail-panel-gap);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
   opacity: 0;
+  translate: 0 var(--sp-2);
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--motion-screen) var(--ease);
+  transition: opacity var(--motion-screen) var(--ease),
+    translate var(--motion-screen) var(--ease),
+    visibility 0s var(--motion-screen);
 }
-.detail-panelregion .detail-panel--show {
+.detail-panel--show {
   opacity: 1;
+  translate: none;
+  visibility: visible;
   pointer-events: auto;
+  transition-delay: 0s;
+}
+.detail-panel:focus-visible {
+  outline-offset: -2px;
+}
+.detail-panel-content {
+  padding: var(--sp-4);
+}
+@media (prefers-reduced-motion: reduce) {
+  .detail-panelregion,
+  .detail-panel {
+    transition: none;
+  }
 }
 .toggle-chip {
   background: var(--surface-2);
@@ -518,16 +1030,16 @@ body.is-locked {
   font-size: var(--f-caption);
   cursor: pointer;
 }
+.detail-controls .detail-panel :is(.k-btn, .k-iconbtn, .toggle-chip) {
+  min-block-size: 2.75rem;
+}
+.detail-controls .detail-panel .k-iconbtn {
+  min-inline-size: 2.75rem;
+}
 .toggle-chip--on {
   background: var(--accent-quiet);
   color: var(--text);
   border-color: var(--accent);
-}
-.detail-topo {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-card);
-  padding: var(--sp-3);
 }
 .topo-head {
   font-weight: 600;
@@ -559,7 +1071,7 @@ body.is-locked {
   transition: transform var(--motion-micro) var(--ease);
 }
 .topo-disclosure--open svg {
-  transform: rotate(90deg);
+  transform: rotate(180deg);
 }
 .topo-progress {
   color: var(--warn);
@@ -625,29 +1137,28 @@ body.is-locked {
 .detail-xform {
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
   gap: var(--sp-2);
 }
 .xform-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  align-items: end;
   gap: var(--sp-2);
 }
 .xform-label {
   color: var(--text-dim);
   font-size: var(--f-caption);
-  width: 3.5rem;
-  flex: 0 0 auto;
+  padding-block-end: 0.65rem;
 }
 .xform-fields {
   display: flex;
   gap: var(--sp-2);
-  flex: 1 1 auto;
   min-width: 0;
 }
 .xform-field {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--sp-1);
   flex: 1 1 0;
   min-width: 0;
@@ -659,6 +1170,7 @@ body.is-locked {
 .xform-field input {
   width: 100%;
   min-width: 0;
+  min-height: 2.75rem;
   background: var(--surface-2);
   color: var(--text);
   border: 1px solid var(--border);
@@ -667,10 +1179,37 @@ body.is-locked {
   font: inherit;
 }
 .xform-row .k-btn {
-  flex: 0 0 auto;
+  padding: var(--sp-1) 0.75rem;
+  font-size: var(--f-caption);
+}
+@container (width < 17.5rem) {
+  .xform-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--sp-1);
+  }
+  .xform-label {
+    grid-column: 1 / -1;
+    padding-block-end: 0;
+  }
+}
+@container (width < 13.5rem) {
+  .xform-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .xform-row .k-btn {
+    justify-self: end;
+  }
 }
 .xform-tools {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-1);
   margin-top: var(--sp-3);
+}
+@container (width < 18.75rem) {
+  .xform-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* --- effects --- */
@@ -690,41 +1229,105 @@ body.is-locked {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+  min-width: 0;
+  container: uniforms / inline-size;
 }
 
-/* Uniform controls as a tight aligned table: name · control · value. Every
- * control type shares the same (control) column width, so sliders / color
- * pickers / toggles / dropdowns all line up vertically. */
+/* Name, control, and value columns shared by every UniformPanel. */
 .upanel-grid {
   display: grid;
-  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr) 3.6rem;
-  column-gap: var(--sp-2);
-  /* The value fields stack one row apart: >= 8 px between them (no crammed controls). */
-  row-gap: var(--sp-2);
+  grid-template-columns: minmax(0, clamp(3.25rem, 25%, 7.5rem)) minmax(0, 1fr) clamp(4.125rem, 17%, 4.625rem);
+  gap: var(--sp-3);
   align-items: center;
   width: 100%;
+  padding: var(--sp-1);
 }
 .upanel-row {
   display: contents;
 }
 .upanel-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--f-caption);
-  color: var(--text-dim);
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: var(--f-body);
+  font-weight: 500;
+  line-height: 1.25;
 }
 .upanel-ctrl {
   display: flex;
   align-items: center;
   min-width: 0;
 }
-.upanel-ctrl input[type="range"] {
+.upanel-range {
+  --upanel-thumb: 1.25rem;
+  --upanel-thumb-color: var(--accent);
+  --upanel-thumb-border: 2px solid var(--surface);
+  --upanel-track: 0.625rem;
+  --upanel-filled: var(--accent);
+  --upanel-unfilled: color-mix(in srgb, var(--text-dim) 30%, var(--surface-2));
+  /* The thumb center stops half a thumb width from either end of the track. */
+  --upanel-fill: calc(var(--upanel-thumb) / 2 + (100% - var(--upanel-thumb)) * var(--upanel-progress, 0));
+  --upanel-track-paint: linear-gradient(
+    to right,
+    var(--upanel-filled) 0 var(--upanel-fill),
+    var(--upanel-unfilled) var(--upanel-fill) 100%
+  );
+  appearance: none;
   width: 100%;
+  min-width: 0;
+  height: 2.75rem;
   margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background: transparent;
+  cursor: pointer;
 }
-/* Colour control: a ColorSwatch (ui/kit/hsvPicker.ts) opening the live HSV
- * picker; the value column shows its hex as a label. */
+.upanel-range::-webkit-slider-runnable-track {
+  height: var(--upanel-track);
+  border-radius: 999px;
+  background: var(--upanel-track-paint);
+}
+.upanel-range::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: var(--upanel-thumb);
+  height: var(--upanel-thumb);
+  margin-top: calc((var(--upanel-track) - var(--upanel-thumb)) / 2);
+  background: var(--upanel-thumb-color);
+  border: var(--upanel-thumb-border);
+  border-radius: 50%;
+}
+.upanel-range::-moz-range-track {
+  height: var(--upanel-track);
+  border-radius: 999px;
+  background: var(--upanel-track-paint);
+}
+.upanel-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--upanel-thumb);
+  height: var(--upanel-thumb);
+  background: var(--upanel-thumb-color);
+  border: var(--upanel-thumb-border);
+  border-radius: 50%;
+}
+.upanel-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (max-width: 719px), (pointer: coarse) {
+  .upanel-range {
+    --upanel-track: 1.75rem;
+    --upanel-thumb: var(--upanel-track);
+    --upanel-thumb-color: color-mix(in srgb, var(--accent), black 14%);
+    --upanel-thumb-border: 0;
+    --upanel-filled: color-mix(in srgb, var(--accent), white 32%);
+  }
+}
+/* Colour control: a ColorSwatch opens the picker, with its hex alongside. */
 .upanel-hex {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -732,12 +1335,10 @@ body.is-locked {
   font-family: var(--font-mono);
   font-size: 0.7rem;
 }
-.upanel-ctrl select {
-  width: 100%;
-}
 .upanel-ctrl input[type="checkbox"] {
   width: 1.1rem;
   height: 1.1rem;
+  accent-color: var(--accent);
 }
 .upanel-val {
   font-size: var(--f-caption);
@@ -746,16 +1347,39 @@ body.is-locked {
   text-align: right;
   min-width: 0;
 }
-.upanel-num {
+.upanel-num,
+.upanel-ctrl select {
   width: 100%;
-  box-sizing: border-box;
-  padding: 1px 2px;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.375rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
   color: var(--text);
   font: inherit;
-  font-size: var(--f-caption);
+  font-size: max(16px, 1rem);
+}
+.upanel-num {
+  appearance: textfield;
+  min-height: 2.125rem;
+  padding-inline: var(--sp-1);
+  font-variant-numeric: tabular-nums;
   text-align: right;
+}
+.upanel-num:focus,
+.upanel-ctrl select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+@container uniforms (max-width: 15rem) {
+  .upanel-grid {
+    grid-template-columns: minmax(0, 1fr) 4.125rem;
+    row-gap: var(--sp-2);
+  }
+  .upanel-name {
+    grid-column: 1 / -1;
+  }
 }
 /* mat3/mat4: an N×N grid of number fields spanning the control + value columns
  * (columns set inline from N). */
@@ -801,26 +1425,6 @@ body.is-locked {
   border-radius: var(--r-ctrl);
   padding: 0.35rem 0.5rem;
   font: inherit;
-}
-
-/* --- effects library (browser) --- */
-/* Toolbar row: the search field flexes to fill; the AI "?" help tip floats at
- * its trailing edge and collapses to nothing once a key is configured. */
-.fxlib-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-3);
-}
-.fxlib-toolbar .maps-search {
-  flex: 1;
-  margin-bottom: 0;
-}
-.fxlib-aihelp {
-  flex: 0 0 auto;
-}
-.fxlib-aihelp:empty {
-  display: none;
 }
 
 /* --- FUG-110: "on device" badge + ephemeral device section --- */
@@ -1034,6 +1638,16 @@ body.is-locked {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.show-cue {
+  flex: none;
+  gap: 2px;
+  font-size: var(--f-caption);
+  font-weight: 600;
+}
+.show-cue svg {
+  width: 16px;
+  height: 16px;
+}
 .show-cue-a {
   color: var(--accent);
 }
@@ -1139,36 +1753,27 @@ body.is-locked {
 }
 
 /* --- effect editor (in-shell) --- */
-/* The editor is a full-viewport workspace: it is PINNED to the layout viewport
- * (fixed; inset:0) so nothing outside it scrolls and the soft keyboard overlays
- * instead of reflowing the app. Only individual pane bodies scroll internally.
- * No page padding — panes butt flush to the viewport edges. */
+/* The workspace fills the shell outlet. Scrolling stays inside each pane. */
 .screen--fxedit {
-  /* Height of the top drawer bar; also the workspace's top inset while the
-   * drawer is expanded (collapsing zeroes the inset — see below). */
-  --fxdrawer-h: calc(2.2rem + env(safe-area-inset-top, 0px));
-  position: fixed;
-  inset: 0;
+  position: relative;
+  height: 100%;
   padding: 0;
-  margin: 0;
   overflow: hidden;
   overscroll-behavior: none;
-  background: var(--bg);
+  background: var(--surface);
   animation: none;
-  z-index: 40;
 }
 .screen--fxedit .fxlayout {
   position: absolute;
-  top: var(--fxdrawer-h);
-  right: 0;
-  bottom: 0;
-  left: 0;
+  inset: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
   min-height: 0;
-  transition: top var(--motion-micro, 120ms) var(--ease, ease);
 }
-/* Drawer collapsed: the workspace fills the reclaimed top strip. */
-.screen--fxedit.fxedit-drawer-collapsed .fxlayout {
-  top: 0;
+.screen--fxedit.fxedit-toolbar-hidden .fxlayout {
+  top: env(safe-area-inset-top, 0px);
+}
+[data-ime] .shell[data-ime-owner] .screen--fxedit .fxlayout {
+  bottom: 0;
 }
 .fxedit-canvas {
   width: 100%;
@@ -1206,6 +1811,9 @@ body.is-locked {
    * co-located and scroll-synced). */
   flex: 1;
   overflow: hidden;
+}
+[data-ime] .fxedit-codewrap:focus-within {
+  min-height: min(8rem, 100%);
 }
 .fxedit-code,
 .fxedit-backdrop {
@@ -1408,10 +2016,10 @@ body.is-locked {
   width: 14px;
   height: 14px;
   transition: transform var(--motion-micro) var(--ease);
-  transform: rotate(-90deg); /* expanded → points up (tap to collapse) */
+  transform: rotate(180deg); /* expanded → points up (tap to collapse) */
 }
 .fxedit-perf-toggle--collapsed svg {
-  transform: rotate(90deg); /* collapsed → points down (tap to reveal) */
+  transform: none;
 }
 /* Collapsed: just the colored strip — hide the percent + ms detail, no padding. */
 .fxedit-perf--collapsed .perf-budget-pct,
@@ -1426,12 +2034,6 @@ body.is-locked {
   border-radius: 0;
 }
 
-/* Attention tab: e.g. the Device tab when the device runs a different effect
- * than the workspace — a warn tint prompts the user to open it and push. */
-.fxlayout-tab--attn {
-  color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 14%, transparent);
-}
 /* Auto-push toggle in the Device pane (push every clean compile to the device). */
 .fxedit-autopush {
   display: flex;
@@ -1466,102 +2068,72 @@ body.is-locked {
 /* Small, subtle, semi-transparent clusters pinned over the workspace corners.
  * They OVERLAY the panes (no layout push, no bar). Kept clear of the code caret
  * (top corners only). */
-/* Collapsible drawer bar pinned across the top of the editor. Its height feeds
- * the workspace's top inset (see .screen--fxedit .fxlayout) so collapsing it
- * hands the strip back to the workspace. */
-.fxedit-drawer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 60;
-  box-sizing: border-box;
-  height: var(--fxdrawer-h);
-  padding: 0 4px;
-  padding-top: env(safe-area-inset-top, 0px);
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2); /* ≥ 8 px between Back, the name, ⋯ and collapse (layout guard) */
-  background: color-mix(in srgb, var(--surface-2) 88%, transparent);
-  border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(6px);
-  transition: transform var(--motion-micro, 120ms) var(--ease, ease);
-}
 .fxedit-menuwrap {
   position: relative;
   display: inline-flex;
 }
-.fxedit-drawerbtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.9rem;
-  height: 1.9rem;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-}
-.fxedit-drawerbtn:hover {
-  background: var(--surface);
-}
-.fxedit-drawerbtn svg {
-  width: 16px;
-  height: 16px;
-}
-/* Drawer collapse chevron points up. */
-.fxedit-drawer-collapse svg {
-  transform: rotate(-90deg);
-}
-/* No panes open: the drawer stays expanded (forced in JS) and its collapse
- * control is hidden, so Back / the ⋯ recall-pane menu remain reachable. */
-.fxedit-no-panes .fxedit-drawer-collapse {
+.fxedit-menuwrap[hidden],
+.fxedit-name > [hidden],
+.fxedit-menu-item[hidden] {
   display: none;
 }
-/* Collapsed: slide the drawer up out of view. The workspace reclaims its strip
- * and the re-expand toggle is rendered INSIDE the top-right corner tab strip's
- * control cluster (see FxLayout.collapseToggle) — no floating handle. */
-.fxedit-drawer-collapsed .fxedit-drawer {
-  transform: translateY(-100%);
-  pointer-events: none;
+.fxedit-name {
+  display: flex;
+  justify-content: center;
 }
-/* The in-strip expand toggle's chevron points down (tap to show the toolbar). */
-.fxlayout-expand-toggle svg {
-  transform: rotate(90deg);
-}
-/* Inline-editable name: a compact pill, click → input in place. */
 .fxedit-namepill,
 .fxedit-nameinput {
-  /* Fill the space between the back button and the ⋯ menu. */
-  flex: 1 1 auto;
   min-width: 0;
-  height: 1.9rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 0;
-  background: color-mix(in srgb, var(--surface-2) 78%, transparent);
+  min-height: var(--app-bar-button-size);
+  padding: 0 var(--sp-1);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: var(--f-caption);
-  backdrop-filter: blur(6px);
 }
 .fxedit-namepill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  max-width: 100%;
+  cursor: pointer;
+}
+.fxedit-namepill:focus-visible {
+  outline-offset: -2px;
+}
+.fxedit-namepill > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: text;
-  text-align: left;
 }
-.fxedit-namepill:hover {
-  background: var(--surface-2);
+.fxedit-namepill svg {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  color: var(--text-dim);
+}
+.fxedit-namepill:disabled {
+  cursor: default;
+}
+.fxedit-namepill:disabled svg {
+  display: none;
+}
+.fxedit-namepill:not(:disabled):hover,
+.fxedit-nameinput {
+  background: var(--surface);
 }
 .fxedit-nameinput {
-  outline: none;
-}
-.fxedit-nameinput:focus {
+  width: 100%;
   border-color: var(--accent);
+  font-size: max(16px, 1em);
+  text-align: center;
+}
+.app-bar .fxedit-menu {
+  right: var(--sp-2);
+  max-height: min(24rem, 65dvh);
+  overflow-y: auto;
 }
 .fxedit-menu {
   position: absolute;
@@ -1572,20 +2144,21 @@ body.is-locked {
   min-width: 12rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: var(--r-card);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
   padding: var(--sp-1);
   display: flex;
   flex-direction: column;
 }
 .fxedit-menu-item {
+  min-height: 2.75rem;
   text-align: left;
   background: none;
   border: 0;
   color: var(--text);
   font: inherit;
   padding: 0.5rem 0.7rem;
-  border-radius: 0;
+  border-radius: var(--r-ctrl);
   cursor: pointer;
 }
 .fxedit-menu-item:hover {
@@ -1613,6 +2186,35 @@ body.is-locked {
   margin-bottom: 4px;
   max-height: 60vh;
   overflow: auto;
+}
+/* The previous app-bar overflow transition, shared by the editor menus. */
+.fxmenu-motion {
+  --fxmenu-duration: 180ms;
+  --fxmenu-ease: cubic-bezier(0.35, 0, 0.35, 1);
+  --fxmenu-offset: -6px;
+  opacity: 0;
+  transform: translateY(var(--fxmenu-offset));
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--fxmenu-duration) var(--fxmenu-ease),
+    transform var(--fxmenu-duration) var(--fxmenu-ease),
+    visibility 0s linear var(--fxmenu-duration);
+}
+.fxmenu-motion--up {
+  --fxmenu-offset: 6px;
+}
+.fxmenu-motion--open {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fxmenu-motion {
+    transform: none;
+    transition: none;
+  }
 }
 /* The active map is marked with a leading check. */
 .fxedit-menu-item--sel {
@@ -2026,8 +2628,7 @@ body.is-locked {
    matchMedia at 720px. --fxdiv is the divider thickness (also its hit target).
    =========================================================================== */
 .fxlayout {
-  /* Visible divider is a hairline (1px); the pointer hit-area is widened via a
-   * transparent ::before overlay, but panes butt directly against the 1px line. */
+  /* Desktop docks use a hairline divider with a wider pointer hit area. */
   --fxdiv: 1px;
   display: block;
   min-height: 0;
@@ -2155,24 +2756,34 @@ body.is-locked {
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
 }
-/* The scrollable tab list; the control cluster stays pinned at the right. */
+/* Each strip fades only in directions with more tabs. The controls stay put. */
 .fxlayout-tablist {
-  display: flex;
   flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black var(--fx-tab-fade-left, 0px),
+    black calc(100% - var(--fx-tab-fade-right, 0px)),
+    transparent
+  );
 }
-/* Tab strips scroll horizontally when tabs overflow, but the transient scrollbar
- * (visible on iOS/WKWebView + desktop) is noise on a control strip — hide it and
- * keep the scroll. */
-.fxlayout-tablist,
-.fxlayout-tabs {
-  scrollbar-width: none; /* Firefox */
-  -ms-overflow-style: none; /* legacy Edge */
+.fxlayout-tabrow {
+  display: flex;
+  width: max-content;
+  min-width: 100%;
 }
-.fxlayout-tablist::-webkit-scrollbar,
-.fxlayout-tabs::-webkit-scrollbar {
-  display: none; /* WebKit — iOS Safari/WKWebView + Chrome */
+.fxlayout-tablist[data-scroll-left] {
+  --fx-tab-fade-left: min(1.5rem, 20%);
+}
+.fxlayout-tablist[data-scroll-right] {
+  --fx-tab-fade-right: min(1.5rem, 20%);
+}
+.fxlayout-tablist::-webkit-scrollbar {
+  display: none;
 }
 /* Move/hide controls pinned to the right end of a dock's tab strip. */
 .fxlayout-tabctl {
@@ -2222,8 +2833,7 @@ body.is-locked {
 /* Transparent pointer hit-area straddling the 1px line (visible line stays 1px).
    touch-action is NOT inherited, so it must be set on the pseudo too — otherwise
    a vertical drag on the ±3px hit area of a horizontal (row-resize) divider is
-   stolen by the browser as a scroll gesture and the divider won't move (the bug
-   only showed on narrow/portrait, where the split divider is horizontal). */
+   stolen by the browser as a scroll gesture. */
 .fxlayout-divider::before {
   content: "";
   position: absolute;
@@ -2245,8 +2855,7 @@ body.is-locked {
 .fxlayout-divider:hover {
   background: var(--accent);
 }
-/* A centered grip so the (1px) divider reads as a grabbable handle — mostly for
-   the narrow split, where a hairline is easy to miss on touch. */
+/* Center the visible grip on each divider. */
 .fxlayout-divider::after {
   content: "";
   position: absolute;
@@ -2295,13 +2904,6 @@ body.is-locked {
 .fxlayout--dragging .fxpane-body {
   pointer-events: none;
 }
-/* The drawer (back / name box / ⋯) is a sibling of the layout, so cover it too —
- * otherwise a drag begun on the top tab row can still select the name box. */
-.fxlayout--dragging ~ .fxedit-drawer {
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
 .fxlayout-dropzones {
   position: absolute;
   inset: 0;
@@ -2339,7 +2941,7 @@ body.is-locked {
   min-width: 9rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: var(--r-card);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
   padding: var(--sp-1);
   display: flex;
@@ -2357,7 +2959,7 @@ body.is-locked {
   color: var(--text);
   font: inherit;
   padding: 0.4rem 0.6rem;
-  border-radius: 0;
+  border-radius: var(--r-ctrl);
   cursor: pointer;
 }
 .fxlayout-relo-item:hover {
@@ -2374,21 +2976,9 @@ body.is-locked {
 
 /* -- NARROW: vertical top / center / bottom dock stack -- */
 .fxlayout--narrow {
-  position: absolute;
-  inset: 0;
+  --fxdiv: 1.5rem;
   display: flex;
   flex-direction: column;
-}
-/* When the drawer is COLLAPSED the stack sits at top:0 (see
- * `.screen--fxedit.fxedit-drawer-collapsed .fxlayout`), so it needs just enough
- * headroom to clear the status bar — the tab strip then rises into the reclaimed
- * drawer space. The floating expand handle lives in the top-RIGHT corner and the
- * tab strip's controls are shifted left to clear it (see the collapsed
- * `.fxlayout-tabctl` rules), so no extra vertical headroom is needed for it.
- * While the drawer is EXPANDED the layout already starts below it
- * (top: --fxdrawer-h), so no padding here — that was the app-background gap. */
-.screen--fxedit.fxedit-drawer-collapsed .fxlayout--narrow {
-  padding-top: env(safe-area-inset-top, 0px);
 }
 /* The three regions stack vertically; grid-template-rows (fr shares + dividers)
    is set inline from the persisted region sizes. */
@@ -2407,35 +2997,110 @@ body.is-locked {
   flex: 1;
   min-height: 0;
 }
-/* Match the wide edge-tab strip: a flush bar of zero-gap tabs with hairline
-   separators (not floating pills). */
+.fxlayout--narrow .fxlayout-divider {
+  background: var(--surface);
+}
+.fxlayout--narrow .fxlayout-divider::before {
+  content: none;
+}
+.fxlayout--narrow .fxlayout-divider::after {
+  width: 2rem;
+  height: 4px;
+}
+.fxlayout--narrow .fxlayout-divider:focus-visible::after,
+.fxlayout--narrow .fxlayout-divider:active::after {
+  background: var(--accent);
+}
 .fxlayout-tabs {
   display: flex;
-  align-items: stretch;
   flex: 0 0 auto;
   min-width: 0;
-  overflow-x: auto; /* scroll when tabs overflow; scrollbar hidden above */
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
 }
+.fxlayout-tabs .fxlayout-tabrow {
+  gap: var(--sp-1);
+  padding-inline: var(--sp-2);
+}
+.fxlayout-tabs .fxlayout-tabctl {
+  padding-inline: var(--sp-2);
+  gap: var(--sp-2);
+  border-inline-start: 1px solid var(--border);
+}
 .fxlayout-tab {
   flex: 0 0 auto;
-  background: none;
-  color: var(--text-dim);
+  min-height: 2.75rem;
+  padding: 0 var(--sp-2);
   border: 0;
-  border-right: 1px solid var(--border);
-  border-radius: 0;
-  padding: 0.35rem 0.7rem;
+  background: transparent;
+  color: var(--text-dim);
   font: inherit;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
+  font-size: var(--f-caption);
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
 }
 .fxlayout-tab--active {
-  background: var(--surface);
+  box-shadow: inset 0 -2px var(--accent);
   color: var(--text);
+}
+.fxlayout-tab:only-child {
+  box-shadow: none;
+  color: var(--text);
+}
+/* Attention tab: e.g. the Device tab when the device runs a different effect
+ * than the workspace — a warn tint prompts the user to open it and push. */
+.fxlayout-tab--attn {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+:is(.fxlayout--narrow, .fxlayout--wide) button:focus-visible {
+  outline-offset: -2px;
+}
+.fxlayout--narrow .fxpane-btn {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  touch-action: manipulation;
+}
+.fxlayout--narrow .fxpane-btn svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+@media (pointer: coarse), (max-width: 719px) {
+  .fxlayout-relo-item,
+  .fxlayout-edgetab {
+    min-height: 2.75rem;
+  }
+  .fxedit-ovbtn,
+  .fxedit-asksend {
+    width: 2.75rem;
+    height: 2.75rem;
+    touch-action: manipulation;
+  }
+  .fxedit-askwrap .fxedit-ask {
+    min-height: 3.55rem;
+    padding-right: 3.55rem;
+  }
+}
+.fxlayout--narrow .fxedit-status {
+  padding: var(--sp-2) var(--sp-3) 0;
+}
+.fxlayout--narrow .fxedit-perf-toggle {
+  width: 2.75rem;
+  height: 2rem;
+  margin: 0;
+  touch-action: manipulation;
+}
+.fxlayout--narrow .fxedit-perf:not(.fxedit-perf--collapsed) .fxedit-budget {
+  padding: var(--sp-1) var(--sp-3) var(--sp-2);
+}
+@media (pointer: coarse) and (min-width: 720px) {
+  .fxpane-btn {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+  }
 }
 
 /* -- preview pane internals -- */
@@ -2508,6 +3173,27 @@ body.is-locked {
   flex: 1 1 auto;
   max-height: none;
   min-height: 6rem;
+}
+[data-ime] .fxedit-chatbody:focus-within .fxedit-chatlog {
+  min-height: 0;
+}
+[data-ime] .fxedit-chatbody[data-ime-dock-composer] .fxedit-askwrap,
+[data-ime] .fxedit-editor[data-ime-dock-code] .fxedit-codewrap {
+  position: fixed;
+  inset-inline: max(var(--sp-2), env(safe-area-inset-left), env(safe-area-inset-right));
+  bottom: var(--ime-bottom, 0px);
+  /* The focused control can overlap the toolbar in a short viewport. */
+  z-index: 62;
+}
+[data-ime] .fxedit-chatbody[data-ime-dock-composer] .fxedit-askwrap {
+  bottom: calc(var(--ime-bottom, 0px) + var(--sp-2));
+  width: auto;
+  max-width: 36rem;
+  margin-inline: auto;
+}
+[data-ime] .fxedit-editor[data-ime-dock-code] .fxedit-codewrap {
+  top: var(--ime-top, 0px);
+  min-height: 0;
 }
 .fxedit-disasmbody .fxedit-disasm {
   flex: 1;
@@ -2923,12 +3609,13 @@ body.is-locked {
   background: var(--warn);
 }
 
-/* --- device detail popup (long-press) --- */
-.device-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-3);
+.device-library-card {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
 }
+
+/* --- device details --- */
 .device-detail-field {
   display: flex;
   flex-direction: column;
@@ -2949,48 +3636,7 @@ body.is-locked {
   word-break: break-all;
   text-align: right;
 }
-/* Inline-editable display name: value/label with a pencil, or input with a
-   floppy, sharing one row. */
-.device-name-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-.device-name-val {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* Match .sheet-input's box exactly (transparent border + same padding +
-     line-height) so toggling edit mode keeps the row the same height — the
-     content below doesn't shift and the pencil/floppy stays centered. */
-  padding: 0.6rem 0.7rem;
-  border: 1px solid transparent;
-  line-height: 1.4;
-}
-/* `input.` (type + class) outranks the plain `.sheet-input` rule that comes later
-   in the file — otherwise its margin-bottom (edit-mode-only nudge) and `font:
-   inherit` (which resets line-height) win and the row still grows/shifts. */
-input.device-name-input {
-  flex: 1;
-  min-width: 0;
-  line-height: 1.4;
-  margin-bottom: 0;
-}
-.device-detail-divider {
-  width: 100%;
-  border: 0;
-  border-top: 1px solid var(--border);
-  margin: var(--sp-1) 0;
-}
-/* Wi-Fi rejoin policy: the card's status line + the settings section. */
-.device-detail-wifi {
-  color: var(--text);
-}
-.device-detail-wifi[data-state="offline"],
-.device-detail-wifi[data-ota-pending="true"] {
+.wifi-policy-status--warning {
   color: var(--warn);
 }
 .wifi-policy {
@@ -3012,6 +3658,7 @@ input.device-name-input {
   min-width: 0;
 }
 .device-name {
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .device-url,
@@ -3021,23 +3668,6 @@ input.device-name-input {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.device-btns {
-  display: flex;
-  align-items: center;
-  /* ≥ 8 px between Disconnect / Connect and the ⋮ (layout guard). */
-  gap: var(--sp-2);
-  flex-shrink: 0;
-}
-/* A row with a second line of its own (the connected fixture's "Choose an
-   effect", an unreachable fixture's note) wraps it under the row. */
-.device-row--lead,
-.device-row--stale {
-  flex-wrap: wrap;
-}
-.device-next,
-.device-stale {
-  flex-basis: 100%;
 }
 .device-stale {
   display: flex;
@@ -3052,26 +3682,6 @@ input.device-name-input {
   color: var(--text-dim);
   font-size: var(--f-caption);
   line-height: 1.4;
-}
-.device-row--stale .device-url {
-  color: var(--err);
-}
-/* The row's plug: accent to connect, red to disconnect. */
-.k-iconbtn.device-connect {
-  background: var(--accent);
-  color: #fff;
-}
-.k-iconbtn.device-connect:hover {
-  background: var(--accent);
-  filter: brightness(1.12);
-}
-.k-iconbtn.device-disconnect {
-  background: var(--err);
-  color: #fff;
-}
-.k-iconbtn.device-disconnect:hover {
-  background: var(--err);
-  filter: brightness(1.12);
 }
 /* A mesh: the gateway's row, its members in a collapsible group under it. */
 .device-mesh-group .device-collapse-head {
@@ -3093,71 +3703,6 @@ input.device-name-input {
 .device-inactive-list > .device-stale {
   padding: var(--sp-2) 0;
 }
-/* Connecting: gray plug that breathes, with a slash "wave" sweeping across —
-   reads as in-progress, before it settles to the red disconnect. */
-.k-iconbtn.device-connecting {
-  background: var(--surface-2);
-  color: var(--text-dim);
-  position: relative;
-  overflow: hidden;
-  cursor: progress;
-}
-.k-iconbtn.device-connecting:hover {
-  background: var(--surface-2);
-}
-.k-iconbtn.device-connecting svg {
-  animation: plug-pulse 1.2s ease-in-out infinite;
-  /* Negative delay = current phase of the global cycle (set per-render in JS), so
-     re-rendering the button mid-connect doesn't restart the animation. */
-  animation-delay: var(--conn-phase, 0ms);
-}
-.k-iconbtn.device-connecting::after {
-  content: "";
-  position: absolute;
-  top: -20%;
-  left: -30%;
-  width: 2px;
-  height: 140%;
-  background: var(--text);
-  transform: rotate(-45deg);
-  animation: plug-slash-wave 1.2s ease-in-out infinite;
-  animation-delay: var(--conn-phase, 0ms);
-}
-@keyframes plug-pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-/* Static -45° rotation; sweep horizontally by animating `left` so the slash
-   travels straight across (translateX would move along the rotated axis). */
-@keyframes plug-slash-wave {
-  0% {
-    left: -30%;
-    opacity: 0;
-  }
-  35%,
-  65% {
-    opacity: 0.55;
-  }
-  100% {
-    left: 130%;
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .k-iconbtn.device-connecting svg {
-    animation: none;
-    opacity: 0.6;
-  }
-  .k-iconbtn.device-connecting::after {
-    display: none;
-  }
-}
-
 .device-empty {
   color: var(--text-dim);
   text-align: center;
@@ -3259,6 +3804,34 @@ input.device-name-input {
   flex-direction: column;
   gap: var(--sp-2);
 }
+.address-sheet {
+  gap: var(--sp-3);
+}
+.address-sheet .k-field,
+.address-sheet .sheet-input {
+  margin-bottom: 0;
+}
+.wifi-sheet .sheet-input {
+  font-size: max(16px, 1rem);
+}
+.wifi-sheet .sheet-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+.address-sheet .sheet-input[aria-invalid="true"] {
+  border-color: var(--err);
+}
+.saved-network-form > label {
+  color: var(--text-dim);
+  font-size: var(--f-caption);
+}
+.saved-network-form > .sheet-input,
+.saved-network-form > .sheet-pw {
+  margin-bottom: var(--sp-1);
+}
+.saved-network-form .wifi-status:empty {
+  display: none;
+}
 .wifi-lead {
   color: var(--text-dim);
   font-size: var(--f-caption);
@@ -3323,6 +3896,66 @@ input.device-name-input {
   margin-top: var(--sp-4);
 }
 
+/* --- Devices tab --- */
+.screen--devices-lib:has(> .device-browser-list--empty),
+.device-browser-list--empty {
+  display: flex;
+  flex-direction: column;
+}
+.screen--devices-lib:has(> .device-browser-list--empty) {
+  min-block-size: 100%;
+}
+.device-browser-list--empty,
+.device-browser-empty {
+  flex: 1 0 auto;
+}
+.device-browser-empty {
+  gap: var(--sp-2);
+  padding: var(--sp-6) var(--sp-3);
+}
+.device-browser-empty > svg {
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  margin-block-end: var(--sp-1);
+  opacity: 0.7;
+}
+.device-browser-empty > h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--f-title);
+  font-weight: 600;
+}
+.device-browser-empty > p {
+  max-inline-size: 18rem;
+  margin: 0;
+  text-wrap: balance;
+}
+.device-browser-section + .device-browser-section {
+  margin-top: var(--sp-4);
+}
+.device-browser-section .library-section-head {
+  margin-bottom: var(--sp-2);
+}
+.screen--devices-lib .device-mesh-members,
+.screen--devices-lib .device-inactive-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.screen--devices-lib .device-mesh-members {
+  padding-left: var(--sp-4);
+  margin-left: 0;
+  border-left: 0;
+}
+.screen--devices-lib .device-inactive {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+.screen--devices-lib .device-add {
+  border-top: 0;
+  padding-top: 0;
+}
+
 /* --- folders (library grouping + picker) --- */
 /* A collapsible section header. Spans the full row (grid-column: 1/-1) so it
    works with both the mobile flex list and the wide-screen card grid. */
@@ -3362,10 +3995,10 @@ input.device-name-input {
 }
 .folder-chevron {
   transition: transform 0.15s var(--ease);
-  transform: rotate(90deg); /* expanded → points down */
+  transform: rotate(180deg);
 }
 .folder-header--collapsed .folder-chevron {
-  transform: rotate(0deg); /* collapsed → points right */
+  transform: none;
 }
 .folder-header--muted {
   opacity: 0.75;
@@ -3407,10 +4040,24 @@ input.device-name-input {
 }
 .folder-new {
   display: flex;
+  align-items: flex-end;
   gap: var(--sp-2);
 }
-.folder-new .sheet-input {
+.folder-new .k-field {
+  flex: 1;
+  min-width: 0;
   margin-bottom: 0;
+}
+.sheet-form input,
+.folder-new input {
+  font-size: max(16px, 1rem);
+}
+.sheet-form input:focus,
+.folder-new input:focus {
+  outline: 1px solid var(--accent);
+}
+.sheet-form:has(input[aria-invalid="true"]) .sheet-hint {
+  color: var(--err);
 }
 
 /* --- context / edit sheets --- */
@@ -3436,15 +4083,9 @@ input.device-name-input {
 }
 
 /* ===========================================================================
-   Wide viewports — desktop and unfolded foldables. Use the horizontal space
-   instead of a narrow phone column; dock drawers to the side as a narrow panel
-   with fixed-width (not full-bleed) controls.
+   Wide viewports fit multiple cards and dock sheets to the side.
    =========================================================================== */
 @media (min-width: 720px) {
-  .shell:not(.shell--overlay) {
-    max-width: 900px;
-  }
-
   /* The map library becomes a responsive card grid rather than one tall
      single column, so a wide screen shows many maps at once. */
   .maps-list {
@@ -3452,6 +4093,13 @@ input.device-name-input {
     grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
     gap: var(--sp-3);
     align-content: start;
+  }
+  .screen--effects-lib .maps-list,
+  .screen--maps .maps-list {
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  }
+  .device-browser-section .maps-list {
+    align-items: start;
   }
 
   /* Bottom sheets dock as a right-side drawer: narrower, full-height, sliding
@@ -3469,6 +4117,7 @@ input.device-name-input {
     border-left: 1px solid var(--border);
     transform: translateX(100%);
     padding-bottom: var(--sp-4);
+    padding-right: max(var(--sp-4), env(safe-area-inset-right, 0px));
   }
   .k-sheet.k-sheet--in {
     transform: none;
@@ -3481,55 +4130,88 @@ input.device-name-input {
   }
 }
 
-@media (min-width: 1200px) {
-  .shell:not(.shell--overlay) {
-    max-width: 1040px;
-  }
+/* --- app menu drawer --- */
+.appbar-menu-layer {
+  position: absolute;
+  inset: 0;
+  background: #080809;
+  visibility: hidden;
+  pointer-events: none;
+  transition: visibility 0s linear var(--motion-screen);
 }
-
-/* --- app-bar ⋯ overflow menu (PWA install, etc.) --- */
-.appbar-menu-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
+.appbar-menu-layer--open {
+  visibility: visible;
+  pointer-events: auto;
+  transition-delay: 0s;
 }
 .appbar-menu {
   position: absolute;
-  top: 100%;
-  right: 0;
-  margin-top: 4px;
-  z-index: 61;
-  min-width: 12rem;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
-  padding: var(--sp-1);
+  inset: 0 auto 0 0;
   display: flex;
   flex-direction: column;
+  width: var(--appbar-menu-width);
+  padding: calc(var(--app-bar-safe-top) + var(--sp-1))
+    var(--sp-2) calc(var(--sp-2) + env(safe-area-inset-bottom, 0px));
+  padding-left: max(var(--sp-2), env(safe-area-inset-left, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: #ededf0;
+}
+.appbar-menu-brand {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3) var(--sp-4);
+  font: 400 1.875rem/1 "Bangers", sans-serif;
+  letter-spacing: 0.06em;
+}
+.appbar-menu-brand img {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 22%;
+  background: var(--accent);
+}
+.appbar-menu-items {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell-page,
+  .shell-page-content,
+  .appbar-menu-layer {
+    transition: none;
+  }
 }
 .appbar-menu-item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: var(--sp-2);
   text-align: left;
   background: none;
   border: 0;
-  color: var(--text);
+  border-radius: var(--r-ctrl);
+  color: inherit;
   font: inherit;
-  padding: 0.5rem 0.7rem;
+  min-height: 2.5rem;
+  padding: var(--sp-2) var(--sp-3);
   cursor: pointer;
 }
 .appbar-menu-item:hover {
-  background: var(--surface);
+  background: rgb(255 255 255 / 9%);
 }
 .appbar-menu-item svg {
   width: 18px;
   height: 18px;
+  flex: none;
 }
 .appbar-menu-divider {
+  flex-shrink: 0;
   height: 1px;
   margin: var(--sp-1) 0;
-  background: var(--border);
+  background: rgb(255 255 255 / 14%);
 }
 
 /* --- dismissible install banner (first load) --- */

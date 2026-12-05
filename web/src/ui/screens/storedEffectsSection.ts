@@ -6,16 +6,16 @@
  * boot), then shows its uniforms as live controls, and deletes it.
  *
  * One primary action per screen: the list only opens an effect; the effect's
- * sheet has "Play on this device" as its primary and "Delete from device" on its
- * own row below the controls.
+ * sheet has "Play on this device" as its primary and "Delete from device" in
+ * the header.
  *
- * Effects get into the store from the effect editor ("Store on device") or any
+ * Effects get into the store from the effect editor's Device pane ("Save") or any
  * client sending submit_effect{store: true}: the device needn't have come from
  * this phone's library, so the controls come from the manifest the device
  * reports, not from a local source.
  */
 
-import { Button, Sheet, confirmDialog, icon, toast } from "../kit";
+import { Button, IconButton, Sheet, confirmDialog, toast } from "../kit";
 import { UniformPanel } from "../../effects/editor/uniform-panel";
 import {
   displayName,
@@ -73,7 +73,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     usage.className = "muted stored-effects-usage";
     usage.textContent =
       store.effects.length === 0
-        ? "None yet. Store one from the effect editor (Store on device)."
+        ? "None yet. Open the effect editor’s Device pane and tap Save."
         : storeUsage(store);
     el.append(usage);
     const list = document.createElement("ul");
@@ -103,7 +103,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
         badge.textContent = "Playing";
         btn.append(badge);
       }
-      btn.append(icon("chevron"));
+      btn.setAttribute("aria-haspopup", "dialog");
       btn.addEventListener("click", () => openSheet(e.effectId));
       li.append(btn);
       list.append(li);
@@ -138,9 +138,15 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
       },
     });
     sheet.body.classList.add("stored-effect-sheet");
+    const deleteButton = IconButton("trash", {
+      title: "Delete from device",
+      className: "k-sheet-danger",
+      onClick: () => void remove(),
+    });
+    sheet.actions.append(deleteButton);
 
     const panelHost = document.createElement("div");
-    panelHost.className = "uniform-panel stored-effects-uniforms";
+    panelHost.className = "stored-effects-uniforms";
     const panel = new UniformPanel(panelHost, (slot, value) => {
       client.live.setUniform(slot, value);
       if (commitTimer !== null) clearTimeout(commitTimer);
@@ -153,11 +159,9 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     const draw = (): void => {
       const e = find();
       sheet.body.replaceChildren();
+      deleteButton.disabled = busy || !e;
       if (!e) return;
-      const detail = document.createElement("p");
-      detail.className = "muted stored-effect-detail";
-      detail.textContent = storedEffectDetail(e);
-      sheet.body.append(detail);
+      sheet.subtitle.textContent = storedEffectDetail(e);
       const isPlaying = playing(e) && controls;
       sheet.body.append(
         Button({
@@ -175,15 +179,6 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
         cap.textContent = "Controls";
         sheet.body.append(cap, panelHost);
       }
-      const del = Button({
-        label: "Delete from device",
-        variant: "quiet",
-        block: true,
-        disabled: busy,
-        onClick: () => void remove(),
-      });
-      del.classList.add("stored-effect-delete");
-      sheet.body.append(del);
     };
 
     const run = async (what: () => Promise<void>): Promise<void> => {

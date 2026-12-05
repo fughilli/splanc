@@ -251,14 +251,14 @@ async def _welcome(port: int, deadline_s: float = 60.0) -> Any:
 
 def _open_flash_sheet(page) -> str:
     """Open the update flow from the connected device's sheet. Prefer the device
-    sheet's own "Update firmware" entry; fall back to the add-device row's chip icon
+    sheet's own "Firmware" entry; fall back to the add-device row's chip icon
     (older builds). Returns which entry point was used."""
     # The app-bar pill opens the device sheet from every screen (the tab bar is
     # hidden on first-run onboarding).
     page.locator(".k-pill").first.click()
     page.wait_for_selector(".k-sheet", timeout=10_000)
     page.wait_for_timeout(800)
-    upd = page.get_by_role("button", name="Update firmware")
+    upd = page.get_by_role("button", name=re.compile(r"^(?:Firmware|Update firmware)$"))
     if upd.count() > 0:
         upd.first.click()
         return "device-sheet"

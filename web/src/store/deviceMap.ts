@@ -343,11 +343,16 @@ export interface SensorSource {
   getSensors(): Promise<{ status?: string }>;
 }
 
+/** Whether the fixture firmware offers IMU calibration. */
+export function deviceSupportsImuCalibration(welcome?: SensorSource["welcome"]): boolean {
+  return welcome?.features?.includes("imu_extrinsic") ?? false;
+}
+
 /** Whether Calibrate IMU can run against this device: it serves the extrinsic
  * calibration (`imu_extrinsic`) and its sensor is running. Firmware without the
  * feature is never asked (an unknown get_sensors would never be answered). */
 export async function deviceImuReady(src: SensorSource | null, timeoutMs = 4000): Promise<boolean> {
-  if (!src || !(src.welcome?.features ?? []).includes("imu_extrinsic")) return false;
+  if (!src || !deviceSupportsImuCalibration(src.welcome)) return false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((r) => {
     timer = setTimeout(() => r(null), timeoutMs);
@@ -359,6 +364,68 @@ export async function deviceImuReady(src: SensorSource | null, timeoutMs = 4000)
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** What Calibrate IMU looks like on a connection: `none` = no IMU (or the
+ * firmware has no calibration, or the sensor never answered), so the action is
+ * not shown at all; `busy` = an IMU that is starting or faulted (shown,
+ * disabled); `ready` = an IMU that is running. */
+export type ImuAvailability = "none" | "busy" | "ready";
+
+/** Map a get_sensors reply to {@link ImuAvailability}. Every firmware build
+ * advertises `imu_extrinsic`, so the sensor status is what says there is an IMU. */
+export function imuAvailability(s: { status?: string } | null | undefined): ImuAvailability {
+  switch (s?.status) {
+    case "SENSOR_STATUS_RUNNING":
+      return "ready";
+    case "SENSOR_STATUS_STARTING":
+    case "SENSOR_STATUS_FAULT":
+      return "busy";
+    default:
+      return "none"; // ABSENT, UNKNOWN_DEVICE, DISABLED, UNSPECIFIED, no reply
+  }
+}
+
+// One probe per connection (keyed by its welcome), shared by the Maps card, the
+// map detail and the device sheet, so re-renders and refreshes reuse the answer
+// instead of disabling the action while they ask again. Only settled answers
+// (`none` from a real reply, `ready`) stick; `busy` and no reply are asked again.
+const imuProbes = new WeakMap<object, Promise<ImuAvailability>>();
+const imuKnown = new WeakMap<object, ImuAvailability>();
+
+/** The cached {@link deviceImuAvailability} answer for this connection, if any. */
+export function knownImuAvailability(src: SensorSource | null): ImuAvailability | undefined {
+  if (!src || !deviceSupportsImuCalibration(src.welcome)) return "none";
+  return imuKnown.get(src.welcome!);
+}
+
+/** Whether (and how) Calibrate IMU is offered on this connection; asks the
+ * device once per connection (see {@link imuAvailability}). */
+export function deviceImuAvailability(src: SensorSource | null, timeoutMs = 4000): Promise<ImuAvailability> {
+  if (!src || !deviceSupportsImuCalibration(src.welcome)) return Promise.resolve("none");
+  const key = src.welcome!;
+  const pending = imuProbes.get(key);
+  if (pending) return pending;
+  const run = (async (): Promise<ImuAvailability> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<null>((r) => {
+      timer = setTimeout(() => r(null), timeoutMs);
+    });
+    let reply: { status?: string } | null = null;
+    try {
+      reply = await Promise.race([src.getSensors(), timeout]);
+    } catch {
+      reply = null;
+    } finally {
+      clearTimeout(timer);
+    }
+    const a = imuAvailability(reply);
+    if (reply && a !== "busy") imuKnown.set(key, a);
+    else imuProbes.delete(key);
+    return a;
+  })();
+  imuProbes.set(key, run);
+  return run;
 }
 
 /** Calibrate IMU from the device (Maps card / device detail): make sure the

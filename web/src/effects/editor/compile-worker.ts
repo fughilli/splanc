@@ -14,22 +14,9 @@
  */
 
 import type { FxCompiled, FxDiagnostic, FxSymbol, FxUniform } from "../../fx/preview";
+import type { CompileRequest, CompileResponse } from "./compilerMessages";
 import { compilerAssetBase } from "./workerAssets";
-import { compilerDownloadMessage, createRetryingLoader, retryUrl, WasmDownloadError, type WasmLoadStatus } from "../../fx/wasmLoad";
-
-/** A compile request (`src`), a disassemble request (`fxb`), or a prefetch of the
- * compiler bundle (`warm`, no reply of its own). Discriminated by `kind`; the
- * untagged legacy `{id, src}` shape is treated as a compile. */
-export type CompileRequest =
-  | { id: number; kind?: "compile"; src: string }
-  | { id: number; kind: "disassemble"; fxb: Uint8Array }
-  | { id: number; kind: "warm" };
-
-/** Replies, plus unsolicited `status` updates on the compiler download (id 0). */
-export type CompileResponse =
-  | { id: number; kind?: "compile"; result: FxCompiled }
-  | { id: number; kind: "disassemble"; text: string }
-  | { id: 0; kind: "status"; status: WasmLoadStatus };
+import { compilerDownloadMessage, createRetryingLoader, retryUrl, WasmDownloadError } from "../../fx/wasmLoad";
 
 interface CompilerResult {
   readonly ok: boolean;

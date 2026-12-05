@@ -35,6 +35,7 @@
  */
 
 import { icon } from "../../ui/kit/icons";
+import { removeMenuAfterFade, setMenuOpen } from "./menuMotion";
 
 /** Where a pane can live: docked to an edge, or the single center pane. */
 export type Dock = "left" | "right" | "top" | "bottom" | "center";
@@ -235,10 +236,16 @@ export class FxLayout {
   private readonly onWinResize: () => void;
   private mounted = false;
   private resizeTimer: number | null = null;
+  private readonly tabObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const list = target.closest<HTMLElement>(".fxlayout-tablist");
+      if (list) this.updateTabOverflow(list);
+    }
+  });
 
   // Reusable pane-wrapper nodes (one per pane id, stable across relayouts).
   private readonly wrappers = new Map<string, PaneWrap>();
-  private openRelocate: (() => void) | null = null;
+  private relocateMenu: { anchor: HTMLElement; popup: HTMLElement; detach: () => void } | null = null;
   // Pane ids whose tab should draw attention (a warn tint) — e.g. the Device tab
   // when the device is running a different effect than the workspace.
   private readonly attention = new Set<string>();
@@ -330,9 +337,10 @@ export class FxLayout {
   unmount(): void {
     this.mounted = false;
     this.mql.removeEventListener("change", this.onMedia);
+    this.tabObserver?.disconnect();
     window.removeEventListener("resize", this.onWinResize);
     if (this.resizeTimer !== null) clearTimeout(this.resizeTimer);
-    this.closeRelocate();
+    this.closeRelocate(true);
   }
 
   isVisible(id: string): boolean {
@@ -488,6 +496,11 @@ export class FxLayout {
   private render(): void {
     if (!this.mounted) return;
     this.closeRelocate();
+    const previousTabs = new Map(Array.from(this.root.querySelectorAll<HTMLElement>(".fxlayout-tablist"), (list) => [
+      list.dataset["group"],
+      { left: list.scrollLeft, active: list.querySelector<HTMLElement>('[aria-pressed="true"]')?.dataset["pane"] },
+    ]));
+    this.tabObserver?.disconnect();
     this.root.replaceChildren();
     const narrow = this.mql.matches;
     this.root.classList.toggle("fxlayout--narrow", narrow);
@@ -495,8 +508,24 @@ export class FxLayout {
     if (narrow) this.renderNarrow();
     else this.renderWide();
     this.placeCollapseToggle();
+    for (const list of this.root.querySelectorAll<HTMLElement>(".fxlayout-tablist")) {
+      const previous = previousTabs.get(list.dataset["group"]);
+      const active = list.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (previous) list.scrollLeft = previous.left;
+      if (active && active.dataset["pane"] !== previous?.active) {
+        const bounds = list.getBoundingClientRect();
+        const tab = active.getBoundingClientRect();
+        if (tab.left < bounds.left) list.scrollLeft += tab.left - bounds.left;
+        else if (tab.right > bounds.right) list.scrollLeft += tab.right - bounds.right;
+      }
+      this.updateTabOverflow(list);
+      this.tabObserver?.observe(list);
+      this.tabObserver?.observe(list.firstElementChild!);
+    }
     // Panes moved DOM parents — recompute canvas + notify the screen.
-    requestAnimationFrame(() => this.opts.onRelayout());
+    requestAnimationFrame(() => {
+      if (this.mounted) this.opts.onRelayout();
+    });
   }
 
   /** Re-render (e.g. after the drawer collapse state changed, so the in-strip
@@ -527,7 +556,7 @@ export class FxLayout {
     btn.className = "fxpane-btn fxlayout-expand-toggle";
     btn.title = "Show toolbar";
     btn.setAttribute("aria-label", "Show toolbar");
-    btn.appendChild(icon("chevron"));
+    btn.appendChild(icon("chevron-down"));
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
       cfg.onExpand();
@@ -647,7 +676,7 @@ export class FxLayout {
     const activeId = cur && vis.includes(cur) ? cur : vis[0];
     if (activeId) {
       strip.appendChild(
-        this.tabStrip("fxlayout-edgetabs", "fxlayout-edgetab", "fxlayout-edgetab--active", vis, activeId, (id) => {
+        this.tabStrip(edge, "fxlayout-edgetabs", "fxlayout-edgetab", "fxlayout-edgetab--active", vis, activeId, (id) => {
           this.state.active[edge] = id;
           this.persist();
           this.render();
@@ -662,6 +691,7 @@ export class FxLayout {
    * move/hide control cluster acting on the fronted pane. Shared by wide edges and
    * narrow regions (they differ only in CSS class names). */
   private tabStrip(
+    group: string,
     stripClass: string,
     tabClass: string,
     activeClass: string,
@@ -673,6 +703,10 @@ export class FxLayout {
     strip.className = stripClass;
     const list = document.createElement("div");
     list.className = "fxlayout-tablist";
+    list.dataset["group"] = group;
+    list.addEventListener("scroll", () => this.updateTabOverflow(list), { passive: true });
+    const row = document.createElement("div");
+    row.className = "fxlayout-tabrow";
     for (const id of vis) {
       const spec = this.panes.get(id)!;
       const btn = document.createElement("button");
@@ -683,13 +717,26 @@ export class FxLayout {
         (this.attention.has(id) ? " fxlayout-tab--attn" : "");
       btn.dataset["pane"] = id;
       btn.textContent = spec.title;
-      btn.addEventListener("click", () => onPick(id));
+      btn.setAttribute("aria-pressed", String(id === activeId));
+      btn.addEventListener("click", () => {
+        if (id === activeId) return;
+        const focused = document.activeElement === btn;
+        onPick(id);
+        if (focused) this.root.querySelector<HTMLElement>(`.fxlayout-tablist button[data-pane="${id}"]`)?.focus({ preventScroll: true });
+      });
       this.attachDragHandle(btn, id); // long-press → drag to re-dock
-      list.appendChild(btn);
+      row.appendChild(btn);
     }
+    list.appendChild(row);
     strip.appendChild(list);
     strip.appendChild(this.stripControls(activeId));
     return strip;
+  }
+
+  private updateTabOverflow(list: HTMLElement): void {
+    // Leave a pixel of tolerance for fractional scroll offsets at the ends.
+    list.toggleAttribute("data-scroll-left", list.scrollLeft > 1);
+    list.toggleAttribute("data-scroll-right", list.scrollWidth - list.clientWidth - list.scrollLeft > 1);
   }
 
   /** A move + hide control cluster for the fronted pane, pinned to the right end
@@ -804,7 +851,7 @@ export class FxLayout {
     const sum = present.reduce((s, r) => s + this.nfrac(r), 0) || 1;
     const rows: string[] = [];
     present.forEach((r, i) => {
-      if (i > 0) rows.push("var(--fxdiv)");
+      if (i > 0) rows.push("auto");
       rows.push(`${this.nfrac(r) / sum}fr`);
     });
     return rows.join(" ");
@@ -819,7 +866,7 @@ export class FxLayout {
     const activeId = this.nActiveOf(r);
     if (activeId) {
       cell.appendChild(
-        this.tabStrip("fxlayout-tabs", "fxlayout-tab", "fxlayout-tab--active", vis, activeId, (id) => {
+        this.tabStrip(`narrow-${r}`, "fxlayout-tabs", "fxlayout-tab", "fxlayout-tab--active", vis, activeId, (id) => {
           this.state.nactive[r] = id;
           this.persist();
           this.render();
@@ -830,60 +877,94 @@ export class FxLayout {
     return cell;
   }
 
+  /** Resize a pair of adjacent regions without moving the other divider. */
   private nDivider(above: NRegion, below: NRegion, stack: HTMLElement, present: NRegion[]): HTMLElement {
-    const d = document.createElement("div");
-    d.className = "fxlayout-divider fxlayout-divider--h";
-    d.setAttribute("role", "separator");
-    d.addEventListener("pointerdown", (e) => this.startNRegionDrag(e, above, below, stack, present));
-    return d;
-  }
+    const divider = document.createElement("div");
+    divider.className = "fxlayout-divider fxlayout-divider--h";
+    divider.tabIndex = 0;
+    divider.setAttribute("role", "separator");
+    divider.setAttribute("aria-label", "Resize panes");
+    divider.setAttribute("aria-orientation", "horizontal");
 
-  /** Drag the boundary between two adjacent regions, keeping every other region
-   * fixed (only the pair's split changes — like the wide edge dividers). */
-  private startNRegionDrag(
-    e: PointerEvent,
-    above: NRegion,
-    below: NRegion,
-    stack: HTMLElement,
-    present: NRegion[],
-  ): void {
-    e.preventDefault();
-    const target = e.currentTarget as HTMLElement;
-    target.setPointerCapture(e.pointerId);
-    const rect = stack.getBoundingClientRect();
-    const sum = present.reduce((s, r) => s + this.nfrac(r), 0) || 1;
-    // Weight above the boundary that stays fixed during this drag.
-    let before = 0;
-    for (const r of present) {
-      if (r === above) break;
-      before += this.nfrac(r);
-    }
-    const pairTotal = this.nfrac(above) + this.nfrac(below);
-    const move = (ev: PointerEvent) => {
-      const pos = clamp((ev.clientY - rect.top) / Math.max(1, rect.height), 0, 1) * sum;
-      const a = clamp(pos - before, MIN_NREG, pairTotal - MIN_NREG);
-      this.state.nsize[above] = a;
-      this.state.nsize[below] = pairTotal - a;
+    this.updateNDividerValues(divider, above, below);
+
+    const resize = (weight: number): void => {
+      const pairTotal = this.nfrac(above) + this.nfrac(below);
+      const { min, max } = narrowPairLimits(pairTotal);
+      const next = clamp(weight, min, max);
+      this.state.nsize[above] = next;
+      this.state.nsize[below] = pairTotal - next;
       stack.style.gridTemplateRows = this.nRows(present);
+      stack.querySelectorAll<HTMLElement>(".fxlayout-divider").forEach((handle, index) => {
+        this.updateNDividerValues(handle, present[index]!, present[index + 1]!);
+      });
       this.opts.onRelayout();
     };
-    const up = (ev: PointerEvent) => {
-      target.releasePointerCapture(ev.pointerId);
-      target.removeEventListener("pointermove", move);
-      target.removeEventListener("pointerup", up);
+
+    divider.addEventListener("keydown", (e) => {
+      const current = this.nfrac(above);
+      const pairTotal = current + this.nfrac(below);
+      const { min, max } = narrowPairLimits(pairTotal);
+      const step = (e.shiftKey ? 0.1 : 0.025) * pairTotal;
+      switch (e.key) {
+        case "ArrowUp": resize(current - step); break;
+        case "ArrowDown": resize(current + step); break;
+        case "Home": resize(min); break;
+        case "End": resize(max); break;
+        default: return;
+      }
+      e.preventDefault();
       this.persist();
-    };
-    target.addEventListener("pointermove", move);
-    target.addEventListener("pointerup", up);
+    });
+
+    divider.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || e.button !== 0) return;
+      e.preventDefault();
+      divider.setPointerCapture(e.pointerId);
+      const start = this.nfrac(above);
+      const sum = present.reduce((total, region) => total + this.nfrac(region), 0);
+      const space = stack.clientHeight - divider.offsetHeight * (present.length - 1);
+      const move = (ev: PointerEvent): void => {
+        if (ev.pointerId === e.pointerId) {
+          resize(start + (ev.clientY - e.clientY) * sum / Math.max(1, space));
+        }
+      };
+      // Pointer up and pointer cancellation both implicitly release capture.
+      const finish = (ev: PointerEvent): void => {
+        if (ev.pointerId !== e.pointerId) return;
+        divider.removeEventListener("pointermove", move);
+        divider.removeEventListener("lostpointercapture", finish);
+        this.persist();
+      };
+      divider.addEventListener("pointermove", move);
+      divider.addEventListener("lostpointercapture", finish);
+    });
+    return divider;
+  }
+
+  private updateNDividerValues(divider: HTMLElement, above: NRegion, below: NRegion): void {
+    const weight = this.nfrac(above);
+    const total = weight + this.nfrac(below);
+    const percent = (value: number): string => String(Math.round(100 * value / total));
+    const { min, max } = narrowPairLimits(total);
+    divider.setAttribute("aria-valuemin", percent(min));
+    divider.setAttribute("aria-valuemax", percent(max));
+    divider.setAttribute("aria-valuenow", percent(weight));
   }
 
   // -- relocate popover (shared, one at a time) -----------------------------
 
   showRelocate(anchor: HTMLElement, id: string): void {
-    this.closeRelocate();
+    const previous = this.relocateMenu;
+    if (previous?.anchor === anchor && !previous.popup.inert) {
+      this.closeRelocate();
+      return;
+    }
+    this.closeRelocate(true);
     const narrow = this.mql.matches;
     const pop = document.createElement("div");
-    pop.className = "fxlayout-relo";
+    pop.className = "fxlayout-relo fxmenu-motion";
+    setMenuOpen(pop, false);
     const title = document.createElement("div");
     title.className = "fxlayout-relo-title";
     title.textContent = "Move pane";
@@ -927,7 +1008,6 @@ export class FxLayout {
     // anchor pinned the menu's top-left to the button, so it clipped off those
     // edges). Measure hidden, then place.
     pop.style.position = "fixed";
-    pop.style.visibility = "hidden";
     document.body.appendChild(pop);
     const a = anchor.getBoundingClientRect();
     const m = 4;
@@ -936,25 +1016,47 @@ export class FxLayout {
     let left = a.left;
     if (left + pw > window.innerWidth - m) left = a.right - pw; // right-align to button
     left = clamp(left, m, Math.max(m, window.innerWidth - pw - m));
-    let top = a.bottom + 2;
-    if (top + ph > window.innerHeight - m) top = a.top - ph - 2; // flip above the button
-    top = clamp(top, m, Math.max(m, window.innerHeight - ph - m));
+    const opensUp = a.bottom + 2 + ph > window.innerHeight - m;
+    const top = opensUp ? a.top - ph - 2 : a.bottom + 2;
     pop.style.left = `${left}px`;
-    pop.style.top = `${top}px`;
-    pop.style.visibility = "";
+    pop.style.top = `${clamp(top, m, Math.max(m, window.innerHeight - ph - m))}px`;
+    pop.classList.toggle("fxmenu-motion--up", opensUp);
+
     const onDoc = (ev: MouseEvent) => {
-      if (!pop.contains(ev.target as Node) && ev.target !== anchor) this.closeRelocate();
+      const target = ev.target as Node;
+      if (!pop.contains(target) && !anchor.contains(target)) this.closeRelocate();
     };
-    setTimeout(() => document.addEventListener("click", onDoc), 0);
-    this.openRelocate = () => {
-      document.removeEventListener("click", onDoc);
-      pop.remove();
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape" || ev.defaultPrevented) return;
+      ev.preventDefault();
+      this.closeRelocate();
+      anchor.focus({ preventScroll: true });
     };
+    this.relocateMenu = {
+      anchor, popup: pop,
+      detach: () => {
+        document.removeEventListener("click", onDoc);
+        document.removeEventListener("keydown", onKey);
+        anchor.setAttribute("aria-expanded", "false");
+      },
+    };
+    document.addEventListener("click", onDoc);
+    document.addEventListener("keydown", onKey);
+    anchor.setAttribute("aria-expanded", "true");
+    setMenuOpen(pop, true);
   }
 
-  private closeRelocate(): void {
-    this.openRelocate?.();
-    this.openRelocate = null;
+  private closeRelocate(immediate = false): void {
+    const menu = this.relocateMenu;
+    if (!menu) return;
+    if (immediate) {
+      menu.detach();
+      menu.popup.remove();
+      this.relocateMenu = null;
+    } else if (!menu.popup.inert) {
+      menu.detach();
+      removeMenuAfterFade(menu.popup);
+    }
   }
 
   // -- drag a pane handle (tab / header) to a new dock ----------------------
@@ -1169,9 +1271,14 @@ function iconBtn(name: "move" | "close", title: string, onClick: (e: MouseEvent)
   b.className = "fxpane-btn";
   b.title = title;
   b.setAttribute("aria-label", title);
+  if (name === "move") b.setAttribute("aria-expanded", "false");
   b.appendChild(icon(name));
   b.addEventListener("click", onClick);
   return b;
+}
+
+function narrowPairLimits(total: number): { min: number; max: number } {
+  return { min: Math.max(MIN_NREG, total - 1), max: Math.min(1, total - MIN_NREG) };
 }
 
 function clamp(v: number, lo: number, hi: number): number {

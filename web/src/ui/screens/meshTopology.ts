@@ -12,7 +12,7 @@
 
 import { appState } from "../app/state";
 import type { Router, Screen } from "../app/router";
-import { Button, EmptyState, Sheet, icon } from "../kit";
+import { Button, EmptyState, Sheet } from "../kit";
 import { MeshTopoView, type LinkColouring } from "../meshTopoView";
 import { deviceStore } from "../../store/deviceStore";
 import { meshStore } from "../../store/meshStore";
@@ -191,9 +191,8 @@ export function MeshTopologyScreen(router: Router, client: MeshTopologyClient | 
       h("span", "mesh-member-name", n.self ? `${n.name} (this one)` : n.name),
       h("span", "mesh-member-detail", `${n.healthText} · ${hopText(n.hops)} · ${where}`),
     );
-    const chev = h("span", "mesh-member-chev");
-    chev.append(icon("chevron"));
-    b.append(dot, text, chev);
+    b.setAttribute("aria-haspopup", "dialog");
+    b.append(dot, text);
     b.addEventListener("click", () => openNode(n.node));
     li.append(b);
     return li;

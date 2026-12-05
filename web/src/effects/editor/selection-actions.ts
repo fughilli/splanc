@@ -9,6 +9,7 @@
  */
 
 import { icon, type IconName } from "../../ui/kit";
+import { removeMenuAfterFade, setMenuOpen } from "./menuMotion";
 
 /** What an action sees: the source, the selection (or caret when equal), the
  * selected text and the documented term there (null when nothing is). */
@@ -70,10 +71,10 @@ export class SelectionActions {
   constructor(opts: Opts) {
     this.opts = opts;
     this.chip = document.createElement("div");
-    this.chip.className = "fxsel-chip";
+    this.chip.className = "fxsel-chip fxmenu-motion";
     this.chip.setAttribute("role", "toolbar");
     this.chip.setAttribute("aria-label", "Selection actions");
-    this.chip.style.display = "none";
+    setMenuOpen(this.chip, false);
     opts.wrap.appendChild(this.chip);
 
     const { code } = opts;
@@ -107,7 +108,7 @@ export class SelectionActions {
     for (const c of this.cleanups) c();
     this.cleanups.length = 0;
     if (this.chipTimer !== null) clearTimeout(this.chipTimer);
-    this.closeMenu();
+    this.closeMenu(true);
     this.chip.remove();
   }
 
@@ -152,23 +153,24 @@ export class SelectionActions {
         return b;
       }),
     );
-    this.chip.style.display = "";
     // Below the selection's last line, clear of the handles; flipped above the
     // first line when it would leave the pane.
     const endPx = this.opts.caretPixel(Math.max(code.selectionStart, code.selectionEnd));
     const startPx = this.opts.caretPixel(Math.min(code.selectionStart, code.selectionEnd));
     const h = this.chip.offsetHeight;
     const w = this.chip.offsetWidth;
-    let top = endPx.top + endPx.lineH + CHIP_GAP_PX;
-    if (top + h > wrap.clientHeight - 4) top = Math.max(4, startPx.top - h - CHIP_GAP_PX);
+    const below = endPx.top + endPx.lineH + CHIP_GAP_PX;
+    const opensUp = below + h > wrap.clientHeight - 4;
+    const top = opensUp ? Math.max(4, startPx.top - h - CHIP_GAP_PX) : below;
     const left = Math.max(8, Math.min(endPx.left - w / 2, wrap.clientWidth - w - 8));
     this.chip.style.top = `${top}px`;
     this.chip.style.left = `${left}px`;
+    this.chip.classList.toggle("fxmenu-motion--up", opensUp);
+    setMenuOpen(this.chip, true);
   }
 
   hideChip(): void {
-    if (this.chip.style.display === "none") return;
-    this.chip.style.display = "none";
+    setMenuOpen(this.chip, false);
   }
 
   // ---- desktop context menu -------------------------------------------------
@@ -184,10 +186,11 @@ export class SelectionActions {
   }
 
   private openMenu(x: number, y: number, ctx: SelectionContext, acts: SelectionAction[]): void {
-    this.closeMenu();
+    this.closeMenu(true);
     const { code } = this.opts;
     const menu = document.createElement("div");
-    menu.className = "fxsel-menu";
+    menu.className = "fxsel-menu fxmenu-motion";
+    setMenuOpen(menu, false);
     menu.setAttribute("role", "menu");
     const item = (label: string, ic: IconName | null, run: () => void): void => {
       const b = document.createElement("button");
@@ -237,6 +240,7 @@ export class SelectionActions {
     const r = menu.getBoundingClientRect();
     menu.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
     menu.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+    menu.classList.toggle("fxmenu-motion--up", y + r.height > innerHeight - 4);
     this.menu = menu;
     const onDown = (e: Event): void => {
       if (!menu.contains(e.target as Node)) this.closeMenu();
@@ -244,28 +248,30 @@ export class SelectionActions {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") this.closeMenu();
     };
-    // Deferred so the opening right-click doesn't close it.
-    window.setTimeout(() => {
-      if (this.menu !== menu) return;
-      document.addEventListener("pointerdown", onDown, true);
-      document.addEventListener("keydown", onKey, true);
-      window.addEventListener("blur", this.closeMenuBound);
-    }, 0);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", this.closeMenuBound);
     this.menuCleanup = () => {
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", this.closeMenuBound);
     };
+    setMenuOpen(menu, true);
     (menu.querySelector("button") as HTMLButtonElement | null)?.focus({ preventScroll: true });
   }
 
   private menuCleanup: (() => void) | null = null;
   private readonly closeMenuBound = (): void => this.closeMenu();
 
-  closeMenu(): void {
+  closeMenu(immediate = false): void {
     this.menuCleanup?.();
     this.menuCleanup = null;
-    this.menu?.remove();
-    this.menu = null;
+    if (!this.menu) return;
+    if (immediate) {
+      this.menu.remove();
+      this.menu = null;
+    } else if (!this.menu.inert) {
+      removeMenuAfterFade(this.menu);
+    }
   }
 }

@@ -28,6 +28,7 @@ import { installFakeDom, asFake, textOf, typeInto, fire, type FakeElement } from
 installFakeDom();
 
 import { aiSettingsPanel } from "../src/ui/screens/aiSettings";
+import { Router } from "../src/ui/app/router";
 import { getAiConfig, isAiConfigured, updateAiConfig } from "../src/effects/ai/provider";
 import { unloadWllamaModel } from "../src/effects/ai/providers/wllama";
 import { unloadWebLlmModel } from "../src/effects/ai/providers/webllm";
@@ -51,9 +52,9 @@ function manualBody(): { stream: ReadableStream<Uint8Array>; push: (b: Uint8Arra
 }
 
 function mount(): FakeElement {
-  const s = { el: aiSettingsPanel() };
-  document.body.appendChild(s.el);
-  screen = asFake(s.el);
+  const el = aiSettingsPanel(new Router(document.body));
+  document.body.appendChild(el);
+  screen = asFake(el);
   return screen;
 }
 

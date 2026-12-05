@@ -85,7 +85,7 @@ export function backupGroup(group: GroupFn, row: RowFn, segmented: SegmentedFn):
     row(
       "Import a backup",
       "Adds a backup's effects, maps and settings to this app.",
-      Button({ label: "Import", icon: "upload", variant: "quiet", onClick: () => input.click() }),
+      Button({ label: "Import", icon: "file-import", variant: "quiet", onClick: () => input.click() }),
     ),
     input,
   );

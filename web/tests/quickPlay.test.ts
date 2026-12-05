@@ -16,6 +16,7 @@ import {
   userTags,
 } from "../src/effects/quickPlay";
 import { nowPlaying } from "../src/store/nowPlaying";
+import { SHOWCASE_SCENES } from "../src/demo/showcaseScenes";
 
 const fx = (id: string, name: string, tags: string[] = []) => ({ id, name, tags });
 
@@ -52,11 +53,12 @@ test("the user's own effects come first once they have some; a copy of a starter
     s[0]!.items.map((e) => e.id),
     ["u3", "u1", "u2"],
   );
-  assert.equal(s[2]!.title, "Examples for the sample maps");
+  assert.equal(s[2]!.title, "Samples");
 });
 
-test("every curated starter has a blurb; non-starters have none", () => {
+test("curated starters and samples have blurbs, and user effects have none", () => {
   for (const id of STARTER_ORDER) assert.ok(starterBlurb(id), id);
+  for (const sample of SHOWCASE_SCENES) assert.ok(starterBlurb(sample.id), sample.id);
   assert.equal(starterBlurb("u1"), null);
 });
 
@@ -109,4 +111,17 @@ test("nowPlaying tracks per device and notifies on change only", () => {
   assert.equal(nowPlaying.get("dev-a"), null);
   assert.equal(n, 2);
   off();
+});
+
+test("pausing a preview preserves fixture playback and clears on an effect change", () => {
+  nowPlaying.set("preview-device", "fx1");
+  nowPlaying.togglePreview("preview-device");
+  assert.equal(nowPlaying.isPreviewPaused("preview-device"), true);
+  assert.equal(nowPlaying.get("preview-device"), "fx1");
+  assert.equal(nowPlaying.isPreviewPaused("other-device"), false);
+  nowPlaying.set("preview-device", "fx1"); // polling the same effect preserves the pause
+  assert.equal(nowPlaying.isPreviewPaused("preview-device"), true);
+  nowPlaying.set("preview-device", "fx2");
+  assert.equal(nowPlaying.isPreviewPaused("preview-device"), false);
+  nowPlaying.set("preview-device", null);
 });

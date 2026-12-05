@@ -40,7 +40,7 @@ export function creditsAccountCard(group: (legend: string) => HTMLElement): HTML
     box.append(
       dim("Use Claude without an API key: buy a pack of prepaid credits and pay only for what you use. Your prompts aren't stored."),
       row(
-        Button({ label: "Get Splanc AI credits", icon: "sparkles", onClick: () => openCreditsFlow("buy") }),
+        Button({ label: "Get Splanc AI credits", icon: "ai", onClick: () => openCreditsFlow("buy") }),
         Button({ label: "Sign in or restore an account", variant: "quiet", onClick: () => openCreditsFlow("restore") }),
       ),
     );
@@ -111,7 +111,7 @@ function account(b: CreditsBalance, reload: () => void): HTMLElement[] {
       ),
     );
   }
-  out.push(row(Button({ label: empty ? "Buy credits" : "Buy more credits", icon: "sparkles", onClick: () => openCreditsFlow("buy") })));
+  out.push(row(Button({ label: empty ? "Buy credits" : "Buy more credits", icon: "ai", onClick: () => openCreditsFlow("buy") })));
 
   out.push(signinSection(b));
 

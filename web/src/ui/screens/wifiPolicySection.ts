@@ -55,8 +55,7 @@ const FIELDS: NumField[] = [
   { key: "intervalS", label: "Scan interval (s)", min: 10, max: 86400, modes: ["fixed"] },
 ];
 
-/** The section; `onState` sees every state the device reports (the card's line). */
-export function WifiPolicySection(client: WifiPolicyClient, onState?: (p: WifiPolicy) => void): HTMLElement {
+export function WifiPolicySection(client: WifiPolicyClient): HTMLElement {
   const el = document.createElement("div");
   el.className = "wifi-policy";
   let cur: WifiPolicy | null = null;
@@ -67,7 +66,6 @@ export function WifiPolicySection(client: WifiPolicyClient, onState?: (p: WifiPo
   const adopt = (p: WifiPolicy): void => {
     cur = p;
     sel = p.mode;
-    onState?.(p);
     render();
   };
 
@@ -87,6 +85,7 @@ export function WifiPolicySection(client: WifiPolicyClient, onState?: (p: WifiPo
     }
     const status = document.createElement("div");
     status.className = "wifi-policy-status";
+    status.classList.toggle("wifi-policy-status--warning", cur.mode === "offline" || cur.otaPending);
     const extra = cur.scans > 0 && cur.state === "searching" ? ` · ${cur.scans} scans` : "";
     status.textContent = formatWifiStatus(cur) + extra;
     el.append(status);
