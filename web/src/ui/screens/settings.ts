@@ -184,7 +184,7 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
   function aiPanel(): HTMLElement {
     const holder = document.createElement("div");
     void import("./aiSettings").then((m) => {
-      if (tab === "ai") holder.replaceChildren(m.aiSettingsPanel());
+      if (tab === "ai") holder.replaceChildren(m.aiSettingsPanel(router));
     });
     return holder;
   }

@@ -57,6 +57,7 @@ import { HardwareSetupScreen } from "../screens/hardwareSetup";
 import { NewFixtureScreen } from "../screens/newFixture";
 import { installNewFixtureWatch } from "./newFixtureWatch";
 import { AboutScreen } from "../screens/about";
+import { AI_SETUP_ROUTE, AI_SETUP_TITLE, AiSetupScreen, finishOpenRouterRedirect } from "../screens/aiTierSheet";
 import { CreditsFlowScreen, creditsReturnRoute } from "../screens/creditsFlow";
 import { MeshFlowScreen } from "../screens/meshFlow";
 import { MeshTopologyScreen } from "../screens/meshTopology";
@@ -170,6 +171,7 @@ async function main(): Promise<void> {
     const to = creditsReturnRoute().slice(1);
     const label = to.startsWith("/effects/edit/") ? "Effect editor"
       : to === "/settings/ai" ? "AI settings"
+      : to === AI_SETUP_ROUTE ? AI_SETUP_TITLE
       : to === "/effects" ? "Effects" : "Previous screen";
     return { to, label };
   };
@@ -323,6 +325,11 @@ async function main(): Promise<void> {
       shell.setChrome({ title: "Settings", view: "subpage" });
       return SettingsScreen(router, "ai");
     })
+    .add(AI_SETUP_ROUTE, () => {
+      const origin = router.origin();
+      shell.setChrome({ title: AI_SETUP_TITLE, view: "subpage", backTo: origin ?? "/effects" });
+      return AiSetupScreen(router, origin);
+    })
     .add("/credits", () => {
       // The dedicated Splanc AI credits flow (one step per screen).
       shell.setChrome({ title: "Splanc AI credits", view: "subpage", desktopParent: creditsParent() });
@@ -401,7 +408,6 @@ async function main(): Promise<void> {
   // OpenRouter sign-in coming back (free tier, docs/design/ai-tiers.md): store
   // the user's key and restore the route before any screen mounts.
   if (/[?&](code|error)=/.test(location.search)) {
-    const { finishOpenRouterRedirect } = await import("../screens/aiTierSheet");
     await finishOpenRouterRedirect();
   }
   // Stripe Checkout coming back (?checkout=success|cancel): show the credits

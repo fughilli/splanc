@@ -155,21 +155,29 @@ test("Escape dismisses a help tip and hands focus back to its trigger [rr:PR-5]"
 
 // -- AI setup --------------------------------------------------------------------------
 
-test("unconfigured AI is available from navigation without blocking the Effects library [rr:PR-5]", () => {
+test("the Effects drawer and sidebar navigate to AI setup while it is needed [rr:PR-5]", () => {
   updateAiConfig(defaultConfig());
   const shell = new Shell();
+  const routes: string[] = [];
+  shell.attach({ ...router, navigate: (path: string) => routes.push(path) } as unknown as Router);
   document.body.appendChild(shell.root);
   const root = asFake(shell.root);
   const showEffects = (): void => shell.setChrome({
     title: "Effects", view: "tab", activeTab: "effects", search: document.createElement("input"),
   });
   const drawerEntry = () => root.querySelectorAll(".appbar-menu-item").find((el) => textOf(el) === "Set up AI");
-  const sidebarEntry = root.querySelector('.desktop-rail button[title="Set up AI"]');
+  const sidebarEntry = root.querySelector('.desktop-rail a[title="Set up AI"]');
   try {
     showEffects();
     assert.ok(drawerEntry());
     assert.equal(sidebarEntry?.hidden, false);
     assert.equal(root.querySelector(".appbar-menu-layer--open"), null);
+    root.querySelector(".app-bar-menu-toggle")!.click();
+    drawerEntry()!.click();
+    assert.equal(root.querySelector(".appbar-menu-layer--open"), null);
+    assert.equal(sidebarEntry?.getAttribute("href"), "#/setup-ai");
+    fire(sidebarEntry!, "click", { button: 0 });
+    assert.deepEqual(routes, ["/setup-ai", "/setup-ai"]);
     assert.equal(document.querySelector(".k-sheet-layer"), null);
 
     updateAiConfig({

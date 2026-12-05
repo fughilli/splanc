@@ -10,11 +10,11 @@ Store build below; the Swift can't be compiled in the container).
 
 ## What the user sees
 
-The first time someone sends an AI prompt with nothing set up (in the effect
-editor, or via "Set up AI" in the effects library), a **Set up AI** sheet
-opens. It holds on to the prompt and sends it once setup is done. The same
-sheet opens from **Settings ▸ AI ▸ Model setup…** at any time. Users who
-already have a key, endpoint or on-device model configured never see it.
+The **Set up AI** shortcut opens a page from the Effects drawer on phones
+and from the sidebar on wider screens. The shortcut is shown while the active
+provider needs setup. **Settings ▸ AI ▸ Model setup…** opens the page at any
+time. If someone sends a prompt in the effect editor before configuring AI,
+the editor opens a sheet that keeps the prompt and sends it once setup is done.
 
 | Tier | Cost | Quality | Limits | Privacy (shown verbatim) |
 | --- | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ already have a key, endpoint or on-device model configured never see it.
   "I have an OpenRouter key" (paste a key; it is checked with `GET /api/v1/key`).
 - **Paid:** the card shows "Coming soon" until both conditions below hold, then
   selects the credits provider (see the seam section).
-- **Bring your own:** paste an Anthropic key directly in the sheet, or go to
+- **Bring your own:** paste an Anthropic key directly in the setup picker, or go to
   Settings ▸ AI for an OpenAI-compatible endpoint, an on-device model (CPU or
   WebGPU) or another cloud vendor. These options already existed; nothing new
   was added there. The OpenAI-compatible endpoint covers paid OpenRouter,
@@ -55,7 +55,7 @@ URL and restores the route. When the editor mounts, it takes the pending prompt
 for that route and sends it.
 
 localStorage is used rather than sessionStorage because an installed Android
-PWA can come back in a browser tab. If the sheet is open in another tab, a
+PWA can come back in a browser tab. If setup is open in another tab, a
 `storage` event lets it pick up the new config.
 
 **iOS app (one tap).** The Capacitor WKWebView opens off-origin pages in
