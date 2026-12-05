@@ -834,7 +834,7 @@
   .desktop-details .detail-tools .tab-highlight {
     display: none;
   }
-  .desktop-details .detail-tools .k-actiontile {
+  .desktop-details :is(.detail-tools, .xform-tools) .k-actiontile {
     min-width: 0;
     min-height: 3.25rem;
     gap: var(--sp-1);
@@ -845,7 +845,7 @@
     border: 1px solid var(--border);
     border-radius: var(--r-ctrl);
   }
-  .desktop-details .detail-tools .k-actiontile > svg {
+  .desktop-details :is(.detail-tools, .xform-tools) .k-actiontile > svg {
     width: 20px;
     height: 20px;
   }
