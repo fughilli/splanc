@@ -130,7 +130,7 @@ export function openConnectPicker(onDone?: () => void): void {
   // that "Set up a new fixture" would do.
   const bridge = Button({
     label: "Set up a Splanc bridge",
-    icon: "link",
+    icon: "bridge",
     variant: "quiet",
     block: true,
     onClick: () => {

@@ -32,10 +32,10 @@ export function MapBrowserScreen(router: Router): Screen {
   // Library import / export-all live in the app-bar ⋯ menu (below the divider,
   // as tab-context actions); registered on mount, cleared on unmount.
   const tabMenuItems = [
-    { icon: "upload" as const, label: "Import…", onClick: () => void importFromFile() },
-    { icon: "download" as const, label: "Export library", onClick: () => void exportLibrary() },
+    { icon: "file-import" as const, label: "Import…", onClick: () => void importFromFile() },
+    { icon: "file-export" as const, label: "Export library", onClick: () => void exportLibrary() },
     // Multi-fixture: place several mapped fixtures from one capture (room poses).
-    { icon: "triad" as const, label: "Localize room…", onClick: () => router.navigate("/room") },
+    { icon: "localize-room" as const, label: "Localize room…", onClick: () => router.navigate("/room") },
   ];
 
   // -- search + sort controls
@@ -178,7 +178,7 @@ export function MapBrowserScreen(router: Router): Screen {
         },
         {
           label: "Keep both (rename)",
-          icon: "map",
+          icon: "duplicate",
           onClick: () => void run("rename"),
         },
         {
@@ -357,7 +357,7 @@ export function MapBrowserScreen(router: Router): Screen {
         },
         {
           label: "Duplicate",
-          icon: "map",
+          icon: "duplicate",
           onClick: act(() =>
             void mapStore.duplicate(m.id).then(() => {
               toast("Duplicated");
