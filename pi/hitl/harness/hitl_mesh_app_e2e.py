@@ -585,7 +585,7 @@ def run(args: argparse.Namespace) -> int:
                 seen = []
                 while time.monotonic() < end:
                     st_ = page.evaluate(
-                        "() => { const p = document.querySelector('.k-pill');"
+                        "() => { const p = document.querySelector('.desktop-connection.k-pill');"
                         " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
                     )
                     if not seen or seen[-1] != st_:
@@ -594,7 +594,7 @@ def run(args: argparse.Namespace) -> int:
                         break
                     page.wait_for_timeout(500)
                 s["pill_states"] = seen
-                s["pill"] = app.text(".k-pill")
+                s["pill"] = app.text(".desktop-connection.k-pill")
                 app.shot("connected")
                 app.go("#/devices")
                 app.wait(".screen--devices-lib button.device-row", 20_000)
@@ -1002,7 +1002,7 @@ def run(args: argparse.Namespace) -> int:
                 app2.layout = app.layout  # one layout report for both phones
                 ui[0] = app2
                 page2.goto(f"{origin}/index.html#/maps", wait_until="load", timeout=30_000)
-                page2.locator(".k-pill[data-state='connected']").first.wait_for(
+                page2.locator(".desktop-connection.k-pill[data-state='connected']").wait_for(
                     state="visible", timeout=args.connect_timeout * 1000
                 )
                 app2.open_device_sheet()
