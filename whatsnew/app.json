@@ -3,10 +3,78 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.18.1",
+   "tag": "app-v1.18.1",
+   "name": "app-v1.18.1",
+   "date": "2026-12-06T04:41:42Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.18.1",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "h2",
+     "c": [
+      "What's Changed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "Live via bridge: quiet per-fixture failures + real fixture reachability by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/752"
+         },
+         "c": [
+          "#752"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/app-v1.18.0...app-v1.18.1"
+       },
+       "c": [
+        "app-v1.18.0...app-v1.18.1"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.18.0",
    "tag": "app-v1.18.0",
    "name": "app-v1.18.0",
-   "date": "2026-12-05T07:51:53Z",
+   "date": "2026-12-05T08:46:16Z",
    "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.18.0",
    "prerelease": false,
    "body": [
