@@ -19,7 +19,7 @@
     "mitigations": 12,
     "mitigations_verified": 3,
     "test_cases": 4022,
-    "gaps": 56
+    "gaps": 55
   },
   "levels": [
     {
@@ -7759,12 +7759,6 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:ble_rename",
-      "message": "//pi/hitl/harness:ble_rename pi/hitl/harness/ble_rename error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:e2e_netstack",
       "message": "//pi/hitl/harness:e2e_netstack hitl_e2e::rig error and traces to no requirement",
       "route": "autonomous"
@@ -7785,12 +7779,6 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:heavy_effect_reachability",
       "message": "//pi/hitl/harness:heavy_effect_reachability pi/hitl/harness/heavy_effect_reachability error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:improv_fresh_join",
-      "message": "//pi/hitl/harness:improv_fresh_join pi/hitl/harness/improv_fresh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {
@@ -7827,6 +7815,12 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:video_latency_netstack",
       "message": "//pi/hitl/harness:video_latency_netstack pi/hitl/harness/video_latency_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:video_stream_netstack",
+      "message": "//pi/hitl/harness:video_stream_netstack pi/hitl/harness/video_stream_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {
