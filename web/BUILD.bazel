@@ -643,7 +643,7 @@ js_run_devserver(
     name = "dev_server",
     args = ["dev"],
     chdir = package_name(),
-    data = SRCS + CSS + glob(["public/effect-thumbnails/*"]) + [
+    data = SRCS + CSS + [
         SPLASH_FRAMES,
         "index.html",
         "public/fonts/bangers-latin-400.woff2",

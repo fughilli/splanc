@@ -81,9 +81,10 @@ export function initialPreviewMap(
 }
 
 /** Load a scene's map by its stable id, including bundled examples. */
-export async function loadSceneLayout(mapId: string) {
-  const saved = await mapStore.findByMapId(mapId)
-    .then((summary) => summary ? mapStore.get(summary.id) : undefined)
+export async function loadSceneLayout(mapId: string, knownId?: string | null) {
+  const id = knownId === undefined ? mapStore.findByMapId(mapId).then((summary) => summary?.id) : Promise.resolve(knownId);
+  const saved = await id
+    .then((id) => id ? mapStore.get(id) : undefined)
     .catch(() => undefined);
   if (saved?.map.leds.length) return saved;
   if (!mapId.startsWith("sample-")) return undefined;

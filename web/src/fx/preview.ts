@@ -138,11 +138,23 @@ export function installFxModules(m: FxModules): void {
   if (m.vm) vmMod = Promise.resolve(m.vm as VmModule);
 }
 
+// Vite serves workers away from the app's deploy root. The worker host passes
+// the page's root so both WASM bundles resolve correctly on subpath installs.
+let workerAssetRoot: string | undefined;
+
+export function setFxAssetRoot(root: string): void {
+  workerAssetRoot = root;
+}
+
+function fxAssetUrl(path: string): string {
+  return workerAssetRoot ? new URL(path, workerAssetRoot).href : assetUrl(path);
+}
+
 // Retrying, cache-busting loads (wasmLoad.ts): a transient download failure is
 // retried with a fresh URL instead of poisoning the module map for the session.
 const compilerLoader = createRetryingLoader<CompilerModule>({
   load: async (attempt) => {
-    const base = assetUrl("fx-compiler");
+    const base = fxAssetUrl("fx-compiler");
     const mod = (await import(/* @vite-ignore */ retryUrl(`${base}/fx_compiler_wasm_pkg.js`, attempt))) as CompilerModule;
     await mod.default(retryUrl(`${base}/fx_compiler_wasm_pkg_bg.wasm`, attempt));
     return mod;
@@ -150,7 +162,7 @@ const compilerLoader = createRetryingLoader<CompilerModule>({
 });
 const vmLoader = createRetryingLoader<VmModule>({
   load: async (attempt) => {
-    const base = assetUrl("fx-vm");
+    const base = fxAssetUrl("fx-vm");
     const mod = (await import(/* @vite-ignore */ retryUrl(`${base}/fx_vm_wasm_pkg.js`, attempt))) as VmModule;
     await mod.default(retryUrl(`${base}/fx_vm_wasm_pkg_bg.wasm`, attempt));
     return mod;
@@ -163,6 +175,11 @@ function loadCompiler(): Promise<CompilerModule> {
 
 function loadVm(): Promise<VmModule> {
   return vmMod ?? vmLoader.get();
+}
+
+/** Start both downloads without waiting for one to instantiate first. */
+export async function warmFxRuntime(): Promise<void> {
+  await Promise.all([loadCompiler(), loadVm()]);
 }
 
 /** The VM wasm's FX-debugger replay surface (fxDebug.ts), from the same module

@@ -35,7 +35,8 @@ const BASE = new URL(self.registration.scope).pathname;
 // that kept serving an old "This build (dev)" image.
 // v7: the SVG app icons were invalid XML (unbound inkscape: prefix), so Android
 // Chrome refused to install the app; evicts the cached broken app-icon.svg.
-const VERSION = "v7";
+// v8: remove the old bundled Effects thumbnails from installed caches.
+const VERSION = "v8";
 const CACHE = `ledmapper-${VERSION}`;
 const SHELL = [BASE, BASE + "index.html", BASE + "manifest.webmanifest", BASE + "icons/app-icon.svg"];
 // Precached on install (best effort, apart from the shell so a miss never blocks
@@ -89,7 +90,7 @@ self.addEventListener("message", (event) => {
   if (event.data === "warm-offline-effects") event.waitUntil(warmOfflineEffects());
 });
 
-const VERSIONED_APP_ASSET = /^(?:assets\/[\w.-]+\.(?:js|css)|effect-thumbnails\/[\w.-]+\.(?:gif|png))$/;
+const VERSIONED_APP_ASSET = /^assets\/[\w.-]+\.(?:js|css)$/;
 
 async function warmOfflineEffects() {
   try {

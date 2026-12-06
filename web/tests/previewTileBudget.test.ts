@@ -1,5 +1,5 @@
 /**
- * Rendering budgets for WebM tiles and the Effects library's in-memory loops.
+ * Rendering budgets for WebM tiles and worker-rendered Effects library thumbnails.
  * Each uncached preview runs
  * the real firmware VM, so the tiles must never all render at once, animate
  * off-screen, or outlive the list they belong to. The bounds pinned here drive
@@ -21,10 +21,18 @@ import { stubModule } from "./moduleStubs";
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, test } from "node:test";
+import { inflateSync } from "node:zlib";
 
 import { installFakeDom, asFake, fire, type FakeDomHandle, type FakeElement } from "./fakeDom";
 
 const dom: FakeDomHandle = installFakeDom();
+
+Object.defineProperty(globalThis, "ImageData", {
+  configurable: true,
+  value: class {
+    constructor(readonly data: Uint8ClampedArray, readonly width: number, readonly height: number) {}
+  },
+});
 
 // <video> elements need play()/pause() (browser media API) on the fake DOM.
 {
@@ -83,7 +91,8 @@ import { EffectPreviewTiles } from "../src/ui/screens/effectPreviewTiles";
 import { EffectThumbnailLoops } from "../src/ui/screens/effectThumbnailLoops";
 import { EffectFixturePreview } from "../src/ui/screens/effectFixturePreview";
 import { LiveEffectPreview } from "../src/fx/livePreview";
-import { previewCache } from "../src/store/previewCache";
+import { previewCache, thumbnailCache } from "../src/store/previewCache";
+import { renderThumbnail, type ThumbnailReply, type ThumbnailRequest } from "../src/fx/thumbnailFrames";
 
 const SRC = (n: number): string => `// effect ${n}\nvec3 shade(Led l) { return vec3(l.uv, 0.5); }`;
 
@@ -104,13 +113,45 @@ function tilesController(): EffectPreviewTiles {
   return t;
 }
 
-function loopController(animate: boolean): EffectThumbnailLoops {
-  const controller = new EffectThumbnailLoops(animate);
-  controllers.push(controller);
-  return controller;
+class FakeWorker {
+  onmessage?: (event: MessageEvent<ThumbnailReply>) => void;
+  messages: ThumbnailRequest[] = [];
+  terminated = false;
+
+  postMessage(message: ThumbnailRequest): void {
+    this.messages.push(message);
+  }
+
+  reply(data: ThumbnailReply): void {
+    this.onmessage?.({ data } as MessageEvent<ThumbnailReply>);
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  get renders() {
+    return this.messages.flatMap((message) => "render" in message ? [message.render] : []);
+  }
+}
+
+const getThumbnail = thumbnailCache.get;
+const putThumbnail = thumbnailCache.put;
+const thumbnails = new Map<string, Awaited<ReturnType<typeof getThumbnail>>>();
+const poster = new Blob(["poster"], { type: "image/png" });
+const loop = new Blob(["loop"], { type: "image/png" });
+
+function loopController(animate: boolean) {
+  const worker = new FakeWorker();
+  const tiles = new EffectThumbnailLoops(animate, () => worker as unknown as Worker);
+  controllers.push(tiles);
+  return { tiles, worker };
 }
 
 beforeEach(() => {
+  thumbnails.clear();
+  thumbnailCache.get = async (id, key) => thumbnails.get(JSON.stringify([id, key]));
+  thumbnailCache.put = async (id, key, poster, loop) => void thumbnails.set(JSON.stringify([id, key]), { poster, loop });
   vm.created = vm.freed = 0;
   vm.instances = [];
   compiled.length = 0;
@@ -133,6 +174,8 @@ afterEach(() => {
   for (const t of controllers) t.dispose();
   controllers = [];
   previewCache.get = realGet;
+  thumbnailCache.get = getThumbnail;
+  thumbnailCache.put = putThumbnail;
   URL.revokeObjectURL = realRevoke;
   document.body.replaceChildren();
   dom.flushAnimationFrames();
@@ -240,19 +283,16 @@ test("live preview tiles animate only while on screen [rr:PR-33]", async () => {
   tiles.dispose();
 });
 
-test("still thumbnails paint their effect and release the VM without scheduling animation", async () => {
-  const tiles = loopController(false);
+test("reduced motion uses a still and schedules no frame clock", async () => {
+  const { tiles, worker } = loopController(false);
   const [thumb] = list(tiles, 1);
   dom.intersect(thumb!, true);
   await settle();
-  dom.flushAnimationFrames(1000);
-
-  const canvas = thumb!.firstElementChild!;
-  assert.equal(canvas.localName, "canvas");
-  assert.ok(canvas.getContext("2d")!.calls.includes("putImageData"));
-  assert.equal(lookups.length, 0, "no clip lookup or encode");
-  assert.equal(vm.created, 1);
-  assert.equal(vm.freed, 1);
+  const job = worker.renders[0]!;
+  assert.equal(job.animate, false);
+  worker.reply({ id: job.id, poster });
+  worker.reply({ id: job.id, loop: null });
+  assert.equal(shows(thumb!), "img");
   assert.equal(dom.pendingAnimationFrames, 0);
 });
 
@@ -311,140 +351,134 @@ test("the fixture preview paints a still under reduced motion", async () => {
   }
 });
 
-test("library loops find a recurring cycle beyond two seconds and reuse its pixels after a list rebuild", async () => {
-  shadeLevel = (ticks) => 30 + Math.floor(((ticks - 1) % 240) / 5);
-  const tiles = loopController(true);
-  const [thumb] = list(tiles, 1);
-  await settle();
-  assert.equal(vm.created, 0);
-  dom.intersect(thumb!, true);
-  await settle();
-  let time = 1000;
-  dom.flushAnimationFrames(time);
-  const canvas = thumb!.firstElementChild!;
-  assert.equal(canvas.width, 24);
-  assert.equal(canvas.height, 24);
-  assert.equal(vm.freed, 0, "the first frame is drawn before recording finishes");
-  const painted: number[] = [];
-  canvas.getContext("2d")!.putImageData = (image: ImageData) => { painted.push(image.data[0]!); };
-
-  for (let i = 1; i < 24; i++) dom.flushAnimationFrames((time += 90));
-  assert.equal(vm.freed, 0, "keep recording while the effect is still moving away from its start");
-  for (let i = 24; i <= 50; i++) dom.flushAnimationFrames((time += 90));
-  assert.equal(vm.freed, 1);
-  assert.deepEqual(painted.slice(46), [77, 30, 31, 32]);
-  dom.flushAnimationFrames((time += 90));
-  assert.equal(painted.at(-1), 33, "playback picks up after the end of the matched cycle");
-  assert.equal(vm.instances[0]!.ticks, 251, "replay does not tick the VM");
-  assert.equal(vm.instances[0]!.shades, 51, "shade only the frames displayed in the thumbnail");
-  assert.equal(lookups.length, 0, "no encoded clips");
-
-  dom.intersect(thumb!, false);
-  assert.equal(dom.pendingAnimationFrames, 0);
-  tiles.reset();
-  const [replacement] = list(tiles, 1);
-  dom.intersect(replacement!, true);
-  await settle();
-  assert.equal(shows(replacement!), "canvas");
-  assert.equal(compiled.length, 1, "a rebuilt row reuses the cached pixels");
-  assert.equal(dom.pendingAnimationFrames, 1);
-
-  tiles.reset();
-  const [edited] = list(tiles, 1, () => SRC(42));
-  dom.intersect(edited!, true);
-  await settle();
-  assert.deepEqual(compiled, [SRC(0), SRC(42)], "editing the source invalidates its loop");
-});
-
-test("effect loops shade every tick when shade can update persistent pixels", async () => {
-  const tiles = loopController(true);
-  const thumbs = list(tiles, 2, (i) => `${i ? "texture vec3 trail(4, 4);" : "buffer vec3 trail;"}\n${SRC(i)}`);
-  for (const thumb of thumbs) dom.intersect(thumb, true);
-  await settle();
-  dom.flushAnimationFrames(1000);
-  dom.flushAnimationFrames(1090);
-  assert.equal(vm.instances.length, 2);
-  for (const preview of vm.instances) {
-    assert.equal(preview.ticks, 6);
-    assert.equal(preview.shades, 6);
+test("sample and custom cards both reuse a cached loop until their source changes", async () => {
+  const { tiles, worker } = loopController(true);
+  const ids = ["builtin-rainbow-sweep", "new-effect"];
+  function show(source: string): void {
+    tiles.reset();
+    for (const id of ids) {
+      const host = document.createElement("div");
+      document.body.append(host);
+      tiles.observe(host, id, source);
+      dom.intersect(asFake(host), true);
+    }
   }
-});
-
-test("a non-repeating effect fades into consecutive opening frames before its first wrap", async () => {
-  shadeLevel = (ticks) => 20 + Math.floor((ticks - 1) / 5);
-  const tiles = loopController(true);
-  const [thumb] = list(tiles, 1);
-  dom.intersect(thumb!, true);
+  show(SRC(0));
   await settle();
-  let time = 1000;
-  dom.flushAnimationFrames(time);
-  const painted: number[] = [];
-  thumb!.firstElementChild!.getContext("2d")!.putImageData = (image: ImageData) => {
-    painted.push(image.data[0]!);
-  };
-  for (let i = 1; i < 144; i++) dom.flushAnimationFrames((time += 90));
-  assert.equal(vm.freed, 1);
-  const fade = painted.slice(-9);
-  assert.equal(fade[0], 155, "the fade begins with the tail's own image");
-  assert.ok(fade[4]! > 24 && fade[4]! < 159, "the middle mixes both ends");
-  assert.equal(fade[8], 28, "the visible recording ends on an opening frame");
-  dom.flushAnimationFrames((time += 90));
-  assert.equal(painted.at(-1), 29, "the loop continues to the next opening frame");
-});
-
-test("a visually static shader releases its VM and keeps one image", async () => {
-  shadeLevel = () => 84;
-  const tiles = loopController(true);
-  const [thumb] = list(tiles, 1);
-  dom.intersect(thumb!, true);
+  assert.equal(worker.renders.length, 2);
+  for (const job of worker.renders) {
+    worker.reply({ id: job.id, poster });
+    worker.reply({ id: job.id, loop });
+  }
+  show(SRC(0));
   await settle();
-  for (let frame = 0; frame < 37; frame++) dom.flushAnimationFrames(1000 + frame * 90);
-  assert.equal(shows(thumb!), "canvas");
-  assert.equal(vm.freed, 1);
+  assert.equal(worker.renders.length, 2, "both rows loaded from cache");
+  assert.equal(document.body.querySelectorAll("img").length, 2);
   assert.equal(dom.pendingAnimationFrames, 0);
-});
-
-test("a shader that starts moving after a delay keeps recording", async () => {
-  shadeLevel = (ticks) => 50 + Math.max(0, Math.floor((ticks - 241) / 5));
-  const tiles = loopController(true);
-  const [thumb] = list(tiles, 1, () => "vec3 shade(Led led) { return vec3(max(0.2, time - 4.0)); }");
-  dom.intersect(thumb!, true);
+  show(SRC(42));
   await settle();
-  let time = 1000;
-  dom.flushAnimationFrames(time);
-  const painted: number[] = [];
-  thumb!.firstElementChild!.getContext("2d")!.putImageData = (image: ImageData) => {
-    painted.push(image.data[0]!);
-  };
-  for (let i = 1; i <= 55; i++) dom.flushAnimationFrames((time += 90));
-  assert.equal(vm.freed, 0);
-  assert.ok(painted.at(-1)! > painted[0]!);
+  assert.equal(worker.renders.length, 4, "new source replaces the old loop for either ID");
 });
 
-test("a full grid starts animating before earlier recordings finish, within the per-frame budget", async () => {
-  const tiles = loopController(true);
+test("off-screen and hidden cards cancel recordings and drop native image playback", async () => {
+  const { tiles, worker } = loopController(true);
   const thumbs = list(tiles, 14);
+  await settle();
+  assert.equal(worker.renders.length, 0);
   for (const thumb of thumbs) dom.intersect(thumb, true);
   await settle();
-  assert.equal(vm.created - vm.freed, 12);
-  assert.equal(thumbs.filter((thumb) => shows(thumb) === "canvas").length, 2, "queued cards get a poster");
-  assert.equal(dom.pendingAnimationFrames, 1, "all thumbnails share a frame clock");
-  const drawn = vm.instances.filter((vm) => vm.ticks > 0).length;
-  dom.flushAnimationFrames(1000);
-  const samples = vm.instances.filter((vm) => vm.ticks > 0).length - drawn;
-  assert.ok(samples >= 1 && samples <= 3, "each display frame samples at most three recordings");
-  for (let frame = 1; frame < 30; frame++) dom.flushAnimationFrames(1000 + frame * (1000 / 60));
-  assert.equal(vm.instances.filter((vm) => vm.ticks > 1).length, 12);
-  assert.equal(vm.created - vm.freed, 12, "every recorder advances during the first half second");
-  const freed = vm.freed;
-  const created = vm.created;
+  assert.equal(worker.renders.length, 12);
+  const first = worker.renders[0]!.id;
+  worker.reply({ id: first, poster });
+  assert.equal(shows(thumbs[0]!), "img");
   dom.intersect(thumbs[0]!, false);
-  await settle();
-  assert.equal(vm.freed, freed + 1, "an unfinished recording frees the VM when scrolled away");
-  assert.equal(vm.created, created + 1, "the next visible tile takes the free slot");
-  tiles.reset();
-  assert.equal(vm.created, vm.freed);
-  assert.equal(dom.pendingAnimationFrames, 0);
+  assert.ok(worker.messages.some(message => "cancel" in message && message.cancel === first));
+  assert.equal(worker.renders.length, 13, "the next card took the free slot");
+  worker.reply({ id: first, loop });
+  assert.equal(shows(thumbs[0]!), "placeholder", "a late worker message can't restart playback");
+  assert.equal(revoked.length, 1);
+
+  const second = worker.renders[1]!.id;
+  worker.reply({ id: second, poster });
+  dom.document.hidden = true;
+  try {
+    fire(document, "visibilitychange");
+    assert.equal(shows(thumbs[1]!), "placeholder");
+    assert.ok(worker.messages.some(message => "cancel" in message && message.cancel === second));
+  } finally {
+    dom.document.hidden = false;
+  }
+  tiles.dispose();
+  assert.equal(worker.terminated, true);
+});
+
+async function record(source: string, animate = true) {
+  const signal = new AbortController().signal;
+  let poster: Blob | undefined;
+  const result = await renderThumbnail({
+    id: 1, assetRoot: "https://app.test/", source, animate, layout: undefined, uniforms: undefined,
+  }, (value) => { poster = value; }, signal);
+  assert.ok(poster);
+  return { poster, ...result };
+}
+
+async function readPreview(blob: Blob): Promise<{ pixels: number[]; frameRate: number }> {
+  const png = Buffer.from(await blob.arrayBuffer());
+  let frameRate = 0;
+  const pixels: number[] = [];
+  for (let at = 8; at < png.length; at += png.readUInt32BE(at) + 12) {
+    const name = png.toString("ascii", at + 4, at + 8);
+    const end = at + 8 + png.readUInt32BE(at);
+    if (name === "fcTL") frameRate = png.readUInt16BE(at + 30) / png.readUInt16BE(at + 28);
+    if (name === "IDAT") pixels.push(inflateSync(png.subarray(at + 8, end))[1]!);
+    if (name === "fdAT") pixels.push(inflateSync(png.subarray(at + 12, end))[1]!);
+  }
+  return { pixels, frameRate };
+}
+
+test("encoded loops keep the original tempo and smoothly wrap recurring or aperiodic shaders", async () => {
+  // PNG frames encode ten 60 Hz simulation ticks per thumbnail sample.
+  shadeLevel = (ticks) => 30 + Math.floor(((ticks - 1) % 240) / 10);
+  const periodic = await record(SRC(0));
+  const period = await readPreview(periodic.loop!);
+  assert.equal(period.frameRate, 6);
+  assert.deepEqual(period.pixels, Array.from({ length: 24 }, (_, i) => 30 + i));
+  assert.deepEqual((await readPreview(periodic.still!)).pixels, [31]);
+  assert.equal(vm.freed, 1);
+
+  shadeLevel = (ticks) => 20 + Math.floor((ticks - 1) / 10);
+  const aperiodic = await record(SRC(0));
+  const frames = (await readPreview(aperiodic.loop!)).pixels;
+  assert.equal(frames.length, 67);
+  assert.equal(frames.at(-1), 24, "the fade reaches the opening sequence");
+  assert.equal(frames[0], 25, "the wrap continues the same sequence");
+});
+
+test("static and reduced-motion renders release their VM, while delayed effects still animate", async () => {
+  shadeLevel = () => 84;
+  const still = await record(SRC(0));
+  assert.equal(still.loop, null);
+  assert.deepEqual((await readPreview(still.poster)).pixels, [84]);
+  shadeLevel = (ticks) => 50 + Math.max(0, Math.floor((ticks - 241) / 5));
+  const movingEffect = "vec3 shade(Led led) { return vec3(max(0.2, time - 4.0)); }";
+  assert.ok((await record(movingEffect)).loop);
+  assert.equal((await record(movingEffect, false)).loop, null);
+  assert.equal(vm.freed, 3);
+});
+
+test("a fast pulse is sampled between frames when the thumbnail rate would freeze it", async () => {
+  shadeLevel = (ticks) => Math.floor((ticks - 1) / 5) % 2 ? 105 : 15;
+  const { loop } = await record("vec3 shade(Led led) { return vec3(abs(sin(time))); }");
+  assert.ok(loop, "midpoint samples catch the phase hidden by the regular frame rate");
+  const { pixels } = await readPreview(loop);
+  assert.ok(pixels.includes(15) && pixels.includes(105));
+});
+
+test("effects can update persistent pixels even between samples", async () => {
+  const { loop } = await record("buffer vec3 trail;\n" + SRC(0));
+  assert.ok(loop);
+  assert.ok(vm.instances[0]!.ticks > 70);
+  assert.equal(vm.instances[0]!.ticks, vm.instances[0]!.shades);
 });
 
 test("a cached clip is replayed without compiling or running the VM [rr:PR-33]", async () => {

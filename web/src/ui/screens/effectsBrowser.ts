@@ -24,7 +24,7 @@ import { nowPlaying } from "../../store/nowPlaying";
 import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
-import { COLD_THUMBNAIL_ID, rememberColdThumbnail, starterThumbnail } from "./starterThumbnails";
+import { createThumbnailWorker } from "../../fx/thumbnailStartup";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
 import { inLoader } from "../../net/otaUpdate";
 import type { UniformValueFlat } from "../../net/proto";
@@ -231,7 +231,7 @@ export function EffectsBrowserScreen(
 
   const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const animateThumbnails = (): boolean => getAppearance().animateEffectThumbnails && !reduceMotion?.matches;
-  const tiles = new EffectThumbnailLoops(animateThumbnails());
+  const tiles = new EffectThumbnailLoops(animateThumbnails(), createThumbnailWorker);
   const syncThumbnailMotion = (): void => tiles.setAnimate(animateThumbnails());
 
   const toolbar = librarySearch<Sort>({
@@ -253,20 +253,6 @@ export function EffectsBrowserScreen(
 
   const listEl = document.createElement("div");
   listEl.className = "maps-list";
-
-  let rememberedThumbnail: HTMLImageElement | null = null;
-  const finishColdPreview = (): void => {
-    const first = listEl.querySelector<HTMLElement>(".fxhome-row .library-card");
-    if (!first) return;
-    const image = first.querySelector<HTMLImageElement>("img.fx-thumb-video");
-    if (!image?.complete || !image.naturalWidth || image === rememberedThumbnail) return;
-    rememberedThumbnail = image;
-    document.getElementById(COLD_THUMBNAIL_ID)?.remove();
-    if (sort === "updated" && !search.trim() && activeTags.length === 0) {
-      requestAnimationFrame(() => rememberColdThumbnail(first, first.dataset["libraryKey"]));
-    }
-  };
-  listEl.addEventListener("load", finishColdPreview, true);
 
   async function newEffect(): Promise<void> {
     const id = await effectStore.create({ name: "New effect" });
@@ -309,14 +295,6 @@ export function EffectsBrowserScreen(
     listEl.replaceChildren();
     renderLibrary(rows, all.length);
     renderPlayback();
-    const startup = document.getElementById(COLD_THUMBNAIL_ID);
-    const first = listEl.querySelector<HTMLElement>(".fxhome-row .library-card");
-    if (startup && startup.dataset["libraryKey"] !== first?.dataset["libraryKey"]) startup.remove();
-    const firstEffect = first?.dataset["libraryKey"] && effectsById.get(first.dataset["libraryKey"]);
-    if (!search.trim() && activeTags.length === 0 && sort === "updated" &&
-        (!firstEffect || firstEffect.scene || !starterThumbnail(firstEffect.id, firstEffect.source))) {
-      rememberColdThumbnail(null, undefined);
-    }
     focusTarget?.()?.focus({ preventScroll: true });
   }
 
@@ -431,7 +409,6 @@ export function EffectsBrowserScreen(
       void refresh();
     },
     onUnmount: () => {
-      document.getElementById(COLD_THUMBNAIL_ID)?.remove();
       refreshVersion++;
       fixture = null;
       document.removeEventListener("visibilitychange", syncPolling);

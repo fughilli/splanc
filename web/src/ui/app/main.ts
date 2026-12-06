@@ -26,6 +26,7 @@ import { seedBuiltinMaps } from "../../store/seedMaps";
 import { seedBuiltinEffects } from "../../store/seedEffects";
 import { deviceStore } from "../../store/deviceStore";
 import { prefs } from "../../store/prefs";
+import { warmThumbnailWorker } from "../../fx/thumbnailStartup";
 import { EffectsBrowserScreen } from "../screens/effectsBrowser";
 import { FxCompilerWorker } from "../../effects/editor/compiler";
 import { installAppLinks } from "../../net/appLinks";
@@ -43,17 +44,11 @@ import { loadTourState, shouldShowHint } from "../guide/tourStore";
 import { chatLogStore, chatLogDumpOnBootEnabled } from "../../store/chatLogStore";
 
 async function main(): Promise<void> {
-  // Production HTML can display a starter thumbnail while the shell stylesheet
-  // loads. Mount the interactive screens only after their styles are available.
-  const styles = Array.from(document.querySelectorAll<HTMLLinkElement>("link[data-app-style]"));
-  await Promise.all(styles.filter((style) => style.media !== "all").map((style) => new Promise<void>((resolve) => {
-    style.addEventListener("load", () => resolve(), { once: true });
-    style.addEventListener("error", () => resolve(), { once: true });
-  })));
   const initialPath = location.hash.replace(/^#/, "").split("?")[0] || "/";
   const startsInEffects = initialPath === "/effects" ||
     (initialPath === "/" && (deviceStore.list().length > 0 ||
       new URLSearchParams(location.search).has("url") || prefs.hasCompletedOnboarding()));
+  if (startsInEffects) warmThumbnailWorker();
   const ensureCodeKernel = () => import("../../code/kernel").then(({ codeKernelReady }) => codeKernelReady);
   let effectToolsWarmed = false;
   const warmEffectTools = () => {
@@ -410,8 +405,8 @@ async function main(): Promise<void> {
       });
     });
 
-  // The map library and map workspaces seed their examples on entry. The
-  // Effects library can show its starters before downloading sample geometry.
+  // The map library and map workspaces seed their examples on entry.
+  // Effects can load before downloading the sample map geometry.
   if (!startsInEffects) await ensureBuiltinMaps();
   await seedBuiltinEffects();
 
