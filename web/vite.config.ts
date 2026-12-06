@@ -14,6 +14,9 @@ import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import { build, defineConfig } from "vite";
+import {
+  COLD_THUMBNAIL_ID, COLD_THUMBNAIL_KEY, STARTER_ANIMATION_SUFFIX, STARTER_PATHS,
+} from "./src/ui/screens/starterThumbnails";
 
 const backend = process.env["LEDMAPPER_BACKEND"] ?? "http://localhost:8080";
 
@@ -71,6 +74,166 @@ const buildInfo = resolveBuildInfo();
 
 export default defineConfig({
   plugins: [{
+    name: "effects-startup-thumbnail",
+    transformIndexHtml: {
+      order: "post",
+      handler(html, ctx) {
+        if (ctx.path !== "/index.html") return;
+        const opening = readFileSync(`public/${STARTER_PATHS["builtin-rainbow-sweep"]}-opening.gif`).toString("base64");
+        const posters = Object.fromEntries(Object.entries(STARTER_PATHS).map(([id, path]) => [
+          id, `data:image/png;base64,${readFileSync(`public/${path}.png`).toString("base64")}`,
+        ]));
+        const bootstrap = `(() => {
+            const show = () => {
+              const route = location.hash.split("?")[0];
+              if ((route && route !== "#/effects") || innerWidth >= 750) return;
+              const paths = ${JSON.stringify(STARTER_PATHS)};
+              const posters = ${JSON.stringify(posters)};
+              const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+              let appearance, preview;
+              try {
+                if (!route && localStorage.getItem("ledmapper.onboardingCompleted") !== "1" &&
+                    !JSON.parse(localStorage.getItem("ledmapper.devices") || "[]").length) return;
+                appearance = JSON.parse(localStorage.getItem("ledmapper.appearance") || "{}");
+                preview = JSON.parse(localStorage.getItem("${COLD_THUMBNAIL_KEY}") || "null");
+                if (!preview && !localStorage.getItem("ledmapper.seededEffects.v6")) {
+                  preview = { id: "builtin-rainbow-sweep", name: "Rainbow sweep", blurb: "Drifting rainbow",
+                    left: 16, top: 286, width: innerWidth - 32, height: 88, viewport: innerWidth };
+                }
+              } catch { return; }
+              if (preview && preview.viewport !== innerWidth) {
+                preview = { ...preview, left: 16, top: 286, width: innerWidth - 32, height: 88 };
+              }
+              if (!preview || !paths[preview.id] ||
+                  ![preview.left, preview.top, preview.width, preview.height].every(Number.isFinite)) return;
+              const suffix = !reduced && appearance.animateEffectThumbnails !== false ? "${STARTER_ANIMATION_SUFFIX}" : ".png";
+              const image = document.createElement("img");
+              image.className = "fx-thumb-video";
+              image.alt = "";
+              image.fetchPriority = "high";
+              image.src = preview.id === "builtin-rainbow-sweep" && suffix !== ".png"
+                ? "data:image/gif;base64,${opening}"
+                : "./" + paths[preview.id] + suffix;
+              if ((appearance.splash !== false && !reduced) || appearance.mode === "light") return;
+
+              // Until the shell mounts, show the real first preview at the position
+              // recorded by the library. This transient row has no interactive controls.
+              const card = document.createElement("div");
+              card.id = "${COLD_THUMBNAIL_ID}";
+              card.className = "map-row library-card";
+              card.dataset.libraryKey = preview.id;
+              card.setAttribute("aria-hidden", "true");
+              Object.assign(card.style, {
+                position: "fixed", zIndex: "2", pointerEvents: "none", boxSizing: "border-box",
+                display: "flex", alignItems: "center", gap: "12px", padding: "12px",
+                color: "var(--text, #e9e9ee)", background: "var(--surface, #18181e)",
+                border: "1px solid var(--border, #2d2d38)", borderRadius: "16px",
+                font: "16px system-ui",
+                left: preview.left + "px", top: preview.top + "px",
+                width: preview.width + "px", height: preview.height + "px",
+              });
+              const thumb = document.createElement("span");
+              thumb.className = "map-thumb fxhome-thumb-media";
+              Object.assign(thumb.style, {
+                position: "relative", display: "block", overflow: "hidden",
+                borderRadius: "8px", flexShrink: "0", width: "64px", height: "64px",
+              });
+              Object.assign(image.style, {
+                display: "block", width: "100%", height: "100%", imageRendering: "pixelated",
+              });
+              const poster = document.createElement("img");
+              poster.alt = "";
+              poster.className = "fx-thumb-video";
+              poster.setAttribute("elementtiming", "startup-effect-thumbnail");
+              poster.src = posters[preview.id];
+              poster.style.cssText = image.style.cssText;
+              thumb.append(poster);
+              const info = document.createElement("span");
+              info.className = "map-info";
+              const name = document.createElement("span");
+              name.className = "map-name";
+              name.style.display = "block";
+              name.style.fontWeight = "600";
+              name.textContent = preview.name;
+              info.append(name);
+              if (preview.blurb) {
+                const blurb = document.createElement("span");
+                blurb.className = "map-meta";
+                blurb.style.display = "block";
+                blurb.style.color = "var(--text-dim, #a1a1ab)";
+                blurb.textContent = preview.blurb;
+                info.append(blurb);
+              }
+              card.append(thumb, info);
+              document.documentElement.dataset.effectsOpening = "";
+              document.body.append(card);
+              const remove = () => {
+                card.remove();
+                delete document.documentElement.dataset.effectsOpening;
+              };
+              const handoff = new MutationObserver(() => {
+                if (!card.isConnected) {
+                  handoff.disconnect();
+                  delete document.documentElement.dataset.effectsOpening;
+                }
+              });
+              handoff.observe(document.body, { childList: true });
+              if (suffix !== ".png") {
+                image.setAttribute("elementtiming", "startup-effect-animation");
+                const animate = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+                  if (poster.isConnected) poster.replaceWith(image);
+                }));
+                if (image.complete && image.naturalWidth) animate();
+                else image.addEventListener("load", animate, { once: true });
+              }
+              addEventListener("hashchange", remove, { once: true });
+              setTimeout(remove, 1500);
+            };
+            if (document.body) show();
+            else {
+              const body = new MutationObserver(() => {
+                if (!document.body) return;
+                body.disconnect();
+                show();
+              });
+              body.observe(document.documentElement, { childList: true });
+            }
+          })();`;
+        // The starter can paint with its own styles while the full shell CSS
+        // downloads. The app waits for that sheet before mounting screens.
+        const critical = '<style>[data-effects-opening] body{background:var(--bg,#101014)}</style>';
+        return html
+          .replace(/<meta name="viewport"[^>]*>/, (viewport) => `${viewport}
+  ${critical}<script>${bootstrap}</script>`)
+          .replace(/<link rel="stylesheet"([^>]*)>/g,
+            '<link rel="stylesheet"$1 media="print" fetchpriority="high" data-app-style onload="this.media=\'all\'" onerror="this.media=\'all\'">');
+      },
+    },
+  }, {
+    name: "offline-effects",
+    generateBundle(_options, bundle) {
+      const files = new Set<string>();
+      const include = (file: string) => {
+        if (files.has(file)) return;
+        files.add(file);
+        const chunk = bundle[file];
+        if (chunk?.type !== "chunk") return;
+        for (const dependency of chunk.imports) include(dependency);
+        for (const stylesheet of chunk.viteMetadata?.importedCss ?? []) files.add(stylesheet);
+      };
+      for (const entry of Object.values(bundle)) {
+        if (entry.type === "chunk" && entry.moduleIds.some((id) =>
+          /[\\/](?:screens[\\/]effect(?:Tune|Editor)|code[\\/]kernel)\.ts$/.test(id))) {
+          include(entry.fileName);
+        }
+      }
+      for (const path of Object.values(STARTER_PATHS)) {
+        files.add(`${path}${STARTER_ANIMATION_SUFFIX}`);
+        files.add(`${path}.png`);
+      }
+      this.emitFile({ type: "asset", fileName: "offline-effects.json", source: JSON.stringify([...files]) });
+    },
+  }, {
     // esptool-js >= 0.7 loads its flasher stubs with
     // `import("./targets/stub_flasher/<chip>.json", { with: { type: "json" } })`.
     // The build leaves an import that carries an attribute unbundled, so the
@@ -116,6 +279,15 @@ export default defineConfig({
   // (see index.html, src/assetBase.ts, public/sw.js, public/manifest.webmanifest).
   base: "./",
   build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Deliver the shared startup graph in one response. Screen imports
+          // stay lazy, while cold phone loads avoid dozens of small requests.
+          groups: [{ name: "app-startup", test: /[\\/]src[\\/]ui[\\/]main\.ts$/ }],
+        },
+      },
+    },
     rollupOptions: {
       // Relative to the vite root (this directory). MUST stay relative:
       // absolute paths get realpath'd through the Bazel sandbox symlinks and

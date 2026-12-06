@@ -77,7 +77,7 @@ export const DEFAULTS: Readonly<AppearanceSettings> = {
   mono: "system",
   uiScale: 1,
   splash: true,
-  animateEffectThumbnails: false,
+  animateEffectThumbnails: true,
   ledSize: 1,
   viewBg: "",
   glow: 1,
@@ -189,7 +189,7 @@ export function normalizeSettings(raw: unknown): AppearanceSettings {
     uiScale: clampNum(o["uiScale"], 0.85, 1.4, DEFAULTS.uiScale),
     // Default on: only an explicit `false` disables the startup splash.
     splash: o["splash"] !== false,
-    animateEffectThumbnails: o["animateEffectThumbnails"] === true,
+    animateEffectThumbnails: o["animateEffectThumbnails"] !== false,
     ledSize: clampNum(o["ledSize"], 0.5, 2.5, DEFAULTS.ledSize),
     viewBg: typeof o["viewBg"] === "string" && (o["viewBg"] === "" || HEX_RE.test(o["viewBg"])) ? o["viewBg"] : DEFAULTS.viewBg,
     glow: clampNum(o["glow"], 0, 2, DEFAULTS.glow),
@@ -301,10 +301,11 @@ export function applyAppearance(s: AppearanceSettings = current): void {
     if (k === "color-scheme") root.style.setProperty("color-scheme", v);
     else root.style.setProperty(k, v);
   }
-  // Match the system bars to the background used by the app header and its fade.
+  // Browsers that paint the system bars get one page-level color hint. Match
+  // the shell bars and sheets, which paint their own safe areas edge-to-edge.
   const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  const background = BASE[s.mode].bg;
-  if (themeColor && themeColor.content !== background) themeColor.content = background;
+  const surface = BASE[s.mode].surface;
+  if (themeColor && themeColor.content !== surface) themeColor.content = surface;
   // UI scale rescales the root font-size; every rem-based token (--f-*, spacing
   // that uses rem, control padding) tracks it. tokens.css already draws the body
   // font from --font-ui / --font-mono, so those swap live via the vars above.

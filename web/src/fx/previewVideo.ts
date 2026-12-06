@@ -15,7 +15,7 @@ import type { OutputMap, Topology } from "@ledmapper/protocol";
 import { sceneUniformValues, type SceneUniforms } from "../effects/scene";
 import { compileScript, FxPreview, deriveLedTopology } from "./preview";
 import { encodeWebmVideo } from "./videoEncode";
-import { isStripEffect, isTopologyAware } from "./effectTopology";
+import { isStripEffect, isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { buildVirtualTree } from "./treeGeometry";
 import { makeGlowKernel, rasterizeLeds } from "./rasterize";
 import { PREVIEW_SIZE, PREVIEW_FPS, buildGridPositions, rgbToRgba } from "./previewGrid";
@@ -71,6 +71,7 @@ export function makeFrameProducer(
   { size = PREVIEW_SIZE, showUnlit = false, preferStrip = false, layout }: PreviewOptions = {},
 ): FrameProducer {
   const dt = 1 / PREVIEW_FPS;
+  const shadeEveryTick = usesPersistentPixels(source);
   const strip = preferStrip && isStripEffect(source);
   const savedLayout = layout?.map.leds.length ? layout : null;
   const fixture = savedLayout
@@ -95,6 +96,7 @@ export function makeFrameProducer(
       ledCount,
       frame: (i, paint = true) => {
         preview.tick(i * dt, dt, i, ledCount);
+        if (!paint && !shadeEveryTick) return rgba;
         const rgb = preview.shadeAll(fixture.positions);
         if (paint) {
           if (showUnlit) {
@@ -120,6 +122,7 @@ export function makeFrameProducer(
     ledCount,
     frame: (i, paint = true) => {
       preview.tick(i * dt, dt, i, ledCount);
+      if (!paint && !shadeEveryTick) return rgba;
       const rgb = preview.shadeAll(positions);
       if (paint) rgbToRgba(rgb, rgba);
       return rgba;

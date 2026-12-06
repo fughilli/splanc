@@ -4,8 +4,9 @@ import { PREVIEW_FPS } from "../../fx/previewGrid";
 import { prepareEffectFrames, type PreparedEffectFrames } from "../../fx/previewVideo";
 import { blendThumbnailFrame, repeatsThumbnailStart, thumbnailDifference } from "../../fx/thumbnailLoop";
 import { loadSceneLayout } from "../../store/previewMap";
+import { STARTER_ANIMATION_SUFFIX, starterThumbnail } from "./starterThumbnails";
 
-const SIZE = 32;
+const SIZE = 24;
 const FPS = 12;
 const FRAME_MS = 1000 / FPS;
 const MIN_LOOP_FRAMES = 3 * FPS;
@@ -37,6 +38,8 @@ interface Thumbnail {
   source: string;
   scene?: EffectScene | undefined;
   sceneKey: string;
+  starter?: string;
+  image?: HTMLImageElement;
   context?: CanvasRenderingContext2D;
   recording?: Recording;
   loop?: ImageData[];
@@ -91,7 +94,10 @@ export class EffectThumbnailLoops {
 
   private onVisibility = (): void => {
     if (document.hidden) {
-      for (const tile of this.visible) delete tile.playbackStart;
+      for (const tile of this.visible) {
+        delete tile.playbackStart;
+        this.removeStarterImage(tile);
+      }
     }
     this.pump();
   };
@@ -101,6 +107,8 @@ export class EffectThumbnailLoops {
       host, id, source, scene, sceneKey: scene ? JSON.stringify(scene) : "",
       displayedFrame: -1, failed: false,
     };
+    const starter = scene ? undefined : starterThumbnail(id, source);
+    if (starter) tile.starter = starter;
     this.tiles.set(host, tile);
     if (this.observer) this.observer.observe(host);
     else queueMicrotask(() => {
@@ -113,6 +121,7 @@ export class EffectThumbnailLoops {
   private enter(tile: Thumbnail): void {
     if (this.visible.has(tile)) return;
     this.visible.add(tile);
+    if (tile.starter) return;
     const cached = this.takeCached(tile.id);
     if (cached?.source !== tile.source || cached.sceneKey !== tile.sceneKey) return;
     const ctx = this.context(tile);
@@ -120,6 +129,34 @@ export class EffectThumbnailLoops {
     tile.loop = cached.frames;
     ctx.putImageData(cached.frames[0]!, 0, 0);
     tile.displayedFrame = 0;
+  }
+
+  private showStarterImage(tile: Thumbnail, starter: string): void {
+    const url = `${starter}${this.animate ? STARTER_ANIMATION_SUFFIX : ".png"}`;
+    if (tile.image?.src === url) return;
+    this.removeStarterImage(tile);
+    const image = document.createElement("img");
+    image.alt = "";
+    image.className = "fx-thumb-video";
+    image.decoding = "async";
+    image.setAttribute("elementtiming", "effects-library-thumbnail");
+    image.addEventListener("error", () => {
+      if (tile.image !== image) return;
+      this.removeStarterImage(tile);
+      delete tile.starter;
+      this.pump();
+    }, { once: true });
+    tile.image = image;
+    image.src = url;
+    tile.host.replaceChildren(image);
+  }
+
+  private removeStarterImage(tile: Thumbnail): void {
+    const image = tile.image;
+    if (!image) return;
+    delete tile.image;
+    image.removeAttribute("src");
+    image.remove();
   }
 
   private context(tile: Thumbnail): CanvasRenderingContext2D | null {
@@ -137,6 +174,7 @@ export class EffectThumbnailLoops {
 
   private leave(tile: Thumbnail): void {
     this.visible.delete(tile);
+    this.removeStarterImage(tile);
     this.stopRecording(tile);
     if (tile.loop) {
       this.takeCached(tile.id);
@@ -167,13 +205,18 @@ export class EffectThumbnailLoops {
       return;
     }
     for (const tile of this.visible) {
-      if (this.recordings + this.preparing.size >= MAX_RECORDINGS || this.preparing.size >= MAX_PREPARATIONS) break;
-      if (!tile.host.isConnected || tile.loop || tile.recording || tile.failed || this.preparing.has(tile)) continue;
+      if (!tile.host.isConnected) continue;
+      if (tile.starter) {
+        this.showStarterImage(tile, tile.starter);
+        continue;
+      }
+      if (this.recordings + this.preparing.size >= MAX_RECORDINGS || this.preparing.size >= MAX_PREPARATIONS) continue;
+      if (tile.loop || tile.recording || tile.failed || this.preparing.has(tile)) continue;
       void this.prepare(tile);
     }
     if (this.animate && !this.preparingPoster && this.preparing.size < MAX_PREPARATIONS) {
       for (const tile of this.visible) {
-        if (!tile.host.isConnected || tile.context || tile.recording || tile.failed || this.preparing.has(tile)) continue;
+        if (!tile.host.isConnected || tile.starter || tile.context || tile.recording || tile.failed || this.preparing.has(tile)) continue;
         // Paint one frame on cards waiting for a recording slot.
         this.preparingPoster = true;
         void this.prepare(tile, true);

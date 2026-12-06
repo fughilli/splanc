@@ -77,6 +77,14 @@
     background: var(--surface);
     border-inline-end: 1px solid var(--border);
   }
+  @media (pointer: coarse) {
+    .shell.shell--desktop-nav {
+      --desktop-control-height: max(48px, 3rem);
+    }
+    .shell--desktop-nav .desktop-rail {
+      --rail-item-size: max(48px, 3rem);
+    }
+  }
   .desktop-rail-header {
     --rail-brand-size: clamp(2.125rem, 5.5vw, 2.625rem);
     display: flex;

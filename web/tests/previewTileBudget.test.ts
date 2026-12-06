@@ -57,6 +57,7 @@ stubModule(/\/fx_compiler_wasm_pkg\.js$/, {
 });
 class FakeVm {
   ticks = 0;
+  shades = 0;
   constructor() {
     vm.created++;
     vm.instances.push(this);
@@ -69,6 +70,7 @@ class FakeVm {
     this.ticks++;
   }
   shade_all(positions: Float32Array): Uint8Array {
+    this.shades++;
     return new Uint8Array(positions.length).fill(shadeLevel(this.ticks));
   }
   free(): void {
@@ -320,8 +322,8 @@ test("library loops find a recurring cycle beyond two seconds and reuse its pixe
   let time = 1000;
   dom.flushAnimationFrames(time);
   const canvas = thumb!.firstElementChild!;
-  assert.equal(canvas.width, 32);
-  assert.equal(canvas.height, 32);
+  assert.equal(canvas.width, 24);
+  assert.equal(canvas.height, 24);
   assert.equal(vm.freed, 0, "the first frame is drawn before recording finishes");
   const painted: number[] = [];
   canvas.getContext("2d")!.putImageData = (image: ImageData) => { painted.push(image.data[0]!); };
@@ -334,6 +336,7 @@ test("library loops find a recurring cycle beyond two seconds and reuse its pixe
   dom.flushAnimationFrames((time += 90));
   assert.equal(painted.at(-1), 33, "playback picks up after the end of the matched cycle");
   assert.equal(vm.instances[0]!.ticks, 251, "replay does not tick the VM");
+  assert.equal(vm.instances[0]!.shades, 51, "shade only the frames displayed in the thumbnail");
   assert.equal(lookups.length, 0, "no encoded clips");
 
   dom.intersect(thumb!, false);
@@ -351,6 +354,20 @@ test("library loops find a recurring cycle beyond two seconds and reuse its pixe
   dom.intersect(edited!, true);
   await settle();
   assert.deepEqual(compiled, [SRC(0), SRC(42)], "editing the source invalidates its loop");
+});
+
+test("effect loops shade every tick when shade can update persistent pixels", async () => {
+  const tiles = loopController(true);
+  const thumbs = list(tiles, 2, (i) => `${i ? "texture vec3 trail(4, 4);" : "buffer vec3 trail;"}\n${SRC(i)}`);
+  for (const thumb of thumbs) dom.intersect(thumb, true);
+  await settle();
+  dom.flushAnimationFrames(1000);
+  dom.flushAnimationFrames(1090);
+  assert.equal(vm.instances.length, 2);
+  for (const preview of vm.instances) {
+    assert.equal(preview.ticks, 6);
+    assert.equal(preview.shades, 6);
+  }
 });
 
 test("a non-repeating effect fades into consecutive opening frames before its first wrap", async () => {

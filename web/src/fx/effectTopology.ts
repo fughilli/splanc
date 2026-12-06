@@ -51,3 +51,8 @@ export function isStripEffect(source: string): boolean {
 export function mayAnimate(source: string): boolean {
   return /\b(?:time|dt|frame|update|state|buffer)\b/.test(stripComments(source));
 }
+
+/** shade() can write persistent buffers or textures even when its color is discarded. */
+export function usesPersistentPixels(source: string): boolean {
+  return /\b(?:buffer|texture)\b/.test(stripComments(source));
+}

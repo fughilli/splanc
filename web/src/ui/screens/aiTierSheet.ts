@@ -16,6 +16,7 @@
  */
 
 import { Button, PasswordReveal, Sheet, toast } from "../kit";
+import { AI_SETUP_ROUTE, AI_SETUP_TITLE } from "../app/aiSetupRoute";
 import type { Router, Screen } from "../app/router";
 import { WIDE_NAV_QUERY } from "../kit/details";
 import { getAiConfig, isAiConfigured, normalizeConfig, updateAiConfig } from "../../effects/ai/provider";
@@ -57,8 +58,6 @@ import { openCreditsFlow } from "./creditsFlow";
 
 const CONFIG_STORAGE = "ledmapper.ai.config";
 
-export const AI_SETUP_ROUTE = "/setup-ai";
-export const AI_SETUP_TITLE = "Set up AI";
 
 /** Copy shown per tier. Limits/privacy are the honest one-liners from the
  * design doc; keep them in sync with docs/design/ai-tiers.md. */

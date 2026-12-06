@@ -21,12 +21,10 @@ import { appendGrouped } from "./folders";
 import { getAppearance, subscribeAppearance } from "../../store/appearance";
 import { effectSections, fixtureCard, starterBlurb, userTags } from "../../effects/quickPlay";
 import { nowPlaying } from "../../store/nowPlaying";
-import { openEffectTune } from "./effectTune";
-import { deviceMaps } from "./deviceMapCard";
-import { openDeviceSheet } from "./deviceSheet";
 import { installEffectsHomeStyles } from "./effectsHome.css";
 import { librarySearch } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
+import { COLD_THUMBNAIL_ID, rememberColdThumbnail, starterThumbnail } from "./starterThumbnails";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
 import { inLoader } from "../../net/otaUpdate";
 import type { UniformValueFlat } from "../../net/proto";
@@ -59,7 +57,10 @@ interface EffectCard {
   badge: HTMLElement;
 }
 
-export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLElement; addAction: AddAction; details: HTMLElement } {
+export function EffectsBrowserScreen(
+  router: Router,
+  openTune: (effect: StoredEffect, onChange: () => Promise<void>) => void,
+): Screen & { search: HTMLElement; addAction: AddAction; details: HTMLElement } {
   installEffectsHomeStyles();
   const el = document.createElement("div");
   el.className = "screen screen--effects-lib";
@@ -126,7 +127,10 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     }
     summary.append(body);
     if (m.action) {
-      summary.append(Button({ label: m.action.label, block: true, onClick: () => openDeviceSheet() }));
+      summary.append(Button({
+        label: m.action.label, block: true,
+        onClick: () => void import("./deviceSheet").then(({ openDeviceSheet }) => openDeviceSheet()),
+      }));
     }
   }
 
@@ -184,6 +188,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
 
   async function loadLayout(target: Fixture): Promise<void> {
     try {
+      const { deviceMaps } = await import("./deviceMapCard");
       const { bundle: { map, topology } } = await deviceMaps.pull(target.client);
       if (map?.leds.length) target.layout = { map, topology };
     } catch {
@@ -249,6 +254,20 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   const listEl = document.createElement("div");
   listEl.className = "maps-list";
 
+  let rememberedThumbnail: HTMLImageElement | null = null;
+  const finishColdPreview = (): void => {
+    const first = listEl.querySelector<HTMLElement>(".fxhome-row .library-card");
+    if (!first) return;
+    const image = first.querySelector<HTMLImageElement>("img.fx-thumb-video");
+    if (!image?.complete || !image.naturalWidth || image === rememberedThumbnail) return;
+    rememberedThumbnail = image;
+    document.getElementById(COLD_THUMBNAIL_ID)?.remove();
+    if (sort === "updated" && !search.trim() && activeTags.length === 0) {
+      requestAnimationFrame(() => rememberColdThumbnail(first, first.dataset["libraryKey"]));
+    }
+  };
+  listEl.addEventListener("load", finishColdPreview, true);
+
   async function newEffect(): Promise<void> {
     const id = await effectStore.create({ name: "New effect" });
     router.navigate(`/effects/edit/${id}`);
@@ -279,7 +298,9 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       );
     }
 
-    const rows = await effectStore.list({ search, tags: activeTags, sort });
+    const rows = search.trim() || activeTags.length || sort !== "updated"
+      ? await effectStore.list({ search, tags: activeTags, sort })
+      : all;
     if (version !== refreshVersion) return;
     const focusTarget = listEl.contains(document.activeElement) ? sheetFocusTarget() : undefined;
     effectsById = new Map(all.map((e) => [e.id, e]));
@@ -288,6 +309,14 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     listEl.replaceChildren();
     renderLibrary(rows, all.length);
     renderPlayback();
+    const startup = document.getElementById(COLD_THUMBNAIL_ID);
+    const first = listEl.querySelector<HTMLElement>(".fxhome-row .library-card");
+    if (startup && startup.dataset["libraryKey"] !== first?.dataset["libraryKey"]) startup.remove();
+    const firstEffect = first?.dataset["libraryKey"] && effectsById.get(first.dataset["libraryKey"]);
+    if (!search.trim() && activeTags.length === 0 && sort === "updated" &&
+        (!firstEffect || firstEffect.scene || !starterThumbnail(firstEffect.id, firstEffect.source))) {
+      rememberColdThumbnail(null, undefined);
+    }
     focusTarget?.()?.focus({ preventScroll: true });
   }
 
@@ -374,7 +403,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       info.append(tags);
     }
 
-    const open = libraryCard("map-row", e.id, () => openEffectTune(router, e, refresh), thumb, info);
+    const open = libraryCard("map-row", e.id, () => openTune(e, refresh), thumb, info);
     open.setAttribute("aria-label", `Open ${e.name}`);
     if (builtin) open.classList.add("fxhome-row--builtin");
     const r = document.createElement("div");
@@ -402,6 +431,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       void refresh();
     },
     onUnmount: () => {
+      document.getElementById(COLD_THUMBNAIL_ID)?.remove();
       refreshVersion++;
       fixture = null;
       document.removeEventListener("visibilitychange", syncPolling);

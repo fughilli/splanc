@@ -7,8 +7,7 @@
 import { Button, IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
 import { isAiConfigured } from "../../effects/ai/provider";
 import { clearDetails, WIDE_NAV_QUERY } from "../kit/details";
-import { AI_SETUP_ROUTE, AI_SETUP_TITLE } from "../screens/aiTierSheet";
-import { openConnectionSheet } from "../screens/deviceSheet";
+import { AI_SETUP_ROUTE, AI_SETUP_TITLE } from "./aiSetupRoute";
 import { installMenuItem, onInstallChange } from "./pwa";
 import { appState } from "./state";
 import { subscribeTabMenu, type TabMenuItem } from "./tabMenu";
@@ -42,7 +41,7 @@ const APP_LINKS: AppLink[] = [
 const SHOW_MODE: AppLink = { icon: "show-mode", label: "Show mode", route: "/show" };
 const AI_SETUP: AppLink = { icon: "ai", label: AI_SETUP_TITLE, route: AI_SETUP_ROUTE };
 const RAIL_KEY = "splanc.desktop-nav.collapsed";
-const COMPACT_RAIL_QUERY = "(width < 720px)";
+const COMPACT_RAIL_QUERY = "(width < 720px), (pointer: coarse)";
 
 function brand(): HTMLElement {
   const el = document.createElement("span");
@@ -118,7 +117,8 @@ export class Shell {
   private detailsSelection!: HTMLElement;
   private detailsView: { el: HTMLElement; anchor: Comment } | undefined;
   private wideNav = window.matchMedia(WIDE_NAV_QUERY);
-  private railCollapsed: boolean | undefined;
+  private compactRail = window.matchMedia(COMPACT_RAIL_QUERY);
+  private railCollapsedPreference: boolean | undefined;
   private activeTab: TabId | undefined;
   // Actions for the current tab, below the app-wide items.
   private tabItems: TabMenuItem[] = [];
@@ -149,6 +149,7 @@ export class Shell {
       clearDetails(this.detailsSelection);
       this.placeDetails();
     });
+    this.compactRail.addEventListener("change", () => this.syncRailCollapsed());
     appState.subscribe(() => this.syncPill());
     this.syncPill();
   }
@@ -178,7 +179,7 @@ export class Shell {
     this.appBarCenter.appendChild(this.titleEl);
     this.pill = StatusPill(() => {
       this.closeMenu();
-      openConnectionSheet();
+      void import("../screens/deviceSheet").then(({ openConnectionSheet }) => openConnectionSheet());
     });
     this.pill.el.classList.add("app-bar-status");
     this.pill.el.setAttribute("aria-haspopup", "dialog");
@@ -252,10 +253,11 @@ export class Shell {
     this.railToggle = IconButton("sidebar", {
       className: "desktop-rail-toggle",
       onClick: () => {
-        this.railCollapsed = !this.root.classList.contains("shell--rail-collapsed");
+        const collapsed = !this.root.classList.contains("shell--rail-collapsed");
+        this.railCollapsedPreference = collapsed;
         this.syncRailCollapsed();
         try {
-          localStorage.setItem(RAIL_KEY, String(this.railCollapsed));
+          localStorage.setItem(RAIL_KEY, String(collapsed));
         } catch { /* Storage can be unavailable in a private context. */ }
       },
     });
@@ -281,22 +283,21 @@ export class Shell {
     this.railInstall.className = "desktop-nav-install";
     secondary.append(tools, this.railInstall);
     nav.append(primary, secondary);
-    this.desktopStatus = StatusPill(() => openConnectionSheet());
+    this.desktopStatus = StatusPill(() => {
+      void import("../screens/deviceSheet").then(({ openConnectionSheet }) => openConnectionSheet());
+    });
     this.desktopStatus.el.classList.add("desktop-connection");
     this.desktopStatus.el.setAttribute("aria-haspopup", "dialog");
     this.rail.append(header, nav, this.desktopStatus.el);
     try {
       const stored = localStorage.getItem(RAIL_KEY);
-      if (stored !== null) this.railCollapsed = stored === "true";
+      if (stored === "true" || stored === "false") this.railCollapsedPreference = stored === "true";
     } catch { /* Use the default when storage is unavailable. */ }
     this.syncRailCollapsed();
   }
 
   private syncRailCollapsed(): void {
-    if (this.railCollapsed === undefined && this.wideNav.matches) {
-      this.railCollapsed = window.matchMedia(COMPACT_RAIL_QUERY).matches;
-    }
-    const collapsed = this.railCollapsed ?? false;
+    const collapsed = this.railCollapsedPreference ?? (this.wideNav.matches && this.compactRail.matches);
     this.root.classList.toggle("shell--rail-collapsed", collapsed);
     const label = collapsed ? "Expand navigation" : "Collapse navigation";
     this.railToggle.title = label;

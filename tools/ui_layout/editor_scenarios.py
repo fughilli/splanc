@@ -85,9 +85,10 @@ SCENARIOS = [
         steps=TO_EDITOR
         + [
             ("fill", "textarea.fxedit-code", UNIFORMS_FX),
-            ("wait_for", ".uniform-panel .upanel-mat", 30000),
             ("click", "button[data-pane='uniforms']"),
-            ("wait", 600),
+            ("wait_for", ".uniform-panel .upanel-adv summary", 30000),
+            ("click", ".uniform-panel .upanel-adv summary"),
+            ("wait_for", ".uniform-panel .upanel-mat"),
         ],
         root=".uniform-panel",
         expect=".uniform-panel .upanel-mat",
