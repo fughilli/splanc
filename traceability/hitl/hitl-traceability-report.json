@@ -19,7 +19,7 @@
     "mitigations": 12,
     "mitigations_verified": 0,
     "test_cases": 43,
-    "gaps": 62
+    "gaps": 63
   },
   "levels": [
     {
@@ -1644,6 +1644,12 @@
     },
     {
       "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:ble_rename",
+      "message": "//pi/hitl/harness:ble_rename pi/hitl/harness/ble_rename error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:e2e_netstack",
       "message": "//pi/hitl/harness:e2e_netstack hitl_e2e::rig error and traces to no requirement",
       "route": "autonomous"
@@ -1686,14 +1692,14 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:ota_gate",
-      "message": "//pi/hitl/harness:ota_gate pi/hitl/harness/ota_gate error and traces to no requirement",
+      "entity": "//pi/hitl/harness:rejoin_loop",
+      "message": "//pi/hitl/harness:rejoin_loop pi/hitl/harness/rejoin_loop error and traces to no requirement",
       "route": "autonomous"
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:tls_churn_netstack",
-      "message": "//pi/hitl/harness:tls_churn_netstack pi/hitl/harness/tls_churn_netstack error and traces to no requirement",
+      "entity": "//pi/hitl/harness:stable_identity",
+      "message": "//pi/hitl/harness:stable_identity pi/hitl/harness/stable_identity error and traces to no requirement",
       "route": "autonomous"
     },
     {
