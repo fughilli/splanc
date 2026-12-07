@@ -295,8 +295,8 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:fx_bench_jit_netstack",
-      "message": "//pi/hitl/harness:fx_bench_jit_netstack pi/hitl/harness/fx_bench_jit_netstack error and traces to no requirement",
+      "entity": "//pi/hitl/harness:fx_bench_netstack",
+      "message": "//pi/hitl/harness:fx_bench_netstack pi/hitl/harness/fx_bench_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {
@@ -319,6 +319,12 @@
     },
     {
       "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:netstack_examples",
+      "message": "//pi/hitl/harness:netstack_examples pi/hitl/harness/netstack_examples error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:no_reboot_no_park",
       "message": "//pi/hitl/harness:no_reboot_no_park pi/hitl/harness/no_reboot_no_park error and traces to no requirement",
       "route": "autonomous"
@@ -331,8 +337,8 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:preconnect_netstack",
-      "message": "//pi/hitl/harness:preconnect_netstack pi/hitl/harness/preconnect_netstack error and traces to no requirement",
+      "entity": "//pi/hitl/harness:rejoin_loop",
+      "message": "//pi/hitl/harness:rejoin_loop pi/hitl/harness/rejoin_loop error and traces to no requirement",
       "route": "autonomous"
     },
     {
