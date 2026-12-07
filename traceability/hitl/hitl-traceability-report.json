@@ -1662,12 +1662,6 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:fx_bench_netstack",
-      "message": "//pi/hitl/harness:fx_bench_netstack pi/hitl/harness/fx_bench_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:heavy_effect_reachability",
       "message": "//pi/hitl/harness:heavy_effect_reachability pi/hitl/harness/heavy_effect_reachability error and traces to no requirement",
       "route": "autonomous"
@@ -1692,14 +1686,20 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:rejoin_loop",
-      "message": "//pi/hitl/harness:rejoin_loop pi/hitl/harness/rejoin_loop error and traces to no requirement",
+      "entity": "//pi/hitl/harness:ota_gate",
+      "message": "//pi/hitl/harness:ota_gate pi/hitl/harness/ota_gate error and traces to no requirement",
       "route": "autonomous"
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:stable_identity",
-      "message": "//pi/hitl/harness:stable_identity pi/hitl/harness/stable_identity error and traces to no requirement",
+      "entity": "//pi/hitl/harness:preconnect_netstack",
+      "message": "//pi/hitl/harness:preconnect_netstack pi/hitl/harness/preconnect_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:tls_churn_netstack",
+      "message": "//pi/hitl/harness:tls_churn_netstack pi/hitl/harness/tls_churn_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {
