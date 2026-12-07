@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>hitl-rig-mac-2</title>
+<style>
+  :root {
+    --bg: #0d1014; --panel: #161b22; --line: #2a313b; --text: #e8ecf1; --muted: #8b95a3;
+    --free: #3fb950; --busy: #f0883e; --blocked: #8b95a3; --down: #f85149;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font: 34px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; cursor: none; }
+  /* Laid out on a fixed 2560x1600 canvas (the bench display's pixels), then scaled to fit
+     whatever the window is (1280x800 points on the Retina display), centred, never scrolling. */
+  .wrap { position: absolute; left: 0; top: 0; width: 2560px; height: 1600px; transform-origin: 0 0;
+    display: grid; grid-template-columns: minmax(0, 1fr) 820px; grid-template-rows: auto 1fr; gap: 24px;
+    padding: 28px 32px; overflow: hidden; }
+  header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 40px; min-width: 0; }
+  header h1 { margin: 0; font-size: 60px; font-weight: 700; letter-spacing: -0.5px; }
+  header .stat { color: var(--muted); font-size: 40px; }
+  header .stat b { color: var(--text); font-weight: 600; }
+  header .clock { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .err { color: var(--down); font-size: 34px; }
+  main { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 24px; min-height: 0; min-width: 0; }
+  .phones { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; min-height: 0; }
+  .card { background: var(--panel); border: 2px solid var(--line); border-radius: 18px; padding: 16px;
+    display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .card.busy { border-color: var(--busy); }
+  .card.down { border-color: var(--down); }
+  .card .top { display: flex; align-items: center; gap: 10px; }
+  .card .name { font-size: 40px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dot { width: 22px; height: 22px; border-radius: 50%; flex: none; }
+  .pill { margin-left: auto; font-size: 30px; font-weight: 600; padding: 4px 16px; border-radius: 999px;
+    background: var(--line); color: var(--muted); white-space: nowrap; }
+  .pill.free { background: rgba(63,185,80,.18); color: var(--free); }
+  .pill.busy { background: rgba(240,136,62,.2); color: var(--busy); }
+  .pill.down { background: rgba(248,81,73,.2); color: var(--down); }
+  .shot { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
+    background: #000; border-radius: 12px; overflow: hidden; }
+  .shot img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .shot .none { color: var(--muted); font-size: 30px; }
+  .shot { position: relative; }
+  .shot.dark img { opacity: .35; filter: grayscale(1); }
+  .shot .asleep { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 12px;
+    background: rgba(0,0,0,.75); color: #e3b341; font-size: 28px; text-align: center; }
+  .shot .asleep:empty, .shot .note:empty { display: none; }
+  .shot .badge { position: absolute; top: 10px; left: 10px; padding: 2px 12px; border-radius: 8px;
+    font-size: 24px; font-weight: 700; letter-spacing: .5px; background: rgba(0,0,0,.6); color: var(--muted); }
+  .shot .badge.live { color: #fff; background: rgba(218,54,51,.85); }
+  .shot .note { position: absolute; left: 0; right: 0; top: 52px; padding: 8px 12px;
+    background: rgba(0,0,0,.7); color: var(--muted); font-size: 24px; text-align: center; }
+  .shot.noimg img { display: none; }
+  .who { font-size: 30px; color: var(--muted); min-height: 2.6em; }
+  .who b { color: var(--text); font-weight: 600; }
+  .boards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; }
+  .boards .card { padding: 16px 20px; } .boards .who { min-height: 1.3em; }
+  .boards .top { flex-wrap: wrap; row-gap: 8px; } .boards .pill { margin-left: 0; flex-basis: auto; }
+  .boards .name { flex: 1 1 100%; } .boards .top .dot { margin-right: -2px; }
+  aside { display: flex; flex-direction: column; gap: 24px; min-height: 0; }
+  .panel { background: var(--panel); border: 2px solid var(--line); border-radius: 18px; padding: 20px 22px; }
+  .panel h2 { margin: 0 0 16px; font-size: 44px; }
+  .about p { margin: 0 0 18px; color: #c9d1db; font-size: 32px; }
+  .about p:last-child { margin-bottom: 0; }
+  .units { flex: 1; min-height: 0; overflow: hidden; }
+  .units ul { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 18px; }
+  .units li { display: flex; align-items: center; gap: 14px; font-size: 30px; padding: 4px 0; break-inside: avoid; }
+  .units li .s { width: 18px; height: 18px; border-radius: 50%; flex: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Splanc test bench · hitl-rig-mac-2</h1>
+    <span class="stat"><b id="free">–</b> of <b id="total">–</b> units free</span>
+    <span class="stat"><b id="queue">–</b> queued</span>
+    <span class="err" id="err"></span>
+    <span class="clock" id="clock"></span>
+  </header>
+  <main>
+    <section class="phones" id="phones"></section>
+    <section class="boards" id="boards"></section>
+  </main>
+  <aside>
+    <div class="panel about">
+      <h2>How Splanc is tested</h2>
+      <p>Every change runs its unit tests in CI. Changes that touch hardware also run here, on real devices.</p>
+      <p>Four phones on tripods face the COIL lamp. A test job reserves a phone, a board, or both, and drives the Splanc app the way a person would.</p>
+      <p>For mapping, the phone's camera watches the COIL flash coded patterns, and the test counts how many LEDs the app identifies.</p>
+    </div>
+    <div class="panel units">
+      <h2>Reservable units</h2>
+      <ul id="units"></ul>
+    </div>
+  </aside>
+</div>
+<script>
+const PHONES = [
+  ["iphone-16e", "iPhone 16e", "#d0463b"], ["iphone-15", "iPhone 15", "#3fb950"],
+  ["moto-qr", "Moto QR", "#4c8df6"], ["moto-2m", "Moto 2M", "#e3b341"],
+];
+const BOARDS = [
+  ["c6-red", "C6 red", "#d0463b"], ["c6-green", "C6 green", "#3fb950"],
+  ["c6-blue", "C6 blue", "#4c8df6"], ["c6-yellow", "C6 yellow", "#e3b341"], ["coil", "COIL", "#c084fc"],
+];
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const ago = (iso) => {
+  const t = Date.parse(iso); if (!t) return "";
+  const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+};
+
+function card(name, label, color, d, phone) {
+  const held = d?.held;
+  const down = !d?.present || (name === "coil" && d?.online === false);
+  const cls = down ? "down" : held ? "busy" : "";
+  const pill = down ? `<span class="pill down">${d?.present ? "offline" : "not connected"}</span>`
+    : held ? `<span class="pill busy">in use</span>` : `<span class="pill free">idle</span>`;
+  const who = held
+    ? `<b>${esc(held.unit)}</b> · ${esc(held.owner || held.actor)}<br>for ${ago(held.since)}`
+    : down ? "Check the USB cable." : phone ? "Waiting for a job." : "";
+  return { cls, top: `<span class="dot" style="background:${color}"></span><span class="name">${esc(label)}</span>${pill}`, who };
+}
+
+// Phone cards are built once: their <img> holds an open MJPEG stream (/stream/<name>: live
+// video, or the latest screenshot while the stream is down), so only the text around it changes.
+const phoneEls = {};
+function phoneCard(name) {
+  if (phoneEls[name]) return phoneEls[name];
+  const el = document.createElement("div");
+  el.innerHTML = `<div class="top"></div><div class="shot noimg"><img alt=""><span class="none">no picture yet</span>
+    <span class="badge"></span><div class="note"></div><div class="asleep"></div></div><div class="who"></div>`;
+  const img = el.querySelector("img"), shot = el.querySelector(".shot");
+  img.onload = () => { shot.classList.remove("noimg"); shot.querySelector(".none").style.display = "none"; };
+  img.onerror = () => setTimeout(() => connect(name), 3000);
+  document.getElementById("phones").appendChild(el);
+  return (phoneEls[name] = { el, img, shot, top: el.querySelector(".top"), who: el.querySelector(".who"),
+    badge: el.querySelector(".badge"), note: el.querySelector(".note"), asleep: el.querySelector(".asleep") });
+}
+function connect(name) {
+  const p = phoneEls[name]; p.openedAt = Date.now();
+  p.img.src = `/stream/${encodeURIComponent(name)}?c=${Date.now()}`;
+}
+const setHTML = (el, h) => { if (el.innerHTML !== h) el.innerHTML = h; };
+
+let boot = null, wasDown = false, connectedAt = 0;
+async function tick() {
+  document.getElementById("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  let s;
+  try { s = await (await fetch("/api/state", { cache: "no-store" })).json(); }
+  catch { document.getElementById("err").textContent = "dashboard server not responding"; wasDown = true; return; }
+  document.getElementById("err").textContent = s.error || "";
+  document.getElementById("free").textContent = s.free_units ?? "–";
+  document.getElementById("total").textContent = s.total_units || "–";
+  document.getElementById("queue").textContent = s.queue_length ?? "–";
+  // (Re)open the streams on first load, after the server restarts, and every 30 min
+  // (a long-lived multipart image shouldn't grow WebKit's memory without bound).
+  const reconnect = s.boot !== boot || wasDown || Date.now() - connectedAt > 30 * 60 * 1000;
+  boot = s.boot; wasDown = false;
+  if (reconnect) connectedAt = Date.now();
+  for (const [n, l, c] of PHONES) {
+    const d = s.devices[n], p = phoneCard(n), v = card(n, l, c, d, true), st = d?.stream || {};
+    p.el.className = `card ${v.cls}`;
+    setHTML(p.top, v.top); setHTML(p.who, v.who);
+    // WebKit can drop a multipart image without firing onerror (the kiosk once sat a day on
+    // stills like that): when the server counts no viewer for this phone, reopen it.
+    if (reconnect || (st.viewers === 0 && Date.now() - (p.openedAt || 0) > 10000)) connect(n);
+    p.shot.classList.toggle("dark", !!d?.dark_since);
+    p.badge.className = `badge${st.live ? " live" : ""}`;
+    p.badge.textContent = st.live ? "LIVE" : st.source === "still" ? "SCREENSHOT" : "";
+    p.badge.style.display = p.badge.textContent ? "" : "none";
+    p.note.textContent = d?.present ? (st.note || "") : "";
+    p.asleep.textContent = d?.dark_since ? `Display asleep for ${ago(new Date(d.dark_since * 1000).toISOString())}` : "";
+  }
+  document.getElementById("boards").innerHTML = BOARDS.map(([n, l, c]) => {
+    const v = card(n, l, c, s.devices[n], false);
+    return `<div class="card ${v.cls}"><div class="top">${v.top}</div><div class="who">${v.who}</div></div>`;
+  }).join("");
+  document.getElementById("units").innerHTML = s.units.map((u) => {
+    const col = u.active ? "var(--busy)" : u.blocked_by ? "var(--blocked)" : "var(--free)";
+    return `<li><span class="s" style="background:${col}"></span>${esc(u.name)}</li>`;
+  }).join("");
+}
+function fit() {
+  const w = document.querySelector(".wrap");
+  const k = Math.min(innerWidth / 2560, innerHeight / 1600);
+  w.style.transform = `translate(${(innerWidth - 2560 * k) / 2}px, ${(innerHeight - 1600 * k) / 2}px) scale(${k})`;
+}
+addEventListener("resize", fit); fit();
+tick(); setInterval(tick, 2000);
+</script>
+</body>
+</html>
