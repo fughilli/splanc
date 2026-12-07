@@ -49,6 +49,28 @@ class CertificateTests(unittest.TestCase):
             self.assertTrue(phone.accept_cert("192.168.60.1"))
         self.assertEqual(phone.taps, 1)
 
+    def test_production_player_page_past_the_warning_counts_as_accepted(self):
+        # A real player (the COIL) serves its own page, not the netstack test firmware's
+        # "Certificate accepted"; Chrome's address-bar chip is what uiautomator sees.
+        past = parse_nodes(
+            '<node text="192.168.100.184. Connection is not secure" bounds="[10,10][400,80]" />'
+        )
+        self.assertTrue(AndroidBleProvisioner._cert_accepted("192.168.100.184", past))
+
+    def test_the_interstitial_itself_is_not_accepted(self):
+        warning = parse_nodes(
+            '<hierarchy><node text="192.168.100.184. Connection is not secure" bounds="[10,10][400,80]" />'
+            '<node text="Your connection is not private" bounds="[10,90][400,160]" />'
+            '<node text="Advanced" bounds="[10,170][200,240]" /></hierarchy>'
+        )
+        self.assertFalse(AndroidBleProvisioner._cert_accepted("192.168.100.184", warning))
+
+    def test_another_hosts_chip_is_not_accepted(self):
+        other = parse_nodes(
+            '<node text="10.0.0.9. Connection is not secure" bounds="[10,10][400,80]" />'
+        )
+        self.assertFalse(AndroidBleProvisioner._cert_accepted("192.168.100.184", other))
+
 
 # A trimmed real dump of the app's in-app BLE form (SSID + password + scan button).
 FORM_XML = """<hierarchy rotation="0">
