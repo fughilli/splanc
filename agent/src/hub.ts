@@ -485,21 +485,17 @@ export class Hub {
     s.release(why);
   }
 
-  /** Reopen a released session for a call. A player now busy with another client is
-   * reported as such (and stays released: nothing retries in the background). */
+  /** Reopen a released session for a call. A failure is reported as what it is (the
+   * connection error), and the session stays released: nothing retries in the background. */
   private async resume(s: DeviceSession, p: PlayerRecord): Promise<DeviceSession> {
     const host = this.sessionHost.get(s) ?? p.host;
     const was = s.released;
     try {
       await s.resume();
     } catch (e) {
-      s.client.close(); // no background retries: they would fight the client using it
+      s.client.close(); // no background retries: they would fight a client using it
       s.release(was ?? "idle");
-      throw new ToolError(
-        `can't reopen ${p.name}'s Wi-Fi session at ${host}: ${(e as Error).message}. It serves one ` +
-          `Wi-Fi client at a time and hands over an idle one, so another client (the phone app?) is ` +
-          `actively using it; try again when it is idle, or ask the user to close it.`,
-      );
+      throw new ToolError(resumeFailure(p.name, host, (e as Error).message, was));
     }
     const live = new Liveness((t) => s.client.ping(t), (why) => this.lost(s, why), this.opts.liveness);
     this.watchSession(s, host, live);
@@ -972,6 +968,22 @@ export class Hub {
 const elsewhere = (name: string | undefined, id: string) => (name ? `${name} (${id})` : id);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** The error for a released session that wouldn't reopen. It names the connection error
+ * and nothing it can't know: a failed connect says the player didn't answer, not that
+ * another client holds it (a host player serves any number of clients, and a device hands
+ * an idle session over rather than refusing). Another client is mentioned only when the
+ * player did hand this session to one (`was` is "taken_over"). */
+export function resumeFailure(name: string, host: string, error: string, was: "idle" | "taken_over" | null): string {
+  const base = `can't reopen ${name}'s session at ${host}: ${error}.`;
+  if (was === "taken_over") {
+    return (
+      `${base} The player last handed this session to another client (the phone app, usually), ` +
+      `which may still be connected; retry, and if it keeps failing check the player is reachable.`
+    );
+  }
+  return `${base} The player didn't answer at that address; retry, and if it keeps failing check it is reachable (list_players, refresh_players).`;
+}
 
 function uniquePrefix(all: PlayerRecord[], key: string): PlayerRecord | undefined {
   const k = key.toLowerCase();
