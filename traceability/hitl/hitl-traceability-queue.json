@@ -310,12 +310,6 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:ble_rename",
-      "message": "//pi/hitl/harness:ble_rename pi/hitl/harness/ble_rename error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:e2e_netstack",
       "message": "//pi/hitl/harness:e2e_netstack hitl_e2e::rig error and traces to no requirement",
       "route": "autonomous"
@@ -334,8 +328,8 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:improv_fresh_join",
-      "message": "//pi/hitl/harness:improv_fresh_join pi/hitl/harness/improv_fresh_join error and traces to no requirement",
+      "entity": "//pi/hitl/harness:improv_wrong_password",
+      "message": "//pi/hitl/harness:improv_wrong_password pi/hitl/harness/improv_wrong_password error and traces to no requirement",
       "route": "autonomous"
     },
     {
@@ -376,12 +370,6 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:stable_identity",
-      "message": "//pi/hitl/harness:stable_identity pi/hitl/harness/stable_identity error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:tls_churn_netstack",
       "message": "//pi/hitl/harness:tls_churn_netstack pi/hitl/harness/tls_churn_netstack error and traces to no requirement",
       "route": "autonomous"
@@ -390,12 +378,6 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:upgrade_keeps_wifi",
       "message": "//pi/hitl/harness:upgrade_keeps_wifi pi/hitl/harness/upgrade_keeps_wifi error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:video_latency_netstack",
-      "message": "//pi/hitl/harness:video_latency_netstack pi/hitl/harness/video_latency_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {
