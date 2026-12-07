@@ -637,7 +637,7 @@ impl Player {
     ) -> Option<pb::ServerMessage> {
         match pv::ClientMessageView::parse(frame) {
             Ok(req) => self.handle(req, recv_ms, send_ms),
-            Err(_) => Some(upload_malformed()),
+            Err(_) => Some(malformed_frame()),
         }
     }
 
@@ -2074,6 +2074,12 @@ impl Player {
 /// ArenaFull): the phone learns the fixture is too large for this player.
 pub fn upload_too_large() -> pb::ServerMessage {
     error("map_too_large", "upload exceeds this player's storage arena")
+}
+
+/// Bounded reply for a frame that isn't a `ClientMessage` encoding at all (truncated or
+/// spliced in transit): not an upload error, whatever arm it was meant to be.
+pub fn malformed_frame() -> pb::ServerMessage {
+    error("bad_message", "frame is not a valid ClientMessage encoding")
 }
 
 /// Bounded reply for an upload that violated the wire contract.

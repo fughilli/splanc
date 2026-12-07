@@ -78,6 +78,7 @@ uint8_t *g_msg = nullptr;  // PLAYER / MESH reassembly (kMsgCap)
 size_t g_msg_len = 0;
 bool g_msg_overflow = false;
 uint8_t g_msg_type = 0;  // the frame type being reassembled
+uint16_t g_msg_session = 0;  // ...and the session it came from
 
 uint16_t g_session = 0;  // the session the newest PLAYER message came from (0 = none)
 // The C6 front end can hold several sessions (docs/design/p4-c6-split.md §4.3.1), but the
@@ -143,6 +144,7 @@ struct {
   uint32_t rx_frames, rx_noise, rx_bytes, tx_frames, tx_bytes, too_big, dispatched;
   uint32_t sdio_err, relinks;  // failed ESSL calls; links torn down + reopened (SDIO)
   uint32_t staged, stage_late, stage_refused, tb_applied, time_pings;
+  uint32_t torn;  // partial messages thrown away (the next one's fragments didn't continue it)
 } g_stats;
 
 bool host_alive(int64_t now) { return g_host_seen_us != 0 && now - g_host_seen_us < kLinkTimeoutUs; }
@@ -516,12 +518,17 @@ void on_frame(const lk_header &h, const uint8_t *p) {
     case LK_MESH:
     case LK_MESH_REQ:
       // A message's fragments arrive back to back (the front end sends one at a time); a
-      // different type mid-message starts over.
-      if (g_msg_len && h.type != g_msg_type) {
+      // different type or session mid-message starts over. (A front end that gave up on a
+      // message after its first fragment, then forwarded a new session's request, had that
+      // request decoded with the stale fragment in front of it: an OTA resume answered
+      // "bad_message".)
+      if (g_msg_len && (h.type != g_msg_type || h.session != g_msg_session)) {
+        g_stats.torn++;
         g_msg_len = 0;
         g_msg_overflow = false;
       }
       g_msg_type = h.type;
+      g_msg_session = h.session;
       if (g_msg_len + h.len > kMsgCap) {
         g_msg_overflow = true;
       } else {
@@ -865,13 +872,14 @@ uint32_t netstack_rekey_count(void) { return 0; }
 int netstack_net_stats(char *buf, size_t cap) {
   return snprintf(buf, cap,
                   "link rx=%u/%uB noise=%u tx=%u/%uB msgs=%u big=%u host=%s session=%u open=%02x sdio_err=%u relinks=%u "
-                  "staged=%u late=%u refused=%u tb=%u/%u pings=%u",
+                  "staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u",
                   (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_bytes, (unsigned)g_stats.rx_noise,
                   (unsigned)g_stats.tx_frames, (unsigned)g_stats.tx_bytes, (unsigned)g_stats.dispatched,
                   (unsigned)g_stats.too_big, host_alive(esp_timer_get_time()) ? "up" : "down",
                   (unsigned)g_session, (unsigned)g_open_srcs, (unsigned)g_stats.sdio_err, (unsigned)g_stats.relinks,
                   (unsigned)g_stats.staged, (unsigned)g_stats.stage_late, (unsigned)g_stats.stage_refused,
-                  (unsigned)g_stats.tb_applied, (unsigned)g_tb_applied.seq, (unsigned)g_stats.time_pings);
+                  (unsigned)g_stats.tb_applied, (unsigned)g_tb_applied.seq, (unsigned)g_stats.time_pings,
+                  (unsigned)g_stats.torn);
 }
 
 void netstack_set_wifi_policy(const NetstackWifiPolicy *) {}
