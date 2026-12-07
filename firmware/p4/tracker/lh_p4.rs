@@ -36,7 +36,7 @@ use core::alloc::{GlobalAlloc, Layout};
 use lh_device::clock::HostClock;
 use lh_device::{Decoder, Link, LinkError, Output};
 use lh_health::{Health, TrackHealth};
-use lh_kernel::kernel::{run_job, CalibrationReason, Event, Input, Kernel, KernelConfig, SolveJob, SolveResult};
+use lh_kernel::kernel::{run_job, CalibrationReason, Event, Input, Kernel, KernelConfig, SolveJob, SolveResult, StationDrop};
 use lh_kernel::linalg::Mat;
 use lh_kernel::math::{Pose, Quat, Vec3};
 use lh_protocol::devices::{self, DeviceType};
@@ -212,6 +212,8 @@ struct Tracker {
     stale: Vec<(u32, Pose)>,
     /// P4 µs of the last forget check (lh_clock).
     forget_check_us: i64,
+    /// P4 µs of the last "not starting" line (lh_clock).
+    no_start_log_us: i64,
     clock: HostClock,
     /// The newest IMU sample (body frame: g, rad/s), for the pose's rates.
     accel_g: Vec3,
@@ -239,6 +241,11 @@ fn tracker() -> &'static mut Tracker {
                 cfg.lost_sigma_pos = lh_health::COAST_GIVE_UP_M as _;
                 // Hits into the filter as their report comes in, not at the next sync.
                 cfg.timing.stream_sweeps = true;
+                // A fresh track's backlog (up to max_backlog sweeps, ~2-3 ms each here) a
+                // few sweeps per input: all at once in the input that started it held this
+                // task for 1.6-3.9 s every start, render stalled and the USB reports
+                // dropped (Silence), and the lamp hung (PixieLamp2, 2026-12-03).
+                cfg.catchup_per_input = 4;
                 cfg
             }),
             kind: None,
@@ -282,6 +289,7 @@ fn tracker() -> &'static mut Tracker {
             last_sent: Vec::new(),
             stale: Vec::new(),
             forget_check_us: 0,
+            no_start_log_us: 0,
             clock: HostClock::new(),
             accel_g: Vec3::new(0.0, 0.0, 1.0),
             gyro: Vec3::ZERO,
@@ -369,6 +377,14 @@ impl Tracker {
                     log(&line);
                 }
                 Event::StationDropped { id, why } => {
+                    // Knocked out of its rotor lock: lhd's pose of it is stale until lhd
+                    // solves it again and sends a different one.
+                    if why == StationDrop::Unlocked {
+                        if let Some(&(_, lhd)) = self.last_sent.iter().find(|x| x.0 == id) {
+                            self.stale.retain(|x| x.0 != id);
+                            self.stale.push((id, lhd));
+                        }
+                    }
                     self.stations.retain(|x| x.0 != id);
                     self.stale.retain(|x| x.0 != id);
                     self.status.stations = self.stations.len() as u8;
@@ -553,7 +569,16 @@ pub extern "C" fn lh_clock(us: i64) {
         t.forget_check_us = us;
         t.forget_unsent(us);
     }
+    // Lost, and not starting: why, every 5 s (a spot that never locks said nothing).
+    if t.status.tracking == 0 && us - t.no_start_log_us >= NO_START_LOG_US {
+        if let Some(why) = t.kernel.no_start(dev) {
+            t.no_start_log_us = us;
+            log(&format!("lh: not tracking: {:?}", why));
+        }
+    }
 }
+
+const NO_START_LOG_US: i64 = 5_000_000;
 
 /// lhd re-sends its stations every second. While it does (some station within LHD_ALIVE),
 /// one it hasn't sent for FORGET_AFTER is no longer in its world: forget it. lhd gone
@@ -674,6 +699,11 @@ pub unsafe extern "C" fn lh_station_prior(id: u32, p: *const f32) -> i32 {
     // re-sends every second).
     t.kernel.cfg.auto_calibrate = false;
     t.kernel.cfg.check_stations = false;
+    // And they're fixed: lhd's stations are the world; only their OOTX (a tilt, an unlock)
+    // moves them here, never an expiry (a station this spot doesn't see came back from lhd
+    // a second later as new, restarting the track) or a relocation from a one-station pose
+    // walk (PixieLamp2 still for 15 minutes walked 27 cm in W, 2026-12-02).
+    t.kernel.cfg.stations_fixed = true;
     let v = core::slice::from_raw_parts(p, 7);
     let pose = Pose {
         pos: Vec3::new(v[0] as _, v[1] as _, v[2] as _),
