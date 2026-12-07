@@ -109,7 +109,9 @@ let
   # xcrun/simctl come from /usr/bin (+ DEVELOPER_DIR), kept after the store paths.
   iosBuildTools = with pkgs; [ pyEnv nodejs pnpm cocoapods git bazelisk jq coreutils ];
   iosBuildPath =
-    "${lib.makeBinPath iosBuildTools}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+    # The Determinate Nix profile's bin: the web-build runs bazel, whose rules_nixpkgs
+    # fetches need `nix-build` (#727).
+    "${lib.makeBinPath iosBuildTools}:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
   # Signing + App Store Connect secrets for the build server, sourced at launch from a
   # file OUTSIDE the nix store (never world-readable): HITL_SIGN_KEYCHAIN,
   # HITL_SIGN_KEYCHAIN_PASS, HITL_SIGN_TEAM, and the HITL_ASC_* trio for a paid team.
