@@ -18,8 +18,8 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 3979,
-    "gaps": 42
+    "test_cases": 3980,
+    "gaps": 41
   },
   "levels": [
     {
@@ -7729,12 +7729,6 @@
       "kind": "no-implementation",
       "entity": "PR-42",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//tools/vive/demos:test_buttons",
-      "message": "//tools/vive/demos:test_buttons tools/vive/demos/test_buttons error and traces to no requirement",
       "route": "autonomous"
     },
     {
