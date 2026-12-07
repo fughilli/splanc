@@ -30,8 +30,20 @@ pub struct JitBlock {
 }
 
 pub const MAX_STACK: usize = 128; // f32 slots
+// The state and uniform slot arrays. The C6 keeps 128 of each (its RAM is the
+// TLS heap); a build with `--cfg fx_wide` (the P4, the host player and tools,
+// the web preview) has 512. Slots past 255 are reached by the `*W` opcodes and
+// declared in a format-3 header. The compiler takes its limits per target
+// (fx_compiler::Limits), and a player refuses a program that declares more
+// slots than it has (`Program::fits`).
+#[cfg(fx_wide)]
+pub const MAX_STATE: usize = 512;
+#[cfg(not(fx_wide))]
 pub const MAX_STATE: usize = 128; // raised for arrays/structs (agent sims live here)
 pub const MAX_LOCALS: usize = 128;
+#[cfg(fx_wide)]
+pub const MAX_UNIFORM_SLOTS: usize = 512;
+#[cfg(not(fx_wide))]
 pub const MAX_UNIFORM_SLOTS: usize = 128;
 
 // Topology graph tables the VM carries for graph-walking effects (agentic
@@ -335,11 +347,21 @@ pub enum Op {
     PushConsts,   // u8 n, n x u16 idx : PushConst idx_0 .. PushConst idx_{n-1}
     LoadCtxLanes, // u8 id, u8 src, u8 k, u8 m : LoadCtx id ; Swizzle src->m [k..k+m)
     MulAdd,       // u8 n : a(n) b(n) c(n) -> a + b*c   (Mul n ; Add n)
+    // --- wide slots (format 3) ------------------------------------------------
+    // The same as their narrow forms with a u16 slot / base, for state and
+    // uniform slots past 255 (MAX_STATE / MAX_UNIFORM_SLOTS are 512 on fx_wide
+    // builds). The compiler emits them only for such slots, so every program
+    // that fits in 255 slots is byte-identical to before.
+    LoadUniformW,   // u16 slot, u8 n
+    LoadStateW,     // u16 slot, u8 n
+    StoreStateW,    // u16 slot, u8 n
+    LoadStateIdxW,  // base:u16 stride:u8 off:u8 n:u8 count:u8 ; pop i -> push n slots
+    StoreStateIdxW, // base:u16 stride:u8 off:u8 n:u8 count:u8 ; pop n vals then i
 }
 
 /// The last opcode below the reserved gap, and the last overall.
 const LAST_LOW_OP: u8 = Op::StoreLedCache as u8;
-pub const LAST_OP: u8 = Op::MulAdd as u8;
+pub const LAST_OP: u8 = Op::StoreStateIdxW as u8;
 
 /// A register-oriented I2C master for driver programs (FUG-107). The firmware
 /// backs it with the same ESP-IDF bus as the native sensor core; host tests
@@ -566,7 +588,14 @@ pub const MAGIC: [u8; 4] = *b"FXB1";
 /// Format 2 (D-541/D-557) is format 1's bytecode with newer uniform widget kinds
 /// in the manifest (`vector`, `direction`, ...): firmware older than this
 /// refuses such an effect rather than mishandling its controls.
-pub const FORMAT_VERSION: u8 = 2;
+///
+/// Format 3 adds the wide-slot opcodes (`LoadUniformW`, ...) and two u16 counts
+/// after the 18-byte header (n_state, n_uniform_slots; the u8 header bytes then
+/// hold min(count, 255)). The compiler stamps it only on a program with more
+/// than 255 state or uniform slots.
+pub const FORMAT_VERSION: u8 = 3;
+/// The first format with the wide header and opcodes.
+pub const FORMAT_WIDE: u8 = 3;
 /// The oldest `.fxb` format this VM still executes (every format-1 effect).
 pub const MIN_FORMAT_VERSION: u8 = 1;
 pub const NO_ENTRY: u16 = 0xFFFF;
@@ -575,8 +604,8 @@ pub const NO_ENTRY: u16 = 0xFFFF;
 pub struct Program<'a> {
     consts: &'a [u8], // n_consts * 4 bytes (LE f32; read unaligned)
     code: &'a [u8],
-    pub n_state: u8,
-    pub n_uniform_slots: u8,
+    pub n_state: u16,
+    pub n_uniform_slots: u16,
     pub update_entry: u16, // NO_ENTRY if absent
     pub shade_entry: u16,
     /// The raw uniforms manifest (for the app; the VM ignores it).
@@ -812,6 +841,9 @@ pub enum ParseErr {
     TooShort,
     BadMagic,
     BadVersion,
+    /// The program declares more state or uniform slots than this VM has
+    /// (MAX_STATE / MAX_UNIFORM_SLOTS: a wide effect on a C6).
+    TooManySlots,
 }
 
 fn rd_u16(b: &[u8], o: usize) -> u16 {
@@ -820,7 +852,8 @@ fn rd_u16(b: &[u8], o: usize) -> u16 {
 
 impl<'a> Program<'a> {
     /// Header: magic(4) ver(1) flags(1) n_state(1) n_uniform_slots(1)
-    /// manifest_len(2) n_consts(2) code_len(2) update_entry(2) shade_entry(2)
+    /// manifest_len(2) n_consts(2) code_len(2) update_entry(2) shade_entry(2),
+    /// then from format 3 on n_state(2) n_uniform_slots(2).
     pub fn parse(buf: &'a [u8]) -> Result<Program<'a>, ParseErr> {
         if buf.len() < 18 {
             return Err(ParseErr::TooShort);
@@ -832,14 +865,24 @@ impl<'a> Program<'a> {
             return Err(ParseErr::BadVersion);
         }
         let flags = buf[5];
-        let n_state = buf[6];
-        let n_uniform_slots = buf[7];
         let manifest_len = rd_u16(buf, 8) as usize;
         let n_consts = rd_u16(buf, 10) as usize;
         let code_len = rd_u16(buf, 12) as usize;
         let update_entry = rd_u16(buf, 14);
         let shade_entry = rd_u16(buf, 16);
         let mut o = 18;
+        let (n_state, n_uniform_slots) = if buf[4] >= FORMAT_WIDE {
+            if buf.len() < 22 {
+                return Err(ParseErr::TooShort);
+            }
+            o = 22;
+            (rd_u16(buf, 18), rd_u16(buf, 20))
+        } else {
+            (buf[6] as u16, buf[7] as u16)
+        };
+        if n_state as usize > MAX_STATE || n_uniform_slots as usize > MAX_UNIFORM_SLOTS {
+            return Err(ParseErr::TooManySlots);
+        }
         let manifest = buf.get(o..o + manifest_len).ok_or(ParseErr::TooShort)?;
         o += manifest_len;
         let consts = buf.get(o..o + n_consts * 4).ok_or(ParseErr::TooShort)?;
@@ -911,7 +954,10 @@ impl<'a> Program<'a> {
         for &b in self.code.iter().chain(self.consts.iter()).chain(self.shared.iter()) {
             eat(b);
         }
-        eat(self.n_state);
+        eat(self.n_state as u8);
+        if self.n_state > 255 {
+            eat((self.n_state >> 8) as u8);
+        }
         h
     }
 
@@ -2628,6 +2674,68 @@ fn run(
                     stack[base + i] = stack[base + i] + bc;
                 }
                 sp = base + n;
+            }
+            // Wide slots (format 3): the narrow forms with a u16 slot / base.
+            Op::LoadUniformW => {
+                let slot = rd16!(pc) as usize;
+                let n = cb!(pc + 2) as usize;
+                pc += 3;
+                for i in 0..n {
+                    push!(*uniforms.get(slot + i).unwrap_or(&0.0));
+                }
+            }
+            Op::LoadStateW => {
+                let slot = rd16!(pc) as usize;
+                let n = cb!(pc + 2) as usize;
+                pc += 3;
+                for i in 0..n {
+                    push!(*state.get(slot + i).unwrap_or(&0.0));
+                }
+            }
+            Op::StoreStateW => {
+                let slot = rd16!(pc) as usize;
+                let n = cb!(pc + 2) as usize;
+                pc += 3;
+                for i in (0..n).rev() {
+                    let v = pop!();
+                    if slot + i < MAX_STATE {
+                        state[slot + i] = v;
+                    }
+                }
+            }
+            Op::LoadStateIdxW => {
+                let base = rd16!(pc) as usize;
+                let stride = cb!(pc + 2) as usize;
+                let off = cb!(pc + 3) as usize;
+                let n = cb!(pc + 4) as usize;
+                let count = cb!(pc + 5) as usize;
+                pc += 6;
+                let i = popi!();
+                let idx = i.clamp(0, count.saturating_sub(1) as i32) as usize;
+                let p = base + idx * stride + off;
+                for k in 0..n {
+                    push!(*state.get(p + k).unwrap_or(&0.0));
+                }
+            }
+            Op::StoreStateIdxW => {
+                let base = rd16!(pc) as usize;
+                let stride = cb!(pc + 2) as usize;
+                let off = cb!(pc + 3) as usize;
+                let n = cb!(pc + 4) as usize;
+                let count = cb!(pc + 5) as usize;
+                pc += 6;
+                #[allow(clippy::int_plus_one)]
+                if sp >= n + 1 {
+                    let i = stack[sp - n - 1].to_bits() as i32;
+                    let idx = i.clamp(0, count.saturating_sub(1) as i32) as usize;
+                    let p = base + idx * stride + off;
+                    for k in 0..n {
+                        if p + k < MAX_STATE {
+                            state[p + k] = stack[sp - n + k];
+                        }
+                    }
+                    sp -= n + 1;
+                }
             }
             Op::Neg => {
                 let n = cb!(pc) as usize;

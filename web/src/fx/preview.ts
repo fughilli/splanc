@@ -97,6 +97,8 @@ interface CompilerModule {
   /** Compile with the variance pass (per-frame hoisting + per-LED memo) off.
    * Optional: older compiler bundles lack it. */
   fx_compile_no_memo?(src: string): CompilerResult;
+  /** Compile for a target's slot arrays (absent from compilers before .fxb format 3). */
+  fx_compile_for?(src: string, stateSlots: number, uniformSlots: number): CompilerResult;
 }
 interface FxPreviewWasm {
   set_uniform(slot: number, vals: Float32Array): void;
@@ -179,11 +181,34 @@ export interface CompileScriptOptions {
    * calibration micro-benchmarks turn it off so they measure the raw ops (a
    * memoized chain would measure a cache load). */
   memo?: boolean;
+  /** The target player's slot arrays ({@link FX_WIDE_LIMITS} for a player whose
+   * features include "fx_wide"); default the C6's 128 / 128. */
+  limits?: FxLimits;
+}
+
+/** A target VM's state / uniform slot counts (fx_compiler `Limits`). */
+export interface FxLimits {
+  stateSlots: number;
+  uniformSlots: number;
+}
+
+/** The P4 / host player / preview VM: 512 of each, `.fxb` format 3 past 255. */
+export const FX_WIDE_LIMITS: FxLimits = { stateSlots: 512, uniformSlots: 512 };
+
+/** A player's slot limits from its advertised features (undefined: the default C6's). */
+export function fxLimitsFor(features: Iterable<string>): FxLimits | undefined {
+  for (const f of features) if (f === "fx_wide") return FX_WIDE_LIMITS;
+  return undefined;
 }
 
 export async function compileScript(src: string, opts: CompileScriptOptions = {}): Promise<FxCompiled> {
   const mod = await loadCompiler();
-  const r = opts.memo === false && mod.fx_compile_no_memo ? mod.fx_compile_no_memo(src) : mod.fx_compile(src);
+  const r =
+    opts.memo === false && mod.fx_compile_no_memo
+      ? mod.fx_compile_no_memo(src)
+      : opts.limits && mod.fx_compile_for
+        ? mod.fx_compile_for(src, opts.limits.stateSlots, opts.limits.uniformSlots)
+        : mod.fx_compile(src);
   const syms = r.ok ? r.symbols : undefined;
   return {
     ok: r.ok,
