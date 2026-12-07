@@ -134,4 +134,27 @@ SCENARIOS = [
         steps=[("wait_for", ".bridge-setup-link", 15000)],
         expect=".bridge-setup-link",
     ),
+    # Live via bridge, paired, against a scripted bridge (web/src/demo/bridgeLiveDemo.ts):
+    # fixtures connected / seen / unreachable / unknown; sends to the unreachable ones
+    # fail quietly into the issues chip (no toasts), which opens the issues sheet.
+    Scenario(
+        "bridge-14-live-unreachable",
+        "#/bridge",
+        search="?demo=bridgelive",
+        seed=PAIRED_SEED,
+        steps=[("wait_for", ".bridge-issues[data-hidden='0']", 15000), ("wait", 600)],
+        expect=".bridge-chips .k-chip[data-reach='unreachable']",
+    ),
+    Scenario(
+        "bridge-15-live-issues",
+        "#/bridge",
+        search="?demo=bridgelive",
+        seed=PAIRED_SEED,
+        steps=[
+            ("wait_for", ".bridge-issues[data-hidden='0']", 15000),
+            ("click", ".bridge-issues"),
+            ("wait_for", ".bridge-issue"),
+        ],
+        expect=".bridge-issue-list",
+    ),
 ]

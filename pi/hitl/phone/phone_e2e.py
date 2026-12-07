@@ -135,7 +135,12 @@ async def run(args: argparse.Namespace, target) -> int:
             mock = await stack.enter_async_context(MockDeviceServer())
             args.device_ws = mock.url
             print(f"[phone] mock device at {mock.url}", flush=True)
-        base, _httpd = launcher.serve_dir(_serve_root())
+        target.app_query = args.app_query
+        target.serve_root = _serve_root()
+        # A pinned --app-port keeps the page's origin stable across runs, so a browser
+        # permission granted once (Chrome remembers camera per origin, port included)
+        # still applies next run; 0 picks a free port.
+        base, _httpd = launcher.serve_dir(target.serve_root, port=args.app_port)
         http_port = int(base.rstrip("/").rsplit(":", 1)[1])
         ports = StationPorts(http=http_port, driver=port, device=_device_port(args.device_ws))
         # The target makes the station reachable from the phone's vantage point and
@@ -181,6 +186,13 @@ async def run(args: argparse.Namespace, target) -> int:
                 results[name] = await run_journey(drv, journey, registry, context, target)
                 print(f"[phone] PASS {name}", flush=True)
         finally:
+            # Release the device under test before the target goes away: a player
+            # serves one wss session at a time. Best effort — the app may already
+            # be gone (that is often why we are here).
+            try:
+                await drv.command("disconnect", timeout=5)
+            except Exception as e:  # noqa: BLE001
+                print(f"[phone] app disconnect skipped: {e}", flush=True)
             await target.close()
 
     print("[phone] ALL JOURNEYS PASSED", flush=True)
@@ -244,6 +256,12 @@ def main() -> int:
     )
     ap.add_argument("--led-count", type=int, default=30)
     ap.add_argument("--driver-port", type=int, default=0)
+    ap.add_argument(
+        "--app-query",
+        default=os.environ.get("HITL_APP_QUERY", ""),
+        help="extra app URL params, e.g. 'stride=6&bitms=140' (capture lever overrides)",
+    )
+    ap.add_argument("--app-port", type=int, default=int(os.environ.get("HITL_APP_PORT", "0") or 0))
     ap.add_argument("--ready-timeout", type=float, default=60.0)
     args = ap.parse_args()
     needs_device = any(
