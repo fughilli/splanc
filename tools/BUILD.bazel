@@ -65,6 +65,18 @@ py_binary(
     srcs = ["ios_build_server.py"],
 )
 
+# --follow (the bench Mac keeps its dedicated checkout on main): fetch/checkout/
+# re-exec decisions against throwaway local git repos. Needs only `git`.
+py_test(
+    name = "ios_build_server_follow_test",
+    size = "small",
+    srcs = [
+        "ios_build_server.py",
+        "ios_build_server_follow_test.py",
+    ],
+    imports = ["."],
+)
+
 # Single-command iOS deploy:
 #   bazel run //tools:ios_deploy            # compile + load onto the paired iPhone
 #   bazel run //tools:ios_deploy -- --log   # …and stream the device console
