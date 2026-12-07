@@ -27,6 +27,7 @@ import {
   type HelloMsg,
   type LanInfo,
   type LivePlayer,
+  type LiveReach,
   type PerPlayer,
   type QueryMsg,
   type UniformInput,
@@ -126,6 +127,27 @@ const CLIENT_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 /** An `err` for the same player + code at most this often per connection. */
 const ERR_EVERY_MS = 1000;
 
+/** A player the bridge heard from (manifest / TCP / mDNS) this recently counts as
+ * `seen` in the live player list; older than that it is `unknown`. */
+export const REACH_FRESH_MS = 5 * 60_000;
+/** Re-confirm the players' reachability on an app's hello at most this often. */
+const REACH_RECHECK_MS = 60_000;
+
+/** The live player list's reachability for one player (pure; unit-tested). `connected`
+ * is the hub's view (session up, heartbeat alive), which wins over the registry. */
+export function playerReach(
+  rec: Pick<PlayerRecord, "checked" | "lastSeen" | "manifestError">,
+  connected: boolean,
+  now: number,
+): { reach: LiveReach; reach_error?: string } {
+  if (connected) return { reach: "connected" };
+  if (rec.checked === "unreachable") return { reach: "unreachable", ...(rec.manifestError ? { reach_error: rec.manifestError } : {}) };
+  // A session that is open but down (reconnecting), or one released on purpose:
+  // the last contact decides.
+  if (rec.checked && rec.checked !== "cached" && rec.lastSeen > 0 && now - rec.lastSeen <= REACH_FRESH_MS) return { reach: "seen" };
+  return { reach: "unknown" };
+}
+
 const emptyPending = (): Pending => ({ u: new Map(), commit: false, owner: null });
 const isEmpty = (p: Pending) => p.u.size === 0 && !p.xf && p.bri === undefined && !p.kb;
 
@@ -139,6 +161,22 @@ export class LiveMux {
   private readonly fpsWatched = new WeakSet<DeviceSession>();
   private readonly reopening = new Set<string>();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private reachCheckedAt = -Infinity;
+
+  /** An app attached: confirm who is actually there (the hub's cheap TCP check of
+   * cache-only records, and sessions that died since), at most once a minute, so the
+   * player list's `reach` is real rather than remembered. The poll pushes the change. */
+  private recheckReach(): void {
+    const t = Date.now();
+    if (t - this.reachCheckedAt < REACH_RECHECK_MS) return;
+    this.reachCheckedAt = t;
+    void Promise.resolve()
+      .then(() => this.hub.players())
+      .then(() => {
+        for (const c of this.conns.values()) this.pushPlayers(c);
+      })
+      .catch(() => undefined);
+  }
   private readonly log: (...a: unknown[]) => void;
   private readonly hub: Hub;
 
@@ -304,11 +342,13 @@ export class LiveMux {
       ...(this.opts.mesh ? { mesh: this.opts.mesh.summary() } : {}),
     });
     if (!this.hub.registry.list().length) void this.hub.ready().catch(() => undefined);
+    this.recheckReach();
   }
 
   // -- the player list -----------------------------------------------------------------
 
   private players(cs: ConnState): { players: LivePlayer[]; rooms: Record<string, string[]> } {
+    const now = Date.now();
     const players = this.hub.registry.list().map((p): LivePlayer => {
       const s = this.hub.openSession(p.id);
       const lock = this.locks.get(p.id);
@@ -316,6 +356,8 @@ export class LiveMux {
       const room = this.hub.roomOf(p.id);
       if (s) this.watchFps(s, p);
       const st = s?.fpsState;
+      const connected = this.hub.isConnected(p.id);
+      const reach = playerReach(p, connected, now);
       const fps = s && (st || s.renderFps > 0)
         ? {
             current: st?.currentFps || s.renderFps,
@@ -329,7 +371,11 @@ export class LiveMux {
         id: p.id,
         name: p.name,
         host: p.host,
-        connected: s?.client.isConnected === true,
+        // The hub's view: a session whose heartbeat declared it dead is not connected,
+        // even before its socket notices.
+        connected,
+        ...reach,
+        ...(p.lastSeen > 0 ? { last_seen: p.lastSeen } : {}),
         ...(p.fw || s?.client.welcome?.fwVersion ? { fw: s?.client.welcome?.fwVersion || p.fw } : {}),
         features: feats,
         ...(room ? { room } : {}),
