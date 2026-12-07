@@ -18,6 +18,10 @@
 //  - one WebSocket client at a time; a second connect replaces the first.
 //  - one reassembly buffer bounds the largest inbound message (a ~1024-LED
 //    submit_map is ~45 KB); larger -> close 1009 (message too big).
+#include <sdkconfig.h>
+#if CONFIG_IDF_TARGET_ESP32P4
+#include <esp_task_wdt.h>
+#endif
 #include <Arduino.h>
 #include <Preferences.h>
 #if !defined(LM_LINK)
@@ -3666,8 +3670,30 @@ static void led_show_async(bool timed, uint32_t count0, uint32_t count1,
 // Render heartbeat for the OTA health check (ota_app_poll): bumped every frame.
 static volatile uint32_t g_render_ticks = 0;
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// The P4's task watchdog. The SDK's only watches CPU0's idle task, so a deadlock
+// or a spin on core 1 left the lamp dark and off the network until someone
+// power-cycled it (PixieLamp2, 2026-12-04). The render task (and the tracker,
+// tracker_service.cpp) subscribe, so a frame loop stuck for kTaskWdtMs panics
+// and reboots (PANIC_PRINT_REBOOT; boot logs reset_reason TASK_WDT). 15 s, not the
+// SDK's 5: render waits on player_mutex behind a long dispatch (a map decode)
+// and must not reboot for that.
+static constexpr uint32_t kTaskWdtMs = 15000;
+static void task_wdt_setup() {
+  const esp_task_wdt_config_t c = {.timeout_ms = kTaskWdtMs, .idle_core_mask = 1u << 0, .trigger_panic = true};
+  const esp_err_t e = esp_task_wdt_reconfigure(&c);
+  Log().printf("[wdt] task watchdog %u ms (render, tracker): %s\n", (unsigned)kTaskWdtMs, esp_err_to_name(e));
+}
+#endif
+
 static void render_task(void *) {
+#if CONFIG_IDF_TARGET_ESP32P4
+  esp_task_wdt_add(nullptr);
+#endif
   for (;;) {
+#if CONFIG_IDF_TARGET_ESP32P4
+    esp_task_wdt_reset();
+#endif
     uint32_t delay_ms = render_once();
     g_render_ticks = g_render_ticks + 1;
 #if defined(LM_NETSTACK)
@@ -5192,6 +5218,9 @@ void setup() {
   (void)render_tcb;
 #else
   power_begin();
+#if CONFIG_IDF_TARGET_ESP32P4
+  task_wdt_setup();
+#endif
   xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
                     render_stack, &render_tcb);
 #endif

@@ -11,6 +11,7 @@
 #include <freertos/idf_additions.h>
 #include <freertos/queue.h>
 #include <esp_heap_caps.h>
+#include <esp_task_wdt.h>
 #include <esp_timer.h>
 #include <freertos/task.h>
 #include <stdio.h>
@@ -42,6 +43,7 @@ constexpr TickType_t kPace = pdMS_TO_TICKS(4);      // at most one datagram per 
 constexpr TickType_t kMaxWait = pdMS_TO_TICKS(50);  // a part-filled batch waits at most this
 volatile int64_t g_record_until_us = 0;  // set by tracker_service_record (any task)
 bool g_recording = false;                // tracker task
+int g_prio = 0;                          // the tracker task's (tracker_service_start)
 uint8_t *g_ring = nullptr;               // PSRAM
 volatile size_t g_ring_head = 0, g_ring_tail = 0;  // producer: tracker task; consumer: sender
 volatile uint32_t g_rec_dropped = 0;
@@ -150,7 +152,9 @@ void rec_tick(int64_t now) {
     if (!g_ring) {
       g_ring = static_cast<uint8_t *>(heap_caps_malloc(kRingCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
       if (!g_ring) return;
-      xTaskCreatePinnedToCore(rec_sender, "lhrec", 3072, nullptr, 2, nullptr, 1);
+      // Above the solve worker (g_prio - 1): at 2 it starved behind an 11 s solve and a
+      // recording of a stuck lamp came out empty. It sleeps between sends.
+      xTaskCreatePinnedToCore(rec_sender, "lhrec", 3072, nullptr, g_prio > 2 ? g_prio : 2, nullptr, 1);
     }
     g_recording = true;
     g_rec_sent = g_rec_unsent = 0;
@@ -250,7 +254,8 @@ void take_profile() {
   taskEXIT_CRITICAL(&g_mux);
 }
 
-int g_prio = 0, g_tracking_prio = 0;
+int g_tracking_prio = 0;
+bool g_worker = false;  // the solve worker task exists (the watchdog skips the tracker otherwise)
 // An iteration of the task loop longer than this gives the core up for a tick after it:
 // above render, a long one back to back with the next (a backlog) starves render on this
 // core. Longer than kLongUs is reported on the console (the longest, every 5 s).
@@ -283,7 +288,11 @@ void task(void*) {
   bool open = false, configured = false;
   int64_t long_max_us = 0, long_logged_us = 0;
   uint32_t longs = 0;
+  // The task watchdog (main.cpp task_wdt_setup, 15 s): a stuck tracker loop reboots the
+  // lamp. Not when the kernel solves on this task (no worker): a solve takes ~11 s.
+  const bool wdt = g_worker && esp_task_wdt_add(nullptr) == ESP_OK;
   while (true) {
+    if (wdt) esp_task_wdt_reset();
     const int64_t iter_us = esp_timer_get_time();
     if (!open && tracker_usb_open(&vid, &pid)) {
       open = true;
@@ -394,6 +403,7 @@ void tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   const BaseType_t made = xTaskCreatePinnedToCore(worker, "lh_solve", 32 * 1024, nullptr, prio > 1 ? prio - 1 : 1, nullptr, core);
 #endif
   if (made == pdPASS) {
+    g_worker = true;
     lh_defer_solves(1);
   } else {
     printf("[tracker] no memory for the solve worker; solving on the tracker task\n");
