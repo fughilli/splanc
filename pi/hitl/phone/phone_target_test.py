@@ -251,7 +251,9 @@ class CommandPlanTests(unittest.TestCase):
         self.assertIn("/run?", run)
         self.assertIn("task=cap-sync%2Cdevice-build%2Cdevice-install%2Cdevice-launch", run)
         self.assertIn("target=00008110-DEADBEEF", run)
-        self.assertIn("bundle=dev.splanc.app", run)
+        # The HITL test app (own app id), never the real dev.splanc.app.
+        self.assertIn("bundle=dev.splanc.app.hitl&", run)
+        self.assertIn("variant=hitl", run)
         # The app URL (with &ble=real) is threaded as server_url, NOT a launch url=.
         self.assertIn("server_url=", run)
         self.assertNotIn("url%3D&", run)
@@ -264,7 +266,7 @@ class CommandPlanTests(unittest.TestCase):
         run = " ".join(plan[0])
         self.assertIn("task=device-terminate", run)
         self.assertIn("target=00008110-DEADBEEF", run)
-        self.assertIn("bundle=dev.splanc.app", run)
+        self.assertIn("bundle=dev.splanc.app.hitl&variant=hitl", run)
         self.assertNotIn("idevicediagnostics", run)
 
     def test_android_close_closes_the_app_tab_before_sleeping(self) -> None:
@@ -308,12 +310,41 @@ class CommandPlanTests(unittest.TestCase):
             q["task"], "cap-sync%2Chitl-driver%2Cdevice-build%2Cdevice-install%2Cdevice-launch"
         )
         self.assertEqual(q["web_dir"], "%2Ftmp%2Fhitl-ios-web-x%2Fapp")
+        self.assertEqual(q["bundle"], "dev.splanc.app.hitl")
+        self.assertEqual(q["variant"], "hitl")
         # The query the app starts with: driver + real BLE, dialing the station IP.
         self.assertEqual(
             urllib.parse.unquote(q["driver_query"]),
             "driver=ws://192.168.100.17:9000/&ble=real",
         )
         self.assertNotIn("server_url", q)
+
+    def test_ios_device_ignores_a_real_app_bundle_override(self) -> None:
+        with patch.dict(os.environ, {"IOS_BUNDLE_ID": "dev.splanc.app"}):
+            self.assertEqual(IosDeviceTarget(udid="X").bundle_id, "dev.splanc.app.hitl")
+
+    def test_ios_device_refuses_a_server_without_the_hitl_variant(self) -> None:
+        t = IosDeviceTarget(udid="X")
+
+        def tasks(variants):
+            body = json.dumps({"tasks": {}, "chains": {}, **variants}).encode()
+            return patch("urllib.request.urlopen", return_value=io.BytesIO(body))
+
+        ran: list[list[str]] = []
+        with (
+            tasks({}),  # a server that predates variants
+            patch("phone_target.subprocess.run", side_effect=lambda a, **kw: ran.append(a)),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "does not build app variant 'hitl'"):
+                asyncio.run(t.launch(PORTS))
+        self.assertEqual(ran, [])  # nothing built or installed
+        with (
+            tasks({"variants": {"hitl": {"bundle": "dev.splanc.app.hitl"}}}),
+            patch("phone_target.subprocess.run", side_effect=lambda a, **kw: ran.append(a)),
+        ):
+            asyncio.run(t.launch(PORTS))
+        self.assertEqual(len(ran), 1)
+        self.assertIn("variant=hitl", ran[0][-1])
 
     def test_ios_device_stages_a_readable_copy_and_removes_it(self) -> None:
         import tempfile

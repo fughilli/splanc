@@ -65,6 +65,19 @@ py_binary(
     srcs = ["ios_build_server.py"],
 )
 
+# The HITL app variant (own app id next to the real app): param handling, argv,
+# the device-build project edit + restore (run on a fake project with bash/perl),
+# the hitl-driver badge (node, skipped if absent) and the /tasks + 400 contract.
+py_test(
+    name = "ios_build_server_test",
+    size = "small",
+    srcs = [
+        "ios_build_server.py",
+        "ios_build_server_test.py",
+    ],
+    imports = ["."],
+)
+
 # Single-command iOS deploy:
 #   bazel run //tools:ios_deploy            # compile + load onto the paired iPhone
 #   bazel run //tools:ios_deploy -- --log   # …and stream the device console

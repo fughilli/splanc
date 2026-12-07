@@ -34,6 +34,13 @@ Endpoints (GET or POST):
                        &configuration=Debug   xcodebuild configuration
                        &scheme=App            xcodebuild scheme
                        &bundle=dev.splanc.app app id (device-launch / device-log)
+                       &variant=hitl          phone-HITL: build, install, launch and
+                                              quit the HITL TEST app (its own app
+                                              id dev.splanc.app.hitl, "Splanc HITL")
+                                              so it sits next to the real app
+                                              instead of replacing it. Required
+                                              whenever a device build bakes driver
+                                              mode (driver_query / server_url).
                        &server_url=<http url> phone-HITL: baked as Capacitor
                                               server.url via CAP_SERVER_URL (cap
                                               sync), so the WKWebView loads the
@@ -196,13 +203,87 @@ _WEB_BUILD_SH = (
     'echo "[web-build] staged $src -> web/dist"'
 )
 
+# --------------------------------------------------------------------------- #
+# App variants. The phone-HITL lane installs a DRIVEN test build (synthetic camera,
+# virtual BLE; see hitl-driver) on bench phones. With the real app id it replaced
+# the person's own Splanc app and kept starting in driver mode after the run. So a
+# HITL build gets its own app id + home-screen name and installs NEXT TO the real
+# app. Only `?variant=<name>` picks one (a fixed table: no free-form app ids reach
+# the signing service); no variant = the real app, exactly as before.
+# --------------------------------------------------------------------------- #
+APP_BUNDLE_ID = "dev.splanc.app"
+APP_VARIANTS = {
+    "hitl": {"bundle": "dev.splanc.app.hitl", "name": "Splanc HITL", "derived": "build-hitl"},
+}
+# Tasks that sign/ship with the project's own app id and never apply a variant —
+# a variant request that includes one is an error, not a silent real-app build.
+_NO_VARIANT_TASKS = ("tf-", "ios-run", "ios-build", "open-xcode")
+# Device-build chains that make the installed app start in driver mode: these must
+# build a variant, or they overwrite (and hijack) the real app on the phone.
+_DRIVER_BAKE_PARAMS = ("driver_query", "server_url")
+
+# Run first by every task that builds from the native project (device-build,
+# ios-build, tf-archive): a variant build edits the project only for its own
+# duration and restores it on exit, but a build killed hard (SIGKILL, power loss)
+# skips the trap. Its backup then still exists, so put the real project back before
+# building anything. (cwd web/ios/App.)
+_VARIANT_BACKUP = "build/app-variant-backup"
+_RESTORE_VARIANT_SH = (
+    f'bak="{_VARIANT_BACKUP}"; '
+    'if [ -f "$bak/project.pbxproj" ]; then '
+    '  echo "[ios-build] restoring the native project after an interrupted app-variant build"; '
+    '  cp "$bak/project.pbxproj" App.xcodeproj/project.pbxproj; '
+    '  [ -f "$bak/Info.plist" ] && cp "$bak/Info.plist" App/Info.plist; '
+    "fi; "
+    'rm -rf "$bak"; '
+)
+
+# The variant edit, for device-build when SPLANC_APP_VARIANT_ID is set (the server
+# sets SPLANC_APP_VARIANT_ID/_NAME/SPLANC_APP_BASE_ID from APP_VARIANTS). It edits
+# the App target's build configs in project.pbxproj, NOT xcodebuild command-line
+# settings: those reach every target, Swift-package resource bundles included, which
+# would then all carry the app's id. In the App target's configs it
+#  * swaps PRODUCT_BUNDLE_IDENTIFIER to the variant id (and fails if no config had
+#    the real id: a Capacitor template change must fail loudly here);
+#  * drops CODE_SIGN_ENTITLEMENTS, so the test build carries no Associated Domains /
+#    Sign in with Apple. Those capabilities are on the real App ID only; automatic
+#    signing would have to add them to the new App ID first, and a test build has
+#    no use for universal links or Apple sign-in;
+# and sets CFBundleDisplayName (the home-screen name) in Info.plist. Both files are
+# copied aside first and put back on exit (plain cp, so the restored files are
+# NEWER than the variant build's outputs and a later normal build reprocesses them).
+_VARIANT_PL = (
+    r"BEGIN { $n = 0 } "
+    r'$n++ if s/^(\s*PRODUCT_BUNDLE_IDENTIFIER = )"?\Q$ENV{SPLANC_APP_BASE_ID}\E"?;$/'
+    r"$1$ENV{SPLANC_APP_VARIANT_ID};/; "
+    r'$_ = "" if /^\s*CODE_SIGN_ENTITLEMENTS = /; '
+    r"END { exit($n ? 0 : 3) }"
+)
+_APPLY_VARIANT_SH = (
+    'if [ -n "${SPLANC_APP_VARIANT_ID:-}" ]; then '
+    f'  bak="{_VARIANT_BACKUP}"; mkdir -p "$bak"; '
+    '  cp App.xcodeproj/project.pbxproj App/Info.plist "$bak/"; '
+    r"""  trap 'cp "$bak/project.pbxproj" App.xcodeproj/project.pbxproj; """
+    r"""cp "$bak/Info.plist" App/Info.plist; rm -rf "$bak"' EXIT; """
+    f"  perl -pi -e '{_VARIANT_PL}' App.xcodeproj/project.pbxproj "
+    '  || { echo "[device-build] no App config has PRODUCT_BUNDLE_IDENTIFIER = '
+    '$SPLANC_APP_BASE_ID in project.pbxproj" >&2; exit 1; }; '
+    '  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $SPLANC_APP_VARIANT_NAME" App/Info.plist '
+    '    2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string '
+    '$SPLANC_APP_VARIANT_NAME" App/Info.plist; '
+    '  echo "[device-build] app variant $SPLANC_APP_VARIANT_ID ($SPLANC_APP_VARIANT_NAME): '
+    'no entitlements, products in {derived}/"; '
+    "fi; "
+)
+
 # xcodebuild container select — App.xcworkspace (CocoaPods) if present, else the
 # App.xcodeproj that Capacitor 8's SPM integration produces. Placeholders are
 # filled by _fill (literal token replace), so the `{scheme}`/`{configuration}`/
 # `{sim}` tokens survive into the command while `$C` etc. are left alone.
 _IOS_BUILD_SH = (
     "set -e; "
-    'if [ -e App.xcworkspace ]; then C="-workspace App.xcworkspace"; '
+    + _RESTORE_VARIANT_SH
+    + 'if [ -e App.xcworkspace ]; then C="-workspace App.xcworkspace"; '
     'else C="-project App.xcodeproj"; fi; '
     'echo "[ios-build] xcodebuild $C -scheme {scheme} -configuration {configuration}"; '
     # Generic simulator destination — a compile check needs no specific/booted
@@ -249,9 +330,16 @@ query = os.environ.get("CAP_HITL_QUERY", "")
 if not query:
     print("[hitl-driver] no driver_query: app starts normally")
     raise SystemExit(0)
+# Also pin a small "HITL test build" badge on the page (no pointer events), so a
+# person who opens this app on a bench phone can see it is the driven test build.
 open("hitl-driver.js", "w").write(
     "(function(){var q=" + json.dumps(query) + ";"
-    "if(location.search!=='?'+q)history.replaceState(history.state,'','/?'+q+location.hash);})();\n"
+    "if(location.search!=='?'+q)history.replaceState(history.state,'','/?'+q+location.hash);"
+    "function b(){var d=document.createElement('div');d.id='splanc-hitl-badge';"
+    "d.textContent='HITL test build';d.style.cssText='position:fixed;left:0;bottom:0;"
+    "z-index:2147483647;pointer-events:none;padding:2px 6px;font:11px system-ui,sans-serif;"
+    "background:rgba(200,0,0,.75);color:#fff';document.body.appendChild(d);}"
+    "if(document.body)b();else document.addEventListener('DOMContentLoaded',b);})();\n"
 )
 html = open("index.html").read()
 tag = '<script src="/hitl-driver.js"></script>'
@@ -280,7 +368,9 @@ print("[hitl-driver] app starts with ?" + query)
 # is safe — only the exact `{scheme}`/`{configuration}` placeholders are substituted.
 _DEVICE_BUILD_SH = (
     "set -e; "
-    'if [ -n "$HITL_SIGN_KEYCHAIN" ] && [ -n "$HITL_SIGN_KEYCHAIN_PASS" ]; then '
+    + _RESTORE_VARIANT_SH
+    + _APPLY_VARIANT_SH
+    + 'if [ -n "$HITL_SIGN_KEYCHAIN" ] && [ -n "$HITL_SIGN_KEYCHAIN_PASS" ]; then '
     '  echo "[device-build] unlocking signing keychain $HITL_SIGN_KEYCHAIN"; '
     '  security unlock-keychain -p "$HITL_SIGN_KEYCHAIN_PASS" "$HITL_SIGN_KEYCHAIN"; '
     '  security list-keychains -d user -s "$HITL_SIGN_KEYCHAIN" '
@@ -310,7 +400,7 @@ _DEVICE_BUILD_SH = (
     'echo "[device-build] xcodebuild $C -scheme {scheme} -configuration {configuration} -sdk iphoneos $TEAM_ARG"; '
     "xcodebuild $C -scheme {scheme} -configuration {configuration} "
     '-sdk iphoneos -destination "generic/platform=iOS" '
-    "-derivedDataPath build -allowProvisioningUpdates $ASC_ARGS $TEAM_ARG build"
+    "-derivedDataPath {derived} -allowProvisioningUpdates $ASC_ARGS $TEAM_ARG build"
 )
 
 # --------------------------------------------------------------------------- #
@@ -469,8 +559,7 @@ _TF_SIGNING_PREP_SH = (
 #    -allowProvisioningUpdates let Xcode create/refresh the profile, at the cost of
 #    minting an Apple Development cert on a fresh machine (signing-prep warned).
 _TF_ARCHIVE_SH = (
-    "set -e; "
-    'team="${APPLE_TEAM_ID:-${SPLANC_IOS_TEAM:-D9JWD94AGX}}"; '
+    "set -e; " + _RESTORE_VARIANT_SH + 'team="${APPLE_TEAM_ID:-${SPLANC_IOS_TEAM:-D9JWD94AGX}}"; '
     'p8="$HOME/.private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"; '
     'if [ -e App.xcworkspace ]; then C="-workspace App.xcworkspace"; else C="-project App.xcodeproj"; fi; '
     "if [ -f build/tf-signing.env ]; then "
@@ -672,7 +761,7 @@ def _tasks() -> dict:
                 "app",
                 "--device",
                 "{target}",
-                "build/Build/Products/{configuration}-iphoneos/App.app",
+                "{derived}/Build/Products/{configuration}-iphoneos/App.app",
             ],
             "cwd": "web/ios/App",
             "needs_ios": True,
@@ -832,7 +921,11 @@ _PARAM_DEFAULT = {
     "target": "iPhone 17",
     "scheme": "App",
     "configuration": "Debug",
-    "bundle": "dev.splanc.app",
+    "bundle": APP_BUNDLE_ID,
+    # device-build's -derivedDataPath (and so device-install's product path). Not a
+    # request param: only a variant moves it (APP_VARIANTS), so the test build never
+    # shares products with, or gets installed in place of, the real app.
+    "derived": "build",
 }
 
 # `server_url` is NOT an argv placeholder — it never touches a command line. It is
@@ -859,6 +952,36 @@ def _params(q: dict) -> dict:
             raise ValueError(f"invalid value for {k!r}: {v!r}")
         out[k] = v
     return out
+
+
+def _apply_variant(q: dict, seq: list[str], params: dict, env_over: dict) -> str | None:
+    """Resolve `?variant=` for a task sequence, updating params + env_over in place.
+    Returns the variant name (None for the real app). Raises ValueError on a variant
+    that isn't in APP_VARIANTS, a `bundle` that contradicts it, a task that can't
+    build a variant, or a device build that would bake driver mode into the REAL
+    app (which then replaces the person's own app and stays driven)."""
+    name = q.get("variant", [None])[0]
+    if name is None:
+        if "device-build" in seq and any(k in q for k in _DRIVER_BAKE_PARAMS):
+            raise ValueError(
+                "a device build with driver_query/server_url must pass variant=hitl, "
+                f"or the driven test app replaces the real {APP_BUNDLE_ID} on the phone"
+            )
+        return None
+    v = APP_VARIANTS.get(name)
+    if v is None:
+        raise ValueError(f"unknown variant {name!r} (known: {', '.join(APP_VARIANTS)})")
+    bad = [t for t in seq if t.startswith(_NO_VARIANT_TASKS)]
+    if bad:
+        raise ValueError(f"variant={name} cannot run {', '.join(bad)} (real-app tasks only)")
+    if "bundle" in q and params["bundle"] != v["bundle"]:
+        raise ValueError(f"variant={name} is app {v['bundle']}, not bundle={params['bundle']}")
+    params["bundle"] = v["bundle"]
+    params["derived"] = v["derived"]
+    env_over["SPLANC_APP_BASE_ID"] = APP_BUNDLE_ID
+    env_over["SPLANC_APP_VARIANT_ID"] = v["bundle"]
+    env_over["SPLANC_APP_VARIANT_NAME"] = v["name"]
+    return name
 
 
 def _fill(argv: list[str], params: dict) -> list[str]:
@@ -988,7 +1111,7 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/":
                 self._usage()
             elif route == "/tasks":
-                self._json({"tasks": _tasks(), "chains": CHAINS})
+                self._json({"tasks": _tasks(), "chains": CHAINS, "variants": APP_VARIANTS})
             elif route == "/doctor":
                 if not self._auth(q):
                     return
@@ -1067,6 +1190,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _DRIVER_QUERY_RE.match(driver_query):
                 raise ValueError(f"invalid driver_query: {driver_query!r}")
             env_over["CAP_HITL_QUERY"] = driver_query
+        variant = _apply_variant(q, seq, params, env_over)  # raises ValueError → 400
         # Device builds default to Release, simulator builds stay Debug.
         # Swift compiled -Onone is 10-100x slower, and the native capture path's
         # per-pixel reduction runs 30x/s on real hardware — a Debug device build
@@ -1088,6 +1212,11 @@ class Handler(BaseHTTPRequestHandler):
         self._write(
             f"[ios-build] workspace={CFG['workspace']}\n[ios-build] plan: {' → '.join(seq)}\n\n"
         )
+        if variant:
+            self._write(
+                f"[ios-build] variant={variant}: app {params['bundle']} "
+                f"(\"{env_over['SPLANC_APP_VARIANT_NAME']}\"), next to the real app\n\n"
+            )
         if env_over.get("CAP_SERVER_URL"):
             self._write(
                 f"[ios-build] CAP_SERVER_URL={env_over['CAP_SERVER_URL']} "
