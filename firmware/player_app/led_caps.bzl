@@ -35,16 +35,24 @@ MAX_LEDS = LED_CHANNELS * MAX_LEDS_PER_CHANNEL
 C3_MAX_LEDS_PER_CHANNEL = 256
 C3_MAX_LEDS = LED_CHANNELS * C3_MAX_LEDS_PER_CHANNEL
 
-def _defines(total, per_channel):
-    return ["LM_MAX_LEDS=%d" % total, "LM_MAX_LEDS_PER_CHANNEL=%d" % per_channel]
+# The largest effect (.fxb) a player holds per deck: ffi.rs FX_MAX_BYTES (each of the
+# two decks keeps a static buffer of it) and main.cpp's netstack upload stage
+# (kRxCap). The C6 keeps 4 KiB: the buffers come out of the heap its TLS sessions
+# need. The P4 has megabytes of PSRAM, so it takes 16 KiB.
+FX_MAX_BYTES = 4 * 1024
+P4_FX_MAX_BYTES = 16 * 1024
 
-def _env(total, per_channel):
-    return {"LM_MAX_LEDS": "%d" % total, "LM_MAX_LEDS_PER_CHANNEL": "%d" % per_channel}
+def _defines(total, per_channel, fx = FX_MAX_BYTES):
+    return ["LM_MAX_LEDS=%d" % total, "LM_MAX_LEDS_PER_CHANNEL=%d" % per_channel, "LM_FX_MAX_BYTES=%d" % fx]
+
+def _env(total, per_channel, fx = FX_MAX_BYTES):
+    return {"LM_MAX_LEDS": "%d" % total, "LM_MAX_LEDS_PER_CHANNEL": "%d" % per_channel, "LM_FX_MAX_BYTES": "%d" % fx}
 
 def led_cap_defines():
     """`local_defines` for the C/C++ side (per target chip)."""
     return select({
         "@embedded//platforms:is_esp32c3": _defines(C3_MAX_LEDS, C3_MAX_LEDS_PER_CHANNEL),
+        "@embedded//platforms:is_esp32p4": _defines(MAX_LEDS, MAX_LEDS_PER_CHANNEL, P4_FX_MAX_BYTES),
         "//conditions:default": _defines(MAX_LEDS, MAX_LEDS_PER_CHANNEL),
     })
 
@@ -52,5 +60,6 @@ def led_cap_rustc_env():
     """`rustc_env` for ffi.rs (per target chip; the host build takes the C6's)."""
     return select({
         "@embedded//platforms:is_esp32c3": _env(C3_MAX_LEDS, C3_MAX_LEDS_PER_CHANNEL),
+        "@embedded//platforms:is_esp32p4": _env(MAX_LEDS, MAX_LEDS_PER_CHANNEL, P4_FX_MAX_BYTES),
         "//conditions:default": _env(MAX_LEDS, MAX_LEDS_PER_CHANNEL),
     })
