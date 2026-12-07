@@ -46,6 +46,9 @@
  *   bridge-<variant> — a scripted Splanc bridge for "Set up a bridge" (#698,
  *                #/bridge/setup): fresh, moved, browser, slow, joining, wrongpw,
  *                unreachable, relayblocked, notbridge, handoff (demo/bridgeSetupDemo.ts).
+ *   bridgelive — Live via bridge (#/bridge, paired: seed splanc.bridge.v1) against a
+ *                scripted bridge: fixtures connected / seen / unreachable / unknown,
+ *                sends to the unreachable ones fail (demo/bridgeLiveDemo.ts).
  *   nousb      — no Web Serial / WebUSB (an iPhone-like browser), so "Flash a
  *                new device" shows the plug-into-a-laptop pictogram.
  *   play / play-revert / play-nomap / play-off — Halloween play mode: a
@@ -65,6 +68,7 @@ import { BRIDGE_FIRMWARE } from "../net/mesh";
 import { decodeMappingBundle, encodeMappingBundle } from "../net/proto";
 import { mapStore } from "../store/mapStore";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
+import { setupBridgeLiveDemo } from "./bridgeLiveDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
 type CaptureCanvas = HTMLCanvasElement & { captureStream(fps?: number): MediaStream };
@@ -94,6 +98,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("stale")) void setupStale();
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
+  if (scenarios.has("bridgelive")) setupBridgeLiveDemo();
   const bridge = [...scenarios].find((s) => s.startsWith("bridge-"));
   if (bridge) setupBridgeSetupDemo(bridge.slice("bridge-".length));
   const play = [...scenarios].find((s) => s === "play" || s.startsWith("play-"));
