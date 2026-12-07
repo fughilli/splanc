@@ -18,8 +18,8 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4022,
-    "gaps": 57
+    "test_cases": 4020,
+    "gaps": 59
   },
   "levels": [
     {
@@ -7771,14 +7771,20 @@
     },
     {
       "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:fx_bench_jit_netstack",
+      "message": "//pi/hitl/harness:fx_bench_jit_netstack pi/hitl/harness/fx_bench_jit_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:fx_bench_netstack",
       "message": "//pi/hitl/harness:fx_bench_netstack pi/hitl/harness/fx_bench_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:heavy_effect_reachability",
-      "message": "//pi/hitl/harness:heavy_effect_reachability pi/hitl/harness/heavy_effect_reachability error and traces to no requirement",
+      "entity": "//pi/hitl/harness:improv_fresh_join",
+      "message": "//pi/hitl/harness:improv_fresh_join pi/hitl/harness/improv_fresh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {
@@ -7795,12 +7801,6 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:netstack_examples",
-      "message": "//pi/hitl/harness:netstack_examples pi/hitl/harness/netstack_examples error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:no_reboot_no_park",
       "message": "//pi/hitl/harness:no_reboot_no_park pi/hitl/harness/no_reboot_no_park error and traces to no requirement",
       "route": "autonomous"
@@ -7813,14 +7813,32 @@
     },
     {
       "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:preconnect_netstack",
+      "message": "//pi/hitl/harness:preconnect_netstack pi/hitl/harness/preconnect_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:rejoin_loop",
       "message": "//pi/hitl/harness:rejoin_loop pi/hitl/harness/rejoin_loop error and traces to no requirement",
       "route": "autonomous"
     },
     {
       "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:stable_identity",
+      "message": "//pi/hitl/harness:stable_identity pi/hitl/harness/stable_identity error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:tls_churn_netstack",
       "message": "//pi/hitl/harness:tls_churn_netstack pi/hitl/harness/tls_churn_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:upgrade_keeps_wifi",
+      "message": "//pi/hitl/harness:upgrade_keeps_wifi pi/hitl/harness/upgrade_keeps_wifi error and traces to no requirement",
       "route": "autonomous"
     },
     {
@@ -7833,12 +7851,6 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:video_stream_netstack",
       "message": "//pi/hitl/harness:video_stream_netstack pi/hitl/harness/video_stream_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/phone:ios_journeys",
-      "message": "//pi/hitl/phone:ios_journeys pi/hitl/phone/ios_journeys error and traces to no requirement",
       "route": "autonomous"
     },
     {
