@@ -665,6 +665,9 @@ impl<const N: usize> Default for Mailbox<N> {
 }
 
 impl<const N: usize> Mailbox<N> {
+    /// Entries (4 values each; a mat4 takes 4).
+    pub const CAPACITY: usize = N;
+
     pub const fn new() -> Self {
         Mailbox { entries: [EMPTY_ENTRY; N], coalesced: 0, dropped: 0 }
     }

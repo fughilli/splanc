@@ -5645,6 +5645,20 @@ void loop() {
                  stk_free("loopTask"), stk_free("render"), stk_free("xmit"), stk_free("logdrain"),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    // The OSC mailbox since boot (once OSC has arrived): whether a host's uniform
+    // stream fits in one frame's mailbox. dropped > 0 means whole messages (a mat4
+    // is 4 entries) were lost because the mailbox filled between two frames.
+    {
+      uint32_t o[7];
+      taskENTER_CRITICAL(&g_osc_mux);
+      const bool bound = lm_osc_stats(o);
+      taskEXIT_CRITICAL(&g_osc_mux);
+      if (bound) {
+        Log().printf("[osc] rx=%u posted=%u coalesced=%u dropped=%u drains=%u fill_max=%u/%u\n",
+                     (unsigned)o[0], (unsigned)o[1], (unsigned)o[2], (unsigned)o[3], (unsigned)o[4],
+                     (unsigned)o[5], (unsigned)o[6]);
+      }
+    }
 #endif
 #if defined(LM_SENSORS)
     sensor_log_status();
