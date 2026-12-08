@@ -1091,6 +1091,20 @@ export class DeviceSession {
     }
   }
 
+  /**
+   * Keep a Show-Mode-locked lamp's one Wi-Fi session busy (the bridge, every
+   * {@link LOCK_KEEPALIVE_MS} of silence). The firmware hands a session that sent no
+   * client message for 15 s to a newcomer, and a time_sync_ping heartbeat doesn't count
+   * (firmware session_takeover.h counts_as_activity), so a quiet show lamp would be
+   * taken by the next phone. A get_status is a real, idempotent request that every
+   * firmware answers and that counts as activity. Bounded: a lost answer never
+   * blocks the session's queue.
+   */
+  async keepBusy(timeoutMs = 3000): Promise<void> {
+    const c = this.client as unknown as { request(m: unknown, t: string, ms?: number): Promise<unknown> };
+    await this.run(() => c.request({ type: "get_status" }, "status", timeoutMs));
+  }
+
   async getPower(): Promise<Record<string, unknown>> {
     this.requirePower();
     return powerView(await this.run(() => this.client.getPower()));
@@ -2609,6 +2623,9 @@ export const SCHEDULE_IN_PROTO = ClientMessageSchema.fields.some((f) => f.name =
  * bridge that dies mid-show lets the lamp's rules resume within SCHEDULE_HOLD_S. */
 export const SCHEDULE_HOLD_S = 120;
 export const SCHEDULE_RENEW_MS = 45_000;
+/** A locked lamp gets a get_status after this much silence (DeviceSession.keepBusy):
+ * well under the firmware's 15 s idle takeover, with room for the bridge's 2 s poll. */
+export const LOCK_KEEPALIVE_MS = 10_000;
 
 interface DriverStateReply {
   running?: boolean;

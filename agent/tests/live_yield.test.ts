@@ -7,7 +7,9 @@
  * - a player the app isn't controlling is released after the hub's idle period, even
  *   with an app attached, and nothing re-dials it;
  * - the next control for it reopens the session on demand and is applied;
- * - a Show Mode lock is an explicit claim: a locked player's session is kept.
+ * - a Show Mode lock is an explicit claim: a locked player's session is kept, and kept
+ *   BUSY on the lamp with a real request (get_status), since the firmware hands a session
+ *   with no client message for 15 s to a newcomer and heartbeat pings don't count.
  */
 
 import assert from "node:assert/strict";
@@ -53,7 +55,7 @@ async function until(cond: () => boolean, what: string, ms = 8000): Promise<void
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-async function setup(): Promise<{ hub: Hub; mux: LiveMux; a: FakePlayer; b: FakePlayer; sent: Record<string, unknown>[]; send: (m: unknown) => Promise<void> }> {
+async function setup(muxOpts: { lockKeepaliveMs?: number } = {}): Promise<{ hub: Hub; mux: LiveMux; a: FakePlayer; b: FakePlayer; sent: Record<string, unknown>[]; send: (m: unknown) => Promise<void> }> {
   const a = new FakePlayer({ name: "Coil", mac: "8C:FD:49:10:3A:01" });
   const b = new FakePlayer({ name: "Kish", mac: "8C:FD:49:10:3A:02", identity: 2 });
   for (const p of [a, b]) {
@@ -75,7 +77,7 @@ async function setup(): Promise<{ hub: Hub; mux: LiveMux; a: FakePlayer; b: Fake
   // Both sessions open, as after the app's first player list / deploy.
   const r = await hub.each("all", (s) => s.device());
   assert.ok(r.every((x) => x.ok), JSON.stringify(r));
-  const mux = new LiveMux({ hub, bridgeId: () => "bridge-test", pollMs: 50, useWindowMs: IDLE_MS });
+  const mux = new LiveMux({ hub, bridgeId: () => "bridge-test", pollMs: 50, useWindowMs: IDLE_MS, ...muxOpts });
   cleanup.push(() => mux.close());
   const sent: Record<string, unknown>[] = [];
   const conn: LiveConn = {
@@ -106,7 +108,8 @@ test("an attached app keeps only the lamp it drives; the idle one is released an
   const sa = hub.openSession(idOf(a))!;
   const sb = hub.openSession(idOf(b))!;
   assert.equal(sa.released, null, "the lamp being driven keeps its session");
-  assert.equal(sb.released, "idle", "the lamp the app isn't using is released");
+  // The hub scans for idle sessions every IDLE_MS: released within two scans.
+  await until(() => sb.released === "idle", "the lamp the app isn't using released");
   await until(() => b.openSessions === 0, "B's socket closed");
   // Nothing re-dials it while the app stays attached.
   const conns = b.connections.length;
@@ -122,8 +125,7 @@ test("an attached app keeps only the lamp it drives; the idle one is released an
 
 test("a control for a released lamp reopens its session on demand and is applied", async () => {
   const { hub, b, sent, send } = await setup();
-  await sleep(IDLE_MS * 2);
-  assert.equal(hub.openSession(idOf(b))!.released, "idle");
+  await until(() => hub.openSession(idOf(b))!.released === "idle", "B released");
   await send({ t: "c", to: [idOf(b)], bri: 0.37 });
   await until(() => Math.abs(b.brightness - 0.37) < 1e-3, "B got the control");
   assert.equal(hub.openSession(idOf(b))!.released, null);
@@ -136,8 +138,39 @@ test("a Show Mode lock keeps the locked lamp's session; unlocked ones still yiel
   await send({ t: "q", id: 7, op: "lock", to: [idOf(a)], on: true });
   const r = sent.find((m) => m["t"] === "r" && m["id"] === 7) as { ok: boolean } | undefined;
   assert.equal(r?.ok, true, JSON.stringify(r));
-  await sleep(IDLE_MS * 3);
+  await until(() => hub.openSession(idOf(b))!.released === "idle", "not locked: released");
+  await sleep(IDLE_MS * 2);
   assert.equal(hub.openSession(idOf(a))!.released, null, "locked: kept");
   assert.equal(a.openSessions, 1);
-  assert.equal(hub.openSession(idOf(b))!.released, "idle", "not locked: released");
+});
+
+test("a quiet locked lamp is kept busy with real messages (get_status), never only pings", async () => {
+  const KEEP_MS = 300; // stands in for 10 s against the firmware's 15 s idle takeover
+  const { a, b, sent, send } = await setup({ lockKeepaliveMs: KEEP_MS });
+  await send({ t: "q", id: 9, op: "lock", to: [idOf(a)], on: true });
+  assert.equal((sent.find((m) => m["t"] === "r" && m["id"] === 9) as { ok?: boolean } | undefined)?.ok, true);
+  // The app goes quiet. What the lamp's idle clock sees: every client message except a
+  // time_sync_ping (firmware session_takeover.h counts_as_activity).
+  const t0 = performance.now();
+  const startA = a.received.length;
+  const startB = b.received.length;
+  const at: number[] = [];
+  const orig = a.received.push.bind(a.received);
+  a.received.push = (...ms) => {
+    for (const m of ms) if (m.type !== "time_sync_ping") at.push(performance.now());
+    return orig(...ms);
+  };
+  await sleep(KEEP_MS * 8);
+  const quiet = [t0, ...at, performance.now()];
+  const maxGap = Math.max(...quiet.slice(1).map((t, i) => t - quiet[i]!));
+  const statuses = a.received.slice(startA).filter((m) => m.type === "get_status").length;
+  assert.ok(statuses >= 4, `get_status sent ${statuses} times`);
+  assert.ok(maxGap < KEEP_MS * 2, `longest gap without activity: ${Math.round(maxGap)} ms`);
+  assert.equal(b.received.slice(startB).filter((m) => m.type === "get_status").length, 0, "an unlocked lamp isn't kept busy");
+  // Unlocked: the keep-busy stops.
+  await send({ t: "q", id: 10, op: "lock", to: [idOf(a)], on: false });
+  await sleep(KEEP_MS);
+  const after = a.received.filter((m) => m.type === "get_status").length;
+  await sleep(KEEP_MS * 4);
+  assert.equal(a.received.filter((m) => m.type === "get_status").length, after, "no keep-busy after the lock ends");
 });

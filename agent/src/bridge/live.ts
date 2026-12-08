@@ -22,7 +22,10 @@
  *   controls and queries are activity, the hub releases it after its idle period
  *   (hub.ts IDLE_RELEASE_MS), and the next control reopens it (one TLS handshake).
  *   A Show Mode lock is an explicit claim, so a locked player's session is kept
- *   (DeviceSession.keepReason). Nothing re-dials a player the app isn't using.
+ *   (DeviceSession.keepReason) AND kept busy on the lamp: a quiet locked session gets a
+ *   get_status every LOCK_KEEPALIVE_MS (10 s), because the firmware hands a session
+ *   with no client message for 15 s to a newcomer and heartbeat pings don't count.
+ *   Nothing re-dials a player the app isn't using.
  */
 
 import {
@@ -44,7 +47,7 @@ import { profileForMap } from "../../../web/src/capture/captureProfile";
 import { encodeClient, type UniformValueFlat } from "../../../web/src/net/proto";
 import { IDLE_RELEASE_MS, type Hub, type PlayerResult } from "../hub";
 import type { PlayerRecord } from "../registry";
-import { ToolError, type DeviceSession } from "../session";
+import { LOCK_KEEPALIVE_MS, ToolError, type DeviceSession } from "../session";
 import { currentByName, describe, parseManifest, resolve, type ManifestUniform } from "../uniforms";
 import { fromHex, toHex } from "../../../web/src/net/meshKeys";
 import type { BridgeMesh } from "./mesh";
@@ -85,6 +88,9 @@ export interface LiveMuxOptions {
   /** Re-dial a player whose session has been down this long (default 20 s), if an app is
    * using it. */
   reopenAfterMs?: number;
+  /** A locked player's session gets a real request (get_status) after this much
+   * silence, so the firmware never sees it idle (default LOCK_KEEPALIVE_MS, 10 s). */
+  lockKeepaliveMs?: number;
   /** A player counts as in use this long after an app's last control or query for it
    * (default: the hub's idle release, IDLE_RELEASE_MS). */
   useWindowMs?: number;
@@ -437,6 +443,7 @@ export class LiveMux {
     const t = Date.now();
     for (const [pid, l] of [...this.locks]) if (l.until !== undefined && l.until <= t) this.unlock(pid);
     this.syncLocks();
+    this.keepLocksBusy();
     // No blanket hold on the players' sessions while an app is attached (see the header:
     // yielding). Only a player the app is using is re-dialed when its session drops.
     if (this.conns.size > 0) {
@@ -472,6 +479,23 @@ export class LiveMux {
       }
     }
     for (const cs of this.conns.values()) this.pushPlayers(cs);
+  }
+
+  /** Show Mode locks keep their lamps' sessions busy on the firmware (see the header):
+   * a locked session silent for lockKeepaliveMs gets one get_status (one at a time). */
+  private readonly keepingBusy = new Set<DeviceSession>();
+  private keepLocksBusy(): void {
+    const every = this.opts.lockKeepaliveMs ?? LOCK_KEEPALIVE_MS;
+    for (const pid of this.locks.keys()) {
+      const s = this.hub.openSession(pid);
+      if (!s || s.released || !s.client.isConnected || this.keepingBusy.has(s)) continue;
+      if (s.idleMs < every) continue;
+      this.keepingBusy.add(s);
+      void s
+        .keepBusy()
+        .catch((e: Error) => this.log(`live: keeping ${pid}'s locked session busy failed: ${e.message}`))
+        .finally(() => this.keepingBusy.delete(s));
+    }
   }
 
   /** Is an app using this player: a Show Mode lock on it, or a control or query for it

@@ -621,6 +621,8 @@ export class FakePlayer {
         }
         return this.reply(ws, this.clockState("CLOCK_SET_RESULT_ACCEPTED"));
       }
+      case "get_status":
+        return this.reply(ws, { type: "status" });
       case "get_clock":
         return this.reply(ws, {
           ...this.clockState("CLOCK_SET_RESULT_NONE"),
