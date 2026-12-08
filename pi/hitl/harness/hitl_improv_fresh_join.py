@@ -142,9 +142,7 @@ def run(args) -> int:
         if not creds:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
-        res.ssh("mkdir -p /tmp/ifj")
-        res.scp_to([args.bundle], "/tmp/ifj/")
-        remote = f"/tmp/ifj/{os.path.basename(args.bundle)}"
+        remote = res.put(args.bundle)
 
         _log("[setup] flash --erase-fs (clean board)")
         proc = res.ssh_serialized(

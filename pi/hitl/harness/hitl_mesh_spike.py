@@ -87,7 +87,7 @@ class Dut:
 
     def start(self, seconds: float) -> None:
         since = self.mark()  # a restarted bridge must not match the last one's banner
-        cmd = f"python3 -u /tmp/mesh_serial_bridge.py --seconds {seconds:.0f}"
+        cmd = f"python3 -u {self.res.tmp}/mesh_serial_bridge.py --seconds {seconds:.0f}"
         argv = self.res._ssh_base() + [
             f"{self.res.user}@{self.res.host}",
             "sh",
@@ -275,9 +275,9 @@ class Bench:
 
 
 def _flash(res: Reservation, bundle: str, label: str) -> str:
-    res.scp_to([bundle], "/tmp/")
+    res.scp_to([bundle])
     p = res.ssh_serialized(
-        f"hitl-flash /tmp/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 12",
+        f"hitl-flash {res.tmp}/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 12",
         capture=True,
         timeout=240,
     )
@@ -288,7 +288,7 @@ def _flash(res: Reservation, bundle: str, label: str) -> str:
 
 
 def _ble_hold(res: Reservation, address: str, seconds: float, out: list) -> None:
-    cmd = f"cd /tmp && python3 -u mesh_ble_hold.py --address {address} --seconds {seconds:.0f}"
+    cmd = f"cd {res.tmp} && python3 -u mesh_ble_hold.py --address {address} --seconds {seconds:.0f}"
     p = res.ssh(cmd, capture=True, timeout=seconds + 120)
     out.append(((p.stdout or "") + (p.stderr or "")).strip())
 
@@ -354,7 +354,7 @@ def run(args: argparse.Namespace) -> int:
             d.ble_mac = m.group(1).lower() if m else ""
             with open(os.path.join(args.out, f"flash-{d.label}.log"), "w") as f:
                 f.write(boot[d.label])
-            d.res.scp_to(shipped, "/tmp/")
+            d.res.scp_to(shipped)
             d.start(args.bridge_seconds)
         # Desk #67: a dev-only site key per run (never logged), the M2 envelope on.
         site_key = secrets.token_hex(16)

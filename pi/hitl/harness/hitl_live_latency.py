@@ -523,7 +523,7 @@ def run_lan(r, host: str, port: int, args, fxb: bytes) -> dict[str, Any]:
     probe = _rlocation("_main/pi/hitl/harness/ctrl_budget_probe.py") or os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "ctrl_budget_probe.py"
     )
-    r.scp_to([probe], "/tmp/")
+    r.scp_to([probe])
     time.sleep(1.5)  # the single-slot server re-listens after the setup socket
     min_iv = max(8.0, min(100.0, 1000.0 / st["fps"])) if st["fps"] else 40.0
     runs = [("live", "wss", args.minutes * 60.0)]
@@ -533,7 +533,7 @@ def run_lan(r, host: str, port: int, args, fxb: bytes) -> dict[str, Any]:
     out_dir = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
     for label, transport, secs in runs:
         cmd = (
-            f"python3 /tmp/ctrl_budget_probe.py --host {host} --gate --transport {transport} "
+            f"python3 {r.tmp}/ctrl_budget_probe.py --host {host} --gate --transport {transport} "
             f"--windows 1 --window-s {secs:g} --controls {args.controls} --hz {args.hz:g} "
             f"--probe-ms {args.probe_s * 1000:g} --probe-timeout-s {args.probe_timeout:g} "
             f"--inflight 0 --ack-timeout-ms 0 --min-interval-ms {min_iv:.1f}"
@@ -617,9 +617,9 @@ def run_on_hardware(args) -> int:
             _log("[live] the rig serves no AP — SKIP")
             return 0
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )

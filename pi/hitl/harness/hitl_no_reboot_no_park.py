@@ -162,9 +162,7 @@ def run(args) -> int:
         if not creds:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
-        res.ssh("mkdir -p /tmp/nrnp")
-        res.scp_to([args.bundle], "/tmp/nrnp/")
-        remote = f"/tmp/nrnp/{os.path.basename(args.bundle)}"
+        remote = res.put(args.bundle)
         _log("[1/4] flash --erase-fs + wired PROV onto the rig AP")
         proc = res.ssh_serialized(
             f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds 10",

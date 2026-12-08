@@ -185,9 +185,9 @@ def run(args) -> int:
         ssid, password = res.wifi() or (None, None)
         if not ssid:
             raise SystemExit("rig serves no AP")
-        res.scp_to([args.bundle], "/tmp/")
+        res.scp_to([args.bundle])
         proc = res.ssh_serialized(
-            f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 10",
+            f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 10",
             capture=True,
             timeout=320,
         )

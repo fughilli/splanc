@@ -249,7 +249,7 @@ def run(args: argparse.Namespace) -> int:
                 raise SystemExit(f"[mesh_effect] {d.label}: app never came up")
             mm = _BLE_MAC_RE.search(boot[d.label])
             d.ble_mac = mm.group(1).lower() if mm else ""
-            d.res.scp_to(shipped, "/tmp/")
+            d.res.scp_to(shipped)
             d.proc = None
             d.start(args.bridge_seconds)
 
@@ -415,7 +415,7 @@ def run(args: argparse.Namespace) -> int:
             marks = {d.label: d.mark() for d in duts}
             b64 = ",".join(base64.b64encode(f).decode() for f in frames)
             cmd = (
-                f"cd /tmp && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
+                f"cd {a.res.tmp} && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
                 f"--gap-ms 700 --tail-s 8 --frames-b64 {b64}"
             )
             pr = await asyncio.to_thread(a.res.ssh, cmd, capture=True, timeout=240)
