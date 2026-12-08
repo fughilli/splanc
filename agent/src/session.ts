@@ -21,7 +21,7 @@
  */
 
 import { ClientMessageSchema, SetUniformsSchema } from "../../web/src/gen/ledmapper_pb";
-import { applyAt, LedMapperClient, ServerErrorReply, type SocketFactory } from "../../web/src/net/client";
+import { applyAt, LedMapperClient, RequestTimeoutError, ServerErrorReply, type SocketFactory } from "../../web/src/net/client";
 import type { ClientMessage } from "@ledmapper/protocol";
 import {
   encodeClient,
@@ -207,6 +207,11 @@ export interface CueResult {
   from: number;
   to: number;
 }
+
+/** How long the set_uniforms tool waits for the player's answer, per attempt (ms). A C6
+ * answers in tens of ms; a reply can be lost (dropped on a full send window), so one
+ * resend follows. */
+export const UNIFORMS_CONFIRM_MS = 2000;
 
 export class ToolError extends Error {
   constructor(message: string) {
@@ -1521,13 +1526,45 @@ export class DeviceSession {
   }
 
   /** Resolve + send uniform values. `commit` persists them (when supported). */
+  /** The set_uniforms tool: resolves once the player acknowledged the values (Dec 5 show
+   * postmortem, fix 4). The device answers every set_uniforms (a playback_state for one
+   * without a live-channel seq); a missing answer is retried once (setting the same
+   * values twice is harmless), then reported: the values may not have applied. */
   async setUniforms(values: Record<string, UniformInput>, commit = false, at?: Scheduled): Promise<UniformValueFlat[]> {
     this.assertUnlocked();
     const a = await this.activeEffect();
     if (!a.effectId) throw new ToolError("no effect is loaded; deploy one first");
     const wire = resolve(a.uniforms, values);
-    await this.run(async () => this.sendUniforms(wire, commit, this.liveDeck(), this.applyAtMs(at)));
+    await this.run(async () => this.sendUniformsConfirmed(wire, commit, this.liveDeck(), this.applyAtMs(at)));
     return wire;
+  }
+
+  /** How long the set_uniforms tool waits for the player's answer, per attempt (ms). */
+  confirmTimeoutMs = UNIFORMS_CONFIRM_MS;
+
+  private async sendUniformsConfirmed(values: UniformValueFlat[], commit: boolean, deck: Deck, applyAtMs?: number): Promise<void> {
+    const msg = this.uniformsMessage(values, commit, deck, applyAtMs);
+    const c = this.client as unknown as { request(m: unknown, t: string, ms?: number): Promise<unknown> };
+    let last: Error | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!this.client.isConnected) throw new ToolError("the player connection is down");
+      try {
+        await c.request(msg, "playback_state", this.confirmTimeoutMs);
+        this.client.live.noteValues(values, deck);
+        this.noteSent(values, deck);
+        return;
+      } catch (e) {
+        last = e as Error;
+        if (!(e instanceof RequestTimeoutError)) break;
+      }
+    }
+    if (last instanceof RequestTimeoutError) {
+      throw new ToolError(
+        `sent, but the player didn't acknowledge the values (2 tries, ${this.confirmTimeoutMs / 1000} s each): ` +
+          `they may not have applied`,
+      );
+    }
+    throw new ToolError(`the values weren't confirmed: ${last?.message ?? "unknown error"}`);
   }
 
   /** Live uniform push (the live mux, ramps; slider drags) on `deck` (default:
@@ -1556,6 +1593,15 @@ export class DeviceSession {
   }
 
   /** `deck` default: the live deck. Deck B is never persisted (commit ignored). */
+  /** A set_uniforms message (no live-channel seq: the device answers with playback_state). */
+  private uniformsMessage(values: UniformValueFlat[], commit: boolean, deck: Deck, applyAtMs?: number): Record<string, unknown> {
+    const msg: Record<string, unknown> = { type: "set_uniforms", values };
+    if (this.has("uniform_commit") && COMMIT_IN_PROTO) msg["commit"] = commit;
+    if (deck !== 0) msg["deck"] = deck;
+    Object.assign(msg, applyAt(applyAtMs));
+    return msg;
+  }
+
   private sendUniforms(values: UniformValueFlat[], commit: boolean, deck: Deck = this.liveDeck(), applyAtMs?: number): void {
     // `commit` is a newer SetUniforms field (device-side spec work). Only send it
     // when the firmware says it understands it; older firmware commits on its
@@ -1563,10 +1609,7 @@ export class DeviceSession {
     // Both halves must agree: the firmware advertises it AND this bundle's proto
     // has the field (fromJson would reject an unknown one). TODO(uniform_commit):
     // true once the device PR's proto change is regenerated into web/src/gen.
-    const msg: Record<string, unknown> = { type: "set_uniforms", values };
-    if (this.has("uniform_commit") && COMMIT_IN_PROTO) msg["commit"] = commit;
-    if (deck !== 0) msg["deck"] = deck;
-    Object.assign(msg, applyAt(applyAtMs));
+    const msg = this.uniformsMessage(values, commit, deck, applyAtMs);
     const ok = (this.client as unknown as { send(m: unknown): boolean }).send(msg);
     if (!ok) throw new ToolError("the player connection is down");
     this.client.live.noteValues(values, deck);
