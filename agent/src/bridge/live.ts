@@ -15,6 +15,14 @@
  *   lock; then every other writer (other live clients AND MCP agents, via
  *   DeviceSession.liveLock) is refused with the holder's name. A lock survives
  *   its holder's disconnect for `lockGraceMs` (a phone switching networks).
+ * - Yielding (Dec 5 show postmortem, fix 3): an attached app does NOT keep every
+ *   player's session open. A C6 lamp serves one Wi-Fi client, and a bridge that held
+ *   every lamp for as long as any app was attached left the lamps the app wasn't
+ *   using busy for everyone else. A player's session is kept only while it is used:
+ *   controls and queries are activity, the hub releases it after its idle period
+ *   (hub.ts IDLE_RELEASE_MS), and the next control reopens it (one TLS handshake).
+ *   A Show Mode lock is an explicit claim, so a locked player's session is kept
+ *   (DeviceSession.keepReason). Nothing re-dials a player the app isn't using.
  */
 
 import {
@@ -34,7 +42,7 @@ import {
 } from "../../../web/src/net/liveProtocol";
 import { profileForMap } from "../../../web/src/capture/captureProfile";
 import { encodeClient, type UniformValueFlat } from "../../../web/src/net/proto";
-import type { Hub, PlayerResult } from "../hub";
+import { IDLE_RELEASE_MS, type Hub, type PlayerResult } from "../hub";
 import type { PlayerRecord } from "../registry";
 import { ToolError, type DeviceSession } from "../session";
 import { currentByName, describe, parseManifest, resolve, type ManifestUniform } from "../uniforms";
@@ -74,8 +82,12 @@ export interface LiveMuxOptions {
   pollMs?: number;
   /** A lock outlives its holder's disconnect this long (default 30 s). */
   lockGraceMs?: number;
-  /** Re-dial a player whose session has been down this long (default 20 s). */
+  /** Re-dial a player whose session has been down this long (default 20 s), if an app is
+   * using it. */
   reopenAfterMs?: number;
+  /** A player counts as in use this long after an app's last control or query for it
+   * (default: the hub's idle release, IDLE_RELEASE_MS). */
+  useWindowMs?: number;
   /** The bridge's own mesh membership (pimesh; bridge/mesh.ts): the `mesh` query and the
    * welcome's `mesh`. */
   mesh?: BridgeMesh;
@@ -160,6 +172,8 @@ export class LiveMux {
   /** Sessions whose fps_state we forward (re-subscribed when a session is re-dialed). */
   private readonly fpsWatched = new WeakSet<DeviceSession>();
   private readonly reopening = new Set<string>();
+  /** When an app last controlled or queried each player (Date.now()): see inUse. */
+  private readonly usedAt = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private reachCheckedAt = -Infinity;
 
@@ -356,7 +370,9 @@ export class LiveMux {
       const room = this.hub.roomOf(p.id);
       if (s) this.watchFps(s, p);
       const st = s?.fpsState;
-      const connected = this.hub.isConnected(p.id);
+      // An idle-released session is still this player's, reopened by the next control: the
+      // app shows it as connected (the bridge only stopped holding its one Wi-Fi slot).
+      const connected = this.hub.isConnected(p.id) || s?.released === "idle";
       const reach = playerReach(p, connected, now);
       const fps = s && (st || s.renderFps > 0)
         ? {
@@ -421,15 +437,19 @@ export class LiveMux {
     const t = Date.now();
     for (const [pid, l] of [...this.locks]) if (l.until !== undefined && l.until <= t) this.unlock(pid);
     this.syncLocks();
-    // While an app is attached, keep its players' Wi-Fi sessions (hub idle release, #444);
-    // let them go once the last app leaves.
-    this.syncHolds();
+    // No blanket hold on the players' sessions while an app is attached (see the header:
+    // yielding). Only a player the app is using is re-dialed when its session drops.
     if (this.conns.size > 0) {
       for (const p of this.hub.registry.list()) {
         const s = this.hub.openSession(p.id);
         // Released on purpose (idle, or another client took it over): reopened by the next
         // call, never re-dialed here — that would take the player back from its new client.
         if (s?.released) continue;
+        // Not in use (no recent control, no lock): let it go. Its next control reopens it.
+        if (!this.inUse(p.id, t)) {
+          this.downSince.delete(p.id);
+          continue;
+        }
         if (s?.client.isConnected) {
           this.downSince.delete(p.id);
           continue;
@@ -454,25 +474,23 @@ export class LiveMux {
     for (const cs of this.conns.values()) this.pushPlayers(cs);
   }
 
-  /** Live-control holds on the sessions (see poll): one per session while any app is attached. */
-  private readonly sessionHolds = new Map<DeviceSession, () => void>();
-  private syncHolds(): void {
-    const want = new Set<DeviceSession>();
-    if (this.conns.size > 0) {
-      for (const p of this.hub.registry.list()) {
-        const s = this.hub.openSession(p.id);
-        if (s && !s.released) want.add(s);
-      }
-    }
-    for (const [s, off] of [...this.sessionHolds]) {
-      if (!want.has(s)) {
-        off();
-        this.sessionHolds.delete(s);
-      }
-    }
-    for (const s of want) {
-      if (!this.sessionHolds.has(s)) this.sessionHolds.set(s, s.hold("an attached live app"));
-    }
+  /** Is an app using this player: a Show Mode lock on it, or a control or query for it
+   * within the hub's idle-release period? Only those are re-dialed when their session
+   * drops; the rest are left to whoever else wants the lamp. */
+  private inUse(pid: string, now = Date.now()): boolean {
+    if (this.locks.has(pid)) return true;
+    const at = this.usedAt.get(pid);
+    return at !== undefined && now - at < this.useWindowMs();
+  }
+
+  private useWindowMs(): number {
+    return this.opts.useWindowMs ?? IDLE_RELEASE_MS;
+  }
+
+  /** An app sent a control or query for these players just now. */
+  private noteUse(ids: Iterable<string>): void {
+    const t = Date.now();
+    for (const id of ids) this.usedAt.set(id, t);
   }
 
   private pushPlayers(cs: ConnState, force = false): void {
@@ -529,6 +547,7 @@ export class LiveMux {
       return;
     }
     this.stats.controls++;
+    this.noteUse(targets.map((p) => p.id));
     for (const p of targets) {
       const l = this.lockedOut(p.id, cs);
       if (l) {
@@ -579,7 +598,18 @@ export class LiveMux {
         const pend = q.pending;
         q.pending = emptyPending();
         const owner = pend.owner;
-        const s = this.hub.openSession(p.id);
+        let s = this.hub.openSession(p.id);
+        if (s?.released) {
+          // Released while the app wasn't using it (idle, or another client took it over):
+          // a control is a use, so reopen it now. The latest values wait meanwhile.
+          try {
+            s = await this.hub.session(p);
+          } catch (e) {
+            this.err(owner, "offline", `${p.name}: ${(e as Error).message}`, p);
+            q.last = Date.now();
+            continue;
+          }
+        }
         if (!s || !s.client.isConnected) {
           // The hub's specific reason when its heartbeat declared the player lost (#323).
           const rec = this.hub.registry.get(p.id);
@@ -694,6 +724,7 @@ export class LiveMux {
     mutates = true,
   ): Promise<PlayerResult<T>[]> {
     return this.hub.each(this.sel(m), async (s, p) => {
+      this.noteUse([p.id]);
       const l = mutates ? this.lockedOut(p.id, cs) : null;
       if (l) throw new ToolError(`${p.name} is locked by ${l.by} (Show Mode)`);
       return fn(s, p, this.keyFor(p.id, cs));
