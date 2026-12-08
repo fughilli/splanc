@@ -328,7 +328,8 @@
         <article role="main" id="furo-main-content">
           <section id="multi-user-control-one-mesh-model-many-gateways-claims-and-cues">
 <h1>Multi-user control: one mesh model, many gateways, claims and cues<a class="headerlink" href="#multi-user-control-one-mesh-model-many-gateways-claims-and-cues" title="Link to this heading">¶</a></h1>
-<p>Status: design (this document). Nothing here is built yet.</p>
+<p>Status: design (this document). Nothing here is built yet. The owner’s answers to the open
+decisions (2026-12-07) are folded into every section; §14 lists them.</p>
 <section id="owner-s-request">
 <h2>Owner’s request<a class="headerlink" href="#owner-s-request" title="Link to this heading">¶</a></h2>
 <blockquote>
@@ -366,7 +367,7 @@ in a 1-fixture closed mesh by default.”</p>
 <li><p><a class="reference internal" href="#testing">Testing</a></p></li>
 <li><p><a class="reference internal" href="#phased-plan">Phased plan</a></p></li>
 <li><p><a class="reference internal" href="#open-prs-fold-keep-supersede">Open PRs: fold, keep, supersede</a></p></li>
-<li><p><a class="reference internal" href="#decisions-for-the-owner">Decisions for the owner</a></p></li>
+<li><p><a class="reference internal" href="#decisions-2026-12-07">Decisions (2026-12-07)</a></p></li>
 </ol>
 </section>
 <section id="summary">
@@ -377,6 +378,11 @@ in a 1-fixture closed mesh by default.”</p>
 membership, admin key and the claim table. The radio part (<code class="docutils literal notranslate"><span class="pre">MeshStack</span></code>, ~17.7 KB of heap
 on a C6) starts only when a second member is added. So a solo fixture costs well under
 1 KB more than today.</p></li>
+<li><p><strong>Owning a fixture takes physical presence.</strong> A new or migrated fixture is unowned, and
+anyone on the LAN may control it, as today. Becoming its owner needs two things: the
+phone is in Bluetooth reach, and the fixture was just power-cycled (a window of a few
+minutes after a power-on reset). The app walks through this in a dedicated “Become the
+owner” flow (§3.3, §9.7).</p></li>
 <li><p><strong>One control path.</strong> The app and the agent send control as <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> to a gateway.
 For a solo mesh, the gateway is the fixture and the targets are just itself. The
 “direct vs whole mesh” switch, the <code class="docutils literal notranslate"><span class="pre">NO_MEMBERS</span></code> fallback and the bridge’s per-fixture
@@ -402,10 +408,14 @@ people the admin lists, persists across reboots, and ends when the admin ends it
 its current values.</p></li>
 </ul>
 </li>
+<li><p><strong>Schedules pause under any claim.</strong> While a fixture is claimed, soft or hard, its
+schedule doesn’t run. It resumes at its next scheduled change once the claim ends. The
+app shows the pause and when it ends (§6.3).</p></li>
 <li><p><strong>Cues.</strong> A cue loads an effect onto the idle deck of a set of fixtures, tagged with a
 cue id. A crossfade addressed to that cue moves only those fixtures. A timed “go” runs the
 fade inside each fixture from one show-clock instant, so all of them move on the same
-frame without a fader stream.</p></li>
+frame without a fader stream. A fixture can be in several cues: they <strong>queue</strong> on it, and
+the next one loads onto the idle deck when the current one completes (§7.2).</p></li>
 <li><p><strong>Everyone sees everything.</strong> Every fixture adds a small claim-and-deck record to its
 status: holder, kind, time left, cue, the effect on each deck, and the crossfader
 position. The app’s new <strong>Stage</strong> screen shows who controls what and what is cued. It
@@ -413,7 +423,11 @@ replaces Show Mode, “Live via bridge” and the per-fixture live screens. A si
 is just a Stage with one tile.</p></li>
 <li><p><strong>The postmortem’s slot fight goes away by construction.</strong> The bridge stops holding a
 session to every lamp. It holds one session to one gateway per mesh, or none once it
-relays over its own radio. That frees every other lamp’s slot for phones.</p></li>
+relays over its own radio. That frees every other lamp’s slot for phones. Five small
+postmortem fixes ship first, as step 0 (§12).</p></li>
+<li><p><strong>Agents may force-drop claims</strong> when the owner allows it for that bridge (a setting in
+the app’s new bridge administration screen, reflected as <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> in the bridge’s
+certificate). Lockout stays app-only (§10.3).</p></li>
 </ul>
 </section>
 <section id="what-exists-today">
@@ -538,16 +552,70 @@ IP leg #720), it stays up.</p></li>
 a random mesh id, mode closed, <strong>no admin key</strong>. This is the “unowned” state. The
 firmware creates it, so “every fixture is in a mesh” is an invariant of the device and
 does not depend on an app remembering to do it.</p></li>
-<li><p><strong>Taking ownership.</strong> The app’s “Make this phone the owner” sends <code class="docutils literal notranslate"><span class="pre">mesh_admin.provision</span></code>
-with the same mesh id and a fresh admin key, and keeps the provisioner token (D-324).
-This is the same call “Create a mesh” makes today, so no new firmware path is needed.</p></li>
 <li><p><strong>Unowned rules.</strong> With no admin key, any client on the LAN may claim and control, which
-is how fixtures behave today. Exclude-all and force-drop need an owner. See D1 and D2 for
-who owns a migrated fixture and what anonymous clients may do.</p></li>
+is how fixtures behave today (D2). Exclude-all, force-drop, “Members only” and share
+links need an owner.</p></li>
 </ul>
 </section>
+<section id="becoming-the-owner-physical-presence-d1">
+<h3>3.3 Becoming the owner: physical presence (D1)<a class="headerlink" href="#becoming-the-owner-physical-presence-d1" title="Link to this heading">¶</a></h3>
+<p>Owning a fixture lets someone lock everyone else out of it. So ownership of an unowned
+fixture is given only to someone who can show they are at the fixture: <strong>Bluetooth in
+reach plus a power-cycle window.</strong></p>
+<p><strong>Firmware state</strong> (RAM only, nothing persisted):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">owner_window_until</span></code></p></td>
+<td><p>local monotonic ms. Set to boot + 5 min <strong>only on a power-on reset</strong>: the cold branch of the reset-reason test <code class="docutils literal notranslate"><span class="pre">clock_begin()</span></code> already makes (<code class="docutils literal notranslate"><span class="pre">main.cpp</span></code>). Software resets, panics, watchdogs, OTA reboots and deep-sleep wakes don’t open it</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">owned</span></code></p></td>
+<td><p>the mesh has an admin key (derived from <code class="docutils literal notranslate"><span class="pre">mesh.bin</span></code>)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>Who may provision.</strong> On an <strong>unowned</strong> fixture, <code class="docutils literal notranslate"><span class="pre">mesh_admin.provision</span></code> (take
+ownership) and <code class="docutils literal notranslate"><span class="pre">admit</span></code> of the fixture into another mesh are accepted only if both hold:
+the request arrived on the <strong>BLE</strong> slot, and <code class="docutils literal notranslate"><span class="pre">now</span> <span class="pre">&lt;</span> <span class="pre">owner_window_until</span></code>. Otherwise the
+reply is <code class="docutils literal notranslate"><span class="pre">needs_presence{window_open:</span> <span class="pre">bool}</span></code>. Wi-Fi, the bridge and the mesh radio can
+never take ownership.</p></li>
+<li><p><strong>While the window is open</strong>, BLE keeps advertising for its whole length, and the
+advertisement and the claim status (§8.4) carry an <code class="docutils literal notranslate"><span class="pre">ownable</span></code> flag. That lets the app
+show “ready to own” fixtures without connecting.</p></li>
+<li><p><strong>The window closes</strong> when ownership is taken, when it times out, or when the fixture
+becomes owned some other way. It doesn’t matter on an owned fixture: presence never
+replaces an existing owner. Losing the owner’s phone is recovered as today: another full
+admin, or the USB console’s <code class="docutils literal notranslate"><span class="pre">mesh</span> <span class="pre">admin</span> <span class="pre">reset</span></code>, which makes the fixture unowned again.</p></li>
+<li><p><strong>Giving up ownership</strong> (“Release ownership” in the app, owner only) returns the
+fixture to an unowned solo mesh. A new owner then needs presence again.</p></li>
+<li><p><strong>Taking ownership</strong> is the same <code class="docutils literal notranslate"><span class="pre">mesh_admin.provision</span></code> call “Create a mesh” makes
+today (same mesh id, a fresh admin key, the provisioner token is kept, D-324). The new
+firmware part is only the presence gate in front of it.</p></li>
+<li><p><strong>The provisioner token doesn’t replace presence.</strong> A phone that set the fixture up
+still needs the power-cycle to own it later. It is only a hint in the app (“You set this
+fixture up”).</p></li>
+</ul>
+<p><strong>First-time setup gets presence for free.</strong> A factory-new fixture is set up over BLE
+(Improv) right after its first power-on, so its window is already open. The setup flow’s
+last step offers “Become the owner” in the same BLE session; no extra power-cycle is
+needed. A fixture with no Wi-Fi credentials keeps its window open until 5 min after Wi-Fi
+setup completes, so a slow Wi-Fi join can’t close it.</p>
+<p><strong>Open mode (#721) and unowned fixtures.</strong> An open mesh admits any fixture “not in a
+mesh”, and the joiner learns that mesh’s admin key. That would hand an unowned fixture to
+a stranger’s mesh without presence. So an unowned solo fixture listens for open adverts
+<strong>only while its power-on window is open</strong>. Plugging a new lamp in near a show still
+joins it, but a lamp that is already running never wanders off.</p>
+<p>The app flow is in §9.7.</p>
+</section>
 <section id="migration-of-existing-fixtures">
-<h3>3.3 Migration of existing fixtures<a class="headerlink" href="#migration-of-existing-fixtures" title="Link to this heading">¶</a></h3>
+<h3>3.4 Migration of existing fixtures<a class="headerlink" href="#migration-of-existing-fixtures" title="Link to this heading">¶</a></h3>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -558,7 +626,7 @@ who owns a migrated fixture and what anonymous clients may do.</p></li>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>Standalone (no mesh)</p></td>
-<td><p>Unowned solo mesh at the first boot. Ownership is taken in the app (D1)</p></td>
+<td><p>Unowned solo mesh at the first boot after the update. It behaves as today: anyone on the LAN may control it (D2). The OTA reboot is a software reset, so no ownership window opens by itself; becoming the owner is the presence flow (§3.3, §9.7)</p></td>
 <td><p>Untouched: effects, keypoints, maps, Wi-Fi credentials, schedules, kiosk config, certificates. These are per-device files, not mesh state</p></td>
 </tr>
 <tr class="row-odd"><td><p>Already in a mesh</p></td>
@@ -566,7 +634,7 @@ who owns a migrated fixture and what anonymous clients may do.</p></li>
 <td><p>Untouched</p></td>
 </tr>
 <tr class="row-even"><td><p>A dev mesh (no admin key)</p></td>
-<td><p>Stays as is; shown as “unowned”</p></td>
+<td><p>Stays as is; shown as “unowned”. Ownership needs presence, as for standalone fixtures</p></td>
 <td><p>Untouched</p></td>
 </tr>
 <tr class="row-odd"><td><p>Kiosk on</p></td>
@@ -582,6 +650,12 @@ bigger mesh the way it does today (leave with the provisioner token, then join),
 its claim and cue are dropped. The effect keeps running.</p></li>
 <li><p><strong>Merging two owned solo meshes</strong>: “Add to <mesh>” on a fixture this phone owns. A
 fixture someone else owns asks for that owner’s share link first (existing flow).</p></li>
+<li><p><strong>Adding an unowned fixture to a mesh</strong> gives it an owner, so it goes through the same
+presence step (§3.3). Several fixtures on one circuit can share one power-cycle: the
+flow lists every <code class="docutils literal notranslate"><span class="pre">ownable</span></code> fixture in reach and takes them one by one.</p></li>
+<li><p><strong>The app nudges once, never nags.</strong> After the update, a standalone fixture’s card shows
+“Nobody owns Coil · Become the owner ›” until someone owns it or the user hides the
+hint.</p></li>
 </ul>
 </section>
 </section>
@@ -602,7 +676,7 @@ fixture someone else owns asks for that owner’s share link first (existing flo
 <tbody>
 <tr class="row-even"><td><p><strong>Owner (admin)</strong></p></td>
 <td><p>the admin key, derived from the admin secret</p></td>
-<td><p>creating or taking ownership; a “Full admin” share</p></td>
+<td><p>taking ownership of an unowned fixture with the presence step (§3.3); creating a mesh from an owned fixture; a “Full admin” share</p></td>
 <td><p>all</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>Manager</strong> (today’s delegate)</p></td>
@@ -618,12 +692,12 @@ fixture someone else owns asks for that owner’s share link first (existing flo
 <tr class="row-odd"><td><p><strong>Bridge / host player</strong></p></td>
 <td><p>its own delegate key (#705)</p></td>
 <td><p>“Add bridge to mesh” (#709)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">CONTROL</span> <span class="pre">|</span> <span class="pre">MULTIPLEX</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">CONTROL</span> <span class="pre">|</span> <span class="pre">MULTIPLEX</span></code>, plus <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> when the owner turns on “Agents may force-drop claims” for that bridge (§10.3)</p></td>
 </tr>
 <tr class="row-even"><td><p><strong>Anonymous</strong></p></td>
 <td><p>none</p></td>
 <td><p>any LAN or BLE client that does not unlock; old apps; scripts</p></td>
-<td><p>read; control unclaimed fixtures if the mesh allows it (D2)</p></td>
+<td><p>read; control unclaimed fixtures unless the owner turned on “Members only” or a lockout is active (D2)</p></td>
 </tr>
 </tbody>
 </table>
@@ -657,7 +731,7 @@ the kiosk gate.</p></li>
 </tr>
 <tr class="row-even"><td><p>2</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">FORCE</span></code></p></td>
-<td><p>force-drop other principals’ claims. Never lockout: lockout is admin-only</p></td>
+<td><p>force-drop other principals’ claims. Never lockout: lockout is admin-only. On the bridge’s certificate it mirrors the bridge setting of §10.3</p></td>
 </tr>
 <tr class="row-odd"><td><p>3</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">MULTIPLEX</span></code></p></td>
@@ -707,7 +781,7 @@ name and a number.</p></li>
 </tr>
 <tr class="row-even"><td><p><strong>Anonymous on the LAN</strong></p></td>
 <td><p>none</p></td>
-<td><p>read-only, or unclaimed control when D2 allows it</p></td>
+<td><p>read-only, plus control of unclaimed fixtures unless “Members only” or a lockout is on (D2)</p></td>
 </tr>
 </tbody>
 </table>
@@ -772,14 +846,17 @@ case, now with that phone’s name instead of <code class="docutils literal notr
 <h3>5.3 Slot rules (postmortem fixes made structural)<a class="headerlink" href="#slot-rules-postmortem-fixes-made-structural" title="Link to this heading">¶</a></h3>
 <ul class="simple">
 <li><p><strong>Only control traffic is activity.</strong> Pings, <code class="docutils literal notranslate"><span class="pre">time_sync_ping</span></code>, claim renewals and status
-polls don’t reset the 15 s idle clock (postmortem fix 2).</p></li>
+polls don’t reset the 15 s idle clock (postmortem fix 2, step 0b).</p></li>
 <li><p><strong>Takeover stays, and costs nothing.</strong> Claims live in the fixtures, not in the gateway
 connection. A client that loses its slot reconnects through another gateway and keeps its
 claims within their lease. It does not re-dial the gateway it lost for 60 s, which
 prevents the ping-pong in RC2.</p></li>
 <li><p><strong>Refused means busy.</strong> <code class="docutils literal notranslate"><span class="pre">ECONNREFUSED</span></code> is reported as “busy with <name>” and is never a
-reason to sweep the LAN (postmortem fixes 1 and 5).</p></li>
-<li><p><strong>The bridge yields.</strong> It holds no per-lamp sessions (§10.1).</p></li>
+reason to sweep the LAN (postmortem fix 1, step 0a).</p></li>
+<li><p><strong>Sweeps don’t evict.</strong> Discovery skips known lamps and otherwise uses mDNS only, so a
+probe’s bare SYN never takes a lamp’s slot (postmortem fix 5, step 0e).</p></li>
+<li><p><strong>The bridge yields.</strong> Step 0c releases idle lamp sessions now; later it holds no
+per-lamp sessions at all (§10.1).</p></li>
 </ul>
 </section>
 <section id="firmware-changes-for-many-gateways">
@@ -871,7 +948,7 @@ needs neither; the cost is that multi-fixture acquires are not atomic (§6.4).</
 <section id="the-record-one-per-fixture">
 <h3>6.1 The record (one per fixture)<a class="headerlink" href="#the-record-one-per-fixture" title="Link to this heading">¶</a></h3>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Claim {                      // 40 B, RAM only
-  holder:   KeyHash  (8)     // principal; ANON for an anonymous claim (D2)
+  holder:   KeyHash  (8)     // principal; ANON for an anonymous claim
   sub:      u16              // sub-client under a MULTIPLEX principal; 0 = itself
   label:    [u8; 12]         // &quot;Stage iPad&quot;
   hard:     bool
@@ -905,7 +982,7 @@ write per acquire; the lockout is what must survive a reboot (§6.5).</p></li>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">acquire{hard,</span> <span class="pre">lease_s,</span> <span class="pre">label,</span> <span class="pre">scope}</span></code></p></td>
-<td><p>principals with <code class="docutils literal notranslate"><span class="pre">CONTROL</span></code>; ANON if D2 allows</p></td>
+<td><p>principals with <code class="docutils literal notranslate"><span class="pre">CONTROL</span></code>; ANON unless “Members only” is on</p></td>
 <td><p>granted if free, already the holder’s, or soft-held by someone else (a <strong>steal</strong>); refused if hard-held by another or locked out</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">granted</span></code> / <code class="docutils literal notranslate"><span class="pre">refused{holder,</span> <span class="pre">hard,</span> <span class="pre">left_s}</span></code></p></td>
 </tr>
@@ -914,9 +991,9 @@ write per acquire; the lockout is what must survive a reboot (§6.5).</p></li>
 <td><p>pushes the deadline out. Sent as one broadcast to “all”; members it doesn’t concern ignore it. Re-acquires if the fixture rebooted and is free</p></td>
 <td><p>—</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">release</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">release{resume_schedule?}</span></code></p></td>
 <td><p>holder</p></td>
-<td><p>clears the claim</p></td>
+<td><p>clears the claim. With <code class="docutils literal notranslate"><span class="pre">resume_schedule</span></code>, the fixture also applies its current schedule rule (§6.3)</p></td>
 <td><p>—</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">steal</span></code> (an <code class="docutils literal notranslate"><span class="pre">acquire</span></code> over a soft claim)</p></td>
@@ -925,7 +1002,7 @@ write per acquire; the lockout is what must survive a reboot (§6.5).</p></li>
 <td><p>old holder: <code class="docutils literal notranslate"><span class="pre">claim_event{lost,</span> <span class="pre">stolen_by}</span></code></p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">force_drop{fixtures,</span> <span class="pre">holder?}</span></code></p></td>
-<td><p>admin; principals with <code class="docutils literal notranslate"><span class="pre">FORCE</span></code></p></td>
+<td><p>admin; principals with <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> (a manager given it; the bridge when §10.3 allows)</p></td>
 <td><p>clears the claim, hard or soft</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">claim_event{lost,</span> <span class="pre">forced_by}</span></code></p></td>
 </tr>
@@ -969,7 +1046,7 @@ even if the event is lost.</p>
 <tbody>
 <tr class="row-even"><td><p><strong>Show control</strong></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> with activate, <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>, <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code>, <code class="docutils literal notranslate"><span class="pre">blend_keypoints</span></code>, keypoint recall, <code class="docutils literal notranslate"><span class="pre">set_brightness</span></code>, <code class="docutils literal notranslate"><span class="pre">set_power</span></code>, <code class="docutils literal notranslate"><span class="pre">set_fx_state</span></code>, <code class="docutils literal notranslate"><span class="pre">set_texture</span></code>, cue ops</p></td>
-<td><p>allowed: <code class="docutils literal notranslate"><span class="pre">CONTROL</span></code>, or ANON per D2</p></td>
+<td><p>allowed: <code class="docutils literal notranslate"><span class="pre">CONTROL</span></code>, or ANON unless “Members only” is on</p></td>
 <td><p>allowed</p></td>
 <td><p>refused <code class="docutils literal notranslate"><span class="pre">claimed{holder,</span> <span class="pre">hard,</span> <span class="pre">left_s}</span></code></p></td>
 <td><p>refused <code class="docutils literal notranslate"><span class="pre">locked_out</span></code></p></td>
@@ -1013,9 +1090,27 @@ even if the event is lost.</p>
 </table>
 </div>
 <ul class="simple">
-<li><p><strong>Schedules</strong> are skipped while a hard claim is held, and run when the fixture is
-soft-claimed or free (D7). This replaces <code class="docutils literal notranslate"><span class="pre">SetSchedule.hold_s</span></code>: a hard claim <em>is</em> the
-hold.</p></li>
+<li><p><strong>Schedules don’t run under any claim</strong> (D7). While a fixture is claimed, soft or hard,
+its schedule rules are skipped. This replaces <code class="docutils literal notranslate"><span class="pre">SetSchedule.hold_s</span></code>: any claim <em>is</em> the
+hold, and the bridge no longer renews a separate hold.</p>
+<ul>
+<li><p><strong>Resuming.</strong> When the claim ends, the schedule resumes at its <strong>next</strong> scheduled
+change. It doesn’t replay the change it missed, because a claim ending must not change
+a pixel (§6.7). The holder can choose otherwise when releasing (§9.3).</p></li>
+<li><p><strong>Lockout alone doesn’t pause schedules.</strong> A lockout drops claims; if the admin holds
+none, schedules run.</p></li>
+<li><p><strong>Touching a control pauses the schedule too.</strong> With D4, touching a free fixture takes
+a silent soft claim, so its schedule pauses until that claim ends. To keep this from
+pausing schedules for hours because an app was left open, the app releases its
+<strong>implicit</strong> soft claims (the ones taken by touch, not through “Take control”) when
+it goes to the background, and after 15 min with no control touched on that fixture.
+Otherwise the claim lapses 60 s after the app stops renewing (D5).</p></li>
+<li><p><strong>It is visible.</strong> The claim status carries a <code class="docutils literal notranslate"><span class="pre">schedule</span> <span class="pre">paused</span></code> flag (§8.4); the app
+reads the next change from the fixture’s schedule when it shows it. The tile, the
+fixture sheet and the touch toast say “Schedule paused while <holder> controls it ·
+resumes at 22:00” (§9.2, §9.3).</p></li>
+</ul>
+</li>
 <li><p><strong>The check is one compare</strong> of (principal, sub) on every control arm, ahead of the live
 mailbox, so live control pays nothing measurable.</p></li>
 </ul>
@@ -1101,8 +1196,10 @@ nothing else:</p>
 <li><p>the effect, its live (uncommitted) uniform values, the crossfade position and brightness
 stay exactly as they are on the next frame. Live values are not reverted to the last
 committed ones;</p></li>
-<li><p>an armed cue whose holder lost the claim stays loaded on its deck and becomes unowned.
-The next holder can fire it or cancel it. A fade in progress runs to its end;</p></li>
+<li><p>an armed cue whose holder lost the claim stays loaded on its deck and becomes unowned,
+and so does the rest of the fixture’s cue queue (§7.2). The next holder can fire,
+reorder or cancel them. A fade in progress runs to its end;</p></li>
+<li><p>a paused schedule stays paused until its next scheduled change (§6.3);</p></li>
 <li><p>a debugger pause or mapping capture ends the way it does when its session closes today.</p></li>
 </ul>
 </section>
@@ -1129,43 +1226,86 @@ rollback target, as in the bridge’s deck model), or holding a cue.</p></li>
 </section>
 <section id="a-cue">
 <h3>7.2 A cue<a class="headerlink" href="#a-cue" title="Link to this heading">¶</a></h3>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Cue {               // 16 B per fixture
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Cue {               // 20 B per entry
   id:     u32       // holder-chosen, unique per holder
+  order:  u32       // queue position key (below); default = id
   holder: KeyHash prefix (4) + sub
-  deck:   u8        // the idle deck it loaded
-  state:  Loading | Armed | Fading | Done
+  effect: blob hash prefix (4)
+  state:  Queued | Loading | Armed | Fading | Done
+  deck:   u8        // the idle deck it loaded (head only)
 }
 </pre></div>
 </div>
 <ul class="simple">
-<li><p><strong>Prepare</strong> (<code class="docutils literal notranslate"><span class="pre">cue.prepare{id,</span> <span class="pre">deck?,</span> <span class="pre">effect,</span> <span class="pre">uniforms?}</span></code> to targets): the effect goes out
-as an M6 share with <code class="docutils literal notranslate"><span class="pre">hold</span></code> (no apply). Each target loads it onto its <strong>idle</strong> deck, so the
-live deck is never touched. It answers <code class="docutils literal notranslate"><span class="pre">armed</span></code> once loaded. The targets must be claimed by
-the cue’s holder; the app takes soft claims on unclaimed targets as part of the flow.</p></li>
-<li><p><strong>One cue per fixture</strong>, because a fixture has one idle deck. Cueing a fixture that
-already has a cue replaces it, if it is the same holder’s (D9).</p></li>
-<li><p><strong>Fire, timed</strong> (<code class="docutils literal notranslate"><span class="pre">cue.go{id,</span> <span class="pre">at_ms,</span> <span class="pre">duration_ms,</span> <span class="pre">curve,</span> <span class="pre">to}</span></code>): each fixture in the cue
-ramps <code class="docutils literal notranslate"><span class="pre">x</span></code> from where it is to <code class="docutils literal notranslate"><span class="pre">to</span></code> (default: the cued deck’s side) over <code class="docutils literal notranslate"><span class="pre">duration_ms</span></code>,
-starting at <code class="docutils literal notranslate"><span class="pre">at_ms</span></code> on the show clock. The ramp runs inside the fixture (new firmware:
-start, end, duration and curve; ~20 B in the player). One small command does the whole
-fade, so every member moves on the same frame, with no stream to keep up.</p></li>
+<li><p><strong>Prepare</strong> (<code class="docutils literal notranslate"><span class="pre">cue.prepare{id,</span> <span class="pre">order?,</span> <span class="pre">deck?,</span> <span class="pre">effect,</span> <span class="pre">uniforms?}</span></code> to targets): the effect
+goes out as an M6 share with <code class="docutils literal notranslate"><span class="pre">hold</span></code> (no apply). Each target puts the cue in its <strong>queue</strong>
+(below). The cue at the head of the queue is loaded onto the fixture’s <strong>idle</strong> deck, so
+the live deck is never touched, and answers <code class="docutils literal notranslate"><span class="pre">armed</span></code> once loaded. A cue further back
+answers <code class="docutils literal notranslate"><span class="pre">queued{position}</span></code>. The targets must be claimed by the cue’s holder; the app
+takes soft claims on unclaimed targets as part of the flow.</p></li>
+<li><p><strong>Fire, timed</strong> (<code class="docutils literal notranslate"><span class="pre">cue.go{id,</span> <span class="pre">at_ms,</span> <span class="pre">duration_ms,</span> <span class="pre">curve,</span> <span class="pre">to}</span></code>): each fixture whose
+<strong>head</strong> cue is <code class="docutils literal notranslate"><span class="pre">id</span></code> and armed ramps <code class="docutils literal notranslate"><span class="pre">x</span></code> from where it is to <code class="docutils literal notranslate"><span class="pre">to</span></code> (default: the cued
+deck’s side) over <code class="docutils literal notranslate"><span class="pre">duration_ms</span></code>, starting at <code class="docutils literal notranslate"><span class="pre">at_ms</span></code> on the show clock. The ramp runs
+inside the fixture (new firmware: start, end, duration and curve; ~20 B in the player).
+One small command does the whole fade, so every member moves on the same frame, with no
+stream to keep up.</p></li>
 <li><p><strong>Fire, manual</strong> (a fader or MIDI): <code class="docutils literal notranslate"><span class="pre">set_crossfade{position,</span> <span class="pre">cue}</span></code> over the live channel
-(latest-wins, <a class="reference internal" href="live-control.html"><span class="std std-doc">live-control.md</span></a>). Fixtures not in the cue ignore it.</p></li>
+(latest-wins, <a class="reference internal" href="live-control.html"><span class="std std-doc">live-control.md</span></a>). Only fixtures whose head cue is <code class="docutils literal notranslate"><span class="pre">cue</span></code>
+follow it.</p></li>
 <li><p><strong>Done.</strong> When <code class="docutils literal notranslate"><span class="pre">x</span></code> reaches the cued deck’s side, the cued deck becomes live, the old live
-deck is parked as the rollback target, and the cue record clears. This matches the
-bridge’s existing <code class="docutils literal notranslate"><span class="pre">cueDeck</span></code> / <code class="docutils literal notranslate"><span class="pre">liveCrossfade</span></code> semantics, so <code class="docutils literal notranslate"><span class="pre">rollback_effect</span></code> keeps
-working.</p></li>
-<li><p><strong>Cancel</strong> (<code class="docutils literal notranslate"><span class="pre">cue.cancel{id}</span></code>): the cue tag is dropped and the deck parks. If a fade is in
-progress, it stops where it is; there is no jump.</p></li>
+deck is parked as the rollback target, and the cue leaves the queue. This matches the
+bridge’s existing <code class="docutils literal notranslate"><span class="pre">cueDeck</span></code> / <code class="docutils literal notranslate"><span class="pre">liveCrossfade</span></code> semantics. Then the next cue in the queue
+(if any) starts loading onto the now-idle deck (§7.2a).</p></li>
+<li><p><strong>Cancel</strong> (<code class="docutils literal notranslate"><span class="pre">cue.cancel{id}</span></code>): the cue leaves every queue it is in. If it was the head
+and a fade is in progress, the fade stops where it is; there is no jump.</p></li>
 </ul>
 <p>Disjoint cues coexist: One performer cues B on fixtures 1–3 while another cues A on fixture 4. Each
 crossfader moves only its own cue’s fixtures. That is the owner’s “only those go”.</p>
 </section>
+<section id="a-cue-queue-d9">
+<h3>7.2a Cue queue (D9)<a class="headerlink" href="#a-cue-queue-d9" title="Link to this heading">¶</a></h3>
+<p>A fixture can be in more than one cue. Its cues form a <strong>queue</strong>; the next cue loads when
+the current one completes.</p>
+<ul class="simple">
+<li><p><strong>Who can queue.</strong> Only the fixture’s claim holder can prepare, reorder or cancel cues
+on it, as for a single cue. So a queue normally holds one holder’s cues. After a steal,
+force-drop or expiry, the queue stays and becomes unowned (§6.7); the next holder takes
+it over.</p></li>
+<li><p><strong>Ordering.</strong> A queue is sorted by <code class="docutils literal notranslate"><span class="pre">order</span></code> (ties by cue id), not by arrival. The client
+library gives each new cue an <code class="docutils literal notranslate"><span class="pre">order</span></code> above every cue the holder already has, so a cue
+that spans many fixtures sits in the same relative place on all of them even if prepares
+arrive out of order over the mesh.</p></li>
+<li><p><strong>Only the head is loaded.</strong> A fixture has one idle deck, so only the head cue is
+<code class="docutils literal notranslate"><span class="pre">Loading</span></code>, <code class="docutils literal notranslate"><span class="pre">Armed</span></code> or <code class="docutils literal notranslate"><span class="pre">Fading</span></code>. Cues behind it are <code class="docutils literal notranslate"><span class="pre">Queued</span></code>. Their effect and uniforms are
+staged in flash (<code class="docutils literal notranslate"><span class="pre">/lfs/cue/&lt;id&gt;.fxb</span></code>, deleted when the cue leaves the queue, and wiped
+at boot because cues are RAM state like claims).</p></li>
+<li><p><strong>“Completes” means <code class="docutils literal notranslate"><span class="pre">Done</span></code></strong>: <code class="docutils literal notranslate"><span class="pre">x</span></code> reached the cued deck’s side, by a timed Go or a
+manual fader. When the head is cancelled while <code class="docutils literal notranslate"><span class="pre">Armed</span></code>, the deck parks and the next cue
+loads at once (the idle deck isn’t visible, so nothing changes on the lamp). When it is
+cancelled while <code class="docutils literal notranslate"><span class="pre">Fading</span></code>, <code class="docutils literal notranslate"><span class="pre">x</span></code> is left between the decks and no deck is idle: the next cue
+waits as <code class="docutils literal notranslate"><span class="pre">Queued</span></code> until <code class="docutils literal notranslate"><span class="pre">x</span></code> rests on a side again (the holder moves the fader or fires a
+rollback). Loading the next cue never changes a pixel.</p></li>
+<li><p><strong>Rollback.</strong> Loading the next cue overwrites the parked rollback target.
+<code class="docutils literal notranslate"><span class="pre">rollback_effect</span></code> on a fixture whose queue has moved on answers “replaced by the next
+cue” rather than restoring an effect it no longer has.</p></li>
+<li><p><strong>Reorder</strong> (<code class="docutils literal notranslate"><span class="pre">cue.reorder{id,</span> <span class="pre">order}</span></code>): changes the cue’s <code class="docutils literal notranslate"><span class="pre">order</span></code> on every fixture it is
+in. If that changes an <code class="docutils literal notranslate"><span class="pre">Armed</span></code> head, the fixture parks it (it goes back to <code class="docutils literal notranslate"><span class="pre">Queued</span></code>, its
+effect re-staged) and loads the new head. A <code class="docutils literal notranslate"><span class="pre">Fading</span></code> head can’t be displaced: that
+fixture answers <code class="docutils literal notranslate"><span class="pre">cue_busy</span></code> and keeps its order.</p></li>
+<li><p><strong>Go on a queued fixture.</strong> <code class="docutils literal notranslate"><span class="pre">cue.go{id}</span></code> fires only on fixtures where <code class="docutils literal notranslate"><span class="pre">id</span></code> is the head
+and armed. A fixture where <code class="docutils literal notranslate"><span class="pre">id</span></code> is queued behind another cue doesn’t jump the queue: it
+answers <code class="docutils literal notranslate"><span class="pre">waiting{behind:</span> <span class="pre">&lt;head</span> <span class="pre">cue</span> <span class="pre">id&gt;}</span></code> in the <code class="docutils literal notranslate"><span class="pre">MeshResult</span></code> and does nothing. To fire it
+there, fire or cancel the cue in front first. The app shows this before Go (§9.4).</p></li>
+<li><p><strong>Limits.</strong> C6: 4 cues per fixture (the head plus 3 staged), at most 16 KB of staged
+effects (littlefs is already tight, #322; the PR measures it). P4 and Pi: 8. A full queue answers <code class="docutils literal notranslate"><span class="pre">queue_full</span></code>.</p></li>
+</ul>
+</section>
 <section id="visibility">
 <h3>7.3 Visibility<a class="headerlink" href="#visibility" title="Link to this heading">¶</a></h3>
 <p>Every fixture reports in its claim status (§8.4): the effect id on each deck (an 8-byte
-blob hash prefix), the crossfade position (u8), the blend mode, its cue (id, state, holder)
-and its claim. Every app sees all of this with no extra queries. The app names effects from
+blob hash prefix), the crossfade position (u8), the blend mode, its head cue (id, state,
+holder), how many cues wait behind it and the next one’s id, and its claim. The full queue
+of one fixture is one <code class="docutils literal notranslate"><span class="pre">cue.list</span></code> read. Every app sees all of this with no extra queries. The app names effects from
 its library, or from the hash; an unknown one is fetched on demand with <code class="docutils literal notranslate"><span class="pre">get_effect</span></code> over
 the mesh.</p>
 </section>
@@ -1193,13 +1333,15 @@ from the start, so they converge with the others. They are reported as <code cla
 <span class="w">  </span><span class="k">oneof</span><span class="w"> </span><span class="n">op</span><span class="w"> </span><span class="p">{</span>
 <span class="w">    </span><span class="n">ClaimAcquire</span><span class="w"> </span><span class="na">acquire</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span><span class="w">     </span><span class="c1">// {hard, lease_s, scope}</span>
 <span class="w">    </span><span class="n">ClaimRenew</span><span class="w"> </span><span class="na">renew</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span><span class="p">;</span>
-<span class="w">    </span><span class="n">ClaimRelease</span><span class="w"> </span><span class="na">release</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span>
+<span class="w">    </span><span class="n">ClaimRelease</span><span class="w"> </span><span class="na">release</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w">     </span><span class="c1">// {resume_schedule?} (§9.3)</span>
 <span class="w">    </span><span class="n">ClaimForceDrop</span><span class="w"> </span><span class="na">force_drop</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">6</span><span class="p">;</span><span class="w">  </span><span class="c1">// {holder?}</span>
 <span class="w">    </span><span class="n">MeshLockout</span><span class="w"> </span><span class="na">lockout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">7</span><span class="p">;</span><span class="w">      </span><span class="c1">// {exempt (&lt;= 4 key hashes), until_s?, end}</span>
-<span class="w">    </span><span class="n">CuePrepare</span><span class="w"> </span><span class="na">cue_prepare</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8</span><span class="p">;</span><span class="w">   </span><span class="c1">// {id, deck?, effect_id, uniforms?}; the .fxb goes as an M6 share</span>
+<span class="w">    </span><span class="n">CuePrepare</span><span class="w"> </span><span class="na">cue_prepare</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">8</span><span class="p">;</span><span class="w">   </span><span class="c1">// {id, order?, deck?, effect_id, uniforms?}; the .fxb goes as an M6 share</span>
 <span class="w">    </span><span class="n">CueGo</span><span class="w"> </span><span class="na">cue_go</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">9</span><span class="p">;</span><span class="w">             </span><span class="c1">// {id, at_ms, duration_ms, curve, to}</span>
 <span class="w">    </span><span class="n">CueCancel</span><span class="w"> </span><span class="na">cue_cancel</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">10</span><span class="p">;</span><span class="w">    </span><span class="c1">// {id}</span>
 <span class="w">    </span><span class="n">ClaimLogGet</span><span class="w"> </span><span class="na">log</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">11</span><span class="p">;</span>
+<span class="w">    </span><span class="n">CueReorder</span><span class="w"> </span><span class="na">cue_reorder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">12</span><span class="p">;</span><span class="w">  </span><span class="c1">// {id, order}</span>
+<span class="w">    </span><span class="n">CueListGet</span><span class="w"> </span><span class="na">cue_list</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">13</span><span class="p">;</span><span class="w">     </span><span class="c1">// one fixture&#39;s whole queue</span>
 <span class="w">  </span><span class="p">}</span>
 <span class="p">}</span>
 
@@ -1207,9 +1349,11 @@ from the start, so they converge with the others. They are reported as <code cla
 <span class="kd">message</span><span class="w"> </span><span class="nc">ClaimInfo</span><span class="w"> </span><span class="p">{</span>
 <span class="w">  </span><span class="k">oneof</span><span class="w"> </span><span class="n">v</span><span class="w"> </span><span class="p">{</span>
 <span class="w">    </span><span class="n">ClaimResult</span><span class="w"> </span><span class="na">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w">       </span><span class="c1">// per fixture: granted | refused{holder, hard, left_s} | locked_out</span>
+<span class="w">                                  </span><span class="c1">//   | armed | queued{position} | waiting{behind} | queue_full | cue_busy</span>
 <span class="w">    </span><span class="n">ClaimEvent</span><span class="w"> </span><span class="na">event</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="p">;</span><span class="w">         </span><span class="c1">// pushed: lost{expired | stolen_by | forced_by | lockout}</span>
 <span class="w">    </span><span class="n">ClaimLog</span><span class="w"> </span><span class="na">log</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="p">;</span>
 <span class="w">    </span><span class="n">MeshClaims</span><span class="w"> </span><span class="na">table</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span><span class="p">;</span><span class="w">         </span><span class="c1">// get_mesh{claims}: every member&#39;s ClaimStatus, paged</span>
+<span class="w">    </span><span class="n">CueList</span><span class="w"> </span><span class="na">cues</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="p">;</span><span class="w">             </span><span class="c1">// one fixture&#39;s queue: [{id, order, holder, effect, state}]</span>
 <span class="w">  </span><span class="p">}</span>
 <span class="p">}</span>
 </pre></div>
@@ -1220,7 +1364,10 @@ crossfade, if the sender may drive it.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">MeshTargets</span></code> gains <code class="docutils literal notranslate"><span class="pre">uint32</span> <span class="pre">cue</span> <span class="pre">=</span> <span class="pre">4</span></code>. Members test their own cue id, as they test group
 membership, so one broadcast reaches a cue of any size.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">Delegation</span></code> v2 (§4.2) and <code class="docutils literal notranslate"><span class="pre">MeshUnlock</span></code> carry it.</p></li>
-<li><p>Error codes: <code class="docutils literal notranslate"><span class="pre">claimed</span></code>, <code class="docutils literal notranslate"><span class="pre">locked_out</span></code>, <code class="docutils literal notranslate"><span class="pre">no_claim_right</span></code>, <code class="docutils literal notranslate"><span class="pre">cue_unknown</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">MeshAdmin.provision</span></code> and <code class="docutils literal notranslate"><span class="pre">admit</span></code> on an unowned fixture can answer
+<code class="docutils literal notranslate"><span class="pre">needs_presence{window_open}</span></code> (§3.3). The BLE advertisement gains an <code class="docutils literal notranslate"><span class="pre">ownable</span></code> flag.</p></li>
+<li><p>Error codes: <code class="docutils literal notranslate"><span class="pre">claimed</span></code>, <code class="docutils literal notranslate"><span class="pre">locked_out</span></code>, <code class="docutils literal notranslate"><span class="pre">no_claim_right</span></code>, <code class="docutils literal notranslate"><span class="pre">cue_unknown</span></code>, <code class="docutils literal notranslate"><span class="pre">queue_full</span></code>,
+<code class="docutils literal notranslate"><span class="pre">cue_busy</span></code>, <code class="docutils literal notranslate"><span class="pre">needs_presence</span></code>.</p></li>
 </ul>
 </section>
 <section id="checklist-for-adding-the-arms-from-past-breakage">
@@ -1228,7 +1375,8 @@ membership, so one broadcast reaches a cue of any size.</p></li>
 <ul class="simple">
 <li><p>Both exhaustive <code class="docutils literal notranslate"><span class="pre">CMsg</span></code> matches in <code class="docutils literal notranslate"><span class="pre">firmware/player/tests/phone_client_frames.rs</span></code>
 (<code class="docutils literal notranslate"><span class="pre">arm_name</span></code> and the reply expectation). Build the full host Rust test set, not a subset.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">kiosk_ffi.rs</span></code> <code class="docutils literal notranslate"><span class="pre">classify</span></code>: claim ops are <strong>Refuse</strong> under kiosk; cue fire is <strong>Play</strong>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">kiosk_ffi.rs</span></code> <code class="docutils literal notranslate"><span class="pre">classify</span></code>: claim ops (including cue prepare, reorder and cancel) are
+<strong>Refuse</strong> under kiosk; cue fire is <strong>Play</strong>; <code class="docutils literal notranslate"><span class="pre">cue_list</span></code> is a read.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">gateway.rs</span></code> <code class="docutils literal notranslate"><span class="pre">RELAYED</span></code> and <code class="docutils literal notranslate"><span class="pre">web/src/net/mesh.ts</span></code> <code class="docutils literal notranslate"><span class="pre">MESH_RELAY_TYPES</span></code> += <code class="docutils literal notranslate"><span class="pre">claim_op</span></code>.</p></li>
 <li><p>Keep the new arms out of <code class="docutils literal notranslate"><span class="pre">proto_examples</span></code> (the Pydantic golden trap). Web-local types go
 in <code class="docutils literal notranslate"><span class="pre">web/src/net/proto.ts</span></code>; regenerate <code class="docutils literal notranslate"><span class="pre">ledmapper_pb.ts</span></code> with <code class="docutils literal notranslate"><span class="pre">gen_ts.sh</span></code>.</p></li>
@@ -1249,7 +1397,8 @@ authority).</p></li>
 <section id="claim-status-record">
 <h3>8.4 Claim status record<a class="headerlink" href="#claim-status-record" title="Link to this heading">¶</a></h3>
 <p>A separate status packet (tag <code class="docutils literal notranslate"><span class="pre">0x25</span></code>, next to topology’s <code class="docutils literal notranslate"><span class="pre">0x24</span></code>), so older gateways keep
-reading the 27-byte status:</p>
+reading the 27-byte status. The cue queue (D9) grows it from the first draft’s 38 B to
+<strong>43 B</strong>:</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1261,24 +1410,36 @@ reading the 27-byte status:</p>
 <tr class="row-even"><td><p>claim gen, lockout gen</p></td>
 <td><p>2 + 2</p></td>
 </tr>
-<tr class="row-odd"><td><p>holder prefix, sub, hard, left_s</p></td>
+<tr class="row-odd"><td><p>holder prefix, sub, flags, left_s</p></td>
 <td><p>4 + 2 + 1 + 2</p></td>
 </tr>
 <tr class="row-even"><td><p>deck A, deck B effect hash prefix</p></td>
 <td><p>4 + 4</p></td>
 </tr>
-<tr class="row-odd"><td><p>crossfade (u8), mode, cue id, cue state</p></td>
+<tr class="row-odd"><td><p>crossfade (u8), mode, head cue id, head cue state</p></td>
 <td><p>1 + 1 + 4 + 1</p></td>
 </tr>
-<tr class="row-even"><td><p>slots: wss free, BLE free, slot principals (2 × 4)</p></td>
+<tr class="row-even"><td><p><strong>queue: cues behind the head (u8), next cue id</strong></p></td>
+<td><p><strong>1 + 4</strong> (new)</p></td>
+</tr>
+<tr class="row-odd"><td><p>slots: wss free, BLE free, slot principals (2 × 4)</p></td>
 <td><p>1 + 1 + 8</p></td>
 </tr>
-<tr class="row-odd"><td><p><strong>total</strong></p></td>
-<td><p><strong>38 B</strong></p></td>
+<tr class="row-even"><td><p><strong>total</strong></p></td>
+<td><p><strong>43 B</strong></p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">flags</span></code> (was the <code class="docutils literal notranslate"><span class="pre">hard</span></code> byte): bit 0 hard, bit 1 <strong>schedule paused</strong> by the claim
+(D7), bit 2 owned, bit 3 <strong>ownable</strong> (the power-on window is open, D1). No size change.</p></li>
+<li><p>Only the head and the next cue are in the status. That is enough for Stage’s tiles and
+for “waits behind Cue 1”. The rest of a queue is one <code class="docutils literal notranslate"><span class="pre">cue_list</span></code> read, made when a
+fixture’s sheet or a cue’s crossfader opens.</p></li>
+<li><p>The +5 B per member costs 80 B in a gateway’s 16-member cache (§8.5) and stays far below
+the radio frame size.</p></li>
+</ul>
 <p>It is sent on change (debounced to 4 Hz) and every 10 s.</p>
 </section>
 <section id="ram-c6">
@@ -1292,37 +1453,42 @@ reading the 27-byte status:</p>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Claim, cue, lockout (exempt 4 × 8), ramp</p></td>
+<tr class="row-even"><td><p>Claim, lockout (exempt 4 × 8), ramp, owner window</p></td>
 <td><p>player, static</p></td>
-<td><p>~130</p></td>
+<td><p>~120</p></td>
 </tr>
-<tr class="row-odd"><td><p>Audit ring</p></td>
+<tr class="row-odd"><td><p>Cue queue (C6: 4 × 20 B)</p></td>
+<td><p>player, static</p></td>
+<td><p>80</p></td>
+</tr>
+<tr class="row-even"><td><p>Audit ring</p></td>
 <td><p>player, static</p></td>
 <td><p>192</p></td>
 </tr>
-<tr class="row-even"><td><p>Member sessions 2 → 4</p></td>
+<tr class="row-odd"><td><p>Member sessions 2 → 4</p></td>
 <td><p>mesh block (radio on)</p></td>
 <td><p>~450</p></td>
 </tr>
-<tr class="row-odd"><td><p>Second gateway session</p></td>
+<tr class="row-even"><td><p>Second gateway session</p></td>
 <td><p>heap, only while unlocked</p></td>
 <td><p>~600</p></td>
 </tr>
-<tr class="row-even"><td><p>Claim status cache on a gateway (roster 16 × 38)</p></td>
+<tr class="row-odd"><td><p>Claim status cache on a gateway (roster 16 × 43)</p></td>
 <td><p>mesh block</p></td>
-<td><p>~610</p></td>
+<td><p>~690</p></td>
 </tr>
-<tr class="row-odd"><td><p><strong>Solo fixture, always</strong></p></td>
+<tr class="row-even"><td><p><strong>Solo fixture, always</strong></p></td>
 <td><p></p></td>
-<td><p><strong>~320</strong></p></td>
+<td><p><strong>~390</strong></p></td>
 </tr>
-<tr class="row-even"><td><p><strong>Meshed C6, steady</strong></p></td>
+<tr class="row-odd"><td><p><strong>Meshed C6, steady</strong></p></td>
 <td><p></p></td>
-<td><p><strong>~1.4 KB</strong> (+0.6 KB while a second slot is a gateway)</p></td>
+<td><p><strong>~1.5 KB</strong> (+0.6 KB while a second slot is a gateway)</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p>Staged queued cues live in flash (<code class="docutils literal notranslate"><span class="pre">/lfs/cue/</span></code>, ≤ 16 KB on a C6), not RAM.</p>
 <p>For scale: the floor at the 2048-LED max config is 24 KB (<code class="docutils literal notranslate"><span class="pre">ram-budget.md</span></code>), and the mesh
 block is 17.7 KB. The new static part should come out of <code class="docutils literal notranslate"><span class="pre">.bss</span></code> slack measured in the PR.
 The mesh-block parts follow the mesh’s existing heap check (<code class="docutils literal notranslate"><span class="pre">MESH_ADMIN_NO_MEMORY</span></code>).</p>
@@ -1341,7 +1507,7 @@ The mesh-block parts follow the mesh’s existing heap check (<code class="docut
 <td><p>No <code class="docutils literal notranslate"><span class="pre">claims</span></code> in <code class="docutils literal notranslate"><span class="pre">welcome.features</span></code>. The tile shows “Anyone can control this (update to share control)”. The app drives it directly as today, and Stage lists it without a claim</p></td>
 </tr>
 <tr class="row-odd"><td><p>Old app, new firmware</p></td>
-<td><p>The old app is anonymous unless it unlocks. It works on unclaimed fixtures when D2 allows it, and gets an error (<code class="docutils literal notranslate"><span class="pre">claimed</span></code>) otherwise. An old app holding the admin secret unlocks as the admin, which still needs <code class="docutils literal notranslate"><span class="pre">force</span></code> to override a claim</p></td>
+<td><p>The old app is anonymous unless it unlocks. It works on unclaimed fixtures unless “Members only” is on, and gets an error (<code class="docutils literal notranslate"><span class="pre">claimed</span></code>) otherwise. An old app holding the admin secret unlocks as the admin, which still needs <code class="docutils literal notranslate"><span class="pre">force</span></code> to override a claim. An old app’s “Create a mesh” on an unowned fixture is refused with <code class="docutils literal notranslate"><span class="pre">needs_presence</span></code> unless it happens over BLE in the power-on window; the old app shows it as a generic error, so the release notes say to update the app first</p></td>
 </tr>
 <tr class="row-even"><td><p>Mixed mesh</p></td>
 <td><p>The gateway sends claim ops only to members that advertise <code class="docutils literal notranslate"><span class="pre">claims</span></code> (a status feature bit). Old members are listed as “not shareable”. The app issues <code class="docutils literal notranslate"><span class="pre">Delegation</span></code> v2 only once every member has <code class="docutils literal notranslate"><span class="pre">claims</span></code></p></td>
@@ -1381,6 +1547,12 @@ The mesh-block parts follow the mesh’s existing heap check (<code class="docut
 <tr class="row-odd"><td><p>Mesh section (members, admit, map)</p></td>
 <td><p>Unchanged, plus <strong>Control &amp; access</strong> for admins (§9.5)</p></td>
 </tr>
+<tr class="row-even"><td><p>“Create a mesh” / “Make this phone the owner” on a standalone fixture</p></td>
+<td><p>The <strong>Become the owner</strong> flow (§9.7), with the presence step</p></td>
+</tr>
+<tr class="row-odd"><td><p>— (new)</p></td>
+<td><p><strong>Settings ▸ Bridges</strong>: a bridge administration screen per bridge (§9.8)</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -1397,24 +1569,33 @@ flow (take control, cue, crossfade, history) is the same code path, with targets
 │ │ A Ember   │ │ A Ember   │ │ A Storm   │ │ A Ember   │  │
 │ │ B Aurora ◂│ │ B Aurora ◂│ │ B —       │ │ B —       │  │
 │ │ ▰▰▱▱▱ 40% │ │ ▰▰▱▱▱ 40% │ │ A         │ │ A         │  │
+│ │ +1 queued │ │ ‖ sched   │ │ ‖ sched   │ │           │  │
 │ └───────────┘ └───────────┘ └───────────┘ └───────────┘  │
-│  ● yours (soft)  ◆ hard  ○ free  ◂ cued                  │
+│  ● yours (soft) ◆ hard ○ free ◂ cued ‖ schedule paused   │
 │                                                          │
 │ Who&#39;s in control                                         │
-│  ● You · soft · Coil, Spudnik                     ›      │
-│  ◆ Stage iPad · hard · Kish · 3 h 52 m left      ›       │
+│  ● You · soft · Coil, Spudnik                         ›  │
+│  ◆ Stage iPad · hard · Kish · 3 h 52 m left           ›  │
 │                                                          │
 │ Cues                                                     │
-│  Cue 1 · You · Aurora → B · Coil, Spudnik · Armed  ›     │
+│  Cue 1 · You · Aurora → B · Coil, Spudnik · Armed     ›  │
+│  Cue 2 · You · Storm · Coil · waits behind Cue 1      ›  │
+│  Reorder cues                                         ›  │
 │                                                          │
 │          [ Cue an effect ]        [ History ]            │
 └──────────────────────────────────────────────────────────┘
 </pre></div>
 </div>
 <ul class="simple">
-<li><p>A tile tap opens that fixture’s sheet: what it runs, who holds it, and the uniforms when
-it is yours.</p></li>
-<li><p><strong>Cues</strong> rows open the crossfader for that cue (§9.4).</p></li>
+<li><p>A tile tap opens that fixture’s sheet: what it runs, who holds it, its cue queue, and
+the uniforms when it is yours.</p></li>
+<li><p><strong>Schedule paused</strong> (D7): a claimed fixture that has a schedule shows “‖ sched” on its
+tile. Its sheet says “Schedule paused while Stage iPad controls it · resumes at 22:00
+(Night ember)”. When the claim ends, the marker goes away and the sheet shows “Schedule
+resumes at 22:00”, until that change runs.</p></li>
+<li><p><strong>Cues</strong> rows open the crossfader for that cue (§9.4). A tile with cues waiting behind its
+head shows “+N queued”; a cue row that is not at the head of every fixture’s queue says
+which fixtures it waits on.</p></li>
 <li><p>Colour and shape both mark the claim kind; the legend is always visible. Phone: a 2-column
 grid. Desktop: 4–6 columns with “Who’s in control” in a side column.</p></li>
 </ul>
@@ -1427,16 +1608,26 @@ grid. Desktop: 4–6 columns with “Who’s in control” in a side column.</p>
 <ul class="simple">
 <li><p>free fixtures are listed as “will be yours”;</p></li>
 <li><p>soft-held ones as “will be taken from Stage iPad”;</p></li>
-<li><p>hard-held ones as “can’t: held by Stage iPad until 22:10”, greyed out, with nothing to tap.</p></li>
+<li><p>hard-held ones as “can’t: held by Stage iPad until 22:10”, greyed out, with nothing to tap.
+Fixtures with a schedule add one line: “its schedule pauses while you control it
+(next change 22:00)”.</p></li>
 </ul>
 </li>
-<li><p><strong>How</strong>: <em>Shared</em> (soft: others can take over; the default) or <em>Exclusive</em> (hard), plus
-<em>For how long</em> when exclusive (15 min, 1 h, 4 h, until I release). One choice per row.</p></li>
+<li><p><strong>How</strong>: <em>Shared</em> (soft: others can take over; the default) or <em>Exclusive</em> (hard).</p></li>
+<li><p><strong>If this phone goes quiet</strong> (exclusive only): keep control for 15 min, 1 h, 4 h or
+12 h (D5). Shared control always lapses 60 s after the phone goes quiet. One choice per
+screen.</p></li>
 <li><p><strong>Done</strong>: Stage, with the tiles now marked as yours.</p></li>
 </ol>
-<p>Touching a control on a free fixture takes a soft claim silently and shows a toast (“You’re
-now controlling Coil”). Touching one that is soft-held by someone else opens step 2 for that
-fixture, so a takeover is never silent.</p>
+<p><strong>Touching a control on a free fixture</strong> takes a soft claim silently and shows a toast
+(“You’re now controlling Coil”, plus “· its schedule is paused” when it has one). Touching
+one that is soft-held by someone else opens step 2 for that fixture, so a takeover is never
+silent. The app releases these implicit claims when it goes to the background, and after
+15 min with no control touched on that fixture (§6.3).</p>
+<p><strong>Releasing</strong> a fixture whose schedule is paused asks one question: <em>Keep this look until
+the next scheduled change (22:00)</em> (the default) or <em>Go back to the schedule now</em>. The
+second sends <code class="docutils literal notranslate"><span class="pre">release{resume_schedule}</span></code>, and the fixture applies its current rule with the
+rule’s own transition.</p>
 </section>
 <section id="cueing-dedicated-flow">
 <h3>9.4 Cueing (dedicated flow)<a class="headerlink" href="#cueing-dedicated-flow" title="Link to this heading">¶</a></h3>
@@ -1452,10 +1643,18 @@ fixture, so a takeover is never silent.</p>
 </pre></div>
 </div>
 <ul class="simple">
-<li><p>Step 3 shows per-fixture loading progress (loading → armed). Step 4 appears once they are
-all armed, or after “Continue with N armed”.</p></li>
-<li><p>The crossfader moves only the cue’s fixtures. <strong>Go</strong> runs the timed fade (§7.2), with the
-duration and curve in one dropdown. Fader, Go and Cancel each get a full-width row.</p></li>
+<li><p>Step 3 shows per-fixture loading progress (loading → armed). A fixture that already has
+a cue shows “queued behind Cue 1: loads when Cue 1 finishes” instead (D9). Step 4 appears
+once every fixture is armed or queued, or after “Continue with N armed”.</p></li>
+<li><p>The crossfader moves only the fixtures where this cue is at the head. When some wait
+behind another cue, a line above Go says “Go moves 2 fixtures · Coil waits behind Cue 1”.
+<strong>Go</strong> runs the timed fade (§7.2), with the duration and curve in one dropdown. Fader, Go
+and Cancel each get a full-width row.</p></li>
+<li><p><strong>Reorder cues</strong> (from Stage) is its own screen: one list of your cues with drag
+handles, in queue order. Moving a cue changes its place on every fixture it is in. A cue
+that is fading can’t be moved, and its row says so.</p></li>
+<li><p><strong>Cancel cue</strong> removes it from every fixture’s queue. The next cue on each fixture loads
+by itself; the screen says so (“Storm will load on Coil”).</p></li>
 <li><p>MIDI maps to “the open cue’s crossfader” and “Go”, as Show Mode’s bindings do today.</p></li>
 </ul>
 </section>
@@ -1466,6 +1665,7 @@ duration and curve in one dropdown. Fader, Go and Cancel each get a full-width r
 │ Bridge · agent · Shared · Tegani             ›  │
 │ ─────────────────────────────────────────────   │
 │ People with access                           ›  │
+│ Who can control free fixtures                ›  │
 │ History                                      ›  │
 │ ─────────────────────────────────────────────   │
 │ [ Lock everyone else out › ]                    │
@@ -1487,6 +1687,10 @@ duration and curve in one dropdown. Fader, Go and Cancel each get a full-width r
 End lockout”. Others see “Locked by <owner>”.</p></li>
 <li><p><strong>People with access</strong> gains the share kind “Can control” (a Controller certificate)
 alongside today’s kinds.</p></li>
+<li><p><strong>Who can control free fixtures</strong> (D2) is one choice on its own screen: <em>Anyone on the
+network</em> (the default) or <em>Members only</em> (people with access and the bridge).</p></li>
+<li><p>Agents can only force-drop through a bridge whose setting allows it (§9.8). The admin’s
+own force-drop and lockout here never depend on that setting.</p></li>
 </ul>
 </section>
 <section id="connection-pill-and-gateway-sheet">
@@ -1498,11 +1702,76 @@ alongside today’s kinds.</p></li>
 this one” switches. “All busy” shows the §5.2 step 5 sheet.</p></li>
 </ul>
 </section>
+<section id="becoming-the-owner-dedicated-flow-d1">
+<h3>9.7 Becoming the owner (dedicated flow, D1)<a class="headerlink" href="#becoming-the-owner-dedicated-flow-d1" title="Link to this heading">¶</a></h3>
+<p>It starts from the fixture card’s hint (“Nobody owns Coil · Become the owner ›”), from
+Device ▸ Ownership, or from Mesh ▸ Add fixture when the fixture is unowned. One step per
+screen:</p>
+<ol class="arabic simple">
+<li><p><strong>What it takes.</strong> Owning lets you lock others out and share access. You need to be
+near the fixture, with Bluetooth on, and able to switch its power off and on. If this
+browser has no Web Bluetooth, the flow says so here and stops, naming a browser that
+has it.</p></li>
+<li><p><strong>Which fixtures</strong> (skipped when started from one fixture): unowned fixtures this phone
+knows, with “You set this up” where it holds the provisioner token. Fixtures on one
+circuit can be done together.</p></li>
+<li><p><strong>Switch it off and on.</strong> “Switch Coil off, then on again.” The app waits for the
+fixture’s status over Wi-Fi to come back with the <code class="docutils literal notranslate"><span class="pre">ownable</span></code> flag (it rejoins in a few
+seconds) and moves on by itself. If it doesn’t see it, “It’s back on” moves on anyway.</p></li>
+<li><p><strong>Connect.</strong> “Coil is ready · 4:12 left to connect”. One full-width button, <strong>Connect
+over Bluetooth</strong>. It has to be a tap: Chrome only opens the Bluetooth chooser on a user
+gesture. The chooser is filtered to that fixture.</p></li>
+<li><p><strong>Confirm.</strong> “Make this phone the owner of Coil”. One button. With several fixtures,
+steps 4 and 5 repeat for each (“2 of 3”).</p></li>
+<li><p><strong>Done.</strong> “You own Coil.” Below it, links to Control &amp; access and to sharing.</p></li>
+</ol>
+<p>If the window closes before step 5, the flow goes back to step 3 (“The window closed.
+Switch Coil off and on again”). An owned fixture never shows this flow; its Ownership row
+offers <strong>Release ownership</strong> (owner only) instead.</p>
+<p><strong>New fixtures.</strong> The setup flow (Wi-Fi over BLE) ends with one more screen: “Become the
+owner of Coil?” with <em>Own it</em> (recommended) and <em>Not now</em>. Setup happens right after the
+first power-on in the same BLE session, so no power-cycle is needed (§3.3).</p>
+</section>
+<section id="bridge-administration-settings-bridges-d10">
+<h3>9.8 Bridge administration: Settings ▸ Bridges (D10)<a class="headerlink" href="#bridge-administration-settings-bridges-d10" title="Link to this heading">¶</a></h3>
+<p>A new <strong>Bridges</strong> row in Settings lists the bridges this app is paired with. Each opens a
+dedicated screen:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>┌ Bridge · Living room Pi ────────────────────────┐
+│ Online · LAN · version 1.18                  ›  │
+│ Meshes it serves · 2                         ›  │
+│ Connected clients · 3                        ›  │
+│ ─────────────────────────────────────────────   │
+│ Agent permissions                            ›  │
+└─────────────────────────────────────────────────┘
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><strong>Meshes it serves</strong>: per mesh, the bridge certificate’s rights and expiry, and whether
+this phone owns that mesh.</p></li>
+<li><p><strong>Connected clients</strong>: the bridge’s live sub-clients and MCP sessions (label, since
+when, what they hold). Read-only.</p></li>
+<li><p><strong>Agent permissions</strong> is its own screen with one setting: <strong>Agents may force-drop
+claims</strong>, off by default. The text under it: “Lets AI agents and scripts using this
+bridge end someone else’s control of a fixture. The effect keeps running. Locking
+everyone out stays in this app.”</p></li>
+<li><p><strong>Turning it on</strong> is a short flow:</p>
+<ol class="arabic simple">
+<li><p>what it allows (above);</p></li>
+<li><p>the meshes it applies to: “Living room: you own it, will be updated”; “Studio: needs
+its owner to allow it” (that mesh keeps refusing agent force-drops);</p></li>
+<li><p>progress, mesh by mesh, while the app re-issues the bridge’s certificate with
+<code class="docutils literal notranslate"><span class="pre">FORCE</span></code> (§10.3).</p></li>
+</ol>
+</li>
+<li><p><strong>Turning it off</strong> takes effect at once on the bridge. The app then re-issues the
+certificates without <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> and revokes the old ones.</p></li>
+</ul>
+</section>
 <section id="checks-when-built">
-<h3>9.7 Checks when built<a class="headerlink" href="#checks-when-built" title="Link to this heading">¶</a></h3>
-<p>Screenshots of Stage, both flows, the admin section and the busy sheet: phone and desktop,
-light and dark, through the Playwright screenshot tool. No row holds more than one primary
-button.</p>
+<h3>9.9 Checks when built<a class="headerlink" href="#checks-when-built" title="Link to this heading">¶</a></h3>
+<p>Screenshots of Stage, both claim and cue flows, the reorder screen, the admin section, the
+ownership flow, the bridge screens and the busy sheet: phone and desktop, light and dark,
+through the Playwright screenshot tool. No row holds more than one primary button.</p>
 </section>
 </section>
 <section id="agent-and-mcp">
@@ -1521,7 +1790,7 @@ so its “held by Stage iPad” errors stay the same.</p></li>
 with <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>; a solo-mesh player is its own gateway. <code class="docutils literal notranslate"><span class="pre">hub.each</span></code> remains for
 non-meshed old firmware.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">prepareSchedule</span></code> and <code class="docutils literal notranslate"><span class="pre">each</span></code> take per-fixture deadlines, so one silent lamp never blocks a
-call (postmortem fix 6).</p></li>
+call. Step 0d ships this before the rest (§12).</p></li>
 </ul>
 </section>
 <section id="tools">
@@ -1535,33 +1804,63 @@ call (postmortem fix 6).</p></li>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">list_claims</span></code> (new, read)</p></td>
-<td><p>per player: holder, kind, time left, cue, both decks, crossfade</p></td>
+<td><p>per player: holder, kind, time left, schedule paused, the cue queue (head and waiting), both decks, crossfade</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">claim</span></code> (new)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">players,</span> <span class="pre">exclusive?,</span> <span class="pre">minutes?,</span> <span class="pre">take_over?</span></code> → per-player result. Taking over a soft claim needs <code class="docutils literal notranslate"><span class="pre">take_over:</span> <span class="pre">true</span></code>; a hard claim is refused with the holder’s name</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">players,</span> <span class="pre">exclusive?,</span> <span class="pre">minutes?,</span> <span class="pre">take_over?</span></code> → per-player result. Taking over a soft claim needs <code class="docutils literal notranslate"><span class="pre">take_over:</span> <span class="pre">true</span></code>; a hard claim is refused with the holder’s name. <code class="docutils literal notranslate"><span class="pre">minutes</span></code> for exclusive: 15, 60, 240 or up to 720</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">release</span></code> (new)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">players?</span></code> (default: all of this session’s)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">players?,</span> <span class="pre">resume_schedule?</span></code> (default: all of this session’s; keep the look)</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cue_effect</span></code> (new)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">players,</span> <span class="pre">effect_id</span> <span class="pre">|</span> <span class="pre">source</span> <span class="pre">|</span> <span class="pre">library_id,</span> <span class="pre">uniforms?</span></code> → cue id, per-player armed</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">force_release</span></code> (new)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">players,</span> <span class="pre">reason?</span></code>. Only when the bridge allows it (§10.3); otherwise refused with “this bridge doesn’t allow agents to end other people’s control”</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">go</span></code> (new)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">cue,</span> <span class="pre">seconds,</span> <span class="pre">curve,</span> <span class="pre">at?</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">cue_effect</span></code> (new)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">players,</span> <span class="pre">effect_id</span> <span class="pre">|</span> <span class="pre">source</span> <span class="pre">|</span> <span class="pre">library_id,</span> <span class="pre">uniforms?</span></code> → cue id; per player <code class="docutils literal notranslate"><span class="pre">armed</span></code> or <code class="docutils literal notranslate"><span class="pre">queued{behind}</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">go</span></code> (new)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">cue,</span> <span class="pre">seconds,</span> <span class="pre">curve,</span> <span class="pre">at?</span></code> → per player <code class="docutils literal notranslate"><span class="pre">fading</span></code> or <code class="docutils literal notranslate"><span class="pre">waiting{behind}</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">cancel_cue</span></code>, <code class="docutils literal notranslate"><span class="pre">reorder_cues</span></code> (new)</p></td>
+<td><p>cancel one cue; set the order of this session’s cues</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code></p></td>
-<td><p>Now <code class="docutils literal notranslate"><span class="pre">cue_effect</span></code> + <code class="docutils literal notranslate"><span class="pre">go</span></code> on its players, keeping its signature. It soft-claims free players itself, and fails clearly on held ones</p></td>
+<td><p>Now <code class="docutils literal notranslate"><span class="pre">cue_effect</span></code> + <code class="docutils literal notranslate"><span class="pre">go</span></code> on its players, keeping its signature. It soft-claims free players itself, and fails clearly on held ones. It refuses players whose queue isn’t empty rather than queue behind someone’s cue</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">rollback_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">list_decks</span></code></p></td>
-<td><p>Unchanged semantics; served from the claim status</p></td>
+<td><p>Unchanged semantics; served from the claim status. Rollback after the queue moved on answers “replaced by the next cue”</p></td>
 </tr>
 <tr class="row-odd"><td><p>every write tool</p></td>
-<td><p>soft-claims free players itself; refused on players held by others, naming the holder</p></td>
+<td><p>soft-claims free players itself; refused on players held by others, naming the holder. The tool result says when a player’s schedule is now paused</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>There are no admin tools (force-drop, lockout) over MCP (D10).</p>
+<p>There is no lockout tool over MCP; lockout stays in the app (D10).</p>
+</section>
+<section id="agent-force-drop-d10">
+<h3>10.3 Agent force-drop (D10)<a class="headerlink" href="#agent-force-drop-d10" title="Link to this heading">¶</a></h3>
+<p>Agents may force-drop claims, but only with <strong>both</strong> of these:</p>
+<ol class="arabic simple">
+<li><p><strong>The bridge setting</strong> “Agents may force-drop claims” is on (§9.8). It lives in the
+bridge’s config and only an app paired with that bridge can change it. The bridge
+checks it before offering <code class="docutils literal notranslate"><span class="pre">force_release</span></code> to an MCP session.</p></li>
+<li><p><strong>The bridge’s certificate in that mesh carries <code class="docutils literal notranslate"><span class="pre">FORCE</span></code></strong> (§4.2). Fixtures enforce
+this; the bridge setting alone grants nothing. Turning the setting on makes the app
+re-issue the bridge’s <code class="docutils literal notranslate"><span class="pre">Delegation</span></code> v2 with <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> for every mesh this phone owns (the
+#709 certification path). A mesh whose owner hasn’t done so keeps refusing.</p></li>
+</ol>
+<ul class="simple">
+<li><p><strong>Turning it off</strong> stops the bridge at once, then the app re-issues the certificates
+without <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> and revokes the old ones, so a stale certificate can’t be replayed.</p></li>
+<li><p><strong>Only MCP sessions</strong> use the bridge’s <code class="docutils literal notranslate"><span class="pre">FORCE</span></code>. Live app sub-clients never get it through
+the bridge. An admin using the bridge as gateway force-drops with their own admin-signed
+command, which the bridge forwards and doesn’t need <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> for (to confirm in step 15).</p></li>
+<li><p><strong>Audit.</strong> The fixture’s ring records the bridge as actor and the sub-client’s label
+(“agent”); the bridge’s journal records which MCP session and the <code class="docutils literal notranslate"><span class="pre">reason</span></code>. The holder
+sees “Control ended by Bridge · agent”.</p></li>
+<li><p><strong>Lockout is never available to agents</strong>, whatever the setting.</p></li>
+</ul>
 </section>
 </section>
 <section id="testing">
@@ -1575,22 +1874,25 @@ call (postmortem fix 6).</p></li>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>Rust host</p></td>
-<td><p>The claim core: the conflict table, leases on a fake monotonic clock, steal, force, lockout persistence and generations, gate per arm class, no output change at any transition (frame-equality test). The cue state machine and the in-firmware ramp curve</p></td>
+<td><p>The claim core: the conflict table, leases on a fake monotonic clock, steal, force, lockout persistence and generations, gate per arm class, no output change at any transition (frame-equality test). Schedules skipped under soft and hard claims, resuming at the next change, and <code class="docutils literal notranslate"><span class="pre">resume_schedule</span></code>. The owner window: only a power-on reset opens it (a table over every reset reason), BLE only, expiry, ignored when owned. The cue state machine, the in-firmware ramp curve, and the queue: <code class="docutils literal notranslate"><span class="pre">order</span></code> sorting under every arrival permutation, <code class="docutils literal notranslate"><span class="pre">Done</span></code> loading the next cue with no output change, cancel while armed and while fading, reorder, Go on a non-head (<code class="docutils literal notranslate"><span class="pre">waiting</span></code>), <code class="docutils literal notranslate"><span class="pre">queue_full</span></code>, staged files wiped at boot</p></td>
 </tr>
 <tr class="row-odd"><td><p>meshsim</p></td>
-<td><p>Two gateways and two clients racing for overlapping sets (with and without <code class="docutils literal notranslate"><span class="pre">allOrNothing</span></code>), a partition plus a steal on one side, a lockout during a partition, then healing. Gateway failover keeping claims. A 64-member cue going on one frame</p></td>
+<td><p>Two gateways and two clients racing for overlapping sets (with and without <code class="docutils literal notranslate"><span class="pre">allOrNothing</span></code>), a partition plus a steal on one side, a lockout during a partition, then healing. Gateway failover keeping claims. A 64-member cue going on one frame. Two cues prepared out of order across 16 members ending in the same queue order everywhere. An unowned fixture joining an open mesh (#721) only inside its window</p></td>
 </tr>
 <tr class="row-even"><td><p>TS</p></td>
-<td><p>Gateway selection, the claim cache from status, the Stage model, flows (DOM tests), the agent tools against a fake mesh</p></td>
+<td><p>Gateway selection, the claim cache from status, the Stage model, flows (DOM tests) including the ownership flow, the queue and reorder screens and the bridge screens, implicit claims released on background and after 15 min, the agent tools against a fake mesh (<code class="docutils literal notranslate"><span class="pre">force_release</span></code> refused unless both the setting and <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> allow it)</p></td>
 </tr>
 <tr class="row-odd"><td><p>HITL <code class="docutils literal notranslate"><span class="pre">claims_netstack</span></code></p></td>
-<td><p>One C6: a phone over wss and a second client over BLE. Acquire, steal, hard refuse, expiry, lockout across a reboot. <strong>Gate: no late frames and no output change at any claim transition</strong>, plus the DUT serial log on failure</p></td>
+<td><p>One C6: a phone over wss and a second client over BLE. Acquire, steal, hard refuse, expiry, lockout across a reboot, a schedule paused by a soft claim and resuming. <strong>Gate: no late frames and no output change at any claim transition</strong>, plus the DUT serial log on failure</p></td>
 </tr>
-<tr class="row-even"><td><p>HITL <code class="docutils literal notranslate"><span class="pre">claims_mesh</span></code></p></td>
-<td><p>Three C6s; client 1 on a (wss), client 2 on b (BLE). Cue on {a, b}, Go: c unchanged; a and b on the same grid frame (spread &lt; 2 ms); a force-drop mid-fade with the fade finishing; failover from a to c keeping the claims</p></td>
+<tr class="row-even"><td><p>HITL <code class="docutils literal notranslate"><span class="pre">owner_presence</span></code></p></td>
+<td><p>One C6, power-cycled by the rig: BLE provision inside the window succeeds; after a software reset, or over wss, it is refused with <code class="docutils literal notranslate"><span class="pre">needs_presence</span></code>. The rig needs per-port USB power control for a real power-on reset; if a rig lacks it, that is a hitl-reserve feature first. The phone part runs on the amd-rig real-phone unit, where <code class="docutils literal notranslate"><span class="pre">android_ble_provision.py</span></code> taps “Connect over Bluetooth” (Chrome’s gesture rule)</p></td>
 </tr>
-<tr class="row-odd"><td><p>HITL <code class="docutils literal notranslate"><span class="pre">bridge_claims</span></code></p></td>
-<td><p>The bridge plus two live sub-clients and an MCP session, one gateway session: no slot refusals on the other lamps (the postmortem regression)</p></td>
+<tr class="row-odd"><td><p>HITL <code class="docutils literal notranslate"><span class="pre">claims_mesh</span></code></p></td>
+<td><p>Three C6s; client 1 on a (wss), client 2 on b (BLE). Cue on {a, b}, Go: c unchanged; a and b on the same grid frame (spread &lt; 2 ms); a force-drop mid-fade with the fade finishing; failover from a to c keeping the claims. Queue: cue 1 on {a, b}, cue 2 on {a, c}; Go 2 moves c only (a <code class="docutils literal notranslate"><span class="pre">waiting</span></code>); Go 1, then cue 2 loads on a with no output change, and Go 2 moves a</p></td>
+</tr>
+<tr class="row-even"><td><p>HITL <code class="docutils literal notranslate"><span class="pre">bridge_claims</span></code></p></td>
+<td><p>The bridge plus two live sub-clients and an MCP session, one gateway session: no slot refusals on the other lamps (the postmortem regression). Agent <code class="docutils literal notranslate"><span class="pre">force_release</span></code> refused with the setting off and works with it on</p></td>
 </tr>
 </tbody>
 </table>
@@ -1600,6 +1902,48 @@ call (postmortem fix 6).</p></li>
 <h2>12. Phased plan<a class="headerlink" href="#phased-plan" title="Link to this heading">¶</a></h2>
 <p>Each step ships alone and keeps today’s behaviour for anything that doesn’t advertise the
 new feature. Sizes: S &lt; 300 lines, M 300–1000, L &gt; 1000.</p>
+<p><strong>Step 0: the Dec 5 postmortem fixes.</strong> Exactly the five the owner chose. They don’t depend
+on anything below and ship first, in any order.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>#</p></th>
+<th class="head"><p>PR</p></th>
+<th class="head"><p>Size</p></th>
+<th class="head"><p>Tests</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>0a</p></td>
+<td><p><strong>Agent: refused = busy.</strong> <code class="docutils literal notranslate"><span class="pre">ECONNREFUSED</span></code> means “busy with another client”: retry over ~5 s, never sweep or hunt on a refusal, and say who is busy (fix 1)</p></td>
+<td><p>S</p></td>
+<td><p>agent unit</p></td>
+</tr>
+<tr class="row-odd"><td><p>0b</p></td>
+<td><p><strong>Firmware: heartbeats don’t count as activity.</strong> <code class="docutils literal notranslate"><span class="pre">time_sync_ping</span></code> and other keep-alives don’t reset the 15 s idle clock, so idle sessions hand over as #444 intended (fix 2)</p></td>
+<td><p>S</p></td>
+<td><p>host + HITL takeover</p></td>
+</tr>
+<tr class="row-even"><td><p>0c</p></td>
+<td><p><strong>Bridge: yield idle lamps.</strong> Release lamp sessions with no live-control traffic even while an app is attached; never auto-reconnect a lamp lost to another client; show who holds each lamp (fix 3)</p></td>
+<td><p>S–M</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">live_e2e_test</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>0d</p></td>
+<td><p><strong>Agent: per-lamp deadlines and confirmed <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>.</strong> Per-lamp deadlines in <code class="docutils literal notranslate"><span class="pre">prepareSchedule</span></code> and <code class="docutils literal notranslate"><span class="pre">each</span></code>, with the rest reported as missed; <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> waits for the live channel’s existing ack (fixes 6, 7)</p></td>
+<td><p>S</p></td>
+<td><p>agent unit</p></td>
+</tr>
+<tr class="row-even"><td><p>0e</p></td>
+<td><p><strong>Sweeps don’t evict.</strong> Discovery skips lamps it already knows and otherwise uses mDNS only, so a sweep’s bare TCP probe never takes a lamp’s slot (fix 5)</p></td>
+<td><p>S</p></td>
+<td><p>agent unit; HITL takeover</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Not in step 0, by the owner’s choice: the C6 second or show-priority session (fix 4). The
+many-gateways work (step 7) covers the multi-client need instead.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1611,111 +1955,117 @@ new feature. Sizes: S &lt; 300 lines, M 300–1000, L &gt; 1000.</p>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>0a</p></td>
-<td><p><strong>Agent: refused = busy</strong> (no sweep, retry ~5 s, name the holder); per-lamp deadlines (postmortem fixes 1, 5, 6)</p></td>
-<td><p>—</p></td>
-<td><p>S</p></td>
-<td><p>agent unit</p></td>
-</tr>
-<tr class="row-odd"><td><p>0b</p></td>
-<td><p><strong>Firmware: only control traffic is activity</strong> for idle takeover (postmortem fix 2)</p></td>
-<td><p>—</p></td>
-<td><p>S</p></td>
-<td><p>host + HITL takeover</p></td>
-</tr>
 <tr class="row-even"><td><p>1</p></td>
-<td><p><strong>Solo mesh</strong>: the logical layer without the radio; auto-create an unowned solo mesh at boot; the radio comes up on the second member and goes down after the last one leaves</p></td>
+<td><p><strong>Solo mesh + owner window (firmware)</strong>: the logical layer without the radio; auto-create an unowned solo mesh at boot; the radio comes up on the second member and goes down after the last one leaves. The power-on owner window, the BLE-only <code class="docutils literal notranslate"><span class="pre">needs_presence</span></code> gate on <code class="docutils literal notranslate"><span class="pre">provision</span></code> and <code class="docutils literal notranslate"><span class="pre">admit</span></code>, the <code class="docutils literal notranslate"><span class="pre">ownable</span></code> advert flag. Open-mode discovery (#721) only inside the window</p></td>
 <td><p>—</p></td>
 <td><p>M</p></td>
-<td><p>host; HITL: OTA a standalone fixture, check that nothing is lost and maps/keypoints are kept</p></td>
+<td><p>host; HITL: OTA a standalone fixture, check that nothing is lost and maps/keypoints are kept; HITL <code class="docutils literal notranslate"><span class="pre">owner_presence</span></code> (firmware part)</p></td>
 </tr>
 <tr class="row-odd"><td><p>2</p></td>
-<td><p><strong>App: one control path.</strong> Everything goes through <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>, solo included; remove the whole-mesh switch and the <code class="docutils literal notranslate"><span class="pre">NO_MEMBERS</span></code> fallback; “Make this phone the owner”</p></td>
+<td><p><strong>App: one control path.</strong> Everything goes through <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>, solo included; remove the whole-mesh switch and the <code class="docutils literal notranslate"><span class="pre">NO_MEMBERS</span></code> fallback</p></td>
 <td><p>1</p></td>
 <td><p>M</p></td>
 <td><p>TS; HITL on a solo fixture</p></td>
 </tr>
 <tr class="row-even"><td><p>3</p></td>
+<td><p><strong>App: Become the owner.</strong> The presence flow (§9.7), the setup flow’s last step, the card hint for migrated fixtures, Release ownership, Mesh ▸ Add fixture for unowned fixtures</p></td>
+<td><p>1, 2</p></td>
+<td><p>M</p></td>
+<td><p>TS; screenshots; HITL <code class="docutils literal notranslate"><span class="pre">owner_presence</span></code> (phone part, amd-rig)</p></td>
+</tr>
+<tr class="row-odd"><td><p>4</p></td>
 <td><p><strong>Rights</strong>: <code class="docutils literal notranslate"><span class="pre">Delegation</span></code> v2, Controller share kind, the session principal visible to the player core</p></td>
 <td><p>—</p></td>
 <td><p>M</p></td>
 <td><p>host, TS</p></td>
 </tr>
-<tr class="row-odd"><td><p>4</p></td>
-<td><p><strong>Claim core (firmware)</strong>: record, gate, lease, soft/hard, force, audit ring; direct and solo paths</p></td>
-<td><p>1, 3</p></td>
+<tr class="row-even"><td><p>5</p></td>
+<td><p><strong>Claim core (firmware)</strong>: record, gate, lease, soft/hard, force, audit ring; direct and solo paths. Schedules skipped under any claim (replaces <code class="docutils literal notranslate"><span class="pre">hold_s</span></code>), <code class="docutils literal notranslate"><span class="pre">release{resume_schedule}</span></code>, the <code class="docutils literal notranslate"><span class="pre">schedule</span> <span class="pre">paused</span></code> flag</p></td>
+<td><p>1, 4</p></td>
 <td><p>M</p></td>
 <td><p>host; HITL <code class="docutils literal notranslate"><span class="pre">claims_netstack</span></code> (wss + BLE)</p></td>
 </tr>
-<tr class="row-even"><td><p>5</p></td>
-<td><p><strong>Claims over the mesh</strong>: relay allow-list, claim status <code class="docutils literal notranslate"><span class="pre">0x25</span></code>, <code class="docutils literal notranslate"><span class="pre">ClaimEvent</span></code>, renew to all</p></td>
-<td><p>4</p></td>
+<tr class="row-odd"><td><p>6</p></td>
+<td><p><strong>Claims over the mesh</strong>: relay allow-list, claim status <code class="docutils literal notranslate"><span class="pre">0x25</span></code> (43 B with the queue fields reserved), <code class="docutils literal notranslate"><span class="pre">ClaimEvent</span></code>, renew to all</p></td>
+<td><p>5</p></td>
 <td><p>M</p></td>
 <td><p>meshsim races and partitions; HITL <code class="docutils literal notranslate"><span class="pre">claims_mesh</span></code> (claims part)</p></td>
 </tr>
-<tr class="row-odd"><td><p>6</p></td>
-<td><p><strong>Many gateways</strong>: a gateway session per slot, member <code class="docutils literal notranslate"><span class="pre">SESSIONS</span></code> 4, <code class="docutils literal notranslate"><span class="pre">slots_free</span></code> in status, refuse rather than evict</p></td>
-<td><p>5</p></td>
+<tr class="row-even"><td><p>7</p></td>
+<td><p><strong>Many gateways</strong>: a gateway session per slot, member <code class="docutils literal notranslate"><span class="pre">SESSIONS</span></code> 4 (C6) / 8 (P4, Pi), <code class="docutils literal notranslate"><span class="pre">slots_free</span></code> in status, refuse rather than evict</p></td>
+<td><p>6</p></td>
 <td><p>M</p></td>
 <td><p>meshsim; HITL: two gateways at once</p></td>
 </tr>
-<tr class="row-even"><td><p>7</p></td>
-<td><p><strong>Lockout</strong></p></td>
-<td><p>5</p></td>
+<tr class="row-odd"><td><p>8</p></td>
+<td><p><strong>Lockout</strong>, and the owner’s “Members only” policy</p></td>
+<td><p>6</p></td>
 <td><p>S–M</p></td>
 <td><p>host; HITL across a reboot</p></td>
 </tr>
-<tr class="row-odd"><td><p>8</p></td>
-<td><p><strong>Cues + the in-firmware crossfade ramp</strong>, <code class="docutils literal notranslate"><span class="pre">MeshTargets.cue</span></code>, <code class="docutils literal notranslate"><span class="pre">SetCrossfade.cue</span></code>, deck fields in the claim status</p></td>
-<td><p>5</p></td>
+<tr class="row-even"><td><p>9</p></td>
+<td><p><strong>Cues + the in-firmware crossfade ramp</strong>, <code class="docutils literal notranslate"><span class="pre">MeshTargets.cue</span></code>, <code class="docutils literal notranslate"><span class="pre">SetCrossfade.cue</span></code>, deck fields in the claim status (one cue per fixture at this step)</p></td>
+<td><p>6</p></td>
 <td><p>M</p></td>
 <td><p>host; HITL <code class="docutils literal notranslate"><span class="pre">claims_mesh</span></code> (cue part, same frame)</p></td>
 </tr>
-<tr class="row-even"><td><p>9</p></td>
-<td><p><strong>App: Stage, read-only</strong> (who controls what, decks, faders, history) and the gateway pill and sheet</p></td>
-<td><p>5 (8 for decks)</p></td>
-<td><p>M</p></td>
-<td><p>TS; screenshots</p></td>
-</tr>
 <tr class="row-odd"><td><p>10</p></td>
-<td><p><strong>App: take control + cue flows</strong>, crossfader on a cue, MIDI</p></td>
-<td><p>8, 9</p></td>
-<td><p>L (split UI / model)</p></td>
-<td><p>TS; screenshots; HITL phone (amd-rig) smoke</p></td>
+<td><p><strong>Cue queue (firmware)</strong>: per-fixture queue sorted by <code class="docutils literal notranslate"><span class="pre">order</span></code>, flash staging, load-on-<code class="docutils literal notranslate"><span class="pre">Done</span></code>, <code class="docutils literal notranslate"><span class="pre">cue_reorder</span></code>, <code class="docutils literal notranslate"><span class="pre">cue_list</span></code>, <code class="docutils literal notranslate"><span class="pre">waiting</span></code> on Go, the queue fields in the status</p></td>
+<td><p>9</p></td>
+<td><p>M</p></td>
+<td><p>host; meshsim ordering; HITL <code class="docutils literal notranslate"><span class="pre">claims_mesh</span></code> (queue part)</p></td>
 </tr>
 <tr class="row-even"><td><p>11</p></td>
-<td><p><strong>App: Control &amp; access</strong> (force-drop, lockout flow, “Can control” share)</p></td>
-<td><p>7, 9</p></td>
+<td><p><strong>App: Stage, read-only</strong> (who controls what, schedule paused, decks, faders, queues, history) and the gateway pill and sheet</p></td>
+<td><p>6 (9, 10 for decks and queues)</p></td>
 <td><p>M</p></td>
 <td><p>TS; screenshots</p></td>
 </tr>
 <tr class="row-odd"><td><p>12</p></td>
+<td><p><strong>App: take control + cue flows</strong>, implicit-claim release, release with the schedule choice, crossfader on a cue, reorder, MIDI</p></td>
+<td><p>10, 11</p></td>
+<td><p>L (split UI / model)</p></td>
+<td><p>TS; screenshots; HITL phone (amd-rig) smoke</p></td>
+</tr>
+<tr class="row-even"><td><p>13</p></td>
+<td><p><strong>App: Control &amp; access</strong> (force-drop, lockout flow, Members only, “Can control” share)</p></td>
+<td><p>8, 11</p></td>
+<td><p>M</p></td>
+<td><p>TS; screenshots</p></td>
+</tr>
+<tr class="row-odd"><td><p>14</p></td>
 <td><p><strong>App: gateway selection and failover</strong></p></td>
-<td><p>6, 9</p></td>
+<td><p>7, 11</p></td>
 <td><p>M</p></td>
 <td><p>TS; HITL failover</p></td>
 </tr>
-<tr class="row-even"><td><p>13</p></td>
+<tr class="row-even"><td><p>15</p></td>
 <td><p><strong>Bridge: one session per mesh, sub-clients, Show lock → hard claim, hub mesh route</strong></p></td>
-<td><p>5, 6</p></td>
+<td><p>6, 7</p></td>
 <td><p>L (split agent / bridge)</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">live_e2e_test</span></code>; HITL <code class="docutils literal notranslate"><span class="pre">bridge_claims</span></code></p></td>
 </tr>
-<tr class="row-odd"><td><p>14</p></td>
-<td><p><strong>MCP claim and cue tools</strong>; <code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code> on cues</p></td>
-<td><p>8, 13</p></td>
+<tr class="row-odd"><td><p>16</p></td>
+<td><p><strong>Bridge administration</strong>: the bridge’s <code class="docutils literal notranslate"><span class="pre">agents.force_drop</span></code> setting and its API; the app’s Settings ▸ Bridges screens (§9.8); re-issuing the bridge certificate with or without <code class="docutils literal notranslate"><span class="pre">FORCE</span></code>, and revoking the old one</p></td>
+<td><p>4, 15</p></td>
 <td><p>M</p></td>
-<td><p>agent unit; HITL</p></td>
+<td><p>agent unit; TS; screenshots</p></td>
 </tr>
-<tr class="row-even"><td><p>15</p></td>
+<tr class="row-even"><td><p>17</p></td>
+<td><p><strong>MCP claim and cue tools</strong>, <code class="docutils literal notranslate"><span class="pre">force_release</span></code> behind §10.3, <code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code> on cues</p></td>
+<td><p>10, 15, 16</p></td>
+<td><p>M</p></td>
+<td><p>agent unit; HITL <code class="docutils literal notranslate"><span class="pre">bridge_claims</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>18</p></td>
 <td><p><strong>Retire</strong> Show Mode’s direct path and <code class="docutils literal notranslate"><span class="pre">bridgeLive.ts</span></code> once Stage has parity</p></td>
-<td><p>10, 13</p></td>
+<td><p>12, 15</p></td>
 <td><p>M</p></td>
 <td><p>screenshots</p></td>
 </tr>
-<tr class="row-odd"><td><p>16</p></td>
+<tr class="row-even"><td><p>19</p></td>
 <td><p>Later: the host player as a multiplexing gateway; direct integrations with Controller certificates</p></td>
-<td><p>6, #720</p></td>
+<td><p>7, #720</p></td>
 <td><p>M</p></td>
 <td><p></p></td>
 </tr>
@@ -1723,7 +2073,8 @@ new feature. Sizes: S &lt; 300 lines, M 300–1000, L &gt; 1000.</p>
 </table>
 </div>
 <p>Critical path for “two phones and the bridge each drive their own fixtures in one mesh”:
-0a/0b → 1 → 4 → 5 → 6 → 9 → 10 → 13.</p>
+0 → 1 → 5 → 6 → 7 → 11 → 12 → 15. Ownership (3) and the cue queue (10) are off it: two
+phones can share unowned fixtures, and a single cue per fixture works before the queue.</p>
 </section>
 <section id="open-prs-fold-keep-supersede">
 <h2>13. Open PRs: fold, keep, supersede<a class="headerlink" href="#open-prs-fold-keep-supersede" title="Link to this heading">¶</a></h2>
@@ -1739,19 +2090,19 @@ new feature. Sizes: S &lt; 300 lines, M 300–1000, L &gt; 1000.</p>
 <tbody>
 <tr class="row-even"><td><p>#721 open mode</p></td>
 <td><p>any unmeshed fixture joins an open mesh as a full member</p></td>
-<td><p><strong>Keep, land first.</strong> With solo meshes, “not in a mesh” means “unowned solo”. Discovery must treat an unowned solo mesh (no admin key, one member) as joinable, or open mode stops working. That one-line rule goes into step 1. Joiners obey the mesh’s claims</p></td>
+<td><p><strong>Keep, land first.</strong> With solo meshes, “not in a mesh” means “unowned solo”. Discovery treats an unowned solo mesh (no admin key, one member) as joinable, but <strong>only while its power-on owner window is open</strong> (D1, §3.3), so a running lamp is never handed to a stranger’s mesh. That rule goes into step 1. Joiners obey the mesh’s claims</p></td>
 </tr>
 <tr class="row-odd"><td><p>#720 host player via a gateway’s IP leg</p></td>
 <td><p></p></td>
-<td><p><strong>Keep.</strong> Step 16 builds the multiplexing gateway on it</p></td>
+<td><p><strong>Keep.</strong> Step 19 builds the multiplexing gateway on it</p></td>
 </tr>
 <tr class="row-even"><td><p>#653 P4 as gateway</p></td>
 <td><p></p></td>
-<td><p><strong>Keep, land before step 6.</strong> P4 lamps are two-slot gateways</p></td>
+<td><p><strong>Keep, land before step 7.</strong> P4 lamps are two-slot gateways</p></td>
 </tr>
 <tr class="row-odd"><td><p>#678 mesh wall clock + group schedules</p></td>
 <td><p></p></td>
-<td><p><strong>Keep.</strong> Step 4 replaces <code class="docutils literal notranslate"><span class="pre">hold_s</span></code> with “a hard claim holds schedules” (D7). Cue <code class="docutils literal notranslate"><span class="pre">at_ms</span></code> can come from it</p></td>
+<td><p><strong>Keep.</strong> Step 5 replaces <code class="docutils literal notranslate"><span class="pre">hold_s</span></code> with “any claim holds schedules” (D7). Cue <code class="docutils literal notranslate"><span class="pre">at_ms</span></code> can come from it</p></td>
 </tr>
 <tr class="row-even"><td><p>#544, #550, #551, #552, #553 (tree, TESLA, apply-then-verify, quarantine)</p></td>
 <td><p>large-mesh live authentication</p></td>
@@ -1759,116 +2110,103 @@ new feature. Sizes: S &lt; 300 lines, M 300–1000, L &gt; 1000.</p>
 </tr>
 <tr class="row-odd"><td><p>#709 “Add bridge to mesh”</p></td>
 <td><p>admits the bridge and certifies its delegate key</p></td>
-<td><p><strong>Keep, land.</strong> Step 3 adds <code class="docutils literal notranslate"><span class="pre">MULTIPLEX</span></code> to the bridge’s certificate. This flow is where that happens</p></td>
+<td><p><strong>Keep, land.</strong> Step 4 adds <code class="docutils literal notranslate"><span class="pre">MULTIPLEX</span></code> to the bridge’s certificate, and step 16 adds or removes <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> through the same path</p></td>
 </tr>
 <tr class="row-even"><td><p>#705 / #752 (merged): bridge in the mesh; Live via bridge</p></td>
 <td><p></p></td>
-<td><p><strong>Superseded</strong> in steps 13 and 15 (the <code class="docutils literal notranslate"><span class="pre">syncHolds</span></code> per-lamp sessions; <code class="docutils literal notranslate"><span class="pre">bridgeLive.ts</span></code>)</p></td>
+<td><p><strong>Superseded</strong> in steps 15 and 18 (the <code class="docutils literal notranslate"><span class="pre">syncHolds</span></code> per-lamp sessions; <code class="docutils literal notranslate"><span class="pre">bridgeLive.ts</span></code>)</p></td>
 </tr>
 </tbody>
 </table>
 </div>
 </section>
-<section id="decisions-for-the-owner">
-<h2>14. Decisions for the owner<a class="headerlink" href="#decisions-for-the-owner" title="Link to this heading">¶</a></h2>
-<p>Each is one question; the recommendation is marked.</p>
-<ul class="simple">
-<li><p><strong>D1. Who owns a standalone fixture after the update?</strong></p>
-<ul>
-<li><p>A: the first new app that connects becomes the owner, silently (TOFU).</p></li>
-<li><p><strong>B (recommended):</strong> nobody, until someone taps “Make this phone the owner”. Until
-then it behaves as today.</p></li>
-<li><p>C: a physical-presence step (BLE within reach plus a power-cycle window) is needed to
-become the owner.</p></li>
-</ul>
-</li>
-<li><p><strong>D2. May anonymous clients (old apps, scripts, LAN clients without a key) control
-fixtures that nobody has claimed?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> yes, unless the owner turns on “Members only” or a lockout is
-active.</p></li>
-<li><p>B: only on unowned fixtures.</p></li>
-<li><p>C: never; read-only.</p></li>
-</ul>
-</li>
-<li><p><strong>D3. How does a soft claim get taken over?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> only by an explicit claim. The app asks with a one-tap “Take over
-from Stage iPad” sheet, and agents pass <code class="docutils literal notranslate"><span class="pre">take_over</span></code>.</p></li>
-<li><p>B: any control command from another client takes it implicitly.</p></li>
-</ul>
-</li>
-<li><p><strong>D4. What does touching a control on a free fixture do?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> takes a soft claim silently, renewed while the app is open, and
-shows a toast.</p></li>
-<li><p>B: takes a hard claim.</p></li>
-<li><p>C: nothing; the user must use “Take control” first.</p></li>
-</ul>
-</li>
-<li><p><strong>D5. How long does a claim survive its holder going silent (lease)?</strong></p>
-<ul>
-<li><p>A: 60 s for every claim.</p></li>
-<li><p><strong>B (recommended):</strong> soft 60 s; hard chosen by the holder (15 min, 1 h, 4 h, up to
-12 h), so a show controller that crashes keeps the stage.</p></li>
-<li><p>C: until released or force-dropped.</p></li>
-</ul>
-</li>
-<li><p><strong>D6. Does a lockout survive a reboot, and how does it end?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> persisted; ends when the admin ends it or at an optional end time.</p></li>
-<li><p>B: RAM-only; a power cycle ends it.</p></li>
-<li><p>C: always time-limited (at most 12 h).</p></li>
-</ul>
-</li>
-<li><p><strong>D7. Do schedules run while a fixture is claimed?</strong></p>
-<ul>
-<li><p>A: no, while any claim is held.</p></li>
-<li><p><strong>B (recommended):</strong> not while a hard claim is held; yes while soft or free. A hard
-claim replaces <code class="docutils literal notranslate"><span class="pre">hold_s</span></code>.</p></li>
-<li><p>C: always.</p></li>
-</ul>
-</li>
-<li><p><strong>D8. How many gateways can a mesh have at once?</strong></p>
-<ul>
-<li><p>A: keep 2 sessions per member; more clients go through the bridge.</p></li>
-<li><p><strong>B (recommended):</strong> 4 on a C6 and 8 on a P4 or Pi (+~0.45 KB per C6).</p></li>
-<li><p>C: 8 everywhere (+~1.3 KB per C6).</p></li>
-</ul>
-</li>
-<li><p><strong>D9. Can a fixture be in more than one cue?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> no, one cue per fixture (one idle deck). A new cue from the same
-holder replaces it; another holder needs the claim first.</p></li>
-<li><p>B: queue cues; the next loads when the current one completes.</p></li>
-</ul>
-</li>
-<li><p><strong>D10. May agents (MCP) force-drop claims or lock the mesh?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> no; admin actions only in the app.</p></li>
-<li><p>B: yes, when the bridge’s certificate carries <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> (lockout stays app-only).</p></li>
-</ul>
-</li>
-<li><p><strong>D11. Where is the claim state decided?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> on each fixture, for itself; gateways cache it.</p></li>
-<li><p>B: a leader (the admin’s gateway or the bridge) keeps the table and fixtures obey it.</p></li>
-</ul>
-</li>
-<li><p><strong>D12. What happens to Show Mode and Live via bridge?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> Stage replaces both once it has parity (step 15).</p></li>
-<li><p>B: keep Show Mode as a single-fixture power-user screen next to Stage.</p></li>
-</ul>
-</li>
-<li><p><strong>D13. How do custom integrations authenticate?</strong></p>
-<ul>
-<li><p><strong>A (recommended):</strong> through the bridge now (MCP or live, relay token, a sub-client);
-direct “Can control” keys later (step 16).</p></li>
-<li><p>B: direct “Can control” keys from the start.</p></li>
-</ul>
-</li>
-</ul>
+<section id="decisions-2026-12-07">
+<h2>14. Decisions (2026-12-07)<a class="headerlink" href="#decisions-2026-12-07" title="Link to this heading">¶</a></h2>
+<p>The owner’s answers to desk items D-656..D-669. ★ marks an answer that differs from the
+first draft’s recommendation.</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>#</p></th>
+<th class="head"><p>Decision</p></th>
+<th class="head"><p>Choice</p></th>
+<th class="head"><p>Consequence</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Step 0</p></td>
+<td><p>Postmortem fixes first</p></td>
+<td><p>Refused = busy; heartbeats aren’t activity; bridge yields idle lamps; per-lamp deadlines + confirmed <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code>; ★ sweeps don’t evict. No C6 second/show session</p></td>
+<td><p>Step 0 is 0a–0e (§12)</p></td>
+</tr>
+<tr class="row-odd"><td><p>D1</p></td>
+<td><p>Who owns a standalone fixture after the update</p></td>
+<td><p>★ Physical presence: Bluetooth in reach plus a power-cycle window</p></td>
+<td><p>Power-on owner window and BLE-only provision in firmware (§3.3); dedicated ownership flow (§9.7); open mode joins only in the window</p></td>
+</tr>
+<tr class="row-even"><td><p>D2</p></td>
+<td><p>May anonymous clients control unclaimed fixtures</p></td>
+<td><p>Yes, unless Members only or a lockout is on</p></td>
+<td><p>Old apps and scripts keep working on free fixtures (§6.3, §8.6)</p></td>
+</tr>
+<tr class="row-odd"><td><p>D3</p></td>
+<td><p>How a soft claim is taken over</p></td>
+<td><p>Explicit claim only</p></td>
+<td><p>Takeover sheet in the app, <code class="docutils literal notranslate"><span class="pre">take_over</span></code> for agents (§9.3, §10.2)</p></td>
+</tr>
+<tr class="row-even"><td><p>D4</p></td>
+<td><p>Touching a control on a free fixture</p></td>
+<td><p>Silent soft claim + toast</p></td>
+<td><p>Also pauses that fixture’s schedule; the app releases implicit claims on background or after 15 min idle (§6.3)</p></td>
+</tr>
+<tr class="row-odd"><td><p>D5</p></td>
+<td><p>Lease</p></td>
+<td><p>Soft 60 s; hard 15 min / 1 h / 4 h / up to 12 h, chosen by the holder</p></td>
+<td><p>“If this phone goes quiet” step in the take-control flow (§9.3)</p></td>
+</tr>
+<tr class="row-even"><td><p>D6</p></td>
+<td><p>Lockout lifetime</p></td>
+<td><p>Persisted; ends by the admin or an optional end time</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">mesh.bin</span></code> write; survives reboots (§6.5)</p></td>
+</tr>
+<tr class="row-odd"><td><p>D7</p></td>
+<td><p>Schedules while claimed</p></td>
+<td><p>★ Never under any claim, soft or hard</p></td>
+<td><p>Any claim replaces <code class="docutils literal notranslate"><span class="pre">hold_s</span></code>; resumes at the next change; “schedule paused” flag and UI (§6.3, §8.4, §9.2)</p></td>
+</tr>
+<tr class="row-even"><td><p>D8</p></td>
+<td><p>Sessions per member</p></td>
+<td><p>4 on C6, 8 on P4/Pi</p></td>
+<td><p>+~0.45 KB per meshed C6 (§5.4)</p></td>
+</tr>
+<tr class="row-odd"><td><p>D9</p></td>
+<td><p>More than one cue per fixture</p></td>
+<td><p>★ Queue cues</p></td>
+<td><p>Per-fixture queue sorted by <code class="docutils literal notranslate"><span class="pre">order</span></code>, loads on <code class="docutils literal notranslate"><span class="pre">Done</span></code>, flash-staged; status 38 → 43 B (§7.2a, §8.4)</p></td>
+</tr>
+<tr class="row-even"><td><p>D10</p></td>
+<td><p>Agents and admin actions</p></td>
+<td><p>★ Agents may force-drop if the bridge allows; lockout app-only</p></td>
+<td><p>Bridge setting (default off) + <code class="docutils literal notranslate"><span class="pre">FORCE</span></code> in the bridge certificate; Settings ▸ Bridges screen (§9.8, §10.3)</p></td>
+</tr>
+<tr class="row-odd"><td><p>D11</p></td>
+<td><p>Where claim state is decided</p></td>
+<td><p>On each fixture</p></td>
+<td><p>No leader; gateways cache (§5.6)</p></td>
+</tr>
+<tr class="row-even"><td><p>D12</p></td>
+<td><p>Show Mode and Live via bridge</p></td>
+<td><p>Stage replaces both at parity</p></td>
+<td><p>Step 18</p></td>
+</tr>
+<tr class="row-odd"><td><p>D13</p></td>
+<td><p>Custom integrations</p></td>
+<td><p>Via the bridge now; direct keys later</p></td>
+<td><p>Step 19</p></td>
+</tr>
+</tbody>
+</table>
+</div>
 </section>
 </section>
 
@@ -1917,7 +2255,8 @@ direct “Can control” keys later (step 16).</p></li>
 <li><a class="reference internal" href="#model-the-mesh-is-the-only-topology">3. Model: the mesh is the only topology</a><ul>
 <li><a class="reference internal" href="#logical-mesh-and-radio-mesh">3.1 Logical mesh and radio mesh</a></li>
 <li><a class="reference internal" href="#solo-mesh-by-default">3.2 Solo mesh by default</a></li>
-<li><a class="reference internal" href="#migration-of-existing-fixtures">3.3 Migration of existing fixtures</a></li>
+<li><a class="reference internal" href="#becoming-the-owner-physical-presence-d1">3.3 Becoming the owner: physical presence (D1)</a></li>
+<li><a class="reference internal" href="#migration-of-existing-fixtures">3.4 Migration of existing fixtures</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#identities-and-rights">4. Identities and rights</a><ul>
@@ -1950,6 +2289,7 @@ direct “Can control” keys later (step 16).</p></li>
 <li><a class="reference internal" href="#cues-decks-and-the-crossfader">7. Cues, decks and the crossfader</a><ul>
 <li><a class="reference internal" href="#per-fixture-state-unchanged-hardware-model">7.1 Per-fixture state (unchanged hardware model)</a></li>
 <li><a class="reference internal" href="#a-cue">7.2 A cue</a></li>
+<li><a class="reference internal" href="#a-cue-queue-d9">7.2a Cue queue (D9)</a></li>
 <li><a class="reference internal" href="#visibility">7.3 Visibility</a></li>
 <li><a class="reference internal" href="#synchronised-start">7.4 Synchronised start</a></li>
 </ul>
@@ -1970,18 +2310,21 @@ direct “Can control” keys later (step 16).</p></li>
 <li><a class="reference internal" href="#cueing-dedicated-flow">9.4 Cueing (dedicated flow)</a></li>
 <li><a class="reference internal" href="#admin-mesh-control-access">9.5 Admin: Mesh ▸ Control &amp; access</a></li>
 <li><a class="reference internal" href="#connection-pill-and-gateway-sheet">9.6 Connection pill and gateway sheet</a></li>
-<li><a class="reference internal" href="#checks-when-built">9.7 Checks when built</a></li>
+<li><a class="reference internal" href="#becoming-the-owner-dedicated-flow-d1">9.7 Becoming the owner (dedicated flow, D1)</a></li>
+<li><a class="reference internal" href="#bridge-administration-settings-bridges-d10">9.8 Bridge administration: Settings ▸ Bridges (D10)</a></li>
+<li><a class="reference internal" href="#checks-when-built">9.9 Checks when built</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#agent-and-mcp">10. Agent and MCP</a><ul>
 <li><a class="reference internal" href="#the-bridge-as-a-multiplexing-gateway">10.1 The bridge as a multiplexing gateway</a></li>
 <li><a class="reference internal" href="#tools">10.2 Tools</a></li>
+<li><a class="reference internal" href="#agent-force-drop-d10">10.3 Agent force-drop (D10)</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#testing">11. Testing</a></li>
 <li><a class="reference internal" href="#phased-plan">12. Phased plan</a></li>
 <li><a class="reference internal" href="#open-prs-fold-keep-supersede">13. Open PRs: fold, keep, supersede</a></li>
-<li><a class="reference internal" href="#decisions-for-the-owner">14. Decisions for the owner</a></li>
+<li><a class="reference internal" href="#decisions-2026-12-07">14. Decisions (2026-12-07)</a></li>
 </ul>
 </li>
 </ul>
