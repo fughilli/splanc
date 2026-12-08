@@ -250,20 +250,33 @@ async def _welcome(port: int, deadline_s: float = 60.0) -> Any:
 
 
 def _open_flash_sheet(page) -> str:
-    """Open the update flow from the connected device's sheet. Prefer the device
-    sheet's own "Update firmware" entry; fall back to the add-device row's chip icon
-    (older builds). Returns which entry point was used."""
-    # The app-bar pill opens the device sheet from every screen (the tab bar is
+    """Open the update flow the way a user does: the app-bar pill opens the Devices
+    sheet; the connected fixture's row's ⋮ ("Options") opens its Device sheet, whose
+    "Update firmware" tile opens the Flash sheet (#642 moved the entry there from the
+    Devices sheet itself). Returns which entry point was used."""
+    # The app-bar pill opens the Devices sheet from every screen (the tab bar is
     # hidden on first-run onboarding).
     page.locator(".k-pill").first.click()
     page.wait_for_selector(".k-sheet", timeout=10_000)
     page.wait_for_timeout(800)
-    upd = page.get_by_role("button", name="Update firmware")
-    if upd.count() > 0:
-        upd.first.click()
-        return "device-sheet"
-    page.locator("[aria-label='Flash firmware (USB)']").first.click()
-    return "chip-icon"
+    # The connected fixture's row leads the list (.device-row--lead).
+    opts = page.locator(".device-row--lead [aria-label='Options']")
+    if opts.count() == 0:
+        opts = page.locator(
+            ".device-row:has(.device-dot[data-state='connected']) [aria-label='Options']"
+        )
+    if opts.count() == 0:
+        raise RuntimeError("Devices sheet: no connected fixture row with an Options (⋮) button")
+    opts.first.click()
+    upd = page.get_by_role("button", name="Update firmware", exact=True)
+    try:
+        upd.first.wait_for(timeout=10_000)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(
+            "Device sheet has no 'Update firmware' (welcome lacks the 'ota' feature?)"
+        ) from e
+    upd.first.click()
+    return "device-detail"
 
 
 class Blackouts:
@@ -405,7 +418,8 @@ def run_browser(
         mark("connected", **page.evaluate(SNAPSHOT_JS))
         result["entry"] = _open_flash_sheet(page)
         mark("flash-sheet", entry=result["entry"])
-        btn = page.get_by_role("button", name="over Wi-Fi")
+        # "Update <name> over Wi-Fi" (not a Devices row's "Connect over Wi-Fi (...)").
+        btn = page.get_by_role("button", name=re.compile(r"^Update .+ over Wi-Fi$"))
         btn.first.wait_for(timeout=60_000)
         legacy_note = page.locator("text=one-time USB update")
         if legacy_note.count() > 0:
