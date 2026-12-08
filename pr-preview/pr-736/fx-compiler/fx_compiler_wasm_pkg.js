@@ -123,6 +123,22 @@ export function fx_compile(src) {
 }
 
 /**
+ * Like [`fx_compile`] for a target with `state_slots` / `uniform_slots`
+ * (the player's welcome.fx_state_slots / fx_uniform_slots; 0 = the C6's 128).
+ * More than 255 of either makes a format-3 `.fxb` only such a player loads.
+ * @param {string} src
+ * @param {number} state_slots
+ * @param {number} uniform_slots
+ * @returns {CompileResult}
+ */
+export function fx_compile_for(src, state_slots, uniform_slots) {
+    const ptr0 = passStringToWasm0(src, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.fx_compile_for(ptr0, len0, state_slots, uniform_slots);
+    return CompileResult.__wrap(ret);
+}
+
+/**
  * Like [`fx_compile`] but with the variance pass (per-frame hoisting + per-LED
  * memoization) off — for the calibration micro-benchmarks, which must measure
  * raw opcodes rather than a cache hit.
