@@ -513,6 +513,25 @@ class IosBuildClient:
         q.update({k: v for k, v in params.items() if v})
         return ["curl", "-fsSN", "-X", "POST", f"{self.base_url}/run?{urllib.parse.urlencode(q)}"]
 
+    def require_variant(self, variant: str, bundle_id: str) -> None:
+        """Fail BEFORE building unless the server builds `variant` as `bundle_id`. A
+        server that predates app variants ignores ?variant= and would build, sign
+        and install the driven test app over the real one on the phone."""
+        import urllib.request
+
+        try:
+            with urllib.request.urlopen(f"{self.base_url}/tasks", timeout=30) as r:
+                known = json.load(r).get("variants") or {}
+        except OSError as e:
+            raise RuntimeError(f"ios_build_server at {self.base_url} unreachable: {e}") from e
+        got = (known.get(variant) or {}).get("bundle")
+        if got != bundle_id:
+            raise RuntimeError(
+                f"ios_build_server at {self.base_url} does not build app variant "
+                f"{variant!r} as {bundle_id} (it reports {got!r}); update the bench "
+                "checkout the build server runs from, then restart it"
+            )
+
 
 class IosSimulatorTarget(PhoneTarget):
     """The iOS Simulator (macOS host). Shares the host loopback, so 127.0.0.1 works.
@@ -545,14 +564,24 @@ class IosDeviceTarget(PhoneTarget):
     """A real iPhone on USB (devicectl via ios_build_server). iOS has no Web
     Bluetooth, so the Capacitor app provisions over CoreBluetooth (ble=real) against
     the real C6. The phone is on the LAN, so it dials the station's LAN/tailnet IP
-    (HITL_STATION_IP); usbmux port-forwarding is an alternative the server sets up."""
+    (HITL_STATION_IP); usbmux port-forwarding is an alternative the server sets up.
+
+    The driven app is the HITL TEST app (`variant=hitl`: its own app id
+    dev.splanc.app.hitl, "Splanc HITL" on the home screen), never the real Splanc
+    app: bench phones are also people's phones, and a driven build installed over
+    the real app replaced it and kept starting in driver mode (synthetic camera).
+    Every build/install/launch/quit below targets the test app."""
 
     name = "ios-phone"
     ble_mode = "real"
 
-    def __init__(self, udid: str | None = None, bundle_id: str | None = None) -> None:
+    #: ios_build_server's APP_VARIANTS entry, and the app id it builds.
+    APP_VARIANT = "hitl"
+    BUNDLE_ID = "dev.splanc.app.hitl"
+
+    def __init__(self, udid: str | None = None) -> None:
         self.udid = udid or os.environ.get("HITL_IOS_UDID", "")
-        self.bundle_id = bundle_id or os.environ.get("IOS_BUNDLE_ID", "dev.splanc.app")
+        self.bundle_id = self.BUNDLE_ID
         self._ios = IosBuildClient()
         self._staged: str | None = None  # temp dir holding the bundled app copy
         self._web_dir = ""
@@ -582,6 +611,7 @@ class IosDeviceTarget(PhoneTarget):
                     driver_query=urllib.parse.urlsplit(url).query,
                     target=tgt,
                     bundle=self.bundle_id,
+                    variant=self.APP_VARIANT,
                 ),
             ]
         # A native WKWebView loads the BUNDLED web/dist (capacitor://localhost/) with
@@ -600,6 +630,7 @@ class IosDeviceTarget(PhoneTarget):
                 server_url=url,
                 target=tgt,
                 bundle=self.bundle_id,
+                variant=self.APP_VARIANT,
             ),
         ]
 
@@ -624,6 +655,7 @@ class IosDeviceTarget(PhoneTarget):
         return dst
 
     async def launch(self, ports: StationPorts) -> None:
+        self._ios.require_variant(self.APP_VARIANT, self.bundle_id)
         if self.serve_root and not self._web_dir:
             self._web_dir = self._stage_web(self.serve_root)
         for argv in self.command_plan(ports):
@@ -640,7 +672,12 @@ class IosDeviceTarget(PhoneTarget):
         connecting"). Seen on both bench iPhones, 2026-12-03.
         """
         return [
-            self._ios.run("device-terminate", target=self.udid or "device", bundle=self.bundle_id)
+            self._ios.run(
+                "device-terminate",
+                target=self.udid or "device",
+                bundle=self.bundle_id,
+                variant=self.APP_VARIANT,
+            )
         ]
 
     async def close(self) -> None:
