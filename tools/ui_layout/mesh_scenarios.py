@@ -118,3 +118,71 @@ SCENARIOS += [
         expect='button:has-text("Show the mesh map")',
     ),
 ]
+
+# "Add bridge to mesh" (desk D-629): `?demo=device,meshjoinbridge` is the admin demo mesh
+# (Living Room, Kitchen, Porch Arch) plus a paired Splanc bridge in no mesh; the flow runs
+# end to end on the simulated bridge and gateway. `-noradio`: the bridge's software has no
+# mesh radio; `-deaf`: no fixture ever hears its join (the 45 s timeout).
+# The connected fixture's row (the demo lists the simulated others too).
+CONNECTED_OPTIONS = ".device-row:has(.device-dot[data-state=connected]) button[title=Options]"
+TO_SECTION = [
+    ("wait_for", ".tab[data-tab=device]", 15000),
+    ("click", ".tab[data-tab=device]"),
+    ("wait_for", CONNECTED_OPTIONS, 15000),
+    ("click", CONNECTED_OPTIONS),
+    ("wait_for", btn("Add bridge to mesh"), 15000),
+]
+TO_BRIDGE_CHECK = TO_SECTION + [
+    ("click", btn("Add bridge to mesh")),
+    ("wait_for", title("Add bridge to"), 15000),
+]
+SCENARIOS += [
+    Scenario(
+        "mesh-20-bridge-entry",
+        "#/maps",
+        search="?demo=device,meshjoinbridge",
+        # Scrolled to the button (the hover brings it into view).
+        steps=TO_SECTION + [("hover", btn("Add bridge to mesh")), ("wait", 300)],
+        root=".k-sheet:has(.mesh-section)",
+        expect=btn("Add bridge to mesh"),
+    ),
+    Scenario(
+        "mesh-21-bridge-check",
+        "#/maps",
+        search="?demo=device,meshjoinbridge",
+        steps=TO_BRIDGE_CHECK
+        + [("wait_for", 'button:has-text("Add bridge"):not([disabled])', 15000)],
+        expect=".cf-facts",
+    ),
+    Scenario(
+        "mesh-22-bridge-done",
+        "#/maps",
+        search="?demo=device,meshjoinbridge",
+        steps=TO_BRIDGE_CHECK
+        + [
+            ("wait_for", 'button:has-text("Add bridge"):not([disabled])', 15000),
+            ("click", 'button:has-text("Add bridge"):not([disabled])'),
+            ("wait_for", title("Your bridge is in"), 30000),
+        ],
+        expect=btn("Show the mesh map"),
+    ),
+    Scenario(
+        "mesh-23-bridge-noradio",
+        "#/maps",
+        search="?demo=device,meshjoinbridge-noradio",
+        steps=TO_BRIDGE_CHECK[:-1] + [("wait_for", title("Update your bridge first"), 15000)],
+        expect=btn("Try again"),
+    ),
+    Scenario(
+        "mesh-24-bridge-unheard",
+        "#/maps",
+        search="?demo=device,meshjoinbridge-deaf",
+        steps=TO_BRIDGE_CHECK
+        + [
+            ("wait_for", 'button:has-text("Add bridge"):not([disabled])', 15000),
+            ("click", 'button:has-text("Add bridge"):not([disabled])'),
+            ("wait_for", title("The bridge didn't join"), 90000),
+        ],
+        expect=".mf-step--err",
+    ),
+]
