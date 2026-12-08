@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import https from "node:https";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import { WebSocketServer, type WebSocket } from "ws";
@@ -215,13 +215,50 @@ export class FakePlayer {
   silent = false;
 
   /** "Reboot onto a new IP": go silent on every open socket WITHOUT closing them
-   * (no FIN/RST, like a device that vanished), and stop listening at this address. */
+   * (no FIN/RST, like a device that vanished), and stop serving at this address.
+   * Something else answers there now and drops the connection ({@link occupyPort}):
+   * NOT a refusal, which on a Splanc player means busy (see {@link busy}). */
   freeze(): void {
     this.silent = true;
     this.server.close();
+    this.occupyPort();
+  }
+
+  /** Gone from this address for good: close every socket, and leave the address to
+   * something that drops connections (as {@link freeze}). */
+  async vanish(): Promise<void> {
+    await this.stop();
+    this.occupyPort();
+  }
+
+  /** Another device at this address: it accepts a connection and resets it at once
+   * (a localhost port can't time out the way a vanished host does). */
+  private occupyPort(): void {
+    const hole = net.createServer((sock) => {
+      sock.on("error", () => undefined);
+      sock.resetAndDestroy();
+    });
+    hole.on("error", () => undefined);
+    hole.listen(this.port, "127.0.0.1");
+    this.hole = hole;
+  }
+
+  private hole: net.Server | null = null;
+
+  /** Refuse new connections (TCP reset), as a netstack player does while another client
+   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it. */
+  busy(): void {
+    this.server.close();
+  }
+
+  /** Accept connections again (the other client let the session go). */
+  async free(): Promise<void> {
+    await new Promise<void>((r) => this.server.listen(this.port, "127.0.0.1", r));
   }
 
   async stop(): Promise<void> {
+    this.hole?.close();
+    this.hole = null;
     for (const c of this.wss.clients) c.terminate();
     await new Promise<void>((r) => this.wss.close(() => r()));
     await new Promise<void>((r) => this.server.close(() => r()));

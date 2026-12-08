@@ -201,7 +201,9 @@ describe("a player that moves to a new IP", () => {
     const c = await mcp(hub);
     try {
       assert.equal((await call(c, "set_brightness", { level: 0.5 })).isError, false);
-      await lamp.stop(); // RST/close: the bridge's socket closes; nothing listens there now
+      // The bridge's socket closes and the address now drops connections (a refusal there
+      // would mean busy with another client, not gone).
+      await lamp.vanish();
       const back = await fake("PixieLamp", LAMP);
       cleanup.push(back);
       lan.push(back.host);
@@ -344,12 +346,13 @@ describe("a player that moves to a new IP", () => {
     const c = await mcp(hub);
     try {
       assert.equal((await call(c, "set_brightness", { level: 0.5 })).isError, false);
-      await lamp.stop(); // gone for good: nothing listens anywhere
+      await lamp.vanish(); // gone for good: not a Splanc player at that address any more
       lan.length = 0;
       await until(() => hub.registry.get(LAMP)?.checked === "unreachable", "marked unreachable");
       const r = await call(c, "deploy_effect", { effect_id: "mood", source: EFFECT, players: "PixieLamp" });
       const err: string = r.json?.results?.[0]?.error ?? r.text;
-      assert.match(err, /can't reach PixieLamp at 127\.0\.0\.1:\d+: .*ECONNREFUSED/);
+      assert.match(err, /can't reach PixieLamp at 127\.0\.0\.1:\d+: /);
+      assert.doesNotMatch(err, /busy/);
       assert.match(err, /Not found anywhere else either/);
       // A name that was never a player: still a specific answer.
       const none = await call(c, "set_brightness", { level: 0.5, players: "Nobody" });
@@ -507,7 +510,7 @@ describe("the bridge's Wi-Fi session is released when idle and yields to a takeo
     try {
       assert.equal((await call(c, "set_brightness", { level: 0.5, players: "PixieLamp" })).isError, false);
       await until(() => lamp.openSessions === 0, "the idle session released");
-      await lamp.stop(); // the player goes away (a dropped Wi-Fi link, a reboot)
+      await lamp.vanish(); // the player goes away (a dropped Wi-Fi link, a reboot)
 
       const r = await call(c, "set_brightness", { level: 0.2, players: "PixieLamp" });
       const res = r.json.results[0];

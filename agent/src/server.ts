@@ -30,7 +30,7 @@ import { defaultCostTable } from "../../web/src/store/costTableStore";
 import { warningKind } from "../../web/src/fx/preview";
 import type { Pose } from "./config";
 import { lintWarnings, renderPng, preview, type CompileOutcome } from "./fxhost";
-import { Hub, shape, type PlayerResult, type Selector } from "./hub";
+import { CONTROL_DEADLINE_MS, Hub, SCHEDULE_OPEN_MS, shape, type EachOptions, type PlayerResult, type Selector } from "./hub";
 import { localBugOptions, registerFileBug, type BugFilingOptions } from "./bugs";
 import { meshRelay, meshView, type BridgeMesh } from "./bridge/mesh";
 import { DEPLOY_LIBRARY_SHAPE, registerLibraryTools } from "./libraryLocal";
@@ -246,8 +246,11 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
     contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(obj, null, 2) }],
   });
   /** Fan out, then collapse to the legacy flat shape for one implicit target. */
-  const fan = async <T>(sel: Selector, fn: (s: DeviceSession) => Promise<T>) =>
-    shape(await hub.each(sel, (s) => fn(s)), sel !== undefined);
+  const fan = async <T>(sel: Selector, fn: (s: DeviceSession) => Promise<T>, opts: EachOptions = {}) =>
+    shape(await hub.each(sel, (s) => fn(s), opts), sel !== undefined);
+  /** Quick control tools: each player gets its own deadline (one slow or busy lamp is
+   * reported, never holds up the others). */
+  const control = { deadlineMs: CONTROL_DEADLINE_MS };
 
   // -- resources -------------------------------------------------------------------
   server.registerResource(
@@ -788,7 +791,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       guard(async () =>
         ok(
           await scheduled(hub, sel, lead_ms, (at) =>
-            fan(sel, async (s) => ({ brightness: await s.setBrightness(level, at(s)) })),
+            fan(sel, async (s) => ({ brightness: await s.setBrightness(level, at(s)) }), control),
           ),
         ),
       ),
@@ -879,7 +882,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       guard(async () =>
         ok(
           await scheduled(hub, sel, lead_ms, (at) =>
-            fan(sel, async (s) => ({ sent: await s.setUniforms(values, commit ?? false, at(s)) })),
+            fan(sel, async (s) => ({ sent: await s.setUniforms(values, commit ?? false, at(s)), confirmed: true }), control),
           ),
         ),
       ),
@@ -1640,7 +1643,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
     },
     ({ effect_id, lead_ms, players: sel }) =>
       guard(async () =>
-        ok(await scheduled(hub, sel, lead_ms, (at) => fan(sel, (s) => s.setEffect(effect_id, at(s))))),
+        ok(await scheduled(hub, sel, lead_ms, (at) => fan(sel, (s) => s.setEffect(effect_id, at(s)), control))),
       ),
   );
   server.registerTool(
@@ -2183,10 +2186,13 @@ async function prepareSchedule(hub: Hub, sel: Selector, lead: number | undefined
   const targets = await hub.select(sel);
   if (lead === undefined && targets.length < 2) return empty;
   const sessions = new Map<string, DeviceSession>();
+  // Each player's session gets its own deadline: one that is slow to open (busy, or being
+  // looked for) is planned without apply_at (it applies on arrival, and its own call
+  // reports it) instead of delaying everyone's schedule (Dec 5 show postmortem, fix 4).
   const candidates = () =>
     Promise.all(
       targets.map(async (p): Promise<ScheduleCandidate> => {
-        const s = await hub.session(p).catch(() => undefined);
+        const s = await withDeadline(hub.session(p), SCHEDULE_OPEN_MS);
         if (s) sessions.set(p.id, s);
         return { id: p.id, name: p.name, applyAt: s?.canApplyAt() ?? false, epochHubMs: hub.epochOf(p.id) };
       }),
@@ -2196,7 +2202,7 @@ async function prepareSchedule(hub: Hub, sel: Selector, lead: number | undefined
   if (needsAlign(c, lead)) {
     const ids = targets.map((p) => p.id);
     progress(`aligning ${ids.length} clocks…`);
-    time = await hub.alignTime(ids, hub.sharedEpoch(ids) ?? performance.now());
+    time = await hub.alignTime(ids, hub.sharedEpoch(ids) ?? performance.now(), { deadlineMs: SCHEDULE_OPEN_MS });
     c = await candidates();
   }
   const plan = planSchedule(c, lead, performance.now());
@@ -2206,6 +2212,16 @@ async function prepareSchedule(hub: Hub, sel: Selector, lead: number | undefined
     if (s) bySession.set(s, at);
   }
   return { plan, bySession, ...(time ? { time } : {}) };
+}
+
+/** `p`'s value, or undefined if it fails or takes longer than `ms` (it keeps running). */
+async function withDeadline<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p.catch(() => undefined), new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Run a fan-out with each player's scheduled instant (undefined: on arrival), and
