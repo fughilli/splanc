@@ -61,6 +61,12 @@ rust_binary(
     deps = [":fx_vm"],
 )
 
+rust_test(
+    name = "fx_replay_test",
+    crate = ":fx_replay",
+    edition = "2021",
+)
+
 # The exact firmware VM compiled to wasm so the browser preview can't drift.
 rust_shared_library(
     name = "fx_vm_wasm",
