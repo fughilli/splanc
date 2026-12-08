@@ -107,6 +107,9 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
+import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -917,7 +920,140 @@ def doctor_report() -> str:
         f"    capacitor.config.ts : {capcfg}",
         f"    web/ios/App project : {proj}",
     ]
+    if FOLLOW["ref"]:
+        lines += [
+            "",
+            f"  follow: {FOLLOW['ref']} @ {FOLLOW['head']} (last check {FOLLOW['last']})",
+        ]
+        if FOLLOW["error"]:
+            lines.append(f"    error: {FOLLOW['error']}")
     return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# --follow: keep the workspace on the tip of a branch
+#
+# The bench Mac's checkout is dedicated to this server (see hitl-darwin.nix), and
+# nothing else moves it forward: left alone it drifted months behind main and
+# rejected new tasks (`hitl-driver`) with 400s. With --follow REMOTE/BRANCH the
+# server fetches at startup and every FOLLOW_INTERVAL_S while no run is active,
+# checks out the new tip (detached), and re-execs itself when this file changed
+# so the task table it serves is the one in the checkout. A checkout with
+# tracked local edits is never touched: the server logs it and stays put.
+FOLLOW_INTERVAL_S = 300
+_SELF_REL = "tools/ios_build_server.py"
+_WS = threading.Condition()
+_WS_STATE = {"active": 0, "syncing": False}
+FOLLOW: dict = {"ref": None, "head": None, "last": None, "error": None}
+
+
+def _run_begin() -> None:
+    with _WS:
+        while _WS_STATE["syncing"]:
+            _WS.wait()
+        _WS_STATE["active"] += 1
+
+
+def _run_end() -> None:
+    with _WS:
+        _WS_STATE["active"] -= 1
+        _WS.notify_all()
+
+
+def _sync_begin() -> bool:
+    with _WS:
+        if _WS_STATE["active"]:
+            return False
+        _WS_STATE["syncing"] = True
+        return True
+
+
+def _sync_end() -> None:
+    with _WS:
+        _WS_STATE["syncing"] = False
+        _WS.notify_all()
+
+
+def _git(workspace: str, *args: str, timeout: int = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", *args], cwd=workspace, capture_output=True, text=True, timeout=timeout
+    )
+
+
+def follow_sync(workspace: str, ref: str) -> tuple[str, str] | None:
+    """Move `workspace` to the tip of `ref` ("remote/branch").
+
+    Returns (old_head, new_head) when HEAD moved, else None. Raises RuntimeError
+    when it can't follow (fetch failed, tracked local edits, checkout failed);
+    the workspace is left as it was."""
+    remote, _, branch = ref.partition("/")
+    if not remote or not branch:
+        raise RuntimeError(f"--follow wants REMOTE/BRANCH, got {ref!r}")
+    r = _git(workspace, "fetch", "--quiet", remote, branch)
+    if r.returncode != 0:
+        raise RuntimeError(f"git fetch {remote} {branch} failed: {r.stderr.strip()}")
+    tip = _git(workspace, "rev-parse", "FETCH_HEAD").stdout.strip()
+    head = _git(workspace, "rev-parse", "HEAD").stdout.strip()
+    if not tip or tip == head:
+        return None
+    dirty = _git(workspace, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+    if dirty:
+        raise RuntimeError(
+            f"not following {ref}: the checkout has tracked local edits "
+            f"({len(dirty.splitlines())} files); commit or discard them"
+        )
+    r = _git(workspace, "checkout", "--quiet", "--detach", tip)
+    if r.returncode != 0:
+        raise RuntimeError(f"git checkout {tip[:12]} failed: {r.stderr.strip()}")
+    return head, tip
+
+
+def _self_changed(workspace: str, old: str, new: str) -> bool:
+    return _git(workspace, "diff", "--quiet", old, new, "--", _SELF_REL).returncode != 0
+
+
+def _reexec_if_needed(workspace: str, moved: tuple[str, str] | None) -> None:
+    """Re-exec into the checkout's copy of this server when the update changed it.
+    Only when we ARE that copy (launchd runs <workspace>/tools/…); a server run
+    from elsewhere (bazel run) just logs that a restart is due."""
+    if not moved or not _self_changed(workspace, *moved):
+        return
+    me = Path(__file__).resolve()
+    target = (Path(workspace) / _SELF_REL).resolve()
+    if me != target:
+        _log(f"[follow] {_SELF_REL} changed upstream; restart this server to load it")
+        return
+    _log(f"[follow] {_SELF_REL} changed ({moved[0][:9]} → {moved[1][:9]}); re-exec")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, [sys.executable, str(target), *sys.argv[1:]])
+
+
+def _follow_once(workspace: str, ref: str) -> tuple[str, str] | None:
+    FOLLOW["last"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        moved = follow_sync(workspace, ref)
+        FOLLOW["error"] = None
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        FOLLOW["error"] = str(e)
+        _log(f"[follow] {e}")
+        moved = None
+    FOLLOW["head"] = _git(workspace, "rev-parse", "--short=9", "HEAD").stdout.strip()
+    if moved:
+        _log(f"[follow] {ref}: {moved[0][:9]} → {moved[1][:9]}")
+    return moved
+
+
+def _follow_loop(workspace: str, ref: str, interval: float) -> None:
+    while True:
+        time.sleep(interval)
+        if not _sync_begin():
+            continue  # a run is using the checkout; try next tick
+        try:
+            moved = _follow_once(workspace, ref)
+            _reexec_if_needed(workspace, moved)
+        finally:
+            _sync_end()
 
 
 # --------------------------------------------------------------------------- #
@@ -1093,15 +1229,19 @@ class Handler(BaseHTTPRequestHandler):
                 f"[ios-build] CAP_SERVER_URL={env_over['CAP_SERVER_URL']} "
                 "(cap sync bakes this as Capacitor server.url)\n\n"
             )
-        for name in seq:
-            if name == "doctor":
-                self._write(doctor_report() + "\n")
-                continue
-            rc = self._run_one(name, tasks[name], params, env_over)
-            if rc != 0:
-                self._write(f"\n[ios-build] task {name!r} failed (exit {rc}); stopping.\n")
-                return
-        self._write("\n[ios-build] all tasks OK.\n")
+        _run_begin()  # holds off a --follow checkout while tasks use the workspace
+        try:
+            for name in seq:
+                if name == "doctor":
+                    self._write(doctor_report() + "\n")
+                    continue
+                rc = self._run_one(name, tasks[name], params, env_over)
+                if rc != 0:
+                    self._write(f"\n[ios-build] task {name!r} failed (exit {rc}); stopping.\n")
+                    return
+            self._write("\n[ios-build] all tasks OK.\n")
+        finally:
+            _run_end()
 
     def _run_one(self, name: str, task: dict, params: dict, env_over: dict | None = None) -> int:
         cwd = str(Path(CFG["workspace"]) / task.get("cwd", "."))
@@ -1219,9 +1359,23 @@ def main() -> int:
         help="optional shared secret; when set, /run and /doctor require it "
         "(?token= or X-Build-Token). Default: $IOS_BUILD_TOKEN or none.",
     )
+    ap.add_argument(
+        "--follow",
+        metavar="REMOTE/BRANCH",
+        default=None,
+        help="keep the workspace on the tip of this branch (e.g. origin/main): fetch "
+        f"at startup and every {FOLLOW_INTERVAL_S}s while idle, check out the tip "
+        "detached, and re-exec when this server changed. For a dedicated checkout "
+        "only; one with tracked local edits is left alone.",
+    )
     args = ap.parse_args()
 
     CFG.update(workspace=str(Path(args.workspace).resolve()), token=args.token)
+
+    if args.follow:
+        FOLLOW["ref"] = args.follow
+        # Before binding: a re-exec here hands over no socket.
+        _reexec_if_needed(CFG["workspace"], _follow_once(CFG["workspace"], args.follow))
 
     dotenv = _load_dotenv(CFG["workspace"])
     if dotenv:
@@ -1248,6 +1402,14 @@ def main() -> int:
     _log(f"  on the LAN:          http://{lan}:{args.port}/")
     if args.token:
         _log("  token auth: ON (pass ?token= or X-Build-Token)")
+    if args.follow:
+        _log(f"  following {args.follow} @ {FOLLOW['head']} (every {FOLLOW_INTERVAL_S}s when idle)")
+        threading.Thread(
+            target=_follow_loop,
+            args=(CFG["workspace"], args.follow, FOLLOW_INTERVAL_S),
+            daemon=True,
+            name="follow",
+        ).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

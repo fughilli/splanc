@@ -42,9 +42,8 @@
 #     It MUST NOT be the operator's day-to-day checkout: the container's /workspace is
 #     a bind-mount of that checkout, so agents' `git checkout` flip its branch live —
 #     the build server would randomly build another agent's branch. Use a separate
-#     clone pinned to a stable ref (this branch pre-merge, `main` after), kept only for
-#     the bench. (The app CONTENT the iPhone loads is served from the tar the reserved
-#     session ships, not this checkout's web/dist, so its web/dist staleness is moot —
+#     clone kept only for the bench; the server keeps it on iosBuildFollow (main).
+#     (The app CONTENT the iPhone loads is served from the tar the reserved session ships, not this checkout's web/dist, so its web/dist staleness is moot —
 #     this checkout supplies only the native iOS project + config + plugins + signing.)
 #   * Plug in the iPhone, enable Developer Mode, keep it unlocked (Auto-Lock=Never),
 #     and accept the one-time "trust this computer" + "allow local network" prompts.
@@ -63,6 +62,10 @@
 , iosBuildUser ? null
 , iosBuildWorkspace ? null
 , iosBuildPort ? 8099
+  # Branch the dedicated iosBuildWorkspace tracks: the server fetches it at start and
+  # every 5 min while idle and re-execs when it changed (ios_build_server --follow),
+  # so the bench never serves a stale task table. null pins the checkout by hand.
+, iosBuildFollow ? "origin/main"
 , iosDeveloperDir ? "/Applications/Xcode.app/Contents/Developer"
   # NAT-isolation for the iOS bench's Internet Sharing AP. The DUT+phone subnet
   # (iosApSubnet on iosApBridgeIf) may talk only among itself; traffic to any
@@ -331,7 +334,7 @@ in
           export DEVELOPER_DIR=${iosDeveloperDir}
           exec ${pyEnv}/bin/python3 ${iosBuildWorkspace}/tools/ios_build_server.py \
             --host 127.0.0.1 --port ${toString iosBuildPort} \
-            --workspace ${iosBuildWorkspace}
+            --workspace ${iosBuildWorkspace}${lib.optionalString (iosBuildFollow != null) " --follow ${iosBuildFollow}"}
         ''
       ];
       RunAtLoad = true;
