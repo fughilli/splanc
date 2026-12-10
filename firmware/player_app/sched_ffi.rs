@@ -871,6 +871,11 @@ pub extern "C" fn lm_sched_ramping() -> bool {
     unsafe { (*addr_of!(RAMP_BRIGHT)).is_some() }
 }
 
+/// A crossfade glide is running (the crossfade hold, D-692).
+pub(crate) unsafe fn xf_ramping() -> bool {
+    (*addr_of!(RAMP_XF)).is_some()
+}
+
 // -- status (loop task) ------------------------------------------------------------
 
 struct Line<'a> {

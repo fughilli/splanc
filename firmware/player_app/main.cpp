@@ -2719,6 +2719,7 @@ static uint32_t g_fx_dt_max_ms = 0;  // largest effect time step this window
 // rung — a dropped frame. The `[late]` line (HITL gates: mesh_join_admin) says how many, the
 // worst, and how long before the line the worst one started.
 static uint32_t g_late_n = 0, g_late_max_us = 0;
+static uint32_t g_xf_hold_us = 0;  // the crossfade hold's compute this [ft] window (D-692)
 static int64_t g_late_at_us = 0;
 // The reserve (D-460, render_once's pacing): held while deadline work (lm_bg_work_begin) has
 // been open kReserveAfterUs, and kReserveHoldUs after the last such sighting (a TLS
@@ -3230,6 +3231,11 @@ static uint32_t render_once() {
                      (unsigned)g_fx_dt_max_ms, (unsigned)lm_fps_current_fps(),
                      (unsigned)(g_fx_delay_min == 0xffffffffu ? 0 : g_fx_delay_min),
                      (unsigned)g_fx_delay_max);
+        if (g_xf_hold_us != 0) {
+          // The crossfade hold this window: the two decks' compute it paced for.
+          Log().printf("[xf] hold_us=%u held=%d\n", (unsigned)g_xf_hold_us, (int)lm_fps_held());
+          g_xf_hold_us = 0;
+        }
         if (g_late_n != 0) {
           Log().printf("[late] n=%u max=%u ago_ms=%u\n", (unsigned)g_late_n, (unsigned)g_late_max_us,
                        (unsigned)((esp_timer_get_time() - g_late_at_us) / 1000));
@@ -3412,6 +3418,14 @@ static uint32_t render_once() {
       const uint32_t grid_us = 0;
 #endif
       lm_fps_set_reserve(want, grid_us);
+    }
+    // The crossfade hold (D-692): file this frame's compute under the decks that shaded
+    // it and, while both do (or a queued glide starts within two periods), hold the rung
+    // that their measured compute fits, so no two-deck frame runs late.
+    {
+      const uint32_t fps_now = lm_fps_current_fps();
+      const uint32_t hold_us = lm_fx_xf_frame(cpu_us, fps_now ? 2000u / fps_now : 0u);
+      if (hold_us != 0) g_xf_hold_us = hold_us;
     }
     next_delay_ms = lm_fps_on_frame(cost_us, cpu_us, wire_leds, perf_led_count);
     // (After lm_fps_on_frame: the share is at the duty that frame took effect at.)

@@ -805,6 +805,7 @@ pub unsafe extern "C" fn lm_clock_observe(now_ms: i64) -> i64 {
         let shift = dt - CLOCK_LAST_DT;
         player().shift_time_base(shift);
         (*addr_of_mut!(SCHED)).shift(shift);
+        xf_glide_shift(shift);
         let cap = tex_q_cap(TEX_Q.total);
         for k in 0..TEX_Q.len {
             let i = (TEX_Q.head + k) % cap.max(1);
@@ -2297,7 +2298,13 @@ unsafe fn sched_intercept(frame: &[u8], now_ms: i64, out: *mut u8, out_cap: usiz
         // core only cuts).
         if let Some(CArm::SetCrossfade(m)) = client_arm(frame) {
             if m.duration_ms() > 0 {
-                sched_ffi::start_xf_ramp(m.position(), m.mode(), m.duration_ms(), m.curve(), now_ms);
+                // Between two loaded decks it starts one frame on (xf_arrival_lead_ms), so the
+                // crossfade hold paces its first two-deck frame already.
+                let start = now_ms + xf_arrival_lead_ms();
+                if start > now_ms {
+                    XF_GLIDE_DUE = XF_GLIDE_DUE.min(start);
+                }
+                sched_ffi::start_xf_ramp(m.position(), m.mode(), m.duration_ms(), m.curve(), start);
                 return Some(encode_reply(&player().welcome_reply(), out, out_cap));
             }
         }
@@ -2314,6 +2321,11 @@ unsafe fn sched_intercept(frame: &[u8], now_ms: i64, out: *mut u8, out_cap: usiz
         }
         _ => player().welcome_reply(),
     };
+    if let Some(CArm::SetCrossfade(m)) = client_arm(frame) {
+        if m.duration_ms() > 0 {
+            XF_GLIDE_DUE = XF_GLIDE_DUE.min(due);
+        }
+    }
     let q = &mut *addr_of_mut!(SCHED);
     q.push(due, frame, |f| {
         sched_apply_frame(f);
@@ -2331,6 +2343,7 @@ unsafe fn sched_apply_frame(frame: &[u8]) -> u32 {
         Some(CArm::SetEffect(m)) => apply_set_effect(m.effect_id(), deck_index(m.deck())),
         // A glide ("xf_ramp") starts on its frame, every fixture given it on the same one.
         Some(CArm::SetCrossfade(m)) if m.duration_ms() > 0 => {
+            XF_GLIDE_DUE = i64::MAX;
             sched_ffi::start_xf_ramp(m.position(), m.mode(), m.duration_ms(), m.curve(), sched_ffi::frame_ms());
         }
         Some(CArm::SetCrossfade(m)) => {
@@ -5064,6 +5077,7 @@ pub unsafe extern "C" fn lm_time_base_put(epoch_ms: i64, set: bool, shift_ms: i6
     player().set_time_base_ms(if set { Some(epoch_ms) } else { None });
     if shift_ms != 0 {
         (*addr_of_mut!(SCHED)).shift(shift_ms);
+        xf_glide_shift(shift_ms);
     }
 }
 
@@ -6021,11 +6035,13 @@ pub unsafe extern "C" fn lm_fx_update(time_s: f32, dt_s: f32, frame: u32, led_co
     FX_DEADLINE.store(false, core::sync::atomic::Ordering::Relaxed);
     let b_loaded = FX_AUX_OWNER == AuxOwner::DeckB;
     if !(*addr_of!(DECK_A)).loaded() && !b_loaded {
+        XF_FRAME_DECKS = 0;
         return false;
     }
     if b_loaded {
         fx_latch_crossfade();
     }
+    XF_FRAME_DECKS = fx_frame_decks(b_loaded);
     // The room frame follows the map and the pose: rebuild when either changed
     // (only for effects that read it — the rest never pay the sweep).
     let uses_room = DECK_A.uses_room || (b_loaded && deck(DECK_B_IDX).is_some_and(|p| (*p).uses_room));
@@ -6655,6 +6671,157 @@ pub unsafe extern "C" fn lm_fps_on_frame(
     c.set_wire_us(ledmapper_fps::wire_frame_us(wire_leds));
     c.set_leds(leds);
     c.on_frame_cpu(cost_us, cpu_us).delay_ms
+}
+
+// -- the crossfade hold (D-692) ----------------------------------------------------
+// While a glide (or a crossfade left between the decks) runs, both decks shade every
+// frame: the frame costs both effects plus the blend. The autoscaler alone found that
+// out a rung per 30-frame window, through late frames (mesh_effect r2: 20-38 ms frames
+// at 80 fps on every glide). Instead the rate drops BEFORE the first two-deck frame (a
+// scheduled glide is known a frame ahead) to what the two decks' MEASURED compute
+// holds, stays there steady while both shade, and comes back when one deck is left.
+//
+// Measured, not guessed: every frame's render compute is filed under what shaded it
+// (deck A alone, deck B alone, or both), keyed by the decks' programs; a deck's cost
+// is known once it has shaded alone (the effect showing before the glide; the previous
+// one on a glide back), the pair's once a two-deck frame ran. A deck never measured
+// yet (a new effect arriving) is assumed to cost what the other does until the first
+// two-deck frame measures the pair: the controller then re-fits to that at once.
+
+/// What shaded the frame being rendered: bit 0 deck A, bit 1 deck B (lm_fx_update).
+static mut XF_FRAME_DECKS: u8 = 0;
+/// Device ms of the earliest queued glide (set_crossfade{duration_ms} on SCHED), or
+/// i64::MAX: the hold starts the frame before it.
+static mut XF_GLIDE_DUE: i64 = i64::MAX;
+
+#[derive(Clone, Copy)]
+struct XfCost {
+    /// A deck's compute shading alone (EWMA µs, 0 = not measured), for program `key`.
+    one: [(u32, u32); 2],
+    /// Both decks' compute (EWMA µs, 0 = not measured), for the program pair `key`.
+    two: (u32, u32),
+}
+static mut XF_COST: XfCost = XfCost { one: [(0, 0); 2], two: (0, 0) };
+
+/// How far an on-arrival glide between two loaded decks starts ahead (ms): one frame
+/// at the current rate and a little, so a frame runs first whose hold (lm_fx_xf_frame's
+/// lookahead) paces the glide's first two-deck frame for both. 0 with one deck: nothing
+/// to hold for, the glide starts at once (as before).
+unsafe fn xf_arrival_lead_ms() -> i64 {
+    if xf_key(DECK_A_IDX) == 0 || xf_key(DECK_B_IDX) == 0 {
+        return 0;
+    }
+    let fps = (*addr_of!(FPS)).current_fps().max(1);
+    (1000 / fps as i64 + 5).min(60)
+}
+
+/// The SCHED due times moved (a clock step / time-base shift): the glide's too.
+unsafe fn xf_glide_shift(delta: i64) {
+    if XF_GLIDE_DUE != i64::MAX {
+        XF_GLIDE_DUE = XF_GLIDE_DUE.saturating_add(delta);
+    }
+}
+
+/// Which decks shade this frame, as fx_shade_decks decides it.
+unsafe fn fx_frame_decks(b_loaded: bool) -> u8 {
+    let a = (*addr_of!(DECK_A)).renders();
+    if !b_loaded {
+        return a as u8;
+    }
+    let t = FX_XF_POS;
+    let b = deck_renders(DECK_B_IDX);
+    let sa = a && !(b && t >= 1.0);
+    let sb = b && !(a && t <= 0.0);
+    sa as u8 | (sb as u8) << 1
+}
+
+/// The program on deck `d` (FNV-1a of its id and length; 0 = none).
+unsafe fn xf_key(d: usize) -> u32 {
+    let Some(p) = deck(d) else { return 0 };
+    if !(*p).loaded() {
+        return 0;
+    }
+    let mut h: u32 = 0x811c_9dc5 ^ (*p).len as u32;
+    for &c in &(*p).id[..(*p).id_len] {
+        h = (h ^ c as u32).wrapping_mul(0x0100_0193);
+    }
+    h | 1
+}
+
+/// Fold one sample into a keyed EWMA (a new key starts over).
+fn xf_ewma(slot: &mut (u32, u32), key: u32, us: u32) {
+    if slot.1 != key || slot.0 == 0 {
+        *slot = (us, key);
+    } else {
+        slot.0 = (slot.0 * 3 + us) / 4;
+    }
+}
+
+/// The measured cost of deck `d` alone for its current program (0 = unknown).
+unsafe fn xf_one(c: &XfCost, d: usize) -> u32 {
+    let k = xf_key(d);
+    if k != 0 && c.one[d].1 == k { c.one[d].0 } else { 0 }
+}
+
+/// File the frame's render compute and set the controller's crossfade hold for the
+/// next one: a glide queued within `period_ms` of this frame's time (two of the rung's
+/// periods: the lookahead) holds already, so its first two-deck frame is paced for both.
+/// Returns the hold's compute (0 = none), for the log.
+///
+/// # Safety
+/// Render task, under the player_mutex, after the frame's lm_fx_update.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_xf_frame(cpu_us: u32, period_ms: u32) -> u32 {
+    let now_ms = sched_ffi::frame_ms();
+    let c = &mut *addr_of_mut!(XF_COST);
+    let (ka, kb) = (xf_key(DECK_A_IDX), xf_key(DECK_B_IDX));
+    let pair = (ka ^ kb.rotate_left(16)) | 1;
+    if cpu_us > 0 {
+        match XF_FRAME_DECKS {
+            1 => xf_ewma(&mut c.one[DECK_A_IDX], ka, cpu_us),
+            2 => xf_ewma(&mut c.one[DECK_B_IDX], kb, cpu_us),
+            3 => xf_ewma(&mut c.two, pair, cpu_us),
+            _ => {}
+        }
+    }
+    if XF_GLIDE_DUE <= now_ms {
+        XF_GLIDE_DUE = i64::MAX; // started (an on-arrival glide's; SCHED clears its own)
+    }
+    let soon = XF_GLIDE_DUE != i64::MAX && XF_GLIDE_DUE - now_ms <= period_ms as i64;
+    let both = XF_FRAME_DECKS == 3;
+    let want = both || soon || (sched_ffi::xf_ramping() && kb != 0 && ka != 0);
+    let (a, b) = (xf_one(c, DECK_A_IDX), xf_one(c, DECK_B_IDX));
+    let hold = if !want {
+        0
+    } else if c.two.1 == pair && c.two.0 > 0 {
+        c.two.0
+    } else {
+        // A deck not measured alone yet: assume it costs what the other does; the blend
+        // is a few % on top.
+        let (a, b) = (if a == 0 { b } else { a }, if b == 0 { a } else { b });
+        let est = a.saturating_add(b);
+        let est = if est == 0 { cpu_us.saturating_mul(2) } else { est };
+        est + est / 16
+    };
+    // Coming back: what the deck left showing costs (the glide's end decides which).
+    let left_b = player().crossfade() >= 0.5;
+    let release = match (left_b, a, b) {
+        (false, a, _) if a > 0 => a,
+        (true, _, b) if b > 0 => b,
+        _ if c.two.1 == pair => c.two.0.saturating_sub(if left_b { a } else { b }),
+        _ => 0,
+    };
+    (*addr_of_mut!(FPS)).set_hold_cpu(hold, release);
+    hold
+}
+
+/// True while the crossfade hold is in effect (the fps_state / [ft] log).
+///
+/// # Safety
+/// Under the player_mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fps_held() -> bool {
+    (*addr_of!(FPS)).held()
 }
 
 /// The sleep (ms) a frame owes the lower-priority tasks after `cpu_us` of render
