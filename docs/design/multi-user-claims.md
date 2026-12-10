@@ -50,8 +50,10 @@ decisions (2026-12-07) are folded into every section; §14 lists them.
   phone is in Bluetooth reach, and the fixture was just power-cycled (a window of a few
   minutes after a power-on reset). The app walks through this in a dedicated "Become the
   owner" flow (§3.3, §9.7). The one other way in is **open mode**, a per-fixture setting
-  that is on after flashing: while it is on, the unowned fixture joins an open mesh by
-  itself (trust on first use), and its owner turns it off afterwards (D-673).
+  that is on after flashing and after the over-the-air update alike (D-677): while it is
+  on, the unowned fixture joins an open mesh by itself (trust on first use), and its owner
+  turns it off afterwards (D-673). After upgrading, the app shows a note saying to turn
+  open mode off for fixtures that shouldn't join meshes (§9.7).
 - **One control path.** The app and the agent send control as `mesh_send` to a gateway.
   For a solo mesh, the gateway is the fixture and the targets are just itself. The
   "direct vs whole mesh" switch, the `NO_MEMBERS` fallback and the bridge's per-fixture
@@ -200,6 +202,14 @@ this is a **per-fixture setting, open mode**:
 - **On by default after flashing.** A freshly flashed fixture has open mode on. It is
   stored with the device's own configuration (not mesh state), so leaving or joining a
   mesh doesn't change it.
+- **On after the over-the-air update too (D-677).** An existing fixture updated to the
+  step 1 firmware gets open mode on, the same as a fresh flash, whatever its ownership.
+  The firmware needs no migration for this: a missing setting reads as on. What it means
+  in practice: a standalone fixture (unowned solo after the update, §3.4) joins the first
+  open mesh it hears until someone turns open mode off; a fixture already in a mesh is
+  unaffected (it never discovers, see below), but keeps open mode on for the day it leaves.
+  Because this can surprise people, the app shows a **note after upgrading** that tells
+  the user to turn open mode off if they don't want their fixtures joining meshes (§9.7).
 - **While it is on**, an unowned solo fixture listens for open adverts and joins the first
   open mesh it hears, **at any time**, not only in its power-on window. That join needs no
   presence step: it is the trust-on-first-use step, and the fixture ends up in (and owned
@@ -221,8 +231,8 @@ The app flow is in §9.7.
 
 | Existing state | After the firmware update | Saved state |
 | --- | --- | --- |
-| Standalone (no mesh) | Unowned solo mesh at the first boot after the update. It behaves as today: anyone on the LAN may control it (D2). The OTA reboot is a software reset, so no ownership window opens by itself; becoming the owner is the presence flow (§3.3, §9.7) | Untouched: effects, keypoints, maps, Wi-Fi credentials, schedules, kiosk config, certificates. These are per-device files, not mesh state |
-| Already in a mesh | Unchanged: same mesh id, keys, roster and groups | Untouched |
+| Standalone (no mesh) | Unowned solo mesh at the first boot after the update. It behaves as today: anyone on the LAN may control it (D2). The OTA reboot is a software reset, so no ownership window opens by itself; becoming the owner is the presence flow (§3.3, §9.7). Open mode is on (D-677), so it joins an open mesh it hears until someone turns that off; the app's note after upgrading says so (§9.7) | Untouched: effects, keypoints, maps, Wi-Fi credentials, schedules, kiosk config, certificates. These are per-device files, not mesh state |
+| Already in a mesh | Unchanged: same mesh id, keys, roster and groups. Open mode is on (D-677) but does nothing while it is in a mesh | Untouched |
 | A dev mesh (no admin key) | Stays as is; shown as "unowned". Ownership needs presence, as for standalone fixtures | Untouched |
 | Kiosk on | Unchanged. The kiosk gate still runs first (§6.6) | Untouched |
 
@@ -236,7 +246,7 @@ The app flow is in §9.7.
   flow lists every `ownable` fixture in reach and takes them one by one.
 - **The app nudges once, never nags.** After the update, a standalone fixture's card shows
   "Nobody owns Coil · Become the owner ›" until someone owns it or the user hides the
-  hint.
+  hint. Separately, the open-mode note after upgrading (D-677, §9.7) is shown once.
 
 ## 4. Identities and rights
 
@@ -932,6 +942,22 @@ followed by the open-mode step (6 above).
 Ownership row shows "Joined <mesh> in open mode · Turn off open mode ›" to the mesh owner
 until it is off.
 
+**Note after upgrading (D-677).** The over-the-air update to the step 1 firmware turns
+open mode on for every fixture (§3.3). The first time the app sees fixtures on that
+firmware with open mode on (the status reports the setting), it shows a note, once per
+fixture and never again after it is answered. With several fixtures upgraded together, one
+note covers them all. It is its own sheet, one decision, not a toast:
+
+- "Open mode is on for Coil, Desk and 2 more. While it's on, a fixture nobody owns joins
+  any open mesh it hears. Turn it off if you don't want your fixtures joining meshes."
+- One full-width button, **Turn off open mode** (for every fixture listed that this phone
+  may change: anyone for an unowned fixture, the owner or `MANAGE` otherwise, §3.3), and
+  below it a text link *Keep it on*. Fixtures this phone may not change are listed as "ask
+  <owner> to turn it off".
+- It is shown after the app's own update flow finishes, or on the next launch that sees an
+  upgraded fixture if the update happened elsewhere (another phone, the agent). Device ▸
+  Ownership keeps the per-fixture switch for later changes.
+
 ### 9.8 Bridge administration: Settings ▸ Bridges (D10)
 
 A new **Bridges** row in Settings lists the bridges this app is paired with. Each opens a
@@ -1032,9 +1058,9 @@ are required, D-675):
 
 | Level | What |
 | --- | --- |
-| Rust host | The claim core: the conflict table, leases on a fake monotonic clock, steal, force, lockout persistence and generations, gate per arm class, no output change at any transition (frame-equality test). Schedules skipped under soft and hard claims, resuming at the next change with no output change, and `resume_schedule` crossfading to the rule's look with no discontinuity (D-672). The open-mode setting: on after a factory flash, persisted across mesh join/leave, gating discovery (D-673). The owner window: only a power-on reset opens it (a table over every reset reason), BLE only, expiry, ignored when owned. The cue state machine, the in-firmware ramp curve, and the queue: `order` sorting under every arrival permutation, `Done` loading the next cue with no output change, cancel while armed and while fading, reorder, Go on a non-head (`waiting`), `queue_full`, staged files wiped at boot |
+| Rust host | The claim core: the conflict table, leases on a fake monotonic clock, steal, force, lockout persistence and generations, gate per arm class, no output change at any transition (frame-equality test). Schedules skipped under soft and hard claims, resuming at the next change with no output change, and `resume_schedule` crossfading to the rule's look with no discontinuity (D-672). The open-mode setting: on after a factory flash and after an OTA from firmware without the setting (a missing setting reads as on, D-677), persisted across mesh join/leave, gating discovery (D-673). The owner window: only a power-on reset opens it (a table over every reset reason), BLE only, expiry, ignored when owned. The cue state machine, the in-firmware ramp curve, and the queue: `order` sorting under every arrival permutation, `Done` loading the next cue with no output change, cancel while armed and while fading, reorder, Go on a non-head (`waiting`), `queue_full`, staged files wiped at boot |
 | meshsim | Two gateways and two clients racing for overlapping sets (with and without `allOrNothing`), a partition plus a steal on one side, a lockout during a partition, then healing. Gateway failover keeping claims. A 64-member cue going on one frame. Two cues prepared out of order across 16 members ending in the same queue order everywhere. An unowned fixture with open mode on joining an open mesh (#721) at any time, outside its power-on window too; with open mode off, never joining; an owned or meshed fixture never joining (D-673) |
-| TS | Gateway selection, the claim cache from status, the Stage model, flows (DOM tests) including the ownership flow, the queue and reorder screens and the bridge screens, touch-taken claims dropped on background and after 15 min idle on that fixture while Take control claims are kept (D-671), the release sheet's "Go back to the schedule now" row, the ownership flow's open-mode step, the agent tools against a fake mesh (`force_release` refused unless both the setting and `FORCE` allow it) |
+| TS | Gateway selection, the claim cache from status, the Stage model, flows (DOM tests) including the ownership flow, the queue and reorder screens and the bridge screens, touch-taken claims dropped on background and after 15 min idle on that fixture while Take control claims are kept (D-671), the release sheet's "Go back to the schedule now" row, the ownership flow's open-mode step, the open-mode note after upgrading (shown once per upgraded fixture with open mode on, one sheet for several fixtures, *Turn off open mode* only for fixtures this phone may change, never again once answered; D-677), the agent tools against a fake mesh (`force_release` refused unless both the setting and `FORCE` allow it) |
 | HITL `claims_netstack` | One C6: a phone over wss and a second client over BLE. Acquire, steal, hard refuse, expiry, lockout across a reboot, a schedule paused by a soft claim and resuming at its next change; a release with `resume_schedule` crossfading to the rule. **Gate: no late frames and no output change at any claim transition**, plus the DUT serial log on failure |
 | HITL `owner_presence` | One C6, power-cycled by the rig: BLE provision inside the 5 min window succeeds, and is refused after it; after a software reset, or over wss, it is refused with `needs_presence`. The rig needs per-port USB power control for a real power-on reset; if a rig lacks it, that is a hitl-reserve feature first. The phone part runs on the amd-rig real-phone unit, where `android_ble_provision.py` taps "Connect over Bluetooth" (Chrome's gesture rule) |
 | HITL `claims_mesh` | Three C6s; client 1 on a (wss), client 2 on b (BLE). Cue on {a, b}, Go: c unchanged; a and b on the same grid frame (spread < 2 ms); a force-drop mid-fade with the fade finishing; failover from a to c keeping the claims. Queue: cue 1 on {a, b}, cue 2 on {a, c}; Go 2 moves c only (a `waiting`); Go 1, then cue 2 loads on a with no output change, and Go 2 moves a |
@@ -1061,9 +1087,9 @@ many-gateways work (step 7) covers the multi-client need instead.
 
 | # | PR | Depends on | Size | Tests |
 | --- | --- | --- | --- | --- |
-| 1 | **Solo mesh + owner window (firmware)**: the logical layer without the radio; auto-create an unowned solo mesh at boot; the radio comes up on the second member and goes down after the last one leaves. The power-on owner window, the BLE-only `needs_presence` gate on `provision` and `admit`, the `ownable` advert flag. The per-fixture open-mode setting (on after flashing) gating open-mode discovery (#721) at any time (D-673). Release notes: "Update the app first" (D-674) | — | M | host; HITL: OTA a standalone fixture, check that nothing is lost and maps/keypoints are kept; HITL `owner_presence` (firmware part) |
+| 1 | **Solo mesh + owner window (firmware)**: the logical layer without the radio; auto-create an unowned solo mesh at boot; the radio comes up on the second member and goes down after the last one leaves. The power-on owner window, the BLE-only `needs_presence` gate on `provision` and `admit`, the `ownable` advert flag. The per-fixture open-mode setting (on after flashing and after the OTA, a missing setting reads as on; D-673, D-677) gating open-mode discovery (#721) at any time, reported in status. Release notes: "Update the app first" (D-674) and "open mode is on after this update; the app shows how to turn it off" (D-677) | — | M | host; HITL: OTA a standalone fixture, check that nothing is lost, maps/keypoints are kept and open mode reads on; HITL `owner_presence` (firmware part) |
 | 2 | **App: one control path.** Everything goes through `mesh_send`, solo included; remove the whole-mesh switch and the `NO_MEMBERS` fallback | 1 | M | TS; HITL on a solo fixture |
-| 3 | **App: Become the owner.** The presence flow (§9.7) with its open-mode step, the setup flow's last step, the card hint for migrated fixtures, Release ownership, Mesh ▸ Add fixture for unowned fixtures | 1, 2 | M | TS; screenshots; HITL `owner_presence` (phone part, amd-rig) |
+| 3 | **App: Become the owner.** The presence flow (§9.7) with its open-mode step, the open-mode note after upgrading (D-677), the setup flow's last step, the card hint for migrated fixtures, Release ownership, Mesh ▸ Add fixture for unowned fixtures | 1, 2 | M | TS; screenshots; HITL `owner_presence` (phone part, amd-rig) |
 | 4 | **Rights**: `Delegation` v2, Controller share kind, the session principal visible to the player core | — | M | host, TS |
 | 5 | **Claim core (firmware)**: record, gate, lease, soft/hard, force, audit ring; direct and solo paths. Schedules skipped under any claim (replaces `hold_s`), `release{resume_schedule}` as a crossfade (D-672), the `schedule paused` flag | 1, 4 | M | host; HITL `claims_netstack` (wss + BLE) |
 | 6 | **Claims over the mesh**: relay allow-list, claim status `0x25` (43 B with the queue fields reserved), `ClaimEvent`, renew to all | 5 | M | meshsim races and partitions; HITL `claims_mesh` (claims part) |
@@ -1091,7 +1117,7 @@ None should be closed for this work.
 
 | PR | What | Recommendation |
 | --- | --- | --- |
-| #721 open mode | any unmeshed fixture joins an open mesh as a full member | **Keep, land first.** With solo meshes, "not in a mesh" means "unowned solo". Discovery treats an unowned solo mesh (no admin key, one member) as joinable **while the fixture's open-mode setting is on** (D-673, §3.3). It is on after flashing; the owner turns it off after trust on first use. That setting goes into step 1. Joiners obey the mesh's claims |
+| #721 open mode | any unmeshed fixture joins an open mesh as a full member | **Keep, land first.** With solo meshes, "not in a mesh" means "unowned solo". Discovery treats an unowned solo mesh (no admin key, one member) as joinable **while the fixture's open-mode setting is on** (D-673, §3.3). It is on after flashing and after the over-the-air update (D-677); the owner turns it off after trust on first use. That setting goes into step 1. Joiners obey the mesh's claims |
 | #720 host player via a gateway's IP leg | | **Keep.** Step 19 builds the multiplexing gateway on it |
 | #653 P4 as gateway | | **Keep, land before step 7.** P4 lamps are two-slot gateways |
 | #678 mesh wall clock + group schedules | | **Keep.** Step 5 replaces `hold_s` with "any claim holds schedules" (D7). Cue `at_ms` can come from it |
@@ -1130,3 +1156,4 @@ first draft's recommendation.
 | D-673 | Open-mode joins of an unowned fixture (#721) | Always, while the fixture's open mode is on. Open mode is a per-fixture setting, on by default after flashing; the owner turns it off after trust on first use | §3.3, §9.7 step 6, §13; step 1 |
 | D-674 | Length of the owner window | 5 min after a power-on reset; a brand-new fixture stays open until 5 min after Wi-Fi setup. Release notes say "Update the app first" | §3.3, §8.6; step 1 |
 | D-675 | What agent force-drop needs | Both the per-bridge setting (Settings ▸ Bridges) and `FORCE` granted to that bridge in the mesh certificate by the mesh owner; meshes you don't own keep refusing | §9.8, §10.3; HITL `bridge_claims` |
+| D-677 | Open mode on a fixture updated over the air | ★ On for all, the same as a fresh flash. The app shows a note after upgrading telling the user to turn open mode off if they don't want their fixtures joining meshes | §1, §3.3, §3.4, §9.7 (note after upgrading), §11; steps 1 and 3 |
