@@ -208,6 +208,34 @@ export interface CueResult {
   to: number;
 }
 
+/**
+ * A deploy waiting on the idle FX deck for its scheduled start (deploy_effect on
+ * several players, D-650): {@link DeviceSession.cueDeploy} loads it there without
+ * showing it, {@link DeviceSession.startDeploy} switches to it (on the shared time
+ * base), {@link DeviceSession.settleOnDeckA} moves a stateless one from deck B back
+ * to deck A afterwards (persisted, JIT).
+ */
+export interface DeployCue {
+  effectId: string;
+  /** The deck it waits on (the idle one; B when nothing was running). */
+  deck: Deck;
+  /** Loaded parked (not running until the start: its state starts then, on every
+   * player at once) rather than running unseen behind the crossfade (deck A: a parked
+   * deck-A upload would be persisted parked and boot dark). */
+  parked: boolean;
+  /** The deck that was showing (null: nothing was running). */
+  from: Deck | null;
+  bytecodeBytes: number;
+  uniformNames: string[];
+  /** The round trip of this player's last small request (ms): how far ahead its start
+   * has to be sent. */
+  rttMs: number;
+  /** @internal */
+  incoming: Deployed;
+  /** @internal */
+  outgoing: Deployed | null;
+}
+
 /** How long the set_uniforms tool waits for the player's answer, per attempt (ms). A C6
  * answers in tens of ms; a reply can be lost (dropped on a full send window), so one
  * resend follows. */
@@ -217,6 +245,15 @@ export class ToolError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ToolError";
+  }
+}
+
+/** The idle deck can't take the effect next to the one showing (the two decks share
+ * one buffer arena): deploy_effect then loads it on deck A at once instead. */
+export class DeckRoomError extends ToolError {
+  constructor(message: string) {
+    super(message);
+    this.name = "DeckRoomError";
   }
 }
 
@@ -1774,6 +1811,111 @@ export class DeviceSession {
       await this.sendActivationValues(this.current);
     }
     return { effect_id: effectId, bytecode_bytes: c.bytecodeBytes, uniforms: c.uniforms.map((u) => u.name) };
+  }
+
+  /**
+   * Step 1 of a deploy that starts on several players at once (D-650): load the effect
+   * onto the IDLE deck without showing it — the running effect keeps playing untouched —
+   * with its default uniform values. Deck B (the usual idle deck) takes it parked, so its
+   * state starts at the switch, on every player at once. Deck A (idle only while deck B
+   * shows) takes it running unseen behind the crossfade: a parked deck-A upload is
+   * persisted parked and would come back dark after a reboot. Nothing running: deck B
+   * too (an effect loaded on deck A would show at once). Changes nothing this session
+   * tracks until {@link startDeploy}: if the start never comes, the running effect stays.
+   */
+  async cueDeploy(effectId: string, source: string, compiled: CompileOutcome): Promise<DeployCue> {
+    this.assertUnlocked();
+    this.requireDecks();
+    if (!compiled.ok) throw new ToolError("the effect doesn't compile");
+    const t0 = performance.now();
+    const st = await this.deckStatus();
+    const rtt = this.has("list_effects") ? performance.now() - t0 : 0;
+    const from = st.live;
+    const fromPos = from === 1 ? 1 : 0;
+    // A half-way crossfade left by the app: settle on the showing side first (as a
+    // crossfade_to cue does), so the idle deck really is unseen.
+    if (from !== null && Math.abs(this.crossfadePosition() - fromPos) > 1e-3) await this.snapCrossfade(fromPos);
+    const deck: Deck = from === 1 ? 0 : 1;
+    const parked = deck === 1;
+    const outgoing =
+      from === null
+        ? null
+        : this.current?.deck === from && this.current.effectId === st.decks[from]!.effect_id
+          ? this.current
+          : await this.deviceHeld(from);
+    try {
+      await this.run(() => this.client.submitEffect(effectId, compiled.fxb, !parked, deck));
+    } catch (e) {
+      if (e instanceof ToolError && /too large|effect_too_large/.test(e.message)) throw new DeckRoomError(e.message);
+      throw e;
+    }
+    const incoming: Deployed = { effectId, fxb: compiled.fxb, deck, source, uniforms: compiled.uniforms, values: new Map() };
+    await this.sendActivationValues(incoming);
+    return {
+      effectId,
+      deck,
+      parked,
+      from,
+      bytecodeBytes: compiled.bytecodeBytes,
+      uniformNames: compiled.uniforms.map((u) => u.name),
+      rttMs: Math.max(rtt, this.clock?.rttMs ?? 0),
+      incoming,
+      outgoing,
+    };
+  }
+
+  /**
+   * Step 2: switch to the cued effect — at `at` on the shared time base (every message
+   * of the switch lands on the same frame), else on arrival. A parked deck starts
+   * running and the crossfade cuts to it on that frame: no dark frame, no blend. The
+   * effect that was showing stays loaded on its deck: the rollback target.
+   */
+  async startDeploy(cue: DeployCue, at?: Scheduled): Promise<{ deck: "A" | "B"; scheduled: boolean }> {
+    this.assertUnlocked();
+    const t = this.applyAtMs(at);
+    if (cue.parked) await this.run(() => this.client.setEffect(cue.effectId, cue.deck, t));
+    await this.snapCrossfade(cue.deck === 1 ? 1 : 0, undefined, t);
+    this.effectGen++;
+    this.activatedAt = performance.now();
+    this.previous = cue.outgoing ? { ...cue.outgoing, onDevice: true } : null;
+    this.current = { ...cue.incoming, onDevice: false };
+    this.live = cue.deck;
+    return { deck: cue.deck === 1 ? "B" : "A", scheduled: t !== undefined };
+  }
+
+  /**
+   * Step 3, when the effect started on deck B: put it on deck A too, the deck a reboot
+   * resumes (and the one the JIT compiles). It is uploaded there running, unseen behind
+   * the crossfade, with the same uniform values. `move` (an effect without `state` or
+   * buffers): its output is a function of time, uniforms and the LED alone, so the copy
+   * on A shows exactly what B does — cut to it and clear deck B; nothing visible
+   * changes. Without `move` (an effect with state, which a cut would restart: a jump) it
+   * keeps showing on deck B, and the copy on A is only what a reboot brings back. Either
+   * way the effect that ran before is overwritten on deck A, so rollback re-uploads it
+   * (as after any deploy). Throws when deck A can't take it (it stays on deck B alone,
+   * the previous effect still on deck A).
+   */
+  async settleOnDeckA(effectId: string, move: boolean): Promise<void> {
+    this.assertUnlocked();
+    const cur = this.current;
+    if (!cur || cur.deck !== 1 || cur.effectId !== effectId || !cur.fxb || this.liveDeck() !== 1) {
+      throw new ToolError(`${effectId} isn't the effect showing on deck B`);
+    }
+    const fxb = cur.fxb;
+    await this.run(() => this.client.submitEffect(effectId, fxb, true, 0));
+    // Deck A no longer holds the effect that ran before.
+    this.previous = this.previous ? { ...this.previous, onDevice: false } : null;
+    const onA: Deployed = { ...cur, deck: 0, onDevice: false, values: new Map() };
+    await this.sendActivationValues(onA, cur.values);
+    if (!move) return;
+    await this.snapCrossfade(0);
+    this.current = onA;
+    this.live = 0;
+    this.effectGen++;
+    // Deck B: the first "" parks it, the second clears it (frees its buffers and the
+    // video-texture region it shares).
+    await this.run(() => this.client.setEffect("", 1));
+    await this.run(() => this.client.setEffect("", 1));
   }
 
   /** Select the active effect ("off" clears it). An id activates the effect

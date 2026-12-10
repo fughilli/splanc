@@ -149,9 +149,11 @@ period). Single-fixture use (no time base) is untouched.
 **What it does not do alone.** Integrated state matches only if every player starts
 integrating at the same shared instant and sees every uniform change (`speed`) at
 the same shared instant. The first holds for players that loaded the effect before
-one epoch; an effect deployed while the epoch is already running starts on each
-player when its upload lands (a constant offset of `speed × arrival skew`, no
-longer growing). Both need scheduled changes — the section below.
+one epoch, and for a multi-player `deploy_effect`, which starts the effect on one
+scheduled frame (see "Deploys" below); `crossfade_to` still cues its effect running,
+so its state starts when each upload lands (a constant offset of
+`speed × arrival skew`, no longer growing). Both need scheduled changes — the
+section below.
 
 ## Scheduled changes (apply_at)
 
@@ -195,7 +197,56 @@ falls behind skips steps instead of drifting late. The final committed set or
 landing position is scheduled too. Residual skew is the time-base skew (half the
 clock-sync round trips) plus at most one render frame.
 
+### Deploys (D-650)
+
+`deploy_effect` on several players (`deployInStep`, agent/src/server.ts) starts the
+effect on one frame everywhere instead of as each upload lands:
+
+1. **Load, don't show.** Each player gets the effect on its idle FX deck
+   (`DeviceSession.cueDeploy`) while the running effect keeps playing. Deck B (idle
+   while deck A shows, or when nothing runs) takes it parked, so its state starts at
+   the switch on every player at once. Deck A (idle only while deck B shows) takes
+   it running, unseen behind the crossfade: a parked deck-A upload is persisted
+   parked and would boot dark. (An effect with state cued there starts its state at
+   its upload, so players can be apart by their upload skew; the switch itself is
+   still one frame.) A player that fails its upload is reported; the rest
+   go on. A player that can't hold it ready gets a plain deploy that starts on
+   arrival, and the result says why: firmware without two decks, an effect that
+   streams textures (deck B drops `set_texture`), or no room next to the running
+   effect in the shared buffer arena.
+2. **One instant.** The loaded players share one room epoch (re-using the one they
+   have; aligned only when they don't share one). The start is
+   `now + deployLeadMs(...)` ahead: twice the slowest player's measured round trip
+   (its `list_effects` while cueing, or its clock sync) plus 60 ms, at least 150 ms,
+   at most 2 s, since a parked player takes two acknowledged requests.
+3. **Switch.** `set_effect` (a parked deck) and `set_crossfade` (a cut to that deck)
+   carry the same `apply_at_ms`, so they apply on one frame: no dark frame, no blend.
+   A player without `apply_at` or a time base gets the same requests without one,
+   sent from the hub timed to land at the instant (`hub_timed`). A reply that comes
+   back after the instant is reported as late.
+4. **Settle.** An effect that started on deck B also goes onto deck A, running
+   unseen, because deck A is what a reboot resumes and what the JIT compiles. An
+   effect without `state` or buffers then moves there: its frame is a function of
+   time, uniforms and the LED, so the copy on A shows exactly what B does; the
+   crossfade cuts to A and deck B is cleared. An effect with state stays on deck B
+   (a cut would restart its state, a visible jump) and runs without the JIT until
+   the next deploy, which goes to deck A. Uniform changes on deck B aren't
+   persisted.
+
+One player keeps the old path: upload and activate on deck A on arrival. Rollback
+works as before: the copy on deck A took the previous effect's place, so rollback
+re-uploads it (as after any deploy); if the copy failed, it cuts straight back to it.
+
 ## Gaps not covered yet
+
+- **A deploy no longer resets effect time.** Multi-player deploys used to align a
+  fresh epoch after activating (the new effect jumped back to `time ≈ 0` a moment
+  after it started). They now keep the room epoch, so nothing jumps, and `time`
+  keeps growing across deploys (see the float32 note below); `align_time` resets it.
+- **A stateful effect deployed to several players runs on deck B** (no JIT) until the
+  next deploy. Firmware that could stage a deck-A load for a scheduled frame from a
+  direct upload (the mesh M6 path, `lm_fx_stage`, already does this for shared
+  effects) would let every deploy land on deck A.
 
 - **Pi player_rs and the host player don't schedule changes yet.** They follow the
   shared time base (#498, with `--output-latency-ms` for DDP/WLED latency) but

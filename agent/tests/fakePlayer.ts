@@ -402,14 +402,23 @@ export class FakePlayer {
     return { type: "result_ready", mapId: id };
   }
 
+  /** What the LEDs showed after each message (the visible decks' effect ids; [] =
+   * dark), and the message type that left it so: a no-blip check for deploys. */
+  readonly shown: { after: string; ids: string[] }[] = [];
+
   private onMessage(ws: WebSocket, m: Msg): void {
     if (this.silent) return;
     const wait = this.slow.get(m.type);
     if (wait) {
-      setTimeout(() => this.handle(ws, m), wait);
+      setTimeout(() => this.handleAndNote(ws, m), wait);
       return;
     }
+    this.handleAndNote(ws, m);
+  }
+
+  private handleAndNote(ws: WebSocket, m: Msg): void {
     this.handle(ws, m);
+    this.shown.push({ after: m.type, ids: this.visible().map((d) => this.deck(d === "A" ? 0 : 1)!.id) });
   }
 
   private handle(ws: WebSocket, m: Msg): void {

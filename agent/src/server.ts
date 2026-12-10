@@ -36,7 +36,7 @@ import { meshRelay, meshView, type BridgeMesh } from "./bridge/mesh";
 import { DEPLOY_LIBRARY_SHAPE, registerLibraryTools } from "./libraryLocal";
 import { progress, withCancel, withProgress, type ProgressSink } from "./progress";
 import { IDENTITY, bbox, normQuat, placeFixtures, summarizeRoom, yaw, type Quat, type Vec3 } from "./room";
-import { DeviceSession, ToolError, summarize, type Curve, type TextureSource } from "./session";
+import { DeckRoomError, DeviceSession, ToolError, summarize, type Curve, type DeployCue, type TextureSource } from "./session";
 import { ruleFromInput, type RuleInput } from "./wallSchedule";
 import type { ScheduleRule } from "../../web/src/net/schedule";
 import { buildScene, renderScene, type ColorBy, type SceneFixture } from "./fixtureplot";
@@ -47,6 +47,7 @@ import { canaryRollout, P4_KIND, resolvePackage, type ResolvedPackage } from "./
 import { registerFxDebugTools } from "./fxdebug";
 import type { TrustVerdict } from "./trust";
 import {
+  deployLeadMs,
   MAX_LEAD_MS,
   needsAlign,
   planSchedule,
@@ -1497,9 +1498,12 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       description:
         "Compile (per firmware) and upload an effect to every selected player; activate=true makes it the running " +
         "effect. Each player's frame cost is estimated first and reported, but the estimate is uncalibrated and " +
-        "never blocks a deploy: the fixture is the measure (measure_effect after deploying). Several players are " +
-        "then put on one shared clock. force is accepted and ignored (kept for older callers). The previous effect is " +
-        "remembered for rollback_effect." +
+        "never blocks a deploy: the fixture is the measure (measure_effect after deploying). Several players start it " +
+        "together: it is loaded on every one first (the running effect keeps playing), then all switch on one " +
+        "scheduled frame of their shared clock (`start` in the result says who was scheduled, timed from the hub, " +
+        "started on arrival on older firmware, or failed; the rest still start together). An effect with state " +
+        "then keeps running on FX deck B (no JIT) until the next deploy; each result's deck and note say so. force " +
+        "is accepted and ignored (kept for older callers). The previous effect is remembered for rollback_effect." +
         (library
           ? " Pass library_id to deploy a library entry (search_effects) instead of source. Successful deploys " +
             "are kept in the effects library: give name, description and tags."
@@ -1612,7 +1616,14 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             findingsText(costFindings(over[0]!.result!.c, source, over[0]!.result!.leds))
           : undefined;
         const compiled = new Map(builds.map((b) => [b.player.id, b.result!.c]));
-        // 2. Deploy everywhere.
+        // 2. Several players: load it everywhere first, then start it on all of them at
+        // one instant on the shared clock (D-650).
+        if ((activate ?? true) && builds.length > 1) {
+          const r = await deployInStep(hub, effect_id, source, compiled, sel);
+          const note = estimateNote ? { estimate_note: estimateNote } : {};
+          return ok({ ...r.out, estimates, ...r.extra, ...note });
+        }
+        // One player (or activate=false): upload and activate on arrival.
         const deployed = await hub.each(sel, async (s, p) => {
           const t0 = performance.now();
           progress(`${p.name}: uploading ${effect_id}…`);
@@ -1620,10 +1631,6 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
           progress(`${p.name}: deployed ${effect_id} (${Math.round(performance.now() - t0)} ms)`);
           return r;
         });
-        const okIds = deployed.filter((d) => d.ok).map((d) => d.player.id);
-        // 3. One shared clock across a multi-player deploy.
-        if (okIds.length > 1 && (activate ?? true)) progress(`aligning ${okIds.length} clocks…`);
-        const time = okIds.length > 1 && (activate ?? true) ? await hub.alignTime(okIds) : undefined;
         const out = shape(deployed, sel !== undefined) as Record<string, unknown>;
         const note = estimateNote ? { estimate_note: estimateNote } : {};
         return ok(
@@ -1631,7 +1638,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             ? out && typeof out === "object"
               ? { ...out, ...note }
               : out
-            : { ...out, estimates, ...(time ? { time_base: time } : {}), ...note },
+            : { ...out, estimates, ...note },
         );
       })();
   server.registerTool(
@@ -2164,6 +2171,218 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs): Promise<unknown> {
   return sel === undefined && results.length === 1
     ? { ...out, ...extra, ...sch, ...note }
     : { ...out, ...(estimates ? { estimates } : {}), ...(time ? { time_base: time } : {}), ...extra, ...sch, ...note };
+}
+
+// -- deploy in step (D-650) -----------------------------------------------------------------
+
+/** Whether an effect's output is a function of time, uniforms and the LED alone (no
+ * `state`, no buffers): a copy started later shows exactly the same frame. Unknown (a
+ * compiler without a symbol table) counts as stateful. */
+function stateless(c: CompileOutcome): boolean {
+  return c.symbols !== undefined && !c.symbols.some((x) => x.kind === "state" || x.kind === "buffer");
+}
+
+interface InStepUpload {
+  cue?: DeployCue;
+  /** Deployed (and started) on arrival instead, and why. */
+  now?: { result: Record<string, unknown>; why: string };
+}
+
+/**
+ * deploy_effect on several players (D-650): every player starts the new effect on the
+ * same frame, instead of each one as its upload lands.
+ *
+ * 1. Load it everywhere without showing it: on each player's idle FX deck (cueDeploy),
+ *    while the running effect keeps playing. A player that fails here is reported; the
+ *    others go on. A player that can't hold it ready (firmware without two decks; an
+ *    effect that streams textures, which deck B can't take; no room next to the running
+ *    effect) gets a plain deploy that starts on arrival, and says why.
+ * 2. One start instant on the shared time base, ahead by what the slowest player's
+ *    measured round trip needs (deployLeadMs). The players share one room epoch first
+ *    (re-using the one they have, so nothing running jumps in time, as crossfade_to).
+ * 3. Start: each player switches to the deck on that frame (apply_at). One that can't
+ *    take a scheduled change (firmware without "apply_at", or no shared time base) is
+ *    sent its switch from the hub's clock, timed to land at the instant (within about
+ *    its one-way latency), and says so.
+ * 4. An effect that started on deck B is also put on deck A (settleOnDeckA), the deck
+ *    a reboot resumes and the JIT compiles. One with no state moves there, invisibly,
+ *    as both decks show the same frame; one with state keeps showing on deck B (moving
+ *    it would restart its state: a visible jump), and the result says so.
+ */
+async function deployInStep(
+  hub: Hub,
+  effect_id: string,
+  source: string,
+  compiled: Map<string, CompileOutcome>,
+  sel: Selector,
+): Promise<{ out: Record<string, unknown>; extra: Record<string, unknown> }> {
+  // 1. Load everywhere, showing nothing new yet.
+  const ups = await hub.each(sel, async (s, p): Promise<InStepUpload> => {
+    const c = compiled.get(p.id)!;
+    const t0 = performance.now();
+    progress(`${p.name}: uploading ${effect_id}…`);
+    let why: string | undefined;
+    if (!s.decksUsable()) why = `its firmware (${s.fwVersion}) has no second FX deck to hold the effect ready on`;
+    else if (c.textures.length > 0) why = "the effect streams textures, which only deck A takes, so it loads there at once";
+    else {
+      try {
+        const cue = await s.cueDeploy(effect_id, source, c);
+        progress(`${p.name}: ${effect_id} ready (${Math.round(performance.now() - t0)} ms)`);
+        return { cue };
+      } catch (e) {
+        if (!(e instanceof DeckRoomError)) throw e;
+        why = "the effect doesn't fit next to the running one (the two FX decks share one buffer arena)";
+      }
+    }
+    const result = await s.deployEffect(effect_id, source, true, c);
+    progress(`${p.name}: deployed ${effect_id} on arrival (${Math.round(performance.now() - t0)} ms)`);
+    return { now: { result, why } };
+  });
+  const cueOf = new Map<string, DeployCue>();
+  for (const u of ups) if (u.ok && u.result!.cue) cueOf.set(u.player.id, u.result!.cue);
+  const ids = [...cueOf.keys()];
+
+  // 2. One shared time base (every player that has the effect, so they run it in phase),
+  // then one start instant far enough ahead for the slowest. The room epoch they already
+  // share is re-used, so nothing that is running jumps in time.
+  let time: Record<string, unknown> | undefined;
+  const loaded = ups.filter((u) => u.ok).map((u) => u.player.id);
+  const epochs = loaded.map((id) => hub.epochOf(id));
+  if (loaded.length > 1 && (epochs.some((e) => e === undefined) || new Set(epochs).size > 1)) {
+    progress(`aligning ${loaded.length} clocks…`);
+    time = await hub.alignTime(loaded, hub.sharedEpoch(loaded) ?? performance.now(), { deadlineMs: SCHEDULE_OPEN_MS });
+  }
+  const lead = deployLeadMs([...cueOf.values()].map((c) => c.rttMs));
+  const sched = ids.length ? await prepareSchedule(hub, ids, lead) : undefined;
+  const firstAt = sched ? [...sched.plan.scheduled.values()][0] : undefined;
+  const startAt = firstAt?.atHubMs ?? performance.now() + lead;
+  if (ids.length) progress(`starting ${effect_id} on ${ids.length} player(s) together…`);
+
+  // 3. Start: on the shared frame, or timed from the hub.
+  const starts = ids.length
+    ? await hub.each(
+        ids,
+        async (s, p) => {
+          const cue = cueOf.get(p.id)!;
+          const at = sched?.bySession.get(s);
+          if (!at) {
+            // Its switch is the crossfade cut, the last of its one or two requests.
+            const sendAt = startAt - (cue.parked ? 1.5 : 0.5) * cue.rttMs;
+            const wait = sendAt - performance.now();
+            if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          }
+          const r = await s.startDeploy(cue, at);
+          // The answer is back: the request reached the player about half a round trip ago.
+          const arrived = performance.now() - cue.rttMs / 2;
+          return { ...r, late_ms: r.scheduled && arrived > startAt ? Math.round(arrived - startAt) : 0 };
+        },
+        { deadlineMs: CONTROL_DEADLINE_MS + lead },
+      )
+    : [];
+  const startOf = new Map(starts.map((x) => [x.player.id, x]));
+
+  // 4. Started on deck B: a copy on deck A, so a reboot brings it back; a stateless one
+  // moves there (invisibly).
+  const settleIds = starts.filter((x) => x.ok && x.result!.deck === "B").map((x) => x.player.id);
+  const settled = settleIds.length
+    ? await hub.each(settleIds, (s, p) => s.settleOnDeckA(effect_id, stateless(compiled.get(p.id)!)), {
+        deadlineMs: CONTROL_DEADLINE_MS,
+      })
+    : [];
+  const settleOf = new Map(settled.map((x) => [x.player.id, x]));
+
+  const names = { scheduled: [] as string[], hubTimed: [] as string[], onArrival: [] as string[], late: [] as string[] };
+  const results: PlayerResult<unknown>[] = ups.map((u) => {
+    if (!u.ok) return u;
+    const base = (r: { bytecodeBytes: number; uniformNames: string[] }) => ({
+      effect_id,
+      bytecode_bytes: r.bytecodeBytes,
+      uniforms: r.uniformNames,
+    });
+    if (u.result!.now) {
+      names.onArrival.push(u.player.name);
+      return {
+        player: u.player,
+        ok: true,
+        result: { ...u.result!.now.result, deck: "A", started: "on arrival", persists_reboot: true, note: `started on arrival: ${u.result!.now.why}` },
+      };
+    }
+    const cue = u.result!.cue!;
+    const st = startOf.get(u.player.id);
+    if (!st || !st.ok) {
+      return {
+        player: u.player,
+        ok: false,
+        ...(st?.missed ? { missed: true as const } : {}),
+        error:
+          `${effect_id} was uploaded (waiting on deck ${cue.deck === 1 ? "B" : "A"}) but didn't start: ` +
+          `${st?.error ?? "no answer"}. The effect that was running keeps playing; deploy again to retry.`,
+      };
+    }
+    const started = st.result!.scheduled ? "scheduled" : "hub-timed";
+    (started === "scheduled" ? names.scheduled : names.hubTimed).push(u.player.name);
+    if (st.result!.late_ms > 0) names.late.push(`${u.player.name} (~${st.result!.late_ms} ms)`);
+    const sl = settleOf.get(u.player.id);
+    const onB = st.result!.deck === "B";
+    const moved = onB && sl?.ok === true && stateless(compiled.get(u.player.id)!);
+    const copied = onB && sl?.ok === true;
+    const deck = onB && !moved ? "B" : "A";
+    const notes: string[] = [];
+    if (deck === "B") {
+      notes.push(
+        stateless(compiled.get(u.player.id)!)
+          ? `it runs on FX deck B: it couldn't move to deck A (${sl?.error ?? "no answer"})`
+          : "it runs on FX deck B: it keeps state (or buffers), and moving it to deck A would restart that state, " +
+              "a visible jump",
+      );
+      notes.push("deck B runs without the JIT");
+      notes.push(
+        copied
+          ? "a copy on deck A is what a reboot brings back (uniform changes made from now on are not kept over a reboot)"
+          : "a reboot brings back the previous effect (deck A couldn't take a copy)",
+      );
+    }
+    return {
+      player: u.player,
+      ok: true,
+      result: {
+        ...base(cue),
+        deck,
+        started,
+        persists_reboot: !onB || copied,
+        ...(notes.length ? { note: `${notes.join("; ")}. The next deploy goes to deck A.` } : {}),
+      },
+    };
+  });
+
+  const failed = results.filter((r) => !r.ok).map((r) => r.player.name);
+  const start: Record<string, unknown> = {
+    lead_ms: lead,
+    together: names.scheduled.length + names.hubTimed.length,
+    ...(names.scheduled.length ? { scheduled: names.scheduled } : {}),
+    ...(names.hubTimed.length ? { hub_timed: names.hubTimed } : {}),
+    ...(names.onArrival.length ? { on_arrival: names.onArrival } : {}),
+    ...(failed.length ? { not_started: failed } : {}),
+  };
+  const notes: string[] = [];
+  if (names.hubTimed.length) {
+    notes.push(
+      `${names.hubTimed.join(", ")} can't take a scheduled start (firmware without "apply_at", or no shared time ` +
+        "base): the hub sent their switch timed to land at the same instant, so they may be a few tens of ms off",
+    );
+  }
+  if (names.onArrival.length) notes.push(`${names.onArrival.join(", ")} started on arrival, before the others (see each one's note)`);
+  if (names.late.length) notes.push(`the start reached ${names.late.join(", ")} after the instant: they started that much late`);
+  if (failed.length) notes.push(`${failed.join(", ")} didn't start (see each one's error); the others started together`);
+  if (notes.length) start["note"] = notes.join("; ");
+  return {
+    out: shape(results, true) as Record<string, unknown>,
+    extra: {
+      start,
+      ...(time ? { time_base: time } : sched?.time ? { time_base: sched.time } : {}),
+      rollback: "rollback_effect restores the previous effect on every player",
+    },
+  };
 }
 
 // -- scheduled changes (schedule.ts; docs/design/synced-show.md) ---------------------------
