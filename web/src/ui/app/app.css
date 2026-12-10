@@ -181,6 +181,10 @@ body.is-locked {
 .splash--out {
   animation: splash-backdrop-out var(--splash-fade-ms) cubic-bezier(0.22, 0.61, 0.36, 1) var(--splash-zoom-ms) both;
 }
+/* The artwork couldn't play (stalled or missing): fade the bare backdrop. */
+.splash--release {
+  animation: splash-backdrop-out var(--splash-fade-ms) cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
 .splash--out .splash-art {
   animation: splash-art-out var(--splash-zoom-ms) var(--splash-motion) both;
 }

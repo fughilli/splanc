@@ -363,19 +363,51 @@ test("a missing or stalled splash chunk releases the startup backdrop", async (t
   resetAppearance();
   const splash = () => body().querySelector(".splash");
 
+  // Either way the backdrop fades out (no hard cut back to the app).
   const missing = maybeShowSplash(async () => { throw new Error("missing chunk"); });
-  assert.ok(splash());
+  const first = splash()!;
+  assert.ok(first);
   await missing;
+  assert.equal(splash(), first, "fades instead of vanishing");
+  assert.ok(first.classList.contains("splash--release"));
+  fire(first, "animationend");
   assert.equal(splash(), null);
 
   let finishLoading!: (frames: typeof splashSamples) => void;
   const stalled = maybeShowSplash(() => new Promise((resolve) => { finishLoading = resolve; }));
-  assert.ok(splash());
-  t.mock.timers.tick(1500);
-  assert.equal(splash(), null);
+  const second = splash()!;
+  assert.ok(second);
+  t.mock.timers.tick(1499);
+  assert.equal(second.classList.contains("splash--release"), false);
+  t.mock.timers.tick(1);
+  assert.ok(second.classList.contains("splash--release"), "the timeout starts the fade");
+  assert.equal(splash(), second);
   finishLoading(splashSamples);
   await stalled;
-  assert.equal(splash(), null, "late frames never re-cover the app");
+  assert.equal(second.querySelector(".splash-art"), null, "late frames never start the artwork");
+  t.mock.timers.tick(325 + 100);
+  assert.equal(splash(), null, "removed after the fade even without animationend");
+  assert.equal(body().querySelectorAll(".splash").length, 0, "late frames never re-cover the app");
+});
+
+test("the wordmark font is fetched only when the splash plays", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  resetAppearance();
+  const preloads = () => dom.document.head.querySelectorAll('link[rel="preload"]').length;
+  const before = preloads();
+  try {
+    updateAppearance({ splash: false });
+    await maybeShowSplash(async () => splashSamples);
+    assert.equal(preloads(), before, "no font fetch when switched off");
+    updateAppearance({ splash: true });
+    const pending = maybeShowSplash(async () => { throw new Error("missing chunk"); });
+    assert.equal(preloads(), before + 1);
+    await pending;
+  } finally {
+    body().querySelector(".splash")?.remove();
+    dom.document.head.querySelectorAll('link[rel="preload"]').forEach((l) => l.remove());
+    resetAppearance();
+  }
 });
 
 test("installed launches skip the web splash even when the saved setting is on [rr:PR-5]", async (t) => {

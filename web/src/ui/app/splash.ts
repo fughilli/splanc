@@ -81,35 +81,66 @@ function splashLayer(): SVGSVGElement {
   return layer;
 }
 
+/** Fetch the wordmark font only on launches that play the splash (the
+ * @font-face in app.css would otherwise start it late, at first use). */
+function preloadWordmarkFont(): void {
+  const link = document.createElement("link");
+  link.rel = "preload";
+  link.as = "font";
+  link.type = "font/woff2";
+  link.crossOrigin = "anonymous";
+  // Relative to the document, like app.css's bundled url(): the app is also
+  // served from subpaths (/app/, PR previews).
+  link.href = new URL("fonts/bangers-latin-400.woff2", document.baseURI).href;
+  document.head.append(link);
+}
+
 /** Cover the app before loading the artwork, then play it on the same surface. */
 export async function maybeShowSplash(loadTitleFrames: () => Promise<readonly SplashFrame[]>): Promise<void> {
   if (!shouldShowSplash()) return;
+  preloadWordmarkFont();
 
   const overlay = document.createElement("div");
   overlay.className = "splash";
   overlay.setAttribute("aria-hidden", "true");
+  overlay.style.setProperty("--splash-fade-ms", `${FADE_MS}ms`);
   document.body.append(overlay);
 
+  // Hand the app back without a hard cut when the artwork can't play: the
+  // backdrop fades out the same way it does after the animation.
+  let released = false;
+  const release = (): void => {
+    if (released) return;
+    released = true;
+    overlay.classList.add("splash--release");
+    const cleanup = window.setTimeout(() => overlay.remove(), FADE_MS + 100);
+    overlay.addEventListener("animationend", (event) => {
+      if (event.target !== overlay) return;
+      window.clearTimeout(cleanup);
+      overlay.remove();
+    });
+  };
+
   // Release the app if the optional frame chunk or image decode stalls.
-  const prepareTimeout = window.setTimeout(() => overlay.remove(), PREPARE_TIMEOUT_MS);
+  const prepareTimeout = window.setTimeout(release, PREPARE_TIMEOUT_MS);
   try {
     const titleFrames = await loadTitleFrames();
-    if (!overlay.isConnected) return;
+    if (released) return;
     const impact = titleFrames[IMPACT_FRAME];
     const last = titleFrames.at(-1);
     if (!impact || !last || impact === last) {
-      overlay.remove();
+      release();
       return;
     }
     const rows = Math.ceil(titleFrames.length / SPRITE_COLUMNS);
     const image = await splashFrames(titleFrames, rows, impact.time, last.time);
-    if (!overlay.isConnected || !shouldShowSplash()) {
-      overlay.remove();
+    if (released || !overlay.isConnected || !shouldShowSplash()) {
+      release();
       return;
     }
     playSplash(overlay, image, titleFrames, rows, last.time);
   } catch {
-    overlay.remove();
+    release();
   } finally {
     window.clearTimeout(prepareTimeout);
   }
@@ -123,7 +154,6 @@ function playSplash(
   endTime: number,
 ): void {
   overlay.style.setProperty("--splash-zoom-ms", `${ZOOM_MS}ms`);
-  overlay.style.setProperty("--splash-fade-ms", `${FADE_MS}ms`);
 
   const art = document.createElement("div");
   art.className = "splash-art";
