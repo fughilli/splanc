@@ -19,6 +19,14 @@ export const PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Hard cap on cached clips; oldest are evicted past this. */
 export const MAX_ENTRIES = 60;
 /**
+ * Cap on cached library thumbnails (one per effect). Well above a large library,
+ * so scrolling one never evicts and re-renders its own tiles. A thumbnail is a
+ * 24×24 poster plus a loop of at most 72 frames (fx/thumbnailFrames.ts): under
+ * ~170 KB even uncompressed, so the store stays under ~70 MB of IndexedDB in the
+ * worst case (typically a few MB). Only visible tiles are held in memory.
+ */
+export const THUMBNAIL_MAX_ENTRIES = 400;
+/**
  * Bump when the render PIPELINE changes (not the effect source) — e.g. adding
  * the virtual-tree path — so already-cached clips rendered by the old pipeline
  * are invalidated even though their source (and thus source hash) is unchanged.
@@ -258,7 +266,7 @@ export const thumbnailCache = {
         // The write and bound are atomic across pages sharing the cache. Walk
         // the index keys so eviction never reads the encoded images.
         const keys = await reqP(store.index("createdAt").getAllKeys());
-        for (const old of keys.slice(0, -MAX_ENTRIES)) store.delete(old);
+        for (const old of keys.slice(0, -THUMBNAIL_MAX_ENTRIES)) store.delete(old);
       }, THUMBNAILS);
     } catch {
       // The thumbnail still plays when storage is unavailable.

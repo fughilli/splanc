@@ -6,7 +6,9 @@ import { loadSceneLayout } from "../../store/previewMap";
 
 // Change when the renderer or bundled map geometry changes.
 const RENDER_VERSION = 1;
-const MAX_RENDERING = 12;
+// Each render runs the effect VM in the shared worker; a phone stays responsive
+// with a few in flight (the rest queue and start as slots free up).
+export const MAX_RENDERING = 3;
 
 interface Request {
   key?: string;
@@ -23,6 +25,8 @@ interface Thumbnail {
   request?: Request;
   image?: HTMLImageElement;
   url?: string;
+  /** Bumped per show(): a frame still decoding is dropped if a newer one came. */
+  shown?: number;
 }
 
 /** Visible cards share one worker. Every effect uses the same cache and native
@@ -53,12 +57,15 @@ export class EffectThumbnailLoops {
       }
       this.pump();
     });
+  // A map edit, an animate-setting flip or a return to the tab re-checks the
+  // visible tiles. Each keeps its current frame on screen until the new one has
+  // decoded and swaps it in place (no blank tile in between: no blipping).
   private readonly unsubscribeMaps = mapStore.subscribe(() => {
     this.revisions.clear();
     this.layouts.clear();
     for (const tile of this.visible) {
       if (!tile.scene) continue;
-      this.close(tile);
+      this.cancel(tile);
       this.open(tile);
     }
   });
@@ -73,7 +80,7 @@ export class EffectThumbnailLoops {
     if (animate === this.animate) return;
     this.animate = animate;
     for (const tile of this.visible) {
-      this.close(tile);
+      this.cancel(tile);
       this.open(tile);
     }
   }
@@ -83,8 +90,10 @@ export class EffectThumbnailLoops {
       this.layouts.clear();
       this.revisions.clear();
     }
+    // Hidden: stop recording, but keep the frame (a hidden page paints nothing),
+    // so the tab comes back showing it rather than blank tiles.
     for (const tile of this.visible) {
-      if (document.hidden) this.close(tile);
+      if (document.hidden) this.cancel(tile);
       else this.open(tile);
     }
   };
@@ -202,26 +211,44 @@ export class EffectThumbnailLoops {
 
   private show(tile: Thumbnail, png: Blob): void {
     const url = URL.createObjectURL(png);
-    if (!tile.image) {
-      tile.image = document.createElement("img");
-      tile.image.alt = "";
-      tile.image.className = "fx-thumb-video";
-      tile.image.decoding = "sync";
-      tile.image.setAttribute("elementtiming", "effects-library-thumbnail");
-      tile.host.replaceChildren(tile.image);
-    }
-    tile.image.src = url;
-    if (tile.url) URL.revokeObjectURL(tile.url);
-    tile.url = url;
+    const shown = (tile.shown = (tile.shown ?? 0) + 1);
+    const image = document.createElement("img");
+    image.alt = "";
+    image.className = "fx-thumb-video";
+    image.decoding = "sync";
+    image.setAttribute("elementtiming", "effects-library-thumbnail");
+    image.src = url;
+    const swap = (): void => {
+      if (tile.shown !== shown || !tile.request) {
+        URL.revokeObjectURL(url); // superseded, or the tile was released meanwhile
+        return;
+      }
+      if (tile.image?.parentNode) tile.image.replaceWith(image);
+      else tile.host.replaceChildren(image);
+      if (tile.url) URL.revokeObjectURL(tile.url);
+      tile.image = image;
+      tile.url = url;
+    };
+    // The first frame replaces the placeholder at once; a later one replaces the
+    // current frame only once it has decoded, so the tile never shows blank.
+    if (!tile.image || typeof image.decode !== "function") swap();
+    else void image.decode().then(swap, swap);
   }
 
-  private close(tile: Thumbnail): void {
+  /** Stop this tile's render (the frame on screen stays). */
+  private cancel(tile: Thumbnail): void {
     const job = tile.request?.job;
     if (job !== undefined) {
       this.jobs.delete(job);
       this.send({ cancel: job });
     }
     delete tile.request;
+  }
+
+  /** Off screen or the list is gone: stop rendering and drop the image. */
+  private close(tile: Thumbnail): void {
+    this.cancel(tile);
+    tile.shown = (tile.shown ?? 0) + 1;
     if (tile.image) {
       tile.image.removeAttribute("src");
       tile.image.remove();

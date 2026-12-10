@@ -23,7 +23,11 @@ const MIRROR_SIZE = 96;
 /** One running VM supplies both the fixture stage and its matching card. */
 export class EffectFixturePreview {
   readonly el = document.createElement("div");
-  private readonly canvas = document.createElement("canvas");
+  // The canvas on screen. Each prepare() renders into a fresh canvas, swapped in
+  // on its first frame, so a switch keeps the current render up meanwhile.
+  private canvas = EffectFixturePreview.makeCanvas();
+  /** The previous render, kept (paused) on screen until the next one paints. */
+  private outgoing: LiveEffectPreview | null = null;
   private readonly hint = document.createElement("span");
   private readonly reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   private readonly visible = new Set<Element>();
@@ -56,10 +60,15 @@ export class EffectFixturePreview {
   private playing = false;
   private hasFrame = false;
 
+  private static makeCanvas(): HTMLCanvasElement {
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.hidden = true;
+    return canvas;
+  }
+
   constructor() {
     this.el.className = "fxhome-stage";
-    this.canvas.setAttribute("role", "img");
-    this.canvas.hidden = true;
     this.hint.className = "fxhome-stage-hint";
     this.el.append(this.canvas, this.hint);
     this.el.hidden = true;
@@ -96,20 +105,34 @@ export class EffectFixturePreview {
     if (changed) {
       this.version++;
       this.preparing = false;
-      this.live?.dispose();
+      // With a frame on screen and another effect/layout to show (e.g. the real
+      // fixture layout arriving), keep that frame up, paused, until the new
+      // render paints over it: no "Loading preview…" blip in between.
+      const keep = !!effect && !this.canvas.hidden;
+      this.dropOutgoing();
+      if (keep) {
+        this.live?.pause();
+        this.outgoing = this.live;
+      } else {
+        this.live?.dispose();
+      }
       this.live = null;
       this.redraw = null;
       this.effect = effect;
       this.layout = layout;
       this.hasFrame = false;
       this.el.hidden = !effect;
-      this.canvas.hidden = true;
-      if (this.mirror) this.mirror.hidden = true;
+      if (!keep) {
+        this.canvas.hidden = true;
+        if (this.mirror) this.mirror.hidden = true;
+      }
       if (effect) {
         this.el.style.backgroundColor = renderSettings().viewBg;
         this.canvas.setAttribute("aria-label", layout ? "Fixture preview" : "Sample effect preview");
-        this.hint.textContent = "Loading preview…";
-        this.hint.hidden = false;
+        if (!keep) {
+          this.hint.textContent = "Loading preview…";
+          this.hint.hidden = false;
+        }
       }
     } else if (uniformsChanged && this.live) {
       this.applyUniforms(this.live);
@@ -117,12 +140,24 @@ export class EffectFixturePreview {
     this.updateMotion();
   }
 
-  private paint = (): void => {
+  private paint(canvas: HTMLCanvasElement): void {
+    if (canvas !== this.canvas) {
+      // The new render's first frame: swap it in for the one kept on screen.
+      canvas.setAttribute("aria-label", this.canvas.getAttribute("aria-label") ?? "");
+      this.canvas.replaceWith(canvas);
+      this.canvas = canvas;
+      this.dropOutgoing();
+    }
     this.hasFrame = true;
     this.canvas.hidden = false;
     this.hint.hidden = true;
     this.copyFrame();
-  };
+  }
+
+  private dropOutgoing(): void {
+    this.outgoing?.dispose();
+    this.outgoing = null;
+  }
 
   private copyFrame(): void {
     const mirror = this.mirror;
@@ -183,7 +218,8 @@ export class EffectFixturePreview {
       if (!compiled.ok) throw new Error("Preview unavailable");
       const ledCount = map.leds.length;
       const positions = Float32Array.from(map.leds.flatMap((led) => led.xyz));
-      const view = new MapView(this.canvas, map).useThumbnailFraming();
+      const canvas = EffectFixturePreview.makeCanvas();
+      const view = new MapView(canvas, map).useThumbnailFraming();
       view.setOrbit(0.22, 0.18);
       // Keep dense maps legible in the desktop details rail at 1× pixel density.
       view.ledPointScale = Math.max(0.45, Math.min(1, Math.sqrt(450 / ledCount)));
@@ -198,7 +234,7 @@ export class EffectFixturePreview {
         const height = stageVisible ? this.el.clientHeight || MIRROR_SIZE : MIRROR_SIZE;
         view.showLedGlow = stageVisible && ledCount <= 1024;
         view.renderFrame(width, height, Math.min(1, MAX_STAGE_EDGE / Math.max(width, height)));
-        this.paint();
+        if (version === this.version) this.paint(canvas);
       };
       const dt = 1 / PREVIEW_FPS;
       const live = new LiveEffectPreview(preview, (frame, steps) => {
@@ -219,7 +255,11 @@ export class EffectFixturePreview {
       this.live?.dispose();
       this.live = null;
       this.redraw = null;
+      this.dropOutgoing();
+      this.canvas.hidden = true;
+      if (this.mirror) this.mirror.hidden = true;
       this.hint.textContent = "Preview unavailable";
+      this.hint.hidden = false;
     }
   }
 

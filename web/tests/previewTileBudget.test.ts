@@ -88,9 +88,10 @@ class FakeVm {
 stubModule(/\/fx_vm_wasm_pkg\.js$/, { __esModule: true, default: async () => undefined, FxPreview: FakeVm });
 
 import { EffectPreviewTiles } from "../src/ui/screens/effectPreviewTiles";
-import { EffectThumbnailLoops } from "../src/ui/screens/effectThumbnailLoops";
+import { EffectThumbnailLoops, MAX_RENDERING } from "../src/ui/screens/effectThumbnailLoops";
 import { EffectFixturePreview } from "../src/ui/screens/effectFixturePreview";
 import { LiveEffectPreview } from "../src/fx/livePreview";
+import { generateFixture } from "../src/effects/fixtures";
 import { previewCache, thumbnailCache } from "../src/store/previewCache";
 import { renderThumbnail, type ThumbnailReply, type ThumbnailRequest } from "../src/fx/thumbnailFrames";
 
@@ -333,6 +334,32 @@ test("the fixture preview keeps one VM and only animates while visible and playi
   assert.equal(dom.pendingAnimationFrames, 0);
 });
 
+test("the fixture preview keeps its frame while the real layout's render loads", async () => {
+  const preview = new EffectFixturePreview();
+  controllers.push(preview);
+  document.body.append(preview.el);
+  const effect = { id: "fx", name: "Example", source: SRC(0), tags: [], createdAt: "", updatedAt: "" };
+  preview.update(effect, null, false, [], null);
+  dom.intersect(asFake(preview.el), true);
+  await settle();
+  const sample = asFake(preview.el).querySelector("canvas")!;
+  assert.equal(sample.hidden, false, "the sample render is up");
+  const hint = asFake(preview.el).querySelector(".fxhome-stage-hint")!;
+
+  // The fixture's real layout arrives: the sample frame stays until the new one paints.
+  const layout = { map: generateFixture("grid", { count: 16, seed: 1, jitterFrac: 0 }) };
+  preview.update(effect, layout, false, [], null);
+  assert.equal(asFake(preview.el).querySelector("canvas"), sample);
+  assert.equal(sample.hidden, false);
+  assert.equal(hint.hidden, true, "no Loading preview… in between");
+  await settle();
+  const fixture = asFake(preview.el).querySelector("canvas")!;
+  assert.notEqual(fixture, sample, "the new render swapped in");
+  assert.equal(fixture.hidden, false);
+  assert.equal(asFake(preview.el).querySelectorAll("canvas").length, 1);
+  assert.equal(vm.freed, 1, "the previous render's VM was released");
+});
+
 test("the fixture preview paints a still under reduced motion", async () => {
   const mediaMatcher = dom.window.mediaMatcher;
   dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
@@ -380,36 +407,64 @@ test("sample and custom cards both reuse a cached loop until their source change
   assert.equal(worker.renders.length, 4, "new source replaces the old loop for either ID");
 });
 
-test("off-screen and hidden cards cancel recordings and drop native image playback", async () => {
+test("off-screen and hidden cards cancel recordings; off-screen drops native image playback", async () => {
   const { tiles, worker } = loopController(true);
-  const thumbs = list(tiles, 14);
+  const thumbs = list(tiles, MAX_RENDERING + 2);
   await settle();
   assert.equal(worker.renders.length, 0);
   for (const thumb of thumbs) dom.intersect(thumb, true);
   await settle();
-  assert.equal(worker.renders.length, 12);
+  assert.equal(worker.renders.length, MAX_RENDERING, "at most three thumbnails render at once");
   const first = worker.renders[0]!.id;
   worker.reply({ id: first, poster });
   assert.equal(shows(thumbs[0]!), "img");
   dom.intersect(thumbs[0]!, false);
   assert.ok(worker.messages.some(message => "cancel" in message && message.cancel === first));
-  assert.equal(worker.renders.length, 13, "the next card took the free slot");
+  assert.equal(worker.renders.length, MAX_RENDERING + 1, "the next card took the free slot");
   worker.reply({ id: first, loop });
   assert.equal(shows(thumbs[0]!), "placeholder", "a late worker message can't restart playback");
   assert.equal(revoked.length, 1);
 
+  // A hidden page stops recording but keeps the frame: the tab comes back
+  // showing it, not a blank tile (a hidden page paints nothing anyway).
   const second = worker.renders[1]!.id;
   worker.reply({ id: second, poster });
+  const frame = thumbs[1]!.firstElementChild;
   dom.document.hidden = true;
   try {
     fire(document, "visibilitychange");
-    assert.equal(shows(thumbs[1]!), "placeholder");
+    assert.equal(thumbs[1]!.firstElementChild, frame);
     assert.ok(worker.messages.some(message => "cancel" in message && message.cancel === second));
   } finally {
     dom.document.hidden = false;
   }
+  fire(document, "visibilitychange");
+  assert.equal(thumbs[1]!.firstElementChild, frame, "still the same frame on return, before the cache answers");
+  await settle();
+  assert.equal(shows(thumbs[1]!), "img");
   tiles.dispose();
   assert.equal(worker.terminated, true);
+});
+
+test("switching thumbnail animation keeps each tile's frame until the new one is ready", async () => {
+  const { tiles, worker } = loopController(true);
+  const thumbs = list(tiles, 2);
+  for (const thumb of thumbs) dom.intersect(thumb, true);
+  await settle();
+  for (const job of worker.renders) {
+    worker.reply({ id: job.id, poster });
+    worker.reply({ id: job.id, loop });
+  }
+  const frames = thumbs.map((t) => t.firstElementChild);
+  assert.ok(frames.every((f) => f?.localName === "img"));
+  tiles.setAnimate(false);
+  assert.deepEqual(thumbs.map((t) => t.firstElementChild), frames, "no blank tile while the still loads");
+  await settle();
+  assert.ok(thumbs.every((t) => shows(t) === "img"), "the cached still swapped in place");
+  tiles.setAnimate(true);
+  assert.ok(thumbs.every((t) => shows(t) === "img"));
+  await settle();
+  assert.ok(thumbs.every((t) => shows(t) === "img"));
 });
 
 async function record(source: string, animate = true) {
