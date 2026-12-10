@@ -33,6 +33,24 @@ export function nodeOfMac(id: string): number | undefined {
   return v === 0xffff ? 0xfffe : v === 0 ? 1 : v;
 }
 
+/** A firmware build's word in a member's mesh status (MeshMember.firmware): FNV-1a of its
+ * version string, as main.cpp's lm_mesh_status_fill computes it. */
+export function firmwareWord(version: string): number {
+  let h = 2166136261;
+  for (const b of new TextEncoder().encode(version)) h = Math.imul(h ^ b, 16777619) >>> 0;
+  return h >>> 0;
+}
+
+/** Features every targeted member can be relied on to have: the gateway's, when each of
+ * them reports the gateway's own firmware build; none otherwise (a member that hasn't
+ * reported yet, or another build). What a relayed message may use beyond the relay itself
+ * (a crossfade glide, start values for one effect). */
+export function memberFeatures(gatewayVersion: string, gatewayFeatures: Iterable<string>, state: MeshStateInfo, nodes: number[]): Set<string> {
+  const word = firmwareWord(gatewayVersion);
+  const byNode = new Map((state.members ?? []).map((m) => [m.node, (m.firmware ?? 0) >>> 0]));
+  return nodes.every((n) => byNode.get(n) === word) ? new Set(gatewayFeatures) : new Set();
+}
+
 /** A mesh a deploy reaches through one gateway. */
 export interface MeshGroup {
   meshId: number;
@@ -43,6 +61,11 @@ export interface MeshGroup {
   targets: { nodes?: number[] };
   /** The gateway takes cues and timed switches ("mesh_cue"). */
   cue: boolean;
+  /** Every targeted member runs the gateway's firmware build, and it has these features
+   * ({@link memberFeatures}): "xf_ramp" (a fade as one glide), "fx_values_for" (start values
+   * with a timed switch). */
+  glide: boolean;
+  valuesFor: boolean;
   state: MeshStateInfo;
 }
 
@@ -123,12 +146,15 @@ export async function groupByMesh(hub: Hub, mesh: BridgeMesh | null, ids: string
       continue;
     }
     for (const q of mine) placed.add(q.id);
+    const mf = memberFeatures(s.fwVersion, s.features(), state, nodes);
     plan.groups.push({
       meshId: (state.meshId ?? 0) >>> 0,
       gateway: { id: p.id, name: p.name, session: s },
       members: [{ id: p.id, name: p.name, node: state.node ?? nodeOfMac(p.id) ?? 0 }, ...mine.map((q) => ({ id: q.id, name: q.name, node: nodeOfMac(q.id)! }))],
       targets: whole ? {} : { nodes },
       cue: deviceHasMeshCue(s.client.welcome as unknown as { features?: string[] }),
+      glide: mf.has("xf_ramp") && s.canGlide(),
+      valuesFor: mf.has("fx_values_for") && s.canValuesFor(),
       state,
     });
   }

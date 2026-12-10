@@ -15,6 +15,11 @@ it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md
   A single fixture deploys as before.
 - An effect with `state` runs on deck B after such a deploy (moving it would restart its
   state). A copy on deck A is what a reboot brings back.
+- **Meshes go through their gateway.** Deploys, crossfades and rollbacks reach a mesh's
+  fixtures through one of them, on the same frame as everything else. A crossfade is one
+  glide every fixture advances on every frame (firmware `xf_ramp`), so it is smooth and
+  in step with nothing sent while it runs. A deploy's and a rollback's start values land
+  with the switch, on the same frame (firmware `fx_values_for`).
 
 ## November 2026
 

@@ -186,6 +186,12 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
       assert.equal(p.deckB, null, "deck B cleared");
       assert.equal(p.crossfade, 0);
       assertNoBlip(p, marks[i]!, "calm", "storm");
+      // The move to deck A (its cut on arrival, and deck B cleared) comes only after the
+      // scheduled start has applied: a player acknowledges that on arrival, and on the
+      // device a move before it would show the effect early, then cut to a cleared deck.
+      const moveAt = p.xfTimeline.filter((e) => e.position === 0).at(-1)!.at;
+      assert.ok(moveAt > c[0]!.dueHubMs, `${p.name}: the move (${moveAt.toFixed(0)}) after the start (${c[0]!.dueHubMs.toFixed(0)})`);
+      assert.equal(p.crossfadeAt(performance.now()), 0, `${p.name}: deck A shows at the end, as replayed on the device's timeline`);
     }
     // rollback_effect still works: the previous effect comes back everywhere.
     const back = await call("rollback_effect", { players: "all" });

@@ -51,6 +51,7 @@ from mesh_effect_core import (
     applied,
     apply_skew,
     frame_aligned,
+    glide_check,
     gw_apply,
     late_frames,
     persists,
@@ -447,6 +448,24 @@ def run(args: argparse.Namespace) -> int:
             at = int(round(show_now_ms() + args.cue_lead_ms))
             host_at = time.monotonic() + (at - show_now_ms()) / 1000.0
             marks = {d.label: d.mark() for d in duts}
+            # Its start values (D-687, "fx_values_for"): for this effect only, scheduled for
+            # the switch's instant, sent first; every DUT applies them right after the
+            # load, on the same frame (never onto the effect running until then).
+            want = round(args.start_value, 3)
+            _, srep = await gw.request(
+                mesh_send(
+                    {
+                        "type": "set_uniforms",
+                        "values": [{"slot": 0, "value": [want]}],
+                        "commit": False,
+                        "effect_id": eid,
+                        "apply_at_ms": at,
+                    },
+                    0x720 + r,
+                ),
+                10.0,
+            )
+            sres = await gw.result(0x720 + r, 15.0)
             _, rep2 = await gw.request(
                 mesh_send(inner, 0x710 + r, timeout_ms=12000, apply_at_ms=at), 10.0
             )
@@ -463,7 +482,14 @@ def run(args: argparse.Namespace) -> int:
             refs = {d.label: ap_refs(d.since(max(0, marks[d.label] - 400))) for d in duts}
             skew = apply_skew(per, refs)
             once = all(len(v) == 1 for v in per.values())
-            run_ids = {d.label: (await running(d, gw if d is a else None))[0] for d in duts}
+            ran = {d.label: await running(d, gw if d is a else None) for d in duts}
+            run_ids = {k: v[0] for k, v in ran.items()}
+            out["start_values"] = {
+                "want": [want],
+                "got": {k: uniform(v[1], 0) for k, v in ran.items()},
+                "members": {str(k): v for k, v in member_status(sres[1] if sres else None).items()},
+                "reply": srep.get("type"),
+            }
             out["switch"] = {
                 "apply_at_ms": at,
                 "reply": rep2.get("type"),
@@ -510,6 +536,71 @@ def run(args: argparse.Namespace) -> int:
                 await asyncio.sleep(args.cue_lead_ms / 1000.0 + 1.0)
                 return {str(k): v for k, v in member_status(res[1]).items()} if res else None
 
+            async def glide(frm: float, to: float, dur: int, curve: int, op: int) -> dict:
+                at = int(round(show_now_ms() + args.cue_lead_ms))
+                await gw.request(
+                    mesh_send(
+                        {
+                            "type": "set_crossfade",
+                            "position": to,
+                            "apply_at_ms": at,
+                            "duration_ms": dur,
+                            "curve": curve,
+                        },
+                        op,
+                    ),
+                    10.0,
+                )
+                res = await gw.result(op, 15.0)
+                members = {str(k): v for k, v in member_status(res[1]).items()} if res else None
+                # One connection per member for the whole glide (a new one per reading would
+                # spend each ~1 s on TLS); the gateway's own one for a.
+                socks = {}
+                for d in (b, c):
+                    try:
+                        socks[d.label] = await _hello(d.url)
+                    except Exception as e:  # noqa: BLE001
+                        _log(f"glide: {d.label} connect {e!r}")
+                samples: dict[str, list] = {d.label: [] for d in duts}
+                hello = {"type": "hello", "client": "mesh_effect", "app_version": "1"}
+
+                async def read(d: TimeDut) -> None:
+                    t1 = show_now_ms()
+                    try:
+                        if d is a:
+                            _, m = await gw.request(hello, 5.0)
+                        else:
+                            m = await _rpc(socks[d.label], hello, ("welcome",), 5.0)
+                    except Exception as e:  # noqa: BLE001
+                        _log(f"glide: {d.label} read {e!r}")
+                        return
+                    samples[d.label].append((t1, show_now_ms(), float(m.get("crossfade", 0.0))))
+
+                end = at + dur + 400
+                while show_now_ms() < end:
+                    t = time.monotonic()
+                    await asyncio.gather(*(read(d) for d in duts if d is a or d.label in socks))
+                    await asyncio.sleep(max(0.0, args.glide_read_s - (time.monotonic() - t)))
+                for sk in socks.values():
+                    try:
+                        await sk.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                rows = {k: [x for x in v if x[0] >= at - 300] for k, v in samples.items()}
+                check = glide_check(rows, at, dur, frm, to, curve)
+                _log(f"glide {frm}->{to} {dur} ms: {json.dumps(check)}")
+                return {
+                    "apply_at_ms": at,
+                    "duration_ms": dur,
+                    "curve": curve,
+                    "members": members,
+                    "check": check,
+                    "samples": {
+                        k: [[round(t1 - at), round(t2 - at), round(x, 4)] for t1, t2, x in v]
+                        for k, v in rows.items()
+                    },
+                }
+
             async def positions() -> dict:
                 out: dict = {}
                 for d in (b, c):
@@ -525,6 +616,13 @@ def run(args: argparse.Namespace) -> int:
             out["crossfade"] = await positions()
             out["back_members"] = await fade(0.0, 0x820 + r)
             out["crossfade_back"] = await positions()
+            if args.glide_ms > 0:
+                # D-685: the fade as ONE relayed glide (set_crossfade{duration_ms, curve} at
+                # one apply_at) every DUT advances per frame; read back on every DUT while it
+                # runs: on the curve, never back, in step. Ease up, then linear back down.
+                out["glide"] = await glide(0.0, 1.0, args.glide_ms, 1, 0x830 + r)
+                await asyncio.sleep(1.0)
+                out["glide_back"] = await glide(1.0, 0.0, args.glide_ms // 2, 0, 0x840 + r)
             after = {d.label: await deck_effect(d, 0) for d in duts}
             out["deck_a"] = {**{f"{k}_before": v for k, v in before.items()}, **after}
             # deck_a: every value the same effect (before and after, every DUT).
@@ -868,6 +966,16 @@ def main() -> int:
         "cue + a relayed crossfade (gateway firmware with mesh_cue)",
     )
     ap.add_argument("--cue-lead-ms", type=int, default=1500)
+    ap.add_argument(
+        "--glide-ms",
+        type=int,
+        default=6000,
+        help="deck_b: the relayed crossfade glide's length (0: skip the glides)",
+    )
+    ap.add_argument("--glide-read-s", type=float, default=0.1, help="deck_b: crossfade read period")
+    ap.add_argument(
+        "--start-value", type=float, default=0.75, help="cue: slot 0's start value with the switch"
+    )
     ap.add_argument("--max-at-err-ms", type=float, default=250.0)
     # Past the fps autoscaler's restart after each load (~6 s), so every DUT is on the same
     # frame period when the next switch comes.

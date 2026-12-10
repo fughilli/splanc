@@ -231,7 +231,9 @@ effect on one frame everywhere instead of as each upload lands:
    crossfade cuts to A and deck B is cleared. An effect with state stays on deck B
    (a cut would restart its state, a visible jump) and runs without the JIT until
    the next deploy, which goes to deck A. Uniform changes on deck B aren't
-   persisted.
+   persisted. The settle starts only once the instant has passed (plus 100 ms): a
+   player acknowledges its scheduled start on arrival, and a settle cut sent before
+   the instant would show the effect early, then cut to the cleared deck B.
 
 **Meshes** (`agent/src/meshDeploy.ts`; mesh-m6.md "Cue, then switch at a given
 time"). The bridge talks to a mesh only through one gateway, as the multi-user
@@ -257,15 +259,42 @@ lead is at least 600 ms when a mesh is in the set.
   `apply_at_ms`, then settled to deck A as above. The start is synced on old
   firmware too, and the result names the gateway that predates `mesh_cue`.
 
-`crossfade_to` cues the mesh's idle deck by a share (deck B running, unseen) and
-relays the fade's steps through the gateway, each with its `apply_at_ms` on the
-shared timeline (10 steps a second at most). Mesh results list every member with
-`via` (the gateway) and its outcome. `mesh_send` takes `deck` for `set_effect`,
-`set_uniforms` and `blend_keypoints`.
+- **Start values (D-687).** The effect's start values (its defaults on a deploy, its
+  last values on a rollback) are what the gateway starts with too, on the switch's
+  frame. With `fx_values_for` on every targeted member, they go before the switch as
+  relayed `set_uniforms{effect_id, apply_at_ms}` (as many as one mesh packet each
+  takes), scheduled for the switch's instant. The firmware applies a change due on
+  the frame of a staged load right after that load, and drops values meant for
+  another effect, so they never touch the outgoing effect. A late member drops them
+  and starts with the defaults. On the deck path they go to the idle deck before the
+  switch. Without the feature, values other than the defaults are relayed after the
+  switch.
 
-One player keeps the old path: upload and activate on deck A on arrival. Rollback
-works as before: the copy on deck A took the previous effect's place, so rollback
-re-uploads it (as after any deploy); if the copy failed, it cuts straight back to it.
+`crossfade_to` cues the mesh's idle deck by a share (deck B running, unseen). The fade
+is **one glide** (D-685) when every targeted member runs the gateway's own firmware
+build (the `firmware` word in its mesh status, FNV-1a of the version) and that build
+has `xf_ramp`: a relayed `set_crossfade{position, duration_ms, curve, apply_at_ms}`.
+Every member and the gateway advance it on every frame, from the same scheduled
+instant, on the curve (`sched_ffi::start_xf_ramp`). That makes it frame-smooth and in
+step, with nothing on the wire while it runs. A second relayed message near the end
+puts every lamp at the end position at the end instant; a lamp that took the glide
+is already there. Standalone lamps with `xf_ramp` glide the same way over their own
+session. Otherwise the fade's steps are relayed, each with its `apply_at_ms` on the
+shared timeline, at most 30 a second and acknowledged before the next. Mesh results
+list every member with `via` (the gateway) and its outcome. `mesh_send` takes `deck`
+for `set_effect`, `set_uniforms` and `blend_keypoints`.
+
+**Rollback (D-686).** `rollback_effect` on several players, some meshed, goes through
+the gateways too. After `crossfade_to`, the previous effect is still on the other deck
+of every member: a relayed `set_effect` and the fade back (a glide) start on one
+instant. After a deploy, the previous effect is shared again exactly as a deploy shares
+it: a cue, then the timed switch with its last values as start values. Standalone lamps
+roll back as before.
+
+One player keeps the old path: upload and activate on deck A on arrival. Rollback on
+a standalone lamp works as before: the copy on deck A took the previous effect's
+place, so rollback re-uploads it (as after any deploy); if the copy failed, it cuts
+straight back to it.
 
 ## Gaps not covered yet
 
@@ -279,9 +308,11 @@ re-uploads it (as after any deploy); if the copy failed, it cuts straight back t
   effects) would let every deploy land on deck A. Meshes behind a `mesh_cue`
   gateway already land on deck A (above).
 - **Mesh members run their gateway's build.** The bridge compiles once per mesh,
-  for the gateway; the estimate is the gateway's. Activation values
-  (`sendActivationValues`) are not relayed, as in the app's M6 path, and
-  `rollback_effect` on members is not mesh-aware yet.
+  for the gateway; the estimate is the gateway's. The glide and start values are
+  used only when every targeted member reports the gateway's own firmware build; a
+  member on another build (or one that hasn't reported yet) gets relayed steps.
+  The build word is a hash of the version string, so two dev builds with the same
+  version look alike.
 
 - **Pi player_rs and the host player don't schedule changes yet.** They follow the
   shared time base (#498, with `--output-latency-ms` for DDP/WLED latency) but

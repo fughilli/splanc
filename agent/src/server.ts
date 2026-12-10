@@ -36,10 +36,22 @@ import { meshRelay, meshView, type BridgeMesh } from "./bridge/mesh";
 import { DEPLOY_LIBRARY_SHAPE, registerLibraryTools } from "./libraryLocal";
 import { progress, withCancel, withProgress, type ProgressSink } from "./progress";
 import { IDENTITY, bbox, normQuat, placeFixtures, summarizeRoom, yaw, type Quat, type Vec3 } from "./room";
-import { DeckRoomError, DeviceSession, ToolError, summarize, type Curve, type DeployCue, type MeshDeployCue, type TextureSource } from "./session";
+import {
+  DeckRoomError,
+  DeviceSession,
+  meshUniformMessages,
+  ToolError,
+  summarize,
+  type Curve,
+  type DeployCue,
+  type MeshDeployCue,
+  type MeshRollback,
+  type TextureSource,
+} from "./session";
 import { groupByMesh, memberOutcome, type MeshPlan } from "./meshDeploy";
 import { MESH_DIRECT_FALLBACK, type MeshResultInfo } from "../../web/src/net/mesh";
 import { MeshSendRefused } from "../../web/src/net/client";
+import type { UniformValueFlat } from "../../web/src/net/proto";
 import { ruleFromInput, type RuleInput } from "./wallSchedule";
 import type { ScheduleRule } from "../../web/src/net/schedule";
 import { buildScene, renderScene, type ColorBy, type SceneFixture } from "./fixtureplot";
@@ -1677,10 +1689,12 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       description:
         "Restore the effect that was running before the last deploy_effect or crossfade_to. After a crossfade it " +
         "is still loaded on the other deck, so this fades back to it (over `seconds`, default at once) and calling " +
-        "it again swaps back; after a deploy it is re-uploaded. With nothing to restore the effect is turned off.",
+        "it again swaps back; after a deploy it is re-uploaded. With nothing to restore the effect is turned off. " +
+        "Meshed lamps go through their gateway, as deploy_effect: every member switches (or fades) back on one " +
+        "scheduled frame, with the values it had.",
       inputSchema: { seconds: z.number().min(0).max(600).optional(), players },
     },
-    ({ seconds, players: sel }) => guard(async () => ok(await fan(sel, (s) => s.rollback(seconds ?? 0)))),
+    ({ seconds, players: sel }) => guard(async () => ok(await rollbackEffect(hub, sel, seconds ?? 0, opts.mesh ?? null, fan))),
   );
   server.registerTool(
     "crossfade_to",
@@ -2181,7 +2195,7 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs, mesh: BridgeMesh | null =
         const g = groupOf.get(p.id);
         const fo = { curve: a.curve ?? "ease", t0, ...(at ? { at } : {}), from: cue.from, ...(mode !== undefined ? { mode } : {}) };
         const f = g
-          ? await s.meshFadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, g.targets, fo)
+          ? await s.meshFadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, g.targets, { ...fo, glide: g.glide })
           : await s.fadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, fo);
         return {
           effect_id: cue.incoming,
@@ -2189,7 +2203,7 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs, mesh: BridgeMesh | null =
           ...(cue.outgoing ? { previous: cue.outgoing, previous_deck: cue.from_deck === 1 ? "B" : "A" } : { previous: null }),
           uploaded: cue.uploaded,
           ...(cue.bytecode_bytes !== undefined ? { bytecode_bytes: cue.bytecode_bytes } : {}),
-          crossfade: { from: f.from, to: f.to, seconds: cue.from === cue.to ? 0 : seconds, steps: f.steps },
+          crossfade: { from: f.from, to: f.to, seconds: cue.from === cue.to ? 0 : seconds, steps: f.steps, ...(f.glide ? { glide: true } : {}) },
           persists_reboot: cue.to_deck === 0,
           ...(cue.outgoing ? {} : { note: "nothing was running: the effect started at once on deck A" }),
           ...("members" in f ? { members: f.members } : {}),
@@ -2244,6 +2258,86 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs, mesh: BridgeMesh | null =
     : { ...out, ...(estimates ? { estimates } : {}), ...(time ? { time_base: time } : {}), ...extra, ...sch, ...note };
 }
 
+// -- rollback through mesh gateways (D-686) -------------------------------------------------
+
+/**
+ * rollback_effect. One player, or none of them meshed: each restores its own previous
+ * effect (DeviceSession.rollback), as before. Several, some in a mesh: a mesh goes through
+ * its gateway, the members never opened (meshDeploy.ts), the same way deploy_effect went:
+ * every gateway gets the previous effect ready on its members (still on the other deck
+ * after a crossfade; else shared again, held for the switch), then all of them switch (or
+ * fade) back at ONE instant on the shared time base, a re-shared effect with its last
+ * values riding the switch (D-687). The standalone lamps restore theirs as before.
+ */
+async function rollbackEffect(
+  hub: Hub,
+  sel: Selector,
+  seconds: number,
+  mesh: BridgeMesh | null,
+  fan: <T>(sel: Selector, fn: (s: DeviceSession) => Promise<T>) => Promise<unknown>,
+): Promise<unknown> {
+  const all = await hub.select(sel);
+  const meshes = all.length > 1 ? await groupByMesh(hub, mesh, all.map((p) => p.id)) : null;
+  if (!meshes || meshes.groups.length === 0) return fan(sel, (s) => s.rollback(seconds));
+  const groupOf = new Map(meshes.groups.map((g) => [g.gateway.id, g]));
+  const standalone = meshes.standalone.length ? await hub.each(meshes.standalone, (s) => s.rollback(seconds)) : [];
+  // 1. Ready on every member.
+  const cues = await hub.each([...groupOf.keys()], (s, p) => {
+    progress(`${p.name}: getting the previous effect ready on its mesh…`);
+    return s.meshRollbackCue(groupOf.get(p.id)!.targets);
+  });
+  const ready = cues.filter((c) => c.ok);
+  // 2. One instant for every mesh: the switch reaches the members through the gateway.
+  const valueMsgs = Math.max(0, ...ready.map((c) => (c.result!.kind === "share" && groupOf.get(c.player.id)!.valuesFor ? c.result!.cue.incoming.uniforms.length : 0)));
+  const lead = MESH_DEPLOY_LEAD_MS + (valueMsgs ? Math.ceil(valueMsgs / 8) * MESH_VALUES_LEAD_MS : 0);
+  const sched = ready.length ? await prepareSchedule(hub, ready.map((c) => c.player.id), lead) : undefined;
+  const cueOf = new Map(ready.map((c) => [c.player.id, c.result!]));
+  // 3. Switch (or fade) back together.
+  const starts = ready.length
+    ? await hub.each(
+        ready.map((c) => c.player.id),
+        (s, p) => {
+          const g = groupOf.get(p.id)!;
+          return s.meshRollbackStart(cueOf.get(p.id)! as MeshRollback, g.targets, sched?.bySession.get(s), { seconds, glide: g.glide, valuesFor: g.valuesFor });
+        },
+        { deadlineMs: CONTROL_DEADLINE_MS + lead + seconds * 1000 + 6000 },
+      )
+    : [];
+  const startOf = new Map(starts.map((x) => [x.player.id, x]));
+  const results: PlayerResult<unknown>[] = [...standalone];
+  for (const c of cues) {
+    const g = groupOf.get(c.player.id)!;
+    const via = { via: g.gateway.name, mesh_id: g.meshId.toString(16) };
+    const st = startOf.get(c.player.id);
+    for (const m of g.members) {
+      const isGw = m.id === g.gateway.id;
+      if (!c.ok || !st?.ok) {
+        const why = !c.ok ? `the previous effect couldn't be readied through ${g.gateway.name}: ${c.error}` : `the switch back through ${g.gateway.name} failed: ${st?.error ?? "no answer"}`;
+        results.push({ player: { id: m.id, name: m.name }, ok: false, error: why });
+        continue;
+      }
+      const { members, ...r } = st.result!;
+      const o = isGw ? { outcome: "ok" as const } : memberOutcome(members, m.node);
+      results.push(
+        o.outcome === "ok" || o.outcome === "late"
+          ? { player: { id: m.id, name: m.name }, ok: true, result: { ...r, ...via, ...(isGw ? { gateway: true } : {}), ...(o.outcome === "late" ? { late: true } : {}) } }
+          : {
+              player: { id: m.id, name: m.name },
+              ok: false,
+              ...(o.outcome === "missing" ? { missed: true as const } : {}),
+              error: `no confirmation from it through ${g.gateway.name} (${o.outcome}${o.code ? ` 0x${o.code.toString(16)}` : ""})`,
+            },
+      );
+    }
+  }
+  const out = shape(results, true) as Record<string, unknown>;
+  return {
+    ...out,
+    ...(sched?.time ? { time_base: sched.time } : {}),
+    ...(meshes.notes.length ? { note: meshes.notes.join("; ") } : {}),
+  };
+}
+
 // -- deploy in step (D-650) -----------------------------------------------------------------
 
 /** Whether an effect's output is a function of time, uniforms and the LED alone (no
@@ -2274,6 +2368,22 @@ export const MESH_DEPLOY_LEAD_MS = 600;
 /** How long members get to follow a gateway's new time base (the show epoch rides in the
  * time beacons, every 0.5 s; mesh.md §6.3). */
 export const MESH_EPOCH_SETTLE_MS = 1500;
+/** How long after a deploy's start instant its move to deck A begins (ms): a few frames,
+ * so the scheduled start has applied everywhere first. */
+export const SETTLE_AFTER_MS = 100;
+/** What each relayed set_uniforms of a mesh switch's start values adds to its lead (ms):
+ * one relayed control's round trip, with margin. */
+export const MESH_VALUES_LEAD_MS = 300;
+
+/** How many relayed set_uniforms a mesh cue's start values take. */
+function meshValueMessages(c: MeshDeployCue): number {
+  return meshUniformMessages(startValuesOf(c), 0, { effectId: c.effectId, applyAtMs: 0xffff_ffff }).length;
+}
+
+/** A cue's start values as the gateway sends them (its defaults). */
+function startValuesOf(c: MeshDeployCue): UniformValueFlat[] {
+  return c.incoming.uniforms.map((u) => ({ slot: u.slot, value: u.default }));
+}
 
 /**
  * deploy_effect on several players (D-650): every player starts the new effect on the
@@ -2391,7 +2501,10 @@ async function deployInStep(
     }
   }
   const rtts = [...cueOf.values()].map((c) => c.rttMs).concat([...meshCueOf.values()].map((c) => c.rttMs));
-  const lead = Math.max(deployLeadMs(rtts), meshCueOf.size ? MESH_DEPLOY_LEAD_MS : 0);
+  // A held mesh cue's start values go (relayed, scheduled) before its switch: each takes a
+  // mesh round trip of the lead.
+  const valueMsgs = Math.max(0, ...[...meshCueOf.entries()].map(([id, c]) => (c.kind === "held" && groupOf.get(id)!.valuesFor ? meshValueMessages(c) : 0)));
+  const lead = Math.max(deployLeadMs(rtts), meshCueOf.size ? MESH_DEPLOY_LEAD_MS + valueMsgs * MESH_VALUES_LEAD_MS : 0);
   const sched = ids.length ? await prepareSchedule(hub, ids, lead) : undefined;
   const firstAt = sched ? [...sched.plan.scheduled.values()][0] : undefined;
   const startAt = firstAt?.atHubMs ?? performance.now() + lead;
@@ -2419,16 +2532,27 @@ async function deployInStep(
       )
     : [];
   const meshStarts = meshCueOf.size
-    ? await hub.each([...meshCueOf.keys()], async (s, p) => s.meshStartDeploy(meshCueOf.get(p.id)!, sched?.bySession.get(s)), {
-        deadlineMs: CONTROL_DEADLINE_MS + lead + 3000,
-      })
+    ? await hub.each(
+        [...meshCueOf.keys()],
+        async (s, p) => {
+          // Its start values (D-687): what the gateway starts with too, on the switch's frame.
+          const c = meshCueOf.get(p.id)!;
+          return s.meshStartDeploy(c, sched?.bySession.get(s), { values: s.cueValues(c), valuesFor: groupOf.get(p.id)!.valuesFor });
+        },
+        { deadlineMs: CONTROL_DEADLINE_MS + lead + 3000 },
+      )
     : [];
   const startOf = new Map(starts.map((x) => [x.player.id, x]));
   const meshStartOf = new Map(meshStarts.map((x) => [x.player.id, x]));
 
   // 4. Started on deck B: a copy on deck A, so a reboot brings it back; a stateless one
-  // moves there (invisibly). A held mesh cue landed on deck A already.
+  // moves there (invisibly). A held mesh cue landed on deck A already. Only once the
+  // instant has passed: a player acknowledges its scheduled start on arrival, and the move
+  // (a cut on arrival) must not land before it, nor deck B be cleared under it.
   const settleIds = starts.filter((x) => x.ok && x.result!.deck === "B").map((x) => x.player.id);
+  const anySettle = settleIds.length > 0 || meshStarts.some((x) => x.ok && x.result!.deck === "B");
+  const untilPast = startAt + SETTLE_AFTER_MS - performance.now();
+  if (anySettle && untilPast > 0) await new Promise((r) => setTimeout(r, untilPast));
   const settled = settleIds.length
     ? await hub.each(settleIds, (s, p) => s.settleOnDeckA(effect_id, stateless(compiled.get(p.id)!)), {
         deadlineMs: CONTROL_DEADLINE_MS,
@@ -2611,6 +2735,7 @@ async function deployInStep(
       ...via,
       lamps: g.members.length,
       path: cue.kind === "held" ? "cue held on every member, loaded on deck A at the instant" : `idle deck ${cue.deck === 1 ? "B" : "A"}, relayed switch at the instant`,
+      ...(st.result!.values ? { start_values: st.result!.values } : {}),
       ...(cue.kind === "deck" && !g.cue ? { note: `the gateway's firmware (${g.gateway.session.fwVersion}) predates "mesh_cue": the effect went by deck ${cue.deck === 1 ? "B" : "A"}` } : {}),
     });
   }

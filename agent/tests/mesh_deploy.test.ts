@@ -21,9 +21,11 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { loadFxHost } from "../src/fxhost";
 import { Hub } from "../src/hub";
 import { localLibrary } from "../src/libraryLocal";
-import { memberOutcome, nodeOfMac } from "../src/meshDeploy";
+import { firmwareWord, memberFeatures, memberOutcome, nodeOfMac } from "../src/meshDeploy";
 import { createServer, withMeshDeck } from "../src/server";
-import { DECKS_IN_PROTO } from "../src/session";
+import { DECKS_IN_PROTO, meshUniformMessages } from "../src/session";
+import { MESH_INNER_MAX } from "../../web/src/net/mesh";
+import { encodeClient } from "../../web/src/net/proto";
 import { FakeMesh } from "./fakeMesh";
 import { FakePlayer, yFixture } from "./fakePlayer";
 
@@ -35,6 +37,9 @@ process.env["SPLANC_CONFIG_DIR"] = join(SCRATCH, "config");
 const SCHED = ["effects", "perf", "stored_map", "time_base", "uniform_commit", "list_effects", "decks", "crossfade", "apply_at"];
 const MESH = [...SCHED, "mesh"];
 const MESH_CUE = [...MESH, "mesh_cue"];
+/** Firmware with the crossfade glide and start values for one effect (D-685, D-687). */
+const GLIDE = ["xf_ramp", "fx_values_for"];
+const MESH_GLIDE = [...MESH_CUE, ...GLIDE];
 
 const CALM = `
 uniform float level : 0.0 .. 1.0 = 0.3;
@@ -64,6 +69,32 @@ test("member outcomes from a mesh result", () => {
     ],
   };
   assert.deepEqual([1, 2, 3, 4, 5].map((n) => memberOutcome(r, n).outcome), ["ok", "late", "failed", "missing", "missing"]);
+});
+
+test("a firmware build's word, as members report it", () => {
+  // FNV-1a 32 of the version string (main.cpp lm_mesh_status_fill).
+  assert.equal(firmwareWord(""), 0x811c9dc5);
+  assert.equal(firmwareWord("a"), 0xe40c292c);
+  const state = { members: [{ node: 2, firmware: firmwareWord("1.9.0") }, { node: 3, firmware: firmwareWord("1.8.0") }, { node: 4 }] };
+  assert.deepEqual([...memberFeatures("1.9.0", ["xf_ramp"], state, [2])], ["xf_ramp"]);
+  assert.deepEqual([...memberFeatures("1.9.0", ["xf_ramp"], state, [2, 3])], [], "another build");
+  assert.deepEqual([...memberFeatures("1.9.0", ["xf_ramp"], state, [2, 4])], [], "not reported yet");
+});
+
+test("start values go as set_uniforms that each fit one mesh packet", () => {
+  const values = Array.from({ length: 40 }, (_, i) => ({ slot: i, value: [i / 40] }));
+  const msgs = meshUniformMessages(values, 0, { effectId: "storm", applyAtMs: 123_456 });
+  assert.ok(msgs.length > 1, `${msgs.length}`);
+  for (const m of msgs) {
+    assert.ok(encodeClient(m as never).length <= MESH_INNER_MAX, `${encodeClient(m as never).length}`);
+    assert.equal(m["effectId"], "storm");
+    assert.equal(m["applyAtMs"], 123_456);
+    assert.equal(m["commit"], false);
+  }
+  assert.deepEqual(
+    msgs.flatMap((m) => m["values"] as { slot: number }[]).map((v) => v.slot),
+    values.map((v) => v.slot),
+  );
 });
 
 test("mesh_send's deck goes on the messages that have one", () => {
@@ -269,5 +300,160 @@ describe("deploys and crossfades through mesh gateways (MCP)", { skip: DECKS_IN_
     assert.equal(m1!.ops.at(-1)!.deck, 0);
     const gw = gatewayOf(m1!);
     for (const p of m1!.members) if (p !== gw) assert.deepEqual(talkedTo(p), [], `${p.name}: only through the gateway`);
+  });
+  /** The glide each lamp took in its timeline (the last one), or undefined. */
+  const glideOf = (p: FakePlayer) => p.xfTimeline.filter((e) => e.durationMs > 0).at(-1);
+
+  test("crossfade_to over a mesh is one glide every lamp advances on the same frames (D-685)", async () => {
+    const [m1] = await open("ABCF", ["ABC"], (l) => (l === "F" ? [...SCHED, ...GLIDE] : MESH_GLIDE));
+    const all = ["Lamp A", "Lamp B", "Lamp C", "Lamp F"];
+    assert.equal((await call("deploy_effect", { effect_id: "calm", source: CALM, players: all })).isError, false);
+    const n0 = m1!.ops.length;
+    const r = await call("crossfade_to", { effect_id: "storm", source: STORM, seconds: 1.2, players: all });
+    assert.equal(r.isError, false, r.text);
+    // On the mesh: the cue, ONE glide scheduled for the start, the end position for the end.
+    const xf = m1!.ops.slice(n0).filter((o) => o.inner === "set_crossfade");
+    assert.deepEqual(
+      xf.map((o) => [o.durationMs, o.innerApplyAtMs !== undefined]),
+      [
+        [1200, true],
+        [0, true],
+      ],
+      JSON.stringify(xf),
+    );
+    const lamps = [...m1!.members, by("F")];
+    const starts = lamps.map((p) => glideOf(p)!.at);
+    for (const t of starts) assert.ok(Math.abs(t - starts[0]!) < 1, `one start: ${starts.join(", ")}`);
+    // Frame-smooth and in step: every 10 ms (a frame or so) every lamp shows the same mix,
+    // on the ease curve, never going back.
+    const t0 = starts[0]!;
+    let last = -1;
+    for (let t = t0 - 100; t <= t0 + 1300; t += 10) {
+      const xs = lamps.map((p) => p.crossfadeAt(t));
+      for (const x of xs) {
+        assert.ok(Math.abs(x - xs[0]!) < 1e-9, `t=${t - t0}: ${xs.join(", ")} ${JSON.stringify(lamps.map((p) => p.xfTimeline.map((e) => ({ ...e, at: Math.round(e.at - t0) }))))}`);
+      }
+      const u = Math.min(1, Math.max(0, (t - t0) / 1200));
+      assert.ok(Math.abs(xs[0]! - u * u * (3 - 2 * u)) < 1e-9, `t=${t - t0}: ${xs[0]} off the curve`);
+      assert.ok(xs[0]! >= last, `monotonic at ${t - t0}`);
+      last = xs[0]!;
+    }
+    assert.equal(last, 1);
+    const res = byName(r.json);
+    for (const n of all) {
+      assert.equal(res[n].ok, true, `${n}: ${JSON.stringify(res[n])}`);
+      assert.equal(res[n].result.crossfade.glide, true, n);
+    }
+  });
+
+  test("a member on another firmware build: the mesh fade falls back to timed steps", async () => {
+    const [m1] = await open("ABCF", ["ABC"], (l) => (l === "F" ? [...SCHED, ...GLIDE] : MESH_GLIDE));
+    for (const l of "ABC") by(l).fwVersion = l === "C" ? "1.5.0" : "1.6.0";
+    // Whichever lamp is the gateway, one member reports another build than it.
+    by("B").fwVersion = "1.5.1";
+    const all = ["Lamp A", "Lamp B", "Lamp C", "Lamp F"];
+    assert.equal((await call("deploy_effect", { effect_id: "calm", source: CALM, players: all })).isError, false);
+    const n0 = m1!.ops.length;
+    const r = await call("crossfade_to", { effect_id: "storm", source: STORM, seconds: 0.5, players: all });
+    assert.equal(r.isError, false, r.text);
+    const xf = m1!.ops.slice(n0).filter((o) => o.inner === "set_crossfade");
+    assert.ok(xf.length >= 3 && xf.every((o) => o.durationMs === 0 && o.innerApplyAtMs !== undefined), JSON.stringify(xf));
+    for (const p of m1!.members) assert.equal(p.crossfade, 1, p.name);
+    const res = byName(r.json);
+    assert.equal(res["Lamp B"].result.crossfade.glide, undefined);
+    assert.equal(res["Lamp F"].result.crossfade.glide, true, "the standalone lamp glides on its own");
+  });
+
+  test("a mesh deploy's start values ride the timed switch (D-687)", async () => {
+    const [m1] = await open("ABCF", ["ABC"], (l) => (l === "F" ? [...SCHED, ...GLIDE] : MESH_GLIDE));
+    const all = ["Lamp A", "Lamp B", "Lamp C", "Lamp F"];
+    assert.equal((await call("deploy_effect", { effect_id: "calm", source: CALM, players: all })).isError, false);
+    const n0 = m1!.ops.length;
+    const r = await call("deploy_effect", { effect_id: "storm", source: STORM, players: all });
+    assert.equal(r.isError, false, r.text);
+    const ops = m1!.ops.slice(n0);
+    assert.deepEqual(
+      ops.map((o) => [o.inner, o.hold, o.effectId]),
+      [
+        ["submit_effect", true, "storm"],
+        ["set_uniforms", false, "storm"],
+        ["submit_effect", false, "storm"],
+      ],
+      JSON.stringify(ops),
+    );
+    // The values are for the switch's own instant, sent before it.
+    assert.equal(ops[1]!.innerApplyAtMs, ops[2]!.applyAtMs);
+    for (const p of m1!.members) {
+      const v = p.valuesFor.filter((x) => x.effectId === "storm");
+      assert.deepEqual(v.map((x) => x.applied), ["after load"], `${p.name}: applied right after the load`);
+      assert.deepEqual(p.effect!.current.map((c) => [c.slot, +c.value[0]!.toFixed(3)]), [[0, 0.8]], p.name);
+      const seen = p.shown.map((x) => x.ids.join("+"));
+      const i = seen.lastIndexOf("calm");
+      assert.ok(seen.slice(i + 1).every((x) => x === "storm"), `${p.name}: ${seen.slice(i).join(", ")}`);
+    }
+    const mesh = (r.json.start.meshes as any[])[0];
+    assert.equal(mesh.start_values, "with the switch");
+  });
+
+  test("rollback_effect on a mesh re-shares the previous effect with a timed switch (D-686)", async () => {
+    const [m1] = await open("ABCF", ["ABC"], (l) => (l === "F" ? [...SCHED, ...GLIDE] : MESH_GLIDE));
+    const all = ["Lamp A", "Lamp B", "Lamp C", "Lamp F"];
+    assert.equal((await call("deploy_effect", { effect_id: "calm", source: CALM, players: all })).isError, false);
+    assert.equal((await call("deploy_effect", { effect_id: "storm", source: STORM, players: all })).isError, false);
+    const n0 = m1!.ops.length;
+    const r = await call("rollback_effect", { players: all });
+    assert.equal(r.isError, false, r.text);
+    const ops = m1!.ops.slice(n0);
+    // As a deploy: the cue, its values for the instant, the timed switch.
+    assert.deepEqual(
+      ops.map((o) => [o.inner, o.hold, o.effectId, o.applyAtMs !== undefined || o.innerApplyAtMs !== undefined]),
+      [
+        ["submit_effect", true, "calm", false],
+        ["set_uniforms", false, "calm", true],
+        ["submit_effect", false, "calm", true],
+      ],
+      JSON.stringify(ops),
+    );
+    assert.equal(ops[1]!.innerApplyAtMs, ops[2]!.applyAtMs);
+    for (const p of [...m1!.members, by("F")]) assert.deepEqual(p.visible().map((d) => p.deck(d === "A" ? 0 : 1)!.id), ["calm"], p.name);
+    for (const p of m1!.members) assert.deepEqual(p.effect!.current.map((c) => [c.slot, +c.value[0]!.toFixed(3)]), [[0, 0.3]], p.name);
+    const res = byName(r.json);
+    for (const n of all) assert.equal(res[n].ok, true, `${n}: ${JSON.stringify(res[n])}`);
+    assert.equal(res["Lamp B"].result.restored, "calm");
+    assert.match(res["Lamp B"].result.how, /shared again through the gateway .*one scheduled frame/);
+    const gw = gatewayOf(m1!);
+    for (const p of m1!.members) if (p !== gw) assert.deepEqual(talkedTo(p), [], `${p.name}: only through the gateway`);
+    // And back again.
+    const again = await call("rollback_effect", { players: all });
+    assert.equal(again.isError, false, again.text);
+    for (const p of m1!.members) assert.deepEqual(p.visible().map((d) => p.deck(d === "A" ? 0 : 1)!.id), ["storm"], p.name);
+  });
+
+  test("rollback_effect after a mesh crossfade fades back as one glide", async () => {
+    const [m1] = await open("ABCF", ["ABC"], (l) => (l === "F" ? [...SCHED, ...GLIDE] : MESH_GLIDE));
+    const all = ["Lamp A", "Lamp B", "Lamp C", "Lamp F"];
+    assert.equal((await call("deploy_effect", { effect_id: "calm", source: CALM, players: all })).isError, false);
+    assert.equal((await call("crossfade_to", { effect_id: "storm", source: STORM, seconds: 0.3, players: all })).isError, false);
+    const n0 = m1!.ops.length;
+    const r = await call("rollback_effect", { seconds: 0.6, players: all });
+    assert.equal(r.isError, false, r.text);
+    const ops = m1!.ops.slice(n0);
+    assert.deepEqual(
+      ops.map((o) => [o.inner, o.effectId, o.durationMs, o.innerApplyAtMs !== undefined]),
+      [
+        ["set_effect", "calm", 0, true],
+        ["set_crossfade", undefined, 600, true],
+        ["set_crossfade", undefined, 0, true],
+      ],
+      JSON.stringify(ops),
+    );
+    assert.equal(ops[0]!.innerApplyAtMs, ops[1]!.innerApplyAtMs, "the deck and the glide on one instant");
+    for (const p of m1!.members) {
+      assert.equal(p.crossfadeAt(performance.now() + 1000), 0, p.name);
+      assert.deepEqual(p.visible().map((d) => p.deck(d === "A" ? 0 : 1)!.id), ["calm"], p.name);
+    }
+    const res = byName(r.json);
+    for (const n of all) assert.equal(res[n].ok, true, `${n}: ${JSON.stringify(res[n])}`);
+    assert.match(res["Lamp B"].result.how, /faded back over 0.6 s \(one glide/);
   });
 });

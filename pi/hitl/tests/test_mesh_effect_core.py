@@ -200,3 +200,60 @@ def test_cue_and_deck_b_phases():
     assert deck_b_ok({**db, "crossfade": {"b": 1.0, "c": 0.4}})
     assert deck_b_ok({**db, "deck_a": {"a": "storm7", "b": "xfB"}})
     assert deck_b_ok({**db, "fade_members": {"a": "MESH_MEMBER_MISSING"}})
+    # Start values with the switch (D-687): every DUT runs them.
+    sv = {"want": [0.75], "got": {"a": [0.75], "b": [0.75], "c": [0.75]}}
+    assert cue_ok({**cue, "start_values": sv}, 250.0) == []
+    bad = {**sv, "got": {"a": [0.75], "b": [0.5], "c": [0.75]}}
+    assert "start values" in cue_ok({**cue, "start_values": bad}, 250.0)[0]
+    # The glides (D-685).
+    good = {"members": ok, "check": {"ok": True}}
+    assert deck_b_ok({**db, "glide": good, "glide_back": good}) == []
+    assert deck_b_ok({**db, "glide": {**good, "check": {"ok": False}}})
+    assert deck_b_ok({**db, "glide": {**good, "members": {"a": "MESH_MEMBER_MISSING"}}})
+
+
+def test_glide_check():
+    from mesh_effect_core import curve_at, glide_check
+
+    at, dur = 10_000.0, 6000.0
+
+    def reads(f, rtt=30.0, step=100.0, start=-300.0, end=6400.0):
+        out = []
+        t = at + start
+        while t < at + end:
+            out.append((t, t + rtt, f(t + rtt / 2)))
+            t += step
+        return out
+
+    ease = lambda t: curve_at(1, (t - at) / dur)  # noqa: E731
+    on = {d: reads(ease) for d in "abc"}
+    r = glide_check(on, at, dur, 0.0, 1.0, 1)
+    assert r["ok"], r
+    assert r["a"]["inside"] >= 50 and r["a"]["back"] == 0
+    # One DUT 300 ms behind (not in step): off the curve.
+    late = {**on, "c": reads(lambda t: curve_at(1, (t - at - 300) / dur))}
+    r = glide_check(late, at, dur, 0.0, 1.0, 1)
+    assert not r["ok"] and not r["c"]["ok"] and r["a"]["ok"]
+    # Steps at 10 Hz (choppy: held between steps), read every 20 ms: it repeats values.
+    stepped = {
+        d: reads(lambda t: curve_at(1, ((t - at) // 100 * 100) / dur), step=20.0) for d in "abc"
+    }
+    r = glide_check(stepped, at, dur, 0.0, 1.0, 1)
+    assert r["ok"] is False and r["a"]["still"] > 0.5 * r["a"]["inside"], r["a"]
+    # Steps at 2 Hz: off the curve between them, too.
+    coarse = {d: reads(lambda t: curve_at(1, ((t - at) // 500 * 500) / dur)) for d in "abc"}
+    assert glide_check(coarse, at, dur, 0.0, 1.0, 1)["a"]["over_tol"] > 0
+    # A blip back: not monotonic.
+    blip = [list(x) for x in on["b"]]
+    blip[30][2] -= 0.05
+    r = glide_check({**on, "b": [tuple(x) for x in blip]}, at, dur, 0.0, 1.0, 1)
+    assert r["b"]["back"] >= 1 and not r["ok"]
+    # A cut (no glide): the readings sit at the end at once.
+    cut = {d: reads(lambda t: 1.0 if t >= at else 0.0) for d in "abc"}
+    assert glide_check(cut, at, dur, 0.0, 1.0, 1)["ok"] is False
+    # Too few readings inside the glide.
+    few = {d: reads(ease, step=2000.0) for d in "abc"}
+    assert glide_check(few, at, dur, 0.0, 1.0, 1)["ok"] is False
+    # Linear, falling.
+    lin = {d: reads(lambda t: 1.0 - curve_at(0, (t - at) / 3000.0), end=3400.0) for d in "abc"}
+    assert glide_check(lin, at, 3000.0, 1.0, 0.0, 0)["ok"]

@@ -115,12 +115,98 @@ def cue_ok(p: dict, max_at_err_ms: float) -> list[str]:
         "running"
     ):
         why.append(f"cue: running {sw.get('running')}")
+    sv = p.get("start_values")
+    if sv is not None and (
+        not sv.get("got") or any(v != sv.get("want") for v in sv["got"].values())
+    ):
+        why.append(f"cue: start values (set_uniforms{{effect_id}} with the switch) {sv}")
     err = sw.get("at_err_ms") or {}
     if not err or any(abs(v) > max_at_err_ms for v in err.values()):
         why.append(f"cue: switched off the instant by {err} ms (> {max_at_err_ms})")
     if not sw.get("gw_cued"):
         why.append("cue: the gateway fetched again (no `gw cue apply`)")
     return why
+
+
+def curve_at(curve: int, u: float) -> float:
+    """SetCrossfade.curve at progress `u` (0..1): linear, ease, ease in, ease out."""
+    t = min(1.0, max(0.0, u))
+    if curve == 1:
+        return t * t * (3 - 2 * t)
+    if curve == 2:
+        return t * t
+    if curve == 3:
+        return 1 - (1 - t) * (1 - t)
+    return t
+
+
+# How far off the curve a reading may be beyond its own timing uncertainty: the frame the
+# glide starts on (its first frame boundary at/after the instant) and the frame a reading
+# is answered on (~12.5..40 ms), and the host's view of the show clock (a few ms).
+GLIDE_FRAME_MS = 45.0
+GLIDE_SLACK = 0.02
+
+
+def glide_check(
+    samples: dict[str, list[tuple[float, float, float]]],
+    at_ms: float,
+    dur_ms: float,
+    frm: float,
+    to: float,
+    curve: int,
+    min_inside: int = 10,
+) -> dict:
+    """A crossfade glide ("xf_ramp", set_crossfade{duration_ms, curve} at apply_at) read
+    back while it ran: per DUT, readings (show-clock ms sent, show-clock ms answered, the
+    crossfade). Smooth and in step = every reading is on the expected curve within what
+    its own round trip and a frame allow (the curve's steepest slope times that, plus
+    GLIDE_SLACK), never goes back, moves between consecutive readings inside the glide
+    (5..95 %; at most 10 % repeat a value: a stepped fade read faster than its steps holds
+    between them), and at least `min_inside` readings fell inside it on every DUT. Returns
+    {dut: {n, inside, max_err, over_tol, back, still, ok}} and ok."""
+    slope = {1: 1.5, 2: 2.0, 3: 2.0}.get(curve, 1.0) * abs(to - frm) / max(dur_ms, 1.0)
+    sign = 1.0 if to >= frm else -1.0
+    out: dict = {}
+    for d, rows in samples.items():
+        err = 0.0
+        worst = 0.0
+        back = 0
+        inside = 0
+        still = 0
+        prev = None
+        for t_send, t_recv, x in rows:
+            mid = (t_send + t_recv) / 2
+            u = (mid - at_ms) / dur_ms
+            if 0.05 < u < 0.95:
+                inside += 1
+                if prev is not None and abs(x - prev) < 1e-6:
+                    still += 1
+            want = frm + (to - frm) * curve_at(curve, u)
+            tol = slope * ((t_recv - t_send) / 2 + GLIDE_FRAME_MS) + GLIDE_SLACK
+            e = abs(x - want)
+            err = max(err, e)
+            worst = max(worst, e - tol)
+            if prev is not None and sign * (x - prev) < -1e-3:
+                back += 1
+            prev = x
+        ok = (
+            bool(rows)
+            and worst <= 0
+            and back == 0
+            and inside >= min_inside
+            and still <= 0.1 * inside
+        )
+        out[d] = {
+            "n": len(rows),
+            "inside": inside,
+            "max_err": round(err, 4),
+            "over_tol": round(worst, 4),
+            "back": back,
+            "still": still,
+            "ok": ok,
+        }
+    out["ok"] = bool(samples) and all(v["ok"] for k, v in out.items() if k != "ok")
+    return out
 
 
 def deck_b_ok(p: dict) -> list[str]:
@@ -146,6 +232,18 @@ def deck_b_ok(p: dict) -> list[str]:
         why.append(f"deck_b: crossfade after the fade back {p.get('crossfade_back')}")
     if len(set((p.get("deck_a") or {}).values())) != 1:
         why.append(f"deck_b: deck A changed {p.get('deck_a')}")
+    # The glides ("xf_ramp"): one relayed set_crossfade each, advanced per frame on every
+    # DUT in step (glide_check). Absent: firmware without it (the phase didn't run them).
+    for k in ("glide", "glide_back"):
+        g = p.get(k)
+        if g is not None and not (g.get("check") or {}).get("ok"):
+            why.append(
+                f"deck_b: {k} not smooth/in step: {g.get('check')} members {g.get('members')}"
+            )
+        if g is not None and (
+            not g.get("members") or any(x != "MESH_MEMBER_OK" for x in g["members"].values())
+        ):
+            why.append(f"deck_b: {k} members {g.get('members')}")
     return why
 
 

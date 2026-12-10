@@ -9,7 +9,7 @@
  */
 
 import { decodeClient } from "../../web/src/net/proto";
-import { nodeOfMac } from "../src/meshDeploy";
+import { firmwareWord, nodeOfMac } from "../src/meshDeploy";
 import type { FakePlayer } from "./fakePlayer";
 
 type Msg = Record<string, unknown> & { type: string };
@@ -24,6 +24,10 @@ export interface MeshOp {
   innerApplyAtMs: number | undefined;
   deck: number | undefined;
   activate: boolean | undefined;
+  /** The inner message's effectId (a share's, a set_effect's, set_uniforms{effectId}). */
+  effectId: string | undefined;
+  /** A set_crossfade glide's length (0: a cut). */
+  durationMs: number;
   nodes: number[];
   at: number;
 }
@@ -60,7 +64,8 @@ export class FakeMesh {
         node: this.node(g),
         meshId: this.meshId,
         gateway: true,
-        members: this.members.filter((p) => p !== g).map((p) => ({ node: this.node(p), firmware: 0x1234 })),
+        // Each member's build word (MeshMember.firmware), as its status reports it.
+        members: this.members.filter((p) => p !== g).map((p) => ({ node: this.node(p), firmware: firmwareWord(p.fwVersion) })),
       },
     };
   }
@@ -88,6 +93,8 @@ export class FakeMesh {
       innerApplyAtMs: typeof inner["applyAtMs"] === "number" ? (inner["applyAtMs"] as number) : undefined,
       deck: inner["deck"] as number | undefined,
       activate: inner["activate"] as boolean | undefined,
+      effectId: inner["effectId"] as string | undefined,
+      durationMs: (inner["durationMs"] as number) ?? 0,
       nodes,
       at: performance.now(),
     });
