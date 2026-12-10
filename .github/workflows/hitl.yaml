@@ -126,6 +126,13 @@ jobs:
     if: >-
       github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'hitl') && (github.event.action != 'labeled' || contains(fromJSON('["hitl", "hitl-android", "hitl-ios"]'), github.event.label.name)))
     runs-on: ubuntu-latest
+    # The repo default (read) plus issues: write, for the "File HITL flakes" step
+    # (D-647). A job-level block replaces the default for every scope, hence
+    # contents/actions: read for checkout and the caches.
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     # The hard ceiling for the whole run (GitHub's maximum). Reservation waits are
     # progress-driven (see HITL_DEADLINE / HITL_HOLD_MAX below), so this — not a fixed
     # per-reservation timeout — is what bounds a run in a burst.
@@ -530,8 +537,8 @@ jobs:
           # rig. Nothing is re-queued or skipped: a down rig is an outage to fix, and a
           # failed flash or provisioning of the DUT is a test FAIL. A test that passes
           # only on a retry is FLAKY: it passes, with a ::warning and a line in the
-          # summary's flake list (hitl-flakes.json, in the hitl-verdict artifact, is the
-          # record to file). A test listed in pi/hitl/ci/quarantine.toml runs and
+          # summary's flake list; on main and in the merge queue each flake is filed
+          # as a hitl-flaky issue from hitl-flakes.json ("File HITL flakes" below). A test listed in pi/hitl/ci/quarantine.toml runs and
           # reports but doesn't fail the job (unless its rig was down). See
           # pi/hitl/ci/README.md.
           echo "::group::HITL tests (GATING)"
@@ -729,6 +736,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Upload DUT serial logs
+        id: serial_logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -736,6 +744,20 @@ jobs:
           path: hitl-serial-logs
           retention-days: 14
           if-no-files-found: ignore
+
+      # D-647: every flake (a test that passed only on a retry) is filed as a GitHub
+      # issue, one per test (title "HITL flaky: <label>", label hitl-flaky); a repeat
+      # is a comment on the open issue. Only main and merge-queue runs file
+      # (flake_issues_core.should_file): a PR run tests unlanded code, which may be
+      # what made the test flaky; its flakes stay in its summary. A filing error
+      # doesn't fail the tests (continue-on-error), but shows on the run.
+      - name: File HITL flakes
+        if: always()
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HITL_SERIAL_LOGS_URL: ${{ steps.serial_logs.outputs.artifact-url }}
+        run: python3 pi/hitl/ci/file_flakes.py --flakes "$RUNNER_TEMP/hitl-flakes.json"
 
       - name: Upload HITL JUnit evidence
         if: always()

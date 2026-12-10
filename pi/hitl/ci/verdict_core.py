@@ -8,7 +8,8 @@ target. The lane turns each target's attempts into one of:
   FLAKY        passed on a retry after a failing attempt of its own (owner decision,
                2026-12-04: "mark flaky but pass"). It doesn't gate, but it is never
                silent: the job prints a ::warning per flake and the summary lists each
-               one with its failing attempts, ready to file (see `flakes()` and
+               one with its failing attempts; on main and in the merge queue each is
+               filed as a hitl-flaky issue (see `flakes()`, flake_issues_core and
                pi/hitl/ci/README.md "Flakes").
   FAIL         failed: at least one failing attempt and no passing one.
   RIG_DOWN     at least one attempt hit a rig-availability failure (the reservation
@@ -93,6 +94,19 @@ def rig_of(log: str) -> str:
         if found:
             return re.sub(r"^https?://|:\d+$", "", found[-1])
     return ""
+
+
+_RESERVED = re.compile(r"(?m)^reserved: id=(\S+) on (\S+) unit=(\S+)")
+
+
+def reservation_of(log: str) -> dict:
+    """Where an attempt ran: {"rig", "unit", "reservation"} of the LAST reservation its
+    log reports ({} if it never reserved). The rig is the bare host name."""
+    found = _RESERVED.findall(log.split(_SERIAL_TAIL)[0])
+    if not found:
+        return {}
+    res_id, server, unit = found[-1]
+    return {"rig": re.sub(r"^https?://|:\d+$", "", server), "unit": unit, "reservation": res_id}
 
 
 def classify_attempt(log: str) -> tuple[str, str]:
@@ -259,6 +273,7 @@ def judge(
                 text = ""
             kind, why = classify_attempt(text) if text else ("test", "no log")
             row.update(kind=kind, why=why)
+            row.update(reservation_of(text))
         rows.append(row)
     rig = [r for r in rows if r.get("kind") == "rig"]
     if rig:
@@ -343,14 +358,19 @@ def flakes(results: Iterable[Result]) -> list[Result]:
 
 def flake_record(r: Result) -> dict:
     """One flake, in the shape an issue filer needs: the test, its failing attempts
-    (number, bazel status, why) and the attempt that passed. The DUT serial logs are
+    (number, bazel status, why, and the rig/unit/reservation it ran on when the log says)
+    and the attempt that passed. The DUT serial logs are
     in the run's hitl-serial-logs artifact, named after the test."""
     return {
         "test": r.label,
         "why": r.why,
         "quarantined": r.verdict == QUARANTINED,
         "failed_attempts": [
-            {k: a.get(k) for k in ("invocation", "attempt", "status", "why") if k in a}
+            {
+                k: a.get(k)
+                for k in ("invocation", "attempt", "status", "why", "rig", "unit", "reservation")
+                if k in a
+            }
             for a in r.attempts
             if a.get("kind") == "test"
         ],
