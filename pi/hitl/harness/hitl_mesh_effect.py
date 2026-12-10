@@ -380,6 +380,157 @@ def run(args: argparse.Namespace) -> int:
             _log(f"share round {r}: {json.dumps(out, default=str)[:1500]}")
             return out
 
+        def show_now_ms() -> float:
+            """The show clock now (ms on the gateway's time base; the members map it)."""
+            return time.time() * 1000.0 + st["offset_ms"] - st["dev_epoch"]
+
+        def codes(res) -> dict[str, int]:
+            return {
+                str(m.get("node", 0)): int(m.get("code", 0) or 0)
+                for m in ((res[1] if res else None) or {}).get("members", [])
+            }
+
+        async def own_welcome(d: TimeDut) -> dict:
+            """A member's Welcome on its own connection (not the gateway's: one wss client)."""
+            from hitl_led_capture import _connect_ws
+            from hitl_mesh_apply_at_skew import _ssl
+
+            sock = await _connect_ws(d.url, _ssl())
+            async with sock:
+                return await _rpc(
+                    sock,
+                    {"type": "hello", "client": "mesh_effect", "app_version": "1"},
+                    ("welcome",),
+                )
+
+        async def deck_effect(d: TimeDut, deck: int) -> str | None:
+            q = {"type": "get_effect_uniforms", "deck": deck}
+            try:
+                if d is a:
+                    _, m = await gw_of["gw"].request(q, 8.0)
+                else:
+                    sock = await _hello(d.url)
+                    async with sock:
+                        m = await _rpc(sock, q, ("effect_uniforms",), 8.0)
+                return m.get("effect_id") or m.get("effectId")
+            except Exception as e:  # noqa: BLE001
+                return f"error: {e!r}"
+
+        gw_of: dict = {}
+
+        async def cue_phase(gw: Gw, r: int, fxb: bytes) -> dict:
+            """mesh_cue: a held cue (fetch only), then the same share switched at an explicit
+            apply_at on the show clock. Every DUT loads it on one frame at that instant."""
+            gw_of["gw"] = gw
+            eid = f"cue{r}"
+            inner = submit(eid, fxb)
+            out: dict = {"effect_id": eid}
+            marks = {d.label: d.mark() for d in duts}
+            t0 = time.monotonic()
+            _, rep = await gw.request(
+                mesh_send(inner, 0x700 + r, timeout_ms=12000, hold=True), 10.0
+            )
+            res = await gw.result(0x700 + r, 25.0)
+            out["cue_reply"] = rep.get("type")
+            out["cue_ms"] = round((res[0] - t0) * 1000, 1) if res else None
+            out["cue_members"] = (
+                {str(k): v for k, v in member_status(res[1]).items()} if res else None
+            )
+            await asyncio.sleep(2.0)
+            out["loaded_on_cue"] = [
+                d.label
+                for d in duts
+                if any("[mesh] fx applied" in t for t in d.since(marks[d.label]))
+            ]
+            out["gw_cue_line"] = [t for t in a.since(marks["a"]) if "[mesh] gw cue" in t][-1:]
+            # The switch: an instant on the show clock, 1.5 s ahead.
+            at = int(round(show_now_ms() + args.cue_lead_ms))
+            host_at = time.monotonic() + (at - show_now_ms()) / 1000.0
+            marks = {d.label: d.mark() for d in duts}
+            _, rep2 = await gw.request(
+                mesh_send(inner, 0x710 + r, timeout_ms=12000, apply_at_ms=at), 10.0
+            )
+            res2 = await gw.result(0x710 + r, 25.0)
+            per: dict[str, list] = {}
+            err: dict[str, float] = {}
+            for d in duts:
+                wait_line(d, r"\[mesh\] fx applied", marks[d.label], 15.0)
+                per[d.label] = applied(d.since(marks[d.label]))
+                ts = [tt for tt, line in d.lines[marks[d.label] :] if "[mesh] fx applied" in line]
+                if ts:
+                    err[d.label] = round((ts[0] - host_at) * 1000)
+            _, ks = frame_aligned(per)
+            refs = {d.label: ap_refs(d.since(max(0, marks[d.label] - 400))) for d in duts}
+            skew = apply_skew(per, refs)
+            once = all(len(v) == 1 for v in per.values())
+            run_ids = {d.label: (await running(d, gw if d is a else None))[0] for d in duts}
+            out["switch"] = {
+                "apply_at_ms": at,
+                "reply": rep2.get("type"),
+                "members": {str(k): v for k, v in member_status(res2[1] if res2 else None).items()},
+                "codes": codes(res2),
+                "applied": per,
+                "k": ks,
+                "skew_us": skew,
+                "aligned": once and skew is not None and skew <= args.max_skew_us,
+                "at_err_ms": err,
+                "running": run_ids,
+                "gw_cued": any(
+                    re.search(r"\[mesh\] gw cue apply .*cued_ms=", t) for t in a.since(marks["a"])
+                ),
+                "gw_line": [t for t in a.since(marks["a"]) if "[mesh] gw cue apply" in t][-1:],
+            }
+            _log(f"cue: {json.dumps(out, default=str)[:1500]}")
+            return out
+
+        async def deck_b_phase(gw: Gw, r: int, fxb: bytes) -> dict:
+            """A deck-B cue across the mesh (running, unseen), then a relayed crossfade to it
+            at one apply_at, then back to deck A the same way (the agent's crossfade_to)."""
+            gw_of["gw"] = gw
+            eid = f"xfB{r}"
+            out: dict = {"effect_id": eid}
+            before = {d.label: await deck_effect(d, 0) for d in duts}
+            inner = {**submit(eid, fxb), "deck": 1, "activate": True}
+            _, rep = await gw.request(mesh_send(inner, 0x800 + r, timeout_ms=12000), 10.0)
+            res = await gw.result(0x800 + r, 25.0)
+            out["share_reply"] = rep.get("type")
+            out["share_members"] = (
+                {str(k): v for k, v in member_status(res[1]).items()} if res else None
+            )
+            await asyncio.sleep(2.0)
+            out["deck_b"] = {d.label: await deck_effect(d, 1) for d in duts}
+
+            async def fade(pos: float, op: int) -> dict | None:
+                at = int(round(show_now_ms() + args.cue_lead_ms))
+                await gw.request(
+                    mesh_send({"type": "set_crossfade", "position": pos, "apply_at_ms": at}, op),
+                    10.0,
+                )
+                res = await gw.result(op, 15.0)
+                await asyncio.sleep(args.cue_lead_ms / 1000.0 + 1.0)
+                return {str(k): v for k, v in member_status(res[1]).items()} if res else None
+
+            async def positions() -> dict:
+                out: dict = {}
+                for d in (b, c):
+                    try:
+                        w = await own_welcome(d)
+                        out[d.label] = float(w.get("crossfade", 0.0))
+                    except Exception as e:  # noqa: BLE001
+                        out[d.label] = None
+                        _log(f"welcome {d.label}: {e!r}")
+                return out
+
+            out["fade_members"] = await fade(1.0, 0x810 + r)
+            out["crossfade"] = await positions()
+            out["back_members"] = await fade(0.0, 0x820 + r)
+            out["crossfade_back"] = await positions()
+            after = {d.label: await deck_effect(d, 0) for d in duts}
+            out["deck_a"] = {**{f"{k}_before": v for k, v in before.items()}, **after}
+            # deck_a: every value the same effect (before and after, every DUT).
+            _log(f"deck_b: {json.dumps(out, default=str)[:1500]}")
+            return out
+
         async def ble_round(gw: Gw, r: int, fxb: bytes) -> dict:
             """One share with the phone on BLE (the rig's adapter, in a's container) while the
             wss client stays connected (a new wss client would drop BLE, not the reverse):
@@ -530,6 +681,7 @@ def run(args: argparse.Namespace) -> int:
                         )
                     best = best_sample(samples)
                     dev_epoch = int(round(time.time() * 1000.0 + best.offset_ms + 1500))
+                    st["offset_ms"], st["dev_epoch"] = best.offset_ms, dev_epoch
                     marks = {d.label: d.mark() for d in duts}
                     await gw.request({"type": "set_time_base", "epoch_ms": dev_epoch})
                     await asyncio.sleep(8.0)
@@ -548,6 +700,13 @@ def run(args: argparse.Namespace) -> int:
                         )
                         await asyncio.sleep(args.round_gap)
                     p["blobs"] = {d.label: info(d).get("blobs") for d in duts}
+                if args.cue:
+                    with phase("cue") as p:
+                        p.update(await cue_phase(gw, 100, storm))
+                    await asyncio.sleep(args.round_gap)
+                    with phase("deck_b") as p:
+                        p.update(await deck_b_phase(gw, 110, ember))
+                    await asyncio.sleep(args.round_gap)
                 if args.ble and a.ble_mac:
                     with phase("ble") as p:
                         p.update(await ble_round(gw, 80, ember))
@@ -634,7 +793,12 @@ def run(args: argparse.Namespace) -> int:
                     except Exception as e:  # noqa: BLE001
                         p[d.label] = repr(e)
 
-        ok, why = verdict(phases, args.max_share_s, allow_save_late=not args.fail_on_flash_late)
+        ok, why = verdict(
+            phases,
+            args.max_share_s,
+            allow_save_late=not args.fail_on_flash_late,
+            max_at_err_ms=args.max_at_err_ms,
+        )
         if record.get("errors"):
             ok, why = False, why + [f"phase {k} raised {v}" for k, v in record["errors"].items()]
         record.update(
@@ -696,6 +860,15 @@ def main() -> int:
     ap.add_argument("--leds", type=int, default=60)
     ap.add_argument("--rounds", type=int, default=8)
     ap.add_argument("--ble", action="store_true", help="one share round with the phone on BLE")
+    ap.add_argument(
+        "--cue",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="the mesh_cue phases: a held cue + a switch at an explicit apply_at; a deck-B "
+        "cue + a relayed crossfade (gateway firmware with mesh_cue)",
+    )
+    ap.add_argument("--cue-lead-ms", type=int, default=1500)
+    ap.add_argument("--max-at-err-ms", type=float, default=250.0)
     # Past the fps autoscaler's restart after each load (~6 s), so every DUT is on the same
     # frame period when the next switch comes.
     ap.add_argument("--round-gap", type=float, default=8.0)

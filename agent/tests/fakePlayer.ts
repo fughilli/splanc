@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 import { WebSocketServer, type WebSocket } from "ws";
 
-import { decodeClient, encodeMappingBundle, encodeServer, type MappingBundle } from "../../web/src/net/proto";
+import { decodeClient, decodeServer, encodeMappingBundle, encodeServer, type MappingBundle } from "../../web/src/net/proto";
 import type { ServerMessage } from "@ledmapper/protocol";
 
 export const FIXTURES = process.env["AGENT_TEST_FIXTURES"] ?? join(process.cwd(), "tests/fixtures");
@@ -150,6 +150,20 @@ export class FakePlayer {
   /** Extra request handlers by message type (checked before the built-in ones),
    * e.g. the FX debugger emulation in fxdebug.test.ts. Return null for no reply. */
   readonly handlers = new Map<string, (m: Msg) => Msg | null>();
+
+  /** Push a server message to every open session (a mesh result, a state push). */
+  pushAll(msg: Msg): void {
+    for (const c of this.wss.clients) this.reply(c, msg);
+  }
+
+  /** Apply a message as if it arrived (a mesh member taking relayed control or a scene):
+   * recorded, applied and noted like any other; returns the reply it would have sent. */
+  applyRelayed(m: Msg): Msg | null {
+    let out: Msg | null = null;
+    const sink = { send: (b: Uint8Array) => (out = decodeServer(new Uint8Array(b)) as unknown as Msg) } as unknown as WebSocket;
+    this.handleAndNote(sink, m);
+    return out;
+  }
 
   /** Which TLS identity this player serves (2 = cert2.pem: "after a factory reset"). */
   identity: 1 | 2 = 1;
@@ -406,8 +420,13 @@ export class FakePlayer {
    * dark), and the message type that left it so: a no-blip check for deploys. */
   readonly shown: { after: string; ids: string[] }[] = [];
 
+  /** The types of the messages that came over this player's own sessions (not relayed
+   * to it through a mesh gateway), in order. */
+  readonly direct: string[] = [];
+
   private onMessage(ws: WebSocket, m: Msg): void {
     if (this.silent) return;
+    this.direct.push(m.type);
     const wait = this.slow.get(m.type);
     if (wait) {
       setTimeout(() => this.handleAndNote(ws, m), wait);

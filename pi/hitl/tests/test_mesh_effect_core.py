@@ -160,3 +160,43 @@ def test_tls_handshake_late_frames_are_reported_not_gated():
     ]
     lf = late_frames(lines)
     assert lf[0]["tls"] and lf[0]["save_us"] is None
+
+
+def test_cue_and_deck_b_phases():
+    from mesh_effect_core import cue_ok, deck_b_ok
+
+    ok = {"a": "MESH_MEMBER_OK"}
+    cue = {
+        "effect_id": "cue100",
+        "cue_members": {"1": "MESH_MEMBER_OK", "2": "MESH_MEMBER_OK"},
+        "loaded_on_cue": [],
+        "switch": {
+            "aligned": True,
+            "k": [7],
+            "codes": {"1": 0, "2": 0},
+            "running": {"a": "cue100", "b": "cue100", "c": "cue100"},
+            "at_err_ms": {"a": 40, "b": 55, "c": 61},
+            "gw_cued": True,
+        },
+    }
+    assert cue_ok(cue, 250.0) == []
+    assert cue_ok({**cue, "loaded_on_cue": ["b"]}, 250.0)
+    late = {**cue, "switch": {**cue["switch"], "codes": {"1": 0, "2": 0xB011}}}
+    assert "0xb011" in cue_ok(late, 250.0)[0]
+    off = {**cue, "switch": {**cue["switch"], "at_err_ms": {"a": 40, "b": 900, "c": 61}}}
+    assert cue_ok(off, 250.0)
+    assert cue_ok({**cue, "switch": {**cue["switch"], "gw_cued": False}}, 250.0)
+    db = {
+        "effect_id": "xfB",
+        "share_members": ok,
+        "fade_members": ok,
+        "back_members": ok,
+        "deck_b": {"a": "xfB", "b": "xfB"},
+        "crossfade": {"b": 1.0, "c": 1.0},
+        "crossfade_back": {"b": 0.0, "c": 0.0},
+        "deck_a": {"a": "storm7", "b": "storm7"},
+    }
+    assert deck_b_ok(db) == []
+    assert deck_b_ok({**db, "crossfade": {"b": 1.0, "c": 0.4}})
+    assert deck_b_ok({**db, "deck_a": {"a": "storm7", "b": "xfB"}})
+    assert deck_b_ok({**db, "fade_members": {"a": "MESH_MEMBER_MISSING"}})

@@ -21,7 +21,7 @@
  */
 
 import { ClientMessageSchema, SetUniformsSchema } from "../../web/src/gen/ledmapper_pb";
-import { applyAt, LedMapperClient, RequestTimeoutError, ServerErrorReply, type SocketFactory } from "../../web/src/net/client";
+import { applyAt, LedMapperClient, MeshSendRefused, RequestTimeoutError, ServerErrorReply, type SocketFactory } from "../../web/src/net/client";
 import type { ClientMessage } from "@ledmapper/protocol";
 import {
   encodeClient,
@@ -73,6 +73,8 @@ import { scanLabel } from "../../web/src/hardware/sensorDb";
 import { hostPosixTz } from "./hostTz";
 import { clockView, timeFromInput, zoneFromInput } from "./wallclock";
 import { applyAtOf, type Scheduled } from "./schedule";
+import { MESH_LEAD_MS, meshResultError, type MeshResultInfo } from "../../web/src/net/mesh";
+import { deviceHasMeshCue, type MeshShareOptions } from "../../web/src/net/meshEffect";
 import {
   readSchedule,
   ruleToWire,
@@ -230,6 +232,31 @@ export interface DeployCue {
   /** The round trip of this player's last small request (ms): how far ahead its start
    * has to be sent. */
   rttMs: number;
+  /** @internal */
+  incoming: Deployed;
+  /** @internal */
+  outgoing: Deployed | null;
+}
+
+/**
+ * A deploy cued on a mesh through its gateway ({@link DeviceSession.meshCueDeploy}).
+ * "held": the gateway has "mesh_cue": every member fetched the effect and holds it; the
+ * switch loads it on deck A at the instant. "deck": loaded on the idle deck of every
+ * member (as {@link DeployCue}); the switch is relayed set_effect + set_crossfade.
+ */
+export interface MeshDeployCue {
+  effectId: string;
+  kind: "held" | "deck";
+  deck: Deck;
+  parked: boolean;
+  from: Deck | null;
+  bytecodeBytes: number;
+  uniformNames: string[];
+  rttMs: number;
+  /** The mesh_send targets (empty: every member). */
+  targets: { nodes?: number[] };
+  /** The cue's per-member answers (OK: holds it, or loaded it on the idle deck). */
+  cued: MeshResultInfo;
   /** @internal */
   incoming: Deployed;
   /** @internal */
@@ -687,6 +714,8 @@ export class DeviceSession {
   }
 
   private mapError(e: unknown): Error {
+    // A mesh gateway's refusal: the mesh paths decide on its reason (meshDeploy.ts).
+    if (e instanceof MeshSendRefused) return e;
     if (e instanceof ServerErrorReply) {
       const code = e.code;
       if (code === "unsupported" || code === "unsupported_effect") {
@@ -1916,6 +1945,313 @@ export class DeviceSession {
     // video-texture region it shares).
     await this.run(() => this.client.setEffect("", 1));
     await this.run(() => this.client.setEffect("", 1));
+  }
+
+  // -- through a mesh gateway (meshDeploy.ts; docs/design/synced-show.md "Deploys") ----
+
+  /** The next op id this session puts on a mesh_send (below the gateway's own, 0x4000_0000
+   * up, and clear of its catch-up ops). */
+  private meshOpNext = 0;
+  private meshOpId(): number {
+    this.meshOpNext = (this.meshOpNext + 1) & 0x0fff_ffff;
+    return (0x1000_0000 | this.meshOpNext) >>> 0;
+  }
+
+  /**
+   * Share an effect with this fixture's mesh (M6 `mesh_send{submit_effect}`), and wait for
+   * the gateway's per-member answer (its pushed mesh.result). `o` as MeshShareOptions:
+   * deck, activate, nodes, hold (a cue), applyAtMs (a timed switch). The direct reply (the
+   * load's result_ready, or a refusal: MeshSendRefused) is awaited on the session's queue;
+   * the members' answer after it, off the queue.
+   */
+  async meshShare(effectId: string, fxb: Uint8Array, o: MeshShareOptions, timeoutMs = 20_000): Promise<MeshResultInfo> {
+    const opId = this.meshOpId();
+    let off: () => void = () => undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const answered = new Promise<MeshResultInfo>((resolve, reject) => {
+      timer = setTimeout(() => {
+        off();
+        reject(new ToolError(`the mesh gateway sent no members' answer for the effect within ${Math.round(timeoutMs / 1000)} s`));
+      }, timeoutMs);
+      off = this.client.onMeshResult((r) => {
+        if ((r.opId ?? 0) >>> 0 !== opId) return;
+        clearTimeout(timer);
+        off();
+        resolve(r);
+      });
+    });
+    answered.catch(() => undefined);
+    try {
+      await this.run(() => this.client.meshShareEffect(effectId, fxb, { ...o, opId, wantReply: true }));
+    } catch (e) {
+      clearTimeout(timer);
+      off();
+      throw e;
+    }
+    const r = await answered;
+    const err = meshResultError(r);
+    if (err) throw new ToolError(`the mesh gateway: ${err}`);
+    return r;
+  }
+
+  /** Relay one small change to this fixture's mesh (`mesh_send`), the gateway applying it
+   * too, and return the members' answers. With `applyAtMs` in `msg` it lands on that frame
+   * everywhere (lead 0: the gateway leaves it alone); without, `leadMs` ahead on the show
+   * clock. */
+  async meshControl(msg: { type: string } & Record<string, unknown>, targets: { nodes?: number[] }, leadMs = MESH_LEAD_MS): Promise<MeshResultInfo> {
+    const r = await this.run(() =>
+      this.client.meshSend(msg as unknown as ClientMessage, {
+        ...(targets.nodes?.length ? { nodes: targets.nodes } : {}),
+        leadMs: msg["applyAtMs"] !== undefined ? 0 : leadMs,
+        timeoutMs: 2500,
+      }),
+    );
+    const err = meshResultError(r);
+    if (err) throw new ToolError(`the mesh gateway: ${err}`);
+    return r;
+  }
+
+  /**
+   * deploy_effect's step 1 on a mesh (meshDeploy.ts): load the effect on every targeted
+   * member through this fixture without showing it, as {@link cueDeploy} does on one
+   * player. A gateway with "mesh_cue" holds it (every member fetches it; nothing loads)
+   * for a switch straight onto deck A at the shared instant: the deck a reboot resumes and
+   * the JIT compiles, so there is no deck-B detour (desk D-680) — unless deck B is showing,
+   * when it loads on deck A at once, unseen, and the switch is the crossfade cut. An older
+   * gateway shares it onto the idle deck of every member (deck B parked, or deck A
+   * running unseen), as cueDeploy does; the switch is then relayed set_effect +
+   * set_crossfade. `cued` is each member's answer (OK: holds it / loaded it).
+   */
+  async meshCueDeploy(effectId: string, source: string, compiled: CompileOutcome, targets: { nodes?: number[] }): Promise<MeshDeployCue> {
+    this.assertUnlocked();
+    this.requireDecks();
+    if (!compiled.ok) throw new ToolError("the effect doesn't compile");
+    const t0 = performance.now();
+    const st = await this.deckStatus();
+    const rtt = this.has("list_effects") ? performance.now() - t0 : 0;
+    const from = st.live;
+    const fromPos = from === 1 ? 1 : 0;
+    if (from !== null && Math.abs(this.crossfadePosition() - fromPos) > 1e-3) {
+      await this.meshControl({ type: "set_crossfade", position: fromPos, mode: this.crossfadeMode() }, targets);
+      this.xf = fromPos;
+    }
+    const held = deviceHasMeshCue(this.client.welcome as unknown as { features?: string[] }) && from !== 1;
+    const deck: Deck = held || from === 1 ? 0 : 1;
+    const parked = !held && deck === 1;
+    const outgoing =
+      from === null
+        ? null
+        : this.current?.deck === from && this.current.effectId === st.decks[from]!.effect_id
+          ? this.current
+          : await this.deviceHeld(from);
+    let r: MeshResultInfo;
+    try {
+      r = await this.meshShare(effectId, compiled.fxb, { deck, activate: !parked, ...(held ? { hold: true } : {}), ...targets });
+    } catch (e) {
+      if (e instanceof ToolError && /too large|effect_too_large/.test(e.message)) throw new DeckRoomError(e.message);
+      throw e;
+    }
+    const incoming: Deployed = { effectId, fxb: compiled.fxb, deck, source, uniforms: compiled.uniforms, values: new Map() };
+    return {
+      effectId,
+      kind: held ? "held" : "deck",
+      deck,
+      parked,
+      from,
+      bytecodeBytes: compiled.bytecodeBytes,
+      uniformNames: compiled.uniforms.map((u) => u.name),
+      rttMs: Math.max(rtt, this.clock?.rttMs ?? 0),
+      targets,
+      cued: r,
+      incoming,
+      outgoing,
+    };
+  }
+
+  /**
+   * Step 2 on a mesh: switch every member at `at` on the shared time base (the mesh's
+   * show clock maps the gateway's time base, mesh.md §6.3, so one apply_at holds for the
+   * gateway, its members and every standalone lamp). A held cue: the timed share of the
+   * same effect (no fetch: they hold it). A deck cue: set_effect on the parked deck, then
+   * (once acknowledged: a member that missed it must not be cut to a parked, dark deck)
+   * the crossfade cut, both relayed with that apply_at. `switched` is each member's answer
+   * to the switch (late: it loaded after the instant).
+   */
+  async meshStartDeploy(cue: MeshDeployCue, at?: Scheduled): Promise<{ deck: "A" | "B"; scheduled: boolean; switched: MeshResultInfo }> {
+    this.assertUnlocked();
+    const t = this.applyAtMs(at);
+    const timed = t !== undefined ? { applyAtMs: t } : {};
+    const mode = this.crossfadeMode();
+    let switched: MeshResultInfo;
+    if (cue.kind === "held") {
+      switched = await this.meshShare(cue.effectId, cue.incoming.fxb!, { deck: 0, activate: true, ...timed, ...cue.targets });
+    } else {
+      let targets = cue.targets;
+      let started: MeshResultInfo | undefined;
+      if (cue.parked) {
+        started = await this.meshControl({ type: "set_effect", effectId: cue.effectId, deck: cue.deck, ...timed }, cue.targets);
+        const all = started.members ?? [];
+        const acked = all.filter((m) => String(m.status ?? "MESH_MEMBER_OK") === "MESH_MEMBER_OK").map((m) => m.node);
+        if (acked.length < all.length && acked.length <= 8) targets = { nodes: acked };
+      }
+      const cut = await this.meshControl({ type: "set_crossfade", position: cue.deck === 1 ? 1 : 0, mode, ...timed }, targets);
+      // A member that didn't take the set_effect got no cut either: it shows what it did.
+      switched = started ? { ...cut, members: started.members ?? [] } : cut;
+      this.xf = cue.deck === 1 ? 1 : 0;
+      this.xfMode = mode;
+    }
+    this.effectGen++;
+    this.activatedAt = performance.now();
+    // Held: deck A's effect was replaced on every device (no rollback target there).
+    this.previous = cue.outgoing ? { ...cue.outgoing, onDevice: !(cue.kind === "held" && cue.outgoing.deck === 0) } : null;
+    this.current = { ...cue.incoming, onDevice: false };
+    this.live = cue.deck;
+    return { deck: cue.deck === 1 ? "B" : "A", scheduled: t !== undefined, switched };
+  }
+
+  /**
+   * Step 3 on a mesh, after an older gateway's switch to deck B: as {@link settleOnDeckA},
+   * through the mesh. The copy on deck A is a share loaded at once (unseen: deck B shows);
+   * `move` (no state, no buffers) then cuts to it and clears deck B. Returns the share's
+   * answers.
+   */
+  async meshSettleOnDeckA(cue: MeshDeployCue, move: boolean): Promise<MeshResultInfo> {
+    this.assertUnlocked();
+    const cur = this.current;
+    if (!cur || cur.deck !== 1 || cur.effectId !== cue.effectId || !cur.fxb) throw new ToolError(`${cue.effectId} isn't the effect showing on deck B`);
+    const r = await this.meshShare(cue.effectId, cur.fxb, { deck: 0, activate: true, ...cue.targets });
+    this.previous = this.previous ? { ...this.previous, onDevice: false } : null;
+    if (!move) return r;
+    await this.meshControl({ type: "set_crossfade", position: 0, mode: this.crossfadeMode() }, cue.targets);
+    this.xf = 0;
+    this.current = { ...cur, deck: 0, onDevice: false, values: new Map() };
+    this.live = 0;
+    this.effectGen++;
+    // Deck B: the first "" parks it, the second clears it (as settleOnDeckA).
+    await this.meshControl({ type: "set_effect", effectId: "", deck: 1 }, cue.targets);
+    await this.meshControl({ type: "set_effect", effectId: "", deck: 1 }, cue.targets);
+    return r;
+  }
+
+  /**
+   * crossfade_to's cue on a mesh: as {@link cueCrossfade}, through this fixture. The new
+   * effect is shared onto the idle deck of every member, running unseen behind the
+   * crossfade (deck B too: a mesh share loads either deck); without new source the effect
+   * already waiting there is selected with a relayed set_effect. Uniforms go as one relayed
+   * set_uniforms (it must fit one mesh packet). `members`: the members' answers.
+   */
+  async meshCueCrossfade(
+    effectId: string,
+    source: string | undefined,
+    compiled: CompileOutcome | undefined,
+    targets: { nodes?: number[] },
+    uniforms?: Record<string, UniformInput>,
+    opts: { reuseLoaded?: boolean } = {},
+  ): Promise<CueResult & { members: MeshResultInfo }> {
+    this.assertUnlocked();
+    this.requireDecks();
+    this.effectGen++;
+    const st = await this.deckStatus();
+    const from: Deck = st.live ?? 1;
+    const to: Deck = st.live === null ? 0 : from === 0 ? 1 : 0;
+    const fromPos = from === 0 ? 0 : 1;
+    if (st.live !== null && Math.abs(this.crossfadePosition() - fromPos) > 1e-3) {
+      await this.meshControl({ type: "set_crossfade", position: fromPos, mode: this.crossfadeMode() }, targets);
+      this.xf = fromPos;
+    }
+    const outgoing =
+      st.live === null
+        ? null
+        : this.current?.deck === from && this.current.effectId === st.decks[from]!.effect_id
+          ? this.current
+          : await this.deviceHeld(from);
+    if (compiled && opts.reuseLoaded && st.decks[to]!.effect_id === effectId) compiled = undefined;
+    let incoming: Deployed;
+    let members: MeshResultInfo;
+    if (compiled) {
+      if (!compiled.ok) throw new ToolError("the effect doesn't compile");
+      members = await this.meshShare(effectId, compiled.fxb, { deck: to, activate: true, ...targets });
+      incoming = { effectId, fxb: compiled.fxb, deck: to, uniforms: compiled.uniforms, values: new Map() };
+      if (source !== undefined) incoming.source = source;
+    } else {
+      if (st.decks[to]!.effect_id !== effectId) {
+        throw new ToolError(`"${effectId}" isn't loaded on the idle deck ${to === 1 ? "B" : "A"} (it holds ${st.decks[to]!.effect_id ?? "nothing"}): pass its source`);
+      }
+      members = await this.meshControl({ type: "set_effect", effectId, deck: to }, targets);
+      incoming =
+        (this.previous?.onDevice && this.previous.deck === to ? this.previous : null) ??
+        (await this.deviceHeld(to)) ?? { effectId, fxb: undefined, deck: to, uniforms: [], values: new Map() };
+    }
+    if (uniforms && Object.keys(uniforms).length) {
+      const a = await this.activeEffect(to);
+      const wire = resolve(a.uniforms, uniforms);
+      await this.meshControl({ type: "set_uniforms", values: wire, commit: false, deck: to }, targets);
+      noteChunks(incoming.values, wire);
+    }
+    this.previous = outgoing ? { ...outgoing, onDevice: true } : this.previous?.deck === from ? this.previous : null;
+    this.current = { ...incoming, onDevice: false };
+    if (st.live === null) {
+      await this.meshControl({ type: "set_crossfade", position: 0, mode: this.crossfadeMode() }, targets);
+      this.xf = 0;
+    }
+    return {
+      from_deck: from,
+      to_deck: to,
+      outgoing: outgoing?.effectId ?? null,
+      incoming: effectId,
+      uploaded: compiled !== undefined,
+      ...(compiled ? { bytecode_bytes: compiled.bytecodeBytes } : {}),
+      from: st.live === null ? 0 : fromPos,
+      to: to === 1 ? 1 : 0,
+      members,
+    };
+  }
+
+  /**
+   * crossfade_to's fade on a mesh: as {@link fadeCrossfade}, each step a relayed
+   * set_crossfade scheduled on the shared time base (the same mix on the same frame on
+   * every member and every standalone lamp), acknowledged by the members before the next,
+   * so the step rate is what the mesh carries (at most `hz`). Returns the last step's
+   * answers.
+   */
+  async meshFadeCrossfade(
+    target: number,
+    seconds: number,
+    targets: { nodes?: number[] },
+    opts: { curve?: Curve; mode?: number; t0?: number; from?: number; hz?: number; at?: Scheduled; sleep?: (ms: number) => Promise<void> } = {},
+  ): Promise<{ from: number; to: number; seconds: number; steps: number; members: MeshResultInfo }> {
+    this.assertUnlocked();
+    this.requireDecks();
+    if (!(seconds >= 0 && seconds <= 600)) throw new ToolError("seconds must be within 0..600");
+    const mode = opts.mode ?? this.crossfadeMode();
+    const from = opts.from ?? this.crossfadePosition();
+    const at = opts.at && this.canApplyAt() ? opts.at : undefined;
+    const t0 = at?.atHubMs ?? opts.t0 ?? performance.now();
+    const lead = at ? (at.leadMs ?? Math.max(0, t0 - performance.now())) : 0;
+    const hz = Math.max(1, Math.min(opts.hz ?? 10, 30));
+    const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const curve = opts.curve ?? "ease";
+    let steps = 0;
+    if (seconds > 0) {
+      for (;;) {
+        const tStep = performance.now();
+        const u = (tStep + lead - t0) / (seconds * 1000);
+        if (u >= 1) break;
+        const pos = from + (target - from) * curveAt(curve, u);
+        const stepAt = at ? applyAtOf(at, tStep + lead) : undefined;
+        await this.meshControl({ type: "set_crossfade", position: pos, mode, ...(stepAt !== undefined ? { applyAtMs: stepAt } : {}) }, targets);
+        this.xf = pos;
+        steps++;
+        const wait = 1000 / hz - (performance.now() - tStep);
+        if (wait > 0) await sleep(wait);
+      }
+    }
+    const endAt = at ? applyAtOf(at, t0 + seconds * 1000) : undefined;
+    const members = await this.meshControl({ type: "set_crossfade", position: target, mode, ...(endAt !== undefined ? { applyAtMs: endAt } : {}) }, targets);
+    this.xf = Math.min(1, Math.max(0, target));
+    this.xfMode = mode;
+    this.live = target >= 0.5 ? 1 : 0;
+    return { from: +from.toFixed(3), to: target, seconds, steps: steps + 1, members };
   }
 
   /** Select the active effect ("off" clears it). An id activates the effect

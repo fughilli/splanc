@@ -94,8 +94,66 @@ def round_ok(r: dict) -> bool:
     )
 
 
+def cue_ok(p: dict, max_at_err_ms: float) -> list[str]:
+    """The `cue` phase (mesh_cue, mesh-m6.md "Cue, then switch at a given time"): the held
+    cue loaded nothing anywhere; the switch at an explicit apply_at loaded every DUT on one
+    frame, within `max_at_err_ms` of the instant (host clock, serial lag included), none
+    late (no 0xb011), the fetch skipped (the gateway's `cued_ms`), and every DUT runs it."""
+    why: list[str] = []
+    if p.get("cue_members") is None or any(
+        v != "MESH_MEMBER_OK" for v in p["cue_members"].values()
+    ):
+        why.append(f"cue: members {p.get('cue_members')}")
+    if p.get("loaded_on_cue"):
+        why.append(f"cue: loaded on the cue (no apply_at yet): {p['loaded_on_cue']}")
+    sw = p.get("switch") or {}
+    if not sw.get("aligned"):
+        why.append(f"cue: switch not on one frame: k={sw.get('k')} skew_us={sw.get('skew_us')}")
+    if any(c for c in (sw.get("codes") or {}).values()):
+        why.append(f"cue: member codes {sw.get('codes')} (0xb011 = late)")
+    if any(e != p.get("effect_id") for e in (sw.get("running") or {}).values()) or not sw.get(
+        "running"
+    ):
+        why.append(f"cue: running {sw.get('running')}")
+    err = sw.get("at_err_ms") or {}
+    if not err or any(abs(v) > max_at_err_ms for v in err.values()):
+        why.append(f"cue: switched off the instant by {err} ms (> {max_at_err_ms})")
+    if not sw.get("gw_cued"):
+        why.append("cue: the gateway fetched again (no `gw cue apply`)")
+    return why
+
+
+def deck_b_ok(p: dict) -> list[str]:
+    """The `deck_b` phase: a share onto deck B (running, unseen) reached every member, a
+    relayed crossfade at one apply_at showed it everywhere, and the fade back to deck A
+    did too; deck A kept its effect throughout."""
+    why: list[str] = []
+    for k in ("share_members", "fade_members", "back_members"):
+        v = p.get(k)
+        if not v or any(x != "MESH_MEMBER_OK" for x in v.values()):
+            why.append(f"deck_b: {k} {v}")
+    if any(e != p.get("effect_id") for e in (p.get("deck_b") or {}).values()) or not p.get(
+        "deck_b"
+    ):
+        why.append(f"deck_b: deck B runs {p.get('deck_b')}")
+    if any(x is None or x < 0.99 for x in (p.get("crossfade") or {}).values()) or not p.get(
+        "crossfade"
+    ):
+        why.append(f"deck_b: crossfade after the fade {p.get('crossfade')}")
+    if any(x is None or x > 0.01 for x in (p.get("crossfade_back") or {}).values()) or not p.get(
+        "crossfade_back"
+    ):
+        why.append(f"deck_b: crossfade after the fade back {p.get('crossfade_back')}")
+    if len(set((p.get("deck_a") or {}).values())) != 1:
+        why.append(f"deck_b: deck A changed {p.get('deck_a')}")
+    return why
+
+
 def verdict(
-    phases: dict[str, dict], max_share_s: float, allow_save_late: bool = True
+    phases: dict[str, dict],
+    max_share_s: float,
+    allow_save_late: bool = True,
+    max_at_err_ms: float = 250.0,
 ) -> tuple[bool, list[str]]:
     """The gate. Rounds of shared effects all pass, within `max_share_s` each; the late joiner
     and the rebooted member catch up (effect and uniforms); render never drops below the
@@ -118,6 +176,10 @@ def verdict(
     bl = phases.get("ble")
     if bl is not None and not bl.get("pass"):
         why.append(f"BLE round: {bl}")
+    if "cue" in phases:
+        why += cue_ok(phases["cue"], max_at_err_ms)
+    if "deck_b" in phases:
+        why += deck_b_ok(phases["deck_b"])
     rb = phases.get("reboot", {})
     if not rb.get("caught_up"):
         why.append(f"rebooted member did not catch up: {rb.get('fail')}")

@@ -233,6 +233,36 @@ effect on one frame everywhere instead of as each upload lands:
    the next deploy, which goes to deck A. Uniform changes on deck B aren't
    persisted.
 
+**Meshes** (`agent/src/meshDeploy.ts`; mesh-m6.md "Cue, then switch at a given
+time"). The bridge talks to a mesh only through one gateway, as the multi-user
+claims design (#754) has it: the targets are grouped by mesh, and a mesh's members
+are never opened (the gateway's own session is the only one). Each mesh gets one
+share. Standalone lamps keep the steps above. Meshes and standalone lamps start
+on one instant of the shared time base: the gateways are aligned with the lamps,
+and the members follow their gateway's show clock (a new epoch reaches them in
+the next time beacon, so the bridge waits 1.5 s when a gateway took one). The
+lead is at least 600 ms when a mesh is in the set.
+
+- A gateway with `mesh_cue`: **two phases.** The cue is a share with `hold`: every
+  member fetches and verifies the blob and loads nothing. The switch is the same
+  share with `apply_at_ms`, the instant. The gateway skips the fetch it already did
+  and each member loads the effect **on deck A at that frame**: persisted,
+  JIT-compiled, and right for stateful effects too. This closes D-680 for meshes
+  (the deck-B stay below does not happen there). A member that missed the cue
+  fetches on the switch and loads late; it answers OK with code `0xb011` and the
+  bridge reports it as `late`. A member with no answer is reported as `missing`.
+- A gateway without `mesh_cue` (older firmware), or with deck B showing: **the deck
+  path**, relayed. The share goes to the idle deck (deck B parked, or deck A
+  running unseen), and `set_effect` plus `set_crossfade` are relayed with the same
+  `apply_at_ms`, then settled to deck A as above. The start is synced on old
+  firmware too, and the result names the gateway that predates `mesh_cue`.
+
+`crossfade_to` cues the mesh's idle deck by a share (deck B running, unseen) and
+relays the fade's steps through the gateway, each with its `apply_at_ms` on the
+shared timeline (10 steps a second at most). Mesh results list every member with
+`via` (the gateway) and its outcome. `mesh_send` takes `deck` for `set_effect`,
+`set_uniforms` and `blend_keypoints`.
+
 One player keeps the old path: upload and activate on deck A on arrival. Rollback
 works as before: the copy on deck A took the previous effect's place, so rollback
 re-uploads it (as after any deploy); if the copy failed, it cuts straight back to it.
@@ -246,7 +276,12 @@ re-uploads it (as after any deploy); if the copy failed, it cuts straight back t
 - **A stateful effect deployed to several players runs on deck B** (no JIT) until the
   next deploy. Firmware that could stage a deck-A load for a scheduled frame from a
   direct upload (the mesh M6 path, `lm_fx_stage`, already does this for shared
-  effects) would let every deploy land on deck A.
+  effects) would let every deploy land on deck A. Meshes behind a `mesh_cue`
+  gateway already land on deck A (above).
+- **Mesh members run their gateway's build.** The bridge compiles once per mesh,
+  for the gateway; the estimate is the gateway's. Activation values
+  (`sendActivationValues`) are not relayed, as in the app's M6 path, and
+  `rollback_effect` on members is not mesh-aware yet.
 
 - **Pi player_rs and the host player don't schedule changes yet.** They follow the
   shared time base (#498, with `--output-latency-ms` for DDP/WLED latency) but
