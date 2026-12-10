@@ -447,6 +447,29 @@ pub unsafe extern "C" fn aot_win_helper(ctx: *mut NativeCtx, win: *mut i32, op: 
                 st[hidden] = f32::from_bits(h);
             }
         }
+        Op::PhaseSync => {
+            // win[0] = speed, win[1] = dt (Q16.16 each); the lowering checked
+            // the three slots are under STATE_WORDS.
+            let slot = u16::from_le_bytes([b(1), b(2)]) as usize;
+            let hidden = u16::from_le_bytes([b(3), b(4)]) as usize;
+            let last = u16::from_le_bytes([b(5), b(6)]) as usize;
+            let st = core::slice::from_raw_parts_mut(c.state, crate::STATE_WORDS);
+            let ticks = (*c.frame).ticks;
+            if slot < crate::STATE_WORDS && hidden < crate::STATE_WORDS && last < crate::STATE_WORDS {
+                let (v, h, l) = fxv::phase_sync(
+                    st[slot].to_bits(),
+                    st[hidden].to_bits(),
+                    st[last].to_bits(),
+                    b(0),
+                    w[0],
+                    w[1],
+                    ticks,
+                );
+                st[slot] = f32::from_bits(v);
+                st[hidden] = f32::from_bits(h);
+                st[last] = f32::from_bits(l);
+            }
+        }
         _ => {}
     }
 }

@@ -431,6 +431,8 @@ fn eff(ins: &Ins, bufs: &[BufShape]) -> Option<Eff> {
         op::TEE_LOCAL => store(b(1), b(1)),
         // Pops speed and dt, writes the phase + its hidden slot (state).
         op::PHASE_STEP => store(2, 0),
+        // The same, plus the last-ticks slot (and it reads Frame::ticks).
+        op::PHASE_SYNC => store(2, 0),
         // Never present before this pass (JitCall is patched in by firmware).
         _ => return None,
     })
@@ -556,7 +558,7 @@ fn analyze(prog: &Prog, bufs: &[BufShape]) -> Option<Analysis> {
     // shade() is read-only on `state` by construction; if anything it can run
     // writes state anyway, state reads are not frame-invariant.
     let state_written = (0..n)
-        .any(|p| shade_all[p] && matches!(prog.ins[p].op, op::STORE_STATE | op::STORE_STATE_IDX | op::STORE_STATE_W | op::STORE_STATE_IDX_W | op::PHASE_STEP));
+        .any(|p| shade_all[p] && matches!(prog.ins[p].op, op::STORE_STATE | op::STORE_STATE_IDX | op::STORE_STATE_W | op::STORE_STATE_IDX_W | op::PHASE_STEP | op::PHASE_SYNC));
 
     // Local definition counts over everything shade can execute (callees too).
     let mut def_count: HashMap<u8, u32> = HashMap::new();

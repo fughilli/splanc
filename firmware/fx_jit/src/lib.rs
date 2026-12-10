@@ -619,6 +619,8 @@ pub fn op_len(code: &[u8], pc: usize) -> Option<usize> {
         LoadUniformW | LoadStateW | StoreStateW => 4,
         LoadStateIdxW | StoreStateIdxW => 7,
         PhaseStep => 6,
+        // D-684: never JIT-compiled (it reads Frame::ticks), only sized.
+        PhaseSync => 8,
     })
 }
 

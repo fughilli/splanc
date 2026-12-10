@@ -373,6 +373,7 @@ export const BUCKETED_OPCODES: Record<string, string> = {
   LoadStateIdxW: "wide-slot LoadStateIdx (u16 base); priced as LoadStateIdx",
   StoreStateIdxW: "wide-slot StoreStateIdx (u16 base); priced as StoreStateIdx",
   PhaseStep: "phase_step() (D-678): once per frame in update(); priced as 2 LoadState + MulI + AddI + 2 StoreState",
+  PhaseSync: "phase_sync() (D-684): once per frame in update(); priced like PhaseStep",
   Scale: "vec x scalar: the R8 optimizer rewrites Swizzle-broadcast + Mul to Scale; priced by its key/fallback",
 };
 

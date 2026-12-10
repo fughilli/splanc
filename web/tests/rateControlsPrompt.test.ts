@@ -33,8 +33,9 @@ test("every prompt states the rate-control rule with the integrator idiom", () =
   for (const s of ["sin(ph * 6.2832)", "ox = mod(ox + dt * speed, 8.0);", "phase_step(ph, speed);", "fract(ph + fixed(dt) * fixed(speed))"]) {
     assert.ok(SYSTEM_PROMPT.includes(s), s);
   }
-  // Both prompt sizes name the exact phase step.
+  // Both prompt sizes name the exact phase step and its late-joiner form (D-684).
   assert.ok(SYSTEM_PROMPT_COMPACT.includes("phase_step(ph, speed);"));
+  for (const p of [SYSTEM_PROMPT, SYSTEM_PROMPT_COMPACT]) assert.ok(p.includes("phase_sync(ph, speed);"));
 });
 
 test("every effect prompt says effects run indefinitely (bounded state)", () => {

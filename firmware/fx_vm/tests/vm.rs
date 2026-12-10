@@ -922,6 +922,8 @@ fn classify(op: Op) -> Cov {
         // D-678 exact phase step: wrapping integer maths on the Q0.32 phase (a
         // float phase only converts its 24-bit visible slot, bit-exactly).
         PhaseStep => IntFixedNative,
+        // D-684: the same maths, seeded from the integer Frame::ticks.
+        PhaseSync => IntFixedNative,
     }
 }
 

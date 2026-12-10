@@ -194,6 +194,7 @@ impl HostFx {
             led_count: n as u32,
             time_fix: q16(time as f32),
             dt_fix: q16(dt as f32),
+            ticks: e.clock.ticks,
             ..Default::default()
         };
         // One unposed fixture: the room box is the map's own box (as the device

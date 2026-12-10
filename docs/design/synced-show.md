@@ -170,6 +170,23 @@ still applies. The preview carries its sub-tick dt remainder, and off a time bas
 the firmware now hands update() the local frame period as whole ticks with the
 remainder carried (`local_dt_ticks`), so `dt_fix` telescopes everywhere.
 
+**Joining mid-show (D-684).** The start-together caveat is lifted by
+`phase_sync(ph, speed);`, which gives the VM the exact shared tick count it
+lacked: `Frame::ticks`, the shared elapsed time in Q16.16 ticks (the same ticks
+whose differences are `dt`), wrapping at 2^32. A wrapping 32-bit product only
+depends on its factors mod 2^32, so `speed_fix × ticks` is the phase of a
+fixture that has integrated since the epoch, bit for bit, even past the
+65536 s wrap. `phase_sync` integrates like `phase_step` while `ticks` continues
+by `dt` and re-seeds to that product whenever it doesn't (first frame, a time
+base that arrives after the effect loaded — the reboot case —, a re-align or
+step back that clamped `dt`), so the clamps above re-converge onto shared time
+instead of leaving a permanent offset. What it can't know is the knob's
+history: a late joiner after a mid-show speed change lands where a fixture that
+always ran at the new speed would be; on a mesh, `shared state` hands over the
+gateway's actual phase. `ticks` is the integer form of the shared time; a
+wrapped f32 `time` (built separately) would not be exact enough for the seed,
+whose rounding would otherwise grow with the show's age.
+
 ## Scheduled changes (apply_at)
 
 A control change sent to N players applies on arrival, so a room changes spread

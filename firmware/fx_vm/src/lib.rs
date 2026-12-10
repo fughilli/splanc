@@ -366,11 +366,19 @@ pub enum Op {
     // times Q16.16 turns/s = Q0.32 turns, exact mod one turn). See
     // [`phase_step`].
     PhaseStep, // u8 frac, u16 slot, u16 hidden ; pop dt (Q16.16), then speed (Q16.16)
+    // --- shared-clock phase (format 5, D-684) ----------------------------------
+    // `phase_sync(ph, speed)`: `PhaseStep` that stays locked to the shared clock.
+    // While the frame's tick count `Frame::ticks` continues from the last frame
+    // (ticks - dt == the `last` slot) it is exactly `PhaseStep`; on any break
+    // (the first frame, a time base set / re-aligned / stepped, a clamped dt)
+    // it re-seeds the phase to `speed * ticks` mod one turn, so a fixture that
+    // joins late lands where one that ran all along is. See [`phase_sync`].
+    PhaseSync, // u8 frac, u16 slot, u16 hidden, u16 last ; pop dt (Q16.16), then speed (Q16.16)
 }
 
 /// The last opcode below the reserved gap, and the last overall.
 const LAST_LOW_OP: u8 = Op::StoreLedCache as u8;
-pub const LAST_OP: u8 = Op::PhaseStep as u8;
+pub const LAST_OP: u8 = Op::PhaseSync as u8;
 
 /// A register-oriented I2C master for driver programs (FUG-107). The firmware
 /// backs it with the same ESP-IDF bus as the native sensor core; host tests
@@ -445,6 +453,39 @@ pub fn phase_step(vis: u32, hidden: u32, frac: u8, inc: u32) -> (u32, u32) {
     // fraction); (hidden << frac) >> frac keeps hidden's low `sh` bits.
     let acc = ((vis << sh) | ((hidden << frac) >> frac)).wrapping_add(inc);
     (acc >> sh, acc)
+}
+
+/// The shared-clock phase behind `phase_sync(ph, speed)` (D-684), shared by the
+/// interpreter and the AOT helper.
+///
+/// `ticks` is the frame's [`Frame::ticks`]: the shared time base's elapsed
+/// time in whole Q16.16 ticks (2^-16 s), wrapping at 2^32 (every 65536 s), the
+/// same tick count whose frame-to-frame differences are `dt_fix`. `last` is the
+/// raw bits of the compiler's second hidden slot: the `ticks` this op saw on
+/// its previous frame.
+///
+/// When `ticks - dt == last` the clock continued (dt is exactly the ticks since
+/// the last frame) and this is [`phase_step`] by `dt * speed`. Otherwise (the
+/// effect's first frame, a time base that was just set, re-aligned, stepped
+/// back, a fast-forward that clamped `dt`, a debugger step) the phase is
+/// re-seeded to `speed * ticks` mod one turn: exactly where a fixture that has
+/// been running `phase_sync` at this speed since the epoch is. Both are wrapping
+/// 32-bit products, and the product's low 32 bits only depend on `ticks` mod
+/// 2^32, so the wrap is invisible: a fixture that joins a day (or a month)
+/// into the show lands on the same Q0.32 phase, bit for bit, as one that never
+/// stopped (as long as the speed was the same all along: a seed knows only
+/// the speed now, not a knob's history).
+///
+/// Returns the new `(vis, hidden, last)` raw bits.
+#[inline]
+pub fn phase_sync(vis: u32, hidden: u32, last: u32, frac: u8, speed: i32, dt: i32, ticks: u32) -> (u32, u32, u32) {
+    let (v, h) = if ticks.wrapping_sub(dt as u32) == last {
+        phase_step(vis, hidden, frac, dt.wrapping_mul(speed) as u32)
+    } else {
+        // From zero: the visible and hidden parts of the phase speed * ticks.
+        phase_step(0, 0, frac, (speed as u32).wrapping_mul(ticks))
+    };
+    (v, h, ticks)
 }
 
 /// `(x * 2^frac) as i32` — truncating toward zero, saturating, NaN to 0 — with
@@ -653,11 +694,17 @@ pub const MAGIC: [u8; 4] = *b"FXB1";
 /// only on an effect that calls `phase_step`, so firmware older than this
 /// refuses that effect (`bad_fxb`, or the host's "update the firmware" check)
 /// instead of faulting on an opcode it doesn't know.
-pub const FORMAT_VERSION: u8 = 4;
+///
+/// Format 5 (D-684) adds the `PhaseSync` opcode (`phase_sync()`, the phase
+/// locked to the shared clock's tick count [`Frame::ticks`]), stamped only on an
+/// effect that calls it; format 4's layout otherwise.
+pub const FORMAT_VERSION: u8 = 5;
 /// The first format with the wide header and opcodes.
 pub const FORMAT_WIDE: u8 = 3;
 /// The first format with the `PhaseStep` opcode.
 pub const FORMAT_PHASE: u8 = 4;
+/// The first format with the `PhaseSync` opcode and [`Frame::ticks`].
+pub const FORMAT_SYNC: u8 = 5;
 /// The oldest `.fxb` format this VM still executes (every format-1 effect).
 pub const MIN_FORMAT_VERSION: u8 = 1;
 pub const NO_ENTRY: u16 = 0xFFFF;
@@ -1194,6 +1241,13 @@ pub struct Frame {
     /// Q16.16 fixed mirrors (see struct doc). Filled by the host FFI.
     pub time_fix: i32,
     pub dt_fix: i32,
+    /// The effect clock in whole Q16.16 ticks (2^-16 s), wrapping at 2^32: on a
+    /// shared time base the shared elapsed time `floor((now - epoch) ms * 65536 /
+    /// 1000)` (0 before the epoch), else the host's running sum of `dt_fix`. Its
+    /// frame-to-frame difference is `dt_fix` whenever the clock ran on
+    /// normally; `phase_sync` (D-684) re-seeds from it when it didn't. Read only
+    /// by `PhaseSync`; a host that never runs format-5 effects may leave it 0.
+    pub ticks: u32,
     pub imu_accel_fix: [i32; 3],
     pub imu_gyro_fix: [i32; 3],
     /// The fixture has a room pose: `led.room` reads `Led::room`. While false
@@ -2811,6 +2865,29 @@ fn run(
                     let (v, h) = phase_step(state[slot].to_bits(), state[hidden].to_bits(), frac, inc);
                     state[slot] = f32::from_bits(v);
                     state[hidden] = f32::from_bits(h);
+                }
+            }
+            Op::PhaseSync => {
+                let frac = cb!(pc);
+                let slot = rd16!(pc + 1) as usize;
+                let hidden = rd16!(pc + 3) as usize;
+                let last = rd16!(pc + 5) as usize;
+                pc += 7;
+                let dt = popi!();
+                let speed = popi!();
+                if slot < MAX_STATE && hidden < MAX_STATE && last < MAX_STATE {
+                    let (v, h, l) = phase_sync(
+                        state[slot].to_bits(),
+                        state[hidden].to_bits(),
+                        state[last].to_bits(),
+                        frac,
+                        speed,
+                        dt,
+                        frame.ticks,
+                    );
+                    state[slot] = f32::from_bits(v);
+                    state[hidden] = f32::from_bits(h);
+                    state[last] = f32::from_bits(l);
                 }
             }
             Op::Neg => {
@@ -4754,6 +4831,8 @@ pub mod dbg {
             imu_gyro: [f(7), f(8), f(9)],
             time_fix: i(10),
             dt_fix: i(11),
+            // Not carried: shade() never reads it (only update()'s PhaseSync).
+            ticks: 0,
             imu_accel_fix: [i(12), i(13), i(14)],
             imu_gyro_fix: [i(15), i(16), i(17)],
             room_posed: w(18) != 0,

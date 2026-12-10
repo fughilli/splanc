@@ -86,6 +86,17 @@ rust_test(
 )
 
 # Perf warnings (float literal in fixed maths, pow(x, 2.0), ...).
+# D-684 phase_sync(): late starters land in step (1 h / 1 day in, 24/30/60 fps).
+rust_test(
+    name = "phase_sync_test",
+    srcs = ["tests/phase_sync.rs"],
+    edition = "2021",
+    deps = [
+        ":fx_compiler",
+        "//firmware/fx_vm",
+    ],
+)
+
 # D-678 phase_step(): typecheck, hidden slot, format 4, exact through the VM.
 rust_test(
     name = "phase_step_test",

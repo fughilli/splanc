@@ -34,9 +34,10 @@ after one long frame); a `fixed` one wraps and jumps. Wrap every advanced value:
 wrap is invisible), `mod(ox + dt * speed, 8.0)` for a noise offset, or carry the
 whole cycles into a bounded offset when they matter. Raw `time` loses precision
 the same way (1/32 s after ~3 days), so long-running motion comes from wrapped
-phases too, on fixtures kept in step by `align_time` as well: there use the
-exact `phase_step(ph, speed);` (no rounding, any speed; effect format 4) or a
-wrapped clock seeded from `time` in init().
+phases too, on fixtures kept in step by `align_time` as well: there use
+`phase_sync(ph, speed);` (exact, any speed, and a fixture that joins mid-show
+lands in step; effect format 5) or `phase_step(ph, speed);` (format 4, fixtures
+that start together).
 `compile_effect` warns on unbounded accumulators. Details: `effect-language.md`
 § Run indefinitely and § Fixtures in step.
 
