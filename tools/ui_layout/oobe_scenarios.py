@@ -52,7 +52,11 @@ SCENARIOS = [
         "",
         search="?source=pwa",
         steps=[("click", ".onboard-cta button"), LIST, ("relaunch",)],
-        expect=".tab[data-tab='effects'].tab--active",
+        # The bottom tab on phones; the rail link on desktop (the tab bar is hidden there).
+        expect=(
+            ".tab[data-tab='effects'].tab--active:visible, "
+            ".desktop-nav-link[href='#/effects'][aria-current='page']:visible"
+        ),
     ),
     # (The device drawer is #577's; its layout is checked there.)
     # The maps library (the old landing screen).
