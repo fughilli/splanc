@@ -43,6 +43,8 @@ CRASH_RE = re.compile(
 )
 
 # Provisioner errors that are the bench's, not the firmware's.
+# The provisioner never reached the DUT over BLE. Still a failed provisioning: a FAIL,
+# never a SKIP (owner rule, 2026-12-04; pi/hitl/ci/README.md).
 INFRA_ERRORS = (
     "no Improv device found",
     "BLE transport failed",
@@ -131,8 +133,11 @@ def grade(
     def joined(name: str, r: dict | None) -> None:
         nonlocal seen
         c = classify(r)
-        if c in ("missing", "infra"):
-            infra.append(f"{name}: " + ("did not run" if c == "missing" else str(r.get("error"))))
+        if c == "infra":
+            problems.append(f"{name}: provisioning never reached the DUT: {r.get('error')}")
+            return
+        if c == "missing":
+            infra.append(f"{name}: did not run")
             return
         seen += 1
         if c == "fail":
@@ -145,8 +150,11 @@ def grade(
     def rejected(name: str, w: dict | None, want: str) -> None:
         nonlocal seen
         cw = classify(w)
-        if cw in ("missing", "infra"):
-            infra.append(f"{name}: " + ("did not run" if cw == "missing" else str(w.get("error"))))
+        if cw == "infra":
+            problems.append(f"{name}: provisioning never reached the DUT: {w.get('error')}")
+            return
+        if cw == "missing":
+            infra.append(f"{name}: did not run")
             return
         seen += 1
         err = str(w.get("error") or "")
@@ -172,10 +180,12 @@ def grade(
     if fresh is not None:
         rejected("fresh", fresh, WRONG_ERROR)  # a fresh board: nothing to fall back to
     if classify(setup) != "ok":
+        # The flash + right-password provisioning is the setup: its failure is a FAIL.
+        why = (setup or {}).get("error") or "did not run"
         return {
-            "verdict": "FAIL" if problems else "SKIP",
-            "problems": problems,
-            "skip": None if problems else "setup provision never joined (infra)",
+            "verdict": "FAIL",
+            "problems": problems + [f"setup: the flash + provisioning never joined ({why})"],
+            "skip": None,
             "wrong_s": wrong_s,
         }
     joined("baseline", baseline)

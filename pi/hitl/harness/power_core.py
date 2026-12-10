@@ -2,8 +2,8 @@
 docs/design/lamp-power.md).
 
 One `Check` per assertion, grouped by phase. Only phases that ran on a reached,
-provisioned DUT are graded: the bench (no DUT, flash / provisioning failure, a
-reboot that never reconnects) is SKIP, never FAIL.
+provisioned DUT are graded: a reboot that never reconnects is SKIP. No DUT, or a failed
+flash or provisioning, fails in the driver (never a SKIP).
 """
 
 from __future__ import annotations

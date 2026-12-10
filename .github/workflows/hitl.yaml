@@ -36,12 +36,15 @@
 # a required status check (main has no branch protection), so the skip never blocks
 # a merge by itself; the merge queue enforces HITL-green for non-`nohitl` PRs.
 #
-# What fails the job (pi/hitl/ci/README.md). An infra outcome — the reservation
-# never activated (deadline, stalled queue, unhealthy rig), no rig had a matching
-# unit, the rig's ssh/tunnel failed, the test was killed while still queued — is not
-# a test failure: such a test is re-queued once and then SKIPPED with a warning. A
-# test in pi/hitl/ci/quarantine.toml runs and reports but doesn't gate. Every other
-# failure gates.
+# What fails the job (pi/hitl/ci/README.md). Every failure gates. A rig
+# availability failure (the reservation never activated: deadline, stalled queue,
+# unhealthy rig; no reachable rig with a matching unit; the rig's daemon/ssh/tunnel
+# failed; killed while still queued) is reported as RIG_DOWN naming the rig, and
+# fails the job even if a retry passed elsewhere; it is never re-queued or skipped.
+# A failed flash or provisioning of the DUT fails the test (never a SKIP). A test that
+# passes only on a retry is FLAKY: the job passes, but it warns and lists the flake.
+# A test in pi/hitl/ci/quarantine.toml runs and reports but doesn't gate, unless its
+# rig was down.
 #
 # Which tests run. push to main and workflow_dispatch run the whole pool. A
 # pull_request or merge_group runs only the pool tests its diff can affect
@@ -520,34 +523,31 @@ jobs:
           echo "HITL class=$HITL_PRIORITY; reservation deadline $(date -u -d @"$HITL_DEADLINE" +%H:%MZ)"
           rc=0
           # The verdict (pi/hitl/ci/hitl_verdict.py) reads the run's build events and
-          # each failing attempt's log: a test whose every failing attempt was infra
-          # (reservation never activated, no rig with a matching unit, rig ssh/tunnel
-          # failure, killed while still queued) is re-queued ONCE, and if it is still
-          # infra it is SKIPPED with a warning instead of failing the job. A test listed
-          # in pi/hitl/ci/quarantine.toml runs and reports but never fails the job. Any
-          # other failure gates, exactly as before. See pi/hitl/ci/README.md.
+          # each failing attempt's log. Every failure gates; a rig availability failure
+          # (reservation never activated, no reachable rig with a matching unit, rig
+          # daemon/ssh/tunnel failure, killed while still queued) is reported as
+          # RIG_DOWN with the rig's name and gates even if a retry passed on another
+          # rig. Nothing is re-queued or skipped: a down rig is an outage to fix, and a
+          # failed flash or provisioning of the DUT is a test FAIL. A test that passes
+          # only on a retry is FLAKY: it passes, with a ::warning and a line in the
+          # summary's flake list (hitl-flakes.json, in the hitl-verdict artifact, is the
+          # record to file). A test listed in pi/hitl/ci/quarantine.toml runs and
+          # reports but doesn't fail the job (unless its rig was down). See
+          # pi/hitl/ci/README.md.
           echo "::group::HITL tests (GATING)"
           t="$RUNNER_TEMP"
           if [ -n "$all" ]; then
             echo "$all" | tr ' ' '\n' | sed '/^$/d' > "$t/hitl-targets.txt"
             BEP="$t/hitl-bep-1.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$all" && e1=0 || e1=$?
             verdict_args=(--targets "$t/hitl-targets.txt" --bep "$t/hitl-bep-1.json" --bazel-exit "$e1")
-            python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
-              --requeue-out "$t/hitl-requeue.txt" > /dev/null || true
-            # (Not past HITL_DEADLINE: a re-queued test would give up at once.)
-            if [ -s "$t/hitl-requeue.txt" ] && [ "$(date +%s)" -lt "$HITL_DEADLINE" ]; then
-              echo "re-queueing the infra-only failures once:"; cat "$t/hitl-requeue.txt"
-              BEP="$t/hitl-bep-2.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" \
-                run_hitl_set "$(cat "$t/hitl-requeue.txt")" && e2=0 || e2=$?
-              verdict_args+=(--bep "$t/hitl-bep-2.json" --bazel-exit "$e2")
-            fi
           else
             echo "No pool test can be affected by this change: none run (see the step summary)."
           fi
           echo "::endgroup::"
           if [ -n "$all" ]; then
             python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
-              --json-out "$t/hitl-verdict.json" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+              --json-out "$t/hitl-verdict.json" --flakes-out "$t/hitl-flakes.json" \
+              --summary "$GITHUB_STEP_SUMMARY" || rc=1
           fi
 
           # The web-OTA journey (//pi/hitl/harness:web_ota_journey, tagged `hitl_web`):
@@ -722,7 +722,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: hitl-verdict
-          path: ${{ runner.temp }}/hitl-verdict.json
+          path: |
+            ${{ runner.temp }}/hitl-verdict.json
+            ${{ runner.temp }}/hitl-flakes.json
           retention-days: 14
           if-no-files-found: ignore
 

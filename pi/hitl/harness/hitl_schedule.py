@@ -226,14 +226,14 @@ def run(args) -> int:
     fx = {"day": compile_src(args.fx_compile, DAY), "night": compile_src(args.fx_compile, NIGHT)}
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[sched] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[sched] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     rep = core.Report()
     reached = False
@@ -241,8 +241,7 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[sched] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("sched", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(
@@ -251,13 +250,15 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[sched] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "sched",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[sched] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("sched", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
 
         def restart() -> str:
@@ -278,8 +279,7 @@ def run(args) -> int:
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        _log("[sched] the DUT was never reached — SKIP (bench)")
-        return 0
+        return setup_failed("sched", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
     if bench and "fire" not in phases:
         _log(f"[sched] RESULT SKIP (bench: {bench})")

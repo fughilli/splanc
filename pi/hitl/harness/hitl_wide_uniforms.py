@@ -14,8 +14,8 @@ a fixture pose (`/pose` + 16 floats, column-major) over OSC udp/9000, and the ap
    translation), `/pose/0/1` (one element) — read back;
 6. the effect keeps rendering (perf report: frames, fps > 0).
 
-Verdict: PASS / FAIL (a value didn't land, or rendering stopped) / SKIP (bench
-infra: no DUT, flash or provisioning failed). The DUT serial log is captured with
+Verdict: PASS / FAIL (a value didn't land, or rendering stopped). No DUT, a rig without
+an AP, or a failed flash or provisioning FAILS too. The DUT serial log is captured with
 the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:wide_uniforms_netstack
@@ -275,20 +275,26 @@ def run(args) -> int:
         return 1 if res["status"] == FAIL else 0
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[wide] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[wide] FAIL: no DUT ({e})")
+        return 1
     res: dict[str, Any] = {"status": SKIP, "steps": ["no-run"]}
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[wide] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("wide", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(
@@ -297,8 +303,11 @@ def run(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[wide] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "wide",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
@@ -306,8 +315,7 @@ def run(args) -> int:
             try:
                 redirect = provision_dut(r, ssid, pw, 90)
             except Exception as e2:  # noqa: BLE001
-                _log(f"[wide] provisioning failed ({e2}) — SKIP (bench)")
-                return 0
+                return setup_failed("wide", f"provisioning failed ({e2})")
         host, port = dut_target(redirect, "wss")
 
         def rig_osc(packets: list[bytes]) -> None:

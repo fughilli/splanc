@@ -598,15 +598,23 @@ def run_on_hardware(args) -> int:
         return 1 if res["status"] == core.FAIL else 0
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        # Infra, not the firmware: a contended rig that never handed us a DUT. SKIP.
-        _log(f"[live] no DUT ({e}) — SKIP (bench)")
-        return 0
+        # No DUT = the rig is down or broken: a failure to fix, never a SKIP
+        # (pi/hitl/ci/README.md, RIG_DOWN).
+        _log(f"[live] FAIL: no DUT ({e})")
+        return 1
     result: dict[str, Any] = {
         "status": core.SKIP,
         "result_line": "RESULT live_latency verdict=SKIP (no run)",
@@ -614,8 +622,7 @@ def run_on_hardware(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[live] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("live", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(
@@ -624,8 +631,11 @@ def run_on_hardware(args) -> int:
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[live] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "live",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
@@ -633,8 +643,7 @@ def run_on_hardware(args) -> int:
             try:
                 redirect = provision_dut(r, ssid, pw, 90)
             except Exception as e2:  # noqa: BLE001
-                _log(f"[live] provisioning failed ({e2}) — SKIP (bench)")
-                return 0
+                return setup_failed("live", f"provisioning failed ({e2})")
         host, port = dut_target(redirect, "wss")
         if args.path == "lan":
             result = run_lan(r, host, port, args, fxb)

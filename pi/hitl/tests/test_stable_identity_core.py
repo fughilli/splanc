@@ -100,8 +100,10 @@ def test_grade_mdns_mismatch_and_hung_extra_client_fail():
     )
 
 
-def test_grade_infra_skip():
-    assert core.grade(None, None, None, None)["verdict"] == "SKIP"
+def test_grade_failed_provisioning_fails_and_a_lost_reboot_skips():
+    # The flash / provisioning never leasing is a FAIL, never a SKIP (owner rule).
+    g = core.grade(None, None, None, None)
+    assert g["verdict"] == "FAIL" and "never leased" in g["problems"][0]
     b = core.parse_boot(BOOT)
     assert core.grade(b, {"booted": False}, None, None)["verdict"] == "SKIP"
 

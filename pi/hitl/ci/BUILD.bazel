@@ -38,6 +38,14 @@ py_binary(
 )
 
 py_library(
+    name = "hitl_verdict_lib",
+    srcs = ["hitl_verdict.py"],
+    data = ["quarantine.toml"],
+    imports = ["."],
+    deps = [":verdict_core"],
+)
+
+py_library(
     name = "flake_report_lib",
     srcs = ["flake_report.py"],
     imports = ["."],

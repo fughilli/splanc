@@ -19,7 +19,8 @@ C6, in one reservation:
 Verdict (connect_render_core): PASS = no late frame (`[late]`: an interval over 1.5 periods
 of the live rung) in any phase, every client connected within 8 s, and the reserve engaged
 (`[rsv]`) during the connects; FAIL otherwise (the DUT serial log is printed and saved);
-SKIP on bench failures. `--baseline` grades an image without the reserve (the A/B: it
+a failed flash or provisioning, or a rig without an AP, FAILS too; SKIP when the baseline
+connection / calibration never worked. `--baseline` grades an image without the reserve (the A/B: it
 reports the late frames and never requires `[rsv]`).
 
     bazel run //pi/hitl/harness:connect_render_netstack -- --server http://hitl-rig-1:8087
@@ -65,7 +66,7 @@ def run(args) -> int:
     import hitl_ws
     from hitl_client import Reservation, ReserveError
     from hitl_heavy_effect_reachability import _attempt, _calibrate
-    from provision import HarnessError, ensure_booted, wire_provision_dut
+    from provision import HarnessError, ensure_booted, no_ap, setup_failed, wire_provision_dut
 
     with open(args.fxb, "rb") as fh:
         fxb = fh.read()
@@ -73,17 +74,17 @@ def run(args) -> int:
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[cnr] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[cnr] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     attempts: list[dict] = []
     cal: dict = {}
     reached = False
+    bench = ""
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[cnr] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("cnr", r)
         if args.bundle:
             r.scp_to([args.bundle])
             fp = r.ssh_serialized(
@@ -92,14 +93,14 @@ def run(args) -> int:
                 timeout=320,
             )
             if fp.returncode != 0:
-                _log(f"[cnr] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "cnr", f"flash failed rc={fp.returncode}", (fp.stdout or "") + (fp.stderr or "")
+                )
             ensure_booted(r, (fp.stdout or "") + (fp.stderr or ""), 10.0)
         try:
             url = wire_provision_dut(r, ssid, pw, 90)
         except HarnessError as e:
-            _log(f"[cnr] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("cnr", f"wired provisioning failed ({e})")
         with r.forward(urlparse(url).hostname, 443) as lp:
             ws_url = f"wss://localhost:{lp}/ws"
             base = _attempt(ws_url, time.monotonic(), timeout=hitl_ws.OPEN_TIMEOUT)
@@ -144,11 +145,13 @@ def run(args) -> int:
             time.sleep(args.after_s)
             phases["after"] = (t0, time.time())
     except Exception as e:  # noqa: BLE001
-        _log(f"[cnr] driver: {type(e).__name__}: {e}" + ("" if reached else " — SKIP (bench)"))
+        bench = f"{type(e).__name__}: {e}"
+        _log(f"[cnr] driver: {bench}")
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        return 0
+        # Flash, provisioning or the tunnel failed before the DUT was reached: a FAIL.
+        return setup_failed("cnr", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
     rep = core.report(text, phases)
     verdict, why = core.verdict(rep, attempts, require_reserve=not args.baseline)

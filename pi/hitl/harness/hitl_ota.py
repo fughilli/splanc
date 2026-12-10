@@ -482,8 +482,10 @@ def run(args) -> int:
                 )
             )
     except HarnessError as e:
-        _log(f"infrastructure: {e}")
-        checks.append(oc.Check("infrastructure", None, str(e)))
+        # Flashing / provisioning the DUT failed (wire_provision_dut, ensure_booted): a
+        # FAIL, never a SKIP (owner rule, 2026-12-04; pi/hitl/ci/README.md).
+        _log(f"FAIL: flash or provisioning: {e}")
+        checks.append(oc.Check("setup.flash_or_provision", False, str(e)))
     except Exception as e:  # noqa: BLE001 — a DUT that drops off the network mid-gate is a FAIL
         import traceback
 
