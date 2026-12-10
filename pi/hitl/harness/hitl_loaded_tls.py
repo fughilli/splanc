@@ -71,7 +71,16 @@ from loaded_tls_core import (
     texture_frame_fits,
 )
 from map_upload_core import window_plan
-from tls_churn_core import FAIL, Round, classify, result_line, run_status, tally, verdict
+from tls_churn_core import (
+    FAIL,
+    PASS,
+    Round,
+    classify,
+    result_line,
+    run_status,
+    tally,
+    verdict,
+)
 
 
 def _log(msg: str) -> None:
@@ -426,7 +435,7 @@ async def _drive(
 
     # (0) Baseline: a clean handshake must work on the UNLOADED device before we
     # pile on load, or the run proves nothing about OOM-under-load (vs. a device we
-    # simply could not reach). No baseline => SKIP (exit 0), never FAIL.
+    # simply could not reach). No baseline FAILS (D-648), reported as baseline=down.
     _log(f"[baseline] connect {ws_url} (settle up to {args.settle:g}s)")
     t0 = time.monotonic()
     baseline_ok = False
@@ -465,14 +474,15 @@ async def _drive(
             load_error = str(e)
             _log(f"[load] {load_error}")
     else:
-        _log(f"[baseline] never came up in {args.settle:g}s — SKIP (cannot load/test on this run)")
+        # A provisioned DUT that never answered FAILS (D-648), as baseline=down.
+        _log(f"[baseline] FAIL: never came up in {args.settle:g}s (the DUT was never reached)")
 
     status = run_status(baseline_ok, round_results, crashed)
     v = verdict(baseline_ok, round_results, crashed)
     reasons = list(v.reasons)
     # A reachable device that never completed the LOAD (after retries) can't be
     # tested on the loaded heap; with a good baseline that's a genuine FAIL (the
-    # map-upload/effect path wedged), not a SKIP.
+    # map-upload/effect path wedged).
     if baseline_ok and load_error and not round_results:
         status = FAIL
         reasons = [f"device LOAD never completed on a reachable board: {load_error}", *reasons]
@@ -489,7 +499,7 @@ async def _drive(
         "reasons": reasons if status == FAIL else [],
         "result_line": line,
         "load_error": load_error,
-        "ok": status != FAIL,  # PASS and SKIP both exit 0; only FAIL exits non-zero
+        "ok": status == PASS,
     }
 
 
@@ -540,9 +550,8 @@ def _fold_serial(result: dict[str, Any], serial: str) -> None:
     _log(f"[monitor] crash marker during run: {crashed}; mbedTLS-alloc OOM lines: {len(oom_hits)}")
     for ln in oom_hits[:8]:
         _log(f"  [oom] {ln}")
-    # Only a run that actually PASSed flips to FAIL on a crash — a crash on a SKIP
-    # (no baseline, nothing asserted) stays environmental, not a wedge.
-    if crashed and result.get("status") == "pass":
+    # A crash flips a PASS to FAIL (a run that already FAILed is red either way).
+    if crashed and result.get("status") == PASS:
         result["ok"] = False
         result["status"] = FAIL
         result["reasons"] = [*result.get("reasons", []), "crash/reboot marker on serial during run"]
@@ -608,9 +617,9 @@ def run_on_hardware(args) -> int:
             time.sleep(3)  # let the (resetting) monitor attach + the board re-join
 
         result: dict[str, Any] = {
-            "ok": True,
-            "status": "skip",
-            "result_line": "RESULT verdict=SKIP (driver did not complete a run)",
+            "ok": False,
+            "status": FAIL,
+            "result_line": "RESULT verdict=FAIL (driver did not complete a run)",
         }
         try:
             with res.forward(host, port) as local_port:

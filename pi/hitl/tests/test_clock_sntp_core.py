@@ -1,5 +1,5 @@
 """clock_sntp_core: the verdict over the SNTP sync time, readings against the harness's UTC,
-the sync_now round, the infra SKIP and the per-phase frame data."""
+the sync_now round, the no-time-server FAIL (D-648) and the per-phase frame data."""
 
 from __future__ import annotations
 
@@ -29,11 +29,13 @@ def test_pass():
     assert core.verdict(good(), 30) == ("PASS", [])
 
 
-def test_no_server_reachable_is_a_skip():
+def test_no_server_reachable_fails_naming_the_rig():
+    # D-648: a rig with no reachable time server is broken, and a broken rig fails CI.
     for res in ("CLOCK_NTP_RESULT_TIMEOUT", "CLOCK_NTP_RESULT_DNS_TIMEOUT", ""):
         rep = core.Report(ntp={"lastResult": res})
         v, why = core.verdict(rep, 30)
-        assert v == "SKIP", (res, why)
+        assert v == "FAIL", (res, why)
+        assert "no time server reachable from the rig" in why[0]
 
 
 def test_never_synced_for_a_firmware_reason_fails():

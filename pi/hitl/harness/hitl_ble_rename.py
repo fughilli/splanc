@@ -23,7 +23,8 @@ counter keeps advancing from the first rename on) and its tail printed on failur
 
     bazel run //pi/hitl/harness:ble_rename -- --server http://hitl-rig-1:8087
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (a BLE scan that never
+sees the board FAILS too: D-648).
 """
 
 from __future__ import annotations
@@ -313,9 +314,9 @@ def run(args) -> int:
     )
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    for s in g["skips"]:
-        _log(f"  SKIP: {s}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    for s in g["inconclusive"]:
+        _log(f"  INCONCLUSIVE: {s}")
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

@@ -285,7 +285,7 @@ def run(args) -> int:
     except ReserveError as e:
         _log(f"[osc-deck] FAIL: no DUT ({e})")
         return 1
-    status, checks, reasons = core.SKIP, [], ["no run"]
+    status, checks, reasons = core.FAIL, [], ["no run"]
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
@@ -322,7 +322,7 @@ def run(args) -> int:
             try:
                 checks = asyncio.run(scenario(url, send, fxbs, args.leds))
             except Exception as e:  # noqa: BLE001
-                # A wss drop mid-run: grade what was recorded (no baseline -> SKIP).
+                # A wss drop mid-run: grade what was recorded (no baseline -> FAIL).
                 _log(f"[osc-deck] session ended early ({type(e).__name__}: {e})")
         status, reasons = core.verdict(checks)
         if status == core.FAIL:
@@ -331,7 +331,7 @@ def run(args) -> int:
     finally:
         r.release()
         _log(core.result_line(args.unit or r._unit or "", status, checks, reasons))
-    return 1 if status == core.FAIL else 0
+    return 0 if status == core.PASS else 1
 
 
 def main() -> int:

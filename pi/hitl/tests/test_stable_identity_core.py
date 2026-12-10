@@ -100,12 +100,14 @@ def test_grade_mdns_mismatch_and_hung_extra_client_fail():
     )
 
 
-def test_grade_failed_provisioning_fails_and_a_lost_reboot_skips():
+def test_grade_failed_provisioning_fails_and_so_does_a_lost_reboot():
     # The flash / provisioning never leasing is a FAIL, never a SKIP (owner rule).
     g = core.grade(None, None, None, None)
     assert g["verdict"] == "FAIL" and "never leased" in g["problems"][0]
     b = core.parse_boot(BOOT)
-    assert core.grade(b, {"booted": False}, None, None)["verdict"] == "SKIP"
+    # D-648: a reboot that never came back up FAILS too.
+    g = core.grade(b, {"booted": False}, None, None)
+    assert g["verdict"] == "FAIL" and "never came back up" in g["problems"][0]
 
 
 def test_grade_missing_mac_line_fails_with_a_named_problem():

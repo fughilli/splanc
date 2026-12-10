@@ -39,8 +39,9 @@ Verdicts: a failed flash or provisioning is a FAIL, never a SKIP (owner rule,
 2026-12-04; pi/hitl/ci/README.md): the setup provision never joining, or any phase's
 provisioner failing to reach the DUT (no Improv device, a BLE scan/connect failure). FAIL
 also means the firmware got the creds and did not join + answer in time, or took the old
-short-circuit. Only a phase that did not run, or a console that never took
-`WIFI SCANMISS`, is SKIP.
+short-circuit, and so does a phase that did not run or a console that never took
+`WIFI SCANMISS` (D-648: an incomplete proof, or a DUT console that doesn't answer, is
+never a SKIP).
 """
 
 from __future__ import annotations
@@ -82,7 +83,8 @@ INFRA_ERRORS = (
     "provisioner gave no JSON",
     "no SCANMISS ack",  # the console never took WIFI SCANMISS (bench, not firmware)
 )
-# The only infra error that is not a provisioning failure: SKIP, not FAIL.
+# The only infra error that is not a provisioning failure (the DUT's USB console). It
+# FAILS too (D-648), named as the console's.
 NOT_PROVISIONING = ("no SCANMISS ack",)
 JOIN_TIMEOUT = "timed out waiting for the player to join"
 UNABLE = "unable_to_connect"
@@ -240,7 +242,7 @@ def classify(result: dict | None) -> str:
 
 def not_provisioning(result: dict) -> bool:
     """An infra error that is not a failed provisioning (the console, not the DUT's
-    Improv): the only kind still graded SKIP."""
+    Improv). It FAILS (D-648), but is reported as the console's, not Improv's."""
     return any(e in str(result.get("error") or "") for e in NOT_PROVISIONING)
 
 
@@ -259,7 +261,7 @@ def grade(
     budget_s: the Improv join timeout every same-creds phase must beat;
     absent_budget_s: the budget the absent SSID's UNABLE_TO_CONNECT must beat (default
     budget_s; the firmware waits ~30 s before reporting, under the app's 45 s).
-    Returns {"verdict": PASS|FAIL|SKIP, "problems": [...], "skip": reason|None}.
+    Returns {"verdict": PASS|FAIL, "problems": [...], "skip": None}.
     """
     absent_budget_s = budget_s if absent_budget_s is None else absent_budget_s
     if classify(setup) != "ok":
@@ -344,14 +346,13 @@ def grade(
                 f"serial: {serial['fresh_same']} fresh join(s) of the committed creds, "
                 f"want >= {want_fresh}"
             )
+    # Phases that did not run, or whose console never took WIFI SCANMISS: not the whole
+    # proof, so the run FAILS (D-648), naming them.
+    problems += infra
+    if not seen and not problems:
+        problems.append("nothing ran")
     if problems:
         return {"verdict": "FAIL", "problems": problems, "skip": None}
-    if not seen:
-        return {"verdict": "SKIP", "problems": [], "skip": "; ".join(infra) or "nothing ran"}
-    if infra:
-        # Some phases passed, the rest never reached the firmware: not a firmware fault,
-        # but not the whole proof either.
-        return {"verdict": "SKIP", "problems": [], "skip": "; ".join(infra)}
     return {"verdict": "PASS", "problems": [], "skip": None}
 
 

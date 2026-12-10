@@ -1,8 +1,9 @@
 """Pure verdict for the kiosk-mode HITL gate (hitl_kiosk.py, docs/design/kiosk-mode.md).
 
-The driver records one `Check` per assertion, grouped by phase. Only the phases
-that ran on a reachable, provisioned DUT are graded: a reboot that never comes back is
-SKIP. No DUT, or a failed flash or provisioning, fails in the driver (never a SKIP).
+The driver records one `Check` per assertion, grouped by phase. A phase cut short (a
+reboot that never comes back, a BLE scan that never saw the board) FAILS, like a failed
+check (D-648). No DUT, or a failed flash or provisioning, fails in the driver too: never
+a SKIP.
 """
 
 from __future__ import annotations
@@ -42,7 +43,7 @@ class Check:
 class Run:
     reached: bool = False  # a baseline hello -> welcome on the DUT
     checks: list[Check] = field(default_factory=list)
-    skipped: list[str] = field(default_factory=list)  # phases skipped for bench reasons
+    skipped: list[str] = field(default_factory=list)  # phases cut short: each FAILS (D-648)
 
     def check(self, phase: str, name: str, ok: bool, detail: str = "") -> bool:
         self.checks.append(Check(phase, name, bool(ok), detail))
@@ -72,15 +73,24 @@ def near(a: float | None, b: float, tol: float = 0.02) -> bool:
 
 
 def verdict(run: Run) -> str:
-    if not run.reached:
-        return SKIP
+    """PASS only when the DUT was reached, every check ran and held, and no phase was cut
+    short. Anything else FAILS (D-648: a reboot that never reconnects, a BLE scan or
+    transport that never reached the board, or a run with no checks is a DUT/firmware/rig
+    fault, never a SKIP). `SKIP` stays exported for importers; this never returns it."""
+    if not run.reached or run.skipped or not run.checks:
+        return FAIL
     if any(not c.ok for c in run.checks):
         return FAIL
-    return PASS if run.checks else SKIP
+    return PASS
 
 
 def failures(run: Run) -> list[str]:
-    return [f"{c.phase}/{c.name}: {c.detail}" for c in run.checks if not c.ok]
+    out = [] if run.reached else ["the DUT was never reached"]
+    out += [f"{c.phase}/{c.name}: {c.detail}" for c in run.checks if not c.ok]
+    out += [f"{s.split(':', 1)[0]}: did not run ({s.split(':', 1)[-1]})" for s in run.skipped]
+    if run.reached and not run.checks and not run.skipped:
+        out.append("no check ran")
+    return out
 
 
 def result_line(run: Run, fw: str | None = None) -> str:

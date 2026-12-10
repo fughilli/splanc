@@ -81,10 +81,14 @@ def test_grade_slow_p95_fails():
     assert g["verdict"] == "FAIL" and any("p95" in p for p in g["problems"])
 
 
-def test_grade_infra_skip():
+def test_too_few_observed_boots_fails():
+    # D-648: resets the DUT never came back from (or a rig that couldn't watch them) FAIL.
     boots = [core.parse_boot("wait usb download")] * 10 + [core.parse_boot(OK)] * 5
     g = core.grade(boots, 40000, 20000, 25)
-    assert g["verdict"] == "SKIP"
+    assert g["verdict"] == "FAIL" and g["skip"] is None
+    assert g["problems"] == [
+        "only 5/15 boots observed (need 25): 10 reset(s) never showed a boot on the serial console"
+    ]
 
 
 def test_lost_lease_banner_is_not_a_stall():

@@ -13,9 +13,9 @@
 8. capacity: fill to 8 records; a 9th is `store_full` (or `store_no_space` when the
    filesystem keeps its map-upload room first); replacing a stored id still works.
 
-Verdict (effect_store_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (a reboot
-that never reconnects). No DUT, a rig without an AP, or a failed flash or provisioning
-FAILS. The DUT
+Verdict (effect_store_core): PASS / FAIL: a failed assertion on a reached DUT, a reboot
+that never reconnects (D-648, never a SKIP), no DUT, a rig without an AP, or a failed flash
+or provisioning. The DUT
 serial log is captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:effect_store_netstack -- --server http://hitl-rig-2:8087
@@ -228,7 +228,7 @@ async def phase_main(
 
         P = "reboot"
         if reboot is None:
-            run.skip(P, "no reservation")
+            _log(f"[fxs] {P}: not run (--device-ws: no reservation to drive it)")
         else:
             await asyncio.sleep(3.0)  # the coalesced uniform save
             await c.close()
@@ -313,7 +313,7 @@ def run(args) -> int:
         _log(core.result_line(run_, fw, len(big) if big else None))
         for f in core.failures(run_):
             _log(f"[fxs] FAIL {f}")
-        return 1 if core.verdict(run_) == core.FAIL else 0
+        return 0 if core.verdict(run_) == core.PASS else 1
 
     from hitl_client import Reservation, ReserveError
     from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
@@ -371,7 +371,7 @@ def run(args) -> int:
             for f in core.failures(run_):
                 _log(f"[fxs] FAIL {f}")
             _log(r.serial_tail())
-    return 1 if unreached or core.verdict(run_) == core.FAIL else 0
+    return 1 if unreached or core.verdict(run_) != core.PASS else 0
 
 
 def main() -> int:

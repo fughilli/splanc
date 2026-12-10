@@ -222,6 +222,26 @@ def test_a_rig_without_an_ap_is_rig_down_naming_the_rig():
     assert vc.classify_attempt(log) == ("rig", "no_ap on hitl-rig-mac-2")
 
 
+@pytest.mark.parametrize(
+    "summary",
+    [
+        # the drivers' verdict summaries after provision.ungraded / no_ap (HITL run
+        # 48443177626: kiosk, lamp_power, effect_store, live_latency, wide_uniforms)
+        "RESULT kiosk verdict=FAIL fw=None \n[kiosk] FAIL the DUT was never reached\n",
+        "RESULT live_latency verdict=FAIL (no run)\n",
+        'RESULT wide_uniforms verdict=FAIL fw=None no-run\n[wide] reasons: ["no run"]\n',
+    ],
+)
+def test_the_summary_after_a_rig_error_is_still_rig_down(summary):
+    log = (
+        "reserved: id=54b4c14969859c1a on http://hitl-rig-mac-2:8087 unit=c6-yellow class=pr-ci\n"
+        "[serial] serial-capture: none\n"
+        "[kiosk] FAIL: the rig serves no AP (rig http://hitl-rig-mac-2:8087)\n"
+        "released\n" + summary
+    )
+    assert vc.classify_attempt(log) == ("rig", "no_ap on hitl-rig-mac-2")
+
+
 def test_a_failure_marker_beats_a_rig_line():
     log = OFF_MARGIN + "hitl_client.ReserveError: reservation y did not activate within 60s\n"
     assert vc.classify_attempt(log)[0] == "test"
@@ -601,6 +621,28 @@ def test_no_driver_ignores_a_failed_flash():
         if not m["prev"].rstrip().endswith("check_flash(")
     ]
     assert not bad, f"wrap hitl-flash in provision.check_flash (or check returncode): {bad}"
+
+
+# A test that could not grade a provisioned DUT graded as a SKIP / exit 0 (D-648: no
+# baseline, a reset that never reconnects, a BLE scan that never saw the board, no time
+# server, a flash without auto-suspend, too few boots, rig_isolation): all FAIL now.
+_UNGRADED_SKIPPED = re.compile(
+    r"— SKIP\b|RESULT SKIP\b|RESULT verdict=SKIP|\"verdict\": \"SKIP\""
+    r"|\breturn (?:core\.)?SKIP\b|\breturn \"SKIP\"|\"status\": (?:core\.)?SKIP\b"
+    r"|\"status\": \"skip\"|\bSKIP if\b|= \(?\"SKIP\"|\bSKIP, \["
+    # the exit mapping where only FAIL fails, so anything else (a SKIP) exits 0
+    r"|== (?:core\.)?(?:\"FAIL\"|FAIL) else 0\b"
+)
+
+
+def test_no_driver_turns_an_ungraded_dut_into_a_skip():
+    # Owner decision D-648 ("Fail them all"): a DUT, firmware or rig problem fails CI.
+    bad = {
+        p.name: [m.group(0) for m in _UNGRADED_SKIPPED.finditer(p.read_text(encoding="utf-8"))]
+        for p in _harness_sources()
+    }
+    bad = {k: v for k, v in bad.items() if v}
+    assert not bad, f"grade an ungraded DUT FAIL (provision.ungraded), never SKIP / exit 0: {bad}"
 
 
 # --- flake report ----------------------------------------------------------

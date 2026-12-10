@@ -46,11 +46,17 @@ def test_verdict_fail_on_deck_follow_miss():
     assert line.startswith("RESULT osc_deck_follow verdict=FAIL unit=c6-x checks=1/3")
 
 
-def test_verdict_skip_without_baseline():
-    # OSC never reached the DUT (bench): later misses are not a firmware verdict.
+def test_verdict_fails_without_baseline():
+    # D-648: OSC never reached the DUT FAILS (never a SKIP), named as the baseline and
+    # not as the later deck-follow misses.
     checks = [_c("base", [0.5], [0.25], baseline=True), _c("b", None, [0.75], deck=1)]
-    assert core.verdict(checks)[0] == core.SKIP
-    assert core.verdict([])[0] == core.SKIP
+    status, why = core.verdict(checks)
+    assert status == core.FAIL and len(why) == 1
+    assert why[0].startswith("baseline OSC never reached deck A")
+    assert core.verdict([]) == (
+        core.FAIL,
+        ["baseline OSC never reached deck A (no baseline check ran)"],
+    )
 
 
 def test_joined_reassembles_chunks():

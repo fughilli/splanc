@@ -1,9 +1,9 @@
 """Pure verdict + helpers for the lamp-power HITL gate (hitl_lamp_power.py,
 docs/design/lamp-power.md).
 
-One `Check` per assertion, grouped by phase. Only phases that ran on a reached,
-provisioned DUT are graded: a reboot that never reconnects is SKIP. No DUT, or a failed
-flash or provisioning, fails in the driver (never a SKIP).
+One `Check` per assertion, grouped by phase. A phase cut short (a reboot that never
+reconnects) FAILS, like a failed check (D-648). No DUT, or a failed flash or
+provisioning, fails in the driver too: never a SKIP.
 """
 
 from __future__ import annotations
@@ -70,15 +70,24 @@ def settle_time_ok(elapsed_s: float, duration_ms: int, slack_s: float = 1.5) -> 
 
 
 def verdict(run: Run) -> str:
-    if not run.reached:
-        return SKIP
+    """PASS only when the DUT was reached, every check ran and held, and no phase was cut
+    short. Anything else FAILS (D-648: a reboot that never reconnects, a BLE scan or
+    transport that never reached the board, or a run with no checks is a DUT/firmware/rig
+    fault, never a SKIP). `SKIP` stays exported for importers; this never returns it."""
+    if not run.reached or run.skipped or not run.checks:
+        return FAIL
     if any(not c.ok for c in run.checks):
         return FAIL
-    return PASS if run.checks else SKIP
+    return PASS
 
 
 def failures(run: Run) -> list[str]:
-    return [f"{c.phase}/{c.name}: {c.detail}" for c in run.checks if not c.ok]
+    out = [] if run.reached else ["the DUT was never reached"]
+    out += [f"{c.phase}/{c.name}: {c.detail}" for c in run.checks if not c.ok]
+    out += [f"{s.split(':', 1)[0]}: did not run ({s.split(':', 1)[-1]})" for s in run.skipped]
+    if run.reached and not run.checks and not run.skipped:
+        out.append("no check ran")
+    return out
 
 
 def result_line(run: Run, fw: str | None = None) -> str:
