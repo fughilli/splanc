@@ -581,6 +581,35 @@ crossfade cuts to A and deck B is cleared. An effect with state stays on deck B
 the next deploy, which goes to deck A. Uniform changes on deck B aren’t
 persisted.</p></li>
 </ol>
+<p><strong>Meshes</strong> (<code class="docutils literal notranslate"><span class="pre">agent/src/meshDeploy.ts</span></code>; mesh-m6.md “Cue, then switch at a given
+time”). The bridge talks to a mesh only through one gateway, as the multi-user
+claims design (#754) has it: the targets are grouped by mesh, and a mesh’s members
+are never opened (the gateway’s own session is the only one). Each mesh gets one
+share. Standalone lamps keep the steps above. Meshes and standalone lamps start
+on one instant of the shared time base: the gateways are aligned with the lamps,
+and the members follow their gateway’s show clock (a new epoch reaches them in
+the next time beacon, so the bridge waits 1.5 s when a gateway took one). The
+lead is at least 600 ms when a mesh is in the set.</p>
+<ul class="simple">
+<li><p>A gateway with <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>: <strong>two phases.</strong> The cue is a share with <code class="docutils literal notranslate"><span class="pre">hold</span></code>: every
+member fetches and verifies the blob and loads nothing. The switch is the same
+share with <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>, the instant. The gateway skips the fetch it already did
+and each member loads the effect <strong>on deck A at that frame</strong>: persisted,
+JIT-compiled, and right for stateful effects too. This closes D-680 for meshes
+(the deck-B stay below does not happen there). A member that missed the cue
+fetches on the switch and loads late; it answers OK with code <code class="docutils literal notranslate"><span class="pre">0xb011</span></code> and the
+bridge reports it as <code class="docutils literal notranslate"><span class="pre">late</span></code>. A member with no answer is reported as <code class="docutils literal notranslate"><span class="pre">missing</span></code>.</p></li>
+<li><p>A gateway without <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code> (older firmware), or with deck B showing: <strong>the deck
+path</strong>, relayed. The share goes to the idle deck (deck B parked, or deck A
+running unseen), and <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> plus <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code> are relayed with the same
+<code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>, then settled to deck A as above. The start is synced on old
+firmware too, and the result names the gateway that predates <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code> cues the mesh’s idle deck by a share (deck B running, unseen) and
+relays the fade’s steps through the gateway, each with its <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code> on the
+shared timeline (10 steps a second at most). Mesh results list every member with
+<code class="docutils literal notranslate"><span class="pre">via</span></code> (the gateway) and its outcome. <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> takes <code class="docutils literal notranslate"><span class="pre">deck</span></code> for <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>,
+<code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> and <code class="docutils literal notranslate"><span class="pre">blend_keypoints</span></code>.</p>
 <p>One player keeps the old path: upload and activate on deck A on arrival. Rollback
 works as before: the copy on deck A took the previous effect’s place, so rollback
 re-uploads it (as after any deploy); if the copy failed, it cuts straight back to it.</p>
@@ -596,7 +625,12 @@ keeps growing across deploys (see the float32 note below); <code class="docutils
 <li><p><strong>A stateful effect deployed to several players runs on deck B</strong> (no JIT) until the
 next deploy. Firmware that could stage a deck-A load for a scheduled frame from a
 direct upload (the mesh M6 path, <code class="docutils literal notranslate"><span class="pre">lm_fx_stage</span></code>, already does this for shared
-effects) would let every deploy land on deck A.</p></li>
+effects) would let every deploy land on deck A. Meshes behind a <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>
+gateway already land on deck A (above).</p></li>
+<li><p><strong>Mesh members run their gateway’s build.</strong> The bridge compiles once per mesh,
+for the gateway; the estimate is the gateway’s. Activation values
+(<code class="docutils literal notranslate"><span class="pre">sendActivationValues</span></code>) are not relayed, as in the app’s M6 path, and
+<code class="docutils literal notranslate"><span class="pre">rollback_effect</span></code> on members is not mesh-aware yet.</p></li>
 <li><p><strong>Pi player_rs and the host player don’t schedule changes yet.</strong> They follow the
 shared time base (#498, with <code class="docutils literal notranslate"><span class="pre">--output-latency-ms</span></code> for DDP/WLED latency) but
 don’t advertise <code class="docutils literal notranslate"><span class="pre">apply_at</span></code>, so the bridge sends them changes on arrival.</p></li>
