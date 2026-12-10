@@ -66,7 +66,7 @@ hitl_client.ReserveError: could not probe DUT 10.42.0.5 from the rig (ssh exited
 # 2026-12-04, PR #719 on hitl-rig-mac-2 (a phone bench with no provisioning AP). The
 # causes are fixed in hitl_client (no AP-less rig in the unpinned pool, a private
 # scratch dir per reservation), so if either comes back it must FAIL loudly, not be
-# skipped as infra (owner: CI hygiene).
+# skipped as infra (owner: CI hygiene). With RIG_DOWN an AP-less rig fails as "rig".
 NO_AP_E2E = """\
 reserved: id=02e50694676dd5fa on http://hitl-rig-mac-2:8087 unit=c6-red class=pr-ci
 [serial] serial-capture: none
@@ -194,7 +194,7 @@ RESERVED_ON_MAC2 = "reserved: id=1 on http://hitl-rig-mac-2:8087 unit=c6-red cla
         # A DUT that never opens its socket can be the firmware: an ordinary failure
         # (and the attached serial log's text doesn't count as the test's output).
         (NO_AP_E2E, "test", "test failure marker"),
-        (NO_AP_FX_BENCH, "test", "failed"),
+        (NO_AP_FX_BENCH, "rig", "no_ap on hitl-rig-mac-2"),
         (SCP_DENIED, "test", "failed"),
         (WSS_NEVER_UP, "test", "failed"),
         (OFF_MARGIN, "test", "test failure marker"),
