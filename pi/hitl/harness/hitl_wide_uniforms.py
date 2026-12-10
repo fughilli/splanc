@@ -272,7 +272,7 @@ def run(args) -> int:
 
         res = asyncio.run(drive(args.device_ws, fxb, local_osc, args.leds))
         _log(result_line(res))
-        return 1 if res["status"] == FAIL else 0
+        return 0 if res["status"] == PASS else 1
 
     from hitl_client import Reservation, ReserveError
     from provision import (
@@ -290,7 +290,7 @@ def run(args) -> int:
     except ReserveError as e:
         _log(f"[wide] FAIL: no DUT ({e})")
         return 1
-    res: dict[str, Any] = {"status": SKIP, "steps": ["no-run"]}
+    res: dict[str, Any] = {"status": FAIL, "steps": ["no-run"], "reasons": ["no run"]}
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
@@ -327,10 +327,10 @@ def run(args) -> int:
     finally:
         r.release()
         _log(result_line(res))
-        if res["status"] == FAIL:
+        if res["status"] != PASS:
             _log(f"[wide] reasons: {json.dumps(res.get('reasons'))}")
             _log(r.serial_tail())
-    return 1 if res["status"] == FAIL else 0
+    return 0 if res["status"] == PASS else 1
 
 
 def main() -> int:

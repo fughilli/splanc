@@ -14,7 +14,8 @@ counter advancing across it (effects keep running).
 
     bazel run //pi/hitl/harness:identify_blink -- --server http://hitl-rig-1:8087
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (a DUT that never shows
+up in a BLE scan FAILS too: D-648).
 """
 
 from __future__ import annotations
@@ -194,7 +195,7 @@ def run(args) -> int:
     for pr in g["problems"]:
         _log(f"  PROBLEM: {pr}")
     _log(f"RESULT unit={res._unit} want={want_len}x2 verdict={g['verdict']}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

@@ -19,9 +19,9 @@ C6, in one reservation:
 Verdict (connect_render_core): PASS = no late frame (`[late]`: an interval over 1.5 periods
 of the live rung) in any phase, every client connected within 8 s, and the reserve engaged
 (`[rsv]`) during the connects; FAIL otherwise (the DUT serial log is printed and saved);
-a failed flash or provisioning, or a rig without an AP, FAILS too; SKIP when the baseline
-connection / calibration never worked. `--baseline` grades an image without the reserve (the A/B: it
-reports the late frames and never requires `[rsv]`).
+a failed flash or provisioning, a rig without an AP, or a baseline connection /
+calibration that never worked FAILS too (D-648: never a SKIP). `--baseline` grades an
+image without the reserve (the A/B: it reports the late frames and never requires `[rsv]`).
 
     bazel run //pi/hitl/harness:connect_render_netstack -- --server http://hitl-rig-1:8087
 """
@@ -66,7 +66,14 @@ def run(args) -> int:
     import hitl_ws
     from hitl_client import Reservation, ReserveError
     from hitl_heavy_effect_reachability import _attempt, _calibrate
-    from provision import HarnessError, ensure_booted, no_ap, setup_failed, wire_provision_dut
+    from provision import (
+        HarnessError,
+        ensure_booted,
+        no_ap,
+        setup_failed,
+        ungraded,
+        wire_provision_dut,
+    )
 
     with open(args.fxb, "rb") as fh:
         fxb = fh.read()
@@ -108,13 +115,11 @@ def run(args) -> int:
                 time.sleep(10)  # a freshly provisioned board may still be issuing its cert
                 base = _attempt(ws_url, time.monotonic(), timeout=hitl_ws.OPEN_TIMEOUT)
             if base["cat"] != "ok":
-                _log("[cnr] no baseline connection — SKIP (bench)")
-                return 0
+                return ungraded("cnr", f"no baseline connection to the provisioned DUT ({base})")
             t0 = time.time()
             cal = asyncio.run(_calibrate(ws_url, fxb, args, duty=CAL_DUTY, band=CAL_BAND))
             if not cal:
-                _log("[cnr] calibration read no frame cost — SKIP (bench)")
-                return 0
+                return ungraded("cnr", "calibration read no frame cost from the DUT")
             # The autoscaler climbs one rung per clean 30-frame window from its 30 fps start.
             time.sleep(args.settle_s)
             phases["setup"] = (t0, time.time())
@@ -181,7 +186,7 @@ def run(args) -> int:
     _log(f"[cnr] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

@@ -122,8 +122,9 @@ def grade(
 
     setup / baseline / fresh: provisioner results ({"ok", "error", "join_s"}) or None;
     rounds: [{"wrong": result, "fixed": result}, ...]; serial: parse_serial() or None.
-    Returns {"verdict": PASS|FAIL|SKIP, "problems": [...], "skip": reason|None,
-    "wrong_s": [join_s of each graded wrong phase]}.
+    Returns {"verdict": PASS|FAIL, "problems": [...], "skip": None,
+    "wrong_s": [join_s of each graded wrong phase]}. A phase that did not run FAILS too
+    (D-648: an incomplete proof is never a SKIP).
     """
     problems: list[str] = []
     infra: list[str] = []
@@ -218,15 +219,9 @@ def grade(
             problems.append("serial: the DUT crashed")
         if serial["secret_logged"]:
             problems.append("serial: a Wi-Fi password appeared in the DUT log")
+    problems += infra  # phases that did not run (D-648)
+    if not seen and not problems:
+        problems.append("nothing ran")
     if problems:
         return {"verdict": "FAIL", "problems": problems, "skip": None, "wrong_s": wrong_s}
-    if not seen:
-        return {
-            "verdict": "SKIP",
-            "problems": [],
-            "skip": "; ".join(infra) or "nothing ran",
-            "wrong_s": wrong_s,
-        }
-    if infra:
-        return {"verdict": "SKIP", "problems": [], "skip": "; ".join(infra), "wrong_s": wrong_s}
     return {"verdict": "PASS", "problems": [], "skip": None, "wrong_s": wrong_s}

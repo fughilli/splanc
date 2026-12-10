@@ -15,8 +15,8 @@ failed: the board came back up advertising for Improv and never associated.
 Verdicts: a failed flash or provisioning FAILS (owner rule, 2026-12-04;
 pi/hitl/ci/README.md): the first provisioning never leasing, or the upgrade's flash
 never booting the app. FAIL also means the board demonstrably joined once and then did
-not rejoin on its own. Only a plain reset that never booted the app (the USB
-download-mode strap race) is SKIP.
+not rejoin on its own, and so does a plain reset that never booted the app (D-648: never
+a SKIP).
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ def parse_boot(log: str) -> dict:
 def grade(provision: dict | None, reboot: dict | None, upgrade: dict | None) -> dict:
     """Grade a run from the parsed phases (None = the phase never ran).
 
-    Returns {"verdict": PASS|FAIL|SKIP, "problems": [...], "skip": reason|None}.
+    Returns {"verdict": PASS|FAIL, "problems": [...], "skip": None}.
     """
     if not provision or not provision.get("lease_ip"):
         # Flash + provisioning are the setup: their failure is a FAIL, never a SKIP.
@@ -87,9 +87,10 @@ def grade(provision: dict | None, reboot: dict | None, upgrade: dict | None) -> 
                 # The upgrade IS a flash: an image that doesn't boot after it is a FAIL.
                 problems.append("upgrade: the DUT never booted the app after the flash")
                 continue
-            # A plain reset that misbehaved (USB download-mode strap race etc.): nothing
-            # to say about credentials.
-            return {"verdict": "SKIP", "problems": [], "skip": f"{name}: DUT never booted the app"}
+            # A plain reset the DUT never came back from FAILS too (D-648): a DUT or rig
+            # fault (the USB download-mode strap race is retried by ensure_booted).
+            problems.append(f"{name}: the DUT never booted the app after the reset")
+            continue
         if ph.get("crashed"):
             problems.append(f"{name}: crash marker in the boot log")
         if ph.get("wire_prov"):

@@ -11,7 +11,7 @@ This gate reproduces it on a rig C6 inside ONE reservation:
 
   1. flash this tree's netstack bundle --erase-fs, wire-provision onto the rig AP,
      open one tunnel to :443 and prove a baseline connection (a failed flash or
-     provisioning FAILS; no baseline connection on a provisioned DUT is SKIP);
+     provisioning FAILS; so does no baseline connection on a provisioned DUT: D-648);
   2. calibrate: load a Swirl-like effect (swirlHeavy.fx: branchy atan2 + sqrt + sin +
      hsv2rgb per LED) on a probe map, read its frame cost (perf BASIC), and resize
      the map so one frame costs ~93 % of the 25 fps floor's 40 ms period;
@@ -29,7 +29,7 @@ whole, plus the Reservation's serial capture tail.
 
     bazel run //pi/hitl/harness:heavy_effect_reachability -- --server http://hitl-rig-1:8087
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -540,7 +540,7 @@ def _session_phase(res, ws_url: str, args, phases: dict, logs: dict, consoles: d
         _log(f"  session calibration could not run: {e!r}")
         scal = {}
     if not scal:
-        phases["session"] = {"verdict": "SKIP", "why": "session effect never calibrated"}
+        phases["session"] = {"verdict": "FAIL", "why": "session effect never calibrated"}
         return
     consoles["session_cal"] = {k: scal.get(k) for k in ("leds", "duty", "achieved_fps", "lagging")}
     window = core.session_window_s(args.session_s, args.hold_idle, hitl_ws.OPEN_TIMEOUT)
@@ -764,7 +764,7 @@ def run(args) -> int:
     _log(core.result_line(res._unit or "?", cal_short if cal else {}, phases, g))
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

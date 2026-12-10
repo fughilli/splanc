@@ -10,7 +10,8 @@ One DUT, one reservation:
   4. while one live wss client holds the board's single session, an extra TCP client
      must be refused promptly (RST), and the first must still answer a WS ping.
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP` (exit 1 only on FAIL). Serial logs of every
+Prints `RESULT ... verdict=PASS|FAIL` (exit 1 on FAIL; a reboot that never comes back FAILS:
+D-648). Serial logs of every
 phase go to --log-dir (default: the test outputs dir); the Reservation's serial capture
 is dumped on failure too.
 
@@ -260,7 +261,7 @@ def run(args) -> int:
     )
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

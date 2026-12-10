@@ -17,8 +17,8 @@ With an effect rendering on a netstack C6:
 
 Every gated phase must show render running (`[ft]` lines) and no `[late]` frame in the DUT
 serial log. Verdict (clock_app_core): PASS / FAIL (the DUT serial log is printed and saved);
-SKIP when the DUT never reconnects; no DUT, a rig without an AP, or a failed flash or
-provisioning FAILS.
+a DUT that never answers or never reconnects, no DUT, a rig without an AP, or a failed
+flash or provisioning FAILS too (never a SKIP: D-648).
 
     bazel run //pi/hitl/harness:clock_app_netstack -- --server http://hitl-rig-2:8087
 """
@@ -244,9 +244,11 @@ def run(args) -> int:
         return setup_failed("clk", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
     if bench and not rep.readings:
-        _log(f"[clk] RESULT SKIP (bench: {bench})")
-        return 0
-    if bench and "after_restart" not in phases:
+        # A provisioned DUT that never gave a clock reading FAILS (D-648): the firmware
+        # or the rig is broken, and either must be fixed, never skipped.
+        rep.per_phase = core.frames(text, phases)
+        verdict, why = "FAIL", [f"no clock reading from the provisioned DUT: {bench}"]
+    elif bench and "after_restart" not in phases:
         # Reached and synced, but the DUT never came back from its soft reset: that is the
         # thing under test, not the bench.
         rep.per_phase = core.frames(text, phases)
@@ -278,7 +280,7 @@ def run(args) -> int:
     _log(f"[clk] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

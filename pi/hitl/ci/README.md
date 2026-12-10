@@ -51,6 +51,20 @@ exit non-zero, never SKIP, and the DUT serial log is printed and uploaded
 status (that would test whatever image was already on the board); a unit test fails
 if one does, or if one logs a flash/provisioning failure as a SKIP.
 
+**No HITL test SKIPs** (owner decision D-648, 2026-12-10: "Fail them all"). A test that
+can't grade a provisioned DUT FAILS, with a reason that says which, the same as a down
+rig: no baseline connection, a reset that never reconnects (too few observed boots in
+rejoin_loop included), a BLE scan or transport that never sees the board, a rig with
+no reachable time server (clock_sntp), a flash with auto-suspend off (flash_render), a
+phase that didn't run, and a rig that advertises no serial-derived DUT names
+(rig_isolation, which now reserves only units with the discovery `chip:<soc>`
+capability, so a hand-named bench is routed away instead). Drivers report it with
+`provision.ungraded(tag, why)` or their core's FAIL reasons, and exit 0 only on PASS.
+A unit test fails if a driver or core grades one of these SKIP / exit 0 again. The
+one grade left that doesn't fail by itself is ble_rename's INCONCLUSIVE: a rename
+latency the scan could only bound from above, on a side phase, while the new name did
+reach the air. If its core phase (adv) is inconclusive, the run FAILS.
+
 A failure marker in the test's own output (`AssertionError`, `FAIL`, `verdict=FAIL`,
 `PROBLEM:`, `off-margin`) always makes the attempt a test failure, unless the line is
 itself the reserve error the harness reports.

@@ -191,7 +191,7 @@ def run_on_hardware(args) -> int:
         return 0
 
     from hitl_client import Reservation
-    from provision import check_flash, dut_target, provision_dut
+    from provision import check_flash, dut_target, provision_dut, ungraded
 
     res = Reservation(server=args.server, owner=args.owner)
     res.acquire()
@@ -254,8 +254,9 @@ def run_on_hardware(args) -> int:
         rp = res.ssh(poll, capture=True, timeout=iters * 5 + 40)
         _log("[rejoin] " + (rp.stdout or "").strip())
         if "UNREACHABLE" in (rp.stdout or ""):
-            _log("[rejoin] DUT never came back on the network — cannot test wss on this run.")
-            return 0
+            # A reset the DUT never comes back from FAILS (D-648: never an exit-0 skip).
+            _log(res.serial_tail())
+            return ungraded("rejoin", "the DUT never came back on the network after its reset")
 
         # IMPORTANT: opening the C6's USB-CDC serial resets the chip (rst:0x15
         # USB_UART_HPSYS), which drops the just-provisioned WiFi join. So the

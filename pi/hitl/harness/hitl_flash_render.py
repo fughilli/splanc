@@ -17,9 +17,9 @@ over 1.5 frame periods) in each phase from the DUT serial log:
 
 Verdict (flash_render_core): PASS = auto-suspend on and no late frame in any writer phase,
 with a flash write seen in each; FAIL otherwise, including a failed flash or provisioning
-(the DUT serial log is printed); a rig without an AP FAILS too; SKIP on a flash
-without suspend support (`--allow-no-suspend` runs the phases anyway: the A/B baseline on an
-image without auto-suspend).
+(the DUT serial log is printed); a rig without an AP FAILS too, and so does a flash with
+auto-suspend off (D-648: never a SKIP; `--allow-no-suspend` runs the phases anyway: the A/B
+baseline on an image without auto-suspend).
 
     bazel run //pi/hitl/harness:flash_render_netstack -- --server http://hitl-rig-1:8087
 """
@@ -218,9 +218,10 @@ def run(args) -> int:
         return setup_failed("flr", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
     rep = core.report(text, phases, boot=boot)
-    if rep.suspend is not None and rep.suspend != "on" and not args.allow_no_suspend:
-        _log(f"[flr] flash auto-suspend {rep.suspend} (jedec {rep.jedec}) — SKIP (hardware)")
-        return 0
+    # A flash with auto-suspend off FAILS (core.verdict, D-648: never a SKIP). The render
+    # guarantee (PR-40) rests on it, so "off" is either a firmware regression (detection /
+    # enable broke) or a pool DUT whose flash can't suspend, which must be swapped or the
+    # test routed off it; the jedec id in the reason says which.
     verdict, why = core.verdict(rep, require_suspend=not args.allow_no_suspend)
     summary = {
         name: {
@@ -251,7 +252,7 @@ def run(args) -> int:
     _log(f"[flr] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

@@ -14,7 +14,8 @@ the absent path every lamp without a chip takes. With an effect rendering on a n
 
 Gates (clock_rtc_absent_core): every clock_state says no chip; the serial log shows only
 `[rtc] none` lines and the bus released; render ran in every gated phase with no late frame.
-No DUT, a rig without an AP, or a failed flash or provisioning FAILS.
+No DUT, a rig without an AP, a failed flash or provisioning, or a DUT that never answers
+FAILS (never a SKIP: D-648).
 
     bazel run //pi/hitl/harness:clock_rtc_absent_netstack -- --server http://hitl-rig-2:8087
 """
@@ -186,9 +187,7 @@ def run(args) -> int:
             "rtc-absent", f"the DUT was never reached ({bench or 'no error recorded'})"
         )
     text = "\n".join(r.serial_logs.values())
-    if bench and not rep.readings:
-        _log(f"[rtc-absent] RESULT SKIP (bench: {bench})")
-        return 0
+    # A driver error FAILS even before the first reading (D-648: never a SKIP).
     rep.per_phase = clock_app_core.frames(text, phases)
     verdict, why = core.verdict(rep, text)
     if bench:
@@ -219,7 +218,7 @@ def run(args) -> int:
     _log(f"[rtc-absent] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

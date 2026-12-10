@@ -12,10 +12,12 @@ its tty), so it cannot catch a wrong-board binding. The catalog-level PR-30 chec
 live in //pi/hitl/tests:hitl_test.
 
 Verdict logic is pure in ``rig_isolation_core`` (unit-tested in
-``//pi/hitl/tests:hitl_test``). Records SKIPPED — not passed — when the rig
-advertises no serial-derived board names, printing the unit names it saw so a
-persistent SKIP is visible in the log. Any failure to reserve or read ``/status``
-is rig trouble: recorded as an error case, never as a verdict.
+``//pi/hitl/tests:hitl_test``). FAILS when the rig advertises no serial-derived
+board names, printing the unit names it saw (owner decision D-648: a rig problem
+fails CI; this used to be a SKIP). It reserves only a unit with the discovery
+``chip:<soc>`` capability, so a hand-named bench (explicit ``--dut``, e.g. the Mac
+bench's ``c6-red``) is never routed here. Any failure to reserve or read ``/status``
+is rig trouble: recorded as an error case and a FAIL (exit 1).
 
     bazel run //pi/hitl/harness:rig_isolation -- --server http://hitl-rig-1:8087
 """
@@ -26,8 +28,8 @@ import argparse
 import os
 import sys
 
+import rig_isolation_core as core
 from hitl_client import Reservation, _get, _host_of
-from rig_isolation_core import check_distinct_board_identities
 from rules_requirements.hooks.junit_writer import JUnitWriter
 
 _CASE = "usb_duts_have_distinct_advertised_identities"
@@ -42,7 +44,10 @@ def run(args: argparse.Namespace) -> int:
     report = JUnitWriter("hitl_rig_isolation", default_level="hitl")
     # Reserve an esp32c6 DUT so the rig is live with its boards discovered; a reserve
     # (no flash) is the lightest way to pin a real rig the way the lane's tests do.
-    res = Reservation(server=args.server or None, sku=args.sku or None)
+    # Only auto-discovered boards carry chip:<soc> and serial-derived names: a hand-named
+    # bench (explicit --dut) can't be judged on them, so it is routed away, not failed.
+    caps = [f"chip:{args.sku}"] if args.sku else []
+    res = Reservation(server=args.server or None, sku=args.sku or None, require_caps=caps)
     ok = True
     try:
         try:
@@ -57,20 +62,14 @@ def run(args: argparse.Namespace) -> int:
         rig = _host_of(res.server)
         names = sorted(str(u.get("name", "?")) for u in units)
         print(f"{rig}: /status units={names}", flush=True)
-        ids = check_distinct_board_identities(units)
-        if not ids:
-            msg = f"{rig}: no serial-derived board names to evaluate (units={names})"
-            print(f"SKIP: {msg}", flush=True)
-            report.add(_CASE, [], "skipped", msg)
-        else:
-            print(
-                f"{rig}: {len(ids)} DUT(s) with distinct advertised identities: {ids}", flush=True
-            )
+        status, msg = core.verdict(units)
+        if status == "PASS":
+            print(f"{rig}: {msg}", flush=True)
             report.add(_CASE, [], "passed", "")
-    except AssertionError as e:
-        ok = False
-        print(f"\nFAIL: {e}", file=sys.stderr)
-        report.add(_CASE, [], "failed", str(e))
+        else:
+            ok = False
+            print(f"FAIL: {rig}: {msg}", flush=True)
+            report.add(_CASE, [], "failed", f"{rig}: {msg}")
     finally:
         try:
             _write_report(report, args)

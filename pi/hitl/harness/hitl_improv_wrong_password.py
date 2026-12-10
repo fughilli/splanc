@@ -31,8 +31,8 @@ same-creds joins are the improv_fresh_join gate's.
 
     bazel run //pi/hitl/harness:improv_wrong_password -- --server http://hitl-rig-1:8087
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP` and one `IMPROV_WRONG_PASSWORD_JSON` line
-(times, no secrets); exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL` and one `IMPROV_WRONG_PASSWORD_JSON` line
+(times, no secrets); exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -222,7 +222,7 @@ def run(args) -> int:
     )
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

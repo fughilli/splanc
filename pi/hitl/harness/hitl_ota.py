@@ -34,7 +34,7 @@ build, so this never touches the release key. Every phase's serial log is saved
     bazel run //pi/hitl/harness:ota_gate -- --server http://hitl-rig-2:8087 \\
         --device c6-003f08 --log-dir /tmp/ota-logs [--phases migrate,upgrade]
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -508,9 +508,9 @@ def run(args) -> int:
         + json.dumps({"report": report, "checks": [c.__dict__ for c in checks]}, default=str)
     )
     for c in checks:
-        _log(f"  {'PASS' if c.ok else ('SKIP' if c.ok is None else 'FAIL')} {c.name} {c.detail}")
+        _log(f"  {'PASS' if c.ok else ('N/A' if c.ok is None else 'FAIL')} {c.name} {c.detail}")
     _log(f"RESULT unit={res._unit} phases={','.join(args.phases)} verdict={v}")
-    return 1 if v == "FAIL" else 0
+    return 0 if v == "PASS" else 1
 
 
 def _progress(name: str):

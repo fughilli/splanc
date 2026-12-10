@@ -115,7 +115,7 @@ def _phase(res, unit: str | None, seconds: float, line: str | None) -> tuple[str
     def capture() -> None:
         try:
             la["res"] = _la(res.server, unit, int((seconds + LEAD_S - ARM_S) * 1000))
-        except Exception as e:  # noqa: BLE001 — no analyzer data is SKIP-worthy, not fatal
+        except Exception as e:  # noqa: BLE001 — no analyzer data: grade on [ft]
             la["err"] = repr(e)
 
     out: dict = {}
@@ -274,7 +274,7 @@ def run(args) -> int:
         tail = res.serial_tail()
         if tail:
             _log(tail)
-    return 1 if (args.gate and g["verdict"] == "FAIL") else 0
+    return 1 if (args.gate and g["verdict"] != "PASS") else 0
 
 
 def main() -> None:

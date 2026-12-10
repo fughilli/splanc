@@ -19,9 +19,9 @@ the device JIT on, as shipped):
 and then that a paused engine AUTO-RESUMES: after its hold lease lapses (session
 open), and a few seconds after its client disconnects.
 
-Verdict (fx_debug_core): FAIL when flashing or provisioning the DUT failed; SKIP
-when the provisioned DUT's wss never answered or no effect completed; FAIL on any
-mismatch or a pause that doesn't lapse; PASS otherwise. One `RESULT fx_debug verdict=...`
+Verdict (fx_debug_core): FAIL when flashing or provisioning the DUT failed, when the
+provisioned DUT's wss never answered or a replay didn't complete (D-648: never a SKIP),
+and on any mismatch or a pause that doesn't lapse; PASS otherwise. One `RESULT fx_debug verdict=...`
 line; the DUT serial log is captured by the Reservation and its tail printed on a failure.
 
     bazel run //pi/hitl/harness:fx_debug_netstack -- --server http://hitl-rig-2:8087
@@ -286,7 +286,7 @@ async def _disconnect_probe(url: str) -> core.ResumeCheck:
     try:
         async with Session(url) as s:
             await s.control("pause", holdMs=600_000)
-    except Exception as e:  # noqa: BLE001 - infra: can't run the probe
+    except Exception as e:  # noqa: BLE001 - can't run the probe: a FAIL (D-648)
         _log(f"[disconnect] couldn't pause: {e}")
         return core.ResumeCheck("disconnect", resumed=None)
     await asyncio.sleep(10.0)  # > the 5 s orphan grace
@@ -311,7 +311,7 @@ async def _drive(url: str, fxbs: dict[str, bytes], replay_bin: str) -> tuple[boo
     try:
         s_ctx = Session(url)
         s = await s_ctx.__aenter__()
-    except Exception as e:  # noqa: BLE001 - never reachable = SKIP
+    except Exception as e:  # noqa: BLE001 - never reachable = FAIL (D-648)
         _log(f"[dut] wss unreachable: {e}")
         return False, effects, resumes
     try:
@@ -382,7 +382,7 @@ def run(args) -> int:
             except Exception:  # noqa: BLE001
                 pass
         raise
-    status = core.SKIP
+    status = core.FAIL
     try:
         creds = res.wifi()
         if not creds:

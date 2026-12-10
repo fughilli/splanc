@@ -162,6 +162,11 @@ In the test body, reuse the harness rather than reimplementing the rig dance
   (`pi/hitl/ci/README.md`). Treat a rig outage as an outage to fix.
 - a rig that serves no AP is a broken rig (or a routing bug), not a SKIP:
   `return provision.no_ap(tag, res)`, which prints a FAIL naming the rig.
+- nothing else SKIPs either (D-648): no baseline connection, a reset that never
+  reconnects, a BLE scan that never sees the board, a phase that never ran — report
+  it as a FAIL (`return provision.ungraded(tag, why)` or the core's FAIL reason) and
+  exit 0 only on PASS. A test that can't apply to some rig is routed away from it
+  (require the capability), not skipped there.
 - don't turn a failed flash or provisioning into a SKIP either: check `hitl-flash`'s
   exit status (wrap it in `provision.check_flash`) and report a failed flash or
   provisioning with `return provision.setup_failed(tag, what, output)` while the

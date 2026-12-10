@@ -24,7 +24,7 @@ always-on serial capture is dumped on failure too.
     # the real upgrade, from a release bundle:
     bazel run //pi/hitl/harness:upgrade_keeps_wifi -- --from-bundle /path/fw-1.8.3.tar
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -180,7 +180,7 @@ def run(args) -> int:
     )
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

@@ -17,7 +17,8 @@ With an effect rendering on a netstack C6 whose clock the harness set (as the ap
    the stored effect back (crossfading onto deck B).
 
 Every gated phase must show render running (`[ft]`) and no `[late]` frame. The DUT serial
-log is printed on FAIL and saved with --out. SKIP on bench failures.
+log is printed on FAIL and saved with --out. A bench failure FAILS too (D-648: never a
+SKIP).
 
     bazel run -c opt //pi/hitl/harness:schedule_fire_netstack -- --server http://hitl-rig-2:8087
 """
@@ -281,9 +282,7 @@ def run(args) -> int:
     if not reached:
         return setup_failed("sched", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
-    if bench and "fire" not in phases:
-        _log(f"[sched] RESULT SKIP (bench: {bench})")
-        return 0
+    # A driver error FAILS even before the fire phase (D-648: never a SKIP).
     rep.per_phase = core.frames(text, phases)
     rep.applied_lines = core.applied(text)
     verdict, why = core.verdict(rep)
@@ -312,7 +311,7 @@ def run(args) -> int:
     _log(f"[sched] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

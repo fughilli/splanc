@@ -119,6 +119,7 @@ def test_failed_provisioning_fails_never_skips():
     assert g["problems"][0].startswith("wrong#1: provisioning never reached the DUT")
 
 
-def test_a_phase_that_did_not_run_is_still_skip():
+def test_a_phase_that_did_not_run_fails():
+    # D-648: an incomplete proof is never a SKIP.
     g = _grade([{"wrong": None, "fixed": OK}], _serial(0, fallbacks=""))
-    assert g["verdict"] == "SKIP" and "wrong#1: did not run" in g["skip"]
+    assert g["verdict"] == "FAIL" and "wrong#1: did not run" in g["problems"]

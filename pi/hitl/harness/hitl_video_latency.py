@@ -224,7 +224,7 @@ def run_on_hardware(args) -> int:
                     f.write(text)
             except OSError:
                 pass
-    if any(v == "FAIL" for v in verdicts):
+    if not verdicts or any(v != "PASS" for v in verdicts):
         return 1
     return 0
 
