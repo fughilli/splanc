@@ -1,8 +1,8 @@
 """Pure logic for the effect-store HITL gate (hitl_effect_store.py,
 docs/design/effect-store.md): the stored_effect_list reading, the generated large
 effect, and the result line. Check bookkeeping and the verdict are kiosk_core's
-(any failed check on a reached DUT is FAIL; a run that never reached it fails in the
-driver: a failed flash or provisioning is never a SKIP).
+(any failed check, or a phase cut short such as a reboot that never reconnects, is FAIL
+(D-648); a run that never reached the DUT fails in the driver: never a SKIP).
 """
 
 from __future__ import annotations

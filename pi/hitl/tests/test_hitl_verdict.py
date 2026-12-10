@@ -603,6 +603,28 @@ def test_no_driver_ignores_a_failed_flash():
     assert not bad, f"wrap hitl-flash in provision.check_flash (or check returncode): {bad}"
 
 
+# A test that could not grade a provisioned DUT graded as a SKIP / exit 0 (D-648: no
+# baseline, a reset that never reconnects, a BLE scan that never saw the board, no time
+# server, a flash without auto-suspend, too few boots, rig_isolation): all FAIL now.
+_UNGRADED_SKIPPED = re.compile(
+    r"— SKIP\b|RESULT SKIP\b|RESULT verdict=SKIP|\"verdict\": \"SKIP\""
+    r"|\breturn (?:core\.)?SKIP\b|\breturn \"SKIP\"|\"status\": (?:core\.)?SKIP\b"
+    r"|\"status\": \"skip\"|\bSKIP if\b|= \(?\"SKIP\"|\bSKIP, \["
+    # the exit mapping where only FAIL fails, so anything else (a SKIP) exits 0
+    r"|== (?:core\.)?(?:\"FAIL\"|FAIL) else 0\b"
+)
+
+
+def test_no_driver_turns_an_ungraded_dut_into_a_skip():
+    # Owner decision D-648 ("Fail them all"): a DUT, firmware or rig problem fails CI.
+    bad = {
+        p.name: [m.group(0) for m in _UNGRADED_SKIPPED.finditer(p.read_text(encoding="utf-8"))]
+        for p in _harness_sources()
+    }
+    bad = {k: v for k, v in bad.items() if v}
+    assert not bad, f"grade an ungraded DUT FAIL (provision.ungraded), never SKIP / exit 0: {bad}"
+
+
 # --- flake report ----------------------------------------------------------
 
 JOB_LOG = """\

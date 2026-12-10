@@ -94,10 +94,11 @@ def test_grade_failed_flash_or_provisioning_fails():
     assert g["verdict"] == "FAIL" and "never booted the app after the flash" in g["problems"][0]
 
 
-def test_grade_a_plain_reset_that_never_boots_is_skip():
-    # The reboot phase is only a reset (no flash): the strap race there stays a SKIP.
+def test_grade_a_plain_reset_that_never_boots_fails():
+    # D-648: a reset the DUT never comes back from is a DUT/rig fault: FAIL, never SKIP.
     g = core.grade({"lease_ip": "1.2.3.4"}, core.parse_boot("wait usb download"), None)
-    assert g["verdict"] == "SKIP"
+    assert g["verdict"] == "FAIL"
+    assert "reboot: the DUT never booted the app after the reset" in g["problems"]
 
 
 def test_grade_crash_fails_even_with_lease():

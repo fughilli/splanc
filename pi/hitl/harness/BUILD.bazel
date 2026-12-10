@@ -1045,7 +1045,7 @@ py_test(
 # Wi-Fi recovery vs LED cadence: drive every scan / join / DHCP / fallback path on the
 # console while a light and a heavy effect play, and time the LED output across each from
 # the logic analyzer (wire frame intervals + damage) and the firmware's [fx] ft= cadence
-# fields. Gates (exit 1) on any excursion past the steady phase's spread; infra = SKIP.
+# fields. Gates (exit 1) on any excursion past the steady phase's spread, or no timing.
 # Needs an analyzer-tapped C6 (hitl-rig-2). Pure logic: wifi_cadence_core.
 py_test(
     name = "wifi_cadence",
@@ -1520,8 +1520,8 @@ py_test(
 # Network time (docs/design/wall-clock.md, desk D-559 PR-4, D-561): a fresh netstack C6 that
 # nobody pushes a time to sets its clock by SNTP after DHCP (the lease's NTP server, else
 # pool.ntp.org through the rig AP's DNS + NAT), within 50 ms of the harness's UTC, a sync_now
-# runs another round, and render runs with no late frame. SKIP when the rig reaches no time
-# server (a bench gap; the host is never changed). Pure logic: clock_sntp_core.
+# runs another round, and render runs with no late frame. A rig that reaches no time server
+# FAILS (D-648), named as the rig's. Pure logic: clock_sntp_core.
 #   bazel run //pi/hitl/harness:clock_sntp_netstack -- --server http://hitl-rig-2:8087
 py_test(
     name = "clock_sntp_netstack",
@@ -1628,7 +1628,7 @@ py_test(
 # PR-42 / desk D-460: a NEW client's TLS handshake never makes frames late under a heavy
 # effect: the handshake runs below render and render holds a reserved slice for it (a lower
 # steady rung for its span). Gate: no [late] frame in steady / connect / after, every client
-# connected within 8 s, [rsv] engaged; SKIP on bench failures (connect_render_core).
+# connected within 8 s, [rsv] engaged; FAIL on bench failures too (connect_render_core).
 #   bazel run //pi/hitl/harness:connect_render_netstack -- --server http://hitl-rig-1:8087
 py_test(
     name = "connect_render_netstack",
@@ -1668,7 +1668,7 @@ py_test(
 # refusals (kiosk_locked), a visitor effect that is never persisted (reboot -> the
 # attract show), the idle revert + its push, the BLE player transport (refusals, a
 # visitor effect, the push) + Improv refused, owner unlock, and the console "kiosk off".
-# Gate: SKIP on bench failures, FAIL on any assertion on a reached DUT (kiosk_core).
+# Gate: FAIL on any assertion on a reached DUT or a phase cut short (kiosk_core).
 #   bazel run //pi/hitl/harness:kiosk_netstack -- --server http://hitl-rig-2:8087
 py_test(
     name = "kiosk_netstack",
@@ -1706,8 +1706,8 @@ py_test(
 # deck B with a different uniform layout (mid-fade + complete, incl. a mat4 /pose
 # and /pose/12), a rollback fade back, and the tracker's /plane ,ffff after a
 # deploy; OSC is sent from the rig to udp/9000 and read back per deck with
-# get_effect_uniforms. Gate: SKIP when the deck-A baseline never lands (bench),
-# FAIL on any deck-follow miss. Pure verdict in osc_deck_follow_core (unit-tested
+# get_effect_uniforms. Gate: FAIL when the deck-A baseline never lands (named as
+# such) and on any deck-follow miss. Pure verdict in osc_deck_follow_core (unit-tested
 # in //pi/hitl/tests).
 #   bazel run //pi/hitl/harness:osc_deck_follow -- --server http://hitl-rig-2:8087
 py_test(

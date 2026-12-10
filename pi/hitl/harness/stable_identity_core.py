@@ -128,8 +128,9 @@ def parse_answers(msg: bytes) -> dict:
 
 def grade(boot1: dict | None, boot2: dict | None, mdns: dict | None, refusal: dict | None) -> dict:
     """FAIL lists every broken claim. The first boot never leasing (the flash or the
-    provisioning failed) is a FAIL too, never a SKIP (pi/hitl/ci/README.md); only a
-    reboot that never came back up is SKIP."""
+    provisioning failed) is a FAIL too, never a SKIP (pi/hitl/ci/README.md), and so is a
+    reboot that never came back up (D-648: a reset the DUT doesn't return from is a DUT or
+    rig fault to fix)."""
     if not boot1 or not boot1.get("lease_ip"):
         return {
             "verdict": "FAIL",
@@ -139,7 +140,11 @@ def grade(boot1: dict | None, boot2: dict | None, mdns: dict | None, refusal: di
             "skip": None,
         }
     if not boot2 or not boot2.get("booted"):
-        return {"verdict": "SKIP", "problems": [], "skip": "reboot never came back up (infra)"}
+        return {
+            "verdict": "FAIL",
+            "problems": ["reboot: the DUT never came back up after the reset"],
+            "skip": None,
+        }
     p: list[str] = []
     if not boot1.get("sta_mac"):
         # Still a FAIL (the gate can't vouch for an identity it never saw), but named for

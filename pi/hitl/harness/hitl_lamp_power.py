@@ -15,8 +15,9 @@
    with its transitions and trigger binding;
 7. fps: on again; the effect runs at the rate it had before (within 10%).
 
-Verdict (power_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (a reboot that
-never reconnects). No DUT, a rig without an AP, or a failed flash or provisioning FAILS.
+Verdict (power_core): PASS / FAIL: a failed assertion on a reached DUT, a reboot that
+never reconnects (D-648, never a SKIP), no DUT, a rig without an AP, or a failed flash or
+provisioning.
 DUT serial is captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:lamp_power_netstack
@@ -331,7 +332,7 @@ async def phase_main(
         _log(f"[power] driver_state: {ds}")
 
         if reboot is None:
-            run.skip("reboot", "no reservation")
+            _log("[power] reboot: not run (--device-ws: no reservation to drive it)")
             return fw
         P = "reboot"
         await c.call({"type": "set_power", "on": False, "instant": True}, "power_state")
@@ -386,7 +387,7 @@ def run(args) -> int:
         _log(core.result_line(r_, fw))
         for f in core.failures(r_):
             _log(f"[power] FAIL {f}")
-        return 1 if core.verdict(r_) == core.FAIL else 0
+        return 0 if core.verdict(r_) == core.PASS else 1
 
     from hitl_client import Reservation, ReserveError
     from provision import (
@@ -455,7 +456,7 @@ def run(args) -> int:
             for f in core.failures(run_):
                 _log(f"[power] FAIL {f}")
             _log(r.serial_tail())
-    return 1 if unreached or core.verdict(run_) == core.FAIL else 0
+    return 1 if unreached or core.verdict(run_) != core.PASS else 0
 
 
 def main() -> int:

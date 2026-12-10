@@ -42,19 +42,25 @@ def test_name_never_changes_is_a_fail():
     assert v == "FAIL" and "never advertised" in why and "'old'" in why
 
 
-def test_scanner_saw_nothing_is_infra():
+def test_scanner_saw_nothing_fails():
+    # D-648: a BLE scan that never sees the board FAILS (DUT or rig), never a SKIP.
     blind = name_phase("new", [], None)
-    assert core.grade_name_phase(blind, 5.0)[0] == "SKIP"
-    assert core.grade_name_phase({"want": "x", "error": "ssh timeout (scanner hung)"}, 5)[0] == (
-        "SKIP"
+    assert core.grade_name_phase(blind, 5.0) == ("FAIL", "the scanner never saw the board")
+    assert core.grade_name_phase({"want": "x", "error": "ssh timeout (scanner hung)"}, 5) == (
+        "FAIL",
+        "ssh timeout (scanner hung) (the rig's BLE side)",
     )
-    assert core.grade_name_phase({"want": "x", "error": "wss rename failed: Boom"}, 5)[0] == "FAIL"
+    assert core.grade_name_phase({"want": "x", "error": "wss rename failed: Boom"}, 5) == (
+        "FAIL",
+        "wss rename failed: Boom",
+    )
+    assert core.grade_name_phase(None, 5.0) == ("FAIL", "not run")
 
 
 def test_already_on_air_past_the_bound_is_inconclusive():
     # The adapter lock held the scan off for 7 s; the first sighting was already new.
     late = name_phase("new", [[0.1, "new", True]], 0.1, lead=7.0)
-    assert core.grade_name_phase(late, 5.0)[0] == "SKIP"
+    assert core.grade_name_phase(late, 5.0)[0] == core.INCONCLUSIVE
 
 
 def test_missing_improv_uuid_fails():
@@ -70,7 +76,7 @@ def test_conn_needs_the_link_to_survive():
     dropped = dict(ADV_OK, exchange={"ok": True}, reply_names=["old", "new"])
     assert core.grade_conn(dropped, 5.0)[0] == "FAIL"
     infra = {"want": "new", "exchange": {"ok": False, "error": "no player device found in scan"}}
-    assert core.grade_conn(infra, 5.0)[0] == "SKIP"
+    assert core.grade_conn(infra, 5.0)[0] == "FAIL"  # D-648
 
 
 def test_long_name_keeps_the_improv_advert():
@@ -90,7 +96,7 @@ def test_running_needs_no_reset_and_advancing_frames():
     assert v == "FAIL" and "reset" in why
     stopped = BOOT + '[player] renamed to "x"\n' + fx(2)
     assert core.grade_running(stopped)[0] == "FAIL"
-    assert core.grade_running(BOOT + fx(10))[0] == "SKIP"  # no rename captured
+    assert core.grade_running(BOOT + fx(10))[0] == "FAIL"  # no rename captured (D-648)
 
 
 def test_grade_overall():
@@ -106,9 +112,16 @@ def test_grade_overall():
     assert g["verdict"] == "PASS", g
     g = core.grade(dict(phases, improv={"ok": False, "error": "improv error 3"}), RUNNING, 5.0)
     assert g["verdict"] == "FAIL" and g["problems"][0].startswith("improv")
-    # Infra on the core phase: SKIP, not PASS.
+    # The scanner never saw the board on the core phase: FAIL (D-648), not SKIP.
     g = core.grade(dict(phases, adv=name_phase("new", [], None)), RUNNING, 5.0)
-    assert g["verdict"] == "SKIP"
+    assert g["verdict"] == "FAIL" and g["problems"] == ["adv: the scanner never saw the board"]
+    # An inconclusive latency on a side phase doesn't fail the run...
+    late = name_phase("new", [[0.1, "new", True]], 0.1, lead=7.0)
+    g = core.grade(dict(phases, final=late), RUNNING, 5.0)
+    assert g["verdict"] == "PASS" and g["inconclusive"][0].startswith("final:")
+    # ...but on the core claim (adv) the run proved nothing: FAIL.
+    g = core.grade(dict(phases, adv=late), RUNNING, 5.0)
+    assert g["verdict"] == "FAIL" and "latency was not measured" in g["problems"][0]
     # A failed Improv provisioning is a FAIL even when the rig's BLE side never got
     # going (owner rule: a failed provisioning never SKIPs).
     hung = {"ok": False, "error": "BLE transport failed: provisioner hung"}
@@ -158,4 +171,4 @@ def test_grade_prefers_the_firmware_clock():
     assert core.grade_name_phase(slow, 5.0)[0] == "FAIL"
     unbracketed = dict(watched("new", 17606.0, 17600.0), on_air_s=9.0)
     unbracketed["fw"] = core.fw_latency(unbracketed, SERIAL)
-    assert core.grade_name_phase(unbracketed, 5.0)[0] == "SKIP"
+    assert core.grade_name_phase(unbracketed, 5.0)[0] == core.INCONCLUSIVE

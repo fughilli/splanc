@@ -115,7 +115,10 @@ def run(args) -> int:
         boots, int(args.window * 1000), int(args.p95_limit * 1000), min(args.boots, args.min_boots)
     )
     for b, log in zip(boots, logs):
-        if b.get("booted") and (b.get("lease_ms") is None or b["lease_ms"] > args.window * 1000):
+        if not b.get("booted"):
+            _log(f"----- boot {b['i']} serial (never booted) -----")
+            _log(log[-5000:])
+        elif b.get("lease_ms") is None or b["lease_ms"] > args.window * 1000:
             _log(f"----- boot {b['i']} serial (no lease) -----")
             _log(log[-5000:])
     _log("REJOIN_JSON " + json.dumps({"stats": g["stats"], "problems": g["problems"]}))
@@ -128,7 +131,7 @@ def run(args) -> int:
     )
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:
@@ -147,7 +150,7 @@ def main() -> None:
         default=240.0,
         help="first wired provision (a stale AP association can hold it for minutes)",
     )
-    ap.add_argument("--min-boots", type=int, default=25, help="fewer observed boots = SKIP")
+    ap.add_argument("--min-boots", type=int, default=25, help="fewer observed boots = FAIL")
     ap.add_argument(
         "--window", type=float, default=40.0, help="per-boot capture + lease deadline (s)"
     )

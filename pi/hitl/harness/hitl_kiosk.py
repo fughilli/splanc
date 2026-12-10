@@ -18,8 +18,10 @@
    this connection: rename then works; disable the kiosk;
 10. console: re-enable, then the USB console's "kiosk off" disables it.
 
-Verdict (kiosk_core): PASS / FAIL (an assertion on a reached DUT) / SKIP (a reboot that
-never reconnects). No DUT, a rig without an AP, or a failed flash or provisioning FAILS. DUT serial is
+Verdict (kiosk_core): PASS / FAIL: a failed assertion on a reached DUT, a phase cut short
+(a reboot or console reset that never reconnects, a BLE scan or transport that never
+reached the board: D-648, never a SKIP), no DUT, a rig without an AP, or a failed flash or
+provisioning. DUT serial is
 captured with the reservation and its tail printed on FAIL.
 
     bazel run //pi/hitl/harness:kiosk_netstack
@@ -315,7 +317,7 @@ async def phase_main(
             s = await status(c)
             run.check(P, "status_after_boot", s.get("enabled") and s.get("attractActive"), str(s))
         else:
-            run.skip("reboot", "no reservation")
+            _log("[kiosk] reboot: not run (--device-ws: no reservation to drive it)")
 
         # -- idle revert ---------------------------------------------------------
         P = "revert"
@@ -465,7 +467,7 @@ async def phase_main(
             r = await c.call({"type": "set_device_name", "name": name0 or "Led Widget"}, "welcome")
             run.check(P, "unlocked_for_all", r.get("type") == "welcome", str(r))
         else:
-            run.skip("console", "no reservation")
+            _log("[kiosk] console: not run (--device-ws: no reservation to drive it)")
         return fw
     finally:
         await c.close()
@@ -477,7 +479,7 @@ def run_device(args, attract: bytes, visitor: bytes) -> int:
     _log(core.result_line(run, fw))
     for f in core.failures(run):
         _log(f"[kiosk] FAIL {f}")
-    return 1 if core.verdict(run) == core.FAIL else 0
+    return 0 if core.verdict(run) == core.PASS else 1
 
 
 def run(args) -> int:
@@ -619,7 +621,7 @@ def run(args) -> int:
             for f in core.failures(run_):
                 _log(f"[kiosk] FAIL {f}")
             _log(r.serial_tail())
-    return 1 if unreached or core.verdict(run_) == core.FAIL else 0
+    return 1 if unreached or core.verdict(run_) != core.PASS else 0
 
 
 def main() -> int:

@@ -121,6 +121,18 @@ def setup_failed(tag: str, what: str, output: str = "", lines: int = 40) -> int:
     return 1
 
 
+def ungraded(tag: str, why: str) -> int:
+    """The test could not grade a provisioned DUT (no baseline connection, a reset it
+    never came back from, a BLE scan that never saw it, ...): report a FAIL and return 1.
+
+    Owner decision D-648: these used to be SKIPs (exit 0), which let a DUT, firmware or
+    rig problem pass CI. Prints `[tag] FAIL: <why>` (a failure marker the CI verdict
+    reads). Like setup_failed, return it while the reservation is still open, so the DUT
+    serial log is saved and its tail printed when the process exits non-zero."""
+    print(f"[{tag}] FAIL: {why}", flush=True)
+    return 1
+
+
 def no_ap(tag: str, res) -> int:
     """The reserved rig serves no AP: report a FAIL naming the rig and return 1.
 

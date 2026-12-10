@@ -13,9 +13,9 @@ With an effect rendering on a netstack C6:
 
 Every gated phase must show render running (`[ft]`) and no `[late]` frame in the DUT serial
 log. Verdict (clock_sntp_core): PASS / FAIL (the DUT serial log is printed and saved; a
-failed flash or provisioning, or a rig without an AP, FAILS too); SKIP when the session drops
-before any sync, or the rig offers no reachable time server (the client's own result
-says which: that is a bench gap, the host is never changed for it).
+failed flash or provisioning, or a rig without an AP, FAILS too). A session that drops
+before any sync FAILS, and so does a rig that offers no reachable time server (D-648: a
+broken rig fails CI; the client's own result says which, so the fix is plain).
 
     bazel run //pi/hitl/harness:clock_sntp_netstack -- --server http://hitl-rig-2:8087
 """
@@ -165,9 +165,7 @@ def run(args) -> int:
     if not reached:
         return setup_failed("sntp", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
-    if bench and "sync" not in phases:
-        _log(f"[sntp] RESULT SKIP (bench: {bench})")
-        return 0
+    # A session that drops before any sync FAILS (D-648: never a SKIP).
     rep.per_phase = core.frames(text, phases)
     verdict, why = core.verdict(rep, args.sync_timeout)
     if bench:
@@ -197,7 +195,7 @@ def run(args) -> int:
     _log(f"[sntp] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

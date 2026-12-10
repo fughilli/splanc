@@ -39,7 +39,16 @@ from typing import Any
 from urllib.parse import urlparse
 
 from python.runfiles import runfiles
-from tls_churn_core import FAIL, Round, classify, result_line, run_status, tally, verdict
+from tls_churn_core import (
+    FAIL,
+    PASS,
+    Round,
+    classify,
+    result_line,
+    run_status,
+    tally,
+    verdict,
+)
 
 
 def _log(msg: str) -> None:
@@ -254,13 +263,9 @@ async def _drive(
                 )
             )
     else:
-        # Never got a clean baseline handshake: we could not reach the device to
-        # test it (flaky Improv join / dropped STA / wss still binding). That's an
-        # inconclusive SKIP, not a wedge — exit 0, like rename_wss and the
-        # rejoin-UNREACHABLE path. We only ASSERT once a baseline proved the
-        # device was reachable, so a healthy-but-unreachable board never red-lines
-        # the HITL lane on this test.
-        _log(f"[baseline] never came up in {settle_s:g}s — SKIP (cannot test churn on this run)")
+        # Never got a clean baseline handshake on the provisioned DUT: a FAIL (D-648),
+        # reported as unreachable (baseline=down), not as a wedge.
+        _log(f"[baseline] FAIL: never came up in {settle_s:g}s (the DUT was never reached)")
 
     status = run_status(baseline_ok, round_results, crashed)
     v = verdict(baseline_ok, round_results, crashed)
@@ -276,7 +281,7 @@ async def _drive(
         "status": status,
         "reasons": v.reasons if status == FAIL else [],
         "result_line": line,
-        "ok": status != FAIL,  # PASS and SKIP both exit 0; only FAIL exits non-zero
+        "ok": status == PASS,
     }
 
 
@@ -317,7 +322,7 @@ def run_on_hardware(args) -> int:
         return 0 if result["ok"] else 1
 
     from hitl_client import Reservation
-    from provision import check_flash, dut_target, provision_dut
+    from provision import check_flash, dut_target, provision_dut, ungraded
 
     res = Reservation(server=args.server, owner=args.owner)
     res.acquire()
@@ -372,8 +377,8 @@ def run_on_hardware(args) -> int:
             rp = res.ssh(poll, capture=True, timeout=iters * 5 + 40)
             _log("[rejoin] " + (rp.stdout or "").strip())
             if "UNREACHABLE" in (rp.stdout or ""):
-                _log("[rejoin] DUT never came back on the network — SKIP (cannot test wss).")
-                return 0
+                _log(res.serial_tail())
+                return ungraded("rejoin", "the DUT never came back on the network after its reset")
 
         # Opening the C6's USB-CDC serial resets the chip (drops the just-joined
         # WiFi), so the monitor is OFF by default — a clean run measures wss purely
@@ -387,9 +392,9 @@ def run_on_hardware(args) -> int:
             time.sleep(3)  # let the (resetting) monitor attach + the board re-join
 
         result: dict[str, Any] = {
-            "ok": True,
-            "status": "skip",
-            "result_line": "RESULT verdict=SKIP (driver did not complete a run)",
+            "ok": False,
+            "status": FAIL,
+            "result_line": "RESULT verdict=FAIL (driver did not complete a run)",
         }
         try:
             with res.forward(host, port) as local_port:
@@ -428,10 +433,9 @@ def run_on_hardware(args) -> int:
                     ):
                         _log("  " + ln)
                 # Fold a serial-observed crash into the verdict (the network path
-                # alone can't see a reboot the STA survives). Only a run that
-                # actually PASSed flips to FAIL — a crash on a SKIP (no baseline,
-                # nothing asserted) stays environmental, not a wedge.
-                if crashed and result.get("status") == "pass":
+                # alone can't see a reboot the STA survives). A crash flips a PASS to
+                # FAIL (a run that already FAILed is red either way).
+                if crashed and result.get("status") == PASS:
                     result["ok"] = False
                     result["status"] = FAIL
                     result["reasons"] = [*result.get("reasons", []), "crash marker on serial"]
