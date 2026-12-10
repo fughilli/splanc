@@ -135,7 +135,8 @@ base is set, main.cpp now asks `lm_fx_clock(now, wall_dt, &time, &dt)`
   as they move `time`;
 - dt is a whole number of Q16.16 ticks (difference of the shared time's tick
   counts), so `dt` and the VM's `dt_fix` mirror are both exact and both telescope:
-  `fixed(dt)` integrators no longer leak per frame;
+  `fixed(dt)` itself no longer leaks per frame (but a `fixed(dt) * fixed(speed)`
+  product still truncates every frame; see the exact phase step below);
 - held at 0 before the epoch (so an epoch set slightly in the future starts every
   player's integration at the same instant); 0 on a step back (an epoch moved later
   by more than a frame: integrators hold instead of rewinding); the wall frame
@@ -154,6 +155,22 @@ scheduled frame (see "Deploys" below); `crossfade_to` still cues its effect runn
 so its state starts when each upload lands (a constant offset of
 `speed × arrival skew`, no longer growing). Both need scheduled changes — the
 section below.
+
+**Exact phase step (D-678).** Even with an exact `dt`, the integrator itself
+rounds: `fract(ph + fixed(dt) * fixed(speed))` truncates each product, and because
+`dt` takes only a handful of tick values the error repeats instead of averaging
+out (4–53 turns/day; rounding to nearest doesn't fix it). `phase_step(ph, speed);`
+keeps the phase as a Q0.32 turn fraction (the visible `ph` plus a hidden low-bits
+state slot) and adds the wrapping product `dt_fix × speed_fix`, which is exact
+modulo one turn. The phase is then `speed × (shared time since the start)` to the
+bit, the same at 24, 30 or 60 fps. It integrates (a slider move changes the rate
+from where the phase is, never jumps it) rather than computing
+`fract(t × speed)`: that form would be restart-consistent but jumps on every speed
+change, needs an exact shared tick count the VM doesn't have (`time` is f32), and
+ignores the step-back / re-align clamps above. The start-together caveat above
+still applies. The preview carries its sub-tick dt remainder, and off a time base
+the firmware now hands update() the local frame period as whole ticks with the
+remainder carried (`local_dt_ticks`), so `dt_fix` telescopes everywhere.
 
 ## Scheduled changes (apply_at)
 
