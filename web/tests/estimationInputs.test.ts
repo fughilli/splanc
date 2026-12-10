@@ -121,7 +121,7 @@ test("the estimator rejects short, foreign and wrong-version containers like the
   magic[3] = 0x32; // "FXB2"
   assert.throws(() => parseFxb(magic), /bad fxb magic/);
   const version = ok.slice();
-  version[4] = 5; // newer than the VM's format 4 (PhaseStep)
+  version[4] = 6; // newer than the VM's format 5 (PhaseSync)
   assert.throws(() => parseFxb(version), /bad fxb version/);
   const v2 = ok.slice();
   v2[4] = 2; // format 2 (newer widget kinds) is format 1's bytecode

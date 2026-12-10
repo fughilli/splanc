@@ -56,6 +56,9 @@ fn make_frame(fi: u32, n: usize) -> Frame {
         led_count: n as u32,
         time_fix: q16(time),
         dt_fix: q16(dt),
+        // D-684: a clock that starts 10 s in (phase_sync seeds on frame 0) and
+        // then runs on by dt_fix (it steps).
+        ticks: (10u32 << 16).wrapping_add(fi.wrapping_mul(q16(dt) as u32)),
         ..Default::default()
     }
 }
@@ -240,11 +243,24 @@ vec3 shade(Led led) {
   return vec3(fract(led.s - ph), float(q), float(r));
 }"#;
 
+/// D-684 phase_sync(): seeded from the clock on the first frame, then stepped.
+const PHASE_SYNC: &str = r#"uniform float speed : -2.0 .. 2.0 = 0.7;
+state float ph;
+state fixed q;
+void update() {
+  phase_sync(ph, speed);
+  phase_sync(q, speed * 3.0);
+}
+vec3 shade(Led led) {
+  return vec3(fract(led.s - ph), float(q), 0.5);
+}"#;
+
 fn corpus() -> Vec<(&'static str, &'static str)> {
     vec![
         ("init_state", INIT_STATE),
         ("init_only", INIT_ONLY),
         ("phase_step", PHASE_STEP),
+        ("phase_sync", PHASE_SYNC),
         (
             "band",
             r#"uniform float speed : 0.0 .. 5.0 = 1.0;
@@ -473,7 +489,12 @@ fn native_matches_vm() {
 /// fallback) and matches the VM frame for frame (`native_matches_vm`).
 #[test]
 fn init_block_lowers() {
-    for (name, src) in [("init_state", INIT_STATE), ("init_only", INIT_ONLY), ("phase_step", PHASE_STEP)] {
+    for (name, src) in [
+        ("init_state", INIT_STATE),
+        ("init_only", INIT_ONLY),
+        ("phase_step", PHASE_STEP),
+        ("phase_sync", PHASE_SYNC),
+    ] {
         let (fxb, uniforms) = compile(src).expect("compiles");
         assert_eq!(differential(name, &fxb, &uniforms), Ok(true), "{name} fell back to the VM");
     }

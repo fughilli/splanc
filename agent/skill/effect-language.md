@@ -104,7 +104,9 @@ vec3 shade(Led led) {
   effect meant to run for days takes even constant-rate motion from a state
   phase: `phase_step(ph, 0.7 * 0.159155);` then `sin(ph * 6.2832)`.
 - Fixtures kept in step by `align_time` follow the same rule: no raw `time`.
-  Use the exact forms in [Fixtures in step](#fixtures-in-step-align_time).
+  Use `phase_sync(ph, speed);` (format 5): `phase_step` that also lands a
+  fixture joining mid-show exactly in step. See
+  [Fixtures in step](#fixtures-in-step-align_time).
 
 `compile_effect` reports this pattern as a `warning:` with the line (`kind:
 "correctness"`); treat it like an error. Perf warnings (`kind: "perf"`, msg
@@ -144,41 +146,42 @@ Fixtures that must animate as one (a chase across several lamps) share a time
 base: `time` counts from the room's shared epoch, and `dt` is the exact step of
 that shared clock (a whole number of 2^-16 s ticks). Raw `time` would stay in
 step but judders after days like anywhere else, so it is not the answer here
-either. Two bounded forms stay in step for months:
+either. Use a state phase, advanced exactly:
 
 ```glsl
-// 1. A phase, rate knob allowed: phase_step adds dt * speed with no rounding
-//    (exact for any speed), so every fixture that started the effect together
-//    holds the same phase bit for bit, whatever its frame rate. (A plain
-//    `fract(ph + dt * speed)` rounds each frame: fixtures at different frame
-//    rates walk apart by tenths of a turn a month.) Needs effect format 4.
 uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second
 state float ph;
-void update() { phase_step(ph, speed); }
-
-// 2. A constant rate that also lands in step when started late (a fixture that
-//    rebooted or got the effect later): a clock wrapped at 128 s, seeded from
-//    `time` once in init() (quantized to the 2^-16 s tick so every later add is
-//    exact). The seed is off by f32 `time`'s rounding: ~8 ms a day into the
-//    show, 0.25 s a month in, and that never grows.
-state float clk;
-void init()   { clk = floor(mod(time, 128.0) * 65536.0) / 65536.0; }
-void update() { clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; } }
-// k whole cycles per 128 s: fract(led.s - clk * (k / 128.0)), e.g. k = 32 for 0.25/s.
+void update() { phase_sync(ph, speed); }
+vec3 shade(Led led) { return hsv2rgb(fract(led.s - ph), 0.9, 1.0); }
 ```
 
-Form 1 only agrees across fixtures that start it on the same frame: switch them
-together with `set_effect` or `crossfade_to` (several players switch on one
-frame), or redeploy to the whole group after one fixture restarts. A
-`deploy_effect` activates on arrival, so phases start apart by the arrival skew.
-For a `fixed` phase use `phase_step(ph, speed);` too (`state fixed ph;`): a
-hand-written `ph = fract(ph + fixed(dt) * fixed(speed));` rounds every frame,
-and since `dt` takes only a few values the error never averages out, so fixtures
-at different frame rates drift apart quickly. On firmware older than effect
-format 4, the fallback for form 1 is a rate rounded to 1/128 turn/s,
-`ph = fract(ph + dt * floor(speed * 128.0) / 128.0);` (exact on the shared `dt`,
-under 2 turns/s). On a mesh, `shared state` hands a rejoining fixture the
-gateway's phase.
+`phase_sync(ph, speed);` adds `dt * speed` with no rounding (exact for any
+speed), and whenever the clock did not simply run on since the last frame (the
+effect's first frame, a fixture that rebooted and just got the room's time base,
+an `align_time` re-align) it sets `ph` to `speed × shared elapsed time` in exact
+integer maths. So every fixture running it holds the same phase bit for bit,
+whatever its frame rate, and a fixture that joins mid-show (a reboot, a late
+power-on, an effect that arrived later) lands exactly in step, an hour or a
+month in. It needs effect format 5 (`protocol.fxb_format` ≥ 5). Limits: the
+seed knows only the speed NOW, so after a knob moved mid-show a late joiner
+lands where a fixture that always ran at the new speed would be (on a mesh,
+`shared state float ph;` hands it the gateway's actual phase instead); and a
+value you write into `ph` yourself (a reset) is overwritten at the next re-seed.
+
+`phase_step(ph, speed);` (format 4) is the same integrator without the re-seed:
+fixtures agree only if they start it on the same frame (switch them together
+with `set_effect` or `crossfade_to`, which switch several players on one frame,
+or redeploy to the group after one restarts; a `deploy_effect` activates on
+arrival, so phases start apart by the arrival skew). Prefer it for a phase you
+reset or seed yourself.
+
+For a `fixed` phase use them too (`state fixed ph;`): a hand-written
+`ph = fract(ph + fixed(dt) * fixed(speed));` rounds every frame, and since `dt`
+takes only a few values the error never averages out, so fixtures at different
+frame rates drift apart quickly. On firmware older than effect format 4, a
+rate rounded to 1/128 turn/s, `ph = fract(ph + dt * floor(speed * 128.0) / 128.0);`,
+is exact on the shared `dt` (under 2 turns/s) but lands in step only if started
+together.
 
 ## Types
 

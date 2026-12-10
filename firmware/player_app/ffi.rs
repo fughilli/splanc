@@ -887,6 +887,9 @@ static mut FX_F_LEDS: u32 = 0;
 // Q16.16 mirrors of time/dt, converted ONCE per frame in lm_fx_update so the
 // per-LED shade sweep copies them (no soft-float per LED) — FUG-122.
 static mut FX_F_TIME_FIX: i32 = 0;
+/// The last frame's effect clock in Q16.16 ticks (`Frame::ticks`, D-684), for
+/// the init() frame at load.
+static mut FX_F_TICKS: u32 = 0;
 static mut FX_F_DT_FIX: i32 = 0;
 /// The whole shade() Frame, built ONCE per frame by lm_fx_update. Building it per
 /// LED (`FxFrame { .., ..Default::default() }`) costs a ROM memset of its ~70-byte
@@ -5085,6 +5088,25 @@ pub unsafe extern "C" fn lm_time_base_put(epoch_ms: i64, set: bool, shift_ms: i6
 /// for update()'s dt ([`lm_fx_clock`]); None off the time base.
 static mut FX_TB_PREV_SINCE: Option<i64> = None;
 
+/// This frame's `Frame::ticks` (D-684), set by [`lm_fx_clock`]: on the time base
+/// [`time_base_ticks`] of `now - epoch`; off it the running (wrapping) sum of the
+/// local dt ticks. Either way its change from one frame to the next is the
+/// frame's `dt_fix` while the clock runs on, which is what `phase_sync()` checks.
+static mut FX_CLOCK_TICKS: u32 = 0;
+
+/// The shared time base's elapsed time `since_ms` (= now - epoch) as whole
+/// Q16.16 ticks, wrapping at 2^32 (every 65536 s, ~18.2 h): the tick count whose
+/// differences are [`time_base_frame`]'s dt, and 0 before the epoch (time is
+/// held at 0 there). `phase_sync()` seeds a phase from it (D-684); the wrap is
+/// invisible to it because a wrapping 32-bit product only depends on its
+/// factors mod 2^32.
+pub fn time_base_ticks(since_ms: i64) -> u32 {
+    if since_ms <= 0 {
+        return 0;
+    }
+    ((since_ms as i128) << 16).div_euclid(1000) as u32
+}
+
 /// Off the time base: the sub-tick remainder of the local frame periods so far, in
 /// 1/1000 of a Q16.16 tick ([`local_dt_ticks`]).
 static mut FX_LOCAL_TICK_REM: u32 = 0;
@@ -5166,6 +5188,7 @@ pub unsafe extern "C" fn lm_fx_clock(now_ms: i64, wall_dt_ms: u32, time_s: *mut 
         if !dt_s.is_null() {
             let (ticks, rem) = local_dt_ticks(wall_dt_ms, FX_LOCAL_TICK_REM);
             FX_LOCAL_TICK_REM = rem;
+            FX_CLOCK_TICKS = FX_CLOCK_TICKS.wrapping_add(ticks);
             *dt_s = ticks as f32 / 65536.0;
         }
         return false;
@@ -5176,6 +5199,7 @@ pub unsafe extern "C" fn lm_fx_clock(now_ms: i64, wall_dt_ms: u32, time_s: *mut 
     let since = now_ms - epoch;
     let (t, dt) = time_base_frame(FX_TB_PREV_SINCE, since, wall_dt_ms);
     FX_TB_PREV_SINCE = Some(since.max(0));
+    FX_CLOCK_TICKS = time_base_ticks(since);
     *time_s = t;
     *dt_s = dt;
     true
@@ -5639,6 +5663,7 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
             frame: FX_F_FRAME,
             led_count: FX_F_LEDS,
             time_fix: FX_F_TIME_FIX,
+            ticks: FX_F_TICKS,
             ..Default::default()
         };
         FX_DEADLINE.store(false, core::sync::atomic::Ordering::Relaxed);
@@ -6080,6 +6105,8 @@ pub unsafe extern "C" fn lm_fx_update(time_s: f32, dt_s: f32, frame: u32, led_co
         // Q16.16 mirrors for LoadCtxFix (computed once per frame, not per LED).
         time_fix: q16_16(time_s),
         dt_fix: q16_16(dt_s),
+        // D-684: the effect clock's tick count (lm_fx_clock).
+        ticks: FX_CLOCK_TICKS,
         room_posed: FX_ROOM_POSED,
         room_min: FX_ROOM_MIN,
         room_max: FX_ROOM_MAX,
@@ -6104,6 +6131,7 @@ pub unsafe extern "C" fn lm_fx_update(time_s: f32, dt_s: f32, frame: u32, led_co
     // an all-float shader pays nothing at all (FUG-122).
     FX_F_TIME_FIX = q16_16(time_s);
     FX_F_DT_FIX = q16_16(dt_s);
+    FX_F_TICKS = FX_CLOCK_TICKS;
     (*addr_of_mut!(FX_SHADE_FRAME)).set(f);
     // Refresh the per-LED topology cache if a map/topology upload invalidated it,
     // so the coming shade() sweep sees current led.seg / led.s / led.branch.

@@ -518,6 +518,21 @@ rust_test(
     ],
 )
 
+# D-684 phase_sync() through the C ABI render loop: a fixture that boots an
+# hour into the show lights what the early one does. Own binary (FFI globals).
+rust_test(
+    name = "phase_sync_ffi_test",
+    srcs = ["tests/phase_sync_ffi.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Video present-at scheduling (SetTexture.seq/present_at_ms -> TextureAck, the
 # jitter buffer + lm_tex_present). Own binary: fresh process-global FFI state.
 rust_test(

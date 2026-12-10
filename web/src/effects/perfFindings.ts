@@ -187,6 +187,7 @@ function effect(o: DecodedOp, p: Prog): [number, number] {
     case "StoreStateIdxW":
       return [a(4) + 1, 0];
     case "PhaseStep": // pops speed + dt, writes state
+    case "PhaseSync": // likewise (D-684)
       return [2, 0];
     case "TeeLocal":
       return [a(1), a(1)];
