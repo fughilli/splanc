@@ -188,6 +188,7 @@ py_library(
         "mesh_effect_core.py",
         "mesh_gateway_core.py",
         "mesh_join_admin_core.py",
+        "mesh_lone_gateway_core.py",
         "mesh_range_core.py",
         "mesh_smoke_core.py",
         "mesh_spike_core.py",
@@ -2279,6 +2280,70 @@ py_binary(
     },
     imports = ["."],
     main = "hitl_mesh_effect.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+genrule(
+    name = "mesh_lone_fxbs",
+    srcs = [
+        "ab_demo/loneBlue.fx",
+        "ab_demo/loneGreen.fx",
+        "ab_demo/loneRed.fx",
+    ],
+    outs = [
+        "loneBlue.fxb",
+        "loneGreen.fxb",
+        "loneRed.fxb",
+    ],
+    cmd = "$(execpath //fx_compiler:fx_compile) $(location ab_demo/loneBlue.fx) $(location loneBlue.fxb) && " +
+          "$(execpath //fx_compiler:fx_compile) $(location ab_demo/loneGreen.fx) $(location loneGreen.fxb) && " +
+          "$(execpath //fx_compiler:fx_compile) $(location ab_demo/loneRed.fx) $(location loneRed.fxb)",
+    tools = ["//fx_compiler:fx_compile"],
+)
+
+# #708 / desk D-634: a lamp alone in its mesh plays effects. Two C6s the rig's logic
+# analyzer taps (hitl-rig-2: c6-003f08, c6-fa0324) form a mesh; b is parked in the ROM
+# bootloader (radio off, as if unplugged); a fresh client on a sends effects, a slider and
+# brightness through mesh_send only (whole-mesh control, as the app): no refusal, and each
+# change read off a's LED wire. b comes back: it catches up (its wire), and the next change
+# reaches both. Pure logic: mesh_lone_gateway_core. Needs those two units: manual.
+py_binary(
+    name = "mesh_lone_gateway",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_lone_gateway.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        ":mesh_gateway_fxbs",
+        ":mesh_lone_fxbs",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_BLUE_RUNFILE": "_main/pi/hitl/harness/loneBlue.fxb",
+        "MESH_FXB_GREEN_RUNFILE": "_main/pi/hitl/harness/loneGreen.fxb",
+        "MESH_FXB_RED_RUNFILE": "_main/pi/hitl/harness/loneRed.fxb",
+        "MESH_FXB_TINT_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+    },
+    imports = ["."],
+    main = "hitl_mesh_lone_gateway.py",
     tags = ["manual"],
     deps = [
         ":harness",
