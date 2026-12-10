@@ -2292,7 +2292,17 @@ unsafe fn sched_intercept(frame: &[u8], now_ms: i64, out: *mut u8, out_cap: usiz
         CArm::SetBrightness(m) => m.apply_at_ms(),
         _ => return None,
     };
-    let due = apply_due(at, player().time_base_ms(), now_ms)?;
+    let Some(due) = apply_due(at, player().time_base_ms(), now_ms) else {
+        // A glide on arrival ("xf_ramp"): started here, from this frame on (the session
+        // core only cuts).
+        if let Some(CArm::SetCrossfade(m)) = client_arm(frame) {
+            if m.duration_ms() > 0 {
+                sched_ffi::start_xf_ramp(m.position(), m.mode(), m.duration_ms(), m.curve(), now_ms);
+                return Some(encode_reply(&player().welcome_reply(), out, out_cap));
+            }
+        }
+        return None;
+    };
     let reply = match client_arm(frame)? {
         CArm::SetUniforms(_) => {
             note_set_uniforms(frame);
@@ -2319,6 +2329,10 @@ unsafe fn sched_apply_frame(frame: &[u8]) -> u32 {
     match client_arm(frame) {
         Some(CArm::SetUniforms(_)) => apply_set_uniforms(frame),
         Some(CArm::SetEffect(m)) => apply_set_effect(m.effect_id(), deck_index(m.deck())),
+        // A glide ("xf_ramp") starts on its frame, every fixture given it on the same one.
+        Some(CArm::SetCrossfade(m)) if m.duration_ms() > 0 => {
+            sched_ffi::start_xf_ramp(m.position(), m.mode(), m.duration_ms(), m.curve(), sched_ffi::frame_ms());
+        }
         Some(CArm::SetCrossfade(m)) => {
             note_xf_toward(m.position());
             player().set_crossfade(m.position(), m.mode());
@@ -2341,14 +2355,26 @@ unsafe fn sched_apply_frame(frame: &[u8]) -> u32 {
 pub unsafe extern "C" fn lm_sched_apply(now_ms: i64) -> u32 {
     sched_ffi::set_frame_ms(now_ms);
     // The schedule's brightness ramp / timed crossfade (a few float ops while one runs).
-    let mut bits = staged_due(now_ms) | sched_ffi::ramps_frame(now_ms);
+    let staged = staged_due(now_ms);
+    let mut bits = staged | sched_ffi::ramps_frame(now_ms);
+    // A staged effect load due on this frame: what is scheduled for its time or later
+    // applies after it (lm_fx_staged_apply), on this frame, so the incoming effect's start
+    // values (set_uniforms{effect_id}, "fx_values_for") land on it, not on the outgoing one.
+    let upto = match *addr_of!(STAGED) {
+        Some(s) if staged != 0 && now_ms - s.due < STAGED_DEFER_MS => s.due - 1,
+        _ => now_ms,
+    };
     let q = &mut *addr_of_mut!(SCHED);
-    if q.next_due().map_or(true, |d| d > now_ms) {
+    if q.next_due().map_or(true, |d| d > upto) {
         return bits;
     }
-    q.pop_due(now_ms, |f| bits |= sched_apply_frame(f));
+    q.pop_due(upto, |f| bits |= sched_apply_frame(f));
     bits
 }
+
+/// How long changes due with a staged load wait for it (lm_fx_staged_apply runs on the
+/// same frame; a build that never calls it doesn't hold them past this).
+const STAGED_DEFER_MS: i64 = 1000;
 
 // -- a staged effect load (mesh M6, docs/design/mesh-m6.md) ------------------
 // A shared effect (a whole submit_effect frame, up to the effect buffer's 4 KiB of
@@ -2403,7 +2429,10 @@ pub unsafe extern "C" fn lm_fx_staged_apply() -> u32 {
         _ => 0,
     };
     STAGED_DONE = Some((s.frame, s.len, if ok { 1 } else { 2 }, d));
-    SCHED_APPLIED | SCHED_LOADED
+    // What lm_sched_apply held back for this load: its start values, after it.
+    let mut bits = SCHED_APPLIED | SCHED_LOADED;
+    (*addr_of_mut!(SCHED)).pop_due(sched_ffi::frame_ms(), |f| bits |= sched_apply_frame(f));
+    bits
 }
 
 /// Stage `frame` (a submit_effect, `len` bytes, kept valid by the caller until it is
@@ -3230,6 +3259,12 @@ macro_rules! features {
         // Wall-clock schedules (docs/design/schedule.md): set / delete / get_schedule ->
         // schedule_state, sunrise / sunset from set_clock_config's location.
         "schedule",
+        // set_crossfade{duration_ms, curve}: a glide the device advances every frame
+        // (sched_ffi::start_xf_ramp), on the shared time base with apply_at_ms.
+        "xf_ramp",
+        // set_uniforms{effect_id}: values for that effect only; a scheduled one due with
+        // a staged load (a mesh share's timed switch) lands right after it.
+        "fx_values_for",
         $($extra),*
     ] };
 }
@@ -3867,6 +3902,12 @@ unsafe fn note_set_uniforms(frame: &[u8]) {
 unsafe fn apply_set_uniforms(frame: &[u8]) {
     if let Some(CArm::SetUniforms(m)) = client_arm(frame) {
         let d = deck_index(m.deck());
+        // For one effect only ("fx_values_for"): never onto another (a late member's
+        // outgoing effect, before the incoming one loaded).
+        let only = m.effect_id();
+        if !only.is_empty() && !deck(d).is_some_and(|p| (*p).id.get(..(*p).id_len) == Some(only.as_bytes())) {
+            return;
+        }
         if let Some(p) = deck(d) {
             (*p).morph.cancel();
         }

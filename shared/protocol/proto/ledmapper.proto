@@ -607,6 +607,12 @@ message SetUniforms {
   // or more than 10 s ahead) applies on arrival. Unset: on arrival, as before.
   // The reply is sent on arrival (the state before the change).
   optional uint32 apply_at_ms = 5;
+  // For this effect only (firmware feature "fx_values_for"): applied when `deck` holds
+  // the effect loaded under this id, dropped otherwise (never onto another effect). A
+  // scheduled one due on the frame a staged effect load lands (a mesh share's timed
+  // switch) applies right after that load, on the same frame: the incoming effect's
+  // start values. Empty: whatever the deck holds (as before). Older firmware ignores it.
+  string effect_id = 6;
 }
 
 // Ask for the device's TLS identity state (docs/design/per-device-cert.md). Works over
@@ -1050,6 +1056,15 @@ message SetCrossfade {
   uint32 seq = 3;
   // Scheduled apply time: as SetUniforms.apply_at_ms.
   optional uint32 apply_at_ms = 4;
+  // A glide (firmware feature "xf_ramp"): from the crossfade's position when this
+  // applies (at apply_at_ms, or on arrival) to `position` over this long, advanced by
+  // the device on every frame, so fixtures given the same apply_at_ms show the same
+  // mix on every frame of it. 0 = at once (as before). A later set_crossfade or a live
+  // fader move ends it where it is. At most 600000. Older firmware ignores it (a cut).
+  uint32 duration_ms = 5;
+  // The glide's curve: 0 = linear, 1 = ease (smoothstep), 2 = ease in (t^2),
+  // 3 = ease out (1 - (1 - t)^2).
+  uint32 curve = 6;
 }
 
 // -- Uniform keypoints (docs/design/uniform-keypoints.md) --------------------
