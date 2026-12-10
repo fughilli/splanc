@@ -189,10 +189,19 @@ class App:
         self.console.write(f"{time.strftime('%H:%M:%S')} {s}\n")
         self.console.flush()
 
+    # The desktop details panel (a card's details on desktop). The app re-hosts it
+    # as a bottom sheet below 600 px and back, so a viewport flip keeps it open.
+    _PANEL_OPEN_JS = (
+        "() => !!document.querySelector('.desktop-details-selection > .desktop-detail-panel')"
+    )
+
     def shot(self, name: str) -> None:
-        """`NN-name-{desktop,phone}.png`, each checked by the layout guard."""
+        """`NN-name-{desktop,phone}.png`, each checked by the layout guard. The
+        viewport flip must leave an open details panel open, so the journey's
+        next click still finds its target."""
         self.n += 1
         base = f"{self.n:02d}-{name}"
+        panel_before = self.page.evaluate(self._PANEL_OPEN_JS)
         for vname, vp in (("desktop", DESKTOP), ("phone", PHONE)):
             self.page.set_viewport_size(vp)
             self.page.wait_for_timeout(500)
@@ -201,6 +210,11 @@ class App:
                     "() => { document.querySelectorAll('[data-e2e-top]').forEach(e =>"
                     " e.removeAttribute('data-e2e-top'));"
                     " const c = document.querySelectorAll('.k-confirm, .k-sheet');"
+                    # On desktop a card's details sit in the details column, not a sheet.
+                    " const p = document.querySelector("
+                    "'.desktop-details-selection > .desktop-detail-panel');"
+                    " if (!c.length && p) { p.setAttribute('data-e2e-top', '1');"
+                    " return '[data-e2e-top]'; }"
                     # The effect editor is checked per region, as its layout-guard scenarios
                     # do (tools/ui_layout/editor_scenarios.py): its dense docks sit on their
                     # panes' content by design; the strips and the toolbar are what can cram.
@@ -218,6 +232,11 @@ class App:
             self.lg.shoot(self.page, self.shots / f"{base}-{vname}.png", vp)
         self.page.set_viewport_size(DESKTOP)
         self.page.wait_for_timeout(300)
+        if panel_before and not self.page.evaluate(self._PANEL_OPEN_JS):
+            # Fail here, naming the cause, rather than as a later click timeout.
+            raise RuntimeError(
+                f"shot {base}: the desktop/phone viewport flip closed the open details panel"
+            )
         _log(f"shot {base}")
 
     def click(self, sel: str, timeout: float = 10_000) -> None:

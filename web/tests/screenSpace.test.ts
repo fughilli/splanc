@@ -791,6 +791,106 @@ test("desktop selections replace the previous panel and close on navigation", ()
   }
 });
 
+test("an open details panel survives crossing the wide breakpoint both ways", () => {
+  let wide = true;
+  dom.window.mediaMatcher = (query) => wide && query === WIDE_NAV_QUERY;
+  const shell = new Shell();
+  const root = asFake(shell.root);
+  shell.setChrome({ title: "Devices", view: "tab", activeTab: "device", search: document.createElement("input") });
+  document.body.append(shell.root);
+  const closed: string[] = [];
+  try {
+    const details = Sheet("Lamp", { desktop: "details", onClose: () => closed.push("lamp") });
+    const rename = document.createElement("input");
+    rename.value = "Desk lam";
+    details.body.append(rename);
+    rename.focus();
+    const panel = root.querySelector(".desktop-details-selection .desktop-detail-panel")!;
+    assert.ok(panel);
+
+    // Fold / narrow the window: the same panel becomes a bottom sheet in place.
+    wide = false;
+    dom.mediaChanged();
+    assert.deepEqual(closed, [], "not discarded");
+    assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 0);
+    const layer = document.querySelector(".k-sheet-layer")!;
+    assert.equal(asFake(layer).querySelector(".k-sheet"), panel, "same element, state intact");
+    assert.ok(panel.classList.contains("k-sheet--in"), "shown without sliding in again");
+    assert.equal(panel.getAttribute("aria-modal"), "true");
+    assert.equal(asFake(rename).value, "Desk lam");
+    assert.equal(document.activeElement, rename, "focus stays in the rename field");
+
+    // Unfold again: back in the details column.
+    wide = true;
+    dom.mediaChanged();
+    assert.equal(document.querySelector(".k-sheet-layer"), null);
+    assert.equal(root.querySelector(".desktop-details-selection .desktop-detail-panel"), panel);
+    assert.equal(panel.hasAttribute("aria-modal"), false);
+    assert.equal(document.activeElement, rename);
+    assert.deepEqual(closed, []);
+
+    // Escape still closes it exactly once, in whichever form it is.
+    fire(panel, "keydown", { key: "Escape" });
+    assert.deepEqual(closed, ["lamp"]);
+    assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 0);
+    wide = false;
+    dom.mediaChanged();
+    assert.equal(document.querySelector(".k-sheet-layer"), null, "a closed panel never comes back");
+  } finally {
+    shell.root.remove();
+    document.querySelectorAll(".k-sheet-layer").forEach((l) => l.remove());
+    viewport(1280);
+    dom.mediaChanged();
+  }
+});
+
+test("a details sheet opened on a phone moves into the column when the window widens", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let wide = false;
+  dom.window.mediaMatcher = (query) => wide && query === WIDE_NAV_QUERY;
+  const shell = new Shell();
+  const root = asFake(shell.root);
+  shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps", search: document.createElement("input") });
+  document.body.append(shell.root);
+  let kitchen: ReturnType<typeof Sheet> | undefined;
+  try {
+    const details = Sheet("Kitchen map", { desktop: "details" });
+    const sheet = document.querySelector(".k-sheet-layer .k-sheet")!;
+    wide = true;
+    dom.mediaChanged();
+    assert.equal(root.querySelector(".desktop-details-selection .desktop-detail-panel"), sheet);
+    assert.equal(document.querySelector(".k-sheet-layer"), null);
+    details.close();
+    assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 0);
+
+    // A stacked flow stays modal: a details sheet under another sheet keeps its layer.
+    wide = false;
+    dom.mediaChanged();
+    kitchen = Sheet("Kitchen map", { desktop: "details" });
+    const rename = Sheet("Rename");
+    wide = true;
+    dom.mediaChanged();
+    assert.equal(document.querySelectorAll(".k-sheet-layer").length, 2);
+    assert.equal(textOf([...document.querySelectorAll(".k-sheet-layer")].at(-1)!.querySelector("h2")!), "Rename",
+      "a new sheet opens on top");
+    assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 0);
+    // Once the stacked sheet is gone, the details return to the column.
+    rename.close();
+    mock.timers.tick(320);
+    assert.equal(document.querySelectorAll(".k-sheet-layer").length, 0);
+    assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 1);
+  } finally {
+    // Close what is still open: an open sheet keeps following the layout.
+    kitchen?.close();
+    mock.timers.tick(320);
+    mock.timers.reset();
+    shell.root.remove();
+    document.querySelectorAll(".k-sheet-layer").forEach((l) => l.remove());
+    viewport(1280);
+    dom.mediaChanged();
+  }
+});
+
 test("Escape returns focus to a library card rebuilt behind a sheet", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   const shell = new Shell();

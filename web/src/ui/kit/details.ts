@@ -27,8 +27,20 @@ export function sheetFocusTarget(): () => HTMLElement | null {
   };
 }
 
-export function mountDetails(host: HTMLElement, panel: HTMLElement, onClose?: () => void): () => void {
-  const focusTarget = sheetFocusTarget();
+export interface DetailsMount {
+  /** Close the panel (runs onClose, returns focus to the opener). */
+  close: () => void;
+  /** Take the panel out of the column without closing it (the caller re-hosts
+   * it, e.g. as a bottom sheet after the layout turned narrow). */
+  detach: () => void;
+}
+
+export function mountDetails(
+  host: HTMLElement,
+  panel: HTMLElement,
+  onClose?: () => void,
+  focusTarget: () => HTMLElement | null = sheetFocusTarget(),
+): DetailsMount {
   clearDetails(host);
   function close(restoreFocus: boolean): void {
     if (selections.get(host) !== close) return;
@@ -40,6 +52,7 @@ export function mountDetails(host: HTMLElement, panel: HTMLElement, onClose?: ()
   }
   selections.set(host, close);
   panel.addEventListener("keydown", (event) => {
+    if (selections.get(host) !== close) return; // detached or replaced
     if (event.key !== "Escape" || event.defaultPrevented || isImeComposing(event)) return;
     event.preventDefault();
     close(true);
@@ -47,5 +60,12 @@ export function mountDetails(host: HTMLElement, panel: HTMLElement, onClose?: ()
   host.replaceChildren(panel);
   if (host.parentElement) host.parentElement.scrollTop = 0;
   panel.focus({ preventScroll: true });
-  return () => close(true);
+  return {
+    close: () => close(true),
+    detach: () => {
+      if (selections.get(host) !== close) return;
+      selections.delete(host);
+      panel.remove();
+    },
+  };
 }
