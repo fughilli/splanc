@@ -318,7 +318,8 @@ pub struct Compiled {
     /// Non-fatal warnings, each `msg` prefixed "warning: ". Two kinds, told
     /// apart by the message prefix (see [`PERF_WARNING_PREFIX`]):
     /// - correctness lints (`lint.rs`), e.g. a rate uniform multiplying `time`
-    ///   inside a phase — fix these;
+    ///   inside a phase, or a `state` update() grows without bound (it stalls
+    ///   after days of uptime) — fix these;
     /// - perf warnings ("warning: perf: ..."): places where the source asks for
     ///   soft-float the author almost certainly didn't mean (a float literal
     ///   promoting fixed maths, `pow(x, 2.0)`, ...). Per-LED code only (shade()
@@ -4462,6 +4463,8 @@ impl Compiler {
             b.push(self.shared_state.len() as u8);
         }
         let mut warnings = self.lint.warnings;
+        // Unbounded `state` accumulators (lint.rs): a token pass over the source.
+        warnings.extend(lint::unbounded_state(&self.lx_toks));
         warnings.extend(self.perf_warnings);
         Compiled {
             fxb: b,

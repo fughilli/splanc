@@ -21,8 +21,24 @@ whole cycles after a few minutes of uptime). Keep a `state` phase per rate and
 advance it in `update()`: `ph = fract(ph + dt * speed);`, then use `ph` in
 `shade()`. Details and the oscillator / scroll / fixed-point forms:
 `effect-language.md` § Rate controls. `compile_effect` warns when it sees the
-pattern; fix the warning like an error. Plain `time` (`fract(led.s - time)`,
-`sin(time * 0.7)`) is fine when no knob scales it.
+pattern; fix the warning like an error. A literal rate on `time`
+(`sin(time * 0.7)`) can't jump, but see the next rule.
+
+## Authoring rule: effects run indefinitely — keep every `state` bounded
+
+Effects run for days and months. A `state` that `update()` only ever grows
+(`ga = ga + gimbal * dt;`) stalls: once it is large, `dt * rate` falls below
+float precision and the effect freezes (after ~10 days at 0.15/s, or at once
+after one long frame); a `fixed` one wraps and jumps. Wrap every advanced value:
+`ga = fract(ga + gimbal * dt);` (used through `sin(ga * 6.2832)`/`fract`, the
+wrap is invisible), `mod(ox + dt * speed, 8.0)` for a noise offset, or carry the
+whole cycles into a bounded offset when they matter. Raw `time` loses precision
+the same way (1/32 s after ~3 days), so long-running motion comes from wrapped
+phases too, on fixtures kept in step by `align_time` as well: there use a phase
+with its rate rounded to 1/128 turn/s (`ph = fract(ph + dt * floor(speed * 128.0) / 128.0);`,
+exact on the shared `dt`) or a wrapped clock seeded from `time` in init().
+`compile_effect` warns on unbounded accumulators. Details: `effect-language.md`
+§ Run indefinitely and § Fixtures in step.
 
 ## Which players
 
