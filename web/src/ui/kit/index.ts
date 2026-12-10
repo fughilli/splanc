@@ -7,7 +7,7 @@
 
 import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
-import { isImeComposing, wantsKeyboard } from "./keyboard";
+import { escapeBelongsToControl, isImeComposing, wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
 
 export { icon, installIconSprite, type IconName } from "./icons";
@@ -396,6 +396,8 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
   sheet.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || isImeComposing(event)) return;
     if (event.key === "Escape") {
+      // A control that uses Escape itself gets it instead of the sheet.
+      if (escapeBelongsToControl(event.target, sheet)) return;
       event.preventDefault();
       close();
       return;
@@ -761,8 +763,11 @@ export function HelpTip(opts: {
   function onDocPointer(ev: Event): void {
     if (!el.contains(ev.target as Node)) dismiss();
   }
+  // Capture phase + preventDefault: the Escape closes only this tip, not a
+  // sheet the tip sits in (Sheet ignores a defaultPrevented Escape).
   function onKey(ev: KeyboardEvent): void {
     if (ev.key === "Escape") {
+      ev.preventDefault();
       dismiss();
       btn.focus();
     }
@@ -776,7 +781,7 @@ export function HelpTip(opts: {
     // count as an outside press and close it again.
     setTimeout(() => {
       document.addEventListener("pointerdown", onDocPointer, true);
-      document.addEventListener("keydown", onKey);
+      document.addEventListener("keydown", onKey, true);
     }, 0);
   }
   function close(): void {
@@ -785,7 +790,7 @@ export function HelpTip(opts: {
     btn.setAttribute("aria-expanded", "false");
     el.classList.remove("k-helptip--open");
     document.removeEventListener("pointerdown", onDocPointer, true);
-    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("keydown", onKey, true);
   }
   // User-initiated close (vs. the programmatic `close()` used for teardown / the
   // action button): collapse, then notify so a first-run hint can be recorded.
