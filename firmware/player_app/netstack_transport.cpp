@@ -2093,7 +2093,10 @@ static bool ws_pump() {
       uint8_t *payload = g_s->ws_rx + h.header_len;
       if (h.masked) ws_unmask(payload, h.payload_len, h.mask, 0);
       if (h.opcode == WS_OP_BINARY || h.opcode == WS_OP_CONT) {
-        g_s->takeover.on_client_message(millis());  // client activity (takeover idle clock)
+        // Client activity for the takeover idle clock, except a keepalive (a time_sync_ping
+        // heartbeat): a holder that only pings is idle and hands over (session_takeover.h).
+        if (h.opcode == WS_OP_CONT || lm_takeover::counts_as_activity(payload, (size_t)h.payload_len))
+          g_s->takeover.on_client_message(millis());
         g_push = g_s;  // the app's pushes go to the client that spoke last
         // Hand the message to the SHARED app dispatch (main.cpp): upload-chunk streaming +
         // lm_player_handle + persistence + device-side polling, identical to the vendor ws/wss
