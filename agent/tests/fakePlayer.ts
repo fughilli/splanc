@@ -411,6 +411,28 @@ export class FakePlayer {
     return out;
   }
 
+  /** A held upload ("fx_hold", D-680) waiting for the set_effect that names it. */
+  held: { effectId: string; fxb: Uint8Array; activate: boolean; deck: number } | null = null;
+  /** Held loads started by their set_effect: the effect and the set_effect's applyAtMs. */
+  readonly heldStarts: { effectId: string; applyAtMs?: number }[] = [];
+
+  /** submit_effect: loaded, or held for its set_effect ("fx_hold"; firmware without it
+   * loads it on arrival, as the real one does). */
+  private submitOrHold(m: Msg): Msg {
+    if (m["hold"] === true && this.features.includes("fx_hold")) {
+      if (this.nextUploadError) {
+        const e = this.nextUploadError;
+        this.nextUploadError = null;
+        return { type: "error", ...e };
+      }
+      const raw = m["fxb"] as string | Uint8Array;
+      const fxb = typeof raw === "string" ? new Uint8Array(Buffer.from(raw, "base64")) : new Uint8Array(raw);
+      this.held = { effectId: m["effectId"] as string, fxb, activate: m["activate"] as boolean, deck: (m["deck"] as number) ?? 0 };
+      return { type: "result_ready", mapId: m["effectId"] };
+    }
+    return this.applyEffect(m["effectId"] as string, m["fxb"] as Uint8Array, m["activate"] as boolean, (m["deck"] as number) ?? 0);
+  }
+
   private applyEffect(effectId: string, fxbB64: string | Uint8Array, activate: boolean, deck = 0): Msg {
     if (this.nextUploadError) {
       const e = this.nextUploadError;
@@ -563,7 +585,13 @@ export class FakePlayer {
       case "set_effect": {
         const d = (m["deck"] as number) ?? 0;
         const id = m["effectId"] as string;
-        if (!id || id === "off") {
+        const h = this.held;
+        if (h && h.effectId === id && h.deck === d) {
+          // The start of the held load: loaded now (on its frame on the real device).
+          this.held = null;
+          this.heldStarts.push({ effectId: id, ...(typeof m["applyAtMs"] === "number" ? { applyAtMs: m["applyAtMs"] as number } : {}) });
+          this.applyEffect(h.effectId, h.fxb, h.activate, h.deck);
+        } else if (!id || id === "off") {
           if (d === 1 && this.deckB && this.deckActive[1]) this.deckActive[1] = false;
           else if (d === 1) this.deckB = null;
           else {
@@ -636,10 +664,7 @@ export class FakePlayer {
           this.storedEffects.set(m["effectId"] as string, String(m["name"] ?? ""));
           return this.reply(ws, { type: "result_ready", mapId: m["effectId"] });
         }
-        return this.reply(
-          ws,
-          this.applyEffect(m["effectId"] as string, m["fxb"] as Uint8Array, m["activate"] as boolean, (m["deck"] as number) ?? 0),
-        );
+        return this.reply(ws, this.submitOrHold(m));
       case "upload_chunk": {
         const id = m["uploadId"] as number;
         const parts = this.uploads.get(id) ?? [];
@@ -655,10 +680,7 @@ export class FakePlayer {
           this.storedEffects.set(inner["effectId"] as string, String(inner["name"] ?? ""));
           return this.reply(ws, { type: "result_ready", mapId: inner["effectId"] });
         }
-        return this.reply(
-          ws,
-          this.applyEffect(inner["effectId"] as string, inner["fxb"] as Uint8Array, inner["activate"] as boolean, (inner["deck"] as number) ?? 0),
-        );
+        return this.reply(ws, this.submitOrHold(inner));
       }
       case "set_perf":
       case "get_perf_report":

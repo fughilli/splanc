@@ -248,6 +248,26 @@ effect on one frame everywhere instead of as each upload lands:
    arrival, and the result says why: firmware without two decks, an effect that
    streams textures (deck B drops `set_texture`), or no room next to the running
    effect in the shared buffer arena.
+
+   **Held for deck A (D-680, firmware `fx_hold`).** A player that advertises it gets
+   `submit_effect{hold}` instead: it checks the effect as a load would and keeps the
+   frame, and nothing changes. A `set_effect` naming it (same id and deck) is its
+   start: the render task loads it onto deck A on the frame of its `apply_at_ms`
+   (as a mesh share's staged load, `lm_fx_staged_apply`), running and persisted,
+   the JIT compiling it, and its state starting at the switch on every player. The
+   running effect plays until that frame. Its start values go just before, as
+   `set_uniforms{effect_id, apply_at_ms}` for the same instant (`fx_values_for`):
+   they land right after the load, on the same frame. With deck B showing, the
+   crossfade cut back to A rides the same instant (applied after the load). There is
+   no deck-B run and no settle, and the arena needn't hold two effects. Without a time
+   (hub-timed), the player loads it as it takes the `set_effect`, before answering,
+   and the values follow as after any upload. A player that can't hold it (`busy`: a
+   mesh share is staged; `no_memory`) takes the idle deck as before. One that never
+   gets its start drops the held copy after 30 s. Firmware without `fx_hold` keeps the
+   deck path below. On the C6, the held copy (the frame plus the 7 KB stack the load
+   runs on: a load is deeper than the render task's stack, and a lamp outside a mesh
+   has no tick stack) is heap only while held, freed once loopTask has persisted the
+   load (`main.cpp` `dispatch_hold` / `poll_held_load`).
 2. **One instant.** The loaded players share one room epoch (re-using the one they
    have; aligned only when they don't share one). The start is
    `now + deployLeadMs(...)` ahead: twice the slowest player's measured round trip
@@ -337,10 +357,11 @@ straight back to it.
   after it started). They now keep the room epoch, so nothing jumps, and `time`
   keeps growing across deploys (see the float32 note below); `align_time` resets it.
 - **A stateful effect deployed to several players runs on deck B** (no JIT) until the
-  next deploy. Firmware that could stage a deck-A load for a scheduled frame from a
-  direct upload (the mesh M6 path, `lm_fx_stage`, already does this for shared
-  effects) would let every deploy land on deck A. Meshes behind a `mesh_cue`
-  gateway already land on deck A (above).
+  next deploy, on firmware without `fx_hold`. With it (D-680) every deploy lands on
+  deck A, as meshes behind a `mesh_cue` gateway do (above).
+- **Texture effects still start on arrival.** A held deck-A load could take them, but
+  the fallback to the idle deck (`busy`) can't (deck B drops `set_texture`), so they
+  keep the plain path.
 - **Mesh members run their gateway's build.** The bridge compiles once per mesh,
   for the gateway; the estimate is the gateway's. The glide and start values are
   used only when every targeted member reports the gateway's own firmware build; a

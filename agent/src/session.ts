@@ -252,6 +252,9 @@ export interface DeployCue {
   parked: boolean;
   /** The deck that was showing (null: nothing was running). */
   from: Deck | null;
+  /** Held for deck A (firmware "fx_hold", D-680): nothing is loaded until the start,
+   * which loads it there on its frame: no deck-B run, no settle afterwards. */
+  held: boolean;
   bytecodeBytes: number;
   uniformNames: string[];
   /** The round trip of this player's last small request (ms): how far ahead its start
@@ -1729,26 +1732,41 @@ export class DeviceSession {
 
   /** `deck` default: the live deck. Deck B is never persisted (commit ignored). */
   /** A set_uniforms message (no live-channel seq: the device answers with playback_state). */
-  private uniformsMessage(values: UniformValueFlat[], commit: boolean, deck: Deck, applyAtMs?: number): Record<string, unknown> {
+  private uniformsMessage(
+    values: UniformValueFlat[],
+    commit: boolean,
+    deck: Deck,
+    applyAtMs?: number,
+    effectId?: string,
+  ): Record<string, unknown> {
     const msg: Record<string, unknown> = { type: "set_uniforms", values };
     if (this.has("uniform_commit") && COMMIT_IN_PROTO) msg["commit"] = commit;
     if (deck !== 0) msg["deck"] = deck;
     Object.assign(msg, applyAt(applyAtMs));
+    // For that effect only ("fx_values_for"): a deck holding another drops them.
+    if (effectId) msg["effectId"] = effectId;
     return msg;
   }
 
-  private sendUniforms(values: UniformValueFlat[], commit: boolean, deck: Deck = this.liveDeck(), applyAtMs?: number): void {
+  private sendUniforms(
+    values: UniformValueFlat[],
+    commit: boolean,
+    deck: Deck = this.liveDeck(),
+    applyAtMs?: number,
+    effectId?: string,
+  ): void {
     // `commit` is a newer SetUniforms field (device-side spec work). Only send it
     // when the firmware says it understands it; older firmware commits on its
     // own coalesced schedule, so a ramp's final set still persists there.
     // Both halves must agree: the firmware advertises it AND this bundle's proto
     // has the field (fromJson would reject an unknown one). TODO(uniform_commit):
     // true once the device PR's proto change is regenerated into web/src/gen.
-    const msg = this.uniformsMessage(values, commit, deck, applyAtMs);
+    const msg = this.uniformsMessage(values, commit, deck, applyAtMs, effectId);
     const ok = (this.client as unknown as { send(m: unknown): boolean }).send(msg);
     if (!ok) throw new ToolError("the player connection is down");
     this.client.live.noteValues(values, deck);
-    this.noteSent(values, deck);
+    // Values for an effect not loaded yet (a held start) are noted once it is current.
+    if (!effectId || this.current?.effectId === effectId) this.noteSent(values, deck);
   }
 
   /** The firmware VM starts every uniform at 0 (it ignores the manifest's
@@ -1913,14 +1931,34 @@ export class DeviceSession {
     // A half-way crossfade left by the app: settle on the showing side first (as a
     // crossfade_to cue does), so the idle deck really is unseen.
     if (from !== null && Math.abs(this.crossfadePosition() - fromPos) > 1e-3) await this.snapCrossfade(fromPos);
-    const deck: Deck = from === 1 ? 0 : 1;
-    const parked = deck === 1;
     const outgoing =
       from === null
         ? null
         : this.current?.deck === from && this.current.effectId === st.decks[from]!.effect_id
           ? this.current
           : await this.deviceHeld(from);
+    const common = {
+      effectId,
+      from,
+      bytecodeBytes: compiled.bytecodeBytes,
+      uniformNames: compiled.uniforms.map((u) => u.name),
+      rttMs: Math.max(rtt, this.clock?.rttMs ?? 0),
+      outgoing,
+    };
+    // Held for deck A (D-680): the start loads it there on its frame, the running effect
+    // playing until then. A player that can't hold it now (a mesh share staged, no heap)
+    // takes the idle deck as before.
+    if (this.has("fx_hold")) {
+      try {
+        await this.run(() => this.client.submitEffect(effectId, compiled.fxb, true, 0, true));
+        const incoming: Deployed = { effectId, fxb: compiled.fxb, deck: 0, source, uniforms: compiled.uniforms, values: new Map() };
+        return { ...common, deck: 0, parked: false, held: true, incoming };
+      } catch (e) {
+        if (!(e instanceof ToolError && /\b(busy|no_memory)\b/.test(e.message))) throw e;
+      }
+    }
+    const deck: Deck = from === 1 ? 0 : 1;
+    const parked = deck === 1;
     try {
       await this.run(() => this.client.submitEffect(effectId, compiled.fxb, !parked, deck));
     } catch (e) {
@@ -1929,17 +1967,7 @@ export class DeviceSession {
     }
     const incoming: Deployed = { effectId, fxb: compiled.fxb, deck, source, uniforms: compiled.uniforms, values: new Map() };
     await this.sendActivationValues(incoming);
-    return {
-      effectId,
-      deck,
-      parked,
-      from,
-      bytecodeBytes: compiled.bytecodeBytes,
-      uniformNames: compiled.uniforms.map((u) => u.name),
-      rttMs: Math.max(rtt, this.clock?.rttMs ?? 0),
-      incoming,
-      outgoing,
-    };
+    return { ...common, deck, parked, held: false, incoming };
   }
 
   /**
@@ -1951,11 +1979,26 @@ export class DeviceSession {
   async startDeploy(cue: DeployCue, at?: Scheduled): Promise<{ deck: "A" | "B"; scheduled: boolean }> {
     this.assertUnlocked();
     const t = this.applyAtMs(at);
-    if (cue.parked) await this.run(() => this.client.setEffect(cue.effectId, cue.deck, t));
-    await this.snapCrossfade(cue.deck === 1 ? 1 : 0, undefined, t);
+    if (cue.held) {
+      // Its start values (the VM starts every uniform at 0): scheduled for the instant
+      // ("fx_values_for": applied right after the load, on its frame, never on the
+      // outgoing effect). The set_effect naming it is its start; without a time the player
+      // loads it before answering, and the values follow, as after any upload.
+      const values = startValues(cue.incoming);
+      const timedValues = t !== undefined && this.has("fx_values_for");
+      if (timedValues && values.length) await this.run(async () => this.sendUniforms(values, false, 0, t, cue.effectId));
+      await this.run(() => this.client.setEffect(cue.effectId, 0, t));
+      if (!timedValues && values.length) await this.run(async () => this.sendUniforms(values, false, 0));
+      // A crossfade left on deck B cuts back on the same frame (after the load).
+      if (cue.from === 1 || this.crossfadePosition() > 1e-3) await this.snapCrossfade(0, undefined, t);
+    } else {
+      if (cue.parked) await this.run(() => this.client.setEffect(cue.effectId, cue.deck, t));
+      await this.snapCrossfade(cue.deck === 1 ? 1 : 0, undefined, t);
+    }
     this.effectGen++;
     this.activatedAt = performance.now();
-    this.previous = cue.outgoing ? { ...cue.outgoing, onDevice: true } : null;
+    // A held load overwrote deck A: the previous effect stays loaded only on deck B.
+    this.previous = cue.outgoing ? { ...cue.outgoing, onDevice: !cue.held || cue.outgoing.deck === 1 } : null;
     this.current = { ...cue.incoming, onDevice: false };
     this.live = cue.deck;
     return { deck: cue.deck === 1 ? "B" : "A", scheduled: t !== undefined };
