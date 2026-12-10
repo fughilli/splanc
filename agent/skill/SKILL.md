@@ -257,8 +257,14 @@ effect:
    first and reports it, but the estimate is uncalibrated and never blocks a
    deploy (it can read high or low; an over-budget estimate comes back as
    `estimate_note`, so always measure), then uploads and activates
-   everywhere. A player holds one effect at a time; the hub remembers the
-   previous one per player.
+   everywhere. With several players it loads the effect on every one first
+   (the running effect keeps playing) and then starts it on all of them on
+   one scheduled frame of their shared clock, so they start in step: no need
+   to reach for `crossfade_to` just to start together. The result's `start`
+   names anyone that couldn't be scheduled (older firmware starts on arrival,
+   a player without a shared clock is timed from the hub) or failed; the
+   others still start together. The hub remembers the previous effect per
+   player.
 5. `measure_effect {seconds: 5, rollback_on_overrun: true}` — on-device frame cost
    vs budget (mean/max ms and per-window means) and `current_fps`: the player
    autoscales each effect between 25 and 80 fps (cheaper = smoother). An effect
@@ -318,7 +324,9 @@ Several players fade together on one clock. It checks frame cost like
 loaded, so `rollback_effect {seconds: 3}` fades back to it — even one the user
 started from the app. `list_decks` tells you which deck is live; uniform and
 keypoint tools follow it. Deck B doesn't survive a reboot (deck A's effect comes
-back), so for a permanent change finish with `deploy_effect`, or say so.
+back), so for a permanent change finish with `deploy_effect`, or say so. Use
+`crossfade_to` for a blend; for a plain switch that starts in step, `deploy_effect`
+already does that.
 
 ## Without MCP: the CLI
 

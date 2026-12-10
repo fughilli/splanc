@@ -502,6 +502,13 @@ uint32_t lm_fps_net_share_ms(uint32_t cpu_us);
 void lm_fps_set_reserve(bool on, uint32_t grid_us);
 // True while a reserve is in effect.
 bool lm_fps_reserved(void);
+// The crossfade hold (D-692): file the frame's render compute (cpu_us) under the decks
+// that shaded it and hold the rung both decks' measured compute fits while they shade
+// (or a queued glide starts within lookahead_ms). Returns the hold's compute (0: none).
+// Render task, under the player_mutex, before lm_fps_on_frame.
+uint32_t lm_fx_xf_frame(uint32_t cpu_us, uint32_t lookahead_ms);
+// True while the crossfade hold is in effect.
+bool lm_fps_held(void);
 // The rate the effect runs at now (the rung, or what it achieves while lagging).
 uint32_t lm_fps_current_fps(void);
 // Per-frame overrun budget in CPU cycles for the current rung (cpu_hz / fps).

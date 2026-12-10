@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 import { WebSocketServer, type WebSocket } from "ws";
 
-import { decodeClient, encodeMappingBundle, encodeServer, type MappingBundle } from "../../web/src/net/proto";
+import { decodeClient, decodeServer, encodeMappingBundle, encodeServer, type MappingBundle } from "../../web/src/net/proto";
 import type { ServerMessage } from "@ledmapper/protocol";
 
 export const FIXTURES = process.env["AGENT_TEST_FIXTURES"] ?? join(process.cwd(), "tests/fixtures");
@@ -48,6 +48,15 @@ export class FakePlayer {
   readonly crossfades: { position: number; mode: number; at: number }[] = [];
   /** A slow player: delay each set_crossfade's apply + ack (ms). */
   crossfadeDelayMs = 0;
+  /** Every crossfade change on the timeline it takes effect (hub ms: its apply_at's
+   * instant, else arrival): a cut, or a glide ("xf_ramp": set_crossfade{durationMs},
+   * advanced every frame from where the crossfade is). {@link crossfadeAt} replays it. */
+  readonly xfTimeline: { at: number; position: number; durationMs: number; curve: number }[] = [];
+  /** Values set_uniforms{effectId} ("fx_values_for") applied, and when they arrived. */
+  readonly valuesFor: { effectId: string; deck: number; values: { slot: number; value: number[] }[]; applyAtMs?: number; applied: "now" | "after load" }[] = [];
+  /** Scheduled values for an effect not loaded yet: applied right after its load (the
+   * firmware applies them after a staged load due on their frame). */
+  private pendingValues: { effectId: string; deck: number; values: { slot: number; value: number[] }[]; applyAtMs?: number }[] = [];
   /** Scheduled changes received (apply_at_ms): the instant each is for and when it
    * arrived, both on this process's clock (performance.now()). */
   readonly scheduled: { type: string; dueHubMs: number; at: number }[] = [];
@@ -150,6 +159,20 @@ export class FakePlayer {
   /** Extra request handlers by message type (checked before the built-in ones),
    * e.g. the FX debugger emulation in fxdebug.test.ts. Return null for no reply. */
   readonly handlers = new Map<string, (m: Msg) => Msg | null>();
+
+  /** Push a server message to every open session (a mesh result, a state push). */
+  pushAll(msg: Msg): void {
+    for (const c of this.wss.clients) this.reply(c, msg);
+  }
+
+  /** Apply a message as if it arrived (a mesh member taking relayed control or a scene):
+   * recorded, applied and noted like any other; returns the reply it would have sent. */
+  applyRelayed(m: Msg): Msg | null {
+    let out: Msg | null = null;
+    const sink = { send: (b: Uint8Array) => (out = decodeServer(new Uint8Array(b)) as unknown as Msg) } as unknown as WebSocket;
+    this.handleAndNote(sink, m);
+    return out;
+  }
 
   /** Which TLS identity this player serves (2 = cert2.pem: "after a factory reset"). */
   identity: 1 | 2 = 1;
@@ -357,6 +380,27 @@ export class FakePlayer {
     return d === 1 ? this.deckB : this.effect;
   }
 
+  /** The crossfade this player shows at hub time `t` (performance.now() ms), replaying
+   * {@link xfTimeline} as the firmware renders it: a glide runs from the position at its
+   * start on its curve; any later change ends it. */
+  crossfadeAt(t: number): number {
+    const ev = [...this.xfTimeline].sort((a, b) => a.at - b.at);
+    let v = 0;
+    let glide: { at: number; from: number; to: number; ms: number; curve: number } | null = null;
+    const gv = (g: NonNullable<typeof glide>, x: number) => {
+      const u = Math.min(1, Math.max(0, (x - g.at) / g.ms));
+      const c = g.curve === 1 ? u * u * (3 - 2 * u) : g.curve === 2 ? u * u : g.curve === 3 ? 1 - (1 - u) * (1 - u) : u;
+      return g.from + (g.to - g.from) * c;
+    };
+    for (const e of ev) {
+      if (e.at > t) break;
+      if (glide) v = gv(glide, e.at);
+      glide = e.durationMs > 0 ? { at: e.at, from: v, to: e.position, ms: e.durationMs, curve: e.curve } : null;
+      if (!glide) v = e.position;
+    }
+    return glide ? gv(glide, t) : v;
+  }
+
   /** What the LEDs show, per the firmware's two-deck shade: A, B or both. */
   visible(): ("A" | "B")[] {
     const a = !!this.effect && this.deckActive[0];
@@ -378,7 +422,7 @@ export class FakePlayer {
     // it back out of the header (manifest length @8, manifest after the 18-B header).
     const mlen = fxb.readUInt16LE(8);
     const manifest = fxb.subarray(18, 18 + mlen).toString("utf8");
-    const e = { id: effectId, manifest, current: [], fxb: new Uint8Array(fxb) };
+    const e: FakeEffect = { id: effectId, manifest, current: [], fxb: new Uint8Array(fxb) };
     if (deck === 1) {
       this.deckB = e;
       this.deckActive[1] = activate;
@@ -386,6 +430,13 @@ export class FakePlayer {
       // Pre-deck firmware tests only ever activate; a parked deck-A load is kept.
       this.effect = e;
       this.deckActive[0] = activate;
+    }
+    // Start values waiting for this load ("fx_values_for"): on it, right after.
+    const mine = this.pendingValues.filter((p) => p.effectId === effectId && p.deck === deck);
+    this.pendingValues = this.pendingValues.filter((p) => !mine.includes(p));
+    for (const p of mine) {
+      for (const v of p.values) e.current = e.current.filter((c) => c.slot !== v.slot).concat([v]);
+      this.valuesFor.push({ ...p, applied: "after load" });
     }
     return { type: "result_ready", mapId: effectId };
   }
@@ -402,14 +453,28 @@ export class FakePlayer {
     return { type: "result_ready", mapId: id };
   }
 
+  /** What the LEDs showed after each message (the visible decks' effect ids; [] =
+   * dark), and the message type that left it so: a no-blip check for deploys. */
+  readonly shown: { after: string; ids: string[] }[] = [];
+
+  /** The types of the messages that came over this player's own sessions (not relayed
+   * to it through a mesh gateway), in order. */
+  readonly direct: string[] = [];
+
   private onMessage(ws: WebSocket, m: Msg): void {
     if (this.silent) return;
+    this.direct.push(m.type);
     const wait = this.slow.get(m.type);
     if (wait) {
-      setTimeout(() => this.handle(ws, m), wait);
+      setTimeout(() => this.handleAndNote(ws, m), wait);
       return;
     }
+    this.handleAndNote(ws, m);
+  }
+
+  private handleAndNote(ws: WebSocket, m: Msg): void {
     this.handle(ws, m);
+    this.shown.push({ after: m.type, ids: this.visible().map((d) => this.deck(d === "A" ? 0 : 1)!.id) });
   }
 
   private handle(ws: WebSocket, m: Msg): void {
@@ -468,7 +533,23 @@ export class FakePlayer {
         });
       }
       case "set_uniforms": {
-        const e = this.deck((m["deck"] as number) ?? 0);
+        const d = (m["deck"] as number) ?? 0;
+        let e = this.deck(d);
+        const only = m["effectId"] as string | undefined;
+        if (only && this.features.includes("fx_values_for") && e?.id !== only) {
+          // For an effect not loaded (yet): a scheduled one waits for its load; else dropped.
+          const values = m["values"] as { slot: number; value: number[] }[];
+          if (typeof m["applyAtMs"] === "number") this.pendingValues.push({ effectId: only, deck: d, values, applyAtMs: m["applyAtMs"] as number });
+          e = null;
+        } else if (only && e) {
+          this.valuesFor.push({
+            effectId: only,
+            deck: d,
+            values: m["values"] as { slot: number; value: number[] }[],
+            ...(typeof m["applyAtMs"] === "number" ? { applyAtMs: m["applyAtMs"] as number } : {}),
+            applied: "now",
+          });
+        }
         if (e) {
           for (const v of m["values"] as { slot: number; value: number[] }[]) {
             e.current = e.current.filter((c) => c.slot !== v.slot).concat([v]);
@@ -502,6 +583,10 @@ export class FakePlayer {
             .map((d) => ({ effectId: this.deck(d)!.id, fxbBytes: 100, active: this.deckActive[d], deck: d })),
         });
       case "set_crossfade": {
+        const glideMs = this.features.includes("xf_ramp") ? ((m["durationMs"] as number) ?? 0) : 0;
+        const due =
+          typeof m["applyAtMs"] === "number" && this.timeBase !== null ? this.timeBase + (m["applyAtMs"] as number) - this.clockOffsetMs : performance.now();
+        this.xfTimeline.push({ at: due, position: Math.min(1, Math.max(0, m["position"] as number)), durationMs: glideMs, curve: (m["curve"] as number) ?? 0 });
         const apply = () => {
           this.crossfade = Math.min(1, Math.max(0, m["position"] as number));
           this.crossfadeMode = (m["mode"] as number) ?? 0;

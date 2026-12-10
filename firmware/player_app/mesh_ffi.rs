@@ -1921,6 +1921,34 @@ mod tests {
                 e.bytes(2, &[0x46u8; 300]);
                 e.u(3, 1);
             });
+            // A cue ("mesh_cue": hold) or a timed switch (apply_at) alone in the session is
+            // refused (NO_MEMBERS) and loads nothing: loading it now would show it early;
+            // the caller then uses this fixture directly.
+            for (what, hold, at) in [("hold", true, None), ("apply_at", false, Some(5_000u32))] {
+                // ClientMessage{mesh_send{inner, want_reply, hold (7)?, apply_at_ms (8)?}}.
+                let mut b = [0u8; 1200];
+                let n = {
+                    let mut w = mesh_gw::Pb::new(&mut b);
+                    w.msg(99, |s| {
+                        s.bytes(3, &effect);
+                        s.u(4, 1);
+                        if hold {
+                            s.u(7, 1);
+                        }
+                        if let Some(a) = at {
+                            s.u(8, a.into());
+                        }
+                    });
+                    assert!(w.ok);
+                    w.n
+                };
+                let f = b[..n].to_vec();
+                let (n, r, dispatched) = app(m, 1, &f);
+                assert!(n > 0, "{what} (delegate={by_delegate}): refused, not dispatched: {n}");
+                assert!(dispatched.is_empty());
+                assert!(r.windows(2).any(|w| w == [0x10, mesh_gw::err::NO_MEMBERS as u8]), "{what}: NO_MEMBERS: {r:02x?}");
+                assert!(unsafe { (*m).bs.held.is_none() }, "{what}: nothing held");
+            }
             let (n, r, dispatched) = app(m, 1, &send_frame(&effect, 0));
             assert_eq!(n, -3, "submit_effect (delegate={by_delegate}) is loaded on the gateway, not refused: {r:02x?}");
             assert_eq!(dispatched, effect);

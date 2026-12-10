@@ -259,6 +259,12 @@ pub struct Send<'a> {
     pub want_reply: bool,
     pub timeout_ms: u32,
     pub lead_ms: u32,
+    /// An effect share's first phase only ("mesh_cue"): every target fetches the blob and
+    /// answers "have"; nothing loads until a share of the same frame with `apply_at`.
+    pub hold: bool,
+    /// An effect share's switch at this time on the show clock ("mesh_cue"), instead of
+    /// `lead_ms` after every target holds it.
+    pub apply_at: Option<u32>,
 }
 
 impl Send<'_> {
@@ -352,6 +358,8 @@ pub fn parse_send(frame: &[u8]) -> Option<Send<'_>> {
             (4, 0) => s.want_reply = varint(b, &mut o)? != 0,
             (5, 0) => s.timeout_ms = varint(b, &mut o)? as u32,
             (6, 0) => s.lead_ms = varint(b, &mut o)? as u32,
+            (7, 0) => s.hold = varint(b, &mut o)? != 0,
+            (8, 0) => s.apply_at = Some(varint(b, &mut o)? as u32),
             (_, w) => skip(b, &mut o, w)?,
         }
     }
@@ -680,7 +688,9 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                         n as i32
                     }
                     // Alone in the session: load it here, as the app asked (see gateway_send).
-                    Err(err::NO_MEMBERS) if !s.skip_gateway => {
+                    // Not a cue or a timed switch ("mesh_cue"): loading now would show it
+                    // early; the refusal tells the caller to use this fixture directly.
+                    Err(err::NO_MEMBERS) if !s.skip_gateway && !s.hold && s.apply_at.is_none() => {
                         m.gw.stats.sends += 1;
                         m.gw.note_local(op, 0, None);
                         m.stack.scene_changed();
@@ -1655,6 +1665,15 @@ mod tests {
         let s = parse_send(&t).unwrap();
         assert_eq!((s.n_nodes, s.nodes[0], s.group), (1, 9, 3));
         assert!(parse_send(&t[..t.len() - 1]).is_none());
+        assert_eq!((s.hold, s.apply_at), (false, None), "older senders: no cue fields");
+        // mesh_cue: hold (7) and an explicit apply_at_ms (8), 0 included (proto3 optional).
+        let c = [0x9a, 0x06, 6, 0x38, 1, 0x40, 0xe8, 0x07, 0x30];
+        assert!(parse_send(&c).is_none(), "truncated");
+        let c = [0x9a, 0x06, 5, 0x38, 1, 0x40, 0xe8, 0x07];
+        let s = parse_send(&c).unwrap();
+        assert_eq!((s.hold, s.apply_at), (true, Some(1000)));
+        let z = [0x9a, 0x06, 2, 0x40, 0];
+        assert_eq!(parse_send(&z).unwrap().apply_at, Some(0));
         assert!(parse_send(&inner).is_none(), "not a mesh_send");
     }
 

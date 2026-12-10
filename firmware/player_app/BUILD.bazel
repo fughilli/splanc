@@ -2434,3 +2434,35 @@ py_test(
         "@rules_python//python/runfiles",
     ],
 )
+
+# A crossfade glide advanced every frame (set_crossfade{duration_ms}, "xf_ramp") and
+# start values for a staged effect load (set_uniforms{effect_id}, "fx_values_for").
+# Own binary: fresh process-global FFI state.
+rust_test(
+    name = "xf_ramp_test",
+    srcs = ["tests/xf_ramp.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The crossfade hold (D-692): the rate drops before a scheduled glide's first two-deck
+# frame to what the decks' measured compute holds, and none of them runs late.
+# Own binary: fresh process-global FFI state.
+rust_test(
+    name = "xf_hold_test",
+    srcs = ["tests/xf_hold.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)

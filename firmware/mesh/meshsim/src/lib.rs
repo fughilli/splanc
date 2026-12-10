@@ -1148,7 +1148,10 @@ impl World {
                     n.applied.push(Applied { at: now, mesh_ms: at_ms, late: late && msg.flags & SceneMsg::NOW == 0, blobs: msg.blobs().iter().map(|b| b.0).collect(), skipped, op_id: msg.op_id });
                 }
                 if msg.want_reply() {
-                    let _ = n.stack.reply(*origin, &ReplyMsg { op_id: msg.op_id, status, arm: 21, code: 0 });
+                    // As mesh_blob.rs: a scene applied after its time answers OK, code LATE.
+                    let late = msg.flags & SceneMsg::APPLY != 0 && msg.flags & SceneMsg::NOW == 0 && i64::from(msg.apply_at) <= mesh_ms;
+                    let code = if late && status == Status::Ok { 0xb011 } else { 0 };
+                    let _ = n.stack.reply(*origin, &ReplyMsg { op_id: msg.op_id, status, arm: 21, code });
                 }
             }
             Ev::Fetched { op_id, .. } => {
@@ -1186,6 +1189,31 @@ impl World {
             n.scene.push(s);
         }
         n.stack.distribute(local, 0, op_id, Targets::All, e, FETCH_TIMEOUT_US)
+    }
+
+    /// Gateway `i` cues an effect ("mesh_cue", mesh_blob.rs `cue`): `targets` fetch it and
+    /// answer "have"; nothing applies. Its blob, for [`World::switch_effect`].
+    pub fn cue_effect(&mut self, i: usize, op_id: u32, effect: &[u8], targets: Targets) -> Result<(Hash, u16), SendError> {
+        let local = self.local(i);
+        let n = &mut self.nodes[i];
+        let e = n.blobs.put(effect);
+        n.scene = vec![e];
+        let msg = SceneMsg::new(op_id, SceneMsg::WANT_REPLY, 0, targets, &[e]).ok_or(SendError::TooBig)?;
+        n.stack.share(local, 0, &msg, FETCH_TIMEOUT_US)?;
+        Ok(e)
+    }
+
+    /// The cue's switch (mesh_blob.rs `cue_apply`): `targets` apply blob `e` at `at_ms` on
+    /// the show clock, no fetch phase first; the gateway too.
+    pub fn switch_effect(&mut self, i: usize, op_id: u32, e: (Hash, u16), targets: Targets, at_ms: u32) -> Result<usize, SendError> {
+        let local = self.local(i);
+        let now = self.now;
+        let n = &mut self.nodes[i];
+        let msg = SceneMsg::new(op_id, SceneMsg::APPLY | SceneMsg::WANT_REPLY, at_ms, targets, &[e]).ok_or(SendError::TooBig)?;
+        let r = n.stack.share(local, 0, &msg, 3_000_000)?;
+        n.showing = Some(e.0);
+        n.applied.push(Applied { at: now, mesh_ms: i64::from(at_ms), late: false, blobs: vec![e.0], skipped: 0, op_id });
+        Ok(r)
     }
 
     /// Run until `cond` holds or `max_ms` pass; the elapsed ms, or None.
