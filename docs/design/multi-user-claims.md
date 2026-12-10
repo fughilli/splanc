@@ -49,7 +49,9 @@ decisions (2026-12-07) are folded into every section; §14 lists them.
   anyone on the LAN may control it, as today. Becoming its owner needs two things: the
   phone is in Bluetooth reach, and the fixture was just power-cycled (a window of a few
   minutes after a power-on reset). The app walks through this in a dedicated "Become the
-  owner" flow (§3.3, §9.7).
+  owner" flow (§3.3, §9.7). The one other way in is **open mode**, a per-fixture setting
+  that is on after flashing: while it is on, the unowned fixture joins an open mesh by
+  itself (trust on first use), and its owner turns it off afterwards (D-673).
 - **One control path.** The app and the agent send control as `mesh_send` to a gateway.
   For a solo mesh, the gateway is the fixture and the targets are just itself. The
   "direct vs whole mesh" switch, the `NO_MEMBERS` fallback and the bridge's per-fixture
@@ -157,7 +159,7 @@ reach plus a power-cycle window.**
 
 | Field | Meaning |
 | --- | --- |
-| `owner_window_until` | local monotonic ms. Set to boot + 5 min **only on a power-on reset**: the cold branch of the reset-reason test `clock_begin()` already makes (`main.cpp`). Software resets, panics, watchdogs, OTA reboots and deep-sleep wakes don't open it |
+| `owner_window_until` | local monotonic ms. Set to boot + **5 min** (D-674) **only on a power-on reset**: the cold branch of the reset-reason test `clock_begin()` already makes (`main.cpp`). Software resets, panics, watchdogs, OTA reboots and deep-sleep wakes don't open it |
 | `owned` | the mesh has an admin key (derived from `mesh.bin`) |
 
 - **Who may provision.** On an **unowned** fixture, `mesh_admin.provision` (take
@@ -185,13 +187,33 @@ reach plus a power-cycle window.**
 (Improv) right after its first power-on, so its window is already open. The setup flow's
 last step offers "Become the owner" in the same BLE session; no extra power-cycle is
 needed. A fixture with no Wi-Fi credentials keeps its window open until 5 min after Wi-Fi
-setup completes, so a slow Wi-Fi join can't close it.
+setup completes, so a slow Wi-Fi join can't close it (D-674).
 
-**Open mode (#721) and unowned fixtures.** An open mesh admits any fixture "not in a
-mesh", and the joiner learns that mesh's admin key. That would hand an unowned fixture to
-a stranger's mesh without presence. So an unowned solo fixture listens for open adverts
-**only while its power-on window is open**. Plugging a new lamp in near a show still
-joins it, but a lamp that is already running never wanders off.
+**Release notes.** An app older than this firmware can't take ownership (its "Create a
+mesh" is refused with `needs_presence`, §8.6). The release notes for the step 1 firmware
+say **"Update the app first"** (D-674).
+
+**Open mode (#721) and unowned fixtures (D-673).** An open mesh admits any fixture "not
+in a mesh", and the joiner learns that mesh's admin key. Whether an unowned fixture does
+this is a **per-fixture setting, open mode**:
+
+- **On by default after flashing.** A freshly flashed fixture has open mode on. It is
+  stored with the device's own configuration (not mesh state), so leaving or joining a
+  mesh doesn't change it.
+- **While it is on**, an unowned solo fixture listens for open adverts and joins the first
+  open mesh it hears, **at any time**, not only in its power-on window. That join needs no
+  presence step: it is the trust-on-first-use step, and the fixture ends up in (and owned
+  through) that mesh. This is the one exception to the presence rule above. Presence gates
+  `provision` and `admit` requests *sent to* the fixture; an open-mode join is the fixture
+  choosing to join, which its configuration allowed.
+- **The owner turns it off after trust on first use.** Once the fixture is owned (by the
+  presence flow, or by joining an open mesh), its owner turns open mode off, so the lamp
+  stays where it is. The ownership flow offers this as its own step (§9.7). It is a
+  configuration change: anyone while the fixture is unowned, the owner (or `MANAGE`) once
+  it is owned (§6.3).
+- **While it is off**, the fixture ignores open adverts. An unowned fixture with open mode
+  off becomes owned only through presence.
+- A fixture in a mesh never discovers (#721), whatever the setting.
 
 The app flow is in §9.7.
 
@@ -382,7 +404,7 @@ Claim {                      // 40 B, RAM only
 | --- | --- | --- | --- |
 | `acquire{hard, lease_s, label, scope}` | principals with `CONTROL`; ANON unless "Members only" is on | granted if free, already the holder's, or soft-held by someone else (a **steal**); refused if hard-held by another or locked out | `granted` / `refused{holder, hard, left_s}` |
 | `renew` | holder | pushes the deadline out. Sent as one broadcast to "all"; members it doesn't concern ignore it. Re-acquires if the fixture rebooted and is free | — |
-| `release{resume_schedule?}` | holder | clears the claim. With `resume_schedule`, the fixture also applies its current schedule rule (§6.3) | — |
+| `release{resume_schedule?}` | holder | clears the claim; nothing else changes. With `resume_schedule`, the fixture also crossfades to its current schedule rule's look, with no cut (§6.3, D-672) | — |
 | `steal` (an `acquire` over a soft claim) | as acquire | the old holder loses it | old holder: `claim_event{lost, stolen_by}` |
 | `force_drop{fixtures, holder?}` | admin; principals with `FORCE` (a manager given it; the bridge when §10.3 allows) | clears the claim, hard or soft | `claim_event{lost, forced_by}` |
 | `lockout{exempt[≤4], until?}` | admin only | §6.5 | every holder: `claim_event{lost, lockout}` |
@@ -409,17 +431,20 @@ even if the event is lost.
 - **Schedules don't run under any claim** (D7). While a fixture is claimed, soft or hard,
   its schedule rules are skipped. This replaces `SetSchedule.hold_s`: any claim *is* the
   hold, and the bridge no longer renews a separate hold.
-  - **Resuming.** When the claim ends, the schedule resumes at its **next** scheduled
-    change. It doesn't replay the change it missed, because a claim ending must not change
-    a pixel (§6.7). The holder can choose otherwise when releasing (§9.3).
+  - **Resuming (D-672).** When the claim ends, nothing changes: the schedule takes over
+    at its **next** scheduled change. It doesn't replay the change it missed, because a
+    claim ending must not change a pixel (§6.7). The releaser can instead pick **Go back
+    to the schedule now** (`release{resume_schedule}`, §9.3): the fixture then crossfades
+    from the current look to the current rule's look, so there is no blip.
   - **Lockout alone doesn't pause schedules.** A lockout drops claims; if the admin holds
     none, schedules run.
   - **Touching a control pauses the schedule too.** With D4, touching a free fixture takes
     a silent soft claim, so its schedule pauses until that claim ends. To keep this from
-    pausing schedules for hours because an app was left open, the app releases its
-    **implicit** soft claims (the ones taken by touch, not through "Take control") when
-    it goes to the background, and after 15 min with no control touched on that fixture.
-    Otherwise the claim lapses 60 s after the app stops renewing (D5).
+    pausing schedules for hours because an app was left open, the app drops its
+    **touch-taken** (silent soft) claims when it goes to the background, and after 15 min
+    with no control touched on that fixture (D-671). Claims taken through **Take control**
+    are unaffected: they last until released or until their lease runs out. A touch-taken
+    claim also lapses 60 s after the app stops renewing (D5).
   - **It is visible.** The claim status carries a `schedule paused` flag (§8.4); the app
     reads the next change from the fixture's schedule when it shows it. The tile, the
     fixture sheet and the touch toast say "Schedule paused while <holder> controls it ·
@@ -480,7 +505,8 @@ nothing else:
 - an armed cue whose holder lost the claim stays loaded on its deck and becomes unowned,
   and so does the rest of the fixture's cue queue (§7.2). The next holder can fire,
   reorder or cancel them. A fade in progress runs to its end;
-- a paused schedule stays paused until its next scheduled change (§6.3);
+- a paused schedule stays paused until its next scheduled change (§6.3). Only an explicit
+  **Go back to the schedule now** on release resumes it early, and that crossfades (D-672);
 - a debugger pause or mapping capture ends the way it does when its session closes today.
 
 ### 6.8 Audit log
@@ -790,13 +816,16 @@ flow (take control, cue, crossfade, history) is the same code path, with targets
 **Touching a control on a free fixture** takes a soft claim silently and shows a toast
 ("You're now controlling Coil", plus "· its schedule is paused" when it has one). Touching
 one that is soft-held by someone else opens step 2 for that fixture, so a takeover is never
-silent. The app releases these implicit claims when it goes to the background, and after
-15 min with no control touched on that fixture (§6.3).
+silent. The app drops these touch-taken claims when it goes to the background, and after
+15 min with no control touched on that fixture (D-671, §6.3). Claims taken through this
+Take control flow are not dropped that way.
 
-**Releasing** a fixture whose schedule is paused asks one question: *Keep this look until
-the next scheduled change (22:00)* (the default) or *Go back to the schedule now*. The
-second sends `release{resume_schedule}`, and the fixture applies its current rule with the
-rule's own transition.
+**Releasing** changes nothing on the fixture (D-672): the look stays, and the schedule
+takes over at its next scheduled change. When the fixture has a paused schedule, the
+release sheet says so ("Keeps this look · the schedule takes over at 22:00") and offers a
+second full-width row, **Go back to the schedule now**. That sends
+`release{resume_schedule}`, and the fixture crossfades to the current rule's look (no
+blip).
 
 ### 9.4 Cueing (dedicated flow)
 
@@ -885,7 +914,10 @@ screen:
    gesture. The chooser is filtered to that fixture.
 5. **Confirm.** "Make this phone the owner of Coil". One button. With several fixtures,
    steps 4 and 5 repeat for each ("2 of 3").
-6. **Done.** "You own Coil." Below it, links to Control & access and to sharing.
+6. **Open mode** (only when it is on, D-673). "Coil still joins open meshes by itself.
+   Turn that off now that you own it?" *Turn off open mode* (recommended) or *Keep it
+   on*. With several fixtures, one answer covers all of them.
+7. **Done.** "You own Coil." Below it, links to Control & access and to sharing.
 
 If the window closes before step 5, the flow goes back to step 3 ("The window closed.
 Switch Coil off and on again"). An owned fixture never shows this flow; its Ownership row
@@ -893,7 +925,12 @@ offers **Release ownership** (owner only) instead.
 
 **New fixtures.** The setup flow (Wi-Fi over BLE) ends with one more screen: "Become the
 owner of Coil?" with *Own it* (recommended) and *Not now*. Setup happens right after the
-first power-on in the same BLE session, so no power-cycle is needed (§3.3).
+first power-on in the same BLE session, so no power-cycle is needed (§3.3). *Own it* is
+followed by the open-mode step (6 above).
+
+**Fixtures that joined an open mesh** (D-673) are owned through that mesh. Their Device ▸
+Ownership row shows "Joined <mesh> in open mode · Turn off open mode ›" to the mesh owner
+until it is off.
 
 ### 9.8 Bridge administration: Settings ▸ Bridges (D10)
 
@@ -969,7 +1006,8 @@ There is no lockout tool over MCP; lockout stays in the app (D10).
 
 ### 10.3 Agent force-drop (D10)
 
-Agents may force-drop claims, but only with **both** of these:
+Agents may force-drop claims, but only with **both** of these (the owner confirmed both
+are required, D-675):
 
 1. **The bridge setting** "Agents may force-drop claims" is on (§9.8). It lives in the
    bridge's config and only an app paired with that bridge can change it. The bridge
@@ -977,7 +1015,8 @@ Agents may force-drop claims, but only with **both** of these:
 2. **The bridge's certificate in that mesh carries `FORCE`** (§4.2). Fixtures enforce
    this; the bridge setting alone grants nothing. Turning the setting on makes the app
    re-issue the bridge's `Delegation` v2 with `FORCE` for every mesh this phone owns (the
-   #709 certification path). A mesh whose owner hasn't done so keeps refusing.
+   #709 certification path). A mesh you don't own keeps refusing until its owner grants
+   `FORCE` to that bridge, whatever the bridge setting says.
 
 - **Turning it off** stops the bridge at once, then the app re-issues the certificates
   without `FORCE` and revokes the old ones, so a stale certificate can't be replayed.
@@ -993,13 +1032,13 @@ Agents may force-drop claims, but only with **both** of these:
 
 | Level | What |
 | --- | --- |
-| Rust host | The claim core: the conflict table, leases on a fake monotonic clock, steal, force, lockout persistence and generations, gate per arm class, no output change at any transition (frame-equality test). Schedules skipped under soft and hard claims, resuming at the next change, and `resume_schedule`. The owner window: only a power-on reset opens it (a table over every reset reason), BLE only, expiry, ignored when owned. The cue state machine, the in-firmware ramp curve, and the queue: `order` sorting under every arrival permutation, `Done` loading the next cue with no output change, cancel while armed and while fading, reorder, Go on a non-head (`waiting`), `queue_full`, staged files wiped at boot |
-| meshsim | Two gateways and two clients racing for overlapping sets (with and without `allOrNothing`), a partition plus a steal on one side, a lockout during a partition, then healing. Gateway failover keeping claims. A 64-member cue going on one frame. Two cues prepared out of order across 16 members ending in the same queue order everywhere. An unowned fixture joining an open mesh (#721) only inside its window |
-| TS | Gateway selection, the claim cache from status, the Stage model, flows (DOM tests) including the ownership flow, the queue and reorder screens and the bridge screens, implicit claims released on background and after 15 min, the agent tools against a fake mesh (`force_release` refused unless both the setting and `FORCE` allow it) |
-| HITL `claims_netstack` | One C6: a phone over wss and a second client over BLE. Acquire, steal, hard refuse, expiry, lockout across a reboot, a schedule paused by a soft claim and resuming. **Gate: no late frames and no output change at any claim transition**, plus the DUT serial log on failure |
-| HITL `owner_presence` | One C6, power-cycled by the rig: BLE provision inside the window succeeds; after a software reset, or over wss, it is refused with `needs_presence`. The rig needs per-port USB power control for a real power-on reset; if a rig lacks it, that is a hitl-reserve feature first. The phone part runs on the amd-rig real-phone unit, where `android_ble_provision.py` taps "Connect over Bluetooth" (Chrome's gesture rule) |
+| Rust host | The claim core: the conflict table, leases on a fake monotonic clock, steal, force, lockout persistence and generations, gate per arm class, no output change at any transition (frame-equality test). Schedules skipped under soft and hard claims, resuming at the next change with no output change, and `resume_schedule` crossfading to the rule's look with no discontinuity (D-672). The open-mode setting: on after a factory flash, persisted across mesh join/leave, gating discovery (D-673). The owner window: only a power-on reset opens it (a table over every reset reason), BLE only, expiry, ignored when owned. The cue state machine, the in-firmware ramp curve, and the queue: `order` sorting under every arrival permutation, `Done` loading the next cue with no output change, cancel while armed and while fading, reorder, Go on a non-head (`waiting`), `queue_full`, staged files wiped at boot |
+| meshsim | Two gateways and two clients racing for overlapping sets (with and without `allOrNothing`), a partition plus a steal on one side, a lockout during a partition, then healing. Gateway failover keeping claims. A 64-member cue going on one frame. Two cues prepared out of order across 16 members ending in the same queue order everywhere. An unowned fixture with open mode on joining an open mesh (#721) at any time, outside its power-on window too; with open mode off, never joining; an owned or meshed fixture never joining (D-673) |
+| TS | Gateway selection, the claim cache from status, the Stage model, flows (DOM tests) including the ownership flow, the queue and reorder screens and the bridge screens, touch-taken claims dropped on background and after 15 min idle on that fixture while Take control claims are kept (D-671), the release sheet's "Go back to the schedule now" row, the ownership flow's open-mode step, the agent tools against a fake mesh (`force_release` refused unless both the setting and `FORCE` allow it) |
+| HITL `claims_netstack` | One C6: a phone over wss and a second client over BLE. Acquire, steal, hard refuse, expiry, lockout across a reboot, a schedule paused by a soft claim and resuming at its next change; a release with `resume_schedule` crossfading to the rule. **Gate: no late frames and no output change at any claim transition**, plus the DUT serial log on failure |
+| HITL `owner_presence` | One C6, power-cycled by the rig: BLE provision inside the 5 min window succeeds, and is refused after it; after a software reset, or over wss, it is refused with `needs_presence`. The rig needs per-port USB power control for a real power-on reset; if a rig lacks it, that is a hitl-reserve feature first. The phone part runs on the amd-rig real-phone unit, where `android_ble_provision.py` taps "Connect over Bluetooth" (Chrome's gesture rule) |
 | HITL `claims_mesh` | Three C6s; client 1 on a (wss), client 2 on b (BLE). Cue on {a, b}, Go: c unchanged; a and b on the same grid frame (spread < 2 ms); a force-drop mid-fade with the fade finishing; failover from a to c keeping the claims. Queue: cue 1 on {a, b}, cue 2 on {a, c}; Go 2 moves c only (a `waiting`); Go 1, then cue 2 loads on a with no output change, and Go 2 moves a |
-| HITL `bridge_claims` | The bridge plus two live sub-clients and an MCP session, one gateway session: no slot refusals on the other lamps (the postmortem regression). Agent `force_release` refused with the setting off and works with it on |
+| HITL `bridge_claims` | The bridge plus two live sub-clients and an MCP session, one gateway session: no slot refusals on the other lamps (the postmortem regression). Agent `force_release` refused with the setting off, refused with the setting on but no `FORCE` in that mesh's certificate, and works with both (D-675) |
 
 ## 12. Phased plan
 
@@ -1022,18 +1061,18 @@ many-gateways work (step 7) covers the multi-client need instead.
 
 | # | PR | Depends on | Size | Tests |
 | --- | --- | --- | --- | --- |
-| 1 | **Solo mesh + owner window (firmware)**: the logical layer without the radio; auto-create an unowned solo mesh at boot; the radio comes up on the second member and goes down after the last one leaves. The power-on owner window, the BLE-only `needs_presence` gate on `provision` and `admit`, the `ownable` advert flag. Open-mode discovery (#721) only inside the window | — | M | host; HITL: OTA a standalone fixture, check that nothing is lost and maps/keypoints are kept; HITL `owner_presence` (firmware part) |
+| 1 | **Solo mesh + owner window (firmware)**: the logical layer without the radio; auto-create an unowned solo mesh at boot; the radio comes up on the second member and goes down after the last one leaves. The power-on owner window, the BLE-only `needs_presence` gate on `provision` and `admit`, the `ownable` advert flag. The per-fixture open-mode setting (on after flashing) gating open-mode discovery (#721) at any time (D-673). Release notes: "Update the app first" (D-674) | — | M | host; HITL: OTA a standalone fixture, check that nothing is lost and maps/keypoints are kept; HITL `owner_presence` (firmware part) |
 | 2 | **App: one control path.** Everything goes through `mesh_send`, solo included; remove the whole-mesh switch and the `NO_MEMBERS` fallback | 1 | M | TS; HITL on a solo fixture |
-| 3 | **App: Become the owner.** The presence flow (§9.7), the setup flow's last step, the card hint for migrated fixtures, Release ownership, Mesh ▸ Add fixture for unowned fixtures | 1, 2 | M | TS; screenshots; HITL `owner_presence` (phone part, amd-rig) |
+| 3 | **App: Become the owner.** The presence flow (§9.7) with its open-mode step, the setup flow's last step, the card hint for migrated fixtures, Release ownership, Mesh ▸ Add fixture for unowned fixtures | 1, 2 | M | TS; screenshots; HITL `owner_presence` (phone part, amd-rig) |
 | 4 | **Rights**: `Delegation` v2, Controller share kind, the session principal visible to the player core | — | M | host, TS |
-| 5 | **Claim core (firmware)**: record, gate, lease, soft/hard, force, audit ring; direct and solo paths. Schedules skipped under any claim (replaces `hold_s`), `release{resume_schedule}`, the `schedule paused` flag | 1, 4 | M | host; HITL `claims_netstack` (wss + BLE) |
+| 5 | **Claim core (firmware)**: record, gate, lease, soft/hard, force, audit ring; direct and solo paths. Schedules skipped under any claim (replaces `hold_s`), `release{resume_schedule}` as a crossfade (D-672), the `schedule paused` flag | 1, 4 | M | host; HITL `claims_netstack` (wss + BLE) |
 | 6 | **Claims over the mesh**: relay allow-list, claim status `0x25` (43 B with the queue fields reserved), `ClaimEvent`, renew to all | 5 | M | meshsim races and partitions; HITL `claims_mesh` (claims part) |
 | 7 | **Many gateways**: a gateway session per slot, member `SESSIONS` 4 (C6) / 8 (P4, Pi), `slots_free` in status, refuse rather than evict | 6 | M | meshsim; HITL: two gateways at once |
 | 8 | **Lockout**, and the owner's "Members only" policy | 6 | S–M | host; HITL across a reboot |
 | 9 | **Cues + the in-firmware crossfade ramp**, `MeshTargets.cue`, `SetCrossfade.cue`, deck fields in the claim status (one cue per fixture at this step) | 6 | M | host; HITL `claims_mesh` (cue part, same frame) |
 | 10 | **Cue queue (firmware)**: per-fixture queue sorted by `order`, flash staging, load-on-`Done`, `cue_reorder`, `cue_list`, `waiting` on Go, the queue fields in the status | 9 | M | host; meshsim ordering; HITL `claims_mesh` (queue part) |
 | 11 | **App: Stage, read-only** (who controls what, schedule paused, decks, faders, queues, history) and the gateway pill and sheet | 6 (9, 10 for decks and queues) | M | TS; screenshots |
-| 12 | **App: take control + cue flows**, implicit-claim release, release with the schedule choice, crossfader on a cue, reorder, MIDI | 10, 11 | L (split UI / model) | TS; screenshots; HITL phone (amd-rig) smoke |
+| 12 | **App: take control + cue flows**, dropping touch-taken claims (D-671), release with "Go back to the schedule now" (D-672), crossfader on a cue, reorder, MIDI | 10, 11 | L (split UI / model) | TS; screenshots; HITL phone (amd-rig) smoke |
 | 13 | **App: Control & access** (force-drop, lockout flow, Members only, "Can control" share) | 8, 11 | M | TS; screenshots |
 | 14 | **App: gateway selection and failover** | 7, 11 | M | TS; HITL failover |
 | 15 | **Bridge: one session per mesh, sub-clients, Show lock → hard claim, hub mesh route** | 6, 7 | L (split agent / bridge) | `live_e2e_test`; HITL `bridge_claims` |
@@ -1052,7 +1091,7 @@ None should be closed for this work.
 
 | PR | What | Recommendation |
 | --- | --- | --- |
-| #721 open mode | any unmeshed fixture joins an open mesh as a full member | **Keep, land first.** With solo meshes, "not in a mesh" means "unowned solo". Discovery treats an unowned solo mesh (no admin key, one member) as joinable, but **only while its power-on owner window is open** (D1, §3.3), so a running lamp is never handed to a stranger's mesh. That rule goes into step 1. Joiners obey the mesh's claims |
+| #721 open mode | any unmeshed fixture joins an open mesh as a full member | **Keep, land first.** With solo meshes, "not in a mesh" means "unowned solo". Discovery treats an unowned solo mesh (no admin key, one member) as joinable **while the fixture's open-mode setting is on** (D-673, §3.3). It is on after flashing; the owner turns it off after trust on first use. That setting goes into step 1. Joiners obey the mesh's claims |
 | #720 host player via a gateway's IP leg | | **Keep.** Step 19 builds the multiplexing gateway on it |
 | #653 P4 as gateway | | **Keep, land before step 7.** P4 lamps are two-slot gateways |
 | #678 mesh wall clock + group schedules | | **Keep.** Step 5 replaces `hold_s` with "any claim holds schedules" (D7). Cue `at_ms` can come from it |
@@ -1068,7 +1107,7 @@ first draft's recommendation.
 | # | Decision | Choice | Consequence |
 | --- | --- | --- | --- |
 | Step 0 | Postmortem fixes first | Refused = busy; heartbeats aren't activity; bridge yields idle lamps; per-lamp deadlines + confirmed `set_uniforms`; ★ sweeps don't evict. No C6 second/show session | Step 0 is 0a–0e (§12) |
-| D1 | Who owns a standalone fixture after the update | ★ Physical presence: Bluetooth in reach plus a power-cycle window | Power-on owner window and BLE-only provision in firmware (§3.3); dedicated ownership flow (§9.7); open mode joins only in the window |
+| D1 | Who owns a standalone fixture after the update | ★ Physical presence: Bluetooth in reach plus a power-cycle window | Power-on owner window and BLE-only provision in firmware (§3.3); dedicated ownership flow (§9.7); open-mode joins governed by the per-fixture setting (D-673) |
 | D2 | May anonymous clients control unclaimed fixtures | Yes, unless Members only or a lockout is on | Old apps and scripts keep working on free fixtures (§6.3, §8.6) |
 | D3 | How a soft claim is taken over | Explicit claim only | Takeover sheet in the app, `take_over` for agents (§9.3, §10.2) |
 | D4 | Touching a control on a free fixture | Silent soft claim + toast | Also pauses that fixture's schedule; the app releases implicit claims on background or after 15 min idle (§6.3) |
@@ -1081,3 +1120,13 @@ first draft's recommendation.
 | D11 | Where claim state is decided | On each fixture | No leader; gateways cache (§5.6) |
 | D12 | Show Mode and Live via bridge | Stage replaces both at parity | Step 18 |
 | D13 | Custom integrations | Via the bridge now; direct keys later | Step 19 |
+
+### 14.1 Follow-up decisions (2026-12-10)
+
+| # | Decision | Choice | Consequence |
+| --- | --- | --- | --- |
+| D-671 | When the app lets go of a touch-taken claim | When the app goes to the background, or after 15 min with no control touched on that fixture. Take control claims are unaffected | §6.3, §9.3; TS tests |
+| D-672 | What happens when a claim ends | Nothing changes; the schedule takes over at its next scheduled change. The releaser may pick "Go back to the schedule now", which crossfades (no blip) | `release{resume_schedule}` crossfades (§6.2, §6.3, §6.7, §9.3); steps 5 and 12 |
+| D-673 | Open-mode joins of an unowned fixture (#721) | Always, while the fixture's open mode is on. Open mode is a per-fixture setting, on by default after flashing; the owner turns it off after trust on first use | §3.3, §9.7 step 6, §13; step 1 |
+| D-674 | Length of the owner window | 5 min after a power-on reset; a brand-new fixture stays open until 5 min after Wi-Fi setup. Release notes say "Update the app first" | §3.3, §8.6; step 1 |
+| D-675 | What agent force-drop needs | Both the per-bridge setting (Settings ▸ Bridges) and `FORCE` granted to that bridge in the mesh certificate by the mesh owner; meshes you don't own keep refusing | §9.8, §10.3; HITL `bridge_claims` |
