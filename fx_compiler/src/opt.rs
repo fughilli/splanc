@@ -168,6 +168,7 @@ pub(crate) fn op_len(code: &[u8], pc: usize) -> Option<usize> {
         MUL_ADD => 2,
         LOAD_UNIFORM_W | LOAD_STATE_W | STORE_STATE_W => 4,
         LOAD_STATE_IDX_W | STORE_STATE_IDX_W => 7,
+        PHASE_STEP => 6,
         _ => return None,
     };
     Some(n)

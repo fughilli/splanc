@@ -295,9 +295,26 @@ export class FxPreview {
     this.inner.set_texture(texIndex, width, height, rgba, ledCount);
   }
 
-  /** Advance one frame (runs update()). */
+  /** Sub-tick remainder of the dts given so far (see {@link tick}). */
+  private dtCarry = 0;
+
+  /**
+   * Advance one frame (runs update()). `dt` is handed to the VM as a whole
+   * number of Q16.16 ticks (2^-16 s) with the remainder carried to the next
+   * frame, like the device's dt on a shared time base (time_base_frame): the
+   * ticks sum to the elapsed time exactly, so `dt_fix` telescopes and a
+   * `phase_step()` phase in the preview is the device's at the same elapsed time,
+   * whatever the browser's frame rate (D-678). A non-positive dt passes through.
+   */
   tick(time: number, dt: number, frame: number, ledCount: number): void {
-    this.inner.update(time, dt, frame, ledCount);
+    let q = dt;
+    if (dt > 0 && Number.isFinite(dt)) {
+      const exact = dt * 65536 + this.dtCarry;
+      const ticks = Math.floor(exact);
+      this.dtCarry = exact - ticks;
+      q = ticks / 65536;
+    }
+    this.inner.update(time, q, frame, ledCount);
   }
 
   /** Shade every LED. `positions` is flat xyz (3*N); returns flat RGB (3*N). */

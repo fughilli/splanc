@@ -149,7 +149,9 @@ Math (`sin cos abs floor ceil fract sqrt exp log sign tan`, `min max pow mod ste
 atan2`), vector ops (`clamp mix smoothstep dot cross length normalize distance`),
 color (`hsv2rgb`, `palette0/1/2`), noise (`hash`), texture (`sample`, `paint`),
 and topology graph queries (`seg_count seg_len seg_node node_deg node_seg
-node_side term_count term`, plus `flood_from(node)` to re-root `led.dist`).
+node_side term_count term`, plus `flood_from(node)` to re-root `led.dist`), and
+the exact phase step `phase_step(ph, speed);` (update() only; see
+[Rate controls](#rate-controls-integrate-never-time--speed)).
 
 On `int` and fixed-point (`fixed`/`fixed16`/`fixed8`) arguments, the arithmetic
 builtins run **natively** — `min max abs clamp mod sign step floor ceil fract mix`
@@ -197,9 +199,31 @@ the knob moves. Keep one `state` phase per rate uniform, advance it in
 `update()` with `ph = fract(ph + dt * speed);` (the `fract` bounds float
 precision; wrap non-periodic offsets such as a noise scroll to the noise's
 period, `ox = mod(ox + dt * speed, 8.0);`), and use `ph` in `shade()` —
-`fract(led.s - ph)`, `sin(ph * 6.2832)`. In fixed point:
-`ph = fract(ph + fixed(dt) * fixed(speed));` and `sin(fixed16(ph))` (turns).
-`time` times a literal can't jump, but loses precision after days (below). The compiler warns when a
+`fract(led.s - ph)`, `sin(ph * 6.2832)`. `time` times a literal can't jump,
+but loses precision after days (below).
+
+**Exact phases: `phase_step(ph, speed);`** (D-678) is that integrator with no
+rounding: a statement in `update()`/`init()` on a scalar `state float` /
+`state fixed` / `fixed16` / `fixed8` `ph`. The speed (turns/s) is quantized
+once to Q16.16; the phase itself is a Q0.32 fraction of a turn whose top bits
+are `ph` and whose low bits live in a hidden state slot the compiler adds, and
+each frame adds the wrapping 32-bit product `dt_fix × speed_fix` (Q16.16 s ×
+Q16.16 turns/s = Q0.32 turns, exact modulo one turn). Because `dt` on the
+shared time base is whole Q16.16 ticks of shared time (and the preview and the
+local clock carry their sub-tick remainders), the sum telescopes: the phase is
+`speed × elapsed time` to the bit, at any frame rate, for any uptime, and
+fixtures that started together hold identical phases. It is bounded by
+construction (one turn), so it also satisfies the run-indefinitely rule below.
+A hand-written `ph = fract(ph + fixed(dt) * fixed(speed))` instead truncates
+every frame — turns per day of drift, different at each frame rate — and float
+`fract(ph + dt * speed)` rounds every frame too. In fixed point use
+`phase_step(ph, speed);` and `sin(fixed16(ph))` (turns). `ph` remains an
+ordinary state: shade() reads it, and a value the effect writes (a reset, a
+seed in `init()`, a mesh rejoin of a `shared state`) is taken up modulo one
+turn. It is the `PhaseStep` opcode (130: u8 frac, 0 = a float phase; u16 slot;
+u16 hidden; pops dt then speed), `.fxb` format 4: firmware older than that
+refuses the effect (`fxb_too_new` before upload). Cost: ~20 cycles once per
+frame. The compiler warns when a
 value it can trace to `time` × a uniform reaches a phase builtin (`fract`,
 `sin`/`cos`, `mod`/`%`, `floor`/`ceil`, `hash`, `hsv2rgb`, `palette*`):
 `Compiled::warnings` (`fx_compiler/src/lint.rs`), surfaced by the editor, its
@@ -358,6 +382,7 @@ Operands follow inline in the code stream, little-endian.
 | 67–69 | `SinFix` `CosFix` `ExpFix`                                    | u8 frac                 | integer-LUT sin/cos/exp (angle in turns)           |
 | 70–73 | `AbsI` `MinI` `MaxI` `ClampI`                                 | —                       | native integer abs / min / max / clamp             |
 | 74–79 | `SignI` `StepI` `FloorFix` `CeilFix` `FractFix` `MixFix`      | u8 frac                 | native fixed-point sign/step/floor/ceil/fract/lerp |
+| 130   | `PhaseStep` (format 4)                                        | frac, u16 slot, hidden  | exact Q0.32 phase step (`phase_step`), see below   |
 
 Function ids for `UnMath`: `sin cos abs floor ceil fract sqrt exp log sign tan`
 (0–10). For `BinMath`: `min max pow mod step atan2` (0–5). Context ids for
@@ -372,9 +397,10 @@ own clock), `(now - epoch_ms) / 1000`, held at 0 before the epoch, so fixtures
 animate in step. On the time base, `dt` is the
 change of that shared time, a whole number of Q16.16 ticks (`time_base_frame`), so
 integrated phases advance alike on every fixture. Effects still keep raw `time`
-out of their motion (it judders after days): a phase whose rate is rounded to
-1/128 turn/s, `ph = fract(ph + dt * floor(speed * 128.0) / 128.0);`, adds exactly
-and stays identical on every fixture that started it on the same frame; a clock
+out of their motion (it judders after days): `phase_step(ph, speed);` adds
+exactly for any speed and stays identical on every fixture that started it on
+the same frame (on format-3 firmware, a rate rounded to 1/128 turn/s,
+`ph = fract(ph + dt * floor(speed * 128.0) / 128.0);`, is the exact fallback); a clock
 wrapped at 128 s and seeded once in `init()`,
 `clk = floor(mod(time, 128.0) * 65536.0) / 65536.0;` then
 `clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; }`, also lands in step when
@@ -387,8 +413,10 @@ caches it per LED in millimetres (6 B/LED).
 
 ## The `.fxb` container
 
-Magic `"FXB1"`, version 1. An 18-byte fixed header followed by variable sections
-(all multi-byte fields little-endian):
+Magic `"FXB1"`. The version byte is the oldest format that describes the
+effect: 1, 2 (newer uniform widgets), 3 (u16 state/uniform counts after the
+header: 22 bytes) or 4 (format 3 plus the `PhaseStep` opcode). An 18-byte fixed
+header followed by variable sections (all multi-byte fields little-endian):
 
 | Offset | Field                               |
 | ------ | ----------------------------------- |

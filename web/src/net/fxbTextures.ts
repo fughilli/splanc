@@ -29,6 +29,8 @@ const KIND_TEXTURE = 1;
 const BUF_DESC_LEN = 7;
 /** The first format whose header carries the u16 slot counts (fx_vm FORMAT_WIDE). */
 export const FXB_FORMAT_WIDE = 3;
+/** The newest format: format 3 plus the PhaseStep opcode (fx_vm FORMAT_PHASE). */
+export const FXB_FORMAT_PHASE = 4;
 
 /** Bytes before the manifest: 18, or 22 from format 3 on. */
 export function fxbHeaderLen(fxb: Uint8Array): number {

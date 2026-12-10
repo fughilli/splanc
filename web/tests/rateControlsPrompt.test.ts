@@ -29,10 +29,12 @@ test("every prompt states the rate-control rule with the integrator idiom", () =
     assert.match(p, /jump/, `${name}: says why`);
   }
   // The full prompt also teaches oscillators, wrapped non-periodic offsets and
-  // fixed point.
-  for (const s of ["sin(ph * 6.2832)", "ox = mod(ox + dt * speed, 8.0);", "fract(ph + fixed(dt) * fixed(speed))"]) {
+  // fixed point (the exact phase_step, D-678).
+  for (const s of ["sin(ph * 6.2832)", "ox = mod(ox + dt * speed, 8.0);", "phase_step(ph, speed);", "fract(ph + fixed(dt) * fixed(speed))"]) {
     assert.ok(SYSTEM_PROMPT.includes(s), s);
   }
+  // Both prompt sizes name the exact phase step.
+  assert.ok(SYSTEM_PROMPT_COMPACT.includes("phase_step(ph, speed);"));
 });
 
 test("every effect prompt says effects run indefinitely (bounded state)", () => {
