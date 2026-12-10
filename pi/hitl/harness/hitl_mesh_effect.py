@@ -537,6 +537,9 @@ def run(args: argparse.Namespace) -> int:
                 return {str(k): v for k, v in member_status(res[1]).items()} if res else None
 
             async def glide(frm: float, to: float, dur: int, curve: int, op: int) -> dict:
+                # Its own serial window: while it runs both decks shade every frame (what any
+                # crossfade costs), so its late frames are attributed to it (core.verdict).
+                gm = {d.label: d.mark() for d in duts}
                 at = int(round(show_now_ms() + args.cue_lead_ms))
                 await gw.request(
                     mesh_send(
@@ -586,15 +589,20 @@ def run(args: argparse.Namespace) -> int:
                         await sk.close()
                     except Exception:  # noqa: BLE001
                         pass
+                # A [late] line closes its 1 s [ft] window: wait for the one covering the end.
+                await asyncio.sleep(1.5)
+                late = {d.label: late_frames(d.since(gm[d.label])) for d in duts}
                 rows = {k: [x for x in v if x[0] >= at - 300] for k, v in samples.items()}
                 check = glide_check(rows, at, dur, frm, to, curve)
                 _log(f"glide {frm}->{to} {dur} ms: {json.dumps(check)}")
+                _log(f"glide {frm}->{to}: late frames while both decks render {json.dumps(late)}")
                 return {
                     "apply_at_ms": at,
                     "duration_ms": dur,
                     "curve": curve,
                     "members": members,
                     "check": check,
+                    "late": late,
                     "samples": {
                         k: [[round(t1 - at), round(t2 - at), round(x, 4)] for t1, t2, x in v]
                         for k, v in rows.items()

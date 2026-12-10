@@ -212,6 +212,34 @@ def test_cue_and_deck_b_phases():
     assert deck_b_ok({**db, "glide": {**good, "members": {"a": "MESH_MEMBER_MISSING"}}})
 
 
+def test_late_frames_during_a_glide_are_the_crossfade():
+    """Both decks shade every frame while a glide runs: its late frames are reported with it,
+    not gated; one elsewhere in the phase still fails."""
+    from mesh_effect_core import crossfade_lates
+
+    x = {
+        "n": 17,
+        "max_us": 28116,
+        "ago_ms": 603,
+        "effect_load": False,
+        "save_us": None,
+        "tls": False,
+    }
+    y = {"n": 2, "max_us": 26000, "ago_ms": 50, "effect_load": False, "save_us": None, "tls": False}
+    glide = {"members": {"a": "MESH_MEMBER_OK"}, "check": {"ok": True}, "late": {"b": [x]}}
+    p = {"glide": glide, "glide_back": {**glide, "late": {}}}
+    assert crossfade_lates(p) == {"b": [x]}
+    good = {
+        "share": {"rounds": [_round()], "late": {}},
+        "late_joiner": {"caught_up": True, "uniforms_match": True},
+        "reboot": {"caught_up": True},
+    }
+    ok, why = verdict({**good, "deck_b": {**p, "late": {"b": [x]}}}, 5.0)
+    assert not any("late frame" in w for w in why), why
+    ok, why = verdict({**good, "deck_b": {**p, "late": {"b": [x, y]}}}, 5.0)
+    assert any("late frame" in w and "26000" in w for w in why), why
+
+
 def test_glide_check():
     from mesh_effect_core import curve_at, glide_check
 

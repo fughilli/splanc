@@ -284,14 +284,29 @@ def verdict(
     for name, p in phases.items():
         if name != "reboot" and p.get("resets"):
             why.append(f"{name}: {p['resets']} reset(s)")
+        xf = crossfade_lates(p)
         for d, lates in (p.get("late") or {}).items():
             for x in lates:
                 if x.get("save_us") is not None and allow_save_late:
                     continue
                 if x.get("effect_load") or x.get("tls"):
                     continue
+                if x in xf.get(d, []):
+                    continue
                 why.append(f"{name}: {d} late frame(s) {x}")
     return (not why), why
+
+
+def crossfade_lates(p: dict) -> dict:
+    """The late frames of a phase's glides (deck_b), per DUT: while a crossfade runs both
+    decks shade every frame, so a fixture at its frame budget with one effect runs over it
+    until the fps autoscaler steps down. That is what any crossfade of two effects costs
+    (the app's included), not mesh work: reported with the glide, not gated."""
+    out: dict = {}
+    for k in ("glide", "glide_back"):
+        for d, lates in ((p.get(k) or {}).get("late") or {}).items():
+            out.setdefault(d, []).extend(lates)
+    return out
 
 
 _LATE = re.compile(r"\[late\] n=(\d+) max=(\d+) ago_ms=(\d+)")
