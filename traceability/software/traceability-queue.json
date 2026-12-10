@@ -270,12 +270,6 @@
       "route": "autonomous"
     },
     {
-      "kind": "untraced-failure",
-      "entity": "//agent:mesh_deploy_test",
-      "message": "//agent:mesh_deploy_test agent/mesh_deploy_test_/mesh_deploy_test error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
       "kind": "high-risk-open",
       "entity": "RISK-1",
       "message": "high risk; mitigation is PARTIAL",

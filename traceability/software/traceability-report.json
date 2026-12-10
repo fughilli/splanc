@@ -18,8 +18,8 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4077,
-    "gaps": 42
+    "test_cases": 4080,
+    "gaps": 41
   },
   "levels": [
     {
@@ -7729,12 +7729,6 @@
       "kind": "no-implementation",
       "entity": "PR-42",
       "message": "no source annotation implements it",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//agent:mesh_deploy_test",
-      "message": "//agent:mesh_deploy_test agent/mesh_deploy_test_/mesh_deploy_test error and traces to no requirement",
       "route": "autonomous"
     },
     {
