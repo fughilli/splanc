@@ -579,7 +579,9 @@ time, uniforms and the LED, so the copy on A shows exactly what B does; the
 crossfade cuts to A and deck B is cleared. An effect with state stays on deck B
 (a cut would restart its state, a visible jump) and runs without the JIT until
 the next deploy, which goes to deck A. Uniform changes on deck B aren’t
-persisted.</p></li>
+persisted. The settle starts only once the instant has passed (plus 100 ms): a
+player acknowledges its scheduled start on arrival, and a settle cut sent before
+the instant would show the effect early, then cut to the cleared deck B.</p></li>
 </ol>
 <p><strong>Meshes</strong> (<code class="docutils literal notranslate"><span class="pre">agent/src/meshDeploy.ts</span></code>; mesh-m6.md “Cue, then switch at a given
 time”). The bridge talks to a mesh only through one gateway, as the multi-user
@@ -604,15 +606,40 @@ path</strong>, relayed. The share goes to the idle deck (deck B parked, or deck 
 running unseen), and <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> plus <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code> are relayed with the same
 <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>, then settled to deck A as above. The start is synced on old
 firmware too, and the result names the gateway that predates <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>.</p></li>
+<li><p><strong>Start values (D-687).</strong> The effect’s start values (its defaults on a deploy, its
+last values on a rollback) are what the gateway starts with too, on the switch’s
+frame. With <code class="docutils literal notranslate"><span class="pre">fx_values_for</span></code> on every targeted member, they go before the switch as
+relayed <code class="docutils literal notranslate"><span class="pre">set_uniforms{effect_id,</span> <span class="pre">apply_at_ms}</span></code> (as many as one mesh packet each
+takes), scheduled for the switch’s instant. The firmware applies a change due on
+the frame of a staged load right after that load, and drops values meant for
+another effect, so they never touch the outgoing effect. A late member drops them
+and starts with the defaults. On the deck path they go to the idle deck before the
+switch. Without the feature, values other than the defaults are relayed after the
+switch.</p></li>
 </ul>
-<p><code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code> cues the mesh’s idle deck by a share (deck B running, unseen) and
-relays the fade’s steps through the gateway, each with its <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code> on the
-shared timeline (10 steps a second at most). Mesh results list every member with
-<code class="docutils literal notranslate"><span class="pre">via</span></code> (the gateway) and its outcome. <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> takes <code class="docutils literal notranslate"><span class="pre">deck</span></code> for <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>,
-<code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> and <code class="docutils literal notranslate"><span class="pre">blend_keypoints</span></code>.</p>
-<p>One player keeps the old path: upload and activate on deck A on arrival. Rollback
-works as before: the copy on deck A took the previous effect’s place, so rollback
-re-uploads it (as after any deploy); if the copy failed, it cuts straight back to it.</p>
+<p><code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code> cues the mesh’s idle deck by a share (deck B running, unseen). The fade
+is <strong>one glide</strong> (D-685) when every targeted member runs the gateway’s own firmware
+build (the <code class="docutils literal notranslate"><span class="pre">firmware</span></code> word in its mesh status, FNV-1a of the version) and that build
+has <code class="docutils literal notranslate"><span class="pre">xf_ramp</span></code>: a relayed <code class="docutils literal notranslate"><span class="pre">set_crossfade{position,</span> <span class="pre">duration_ms,</span> <span class="pre">curve,</span> <span class="pre">apply_at_ms}</span></code>.
+Every member and the gateway advance it on every frame, from the same scheduled
+instant, on the curve (<code class="docutils literal notranslate"><span class="pre">sched_ffi::start_xf_ramp</span></code>). That makes it frame-smooth and in
+step, with nothing on the wire while it runs. A second relayed message near the end
+puts every lamp at the end position at the end instant; a lamp that took the glide
+is already there. Standalone lamps with <code class="docutils literal notranslate"><span class="pre">xf_ramp</span></code> glide the same way over their own
+session. Otherwise the fade’s steps are relayed, each with its <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code> on the
+shared timeline, at most 30 a second and acknowledged before the next. Mesh results
+list every member with <code class="docutils literal notranslate"><span class="pre">via</span></code> (the gateway) and its outcome. <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> takes <code class="docutils literal notranslate"><span class="pre">deck</span></code>
+for <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> and <code class="docutils literal notranslate"><span class="pre">blend_keypoints</span></code>.</p>
+<p><strong>Rollback (D-686).</strong> <code class="docutils literal notranslate"><span class="pre">rollback_effect</span></code> on several players, some meshed, goes through
+the gateways too. After <code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code>, the previous effect is still on the other deck
+of every member: a relayed <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> and the fade back (a glide) start on one
+instant. After a deploy, the previous effect is shared again exactly as a deploy shares
+it: a cue, then the timed switch with its last values as start values. Standalone lamps
+roll back as before.</p>
+<p>One player keeps the old path: upload and activate on deck A on arrival. Rollback on
+a standalone lamp works as before: the copy on deck A took the previous effect’s
+place, so rollback re-uploads it (as after any deploy); if the copy failed, it cuts
+straight back to it.</p>
 </section>
 </section>
 <section id="gaps-not-covered-yet">
@@ -628,9 +655,11 @@ direct upload (the mesh M6 path, <code class="docutils literal notranslate"><spa
 effects) would let every deploy land on deck A. Meshes behind a <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>
 gateway already land on deck A (above).</p></li>
 <li><p><strong>Mesh members run their gateway’s build.</strong> The bridge compiles once per mesh,
-for the gateway; the estimate is the gateway’s. Activation values
-(<code class="docutils literal notranslate"><span class="pre">sendActivationValues</span></code>) are not relayed, as in the app’s M6 path, and
-<code class="docutils literal notranslate"><span class="pre">rollback_effect</span></code> on members is not mesh-aware yet.</p></li>
+for the gateway; the estimate is the gateway’s. The glide and start values are
+used only when every targeted member reports the gateway’s own firmware build; a
+member on another build (or one that hasn’t reported yet) gets relayed steps.
+The build word is a hash of the version string, so two dev builds with the same
+version look alike.</p></li>
 <li><p><strong>Pi player_rs and the host player don’t schedule changes yet.</strong> They follow the
 shared time base (#498, with <code class="docutils literal notranslate"><span class="pre">--output-latency-ms</span></code> for DDP/WLED latency) but
 don’t advertise <code class="docutils literal notranslate"><span class="pre">apply_at</span></code>, so the bridge sends them changes on arrival.</p></li>

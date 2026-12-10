@@ -522,6 +522,19 @@ effect), or when the gateway predates <code class="docutils literal notranslate"
 <code class="docutils literal notranslate"><span class="pre">mesh_ffi</span></code>, and meshsim <code class="docutils literal notranslate"><span class="pre">cue_then_switch_at_a_given_time</span></code>. There, two of three
 members are cued, all switch at +150 ms, and the cued members and the gateway land
 on the instant. The uncued member is 229 ms late and is the only one with <code class="docutils literal notranslate"><span class="pre">0xb011</span></code>.</p>
+<p><strong>Start values and glides</strong> (D-687, D-685; members need these, unlike the cue).
+<code class="docutils literal notranslate"><span class="pre">set_uniforms{effect_id}</span></code> (<code class="docutils literal notranslate"><span class="pre">fx_values_for</span></code>) holds values for one effect only: a
+deck holding another effect drops them. A scheduled change that is due on the frame a
+staged load lands is applied right after that load (<code class="docutils literal notranslate"><span class="pre">lm_sched_apply</span></code> holds back what
+is due at or after the load’s time, and <code class="docutils literal notranslate"><span class="pre">lm_fx_staged_apply</span></code> applies it after the
+load). So start values relayed with the switch’s <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code> land on the new
+effect on the switch’s frame. <code class="docutils literal notranslate"><span class="pre">set_crossfade{duration_ms,</span> <span class="pre">curve}</span></code> (<code class="docutils literal notranslate"><span class="pre">xf_ramp</span></code>) is a
+glide every fixture advances per frame from its own position when it applies. The
+bridge relays both only when every targeted member reports the gateway’s build.
+Tests: <code class="docutils literal notranslate"><span class="pre">//firmware/player_app:xf_ramp_test</span></code>; HITL <code class="docutils literal notranslate"><span class="pre">mesh_effect</span></code> (the <code class="docutils literal notranslate"><span class="pre">cue</span></code> phase’s
+start values on every DUT, and the <code class="docutils literal notranslate"><span class="pre">deck_b</span></code> phase’s glides read back on every DUT
+while they run). Cost: bin 2 228 272 → 2 229 408 B (<strong>+1 136 B</strong>); <code class="docutils literal notranslate"><span class="pre">stack_bound_test</span></code>
+unchanged (render bound 3 392 B, loopTask 9 280 B).</p>
 <p><strong>Cost</strong> (default image, PR #772 head as base): bin 2 223 056 → 2 228 288 B
 (<strong>+5 232 B</strong>: <code class="docutils literal notranslate"><span class="pre">.flash.text</span></code> +4 872, <code class="docutils literal notranslate"><span class="pre">.flash.rodata</span></code> +360; IRAM, <code class="docutils literal notranslate"><span class="pre">.dram0.data</span></code> and
 <code class="docutils literal notranslate"><span class="pre">.bss</span></code> unchanged). <code class="docutils literal notranslate"><span class="pre">layout_test</span></code> headroom 70 704 → 65 472 B beyond its reserve.

@@ -166,6 +166,20 @@ Tests: `mesh_blob` (`a_cue_then_its_switch_skips_the_fetch`,
 members are cued, all switch at +150 ms, and the cued members and the gateway land
 on the instant. The uncued member is 229 ms late and is the only one with `0xb011`.
 
+**Start values and glides** (D-687, D-685; members need these, unlike the cue).
+`set_uniforms{effect_id}` (`fx_values_for`) holds values for one effect only: a
+deck holding another effect drops them. A scheduled change that is due on the frame a
+staged load lands is applied right after that load (`lm_sched_apply` holds back what
+is due at or after the load's time, and `lm_fx_staged_apply` applies it after the
+load). So start values relayed with the switch's `apply_at_ms` land on the new
+effect on the switch's frame. `set_crossfade{duration_ms, curve}` (`xf_ramp`) is a
+glide every fixture advances per frame from its own position when it applies. The
+bridge relays both only when every targeted member reports the gateway's build.
+Tests: `//firmware/player_app:xf_ramp_test`; HITL `mesh_effect` (the `cue` phase's
+start values on every DUT, and the `deck_b` phase's glides read back on every DUT
+while they run). Cost: bin 2 228 272 → 2 229 408 B (**+1 136 B**); `stack_bound_test`
+unchanged (render bound 3 392 B, loopTask 9 280 B).
+
 **Cost** (default image, PR #772 head as base): bin 2 223 056 → 2 228 288 B
 (**+5 232 B**: `.flash.text` +4 872, `.flash.rodata` +360; IRAM, `.dram0.data` and
 `.bss` unchanged). `layout_test` headroom 70 704 → 65 472 B beyond its reserve.
