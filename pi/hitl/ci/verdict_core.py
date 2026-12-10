@@ -99,9 +99,15 @@ def classify_attempt(log: str) -> tuple[str, str]:
     """-> ("rig", why) or ("test", why) for one FAILED/TIMEOUT attempt's test.log.
     A rig `why` is "<class> on <rig>" (or just the class if no rig is named)."""
     own = log.split(_SERIAL_TAIL)[0]
-    # A harness reports its reserve error as "FAIL: <error>": judge the failure
-    # markers only on lines that aren't themselves a rig error.
-    rest = "\n".join(ln for ln in own.splitlines() if not any(rx.search(ln) for _, rx in _RIG_DOWN))
+    # A harness reports its reserve error as "FAIL: <error>", and a driver that hit one
+    # still prints its summary ("RESULT x verdict=FAIL (no run)", "[x] FAIL the DUT was
+    # never reached") after it: judge the failure markers only on the output BEFORE the
+    # first rig error. A test that already failed before the rig broke stays a test FAIL.
+    lines = own.splitlines()
+    first_rig = next(
+        (i for i, ln in enumerate(lines) if any(rx.search(ln) for _, rx in _RIG_DOWN)), len(lines)
+    )
+    rest = "\n".join(lines[:first_rig])
     if _TEST_FAILURE.search(rest):
         return "test", "test failure marker"
     name = next((n for n, rx in _RIG_DOWN if rx.search(own)), None)
