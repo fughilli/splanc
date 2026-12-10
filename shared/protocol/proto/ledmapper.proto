@@ -525,6 +525,17 @@ message SubmitEffect {
   // Older firmware ignores the field and parks it on `deck`: send deck = 1,
   // activate = false so that stays harmless.
   uint32 power_slot = 7;
+  // Hold it to load later (feature "fx_hold"): the device checks it as a load would
+  // and keeps the frame, but nothing changes yet. A set_effect with the same
+  // effect_id and deck then loads it, on the frame of its apply_at_ms (on arrival
+  // without one): `deck` and `activate` as here, persisted like any deck-A upload.
+  // So several players can load onto the deck that shows on one frame, with the
+  // running effect playing until then. One held effect at a time (a second
+  // replaces it); dropped after 30 s without its set_effect. Reply: result_ready
+  // (id=effect_id) once held, or error (`bad_fxb`, `effect_too_large`, `busy`: a
+  // mesh share is staged, `no_memory`). Firmware without the feature loads it on
+  // arrival: send it only to players that advertise "fx_hold".
+  bool hold = 8;
 }
 
 // The device's effect store (docs/design/effect-store.md): compiled effects kept

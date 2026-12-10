@@ -2008,6 +2008,19 @@ pub unsafe extern "C" fn lm_player_handle(
     // A control change scheduled on the shared time base (apply_at_ms) waits in
     // SCHED for its frame boundary; the reply goes now.
     if let Some(n) = sched_intercept(frame, recv_ms, out, out_cap) {
+        // An untimed start of a held load ("fx_hold"): loaded now, before the reply goes.
+        if core::mem::take(&mut *addr_of_mut!(HELD_LOAD_NOW)) {
+            if let Some(s) = (*addr_of_mut!(STAGED)).take() {
+                let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
+                let ok = matches!(
+                    handle_submit_effect(core::slice::from_raw_parts(s.frame, s.len)).r#msg,
+                    Some(pb::ServerMessage_::Msg::ResultReady(_))
+                );
+                FX_LAST_DECK = deck_was;
+                effect_store::LAST_WAS_STORE = store_was;
+                held_done(s, ok);
+            }
+        }
         return n;
     }
     let reply = match envelope_arm(frame) {
@@ -2297,9 +2310,22 @@ pub const SCHED_BRIGHTNESS: u32 = 2;
 unsafe fn sched_intercept(frame: &[u8], now_ms: i64, out: *mut u8, out_cap: usize) -> Option<i32> {
     let at = match client_arm(frame)? {
         CArm::SetUniforms(m) => m.apply_at_ms(),
-        CArm::SetEffect(m) => m.apply_at_ms(),
+        CArm::SetEffect(m) => {
+            // The start of a held direct load ("fx_hold"): it loads on this set_effect's
+            // frame, or here and now without a time (or when its time has passed).
+            let due = apply_due(m.apply_at_ms(), player().time_base_ms(), now_ms);
+            if let Some(n) = start_held(&m, due, out, out_cap) {
+                return Some(n);
+            }
+            m.apply_at_ms()
+        }
         CArm::SetCrossfade(m) => m.apply_at_ms(),
         CArm::SetBrightness(m) => m.apply_at_ms(),
+        // A hold the transport didn't take (only the C6 netstack's dispatch does): refused,
+        // never loaded on arrival.
+        CArm::SubmitEffect(m) if m.hold() => {
+            return Some(encode_reply(&fx_error("busy", "held loads are not taken on this path"), out, out_cap));
+        }
         _ => return None,
     };
     let Some(due) = apply_due(at, player().time_base_ms(), now_ms) else {
@@ -2417,16 +2443,33 @@ struct StagedLoad {
     due: i64,
     frame: *const u8,
     len: usize,
+    /// A direct upload held for its set_effect ("fx_hold"), not the mesh's: its outcome
+    /// goes to DIRECT_DONE, and the mesh's stage / take / cancel never touch it.
+    direct: bool,
 }
 
 static mut STAGED: Option<StagedLoad> = None;
 /// The applied staged frame, its length, its outcome (1 loaded, 2 refused) and deck,
 /// until taken.
 static mut STAGED_DONE: Option<(*const u8, usize, u8, u8)> = None;
+/// As STAGED_DONE, for a direct held load (lm_fx_direct_take).
+static mut DIRECT_DONE: Option<(*const u8, usize, u8, u8)> = None;
+/// A held direct load waits for its set_effect: due never, until one names it.
+const HELD: i64 = i64::MAX;
+/// When the direct load was held (lm_fx_direct_expire drops it after a while).
+static mut DIRECT_HELD_AT: i64 = 0;
+
+unsafe fn done_slot(direct: bool) -> *mut Option<(*const u8, usize, u8, u8)> {
+    if direct {
+        addr_of_mut!(DIRECT_DONE)
+    } else {
+        addr_of_mut!(STAGED_DONE)
+    }
+}
 
 unsafe fn staged_due(now_ms: i64) -> u32 {
     match *addr_of!(STAGED) {
-        Some(s) if s.due <= now_ms && (*addr_of!(STAGED_DONE)).is_none() => SCHED_STAGED_DUE,
+        Some(s) if s.due <= now_ms && (*done_slot(s.direct)).is_none() => SCHED_STAGED_DUE,
         _ => 0,
     }
 }
@@ -2440,6 +2483,25 @@ unsafe fn staged_due(now_ms: i64) -> u32 {
 #[no_mangle]
 pub unsafe extern "C" fn lm_fx_staged_apply() -> u32 {
     let Some(s) = (*addr_of_mut!(STAGED)).take() else { return 0 };
+    apply_staged(s)
+}
+
+/// Set by start_held: lm_player_handle loads the held frame once sched_intercept returns
+/// (its set_effect had no time, or its time has passed), in its own frame as any upload's
+/// load (loopTask's stack bound), not on top of sched_intercept's.
+static mut HELD_LOAD_NOW: bool = false;
+
+/// The held frame lm_player_handle just loaded (`ok`: it loaded): its outcome, for loopTask.
+#[inline(never)]
+unsafe fn held_done(s: StagedLoad, ok: bool) {
+    let d = match client_arm(core::slice::from_raw_parts(s.frame, s.len)) {
+        Some(CArm::SubmitEffect(m)) => deck_index(m.deck()) as u8,
+        _ => 0,
+    };
+    *done_slot(s.direct) = Some((s.frame, s.len, if ok { 1 } else { 2 }, d));
+}
+
+unsafe fn apply_staged(s: StagedLoad) -> u32 {
     // The loopTask's persist step reads these after its own dispatches: keep them.
     let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
     let r = handle_submit_effect(core::slice::from_raw_parts(s.frame, s.len));
@@ -2450,7 +2512,7 @@ pub unsafe extern "C" fn lm_fx_staged_apply() -> u32 {
         Some(CArm::SubmitEffect(m)) => deck_index(m.deck()) as u8,
         _ => 0,
     };
-    STAGED_DONE = Some((s.frame, s.len, if ok { 1 } else { 2 }, d));
+    *done_slot(s.direct) = Some((s.frame, s.len, if ok { 1 } else { 2 }, d));
     // What lm_sched_apply held back for this load: its start values, after it.
     let mut bits = SCHED_APPLIED | SCHED_LOADED;
     (*addr_of_mut!(SCHED)).pop_due(sched_ffi::frame_ms(), |f| bits |= sched_apply_frame(f));
@@ -2474,11 +2536,16 @@ pub unsafe extern "C" fn lm_fx_stage(frame: *const u8, len: usize, apply_at_ms: 
         Some(CArm::SubmitEffect(m)) if !m.store() => {}
         _ => return -1,
     }
+    // A direct upload held for its start ("fx_hold") is the bridge's: refused, as a
+    // load the render task can't take now (the mesh then loads it on its control path).
+    if matches!(*addr_of!(STAGED), Some(s) if s.direct) {
+        return -1;
+    }
     let Some(due) = apply_due(Some(apply_at_ms), player().time_base_ms(), now_ms) else { return 0 };
     if !replaced.is_null() {
         *replaced = (*addr_of!(STAGED)).map_or(core::ptr::null(), |s| s.frame);
     }
-    STAGED = Some(StagedLoad { due, frame, len });
+    STAGED = Some(StagedLoad { due, frame, len, direct: false });
     1
 }
 
@@ -2503,7 +2570,169 @@ pub unsafe extern "C" fn lm_fx_staged_take(frame: *mut *const u8, len: *mut usiz
 /// Under the player mutex.
 #[no_mangle]
 pub unsafe extern "C" fn lm_fx_stage_cancel() -> *const u8 {
-    (*addr_of_mut!(STAGED)).take().map_or(core::ptr::null(), |s| s.frame)
+    match *addr_of!(STAGED) {
+        Some(s) if !s.direct => {
+            STAGED = None;
+            s.frame
+        }
+        _ => core::ptr::null(),
+    }
+}
+
+// A direct upload held to load on a given frame (feature "fx_hold", D-680): several
+// standalone players load an effect onto the deck that shows, on one frame, with the
+// running effect playing until then. submit_effect{hold} is checked as a load would be
+// and its frame kept (a copy the transport made, which also carries the stack the load
+// runs on: main.cpp); a set_effect naming it (same effect_id and deck) marks it due on
+// its apply_at_ms frame, and the render task loads it as a mesh share's staged load
+// (lm_fx_staged_apply). loopTask then takes the outcome (lm_fx_direct_take), persists a
+// deck-A load and frees the copy.
+
+/// Whether `frame` is a submit_effect to hold (the transport copies it for
+/// [`lm_fx_hold`] instead of dispatching it).
+///
+/// # Safety
+/// `frame` valid for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_is_hold(frame: *const u8, len: usize) -> u32 {
+    if frame.is_null() || len == 0 || envelope_arm(core::slice::from_raw_parts(frame, len)) != Some(ARM_SUBMIT_EFFECT) {
+        return 0;
+    }
+    matches!(client_arm(core::slice::from_raw_parts(frame, len)), Some(CArm::SubmitEffect(m)) if m.hold()) as u32
+}
+
+/// Hold the submit_effect{hold} `frame` (the caller's copy, null: no room for one) for its
+/// set_effect. The reply goes into `out` (its length; -2 too small). `*kept` = 1: the
+/// frame is held, keep it valid until it comes back from [`lm_fx_direct_take`] /
+/// [`lm_fx_direct_expire`] (or as a later hold's `*replaced`); 0: free it. `*replaced`:
+/// an earlier held frame this one replaces (free it), or null.
+///
+/// # Safety
+/// Under the player mutex; `frame` valid for `len` bytes, the rest valid.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_hold(
+    frame: *const u8,
+    len: usize,
+    now_ms: i64,
+    out: *mut u8,
+    out_cap: usize,
+    kept: *mut u32,
+    replaced: *mut *const u8,
+) -> i32 {
+    *kept = 0;
+    *replaced = core::ptr::null();
+    let reply = match hold_frame(frame, len, now_ms, replaced) {
+        Ok(id) => {
+            *kept = 1;
+            let mut r = pb::ResultReady::default();
+            let _ = r.r#map_id.push_str(id);
+            pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::ResultReady(r)) }
+        }
+        Err((code, msg)) => fx_error(code, msg),
+    };
+    encode_reply(&reply, out, out_cap)
+}
+
+unsafe fn hold_frame(
+    frame: *const u8,
+    len: usize,
+    now_ms: i64,
+    replaced: *mut *const u8,
+) -> Result<&'static str, (&'static str, &'static str)> {
+    if frame.is_null() || len == 0 {
+        return Err(("no_memory", "no room to hold the effect"));
+    }
+    let f = core::slice::from_raw_parts(frame, len);
+    let Some(CArm::SubmitEffect(m)) = client_arm(f) else { return Err(("bad_fxb", "submit_effect is malformed")) };
+    if m.power_slot() != 0 {
+        return Err(("bad_fxb", "a held load is a deck load"));
+    }
+    match lm_fx_check_effect(frame, len) {
+        0 => {}
+        2 => return Err(("effect_too_large", "effect too large")),
+        _ => return Err(("bad_fxb", "effect does not parse")),
+    }
+    match *addr_of!(STAGED) {
+        Some(s) if !s.direct => return Err(("busy", "a shared effect is staged")),
+        Some(s) => *replaced = s.frame,
+        None => {}
+    }
+    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true });
+    DIRECT_HELD_AT = now_ms;
+    let id = if pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_EFFECT_ID) { m.effect_id() } else { "" };
+    // The id borrows the held frame, which outlives the reply's encoding.
+    Ok(core::mem::transmute::<&str, &'static str>(id))
+}
+
+/// A set_effect naming the held direct load (its effect_id and deck): it is due at
+/// `due` (the set_effect's frame), or loads now (None: no time, or it has passed; on this
+/// dispatch's stack, as any upload, so what follows the reply lands on it). The reply is
+/// the set_effect's. None: no such load.
+unsafe fn start_held(m: &pv::SetEffectView<'_>, due: Option<i64>, out: *mut u8, out_cap: usize) -> Option<i32> {
+    let s = (*addr_of_mut!(STAGED)).as_mut()?;
+    if !s.direct || s.due != HELD {
+        return None;
+    }
+    let Some(CArm::SubmitEffect(h)) = client_arm(core::slice::from_raw_parts(s.frame, s.len)) else { return None };
+    let hid = if pbview::has_field(h.as_bytes(), pv::SubmitEffectView::FIELD_EFFECT_ID) { h.effect_id() } else { "" };
+    if hid != m.effect_id() || deck_index(h.deck()) != deck_index(m.deck()) {
+        return None;
+    }
+    match due {
+        Some(due) => s.due = due,
+        None => {
+            // Loaded by lm_player_handle right after this returns, under the same lock.
+            s.due = i64::MIN / 2;
+            HELD_LOAD_NOW = true;
+        }
+    }
+    FX_LAST_DECK = deck_index(m.deck()) as u32;
+    Some(encode_reply(&player().playback_reply(), out, out_cap))
+}
+
+/// The held direct frame the render task is about to load (the transport runs the load
+/// on the stack that came with it), or null when the staged load is the mesh's or none.
+///
+/// # Safety
+/// Under the player mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_direct_pending() -> *const u8 {
+    match *addr_of!(STAGED) {
+        Some(s) if s.direct => s.frame,
+        _ => core::ptr::null(),
+    }
+}
+
+/// The direct held load the render task did (or refused): the frame in `*frame` (free it
+/// after), `*persist` = 1 when it loaded onto deck A and activated (persist it as a
+/// deck-A upload); 1 loaded, 2 refused, 0 none done.
+///
+/// # Safety
+/// Under the player mutex; the out pointers valid.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_direct_take(frame: *mut *const u8, len: *mut usize, persist: *mut u32) -> u32 {
+    let Some((f, n, r, d)) = (*addr_of_mut!(DIRECT_DONE)).take() else { return 0 };
+    *frame = f;
+    *len = n;
+    let act = matches!(client_arm(core::slice::from_raw_parts(f, n)), Some(CArm::SubmitEffect(m)) if m.activate());
+    *persist = (r == 1 && d == 0 && act) as u32;
+    r as u32
+}
+
+/// Drop a held direct load no set_effect named within `max_ms` (the bridge went away):
+/// its frame (free it), or null.
+///
+/// # Safety
+/// Under the player mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_direct_expire(now_ms: i64, max_ms: i64) -> *const u8 {
+    match *addr_of!(STAGED) {
+        Some(s) if s.direct && s.due == HELD && now_ms - DIRECT_HELD_AT > max_ms => {
+            STAGED = None;
+            s.frame
+        }
+        _ => core::ptr::null(),
+    }
 }
 
 /// Check a submit_effect frame a mesh share is about to distribute, as the load would
@@ -3301,8 +3530,10 @@ pub const FEATURES: &[&str] = features!();
 /// answer those arms with an error. "mesh_cue": a gateway takes `mesh_send{hold}` (an
 /// effect share's fetch alone, nothing loads) and `mesh_send{apply_at_ms}` (the switch at
 /// the caller's show-clock time), mesh_blob.rs; older gateways ignore both fields.
+/// "fx_hold": submit_effect{hold}, then a set_effect naming it loads it on that
+/// set_effect's frame (lm_fx_hold; the C6 netstack's dispatch, main.cpp).
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh", "mesh_cue");
+pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///
