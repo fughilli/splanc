@@ -965,6 +965,50 @@ fn join_admin_closed_mesh() {
     );
 }
 
+/// "mesh_cue": an effect cued on two members (fetched, nothing applied), then switched at a
+/// time the caller picked (as the agent does for several meshes and standalone lamps at one
+/// instant). The cued members and the gateway apply it on that instant; a member that was
+/// not in the cue fetches it after the switch and applies it late, and says so.
+#[test]
+fn cue_then_switch_at_a_given_time() {
+    let mut w = room(4, 23);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2, 3], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 10_000).expect("members sync");
+    w.run_until(10_000, |w| (0..4).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+    let effect = effect_bytes(3_000, 0x2c);
+    let h = sha256(&effect);
+    let cued = Targets::nodes(&[id(1), id(2)]).unwrap();
+    let e = w.cue_effect(GW, 300, &effect, cued).expect("cue");
+    let fetch_ms = w.run_until(10_000, |w| (1..3).all(|i| w.nodes[i].blobs.get(&h).is_some())).expect("cued members hold it");
+    w.run_ms(200);
+    for i in 1..4 {
+        assert!(w.nodes[i].applied.iter().all(|a| a.op_id != 300), "node {i}: a cue applies nothing");
+    }
+    assert!(w.nodes[3].blobs.get(&h).is_none(), "node 3 was not in the cue");
+    // The switch: 150 ms ahead (they hold it: no fetch first), to everyone.
+    let now_ms = w.nodes[GW].stack.time.mesh_us(w.local(GW)) / 1_000;
+    let at = (now_ms + 150) as u32;
+    w.switch_effect(GW, 301, e, Targets::All, at).expect("switch");
+    let ms = w.run_until(15_000, |w| (1..4).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 301))).expect("everyone applied it");
+    for i in 0..3 {
+        let a = w.nodes[i].applied.iter().find(|a| a.op_id == 301).unwrap();
+        assert_eq!(a.mesh_ms, i64::from(at), "node {i}: on the caller's instant");
+        assert!(!a.late, "node {i}: held it in time");
+    }
+    let late = w.nodes[3].applied.iter().find(|a| a.op_id == 301).unwrap().clone();
+    assert!(late.late && late.mesh_ms > i64::from(at), "the member that missed the cue applies it late");
+    assert_eq!(w.nodes[3].blobs.get(&h), Some(effect.as_slice()));
+    // The gateway's result says who was late (code LATE, status OK).
+    w.run_ms(3_100);
+    let r = w.nodes[GW].stack.fanout.take_done_op(301).expect("the switch's result");
+    for k in 0..r.n {
+        assert_eq!(r.status[k], splanc_mesh::gateway::Status::Ok, "{:04x}", r.nodes[k]);
+        assert_eq!(r.code[k] == 0xb011, r.nodes[k] == id(3), "{:04x}: late iff it missed the cue", r.nodes[k]);
+    }
+    eprintln!("cue: held on 2 members {fetch_ms} ms after the cue; switch at +150 ms on the cued ones and the gateway; the uncued member {} ms late ({ms} ms after the switch)", late.mesh_ms - i64::from(at));
+}
+
 /// Bytes that look like an effect program (deterministic per seed).
 fn effect_bytes(n: usize, seed: u8) -> Vec<u8> {
     (0..n).map(|i| ((i * 31 + i / 97) as u8) ^ seed).collect()

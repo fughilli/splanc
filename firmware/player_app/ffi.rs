@@ -3239,9 +3239,11 @@ pub const FEATURES: &[&str] = features!();
 /// The C6 players carry the mesh (off by default; mesh_ffi.rs) and answer its arms
 /// (`mesh_send` / `get_mesh` -> `mesh`, mesh M5; mesh_gw.rs): the app shows its mesh UI only
 /// to players that say so. Players without it (the P4, the C3, firmware before the mesh)
-/// answer those arms with an error.
+/// answer those arms with an error. "mesh_cue": a gateway takes `mesh_send{hold}` (an
+/// effect share's fetch alone, nothing loads) and `mesh_send{apply_at_ms}` (the switch at
+/// the caller's show-clock time), mesh_blob.rs; older gateways ignore both fields.
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh");
+pub const FEATURES: &[&str] = features!("mesh", "mesh_cue");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///
