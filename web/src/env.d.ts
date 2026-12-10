@@ -31,3 +31,12 @@ declare const __BUILD_INFO__: {
   gitCommitShort: string;
   gitDirty: boolean;
 };
+
+// Vite's `import.meta.env` (only the flag the app reads). Browser-only entries use
+// it (ui/app/main.ts); the CJS unit-test build never evaluates import.meta.
+interface ImportMetaEnv {
+  readonly DEV: boolean;
+}
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
