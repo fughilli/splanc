@@ -124,6 +124,19 @@ export function MapDetailScreen(
   const toolHighlight = TabHighlight();
   if (!opts.preview) tools.append(toolHighlight.el);
   toolRow.append(tools);
+  // The editor's actions (Export, Push, …) get their own row under the panel
+  // tabs, so on a phone they start on screen instead of past the tabs in one
+  // scrolling strip. A preview has no panels: its few actions use the tool row.
+  const actionRow = document.createElement("div");
+  actionRow.className = "detail-toolrow detail-actionrow";
+  actionRow.addEventListener("scroll", updateToolRowFade, { passive: true });
+  const actions = opts.preview ? tools : document.createElement("div");
+  if (!opts.preview) {
+    actions.className = "detail-tools detail-actions";
+    actions.setAttribute("role", "group");
+    actions.setAttribute("aria-label", "Map actions");
+    actionRow.append(actions);
+  }
 
   const panels = {
     xform: editorPanel("xform", "detail-xform"),
@@ -138,6 +151,7 @@ export function MapDetailScreen(
   panelRegion.append(panels.xform.el, panels.topo.el, panels.mesh.el);
   if (!opts.preview) dock.append(panelRegion);
   dock.append(toolRow);
+  if (!opts.preview) dock.append(actionRow);
   const controls = document.createElement("div");
   controls.className = "detail-controls";
   controls.append(dock);
@@ -339,8 +353,10 @@ export function MapDetailScreen(
       panelTool("xform", "move", "Transform"),
       panelTool("topo", "tree", "Topology"),
       panelTool("mesh", "cube", "Digital twin"),
+    );
+    actions.append(
       // Export for other show software (TouchDesigner CSV / Chromatik .lxf).
-      // Keep it in the first phone-width span of the dock.
+      // Export and Push lead the action row, on screen at phone widths.
       actionTile("download", "Export", () => {
         if (rec) openMapExportSheet({ name: rec.name, map: rec.map, topology: currentTopology ?? rec.topology ?? null });
       }),
@@ -352,7 +368,7 @@ export function MapDetailScreen(
     // before FUG-112) is registered to its stored positions and fused with
     // them. Shown for every map; disabled (with the reason) only when it can't run.
     const noLeds = rec.map.leds.length === 0;
-    tools.append(
+    actions.append(
       disabledReason(
         actionTile("camera", "Supplement", () =>
           router.navigate(`/capture?supplement=${encodeURIComponent(mapId)}`),
@@ -365,7 +381,7 @@ export function MapDetailScreen(
     // bundles existed, or one that saved a degenerate map, can be replayed.
     // Needs the raw observations, so it's disabled (with why) without them.
     if (debugModeEnabled()) {
-      tools.append(
+      actions.append(
         disabledReason(
           actionTile("alert", "Bundle", () => void saveCaptureBundle()),
           rec.supplementable
@@ -381,7 +397,7 @@ export function MapDetailScreen(
     const imuLabel = rec.imuCalibration?.yawResolved ? "Recalibrate IMU" : "Calibrate IMU";
     void deviceImuReady(appState.client).then((ready) => {
       if (disposed || !ready) return;
-      tools.append(
+      actions.append(
         actionTile("camera", imuLabel, () => router.navigate(`/capture?calibrate=${encodeURIComponent(mapId)}`)),
       );
     });
@@ -486,12 +502,14 @@ export function MapDetailScreen(
   }
 
   function updateToolRowFade(): void {
-    const { scrollLeft, scrollWidth, clientWidth } = toolRow;
-    const remaining = scrollWidth - clientWidth - scrollLeft;
-    // Focusing a tool can scroll away the row's padding without hiding a button.
-    const inset = tools.querySelector("button")?.offsetLeft ?? 0;
-    toolRow.toggleAttribute("data-scroll-left", scrollLeft > inset + 1);
-    toolRow.toggleAttribute("data-scroll-right", remaining > inset + 1);
+    for (const [row, group] of [[toolRow, tools], [actionRow, actions]] as const) {
+      const { scrollLeft, scrollWidth, clientWidth } = row;
+      const remaining = scrollWidth - clientWidth - scrollLeft;
+      // Focusing a tool can scroll away the row's padding without hiding a button.
+      const inset = group.querySelector("button")?.offsetLeft ?? 0;
+      row.toggleAttribute("data-scroll-left", scrollLeft > inset + 1);
+      row.toggleAttribute("data-scroll-right", remaining > inset + 1);
+    }
   }
 
   function setActivePanel(which: PanelId | null): void {
@@ -1016,6 +1034,10 @@ export function MapDetailScreen(
       });
       dockObserver.observe(toolRow);
       dockObserver.observe(tools);
+      if (!opts.preview) {
+        dockObserver.observe(actionRow);
+        dockObserver.observe(actions);
+      }
       void load();
     },
     onUnmount: () => {

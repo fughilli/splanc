@@ -12,8 +12,9 @@
  *    its expand control inside an existing corner strip (FUG-58).
  *  - MapView: the 3D preview tracks its pane's box and frames the fixture to
  *    the box's short side, so a bigger pane shows a bigger fixture (FUG-34).
- *  - Map Detail: view toggles overlay the 3D stage and a single row opens
- *    bounded editor panels between the preview and the tools.
+ *  - Map Detail: view toggles overlay the 3D stage; a row of panel tabs opens
+ *    bounded editor panels between the preview and the tools, and the map's
+ *    actions get a row of their own.
  *  - App shell: tab-specific actions fold into the ⋯ menu; immersive screens
  *    hide the tab bar.
  *
@@ -498,7 +499,7 @@ test("Map Detail expands controls between the preview and the tool row [rr:PR-4]
   try {
     assert.deepEqual(el.children.map((node) => node.className), ["detail-stage", "detail-controls"]);
     const dock = el.querySelector(".detail-dock")!;
-    assert.deepEqual(dock.children.map((node) => node.className), ["detail-panelregion", "detail-toolrow"]);
+    assert.deepEqual(dock.children.map((node) => node.className), ["detail-panelregion", "detail-toolrow", "detail-toolrow detail-actionrow"]);
     const region = dock.querySelector(".detail-panelregion")!;
     const transform = el.querySelector("#map-tool-xform")!;
     const panel = el.querySelector("#map-panel-xform")! as unknown as HTMLElement;
@@ -521,12 +522,15 @@ test("Map Detail expands controls between the preview and the tool row [rr:PR-4]
   }
 });
 
-test("Map Detail puts actions in one row and activates one editor panel at a time [rr:PR-4]", async () => {
+test("Map Detail puts its panel tabs and its actions in a row each and activates one editor panel at a time [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
     const toolRow = el.querySelector(".detail-toolrow > .detail-tools")!;
     const labels = toolRow.querySelectorAll(".k-actiontile").map((t) => textOf(t));
-    assert.deepEqual(labels, ["Transform", "Topology", "Digital twin", "Export", "Push", "Supplement"]);
+    assert.deepEqual(labels, ["Transform", "Topology", "Digital twin"]);
+    // Export and Push lead their own row, so a phone shows them without scrolling.
+    const actionRow = el.querySelector(".detail-actionrow > .detail-actions")!;
+    assert.deepEqual(actionRow.querySelectorAll(".k-actiontile").map((t) => textOf(t)), ["Export", "Push", "Supplement"]);
 
     const tile = (label: string): FakeElement =>
       toolRow.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
@@ -591,6 +595,13 @@ test("Map Detail fades the sides with more tools, even at a full-tool boundary",
     row.scrollLeft = 0;
     dom.resize(row, 432, 48);
     assert.deepEqual(sides(), [false, false]);
+
+    // The action row fades on its own.
+    const actionRow = el.querySelector(".detail-actionrow")!;
+    actionRow.scrollWidth = 400;
+    dom.resize(actionRow, 300, 48);
+    assert.equal(actionRow.hasAttribute("data-scroll-right"), true);
+    assert.equal(row.hasAttribute("data-scroll-right"), false);
   } finally {
     dispose();
   }
