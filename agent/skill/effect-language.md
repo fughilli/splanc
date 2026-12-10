@@ -75,12 +75,34 @@ vec3 shade(Led led) {
   epoch = mod(epoch + n, 1024.0);   // hash(epoch) still changes every cycle
   ```
 
-- Fixed point: `state fixed ph;` with `ph = fract(ph + fixed(dt) * fixed(speed));`,
-  then `sin(fixed16(ph))` is the integer LUT in TURNS (no `* 6.2832`).
+- **Exact phases: `phase_step(ph, speed);`** — a statement in `update()` that
+  advances a scalar `state float` / `state fixed` phase by `dt * speed` turns and
+  wraps it to 0..1 with NO rounding: the speed is rounded once (to 1/65536
+  turn/s), then the phase is kept to 32 bits in integer maths. It never drifts,
+  however long the effect runs (it is bounded by construction), and on fixtures
+  kept in step by `align_time` (where `dt` is the shared clock's exact step)
+  every fixture that started the effect together holds the same phase at the
+  same moment, at any frame rate. `ph` stays a normal state: read it in
+  `shade()`, reset or seed it yourself. Prefer it for every rate knob on players
+  that run effect format 4 (`protocol.fxb_format` ≥ 4; older firmware refuses
+  the effect with `fxb_too_new` — use `ph = fract(ph + dt * speed);` there).
+
+  ```glsl
+  uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second
+  state float ph;
+  void update() { phase_step(ph, speed); }
+  vec3 shade(Led led) { return hsv2rgb(fract(led.s - ph), 0.9, 1.0); }
+  ```
+
+- Fixed point: `state fixed ph;` with `phase_step(ph, speed);`, then
+  `sin(fixed16(ph))` is the integer LUT in TURNS (no `* 6.2832`). Don't
+  hand-write `ph = fract(ph + fixed(dt) * fixed(speed));`: it truncates every
+  frame, and because `dt` takes only a few values the error never averages out
+  (turns per day, different at each frame rate).
 - A literal rate on `time` (`fract(led.s - time)`, `sin(time * 0.7)`) can't jump
   when a knob moves, but `time` itself loses precision after days (below), so an
-  effect meant to run for days takes even constant-rate motion from a wrapped
-  state phase: `ph = fract(ph + dt * 0.7 * 0.159155);` then `sin(ph * 6.2832)`.
+  effect meant to run for days takes even constant-rate motion from a state
+  phase: `phase_step(ph, 0.7 * 0.159155);` then `sin(ph * 6.2832)`.
 - Fixtures kept in step by `align_time` follow the same rule: no raw `time`.
   Use the exact forms in [Fixtures in step](#fixtures-in-step-align_time).
 
@@ -125,14 +147,14 @@ step but judders after days like anywhere else, so it is not the answer here
 either. Two bounded forms stay in step for months:
 
 ```glsl
-// 1. A phase, rate knob allowed. Rounding the rate to 1/128 turn/s makes every
-//    add exact, so every fixture that started the effect together holds the
-//    same phase bit for bit, whatever its frame rate. (A plain
+// 1. A phase, rate knob allowed: phase_step adds dt * speed with no rounding
+//    (exact for any speed), so every fixture that started the effect together
+//    holds the same phase bit for bit, whatever its frame rate. (A plain
 //    `fract(ph + dt * speed)` rounds each frame: fixtures at different frame
-//    rates walk apart by tenths of a turn a month.) Keep the rate under 2 turns/s.
+//    rates walk apart by tenths of a turn a month.) Needs effect format 4.
 uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second
 state float ph;
-void update() { ph = fract(ph + dt * floor(speed * 128.0) / 128.0); }
+void update() { phase_step(ph, speed); }
 
 // 2. A constant rate that also lands in step when started late (a fixture that
 //    rebooted or got the effect later): a clock wrapped at 128 s, seeded from
@@ -149,10 +171,14 @@ Form 1 only agrees across fixtures that start it on the same frame: switch them
 together with `set_effect` or `crossfade_to` (several players switch on one
 frame), or redeploy to the whole group after one fixture restarts. A
 `deploy_effect` activates on arrival, so phases start apart by the arrival skew.
-Integer `fixed` phases are no substitute: `fixed(dt) * fixed(speed)` rounds
-every frame, and since `dt` takes only a few values the error never averages
-out, so fixtures at different frame rates drift apart quickly. On a mesh,
-`shared state` hands a rejoining fixture the gateway's phase.
+For a `fixed` phase use `phase_step(ph, speed);` too (`state fixed ph;`): a
+hand-written `ph = fract(ph + fixed(dt) * fixed(speed));` rounds every frame,
+and since `dt` takes only a few values the error never averages out, so fixtures
+at different frame rates drift apart quickly. On firmware older than effect
+format 4, the fallback for form 1 is a rate rounded to 1/128 turn/s,
+`ph = fract(ph + dt * floor(speed * 128.0) / 128.0);` (exact on the shared `dt`,
+under 2 turns/s). On a mesh, `shared state` hands a rejoining fixture the
+gateway's phase.
 
 ## Types
 

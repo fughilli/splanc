@@ -357,11 +357,20 @@ pub enum Op {
     StoreStateW,    // u16 slot, u8 n
     LoadStateIdxW,  // base:u16 stride:u8 off:u8 n:u8 count:u8 ; pop i -> push n slots
     StoreStateIdxW, // base:u16 stride:u8 off:u8 n:u8 count:u8 ; pop n vals then i
+    // --- exact phase accumulator (format 4, D-678) ----------------------------
+    // `phase_step(ph, speed)`: advance the state phase `ph` by dt * speed turns
+    // with no rounding at all. The phase is a Q0.32 fraction of a turn: its top
+    // bits are the visible `ph` slot (a fixed with `frac` fraction bits, or an
+    // f32 when frac = 0), the whole 32 bits live in a hidden state slot, and the
+    // step is the wrapping 32-bit product dt_fix * speed_fix (Q16.16 seconds
+    // times Q16.16 turns/s = Q0.32 turns, exact mod one turn). See
+    // [`phase_step`].
+    PhaseStep, // u8 frac, u16 slot, u16 hidden ; pop dt (Q16.16), then speed (Q16.16)
 }
 
 /// The last opcode below the reserved gap, and the last overall.
 const LAST_LOW_OP: u8 = Op::StoreLedCache as u8;
-pub const LAST_OP: u8 = Op::StoreStateIdxW as u8;
+pub const LAST_OP: u8 = Op::PhaseStep as u8;
 
 /// A register-oriented I2C master for driver programs (FUG-107). The firmware
 /// backs it with the same ESP-IDF bus as the native sensor core; host tests
@@ -392,6 +401,51 @@ pub mod gq {
 }
 
 pub const FIX_ONE: i32 = 1 << 16;
+
+/// `PhaseStep`'s `frac` operand for a `float` phase (the visible slot is an
+/// f32 holding the phase's top 24 bits).
+pub const PHASE_F32: u8 = 0;
+
+/// The exact phase step behind `phase_step(ph, speed)` (D-678), shared by the
+/// interpreter, the AOT helper and the JIT's reference so all three agree bit
+/// for bit.
+///
+/// The phase is a Q0.32 fraction of a turn `acc`. `vis` is the effect's own
+/// state slot: a fixed with `frac` (1..=31) fraction bits holding `acc >>
+/// (32 - frac)`, or (`frac == PHASE_F32`) an f32 holding `(acc >> 8) / 2^24`,
+/// which f32 represents exactly. `hidden` is the compiler's extra state slot;
+/// its low bits carry the part of `acc` below `vis`. Rebuilding `acc` from
+/// `vis` (top bits) and `hidden` (low bits) each frame means a value the effect
+/// writes into `ph` itself (a reset, a seed in init(), a mesh rejoin copying
+/// it) is simply taken up, modulo one turn; `hidden` adds less than one unit of
+/// `vis` on top.
+///
+/// `inc` is the frame's step, `dt_fix * speed_fix` wrapping in 32 bits: dt is
+/// whole Q16.16 ticks of seconds and speed is Q16.16 turns/s, so the product is
+/// Q0.32 turns, and its low 32 bits are exact modulo one turn. Nothing is ever
+/// rounded, so after any number of frames `acc` is exactly the starting phase
+/// plus `speed_fix * sum(dt_fix)` mod 2^32: on the shared time base that sum is
+/// the elapsed shared time, the same at every frame rate.
+///
+/// Returns the new `(vis, hidden)` raw bits.
+#[inline]
+pub fn phase_step(vis: u32, hidden: u32, frac: u8, inc: u32) -> (u32, u32) {
+    if frac == PHASE_F32 {
+        // f32_to_fix(x, 24): 0 <= x < 1 written by this op is k * 2^-24, read
+        // back exactly; anything else the effect wrote wraps to its fraction
+        // (|x| < 128; beyond that it saturates, still a valid phase).
+        let hi = (f32_to_fix(f32::from_bits(vis), 24) as u32) << 8;
+        let acc = (hi | (hidden & 0xff)).wrapping_add(inc);
+        let v = (acc >> 8) as f32 * (1.0 / 16_777_216.0);
+        return (v.to_bits(), acc);
+    }
+    let frac = frac.clamp(1, 31) as u32;
+    let sh = 32 - frac;
+    // vis << sh drops whole turns (a negative or > 1 value wraps to its
+    // fraction); (hidden << frac) >> frac keeps hidden's low `sh` bits.
+    let acc = ((vis << sh) | ((hidden << frac) >> frac)).wrapping_add(inc);
+    (acc >> sh, acc)
+}
 
 /// `(x * 2^frac) as i32` — truncating toward zero, saturating, NaN to 0 — with
 /// integer ops only, bit-exact with the float expression for `frac <= 31`.
@@ -593,9 +647,17 @@ pub const MAGIC: [u8; 4] = *b"FXB1";
 /// after the 18-byte header (n_state, n_uniform_slots; the u8 header bytes then
 /// hold min(count, 255)). The compiler stamps it only on a program with more
 /// than 255 state or uniform slots.
-pub const FORMAT_VERSION: u8 = 3;
+///
+/// Format 4 (D-678) adds the `PhaseStep` opcode (`phase_step()`, the exact
+/// phase accumulator). It keeps format 3's wide header. The compiler stamps it
+/// only on an effect that calls `phase_step`, so firmware older than this
+/// refuses that effect (`bad_fxb`, or the host's "update the firmware" check)
+/// instead of faulting on an opcode it doesn't know.
+pub const FORMAT_VERSION: u8 = 4;
 /// The first format with the wide header and opcodes.
 pub const FORMAT_WIDE: u8 = 3;
+/// The first format with the `PhaseStep` opcode.
+pub const FORMAT_PHASE: u8 = 4;
 /// The oldest `.fxb` format this VM still executes (every format-1 effect).
 pub const MIN_FORMAT_VERSION: u8 = 1;
 pub const NO_ENTRY: u16 = 0xFFFF;
@@ -2735,6 +2797,20 @@ fn run(
                         }
                     }
                     sp -= n + 1;
+                }
+            }
+            Op::PhaseStep => {
+                let frac = cb!(pc);
+                let slot = rd16!(pc + 1) as usize;
+                let hidden = rd16!(pc + 3) as usize;
+                pc += 5;
+                let dt = popi!();
+                let speed = popi!();
+                if slot < MAX_STATE && hidden < MAX_STATE {
+                    let inc = dt.wrapping_mul(speed) as u32;
+                    let (v, h) = phase_step(state[slot].to_bits(), state[hidden].to_bits(), frac, inc);
+                    state[slot] = f32::from_bits(v);
+                    state[hidden] = f32::from_bits(h);
                 }
             }
             Op::Neg => {

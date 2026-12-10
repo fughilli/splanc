@@ -4,7 +4,9 @@
 //! `dt` is a whole number of Q16.16 ticks of the SHARED clock
 //! (firmware/player_app/ffi.rs `time_base_frame`), so:
 //!
-//! 1. a phase whose rate is rounded to 1/128 turn/s integrates with no rounding at
+//! 1. a phase whose rate is rounded to 1/128 turn/s (the guide's format-3 fallback
+//!    for recipe 1, which is now `phase_step(ph, speed)`: see phase_step.rs)
+//!    integrates with no rounding at
 //!    all (`dt * s` and `ph + dt * s` are exact multiples of 2^-23 below 2), so it
 //!    is bit-identical on every fixture that started it together, whatever their
 //!    frame rates, for as long as they run;

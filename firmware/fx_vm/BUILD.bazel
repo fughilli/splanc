@@ -42,6 +42,14 @@ rust_test(
     deps = [":fx_vm"],
 )
 
+# D-678: phase_step() is exact over a simulated day at 24/30/60 fps.
+rust_test(
+    name = "fx_vm_phase_step_test",
+    srcs = ["tests/phase_step.rs"],
+    edition = "2021",
+    deps = [":fx_vm"],
+)
+
 # Fuzz: any .fxb that parses runs to an Outcome, never a panic (R3).
 rust_test(
     name = "fx_vm_no_panic_test",

@@ -919,6 +919,9 @@ fn classify(op: Op) -> Cov {
         | DotFix | LengthFix | DistanceFix | NormalizeFix | CrossFix | SmoothstepFix | ClampVFix
         | MixVFix | Hsv2RgbFix | PaletteFix | Atan2Fix | LogFix | TanFix | PowFix | HashFix
         | Hash3Fix | RetRgb8 | RetRgbFix | LoadCtxFix => IntFixedNative,
+        // D-678 exact phase step: wrapping integer maths on the Q0.32 phase (a
+        // float phase only converts its 24-bit visible slot, bit-exactly).
+        PhaseStep => IntFixedNative,
     }
 }
 

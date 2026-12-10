@@ -70,6 +70,10 @@ pub enum Ir {
     MinI,
     MaxI,
     ClampI,
+    /// The VM's `PhaseStep frac, slot, hidden` for a fixed phase (`frac` in
+    /// 1..=31; a float phase stays on the interpreter): pop dt, speed and
+    /// advance `state[slot]` / `state[hidden]` exactly ([`ledmapper_fx_vm::phase_step`]).
+    PhaseStep(u8, u16, u16),
 }
 
 // -- RV32IM instruction encoder ----------------------------------------------
@@ -360,6 +364,7 @@ fn emit_block(block: &[Ir], sink: &mut impl Sink) -> Option<BlockMeta> {
             Ir::StoreLocal(_) | Ir::NegI | Ir::TeeLocal(_) | Ir::StoreState(_) | Ir::AbsI => depth - 1,
             Ir::AddI | Ir::SubI | Ir::MulI | Ir::MulFix(_) | Ir::MinI | Ir::MaxI => depth - 2,
             Ir::ClampI => depth - 3,
+            Ir::PhaseStep(..) => depth - 2,
             Ir::Pop(_) => depth, // touches nothing
         };
         min_depth = min_depth.min(access);
@@ -504,6 +509,38 @@ fn emit_block(block: &[Ir], sink: &mut impl Sink) -> Option<BlockMeta> {
                 free!(hi);
                 push_reg!(x);
             }
+            Ir::PhaseStep(frac, sslot, hidden) => {
+                if !(1..=31).contains(&frac) {
+                    return None;
+                }
+                let (voff, hoff) = (sslot as i32 * 4, hidden as i32 * 4);
+                if !fits(voff) || !fits(hoff) {
+                    return None;
+                }
+                let sh = 32 - frac as u32;
+                // inc = dt * speed (low 32 bits); acc = (vis << sh) | low sh
+                // bits of hidden; acc += inc; hidden = acc; vis = acc >> sh.
+                let dt = pop_reg!();
+                let sp = pop_reg!();
+                emit!(mul(dt, dt, sp));
+                free!(sp);
+                let v = alloc!();
+                let h = alloc!();
+                emit!(lw(v, A3, voff));
+                emit!(lw(h, A3, hoff));
+                emit!(slli(v, v, sh));
+                emit!(slli(h, h, frac as u32));
+                emit!(srli(h, h, frac as u32));
+                emit!(or(v, v, h));
+                emit!(add(v, v, dt));
+                // The VM's store order (slot, then hidden).
+                emit!(srli(h, v, sh));
+                emit!(sw(h, A3, voff));
+                emit!(sw(v, A3, hoff));
+                free!(v);
+                free!(h);
+                free!(dt);
+            }
             Ir::Pop(n) => {
                 for _ in 0..n {
                     depth -= 1;
@@ -581,6 +618,7 @@ pub fn op_len(code: &[u8], pc: usize) -> Option<usize> {
         // Wide slots (format 3): never JIT-compiled, only sized.
         LoadUniformW | LoadStateW | StoreStateW => 4,
         LoadStateIdxW | StoreStateIdxW => 7,
+        PhaseStep => 6,
     })
 }
 
@@ -607,6 +645,9 @@ fn op_to_ir(code: &[u8], pc: usize) -> Option<(Ir, usize)> {
         Op::MinI => (Ir::MinI, 1),
         Op::MaxI => (Ir::MaxI, 1),
         Op::ClampI => (Ir::ClampI, 1),
+        Op::PhaseStep if (1..=31).contains(&b(0)) => {
+            (Ir::PhaseStep(b(0), u16::from_le_bytes([b(1), b(2)]), u16::from_le_bytes([b(3), b(4)])), 6)
+        }
         _ => return None,
     })
 }
@@ -860,6 +901,18 @@ pub fn reference_state(block: &[Ir], stack: &mut Vec<i32>, locals: &mut [i32], c
                     x
                 });
             }
+            Ir::PhaseStep(frac, sslot, hidden) => {
+                let dt = stack.pop().unwrap();
+                let speed = stack.pop().unwrap();
+                let (v, h) = ledmapper_fx_vm::phase_step(
+                    state[sslot as usize] as u32,
+                    state[hidden as usize] as u32,
+                    frac,
+                    dt.wrapping_mul(speed) as u32,
+                );
+                state[sslot as usize] = v as i32;
+                state[hidden as usize] = h as i32;
+            }
             Ir::PushConst(idx) => stack.push(consts[idx as usize]),
             Ir::LoadLocal(s) => stack.push(locals[s as usize]),
             Ir::StoreLocal(s) => {
@@ -1097,8 +1150,12 @@ mod tests {
             // register pool running out (spills) as well as short ones.
             let steps = 1 + lcg(&mut rng) % if lcg(&mut rng) % 4 == 0 { MAX_BLOCK_IR as u32 } else { 12 };
             for _ in 0..steps {
-                let choice = lcg(&mut rng) % 16;
+                let choice = lcg(&mut rng) % 17;
                 let ir = match choice {
+                    16 if depth >= 2 => {
+                        let frac = [6u8, 14, 16, 1 + (lcg(&mut rng) % 31) as u8][(lcg(&mut rng) % 4) as usize];
+                        Ir::PhaseStep(frac, (lcg(&mut rng) % 4) as u16, (lcg(&mut rng) % 4) as u16)
+                    }
                     10 => Ir::LoadState((lcg(&mut rng) % 4) as u8),
                     11 if depth >= 1 => Ir::StoreState((lcg(&mut rng) % 4) as u8),
                     12 if depth >= 1 => Ir::AbsI,
@@ -1122,7 +1179,7 @@ mod tests {
                     Ir::PushConst(_) | Ir::LoadLocal(_) | Ir::LoadState(_) => 1,
                     Ir::StoreLocal(_) | Ir::AddI | Ir::SubI | Ir::MulI | Ir::MulFix(_) => -1,
                     Ir::StoreState(_) | Ir::MinI | Ir::MaxI => -1,
-                    Ir::ClampI => -2,
+                    Ir::ClampI | Ir::PhaseStep(..) => -2,
                     Ir::NegI | Ir::TeeLocal(_) | Ir::AbsI => 0,
                     Ir::Pop(n) => -(n as i32),
                 };
@@ -1250,6 +1307,56 @@ mod tests {
             let po = &plans[i];
             assert_eq!(&seg[po.code_off as usize..(po.code_off + po.code_len) as usize], &vp.code[..]);
         }
+    }
+
+    #[test]
+    fn phase_step_matches_the_vm_bit_for_bit() {
+        // D-678: the JIT'd PhaseStep (emulated RV32) == the reference ==
+        // fx_vm::phase_step, over random phases, steps and fixed widths.
+        let mut rng = 0x0dd_ba11_u64;
+        for _ in 0..4000 {
+            let frac = [6u8, 14, 16, 1 + (lcg(&mut rng) % 31) as u8][(lcg(&mut rng) % 4) as usize];
+            let (v, h) = (lcg(&mut rng) as i32 >> (lcg(&mut rng) % 32), lcg(&mut rng) as i32);
+            let (speed, dt) = (lcg(&mut rng) as i32 >> (lcg(&mut rng) % 24), (lcg(&mut rng) % 200_000) as i32);
+            // stack: speed dt h v -> state[0] = v, state[1] = h, step, read both back.
+            let block = [
+                Ir::StoreState(0),
+                Ir::StoreState(1),
+                Ir::PhaseStep(frac, 0, 1),
+                Ir::LoadState(0),
+                Ir::LoadState(1),
+            ];
+            let stack_in = [speed, dt, h, v];
+            let (rs, rl) = run_ref(&block, &stack_in, &[0; 4], &[0]);
+            let (js, jl) = run_jit(&block, &stack_in, &[0; 4], &[0]);
+            assert_eq!((&rs, &rl), (&js, &jl), "frac {frac} v {v:#x} h {h:#x} speed {speed} dt {dt}");
+            let (wv, wh) = ledmapper_fx_vm::phase_step(v as u32, h as u32, frac, dt.wrapping_mul(speed) as u32);
+            assert_eq!(rs, alloc::vec![wv as i32, wh as i32]);
+        }
+    }
+
+    #[test]
+    fn plan_blocks_takes_a_fixed_phase_step_and_leaves_a_float_one() {
+        use ledmapper_fx_vm::Op;
+        // LoadCtxFix dt (non-JIT) | PhaseStep; LoadState; LoadState; AddI; StoreState | Ret
+        let code = |frac: u8| {
+            alloc::vec![
+                Op::LoadCtxFix as u8, 1, 0, 16,
+                Op::PhaseStep as u8, frac, 0, 0, 1, 0,
+                Op::LoadState as u8, 0, 1,
+                Op::LoadState as u8, 1, 1,
+                Op::AddI as u8,
+                Op::StoreState as u8, 2, 1,
+                Op::Ret as u8, 0,
+            ]
+        };
+        let plans = plan_blocks(&code(16));
+        assert_eq!(plans.len(), 1);
+        assert_eq!((plans[0].start, plans[0].end), (4, 20));
+        assert_eq!(plans[0].net_delta, -2, "consumes speed + dt from the entry stack");
+        // A float phase (frac 0) is not JIT-able: the block starts after it.
+        let float = plan_blocks(&code(0));
+        assert!(float.iter().all(|p| p.start >= 10), "the float PhaseStep stays interpreted");
     }
 
     #[test]

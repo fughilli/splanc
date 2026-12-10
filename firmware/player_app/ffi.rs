@@ -5028,6 +5028,21 @@ pub unsafe extern "C" fn lm_time_base_put(epoch_ms: i64, set: bool, shift_ms: i6
 /// for update()'s dt ([`lm_fx_clock`]); None off the time base.
 static mut FX_TB_PREV_SINCE: Option<i64> = None;
 
+/// Off the time base: the sub-tick remainder of the local frame periods so far, in
+/// 1/1000 of a Q16.16 tick ([`local_dt_ticks`]).
+static mut FX_LOCAL_TICK_REM: u32 = 0;
+
+/// update()'s dt off the shared time base, as whole Q16.16 ticks (2^-16 s): the
+/// frame's `wall_dt_ms` plus the remainder `rem` carried from earlier frames, so
+/// the ticks sum to the local elapsed ms exactly (like [`time_base_frame`]'s on
+/// the time base). A plain `ms / 1000` loses its sub-tick part in `dt_fix` every
+/// frame, which an exact `phase_step()` phase would then integrate (D-678).
+/// Returns (ticks, new remainder).
+pub fn local_dt_ticks(wall_dt_ms: u32, rem: u32) -> (u32, u32) {
+    let x = wall_dt_ms as u64 * 65_536 + rem as u64;
+    ((x / 1000) as u32, (x % 1000) as u32)
+}
+
 /// A shared-time-base frame whose `now - epoch` moved further than its wall-clock
 /// frame period plus this (ms) is a re-align, not elapsed time: update() gets the
 /// wall period instead of fast-forwarding its integrators by the jump.
@@ -5079,8 +5094,9 @@ pub fn time_base_frame(prev_since_ms: Option<i64>, since_ms: i64, wall_dt_ms: u3
 
 /// The render loop's effect clock on the shared time base: when one is set,
 /// overwrite `*time_s` / `*dt_s` with [`time_base_frame`] (now = millis(),
-/// `wall_dt_ms` = this frame's measured period) and return true; else leave
-/// them (the local clock) and return false.
+/// `wall_dt_ms` = this frame's measured period) and return true; else keep the
+/// local clock's `*time_s`, set `*dt_s` to `wall_dt_ms` as whole Q16.16 ticks
+/// ([`local_dt_ticks`]) and return false.
 ///
 /// # Safety
 /// Render task, under the player mutex; `time_s` / `dt_s` writable.
@@ -5088,6 +5104,13 @@ pub fn time_base_frame(prev_since_ms: Option<i64>, since_ms: i64, wall_dt_ms: u3
 pub unsafe extern "C" fn lm_fx_clock(now_ms: i64, wall_dt_ms: u32, time_s: *mut f32, dt_s: *mut f32) -> bool {
     let Some(epoch) = player().time_base_ms() else {
         FX_TB_PREV_SINCE = None;
+        // The local clock: keep `time`, hand update() the frame period as whole
+        // ticks with the remainder carried (exact `dt_fix`).
+        if !dt_s.is_null() {
+            let (ticks, rem) = local_dt_ticks(wall_dt_ms, FX_LOCAL_TICK_REM);
+            FX_LOCAL_TICK_REM = rem;
+            *dt_s = ticks as f32 / 65536.0;
+        }
         return false;
     };
     if time_s.is_null() || dt_s.is_null() {

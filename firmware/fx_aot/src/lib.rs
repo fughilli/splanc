@@ -248,6 +248,8 @@ fn effect(code: &[u8], pc: usize) -> Option<(usize, usize, Kind)> {
         Op::IncLocalI => (0, 0, Inline),
         Op::BrCmpI => (2, 0, Inline),
         Op::FillLocal => (0, 0, Inline),
+        // D-678: pops speed + dt, writes two state slots (the generic helper).
+        Op::PhaseStep => (2, 0, Helper),
         // Unsupported — fall back to the VM.
         Op::GraphQuery
         // Wide slots (format 3): the AOT's slot arrays are the C6's.

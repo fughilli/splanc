@@ -258,7 +258,7 @@ pub struct UniformInfo {
 /// effect is stamped with the OLDEST format that describes it
 /// ([`fxb_format_for`]), so an effect without new widgets still loads on old
 /// firmware and only one that uses them asks for a firmware update.
-pub const FXB_FORMAT_VERSION: u8 = FXB_FORMAT_WIDE;
+pub const FXB_FORMAT_VERSION: u8 = FXB_FORMAT_PHASE;
 /// The original format: the bytecode and manifest every firmware runs.
 pub const FXB_FORMAT_V1: u8 = 1;
 /// Format 1 plus the D-541 widget kinds in the manifest (`vector`,
@@ -270,6 +270,10 @@ pub const FXB_FORMAT_V2: u8 = 2;
 /// counts (fx_vm::FORMAT_WIDE): stamped only on an effect with more than 255
 /// state or uniform slots, which only a player with [`Limits::WIDE`] runs.
 pub const FXB_FORMAT_WIDE: u8 = 3;
+/// Format 3's header plus the `PhaseStep` opcode (D-678, fx_vm::FORMAT_PHASE):
+/// stamped only on an effect that calls `phase_step()`, so firmware without the
+/// opcode refuses it up front instead of faulting on it.
+pub const FXB_FORMAT_PHASE: u8 = 4;
 
 /// The `.fxb` format an effect with these uniforms is stamped with: the
 /// newest format any of its controls needs (format 1 when none is new).
@@ -676,6 +680,11 @@ pub struct Compiler {
     /// `uniform trigger` name -> the hidden state slot holding the count
     /// `fired()` last saw.
     trigger_last: HashMap<String, u16>,
+    // D-678: the hidden state slot each `phase_step()`ed state variable carries
+    // (the low bits of its exact Q0.32 phase), by variable name.
+    phase_hidden: HashMap<String, u16>,
+    // Set once the program emits a PhaseStep: the `.fxb` is stamped format 4.
+    uses_phase_step: bool,
     poll_entry: u16,
     /// `state T x = expr;` initialisers (D-500), in declaration order: the
     /// slot, type, token index of `expr` and the state's name. Compiled into
@@ -879,6 +888,8 @@ impl Compiler {
             uses_room: false,
             exports: Vec::new(),
             trigger_last: HashMap::new(),
+            phase_hidden: HashMap::new(),
+            uses_phase_step: false,
             poll_entry: NO_ENTRY,
             state_inits: Vec::new(),
             init_body: None,
@@ -1316,6 +1327,82 @@ impl Compiler {
         self.emit(ADD);
         self.emit(1);
         self.emit_slot_op(STORE_STATE, slot, 1);
+        Ok(Ty::Void)
+    }
+
+    /// `phase_step(ph, speed);` (D-678): advance the scalar state phase `ph` by
+    /// `dt * speed` turns, wrapped to [0, 1), EXACTLY. `speed` (turns per second)
+    /// is quantized once to Q16.16; after that nothing rounds: the phase is a
+    /// Q0.32 fraction of a turn whose top bits are `ph` and whose low bits ride
+    /// in a hidden state slot, stepped by the wrapping product `dt_fix *
+    /// speed_fix` (fx_vm::phase_step). On the shared time base `dt_fix` is whole
+    /// ticks that telescope, so the phase is `speed * shared time` to the bit, at
+    /// any frame rate and for any uptime. `ph` stays a plain `float`/`fixed`
+    /// state the effect reads (and may reset) as usual.
+    ///
+    /// Emits: <speed as Q16.16> ; LoadCtxFix dt ; PhaseStep frac, slot, hidden.
+    fn phase_step_call(&mut self) -> Result<Ty, Diagnostic> {
+        use fx_vm_op::*;
+        if self.in_per_led_code() {
+            return self.err("phase_step() is only valid in update() / init(): it advances a state phase once per frame");
+        }
+        let usage = "phase_step(ph, speed) needs a scalar `state float` / `state fixed` (or fixed16/fixed8) variable name, then the speed in turns per second";
+        let arg = match self.cur().clone() {
+            Tok::Ident(id) => id,
+            _ => return self.err(usage),
+        };
+        let Some(sym) = self.syms.get(&arg).cloned() else {
+            return self.err(format!("phase_step(): unknown variable '{arg}'"));
+        };
+        if !matches!(sym.kind, SymKind::State) {
+            return self.err(format!("phase_step(): '{arg}' is not a `state` variable. {usage}"));
+        }
+        let frac = match sym.ty {
+            Ty::Float => fx_vm_phase_f32(),
+            Ty::Fixed => 16,
+            Ty::Fixed16 => 14,
+            Ty::Fixed8 => 6,
+            _ => return self.err(format!("phase_step(): '{arg}' must be a scalar float or fixed state. {usage}")),
+        };
+        self.advance();
+        if *self.cur() != Tok::Sym(',') {
+            return self.err(format!("phase_step(): pass the state variable itself, then a comma and the speed. {usage}"));
+        }
+        self.advance();
+        let st = self.expr()?;
+        if !st.is_scalar() || st == Ty::Bool {
+            return self.err("phase_step(): the speed must be a number (turns per second)");
+        }
+        self.coerce(st, Ty::Fixed)?;
+        self.expect_sym(')')?;
+        let hidden = match self.phase_hidden.get(&arg) {
+            Some(&h) => h,
+            None => {
+                let h = self.alloc_state(1)?;
+                // A shared phase hands its low bits over too (when they fit the
+                // footer's u8 slots; else the rejoin just takes `ph` itself).
+                if self.shared_state.iter().any(|&(s, w)| s == sym.slot && w == 1) && h <= u8::MAX as u16 {
+                    self.shared_state.push((h, 1));
+                }
+                self.phase_hidden.insert(arg.clone(), h);
+                h
+            }
+        };
+        // dt as whole Q16.16 ticks: the frame mirror, not the per-LED cache (so
+        // no FLAG_USES_CTXFIX: the host fills `dt_fix` every frame regardless).
+        self.emit(LOAD_CTX_FIX);
+        self.emit(fx_ctx::DT);
+        self.emit(0);
+        self.emit(16);
+        self.emit(PHASE_STEP);
+        self.emit(frac);
+        self.emit_u16(sym.slot);
+        self.emit_u16(hidden);
+        self.uses_phase_step = true;
+        // The phase is bounded and integrated: whatever fed the speed, it is no
+        // longer a rate-times-time product (lint).
+        self.lint.vars.insert(arg, lint::Taint::default());
+        self.lint.taint = lint::Taint::default();
         Ok(Ty::Void)
     }
 
@@ -3459,6 +3546,10 @@ impl Compiler {
         if name == "fired" || name == "fire" {
             return self.trigger_call(name);
         }
+        // phase_step(ph, speed) takes the state variable's NAME (D-678).
+        if name == "phase_step" {
+            return self.phase_step_call();
+        }
         // GPIO driver intrinsics (docs/design/lamp-power.md): the I2C ops aimed at
         // the pseudo device GPIO_DEV (no 7-bit I2C address reaches 0x80), which
         // the driver host routes to the pins. gpio_read(pin) -> 0 / 1 (-1 when
@@ -4392,8 +4483,11 @@ impl Compiler {
         b.extend_from_slice(b"FXB1");
         // D-557: the oldest format that describes this effect (1 unless it
         // uses a newer widget kind), so old firmware keeps loading the rest.
-        let wide = self.n_state > u8::MAX as u16 || self.n_uniform_slots > u8::MAX as u16;
-        b.push(if wide {
+        // Format 4 (phase_step) keeps format 3's wide header: formats are linear.
+        let wide = self.n_state > u8::MAX as u16 || self.n_uniform_slots > u8::MAX as u16 || self.uses_phase_step;
+        b.push(if self.uses_phase_step {
+            FXB_FORMAT_PHASE
+        } else if wide {
             FXB_FORMAT_WIDE
         } else if is_driver {
             FXB_FORMAT_V1
@@ -4799,6 +4893,7 @@ fn decode_op(code: &[u8], pc: usize) -> (String, usize) {
             ),
             6,
         ),
+        PHASE_STEP => (format!("PHASE_STEP frac={} slot={} hidden={}", b(0), u16at(1), u16at(3)), 6),
         other => (format!("?? 0x{other:02x}"), 0),
     }
 }
@@ -5095,6 +5190,13 @@ mod fx_vm_op {
     pub const STORE_STATE_W: u8 = 127;
     pub const LOAD_STATE_IDX_W: u8 = 128;
     pub const STORE_STATE_IDX_W: u8 = 129;
+    // D-678 exact phase accumulator (format 4; fx_vm::FORMAT_PHASE).
+    pub const PHASE_STEP: u8 = 130;
+}
+
+/// `PhaseStep`'s frac operand for a float phase (mirrors fx_vm::PHASE_F32).
+const fn fx_vm_phase_f32() -> u8 {
+    0
 }
 
 /// `.fxb` flags bit: a buffer descriptor table follows `code` (mirrors

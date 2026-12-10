@@ -524,7 +524,7 @@ pub static LANG: &[LangEntry] = &[
         category: "input",
         ty: "float",
         summary: "seconds since effect start (float)",
-        doc: "Seconds since the effect started (on fixtures aligned with `align_time`: since the shared epoch). Never multiply it by a rate uniform: `time * speed` jumps when the slider moves. And it is an f32 that only grows: its precision is 1/32 s after ~3 days (visible judder) and 1/8 s or worse after ~12, so motion comes from a wrapped state phase advanced in update() with `dt` (`ph = fract(ph + dt * 0.7)`), never raw `time` — fixtures kept in step by `align_time` included. On a shared time base `dt` is the shared clock's exact step, so a phase whose rate is rounded to 1/128 turn/s (`ph = fract(ph + dt * floor(speed * 128.0) / 128.0)`) stays identical on every fixture that started it together; to land in step when started late, seed a clock wrapped at 128 s from `time` in init() (`clk = floor(mod(time, 128.0) * 65536.0) / 65536.0;`, then `clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; }`).",
+        doc: "Seconds since the effect started (on fixtures aligned with `align_time`: since the shared epoch). Never multiply it by a rate uniform: `time * speed` jumps when the slider moves. And it is an f32 that only grows: its precision is 1/32 s after ~3 days (visible judder) and 1/8 s or worse after ~12, so motion comes from a wrapped state phase advanced in update() with `dt` (`ph = fract(ph + dt * 0.7)`), never raw `time` — fixtures kept in step by `align_time` included. On a shared time base `dt` is the shared clock's exact step, so `phase_step(ph, speed);` (exact for any speed) stays identical on every fixture that started it together; to land in step when started late, seed a clock wrapped at 128 s from `time` in init() (`clk = floor(mod(time, 128.0) * 65536.0) / 65536.0;`, then `clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; }`).",
         example: "state float clk; // shared seconds mod 128, exact\nvoid init() { clk = floor(mod(time, 128.0) * 65536.0) / 65536.0; }\nvoid update() { clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; } }\nvec3 shade(Led led) { return hsv2rgb(fract(led.s - clk * 0.25), 0.9, 1.0); }",
         related: &["dt", "frame", "update"],
         ..E
@@ -802,6 +802,18 @@ pub static LANG: &[LangEntry] = &[
         example: "uniform float speed : 0.0 .. 2.0 = 0.5;\nstate fixed ph;\nvoid update() { ph = fract(ph + fixed(dt * speed)); }\nvec3 shade(Led led) { return hsv2rgb(fract(fixed(led.s) + ph), 0.9fx, 1.0fx); }",
         related: &["floor", "mod"],
         cost: "fixed ~100-150 cycles; float ~340",
+        ..E
+    },
+    LangEntry {
+        name: "phase_step",
+        category: "math",
+        scope: Scope::Update,
+        sigs: &["phase_step(ph, speed)"],
+        summary: "advance a state phase by dt * speed turns, wrapped to 0..1, exactly (update() only; a statement)",
+        doc: "Advances the scalar `state float` / `state fixed` phase `ph` by `dt * speed` turns and wraps it to 0..1, with no rounding: the speed (turns per second) is rounded once to 1/65536 turn/s, then the phase is kept to 32 bits and stepped in exact integer maths, so it never drifts, however long the effect runs. On fixtures kept in step by `align_time`, `dt` is the shared clock's exact step, so every fixture that started the effect together holds the same phase at the same moment, whatever its frame rate. Use it for every rate knob: it is the integrator `ph = fract(ph + dt * speed)` without the per-frame rounding. `ph` stays an ordinary state you read in shade() (`fract(led.s - ph)`, `sin(ph * 6.2832)`, or `sin(fixed16(ph))` for a fixed phase) and may set yourself (a reset, or a seed in init()). The first argument is the variable's name; call it in update() or init(). Needs `.fxb` format 4 (newer firmware).",
+        example: "uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second\nstate float ph;\nvoid update() { phase_step(ph, speed); }\nvec3 shade(Led led) { return hsv2rgb(fract(led.s - ph), 0.9, 1.0); }",
+        related: &["fract", "dt", "state", "update"],
+        cost: "~20 cycles, once per frame",
         ..E
     },
     LangEntry {
