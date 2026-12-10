@@ -149,8 +149,9 @@ Form 1 only agrees across fixtures that start it on the same frame: switch them
 together with `set_effect` or `crossfade_to` (several players switch on one
 frame), or redeploy to the whole group after one fixture restarts. A
 `deploy_effect` activates on arrival, so phases start apart by the arrival skew.
-Integer `fixed` phases are no substitute: `fixed(dt) * fixed(speed)` rounds down
-every frame, so fixtures at different frame rates drift apart quickly. On a mesh,
+Integer `fixed` phases are no substitute: `fixed(dt) * fixed(speed)` rounds
+every frame, and since `dt` takes only a few values the error never averages
+out, so fixtures at different frame rates drift apart quickly. On a mesh,
 `shared state` hands a rejoining fixture the gateway's phase.
 
 ## Types
