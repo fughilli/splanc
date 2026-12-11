@@ -153,6 +153,29 @@ fn response(status: &str, ctype: &str, body: &[u8], head_only: bool) -> Vec<u8> 
     out
 }
 
+/// Where a player that has one serves the agent discovery manifest (like the
+/// firmware: netstack_transport.cpp).
+pub const MANIFEST_PATH: &str = "/.well-known/splanc.json";
+
+/// The answer to a GET of [`MANIFEST_PATH`]: the manifest JSON, readable from
+/// any origin (the app's page fetches it cross-origin).
+pub fn manifest_response(head: &Head, manifest: &[u8]) -> Vec<u8> {
+    let head_only = head.method == "HEAD";
+    if head.method != "GET" && !head_only {
+        return response("405 Method Not Allowed", "text/plain; charset=utf-8", b"GET only\n", head_only);
+    }
+    let mut out = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        manifest.len()
+    )
+    .into_bytes();
+    if !head_only {
+        out.extend_from_slice(manifest);
+    }
+    out
+}
+
 /// The full response to a non-WebSocket request. `web_root` is the optional
 /// static tree (`--web-root`); `/` is always the trust page.
 pub fn respond(head: &Head, web_root: Option<&Path>) -> Vec<u8> {
@@ -238,6 +261,19 @@ mod tests {
 
     fn status(resp: &[u8]) -> String {
         String::from_utf8_lossy(resp).lines().next().unwrap().to_string()
+    }
+
+    #[test]
+    fn manifest_is_json_for_any_origin() {
+        let r = manifest_response(&head("GET /.well-known/splanc.json HTTP/1.1\r\n\r\n"), b"{}");
+        assert_eq!(status(&r), "HTTP/1.1 200 OK");
+        let text = String::from_utf8_lossy(&r);
+        assert!(text.contains("Content-Type: application/json") && text.contains("Access-Control-Allow-Origin: *"));
+        assert_eq!(body(&r), b"{}");
+        let r = manifest_response(&head("HEAD /.well-known/splanc.json HTTP/1.1\r\n\r\n"), b"{}");
+        assert!(body(&r).is_empty());
+        let r = manifest_response(&head("POST /.well-known/splanc.json HTTP/1.1\r\n\r\n"), b"{}");
+        assert!(status(&r).contains("405"));
     }
 
     #[test]

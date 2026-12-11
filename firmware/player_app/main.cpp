@@ -18,6 +18,10 @@
 //  - one WebSocket client at a time; a second connect replaces the first.
 //  - one reassembly buffer bounds the largest inbound message (a ~1024-LED
 //    submit_map is ~45 KB); larger -> close 1009 (message too big).
+#include <sdkconfig.h>
+#if CONFIG_IDF_TARGET_ESP32P4
+#include <esp_task_wdt.h>
+#endif
 #include <Arduino.h>
 #include <Preferences.h>
 #if !defined(LM_LINK)
@@ -29,6 +33,7 @@
 #include <esp_partition.h>
 #include <esp_rom_crc.h>
 #include <esp_heap_caps.h>
+#include <esp_expression_with_stack.h>  // a held direct load runs on its own stack (D-680)
 #include <esp_memory_utils.h>  // esp_ptr_executable — validate scanned stack words are code
 #include <esp_system.h>
 #include <esp_timer.h>
@@ -449,14 +454,14 @@ static const uint32_t kXmitTaskStack = 1536;
 // g_ws_rx, the BLE frame ring) dispatch every message in place. The only whole
 // frames it stages are the two read back off flash — a persisted control/effect
 // frame at boot (fs_replay) and a reassembled sharded effect upload — and an
-// effect frame is bounded by the VM's 4 KiB bytecode cap (ffi.rs FX_MAX_BYTES)
-// plus its envelope, so 4.5 KiB covers it (a larger effect is refused either
+// effect frame is bounded by the player's bytecode cap (ffi.rs FX_MAX_BYTES, from
+// led_caps.bzl: 4 KiB on the C6, 16 KiB on the P4) plus its envelope, so 512 B over the cap covers it (a larger effect is refused either
 // way). Both are rare, one-shot and run on loopTask, so on that build the stage
 // is a heap block of the frame's exact size for the duration of the dispatch
 // (rx_stage_get/put) instead of 4.5 KiB of .bss held for the whole process — the
 // boot heap that sizes max_leds (led_store_begin runs before the boot replay).
 #if defined(LM_NETSTACK)
-static const size_t kRxCap = 4608;
+static const size_t kRxCap = LM_FX_MAX_BYTES + 512;
 static uint8_t *rx_stage_get(size_t n) { return static_cast<uint8_t *>(malloc(n ? n : 1)); }
 static void rx_stage_put(uint8_t *p) { free(p); }
 #else
@@ -619,7 +624,7 @@ static bool upload_active = false;    // a window sequence is in progress
 #if defined(LM_NETSTACK)
 // EFFECT uploads (kind 2) reassemble in RAM instead (owner rule: no blipping): a flash
 // write stalls the whole chip, so appending each window to upload.tmp dropped frames on the
-// connected fixture. An effect frame is at most kRxCap (4.5 KiB): one heap block of that,
+// connected fixture. An effect frame is at most kRxCap (4.5 KiB on the C6): one heap block of that,
 // held only while its windows arrive (freed at the last one, on a reset, or when idle).
 static uint8_t *upload_ram = nullptr;
 static int64_t upload_ram_ms = 0;
@@ -1549,7 +1554,7 @@ static void fs_replay(const char *path) {
     uint8_t *buf = rx_stage_get((size_t)n);
     size_t got = buf ? fread(buf, 1, (size_t)n, f) : 0;
     if (got == (size_t)n) {
-      lm_player_handle(buf, got, now, now, tx, sizeof tx);  // reply discarded
+      lm_player_replay(buf, got, now, tx, sizeof tx);  // reply discarded (a stored hold loads)
       Log().printf("littlefs: restored %s (%ld B)\n", path, n);
     } else if (buf == nullptr) {
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
@@ -1764,8 +1769,8 @@ static void poll_kiosk_config() {
   g_kiosk_gen = gen;
   if (!fs_ok) return;
   if (lm_kiosk_take_capture()) {
-    // A submit_effect frame of up to the 4 KB .fxb + its id; heap-staged (rare).
-    const size_t cap = 4096 + 256;
+    // A submit_effect frame of up to the player's .fxb cap + its id; heap-staged (rare).
+    const size_t cap = LM_FX_MAX_BYTES + 256;
     uint8_t *buf = static_cast<uint8_t *>(malloc(cap));
     if (buf == nullptr) {
       Log().printf("[kiosk] no heap to capture the attract snapshot\n");
@@ -1814,8 +1819,94 @@ static void poll_after_message() {
 static uint32_t g_mtx_wait_max_us = 0;
 static uint32_t g_handle_max_us = 0;
 
+#if defined(LM_NETSTACK)
+// A direct upload held for its start (D-680, "fx_hold"; lm_fx_hold in ffi.rs): a copy of
+// the submit_effect frame, with the stack the render task loads it on in front of it (a
+// load is deeper than the render task's stack; a lamp outside a mesh has no tick stack).
+// Heap only while one is held: freed once loopTask has taken the outcome (and persisted a
+// deck-A load) or after kHeldMaxMs without its set_effect.
+// Its size: //firmware/player_app:stack_bound_test (root "held_load").
+static const uint32_t kHeldLoadStack = 7168;  // bound 5 280 B, x1.25 + 256 = 6 920
+static const int64_t kHeldMaxMs = 30000;
+static SemaphoreHandle_t g_held_lock = nullptr;
+static uint32_t g_held_n = 0;  // copies out (held, loading or loaded, not yet freed)
+static uint32_t g_held_ret = 0;
+
+static void held_free(const uint8_t *frame) {
+  heap_caps_free(const_cast<uint8_t *>(frame) - kHeldLoadStack);
+  g_held_n--;
+}
+
+static void __attribute__((noinline)) held_load_on_stack() { g_held_ret = lm_fx_staged_apply(); }
+
+// The render task: the staged load that is due, on the held copy's stack or the mesh's.
+static uint32_t staged_load_now() {
+  const uint8_t *f = lm_fx_direct_pending();
+  if (f != nullptr) {
+    esp_execute_shared_stack_function(g_held_lock, const_cast<uint8_t *>(f) - kHeldLoadStack, kHeldLoadStack,
+                                      held_load_on_stack);
+    return g_held_ret;
+  }
+  return lm_mesh_on_tick_stack ? lm_mesh_on_tick_stack(lm_fx_staged_apply) : 0;
+}
+
+static int dispatch_hold(const uint8_t *msg, size_t len) {
+  if (g_held_lock == nullptr) g_held_lock = xSemaphoreCreateMutex();
+  uint8_t *blk = g_held_lock ? static_cast<uint8_t *>(heap_caps_aligned_alloc(16, kHeldLoadStack + len,
+                                                                              MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))
+                             : nullptr;
+  const uint8_t *copy = nullptr;
+  if (blk != nullptr) {
+    memcpy(blk + kHeldLoadStack, msg, len);
+    copy = blk + kHeldLoadStack;
+    g_held_n++;
+  }
+  uint32_t kept = 0;
+  const uint8_t *replaced = nullptr;
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  int32_t n = lm_fx_hold(copy, copy ? len : 0, (int64_t)millis(), tx, sizeof tx, &kept, &replaced);
+  xSemaphoreGive(player_mutex);
+  if (copy && !kept) held_free(copy);
+  if (replaced) held_free(replaced);
+  Log().printf("[fx] hold %s %u B%s (free %u)\n", kept ? "ok" : "refused", (unsigned)len,
+               replaced ? ", replaced the held one" : "", (unsigned)esp_get_free_heap_size());
+  g_reply_droppable = false;
+  return (int)n;
+}
+
+// loopTask: a held load the render task did (persisted like a deck-A upload, then freed),
+// or one nobody started. Try-lock: asked again next pass.
+static void poll_held_load() {
+  if (g_held_n == 0 || player_mutex == nullptr || xSemaphoreTake(player_mutex, 0) != pdTRUE) return;
+  const uint8_t *f = nullptr;
+  size_t len = 0;
+  uint32_t persist = 0;
+  const uint32_t r = lm_fx_direct_take(&f, &len, &persist);
+  const uint8_t *gone = r ? nullptr : lm_fx_direct_expire((int64_t)millis(), kHeldMaxMs);
+  xSemaphoreGive(player_mutex);
+  if (r != 0) {
+    if (persist && fs_ok && !lm_kiosk_msg_locked()) {
+      const int64_t t0 = esp_timer_get_time();
+      bool ok = fs_write_file(kEffectPath, f, len);
+      remove(kEffectSelPath);
+      Log().printf("[fx] held effect persisted %s %u B us=%lu\n", ok ? "ok" : "FAILED", (unsigned)len,
+                   (unsigned long)(esp_timer_get_time() - t0));
+    }
+    Log().printf("[fx] held load %s\n", r == 1 ? "loaded" : "refused");
+    held_free(f);
+  }
+  if (gone != nullptr) {
+    Log().printf("[fx] held load dropped (no set_effect in %lld ms)\n", (long long)kHeldMaxMs);
+    held_free(gone);
+  }
+}
+#endif
+
 static int dispatch_plain(const uint8_t *msg, size_t len) {
   int64_t now = (int64_t)millis();
+#if defined(LM_NETSTACK)
+  if (lm_fx_is_hold(msg, len)) return dispatch_hold(msg, len);
+#endif
   // Video frames (ClientMessage field 28 = set_texture: tag bytes E2 01) take the
   // lock-free ingest path: decoded + queued for the render task's next frame
   // boundary without waiting for player_mutex. -2/-3: not one / can't queue it ->
@@ -2715,6 +2806,7 @@ static uint32_t g_fx_dt_max_ms = 0;  // largest effect time step this window
 // rung — a dropped frame. The `[late]` line (HITL gates: mesh_join_admin) says how many, the
 // worst, and how long before the line the worst one started.
 static uint32_t g_late_n = 0, g_late_max_us = 0;
+static uint32_t g_xf_hold_us = 0;  // the crossfade hold's compute this [ft] window (D-692)
 static int64_t g_late_at_us = 0;
 // The reserve (D-460, render_once's pacing): held while deadline work (lm_bg_work_begin) has
 // been open kReserveAfterUs, and kReserveHoldUs after the last such sighting (a TLS
@@ -2913,7 +3005,8 @@ static uint32_t render_once() {
     int64_t sched_us = esp_timer_get_time();
     uint32_t sched_bits = lm_sched_apply(grid_sched_ms(sched_us, &sched_k));
     // A shared effect due on this frame (mesh M6): loaded here, on the mesh's tick stack.
-    if ((sched_bits & 8) && lm_mesh_on_tick_stack) sched_bits |= lm_mesh_on_tick_stack(lm_fx_staged_apply);
+    // A direct upload held for this frame (D-680) loads the same way, on its own stack.
+    if (sched_bits & 8) sched_bits |= staged_load_now();
     if (sched_bits & 2) poll_brightness();
     // A shared effect (mesh M6) loaded on this frame: the mesh_effect HITL's observable
     // (every member logs the same grid frame k) and the load's cost on this frame.
@@ -3226,6 +3319,11 @@ static uint32_t render_once() {
                      (unsigned)g_fx_dt_max_ms, (unsigned)lm_fps_current_fps(),
                      (unsigned)(g_fx_delay_min == 0xffffffffu ? 0 : g_fx_delay_min),
                      (unsigned)g_fx_delay_max);
+        if (g_xf_hold_us != 0) {
+          // The crossfade hold this window: the two decks' compute it paced for.
+          Log().printf("[xf] hold_us=%u held=%d\n", (unsigned)g_xf_hold_us, (int)lm_fps_held());
+          g_xf_hold_us = 0;
+        }
         if (g_late_n != 0) {
           Log().printf("[late] n=%u max=%u ago_ms=%u\n", (unsigned)g_late_n, (unsigned)g_late_max_us,
                        (unsigned)((esp_timer_get_time() - g_late_at_us) / 1000));
@@ -3408,6 +3506,14 @@ static uint32_t render_once() {
       const uint32_t grid_us = 0;
 #endif
       lm_fps_set_reserve(want, grid_us);
+    }
+    // The crossfade hold (D-692): file this frame's compute under the decks that shaded
+    // it and, while both do (or a queued glide starts within two periods), hold the rung
+    // that their measured compute fits, so no two-deck frame runs late.
+    {
+      const uint32_t fps_now = lm_fps_current_fps();
+      const uint32_t hold_us = lm_fx_xf_frame(cpu_us, fps_now ? 2000u / fps_now : 0u);
+      if (hold_us != 0) g_xf_hold_us = hold_us;
     }
     next_delay_ms = lm_fps_on_frame(cost_us, cpu_us, wire_leds, perf_led_count);
     // (After lm_fps_on_frame: the share is at the duty that frame took effect at.)
@@ -3666,8 +3772,30 @@ static void led_show_async(bool timed, uint32_t count0, uint32_t count1,
 // Render heartbeat for the OTA health check (ota_app_poll): bumped every frame.
 static volatile uint32_t g_render_ticks = 0;
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// The P4's task watchdog. The SDK's only watches CPU0's idle task, so a deadlock
+// or a spin on core 1 left the lamp dark and off the network until someone
+// power-cycled it (PixieLamp2, 2026-12-04). The render task (and the tracker,
+// tracker_service.cpp) subscribe, so a frame loop stuck for kTaskWdtMs panics
+// and reboots (PANIC_PRINT_REBOOT; boot logs reset_reason TASK_WDT). 15 s, not the
+// SDK's 5: render waits on player_mutex behind a long dispatch (a map decode)
+// and must not reboot for that.
+static constexpr uint32_t kTaskWdtMs = 15000;
+static void task_wdt_setup() {
+  const esp_task_wdt_config_t c = {.timeout_ms = kTaskWdtMs, .idle_core_mask = 1u << 0, .trigger_panic = true};
+  const esp_err_t e = esp_task_wdt_reconfigure(&c);
+  Log().printf("[wdt] task watchdog %u ms (render, tracker): %s\n", (unsigned)kTaskWdtMs, esp_err_to_name(e));
+}
+#endif
+
 static void render_task(void *) {
+#if CONFIG_IDF_TARGET_ESP32P4
+  esp_task_wdt_add(nullptr);
+#endif
   for (;;) {
+#if CONFIG_IDF_TARGET_ESP32P4
+    esp_task_wdt_reset();
+#endif
     uint32_t delay_ms = render_once();
     g_render_ticks = g_render_ticks + 1;
 #if defined(LM_NETSTACK)
@@ -5192,6 +5320,9 @@ void setup() {
   (void)render_tcb;
 #else
   power_begin();
+#if CONFIG_IDF_TARGET_ESP32P4
+  task_wdt_setup();
+#endif
   xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
                     render_stack, &render_tcb);
 #endif
@@ -5501,6 +5632,10 @@ void loop() {
   poll_wifi_policy();
   loop_priority_follow_data_plane();
   mode_observe();
+  // A held direct load done (persist it, free its copy) or never started (D-680). On the
+  // full pass only: a persist writes flash, which must not land inside a render frame.
+  // Until its outcome is taken the next held load can't come due (staged_due).
+  poll_held_load();
 #if defined(LM_SENSORS)
   // Driver VM (FUG-107): a submitted I2C driver's poll(), when due. Try-lock: a
   // busy render frame just defers it to a later loop pass (its own schedule
@@ -5610,8 +5745,26 @@ void loop() {
       TaskHandle_t h = xTaskGetHandle(name);
       return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0u;
     };
-    Log().printf("[stack] free loopTask=%u render=%u xmit=%u logdrain=%u\n", stk_free("loopTask"),
-                 stk_free("render"), stk_free("xmit"), stk_free("logdrain"));
+    // Internal RAM too: the USB host, SDIO and the caches' DMA buffers need it, and
+    // when it ran out the tracker's IMU endpoint silently failed to open.
+    Log().printf("[stack] free loopTask=%u render=%u xmit=%u logdrain=%u internal=%u dma_max=%u\n",
+                 stk_free("loopTask"), stk_free("render"), stk_free("xmit"), stk_free("logdrain"),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+    // The OSC mailbox since boot (once OSC has arrived): whether a host's uniform
+    // stream fits in one frame's mailbox. dropped > 0 means whole messages (a mat4
+    // is 4 entries) were lost because the mailbox filled between two frames.
+    {
+      uint32_t o[7];
+      taskENTER_CRITICAL(&g_osc_mux);
+      const bool bound = lm_osc_stats(o);
+      taskEXIT_CRITICAL(&g_osc_mux);
+      if (bound) {
+        Log().printf("[osc] rx=%u posted=%u coalesced=%u dropped=%u drains=%u fill_max=%u/%u\n",
+                     (unsigned)o[0], (unsigned)o[1], (unsigned)o[2], (unsigned)o[3], (unsigned)o[4],
+                     (unsigned)o[5], (unsigned)o[6]);
+      }
+    }
 #endif
 #if defined(LM_SENSORS)
     sensor_log_status();

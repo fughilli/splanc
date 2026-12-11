@@ -109,6 +109,8 @@ pub fn frame(fi: u32, n: usize) -> Frame {
         led_count: n as u32,
         time_fix: q16(time),
         dt_fix: q16(dt),
+        // The effect clock in ticks, running on by dt_fix (D-684).
+        ticks: (fi + 1).wrapping_mul(q16(dt) as u32),
         ..Default::default()
     }
 }

@@ -56,8 +56,16 @@ prometheus.scrape "hitl_managerd" {
 prometheus.exporter.unix "host" {
   set_collectors = [
     "cpu", "meminfo", "loadavg", "filesystem",
-    "diskstats", "netdev", "thermal_zone", "hwmon",
+    "diskstats", "netdev", "thermal_zone", "hwmon", "textfile",
   ]
+  // Host-side health gauges written as Prometheus text files by rig services, e.g.
+  // the AP NAT watchdog in nix/hitl-app.nix (hitl_ap_nat_present,
+  // hitl_ap_nat_restores_total, ...). alloy.nix creates the directory (world-readable,
+  // since Alloy runs as a DynamicUser). Only *.prom files are read; writers rename
+  // into place, so a scrape never sees a half-written file.
+  textfile {
+    directory = "/run/hitl-textfile"
+  }
 }
 
 prometheus.scrape "host" {

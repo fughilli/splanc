@@ -48,3 +48,23 @@ test("the large-effect hook shares what was sent directly, members only", async 
   assert.equal(tg["group"], 3);
   assert.equal(tg["skipGateway"], true);
 });
+
+test("a cue and its timed switch (mesh_cue) reach the wire; deck B parked rides in the inner", () => {
+  const inner = encodeClient(meshEffectMessage("ember", fxb, { deck: 1, activate: false }));
+  const eff = decodeClient(inner) as unknown as Record<string, unknown>;
+  assert.equal(eff["deck"], 1);
+  assert.equal(eff["activate"], false);
+  const cue = decodeClient(encodeClient(meshShareMessage(inner, { opId: 7, hold: true }))) as unknown as Record<string, unknown>;
+  assert.equal(cue["hold"], true);
+  assert.equal(cue["applyAtMs"], undefined, "a cue has no time");
+  const go = decodeClient(encodeClient(meshShareMessage(inner, { opId: 8, applyAtMs: 123456.4 }))) as unknown as Record<string, unknown>;
+  assert.equal(go["hold"] ?? false, false);
+  assert.equal(go["applyAtMs"], 123456);
+  // 0 is a time too (proto3 optional): it is sent.
+  const zero = decodeClient(encodeClient(meshShareMessage(inner, { applyAtMs: 0 }))) as unknown as Record<string, unknown>;
+  assert.equal(zero["applyAtMs"], 0);
+  // Older callers send neither.
+  const plain = decodeClient(encodeClient(meshShareMessage(inner, {}))) as unknown as Record<string, unknown>;
+  assert.equal(plain["hold"] ?? false, false);
+  assert.equal(plain["applyAtMs"], undefined);
+});
