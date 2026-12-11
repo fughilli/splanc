@@ -3,6 +3,24 @@
 Notable changes, newest first. Each entry links the PRs and the doc that covers
 it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md).
 
+## December 2026
+
+### Agent: deploys start in step
+
+- **`deploy_effect` on several fixtures starts them on the same frame** (D-650). It loads
+  the effect on every fixture first, while the current effect keeps playing, then switches
+  all of them on one scheduled frame of their shared clock. Before, each fixture started
+  when its own upload finished. The result's `start` lists any fixture that couldn't be
+  scheduled (older firmware starts on arrival) or failed; the others still start together.
+  A single fixture deploys as before.
+- An effect with `state` runs on deck B after such a deploy (moving it would restart its
+  state). A copy on deck A is what a reboot brings back.
+- **Meshes go through their gateway.** Deploys, crossfades and rollbacks reach a mesh's
+  fixtures through one of them, on the same frame as everything else. A crossfade is one
+  glide every fixture advances on every frame (firmware `xf_ramp`), so it is smooth and
+  in step with nothing sent while it runs. A deploy's and a rollback's start values land
+  with the switch, on the same frame (firmware `fx_values_for`).
+
 ## November 2026
 
 ### MIDI: 14-bit controls, colours and vectors on knobs
