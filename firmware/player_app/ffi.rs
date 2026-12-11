@@ -1991,6 +1991,30 @@ fn encode_reply(reply: &pb::ServerMessage, out: *mut u8, out_cap: usize) -> i32 
 ///
 /// # Safety
 /// `data` must point to `len` readable bytes; `out` to `out_cap` writable.
+/// Set while [`lm_player_replay`] dispatches a stored frame.
+static mut REPLAYING: bool = false;
+
+/// [`lm_player_handle`] for a frame replayed from flash (the boot effect, a power-on or
+/// kiosk snapshot), not received: a submit_effect{hold} there is what loopTask persisted
+/// for a held deck-A load (fx_hold, D-680), and it loads like any stored upload instead
+/// of being refused as a hold that reached the wrong path.
+///
+/// # Safety
+/// As [`lm_player_handle`].
+#[no_mangle]
+pub unsafe extern "C" fn lm_player_replay(
+    data: *const u8,
+    len: usize,
+    now_ms: i64,
+    out: *mut u8,
+    out_cap: usize,
+) -> i32 {
+    REPLAYING = true;
+    let n = lm_player_handle(data, len, now_ms, now_ms, out, out_cap);
+    REPLAYING = false;
+    n
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn lm_player_handle(
     data: *const u8,
@@ -2322,8 +2346,9 @@ unsafe fn sched_intercept(frame: &[u8], now_ms: i64, out: *mut u8, out_cap: usiz
         CArm::SetCrossfade(m) => m.apply_at_ms(),
         CArm::SetBrightness(m) => m.apply_at_ms(),
         // A hold the transport didn't take (only the C6 netstack's dispatch does): refused,
-        // never loaded on arrival.
-        CArm::SubmitEffect(m) if m.hold() => {
+        // never loaded on arrival. Except a stored file's replay (lm_player_replay): a held
+        // load is persisted as its submit_effect{hold}, and at boot it is the effect to run.
+        CArm::SubmitEffect(m) if m.hold() && !REPLAYING => {
             return Some(encode_reply(&fx_error("busy", "held loads are not taken on this path"), out, out_cap));
         }
         _ => return None,

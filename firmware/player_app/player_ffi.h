@@ -114,6 +114,9 @@ uint32_t lm_fx_staged_apply(void);
 // (lm_fx_direct_pending: that frame, or null for the mesh's). lm_fx_direct_take: the
 // outcome (1 loaded, 2 refused, 0 none; *persist = 1 a deck-A activate: persist it), then
 // free. lm_fx_direct_expire: a held copy nobody started within max_ms, or null.
+// lm_player_handle for a frame replayed from flash (fs_replay): a persisted held load
+// (stored as its submit_effect{hold}) loads instead of being refused as a hold.
+int32_t lm_player_replay(const uint8_t *data, size_t len, int64_t now_ms, uint8_t *out, size_t out_cap);
 uint32_t lm_fx_is_hold(const uint8_t *frame, size_t len);
 int32_t lm_fx_hold(const uint8_t *frame, size_t len, int64_t now_ms, uint8_t *out, size_t out_cap, uint32_t *kept,
                    const uint8_t **replaced);

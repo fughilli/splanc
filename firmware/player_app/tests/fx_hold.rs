@@ -7,7 +7,7 @@ use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
     lm_fx_direct_expire, lm_fx_direct_pending, lm_fx_direct_take, lm_fx_hold, lm_fx_is_hold, lm_fx_shade, lm_fx_stage,
     lm_fx_stage_cancel, lm_fx_staged_apply, lm_fx_staged_take, lm_fx_update, lm_player_handle, lm_player_init,
-    lm_sched_apply, lm_sched_len,
+    lm_player_replay, lm_sched_apply, lm_sched_len,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -239,4 +239,21 @@ fn a_held_upload_loads_on_its_set_effects_frame() {
     assert!(!kept);
     assert_eq!(error_code(r), "busy");
     assert_eq!(unsafe { lm_fx_stage_cancel() }, share.as_ptr());
+
+    // -- the boot replays what loopTask persisted: the held frame, hold and all ----------
+    // (rig-2 agent_deploy_sync: a reset after a held deck-A load came back dark, because
+    // fs_replay put the stored submit_effect{hold} through the plain path, which refuses
+    // a hold.) Received, it is still refused; replayed from flash, it loads.
+    let boot = held("boot", &shade("0.6"));
+    assert_eq!(error_code(raw_at(&boot, 62_000)), "busy");
+    assert!((shown() - 0.5).abs() < 0.01, "a refused hold changes nothing");
+    let mut out = vec![0u8; 4096];
+    let n = unsafe { lm_player_replay(boot.as_ptr(), boot.len(), 62_100, out.as_mut_ptr(), out.len()) };
+    assert!(n > 0);
+    let mut reply = pb::ServerMessage::default();
+    reply.decode_from_bytes(&out[..n as usize]).expect("reply decodes");
+    assert!(matches!(reply.r#msg, Some(SMsg::ResultReady(_))), "{:?}", reply.r#msg);
+    assert!((shown() - 0.6).abs() < 0.01, "the persisted held load runs after a boot");
+    assert!(unsafe { lm_fx_direct_pending() }.is_null(), "and isn't held again");
+    assert_eq!(error_code(raw_at(&held("e", &shade("0.2")), 62_200)), "busy", "replay mode doesn't stick");
 }

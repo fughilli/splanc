@@ -1554,7 +1554,7 @@ static void fs_replay(const char *path) {
     uint8_t *buf = rx_stage_get((size_t)n);
     size_t got = buf ? fread(buf, 1, (size_t)n, f) : 0;
     if (got == (size_t)n) {
-      lm_player_handle(buf, got, now, now, tx, sizeof tx);  // reply discarded
+      lm_player_replay(buf, got, now, tx, sizeof tx);  // reply discarded (a stored hold loads)
       Log().printf("littlefs: restored %s (%ld B)\n", path, n);
     } else if (buf == nullptr) {
       Log().printf("littlefs: no heap to restore %s (%ld B)\n", path, n);
