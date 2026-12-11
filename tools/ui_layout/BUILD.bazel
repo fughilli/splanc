@@ -20,6 +20,7 @@ py_binary(
         "bridge_scenarios.py",
         "connect_scenarios.py",
         "credits_scenarios.py",
+        "devmap_scenarios.py",
         "editor_scenarios.py",
         "mesh_scenarios.py",
         "newfixture_scenarios.py",

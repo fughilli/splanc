@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bridge_scenarios  # noqa: E402
 import connect_scenarios  # noqa: E402
 import credits_scenarios  # noqa: E402
+import devmap_scenarios  # noqa: E402
 import editor_scenarios  # noqa: E402
 import layout_guard  # noqa: E402
 import mesh_scenarios  # noqa: E402
@@ -33,6 +34,7 @@ SCENARIO_MODULES = [
     bridge_scenarios,
     connect_scenarios,
     credits_scenarios,
+    devmap_scenarios,
     editor_scenarios,
     mesh_scenarios,
     newfixture_scenarios,
