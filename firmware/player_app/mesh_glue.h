@@ -194,6 +194,18 @@ extern "C" uint32_t lm_mesh_ecdh(const uint8_t *peer, uint8_t *out) {
 
 namespace lm_mesh {
 
+// Discovery only (in no mesh, listening for an open mesh; ns_mesh_get 10): the mesh's
+// loopTask pass (tick, staging, pump, dispatch) runs every kListenPassUs instead of every
+// loop, it sees only action frames (link_recv), and AP beacons are shed like other junk
+// (members keep them as mesh time's reference; a listener needs none). A pass every loop
+// and the mesh's RX path on every frame evicted the render task's entry path from the
+// flash cache: ~4.5 K cycles a frame (fx_bench sweep16, #721); now ~0.9 K. An open mesh's
+// adverts repeat and a join request retries every 2 s, so a quarter second between
+// passes only delays a join by as much.
+constexpr int64_t kListenPassUs = 250 * 1000;
+volatile bool g_listen_only = false;
+int64_t g_listen_next_us = 0;
+
 // Mesh work (the tick, session crypto, joins, the app's mesh arms: grant and rotation-order
 // verifies) runs below the render task, whatever loopTask's priority is (PR-40).
 // `deadline`: the work has one (D-460: a client's TLS handshake), so a long span of it makes
@@ -374,6 +386,8 @@ bool on() {
 }
 
 void off() {
+  g_listen_only = false;
+  g_listen_next_us = 0;
   if (!g_mesh) {
     Serial.printf("[mesh] ok off (already)\n");
     return;
@@ -435,8 +449,18 @@ uint32_t (*g_stack_fn)(void) = nullptr;
 uint32_t g_stack_ret = 0;
 void stack_fn_trampoline() { g_stack_ret = g_stack_fn(); }
 
+// A listener's pass is due every kListenPassUs: true while it is not (out of line and cold,
+// so the members' hot path keeps its layout).
+__attribute__((noinline, cold)) bool listen_wait() {
+  const int64_t t = esp_timer_get_time();
+  if (t < g_listen_next_us) return true;
+  g_listen_next_us = t + kListenPassUs;
+  return false;
+}
 // One loop pass while the mesh is on. `assoc`: associated to the AP (the join is DONE).
 void service(bool assoc) {
+  g_listen_only = ns_mesh_get(g_mesh, 10) != 0;
+  if (g_listen_only && listen_wait()) return;
   BelowRender below;  // the whole pass: tick (joins, rotation orders), crypto job, persist
   // The TSF next to esp_timer (mesh time's RX-stamp mapping; a wide bracket is skipped).
   if (uint32_t mode = ns_mesh_get(g_mesh, 5)) {
@@ -867,6 +891,11 @@ static uint32_t link_recv(uint8_t *out, uint32_t cap) {
   for (int i = 0; i < 16; i++) {
     uint32_t n = ns_mac_recv_rxv(out, cap, v);
     if (n == 0) return 0;
+    // A listener (discovery only) hands the mesh its action frames alone (every mesh frame
+    // is one: p2p.rs FC_ACTION): the MAC is in all-frames mode, and running the mesh's RX
+    // path on every beacon and every other station's frame evicted the render task's entry
+    // path from the flash cache (lm_mesh::g_listen_only). Members keep the AP's beacons.
+    if (lm_mesh::g_listen_only && n > 0 && out[0] != 0xd0) return rx_stamped(n, v);
     if (ns_mesh_rx(g_mesh, out, n, 1, esp_timer_get_time()) == 0) return rx_stamped(n, v);  // the STA path's
   }
   return 0;
