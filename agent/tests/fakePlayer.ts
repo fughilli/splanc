@@ -34,6 +34,12 @@ export interface FakeEffect {
   textures?: { index: number; width: number; height: number; elem: number }[];
 }
 
+/** "One instant" across players, in hub ms (a scheduled change's dueHubMs): each player's
+ * epoch (set_time_base, Math.round in timesync.ts) and each apply_at (schedule.ts,
+ * Math.round) round to whole ms, so two players' dues for one instant differ by up to
+ * 2 ms. Shared by every test that checks players switch together. */
+export const SAME_INSTANT_MS = 2;
+
 export class FakePlayer {
   readonly received: Msg[] = [];
   /** Deck A's effect (the only deck before FUG-110). */
