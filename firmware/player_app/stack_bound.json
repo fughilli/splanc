@@ -28,6 +28,12 @@
       "reserved_from": ["firmware/player_app/sensor_bus.cpp", "kSensorTaskStack = (\\d+);", 1]
     },
     {
+      "name": "held_load",
+      "_doc": "A direct upload held for its start (D-680, fx_hold): the render task loads it on the stack allocated in front of the held copy (main.cpp held_load_on_stack).",
+      "symbol": "held_load_on_stack()",
+      "reserved_from": ["firmware/player_app/main.cpp", "kHeldLoadStack = (\\d+);", 1]
+    },
+    {
       "name": "logdrain",
       "symbol": "log_drain_task(void*)",
       "reserved_from": ["firmware/player_app/serial_log.h", "StackType_t stack\\[(\\d+) /", 1]

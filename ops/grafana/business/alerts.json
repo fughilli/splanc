@@ -2,7 +2,7 @@
   "//": "Alert rules as code for the private Splanc business folder (docs/design/ops-grafana.md). sync.py turns each into Grafana alert provisioning JSON: queries A[,B] on Loki (grafanacloud-logs), reduced to their last value, then `condition` (a math expression over $A/$B) or `$A > above`. `$env` becomes `alert_env` (a regex). Rules route through the DEFAULT notification policy; the owner configures its contact point. Every event and field named here is checked against agent/relay/src/ops.ts by agent/tests/ops.test.ts.",
   "group": "splanc-business",
   "interval_s": 300,
-  "alert_env": "production|sandbox",
+  "alert_env": "production",
   "rules": [
     {
       "uid": "biz-org-spend-80",

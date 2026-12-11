@@ -120,6 +120,14 @@ void reclaim() {
   while (sdio_slave_send_get_finished(&arg, 0) == ESP_OK) g_tx_busy[(intptr_t)arg] = false;
 }
 
+// Send buffers free now (after reclaiming the ones the P4 has read).
+int free_tx_slots() {
+  reclaim();
+  int n = 0;
+  for (int i = 0; i < kTxBufs; i++) n += g_tx_busy[i] ? 0 : 1;
+  return n;
+}
+
 bool send_frame(uint8_t type, uint8_t flags, uint16_t session, const uint8_t *p, size_t n) {
   if (!g_up) return false;
   reclaim();
@@ -250,7 +258,10 @@ void on_frame(const lk_header &h, const uint8_t *p) {
       netstack_osc_send(p, h.len);  // the P4's own OSC out (e.g. the tracker's poses)
       return;
     case LK_LOG:
-      printf("[p4] %.*s", (int)h.len, (const char *)p);
+      // The P4's console, to a subscriber on udp/9001 if any. Not printed here: the P4
+      // has its own UART console, and a console write with no host reading can block this
+      // (network) task.
+      netstack_log_send(p, h.len);
       return;
     default:
       return;
@@ -428,6 +439,22 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
     g_stats.fwd_unsent++;
     return -2;
   }
+  // Whole or nothing: the P4 joins a message's MORE fragments with no sequence check, so a
+  // message cut off after its first fragment had the P4 hold that fragment and prepend it
+  // to the NEXT message (an OTA chunk is two fragments; with the send queue full of OSC
+  // and the P4 slow to read, the second missed its 50 ms and the update's next request
+  // arrived spliced: "bad_message", or no reply at all). So wait (within the same deadline
+  // as the reply) until the queue has room for every fragment, then send them back to
+  // back: nothing else on this task sends in between, so they cannot miss.
+  const int64_t end = esp_timer_get_time() + timeout_ms * 1000LL;
+  const size_t frags = len == 0 ? 1 : (len + kSendPayloadMax - 1) / kSendPayloadMax;
+  const int need = frags < (size_t)kTxBufs ? (int)frags : kTxBufs;
+  while (free_tx_slots() < need && esp_timer_get_time() < end) pump(pdMS_TO_TICKS(1));
+  if (free_tx_slots() < need) {
+    g_stats.fwd_unsent++;
+    p4_log("[link] forward: %u B not sent (no room for its %u fragments)\n", (unsigned)len, (unsigned)frags);
+    return -2;
+  }
   g_reply = out;
   g_reply_cap = cap;
   g_reply_len = 0;
@@ -439,14 +466,13 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
   bool sent = true;
   do {
     const size_t n = len - off > kSendPayloadMax ? kSendPayloadMax : len - off;
-    // A full send queue clears as the P4 reads; give it a moment per fragment.
-    int tries = 0;
-    while (!(sent = send_frame(type, off + n < len ? LK_MORE : 0, session, msg + off, n)) && tries++ < 50) {
+    // Only a message of more than kTxBufs fragments waits here, for the P4 to read.
+    while (!(sent = send_frame(type, off + n < len ? LK_MORE : 0, session, msg + off, n)) &&
+           esp_timer_get_time() < end) {
       pump(pdMS_TO_TICKS(1));
     }
     off += n;
   } while (sent && off < len);
-  const int64_t end = esp_timer_get_time() + timeout_ms * 1000LL;
   while (sent && !g_reply_done && !g_reply_reset && esp_timer_get_time() < end) pump(pdMS_TO_TICKS(1));
   g_waiting = false;
   g_stats.forwarded++;

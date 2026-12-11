@@ -12,7 +12,7 @@ fn desc(path: &str) -> &'static EffectDesc {
     let src = std::fs::read_to_string(path).expect("read");
     let c = ledmapper_fx_compiler::compile(&src).unwrap_or_else(|e| panic!("{path}: {e:?}"));
     let uniforms: Vec<(u8, &'static [f32])> =
-        c.uniforms.iter().map(|u| (u.slot, &*Box::leak(u.default.clone().into_boxed_slice()))).collect();
+        c.uniforms.iter().map(|u| (u.slot as u8, &*Box::leak(u.default.clone().into_boxed_slice()))).collect();
     Box::leak(Box::new(EffectDesc {
         name: Box::leak(path.to_string().into_boxed_str()),
         group: 0,

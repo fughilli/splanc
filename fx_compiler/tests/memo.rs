@@ -64,6 +64,7 @@ fn opts(memo: bool) -> CompileOptions {
     CompileOptions {
         optimize: true,
         memo: memo.then(MemoConfig::default),
+        ..Default::default()
     }
 }
 
@@ -404,6 +405,7 @@ fn cache_budget_picks_best_saving_per_byte() {
         &CompileOptions {
             optimize: true,
             memo: Some(cfg),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -431,6 +433,7 @@ fn cache_budget_picks_best_saving_per_byte() {
         &CompileOptions {
             optimize: true,
             memo: Some(roomy),
+            ..Default::default()
         },
     )
     .unwrap();
@@ -482,6 +485,7 @@ fn optimizer_off_means_no_memo() {
         &CompileOptions {
             optimize: false,
             memo: Some(MemoConfig::default()),
+            ..Default::default()
         },
     )
     .unwrap();

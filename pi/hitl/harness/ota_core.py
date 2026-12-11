@@ -444,16 +444,17 @@ async def _reopen_until(
 @dataclass
 class Check:
     name: str
-    ok: bool | None  # None = skipped (infrastructure, not a firmware verdict)
+    ok: bool | None  # None = not applicable on this run (doesn't gate on its own)
     detail: str = ""
 
 
 def verdict(checks: list[Check]) -> str:
-    """FAIL if any check failed; SKIP if nothing could be checked; else PASS."""
+    """FAIL if any check failed, or if nothing could be checked (D-648: a run that
+    proved nothing is never a SKIP); else PASS."""
     if any(c.ok is False for c in checks):
         return "FAIL"
     if not any(c.ok for c in checks):
-        return "SKIP"
+        return "FAIL"
     return "PASS"
 
 

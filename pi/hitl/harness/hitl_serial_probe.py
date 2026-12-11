@@ -114,7 +114,7 @@ def main() -> None:
     insecure = not args.ws_verify
 
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut, reserved_board_ble_mac
+    from provision import check_flash, dut_target, provision_dut, reserved_board_ble_mac
 
     res = Reservation(server=args.server, owner=args.owner)
     res.acquire()
@@ -128,12 +128,14 @@ def main() -> None:
 
         if args.bundle:
             _log(f"[flash] {os.path.basename(args.bundle)} -> {res.host}")
-            res.scp_to([args.bundle], "/tmp/")
-            res.ssh(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs "
-                f"--monitor --monitor-seconds {args.monitor_seconds:g}",
-                capture=True,
-                timeout=args.monitor_seconds + 120,
+            res.scp_to([args.bundle])
+            check_flash(
+                res.ssh(
+                    f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs "
+                    f"--monitor --monitor-seconds {args.monitor_seconds:g}",
+                    capture=True,
+                    timeout=args.monitor_seconds + 120,
+                )
             )
 
         if not ssid:

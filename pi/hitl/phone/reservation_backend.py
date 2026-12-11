@@ -108,9 +108,9 @@ class ReservationBackend:
         # Retry the whole flash a few times so a strap flake doesn't fail the run
         # (and, before the release fix above, leak the lease).
         bundle = _bundle()
-        remote = "/tmp/" + os.path.basename(bundle)
+        remote = f"{res.tmp}/{os.path.basename(bundle)}"
         print(f"[rig] flashing {os.path.basename(bundle)} -> {res.host}", flush=True)
-        res.scp_to([bundle], "/tmp/")
+        res.scp_to([bundle])
         last = ""
         for attempt in range(1, attempts + 1):
             proc = res.ssh(

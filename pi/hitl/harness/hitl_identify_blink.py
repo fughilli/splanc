@@ -14,7 +14,8 @@ counter advancing across it (effects keep running).
 
     bazel run //pi/hitl/harness:identify_blink -- --server http://hitl-rig-1:8087
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (a DUT that never shows
+up in a BLE scan FAILS too: D-648).
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ import hitl_ws
 import identify_blink_core as core
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-REMOTE = "/tmp"
+NO_AP = "rig serves no AP"
 # The longest WS2812 strip that refreshes at 60 fps (firmware identify_blink.h).
 MAX_LEDS_60FPS = 539
 
@@ -122,16 +123,15 @@ def run(args) -> int:
     try:
         creds = res.wifi()
         if not creds:
-            raise HarnessError("rig serves no AP")
+            raise HarnessError(NO_AP)
         ssid, password = creds
         res.scp_to(
             [args.bundle]
-            + [os.path.join(_HERE, n) for n in ("ble_identify.py", "hitl_improv.py", "improv.py")],
-            f"{REMOTE}/",
+            + [os.path.join(_HERE, n) for n in ("ble_identify.py", "hitl_improv.py", "improv.py")]
         )
         _log("[setup] flash --erase-fs")
         proc = res.ssh_serialized(
-            f"hitl-flash {REMOTE}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 10",
+            f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 10",
             capture=True,
             timeout=320,
         )
@@ -156,7 +156,7 @@ def run(args) -> int:
         _log("[blink] Improv Identify over BLE")
         try:
             p = res.ssh(
-                f"PYTHONPATH={REMOTE} python3 {REMOTE}/ble_identify.py --address {address}",
+                f"PYTHONPATH={res.tmp} python3 {res.tmp}/ble_identify.py --address {address}",
                 capture=True,
                 timeout=240,
             )
@@ -172,7 +172,7 @@ def run(args) -> int:
         time.sleep(4.0)  # the blink + a few [fx] seconds after it
     except HarnessError as e:
         setup["error"] = str(e)
-        _log(f"[setup] {e}")
+        _log(f"[setup] FAIL: {e}" + (f" (rig {res.server})" if str(e) == NO_AP else ""))
     finally:
         res.release()
 
@@ -180,7 +180,9 @@ def run(args) -> int:
     want_len = min((cap or 2 * args.per_channel) // 2, MAX_LEDS_60FPS)
     g = core.grade(ble, log, want_len, 2)
     if setup.get("error") and g["verdict"] != "FAIL":
-        g["verdict"] = "SKIP"
+        # A failed flash / provisioning (or no BLE address after the flash), or a rig
+        # without an AP, FAILS: never a SKIP (pi/hitl/ci/README.md).
+        g["verdict"] = "FAIL"
         g["problems"].append(f"setup: {setup['error']}")
     if g["verdict"] != "PASS" and log:
         _log("----- DUT serial log (tail) -----")
@@ -192,7 +194,7 @@ def run(args) -> int:
     for pr in g["problems"]:
         _log(f"  PROBLEM: {pr}")
     _log(f"RESULT unit={res._unit} want={want_len}x2 verdict={g['verdict']}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

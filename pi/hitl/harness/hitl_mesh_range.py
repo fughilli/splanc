@@ -115,7 +115,7 @@ def _bring_up(args: argparse.Namespace, stack: ExitStack, record: dict) -> list[
             f.write(text)
         if not ble_advertising(text):
             raise SystemExit(f"[mesh_range] {d.label}: app never came up (log flash-{d.label}.log)")
-        d.res.scp_to(shipped, "/tmp/")
+        d.res.scp_to(shipped)
         _start_bridge(d, args.bridge_seconds)
     for d in duts:
         m = d.mark()
