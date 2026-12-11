@@ -446,12 +446,12 @@ SCENARIOS = [
         expect=btn("Restore account"),
     ),
     Scenario(
-        "ai-tier-sheet",
+        "ai-tier-page",
         "#/settings/ai",
         seed=FRESH,
         network=fake(),
         steps=[("click", btn("Model setup")), ("wait", 600)],
-        root=".k-sheet",
+        root=".screen--ai-setup",
         expect=btn("Use Splanc AI credits"),
     ),
     # The dedicated credits flow
@@ -892,13 +892,13 @@ SCENARIOS += [
         expect=btn("Check for purchases"),
     ),
     Scenario(
-        "ios-ai-tier-sheet",
+        "ios-ai-tier-page",
         "#/settings/ai",
         seed=FRESH,
         network=fake(),
         init_js=ios_js(),
         steps=[("click", btn("Model setup")), ("wait", 600)],
-        root=".k-sheet",
+        root=".screen--ai-setup",
         expect=btn("Use Splanc AI credits"),
     ),
 ]

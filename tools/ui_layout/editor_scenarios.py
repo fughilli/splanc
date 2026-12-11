@@ -16,9 +16,9 @@ from layout_guard import Scenario
 # On a phone the code is a tab in the bottom strip (preview on top, uniforms fronted);
 # on desktop it is the center pane, with no tab.
 TO_EDITOR = [
-    ("click", "[aria-label='New effect']"),
+    ("click", "[aria-label='New effect']:visible"),
     ("wait_for", ".fxlayout .fxpane", 15000),
-    ("click_if", "button[data-pane='code']"),
+    ("click_if", "button[data-pane='code']:visible"),
     ("wait_for", "textarea.fxedit-code", 15000),
     ("wait", 800),
 ]
@@ -73,12 +73,12 @@ SCENARIOS = [
         root=".fxlayout-edgetabs, .fxlayout-tabs, .fxpane-head",
         expect="textarea.fxedit-code",
     ),
-    # The floating toolbar: Back, the name, the editor menu and collapse.
+    # The shared workspace header: Back, the editor menu, the name and connection status.
     Scenario(
         "editor-02-toolbar",
         "#/effects",
         steps=TO_EDITOR,
-        root=".fxedit-drawer",
+        root=".shell--workspace .app-bar",
         expect="textarea.fxedit-code",
     ),
     # The uniforms pane of a compiled effect: the rows of name / control / value field
@@ -89,9 +89,10 @@ SCENARIOS = [
         steps=TO_EDITOR
         + [
             ("fill", "textarea.fxedit-code", UNIFORMS_FX),
-            ("click", "button[data-pane='uniforms']"),
-            ("wait_for", ".uniform-panel .upanel-mat", 30000),
-            ("wait", 600),
+            ("click_if", "button[data-pane='uniforms']:visible"),
+            ("wait_for", ".uniform-panel .upanel-adv summary", 30000),
+            ("click", ".uniform-panel .upanel-adv summary"),
+            ("wait_for", ".uniform-panel .upanel-mat"),
         ],
         root=".uniform-panel",
         expect=".uniform-panel .upanel-mat",

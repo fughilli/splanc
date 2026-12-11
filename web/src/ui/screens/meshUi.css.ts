@@ -26,7 +26,7 @@ const CSS = `
 .mesh-members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .mesh-member {
   width: 100%; text-align: left; font: inherit; color: var(--text); cursor: pointer;
-  display: grid; grid-template-columns: 12px 1fr auto; gap: 12px; align-items: center;
+  display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 12px; align-items: center;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-ctrl);
   padding: 10px 12px; min-height: 48px;
 }
@@ -35,9 +35,6 @@ const CSS = `
 .mesh-member-dot--ok { background: var(--ok); }
 .mesh-member-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mesh-member-detail { font-size: var(--f-caption); color: var(--text-dim); }
-/* The kit chevron already points right ("opens a sheet"); no rotation. */
-.mesh-member-chev { color: var(--text-dim); display: inline-flex; }
-.mesh-member-chev svg { width: 16px; height: 16px; }
 
 .mesh-member-dot--bad { background: var(--err); }
 .mesh-last { display: flex; flex-direction: column; gap: 8px; }

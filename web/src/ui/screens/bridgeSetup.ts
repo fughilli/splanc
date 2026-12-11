@@ -243,7 +243,7 @@ export function BridgeSetupScreen(router: Router): Screen {
       password = passIn.value;
       wifiDraft.set({ ssid, password });
     });
-    const pw = PasswordReveal(passIn, { autocomplete: "new-password", className: "sheet-pw" });
+    const pw = PasswordReveal(passIn, { className: "sheet-pw" });
     renderPicks();
     const body: HTMLElement[] = [];
     if (prefs.getWifiList().length > 0) body.push(h("div", "wifi-cap", "Saved networks"), picks);

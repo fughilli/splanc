@@ -21,7 +21,6 @@ const LED_COUNT_KEY = "ledmapper.captureLedCount";
 const EXPOSURE_CEILING_KEY = "ledmapper.manualExposureCeilingMs";
 
 /** Set once the user dismisses the Effects-tab AI-generation hint. */
-const AI_HINT_KEY = "ledmapper.aiHintDismissed";
 /** Whether diffuse/strided capture mode is enabled by default. Toggled inline on
  * the capture screen; persisted so re-mapping a diffused fixture never requires
  * re-typing the ?diffuse=1 URL param (which remains an override). */
@@ -179,18 +178,6 @@ export const prefs = {
   setTheme(theme: "dark" | "light"): void {
     try {
       localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      /* non-fatal */
-    }
-  },
-  /** Whether the user has dismissed the first-run "configure AI generation"
-   * hint on the Effects tab. Once dismissed it never shows again. */
-  getAiHintDismissed(): boolean {
-    return localStorage.getItem(AI_HINT_KEY) === "1";
-  },
-  setAiHintDismissed(): void {
-    try {
-      localStorage.setItem(AI_HINT_KEY, "1");
     } catch {
       /* non-fatal */
     }

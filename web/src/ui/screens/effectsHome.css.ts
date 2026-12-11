@@ -14,9 +14,6 @@ export function installEffectsHomeStyles(): void {
 }
 
 const CSS = `
-/* Room under the last row for the floating "+" button. */
-.screen--effects-lib { padding-bottom: calc(3.5rem + var(--sp-8)); }
-
 /* -- fixture card: what the app is connected to, and the next step -- */
 .fxhome-card {
   display: flex;
@@ -60,22 +57,9 @@ const CSS = `
   .fxhome-card .k-btn { align-self: flex-start; min-width: 14rem; }
 }
 
-/* -- sections: Starters / Examples / Your effects -- */
-.fxhome-section-head {
-  grid-column: 1 / -1;
-  margin: var(--sp-4) 0 var(--sp-1);
-  padding: 0 var(--sp-1);
-  font-size: var(--f-caption);
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-}
-.maps-list > .fxhome-section-head:first-child { margin-top: 0; }
-
-/* Effect rows: names wrap to two lines instead of clipping to "Agentic c…"
- * in a narrow desktop grid cell; a one-line description for built-ins. */
-.screen--effects-lib .map-name {
+/* -- effect rows -- */
+/* User-authored names can take a second line in narrow cells. */
+.screen--effects-lib .map-row:not(.fxhome-row--builtin) .map-name {
   white-space: normal;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -87,6 +71,9 @@ const CSS = `
   font-size: var(--f-caption);
   line-height: 1.35;
   margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .fxhome-playing {
   display: inline-flex;
@@ -105,28 +92,10 @@ const CSS = `
   background: var(--ok);
 }
 .map-row.fxhome-row--playing { border-color: var(--ok); }
+.library-card .map-info > .fxhome-playing { display: inline-flex; }
 
 /* -- tune sheet -- */
 .fxtune { display: flex; flex-direction: column; gap: var(--sp-4); }
-.fxtune-blurb { margin: 0; color: var(--text-dim); line-height: 1.4; }
-.fxtune-status {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-2);
-  line-height: 1.4;
-}
-.fxtune-dot {
-  flex: 0 0 auto;
-  width: 10px;
-  height: 10px;
-  margin-top: 0.4em;
-  border-radius: 50%;
-  background: var(--text-dim);
-}
-.fxtune-status[data-kind="ok"] .fxtune-dot { background: var(--ok); }
-.fxtune-status[data-kind="busy"] .fxtune-dot { background: var(--warn); }
-.fxtune-status[data-kind="err"] .fxtune-dot { background: var(--err); }
-.fxtune-status[data-kind="ok"] { font-weight: 600; }
 .fxtune-action:empty { display: none; }
 .fxtune-heading {
   margin: 0 0 var(--sp-2);
@@ -137,20 +106,4 @@ const CSS = `
   color: var(--text-dim);
 }
 .fxtune-adjust[hidden] { display: none; }
-/* Room for a thumb between stacked sliders (no crammed controls). */
-.fxtune-controls .upanel-grid { row-gap: var(--sp-4); }
-.fxtune-controls .upanel-name { white-space: normal; }
-.fxtune-footer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding-top: var(--sp-3);
-  border-top: 1px solid var(--border);
-}
-.fxtune-note {
-  margin: 0;
-  color: var(--text-dim);
-  font-size: var(--f-caption);
-  text-align: center;
-}
 `;

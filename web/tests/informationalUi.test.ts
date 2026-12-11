@@ -7,8 +7,7 @@
  *  - HelpTip (src/ui/kit) closes on any outside press — capture phase, so a
  *    control that stops propagation can't keep it stuck open (FUG-31) — and on
  *    Escape, without swallowing the press that dismissed it.
- *  - The Effects-tab AI hint starts open only while AI is unconfigured, is gone
- *    for good once dismissed, and stops listening when the tab unmounts.
+ *  - AI setup stays accessible from navigation without opening an overlay.
  *  - The first-run tour hint shows once; the tutorial overlay is fully removed
  *    when skipped (src/ui/guide).
  *  - The startup splash (src/ui/app/splash.ts) fades out on its own and can be
@@ -22,12 +21,11 @@ import { mock, test } from "node:test";
 
 import { asFake, fire, installFakeDom, textOf, type FakeElement } from "./fakeDom";
 import { resetAppearance, updateAppearance } from "../src/store/appearance";
-import { prefs } from "../src/store/prefs";
 import { defaultConfig, updateAiConfig } from "../src/effects/ai/provider";
 import { HelpTip, toast } from "../src/ui/kit";
 import type { Router } from "../src/ui/app/router";
+import { Shell } from "../src/ui/app/shell";
 import { maybeShowSplash } from "../src/ui/app/splash";
-import { EffectsBrowserScreen } from "../src/ui/screens/effectsBrowser";
 import { maybeShowFirstRunHint, startTour } from "../src/ui/guide/tour";
 import { loadTourState, resetTour } from "../src/ui/guide/tourStore";
 
@@ -155,80 +153,43 @@ test("Escape dismisses a help tip and hands focus back to its trigger [rr:PR-5]"
   }
 });
 
-// -- Effects-tab AI hint -----------------------------------------------------------------
+// -- AI setup --------------------------------------------------------------------------
 
-function freshAiState(): void {
-  localStorage.removeItem("ledmapper.aiHintDismissed");
-  updateAiConfig(defaultConfig()); // no provider configured
-}
-
-const aiHint = (screenEl: HTMLElement): FakeElement | null =>
-  asFake(screenEl).querySelector(".fxlib-aihelp .k-helptip");
-
-test("the AI-generation hint starts open on first visit and, once dismissed, is gone for good [rr:PR-5]", () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  freshAiState();
-  const first = EffectsBrowserScreen(router);
-  document.body.appendChild(first.el);
-  try {
-    const tip = aiHint(first.el)!;
-    assert.ok(tip && isOpen(tip), "surfaced expanded while nothing is configured");
-    mock.timers.tick(0);
-    fire(body(), "pointerdown", { pointerId: 1 }); // tap anywhere else
-    assert.ok(aiHint(first.el) === null, "the affordance is removed once dismissed");
-    assert.equal(prefs.getAiHintDismissed(), true);
-    first.onUnmount?.();
-    first.el.remove();
-    // Coming back to the tab (or relaunching): it does not return.
-    const again = EffectsBrowserScreen(router);
-    assert.ok(aiHint(again.el) === null, "not re-offered after a dismissal");
-    again.onUnmount?.();
-  } finally {
-    first.el.remove();
-    freshAiState();
-    mock.timers.reset();
-  }
-});
-
-test("the AI-generation hint is not shown on a screen built after an AI provider is configured [rr:PR-5]", () => {
-  freshAiState();
-  updateAiConfig({
-    kind: "local",
-    local: { baseUrl: "http://localhost:11434/v1", key: "", model: "qwen3", vision: false },
+test("the Effects drawer and sidebar navigate to AI setup while it is needed [rr:PR-5]", () => {
+  updateAiConfig(defaultConfig());
+  const shell = new Shell();
+  const routes: string[] = [];
+  shell.attach({ ...router, navigate: (path: string) => routes.push(path) } as unknown as Router);
+  document.body.appendChild(shell.root);
+  const root = asFake(shell.root);
+  const showEffects = (): void => shell.setChrome({
+    title: "Effects", view: "tab", activeTab: "effects", search: document.createElement("input"),
   });
+  const drawerEntry = () => root.querySelectorAll(".appbar-menu-item").find((el) => textOf(el) === "Set up AI");
+  const sidebarEntry = root.querySelector('.desktop-rail a[title="Set up AI"]');
   try {
-    const screen = EffectsBrowserScreen(router);
-    assert.ok(aiHint(screen.el) === null, "nothing to prompt for");
-    assert.equal(asFake(screen.el).querySelector(".fxlib-aihelp")!.childElementCount, 0);
-    screen.onUnmount?.();
-  } finally {
-    freshAiState();
-  }
-});
+    showEffects();
+    assert.ok(drawerEntry());
+    assert.equal(sidebarEntry?.hidden, false);
+    assert.equal(root.querySelector(".appbar-menu-layer--open"), null);
+    root.querySelector(".app-bar-menu-toggle")!.click();
+    drawerEntry()!.click();
+    assert.equal(root.querySelector(".appbar-menu-layer--open"), null);
+    assert.equal(sidebarEntry?.getAttribute("href"), "#/setup-ai");
+    fire(sidebarEntry!, "click", { button: 0 });
+    assert.deepEqual(routes, ["/setup-ai", "/setup-ai"]);
+    assert.equal(document.querySelector(".k-sheet-layer"), null);
 
-test("leaving the Effects tab with the AI hint open leaves nothing listening to presses elsewhere [rr:PR-5]", () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  freshAiState();
-  const before = { down: doc().listenerCount("pointerdown"), key: doc().listenerCount("keydown") };
-  const screen = EffectsBrowserScreen(router);
-  document.body.appendChild(screen.el);
-  try {
-    mock.timers.tick(0);
-    assert.equal(doc().listenerCount("pointerdown"), before.down + 1, "the open hint listens for outside presses");
-    screen.onUnmount?.();
-    screen.el.remove();
-    assert.deepEqual(
-      { down: doc().listenerCount("pointerdown"), key: doc().listenerCount("keydown") },
-      before,
-      "unmounting drops the listeners",
-    );
-    // A press on another screen is not mistaken for dismissing the hint.
-    fire(body(), "pointerdown", { pointerId: 1 });
-    assert.equal(prefs.getAiHintDismissed(), false);
+    updateAiConfig({
+      kind: "local",
+      local: { baseUrl: "http://localhost:11434/v1", key: "", model: "qwen3", vision: false },
+    });
+    showEffects();
+    assert.equal(drawerEntry(), undefined);
+    assert.equal(sidebarEntry?.hidden, true);
   } finally {
-    screen.el.remove();
-    freshAiState();
-    mock.timers.reset();
+    shell.root.remove();
+    updateAiConfig(defaultConfig());
   }
 });
 
