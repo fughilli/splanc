@@ -35,6 +35,13 @@
 //! every member hears the same beacon at the same instant, which is how the HITL measures
 //! mesh time and `apply_at` skew without trusting mesh time itself.
 //!
+//! **Wall clock** (RTC PR-8, `splanc_mesh::wallclock`, D-564): every 50 ms this crate hands
+//! the player's wall clock and zone to the stack (`lm_clock_wall_get`, clock_ffi.rs), which
+//! sends it as the gateway session's `CLOCK` record when due; the record in force (received,
+//! or this gateway's own) goes back mapped onto esp_timer (`lm_clock_mesh`): a member's clock
+//! takes it as source Mesh, and every node converts schedule instants through it, so a
+//! group's rules fire on the same grid frame. A member adopts the record's zone.
+//!
 //! Reports are text lines this crate formats (no_std `core::fmt`) and the transport prints.
 
 #![cfg_attr(not(test), no_std)]
@@ -48,6 +55,8 @@ use splanc_mesh::ports::Port;
 use splanc_mesh::meshtime::{ShowEpoch, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
 use splanc_mesh::timesync::Adjust;
+use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
+use splanc_mesh::wallclock::{LocalWall, Zone};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
 use splanc_mesh::NodeId;
 use swarm_net::update::Flash;
@@ -57,7 +66,8 @@ pub mod mesh_gw;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
-type Stack = MeshStack<WifiP2p, P, DevKey, EspRng, 16>;
+/// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`).
+type Stack = MeshStack<WithIp, P, DevKey, EspRng, 16>;
 /// `MeshStack::tick` scratch (it needs `scratch_len()`, ~0.7 KB; checked at create).
 const SCRATCH: usize = 1024;
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
@@ -80,6 +90,9 @@ extern "C" {
     // netstack_transport.cpp: the shared TX pacing (the STA path's g_tx_busy_until_us).
     fn lm_mesh_tx_idle() -> u32;
     fn lm_mesh_tx_hold(us: u32);
+    // netstack_transport.cpp: one UDP datagram from the mesh port to `ip:port` (L2 `l2`, or
+    // null: the neighbour table / the AP). 1 if it was handed to the radio.
+    fn lm_mesh_ip_send(ip: *const u8, port: u16, l2: *const u8, data: *const u8, len: u32) -> u32;
     // main.cpp: the frame counter's high-water mark in littlefs (§7.5).
     fn lm_mesh_counter_store(mark: u64) -> u32;
     fn esp_random() -> u32;
@@ -96,6 +109,12 @@ extern "C" {
     // main.cpp: loopTask strictly below the render task for a span (PR-40), and back.
     fn lm_prio_below_render() -> u32;
     fn lm_prio_restore(prio: u32);
+    // clock_ffi.rs (the player's wall clock, RTC PR-8; loopTask like this crate).
+    fn lm_clock_wall_get(unix_us: *mut i64, at_us: *mut i64, err_us: *mut i64, source: *mut u8) -> u32;
+    fn lm_clock_zone_get(rule: *mut *const u8, rule_len: *mut u32, name: *mut *const u8, name_len: *mut u32) -> u32;
+    fn lm_clock_mesh(wall_minus_local_us: i64, wall_minus_mesh_us: i64, epoch_mesh_us: i64, err_us: i64, gen: u32, origin: u16, own: bool) -> u32;
+    fn lm_clock_mesh_zone(rule: *const u8, rule_len: u32, name: *const u8, name_len: u32) -> u32;
+    fn lm_clock_mesh_clear();
 }
 
 /// Runs `f` below the render task's priority (PR-40: crypto never blocks render). loopTask
@@ -290,6 +309,13 @@ pub struct Mesh {
     tb_align: bool,
     tstat_next_us: i64,
     last_state: SyncState,
+    // ---- the wall clock (RTC PR-8) ----
+    /// The player's clock was handed the mesh's record (cleared when it no longer is), the
+    /// record generation last logged / zone adopted, and records sent as last logged.
+    wall_linked: bool,
+    wall_seen: (u32, NodeId),
+    wall_sent_seen: u32,
+    wall_offers: u32,
     // ---- the gateway and relayed control (M5, mesh_gw.rs) ----
     gw: mesh_gw::Gw,
     /// The op whose inner the transport is dispatching locally (`ns_mesh_gw_local_done`).
@@ -430,6 +456,10 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).tb_align), || false);
     put(f!((*p).tstat_next_us), || 0);
     put(f!((*p).last_state), || SyncState::Unsynced);
+    put(f!((*p).wall_linked), || false);
+    put(f!((*p).wall_seen), || (0, 0));
+    put(f!((*p).wall_sent_seen), || 0);
+    put(f!((*p).wall_offers), || 0);
     mesh_gw::Gw::init_in(f!((*p).gw));
     put(f!((*p).gw_local_op), || 0);
     put(f!((*p).tb_app), || None);
@@ -464,8 +494,46 @@ unsafe fn put<T>(dst: *mut T, f: impl FnOnce() -> T) {
 }
 
 #[inline(never)]
-unsafe fn put_backhaul(p: *mut WifiP2p, mac: [u8; 6], channel: u8) {
-    p.write(WifiP2p::new(P2pConfig::new(mac), channel));
+unsafe fn put_backhaul(p: *mut WithIp, mac: [u8; 6], channel: u8) {
+    // Each half in its own frame (no by-value WithIp on the stack).
+    put(core::ptr::addr_of_mut!((*p).air), || WifiP2p::new(P2pConfig::new(mac), channel));
+    put(core::ptr::addr_of_mut!((*p).ip), IpLeg::new);
+}
+
+/// The netstack's UDP send, for the IP leg's flush.
+struct NetIp;
+impl IpLink for NetIp {
+    fn send(&mut self, to: &IpAddr, l2: Option<&[u8; 6]>, d: &[u8]) -> bool {
+        let l2p = l2.map_or(core::ptr::null(), |m| m.as_ptr());
+        unsafe { lm_mesh_ip_send(to.ip.as_ptr(), to.port, l2p, d.as_ptr(), d.len() as u32) != 0 }
+    }
+}
+
+/// A UDP datagram to the mesh port (`splanc_mesh::ip_leg::PORT`) from `ip:port` (`l2`: its
+/// link source, or null), on the transport's RX path. 1 if the mesh took it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_ip_rx(m: *mut Mesh, ip: *const u8, port: u16, l2: *const u8, data: *const u8, len: u32, now_us: i64) -> u32 {
+    let m = &mut *m;
+    let from = IpAddr { ip: *(ip as *const [u8; 4]), port };
+    let l2 = (!l2.is_null()).then(|| *(l2 as *const [u8; 6]));
+    let d = core::slice::from_raw_parts(data, len as usize);
+    let peers = m.stack.node.backhaul.ip.stats.peers_added;
+    let ok = m.stack.node.backhaul.on_ip(now_us, from, l2, d);
+    if m.stack.node.backhaul.ip.stats.peers_added != peers {
+        let a = from.ip;
+        m.log(format_args!("[mesh] ip peer {}.{}.{}.{}:{} joined the IP leg", a[0], a[1], a[2], a[3], port));
+    }
+    ok as u32
+}
+
+/// Send what the last tick queued for IP members (after the tick, on loopTask's stack).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_ip_flush(m: *mut Mesh, now_us: i64) -> u32 {
+    let m = &mut *m;
+    if m.stack.node.backhaul.ip.tx_pending() == 0 {
+        return 0;
+    }
+    m.stack.node.backhaul.flush(now_us, &mut NetIp) as u32
 }
 
 #[inline(never)]
@@ -610,6 +678,9 @@ pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
         return core::ptr::null_mut();
     }
     let b = (*m).block;
+    if (*m).wall_linked {
+        lm_clock_mesh_clear();
+    }
     // The transport took back any staged frame first (lm_fx_stage_cancel).
     (*m).blobs.free_all();
     range_enable(&mut *m, false);
@@ -792,6 +863,60 @@ unsafe fn time_base(m: &mut Mesh, now_us: i64) {
         let mut a = align as i64;
         if lm_mesh_tb(3, &mut a, 0) >= 0 {
             m.tb_align = align;
+        }
+    }
+}
+
+/// The wall clock on mesh time (RTC PR-8), with the time base's cadence: the player's clock
+/// to the stack (a gateway originates the record from it), the record in force back to the
+/// player (members offer it; schedules map through it), and a log line per new record.
+unsafe fn wall_clock(m: &mut Mesh, now_us: i64) {
+    let (mut unix, mut at, mut err, mut src) = (0i64, 0i64, 0i64, 0u8);
+    let valid = lm_clock_wall_get(&mut unix, &mut at, &mut err, &mut src) != 0;
+    let (mut rp, mut rl, mut np, mut nl) = (core::ptr::null(), 0u32, core::ptr::null(), 0u32);
+    lm_clock_zone_get(&mut rp, &mut rl, &mut np, &mut nl);
+    let zone = if rp.is_null() || np.is_null() {
+        None
+    } else {
+        Zone::new(core::slice::from_raw_parts(rp, rl as usize), core::slice::from_raw_parts(np, nl as usize))
+    };
+    let local = valid.then_some(LocalWall { unix_us: unix, at_us: at, err_us: err, source: src });
+    m.stack.set_local_wall(local, zone.unwrap_or(Zone::UTC));
+    let sent = m.stack.wall.stats.sent;
+    if sent != m.wall_sent_seen {
+        m.wall_sent_seen = sent;
+        if let Some(r) = m.stack.wall.rec {
+            let (g, wmm, e, so) = (r.gen, r.wall_minus_mesh_us, r.err_us, r.source);
+            m.log(format_args!("[mt] clock sent gen={g} wmm={wmm} err_us={e} src={so} n={sent}"));
+        }
+    }
+    let Some((wml, wmm, err)) = m.stack.wall_map(now_us) else {
+        if m.wall_linked {
+            m.wall_linked = false;
+            lm_clock_mesh_clear();
+        }
+        return;
+    };
+    let Some(r) = m.stack.wall.rec else { return };
+    let own = m.stack.wall.own;
+    let epoch = match (m.tb_align, m.stack.time.epoch) {
+        (true, Some(e)) => e.epoch_mesh_us.unwrap_or(i64::MIN),
+        _ => i64::MIN,
+    };
+    m.wall_linked = true;
+    if lm_clock_mesh(wml, wmm, epoch, err, r.gen, r.origin, own) != 0 {
+        m.wall_offers += 1;
+    }
+    if !own && m.wall_seen != (r.gen, r.origin) {
+        let first = m.wall_seen.1 != r.origin || m.wall_seen.0.wrapping_add(1) != r.gen;
+        m.wall_seen = (r.gen, r.origin);
+        let z = r.zone;
+        let changed = lm_clock_mesh_zone(z.rule().as_ptr(), z.rule().len() as u32, z.name().as_ptr(), z.name().len() as u32) != 0;
+        // Every record would be a line every 30 s per member: the first from a sender, and
+        // any that moved the zone, are logged (`MESH TIME` reports the rest).
+        if first || changed {
+            let (g, o, e, so) = (r.gen, r.origin, r.err_us, r.source);
+            m.log(format_args!("[mt] clock taken gen={g} origin={o:04x} wmm={wmm} err_us={e} src={so} zone_changed={}", changed as u8));
         }
     }
 }
@@ -1030,7 +1155,15 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
         }
     }
     // Mesh time (M4): the player's time base follows the mesh's show epoch.
+    let tb_due = now_us >= m.tb_next_us;
     time_base(m, now_us);
+    // The wall clock on mesh time (RTC PR-8), at the time base's cadence.
+    if tb_due && m.stack.time.synced() {
+        wall_clock(m, now_us);
+    } else if m.wall_linked && !m.stack.time.synced() {
+        m.wall_linked = false;
+        lm_clock_mesh_clear();
+    }
     time_log(m, now_us, adj_before);
     // TX: a few frames per pass (one in flight at a time; the transport spins on
     // `ns_mesh_pump` only when the STA path needs the queue).
@@ -1158,7 +1291,8 @@ pub unsafe extern "C" fn ns_mesh_dev_forge(m: *mut Mesh, kind: u32, data: *const
 /// 2 = unicast rate code, 3 = tries, 4 = TX power byte, 5 = TSF read mode (0 floor, 1 raw,
 /// 2 latched), 6 = time beacon period (ms, 0 off), 7 = link ranging on/off, 8 = its zero-range
 /// constant K (raw units x 16), 9 = K is calibrated (1/0), 10 = the ranging period (ms),
-/// 11 = force the FTM phase state on enable (1/0), 12 = force it again now.
+/// 11 = force the FTM phase state on enable (1/0), 12 = force it again now, 13 = the IP leg
+/// on (1/0).
 /// Returns 1 if applied.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
@@ -1181,6 +1315,8 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         // 11: force the phase on enable (1/0); 12: force it again now (when TX is idle).
         11 => m.stack.node.backhaul.ranging.cfg.force_phase = v != 0,
         12 => m.stack.node.backhaul.ranging.force_pending = true,
+        // The IP leg (host members): on by default.
+        13 => m.stack.node.backhaul.ip.enabled = v != 0,
         _ => return 0,
     }
     1
@@ -1314,6 +1450,26 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 bl.fetched, bl.bad_hash, bl.stalled, bl.no_room, bl.chunks_in, bl.chunks_out, st.applied, st.loaded, st.catchups_sent, m.blobs.stats.peak,
             )
         }
+        (0, 5) => {
+            // The IP leg (host members through this fixture).
+            let (ip, st) = (&b.ip, &b.ip.stats);
+            write!(
+                w,
+                "[mesh] ip on={} peers={} rx={} taken={} off={} not_splanc={} other_mesh={} bad_src={} no_slot={} limited={} full={} tx={} tx_full={} tx_err={}",
+                ip.enabled as u8,
+                ip.live_peers(now).count(),
+                st.rx, st.rx_taken, st.rx_off, st.rx_not_splanc, st.rx_other_mesh, st.rx_bad_src, st.rx_no_slot, st.rx_limited, st.rx_full, st.tx, st.tx_full, st.tx_err,
+            )
+        }
+        (0, i) if (6..6 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
+            let Some(q) = b.ip.peers.iter().flatten().nth((i - 6) as usize) else { return false };
+            let a = q.addr.ip;
+            write!(
+                w,
+                "[mesh] ip peer id={:04x} addr={}.{}.{}.{}:{} member={} age_ms={} rx={} tx_ok={} tx_fail={}",
+                q.id, a[0], a[1], a[2], a[3], q.addr.port, q.confirmed as u8, (now - q.last_us) / 1000, q.rx, q.tx_ok, q.tx_fail,
+            )
+        }
         (1, i) => {
             // Link neighbours (RSSI, ACKs), joined with the stack's advert table.
             let Some(n) = b.neighbours.iter().flatten().nth(i as usize) else { return false };
@@ -1436,6 +1592,28 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 t.epoch.map_or(-1, |e| e.gen as i64),
             )
         }
+        (5, 1) => {
+            // The wall clock on mesh time (RTC PR-8).
+            let wl = &s.wall;
+            let st = wl.stats;
+            let (gen, origin, wmm, err, src) = wl.rec.map_or((0, 0, 0, 0, 0), |r| (r.gen, r.origin, r.wall_minus_mesh_us, r.err_us, r.source));
+            let map = s.wall_map(now);
+            write!(
+                w,
+                "[mt] wall gen={gen} origin={origin:04x} own={} wmm={wmm} rec_err_us={err} rec_src={src} age_ms={} map_err_us={} local_src={} local_err_us={} sent={} taken={} ignored={} bad={} linked={} offers={}",
+                wl.own as u8,
+                if wl.rec.is_some() { (now - wl.rec_us) / 1000 } else { -1 },
+                map.map_or(-1, |x| x.2),
+                wl.local.map_or(0, |l| l.source),
+                wl.local.map_or(-1, |l| l.err_us),
+                st.sent,
+                st.taken,
+                st.ignored,
+                st.bad,
+                m.wall_linked as u8,
+                m.wall_offers,
+            )
+        }
         (6, i) => {
             let Some(p) = s.time.peers.iter().flatten().nth(i as usize) else { return false };
             let q = p.fit.predict(now);
@@ -1514,6 +1692,36 @@ mod stubs {
     }
     #[no_mangle]
     extern "C" fn lm_prio_restore(_: u32) {}
+    #[no_mangle]
+    extern "C" fn lm_clock_wall_get(unix_us: *mut i64, at_us: *mut i64, err_us: *mut i64, source: *mut u8) -> u32 {
+        unsafe {
+            *unix_us = 0;
+            *at_us = 0;
+            *err_us = 0;
+            *source = 0;
+        }
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_clock_zone_get(rule: *mut *const u8, rule_len: *mut u32, name: *mut *const u8, name_len: *mut u32) -> u32 {
+        unsafe {
+            *rule = b"".as_ptr();
+            *rule_len = 0;
+            *name = b"".as_ptr();
+            *name_len = 0;
+        }
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_clock_mesh(_: i64, _: i64, _: i64, _: i64, _: u32, _: u16, _: bool) -> u32 {
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_clock_mesh_zone(_: *const u8, _: u32, _: *const u8, _: u32) -> u32 {
+        0
+    }
+    #[no_mangle]
+    extern "C" fn lm_clock_mesh_clear() {}
     #[no_mangle]
     extern "C" fn ns_mac_send_p2p(_: *const u8, _: u32, _: u32, _: u32, _: u32, _: u32) -> u32 {
         1
@@ -1921,6 +2129,34 @@ mod tests {
                 e.bytes(2, &[0x46u8; 300]);
                 e.u(3, 1);
             });
+            // A cue ("mesh_cue": hold) or a timed switch (apply_at) alone in the session is
+            // refused (NO_MEMBERS) and loads nothing: loading it now would show it early;
+            // the caller then uses this fixture directly.
+            for (what, hold, at) in [("hold", true, None), ("apply_at", false, Some(5_000u32))] {
+                // ClientMessage{mesh_send{inner, want_reply, hold (7)?, apply_at_ms (8)?}}.
+                let mut b = [0u8; 1200];
+                let n = {
+                    let mut w = mesh_gw::Pb::new(&mut b);
+                    w.msg(99, |s| {
+                        s.bytes(3, &effect);
+                        s.u(4, 1);
+                        if hold {
+                            s.u(7, 1);
+                        }
+                        if let Some(a) = at {
+                            s.u(8, a.into());
+                        }
+                    });
+                    assert!(w.ok);
+                    w.n
+                };
+                let f = b[..n].to_vec();
+                let (n, r, dispatched) = app(m, 1, &f);
+                assert!(n > 0, "{what} (delegate={by_delegate}): refused, not dispatched: {n}");
+                assert!(dispatched.is_empty());
+                assert!(r.windows(2).any(|w| w == [0x10, mesh_gw::err::NO_MEMBERS as u8]), "{what}: NO_MEMBERS: {r:02x?}");
+                assert!(unsafe { (*m).bs.held.is_none() }, "{what}: nothing held");
+            }
             let (n, r, dispatched) = app(m, 1, &send_frame(&effect, 0));
             assert_eq!(n, -3, "submit_effect (delegate={by_delegate}) is loaded on the gateway, not refused: {r:02x?}");
             assert_eq!(dispatched, effect);

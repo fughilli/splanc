@@ -404,6 +404,37 @@ class RecordHelpersTest(unittest.TestCase):
         out = record.VERSION_RE.sub(lambda m: m[1] + b"1.16.0" + m[3], js)
         self.assertIn(b"version:`1.16.0`", out)
 
+    def test_site_mounts_serve_the_wasm_bundles_beside_the_app(self):
+        import urllib.request
+
+        import record
+
+        root = tempfile.mkdtemp()
+        dist = os.path.join(root, "web", "dist")
+        os.makedirs(dist)
+        with open(os.path.join(dist, "index.html"), "w") as f:
+            f.write("app")
+        comp = os.path.join(root, "fx_compiler", "fx_compiler_web")
+        os.makedirs(comp)
+        with open(os.path.join(comp, "fx_compiler_wasm_pkg.js"), "w") as f:
+            f.write("compiler")
+        # The staged site already has /pulse/: the dist serves it, no mount.
+        os.makedirs(os.path.join(dist, "pulse"))
+        mounts = record.site_mounts(dist)
+        self.assertEqual(mounts, {"/fx-compiler/": comp})
+        httpd, port = record.serve(dist, {}, "", mounts)
+        try:
+
+            def get(p):
+                return urllib.request.urlopen(f"http://127.0.0.1:{port}{p}").read()
+
+            self.assertEqual(get("/fx-compiler/fx_compiler_wasm_pkg.js?r=1"), b"compiler")
+            self.assertEqual(get("/index.html"), b"app")
+            with self.assertRaises(urllib.error.HTTPError):
+                get("/fx-compiler/../../web/dist/index.html/../../../etc/passwd")
+        finally:
+            httpd.shutdown()
+
     def test_concat_list_holds_each_frame_until_the_next(self):
         import record
 

@@ -254,7 +254,7 @@ def run(args: argparse.Namespace) -> int:
                 f.write(boot[d.label])
             if not ble_advertising(boot[d.label]):
                 raise SystemExit(f"[mesh_join_admin] {d.label}: app never came up")
-            d.res.scp_to(shipped, "/tmp/")
+            d.res.scp_to(shipped)
             d.proc = None
             d.start(args.bridge_seconds)
 

@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "editor-phone-layout",
+  "title": "Effects editor: preview on top on phones",
+  "summary": "On a phone the editor now opens with the live preview on top and the uniforms below, so you tune an effect while you watch it. Code and AI chat are tabs beside them.",
+  "prs": [715],
+  "route": "#/effects",
+  "demo": "",
+  "framing": ["phone"],
+  "theme": "dark",
+  "setup": [{ "wait_for": ".map-row" }],
+  "steps": [
+    { "click": ".map-row >> nth=0 >> button[title='More']", "wait": 700 },
+    { "click": ".k-sheet button:has-text('Open in editor')", "wait": 1800 },
+    { "click": ".upanel-row:has-text('scale') input[type='range'] >> visible=true", "wait": 2600 }
+  ],
+  "tail_ms": 1400
+}

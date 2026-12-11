@@ -32,7 +32,7 @@ the firmware's decisions (fresh join, never the old short-circuit) and dumped on
 
     bazel run //pi/hitl/harness:improv_fresh_join -- --server http://hitl-rig-1:8087
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -142,9 +142,7 @@ def run(args) -> int:
         if not creds:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
-        res.ssh("mkdir -p /tmp/ifj")
-        res.scp_to([args.bundle], "/tmp/ifj/")
-        remote = f"/tmp/ifj/{os.path.basename(args.bundle)}"
+        remote = res.put(args.bundle)
 
         _log("[setup] flash --erase-fs (clean board)")
         proc = res.ssh_serialized(
@@ -238,7 +236,7 @@ def run(args) -> int:
     )
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

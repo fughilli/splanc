@@ -56,6 +56,7 @@ import { installNewFixtureWatch } from "./newFixtureWatch";
 import { AboutScreen } from "../screens/about";
 import { CreditsFlowScreen } from "../screens/creditsFlow";
 import { MeshFlowScreen } from "../screens/meshFlow";
+import { BridgeMeshFlowScreen } from "../screens/bridgeMeshFlow";
 import { MeshTopologyScreen } from "../screens/meshTopology";
 import { warmActiveProvider } from "../../effects/ai/generate";
 import { refreshFreeTierLimit } from "../../effects/ai/tiers";
@@ -297,6 +298,13 @@ async function main(): Promise<void> {
       shell.setChrome({ title: "Add to mesh", back: true, tabs: false });
       const from = m.query.get("from");
       return MeshFlowScreen(router, "add", { meshId: Number(m.params["id"]) >>> 0, ...(from ? { from } : {}) });
+    })
+    .add("/mesh/bridge/:id", (m) => {
+      // "Add bridge to mesh" (desk D-629): the paired bridge joins on its own radio, admitted
+      // through a fixture of the mesh (one step per screen).
+      shell.setChrome({ title: "Add bridge to mesh", back: true, tabs: false });
+      const from = m.query.get("from");
+      return BridgeMeshFlowScreen(router, { meshId: Number(m.params["id"]) >>> 0, ...(from ? { from } : {}) });
     })
     .add("/mesh/topology", () => {
       // The mesh map: the connected fixture's mesh in 3D (room positions, links, health).

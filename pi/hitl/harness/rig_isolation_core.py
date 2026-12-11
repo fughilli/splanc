@@ -27,8 +27,8 @@ _BOARD_NAME_RE = re.compile(r"^c\d+-([0-9a-fA-F]{4,})$")
 
 def board_identities(units: list[dict[str, Any]]) -> dict[str, str]:
     """{unit name -> its physical serial identity} for every USB-board unit whose
-    name is serial-derived. Empty if the rig advertises no such units (then the
-    caller should SKIP — this rig's layout can't be evaluated for PR-30)."""
+    name is serial-derived. Empty if the rig advertises no such units (then `verdict`
+    FAILS: owner decision D-648, never a SKIP)."""
     out: dict[str, str] = {}
     for u in units:
         name = str(u.get("name", ""))
@@ -69,3 +69,24 @@ def check_distinct_board_identities(units: list[dict[str, Any]]) -> dict[str, st
                 "— the rig cannot tell these DUTs apart by physical identity"
             )
     return dict(pairs)
+
+
+def verdict(units: list[dict[str, Any]]) -> tuple[str, str]:
+    """("PASS" | "FAIL", message) for a rig's /status units.
+
+    PASS: at least one serial-derived board identity, none colliding. FAIL: two DUTs
+    share an identity (or a name is listed twice), or the rig advertises NO
+    serial-derived names at all (a discovery regression to boot-order slots, say).
+    That last case used to SKIP; it FAILS now (owner decision D-648: a rig problem
+    fails CI). The probe reserves only units that carry the discovery `chip:<soc>`
+    capability, so a bench whose DUTs are named by hand (explicit --dut, the Mac
+    bench) is never routed here: its names are operator-chosen, not serial-derived,
+    and this claim doesn't apply to it."""
+    names = sorted(str(u.get("name", "?")) for u in units)
+    try:
+        ids = check_distinct_board_identities(units)
+    except AssertionError as e:
+        return "FAIL", str(e)
+    if not ids:
+        return "FAIL", f"no serial-derived board names to evaluate (units={names})"
+    return "PASS", f"{len(ids)} DUT(s) with distinct advertised identities: {ids}"

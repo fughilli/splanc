@@ -5,7 +5,7 @@
 
 use ledmapper_fx_compiler::{
     compile, compile_with, disassemble, exports_manifest_json, manifest_json, symbols_json, CompileOptions,
-    Compiled, Diagnostic,
+    Compiled, Diagnostic, Limits,
 };
 use wasm_bindgen::prelude::*;
 
@@ -66,7 +66,20 @@ pub fn fx_compile(src: &str) -> CompileResult {
 /// raw opcodes rather than a cache hit.
 #[wasm_bindgen]
 pub fn fx_compile_no_memo(src: &str) -> CompileResult {
-    result(compile_with(src, &CompileOptions { optimize: true, memo: None }))
+    result(compile_with(src, &CompileOptions { optimize: true, memo: None, ..Default::default() }))
+}
+
+/// Like [`fx_compile`] for a target with `state_slots` / `uniform_slots`
+/// (the player's welcome.fx_state_slots / fx_uniform_slots; 0 = the C6's 128).
+/// More than 255 of either makes a format-3 `.fxb` only such a player loads.
+#[wasm_bindgen]
+pub fn fx_compile_for(src: &str, state_slots: u32, uniform_slots: u32) -> CompileResult {
+    let or_c6 = |n: u32, d: usize| if n == 0 { d } else { n as usize };
+    let limits = Limits {
+        state_slots: or_c6(state_slots, Limits::C6.state_slots),
+        uniform_slots: or_c6(uniform_slots, Limits::C6.uniform_slots),
+    };
+    result(compile_with(src, &CompileOptions { limits, ..Default::default() }))
 }
 
 fn result(r: Result<Compiled, Vec<Diagnostic>>) -> CompileResult {

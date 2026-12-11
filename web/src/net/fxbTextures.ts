@@ -9,6 +9,7 @@
  *   magic "FXB1"(4) · version u8 · flags u8 · n_state u8 · n_uniform_slots u8 ·
  *   manifest_len u16 · n_consts u16 · code_len u16 · update_entry u16 ·
  *   shade_entry u16
+ * From format 3 (wide slots) on, n_state u16 · n_uniform_slots u16 follow it.
  * Then: manifest(manifest_len) · consts(n_consts*4) · code(code_len).
  * If (flags & 0x01) a buffer table follows: n_buffers u8, then n_buffers ×
  *   [kind u8, elem u8, comp u8, w u16, h u16].
@@ -26,6 +27,17 @@ const KIND_TEXTURE = 1;
 // Bytes per buffer descriptor: kind(u8) elem(u8) comp(u8) w(u16) h(u16). Mirrors
 // fx_vm::BUF_DESC_LEN — keep in lockstep with the compiler's serialization.
 const BUF_DESC_LEN = 7;
+/** The first format whose header carries the u16 slot counts (fx_vm FORMAT_WIDE). */
+export const FXB_FORMAT_WIDE = 3;
+/** Format 3 plus the PhaseStep opcode (fx_vm FORMAT_PHASE). */
+export const FXB_FORMAT_PHASE = 4;
+/** The newest format: format 4 plus the PhaseSync opcode (fx_vm FORMAT_SYNC, D-684). */
+export const FXB_FORMAT_SYNC = 5;
+
+/** Bytes before the manifest: 18, or 22 from format 3 on. */
+export function fxbHeaderLen(fxb: Uint8Array): number {
+  return (fxb[4] ?? 0) >= FXB_FORMAT_WIDE ? 22 : 18;
+}
 
 /** One texture buffer declared by a compiled effect. `index` is its position in
  * the .fxb buffer table (the `texIndex` the firmware's set_texture keys on). */
@@ -52,7 +64,7 @@ export function parseFxbTextures(fxb: Uint8Array): FxbTexture[] {
   const codeLen = dv.getUint16(12, true);
 
   // Buffer table starts right after header + manifest + consts + code.
-  let off = 18 + manifestLen + nConsts * 4 + codeLen;
+  let off = fxbHeaderLen(fxb) + manifestLen + nConsts * 4 + codeLen;
   if (off + 1 > fxb.byteLength) throw new Error("fxb missing buffer table");
 
   const nBuffers = dv.getUint8(off);

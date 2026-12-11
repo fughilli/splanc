@@ -97,9 +97,16 @@ final class AdaptiveDiffuse {
         let p = params.forDownscale(ds)
         ensure(w, h, p)
         let inv = 1.0 / Float(255 * ds * ds)
-        rgb[0].withUnsafeMutableBufferPointer { r in
-        rgb[1].withUnsafeMutableBufferPointer { g in
-        rgb[2].withUnsafeMutableBufferPointer { b in
+        // Move the three planes out of `rgb` while filling them. Nesting
+        // rgb[0]/rgb[1]/rgb[2].withUnsafeMutableBufferPointer is three overlapping
+        // modify accesses to the one `rgb` property, which Swift's runtime
+        // exclusivity check traps on (SIGABRT on the first diffuse frame).
+        // swap() moves each buffer without copying; they go back before core().
+        var rPlane = [Float](), gPlane = [Float](), bPlane = [Float]()
+        swap(&rPlane, &rgb[0]); swap(&gPlane, &rgb[1]); swap(&bPlane, &rgb[2])
+        rPlane.withUnsafeMutableBufferPointer { r in
+        gPlane.withUnsafeMutableBufferPointer { g in
+        bPlane.withUnsafeMutableBufferPointer { b in
             for y in 0..<h {
                 for x in 0..<w {
                     var sb = 0, sg = 0, sr = 0
@@ -117,6 +124,7 @@ final class AdaptiveDiffuse {
                 }
             }
         }}}
+        swap(&rPlane, &rgb[0]); swap(&gPlane, &rgb[1]); swap(&bPlane, &rgb[2])
         core(w: w, h: h, p: p, emit: emit)
     }
 

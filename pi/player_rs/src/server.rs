@@ -5,9 +5,11 @@
 //!
 //! The Player is shared with the render loop behind a Mutex (the firmware's
 //! `player_mutex`): the WS task mutates it on each decoded client frame, the
-//! render task reads pattern/colour state each tick. This module currently
-//! provides the TLS setup + protobuf frame codec; the async accept loop builds
-//! on top.
+//! render task reads pattern/colour state each tick. Any [`FrameHandler`] can sit
+//! behind the socket: the shared session core (`Mutex<Player>`, the Pi player and
+//! `player_host`'s default engine) or `player_host`'s firmware effects engine
+//! (`ledmapper_player_rs_firmware_fx::FxEngine`), which also serves the agent
+//! discovery manifest (`GET /.well-known/splanc.json`).
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -24,6 +26,30 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// The Player shared between the WS handler and the render loop.
 pub type SharedPlayer = Arc<Mutex<Player>>;
+
+/// What the transport hands each binary WS frame to.
+pub trait FrameHandler: Send + Sync + 'static {
+    /// Run one ClientMessage frame; the encoded ServerMessage reply, if any.
+    fn handle(&self, frame: &[u8], recv_ms: i64, send_ms: i64) -> Result<Option<Vec<u8>>, &'static str>;
+    /// The agent discovery manifest JSON (`GET /.well-known/splanc.json`), if served.
+    fn manifest(&self) -> Option<Vec<u8>> {
+        None
+    }
+    /// Output brightness 0..=1, if the engine reports it (the mesh member's status).
+    fn brightness(&self) -> Option<f32> {
+        None
+    }
+}
+
+/// The shared session core: [`handle_frame`].
+impl FrameHandler for Mutex<Player> {
+    fn handle(&self, frame: &[u8], recv_ms: i64, send_ms: i64) -> Result<Option<Vec<u8>>, &'static str> {
+        handle_frame(self, frame, recv_ms, send_ms)
+    }
+    fn brightness(&self) -> Option<f32> {
+        self.lock().ok().map(|p| p.output_brightness())
+    }
+}
 
 /// The OTA arms' handler (docs/design/max-ota.md), set once at startup on a Pi.
 /// Unset (tests, a dev host): OTA arms reach the core, which answers "unsupported".
@@ -57,7 +83,15 @@ const REPLY_CAP: usize = 16 * 1024;
 /// cross-compiles with rustc alone). TLS 1.2 + 1.3 both enabled so the phone +
 /// firmware clients (TLS 1.2) negotiate cleanly. The cert has no SANs — the phone
 /// bypasses validation (a self-signed device cert), so identity isn't asserted.
-pub fn self_signed_config() -> Result<ServerConfig, Box<dyn std::error::Error + Send + Sync>> {
+pub fn self_signed_config() -> Result<ServerConfig, BoxError> {
+    let (cert, key) = generate_cert()?;
+    tls_config(cert, key)
+}
+
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// A fresh self-signed P-256 certificate + its PKCS#8 key, both DER.
+fn generate_cert() -> Result<(Vec<u8>, Vec<u8>), BoxError> {
     use p256::ecdsa::{DerSignature, SigningKey};
     use p256::pkcs8::EncodePrivateKey;
     use x509_cert::builder::{Builder, CertificateBuilder, Profile};
@@ -91,16 +125,110 @@ pub fn self_signed_config() -> Result<ServerConfig, Box<dyn std::error::Error + 
         &signing_key,
     )?
     .build::<DerSignature>()?;
+    Ok((cert.to_der()?, signing_key.to_pkcs8_der()?.as_bytes().to_vec()))
+}
 
-    let cert = CertificateDer::from(cert.to_der()?);
-    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-        signing_key.to_pkcs8_der()?.as_bytes().to_vec(),
-    ));
+fn tls_config(cert: Vec<u8>, key: Vec<u8>) -> Result<ServerConfig, BoxError> {
     let cfg = ServerConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
-        .with_single_cert(vec![cert], key)?;
+        .with_single_cert(
+            vec![CertificateDer::from(cert)],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+        )?;
     Ok(cfg)
+}
+
+/// A player's stable identity: TLS key + self-signed cert and a device id, kept
+/// in a state directory so the app's / agent's trust (pinned by the cert's
+/// SHA-256, keyed by the device id) survives restarts. Files: `tls_key.der`,
+/// `tls_cert.der`, `mac`.
+pub struct TlsIdentity {
+    pub config: ServerConfig,
+    /// SHA-256 of the DER certificate, lowercase hex.
+    pub cert_sha256: String,
+    /// `02:XX:XX:XX:XX:XX` (locally administered), generated once.
+    pub mac: String,
+    /// Whether it was loaded from / saved to the directory (false: ephemeral).
+    pub persisted: bool,
+}
+
+impl TlsIdentity {
+    /// Load the identity from `dir`, creating (and saving) it on first run. If
+    /// the directory can't be written, the identity is ephemeral (and says so).
+    pub fn load_or_create(dir: &std::path::Path) -> Result<Self, BoxError> {
+        let (key_p, cert_p, mac_p) = (dir.join("tls_key.der"), dir.join("tls_cert.der"), dir.join("mac"));
+        let saved_mac = std::fs::read_to_string(&mac_p).ok().map(|m| m.trim().to_string());
+        let loaded = match (std::fs::read(&cert_p), std::fs::read(&key_p), &saved_mac) {
+            // A cert that can't sign a TLS handshake (a CA-profile one) is
+            // regenerated, keeping the device id.
+            (Ok(c), Ok(k), Some(m)) if !m.is_empty() && cert_signs_tls(&c) => Some((c, k, m.clone())),
+            _ => None,
+        };
+        let (cert, key, mac, persisted) = match loaded {
+            Some((c, k, m)) => (c, k, m, true),
+            None => {
+                let (c, k) = generate_cert()?;
+                let m = saved_mac.filter(|m| !m.is_empty()).unwrap_or_else(random_mac);
+                let saved = std::fs::create_dir_all(dir).is_ok()
+                    && std::fs::write(&key_p, &k).is_ok()
+                    && std::fs::write(&cert_p, &c).is_ok()
+                    && std::fs::write(&mac_p, &m).is_ok();
+                (c, k, m, saved)
+            }
+        };
+        let cert_sha256 = sha256_hex(&cert);
+        Ok(Self { config: tls_config(cert, key)?, cert_sha256, mac, persisted })
+    }
+
+    /// A fresh identity kept nowhere (`--state-dir ""`).
+    pub fn ephemeral() -> Result<Self, BoxError> {
+        let (cert, key) = generate_cert()?;
+        let cert_sha256 = sha256_hex(&cert);
+        Ok(Self { config: tls_config(cert, key)?, cert_sha256, mac: random_mac(), persisted: false })
+    }
+}
+
+/// Whether a DER certificate's keyUsage allows signing a TLS handshake
+/// (digitalSignature), which an ECDSA server cert needs.
+pub fn cert_signs_tls(der: &[u8]) -> bool {
+    use x509_cert::der::{oid::AssociatedOid, Decode};
+    use x509_cert::ext::pkix::KeyUsage;
+    let Ok(cert) = x509_cert::Certificate::from_der(der) else {
+        return false;
+    };
+    cert.tbs_certificate
+        .extensions
+        .iter()
+        .flatten()
+        .find(|e| e.extn_id == KeyUsage::OID)
+        .and_then(|e| KeyUsage::from_der(e.extn_value.as_bytes()).ok())
+        .is_some_and(|ku| ku.digital_signature())
+}
+
+fn random_mac() -> String {
+    use p256::elliptic_curve::rand_core::RngCore;
+    let mut b = [0u8; 6];
+    p256::elliptic_curve::rand_core::OsRng.fill_bytes(&mut b);
+    b[0] = (b[0] & 0xfc) | 0x02; // locally administered, unicast
+    b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(":")
+}
+
+/// SHA-256, lowercase hex, via the TLS provider's own hash (no extra crypto crate).
+pub fn sha256_hex(data: &[u8]) -> String {
+    use std::fmt::Write;
+    use tokio_rustls::rustls::crypto::hash::HashAlgorithm;
+    let provider = rustls_rustcrypto::provider();
+    let hash = provider
+        .cipher_suites
+        .iter()
+        .filter_map(|s| s.tls13().map(|t| t.common.hash_provider))
+        .find(|h| h.algorithm() == HashAlgorithm::SHA256)
+        .expect("the RustCrypto provider has a SHA-256 suite");
+    hash.hash(data).as_ref().iter().fold(String::with_capacity(64), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    })
 }
 
 /// Frames queued to apply later (crate::schedule): the `apply_at` seam. Empty
@@ -117,7 +245,7 @@ pub static SCHEDULE: Mutex<crate::schedule::Schedule> = Mutex::new(crate::schedu
 /// player clock, `recv_ms`'s domain) and is acked now; everything else is
 /// dispatched at once.
 pub fn handle_frame(
-    player: &SharedPlayer,
+    player: &Mutex<Player>,
     frame: &[u8],
     recv_ms: i64,
     send_ms: i64,
@@ -134,7 +262,7 @@ pub fn handle_frame(
 /// player clock plus any output latency offset) through [`dispatch`], dropping
 /// the replies. Call at a frame boundary, holding neither the player nor the
 /// effects lock. Returns how many were applied.
-pub fn apply_due(player: &SharedPlayer, render_ms: i64) -> usize {
+pub fn apply_due(player: &Mutex<Player>, render_ms: i64) -> usize {
     let due = {
         let mut s = SCHEDULE.lock().expect("schedule mutex poisoned");
         if s.is_empty() {
@@ -150,10 +278,30 @@ pub fn apply_due(player: &SharedPlayer, render_ms: i64) -> usize {
     due.len()
 }
 
+/// [`apply_due`] for any engine: the [`SCHEDULE`]d frames due by `render_ms`, each
+/// through [`FrameHandler::handle`] (replies dropped). Call at a frame boundary,
+/// before rendering it (`player_host --engine firmware`'s render loop; frames the
+/// mesh member scheduled, src/host_mesh.rs). Returns how many were applied.
+pub fn apply_due_on<H: FrameHandler + ?Sized>(h: &H, render_ms: i64) -> usize {
+    let due = {
+        let mut s = SCHEDULE.lock().expect("schedule mutex poisoned");
+        if s.is_empty() {
+            return 0;
+        }
+        s.take_due(render_ms)
+    };
+    for f in &due {
+        if let Err(e) = h.handle(f, render_ms, render_ms) {
+            eprintln!("player_rs: scheduled frame failed ({e})");
+        }
+    }
+    due.len()
+}
+
 /// Apply one already-validated client frame now (the OTA arms, the host
 /// effects layer, then the session core) and encode its reply.
 pub fn dispatch(
-    player: &SharedPlayer,
+    player: &Mutex<Player>,
     frame: &[u8],
     recv_ms: i64,
     send_ms: i64,
@@ -201,8 +349,8 @@ fn encode(p: &Player, reply: &ledmapper_pb::ledmapper_::v1_::ServerMessage) -> R
 /// with the render loop. Each connection is handled on its own task; a failing
 /// connection is logged and dropped, never taking the listener down. `epoch` is
 /// the shared monotonic clock (see [`now_ms`]).
-pub async fn serve(
-    player: SharedPlayer,
+pub async fn serve<H: FrameHandler>(
+    player: Arc<H>,
     addr: SocketAddr,
     config: ServerConfig,
     epoch: Instant,
@@ -213,8 +361,8 @@ pub async fn serve(
 
 /// Like [`serve`] but on an already-bound listener (so callers/tests can pick an
 /// ephemeral port and learn it via `local_addr` before serving).
-pub async fn serve_on(
-    player: SharedPlayer,
+pub async fn serve_on<H: FrameHandler>(
+    player: Arc<H>,
     listener: TcpListener,
     config: ServerConfig,
     epoch: Instant,
@@ -234,8 +382,8 @@ pub async fn serve_on(
     }
 }
 
-async fn handle_conn(
-    player: SharedPlayer,
+async fn handle_conn<H: FrameHandler>(
+    player: Arc<H>,
     acceptor: TlsAcceptor,
     tcp: TcpStream,
     epoch: Instant,
@@ -279,7 +427,10 @@ async fn handle_conn(
             }
             left = left.saturating_sub(n);
         }
-        let resp = http::respond(&head, WEB_ROOT.get().map(|p| p.as_path()));
+        let resp = match player.manifest() {
+            Some(m) if head.path == http::MANIFEST_PATH => http::manifest_response(&head, &m),
+            _ => http::respond(&head, WEB_ROOT.get().map(|p| p.as_path())),
+        };
         tls.write_all(&resp).await?;
         tls.shutdown().await?;
         return Ok(());
@@ -290,7 +441,7 @@ async fn handle_conn(
         match msg? {
             Message::Binary(data) => {
                 let now = now_ms(epoch);
-                match handle_frame(&player, &data, now, now_ms(epoch)) {
+                match player.handle(&data, now, now_ms(epoch)) {
                     Ok(Some(reply)) => ws.send(Message::Binary(reply)).await?,
                     Ok(None) => {} // fire-and-forget arm (detections, imu, …)
                     Err(e) => eprintln!("player_rs: frame rejected ({e})"),

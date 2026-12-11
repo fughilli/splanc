@@ -11,11 +11,12 @@ mesh, with the real display flip timing measured by the overhead camera and the
 
 Flow (hardware): reserve the composite `mesh-bench` unit (controller + DUTs + camera
 + analyser in one atomic reservation) -> probe the instruments (no controller, or
-neither camera nor analyser = SKIP, never FAIL) -> the DUT workload (--gate-cmd, or meshed beforehand)
+neither camera nor analyser = FAIL: a broken bench, never a SKIP) -> the DUT workload
+(--gate-cmd, or meshed beforehand)
 -> upload the rig agent and the compiled timeline -> the agent plays it while the
 camera and the analyser record -> fetch -> analyse (flip_cv, la_phase) -> results.json
 with HITL_METRIC records (SCHEMA v1, gate `mesh_bench`) -> RESULT line, exit 0 iff
-PASS or SKIP. Every failure keeps the DUT serial logs (the Reservation does that).
+PASS. Every failure keeps the DUT serial logs (the Reservation does that).
 
 The DUTs must be meshed and running meshFlipClock.fx on the shared time base:
 an operator does that beforehand, or --gate-cmd runs a command in the reservation
@@ -195,7 +196,7 @@ def run_hardware(args) -> int:
             results["verdict"] = {"status": v.status, "reasons": v.reasons}
             _write(args.out, results)
             print(v.line(args.scenario), flush=True)
-            return 0
+            return 1  # a missing instrument is a broken bench: FAIL, never a SKIP
         # the device list comes from the controller itself (its board table)
         with tempfile.TemporaryDirectory() as tmp:
             list_out = res.ssh(
@@ -304,7 +305,7 @@ def run_hardware(args) -> int:
         _write(args.out, results)
         v = results["verdict"]
         print(bc.Verdict(v["status"], v["reasons"]).line(args.scenario), flush=True)
-        return 0 if v["status"] in ("PASS", "SKIP") else 1
+        return 0 if v["status"] == "PASS" else 1
 
 
 def run_simulated(args) -> int:
@@ -322,7 +323,7 @@ def run_simulated(args) -> int:
     _write(args.out, results)
     v = results["verdict"]
     print(bc.Verdict(v["status"], v["reasons"]).line(args.scenario), flush=True)
-    return 0 if v["status"] in ("PASS", "SKIP") else 1
+    return 0 if v["status"] == "PASS" else 1
 
 
 def main(argv=None) -> int:

@@ -40,6 +40,8 @@ interface FrameEvent {
   measureH: number;
   measure: string;
   tCaptureMs: number;
+  /** Adaptive detector noise floor ([0, 1] response units; 0 = not adaptive). */
+  noiseFloor?: number;
   /** CoreMotion samples since the previous frame, already in the camera frame.
    * `ua`/`g` are the raw CoreMotion components the `accel` above was derived
    * from, carried so a sign convention can be re-tested from a session log. */
@@ -282,6 +284,7 @@ export class NativeCaptureSource implements CaptureSource {
       measure: this.measure,
       measureW: this.measureW,
       measureH: this.measureH,
+      ...(e.noiseFloor !== undefined && e.noiseFloor > 0 ? { noiseFloor: e.noiseFloor } : {}),
     };
 
     // Map the frame FIRST so the IMU below applies an up-to-date offset. Both
