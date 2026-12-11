@@ -2,6 +2,7 @@
 refusals, and the gate."""
 
 from mesh_lone_gateway_core import (
+    admin_refusal,
     check_effect,
     check_scaled,
     level,
@@ -71,3 +72,15 @@ def test_verdict():
         ["y: boom"],
     )
     assert verdict([]) == (False, ["no steps ran"])
+
+
+def test_admin_refusal_ok_is_not_a_refusal():
+    # run1 on rig-2 failed "provision refused: MESH_ADMIN_OK": the OK status is success.
+    assert admin_refusal({"type": "mesh", "admin": {"error": "MESH_ADMIN_OK"}}) is None
+    assert admin_refusal({"type": "mesh", "admin": {}}) is None  # proto3 default = OK
+    assert admin_refusal({"type": "mesh", "admin": {"error": "MESH_ADMIN_BAD_GRANT"}}) == (
+        "MESH_ADMIN_BAD_GRANT"
+    )
+    assert admin_refusal(None) == "no reply"
+    assert admin_refusal({"type": "error", "code": "BAD"}) == "error BAD"
+    assert admin_refusal({"type": "mesh", "state": {}}).startswith("not an admin reply")

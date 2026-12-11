@@ -61,6 +61,21 @@ def reply_error(replies: list[dict]) -> str | None:
     return None
 
 
+def admin_refusal(reply: dict | None) -> str | None:
+    """Why a `mesh.admin` request (provision / unlock) was not accepted, or None if it was.
+    The reply's admin status is an enum name whose success value is MESH_ADMIN_OK (that is
+    not a refusal); no reply, or a reply that is not a mesh admin answer, is one."""
+    if not reply:
+        return "no reply"
+    if reply.get("type") == "error":
+        return f"error {reply.get('code') or reply.get('message') or reply}"
+    a = reply.get("admin") if reply.get("type") == "mesh" else None
+    if a is None:
+        return f"not an admin reply: {str(reply)[:120]}"
+    e = a.get("error", "MESH_ADMIN_OK")
+    return None if e == "MESH_ADMIN_OK" else str(e)
+
+
 def check_effect(pixels: list[Pixel], want: tuple[int, ...]) -> str | None:
     """A solid probe effect shows on the wire as exactly the `want` positions lit."""
     if len(pixels) == 0:

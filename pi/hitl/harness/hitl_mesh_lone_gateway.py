@@ -53,8 +53,9 @@ from hitl_mesh_gateway import Gw, mesh_send
 from hitl_mesh_join_admin import Tool, _b64, _unb64, admin_msg
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
-from mesh_join_admin_core import admin_error, member_status, membership
+from mesh_join_admin_core import member_status, membership
 from mesh_lone_gateway_core import (
+    admin_refusal,
     check_effect,
     check_scaled,
     level,
@@ -236,8 +237,8 @@ def run(args: argparse.Namespace) -> int:
                 int(s.get("meshS", 0)) + 12 * 3600,
             )
             _, rep = await gw.request(admin_msg("unlock", grant=base64.b64encode(g).decode()))
-            if admin_error(rep):
-                raise RuntimeError(f"unlock refused: {admin_error(rep)}")
+            if admin_refusal(rep):
+                raise RuntimeError(f"unlock refused: {admin_refusal(rep)}")
             return gw, s
 
         async def flow() -> None:
@@ -253,8 +254,8 @@ def run(args: argparse.Namespace) -> int:
                     )
                 )
                 await gw.close()
-                if admin_error(rep):
-                    step("form", f"{d.label} provision refused: {admin_error(rep)}")
+                if admin_refusal(rep):
+                    step("form", f"{d.label} provision refused: {admin_refusal(rep)}")
                     return
             phases = {
                 d.label: wait_info(d, lambda m: m.get("phase") == "member", args.form_timeout).get(
