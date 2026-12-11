@@ -13,7 +13,9 @@ both tapped by the rig's logic analyzer, so every change is read off the LED wir
             as when the phone opens the lamp). Through mesh_send only, as the app sends
             with whole-mesh control on:
               effect_red / effect_green   submit_effect, one mesh packet (relayed control)
-              effect_library              set_effect back to the stored red
+              park_b                      submit red to deck B, parked (green stays)
+              set_effect_b / crossfade_a  set_effect activates parked red on B + cut to B
+                                          (the app's crossfade / rollback path), cut back
               effect_blue                 submit_effect with a slider (effect sharing, M6)
               slider                      set_uniforms gain 1.0 -> 0.3 (committed)
               brightness_down / _up       set_brightness 1.0 -> 0.35 -> 1.0
@@ -126,8 +128,12 @@ def run(args: argparse.Namespace) -> int:
     t_start = time.time()
 
     def wire(d: TimeDut, tag: str) -> list:
-        """The analyzer's read of d's LED wire, saved under --out."""
-        px = capture(d.res, d.res._unit, args.samples)[: args.leds]
+        """The analyzer's read of d's LED wire, saved under --out. A failed capture raises
+        RuntimeError (hitl_led_capture raises SystemExit, which would skip the verdict)."""
+        try:
+            px = capture(d.res, d.res._unit, args.samples)[: args.leds]
+        except SystemExit as e:
+            raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
         with open(os.path.join(args.out, f"wire-{d.label}-{tag}.json"), "w") as f:
             json.dump(px, f)
         _log(f"wire {d.label} {tag}: {len(px)} px, lit {lit(px)}, first {px[:2]}")
@@ -267,18 +273,22 @@ def run(args: argparse.Namespace) -> int:
                 step("form", f"not both members: {phases}")
                 return
             # b must be in a's mesh view before it goes dark, or "alone" proves nothing.
+            # (MeshState.members lists the other members: a itself is not in it.)
             gw, s = await unlock(a)
             end = time.monotonic() + args.form_timeout
-            while time.monotonic() < end and len(s.get("members", [])) < 2:
+            while time.monotonic() < end and not s.get("members"):
                 await asyncio.sleep(1.0)
                 _, msg = await gw.request({"type": "get_mesh"})
                 s = msg.get("state") or {}
             await gw.close()
+            seen_b = bool(s.get("members"))
             step(
                 "form",
-                None if len(s.get("members", [])) >= 2 else f"members {s.get('members')}",
+                None if seen_b else f"b not in a's view: members {s.get('members')}",
                 members=[x.get("node") for x in s.get("members", [])],
             )
+            if not seen_b:
+                return
 
             # -- off -------------------------------------------------------------------
             stop_bridge(b)
@@ -339,10 +349,27 @@ def run(args: argparse.Namespace) -> int:
             await change("effect_red", submit("loneRed", fx["red"]), new_primary)
             await change("effect_green", submit("loneGreen", fx["green"]), new_primary)
             red_pos = seen[0] if seen else (-1,)
+            green_pos = seen[1] if len(seen) > 1 else (-1,)
+            # set_effect activates what a deck already holds (the firmware keeps no library
+            # by id): the app's and bridge's crossfade / rollback path. Park red on deck B
+            # (green stays on the wire), activate it and cut to B, then cut back to A.
+            parked = submit("loneRed", fx["red"])
+            parked.update(deck=1, activate=False)
+            await change("park_b", parked, lambda px: check_effect(px, green_pos))
+            op += 1
+            r = await send_change(
+                gw, {"type": "set_effect", "effect_id": "loneRed", "deck": 1}, op, 0.5
+            )
             await change(
-                "effect_library",
-                {"type": "set_effect", "effect_id": "loneRed", "deck": 0},
-                lambda px: check_effect(px, red_pos),
+                "set_effect_b",
+                {"type": "set_crossfade", "position": 1.0},
+                lambda px: (r["refused"] and f"set_effect refused {r['refused']}")
+                or check_effect(px, red_pos),
+            )
+            await change(
+                "crossfade_a",
+                {"type": "set_crossfade", "position": 0.0},
+                lambda px: check_effect(px, green_pos),
             )
             blue = await change("effect_blue", submit("loneBlue", fx["blue"]), new_primary)
             bpos = seen[2][0] if len(seen) > 2 else 2
