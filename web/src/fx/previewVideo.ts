@@ -11,9 +11,11 @@
  * the fallback that never touches WebCodecs).
  */
 
+import type { OutputMap, Topology } from "@ledmapper/protocol";
+import { sceneUniformValues, type SceneUniforms } from "../effects/scene";
 import { compileScript, FxPreview, deriveLedTopology } from "./preview";
 import { encodeWebmVideo } from "./videoEncode";
-import { isTopologyAware } from "./effectTopology";
+import { isStripEffect, isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { buildVirtualTree } from "./treeGeometry";
 import { makeGlowKernel, rasterizeLeds } from "./rasterize";
 import { PREVIEW_SIZE, PREVIEW_FPS, buildGridPositions, rgbToRgba } from "./previewGrid";
@@ -23,9 +25,39 @@ const PREVIEW_FRAMES = PREVIEW_FPS * PREVIEW_DURATION_S;
 
 /** A per-frame RGBA producer plus the LED count it ticks the VM with. */
 export interface FrameProducer {
-  /** Produce frame `i` as tightly-packed RGBA (PREVIEW_SIZE² * 4), reused buffer. */
-  frame: (i: number) => Uint8Array;
+  /** Advance to frame `i` and return its RGBA pixels in a reused buffer. */
+  frame: (i: number, paint?: boolean) => Uint8Array;
   ledCount: number;
+}
+
+interface PreviewOptions {
+  size?: number;
+  showUnlit?: boolean;
+  preferStrip?: boolean;
+  layout?: { map: OutputMap; topology?: Topology | undefined } | undefined;
+  uniforms?: SceneUniforms | undefined;
+}
+
+export interface PreparedEffectFrames extends FrameProducer {
+  preview: FxPreview;
+}
+
+export async function prepareEffectFrames(
+  source: string,
+  options?: PreviewOptions,
+): Promise<PreparedEffectFrames | null> {
+  const compiled = await compileScript(source);
+  if (!compiled.ok) return null;
+  const preview = await FxPreview.create(compiled.bytecode);
+  try {
+    for (const u of sceneUniformValues(compiled.uniforms, options?.uniforms ?? {})) {
+      preview.setUniform(u.slot, u.value);
+    }
+    return { preview, ...makeFrameProducer(preview, source, options) };
+  } catch (err) {
+    preview.dispose();
+    throw err;
+  }
 }
 
 /**
@@ -33,35 +65,100 @@ export interface FrameProducer {
  * source: a flat XY grid for spatial effects, or a virtual tree (topology fed to
  * the VM) rasterized as glowing dots for topology-aware ones.
  */
-export function makeFrameProducer(preview: FxPreview, source: string): FrameProducer {
+export function makeFrameProducer(
+  preview: FxPreview,
+  source: string,
+  { size = PREVIEW_SIZE, showUnlit = false, preferStrip = false, layout }: PreviewOptions = {},
+): FrameProducer {
   const dt = 1 / PREVIEW_FPS;
-  if (isTopologyAware(source)) {
-    const tree = buildVirtualTree({ size: PREVIEW_SIZE });
-    preview.setTopology(deriveLedTopology(tree.map, tree.topology));
-    const ledCount = tree.ledIds.length;
-    const kernel = makeGlowKernel(1.5);
-    const accum = new Float32Array(PREVIEW_SIZE * PREVIEW_SIZE * 3);
-    const rgba = new Uint8Array(PREVIEW_SIZE * PREVIEW_SIZE * 4);
+  const shadeEveryTick = usesPersistentPixels(source);
+  const strip = preferStrip && isStripEffect(source);
+  const savedLayout = layout?.map.leds.length ? layout : null;
+  const fixture = savedLayout
+    ? { ...savedLayout, ...projectMap(savedLayout.map) }
+    : strip || isTopologyAware(source)
+      ? buildVirtualTree({ size, ...(strip ? { depth: 0, spacingPx: 1 } : {}) })
+      : null;
+  if (fixture) {
+    preview.setTopology(deriveLedTopology(fixture.map, fixture.topology));
+    const ledCount = fixture.map.leds.length;
+    const kernel = makeGlowKernel(savedLayout || strip ? 1.1 : 1.5);
+    const accum = new Float32Array(size * size * 3);
+    const rgba = new Uint8Array(size * size * 4);
+    let gain: Float32Array | undefined;
+    if (savedLayout) {
+      // Measure overlap once so a dense projection preserves the shader's
+      // colors instead of clipping much of the fixture to white.
+      rasterizeLeds(size, fixture.coords2d, new Uint8Array(ledCount * 3).fill(1), kernel, accum, rgba);
+      gain = Float32Array.from({ length: size * size }, (_, i) => 1 / Math.max(1, accum[i * 3]!));
+    }
     return {
       ledCount,
-      frame: (i) => {
+      frame: (i, paint = true) => {
         preview.tick(i * dt, dt, i, ledCount);
-        rasterizeLeds(PREVIEW_SIZE, tree.coords2d, preview.shadeAll(tree.positions), kernel, accum, rgba);
+        if (!paint && !shadeEveryTick) return rgba;
+        const rgb = preview.shadeAll(fixture.positions);
+        if (paint) {
+          if (showUnlit) {
+            // The dim strands give sparse effects the same spatial context as
+            // the LEDs in the fixture view.
+            for (let offset = 0; offset < rgb.length; offset += 3) {
+              if (rgb[offset]! + rgb[offset + 1]! + rgb[offset + 2]! >= 12) continue;
+              rgb[offset] = 16;
+              rgb[offset + 1] = 16;
+              rgb[offset + 2] = 22;
+            }
+          }
+          rasterizeLeds(size, fixture.coords2d, rgb, kernel, accum, rgba, gain);
+        }
         return rgba;
       },
     };
   }
-  const positions = buildGridPositions(PREVIEW_SIZE);
-  const ledCount = PREVIEW_SIZE * PREVIEW_SIZE;
+  const positions = buildGridPositions(size);
+  const ledCount = size * size;
   const rgba = new Uint8Array(ledCount * 4);
   return {
     ledCount,
-    frame: (i) => {
+    frame: (i, paint = true) => {
       preview.tick(i * dt, dt, i, ledCount);
-      rgbToRgba(preview.shadeAll(positions), rgba);
+      if (!paint && !shadeEveryTick) return rgba;
+      const rgb = preview.shadeAll(positions);
+      if (paint) rgbToRgba(rgb, rgba);
       return rgba;
     },
   };
+}
+
+/** Fit a fixed three-quarter view once, keeping the shader's XYZ unchanged. */
+function projectMap(map: OutputMap): { positions: Float32Array; coords2d: Float32Array } {
+  const positions = new Float32Array(map.leds.length * 3);
+  const coords2d = new Float32Array(map.leds.length * 2);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const yaw = 0.42;
+  const pitch = 0.24;
+  const cosA = Math.cos(yaw), sinA = Math.sin(yaw);
+  const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+  for (let i = 0; i < map.leds.length; i++) {
+    const xyz = map.leds[i]!.xyz;
+    positions.set(xyz, i * 3);
+    const [x, y, z] = xyz;
+    const px = x * cosA + z * sinA;
+    const py = y * cosP - (-x * sinA + z * cosA) * sinP;
+    minX = Math.min(minX, px);
+    maxX = Math.max(maxX, px);
+    minY = Math.min(minY, py);
+    maxY = Math.max(maxY, py);
+    coords2d.set([px, py], i * 2);
+  }
+  const scale = 0.84 / Math.max(maxX - minX, maxY - minY, 1e-6);
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  for (let i = 0; i < coords2d.length; i += 2) {
+    coords2d[i] = 0.5 + (coords2d[i]! - centerX) * scale;
+    coords2d[i + 1] = 0.5 + (coords2d[i + 1]! - centerY) * scale;
+  }
+  return { positions, coords2d };
 }
 
 /**
@@ -73,14 +170,9 @@ export async function renderEffectPreview(
   source: string,
   onProgress?: (frac: number) => void,
 ): Promise<Blob | null> {
-  const compiled = await compileScript(source);
-  if (!compiled.ok) return null;
-
-  const preview = await FxPreview.create(compiled.bytecode);
+  const producer = await prepareEffectFrames(source);
+  if (!producer) return null;
   try {
-    for (const u of compiled.uniforms) preview.setUniform(u.slot, u.default);
-    const producer = makeFrameProducer(preview, source);
-
     return await encodeWebmVideo({
       width: PREVIEW_SIZE,
       height: PREVIEW_SIZE,
@@ -94,6 +186,6 @@ export async function renderEffectPreview(
       },
     });
   } finally {
-    preview.dispose();
+    producer.preview.dispose();
   }
 }

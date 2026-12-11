@@ -12,7 +12,9 @@ import type { MappingBundle } from "../../net/proto";
 import {
   DeviceMapService,
   deviceCalibrationRoute,
-  deviceImuReady,
+  deviceImuAvailability,
+  knownImuAvailability,
+  type ImuAvailability,
   ledCounts,
   type DeviceMapCardState,
   type DeviceMapInfo,
@@ -21,10 +23,12 @@ import {
 import { mapStore, renderThumbnail, type StoredMap } from "../../store/mapStore";
 import { deviceStore } from "../../store/deviceStore";
 import { learnDeviceMap } from "../../store/previewMap";
+import { sampleMapCardTitle } from "../../store/sampleNames";
 import { appState } from "../app/state";
 import { Button, icon, toast } from "../kit";
 import type { Router } from "../app/router";
 import { loadCreds } from "./bridgeLive";
+import { formatMapCardDate, renderMapCardMeta, type MapCardMeta } from "./libraryCard";
 
 /** mapStore as the service's library. */
 const library: DeviceMapLibrary = {
@@ -74,20 +78,12 @@ export function deviceMapTitle(info: Pick<DeviceMapInfo, "deviceName">): string 
   return `${info.deviceName}'s map`;
 }
 
-/** The card's meta line: LED count, mapped vs interpolated, date, size. */
-export function deviceMapMeta(info: DeviceMapInfo): string {
-  const bits = [`${info.ledCount} LEDs`];
-  if (info.mapped !== undefined) {
-    bits.push(info.interpolated ? `${info.mapped} mapped · ${info.interpolated} interpolated` : "all mapped");
-  }
-  if (info.createdAt) {
-    const d = new Date(info.createdAt);
-    if (!Number.isNaN(d.getTime())) {
-      bits.push(`mapped ${d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`);
-    }
-  }
-  if (info.mapped === undefined) bits.push(`${Math.max(1, Math.round(info.totalLen / 1024))} KB`);
-  return bits.join(" · ");
+/** The card's meta line shows when the map was created and its coverage or size. */
+export function deviceMapMeta(info: DeviceMapInfo): MapCardMeta {
+  const detail = info.mapped === undefined
+    ? `${Math.max(1, Math.round(info.totalLen / 1024))} KB`
+    : info.interpolated ? `${info.interpolated} interpolated` : "all mapped";
+  return { ledCount: info.ledCount, detail, date: formatMapCardDate(info.createdAt, true) };
 }
 
 /** Pull + save the device's map (when needed), then open Calibrate IMU on it. */
@@ -129,10 +125,22 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   el.hidden = true;
 
   let state: DeviceMapCardState = { kind: "hidden" };
-  let imu = false;
+  // Calibrate IMU: shown only once the sensor probe says there is an IMU (every
+  // firmware advertises imu_extrinsic), and kept as it is across refreshes.
+  let imu: ImuAvailability = "none";
   let busy: { label: string; frac: number } | null = null;
   let seq = 0;
+  let relinkVersion = 0;
   let connKey = "";
+
+  const calibrate = Button({
+    label: "Calibrate IMU",
+    icon: "camera",
+    variant: "quiet",
+    disabled: true,
+    onClick: () => run("Copying the map…", (p) => calibrateFromDevice((r) => router.navigate(r), p)),
+  });
+  calibrate.classList.add("k-fade-disabled");
 
   const currentKey = (): string => {
     const c = appState.client;
@@ -142,25 +150,33 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   async function probe(): Promise<void> {
     const my = ++seq;
     const c = appState.client;
+    const key = currentKey();
+    const changedConnection = key !== connKey;
+    connKey = key;
     if (!c?.isConnected) {
       state = { kind: "hidden" };
-      imu = false;
+      imu = "none";
       render();
       return;
     }
-    if (state.kind === "hidden") {
+    if (changedConnection) imu = knownImuAvailability(c) ?? "none";
+    if (state.kind === "hidden" || changedConnection) {
       state = { kind: "loading", deviceName: c.welcome?.deviceName || "device" };
       render();
     }
-    const next = await deviceMaps.probe(c);
-    // The effect editor previews on this fixture's map (store/previewMap.ts).
     const dev = deviceStore.activeId();
+    const isCurrent = (): boolean => my === seq && c === appState.client && key === currentKey();
+    // Ask for the map and the sensor together and show both at once, so the
+    // action row is laid out once (no button popping in after the card).
+    const [next, sensor] = await Promise.all([deviceMaps.probe(c), deviceImuAvailability(c)]);
+    if (!isCurrent()) return;
+    // The effect editor previews on this fixture's map (store/previewMap.ts).
     if (next.kind === "saved" && dev) learnDeviceMap(dev, next.local.id);
-    const ready = next.kind === "saved" || next.kind === "unsaved" ? await deviceImuReady(c) : false;
-    if (my !== seq) return;
+    // A refresh that finds the same map and sensor leaves the card alone.
+    const changed = viewKey(next) !== viewKey(state) || sensor !== imu;
     state = next;
-    imu = ready;
-    render();
+    imu = sensor;
+    if (changed) render();
   }
 
   function run(label: string, fn: (progress: (frac: number) => void) => Promise<void>): void {
@@ -184,7 +200,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     if (!c?.isConnected) return;
     try {
       const id = await deviceMaps.save(c, (d, t) => progress(t > 0 ? d / t : 0));
-      toast("Map saved to this phone");
+      toast("Map saved to library");
       router.navigate(`/map/${id}`);
     } catch (e) {
       toast(`Couldn't copy the map: ${msg(e)}`, { error: true });
@@ -224,6 +240,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     thumb.className = "map-thumb devmap-thumb";
     const info = document.createElement("div");
     info.className = "map-info";
+    if (s.kind === "saved" || s.kind === "unsaved") info.classList.add("map-info--with-date");
     const name = document.createElement("div");
     name.className = "map-name";
     const meta = document.createElement("div");
@@ -258,9 +275,10 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         el.append(body, actions);
         return;
       case "saved":
-        name.textContent = s.local.name;
-        meta.textContent = deviceMapMeta(s.info);
-        info.append(badge("Saved on this phone", "ok"));
+        name.textContent = sampleMapCardTitle(s.info.mapId, s.local.name);
+        if (name.textContent !== s.local.name) name.title = s.local.name;
+        renderMapCardMeta(meta, deviceMapMeta(s.info));
+        info.append(badge("Saved in library", "ok"));
         if (s.local.thumbnail) setThumb(thumb, s.local.thumbnail);
         actions.append(
           Button({ label: "Open", icon: "map", onClick: () => router.navigate(`/map/${s.local.id}`) }),
@@ -268,24 +286,18 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         break;
       case "unsaved":
         name.textContent = deviceMapTitle(s.info);
-        meta.textContent = deviceMapMeta(s.info);
-        info.append(badge("Not on this phone", "warn"));
+        renderMapCardMeta(meta, deviceMapMeta(s.info));
+        info.append(badge("Not in library", "warn"));
         if (s.bundle) void thumbFromBundle(thumb, s.bundle);
         actions.append(
-          Button({ label: "Save to this phone", icon: "download", onClick: () => run("Copying the map…", save) }),
+          Button({ label: "Save to library", icon: "download", onClick: () => run("Copying the map…", save) }),
           Button({ label: "Preview", icon: "eye", variant: "quiet", onClick: () => run("Reading the map…", preview) }),
         );
         break;
     }
-    if (imu) {
-      actions.append(
-        Button({
-          label: "Calibrate IMU",
-          icon: "camera",
-          variant: "quiet",
-          onClick: () => run("Copying the map…", (p) => calibrateFromDevice((r) => router.navigate(r), p)),
-        }),
-      );
+    if (imu !== "none") {
+      calibrate.disabled = imu !== "ready";
+      actions.append(calibrate);
     }
     if (busy) {
       const prog = document.createElement("div");
@@ -309,10 +321,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   // Re-probe when the connection changes (another device, a reconnect), not on
   // every status-text tick; re-match against the library when it changes.
   const unsubState = appState.subscribe(() => {
-    const k = currentKey();
-    if (k === connKey) return;
-    connKey = k;
-    void probe();
+    if (currentKey() !== connKey) void probe();
   });
   const unsubStore = mapStore.subscribe(() => {
     if (!busy && (state.kind === "saved" || state.kind === "unsaved")) void relink();
@@ -323,9 +332,10 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
   async function relink(): Promise<void> {
     const s = state;
     if (s.kind !== "saved" && s.kind !== "unsaved") return;
-    const my = ++seq;
+    const probeVersion = seq;
+    const my = ++relinkVersion;
     const local = s.info.mapId ? await library.findByMapId(s.info.mapId) : undefined;
-    if (my !== seq) return;
+    if (probeVersion !== seq || my !== relinkVersion || s !== state) return;
     if (local) state = { kind: "saved", info: s.info, local };
     else if (s.kind === "saved") state = { kind: "unsaved", info: s.info };
     else return;
@@ -334,10 +344,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
 
   return {
     el,
-    refresh: () => {
-      connKey = currentKey();
-      void probe();
-    },
+    refresh: () => void probe(),
     dispose: () => {
       seq++;
       unsubState();
@@ -364,6 +371,11 @@ function badge(text: string, tone: "ok" | "warn"): HTMLElement {
   b.className = `devmap-badge devmap-badge--${tone}`;
   b.textContent = text;
   return b;
+}
+
+/** What the card shows for a state (a re-pulled bundle with the same content is the same). */
+function viewKey(s: DeviceMapCardState): string {
+  return JSON.stringify(s, (k, v: unknown) => (k === "bundle" ? (v ? 1 : 0) : v));
 }
 
 function setThumb(thumb: HTMLElement, url: string): void {
@@ -428,7 +440,7 @@ const CSS = `
   align-items: center;
   gap: var(--sp-3);
 }
-.devmap .map-meta { white-space: normal; }
+.devmap:not([data-state="saved"], [data-state="unsaved"]) .map-meta { white-space: normal; }
 .devmap-badge {
   display: inline-block;
   margin-top: var(--sp-1);
@@ -440,11 +452,16 @@ const CSS = `
 .devmap-badge--ok { color: var(--ok); }
 .devmap-badge--warn { color: var(--warn); }
 .devmap-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--sp-2);
 }
-.devmap-actions .k-btn { flex: 1 1 auto; }
+.devmap-actions .k-btn {
+  min-width: 0;
+  padding-inline: var(--sp-1);
+  overflow-wrap: anywhere;
+}
 .devmap-progress {
   display: flex;
   flex-direction: column;

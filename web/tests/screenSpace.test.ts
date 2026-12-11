@@ -12,8 +12,8 @@
  *    its expand control inside an existing corner strip (FUG-58).
  *  - MapView: the 3D preview tracks its pane's box and frames the fixture to
  *    the box's short side, so a bigger pane shows a bigger fixture (FUG-34).
- *  - Map Detail: the view toggles overlay the 3D stage; opening an editor panel
- *    keeps the 3D view's size (the page scrolls) and closing releases it.
+ *  - Map Detail: view toggles overlay the 3D stage and a single row opens
+ *    bounded editor panels between the preview and the tools.
  *  - App shell: tab-specific actions fold into the ⋯ menu; immersive screens
  *    hide the tab bar.
  *
@@ -37,6 +37,9 @@ import type { Router } from "../src/ui/app/router";
 import { Shell } from "../src/ui/app/shell";
 import { setTabMenuItems } from "../src/ui/app/tabMenu";
 import { MapDetailScreen } from "../src/ui/screens/mapDetail";
+import { libraryCard } from "../src/ui/screens/libraryCard";
+import { Sheet } from "../src/ui/kit";
+import { WIDE_NAV_QUERY } from "../src/ui/kit/details";
 
 const dom = installFakeDom();
 const router = { navigate: () => undefined, path: () => "/", back: () => undefined } as unknown as Router;
@@ -152,6 +155,61 @@ test("on a phone the preview sits on top and every other pane shares one tabbed 
     const rows = ws.root.querySelector(".fxlayout-nstack")!.style.getPropertyValue("grid-template-rows");
     assert.equal(rows.split(" ").length, 3);
     assert.ok(near(shares(rows).reduce((a, b) => a + b, 0), 1), rows);
+  } finally {
+    closeWorkspace(ws);
+    viewport(1280);
+  }
+});
+
+test("pane tabs show overflow on the side that can still be scrolled", () => {
+  viewport(390);
+  const ws = openWorkspace();
+  try {
+    const strip = ws.root.querySelector(".fxlayout-nregion--bottom .fxlayout-tablist")!;
+    strip.rect.width = 200;
+    strip.scrollWidth = 400;
+    fire(strip, "scroll");
+    assert.equal(strip.hasAttribute("data-scroll-left"), false);
+    assert.equal(strip.hasAttribute("data-scroll-right"), true);
+    strip.scrollLeft = 100;
+    fire(strip, "scroll");
+    assert.equal(strip.hasAttribute("data-scroll-left"), true);
+    assert.equal(strip.hasAttribute("data-scroll-right"), true);
+    strip.scrollLeft = 200;
+    fire(strip, "scroll");
+    assert.equal(strip.hasAttribute("data-scroll-left"), true);
+    assert.equal(strip.hasAttribute("data-scroll-right"), false);
+    strip.querySelector('button[data-pane="video"]')!.click();
+    assert.equal(ws.root.querySelector(".fxlayout-nregion--bottom .fxlayout-tablist")!.scrollLeft, 200);
+    assert.equal(ws.root.querySelector('button[data-pane="video"]')!.getAttribute("aria-pressed"), "true");
+  } finally {
+    closeWorkspace(ws);
+    viewport(1280);
+  }
+});
+
+test("a keyboard resize adjusts two phone panes and updates the adjacent handle", () => {
+  viewport(390);
+  const ws = openWorkspace();
+  try {
+    ws.layout.relocateNarrow("code", "center");
+    const stack = ws.root.querySelector(".fxlayout-nstack")!;
+    const [upper, lower] = stack.querySelectorAll(".fxlayout-divider");
+    const sizes = (): number[] => shares(stack.style.getPropertyValue("grid-template-rows"));
+    const original = sizes();
+    const previousLower = Number(lower!.getAttribute("aria-valuenow"));
+    assert.equal(upper!.tabIndex, 0);
+    assert.equal(upper!.getAttribute("aria-orientation"), "horizontal");
+    fire(upper!, "keydown", { key: "End" });
+    assert.ok(sizes()[0]! > original[0]!);
+    assert.ok(near(sizes()[2]!, original[2]!));
+    assert.equal(upper!.getAttribute("aria-valuenow"), upper!.getAttribute("aria-valuemax"));
+    assert.ok(Number(lower!.getAttribute("aria-valuenow")) < previousLower);
+    const afterUpper = sizes();
+    fire(lower!, "keydown", { key: "ArrowDown" });
+    assert.ok(near(sizes()[0]!, afterUpper[0]!));
+    assert.ok(sizes()[1]! > afterUpper[1]!);
+    assert.ok(near(sizes().reduce((sum, size) => sum + size, 0), 1));
   } finally {
     closeWorkspace(ws);
     viewport(1280);
@@ -368,12 +426,15 @@ test("the 3D preview tracks its pane's box and frames the fixture to fill it [rr
     a.forEach(([x, y], i) => {
       assert.ok(near(b[i]![0]!, x! * 1.8, 1e-6) && near(b[i]![1]!, y! * 1.8, 1e-6), `LED ${i}`);
     });
-    // The small pane grows (splitter drag / rotation): backing store and framing follow.
-    dom.resize(small.canvas, 640, 360);
-    assert.deepEqual([small.canvas.width, small.canvas.height], [640, 360]);
     small.rec.clear();
     big.rec.clear();
+    // Layout notifications leave the previous bitmap intact until it can be
+    // replaced with a complete frame at the new size.
+    dom.resize(small.canvas, 640, 360);
+    assert.deepEqual([small.canvas.width, small.canvas.height], [300, 200]);
+    assert.equal(small.rec.calls.length, 0);
     dom.flushAnimationFrames();
+    assert.deepEqual([small.canvas.width, small.canvas.height], [640, 360]);
     assert.deepEqual(small.rec.of("fillRect")[0]!.args, [0, 0, 640, 360], "the background fills the new box");
     assert.deepEqual(offsets(small.rec, 640, 360), offsets(big.rec, 640, 360));
   } finally {
@@ -415,7 +476,7 @@ async function openMapDetail(): Promise<{ el: FakeElement; dispose: () => void }
 test("Map Detail overlays its 3D-view toggles on the viewport instead of adding a control row [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
-    const stage = el.querySelector(".detail-main > .detail-stage")!;
+    const stage = el.querySelector(".screen--detail > .detail-stage")!;
     const toggles = el.querySelector(".detail-viewtoggles")!;
     const canvas = el.querySelector("canvas.detail-canvas")!;
     assert.ok(
@@ -426,56 +487,71 @@ test("Map Detail overlays its 3D-view toggles on the viewport instead of adding 
       toggles.querySelectorAll(".viewtoggle").map((b) => b.getAttribute("title")),
       ["Grid", "World triad", "Camera path"],
     );
-    assert.ok(el.querySelector(".detail-actions .viewtoggle") === null, "not in the action row below");
+    assert.ok(el.querySelector(".detail-dock .viewtoggle") === null, "not in the action row below");
   } finally {
     dispose();
   }
 });
 
-test("opening a Map Detail editor panel keeps the 3D view's size and closing releases it [rr:PR-4]", async () => {
+test("Map Detail expands controls between the preview and the tool row [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
-    const stage = el.querySelector(".detail-stage")!;
-    stage.rect = { x: 0, y: 0, width: 390, height: 420 }; // the view's current fill height
-    const region = el.querySelector(".detail-panelregion")!;
-    const tile = (label: string): FakeElement =>
-      el.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
-    tile("Transform").click();
-    assert.equal(stage.style.getPropertyValue("height"), "420px", "the 3D view keeps its size; the page scrolls");
-    assert.ok(el.classList.contains("detail--panel-open"));
-    assert.ok(region.classList.contains("detail-panelregion--open"));
-    tile("Transform").click(); // close: the region rolls up…
-    assert.equal(region.style.getPropertyValue("height"), "0px");
-    fire(region, "transitionend", { propertyName: "height" }); // …then the view is released
-    assert.equal(stage.style.getPropertyValue("height"), "");
-    assert.ok(!el.classList.contains("detail--panel-open"));
+    assert.deepEqual(el.children.map((node) => node.className), ["detail-stage", "detail-controls"]);
+    const dock = el.querySelector(".detail-dock")!;
+    assert.deepEqual(dock.children.map((node) => node.className), ["detail-panelregion", "detail-toolrow"]);
+    const region = dock.querySelector(".detail-panelregion")!;
+    const transform = el.querySelector("#map-tool-xform")!;
+    const panel = el.querySelector("#map-panel-xform")! as unknown as HTMLElement;
+    const content = asFake(panel).querySelector(".detail-panel-content")!;
+    dom.resize(content, 390, 220);
+    transform.click();
+    const height = (): string => region.style.getPropertyValue("--detail-panel-content-height");
+    assert.equal(height(), "220px");
+    assert.equal(transform.getAttribute("aria-controls"), panel.id);
+    assert.equal(transform.getAttribute("aria-expanded"), "true");
+    assert.equal(panel.inert, false);
+    dom.resize(content, 320, 260);
+    assert.equal(height(), "260px");
+    transform.click();
+    assert.equal(height(), "0px");
+    assert.equal(transform.getAttribute("aria-expanded"), "false");
+    assert.equal(panel.inert, true);
   } finally {
     dispose();
   }
 });
 
-test("Map Detail's Digital twin is a panel tile beside Transform and Topology, and there is no Pull [rr:PR-4]", async () => {
+test("Map Detail puts actions in one row and activates one editor panel at a time [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
-    const labels = el.querySelectorAll(".detail-actions .k-actiontile").map((t) => textOf(t));
-    assert.deepEqual(labels.slice(0, 4), ["Transform", "Topology", "Digital twin", "Push"]);
-    assert.ok(!labels.includes("Pull"), "copying the device's map lives on the Maps tab's device card");
-    assert.ok(el.querySelector(".detail-actions details") === null, "no collapsible card under the tiles");
+    const toolRow = el.querySelector(".detail-toolrow > .detail-tools")!;
+    const labels = toolRow.querySelectorAll(".k-actiontile").map((t) => textOf(t));
+    assert.deepEqual(labels, ["Transform", "Topology", "Digital twin", "Export", "Push", "Add scan"]);
 
     const tile = (label: string): FakeElement =>
-      el.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
-    const mesh = el.querySelector(".detail-panelregion > .detail-mesh")!;
-    const xform = el.querySelector(".detail-panelregion > .detail-xform")!;
+      toolRow.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;
+    const transformTool = tile("Transform");
+    const meshTool = tile("Digital twin");
+    transformTool.rect.width = 64;
+    meshTool.rect.width = 80;
+    Object.defineProperty(transformTool, "offsetLeft", { value: 2 });
+    Object.defineProperty(meshTool, "offsetLeft", { value: 138 });
+    const highlight = toolRow.querySelector(".tab-highlight")!;
+    const mesh = el.querySelector(".detail-panelregion > #map-panel-mesh")!;
+    const xform = el.querySelector(".detail-panelregion > #map-panel-xform")!;
     assert.ok(textOf(mesh).includes("Digital twin"), "the mesh controls live in the editor-panel region");
     assert.ok(!mesh.classList.contains("detail-panel--show"));
 
-    tile("Transform").click();
-    tile("Digital twin").click(); // switching closes Transform
+    transformTool.click();
+    assert.equal(highlight.style.getPropertyValue("transform"), "translateX(2px)");
+    assert.equal(highlight.style.getPropertyValue("width"), "64px");
+    meshTool.click();
+    assert.equal(highlight.style.getPropertyValue("transform"), "translateX(138px)");
+    assert.equal(highlight.style.getPropertyValue("width"), "80px");
     assert.ok(mesh.classList.contains("detail-panel--show"));
     assert.ok(!xform.classList.contains("detail-panel--show"));
     assert.ok(tile("Digital twin").classList.contains("k-actiontile--on"));
-    assert.ok(!tile("Transform").classList.contains("k-actiontile--on"));
-    assert.ok(el.querySelector(".detail-panelregion")!.classList.contains("detail-panelregion--open"));
+    assert.equal(tile("Transform").getAttribute("aria-expanded"), "false");
 
     tile("Digital twin").click(); // toggles closed
     assert.ok(!mesh.classList.contains("detail-panel--show"));
@@ -485,18 +561,64 @@ test("Map Detail's Digital twin is a panel tile beside Transform and Topology, a
   }
 });
 
+test("Map Detail fades the sides with more tools, even at a full-tool boundary", async () => {
+  const { el, dispose } = await openMapDetail();
+  try {
+    const row = el.querySelector(".detail-toolrow")!;
+    const tools = row.querySelector(".detail-tools")!;
+    const firstTool = tools.querySelector("button")!;
+    Object.defineProperty(firstTool, "offsetLeft", { value: 2 });
+    const sides = (): boolean[] => [
+      row.hasAttribute("data-scroll-left"), row.hasAttribute("data-scroll-right"),
+    ];
+    row.scrollWidth = 288;
+    dom.resize(row, 288, 48);
+    assert.deepEqual(sides(), [false, false]);
+
+    row.scrollWidth = 432;
+    dom.resize(tools, 432, 48);
+    assert.deepEqual(sides(), [false, true]);
+    row.scrollLeft = 2;
+    fire(row, "scroll");
+    assert.deepEqual(sides(), [false, true]);
+    row.scrollLeft = 72;
+    fire(row, "scroll");
+    assert.deepEqual(sides(), [true, true]);
+    row.scrollLeft = 142;
+    fire(row, "scroll");
+    assert.deepEqual(sides(), [true, false]);
+
+    row.scrollLeft = 0;
+    dom.resize(row, 432, 48);
+    assert.deepEqual(sides(), [false, false]);
+  } finally {
+    dispose();
+  }
+});
+
 // -- app shell ----------------------------------------------------------------------
 
-test("tab-specific actions fold into the app bar's ⋯ menu instead of taking screen space [rr:PR-4]", () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
+test("tab-specific actions fold into the app menu instead of taking screen space [rr:PR-4]", () => {
   const shell = new Shell();
   const root = asFake(shell.root);
   document.body.appendChild(shell.root);
   try {
-    const menu = root.querySelector(".appbar-menu")!;
-    const labels = (): string[] => menu.querySelectorAll(".appbar-menu-item").map((b) => textOf(b));
+    const menu = shell.root.querySelector<HTMLElement>(".appbar-menu")!;
+    const layer = shell.root.querySelector<HTMLElement>(".appbar-menu-layer")!;
+    const trigger = root.querySelector('.app-bar-leading button[aria-controls="appbar-menu"]')!;
+    const page = root.querySelector(".shell-page")!;
+    assert.ok(page.contains(trigger));
+    assert.equal(page.contains(asFake(layer)), false);
+    const labels = (): string[] => asFake(menu).querySelectorAll(".appbar-menu-item").map((b) => textOf(b));
+    const assertOpen = (open: boolean): void => {
+      assert.equal(trigger.getAttribute("aria-expanded"), String(open));
+      assert.equal(trigger.getAttribute("aria-label"), open ? "Close menu" : "Menu");
+      assert.equal(layer.classList.contains("appbar-menu-layer--open"), open);
+      assert.equal(menu.inert, !open);
+      assert.equal(Boolean(shell.outlet.inert), open);
+    };
     const appWide = labels();
-    assert.equal(menu.style.getPropertyValue("display"), "none", "folded away until asked for");
+    assertOpen(false);
     let imported = 0;
     setTabMenuItems([
       { icon: "upload", label: "Import…", onClick: () => void imported++ },
@@ -504,30 +626,287 @@ test("tab-specific actions fold into the app bar's ⋯ menu instead of taking sc
     ]);
     assert.deepEqual(labels(), [...appWide, "Import…", "Export library"]);
     assert.ok(menu.querySelector(".appbar-menu-divider"), "set apart from the app-wide items");
-    root.querySelector('.appbar-menu-wrap button[title="More"]')!.click();
-    mock.timers.tick(0);
-    assert.equal(menu.style.getPropertyValue("display"), "");
-    menu.querySelectorAll(".appbar-menu-item").find((b) => textOf(b) === "Import…")!.click();
+    const desktopActions = root.querySelector(".desktop-details-actions")!;
+    assert.deepEqual(
+      desktopActions.querySelectorAll(".desktop-details-action").map((b) => textOf(b)),
+      ["Import…", "Export library"],
+    );
+    trigger.click();
+    assertOpen(true);
+    trigger.click();
+    assertOpen(false);
+    trigger.click();
+    assertOpen(true);
+    page.click();
+    assertOpen(false);
+    trigger.click();
+    assertOpen(true);
+    asFake(menu).querySelectorAll(".appbar-menu-item").find((b) => textOf(b) === "Import…")!.click();
     assert.equal(imported, 1);
-    assert.equal(menu.style.getPropertyValue("display"), "none", "the menu gets out of the way after a pick");
+    assertOpen(false);
     setTabMenuItems([]); // leaving the tab drops them
     assert.deepEqual(labels(), appWide);
     assert.ok(menu.querySelector(".appbar-menu-divider") === null, "no empty section left behind");
+    assert.equal(desktopActions.childElementCount, 0);
   } finally {
     setTabMenuItems([]);
+    shell.root.remove();
+  }
+});
+
+test("desktop navigation marks the current section and remembers the collapsed rail", () => {
+  const key = "splanc.desktop-nav.collapsed";
+  const initialHash = location.hash;
+  localStorage.removeItem(key);
+  try {
+    const shell = new Shell();
+    const rail = shell.root.querySelector<HTMLElement>(".desktop-rail")!;
+    const toggle = rail.querySelector<HTMLButtonElement>(".desktop-rail-toggle")!;
+    assert.ok(rail.querySelector(".desktop-rail-header .appbar-menu-brand img"));
+    assert.equal(toggle.querySelector("img"), null, "the brand is outside the toggle hit area");
+    const current = () => rail.querySelector("a[aria-current=page]")?.getAttribute("href");
+    location.hash = "#/map/example/topology";
+    shell.setChrome({ title: "Topology", view: "subpage" });
+    assert.equal(current(), "#/maps");
+    location.hash = "#/settings/midi";
+    shell.setChrome({ title: "MIDI", view: "subpage" });
+    assert.equal(current(), "#/settings/midi");
+    location.hash = "#/about?tab=docs";
+    shell.setChrome({ title: "About", view: "subpage" });
+    assert.equal(current(), "#/about?tab=docs");
+
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    toggle.click();
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(toggle.getAttribute("aria-label"), "Expand navigation");
+    assert.ok(shell.root.classList.contains("shell--rail-collapsed"));
+    assert.ok(new Shell().root.classList.contains("shell--rail-collapsed"));
+    toggle.click();
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  } finally {
+    location.hash = initialHash;
+    localStorage.removeItem(key);
+  }
+});
+
+test("sidebar navigation stays in place as the current library changes", () => {
+  const shell = new Shell();
+  const root = asFake(shell.root);
+  const links = root.querySelectorAll(".desktop-rail .desktop-nav-link");
+  const showMode = root.querySelector('.desktop-rail a[href="#/show"]');
+  try {
+    shell.setChrome({ title: "Effects", view: "tab", activeTab: "effects", search: document.createElement("input") });
+    assert.ok(root.querySelectorAll(".appbar-menu-items button").some((button) => textOf(button) === "Show mode"));
+    assert.ok(showMode);
+    shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps", search: document.createElement("input") });
+    setTabMenuItems([
+      { icon: "upload", label: "Import…", onClick() {} },
+    ]);
+    assert.deepEqual(root.querySelectorAll(".desktop-rail .desktop-nav-link"), links);
+    assert.equal(textOf(root.querySelector(".desktop-details-actions button")!), "Import…");
+    assert.equal(root.querySelector(".desktop-nav-secondary")!.children.at(-1)!.className, "desktop-nav-install");
+  } finally {
+    setTabMenuItems([]);
+  }
+});
+
+test("Tab add actions share one button at the top of the details column", () => {
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
+  const shell = new Shell();
+  const root = asFake(shell.root);
+  const desktop = root.querySelector(".desktop-add")!;
+  const mobile = root.querySelector(".tab-add")!;
+  let newEffects = 0;
+  shell.setChrome({
+    title: "Effects",
+    view: "tab",
+    activeTab: "effects",
+    search: document.createElement("input"),
+    add: { label: "New effect", run: () => { newEffects++; } },
+  });
+  assert.equal(root.querySelector(".desktop-details-body")!.children[0], desktop);
+  assert.equal(root.querySelector(".desktop-rail .desktop-add"), null);
+  assert.equal(desktop.getAttribute("aria-label"), "New effect");
+  desktop.click();
+  mobile.click();
+  assert.equal(newEffects, 2);
+
+  shell.setChrome({
+    title: "Maps",
+    view: "tab",
+    activeTab: "maps",
+    search: document.createElement("input"),
+    add: { label: "New map", run: () => undefined },
+  });
+  assert.equal(root.querySelector(".desktop-details-body > .desktop-add"), desktop);
+  assert.equal(desktop.getAttribute("aria-label"), "New map");
+
+  shell.setChrome({
+    title: "Devices",
+    view: "tab",
+    activeTab: "device",
+    search: document.createElement("input"),
+    add: { label: "Connect a fixture", run: () => undefined },
+  });
+  assert.equal(root.querySelector(".desktop-details-body > .desktop-add"), desktop);
+  assert.equal(desktop.hidden, false);
+  assert.equal(desktop.getAttribute("aria-label"), "Connect a fixture");
+  shell.setChrome({ title: "Settings", view: "subpage" });
+  assert.equal(desktop.hidden, true);
+  viewport(1280);
+});
+
+test("desktop selections replace the previous panel and close on navigation", () => {
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
+  const shell = new Shell();
+  const root = asFake(shell.root);
+  shell.setChrome({ title: "Effects", view: "tab", activeTab: "effects", search: document.createElement("input") });
+  document.body.append(shell.root);
+  const closed: string[] = [];
+  try {
+    const first = Sheet("First effect", { desktop: "details", onClose: () => closed.push("first") });
+    const second = Sheet("Second effect", { desktop: "details", onClose: () => closed.push("second") });
+    first.close();
+    assert.deepEqual(closed, ["first"]);
+    assert.equal(root.querySelector(".desktop-details-selection h2")!.textContent, "Second effect");
+    assert.equal(document.querySelector(".k-sheet-layer"), null);
+    shell.setChrome({ title: "Settings", view: "subpage" });
+    second.close();
+    assert.deepEqual(closed, ["first", "second"]);
+    assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 0);
+  } finally {
+    shell.root.remove();
+    viewport(1280);
+  }
+});
+
+test("Escape returns focus to a library card rebuilt behind a sheet", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const shell = new Shell();
+  document.body.append(shell.root);
+  const open = () => Sheet("Saved map", { desktop: "details" });
+  const card = libraryCard("map-row", "map-a", open);
+  try {
+    shell.outlet.append(card);
+    card.click();
+    const dialog = document.querySelector(".k-sheet")!;
+    const replacement = libraryCard("map-row", "map-a", open);
+    shell.outlet.replaceChildren(replacement);
+    const close = dialog.querySelector("button")!;
+    close.focus();
+    fire(close, "keydown", { key: "Escape", isComposing: true });
+    assert.equal(document.querySelector(".k-sheet-layer--closing"), null);
+    fire(close, "keydown", { key: "Escape" });
+    mock.timers.tick(320);
+    dom.flushAnimationFrames();
+    assert.equal(document.querySelector(".k-sheet-layer"), null);
+    assert.equal(document.activeElement, replacement);
+  } finally {
     shell.root.remove();
     mock.timers.reset();
   }
 });
 
-test("immersive screens hide the tab bar so the workspace gets the full height [rr:PR-4]", () => {
+test("desktop destinations can omit the header and nested flows link back to their section", () => {
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY;
+  const initialHash = location.hash;
+  try {
+    const shell = new Shell();
+    const visits: string[] = [];
+    let origin: string | null = null;
+    shell.attach({
+      origin: () => origin,
+      back: () => visits.push("history"),
+      replace: (path: string) => visits.push(path),
+    } as unknown as Router);
+    const bar = shell.root.querySelector(".app-bar")!;
+    const back = bar.querySelector<HTMLButtonElement>(".app-bar-back")!;
+    shell.setChrome({ title: "Performance", view: "subpage" });
+    assert.ok(bar.classList.contains("app-bar--desktop-idle"));
+    assert.equal(back.hidden, false, "compact layout still has its back button");
+
+    location.hash = "#/perf/profiles";
+    shell.setChrome({ title: "Profiles", view: "subpage", desktopParent: { to: "/perf", label: "Performance" } });
+    assert.ok(bar.classList.contains("app-bar--desktop-context"));
+    assert.equal(back.getAttribute("aria-label"), "Back to Performance");
+    assert.equal(shell.root.querySelector('.desktop-rail [aria-current="page"]')?.getAttribute("href"), "#/perf");
+    back.click();
+    origin = "/perf";
+    back.click();
+    assert.deepEqual(visits, ["/perf", "history"]);
+  } finally {
+    location.hash = initialHash;
+    viewport(1280);
+  }
+});
+
+test("a narrow or touch sidebar starts collapsed and honors an explicit expansion", () => {
+  const key = "splanc.desktop-nav.collapsed";
+  localStorage.removeItem(key);
+  dom.window.mediaMatcher = (query) => query === WIDE_NAV_QUERY || query === "(width < 720px), (pointer: coarse)";
+  try {
+    const shell = new Shell();
+    const toggle = shell.root.querySelector<HTMLButtonElement>(".desktop-rail-toggle")!;
+    assert.equal(toggle.getAttribute("aria-label"), "Expand navigation");
+    assert.equal(localStorage.getItem(key), null, "the automatic default is not a saved preference");
+    toggle.click();
+    assert.equal(toggle.getAttribute("aria-label"), "Collapse navigation");
+    assert.equal(localStorage.getItem(key), "false");
+    assert.equal(new Shell().root.classList.contains("shell--rail-collapsed"), false);
+  } finally {
+    localStorage.removeItem(key);
+    viewport(1280);
+  }
+});
+
+test("subpages and immersive screens hide the dock while the main tabs restore it [rr:PR-4]", () => {
   const shell = new Shell();
-  const root = asFake(shell.root);
-  const tabBar = root.querySelector(".tab-bar")!;
-  shell.setChrome({ title: "Edit effect", back: true, tabs: false, overlay: true });
-  assert.equal(tabBar.style.getPropertyValue("display"), "none");
-  assert.ok(root.classList.contains("shell--overlay"));
-  shell.setChrome({ title: "Maps", tabs: true });
-  assert.equal(tabBar.style.getPropertyValue("display"), "");
-  assert.ok(!root.classList.contains("shell--overlay"));
+  const dock = shell.root.querySelector<HTMLElement>(".bottom-dock")!;
+  const back = shell.root.querySelector<HTMLButtonElement>('.app-bar-leading button[title="Back"]')!;
+  const menu = shell.root.querySelector<HTMLButtonElement>('.app-bar-leading button[title="Menu"]')!;
+  assert.ok(dock.querySelector(".tab-bar"));
+  assert.ok(dock.querySelector(":scope > .tab-add"));
+  let origin: string | null = null;
+  const navigation: string[] = [];
+  shell.attach({ origin: () => origin, back: () => navigation.push("back"), replace: (p: string) => navigation.push(p) } as unknown as Router);
+  const mapTitle = document.createElement("span");
+  mapTitle.textContent = "Map";
+  shell.setChrome({ title: mapTitle, view: "subpage", backTo: "/maps" });
+  assert.equal(shell.root.querySelector(".app-bar-title > span"), mapTitle);
+  assert.equal(dock.hidden, true);
+  assert.equal(back.hidden, false);
+  assert.equal(menu.hidden, true);
+  back.click();
+  origin = "/maps";
+  back.click();
+  assert.deepEqual(navigation, ["/maps", "back"]);
+  const title = document.createElement("button");
+  title.textContent = "My effect";
+  const action = document.createElement("button");
+  action.textContent = "Editor menu";
+  const status = shell.root.querySelector<HTMLButtonElement>(".app-bar-status")!;
+  shell.setChrome({ title, action, view: "subpage", backTo: "/effects", workspace: true, hideStatus: true });
+  assert.equal(mapTitle.parentElement, null);
+  assert.ok(shell.root.classList.contains("shell--workspace"));
+  assert.equal(shell.root.querySelector(".app-bar-title button"), title);
+  assert.equal(action.parentElement, shell.root.querySelector(".app-bar-trailing"));
+  assert.equal(status.hidden, true);
+  assert.equal(dock.hidden, true);
+  assert.equal(back.hidden, false);
+  assert.equal(menu.hidden, true);
+  shell.setChrome({ title: "Capture", view: "immersive" });
+  assert.ok(!shell.root.classList.contains("shell--workspace"));
+  assert.equal(title.parentElement, null);
+  assert.equal(action.parentElement, null);
+  assert.equal(dock.hidden, true);
+  assert.ok(shell.root.classList.contains("shell--overlay"));
+  const search = document.createElement("input");
+  shell.setChrome({ title: "Maps", view: "tab", activeTab: "maps", search });
+  assert.equal(dock.hidden, false);
+  assert.equal(back.hidden, true);
+  assert.equal(menu.hidden, false);
+  assert.equal(status.hidden, false);
+  assert.equal(shell.root.querySelector(".app-bar input"), search);
+  assert.ok(dock.querySelector('.tab[data-tab="maps"][aria-current="page"]'));
+  assert.ok(!shell.root.classList.contains("shell--overlay"));
 });

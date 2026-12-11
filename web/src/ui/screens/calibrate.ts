@@ -194,7 +194,7 @@ export function CalibrateScreen(router: Router): Screen {
 
   const startBtn = Button({
     label: "Start calibration",
-    icon: "device",
+    icon: "performance",
     variant: "primary",
     onClick: () => void calibrate(),
   });

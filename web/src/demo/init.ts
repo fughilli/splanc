@@ -17,6 +17,8 @@
  *   devmap-none / devmap-saved / devmap-unsaved — `device`, plus a stored map
  *                on it (none; one this phone already has; one it doesn't) and a
  *                running IMU, for the Maps tab's "On <device>" card.
+ *   noimu      — (with `devmap-*`) the same firmware (it still advertises
+ *                imu_extrinsic) on a fixture with no IMU fitted: no Calibrate IMU.
  *   imu        — (with `device`) the connected controller has a running motion
  *                sensor, no saved capture settings, and answers the capture
  *                requests, so `#/capture?calibrate=__demo__` (the first library
@@ -71,6 +73,7 @@ import { LedMapperClient, ServerErrorReply } from "../net/client";
 import { BRIDGE_FIRMWARE } from "../net/mesh";
 import { decodeMappingBundle, encodeMappingBundle } from "../net/proto";
 import { mapStore } from "../store/mapStore";
+import type { CompileRequest } from "../effects/editor/compilerMessages";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
 import { setupBridgeLiveDemo } from "./bridgeLiveDemo";
 
@@ -92,6 +95,10 @@ export function initDemoMode(scenarios: Set<string>): void {
     }
   }
   if (devmap) setupDeviceMap(devmap);
+  if (scenarios.has("noimu") && appState.client) {
+    const c = appState.client as unknown as Record<string, unknown>;
+    c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
+  }
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();
   if (scenarios.has("effect")) setupEffectEditor();
@@ -152,9 +159,14 @@ function stubPresetCompiler(): void {
     if (!String(url).includes("compile-worker")) return new Orig(url, opts);
     const w = {
       onmessage: null as ((ev: { data: unknown }) => void) | null,
-      postMessage(req: { id: number; kind?: string; src: string }) {
+      postMessage(req: CompileRequest) {
         if (req.kind === "warm") return;
-        setTimeout(() => w.onmessage?.({ data: { id: req.id, kind: "compile", result: compile(req.src) } }), 20);
+        setTimeout(() => {
+          const data = req.kind === "disassemble"
+            ? { id: req.id, kind: "disassemble", text: "; Demo compiler uses placeholder bytecode." }
+            : { id: req.id, kind: "compile", result: compile(req.src) };
+          w.onmessage?.({ data });
+        }, 20);
       },
       terminate() {},
       addEventListener() {},

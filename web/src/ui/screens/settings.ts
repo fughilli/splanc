@@ -11,8 +11,9 @@
  * reproduce today's look, so this screen is purely opt-in.
  */
 
-import { Card, Slider, Button, IconButton, confirmDialog, icon, toast } from "../kit";
+import { Card, Slider, Button, IconButton, TabHighlight, confirmDialog, icon, toast } from "../kit";
 import type { Router, Screen } from "../app/router";
+import { usesPlatformLaunchScreen } from "../app/pwa";
 import {
   getAppearance,
   updateAppearance,
@@ -55,6 +56,12 @@ export type SettingsTab = "appearance" | "behavior" | "ai" | "debugging";
 /** Each tab's deep link (the AI tab is #/settings/ai: the editor's "AI
  * settings" shortcut and Stripe-era links land on it). */
 const TAB_ROUTE: Partial<Record<SettingsTab, string>> = { ai: "#/settings/ai" };
+const TAB_LABELS: readonly [SettingsTab, string][] = [
+  ["appearance", "Appearance"],
+  ["behavior", "Behavior"],
+  ["ai", "AI"],
+  ["debugging", "Debugging"],
+];
 
 // The Debugging tab is hidden until the user opts in (Behavior ▸ "Enable Debug
 // Settings"), so the developer affordances don't clutter the default surface.
@@ -106,6 +113,18 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
   };
 
   const body = document.createElement("div");
+  body.className = "settings-body";
+  const panelBody = document.createElement("div");
+  panelBody.className = "settings-panels";
+  panelBody.id = "settings-panel";
+  panelBody.setAttribute("role", "tabpanel");
+  const highlight = TabHighlight();
+  const tabButtons = new Map<SettingsTab, HTMLButtonElement>();
+  const bar = tabBar();
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let panelMotion: Animation | undefined;
+  let tabObserver: ResizeObserver | undefined;
+  body.append(bar, panelBody);
   el.appendChild(body);
 
   // -- live 3D preview -----------------------------------------------------
@@ -126,7 +145,9 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     if (tab === "debugging" && !debugSettingsEnabled()) tab = "behavior";
     let panels: HTMLElement[];
     if (tab === "appearance") {
-      panels = [themeGroup(), typeGroup(), viewGroup(), startupGroup(), experimentalGroup(), appearanceResetRow()];
+      panels = [themeGroup(), typeGroup(), viewGroup()];
+      if (!usesPlatformLaunchScreen()) panels.push(startupGroup());
+      panels.push(effectsGroup(), appearanceResetRow());
     } else if (tab === "ai") {
       panels = [aiPanel()];
     } else if (tab === "debugging") {
@@ -148,7 +169,17 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
         captureResetRow(),
       ];
     }
-    body.replaceChildren(tabBar(), ...panels);
+    panelBody.dataset["tab"] = tab;
+    panelBody.setAttribute("aria-labelledby", `settings-tab-${tab}`);
+    panelBody.replaceChildren(...panels);
+    tabButtons.get("debugging")!.hidden = !debugSettingsEnabled();
+    for (const [id, button] of tabButtons) {
+      const active = id === tab;
+      button.classList.toggle("on", active);
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    }
+    positionHighlight();
   }
 
   // The AI tab (AI provider + Splanc AI credits) loads on demand: it pulls in
@@ -156,7 +187,7 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
   function aiPanel(): HTMLElement {
     const holder = document.createElement("div");
     void import("./aiSettings").then((m) => {
-      if (tab === "ai") holder.replaceChildren(m.aiSettingsPanel());
+      if (tab === "ai") holder.replaceChildren(m.aiSettingsPanel(router));
     });
     return holder;
   }
@@ -166,8 +197,7 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
   function setTab(next: SettingsTab): void {
     if (next === tab) return;
     tab = next;
-    // Keep the address in step with the tab (no remount: replaceState fires
-    // no hashchange), so Back / reload / sharing land on the same tab.
+    // Preserve the AI deep link without remounting the screen.
     try {
       history.replaceState(history.state, "", TAB_ROUTE[next] ?? "#/settings");
     } catch {
@@ -176,24 +206,52 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     rerender();
     if (next === "appearance") preview.start();
     else preview.stop();
+    tabButtons.get(tab)?.focus();
+    panelMotion?.cancel();
+    if (!reduceMotion.matches) {
+      panelMotion = panelBody.animate?.(
+        [{ opacity: 0.6, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }],
+        { duration: 180, easing: "ease-out" },
+      );
+    }
+  }
+
+  function positionHighlight(): void {
+    highlight.position(tabButtons.get(tab) ?? null);
   }
 
   function tabBar(): HTMLElement {
     const bar = document.createElement("div");
     bar.className = "settings-tabs";
-    const mk = (id: SettingsTab, label: string): HTMLButtonElement => {
+    bar.setAttribute("role", "tablist");
+    bar.setAttribute("aria-label", "Settings");
+    bar.append(highlight.el);
+    for (const [id, label] of TAB_LABELS) {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = "settings-tab" + (tab === id ? " on" : "");
+      b.id = `settings-tab-${id}`;
+      b.className = "settings-tab";
       b.textContent = label;
-      b.setAttribute("aria-selected", String(tab === id));
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-controls", panelBody.id);
       b.addEventListener("click", () => setTab(id));
-      return b;
-    };
-    bar.setAttribute("role", "tablist");
-    bar.append(mk("appearance", "Appearance"), mk("behavior", "Behavior"), mk("ai", "AI"));
-    // Debugging is a first-class tab, shown only once opted in.
-    if (debugSettingsEnabled()) bar.append(mk("debugging", "Debugging"));
+      tabButtons.set(id, b);
+      bar.append(b);
+    }
+    bar.addEventListener("keydown", (event) => {
+      const tabs = [...tabButtons].filter(([, button]) => !button.hidden);
+      const current = tabs.findIndex(([id]) => id === tab);
+      let next: number;
+      switch (event.key) {
+        case "ArrowLeft": next = (current - 1 + tabs.length) % tabs.length; break;
+        case "ArrowRight": next = (current + 1) % tabs.length; break;
+        case "Home": next = 0; break;
+        case "End": next = tabs.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      setTab(tabs[next]![0]);
+    });
     return bar;
   }
 
@@ -203,7 +261,7 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     g.append(
       row(
         "Splash screen",
-        "Show the Splanc splash each time the app launches.",
+        "Play the animated Splanc intro when the app opens in a browser.",
         segmented<"on" | "off">(
           [
             ["off", "Off"],
@@ -217,20 +275,19 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     return g;
   }
 
-  // -- Experimental (feature-flagged, off by default) ----------------------
-  function experimentalGroup(): HTMLElement {
-    const g = group("Experimental");
+  function effectsGroup(): HTMLElement {
+    const g = group("Effects");
     g.append(
       row(
-        "Render FX previews",
-        "Animated effect previews in the library. Slow on mobile, YMMV.",
+        "Animate thumbnails",
+        "Play effect previews while browsing the library.",
         segmented<"on" | "off">(
           [
             ["off", "Off"],
             ["on", "On"],
           ],
-          s.renderFxPreviews ? "on" : "off",
-          (v) => set({ renderFxPreviews: v === "on" }),
+          s.animateEffectThumbnails ? "on" : "off",
+          (v) => set({ animateEffectThumbnails: v === "on" }),
         ),
       ),
     );
@@ -672,8 +729,11 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
   // -- 3D view (renderer knobs MapView honors) -----------------------------
   function viewGroup(): HTMLElement {
     const g = group("3D view");
-    g.append(preview.el);
-    g.append(
+    g.classList.add("settings-view-group");
+    const controls = document.createElement("div");
+    controls.className = "settings-view-controls";
+    g.append(preview.el, controls);
+    controls.append(
       fullRow(
         Slider({
           label: "LED point size",
@@ -712,9 +772,9 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     const bgCtl = document.createElement("div");
     bgCtl.className = "settings-row-ctl";
     bgCtl.append(bg, bgReset);
-    g.append(row("Background", "3D viewport background color.", bgCtl));
+    controls.append(row("Background", "3D viewport background color.", bgCtl));
 
-    g.append(
+    controls.append(
       row(
         "Ground grid",
         "Show the reference grid by default.",
@@ -803,6 +863,12 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
   return {
     el,
     onMount: () => {
+      positionHighlight();
+      if (typeof ResizeObserver !== "undefined") {
+        tabObserver = new ResizeObserver(positionHighlight);
+        tabObserver.observe(bar);
+        for (const button of tabButtons.values()) tabObserver.observe(button);
+      }
       if (tab === "appearance") preview.start();
       // Reflect live connection state on the Debugging tab, and refresh it.
       unsubDebug = subscribeDebugServer(() => {
@@ -811,6 +877,8 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
       void pingDebugServer();
     },
     onUnmount: () => {
+      tabObserver?.disconnect();
+      panelMotion?.cancel();
       preview.stop();
       unsubDebug?.();
     },

@@ -19,6 +19,9 @@ const CSS = `
 .settings-group + .settings-group { margin-top: var(--sp-4); }
 
 .settings-tabs {
+  --tab-ease: var(--ease);
+  position: relative;
+  isolation: isolate;
   display: flex;
   gap: var(--sp-2);
   border-bottom: 1px solid var(--border);
@@ -26,6 +29,12 @@ const CSS = `
   /* Four tabs fit a 390 px phone; scroll rather than squeeze if a fifth lands. */
   overflow-x: auto;
   scrollbar-width: none;
+}
+.settings-tabs > .tab-highlight {
+  inset-block: auto 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 1;
 }
 .settings-tab {
   background: none;
@@ -40,7 +49,7 @@ const CSS = `
   white-space: nowrap;
   flex: none;
 }
-.settings-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.settings-tab.on { color: var(--text); }
 .settings-legend {
   font-size: var(--f-caption);
   text-transform: uppercase;
@@ -201,6 +210,8 @@ const CSS = `
   left: 0;
   right: 0;
   bottom: 0;
+  max-height: 100%;
+  overflow-y: auto;
   flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-4);
@@ -212,6 +223,9 @@ const CSS = `
 }
 .dbgconn-drawer.open {
   display: flex;
+}
+.qrscan[data-ime-owner] .dbgconn-drawer {
+  padding-bottom: var(--sp-4);
 }
 .dbgconn-input {
   width: 100%;

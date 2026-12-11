@@ -71,6 +71,15 @@ function isStandalone(): boolean {
   );
 }
 
+/** Skip the web intro when launching from an installed app. The manifest's
+ * start URL marks PWA launches even if the browser falls back to a tab. A Play
+ * Store Trusted Web Activity can mark its start URL with `?source=twa`. */
+export function usesPlatformLaunchScreen(): boolean {
+  if (isNativePlatform() || isStandalone()) return true;
+  const source = new URLSearchParams(location.search).get("source");
+  return source === "pwa" || source === "twa";
+}
+
 /** iOS/iPadOS Safari — no beforeinstallprompt; install is manual (Share → A2HS). */
 function isIosSafari(): boolean {
   const ua = navigator.userAgent;
@@ -234,14 +243,23 @@ export function initPwa(): void {
 function registerServiceWorker(): void {
   if (!("serviceWorker" in navigator)) return;
   if (location.protocol !== "https:") return; // SW needs a secure context
-  window.addEventListener("load", () => {
+  const register = () => {
     // Resolve sw.js against the document so it registers at the deploy root and
     // its default scope covers exactly this deployment — whether served from an
     // origin root or a subpath (GitHub Pages project site + per-PR previews). A
     // leading "/sw.js" would try to control the whole origin, which on Pages is
     // shared across the main site and every preview.
     navigator.serviceWorker.register(new URL("sw.js", document.baseURI)).catch(() => {});
-  });
+    const warmEffects = () => {
+      const warm = () => navigator.serviceWorker.controller?.postMessage("warm-offline-effects");
+      if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 2000 });
+      else setTimeout(warm, 0);
+    };
+    if (navigator.serviceWorker.controller) warmEffects();
+    else navigator.serviceWorker.addEventListener("controllerchange", warmEffects, { once: true });
+  };
+  if (document.readyState === "complete") register();
+  else window.addEventListener("load", register, { once: true });
 }
 
 // -- first-load banner --------------------------------------------------------
@@ -287,8 +305,7 @@ function dismissBanner(persist = false): void {
 function buildBanner(mode: LaunchMode): HTMLElement {
   const stale = mode === "stale";
   const wrap = document.createElement("div");
-  wrap.className = "pwa-banner";
-  if (stale) wrap.classList.add("pwa-banner--stale");
+  wrap.className = `pwa-banner pwa-banner--${mode}`;
   wrap.setAttribute("role", "dialog");
   wrap.setAttribute("aria-label", "Install Splanc");
 

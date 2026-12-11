@@ -71,6 +71,47 @@ const buildInfo = resolveBuildInfo();
 
 export default defineConfig({
   plugins: [{
+    name: "offline-effects",
+    apply: "build",
+    buildStart() {
+      this.emitFile({ type: "chunk", id: "./src/fx/thumbnailWarmupEntry.ts", name: "thumbnailWarmup" });
+    },
+    transformIndexHtml: {
+      order: "post",
+      handler(_html, ctx) {
+        if (ctx.path !== "/index.html" || !ctx.bundle) return;
+        const entry = Object.values(ctx.bundle).find((file) => file.type === "chunk" &&
+          file.isEntry && file.name === "thumbnailWarmup");
+        if (entry) return [{
+          tag: "script",
+          attrs: { type: "module", async: true, src: "./" + entry.fileName },
+          injectTo: "head-prepend",
+        }];
+      },
+    },
+    generateBundle(_options, bundle) {
+      const files = new Set<string>();
+      const include = (file: string) => {
+        if (files.has(file)) return;
+        files.add(file);
+        const chunk = bundle[file];
+        if (chunk?.type !== "chunk") return;
+        for (const dependency of chunk.imports) include(dependency);
+        for (const stylesheet of chunk.viteMetadata?.importedCss ?? []) files.add(stylesheet);
+      };
+      for (const entry of Object.values(bundle)) {
+        if (entry.type !== "chunk") continue;
+        if ((entry.isEntry && (entry.name === "index" || entry.name === "thumbnailWarmup")) ||
+          entry.moduleIds.some((id) => /[\\/](?:screens[\\/]effect(?:Tune|Editor)|code[\\/]kernel)\.ts$/.test(id))) {
+          include(entry.fileName);
+        }
+      }
+      for (const file of Object.keys(bundle)) {
+        if (/^assets\/thumbnailWorker-[\w-]+\.js$/.test(file)) files.add(file);
+      }
+      this.emitFile({ type: "asset", fileName: "offline-effects.json", source: JSON.stringify([...files]) });
+    },
+  }, {
     // esptool-js >= 0.7 loads its flasher stubs with
     // `import("./targets/stub_flasher/<chip>.json", { with: { type: "json" } })`.
     // The build leaves an import that carries an attribute unbundled, so the
@@ -116,6 +157,18 @@ export default defineConfig({
   // (see index.html, src/assetBase.ts, public/sw.js, public/manifest.webmanifest).
   base: "./",
   build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Deliver the shared startup graph in one response. Screen imports
+          // stay lazy, while cold phone loads avoid dozens of small requests.
+          groups: [
+            { name: "thumbnail-runtime", test: /[\\/]src[\\/]fx[\\/]thumbnailStartup\.ts$/ },
+            { name: "app-startup", test: /[\\/]src[\\/]ui[\\/]main\.ts$/ },
+          ],
+        },
+      },
+    },
     rollupOptions: {
       // Relative to the vite root (this directory). MUST stay relative:
       // absolute paths get realpath'd through the Bazel sandbox symlinks and

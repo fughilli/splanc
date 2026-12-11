@@ -24,6 +24,15 @@
  * so each mono ships a 400 and a bold weight.
  */
 
+/* Splanc wordmark — Bangers (SIL Open Font License) */
+@font-face {
+  font-family: "Bangers";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("/fonts/bangers-latin-400.woff2") format("woff2");
+}
+
 /* Inter — "grotesk" (SIL Open Font License) */
 @font-face {
   font-family: "Inter";

@@ -49,10 +49,8 @@ export interface AppearanceSettings {
   /** Show the branded startup splash on each launch (see ui/app/splash.ts). */
   splash: boolean;
 
-  // -- experimental (feature-flagged, off by default) --
-  /** Render animated FX preview clips in the Effects library (slow/buggy on
-   * mobile for now — see EffectPreviewTiles). Off keeps the static icon. */
-  renderFxPreviews: boolean;
+  /** Animate idle thumbnails in the Effects library. */
+  animateEffectThumbnails: boolean;
 
   // -- 3D renderer knobs (honored by MapView) --
   /** LED point radius multiplier, 0.5–2.5 (1 = today's sizes). */
@@ -79,7 +77,7 @@ export const DEFAULTS: Readonly<AppearanceSettings> = {
   mono: "system",
   uiScale: 1,
   splash: true,
-  renderFxPreviews: false,
+  animateEffectThumbnails: true,
   ledSize: 1,
   viewBg: "",
   glow: 1,
@@ -191,8 +189,7 @@ export function normalizeSettings(raw: unknown): AppearanceSettings {
     uiScale: clampNum(o["uiScale"], 0.85, 1.4, DEFAULTS.uiScale),
     // Default on: only an explicit `false` disables the startup splash.
     splash: o["splash"] !== false,
-    // Experimental, default off: only an explicit `true` enables it.
-    renderFxPreviews: o["renderFxPreviews"] === true,
+    animateEffectThumbnails: o["animateEffectThumbnails"] !== false,
     ledSize: clampNum(o["ledSize"], 0.5, 2.5, DEFAULTS.ledSize),
     viewBg: typeof o["viewBg"] === "string" && (o["viewBg"] === "" || HEX_RE.test(o["viewBg"])) ? o["viewBg"] : DEFAULTS.viewBg,
     glow: clampNum(o["glow"], 0, 2, DEFAULTS.glow),
@@ -304,6 +301,11 @@ export function applyAppearance(s: AppearanceSettings = current): void {
     if (k === "color-scheme") root.style.setProperty("color-scheme", v);
     else root.style.setProperty(k, v);
   }
+  // Browsers that paint the system bars get one page-level color hint. Match
+  // the shell bars and sheets, which paint their own safe areas edge-to-edge.
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  const surface = BASE[s.mode].surface;
+  if (themeColor && themeColor.content !== surface) themeColor.content = surface;
   // UI scale rescales the root font-size; every rem-based token (--f-*, spacing
   // that uses rem, control padding) tracks it. tokens.css already draws the body
   // font from --font-ui / --font-mono, so those swap live via the vars above.

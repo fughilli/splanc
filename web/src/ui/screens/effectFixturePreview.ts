@@ -1,0 +1,234 @@
+import type { OutputMap, Topology } from "@ledmapper/protocol";
+import { generateFixture } from "../../effects/fixtures";
+import { sceneUniformValues } from "../../effects/scene";
+import { isStripEffect, isTopologyAware } from "../../fx/effectTopology";
+import { LiveEffectPreview } from "../../fx/livePreview";
+import { compileScript, deriveLedTopology, FxPreview } from "../../fx/preview";
+import { PREVIEW_FPS } from "../../fx/previewGrid";
+import type { UniformValueFlat } from "../../net/proto";
+import { renderSettings } from "../../store/appearance";
+import type { StoredEffect } from "../../store/effectStore";
+import { loadSceneLayout } from "../../store/previewMap";
+import { extractTopology } from "../../topology/extract";
+import { MapView } from "../mapview";
+
+export interface FixtureLayout {
+  map: OutputMap;
+  topology?: Topology | undefined;
+}
+
+const MAX_STAGE_EDGE = 384;
+const MIRROR_SIZE = 96;
+
+/** One running VM supplies both the fixture stage and its matching card. */
+export class EffectFixturePreview {
+  readonly el = document.createElement("div");
+  private readonly canvas = document.createElement("canvas");
+  private readonly hint = document.createElement("span");
+  private readonly reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  private readonly visible = new Set<Element>();
+  private readonly observer = typeof IntersectionObserver === "undefined" ? null :
+    new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (target !== this.el && target !== this.mirror?.parentElement) continue;
+        if (isIntersecting) this.visible.add(target);
+        else this.visible.delete(target);
+      }
+      if (this.hasFrame && entries.some(({ target, isIntersecting }) => target === this.el && isIntersecting)) {
+        this.redraw?.();
+      } else {
+        this.copyFrame();
+      }
+      this.updateMotion();
+    });
+  private readonly resizeObserver = typeof ResizeObserver === "undefined" ? null :
+    new ResizeObserver(() => {
+      if (this.hasFrame && this.stageVisible()) this.redraw?.();
+    });
+  private effect: StoredEffect | null = null;
+  private layout: FixtureLayout | null = null;
+  private live: LiveEffectPreview | null = null;
+  private redraw: (() => void) | null = null;
+  private mirror: HTMLCanvasElement | null = null;
+  private uniforms: readonly UniformValueFlat[] = [];
+  private version = 0;
+  private preparing = false;
+  private playing = false;
+  private hasFrame = false;
+
+  constructor() {
+    this.el.className = "fxhome-stage";
+    this.canvas.setAttribute("role", "img");
+    this.canvas.hidden = true;
+    this.hint.className = "fxhome-stage-hint";
+    this.el.append(this.canvas, this.hint);
+    this.el.hidden = true;
+    this.observer?.observe(this.el);
+    this.resizeObserver?.observe(this.el);
+    document.addEventListener("visibilitychange", this.updateMotion);
+    this.reduceMotion?.addEventListener("change", this.updateMotion);
+  }
+
+  update(
+    effect: StoredEffect | null,
+    layout: FixtureLayout | null,
+    playing: boolean,
+    uniforms: readonly UniformValueFlat[],
+    mirror: HTMLCanvasElement | null,
+  ): void {
+    if (mirror !== this.mirror) {
+      if (this.mirror) {
+        this.mirror.hidden = true;
+        const previous = this.mirror.parentElement;
+        if (previous) {
+          this.observer?.unobserve(previous);
+          this.visible.delete(previous);
+        }
+      }
+      this.mirror = mirror;
+      if (mirror?.parentElement) this.observer?.observe(mirror.parentElement);
+      this.copyFrame();
+    }
+    const changed = effect?.id !== this.effect?.id || effect?.source !== this.effect?.source || layout !== this.layout;
+    const uniformsChanged = this.uniforms !== uniforms;
+    this.playing = playing;
+    this.uniforms = uniforms;
+    if (changed) {
+      this.version++;
+      this.preparing = false;
+      this.live?.dispose();
+      this.live = null;
+      this.redraw = null;
+      this.effect = effect;
+      this.layout = layout;
+      this.hasFrame = false;
+      this.el.hidden = !effect;
+      this.canvas.hidden = true;
+      if (this.mirror) this.mirror.hidden = true;
+      if (effect) {
+        this.el.style.backgroundColor = renderSettings().viewBg;
+        this.canvas.setAttribute("aria-label", layout ? "Fixture preview" : "Sample effect preview");
+        this.hint.textContent = "Loading preview…";
+        this.hint.hidden = false;
+      }
+    } else if (uniformsChanged && this.live) {
+      this.applyUniforms(this.live);
+    }
+    this.updateMotion();
+  }
+
+  private paint = (): void => {
+    this.hasFrame = true;
+    this.canvas.hidden = false;
+    this.hint.hidden = true;
+    this.copyFrame();
+  };
+
+  private copyFrame(): void {
+    const mirror = this.mirror;
+    if (document.hidden || !this.hasFrame || !mirror?.parentElement) return;
+    if (this.observer && !this.visible.has(mirror.parentElement)) return;
+    const ctx = mirror.getContext("2d");
+    if (!ctx) return;
+    // MapView fits the fixture inside the shorter side of the wide stage.
+    const size = Math.min(this.canvas.width, this.canvas.height);
+    const x = (this.canvas.width - size) / 2;
+    const y = (this.canvas.height - size) / 2;
+    ctx.drawImage(this.canvas, x, y, size, size, 0, 0, mirror.width, mirror.height);
+    mirror.hidden = false;
+  }
+
+  private applyUniforms(live: LiveEffectPreview): void {
+    for (const { slot, value } of this.uniforms) live.setUniform(slot, value);
+  }
+
+  private stageVisible(): boolean {
+    return !document.hidden && (!this.observer || this.visible.has(this.el));
+  }
+
+  private updateMotion = (): void => {
+    if (document.hidden || (this.observer && this.visible.size === 0)) {
+      this.live?.pause();
+      return;
+    }
+    if (this.effect && !this.preparing) {
+      this.preparing = true;
+      void this.prepare(this.effect, this.layout, this.version);
+    }
+    if (this.playing && !this.reduceMotion?.matches) {
+      this.live?.play();
+    } else {
+      this.live?.pause();
+      if (!this.hasFrame) this.live?.drawStill();
+    }
+  };
+
+  private async prepare(effect: StoredEffect, layout: FixtureLayout | null, version: number): Promise<void> {
+    try {
+      const sample = !layout && effect.scene ? await loadSceneLayout(effect.scene.mapId) : undefined;
+      if (version !== this.version) return;
+      const fixture = layout ?? sample;
+      const source = effect.source;
+      const topologyAware = isTopologyAware(source);
+      const kind = isStripEffect(source) ? "strip" : topologyAware ? "tree" : "grid";
+      const map = fixture?.map ?? generateFixture(kind, {
+        count: kind === "strip" ? 48 : 196, seed: 3, jitterFrac: 0,
+      });
+      const topology = fixture?.topology ??
+        (topologyAware ? await extractTopology(map).catch(() => undefined) : undefined);
+      if (version !== this.version) return;
+
+      const compiled = await compileScript(source);
+      if (version !== this.version) return;
+      if (!compiled.ok) throw new Error("Preview unavailable");
+      const ledCount = map.leds.length;
+      const positions = Float32Array.from(map.leds.flatMap((led) => led.xyz));
+      const view = new MapView(this.canvas, map).useThumbnailFraming();
+      view.setOrbit(0.22, 0.18);
+      // Keep dense maps legible in the desktop details rail at 1× pixel density.
+      view.ledPointScale = Math.max(0.45, Math.min(1, Math.sqrt(450 / ledCount)));
+      const preview = await FxPreview.create(compiled.bytecode);
+      if (version !== this.version) {
+        preview.dispose();
+        return;
+      }
+      const redraw = (): void => {
+        const stageVisible = this.stageVisible();
+        const width = stageVisible ? this.el.clientWidth || MIRROR_SIZE : MIRROR_SIZE;
+        const height = stageVisible ? this.el.clientHeight || MIRROR_SIZE : MIRROR_SIZE;
+        view.showLedGlow = stageVisible && ledCount <= 1024;
+        view.renderFrame(width, height, Math.min(1, MAX_STAGE_EDGE / Math.max(width, height)));
+        this.paint();
+      };
+      const dt = 1 / PREVIEW_FPS;
+      const live = new LiveEffectPreview(preview, (frame, steps) => {
+        for (let i = frame; i < frame + steps; i++) preview.tick(i * dt, dt, i, ledCount);
+        view.setLedColors(preview.shadeAll(positions));
+        redraw();
+      }, ledCount > 4096 ? 15 : ledCount > 1024 ? 20 : 30);
+      this.live = live;
+      this.redraw = redraw;
+      preview.setTopology(deriveLedTopology(map, topology));
+      for (const { slot, value } of sceneUniformValues(compiled.uniforms, sample ? effect.scene?.uniforms ?? {} : {})) {
+        live.setUniform(slot, value);
+      }
+      this.applyUniforms(live);
+      this.updateMotion();
+    } catch {
+      if (version !== this.version) return;
+      this.live?.dispose();
+      this.live = null;
+      this.redraw = null;
+      this.hint.textContent = "Preview unavailable";
+    }
+  }
+
+  dispose(): void {
+    this.update(null, null, false, [], null);
+    this.observer?.disconnect();
+    this.resizeObserver?.disconnect();
+    this.visible.clear();
+    document.removeEventListener("visibilitychange", this.updateMotion);
+    this.reduceMotion?.removeEventListener("change", this.updateMotion);
+  }
+}

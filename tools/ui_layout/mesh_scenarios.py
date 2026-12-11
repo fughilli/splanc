@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 
+from connect_scenarios import DEVICE_DETAILS
 from layout_guard import Scenario
 
 LAMPS = [
@@ -107,14 +108,10 @@ SCENARIOS += [
         "#/maps",
         search="?demo=device,meshtopo",
         steps=[
-            ("wait_for", ".tab[data-tab=device]", 15000),
-            ("click", ".tab[data-tab=device]"),
-            ("wait_for", ".k-sheet button[title=Options]", 15000),
-            ("click", ".k-sheet button[title=Options]"),
+            *DEVICE_DETAILS,
             ("wait_for", 'button:has-text("Show the mesh map")', 15000),
         ],
-        # The detail sheet only (the device list sheet stays open under it).
-        root=".k-sheet:has(.mesh-section)",
+        root=".device-detail",
         expect='button:has-text("Show the mesh map")',
     ),
 ]
@@ -123,13 +120,8 @@ SCENARIOS += [
 # (Living Room, Kitchen, Porch Arch) plus a paired Splanc bridge in no mesh; the flow runs
 # end to end on the simulated bridge and gateway. `-noradio`: the bridge's software has no
 # mesh radio; `-deaf`: no fixture ever hears its join (the 45 s timeout).
-# The connected fixture's row (the demo lists the simulated others too).
-CONNECTED_OPTIONS = ".device-row:has(.device-dot[data-state=connected]) button[title=Options]"
 TO_SECTION = [
-    ("wait_for", ".tab[data-tab=device]", 15000),
-    ("click", ".tab[data-tab=device]"),
-    ("wait_for", CONNECTED_OPTIONS, 15000),
-    ("click", CONNECTED_OPTIONS),
+    *DEVICE_DETAILS,
     ("wait_for", btn("Add bridge to mesh"), 15000),
 ]
 TO_BRIDGE_CHECK = TO_SECTION + [
@@ -143,7 +135,7 @@ SCENARIOS += [
         search="?demo=device,meshjoinbridge",
         # Scrolled to the button (the hover brings it into view).
         steps=TO_SECTION + [("hover", btn("Add bridge to mesh")), ("wait", 300)],
-        root=".k-sheet:has(.mesh-section)",
+        root=".device-detail",
         expect=btn("Add bridge to mesh"),
     ),
     Scenario(

@@ -14,7 +14,7 @@
  *
  * Colour uniforms get a row too, binding one knob to HUE (S and V stay where
  * they are). Richer colour/vector mappings (three knobs as H/S/V, RGB, vector
- * components) come from ✨ Remap and are listed under the rows.
+ * components) come from AI Remap and are listed under the rows.
  */
 
 import type { FxUniform } from "../../fx/preview";
@@ -28,6 +28,7 @@ import {
 import { midiStore, sameTarget, type UniformBinding } from "../../store/midiStore";
 import { isAutoBindable, isColorUniform } from "../../midi/router";
 import { installMidiStyles } from "../../ui/screens/midi";
+import { icon } from "../../ui/kit/icons";
 
 export interface MidiMapPanelOpts {
   /** Fire the canned AI remap prompt (editor drives the chat turn). The panel
@@ -140,8 +141,7 @@ export class MidiMapPanel {
   }
 
   // -- remap button (FUG-51) ---------------------------------------------
-  /** Build the ✨ Remap button in its current state: idle, a spinner+"Remapping…"
-   * while the AI turn runs, or a brief "✓ Mapped" flash once it finishes. */
+  /** Build the Remap button in its idle, working or completed state. */
   private remapButton(): HTMLButtonElement {
     const btn = document.createElement("button");
     btn.type = "button";
@@ -161,7 +161,7 @@ export class MidiMapPanel {
       btn.title = "The AI finished mapping your MIDI controls";
       btn.addEventListener("click", () => void this.runRemapAnimated());
     } else {
-      btn.textContent = "✨ Remap";
+      btn.append(icon("ai"), "Remap");
       btn.title = "Let the AI map MIDI controls to these uniforms";
       btn.addEventListener("click", () => void this.runRemapAnimated());
     }
@@ -399,6 +399,7 @@ const CSS = `
   transition: background 0.2s ease;
 }
 .midimap-remap:hover { filter: brightness(1.08); }
+.midimap-remap svg { width: 16px; height: 16px; flex: none; }
 .midimap-remap.working { cursor: default; opacity: 0.9; }
 .midimap-remap.done { background: var(--ok, #2ea043); }
 .midimap-remap-spinner {

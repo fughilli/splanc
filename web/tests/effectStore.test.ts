@@ -177,8 +177,9 @@ test("Stored effects section: list, open an effect's sheet, play with live unifo
   assert.equal(f.committed.length, 1);
   assert.equal(f.committed[0]![0]!.slot, 3);
 
-  // Delete (its own row, below the controls) asks first; confirmed, the row goes.
-  const delBtn = btn("Delete from device")!;
+  // The delete icon in the sheet header still requires confirmation.
+  const delBtn = sheet().closest(".k-sheet")!.querySelector('.k-sheet-head button[title="Delete from device"]');
+  assert.ok(delBtn, "delete is available from the sheet header");
   fire(delBtn, "click");
   await flushAsync();
   const confirm = body.querySelectorAll("button").find((b) => textOf(b) === "Delete");

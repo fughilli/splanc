@@ -173,13 +173,15 @@ export function BridgeLiveScreen(router: Router): Screen {
     // A bridge not on the network yet (or moving to another one) has its own flow (#698).
     const setup = Button({
       label: "Set up a new bridge",
-      icon: "bluetooth",
+      icon: "bridge",
       variant: "quiet",
       block: true,
       onClick: () => router.navigate("/bridge/setup"),
     });
     setup.classList.add("bridge-setup-link");
-    el.replaceChildren(Card(intro, code.el, name.el, adv, go, setup));
+    const pairing = Card(intro, code.el, name.el, adv, go, setup);
+    pairing.classList.add("bridge-pairing");
+    el.replaceChildren(pairing);
   }
 
   // -- live --------------------------------------------------------------------------
@@ -295,15 +297,22 @@ export function BridgeLiveScreen(router: Router): Screen {
   const fixturesEl = document.createElement("div");
   fixturesEl.className = "bridge-fixtures";
   const controlsEl = document.createElement("div");
+  controlsEl.className = "bridge-controls";
   const uniformsEl = document.createElement("div");
   uniformsEl.className = "bridge-uniforms";
+  const liveControls = document.createElement("div");
+  liveControls.className = "bridge-live-controls";
+  liveControls.append(controlsEl, uniformsEl);
+  const workspace = document.createElement("div");
+  workspace.className = "bridge-live-workspace";
+  workspace.append(fixturesEl, liveControls);
   const footer = document.createElement("div");
   footer.className = "bridge-footer";
 
   function renderShell(): void {
     head.replaceChildren(pill.el, issuesChip);
     updateIssuesChip();
-    el.replaceChildren(head, lanNote, fixturesEl, controlsEl, uniformsEl, footer);
+    el.replaceChildren(head, lanNote, workspace, footer);
     renderControls();
     renderFooter();
     render();
@@ -533,7 +542,7 @@ export function BridgeLiveScreen(router: Router): Screen {
     const cue = (d: 0 | 1) =>
       Button({
         label: `Cue ${d === 0 ? "A" : "B"}`,
-        icon: "effect-to-device",
+        icon: "cue",
         ...(d === 0 ? { variant: "primary" as const } : {}),
         onClick: () => void cueDeck(d, pick.value),
       });

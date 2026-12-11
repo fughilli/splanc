@@ -33,7 +33,7 @@ export interface GuideStep {
   /** CSS selector for the element to spotlight on the *currently mounted*
    * screen. Omit for a centered modal step (intro / prose-only). Selectors must
    * point at stable, always-present chrome (e.g. `.tab[data-tab="maps"]`, the
-   * `.fab`) — a missing target degrades gracefully to a centered step. */
+   * `.tab-add`) — a missing target degrades gracefully to a centered step. */
   target?: string;
   title: string;
   body: string;
@@ -77,11 +77,8 @@ export interface GuideTopic {
    * place of the schematic figure. Only set it for screens that render standalone
    * headless (no live device / camera / specific record id). */
   screenshot?: string;
-  /** Optional CSS selector the capturer clicks after loading `screenshot`, for
-   * screens reached by interaction rather than a direct route — e.g. the mapping
-   * workspace and the effect editor open by tapping a library `.map-row`, and the
-   * device sheet opens from the Device tab. */
-  screenshotClick?: string;
+  /** Optional selector or click sequence for screens reached by interaction. */
+  screenshotClick?: string | string[];
   /** Optional extra settle time (ms) before the shot, for screens with a heavier
    * mount (3D solve, editor compile). */
   screenshotWaitMs?: number;
@@ -151,11 +148,11 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       },
       {
         heading: "The three tabs",
-        body: ["The bottom bar is the whole app in miniature:"],
+        body: ["Use the bottom dock on phones and the sidebar on wider screens."],
         bullets: [
           "**Maps** — your library of captured fixtures and the 3D mapping workspace.",
           "**Effects** — the effect library and the in-app shader editor.",
-          "**Device** — connect to, name, flash, and tune the physical controllers.",
+          "**Devices** — connect to, name, flash, and tune the physical controllers.",
         ],
       },
     ],
@@ -168,12 +165,11 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "Settings ▸ Help & tutorial.",
       },
       {
-        target: ".tab-bar",
-        placement: "top",
+        target: ".tab-bar, .desktop-nav-primary",
         title: "The three tabs",
         body:
-          "Maps, Effects, and Device. Maps is your fixture library, Effects is where " +
-          "you author animations, and Device connects to the hardware.",
+          "Effects is where you author animations, Maps is your fixture library, and Devices " +
+          "connects to the hardware. The + button works on the current tab.",
       },
     ],
   },
@@ -204,13 +200,12 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "**Flash a blank board** — commission a brand-new board over USB (see " +
             "Flashing firmware), then provision it.",
           "**Skip / go offline** — explore maps and effects with no hardware; connect " +
-            "later from the Device tab.",
+            "later from the Devices tab.",
         ],
       },
       {
         body: [
-          "Once linked, the connection status shows in the app-bar pill at the top of " +
-            "every screen. Tap it (or the Device tab) any time to reopen the device sheet.",
+          "Select the header dot or sidebar status to see the connection state, connect a fixture, or flash a new device.",
         ],
       },
       {
@@ -237,12 +232,12 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "network. No hardware yet? Skip and explore offline.",
       },
       {
-        target: ".tab[data-tab='device']",
+        target: ".tab[data-tab='device'], .desktop-rail a[href='#/devices']",
         placement: "top",
-        title: "The Device tab",
+        title: "The Devices tab",
         body:
-          "Opens the device sheet from anywhere — add a new controller, or connect to " +
-          "and manage the ones you already know.",
+          "Tap + to add a controller, or use the list to connect to and manage the ones " +
+          "you already know.",
       },
     ],
   },
@@ -265,31 +260,31 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         heading: "Managing the library",
         bullets: [
-          "Tap a map to open its **mapping workspace** (the 3D solve + topology tools).",
-          "The **+ New** button starts a fresh camera capture.",
-          "A row's ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.",
-          "The tab's ⋯ menu **imports and exports** the whole library as a bundle, so " +
+          "Tap a map for its summary, then choose **Open map details** for the 3D solve and topology tools.",
+          "**New map** starts a fresh camera capture. Use the bottom **+** button on phones or **New map** in the details column.",
+          "Rename, duplicate, and delete from the header. Tap **Folder** or **Tags** to organize the map.",
+          "The app menu on phones and the details column on wider screens **import and export** the whole library as a bundle, so " +
             "you can move maps between phones or back them up.",
         ],
       },
       {
         heading: "The map on your connected device",
         body: [
-          "While a device is connected, a card at the top of the tab shows the map stored " +
+          "While a device is connected, a card in Maps shows the map stored " +
             "**on the device**: its LED count, how many LEDs were mapped versus interpolated, " +
             "and when it was mapped (when the device knows). A fresh install, or a second phone, " +
             "starts with an empty library, but the fixture still has its map. Use this card to " +
             "copy it here.",
         ],
         bullets: [
-          "**Saved on this phone**: the library already has this map (it was captured or saved " +
+          "**Saved in library**: the library already has this map (it was captured or saved " +
             "here). **Open** goes to it.",
-          "**Not on this phone**: **Save to this phone** copies the map into the library and " +
+          "**Not in library**: **Save to library** copies the map into the library and " +
             "opens it. **Preview** loads it without saving, so you can look at it in 3D or " +
             "export it first.",
           "**Calibrate IMU** appears when the device's motion sensor is running. It copies the " +
             "map first if needed, then opens the calibration. It's also in the device's detail " +
-            "sheet (Device tab ▸ ⋯).",
+            "sheet. Tap the fixture in **Devices**, then choose **Open device details**.",
           "**No map on this device yet**: map the fixture with **+**, or open a map and **Push** it.",
           "Large maps show a short summary first. The whole map is only downloaded when you " +
             "save or preview it.",
@@ -306,7 +301,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "and the whole library imports/exports as a bundle for backup or transfer.",
       },
       {
-        target: ".fab",
+        target: ".tab-add, .desktop-add",
         placement: "left",
         title: "Map a new fixture",
         body: "The + button starts a camera capture — the subject of the next section.",
@@ -327,7 +322,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
         body: [
           "A fixture with a motion sensor (an MPU-6050 on its I2C pins) learns its tilt " +
             "automatically when you map it. To also fix its heading, open the map and tap " +
-            "Calibrate IMU: the LEDs play the mapping code and the camera locks onto the known " +
+            "**Calibrate**. The LEDs play the mapping code and the camera locks onto the known " +
             "map. There are no buttons to press. Each time the map registers and the fixture " +
             "and phone hold still, a pose is taken, and the screen asks for the next one: " +
             "first the normal position, then tilted about 45° to one side, then about 45° " +
@@ -399,7 +394,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     route: "/maps",
     summary: "Inspect the 3D solve, clean up topology, and push maps to a device.",
     screenshot: "#/maps",
-    screenshotClick: ".map-row",
+    screenshotClick: [".map-row", ".k-sheet >> text=Open map details"],
     screenshotWaitMs: 2000,
     sections: [
       {
@@ -416,17 +411,16 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "single Cleanup knob handles most fixtures; a Fine-tune disclosure exposes " +
             "the full extraction options.",
           "**Push to a device** so the fixture gets this map and its topology. To copy a " +
-            "device's map into your library, use **Save to this phone** on the device card " +
-            "at the top of the Maps tab.",
+            "device's map into your library, use **Save to library** on its card in Maps.",
           "**Digital twin** imports an OBJ or STL mesh of the fixture so you can align it " +
             "with the LEDs as a gray overlay. It never moves the LEDs.",
-          "**Supplement** re-scans part of the fixture and merges the new scan into the map, to " +
+          "**Add scan** re-scans part of the fixture and merges the new scan into the map, to " +
             "fill gaps or improve weak LEDs. If the map kept its raw capture data, weak LEDs are " +
             "re-solved from both captures. A map without that data (copied from a device, " +
             "imported, or captured before it was kept) still works: the new scan is aligned to " +
             "the stored positions and averaged with them.",
-          "**Calibrate IMU** (when the connected device's motion sensor is running) aligns the " +
-            "sensor to this map. A map copied from the device works too.",
+          "When the connected device's motion sensor is running, **Calibrate** aligns it to " +
+            "this map. Use **Recalibrate** to repeat the process. A map copied from the device works too.",
           "**Jump to Effects** to start animating this fixture.",
           "**Export** the LED map for other show software — a CSV for TouchDesigner or a " +
             "Chromatik (LX Studio) fixture file. See below.",
@@ -490,7 +484,8 @@ export const GUIDE_TOPICS: GuideTopic[] = [
           "The Effects tab is the app's home: a card on top says which fixture is " +
             "connected and what it's playing, then the library: Starters, Examples and " +
             "your own effects. Tap one to play it on your fixture and adjust its sliders " +
-            "and colours; Open in editor changes its code. The + button creates a new effect.",
+            "and colours. In the effect details, tap **Open** for a built-in effect or **Edit** " +
+            "for your own effect. The + button creates a new effect.",
         ],
       },
       {
@@ -501,7 +496,6 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "(off by default — they're heavy on mobile).",
           "**AI key** — a discoverable affordance to bring your own API key for the " +
             "editor's AI assistant (optional; see the effect editor).",
-          "The tab's ⋯ menu can **send the whole library to a debug server**.",
         ],
       },
     ],
@@ -510,10 +504,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
         title: "The effects library",
         body:
           "Animations live here, starters first. Tap one to play it on your fixture and " +
-          "adjust it; Open in editor changes its code. The + button starts a new one.",
+          "adjust it. Open the editor from the effect details. The + button starts a new one.",
       },
       {
-        target: ".fab",
+        target: ".tab-add, .desktop-add",
         placement: "left",
         title: "Create an effect",
         body: "Starts a new effect from a template and opens it in the editor.",
@@ -604,7 +598,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
   {
     id: "show-mode",
     title: "Show Mode & the mixing deck",
-    icon: "midi",
+    icon: "show-mode",
     tab: "effects",
     route: "/show",
     summary: "Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.",
@@ -613,7 +607,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     sections: [
       {
         body: [
-          "Show Mode (**Effects ▸ ⋯ ▸ Show mode**) is the live mixing deck: cue an effect onto Deck A " +
+          "Open **Show mode** from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A " +
             "or Deck B and crossfade between them on the device, which runs both at once and " +
             "blends their output per LED. Each deck carries its effect's keypoint pads and " +
             "morph fader.",
@@ -688,9 +682,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     sections: [
       {
         body: [
-          "The device sheet — reachable from the app-bar pill and the Device tab on every " +
-            "screen — lists the controllers you've added, each with a live reachability " +
-            "indicator probed over the same WebSocket the app uses.",
+          "Open Devices to see which controllers are reachable. Tap a saved device for connection controls.",
         ],
       },
       {
@@ -700,9 +692,10 @@ export const GUIDE_TOPICS: GuideTopic[] = [
             "effects.",
           "**Re-discover over Bluetooth** when a device has moved networks or gone " +
             "unreachable.",
-          "**Rename** — the display name is reflected to the device itself.",
-          "A row's ⋮ menu shows the recorded LAN address, MAC, and Bluetooth name, and " +
-            "can **forget** the device.",
+          "Use the header icons to **rename**, **share**, or **forget** a device. Renaming also " +
+            "updates its Bluetooth name.",
+          "Choose **Open device details** for fixture settings and **Device information**, which shows " +
+            "the recorded LAN address, MAC address, and firmware.",
           "**Wi-Fi rejoin** (device settings) picks how a board finds its network again: " +
             "**Auto** (the default) retries quickly, then once a minute for as long as it " +
             "takes; **Fixed**, **Manual**, or **Offline** for a unit that will never see its " +
@@ -821,7 +814,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
   {
     id: "performance",
     title: "Performance & calibration",
-    icon: "graph",
+    icon: "performance",
     tab: "device",
     route: "/perf",
     summary: "Watch the live frame budget and calibrate a device's cost model.",
@@ -830,7 +823,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       {
         body: [
           "Effects have to fit inside the device's per-frame time budget. The Performance " +
-            "panel (from the ⋯ menu) shows the running effect's frame budget live when a " +
+            "panel (from the app menu) shows the running effect's frame budget live when a " +
             "device is connected: a frame-time-vs-budget graph, a per-phase breakdown " +
             "(update / shade / show), and a headroom gauge.",
         ],
@@ -1009,7 +1002,7 @@ export const GUIDE_TOPICS: GuideTopic[] = [
       },
       {
         body: [
-          "The **About** page (⋯ menu) describes the project, states the license and " +
+          "The **About** page (from the app menu) describes the project, states the license and " +
             "copyright, links to the source, and lists the open-source components the app " +
             "ships.",
         ],
