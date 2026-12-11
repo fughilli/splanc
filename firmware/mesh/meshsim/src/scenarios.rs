@@ -1228,6 +1228,7 @@ fn wall_clock_on_mesh_time() {
     }
     let r = done.expect("a result");
     assert!(r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
+}
 
 // ---- Open mode: "open = full member" and discovery (design §7.3a) ----
 
