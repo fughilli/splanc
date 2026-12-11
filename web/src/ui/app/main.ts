@@ -90,9 +90,11 @@ async function main(): Promise<void> {
   // the effects — no splash, no onboarding, no tour hint.
   const startedInPlay = isPlayHash(location.hash);
 
-  // First-run welcome splash (no-op after the first launch). Shown over the
-  // shell as it boots behind it, then fades itself out.
-  if (!startedInPlay) maybeShowSplash();
+  if (!startedInPlay) {
+    void maybeShowSplash(() =>
+      import("../../../../shared/brand/splash/frames.json").then(({ titleFrames }) => titleFrames),
+    );
+  }
 
   installIconSprite();
 
