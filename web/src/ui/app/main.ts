@@ -367,7 +367,7 @@ async function main(): Promise<void> {
     .add("/mesh/bridge/:id", (m) => {
       // "Add bridge to mesh" (desk D-629): the paired bridge joins on its own radio, admitted
       // through a fixture of the mesh (one step per screen).
-      shell.setChrome({ title: "Add bridge to mesh", back: true, tabs: false });
+      shell.setChrome({ title: "Add bridge to mesh", view: "subpage", desktopParent: devicesParent });
       const from = m.query.get("from");
       return BridgeMeshFlowScreen(router, { meshId: Number(m.params["id"]) >>> 0, ...(from ? { from } : {}) });
     })
