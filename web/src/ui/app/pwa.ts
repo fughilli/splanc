@@ -233,7 +233,7 @@ export function initPwa(): void {
 
 function registerServiceWorker(): void {
   if (!("serviceWorker" in navigator)) return;
-  if (location.protocol !== "https:") return; // SW needs a secure context
+  if (!window.isSecureContext) return; // SW needs a secure context
   window.addEventListener("load", () => {
     // Resolve sw.js against the document so it registers at the deploy root and
     // its default scope covers exactly this deployment — whether served from an
