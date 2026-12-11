@@ -17,8 +17,8 @@ both tapped by the rig's logic analyzer, so every change is read off the LED wir
               set_effect_b / crossfade_a  set_effect activates parked red on B + cut to B
                                           (the app's crossfade / rollback path), cut back
               effect_blue                 submit_effect with a slider (effect sharing, M6)
-              slider                      set_uniforms gain 1.0 -> 0.3 (committed)
               brightness_down / _up       set_brightness 1.0 -> 0.35 -> 1.0
+              slider                      set_uniforms gain 1.0 -> 0.3 (committed)
             Each change: no refusal in the replies (no toast in the app), and the analyzer
             reads it on a's wire (the probe effects are solid colours: which bytes are lit
             says which effect, their level says the slider and the brightness)
@@ -373,20 +373,22 @@ def run(args: argparse.Namespace) -> int:
             )
             blue = await change("effect_blue", submit("loneBlue", fx["blue"]), new_primary)
             bpos = seen[2][0] if len(seen) > 2 else 2
-            dim = await change(
-                "slider",
-                {"type": "set_uniforms", "values": [{"slot": 0, "value": [0.3]}], "commit": True},
-                lambda px: check_scaled(blue or [], px, bpos, 0.3),
-            )
+            # Brightness first, at full gain: after the colour LUT, gain 0.3 leaves the probe
+            # at ~9/255, and 0.35 brightness on top of that drops under the "lit" threshold.
             down = await change(
                 "brightness_down",
                 {"type": "set_brightness", "brightness": 0.35},
-                lambda px: check_scaled(dim or [], px, bpos, 0.35),
+                lambda px: check_scaled(blue or [], px, bpos, 0.35),
             )
-            await change(
+            up = await change(
                 "brightness_up",
                 {"type": "set_brightness", "brightness": 1.0},
                 lambda px: check_scaled(down or [], px, bpos, 1 / 0.35),
+            )
+            await change(
+                "slider",
+                {"type": "set_uniforms", "values": [{"slot": 0, "value": [0.3]}], "commit": True},
+                lambda px: check_scaled(up or [], px, bpos, 0.3),
             )
             record["lone_gw_lines"] = [t for t in a.since(marks) if "[mesh]" in t][-60:]
 
