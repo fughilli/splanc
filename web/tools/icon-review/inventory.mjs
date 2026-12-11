@@ -50,5 +50,5 @@ function isIconLiteral(node, source) {
 }
 
 uses.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.name.localeCompare(b.name));
-writeFileSync(resolve(directory, "inventory.json"), `[\n  ${uses.map(use => JSON.stringify(use)).join(",\n  ")}\n]\n`);
+writeFileSync(resolve(directory, "inventory.json"), `${JSON.stringify(uses, null, 2)}\n`);
 console.log(`${uses.length} shared icon references across ${new Set(uses.map(use => use.file)).size} source files`);
