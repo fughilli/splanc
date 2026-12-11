@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
@@ -399,7 +400,7 @@ manifest: <code class="docutils literal notranslate"><span class="pre">flash_464
 <li><p><code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:flash_render_netstack</span></code> (tagged <code class="docutils literal notranslate"><span class="pre">hitl</span></code>): stores and deletes effects,
 uploads a 512-LED map and back, commits uniforms, saves keypoints, changes color
 correction and renames the device while an effect renders. It fails on any late frame
-in any of those phases, and SKIPs on a flash without suspend support. <code class="docutils literal notranslate"><span class="pre">--allow-no-suspend</span></code> runs
+in any of those phases, and on a flash with auto-suspend off (D-648: never a SKIP). <code class="docutils literal notranslate"><span class="pre">--allow-no-suspend</span></code> runs
 it against an image without auto-suspend (the A/B baseline).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">mesh_join_admin</span></code> is strict again: late frames next to a membership write fail
 (<code class="docutils literal notranslate"><span class="pre">--allow-flash-late</span></code> relaxes it).</p></li>

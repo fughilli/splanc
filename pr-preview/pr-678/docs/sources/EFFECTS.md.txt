@@ -85,6 +85,7 @@ opcode):
   uniform mat4  pose;                          // matrix, identity default (`: lo .. hi` optional)
   uniform vec2  wind : vector -2 .. 2 = 0.5, 0;  // XY pad (vec3: + z slider)
   uniform vec3  sun  : direction = 0, 1, 0.3;    // unit vector: dial (vec2) / sphere (vec3)
+  uniform mat3  uvx  : transform2d;              // 2D affine (translation in column 2)
   ```
 
   A `vec3`/`vec4` without a range is a colour (`ui.kind: color`, 0..1); with a
@@ -101,8 +102,15 @@ opcode):
   format 1. The VM accepts formats 1..=2 and reports 2 (`welcome.fxb_format`),
   so firmware from before the bump refuses only the effects that use the new
   controls, and the app says "update the firmware" before uploading one. Later
-  widget kinds (the mat3 `: transform2d` gizmo, persisted textures) join
-  format 2 rather than bumping again.
+  widget kinds (persisted textures) join format 2 rather than bumping again.
+
+  Matrices get a Move / Rotate / Scale gizmo in the app (D-541 PR 10), with the
+  raw N×N grid behind "Advanced". A `mat4` is a full 3D transform; a plain
+  `mat3` is a 3D rotation / linear transform (Rotate and Scale only); and
+  `: transform2d [range]` marks a `mat3` as a 2D homogeneous affine
+  (`ui.kind: transform2d`, translation in column 2, Move x/y, Rotate about z,
+  Scale). `transform2d` is format 2, like `vector`; plain matrices stay
+  format 1.
 
 - **Matrices** — `mat3`/`mat4` (column-major, GLSL): `m[c]` column, `m[c][r]`
   element, constructors (diagonal scalar, N columns, N×N scalars, `mat3(m4)`,
@@ -119,6 +127,8 @@ opcode):
   starts at zero unless it has an initial value: `state float level = 0.5;`
   (scalars, vectors and matrices; a compile-time constant; set arrays and
   structs, and anything computed from uniforms or time, in `init()`).
+  Effects run indefinitely, so every state `update()` advances must stay
+  bounded — see [Run indefinitely](#run-indefinitely-keep-every-state-bounded).
 - **`void init()`** — optional; runs once when the effect loads. See
   [State initialisation](#state-initialisation).
 - **Buffers** — `buffer vec3 trail;` is a hidden per-LED buffer (one element per
@@ -139,7 +149,10 @@ Math (`sin cos abs floor ceil fract sqrt exp log sign tan`, `min max pow mod ste
 atan2`), vector ops (`clamp mix smoothstep dot cross length normalize distance`),
 color (`hsv2rgb`, `palette0/1/2`), noise (`hash`), texture (`sample`, `paint`),
 and topology graph queries (`seg_count seg_len seg_node node_deg node_seg
-node_side term_count term`, plus `flood_from(node)` to re-root `led.dist`).
+node_side term_count term`, plus `flood_from(node)` to re-root `led.dist`), and
+the exact phase steps `phase_step(ph, speed);` and `phase_sync(ph, speed);`
+(update() only; see
+[Rate controls](#rate-controls-integrate-never-time--speed)).
 
 On `int` and fixed-point (`fixed`/`fixed16`/`fixed8`) arguments, the arithmetic
 builtins run **natively** — `min max abs clamp mod sign step floor ceil fract mix`
@@ -185,14 +198,82 @@ whole elapsed time, so moving the `speed` slider jumps the phase by
 Δspeed × time (whole cycles after a few minutes) and the effect stutters while
 the knob moves. Keep one `state` phase per rate uniform, advance it in
 `update()` with `ph = fract(ph + dt * speed);` (the `fract` bounds float
-precision; integrate non-periodic offsets such as a noise scroll without it),
-and use `ph` in `shade()` — `fract(led.s - ph)`, `sin(ph * 6.2832)`. In fixed
-point: `ph = fract(ph + fixed(dt) * fixed(speed));` and `sin(fixed16(ph))`
-(turns). `time` alone, or times a literal, is fine. The compiler warns when a
+precision; wrap non-periodic offsets such as a noise scroll to the noise's
+period, `ox = mod(ox + dt * speed, 8.0);`), and use `ph` in `shade()` —
+`fract(led.s - ph)`, `sin(ph * 6.2832)`. `time` times a literal can't jump,
+but loses precision after days (below).
+
+**Exact phases: `phase_step(ph, speed);`** (D-678) is that integrator with no
+rounding: a statement in `update()`/`init()` on a scalar `state float` /
+`state fixed` / `fixed16` / `fixed8` `ph`. The speed (turns/s) is quantized
+once to Q16.16; the phase itself is a Q0.32 fraction of a turn whose top bits
+are `ph` and whose low bits live in a hidden state slot the compiler adds, and
+each frame adds the wrapping 32-bit product `dt_fix × speed_fix` (Q16.16 s ×
+Q16.16 turns/s = Q0.32 turns, exact modulo one turn). Because `dt` on the
+shared time base is whole Q16.16 ticks of shared time (and the preview and the
+local clock carry their sub-tick remainders), the sum telescopes: the phase is
+`speed × elapsed time` to the bit, at any frame rate, for any uptime, and
+fixtures that started together hold identical phases. It is bounded by
+construction (one turn), so it also satisfies the run-indefinitely rule below.
+A hand-written `ph = fract(ph + fixed(dt) * fixed(speed))` instead truncates
+every frame — turns per day of drift, different at each frame rate — and float
+`fract(ph + dt * speed)` rounds every frame too. In fixed point use
+`phase_step(ph, speed);` and `sin(fixed16(ph))` (turns). `ph` remains an
+ordinary state: shade() reads it, and a value the effect writes (a reset, a
+seed in `init()`, a mesh rejoin of a `shared state`) is taken up modulo one
+turn. It is the `PhaseStep` opcode (130: u8 frac, 0 = a float phase; u16 slot;
+u16 hidden; pops dt then speed), `.fxb` format 4: firmware older than that
+refuses the effect (`fxb_too_new` before upload). Cost: ~20 cycles once per
+frame.
+
+**Joining mid-show: `phase_sync(ph, speed);`** (D-684) is `phase_step` locked to
+the effect clock's integer tick count `Frame::ticks` — on a shared time base the
+shared elapsed time in Q16.16 ticks, `floor((now - epoch) ms × 65536 / 1000)`
+wrapping at 2^32 (every 65536 s), 0 before the epoch; off it the running sum of
+the local `dt` ticks. Its frame-to-frame change is `dt_fix` while the clock runs
+on, so while `ticks - dt` equals the tick count the op saw last frame (a second
+hidden state slot), it steps exactly like `phase_step`. On any break — the
+effect's first frame, a time base just set (a fixture that rebooted, loaded the
+effect on its own clock and then got the room's base), a re-align or a step
+back (the clamped `dt` of `time_base_frame`), a shared-state catch-up — it
+re-seeds the Q0.32 phase to `speed_fix × ticks` (wrapping): exactly where a
+fixture that has run `phase_sync` at this speed since the epoch is, because that
+one's phase telescopes to the same product, and a wrapping 32-bit product only
+depends on `ticks` mod 2^32. So fixtures that start an hour, a day or a month
+into the show hold the same phase bit for bit as one that never stopped, at any
+frame rate (`fx_compiler/tests/phase_sync.rs`,
+`firmware/player_app/tests/phase_sync_ffi.rs`). Limits: the seed knows only the
+current speed (after a knob moved mid-show a late joiner lands where a fixture
+that always ran at the new speed is; a mesh `shared state` phase hands over the
+real one), and a value the effect writes into `ph` is overwritten at the next
+re-seed. The last-ticks slot is never shared. It is the `PhaseSync` opcode (131:
+u8 frac; u16 slot; u16 hidden; u16 last; pops dt then speed; reads
+`Frame::ticks`), `.fxb` format 5. Interpreted on the JIT (the AOT lowers it
+through its helper); ~25 cycles once per frame. The compiler warns when a
 value it can trace to `time` × a uniform reaches a phase builtin (`fract`,
 `sin`/`cos`, `mod`/`%`, `floor`/`ceil`, `hash`, `hsv2rgb`, `palette*`):
 `Compiled::warnings` (`fx_compiler/src/lint.rs`), surfaced by the editor, its
 AI and the agent's `compile_effect` / `deploy_effect`.
+
+### Run indefinitely: keep every state bounded
+
+An effect must run for days or months unchanged, so every `state` value
+`update()` advances stays bounded. A bare `x = x + dt * rate;` stalls: an f32
+accumulator loses the per-frame step once it is large (at 20 fps and 0.15/s the
+~0.0075 step vanishes past 2^17 ≈ 131k, after ~10 days; one frame with a huge
+`dt` gets there at once), and a `fixed` (Q16.16) one wraps at 32768 and jumps.
+Raw `time` degrades the same way (1/32 s resolution after ~3 days, 1/8 s after
+~12), so long-running motion comes from wrapped state phases, also on fixtures
+kept in step by a shared time base (see `set_time_base` below for the forms that
+stay exact there). Patterns:
+`ga = fract(ga + gimbal * dt);` (used via `sin(ga * 6.2832)` / `fract`, the wrap
+is invisible), `ox = mod(ox + dt * speed, 8.0);` (noise lattice period), and,
+when whole cycles matter, a carried offset:
+`float s = scroll + speed * dt; float n = floor(s); scroll = s - n; hueOff = fract(hueOff - n * hueShift);`.
+Resets (`if (front > 1.0) { front = 0.0; }`), `clamp`/`min`/`max` and decays
+(`mix(x, target, k)`) are bounded too. The compiler warns (a correctness
+warning, `lint.rs`) on a scalar/vector `state` that `update()` only ever grows
+with `x = x ± e` and never wraps or resets.
 
 The compiler entry point is `compile(src) -> Result<Compiled, Vec<Diagnostic>>`
 where `Compiled { fxb: Vec<u8>, uniforms: Vec<UniformInfo>, warnings, .. }`; `disassemble(fxb)`
@@ -279,54 +360,56 @@ The authoritative enum is `Op` (`#[repr(u8)]`, contiguous `0..=79`) in
 `firmware/fx_vm/src/lib.rs`; the compiler mirrors and asserts these discriminants.
 Operands follow inline in the code stream, little-endian.
 
-| #     | Opcode                                                        | Operands                | Semantics                                          |
-| ----- | ------------------------------------------------------------- | ----------------------- | -------------------------------------------------- |
-| 0     | `PushConst`                                                   | u16 idx                 | push `consts[idx]`                                 |
-| 1     | `LoadUniform`                                                 | u8 slot, u8 n           | push n uniform slots                               |
-| 2     | `LoadState`                                                   | u8 slot, u8 n           | push n state slots                                 |
-| 3     | `StoreState`                                                  | u8 slot, u8 n           | pop n into state                                   |
-| 4     | `LoadLocal`                                                   | u8 slot, u8 n           | push n locals                                      |
-| 5     | `StoreLocal`                                                  | u8 slot, u8 n           | pop n into locals                                  |
-| 6     | `LoadCtx`                                                     | u8 id                   | push a context value (see context ids)             |
-| 7–10  | `Add` `Sub` `Mul` `Div`                                       | u8 n                    | element-wise arithmetic over n (÷0 → 0)            |
-| 11    | `Neg`                                                         | u8 n                    | negate n components                                |
-| 12    | `Scale`                                                       | u8 n                    | n-vec × scalar                                     |
-| 13    | `UnMath`                                                      | u8 fn, u8 n             | unary math per component                           |
-| 14    | `BinMath`                                                     | u8 fn, u8 n             | binary math per component                          |
-| 15    | `Clamp`                                                       | u8 n                    | clamp(x, lo, hi)                                   |
-| 16    | `Mix`                                                         | u8 n                    | a + (b − a)·t                                      |
-| 17    | `Smoothstep`                                                  | u8 n                    | smoothstep(e0, e1, x)                              |
-| 18    | `Dot`                                                         | u8 n                    | → scalar                                           |
-| 19    | `Cross`                                                       | u8 (=3)                 | vec3 × vec3                                        |
-| 20    | `Length`                                                      | u8 n                    | → scalar                                           |
-| 21    | `Normalize`                                                   | u8 n                    | normalize (no-op if len < 1e-9)                    |
-| 22    | `Distance`                                                    | u8 n                    | → scalar                                           |
-| 23    | `Swizzle`                                                     | u8 srcN, u8 dstN, idx…  | reorder components                                 |
-| 24    | `Cmp`                                                         | u8 kind                 | scalar compare → bool (lt/le/gt/ge/eq/ne)          |
-| 25    | `Logic`                                                       | u8 kind                 | and/or/not                                         |
-| 26    | `BrFalse`                                                     | i16 rel                 | pop bool; branch if 0                              |
-| 27    | `Jmp`                                                         | i16 rel                 | relative jump                                      |
-| 28    | `Hash1`                                                       | —                       | scalar → [0,1)                                     |
-| 29    | `Hash3`                                                       | —                       | vec3 → scalar                                      |
-| 30    | `Hsv2Rgb`                                                     | —                       | vec3(h,s,v) → vec3 rgb                             |
-| 31    | `Palette`                                                     | u8 id                   | scalar t → vec3 (0 fire, 1 ice, else rainbow)      |
-| 32    | `Pop`                                                         | u8 n                    | drop n slots                                       |
-| 33    | `Ret`                                                         | u8 n                    | return n slots (0 update, 3 shade)                 |
-| 34    | `Swap`                                                        | u8 an, u8 bn            | swap top bn with the an below                      |
-| 35–41 | `AddI`…`CmpI`                                                 | (`CmpI` u8 kind)        | i32 add/sub/mul/div/mod/neg/compare                |
-| 42–43 | `MulFix` `DivFix`                                             | —                       | Q16.16 multiply / divide                           |
-| 44–49 | `I2F` `F2I` `Fix2F` `F2Fix` `I2Fix` `Fix2I`                   | —                       | numeric conversions                                |
-| 50    | `Call`                                                        | u16 target              | push return pc, jump                               |
-| 51    | `RetFn`                                                       | —                       | return from a user function                        |
-| 52–55 | `LoadStateIdx` `StoreStateIdx` `LoadLocalIdx` `StoreLocalIdx` | base,stride,off,n,count | indexed array access (clamped)                     |
-| 56    | `GraphQuery`                                                  | u8 kind                 | topology query (seg/node/term kinds)               |
-| 57–58 | `LoadBuf` `StoreBuf`                                          | u8 id                   | per-LED buffer element read/write                  |
-| 59–60 | `SampleTex` `PaintTex`                                        | u8 id                   | 2D texture bilinear sample / nearest write         |
-| 61    | `FloodFrom`                                                   | —                       | re-root the geodesic field at a node id            |
-| 62–66 | `MulFixN` `DivFixN` `FixRescale` `FixToF` `FixFromF`          | u8/i8 frac              | narrow fixed-point scaling/conversion              |
-| 67–69 | `SinFix` `CosFix` `ExpFix`                                    | u8 frac                 | integer-LUT sin/cos/exp (angle in turns)           |
-| 70–73 | `AbsI` `MinI` `MaxI` `ClampI`                                 | —                       | native integer abs / min / max / clamp             |
-| 74–79 | `SignI` `StepI` `FloorFix` `CeilFix` `FractFix` `MixFix`      | u8 frac                 | native fixed-point sign/step/floor/ceil/fract/lerp |
+| #     | Opcode                                                        | Operands                     | Semantics                                                |
+| ----- | ------------------------------------------------------------- | ---------------------------- | -------------------------------------------------------- |
+| 0     | `PushConst`                                                   | u16 idx                      | push `consts[idx]`                                       |
+| 1     | `LoadUniform`                                                 | u8 slot, u8 n                | push n uniform slots                                     |
+| 2     | `LoadState`                                                   | u8 slot, u8 n                | push n state slots                                       |
+| 3     | `StoreState`                                                  | u8 slot, u8 n                | pop n into state                                         |
+| 4     | `LoadLocal`                                                   | u8 slot, u8 n                | push n locals                                            |
+| 5     | `StoreLocal`                                                  | u8 slot, u8 n                | pop n into locals                                        |
+| 6     | `LoadCtx`                                                     | u8 id                        | push a context value (see context ids)                   |
+| 7–10  | `Add` `Sub` `Mul` `Div`                                       | u8 n                         | element-wise arithmetic over n (÷0 → 0)                  |
+| 11    | `Neg`                                                         | u8 n                         | negate n components                                      |
+| 12    | `Scale`                                                       | u8 n                         | n-vec × scalar                                           |
+| 13    | `UnMath`                                                      | u8 fn, u8 n                  | unary math per component                                 |
+| 14    | `BinMath`                                                     | u8 fn, u8 n                  | binary math per component                                |
+| 15    | `Clamp`                                                       | u8 n                         | clamp(x, lo, hi)                                         |
+| 16    | `Mix`                                                         | u8 n                         | a + (b − a)·t                                            |
+| 17    | `Smoothstep`                                                  | u8 n                         | smoothstep(e0, e1, x)                                    |
+| 18    | `Dot`                                                         | u8 n                         | → scalar                                                 |
+| 19    | `Cross`                                                       | u8 (=3)                      | vec3 × vec3                                              |
+| 20    | `Length`                                                      | u8 n                         | → scalar                                                 |
+| 21    | `Normalize`                                                   | u8 n                         | normalize (no-op if len < 1e-9)                          |
+| 22    | `Distance`                                                    | u8 n                         | → scalar                                                 |
+| 23    | `Swizzle`                                                     | u8 srcN, u8 dstN, idx…       | reorder components                                       |
+| 24    | `Cmp`                                                         | u8 kind                      | scalar compare → bool (lt/le/gt/ge/eq/ne)                |
+| 25    | `Logic`                                                       | u8 kind                      | and/or/not                                               |
+| 26    | `BrFalse`                                                     | i16 rel                      | pop bool; branch if 0                                    |
+| 27    | `Jmp`                                                         | i16 rel                      | relative jump                                            |
+| 28    | `Hash1`                                                       | —                            | scalar → [0,1)                                           |
+| 29    | `Hash3`                                                       | —                            | vec3 → scalar                                            |
+| 30    | `Hsv2Rgb`                                                     | —                            | vec3(h,s,v) → vec3 rgb                                   |
+| 31    | `Palette`                                                     | u8 id                        | scalar t → vec3 (0 fire, 1 ice, else rainbow)            |
+| 32    | `Pop`                                                         | u8 n                         | drop n slots                                             |
+| 33    | `Ret`                                                         | u8 n                         | return n slots (0 update, 3 shade)                       |
+| 34    | `Swap`                                                        | u8 an, u8 bn                 | swap top bn with the an below                            |
+| 35–41 | `AddI`…`CmpI`                                                 | (`CmpI` u8 kind)             | i32 add/sub/mul/div/mod/neg/compare                      |
+| 42–43 | `MulFix` `DivFix`                                             | —                            | Q16.16 multiply / divide                                 |
+| 44–49 | `I2F` `F2I` `Fix2F` `F2Fix` `I2Fix` `Fix2I`                   | —                            | numeric conversions                                      |
+| 50    | `Call`                                                        | u16 target                   | push return pc, jump                                     |
+| 51    | `RetFn`                                                       | —                            | return from a user function                              |
+| 52–55 | `LoadStateIdx` `StoreStateIdx` `LoadLocalIdx` `StoreLocalIdx` | base,stride,off,n,count      | indexed array access (clamped)                           |
+| 56    | `GraphQuery`                                                  | u8 kind                      | topology query (seg/node/term kinds)                     |
+| 57–58 | `LoadBuf` `StoreBuf`                                          | u8 id                        | per-LED buffer element read/write                        |
+| 59–60 | `SampleTex` `PaintTex`                                        | u8 id                        | 2D texture bilinear sample / nearest write               |
+| 61    | `FloodFrom`                                                   | —                            | re-root the geodesic field at a node id                  |
+| 62–66 | `MulFixN` `DivFixN` `FixRescale` `FixToF` `FixFromF`          | u8/i8 frac                   | narrow fixed-point scaling/conversion                    |
+| 67–69 | `SinFix` `CosFix` `ExpFix`                                    | u8 frac                      | integer-LUT sin/cos/exp (angle in turns)                 |
+| 70–73 | `AbsI` `MinI` `MaxI` `ClampI`                                 | —                            | native integer abs / min / max / clamp                   |
+| 74–79 | `SignI` `StepI` `FloorFix` `CeilFix` `FractFix` `MixFix`      | u8 frac                      | native fixed-point sign/step/floor/ceil/fract/lerp       |
+| 130   | `PhaseStep` (format 4)                                        | frac, u16 slot, hidden       | exact Q0.32 phase step (`phase_step`), see below         |
+| 131   | `PhaseSync` (format 5)                                        | frac, u16 slot, hidden, last | `PhaseStep` re-seeded from `Frame::ticks` (`phase_sync`) |
 
 Function ids for `UnMath`: `sin cos abs floor ceil fract sqrt exp log sign tan`
 (0–10). For `BinMath`: `min max pow mod step atan2` (0–5). Context ids for
@@ -338,14 +421,31 @@ room.min(3), room.max(3). A program reading the room frame sets `.fxb` flags bit
 `time` is seconds since the effect started — or, once a host sends
 `set_time_base { epoch_ms }` (the multi-fixture shared time base, in the device's
 own clock), `(now - epoch_ms) / 1000`, held at 0 before the epoch, so fixtures
-animate in step. A fixture's room pose (`set_fixture_pose`: translation, rotation
+animate in step. On the time base, `dt` is the
+change of that shared time, a whole number of Q16.16 ticks (`time_base_frame`), so
+integrated phases advance alike on every fixture. Effects still keep raw `time`
+out of their motion (it judders after days): `phase_sync(ph, speed);` (format 5)
+adds exactly for any speed and also lands a fixture that starts late exactly in
+step (it re-seeds from the shared tick count `Frame::ticks`, above);
+`phase_step(ph, speed);` (format 4) is exact but stays identical only on fixtures
+that started it on the same frame. On format-3 firmware, a rate rounded to 1/128
+turn/s, `ph = fract(ph + dt * floor(speed * 128.0) / 128.0);`, is exact on the
+shared dt, and a clock wrapped at 128 s and seeded once in `init()`,
+`clk = floor(mod(time, 128.0) * 65536.0) / 65536.0;` then
+`clk = clk + dt; if (clk >= 128.0) { clk = clk - 128.0; }`, lands in step when
+started late, off by `time`'s f32 rounding at the seed
+(`fx_compiler/tests/synced_phase.rs`).
+
+A fixture's room pose (`set_fixture_pose`: translation, rotation
 quaternion, scale) maps each LED as `room = t + R(q) * (scale * pos)`; the device
 caches it per LED in millimetres (6 B/LED).
 
 ## The `.fxb` container
 
-Magic `"FXB1"`, version 1. An 18-byte fixed header followed by variable sections
-(all multi-byte fields little-endian):
+Magic `"FXB1"`. The version byte is the oldest format that describes the
+effect: 1, 2 (newer uniform widgets), 3 (u16 state/uniform counts after the
+header: 22 bytes) or 4 (format 3 plus the `PhaseStep` opcode). An 18-byte fixed
+header followed by variable sections (all multi-byte fields little-endian):
 
 | Offset | Field                               |
 | ------ | ----------------------------------- |

@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
@@ -327,9 +328,10 @@
         <article role="main" id="furo-main-content">
           <section id="wall-clock-schedules">
 <h1>Wall-clock schedules<a class="headerlink" href="#wall-clock-schedules" title="Link to this heading">¶</a></h1>
-<p>Status: PR-6 of the real-time effects plan (desk D-559). The firmware engine, the protocol
-and a HITL lane. The app’s schedule screen and the MCP tools come in PR-7. PR-8 adds the
-mesh: wall time on mesh time and group schedules (“On a mesh” below).</p>
+<p>Status: PR-6, PR-7 and PR-8 of the real-time effects plan (desk D-559). PR-6: the firmware
+engine, the protocol and a HITL lane. PR-7: the app’s schedule screen, the MCP tools and the
+bridge’s live-show hold. PR-8: the mesh, wall time on mesh time and group schedules (“On a
+mesh” below).</p>
 <p>“At 07:00 on weekdays, fade up.” “Thirty minutes before sunset, crossfade to the evening
 effect.” Each lamp stores and fires its own rules on its own wall clock, in its own zone
 (D-564). The clock is the software RTC (<code class="docutils literal notranslate"><span class="pre">wall-clock.md</span></code>).</p>
@@ -663,18 +665,58 @@ one frame after the instant;</p></li>
 </li>
 </ul>
 </section>
+<section id="the-app-pr-7">
+<h2>The app (PR-7)<a class="headerlink" href="#the-app-pr-7" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><strong>Device sheet:</strong> a “Schedule” card (lamps advertising <code class="docutils literal notranslate"><span class="pre">schedule</span></code>): the rule count, the next
+rule due, and “Open schedule”. Rules are never edited on the sheet.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">#/device/schedule</span></code></strong> (<code class="docutils literal notranslate"><span class="pre">web/src/ui/screens/scheduleScreen.ts</span></code>): the rules, one line each
+(“07:00 Mon–Fri · Turn on · fade 30 s”), each with an on/off switch; the next rule due; a
+rule skipped for a live show; “Add a rule”. The editor is one decision per screen:
+<strong>When</strong> (a time, sunrise, sunset) → <strong>Time</strong> (or the sun offset, ±3 h in the app) →
+<strong>Days</strong> → <strong>Action</strong> (turn on, turn off, brightness, an effect stored on the lamp, a
+trigger) → its <strong>details</strong> (fade, level + ramp, crossfade, trigger name) → <strong>Review</strong> (a
+name, Save; Delete when editing). From the review, “Change …” takes only the steps that
+part needs.</p></li>
+<li><p><strong>The location (D-565).</strong> The first sun rule on a lamp without a location adds one step
+before the review. It says what is sent and why, and offers two ways:</p>
+<ul>
+<li><p>“Use this phone’s location”: the geolocation prompt, only on that tap;</p></li>
+<li><p>“Choose on map” (<code class="docutils literal notranslate"><span class="pre">ui/screens/mapPicker.ts</span></code>): a drag-to-pan map with a centre pin, or
+typed coordinates. It needs no permission, so it is also where a denied or failed
+geolocation lands. The map is OpenStreetMap’s keyless raster tiles
+(<code class="docutils literal notranslate"><span class="pre">tile.openstreetmap.org</span></code>, attributed), so no API key reaches the client; the tiles
+reveal only the area looked at. Offline (the lamp’s own Wi-Fi), the map says so and
+the typed coordinates still work.
+Either way the spot is rounded to 0.1° (<code class="docutils literal notranslate"><span class="pre">net/schedule.ts</span></code> <code class="docutils literal notranslate"><span class="pre">locationRequest</span></code>) and sent
+with <code class="docutils literal notranslate"><span class="pre">set_clock_config</span></code> just before the rule is saved. Nothing is sent for time-of-day
+rules. “Change location” on the list opens the same step for a lamp that moved. iOS:
+<code class="docutils literal notranslate"><span class="pre">NSLocationWhenInUseUsageDescription</span></code> (<code class="docutils literal notranslate"><span class="pre">web/ios-config/apply.sh</span></code>).</p></li>
+</ul>
+</li>
+<li><p>The wire mapping and the rule text live in <code class="docutils literal notranslate"><span class="pre">web/src/net/schedule.ts</span></code>, shared with the bridge.</p></li>
+</ul>
+</section>
+<section id="the-bridge-pr-7">
+<h2>The bridge (PR-7)<a class="headerlink" href="#the-bridge-pr-7" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><strong>MCP tools:</strong> <code class="docutils literal notranslate"><span class="pre">list_schedules</span></code>, <code class="docutils literal notranslate"><span class="pre">set_schedule</span></code> and <code class="docutils literal notranslate"><span class="pre">delete_schedule</span></code> (<code class="docutils literal notranslate"><span class="pre">agent/src/wallSchedule.ts</span></code>,
+<code class="docutils literal notranslate"><span class="pre">DeviceSession.listSchedules</span> <span class="pre">/</span> <span class="pre">setSchedules</span> <span class="pre">/</span> <span class="pre">deleteSchedules</span></code>). Rules take <code class="docutils literal notranslate"><span class="pre">when</span></code>
+(<code class="docutils literal notranslate"><span class="pre">time</span></code> + <code class="docutils literal notranslate"><span class="pre">&quot;HH:MM&quot;</span></code>, or <code class="docutils literal notranslate"><span class="pre">sunrise</span></code> / <code class="docutils literal notranslate"><span class="pre">sunset</span></code> + <code class="docutils literal notranslate"><span class="pre">offset_min</span></code>), <code class="docutils literal notranslate"><span class="pre">days</span></code> (“weekdays”, day
+names…) and an <code class="docutils literal notranslate"><span class="pre">action</span></code> in seconds. A rule without <code class="docutils literal notranslate"><span class="pre">id</span></code> is added with a free id.</p></li>
+<li><p><strong>Ask first:</strong> changing an existing rule (its id) or <code class="docutils literal notranslate"><span class="pre">replace</span></code> is refused unless
+<code class="docutils literal notranslate"><span class="pre">overwrite:</span> <span class="pre">true</span></code>, and <code class="docutils literal notranslate"><span class="pre">delete_schedule</span></code> only says what it would delete unless
+<code class="docutils literal notranslate"><span class="pre">confirmed:</span> <span class="pre">true</span></code>. The error tells the agent to ask the user; the server instructions say
+so too.</p></li>
+<li><p><strong>Live shows (D-567):</strong> while a live app holds a player’s Show Mode lock, the session
+renews <code class="docutils literal notranslate"><span class="pre">set_schedule{hold_s:</span> <span class="pre">120}</span></code> every 45 s (<code class="docutils literal notranslate"><span class="pre">syncScheduleHold</span></code>, from the live mux’s
+lock sync). Releasing the lock sends <code class="docutils literal notranslate"><span class="pre">release_hold</span></code>. A bridge that dies mid-show lets the
+rules resume within 2 minutes.</p></li>
+</ul>
+</section>
 <section id="not-here-yet">
 <h2>Not here yet<a class="headerlink" href="#not-here-yet" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><strong>PR-7, the app and MCP:</strong></p>
-<ul>
-<li><p>the <code class="docutils literal notranslate"><span class="pre">#/device/schedule</span></code> route and its stepped editor;</p></li>
-<li><p>sending the phone’s location;</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">list_schedules</span></code> / <code class="docutils literal notranslate"><span class="pre">set_schedule</span></code> / <code class="docutils literal notranslate"><span class="pre">delete_schedule</span></code> tools;</p></li>
-<li><p>the bridge renewing <code class="docutils literal notranslate"><span class="pre">hold_s</span></code> while Show Mode’s lock is held;</p></li>
-<li><p>regenerating <code class="docutils literal notranslate"><span class="pre">web/src/gen/ledmapper_pb.ts</span></code> and adding the arms to <code class="docutils literal notranslate"><span class="pre">web/src/net/proto.ts</span></code>.</p></li>
-</ul>
-</li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">player_rs</span></code>:</strong> answering the arms by wiring the crate into <code class="docutils literal notranslate"><span class="pre">pi/player_rs/src/schedule.rs</span></code>.</p></li>
 <li><p><strong>The app’s group editor.</strong> The firmware fans a group’s rules out (PR-8). The app’s
 schedule screen still writes one lamp; sending a group’s rules through <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> is an
@@ -729,6 +771,8 @@ app change.</p></li>
 <li><a class="reference internal" href="#log">Log</a></li>
 <li><a class="reference internal" href="#ram-and-flash">RAM and flash</a></li>
 <li><a class="reference internal" href="#tests">Tests</a></li>
+<li><a class="reference internal" href="#the-app-pr-7">The app (PR-7)</a></li>
+<li><a class="reference internal" href="#the-bridge-pr-7">The bridge (PR-7)</a></li>
 <li><a class="reference internal" href="#not-here-yet">Not here yet</a></li>
 </ul>
 </li>

@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
@@ -549,8 +550,8 @@ the rig AP (<code class="docutils literal notranslate"><span class="pre">ctrl_bu
 oldest unapplied value had waited. Gates p50 &lt;= 1 frame + 50 ms, p99 &lt;= 3 frames +
 120 ms (frame = the effect’s measured period; measured 71–75 / 150 ms at a 60 ms
 frame on rig-1/rig-2, ~151 / 320 ms on #354 firmware), no growth between the first
-and last minute, no probe timeout, no dropped session; too few samples with nothing
-over budget is SKIP. <code class="docutils literal notranslate"><span class="pre">--path</span> <span class="pre">tunnel</span></code> keeps the original harness-host path and its
+and last minute, no probe timeout, no dropped session; too few samples to judge FAILS
+too (D-648: never a SKIP). <code class="docutils literal notranslate"><span class="pre">--path</span> <span class="pre">tunnel</span></code> keeps the original harness-host path and its
 RTT-relative budgets; <code class="docutils literal notranslate"><span class="pre">--sender</span> <span class="pre">naive</span></code> replays the pre-fix app.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:ctrl_budget_netstack</span></code> (manual): the per-stage budget above.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">pi/hitl/tests/test_ctrl_budget.py</span></code>: the bench’s attribution on a synthetic trace.</p></li>
