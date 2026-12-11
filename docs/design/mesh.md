@@ -961,6 +961,10 @@ The mode is a per-mesh setting the owner changes from the app at any time.
 | **Closed** (authenticated join) | A device that proves it holds the **site secret** (given at provisioning) | **Member**: controllable from the gateway, holds the mesh key                              | AES-CCM under the mesh key (§7.5)                                       |
 | **Locked**                      | Only devices the owner approved, by device key                            | **Member**, on the allow-list                                                              | Mesh key; removal rotates it (§7.6)                                     |
 
+**As built (2026-12-02):** open mode is "open = full member" (§7.3a): any device in no mesh
+that hears an open mesh joins it as a **member** (not a guest), revoked keys excepted. The
+guest row above is the M7b design it replaces for now.
+
 Open mode runs **alongside** the closed traffic: the owner's members are still members under
 the mesh key, and the mesh additionally publishes a follow stream that guests can read. Turning
 open mode off stops the follow stream; guests fall away and members are untouched.
@@ -989,7 +993,51 @@ Persisted in littlefs (one small file, written only on membership changes):
 The site secret is a 32-byte value the app creates per installation and hands to every device
 it provisions. The C6 has an ECC accelerator; even in software one ECDH per join is a one-off.
 
+### 7.3a Open mode as built: "open = full member" (owner decision, 2026-12-02)
+
+For live shows and workshops the owner chose a simpler open mode than §7.4's guests. **This
+variant replaces the M7b guest / follow-stream design for now**; §7.4 stays as the record of
+that design (its code is still compiled out behind the `open_mode` feature).
+
+- **Who joins.** A member of a mesh in `MESH_MODE_OPEN` admits **any** device that asks, without
+  the site-secret proof and without the app's approval, exactly like the site-secret path of §7.3:
+  it wraps the mesh key, the epoch, the mode and the **admin public key** for the joiner under
+  ECDH of the two device keys (HKDF salted with the mesh id: trust on first use, as approval
+  joins). The joiner becomes a **full member** (controllable, relays, joins admin sessions:
+  it verifies grants and signed admin commands with the admin public key it learned). It never
+  gets the admin secret (fixtures never hold it) nor the site secret. Revoked device keys (§7.6)
+  are still refused. Each member admits at most one proof-less device per 250 ms (each admission
+  is an ECDH on its receive path); a throttled joiner gets in on its next request (every 2 s).
+- **Discovery.** A device in **no mesh** (never provisioned, or after a reboot following a leave)
+  turns its mesh on at boot only to listen (when the mesh block fits and 16 KB of heap stays free besides, as for a member;
+  console `MESH DISCOVER on|off`). The beacon flag is the advert's mode field: only `Open`
+  adverts (at a key epoch, 1..=254) attract it, so closed and locked meshes never do. The
+  **first** open mesh heard wins: the device takes its mesh id and channel from the advert and
+  asks to join, ignoring every other mesh from then on. Admitted, it holds what a provisioned
+  member holds (`ProvisionSource::Discovered` in its persisted state) and comes back at boot
+  like one. Not admitted within 30 s (the mesh closed, or refuses it), it lets that mesh go,
+  skips it for 30 s and listens again. A device with a mesh (provisioned, restored, joined)
+  never discovers. To the app a listening device is "not in a mesh" (`MeshState.on` false,
+  `discovering` true), so "Create a mesh" and "Add to …" still work on it.
+- **Switching.** `MeshAdmin.set_mode` (the existing `SetMode` membership command, now with a
+  mesh-time generation so a later switch from any gateway wins) applies mesh-wide to every
+  member of the admin session. It is **admin-only**: the gateway refuses it on a connection a
+  delegate's grant unlocked (`MESH_ADMIN_ADMIN_ONLY`), and members refuse a `SetMode` from a
+  delegate's session even if a modified gateway sends one. The app shows the mode to everyone in
+  the mesh and the "Open mesh (show mode)" switch only to the owner (`role === "admin"`), with a
+  confirmation that any Splanc device nearby that is not in a mesh will join.
+- **Closing again.** Switching back to closed stops new devices joining at once (adverts say
+  closed; members stop admitting). Devices that joined stay members until removed (eject, or
+  block for good with a rotation).
+- **Limits.** Discovery hears only the channel the device's radio is on (AP-anchored: be on the
+  same venue Wi-Fi as the mesh). An outsider can advertise a fake open mesh and capture
+  discovering devices (trust on first use; it gains nothing over a device in no mesh). A member
+  that was off while the mode changed keeps its old mode until the next switch reaches it.
+
 ### 7.4 Open mode: what guests can and cannot do
+
+> **Superseded for now** (owner decision, 2026-12-02): open mode is built as "open = full
+> member" (§7.3a). The guest design below (M7b) is not built; its code stays behind `open_mode`.
 
 The point of open mode: someone shows up with a fixture they built, it joins and starts doing
 the coordinated effects. A guest must be able to follow the show, and must never be able to run

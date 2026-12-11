@@ -3,7 +3,16 @@
 //!
 //! **Modes** (§7.1). Closed (default): a device with the site secret joins by itself; any
 //! other is admitted by approval. Locked: only devices on the allow-list (device-key hashes).
-//! Open: as closed for members, plus a follow stream for guests (§7.4, M7b; [`crate::guest`]).
+//! Open ("open = full member", owner decision 2026-12-02, design §7.3a): any device that asks
+//! is admitted as a full member without the site secret or the app's approval (revoked device
+//! keys excepted), and gets the mesh key and the admin public key, never the admin secret.
+//! (The M7b guest follow stream, [`crate::guest`], stays compiled out behind `open_mode`.)
+//!
+//! **Discovery** (§7.3a): a device in no mesh with [`Membership::discover`] on listens for
+//! adverts that say [`Mode::Open`]; the first one it hears wins. It takes that mesh's id and
+//! channel from the advert ([`ProvisionSource::Discovered`]) and asks to join without a proof;
+//! once admitted it holds what a provisioned member holds and is persisted like one. A device
+//! with a mesh (provisioned, restored or discovered) never discovers.
 //!
 //! **Provisioning** (§7.3, §7.9): [`Membership::provision`] takes [`Credentials`] from either
 //! path the owner may choose, pre-provisioned (factory) or set from the app on site; both go
@@ -60,6 +69,13 @@ pub const ADMITTED: usize = 4;
 pub const SUSPECT_BAD: u32 = 3;
 /// Pending joins a gateway lists for the app.
 pub const GATEWAY_PENDING: usize = 8;
+/// A member of an open mesh admits at most one device without a proof per this interval (each
+/// admission is an ECDH on the member's receive path; a joiner re-asks every JOIN_RETRY_US).
+pub const OPEN_ADMIT_GAP_US: i64 = 250_000;
+/// A discovering device that latched onto an open mesh and was not admitted within this long
+/// lets it go (the mesh closed, or refuses it) and listens again, skipping that mesh for as
+/// long again.
+pub const DISCOVER_GIVE_UP_US: i64 = 30_000_000;
 
 pub const SITE_SECRET_LEN: usize = 32;
 /// Locked mode's allow-list: up to 64 device-key hashes (§7.2).
@@ -69,7 +85,8 @@ pub const ALLOW_MAX: usize = 64;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Mode {
-    /// Free association: guests follow (§7.4); members as in closed mode.
+    /// Open ("open = full member", §7.3a): any device that asks is admitted as a member
+    /// (revoked keys excepted); devices in no mesh discover it from its adverts.
     Open = 0,
     /// Authenticated join: the site secret, or approval. The default.
     #[default]
@@ -91,6 +108,11 @@ impl Mode {
     /// A site-secret proof admits a device by itself.
     pub const fn site_secret_admits(self) -> bool {
         !matches!(self, Mode::Locked)
+    }
+
+    /// Any device may join without a proof or approval (open mode, §7.3a).
+    pub const fn admits_anyone(self) -> bool {
+        matches!(self, Mode::Open)
     }
 }
 
@@ -151,6 +173,18 @@ pub enum ProvisionSource {
     Factory = 0,
     /// Set from the app on site (BLE Improv at setup, or a direct wss/BLE `MeshJoin`).
     App = 1,
+    /// Learned by discovery: an open mesh's advert, then its join (§7.3a).
+    Discovered = 2,
+}
+
+impl ProvisionSource {
+    pub const fn from_u8(v: u8) -> ProvisionSource {
+        match v {
+            1 => ProvisionSource::App,
+            2 => ProvisionSource::Discovered,
+            _ => ProvisionSource::Factory,
+        }
+    }
 }
 
 /// What provisioning hands a device: a mesh id, and any of the site secret, a mesh key, the
@@ -325,7 +359,7 @@ impl MeshState {
         let epoch = r.u8()?;
         let mesh_key = r.arr()?;
         let flags = r.u8()?;
-        let source = if r.u8()? == 1 { ProvisionSource::App } else { ProvisionSource::Factory };
+        let source = ProvisionSource::from_u8(r.u8()?);
         let site: [u8; 32] = r.arr()?;
         let admin: [u8; 65] = r.arr()?;
         let revoked = Revocations::decode_from(&mut r)?;
@@ -405,6 +439,8 @@ pub enum Note {
     /// A guest said hello (gateways list it).
     #[cfg(feature = "open_mode")]
     Guest(GuestHello),
+    /// Discovery heard an open mesh and is asking to join it (`mesh_id`).
+    Discovered(u32),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -424,6 +460,13 @@ pub struct MembershipStats {
     /// Join requests from a revoked device key.
     pub revoked: u32,
     pub malformed: u32,
+    /// Open mode: devices admitted without a proof, and requests left for the joiner's next
+    /// retry because one was admitted less than OPEN_ADMIT_GAP_US ago.
+    pub open_admits: u32,
+    pub open_throttled: u32,
+    /// Discovery: open meshes latched onto, and given up on.
+    pub discovered: u32,
+    pub discover_gave_up: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -469,6 +512,16 @@ pub struct Membership {
     #[cfg(feature = "open_mode")]
     pub guests: GuestTable<GUESTS>,
     pub stats: MembershipStats,
+    /// Discovery (§7.3a): with no mesh, join the first open mesh heard.
+    pub discover: bool,
+    /// When discovery latched onto its open mesh (None once admitted).
+    discovered_us: Option<i64>,
+    /// The open mesh discovery last gave up on, skipped until then.
+    skip: Option<(u32, i64)>,
+    /// The last proof-less admission into an open mesh (rate limit).
+    last_open_admit_us: Option<i64>,
+    /// The open mesh discovery gave up on, for the stack to report ([`Membership::take_lost`]).
+    lost: Option<u32>,
 }
 
 impl Membership {
@@ -493,7 +546,18 @@ impl Membership {
             #[cfg(feature = "open_mode")]
             guests: GuestTable::new(),
             stats: MembershipStats::default(),
+            discover: false,
+            discovered_us: None,
+            skip: None,
+            last_open_admit_us: None,
+            lost: None,
         }
+    }
+
+    /// Discovering: in no mesh, listening for an open one, or latched onto one and asking to
+    /// join it (not admitted yet).
+    pub fn discovering(&self) -> bool {
+        self.discover && (self.state.is_none() || self.discovered_us.is_some())
     }
 
     /// The envelope's verdict on a frame of our mesh at our epoch: it decrypted (`ok`) or
@@ -564,6 +628,7 @@ impl Membership {
         });
         self.best = None;
         self.request = None;
+        self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
         // An app-provisioned key is the app saying "you are a member": no need to search.
         self.phase = if c.mesh_key.is_some() && epoch != EPOCH_PLAIN {
@@ -584,12 +649,14 @@ impl Membership {
         self.pending = [None; PENDING];
         self.admitted = [None; ADMITTED];
         self.gateway_pending = [None; GATEWAY_PENDING];
+        self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
     }
 
     /// Restore persisted state at boot (as if provisioned; searching first).
     pub fn restore(&mut self, s: MeshState, now_us: i64) {
         self.state = Some(s);
+        self.discovered_us = None;
         (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
         self.phase = Phase::Searching { until_us: now_us + SEARCH_US };
     }
@@ -623,6 +690,15 @@ impl Membership {
             // wrong. Ask by approval instead of proving a secret that does not match.
             self.key_suspect = self.rx_bad >= SUSPECT_BAD && self.rx_ok == 0;
             self.phase = if s.has_key() && !newer && !self.key_suspect { Phase::Member } else { Phase::Joining };
+        }
+        if self.discovered_us.is_some_and(|t| now_us - t >= DISCOVER_GIVE_UP_US) {
+            // Not admitted in time (the mesh closed, or refuses this device): listen again,
+            // skipping this mesh for as long again.
+            self.skip = Some((s.mesh_id, now_us + DISCOVER_GIVE_UP_US));
+            self.stats.discover_gave_up += 1;
+            self.leave();
+            self.lost = Some(s.mesh_id);
+            return None;
         }
         if self.phase == Phase::Joining {
             let best = self.best?;
@@ -688,7 +764,7 @@ impl Membership {
         out: &mut [u8],
     ) -> (Option<Out>, Note) {
         let Some(s) = self.state else {
-            return (None, Note::None);
+            return (None, self.discover_from(now_us, h, body));
         };
         if h.mesh_id != s.mesh_id {
             self.stats.foreign_plain += 1;
@@ -730,6 +806,55 @@ impl Membership {
         }
     }
 
+    /// No mesh: an open mesh's advert latches discovery onto it (the first heard wins).
+    fn discover_from(&mut self, now_us: i64, h: &Header, body: &[u8]) -> Note {
+        if !self.discover || body.first() != Some(&msg::T_ADVERT) {
+            return Note::None;
+        }
+        let Some(a) = Advert::decode(body) else {
+            self.stats.malformed += 1;
+            return Note::None;
+        };
+        // Only an open mesh's members advertise Open: closed and locked meshes never attract
+        // a discovering device. A mesh with no key yet (epoch 0) has nothing to give.
+        if !a.mode.admits_anyone() || a.epoch == EPOCH_PLAIN || a.epoch == crate::envelope::EPOCH_OPEN || h.mesh_id == 0 {
+            return Note::None;
+        }
+        if self.skip.is_some_and(|(id, until)| id == h.mesh_id && now_us < until) {
+            return Note::None;
+        }
+        self.skip = None;
+        self.state = Some(MeshState {
+            mesh_id: h.mesh_id,
+            channel: a.channel,
+            mode: Mode::Open,
+            generation: 0,
+            epoch: EPOCH_PLAIN,
+            mesh_key: [0; 16],
+            site_secret: None,
+            admin_key: None,
+            revoked: Revocations::default(),
+            pairwise: None,
+            groups: Groups::default(),
+            allow: AllowList::default(),
+            owner_key: None,
+            source: ProvisionSource::Discovered,
+        });
+        self.best = Some(HeardAdvert { from: h.src, advert: a });
+        self.request = None;
+        (self.rx_ok, self.rx_bad, self.key_suspect) = (0, 0, false);
+        self.phase = Phase::Joining;
+        self.discovered_us = Some(now_us);
+        self.stats.discovered += 1;
+        self.stats.adverts_heard += 1;
+        Note::Discovered(h.mesh_id)
+    }
+
+    /// The open mesh discovery just gave up on (once).
+    pub fn take_lost(&mut self) -> Option<u32> {
+        self.lost.take()
+    }
+
     fn malformed(&mut self) -> (Option<Out>, Note) {
         self.stats.malformed += 1;
         (None, Note::None)
@@ -768,7 +893,19 @@ impl Membership {
                 }
                 ok
             }
-            Mode::Open | Mode::Closed => proof || admitted,
+            Mode::Closed => proof || admitted,
+            // Open (§7.3a): anyone not revoked, at most one proof-less admission (an ECDH
+            // here) per OPEN_ADMIT_GAP_US; a throttled joiner is answered on its next retry.
+            Mode::Open if proof || admitted => true,
+            Mode::Open => {
+                if self.last_open_admit_us.is_some_and(|t| now_us >= t && now_us - t < OPEN_ADMIT_GAP_US) {
+                    self.stats.open_throttled += 1;
+                    return (None, Note::None);
+                }
+                self.last_open_admit_us = Some(now_us);
+                self.stats.open_admits += 1;
+                true
+            }
         };
         if !ok {
             // New to us: list it here too (this member may be the gateway the app is on).
@@ -844,6 +981,7 @@ impl Membership {
         self.state = Some(s);
         self.phase = Phase::Member;
         self.request = None;
+        self.discovered_us = None;
         self.key_suspect = false;
         self.stats.joined += 1;
         Note::KeysChanged
@@ -1258,6 +1396,164 @@ mod tests {
         let acc = b.hear(SEARCH_US + 3, 1, &req).0.unwrap();
         a.hear(SEARCH_US + 4, 2, &acc);
         assert_eq!((a.m.state.unwrap().epoch, a.m.is_member()), (4, true));
+    }
+
+    /// An open mesh's member (epoch 3, an admin key, a site secret it never hands out).
+    fn open_member(id: NodeId) -> Dev {
+        let mut m = Dev::new(id);
+        m.m.provision(&Credentials { mode: Mode::Open, mesh_key: Some((3, [0x33; 16])), ..creds(true) }, ProvisionSource::App, 0);
+        assert!(m.m.is_member());
+        m
+    }
+
+    fn discoverer(id: NodeId) -> Dev {
+        let mut d = Dev::new(id);
+        d.m.discover = true;
+        d
+    }
+
+    fn hear_from(d: &mut Dev, now: i64, mesh_id: u32, from: NodeId, body: &[u8]) -> Note {
+        let h = Header { mesh_id, epoch: 0, src: from, counter: 0, long: false };
+        let mut out = [0u8; 256];
+        d.m.on_plain(now, &h, body, &d.k, &mut out).1
+    }
+
+    /// Open = full member (§7.3a): a device in no mesh hears the open advert, asks without a
+    /// proof, and is admitted with the mesh key, the epoch, the mode and the admin public key
+    /// (never the site secret); its state persists and restores like a provisioned member's.
+    #[test]
+    fn an_open_mesh_admits_a_discovering_device() {
+        let mut m = open_member(1);
+        let mut j = discoverer(2);
+        assert!(j.m.discovering());
+        let adv = m.advert();
+        assert_eq!(j.hear(10, 1, &adv).1, Note::Discovered(MESH));
+        assert_eq!(j.m.phase(), Phase::Joining);
+        let req = j.poll(20).expect("asks at once");
+        assert_eq!(JoinRequest::decode(&req).unwrap().proof, None);
+        let (acc, note) = m.hear(30, 2, &req);
+        assert_eq!(note, Note::None, "not listed for approval");
+        let acc = acc.expect("admitted without a proof");
+        assert_eq!(j.hear(40, 1, &acc).1, Note::KeysChanged);
+        assert!(j.m.is_member() && !j.m.discovering());
+        let s = j.m.state.unwrap();
+        assert_eq!((s.mesh_id, s.epoch, s.mesh_key, s.mode), (MESH, 3, [0x33; 16], Mode::Open));
+        assert_eq!(s.admin_key, m.m.state.unwrap().admin_key, "the admin public key, to verify grants");
+        assert_eq!((s.site_secret, s.source), (None, ProvisionSource::Discovered));
+        assert_eq!((m.m.stats.open_admits, m.m.stats.joins_admitted), (1, 1));
+        // Persisted and restored (a reboot): a member again after the search.
+        let back = MeshState::decode(&s.encode()).expect("persists");
+        assert_eq!(back, s);
+        let mut r = Dev::new(2);
+        r.m.discover = true;
+        r.m.restore(back, 0);
+        assert_eq!(r.poll(SEARCH_US), None);
+        assert!(r.m.is_member());
+    }
+
+    #[test]
+    fn a_closed_mesh_ignores_a_discovering_device() {
+        let mut m = Dev::new(1);
+        m.m.provision(&Credentials { mesh_key: Some((3, [0x33; 16])), ..creds(true) }, ProvisionSource::App, 0);
+        let mut j = discoverer(2);
+        let adv = m.advert();
+        assert_eq!(j.hear(10, 1, &adv).1, Note::None);
+        assert!(j.m.state.is_none() && j.m.discovering());
+        assert_eq!(j.poll(JOIN_RETRY_US * 3), None, "nothing to ask");
+        // Discovery off (the default): an open mesh is ignored too.
+        let mut o = open_member(3);
+        let mut off = Dev::new(4);
+        let adv = o.advert();
+        assert_eq!(off.hear(10, 3, &adv).1, Note::None);
+        assert!(off.m.state.is_none());
+    }
+
+    #[test]
+    fn a_revoked_device_is_not_admitted_to_an_open_mesh() {
+        let mut m = open_member(1);
+        let mut j = discoverer(2);
+        let kh = key_hash(&j.k.public_key());
+        m.m.state.as_mut().unwrap().revoked.apply(1, &[kh]);
+        let adv = m.advert();
+        j.hear(10, 1, &adv);
+        let req = j.poll(20).unwrap();
+        assert_eq!(m.hear(30, 2, &req), (None, Note::None));
+        assert_eq!((m.m.stats.revoked, m.m.stats.open_admits), (1, 0));
+        // It gives up after DISCOVER_GIVE_UP_US and skips this mesh for as long again.
+        assert_eq!(j.poll(10 + DISCOVER_GIVE_UP_US), None);
+        assert_eq!((j.m.state, j.m.take_lost()), (None, Some(MESH)));
+        assert_eq!(j.m.stats.discover_gave_up, 1);
+        let adv = m.advert();
+        assert_eq!(j.hear(20 + DISCOVER_GIVE_UP_US, 1, &adv).1, Note::None, "skipped");
+        // Another open mesh is still joined.
+        let mut other = Dev::new(5);
+        other.m.provision(&Credentials { mesh_id: MESH + 1, mode: Mode::Open, mesh_key: Some((2, [0x22; 16])), ..creds(false) }, ProvisionSource::App, 0);
+        let adv = other.advert();
+        assert_eq!(hear_from(&mut j, 30 + DISCOVER_GIVE_UP_US, MESH + 1, 5, &adv), Note::Discovered(MESH + 1));
+    }
+
+    /// The first open mesh heard wins; a device that holds a mesh never discovers another.
+    #[test]
+    fn discovery_joins_one_mesh_only() {
+        let mut a = open_member(1);
+        let mut b = Dev::new(5);
+        b.m.provision(&Credentials { mesh_id: MESH + 1, mode: Mode::Open, mesh_key: Some((2, [0x22; 16])), ..creds(false) }, ProvisionSource::App, 0);
+        let mut j = discoverer(2);
+        let adv_a = a.advert();
+        let adv_b = b.advert();
+        assert_eq!(j.hear(10, 1, &adv_a).1, Note::Discovered(MESH));
+        assert_eq!(hear_from(&mut j, 11, MESH + 1, 5, &adv_b), Note::None);
+        assert_eq!(j.m.mesh_id(), Some(MESH));
+        // A provisioned device (closed mesh MESH + 1) with discovery on ignores open MESH.
+        let mut p = discoverer(3);
+        p.m.provision(&Credentials { mesh_id: MESH + 1, ..creds(true) }, ProvisionSource::App, 0);
+        assert!(!p.m.discovering());
+        assert_eq!(p.hear(10, 1, &adv_a).1, Note::None);
+        assert_eq!(p.m.mesh_id(), Some(MESH + 1));
+    }
+
+    /// Proof-less admissions are spaced OPEN_ADMIT_GAP_US apart (each is an ECDH); the
+    /// throttled joiner gets in on its next request.
+    #[test]
+    fn open_admissions_are_rate_limited() {
+        let mut m = open_member(1);
+        let (mut j1, mut j2) = (discoverer(2), discoverer(3));
+        let adv = m.advert();
+        j1.hear(10, 1, &adv);
+        j2.hear(10, 1, &adv);
+        let r1 = j1.poll(20).unwrap();
+        let r2 = j2.poll(20).unwrap();
+        assert!(m.hear(30, 2, &r1).0.is_some());
+        assert_eq!(m.hear(40, 3, &r2).0, None, "throttled");
+        assert_eq!(m.m.stats.open_throttled, 1);
+        let adv = m.advert();
+        j2.hear(50, 1, &adv);
+        let r2 = j2.poll(20 + JOIN_RETRY_US).expect("retries");
+        let acc = m.hear(30 + JOIN_RETRY_US, 3, &r2).0.expect("admitted on the retry");
+        assert_eq!(j2.hear(40 + JOIN_RETRY_US, 1, &acc).1, Note::KeysChanged);
+    }
+
+    /// A closed mesh switched open admits without approval; switched back, it lists the
+    /// joiner for approval again.
+    #[test]
+    fn set_mode_open_then_closed() {
+        let mut m = Dev::new(1);
+        m.m.provision(&Credentials { mesh_key: Some((3, [0x33; 16])), ..creds(true) }, ProvisionSource::App, 0);
+        assert_eq!(m.m.on_command(0, &Command::SetMode { mode: Mode::Open, generation: 100 }), Note::StateChanged);
+        let mut j = discoverer(2);
+        let adv = m.advert();
+        assert_eq!(j.hear(10, 1, &adv).1, Note::Discovered(MESH));
+        let req = j.poll(20).unwrap();
+        assert!(m.hear(30, 2, &req).0.is_some());
+        m.m.on_command(40, &Command::SetMode { mode: Mode::Closed, generation: 101 });
+        let mut k = Dev::new(3);
+        k.m.provision(&creds(false), ProvisionSource::Factory, 0);
+        let adv = m.advert();
+        k.hear(50, 1, &adv);
+        let req = k.poll(SEARCH_US).unwrap();
+        let (o, note) = m.hear(SEARCH_US + 1, 3, &req);
+        assert_eq!(o, None);
+        assert!(matches!(note, Note::Pending(_)));
     }
 
     #[test]

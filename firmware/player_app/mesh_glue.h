@@ -44,6 +44,9 @@
 //                                 (the HITL's proof that members refuse what it leaves out)
 //   MESH LEAVE                    leave the mesh: erase its state (and admin key), mesh off
 //                                 (physical access: the recovery when the admin secret is lost)
+//   MESH DISCOVER [on|off]        open-mesh discovery (mesh.md §7.3a): a fixture in no mesh
+//                                 listens for an open mesh and joins it; on by default at boot
+//                                 (heap permitting); off lasts until the next boot
 //   MESH FORGE CTL <hex> | MESH FORGE EPOCH <ms>
 //                                 (dev image) what an insider could send: envelope-trust control
 //                                 (no grant) / a show epoch in our beacons; members of a mesh
@@ -190,6 +193,18 @@ extern "C" uint32_t lm_mesh_ecdh(const uint8_t *peer, uint8_t *out) {
 }
 
 namespace lm_mesh {
+
+// Discovery only (in no mesh, listening for an open mesh; ns_mesh_get 10): the mesh's
+// loopTask pass (tick, staging, pump, dispatch) runs every kListenPassUs instead of every
+// loop, it sees only action frames (link_recv), and AP beacons are shed like other junk
+// (members keep them as mesh time's reference; a listener needs none). A pass every loop
+// and the mesh's RX path on every frame evicted the render task's entry path from the
+// flash cache: ~4.5 K cycles a frame (fx_bench sweep16, #721); now ~0.9 K. An open mesh's
+// adverts repeat and a join request retries every 2 s, so a quarter second between
+// passes only delays a join by as much.
+constexpr int64_t kListenPassUs = 250 * 1000;
+volatile bool g_listen_only = false;
+int64_t g_listen_next_us = 0;
 
 // Mesh work (the tick, session crypto, joins, the app's mesh arms: grant and rotation-order
 // verifies) runs below the render task, whatever loopTask's priority is (PR-40).
@@ -371,6 +386,8 @@ bool on() {
 }
 
 void off() {
+  g_listen_only = false;
+  g_listen_next_us = 0;
   if (!g_mesh) {
     Serial.printf("[mesh] ok off (already)\n");
     return;
@@ -432,8 +449,18 @@ uint32_t (*g_stack_fn)(void) = nullptr;
 uint32_t g_stack_ret = 0;
 void stack_fn_trampoline() { g_stack_ret = g_stack_fn(); }
 
+// A listener's pass is due every kListenPassUs: true while it is not (out of line and cold,
+// so the members' hot path keeps its layout).
+__attribute__((noinline, cold)) bool listen_wait() {
+  const int64_t t = esp_timer_get_time();
+  if (t < g_listen_next_us) return true;
+  g_listen_next_us = t + kListenPassUs;
+  return false;
+}
 // One loop pass while the mesh is on. `assoc`: associated to the AP (the join is DONE).
 void service(bool assoc) {
+  g_listen_only = ns_mesh_get(g_mesh, 10) != 0;
+  if (g_listen_only && listen_wait()) return;
   BelowRender below;  // the whole pass: tick (joins, rotation orders), crypto job, persist
   // The TSF next to esp_timer (mesh time's RX-stamp mapping; a wide bracket is skipped).
   if (uint32_t mode = ns_mesh_get(g_mesh, 5)) {
@@ -538,17 +565,58 @@ extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, 
   return ns_mesh_report(g_mesh, what, idx, reinterpret_cast<uint8_t *>(out), cap, esp_timer_get_time());
 }
 
-// Whether the mesh is on (the front end keeps its P4's effect frame only while it is).
-extern "C" uint32_t lm_mesh_on_now() { return g_mesh != nullptr; }
+// Whether the mesh is on (the front end keeps its P4's effect frame only while it is): in a
+// mesh, not only listening for an open one to join (discovery, mesh.md §7.3a).
+extern "C" uint32_t lm_mesh_on_now() { return g_mesh != nullptr && !ns_mesh_get(g_mesh, 10); }
 
 namespace lm_mesh {
 
+// Discovery (open meshes, "show mode", docs/design/mesh.md §7.3a): a fixture in no mesh runs
+// its mesh only to listen for an open mesh's adverts, and joins the first it hears (as a full
+// member, persisted like a provisioned one). Only when the mesh block fits (as for a member:
+// the device runs the same mesh once it joins) and the heap keeps this much besides for the
+// player (effects, TLS); otherwise it stays off, as before. Total free, not contiguous: on a
+// C6 player the largest block is only just the mesh's (bench, 2026-12-03: 63 KB of 85 KB
+// free), and a member there runs at about 34 KB free.
+constexpr uint32_t kDiscoverHeadroom = 16 * 1024;
+// `MESH DISCOVER off`: no discovery until the next boot (or `MESH DISCOVER on`).
+bool g_discover_off = false;
+
+// A membership is persisted (this fixture is in a mesh).
+bool has_state() {
+  if (!lm_mesh_state_load) return false;
+  uint8_t probe[8];
+  const bool any = lm_mesh_state_load(probe, sizeof probe) != 0;
+  memset(probe, 0, sizeof probe);
+  return any;
+}
+
+void discover(const char *why) {
+  if (g_mesh || g_discover_off || !ns_mesh_size || !ns_mesh_set) return;
+  const uint32_t block = block_len() + kTickStack;
+  const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+  if (largest < block || free_now < block + kDiscoverHeadroom) {
+    Serial.printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu)\n", why,
+                  (unsigned long)largest, (unsigned long)free_now, (unsigned long)block,
+                  (unsigned long)(block + kDiscoverHeadroom));
+    return;
+  }
+  if (!on()) return;
+  ns_mesh_set(g_mesh, 14, 1);
+  Serial.printf("[mesh] discovery: in no mesh (%s); listening for an open mesh to join\n", why);
+}
+
 // The device key is installed (boot, or a regenerated identity): a fixture that is in a mesh
-// (its state persisted) turns the mesh back on. Nothing at all otherwise (off by default).
+// (its state persisted) turns the mesh back on; one in no mesh listens for an open mesh
+// (discovery, above).
 void boot() {
   if (g_mesh || !ns_mesh_size || !lm_mesh_state_load || !ns_mesh_state_len) return;
   uint8_t probe[8];
-  if (lm_mesh_state_load(probe, sizeof probe) == 0) return;
+  if (lm_mesh_state_load(probe, sizeof probe) == 0) {
+    discover("boot");
+    return;
+  }
   memset(probe, 0, sizeof probe);
   Serial.printf("[mesh] boot: this fixture is in a mesh; turning it on\n");
   if (on() && lm_mesh_state_load(probe, sizeof probe) == 0) off();  // its state was unusable
@@ -584,6 +652,22 @@ bool console(const char *line) {
   }
   if (!strcmp(a, "OFF")) {
     off();
+    return true;
+  }
+  if (!strncmp(a, "DISCOVER", 8)) {
+    // MESH DISCOVER [on|off]: open-mesh discovery (mesh.md §7.3a); bare: its state.
+    const char *v = a[8] == ' ' ? a + 9 : "";
+    if (!strcmp(v, "off")) {
+      g_discover_off = true;
+      if (g_mesh && ns_mesh_get(g_mesh, 10) && ns_mesh_get(g_mesh, 11) == 0) off();  // listening only
+      else if (g_mesh) ns_mesh_set(g_mesh, 14, 0);
+    } else if (!strcmp(v, "on")) {
+      g_discover_off = false;
+      if (g_mesh) ns_mesh_set(g_mesh, 14, 1);
+      else if (!has_state()) discover("console");
+    }
+    Serial.printf("[mesh] discovery %s%s\n", g_discover_off ? "off" : "on",
+                  g_mesh && ns_mesh_get(g_mesh, 10) ? " (listening)" : "");
     return true;
   }
   if (!strcmp(a, "LEAVE")) {
@@ -807,6 +891,11 @@ static uint32_t link_recv(uint8_t *out, uint32_t cap) {
   for (int i = 0; i < 16; i++) {
     uint32_t n = ns_mac_recv_rxv(out, cap, v);
     if (n == 0) return 0;
+    // A listener (discovery only) hands the mesh its action frames alone (every mesh frame
+    // is one: p2p.rs FC_ACTION): the MAC is in all-frames mode, and running the mesh's RX
+    // path on every beacon and every other station's frame evicted the render task's entry
+    // path from the flash cache (lm_mesh::g_listen_only). Members keep the AP's beacons.
+    if (lm_mesh::g_listen_only && n > 0 && out[0] != 0xd0) return rx_stamped(n, v);
     if (ns_mesh_rx(g_mesh, out, n, 1, esp_timer_get_time()) == 0) return rx_stamped(n, v);  // the STA path's
   }
   return 0;

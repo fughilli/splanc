@@ -2568,7 +2568,8 @@ static void coex_timer_cb(void *) {
   // loopTask is stalled moves the kept frames pinning the head into a side queue served first.
   if (g_rx_shed_ok) {
     const bool stalled = (uint32_t)esp_timer_get_time() - g_rx_service_us > kRxStallUs;
-    ns_mac_rx_shed(OUR_MAC, g_bssid, g_mesh != nullptr /* mesh: AP beacons = time ref */, stalled);
+    // A member keeps AP beacons (mesh time's reference); a listener (discovery only) doesn't.
+    ns_mac_rx_shed(OUR_MAC, g_bssid, g_mesh != nullptr && !lm_mesh::g_listen_only, stalled);
   }
   // Offline at runtime: the MAC was released to sleep (netstack_set_wifi_policy) — keep
   // it there (no force-awake), BLE has the radio.
