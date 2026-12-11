@@ -72,7 +72,7 @@ def test_too_long_fails():
 
 
 def test_dut_not_found_is_a_skip():
-    assert core.grade({"found": False}, "", 539, 2)["verdict"] == "SKIP"
+    assert core.grade({"found": False}, "", 539, 2)["verdict"] == "FAIL"  # D-648
 
 
 # Firmware with the device-measured blink (ms=): graded on it, not on host stamps.

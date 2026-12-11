@@ -56,7 +56,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
 from typing import Any
 
 import hitl_ws
@@ -392,23 +391,26 @@ class RigLink(DutLink):
             self._fwd = None
 
     def _flash(self) -> None:
+        from provision import check_flash
+
         args, res = self.args, self.res
         _log(f"[flash] {os.path.basename(args.bundle)} → {res.host}")
-        # Copy to a UNIQUE remote filename, never the fixed /tmp/<basename>. A prior flash
-        # (this reservation's, or a neighbour's under concurrent --jobs) can leave that path
-        # present and perm-locked, so scp'ing over it fails "dest open … Permission denied"
-        # and every cold recovery re-bring-up dies deterministically — the mid-sweep
-        # "board unreachable — bundle incomplete" flake. A fresh name always opens clean.
-        remote = f"/tmp/fxbench-reflash-{uuid.uuid4().hex}.tar"
-        res.scp_to([args.bundle], remote)
+        # Into the reservation's own scratch dir, never a fixed /tmp/<basename>: an
+        # earlier copy (this reservation's, or a neighbour's on a shared host) leaves
+        # that path present and read-only, so scp'ing over it failed "dest open …
+        # Permission denied" and every cold recovery re-bring-up died — the mid-sweep
+        # "board unreachable — bundle incomplete" flake. put() replaces its own copies.
+        remote = res.put(args.bundle)
         # --erase-fs boots the DUT into a clean first-provision state (empty NVS, no
         # auto-join short-circuit, no persisted effect) — the reliably-provisionable
         # path, and the one that breaks a crash-looping persisted effect on recover.
-        res.ssh(
-            f"hitl-flash {remote} --erase-fs "
-            f"--monitor --monitor-seconds {args.monitor_seconds:g}",
-            capture=True,
-            timeout=args.monitor_seconds + 120,
+        check_flash(
+            res.ssh(
+                f"hitl-flash {remote} --erase-fs "
+                f"--monitor --monitor-seconds {args.monitor_seconds:g}",
+                capture=True,
+                timeout=args.monitor_seconds + 120,
+            )
         )
 
     def bring_up(self, flash: bool) -> bool:

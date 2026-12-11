@@ -35,6 +35,7 @@ import {
   type MappingBundle,
 } from "../net/proto";
 import { deriveLedTopology, type FxSymbol } from "./preview";
+import { fxbHeaderLen } from "../net/fxbTextures";
 
 // -- the link -----------------------------------------------------------------
 
@@ -48,7 +49,9 @@ export interface FxDebugLink {
 /** Bytes per FX_LED_V1 record / FX_FRAME_V1 context (ledmapper_fx_vm::dbg). */
 export const LED_CTX_BYTES = 44;
 export const FRAME_CTX_BYTES = 124;
-/** VM sizes (firmware/fx_vm MAX_STATE / MAX_UNIFORM_SLOTS / MAX_LOCALS). */
+/** VM sizes on a C6 (firmware/fx_vm MAX_STATE / MAX_UNIFORM_SLOTS / MAX_LOCALS);
+ * an fx_wide build (P4, host, preview) has 512 state / uniform slots, and its
+ * snapshot sections are sized by those (FxDeckDebug.state_slots / uniform_slots). */
 export const MAX_STATE = 128;
 export const MAX_UNIFORM_SLOTS = 128;
 export const MAX_LOCALS = 128;
@@ -254,14 +257,16 @@ export function parseFxbLayout(fxb: Uint8Array): FxbLayout | null {
   const mlen = dv.getUint16(8, true);
   const nConsts = dv.getUint16(10, true);
   const codeLen = dv.getUint16(12, true);
+  const hdr = fxbHeaderLen(fxb);
+  if (fxb.length < hdr) return null;
   let manifest: FxbLayout["manifest"] = [];
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(fxb.subarray(18, 18 + mlen))) as unknown;
+    const parsed = JSON.parse(new TextDecoder().decode(fxb.subarray(hdr, hdr + mlen))) as unknown;
     if (Array.isArray(parsed)) manifest = parsed as FxbLayout["manifest"];
   } catch {
     manifest = [];
   }
-  let o = 18 + mlen + nConsts * 4 + codeLen;
+  let o = hdr + mlen + nConsts * 4 + codeLen;
   const buffers: FxbBuffer[] = [];
   if (flags & 0x01 && o < fxb.length) {
     const nb = fxb[o]!;
@@ -270,7 +275,10 @@ export function parseFxbLayout(fxb: Uint8Array): FxbLayout | null {
       buffers.push({ kind: fxb[o]!, elem: fxb[o + 1]!, comp: fxb[o + 2]!, w: dv.getUint16(o + 3, true), h: dv.getUint16(o + 5, true) });
     }
   }
-  return { version: fxb[4]!, flags, nState: fxb[6]!, nUniformSlots: fxb[7]!, manifest, buffers };
+  const wide = hdr > 18;
+  const nState = wide ? dv.getUint16(18, true) : fxb[6]!;
+  const nUniformSlots = wide ? dv.getUint16(20, true) : fxb[7]!;
+  return { version: fxb[4]!, flags, nState, nUniformSlots, manifest, buffers };
 }
 
 const COMP_BYTES = [4, 2, 1, 2, 1, 2, 1, 4];

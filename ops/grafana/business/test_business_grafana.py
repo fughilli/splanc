@@ -99,7 +99,9 @@ class Alerts(unittest.TestCase):
             for x in r["data"]:
                 if x["datasourceUid"] == "grafanacloud-logs":
                     self.assertNotIn("$env", x["model"]["expr"])
-                    self.assertIn('env=~"production|sandbox"', x["model"]["expr"])
+                    self.assertIn(
+                        'env=~"production"', x["model"]["expr"]
+                    )  # live alerts: production only
             self.assertIn(r["labels"]["severity"], ("page", "warn"))
             self.assertNotIn("notification_settings", r)  # the default policy routes them
 

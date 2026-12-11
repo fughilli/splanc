@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <esp_cpu.h>
+#include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <usb/usb_host.h>
 
@@ -173,12 +174,21 @@ void tracker_usb_start(QueueHandle_t reports, int prio) {
 }
 
 // The feature exchanges since the device was opened (usb_tracker.h). The tracker's
-// handshake reads its config in ~60 B pieces: a few hundred at most.
-static TrackerFeature g_feats[384];
+// handshake reads its config in ~60 B pieces: a few hundred at most. 33 KB of a debug
+// record, so in PSRAM: as a static it sat in internal RAM, and once the effect VM grew
+// (512 slots) the USB host had no internal DMA memory left for the tracker's IMU
+// endpoint (EP Alloc ESP_ERR_NO_MEM, IMU 0/s).
+constexpr size_t kMaxFeats = 384;
+static TrackerFeature* g_feats = nullptr;
 static size_t g_nfeats = 0;
 
 static void keep_feature(bool set, int rtn, const uint8_t* data, size_t len) {
-  if (g_nfeats >= sizeof g_feats / sizeof g_feats[0]) return;
+  if (g_feats == nullptr) {
+    g_feats = static_cast<TrackerFeature*>(
+        heap_caps_calloc(kMaxFeats, sizeof(TrackerFeature), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (g_feats == nullptr) return;
+  }
+  if (g_nfeats >= kMaxFeats) return;
   TrackerFeature& f = g_feats[g_nfeats];
   f.us = esp_timer_get_time();
   f.rtn = static_cast<int16_t>(rtn);
@@ -189,7 +199,7 @@ static void keep_feature(bool set, int rtn, const uint8_t* data, size_t len) {
 }
 
 size_t tracker_feature_count() { return g_nfeats; }
-const TrackerFeature* tracker_feature(size_t i) { return i < g_nfeats ? &g_feats[i] : nullptr; }
+const TrackerFeature* tracker_feature(size_t i) { return g_feats != nullptr && i < g_nfeats ? &g_feats[i] : nullptr; }
 
 bool tracker_usb_open(uint16_t* vid, uint16_t* pid) {
   if (g_dev != nullptr || g_new_addr == 0 || g_client == nullptr) return false;

@@ -365,6 +365,15 @@ export const BUCKETED_OPCODES: Record<string, string> = {
   PushConsts: "R8 fusion: a run of 2-4 PushConst; priced as n PushConst, one dispatch",
   LoadCtxLanes: "R8 fusion: LoadCtx + component Swizzle; priced as both, one dispatch",
   MulAdd: "R8 fusion: Mul n + Add n; priced as both, one dispatch",
+  // Wide slots (.fxb format 3, slots past 255 on fx_wide players): the narrow
+  // op with a u16 operand, priced as that op (costModel.ts fusedFeatures).
+  LoadUniformW: "wide-slot LoadUniform (u16 slot); priced as LoadUniform",
+  LoadStateW: "wide-slot LoadState (u16 slot); priced as LoadState",
+  StoreStateW: "wide-slot StoreState (u16 slot); priced as StoreState",
+  LoadStateIdxW: "wide-slot LoadStateIdx (u16 base); priced as LoadStateIdx",
+  StoreStateIdxW: "wide-slot StoreStateIdx (u16 base); priced as StoreStateIdx",
+  PhaseStep: "phase_step() (D-678): once per frame in update(); priced as 2 LoadState + MulI + AddI + 2 StoreState",
+  PhaseSync: "phase_sync() (D-684): once per frame in update(); priced like PhaseStep",
   Scale: "vec x scalar: the R8 optimizer rewrites Swizzle-broadcast + Mul to Scale; priced by its key/fallback",
 };
 

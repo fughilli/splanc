@@ -34,7 +34,7 @@ build, so this never touches the release key. Every phase's serial log is saved
     bazel run //pi/hitl/harness:ota_gate -- --server http://hitl-rig-2:8087 \\
         --device c6-003f08 --log-dir /tmp/ota-logs [--phases migrate,upgrade]
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -320,9 +320,7 @@ def run(args) -> int:
         if not creds:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
-        res.ssh("mkdir -p /tmp/ota")
-        res.scp_to([args.legacy, phase1, phase2], "/tmp/ota/")
-        legacy_r = f"/tmp/ota/{os.path.basename(args.legacy)}"
+        legacy_r, phase1_r, phase2_r = res.scp_to([args.legacy, phase1, phase2])
 
         # -- 1. migrate ------------------------------------------------------------
         _log("[migrate] legacy bundle, clean (--erase-fs)")
@@ -337,11 +335,11 @@ def run(args) -> int:
         _log(
             "[migrate] USB phase 1: table + erased otadata + loader (nothing at/after the app slot)"
         )
-        p1 = flash("/tmp/ota/ota-phase1.tar", False, args.migrate_seconds, "migrate_phase1")
+        p1 = flash(phase1_r, False, args.migrate_seconds, "migrate_phase1")
         m = _MIGRATE_RE.search(p1)
         _log(f"[migrate] loader: {m.group(0) if m else 'NO migrate line'}")
         _log("[migrate] USB phase 2: the app")
-        p2 = flash("/tmp/ota/ota-phase2.tar", False, args.boot_seconds, "migrate_phase2")
+        p2 = flash(phase2_r, False, args.boot_seconds, "migrate_phase2")
         ip2 = last_lease(p2) or ip
         after: dict[str, Any] = {"leased": last_lease(p2) is not None, "ip": ip2}
         after["migrated_files"] = int(m.group(2)) if m else 0
@@ -484,8 +482,10 @@ def run(args) -> int:
                 )
             )
     except HarnessError as e:
-        _log(f"infrastructure: {e}")
-        checks.append(oc.Check("infrastructure", None, str(e)))
+        # Flashing / provisioning the DUT failed (wire_provision_dut, ensure_booted): a
+        # FAIL, never a SKIP (owner rule, 2026-12-04; pi/hitl/ci/README.md).
+        _log(f"FAIL: flash or provisioning: {e}")
+        checks.append(oc.Check("setup.flash_or_provision", False, str(e)))
     except Exception as e:  # noqa: BLE001 — a DUT that drops off the network mid-gate is a FAIL
         import traceback
 
@@ -508,9 +508,9 @@ def run(args) -> int:
         + json.dumps({"report": report, "checks": [c.__dict__ for c in checks]}, default=str)
     )
     for c in checks:
-        _log(f"  {'PASS' if c.ok else ('SKIP' if c.ok is None else 'FAIL')} {c.name} {c.detail}")
+        _log(f"  {'PASS' if c.ok else ('N/A' if c.ok is None else 'FAIL')} {c.name} {c.detail}")
     _log(f"RESULT unit={res._unit} phases={','.join(args.phases)} verdict={v}")
-    return 1 if v == "FAIL" else 0
+    return 0 if v == "PASS" else 1
 
 
 def _progress(name: str):

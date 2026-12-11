@@ -66,6 +66,11 @@ let opener: MeshFixtureOpener = defaultOpener;
 export function setMeshFixtureOpener(o: MeshFixtureOpener | null): void {
   opener = o ?? defaultOpener;
 }
+/** A connection to one fixture, the way this flow opens them (the bridge's mesh flow uses
+ * it to reach a gateway). */
+export function openMeshFixture(dev: KnownDevice): Promise<{ client: MeshFlowClient; release: () => void }> {
+  return opener(dev);
+}
 
 type RowState = "waiting" | "busy" | "ok" | "err";
 interface FixtureRow {

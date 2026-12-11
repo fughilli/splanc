@@ -105,6 +105,25 @@ class AppDriver:
                     f"{json.dumps(msg.get('detail', {}))[:300]}",
                     flush=True,
                 )
+                # Decode milestones (decoded / progress) as one JSON line per sample:
+                # what HITL sweeps parse for the ids curve and the link state.
+                _d = msg.get("detail") or {}
+                if isinstance(_d, dict) and "ids" in _d:
+                    print(
+                        "[probe] "
+                        + json.dumps(
+                            {
+                                "ids": _d.get("ids"),
+                                "tracks": _d.get("tracks"),
+                                "obs": _d.get("observations"),
+                                "elapsedMs": (_d.get("perf") or {}).get("elapsedMs"),
+                                "decoder": _d.get("decoder"),
+                                "link": _d.get("link"),
+                                "milestone": msg.get("name"),
+                            }
+                        ),
+                        flush=True,
+                    )
             self._events.put_nowait(msg)
 
     async def wait_ready(self, timeout: float = 60.0) -> None:
