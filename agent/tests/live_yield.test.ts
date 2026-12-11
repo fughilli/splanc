@@ -60,6 +60,7 @@ async function setup(muxOpts: { lockKeepaliveMs?: number } = {}): Promise<{ hub:
   const b = new FakePlayer({ name: "Kish", mac: "8C:FD:49:10:3A:02", identity: 2 });
   for (const p of [a, b]) {
     p.bundle = yFixture();
+    p.pingDelayMs = 40; // a C6 over Wi-Fi: a heartbeat ping is often in flight when the hub releases
     await p.start();
     cleanup.push(() => p.stop().catch(() => undefined));
   }
