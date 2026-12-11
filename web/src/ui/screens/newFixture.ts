@@ -20,6 +20,7 @@
  */
 
 import { Button, toast } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import { deviceStore } from "../../store/deviceStore";
@@ -139,6 +140,7 @@ export function NewFixtureScreen(router: Router): Screen {
     input.placeholder = "e.g. Desk lamp";
     input.maxLength = 32;
     input.autocomplete = "off";
+    input.enterKeyHint = "next";
     const label = document.createElement("label");
     label.htmlFor = "nf-name";
     label.textContent = "Fixture name";
@@ -176,7 +178,9 @@ export function NewFixtureScreen(router: Router): Screen {
       [go, skip()],
     );
     input.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter") go.click();
+      if (ev.key !== "Enter" || isImeComposing(ev)) return;
+      ev.preventDefault();
+      go.click();
     });
   }
 

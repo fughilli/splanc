@@ -18,6 +18,7 @@
  */
 
 import { Sheet } from "./index";
+import { isImeComposing } from "./keyboard";
 
 export type VectorMode = "vector" | "direction";
 
@@ -353,7 +354,7 @@ export function VectorPicker(opts: VectorPickerOpts): VectorPickerHandle {
     };
     inp.addEventListener("change", commit);
     inp.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !isImeComposing(e)) {
         e.preventDefault();
         commit();
         inp.blur();

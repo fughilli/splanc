@@ -490,43 +490,110 @@ a {
   opacity: 0.5;
 }
 
+/* Fixed surfaces measure their bottom inset from their own containing block. */
+html[data-ime]:not([data-ime-resized]) {
+  --ime-bottom: calc(100% - var(--ime-top) - var(--ime-height));
+}
+
 /* --- bottom sheet (§2.6) --------------------------------------------- */
+html:has(.k-sheet-layer),
+body:has(.k-sheet-layer) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.k-sheet-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 300;
+}
+.k-sheet-layer:has(~ .k-sheet-layer:not(.k-sheet-layer--closing)) {
+  visibility: hidden;
+}
+html:not([data-ime-resized]) :is(.k-sheet-layer, [data-keyboard-surface])[data-ime-owner] {
+  top: var(--ime-top);
+  /* The fixed containing block can be taller than the document's client
+     height on iOS. Place the sheet at the measured visual viewport edge. */
+  bottom: var(--ime-bottom);
+}
+/* Apply a growing keyboard inset immediately to keep controls above it.
+   Once the keyboard clears, the sheet can ease into the space it released. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-ime]) .k-sheet-layer:not(.k-sheet-layer--closing) {
+    transition: bottom 160ms ease-out;
+  }
+}
 .k-sheet-scrim {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.5);
   opacity: 0;
   transition: opacity var(--motion-sheet) var(--ease);
-  z-index: 300;
+  pointer-events: auto;
+  touch-action: none;
 }
-.k-sheet-scrim.k-sheet--in {
+.k-sheet-scrim.k-sheet--in,
+.k-sheet-layer:not(.k-sheet-layer--closing) ~ .k-sheet-layer--closing > .k-sheet-scrim {
   opacity: 1;
 }
 .k-sheet {
-  position: fixed;
+  position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  max-height: 85vh;
+  max-height: min(85vh, calc(100% - max(8px, env(safe-area-inset-top, 0px))));
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border-top-left-radius: var(--r-card);
   border-top-right-radius: var(--r-card);
   border-top: 1px solid var(--border);
-  padding: var(--sp-4);
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
+  padding: 0 var(--sp-4) calc(env(safe-area-inset-bottom, 0px) + var(--sp-4));
   transform: translateY(100%);
   transition: transform var(--motion-sheet) var(--ease);
-  z-index: 301;
+  pointer-events: auto;
+}
+.k-sheet:focus {
+  outline: none;
 }
 .k-sheet.k-sheet--in {
   transform: none;
 }
+.k-sheet-layer--closing > .k-sheet {
+  pointer-events: none;
+}
+.k-sheet-layer[data-ime-owner] > .k-sheet {
+  padding-bottom: var(--sp-4);
+}
+.k-sheet-layer[data-ime-owner] .k-sheet--compact .k-sheet-head {
+  position: static;
+}
+.k-sheet-layer[data-ime-owner] .k-sheet--pin-action .k-sheet-primary-action {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  box-shadow: 0 0 0 var(--sp-2) var(--surface);
+}
+@media (width < 720px) {
+  /* Continue the panel behind translucent keyboard accessory controls. */
+  html:not([data-ime-resized]) .k-sheet-layer[data-ime-owner]:not(.k-sheet-layer--closing)::after {
+    content: "";
+    position: fixed;
+    inset: calc(var(--ime-top) + var(--ime-height)) 0 0;
+    background: var(--surface);
+  }
+}
 .k-sheet-head {
+  position: sticky;
+  z-index: 1;
+  top: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--sp-3);
+  gap: var(--sp-2);
+  margin-inline: calc(-1 * var(--sp-4));
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+  background: var(--surface);
 }
 .k-sheet-head h2 {
   margin: 0;
