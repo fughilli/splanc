@@ -20,6 +20,10 @@ import { keyHash } from "../net/meshKeys";
 import { provisionFixture } from "../net/meshAdmin";
 import type { MeshAdminOp, MeshAdminResultInfo, MeshResultInfo, MeshStateInfo } from "../net/mesh";
 import { setMeshFixtureOpener, type MeshFlowClient } from "../ui/screens/meshFlow";
+import { setBridgeMeshOpener } from "../ui/screens/bridgeMeshFlow";
+import { BRIDGE_FIRMWARE } from "../net/mesh";
+import { toHex } from "../net/meshKeys";
+import type { BridgeMeshStatus } from "../net/bridgeMeshJoin";
 
 interface SimFixture {
   name: string;
@@ -35,6 +39,10 @@ interface SimFixture {
   memberSince: number;
   session: number;
   blocked: boolean;
+  /** A Splanc bridge (BRIDGE_FIRMWARE); fixtures leave it out. */
+  firmware?: number;
+  /** Not heard by the gateway before this (ms; a join takes a moment to go out). */
+  heardFrom?: number;
 }
 
 const FIXTURES: [string, string, number, number, [number, number, number]][] = [
@@ -81,9 +89,13 @@ function stateOf(f: SimFixture): MeshStateInfo {
     meshS: Math.floor(Date.now() / 1000),
     sync: member ? syncOf(f) : 0,
     timeErrUs: 38,
-    members: member ? peers.map((o) => ({ node: o.node, rssi: o.rssi, seenMsAgo: 400, fps: 80, sync: syncOf(o), timeErrUs: 41 })) : [],
+    members: member
+      ? peers.map((o) => ({ node: o.node, rssi: o.rssi, seenMsAgo: 400, ...(o.firmware ? { firmware: o.firmware } : { fps: 80 }), sync: syncOf(o), timeErrUs: 41 }))
+      : [],
     pending: member && f.session
-      ? sims.filter((o) => o.on && o.phase === 2 && o.meshId === f.meshId).map((o) => ({ node: o.node, keyHash: o.keyHash, heardBy: f.node }))
+      ? sims
+          .filter((o) => o.on && o.phase === 2 && o.meshId === f.meshId && Date.now() >= (o.heardFrom ?? 0))
+          .map((o) => ({ node: o.node, keyHash: o.keyHash, heardBy: f.node, ...(o.firmware ? { firmware: o.firmware } : {}) }))
       : [],
   };
 }
@@ -104,7 +116,7 @@ function topologyOf(f: SimFixture): MeshStateInfo {
     neighbours: nbs(f),
     members: (s.members ?? []).map((m) => {
       const o = inMesh.find((x) => x.node === m.node)!;
-      return { ...m, hops: 1, pose: pose(o), poseState: "MESH_POSE_SET", neighbours: nbs(o), topologyMsAgo: 2100, firmware: 0x5e1f, uptimeS: 7260, heapFree: 61_000, heapMin: 38_000, brightness: 255 };
+      return { ...m, hops: 1, pose: pose(o), poseState: "MESH_POSE_SET", neighbours: nbs(o), topologyMsAgo: 2100, firmware: o.firmware ?? 0x5e1f, uptimeS: 7260, heapFree: 61_000, heapMin: 38_000, brightness: 255 };
     }),
   };
 }
@@ -176,7 +188,7 @@ function simClient(f: SimFixture): MeshFlowClient {
  * already in a mesh this app created ("Home mesh"), and Stair Rail is asking to join it.
  * `meshall`: those three only (no joiner), with "Control the whole mesh" on: effect changes
  * report every member's answer. Both answer the mesh map's topology read. */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean }): Promise<void> {
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
@@ -234,8 +246,8 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean }): Prom
 
   if (!opts.admin) return;
   const rec = await meshStore.create("Home mesh");
-  // With whole-mesh control on (`meshall`), nobody is waiting to join.
-  for (let i = 0; i < (opts.all ? 3 : 4); i++) {
+  // With whole-mesh control on (`meshall`) or a bridge to add, nobody is waiting to join.
+  for (let i = 0; i < (opts.all || opts.bridge ? 3 : 4); i++) {
     const f = sims[i]!;
     const conn = i === 0 ? (client as unknown as MeshFlowClient) : simClient(f);
     // Stair Rail gets only the admin key: it asks to join and the gateway lists it.
@@ -249,6 +261,64 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean }): Prom
     f.memberSince -= 5000;
   }
   if (opts.all) client.setMeshAll(true);
+  if (opts.bridge) await setupBridge(opts.bridge);
   // The app's view of the connection's mesh (the device card, the effect sheet's status).
   await client.getMesh();
+}
+
+/** `meshjoinbridge[-noradio|-deaf]`: a paired Splanc bridge in no mesh, answering the live
+ * `mesh` query the way agent/src/bridge/live.ts does (join by approval: it waits in the
+ * gateway's pending list until admitted; `deaf`: no fixture ever hears it). */
+async function setupBridge(variant: "ok" | "noradio" | "deaf"): Promise<void> {
+  const b = await makeSim("Splanc bridge", 0x6b10, -49, [1.2, 0.4, -1.4]);
+  b.firmware = BRIDGE_FIRMWARE;
+  if (variant !== "deaf") sims.push(b);
+  const delegateKey = new Uint8Array(65);
+  delegateKey[0] = 4;
+  for (let i = 1; i < 65; i++) delegateKey[i] = (i * 29 + 7) & 0xff;
+  let delegated = false;
+  let joinedAt = 0;
+  const status = (): BridgeMeshStatus => {
+    if (variant === "noradio") return { available: false, text: "Mesh: not running on this bridge" };
+    // The join goes out a moment after the request (pimesh searches, then asks).
+    const phase = !joinedAt ? "off" : b.phase === 3 ? "member" : Date.now() < (b.heardFrom ?? 0) ? "searching" : "joining";
+    const n = phase === "member" ? sims.filter((o) => o !== b && o.on && o.phase === 3).length : 0;
+    return {
+      available: true,
+      node: b.node,
+      phase,
+      mesh_id: b.meshId,
+      channel_ok: true,
+      channel: 6,
+      neighbours: n,
+      delegated,
+      text: phase === "off" ? "Mesh: not joined (add the bridge from the app)" : phase === "member" ? `Mesh: member, ${n} radio neighbours` : "Mesh: waiting for approval in the app",
+      key_hash: toHex(b.keyHash),
+      device_key: toHex(b.deviceKey),
+      delegate_key: toHex(delegateKey),
+    };
+  };
+  setBridgeMeshOpener(async () => {
+    await sleep(500);
+    return {
+      name: "your bridge",
+      release: () => undefined,
+      link: {
+        mesh: async (action, args = {}) => {
+          await sleep(300);
+          if (action === "join") {
+            if (variant === "noradio") throw new Error("this bridge has no mesh radio (pimesh is not running here)");
+            b.meshId = Number(args["mesh_id"]) >>> 0;
+            b.phase = 2;
+            b.on = true;
+            joinedAt = Date.now();
+            b.heardFrom = joinedAt + 1200;
+          } else if (action === "delegate") {
+            delegated = true;
+          }
+          return status();
+        },
+      },
+    };
+  });
 }

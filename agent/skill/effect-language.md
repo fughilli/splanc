@@ -60,22 +60,128 @@ vec3 shade(Led led) {
 - `dt` is seconds since the last frame (the device measures it; the preview
   steps it). `fract(phase + dt * rate)` wraps a periodic phase so it never loses
   float precision; use `phase * 6.2832` for float `sin`/`cos` (radians).
-- Scrolling NOISE or any non-periodic offset: integrate without wrapping,
-  `drift = drift + dt * speed;` (see `examples/noise_field.fx`).
-- Epochs (`floor`/`hash` of a moving phase): wrap by hand and count the wraps,
-  `ph = ph + dt * rate; if (ph >= 1.0) { ph = ph - 1.0; epoch = epoch + 1.0; }`.
-- Fixed point: `state fixed ph;` with `ph = fract(ph + fixed(dt) * fixed(speed));`,
-  then `sin(fixed16(ph))` is the integer LUT in TURNS (no `* 6.2832`).
-- `time` alone is fine when nothing scales it: `fract(led.s - time)`,
-  `sin(time * 0.7)` — a literal rate can't jump. So is `time` plus a uniform
-  offset. Only rate × time is the bug.
-- Several fixtures that must stay in lockstep (`align_time`) share `time`, not
-  integrated phases; there, prefer a fixed rate on `time` over a rate knob.
+- Scrolling NOISE or any non-periodic offset: integrate it wrapped to the
+  noise's period, `ox = mod(ox + dt * speed, 8.0);` for an 8-cell lattice (see
+  `examples/noise_field.fx`) — never a bare `drift = drift + dt * speed;` (see
+  [Run indefinitely](#run-indefinitely-keep-every-state-bounded)).
+- Epochs (`floor`/`hash` of a moving phase, a count of whole cycles): carry the
+  whole cycles out of the phase into a BOUNDED value, or fold them into a
+  bounded offset (`hueOff = fract(hueOff + n * hueShift);`):
+
+  ```glsl
+  float s = ph + dt * rate;
+  float n = floor(s);
+  ph = s - n;
+  epoch = mod(epoch + n, 1024.0);   // hash(epoch) still changes every cycle
+  ```
+
+- **Exact phases: `phase_step(ph, speed);`** — a statement in `update()` that
+  advances a scalar `state float` / `state fixed` phase by `dt * speed` turns and
+  wraps it to 0..1 with NO rounding: the speed is rounded once (to 1/65536
+  turn/s), then the phase is kept to 32 bits in integer maths. It never drifts,
+  however long the effect runs (it is bounded by construction), and on fixtures
+  kept in step by `align_time` (where `dt` is the shared clock's exact step)
+  every fixture that started the effect together holds the same phase at the
+  same moment, at any frame rate. `ph` stays a normal state: read it in
+  `shade()`, reset or seed it yourself. Prefer it for every rate knob on players
+  that run effect format 4 (`protocol.fxb_format` ≥ 4; older firmware refuses
+  the effect with `fxb_too_new` — use `ph = fract(ph + dt * speed);` there).
+
+  ```glsl
+  uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second
+  state float ph;
+  void update() { phase_step(ph, speed); }
+  vec3 shade(Led led) { return hsv2rgb(fract(led.s - ph), 0.9, 1.0); }
+  ```
+
+- Fixed point: `state fixed ph;` with `phase_step(ph, speed);`, then
+  `sin(fixed16(ph))` is the integer LUT in TURNS (no `* 6.2832`). Don't
+  hand-write `ph = fract(ph + fixed(dt) * fixed(speed));`: it truncates every
+  frame, and because `dt` takes only a few values the error never averages out
+  (turns per day, different at each frame rate).
+- A literal rate on `time` (`fract(led.s - time)`, `sin(time * 0.7)`) can't jump
+  when a knob moves, but `time` itself loses precision after days (below), so an
+  effect meant to run for days takes even constant-rate motion from a state
+  phase: `phase_step(ph, 0.7 * 0.159155);` then `sin(ph * 6.2832)`.
+- Fixtures kept in step by `align_time` follow the same rule: no raw `time`.
+  Use `phase_sync(ph, speed);` (format 5): `phase_step` that also lands a
+  fixture joining mid-show exactly in step. See
+  [Fixtures in step](#fixtures-in-step-align_time).
 
 `compile_effect` reports this pattern as a `warning:` with the line (`kind:
 "correctness"`); treat it like an error. Perf warnings (`kind: "perf"`, msg
 `warning: perf: …`) mean the effect runs, but slower than it should — fix those
 too (see Performance below).
+
+## Run indefinitely: keep every state bounded
+
+An effect must run for days or months without changing character. Every `state`
+value `update()` advances must therefore stay BOUNDED: never `x = x + dt * rate;`
+on its own. A float accumulator grows until the per-frame step is below half its
+precision and is lost: at 20 fps and a rate of 0.15/s the step (~0.0075) vanishes
+once the value passes 2^17 ≈ 131k, i.e. after ~10 days, and a single frame with
+a huge `dt` (a clock glitch) gets there at once. The effect freezes. A `fixed`
+(Q16.16) accumulator instead wraps at 32768: a visible jump after hours. Raw
+`time` (f32 seconds) degrades the same way: its resolution is 1/32 s after ~3
+days (judder) and 1/8 s or worse after ~12.
+
+```glsl
+bp = fract(bp + pulse * dt);           // a phase used through sin/cos/fract: fract is invisible
+ga = fract(ga + gimbal * dt);          // sin(ga * 6.2832): same look, bounded
+ox = mod(ox + dt * speed, 8.0);        // a noise offset: wrap to the lattice period
+float s = scroll + speed * dt / sp;    // the whole part of scroll picks a hue:
+float n = floor(s);
+scroll = s - n;                        //   keep the fraction...
+hueOff = fract(hueOff - n * hueShift); //   ...and fold the dropped whole cycles into a bounded offset
+```
+
+Also bounded: a value reset by its own `if` (`if (front > 1.0) { front = 0.0; }`),
+`clamp`/`min`/`max`, and decays (`mix(x, target, k)`, `x * 0.9 + e`).
+`compile_effect` warns (`kind: "correctness"`) on a `state` that `update()` only
+ever grows (`x = x + …` with no wrap or reset anywhere); fix it like an error.
+
+## Fixtures in step (`align_time`)
+
+Fixtures that must animate as one (a chase across several lamps) share a time
+base: `time` counts from the room's shared epoch, and `dt` is the exact step of
+that shared clock (a whole number of 2^-16 s ticks). Raw `time` would stay in
+step but judders after days like anywhere else, so it is not the answer here
+either. Use a state phase, advanced exactly:
+
+```glsl
+uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second
+state float ph;
+void update() { phase_sync(ph, speed); }
+vec3 shade(Led led) { return hsv2rgb(fract(led.s - ph), 0.9, 1.0); }
+```
+
+`phase_sync(ph, speed);` adds `dt * speed` with no rounding (exact for any
+speed), and whenever the clock did not simply run on since the last frame (the
+effect's first frame, a fixture that rebooted and just got the room's time base,
+an `align_time` re-align) it sets `ph` to `speed × shared elapsed time` in exact
+integer maths. So every fixture running it holds the same phase bit for bit,
+whatever its frame rate, and a fixture that joins mid-show (a reboot, a late
+power-on, an effect that arrived later) lands exactly in step, an hour or a
+month in. It needs effect format 5 (`protocol.fxb_format` ≥ 5). Limits: the
+seed knows only the speed NOW, so after a knob moved mid-show a late joiner
+lands where a fixture that always ran at the new speed would be (on a mesh,
+`shared state float ph;` hands it the gateway's actual phase instead); and a
+value you write into `ph` yourself (a reset) is overwritten at the next re-seed.
+
+`phase_step(ph, speed);` (format 4) is the same integrator without the re-seed:
+fixtures agree only if they start it on the same frame (switch them together
+with `set_effect` or `crossfade_to`, which switch several players on one frame,
+or redeploy to the group after one restarts; a `deploy_effect` activates on
+arrival, so phases start apart by the arrival skew). Prefer it for a phase you
+reset or seed yourself.
+
+For a `fixed` phase use them too (`state fixed ph;`): a hand-written
+`ph = fract(ph + fixed(dt) * fixed(speed));` rounds every frame, and since `dt`
+takes only a few values the error never averages out, so fixtures at different
+frame rates drift apart quickly. On firmware older than effect format 4, a
+rate rounded to 1/128 turn/s, `ph = fract(ph + dt * floor(speed * 128.0) / 128.0);`,
+is exact on the shared `dt` (under 2 turns/s) but lands in step only if started
+together.
 
 ## Types
 
@@ -122,7 +228,8 @@ a `dot` per LED (`examples/plane_slice_pose.fx`).
   Starts at zero, or at an initial value: `state float level = 0.5;` (scalar /
   vector / matrix). The initial value must be a compile-time constant (literals,
   maths over them, `vec3(...)`); a uniform, `time` or another state there is an
-  error: set those in `init()`.
+  error: set those in `init()`. Keep every state `update()` advances bounded
+  (`fract`, `mod`, a reset): see [Run indefinitely](#run-indefinitely-keep-every-state-bounded).
 - `void init() { ... }` — optional; runs once before the first `update()` after
   the effect loads (after the initial values). Seed arrays / structs here
   instead of a hand-rolled `state bool inited;` flag.

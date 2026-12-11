@@ -268,7 +268,7 @@ def run(args: argparse.Namespace) -> int:
                 )
             with open(os.path.join(args.out, f"flash-{d.label}.log"), "w") as f:
                 f.write(boot[d.label])
-            d.res.scp_to(shipped, "/tmp/")
+            d.res.scp_to(shipped)
             _start_bridge(d, args.bridge_seconds)
 
         # ---- onto the AP, then a map + an effect on every DUT ---------------------------

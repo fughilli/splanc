@@ -22,7 +22,7 @@ Reservation's always-on serial capture is saved and its tail printed on failure.
 
     bazel run //pi/hitl/harness:no_reboot_no_park -- --server http://hitl-rig-1:8087
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -162,9 +162,7 @@ def run(args) -> int:
         if not creds:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
-        res.ssh("mkdir -p /tmp/nrnp")
-        res.scp_to([args.bundle], "/tmp/nrnp/")
-        remote = f"/tmp/nrnp/{os.path.basename(args.bundle)}"
+        remote = res.put(args.bundle)
         _log("[1/4] flash --erase-fs + wired PROV onto the rig AP")
         proc = res.ssh_serialized(
             f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds 10",
@@ -250,7 +248,7 @@ def run(args) -> int:
     _log(core.result_line(res._unit or "?", g, slow, nonet))
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

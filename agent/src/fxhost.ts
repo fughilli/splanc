@@ -17,6 +17,7 @@ import {
   installFxModules,
   type FxCompiled,
   type FxSymbol,
+  type FxLimits,
 } from "../../web/src/fx/preview";
 import type { ReplayVm } from "../../web/src/fx/fxDebug";
 import { parseFxbTextures, type FxbTexture } from "../../web/src/net/fxbTextures";
@@ -120,8 +121,8 @@ export interface CompileOutcome {
 }
 
 /** Compile effect source with the host compiler matching this bundle's firmware. */
-export async function compile(source: string, tc?: Toolchain): Promise<CompileOutcome> {
-  const r: FxCompiled = await withToolchain(tc, () => compileScript(source));
+export async function compile(source: string, tc?: Toolchain, limits?: FxLimits): Promise<CompileOutcome> {
+  const r: FxCompiled = await withToolchain(tc, () => compileScript(source, limits ? { limits } : {}));
   return {
     ok: r.ok,
     diagnostics: r.ok ? r.diagnostics : [...r.diagnostics, ...(await newerFeatureHint(source, tc))],

@@ -59,6 +59,8 @@ export interface PlayerRecord {
   /** The TOFU decision on its certificate (trust.ts), once a connection showed one.
    * A "changed"/"mismatch" verdict makes the hub refuse the player. */
   trust?: TrustVerdict;
+  /** When it last refused a connection (Date.now()): busy with another client. */
+  busyAt?: number;
 }
 
 /** What a probe learned about the player at a host. */
@@ -78,7 +80,9 @@ export interface RegistryDeps {
   identify?: (host: string, pin?: string) => Promise<Identity>;
   /** Hosts to sweep instead of the local /24s (tests). */
   sweepHosts?: () => string[];
-  probePort?: (host: string, port: number, ms: number) => Promise<boolean>;
+  /** TCP check of host:port: true = it accepted, "refused" = it answered with a reset
+   * (a Splanc player does that only while busy with another client), false = nothing. */
+  probePort?: (host: string, port: number, ms: number) => Promise<boolean | "refused">;
 }
 
 export interface RefreshOptions {
@@ -284,7 +288,16 @@ export class Registry {
     // For a tool, an unknown explicit host goes straight to its session (which
     // fails fast enough on a dead host); the TCP probe is for listings.
     const skipProbe = lazy && source === "host" && !rem && this.deps.identify !== undefined;
-    if (!skipProbe && !(await (this.deps.probePort ?? probePort)(h, port, REACH_MS))) {
+    const answer = skipProbe ? true : await (this.deps.probePort ?? probePort)(h, port, REACH_MS);
+    if (answer === "refused" && rem) {
+      // A known player that refused: it is there, busy with another client (its one Wi-Fi
+      // session is in use). Alive, not lost: keep it, and never go looking elsewhere.
+      const r = this.upsertIdentity(host, { id: rem[0], name: rem[1].name ?? host, ...(rem[1].fw ? { fw: rem[1].fw } : {}) }, source, rem[1], "tcp");
+      r.busyAt = Date.now();
+      progress(`${r.name}: busy with another client (${ms(t0)})`);
+      return true;
+    }
+    if (answer !== true) {
       const owner = this.owners.get(host) ?? rem?.[0];
       const elsewhere = owner ? this.players.get(owner) : undefined;
       if (elsewhere && elsewhere.host !== host && elsewhere.checked !== "unreachable") {
@@ -346,27 +359,33 @@ export class Registry {
     if (rec) rec.trust = v;
   }
 
-  /** The /24 sweep: TCP :443 first (wide, short timeout), then the manifest of
-   * each host that answered; only manifest-serving hosts count. */
   /** The /24 sweep: TCP :443 first (wide), then the manifest of each host that
-   * answered; only manifest-serving hosts count. A manifest naming a KNOWN player
-   * moves that player's record here (identity is the device id, never the host).
-   * Hosts that already answer as a player are skipped; the addresses of players
-   * that stopped answering are not (one may be back where it was). */
+   * answered; only manifest-serving hosts count. A manifest naming a known player that
+   * stopped answering moves that player's record here (identity is the device id, never
+   * the host).
+   *
+   * The sweep never touches a known player (Dec 5 show postmortem, fix 5): every host
+   * that is a known player's address (answering or not, remembered or not) is skipped.
+   * A probe's SYN alone makes a C6 hand an idle session to "the newcomer", evicting
+   * whoever was using it, and a refused probe proves nothing about who is there. Known
+   * players are confirmed by their sessions, their mDNS adverts, or {@link locate}'s
+   * check at their own last address. Nor does a sweep move a known player that still
+   * answers where it is. */
   private async sweep(skip: Map<string, Source>, signal: AbortSignal): Promise<void> {
     const t0 = performance.now();
+    const known = this.knownHosts();
     const answering = (h: string) => {
       const r = this.byHost(h);
       return r !== undefined && r.checked !== "unreachable";
     };
-    const hosts = (this.deps.sweepHosts ?? localSweepHosts)().filter((h) => !skip.has(h) && !answering(h));
+    const hosts = (this.deps.sweepHosts ?? localSweepHosts)().filter((h) => !skip.has(h) && !known.has(h) && !answering(h));
     const open: string[] = [];
     await pool(
       hosts,
       128,
       async (h) => {
         const [host, port] = splitHost(h);
-        if (await (this.deps.probePort ?? probePort)(host, port, SWEEP_PROBE_MS)) open.push(h);
+        if ((await (this.deps.probePort ?? probePort)(host, port, SWEEP_PROBE_MS)) === true) open.push(h);
       },
       signal,
     );
@@ -378,11 +397,40 @@ export class Registry {
         if (t.manifestError) progress(`sweep: ${host} serves :443 but no Splanc manifest (${t.manifestError})`);
         return;
       }
+      const mid = t.manifest.device?.id?.toUpperCase();
+      const have = mid ? this.players.get(mid) : undefined;
+      if (have && have.host !== host && have.checked !== "unreachable") {
+        // A known player answering at its own address: the sweep doesn't replace that.
+        progress(`sweep: ${host} names ${have.name}, which answers at ${have.host}; kept there`);
+        return;
+      }
       const r = this.upsert(host, t, "sweep", "manifest");
       found++;
       progress(`sweep: ${r.name} (${host})`);
     });
     progress(`LAN sweep: ${hosts.length} hosts, ${open.length} serve :443, ${found} player${found === 1 ? "" : "s"} (${ms(t0)})`);
+  }
+
+  /** Every known player's address (records keyed by device id, and remembered players). */
+  private knownHosts(): Set<string> {
+    const out = new Set<string>();
+    for (const p of this.players.values()) if (isMacId(p.id)) out.add(p.host);
+    for (const r of Object.values(this.config.players)) out.add(r.host);
+    return out;
+  }
+
+  /** The player refused a connection: it is there, busy with another client. That is a
+   * sign of life (never "unreachable"); its record stays where it is. */
+  noteBusy(id: string): void {
+    const rec = this.players.get(id);
+    if (!rec) return;
+    const t = Date.now();
+    rec.busyAt = t;
+    rec.lastSeen = t;
+    if (rec.checked === "unreachable" || rec.checked === undefined || rec.checked === "cached") {
+      rec.checked = "tcp";
+      delete rec.manifestError;
+    }
   }
 
   /** Mark a player unreachable (its session died, a dial failed), with why. */
@@ -400,15 +448,21 @@ export class Registry {
    * a manifest naming them. Found records move to the new host. Returns the ids
    * found.
    */
-  async locate(ids: string[], opts: { mdns?: boolean; mdnsMs?: number; sweep?: boolean } = {}): Promise<string[]> {
+  async locate(ids: string[], opts: { mdns?: boolean; mdnsMs?: number; sweep?: boolean; keepReach?: boolean } = {}): Promise<string[]> {
     const want = new Set(ids.map((i) => i.toUpperCase()));
-    for (const id of want) {
-      const r = this.players.get(id);
-      if (r && r.checked !== "unreachable") this.markUnreachable(id, r.manifestError ?? "not answering");
+    // Where each was: found again means found at ANOTHER address (keepReach: mDNS only,
+    // for a player that is busy at its address, so its record isn't marked unreachable).
+    const was = new Map([...want].map((id) => [id, this.players.get(id)?.host]));
+    if (!opts.keepReach) {
+      for (const id of want) {
+        const r = this.players.get(id);
+        if (r && r.checked !== "unreachable") this.markUnreachable(id, r.manifestError ?? "not answering");
+      }
     }
     const found = () => [...want].filter((id) => {
       const r = this.players.get(id);
-      return r !== undefined && r.checked !== "unreachable";
+      if (r === undefined) return false;
+      return opts.keepReach ? r.host !== was.get(id) : r.checked !== "unreachable";
     });
     if (opts.mdns !== false) {
       const ctl = new AbortController();
@@ -424,9 +478,38 @@ export class Registry {
         },
       }).catch(() => []);
     }
-    if (opts.sweep !== false && found().length < want.size) await this.sweep(new Map(), new AbortController().signal);
+    if (opts.sweep !== false && found().length < want.size) {
+      // The sweep skips known players' addresses, so check each one's own last address
+      // here: back where it was (open), or there and busy with another client (refused).
+      await this.checkLastHosts([...want].filter((id) => !found().includes(id)));
+      if (found().length < want.size) await this.sweep(new Map(), new AbortController().signal);
+    }
     this.remember();
     return found();
+  }
+
+  /** One TCP check at each lost player's last address: open -> its manifest (is it still
+   * that player?); refused -> it is there, busy with another client. */
+  private async checkLastHosts(ids: string[]): Promise<void> {
+    await Promise.all(
+      ids.map(async (id) => {
+        const r = this.players.get(id);
+        if (!r) return;
+        const [h, port] = splitHost(r.host);
+        const answer = await (this.deps.probePort ?? probePort)(h, port, REACH_MS).catch(() => false as const);
+        if (answer === "refused") {
+          this.noteBusy(id);
+          progress(`${r.name}: at ${r.host}, busy with another client`);
+          return;
+        }
+        if (answer !== true) return;
+        const t = await (this.deps.resolve ?? resolveTarget)(r.host, this.resolveOpts(r.host, SWEEP_MANIFEST_MS)).catch(() => null);
+        if (t?.manifest?.device?.id?.toUpperCase() === id) {
+          this.upsert(r.host, t, r.sources[0] ?? "remembered", "manifest");
+          progress(`${r.name}: back at ${r.host}`);
+        }
+      }),
+    );
   }
 
   private rememberedByHost(host: string): [string, RememberedPlayer] | undefined {
@@ -619,7 +702,7 @@ export class Registry {
   /** A remembered player didn't answer at its last host (a new DHCP lease?): look
    * for its mDNS advert (TXT id = its MAC) and move the record there. Returns the
    * moved record, or undefined when mDNS doesn't see it. */
-  async relocate(id: string, opts: { mdns?: boolean; mdnsMs?: number; sweep?: boolean } = {}): Promise<PlayerRecord | undefined> {
+  async relocate(id: string, opts: { mdns?: boolean; mdnsMs?: number; sweep?: boolean; keepReach?: boolean } = {}): Promise<PlayerRecord | undefined> {
     const rec = this.players.get(id);
     if (!rec) return undefined;
     const from = rec.host;
@@ -759,12 +842,12 @@ export function localSweepHosts(ifaces: NodeJS.Dict<Iface[]> = networkInterfaces
  * must be back in LISTEN before the session's SYN arrives, or that SYN is dropped
  * and costs a 1 s retransmit.
  */
-export function probePort(host: string, port: number, ms: number): Promise<boolean> {
+export function probePort(host: string, port: number, ms: number): Promise<boolean | "refused"> {
   return new Promise((resolve) => {
     const s = net.connect({ host, port });
     let up = false;
     let settled = false;
-    const done = (ok: boolean) => {
+    const done = (ok: boolean | "refused") => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -780,7 +863,9 @@ export function probePort(host: string, port: number, ms: number): Promise<boole
     });
     s.on("data", () => undefined);
     s.once("close", () => done(up));
-    s.once("error", () => done(up));
+    // A reset to the SYN: something is there and said no. On a Splanc player that means
+    // its one Wi-Fi session is busy with another client (it never closes its listener).
+    s.once("error", (e: NodeJS.ErrnoException) => done(up || (e.code === "ECONNREFUSED" ? "refused" : false)));
   });
 }
 
