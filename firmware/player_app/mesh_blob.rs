@@ -22,6 +22,14 @@
 //! (`lead_ms` ahead on the show clock), tells them, and stages its own copy for the same
 //! frame. A member that syncs with the session later gets a catch-up: the effect (from
 //! fx.pb) and a state blob of this fixture's current look (`lm_fx_scene_frames`).
+//!
+//! **Cues** ("mesh_cue", docs/design/mesh-m6.md "Cue, then switch at a given time"): a
+//! share with `hold` runs the first phase only (every target fetches the blob and answers
+//! "have"; nothing loads) and keeps the blob pinned here ([`Held`]); a share of the same
+//! frame with `apply_at` then skips the fetch and tells every target to load it at that
+//! show-clock time, the caller's, not `lead_ms` after the fetch. A share with `apply_at`
+//! and no cue before it fetches as usual and switches at the caller's time. A member that
+//! loads a scene after its time (it fetched late) answers OK with code [`LATE`].
 
 use splanc_mesh::blob::{self, id_of, sha256, BlobId, BlobStore, Hash, SceneMsg};
 use splanc_mesh::gateway::{arm, client_arm, relay_arm, ReplyMsg, Status};
@@ -58,6 +66,11 @@ pub const STATE_MAX: usize = 768;
 /// How far ahead a share's switch goes when the app gives no `lead_ms` (a staged load has
 /// to reach every member: one scene packet, ACKed unicasts).
 pub const DEFAULT_LEAD_MS: u32 = 250;
+/// A cue's blob stays pinned on the gateway this long waiting for its switch.
+pub const HELD_US: i64 = 30_000_000;
+/// A member's answer to a scene it loaded after the scene's time (`MeshMemberResult.code`
+/// with status OK): it switched on arrival, late.
+pub const LATE: u16 = 0xb011;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlotState {
@@ -312,10 +325,53 @@ pub struct Share {
     pub hash: Hash,
     pub len: usize,
     pub lead_ms: u32,
+    /// The caller's switch time on the show clock ("mesh_cue"), instead of `lead_ms`.
+    pub at: Option<u32>,
     pub timeout_us: i64,
     pub started_us: i64,
     /// The gateway switches too (false: `skip_gateway`, the app loaded it here already).
     pub local: bool,
+}
+
+/// A cue on the gateway ("mesh_cue"): the blob its targets fetched (pinned until the
+/// share that switches to it, or [`HELD_US`]).
+#[derive(Clone, Copy)]
+pub struct Held {
+    pub hash: Hash,
+    pub targets: Targets,
+    pub since_us: i64,
+}
+
+/// What a gateway does with a `mesh_send{inner: submit_effect}` ([`plan`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Plan {
+    /// `hold`: fetch everywhere, load nothing (a cue).
+    Hold,
+    /// The cued blob, to the same targets, with `apply_at`: switch at that time, no fetch.
+    ApplyHeld(u32),
+    /// Fetch, then switch at the caller's time (Some) or `lead_ms` after the fetch (None).
+    Distribute(Option<u32>),
+}
+
+/// The share `hold` / `apply_at` asks for, given the cue held here.
+pub fn plan(held: Option<(Hash, Targets)>, hash: &Hash, targets: Targets, hold: bool, apply_at: Option<u32>) -> Plan {
+    if hold {
+        return Plan::Hold;
+    }
+    match apply_at {
+        Some(at) if held.is_some_and(|(h, t)| h == *hash && t == targets) => Plan::ApplyHeld(at),
+        at => Plan::Distribute(at),
+    }
+}
+
+/// How long a share with a caller's `apply_at` may fetch: until shortly before that time
+/// (the switch scene has to reach every member first), at least 200 ms, at most `fetch_us`.
+/// `now_show_ms`: now on the show clock (None: no show clock here).
+pub fn fetch_until(fetch_us: i64, apply_at: u32, now_show_ms: Option<i64>) -> i64 {
+    match now_show_ms {
+        Some(now) => ((i64::from(apply_at) - now - 150) * 1000).clamp(200_000, fetch_us),
+        None => fetch_us,
+    }
 }
 
 /// Frames a scene dispatches (an effect and a state blob's few frames).
@@ -348,6 +404,8 @@ pub struct BlobState {
     pub dq_end: Option<DqEnd>,
     pub work: Work,
     pub share: Option<Share>,
+    /// A cue waiting for its switch ("mesh_cue").
+    pub held: Option<Held>,
     /// The op ids of shares' second phases (their results queue catch-ups for failures).
     pub share_ops: [u32; 2],
     /// The lowest free heap seen while a blob was in flight, and since when one was.
@@ -466,12 +524,14 @@ fn dq_finish(m: &mut Mesh) {
         return;
     }
     let ok = (e.status == Status::Ok) as u8;
+    // Loaded after its time (fetched late): OK, and the gateway hears it was late.
+    let code = if e.status == Status::Ok && e.late { LATE } else { e.code };
     m.log(format_args!(
         "[mesh] scene apply op={:x} staged={} late={} catch_up={} skipped={} ok={ok} code={:x} fetch_ms={} heap_min={}",
-        e.op, e.staged as u8, e.late as u8, e.catch_up as u8, e.skipped, e.code, e.fetch_ms, e.heap_min
+        e.op, e.staged as u8, e.late as u8, e.catch_up as u8, e.skipped, code, e.fetch_ms, e.heap_min
     ));
     if e.reply {
-        reply(m, e.origin, e.op, e.status, e.code);
+        reply(m, e.origin, e.op, e.status, code);
     }
 }
 
@@ -510,7 +570,8 @@ pub unsafe extern "C" fn ns_mesh_dispatch_done(m: *mut Mesh, status: u32, code: 
 #[inline(never)]
 fn share_apply(m: &mut Mesh, op: u32, have: usize, of: usize, now_us: i64) {
     let Some(sh) = m.bs.share.take() else { return };
-    let at = crate::mesh_gw::local_epoch_ms(m).map(|ep| (now_us / 1000 - ep + i64::from(sh.lead_ms)).clamp(0, u32::MAX as i64) as u32);
+    // The caller's time ("mesh_cue"), else `lead_ms` from now.
+    let at = sh.at.or_else(|| crate::mesh_gw::local_epoch_ms(m).map(|ep| (now_us / 1000 - ep + i64::from(sh.lead_ms)).clamp(0, u32::MAX as i64) as u32));
     let r = m.stack.distribute_apply(now_us, at, sh.timeout_us);
     m.bs.share_ops = [m.bs.share_ops[1], op];
     let i = m.blobs.held(&sh.hash);
@@ -518,28 +579,47 @@ fn share_apply(m: &mut Mesh, op: u32, have: usize, of: usize, now_us: i64) {
         m.blobs.s[i].pinned = false;
     }
     // This fixture switches on the same frame.
-    let mut local = "none";
-    if let Some(i) = i.filter(|_| sh.local) {
-        let (ptr, len) = (m.blobs.s[i].ptr, m.blobs.s[i].len);
-        let mut replaced: *const u8 = core::ptr::null();
-        let st = match at {
-            Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, &mut replaced) },
-            None => 0,
-        };
-        if st == 1 {
-            m.blobs.s[i].state = SlotState::Staged;
-            m.bs.staged += 1;
-            local = "staged";
-        } else {
-            // Loaded now (no show clock): through the dispatch queue, no answer to send.
-            m.bs.dq_end = Some(DqEnd { origin: 0, op: 0, reply: false, staged: false, late: true, catch_up: false, skipped: 0, fetch_ms: 0, heap_min: 0, status: Status::Ok, code: 0 });
-            dq_push(m, ptr as *const u8, len);
-            local = "now";
-        }
-    }
+    let local = match i.filter(|_| sh.local) {
+        Some(i) => stage_local(m, i, at),
+        None => "none",
+    };
     let ms = (now_us - sh.started_us) / 1000;
     let _ = r;
-    m.log(format_args!("[mesh] gw share apply op={op:x} have={have}/{of} fetch_ms={ms} local={local}"));
+    m.log(format_args!("[mesh] gw share apply op={op:x} have={have}/{of} fetch_ms={ms} local={local} at={}", at.map_or(-1, i64::from)));
+}
+
+/// The gateway loads its own copy (slot `i`) at `at` on the show clock (None, or passed:
+/// now, through the dispatch queue). Returns what it did, for the log.
+fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>) -> &'static str {
+    let (ptr, len) = (m.blobs.s[i].ptr, m.blobs.s[i].len);
+    let mut replaced: *const u8 = core::ptr::null();
+    let st = match at {
+        Some(at) => unsafe { lm_mesh_stage(ptr, len as u32, at, &mut replaced) },
+        None => 0,
+    };
+    if st == 1 {
+        m.blobs.s[i].state = SlotState::Staged;
+        if let Some(j) = m.blobs.s.iter().position(|s| s.ptr as *const u8 == replaced && !replaced.is_null()) {
+            m.blobs.s[j].state = SlotState::Held;
+        }
+        m.bs.staged += 1;
+        "staged"
+    } else {
+        // Loaded now (no show clock, or its time passed): through the dispatch queue, no
+        // answer to send.
+        m.bs.dq_end = Some(DqEnd { origin: 0, op: 0, reply: false, staged: false, late: true, catch_up: false, skipped: 0, fetch_ms: 0, heap_min: 0, status: Status::Ok, code: 0 });
+        dq_push(m, ptr as *const u8, len);
+        "now"
+    }
+}
+
+/// A cue whose switch never came: let its blob go.
+fn drop_held(m: &mut Mesh) {
+    if let Some(h) = m.bs.held.take() {
+        if let Some(i) = m.blobs.held(&h.hash) {
+            m.blobs.s[i].pinned = false;
+        }
+    }
 }
 
 /// A member synced with the session after the look changed: send it the current scene.
@@ -610,6 +690,10 @@ pub unsafe fn after_tick(m: &mut Mesh, now_us: i64) {
     if let Some(node) = m.bs.work.catch_up.take() {
         catch_up(m, node, now_us);
     }
+    if m.bs.held.is_some_and(|h| now_us - h.since_us >= HELD_US) {
+        drop_held(m);
+        m.log(format_args!("[mesh] gw cue expired (no switch)"));
+    }
     let serving = m.stack.blobs.serving();
     m.blobs.sweep(now_us, serving);
 }
@@ -665,8 +749,46 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     }
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
     let (hash, len) = (m.blobs.s[i].hash, m.blobs.s[i].len);
+    let held = m.bs.held.map(|h| (h.hash, h.targets));
+    match plan(held, &hash, s.targets(), s.hold, s.apply_at) {
+        Plan::ApplyHeld(at) => {
+            cue_apply(m, conn, op, i, s, at, now_us)?;
+            return Ok(n);
+        }
+        Plan::Hold => {
+            cue(m, conn, op, i, s, now_us)?;
+            return Ok(n);
+        }
+        Plan::Distribute(_) => {
+            // A new share replaces a cue of another blob.
+            if held.is_some_and(|(h, _)| h != hash) {
+                drop_held(m);
+            }
+        }
+    }
     // The switch goes on the show clock: start one now if there is none (desk #79), so the
     // members have it (signed TIME_BASE / beacons) by the second phase.
+    ensure_epoch(m, conn, now_us);
+    let mut fetch = if s.timeout_ms == 0 { splanc_mesh::stack::FETCH_TIMEOUT_US } else { i64::from(s.timeout_ms.min(60_000)) * 1000 };
+    if let Some(at) = s.apply_at {
+        // The caller's switch time: stop fetching in time to tell everyone.
+        fetch = fetch_until(fetch, at, crate::mesh_gw::local_epoch_ms(m).map(|ep| now_us / 1000 - ep));
+    }
+    if let Err(e) = m.stack.distribute(now_us, conn, op, s.targets(), (hash, len as u16), fetch) {
+        m.blobs.s[i].pinned = false;
+        return Err(crate::mesh_gw::send_err(e));
+    }
+    m.bs.held = None;
+    let lead_ms = if s.lead_ms > 0 { s.lead_ms } else { DEFAULT_LEAD_MS };
+    m.bs.share = Some(Share { op, hash, len, lead_ms, at: s.apply_at, timeout_us: 3_000_000, started_us: now_us, local: !s.skip_gateway });
+    let heap = unsafe { esp_get_free_heap_size() };
+    m.log(format_args!("[mesh] gw share op={op:x} len={len} heap={heap}"));
+    Ok(n)
+}
+
+/// The show clock for a cue's switch: start one now if there is none (desk #79), so the
+/// members have it by the switch.
+fn ensure_epoch(m: &mut Mesh, conn: usize, now_us: i64) {
     if crate::mesh_gw::local_epoch_ms(m).is_none() && m.stack.time.synced() {
         let e = m.stack.time.mesh_us(now_us);
         if let Some(se) = m.stack.originate_epoch(splanc_mesh::stack::EpochSource::Connection(conn), Some(e)) {
@@ -674,16 +796,56 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
             crate::log_epoch(m, "originated", se);
         }
     }
+}
+
+/// A cue ("mesh_cue", `hold`): every target fetches blob `i` and answers "have" (the
+/// pushed result of `op`); nothing loads anywhere. The blob stays pinned here for the
+/// share that switches to it. Alone in the session: refused (NO_MEMBERS), loading nothing,
+/// so the caller uses this fixture directly.
+#[inline(never)]
+fn cue(m: &mut Mesh, conn: usize, op: u32, i: usize, s: &crate::mesh_gw::Send<'_>, now_us: i64) -> Result<(), u32> {
+    let (hash, len) = (m.blobs.s[i].hash, m.blobs.s[i].len);
+    if m.bs.held.is_some_and(|h| h.hash != hash) {
+        drop_held(m);
+    }
+    ensure_epoch(m, conn, now_us);
     let fetch = if s.timeout_ms == 0 { splanc_mesh::stack::FETCH_TIMEOUT_US } else { i64::from(s.timeout_ms.min(60_000)) * 1000 };
-    if let Err(e) = m.stack.distribute(now_us, conn, op, s.targets(), (hash, len as u16), fetch) {
+    let msg = SceneMsg::new(op, SceneMsg::WANT_REPLY, 0, s.targets(), &[(hash, len as u16)]).ok_or(crate::mesh_gw::err::TOO_BIG)?;
+    if let Err(e) = m.stack.share(now_us, conn, &msg, fetch) {
+        m.bs.held = None;
         m.blobs.s[i].pinned = false;
         return Err(crate::mesh_gw::send_err(e));
     }
-    let lead_ms = if s.lead_ms > 0 { s.lead_ms } else { DEFAULT_LEAD_MS };
-    m.bs.share = Some(Share { op, hash, len, lead_ms, timeout_us: 3_000_000, started_us: now_us, local: !s.skip_gateway });
+    m.bs.held = Some(Held { hash, targets: s.targets(), since_us: now_us });
     let heap = unsafe { esp_get_free_heap_size() };
-    m.log(format_args!("[mesh] gw share op={op:x} len={len} heap={heap}"));
-    Ok(n)
+    m.log(format_args!("[mesh] gw cue op={op:x} len={len} heap={heap}"));
+    Ok(())
+}
+
+/// The cue's switch ("mesh_cue", `apply_at` and the cued frame): every target loads the
+/// blob it holds at `at` on the show clock, this fixture too (unless `skip_gateway`); no
+/// fetch first. A member that dropped it meanwhile fetches it and answers [`LATE`].
+#[inline(never)]
+fn cue_apply(m: &mut Mesh, conn: usize, op: u32, i: usize, s: &crate::mesh_gw::Send<'_>, at: u32, now_us: i64) -> Result<(), u32> {
+    let Some(h) = m.bs.held.take() else { return Err(crate::mesh_gw::err::BAD_REQUEST) };
+    let len = m.blobs.s[i].len;
+    let flags = SceneMsg::APPLY | SceneMsg::WANT_REPLY;
+    let msg = SceneMsg::new(op, flags, at, h.targets, &[(h.hash, len as u16)]).ok_or(crate::mesh_gw::err::TOO_BIG)?;
+    match m.stack.share(now_us, conn, &msg, 3_000_000) {
+        // Every member left meanwhile: this fixture still switches, as the caller asked.
+        Ok(_) | Err(splanc_mesh::stack::SendError::NoRecipients) => {}
+        Err(e) => {
+            m.blobs.s[i].pinned = false;
+            return Err(crate::mesh_gw::send_err(e));
+        }
+    }
+    m.stack.scene_changed();
+    m.bs.share_ops = [m.bs.share_ops[1], op];
+    m.blobs.s[i].pinned = false;
+    let local = if s.skip_gateway { "none" } else { stage_local(m, i, Some(at)) };
+    let ms = (now_us - h.since_us) / 1000;
+    m.log(format_args!("[mesh] gw cue apply op={op:x} at={at} cued_ms={ms} local={local}"));
+    Ok(())
 }
 
 /// `submit_effect`'s `effect_id` (field 1), if any.
@@ -737,4 +899,41 @@ fn load_reply(frame: &[u8], check: u32, out: &mut [u8]) -> Option<usize> {
     o[..4].copy_from_slice(&[(arm << 3) | 2, (2 + n) as u8, 0x0a, n as u8]);
     o[4..].copy_from_slice(&s[..n]);
     Some(4 + n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cue_then_its_switch_skips_the_fetch() {
+        let (h, other) = ([1u8; 32], [2u8; 32]);
+        let all = Targets::All;
+        let two = Targets::nodes(&[3, 4]).unwrap();
+        // Older apps (no cue fields): fetch, then lead_ms after.
+        assert_eq!(plan(None, &h, all, false, None), Plan::Distribute(None));
+        // A cue: hold, whatever else it says.
+        assert_eq!(plan(None, &h, all, true, Some(9)), Plan::Hold);
+        assert_eq!(plan(Some((other, all)), &h, all, true, None), Plan::Hold);
+        // Its switch: the same blob to the same targets with a time.
+        assert_eq!(plan(Some((h, all)), &h, all, false, Some(1234)), Plan::ApplyHeld(1234));
+        // Another blob, other targets, or no cue: fetch first, switch at the caller's time.
+        assert_eq!(plan(Some((other, all)), &h, all, false, Some(1234)), Plan::Distribute(Some(1234)));
+        assert_eq!(plan(Some((h, two)), &h, all, false, Some(1234)), Plan::Distribute(Some(1234)));
+        assert_eq!(plan(None, &h, two, false, Some(7)), Plan::Distribute(Some(7)));
+        // The cue's blob without a time: a plain share.
+        assert_eq!(plan(Some((h, all)), &h, all, false, None), Plan::Distribute(None));
+    }
+
+    #[test]
+    fn a_timed_share_stops_fetching_before_its_time() {
+        // 2 s ahead: fetch until 150 ms before it.
+        assert_eq!(fetch_until(12_000_000, 12_000, Some(10_000)), 1_850_000);
+        // Never more than asked, never under 200 ms (then members load late, and say so).
+        assert_eq!(fetch_until(1_000_000, 60_000, Some(10_000)), 1_000_000);
+        assert_eq!(fetch_until(12_000_000, 10_050, Some(10_000)), 200_000);
+        assert_eq!(fetch_until(12_000_000, 5_000, Some(10_000)), 200_000);
+        // No show clock here: the usual fetch window.
+        assert_eq!(fetch_until(12_000_000, 5_000, None), 12_000_000);
+    }
 }

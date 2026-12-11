@@ -1,5 +1,6 @@
 """HITL CI lane helpers: which tests a change can affect (select_core + hitl_select),
-the lane's verdict (infra skips, quarantine) and the flake report.
+the lane's verdict (rig-down failures, flakes, quarantine), the flake report and
+the flake issue filer (flake_issues_core + file_flakes).
 
 The workflow (.github/workflows/hitl.yaml) runs hitl_select.py and hitl_verdict.py
 with the runner's python3 before/without Bazel's toolchain, so everything here is
@@ -38,6 +39,14 @@ py_binary(
 )
 
 py_library(
+    name = "hitl_verdict_lib",
+    srcs = ["hitl_verdict.py"],
+    data = ["quarantine.toml"],
+    imports = ["."],
+    deps = [":verdict_core"],
+)
+
+py_library(
     name = "flake_report_lib",
     srcs = ["flake_report.py"],
     imports = ["."],
@@ -48,6 +57,25 @@ py_binary(
     name = "flake_report",
     srcs = ["flake_report.py"],
     deps = [":verdict_core"],
+)
+
+py_library(
+    name = "flake_issues_core",
+    srcs = ["flake_issues_core.py"],
+    imports = ["."],
+)
+
+py_library(
+    name = "file_flakes_lib",
+    srcs = ["file_flakes.py"],
+    imports = ["."],
+    deps = [":flake_issues_core"],
+)
+
+py_binary(
+    name = "file_flakes",
+    srcs = ["file_flakes.py"],
+    deps = [":flake_issues_core"],
 )
 
 exports_files([

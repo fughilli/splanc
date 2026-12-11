@@ -132,25 +132,25 @@ test("phones get a vertical dock stack and wider screens edge docks, switching a
   viewport(1280);
 });
 
-test("on a phone the code fills the middle and every other pane shares one tabbed bottom strip [rr:PR-4]", () => {
+test("on a phone the preview sits on top and every other pane shares one tabbed bottom strip, uniforms first [rr:PR-4]", () => {
   viewport(390, 760);
   const ws = openWorkspace();
   try {
     const regions = ws.root.querySelectorAll(".fxlayout-nregion");
     assert.deepEqual(
       regions.map((r) => r.className),
-      ["fxlayout-nregion fxlayout-nregion--center", "fxlayout-nregion fxlayout-nregion--bottom"],
-      "an empty top region takes no space at all",
+      ["fxlayout-nregion fxlayout-nregion--top", "fxlayout-nregion fxlayout-nregion--bottom"],
+      "an empty center region takes no space at all",
     );
-    const [center, bottom] = regions;
-    assert.deepEqual(tabs(center!), ["code"]);
-    assert.deepEqual(tabs(bottom!), ["uniforms", "preview", "diagnostics", "disasm", "chat", "midi", "video"]);
+    const [top, bottom] = regions;
+    assert.deepEqual(tabs(top!), ["preview"]);
+    assert.deepEqual(tabs(bottom!), ["uniforms", "code", "chat", "diagnostics", "disasm", "midi", "video"]);
     // Only the fronted pane of the strip is mounted; the rest are a tab away.
     assert.deepEqual(
       bottom!.querySelectorAll(".fxpane").map((p) => p.dataset["pane"]),
       ["uniforms"],
     );
-    assert.ok(!asFake(ws.panes.find((p) => p.id === "preview")!.node).isConnected);
+    assert.ok(!asFake(ws.panes.find((p) => p.id === "code")!.node).isConnected);
     // Two tracks + one divider, sharing the full height.
     const rows = ws.root.querySelector(".fxlayout-nstack")!.style.getPropertyValue("grid-template-rows");
     assert.equal(rows.split(" ").length, 3);
@@ -340,12 +340,12 @@ test("the pane menu flips and clamps so it stays fully on screen at the viewport
     });
     // Phone: room below the button, but not to its right → right-aligned, below.
     at(390, 640, (ws) => {
-      const menu = openPaneMenu(ws, ".fxlayout-nregion--center", { x: 360, y: 40 }, { width: 180, height: 220 });
+      const menu = openPaneMenu(ws, ".fxlayout-nregion--top", { x: 360, y: 40 }, { width: 180, height: 220 });
       assert.deepEqual(place(menu), { left: 204, top: 66 });
     });
     // A menu wider than the room on either side is clamped to the screen margin.
     at(320, 640, (ws) => {
-      const menu = openPaneMenu(ws, ".fxlayout-nregion--center", { x: 100, y: 40 }, { width: 280, height: 220 });
+      const menu = openPaneMenu(ws, ".fxlayout-nregion--top", { x: 100, y: 40 }, { width: 280, height: 220 });
       assert.equal(place(menu).left, 4);
     });
   } finally {
@@ -393,7 +393,7 @@ test("a collapsed toolbar's expand control docks into an existing corner strip, 
   viewport(390);
   ws = openWorkspace(toggle);
   try {
-    assert.ok(hostOf(ws).matches(".fxlayout-nregion--center > .fxlayout-tabs > .fxlayout-tabctl"));
+    assert.ok(hostOf(ws).matches(".fxlayout-nregion--top > .fxlayout-tabs > .fxlayout-tabctl"));
   } finally {
     closeWorkspace(ws);
     viewport(1280);

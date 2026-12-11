@@ -3,10 +3,20 @@
 import power_core as core
 
 
-def test_unreached_is_skip():
+def test_unreached_fails():
+    # D-648: never a SKIP.
     r = core.Run()
     r.check("power", "x", False)
-    assert core.verdict(r) == core.SKIP
+    assert core.verdict(r) == core.FAIL
+    assert core.failures(r)[0] == "the DUT was never reached"
+
+
+def test_a_reboot_that_never_reconnects_fails():
+    r = core.Run(reached=True)
+    r.check("power", "a", True)
+    r.skip("reboot", "no reconnect after reboot (TimeoutError)")
+    assert core.verdict(r) == core.FAIL
+    assert core.failures(r) == ["reboot: did not run (no reconnect after reboot (TimeoutError))"]
 
 
 def test_any_failed_check_fails():
@@ -20,7 +30,7 @@ def test_any_failed_check_fails():
 
 def test_pass_needs_checks():
     r = core.Run(reached=True)
-    assert core.verdict(r) == core.SKIP
+    assert core.verdict(r) == core.FAIL and core.failures(r) == ["no check ran"]
     r.check("setup", "a", True)
     assert core.verdict(r) == core.PASS
 

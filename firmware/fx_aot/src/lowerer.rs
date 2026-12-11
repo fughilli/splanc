@@ -182,7 +182,13 @@ fn operands_in_range(code: &[u8], pc: usize, op: Op) -> bool {
         Op::LoadLocal | Op::StoreLocal | Op::TeeLocal | Op::FillLocal => {
             b(0) + b(1) <= fxv::MAX_LOCALS
         }
-        Op::LoadState | Op::StoreState => b(0) + b(1) <= fxv::MAX_STATE,
+        Op::LoadState | Op::StoreState => b(0) + b(1) <= crate::STATE_WORDS,
+        Op::PhaseStep => rd_u16(code, pc + 2) < crate::STATE_WORDS && rd_u16(code, pc + 4) < crate::STATE_WORDS,
+        Op::PhaseSync => {
+            rd_u16(code, pc + 2) < crate::STATE_WORDS
+                && rd_u16(code, pc + 4) < crate::STATE_WORDS
+                && rd_u16(code, pc + 6) < crate::STATE_WORDS
+        }
         Op::IncLocalI => b(0) < fxv::MAX_LOCALS,
         Op::PushConst => rd_u16(code, pc + 1) * 4 + 4 <= 0x1_0000, // sane const idx
         // The VM faults on a fixed-point `frac` operand above 30 (main, after

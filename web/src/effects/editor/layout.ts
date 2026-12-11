@@ -15,7 +15,8 @@
  *    arrangement. Each region holds one or more panes (TABBED when more than one)
  *    and is separated from its neighbours by a draggable divider. Panes drag
  *    freely between the three regions (long-press a tab or header); by default
- *    Code fills the center and everything else is a tab group in the bottom.
+ *    Preview sits on top and everything else is a tab group in the bottom
+ *    (Uniforms, Code, AI chat, Device, then the rest).
  *
  *  • WIDE (>= 720px): an EDGE-DOCK workspace. ONE pane is the CENTER and fills
  *    the remaining space; every other pane is docked to an edge (left / right /
@@ -108,8 +109,8 @@ export const NARROW_QUERY = "(max-width: 719px)";
 
 /** Default WIDE arrangement: Code is the center; Uniforms + Preview dock right;
  * Chat / Diagnostics / Disassembly dock bottom (disasm hidden by default).
- * Default NARROW arrangement: Code fills the center region; everything else is a
- * tab group in the bottom region (Uniforms fronted). */
+ * Default NARROW arrangement: Preview on top; everything else is one tab group in
+ * the bottom region, Uniforms fronted (tab order: NARROW_TAB_ORDER). */
 function defaultLayout(): Persisted {
   return {
     v: 2,
@@ -124,17 +125,21 @@ function defaultLayout(): Persisted {
     edgeSizes: { left: 0.24, right: 0.3, top: 0.25, bottom: 0.32 },
     hidden: [],
     ndock: {
-      code: "center",
+      preview: "top",
       uniforms: "bottom",
-      preview: "bottom",
-      diagnostics: "bottom",
+      code: "bottom",
       chat: "bottom",
+      diagnostics: "bottom",
       disasm: "bottom",
     },
-    nactive: { top: null, center: "code", bottom: "uniforms" },
-    nsize: { top: 0.28, center: 0.52, bottom: 0.34 },
+    nactive: { top: "preview", center: null, bottom: "uniforms" },
+    nsize: { top: 0.4, center: 0.52, bottom: 0.6 },
   };
 }
+
+/** NARROW tab order within a region: these first, then the rest in declaration
+ * order (Uniforms, Code, AI chat, Device lead the bottom strip). */
+const NARROW_TAB_ORDER = ["preview", "uniforms", "code", "chat", "diagnostics"];
 
 export type LayoutPreset = "effects-demo";
 
@@ -229,6 +234,8 @@ export class FxLayout {
   readonly root: HTMLElement;
   private readonly panes = new Map<string, PaneSpec>();
   private readonly order: string[];
+  /** NARROW tab order (NARROW_TAB_ORDER first, then declaration order). */
+  private readonly norder: string[];
   private state: Persisted;
   private readonly opts: Opts;
   private readonly mql: MediaQueryList;
@@ -253,6 +260,10 @@ export class FxLayout {
   constructor(opts: Opts) {
     this.opts = opts;
     this.order = opts.panes.map((p) => p.id);
+    this.norder = [
+      ...NARROW_TAB_ORDER.filter((id) => this.order.includes(id)),
+      ...this.order.filter((id) => !NARROW_TAB_ORDER.includes(id)),
+    ];
     for (const p of opts.panes) this.panes.set(p.id, p);
     this.state = opts.preset ? presetLayout(opts.preset) : loadPersisted(opts.storageKey);
     this.reconcileState();
@@ -579,9 +590,9 @@ export class FxLayout {
     return this.state.docks[edge].filter((id) => this.isVisible(id));
   }
 
-  /** NARROW: visible panes in a region, in stable declaration order. */
+  /** NARROW: visible panes in a region, in stable NARROW_TAB_ORDER. */
   private nvisibleAt(r: NRegion): string[] {
-    return this.order.filter((id) => this.state.ndock[id] === r && this.isVisible(id) && !this.panes.get(id)?.wideOnly);
+    return this.norder.filter((id) => this.state.ndock[id] === r && this.isVisible(id) && !this.panes.get(id)?.wideOnly);
   }
 
   /** NARROW: the region's front pane (stored active if visible, else the first). */

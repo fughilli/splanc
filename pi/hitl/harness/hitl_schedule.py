@@ -17,7 +17,8 @@ With an effect rendering on a netstack C6 whose clock the harness set (as the ap
    the stored effect back (crossfading onto deck B).
 
 Every gated phase must show render running (`[ft]`) and no `[late]` frame. The DUT serial
-log is printed on FAIL and saved with --out. SKIP on bench failures.
+log is printed on FAIL and saved with --out. A bench failure FAILS too (D-648: never a
+SKIP).
 
     bazel run -c opt //pi/hitl/harness:schedule_fire_netstack -- --server http://hitl-rig-2:8087
 """
@@ -226,14 +227,14 @@ def run(args) -> int:
     fx = {"day": compile_src(args.fx_compile, DAY), "night": compile_src(args.fx_compile, NIGHT)}
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[sched] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[sched] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     rep = core.Report()
     reached = False
@@ -241,23 +242,24 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[sched] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("sched", r)
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[sched] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "sched",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[sched] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("sched", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
 
         def restart() -> str:
@@ -278,12 +280,9 @@ def run(args) -> int:
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        _log("[sched] the DUT was never reached — SKIP (bench)")
-        return 0
+        return setup_failed("sched", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
-    if bench and "fire" not in phases:
-        _log(f"[sched] RESULT SKIP (bench: {bench})")
-        return 0
+    # A driver error FAILS even before the fire phase (D-648: never a SKIP).
     rep.per_phase = core.frames(text, phases)
     rep.applied_lines = core.applied(text)
     verdict, why = core.verdict(rep)
@@ -312,7 +311,7 @@ def run(args) -> int:
     _log(f"[sched] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

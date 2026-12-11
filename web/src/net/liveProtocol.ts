@@ -104,8 +104,16 @@ export interface LivePlayer {
   id: string;
   name: string;
   host: string;
-  /** A /ws session to it is up. */
+  /** A /ws session to it is up (and its heartbeat says alive). */
   connected: boolean;
+  /** Whether the bridge actually reached it lately ({@link LiveReach}). Absent on an
+   * older bridge: the app then trusts only `connected` and shows the rest as unknown
+   * (never as reachable). */
+  reach?: LiveReach;
+  /** When the bridge last heard from it (ms since the epoch; 0 = never this run). */
+  last_seen?: number;
+  /** Why it is unreachable (the bridge's last failure for it), when `reach` says so. */
+  reach_error?: string;
   fw?: string;
   /** Live-relevant firmware features (decks, crossfade, keypoints, time_base, uniform_commit). */
   features: string[];
@@ -119,6 +127,14 @@ export interface LivePlayer {
    * it `achieved` (0 = not measured). Absent on firmware without it. */
   fps?: { current: number; target: number; auto: boolean; lagging: boolean; achieved: number };
 }
+
+/** A player's reachability as the bridge knows it:
+ *  - `connected`:   its /ws session is up and answering heartbeats;
+ *  - `seen`:        no session right now, but it answered the bridge recently
+ *                   (manifest / TCP / mDNS, within the bridge's freshness window);
+ *  - `unreachable`: the bridge tried and it didn't answer (`reach_error` says why);
+ *  - `unknown`:     only remembered (config cache) or last heard too long ago. */
+export type LiveReach = "connected" | "seen" | "unreachable" | "unknown";
 
 export interface LanInfo {
   /** wss://<ip>:<port>/live */

@@ -60,6 +60,7 @@ import { AboutScreen } from "../screens/about";
 import { AI_SETUP_ROUTE, AI_SETUP_TITLE, AiSetupScreen, finishOpenRouterRedirect } from "../screens/aiTierSheet";
 import { CreditsFlowScreen, creditsReturnRoute } from "../screens/creditsFlow";
 import { MeshFlowScreen } from "../screens/meshFlow";
+import { BridgeMeshFlowScreen } from "../screens/bridgeMeshFlow";
 import { MeshTopologyScreen } from "../screens/meshTopology";
 import { warmActiveProvider } from "../../effects/ai/generate";
 import { refreshFreeTierLimit } from "../../effects/ai/tiers";
@@ -362,6 +363,13 @@ async function main(): Promise<void> {
       shell.setChrome({ title: "Add to mesh", view: "subpage", desktopParent: devicesParent });
       const from = m.query.get("from");
       return MeshFlowScreen(router, "add", { meshId: Number(m.params["id"]) >>> 0, ...(from ? { from } : {}) });
+    })
+    .add("/mesh/bridge/:id", (m) => {
+      // "Add bridge to mesh" (desk D-629): the paired bridge joins on its own radio, admitted
+      // through a fixture of the mesh (one step per screen).
+      shell.setChrome({ title: "Add bridge to mesh", back: true, tabs: false });
+      const from = m.query.get("from");
+      return BridgeMeshFlowScreen(router, { meshId: Number(m.params["id"]) >>> 0, ...(from ? { from } : {}) });
     })
     .add("/mesh/topology", () => {
       // The mesh map: the connected fixture's mesh in 3D (room positions, links, health).

@@ -765,11 +765,12 @@ their own time by design (mesh.md §6.2), so the `partition` phase is reported a
 
 **Verdict:**
 
-- **SKIP** (infra, never FAIL) when there is no controller, when there is neither camera nor
-  analyser, or when no window is trusted (no flips at all: mesh down or LEDs dark).
+- **FAIL** when there is no controller, when there is neither camera nor analyser, or when no
+  window is trusted (no flips at all: mesh down or LEDs dark). A broken bench is an outage to fix,
+  never a SKIP (owner rule, 2026-12-04; `pi/hitl/ci/README.md`).
 - **FAIL** when a gated p99 exceeds its limit, a recovery doesn't converge, a controller step is
   late, or a DUT resets.
-- **PASS** otherwise.
+- **PASS** otherwise. There is no SKIP.
 
 A `RESULT gate=mesh_bench … verdict=…` line closes the log.
 
@@ -778,7 +779,7 @@ A `RESULT gate=mesh_bench … verdict=…` line closes the log.
 `hitl_mesh_bench.py` runs these steps in order:
 
 1. Reserve `mesh-bench` (atomic, pin-only).
-2. Probe the instruments: SKIP if they are missing.
+2. Probe the instruments: FAIL if they are missing.
 3. Read the device table from the controller and compile the scenario.
 4. Optional `--gate-cmd`: start the DUT workload and wait for `MESHBENCH READY`.
 5. `meshbench_rig.py run` in the container:

@@ -107,9 +107,9 @@ def main() -> int:
         else:
             print("[ble-e2e] WARN: no reserved-board MAC; scanning by name", flush=True)
 
-        res.scp_to([_DRIVER, _IMPROV, _CODEC], "/tmp/")
+        res.scp_to([_DRIVER, _IMPROV, _CODEC])
         cmd = (
-            f"PYTHONPATH=/tmp python3 /tmp/hitl_ble_player.py exchange "
+            f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_ble_player.py exchange "
             f"--frames-b64 {frames_b64} --timeout {args.timeout:g}"
             # Ride out a dropped BLE link like the app (see ble_link_core); frames 1.. are
             # the sharded map, which restarts from window 0 after a drop.

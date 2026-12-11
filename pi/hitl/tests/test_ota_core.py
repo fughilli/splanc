@@ -242,7 +242,8 @@ def test_gate_verdicts():
     C = oc.Check
     assert oc.verdict([C("a", True), C("b", True)]) == "PASS"
     assert oc.verdict([C("a", True), C("b", False)]) == "FAIL"
-    assert oc.verdict([C("infra", None)]) == "SKIP"
+    assert oc.verdict([C("infra", None)]) == "FAIL"  # nothing checked (D-648)
+    assert oc.verdict([C("a", True), C("n/a", None)]) == "PASS"
     before = {"cert_sha256": "ab" * 32, "map_leds": 120, "map_sha": "x"}
     good = {
         "leased": True,

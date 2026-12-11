@@ -77,6 +77,9 @@ export class MapView {
   /** Draw the solver-stats footer + interaction hint. Off for small decorative
    * previews (e.g. Settings' appearance preview) where the numbers are noise. */
   showStats = true;
+  /** CSS px at the right of the bottom stats line that a host's overlaid controls cover
+   * (the effects editor's preview buttons): the line is cut short with "…" before it. */
+  statsRightInset: () => number = () => 0;
   /** Tight, pose-aware framing: scale to the LEDs' projected extent in the
    * current orbit pose (rather than the conservative 3D bounding sphere) so the
    * fixture fills the frame. Used for thumbnails; see useThumbnailFraming(). */
@@ -916,7 +919,7 @@ export class MapView {
       const { measured, inferred } = countPlacement(leds);
       const placedSummary = inferred > 0 ? ` · ${inferred} placed by strip prior` : "";
       ctx.fillText(
-        `${measured}/${this.map.ledCount} solved${placedSummary}${solveSummary}${deltaSummary}`,
+        fitText(ctx, `${measured}/${this.map.ledCount} solved${placedSummary}${solveSummary}${deltaSummary}`, w - 24 - this.statsRightInset()),
         12,
         h - 12,
       );
@@ -924,6 +927,14 @@ export class MapView {
       ctx.fillText("drag orbit · 2-finger pan · pinch/scroll zoom", 12, 18);
     }
   }
+}
+
+/** `text`, cut short with "…" to fit `maxW` CSS px in the context's current font. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
+  if (ctx.measureText(text).width <= maxW) return text;
+  let n = text.length;
+  while (n > 0 && ctx.measureText(text.slice(0, n).trimEnd() + "…").width > maxW) n--;
+  return n > 0 ? text.slice(0, n).trimEnd() + "…" : "";
 }
 
 function clamp(v: number, lo: number, hi: number): number {

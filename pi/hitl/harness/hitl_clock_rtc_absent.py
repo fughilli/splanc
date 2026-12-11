@@ -14,7 +14,8 @@ the absent path every lamp without a chip takes. With an effect rendering on a n
 
 Gates (clock_rtc_absent_core): every clock_state says no chip; the serial log shows only
 `[rtc] none` lines and the bus released; render ran in every gated phase with no late frame.
-SKIP on bench failures (no DUT, no AP, flash or provisioning failure).
+No DUT, a rig without an AP, a failed flash or provisioning, or a DUT that never answers
+FAILS (never a SKIP: D-648).
 
     bazel run //pi/hitl/harness:clock_rtc_absent_netstack -- --server http://hitl-rig-2:8087
 """
@@ -133,14 +134,14 @@ def run(args) -> int:
     fx = compile_src(args.fx_compile, RUN)
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[rtc-absent] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[rtc-absent] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     rep = core.Report()
     reached = False
@@ -148,18 +149,20 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[rtc-absent] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("rtc-absent", r)
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[rtc-absent] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "rtc-absent",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
             _log(
                 "[rtc-absent] boot:\n"
                 + "\n".join(
@@ -169,8 +172,7 @@ def run(args) -> int:
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[rtc-absent] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("rtc-absent", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
         with r.forward(host, port) as lp:
             reached = True
@@ -181,12 +183,11 @@ def run(args) -> int:
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        _log("[rtc-absent] the DUT was never reached — SKIP (bench)")
-        return 0
+        return setup_failed(
+            "rtc-absent", f"the DUT was never reached ({bench or 'no error recorded'})"
+        )
     text = "\n".join(r.serial_logs.values())
-    if bench and not rep.readings:
-        _log(f"[rtc-absent] RESULT SKIP (bench: {bench})")
-        return 0
+    # A driver error FAILS even before the first reading (D-648: never a SKIP).
     rep.per_phase = clock_app_core.frames(text, phases)
     verdict, why = core.verdict(rep, text)
     if bench:
@@ -217,7 +218,7 @@ def run(args) -> int:
     _log(f"[rtc-absent] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

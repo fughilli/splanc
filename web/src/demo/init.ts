@@ -35,6 +35,10 @@
  *                this app created, and Stair Rail asking to join (Admit, remove, block).
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
  *                effect change reports each member's answer (mesh M6 effect sharing).
+ *   meshjoinbridge — `meshadmin` without the joiner, plus a paired Splanc bridge in no mesh
+ *                (simulated `mesh` live query): "Add bridge to mesh" (#/mesh/bridge/<id>,
+ *                desk D-629) runs end to end. `meshjoinbridge-noradio`: its software has no
+ *                mesh radio; `meshjoinbridge-deaf`: no fixture ever hears it.
  *   discovered — fixtures heard on the network (net/discovery.ts): two new ones
  *                ("Porch Arch", "Stair Rail") and a known "Kitchen" at a new
  *                address, so the lists show "On this network".
@@ -46,6 +50,9 @@
  *   bridge-<variant> — a scripted Splanc bridge for "Set up a bridge" (#698,
  *                #/bridge/setup): fresh, moved, browser, slow, joining, wrongpw,
  *                unreachable, relayblocked, notbridge, handoff (demo/bridgeSetupDemo.ts).
+ *   bridgelive — Live via bridge (#/bridge, paired: seed splanc.bridge.v1) against a
+ *                scripted bridge: fixtures connected / seen / unreachable / unknown,
+ *                sends to the unreachable ones fail (demo/bridgeLiveDemo.ts).
  *   nousb      — no Web Serial / WebUSB (an iPhone-like browser), so "Flash a
  *                new device" shows the plug-into-a-laptop pictogram.
  *   play / play-revert / play-nomap / play-off — Halloween play mode: a
@@ -66,6 +73,7 @@ import { decodeMappingBundle, encodeMappingBundle } from "../net/proto";
 import { mapStore } from "../store/mapStore";
 import type { CompileRequest } from "../effects/editor/compilerMessages";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
+import { setupBridgeLiveDemo } from "./bridgeLiveDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
 type CaptureCanvas = HTMLCanvasElement & { captureStream(fps?: number): MediaStream };
@@ -95,14 +103,17 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("stale")) void setupStale();
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
+  if (scenarios.has("bridgelive")) setupBridgeLiveDemo();
   const bridge = [...scenarios].find((s) => s.startsWith("bridge-"));
   if (bridge) setupBridgeSetupDemo(bridge.slice("bridge-".length));
   const play = [...scenarios].find((s) => s === "play" || s.startsWith("play-"));
   if (play) void setupPlayDemo(play);
   // Last: it wraps the (possibly fxstub'd) effect upload for whole-mesh control.
-  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall")) {
-    const admin = scenarios.has("meshadmin") || scenarios.has("meshall");
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall") }));
+  const joinBridge = [...scenarios].find((s) => s === "meshjoinbridge" || s.startsWith("meshjoinbridge-"));
+  if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || joinBridge) {
+    const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || !!joinBridge;
+    const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge }));
   }
 }
 

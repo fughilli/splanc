@@ -155,7 +155,7 @@ pub static LANG: &[LangEntry] = &[
         category: "declaration",
         sigs: &["state T name;", "state T name = constant;", "state T name[N];"],
         summary: "declare a value persisted across frames (written in update()/init()); starts at zero or a constant initial value: `state float level = 0.5;` (compute from uniforms/time in `void init()`)",
-        doc: "A state variable keeps its value from frame to frame. Write it in update() (or init()); shade() may only read it. It starts at zero, or at an initial value that must be a compile-time constant (literals, maths over them, `vec3(...)`, the constant built-ins); anything computed from uniforms, `time` or other state goes in `void init()`. State may be a scalar, vector, matrix, struct or a fixed-size array, and is the place for integrated phases, agents and anything hoisted out of shade(). State and locals are each limited to about 128 slots.",
+        doc: "A state variable keeps its value from frame to frame. Write it in update() (or init()); shade() may only read it. It starts at zero, or at an initial value that must be a compile-time constant (literals, maths over them, `vec3(...)`, the constant built-ins); anything computed from uniforms, `time` or other state goes in `void init()`. State may be a scalar, vector, matrix, struct or a fixed-size array, and is the place for integrated phases, agents and anything hoisted out of shade(). Effects run indefinitely, so every state update() advances must stay bounded (`ph = fract(ph + dt * speed)`, `mod` for a noise offset): a bare `x = x + dt * rate` stalls after days of uptime (the compiler warns). State and locals are each limited to about 128 slots.",
         example: "uniform float rate : 0.05 .. 1.0 = 0.2;\nstate float ph;\nstate float glow;\nvoid update() {\n  ph = fract(ph + dt * rate);\n  glow = 0.5 + 0.5 * sin(ph * 6.2832);\n}\nvec3 shade(Led led) { return vec3(1.0, 0.4, 0.1) * glow; }",
         related: &["shared", "init", "update", "uniform", "buffer"],
         ..E
@@ -304,7 +304,7 @@ pub static LANG: &[LangEntry] = &[
         category: "program",
         sigs: &["void update() { ... }"],
         summary: "optional: runs once per frame before shade(); advance state here",
-        doc: "update() runs once per frame, before the LEDs are shaded. Integrate rate uniforms here (`ph = fract(ph + dt * speed)`), step simulations, and compute anything every LED shares, then store it in state. It takes no parameters, returns nothing and cannot read `led`.",
+        doc: "update() runs once per frame, before the LEDs are shaded. Integrate rate uniforms here (`ph = fract(ph + dt * speed)`), step simulations, and compute anything every LED shares, then store it in state. Effects run indefinitely: keep every state you advance bounded (`fract`, `mod` to a period, or a reset), never `x = x + dt * rate` alone: after days of uptime the step falls below float precision and the effect stalls (a `fixed` one wraps and jumps); the compiler warns. It takes no parameters, returns nothing and cannot read `led`.",
         example: "uniform float speed : 0.0 .. 3.0 = 1.0;\nstate float ph;\nvoid update() { ph = fract(ph + dt * speed); }\nvec3 shade(Led led) { return vec3(fract(led.s - ph)); }",
         related: &["state", "init", "shade", "dt"],
         ..E
@@ -524,8 +524,8 @@ pub static LANG: &[LangEntry] = &[
         category: "input",
         ty: "float",
         summary: "seconds since effect start (float)",
-        doc: "Seconds since the effect started. Fixtures aligned with `align_time` share it. Use it for motion with a constant rate (`fract(led.s - time)`, `sin(time * 0.7)`), never multiplied by a rate uniform: `time * speed` jumps when the slider moves. Integrate rate uniforms in update() with `dt` instead.",
-        example: "float wave = fract(led.s - time * 0.25);",
+        doc: "Seconds since the effect started (on fixtures aligned with `align_time`: since the shared epoch). Never multiply it by a rate uniform: `time * speed` jumps when the slider moves. And it is an f32 that only grows: its precision is 1/32 s after ~3 days (visible judder) and 1/8 s or worse after ~12, so motion comes from a wrapped state phase advanced in update() with `dt` (`ph = fract(ph + dt * 0.7)`), never raw `time` — fixtures kept in step by `align_time` included. On a shared time base `dt` is the shared clock's exact step, so `phase_sync(ph, speed);` (exact for any speed) holds the same phase on every fixture, and lands a fixture that starts late (a reboot, a late power-on) exactly in step: it seeds from the shared clock's integer tick count, not from this f32.",
+        example: "state float ph; // in step on every fixture, late starters too\nvoid update() { phase_sync(ph, 0.25); }\nvec3 shade(Led led) { return hsv2rgb(fract(led.s - ph), 0.9, 1.0); }",
         related: &["dt", "frame", "update"],
         ..E
     },
@@ -802,6 +802,30 @@ pub static LANG: &[LangEntry] = &[
         example: "uniform float speed : 0.0 .. 2.0 = 0.5;\nstate fixed ph;\nvoid update() { ph = fract(ph + fixed(dt * speed)); }\nvec3 shade(Led led) { return hsv2rgb(fract(fixed(led.s) + ph), 0.9fx, 1.0fx); }",
         related: &["floor", "mod"],
         cost: "fixed ~100-150 cycles; float ~340",
+        ..E
+    },
+    LangEntry {
+        name: "phase_step",
+        category: "math",
+        scope: Scope::Update,
+        sigs: &["phase_step(ph, speed)"],
+        summary: "advance a state phase by dt * speed turns, wrapped to 0..1, exactly (update() only; a statement)",
+        doc: "Advances the scalar `state float` / `state fixed` phase `ph` by `dt * speed` turns and wraps it to 0..1, with no rounding: the speed (turns per second) is rounded once to 1/65536 turn/s, then the phase is kept to 32 bits and stepped in exact integer maths, so it never drifts, however long the effect runs. On fixtures kept in step by `align_time`, `dt` is the shared clock's exact step, so every fixture that started the effect together holds the same phase at the same moment, whatever its frame rate. Use it for every rate knob: it is the integrator `ph = fract(ph + dt * speed)` without the per-frame rounding. `ph` stays an ordinary state you read in shade() (`fract(led.s - ph)`, `sin(ph * 6.2832)`, or `sin(fixed16(ph))` for a fixed phase) and may set yourself (a reset, or a seed in init()). The first argument is the variable's name; call it in update() or init(). Needs `.fxb` format 4 (newer firmware). On fixtures kept in step by `align_time`, `phase_sync(ph, speed)` also lands a fixture that starts late exactly in step.",
+        example: "uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second\nstate float ph;\nvoid update() { phase_step(ph, speed); }\nvec3 shade(Led led) { return hsv2rgb(fract(led.s - ph), 0.9, 1.0); }",
+        related: &["phase_sync", "fract", "dt", "state", "update"],
+        cost: "~20 cycles, once per frame",
+        ..E
+    },
+    LangEntry {
+        name: "phase_sync",
+        category: "math",
+        scope: Scope::Update,
+        sigs: &["phase_sync(ph, speed)"],
+        summary: "phase_step locked to the shared clock: a fixture that joins mid-show lands exactly in step (update() only; a statement)",
+        doc: "`phase_step(ph, speed)` that also stays locked to the show's clock, so a fixture that starts late (a reboot, a late power-on, an effect that arrived later) lands exactly on the phase of the fixtures that ran all along. Each frame it advances `ph` by `dt * speed` turns exactly like `phase_step` (a slider move never jumps it). Whenever the clock did not simply run on since the last frame (the effect's first frame, a shared time base that was just set or re-aligned with `align_time`), it instead sets the phase to `speed * shared elapsed time` (whole turns dropped), computed in exact integer maths from the shared clock's tick count: on fixtures kept in step by `align_time`, every fixture running `phase_sync` at the same speed holds the same phase bit for bit, at any frame rate, however long into the show it started. The seed knows only the current speed: after a knob has moved, a late joiner lands where a fixture that always ran at the new speed would be (move knobs before the show, or use `shared state` on a mesh). Without a shared time base it is `phase_step` from the fixture's own clock. Call it in update(); the first argument is the variable's name. Needs `.fxb` format 5 (newer firmware).",
+        example: "uniform float speed : 0.0 .. 2.0 = 0.25;   // turns per second\nstate float ph;\nvoid update() { phase_sync(ph, speed); }\nvec3 shade(Led led) { return hsv2rgb(fract(led.s - ph), 0.9, 1.0); }",
+        related: &["phase_step", "dt", "time", "state"],
+        cost: "~25 cycles, once per frame",
         ..E
     },
     LangEntry {
@@ -1354,7 +1378,7 @@ pub static LANG: &[LangEntry] = &[
         ],
         summary: "uniform annotation `: vector [lo .. hi] [step s]`: an XY pad for a vec2 (a vec3 adds a z slider); needs .fxb format 2",
         doc: "Shows a vec2 or vec3 uniform as an XY pad (a vec3 adds a z slider) instead of one slider per component. Without a range every axis is -1..1; the optional range and `step s` take the same forms as a slider's, including a per-component `vecN(...) .. vecN(...)`. Only valid on a vec2/vec3. An effect that uses it is stamped `.fxb` format 2, so firmware from before format 2 refuses it; on those players use a plain range.",
-        example: "uniform vec2 wind : vector -2.0 .. 2.0 = 0.5, 0.0;\nstate vec2 off;\nvoid update() { off = off + wind * dt; }\nvec3 shade(Led led) { return vec3(fract(dot(led.pos.xy, vec2(1.0)) - off.x - off.y)); }",
+        example: "uniform vec2 wind : vector -2.0 .. 2.0 = 0.5, 0.0;\nstate vec2 off;\nvoid update() { off = fract(off + wind * dt); }\nvec3 shade(Led led) { return vec3(fract(dot(led.pos.xy, vec2(1.0)) - off.x - off.y)); }",
         related: &["uniform", "range", "direction", "vec2", "vec3"],
         ..E
     },

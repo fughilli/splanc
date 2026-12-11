@@ -15,7 +15,6 @@ from tls_churn_core import (
     OK,
     PASS,
     REJECTED,
-    SKIP,
     TIMEOUT,
     Round,
     classify,
@@ -139,11 +138,13 @@ def test_verdict_tolerates_momentary_blackout_that_recovers():
     assert v.ok, v.reasons
 
 
-def test_run_status_skip_when_no_baseline():
-    # No baseline handshake => inconclusive (the bench couldn't reach the device),
-    # NOT a wedge — must be SKIP (exit 0), never FAIL, even with no rounds/crash.
-    assert run_status(baseline_ok=False, rounds=[], crashed=False) == SKIP
-    assert run_status(baseline_ok=False, rounds=[], crashed=True) == SKIP
+def test_run_status_fails_when_no_baseline():
+    # D-648: a provisioned DUT that never gave a baseline handshake FAILS (never a
+    # SKIP), and the reason says it was never reached, not that it wedged.
+    assert run_status(baseline_ok=False, rounds=[], crashed=False) == FAIL
+    assert run_status(baseline_ok=False, rounds=[], crashed=True) == FAIL
+    v = verdict(baseline_ok=False, rounds=[], crashed=False)
+    assert v.reasons[0].startswith("baseline wss handshake never succeeded")
 
 
 def test_run_status_pass_and_fail_once_baseline_established():
@@ -159,10 +160,10 @@ def test_result_line_reflects_status():
     assert "rounds=2" in line
     assert "recovered=1/2" in line
     assert "verdict=FAIL" in line
-    # A no-baseline run reads verdict=SKIP with baseline=down, not a false PASS/FAIL.
-    skip_line = result_line(baseline_ok=False, rounds=[], crashed=False, status=SKIP)
-    assert "verdict=SKIP" in skip_line
-    assert "baseline=down" in skip_line
+    # A no-baseline run reads verdict=FAIL with baseline=down (never reached, not a wedge).
+    down = result_line(baseline_ok=False, rounds=[], crashed=False, status=FAIL)
+    assert "verdict=FAIL" in down
+    assert "baseline=down" in down
 
 
 # -- sequential_churn_verdict (FUG-140-adjacent: slot_guard de-flake) ---------
