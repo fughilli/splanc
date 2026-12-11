@@ -32,6 +32,8 @@ ALLOW = [
     "while read -r l; do echo $l; done < file",
     "sleep 1 && ls",
     "bazel test //...",
+    'for p in 1 2; do [ "$(cat /proc/$p/comm)" = sleep ] && echo $p; done',
+    "while read -r l; do echo sleeping on $l; done < f",
     "for i in 1 2 3; do curl -sf u && break; sleep 5; done  # waitfor-exempt: bounded retry of a flaky fetch",
 ]
 

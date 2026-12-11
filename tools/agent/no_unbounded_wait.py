@@ -17,7 +17,7 @@ import re
 import sys
 
 LOOP = re.compile(r"\b(until|while|for)\b(?P<head>.*?)\bdo\b(?P<body>.*?)\bdone\b", re.S)
-SLEEP = re.compile(r"(^|[\s;&|(])sleep\s")
+SLEEP = re.compile(r"(^|[\s;&|(])sleep\s+[\d$\"']")
 EXEMPT = re.compile(r"#\s*waitfor-exempt:\s*\S")
 
 MSG = """Blocked: hand-rolled polling loop. Waits must go through tools/agent/waitfor, which
