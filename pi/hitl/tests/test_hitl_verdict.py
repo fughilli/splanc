@@ -375,11 +375,37 @@ def test_a_pass_after_a_failing_attempt_is_flaky_and_never_gates():
         "why": v[E2E].why,
         "quarantined": False,
         "failed_attempts": [
-            {"invocation": 0, "attempt": 1, "status": "FAILED", "why": "failed"},
-            {"invocation": 0, "attempt": 2, "status": "TIMEOUT", "why": "test failure marker"},
+            {
+                "invocation": 0,
+                "attempt": 1,
+                "status": "FAILED",
+                "why": "failed",
+                "rig": "hitl-rig-1",
+                "unit": "c6-2ce684",
+                "reservation": "7293a07def2bd666",
+            },
+            {
+                "invocation": 0,
+                "attempt": 2,
+                "status": "TIMEOUT",
+                "why": "test failure marker",
+                "rig": "hitl-rig-2",
+                "unit": "c6-a",
+                "reservation": "1",
+            },
         ],
         "passed_attempt": 3,
     }
+
+
+def test_reservation_of_reads_the_last_reservation_before_the_serial_tail():
+    log = (
+        "reserved: id=a on http://hitl-rig-1:8087 unit=c6-1 class=pr-ci\n"
+        "reserved: id=b on http://hitl-rig-mac-2:8087 unit=c6-red class=pr-ci\n"
+        "===== DUT serial log: x\nreserved: id=z on http://nope:1 unit=u\n"
+    )
+    assert vc.reservation_of(log) == {"rig": "hitl-rig-mac-2", "unit": "c6-red", "reservation": "b"}
+    assert vc.reservation_of(KILLED_WHILE_QUEUED) == {}
 
 
 def test_a_rig_down_attempt_is_never_downgraded_to_flaky():

@@ -410,6 +410,33 @@ describe("liveness", () => {
     assert.equal(live.dead, null);
     live.stop();
   });
+
+  test("a session stopped mid-ping (idle release closes its socket) is never declared dead", async () => {
+    // live_yield_test flake: the hub's idle release stops the heartbeat and closes the
+    // socket while a ping is in flight; the close fails that ping, and the beat loop
+    // used to go on, miss again on the closed socket and kill the released session.
+    let failPing!: (e: Error) => void;
+    let pinged!: () => void;
+    const inFlight = new Promise<void>((r) => (pinged = r));
+    let closed = false;
+    const deaths: string[] = [];
+    const live = new Liveness(
+      () => {
+        if (closed) return Promise.reject(new Error("not connected"));
+        pinged();
+        return new Promise((_, rej) => (failPing = rej));
+      },
+      (why) => deaths.push(why),
+      { idleMs: 20, busyMs: 20, pingTimeoutMs: 10_000, misses: 2 },
+    );
+    await inFlight;
+    live.stop(); // releaseSession: stop watching...
+    closed = true; // ...then client.close(): failWaiters rejects the pending ping
+    failPing(new Error("client closed"));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(deaths, []);
+    assert.equal(live.dead, null);
+  });
 });
 
 describe("error text", () => {

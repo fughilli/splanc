@@ -171,7 +171,8 @@ In the test body, reuse the harness rather than reimplementing the rig dance
   exit status (wrap it in `provision.check_flash`) and report a failed flash or
   provisioning with `return provision.setup_failed(tag, what, output)` while the
   reservation is open, so the DUT serial log is saved and printed. A test that only
-  passes on a retry is reported FLAKY (it passes, with a warning and a flake record).
+  passes on a retry is reported FLAKY (it passes, with a warning and a flake record;
+  main and merge-queue runs file it as a `hitl-flaky` issue, one per test).
 
 Accept a `--device-ws` override to skip reserve/flash/provision and hit an
 already-reachable board directly — handy for a fast local one-off.

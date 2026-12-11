@@ -87,11 +87,27 @@ never silent:
 A quarantined test that flaked is listed too. A rig availability failure is never
 downgraded to FLAKY: it stays RIG_DOWN and gates.
 
-Filing is not automatic yet: nothing in the repo files issues from CI today (the only
-issue filer is the product's in-app bug report). `hitl-flakes.json` is the input an
-auto-filer would take; it needs `issues: write` on the HITL job and a step that, per
-record, finds the open `hitl-flake` issue for that test (title `HITL flake: <test>`)
-and comments on it, or opens one, linking the run and the serial logs.
+### Filing (D-647)
+
+Flakes are filed automatically, one GitHub issue per flaky test, by the workflow's
+"File HITL flakes" step (`file_flakes.py`; the policy is `flake_issues_core.py`, unit
+tested in `//pi/hitl/tests:hitl_test`):
+
+- the issue is titled `HITL flaky: <label>`, carries the `hitl-flaky` label (created on
+  first use) and a hidden `<!-- hitl-flaky: <label> -->` key, so re-titling it is fine;
+- a repeat while it's open is a **comment** on it (the oldest open one if there are
+  duplicates), not a new issue; once it's closed, the next flake opens a new issue that
+  links the closed one;
+- each issue/comment has the run link, event, ref and commit, every failing attempt
+  (status, why, rig, DUT unit, reservation), the attempt that passed, and the
+  `hitl-serial-logs` artifact link with the attempt's log file names;
+- only the post-merge push to main, merge-queue runs and workflow_dispatch runs of main
+  file. A PR run tests code that hasn't landed and may itself be the cause, so its flakes
+  stay in its summary. The job needs `issues: write` for this; a filing error shows on
+  the run but doesn't fail the tests.
+
+Run it by hand with `python3 pi/hitl/ci/file_flakes.py --flakes hitl-flakes.json
+--dry-run` (with GITHUB_TOKEN/GITHUB_REPOSITORY set, it reads the existing issues too).
 
 ## Flake budget
 
