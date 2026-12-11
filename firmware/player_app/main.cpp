@@ -5582,9 +5582,6 @@ void loop() {
   ws_poll();
   provisioning_poll();
   player_ble_poll();  // drain + reply to any player-protocol frame received over BLE
-#if defined(LM_NETSTACK)
-  poll_held_load();  // a held direct load done (persist it) or never started (D-680)
-#endif
   // Keep the served TLS cert's SAN matching the live STA IP. provisioning_poll's
   // demote issues the first LAN cert, but that one attempt can fail under
   // early-boot heap pressure (ledmapper_selfsign needs a few KB free) and the IP
@@ -5635,6 +5632,10 @@ void loop() {
   poll_wifi_policy();
   loop_priority_follow_data_plane();
   mode_observe();
+  // A held direct load done (persist it, free its copy) or never started (D-680). On the
+  // full pass only: a persist writes flash, which must not land inside a render frame.
+  // Until its outcome is taken the next held load can't come due (staged_due).
+  poll_held_load();
 #if defined(LM_SENSORS)
   // Driver VM (FUG-107): a submitted I2C driver's poll(), when due. Try-lock: a
   // busy render frame just defers it to a later loop pass (its own schedule

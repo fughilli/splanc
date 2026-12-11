@@ -123,6 +123,17 @@ def deploy_captured(
     return r
 
 
+def _not_ok(text: str) -> str:
+    """A tool result's entries that weren't ok (the whole text when it isn't JSON): what a
+    failed deploy needs to show, which a prefix of the pretty-printed result cut off."""
+    try:
+        res = json.loads(text)
+    except ValueError:
+        return text[:2000]
+    bad = [r for r in res.get("results", []) if not r.get("ok")]
+    return json.dumps({"summary": res.get("summary"), "not_ok": bad})[:2000]
+
+
 def run(args: argparse.Namespace) -> int:
     bundle = kp._runfile(args.bundle)
     mcp_js = kp._runfile(args.mcp)
@@ -193,7 +204,7 @@ def run(args: argparse.Namespace) -> int:
             text = next((c["text"] for c in r0.get("content", []) if c.get("type") == "text"), "")
             if not r0.get("isError") and '"summary":"ok on all 2"' in text.replace(" ", ""):
                 break
-            _log(f"[ds] first deploy incomplete (attempt {attempt + 1}): {text[:400]}")
+            _log(f"[ds] first deploy incomplete (attempt {attempt + 1}): {_not_ok(text)}")
         else:
             raise SystemExit("[ds] the agent could not reach both DUTs")
         time.sleep(1.0)
