@@ -1538,6 +1538,11 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       mapView.setLedMarks(debugMarks);
       mapView.setSelectedLed(debugSelected);
       mapView.onLedPick = debugPick;
+      // The stats line stops short of the overlaid grid/axes/map buttons (lower right).
+      mapView.statsRightInset = () => {
+        const w = canvas.parentElement?.querySelector<HTMLElement>(".fxedit-previewoverlay")?.offsetWidth ?? 0;
+        return w ? w + 8 : 0;
+      };
       mapView.start();
     } else {
       mapView.update(map);
