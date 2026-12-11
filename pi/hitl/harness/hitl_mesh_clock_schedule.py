@@ -311,7 +311,8 @@ def run(args: argparse.Namespace) -> int:
     spans: dict = {}
     record: dict = {"args": dict(vars(args)), "units": {}}
     duts: list[TimeDut] = []
-    verdict, why = "SKIP", []
+    # D-648: a run that never reaches a verdict (setup, bench, driver) is a FAIL.
+    verdict, why = "FAIL", ["no verdict"]
     from hitl_client import Reservation, ReserveError
 
     try:
@@ -354,7 +355,7 @@ def run(args: argparse.Namespace) -> int:
                     boot[d.label] = (p.stdout or "") + (p.stderr or "")
                     if not ble_advertising(boot[d.label]):
                         raise Skip(f"{d.label}: app never came up after flash")
-                d.res.scp_to(shipped, "/tmp/")
+                d.res.scp_to(shipped)
                 d.proc = None
                 d.start(args.bridge_seconds)
 
@@ -425,9 +426,9 @@ def run(args: argparse.Namespace) -> int:
                 verdict, why = "FAIL", why + [f"resets: {resets}"]
             record["resets"] = resets
     except Skip as e:
-        verdict, why = "SKIP", [f"bench: {e}"]
+        verdict, why = "FAIL", [f"bench: {e}"]
     except Exception as e:  # noqa: BLE001 — a driver failure after setup is a FAIL
-        verdict, why = ("FAIL" if spans else "SKIP"), [f"driver: {type(e).__name__}: {e}"]
+        verdict, why = "FAIL", [f"driver: {type(e).__name__}: {e}"]
     summary = {
         "targets": rep.targets,
         "gw_err_ms": rep.gw_err_ms,
@@ -464,7 +465,7 @@ def run(args: argparse.Namespace) -> int:
     if verdict == "FAIL":
         for d in duts:
             _log(f"DUT serial log ({d.label}, {d.res._unit}): {d.log.name}")
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:
