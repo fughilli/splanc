@@ -90,6 +90,7 @@ py_test(
         "test_rig_ap_routing.py",
         "test_rig_isolation_core.py",
         "test_rig_routing.py",
+        "test_running_caps.py",
         "test_schedule_core.py",
         "test_serial_capture.py",
         "test_serial_discovery.py",
@@ -120,6 +121,14 @@ py_test(
         "//pi/hitl/reserve:catalog-meshbench.json",
         "//pi/hitl/reserve:catalog-phone.json",
         "//pi/hitl/reserve:catalog-sdr.json",
+        # test_running_caps pins the :update build-profile round trip.
+        "//pi/hitl:running_caps.bzl",
+        "//pi/hitl:nix/build-profile.nix",
+        "//pi/hitl:nix/hitl-amd-ap.nix",
+        "//pi/hitl:nix/hitl-app.nix",
+        "//pi/hitl:nix/hitl-phone-daemon.nix",
+        "//pi/hitl:nix/hitl-sdr.nix",
+        "//pi/hitl:flake.nix",
         # test_fx_bench pins the fx_bench gate's fxBenchMargins (margins + floor).
         "//web:tests/testdata/device-bench-esp32c6.json",
         "//web:tests/testdata/device-bench-esp32c6-jit.json",

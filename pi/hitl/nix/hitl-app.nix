@@ -271,7 +271,16 @@ let
   };
 in
 {
-  imports = [ concurrencyOptions ];
+  imports = [ concurrencyOptions ./build-profile.nix ];
+
+  # The env flags read above, recorded into the closure so `:update` carries them
+  # (see build-profile.nix). Normalized: exporting these reproduces this build.
+  hitl.buildProfile = {
+    SBC_AP_DONGLE = if useApDongle then "1" else "0";
+    SBC_SERIALIZE_FLASH = if serializeFlash then "1" else "0";
+    SBC_AP_LENIENT = if apBroadcastDhcp then "0" else "1";
+    SBC_AP_PMF = if apPmf then "1" else "0";
+  };
 
   # Headless rig: drop the NixOS manual + man-page closure (groff/texinfo/aspell/…),
   # which otherwise dominates the image and deploy download.
