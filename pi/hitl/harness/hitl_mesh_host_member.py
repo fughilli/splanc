@@ -164,7 +164,7 @@ def run(args: argparse.Namespace) -> int:
             f.write(boot)
         if not ble_advertising(boot):
             raise SystemExit("[mesh_host_member] the DUT's app never came up")
-        r.scp_to([os.path.join(_HERE, "mesh_serial_bridge.py")], "/tmp/")
+        r.scp_to([os.path.join(_HERE, "mesh_serial_bridge.py")])
         r.ssh(f"mkdir -p {HM}", timeout=30)
         r.scp_to([host_bin], f"{HM}/")
         d.proc = None
