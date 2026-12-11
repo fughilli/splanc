@@ -480,7 +480,9 @@ model. Per LED a <code class="docutils literal notranslate"><span class="pre">ma
 (and <code class="docutils literal notranslate"><span class="pre">init()</span></code>), read-only in <code class="docutils literal notranslate"><span class="pre">shade()</span></code>. Good for phases/integrators. A state
 starts at zero unless it has an initial value: <code class="docutils literal notranslate"><span class="pre">state</span> <span class="pre">float</span> <span class="pre">level</span> <span class="pre">=</span> <span class="pre">0.5;</span></code>
 (scalars, vectors and matrices; a compile-time constant; set arrays and
-structs, and anything computed from uniforms or time, in <code class="docutils literal notranslate"><span class="pre">init()</span></code>).</p></li>
+structs, and anything computed from uniforms or time, in <code class="docutils literal notranslate"><span class="pre">init()</span></code>).
+Effects run indefinitely, so every state <code class="docutils literal notranslate"><span class="pre">update()</span></code> advances must stay
+bounded — see <a class="reference internal" href="#run-indefinitely-keep-every-state-bounded">Run indefinitely</a>.</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">void</span> <span class="pre">init()</span></code></strong> — optional; runs once when the effect loads. See
 <a class="reference internal" href="#state-initialisation">State initialisation</a>.</p></li>
 <li><p><strong>Buffers</strong> — <code class="docutils literal notranslate"><span class="pre">buffer</span> <span class="pre">vec3</span> <span class="pre">trail;</span></code> is a hidden per-LED buffer (one element per
@@ -499,7 +501,10 @@ storage (dequantized to float on access) to save arena bytes on-device.</p>
 <h3>Built-in functions<a class="headerlink" href="#built-in-functions" title="Link to this heading">¶</a></h3>
 <p>Math (<code class="docutils literal notranslate"><span class="pre">sin</span> <span class="pre">cos</span> <span class="pre">abs</span> <span class="pre">floor</span> <span class="pre">ceil</span> <span class="pre">fract</span> <span class="pre">sqrt</span> <span class="pre">exp</span> <span class="pre">log</span> <span class="pre">sign</span> <span class="pre">tan</span></code>, <code class="docutils literal notranslate"><span class="pre">min</span> <span class="pre">max</span> <span class="pre">pow</span> <span class="pre">mod</span> <span class="pre">step</span> <span class="pre">atan2</span></code>), vector ops (<code class="docutils literal notranslate"><span class="pre">clamp</span> <span class="pre">mix</span> <span class="pre">smoothstep</span> <span class="pre">dot</span> <span class="pre">cross</span> <span class="pre">length</span> <span class="pre">normalize</span> <span class="pre">distance</span></code>),
 color (<code class="docutils literal notranslate"><span class="pre">hsv2rgb</span></code>, <code class="docutils literal notranslate"><span class="pre">palette0/1/2</span></code>), noise (<code class="docutils literal notranslate"><span class="pre">hash</span></code>), texture (<code class="docutils literal notranslate"><span class="pre">sample</span></code>, <code class="docutils literal notranslate"><span class="pre">paint</span></code>),
-and topology graph queries (<code class="docutils literal notranslate"><span class="pre">seg_count</span> <span class="pre">seg_len</span> <span class="pre">seg_node</span> <span class="pre">node_deg</span> <span class="pre">node_seg</span> <span class="pre">node_side</span> <span class="pre">term_count</span> <span class="pre">term</span></code>, plus <code class="docutils literal notranslate"><span class="pre">flood_from(node)</span></code> to re-root <code class="docutils literal notranslate"><span class="pre">led.dist</span></code>).</p>
+and topology graph queries (<code class="docutils literal notranslate"><span class="pre">seg_count</span> <span class="pre">seg_len</span> <span class="pre">seg_node</span> <span class="pre">node_deg</span> <span class="pre">node_seg</span> <span class="pre">node_side</span> <span class="pre">term_count</span> <span class="pre">term</span></code>, plus <code class="docutils literal notranslate"><span class="pre">flood_from(node)</span></code> to re-root <code class="docutils literal notranslate"><span class="pre">led.dist</span></code>), and
+the exact phase steps <code class="docutils literal notranslate"><span class="pre">phase_step(ph,</span> <span class="pre">speed);</span></code> and <code class="docutils literal notranslate"><span class="pre">phase_sync(ph,</span> <span class="pre">speed);</span></code>
+(update() only; see
+<a class="reference internal" href="#rate-controls-integrate-never-time-speed">Rate controls</a>).</p>
 <p>On <code class="docutils literal notranslate"><span class="pre">int</span></code> and fixed-point (<code class="docutils literal notranslate"><span class="pre">fixed</span></code>/<code class="docutils literal notranslate"><span class="pre">fixed16</span></code>/<code class="docutils literal notranslate"><span class="pre">fixed8</span></code>) arguments, the arithmetic
 builtins run <strong>natively</strong> — <code class="docutils literal notranslate"><span class="pre">min</span> <span class="pre">max</span> <span class="pre">abs</span> <span class="pre">clamp</span> <span class="pre">mod</span> <span class="pre">sign</span> <span class="pre">step</span> <span class="pre">floor</span> <span class="pre">ceil</span> <span class="pre">fract</span> <span class="pre">mix</span></code>
 each have integer/fixed opcodes, and <code class="docutils literal notranslate"><span class="pre">sin</span></code>/<code class="docutils literal notranslate"><span class="pre">cos</span></code>/<code class="docutils literal notranslate"><span class="pre">exp</span></code> use a compile-time LUT
@@ -543,14 +548,80 @@ whole elapsed time, so moving the <code class="docutils literal notranslate"><sp
 Δspeed × time (whole cycles after a few minutes) and the effect stutters while
 the knob moves. Keep one <code class="docutils literal notranslate"><span class="pre">state</span></code> phase per rate uniform, advance it in
 <code class="docutils literal notranslate"><span class="pre">update()</span></code> with <code class="docutils literal notranslate"><span class="pre">ph</span> <span class="pre">=</span> <span class="pre">fract(ph</span> <span class="pre">+</span> <span class="pre">dt</span> <span class="pre">*</span> <span class="pre">speed);</span></code> (the <code class="docutils literal notranslate"><span class="pre">fract</span></code> bounds float
-precision; integrate non-periodic offsets such as a noise scroll without it),
-and use <code class="docutils literal notranslate"><span class="pre">ph</span></code> in <code class="docutils literal notranslate"><span class="pre">shade()</span></code> — <code class="docutils literal notranslate"><span class="pre">fract(led.s</span> <span class="pre">-</span> <span class="pre">ph)</span></code>, <code class="docutils literal notranslate"><span class="pre">sin(ph</span> <span class="pre">*</span> <span class="pre">6.2832)</span></code>. In fixed
-point: <code class="docutils literal notranslate"><span class="pre">ph</span> <span class="pre">=</span> <span class="pre">fract(ph</span> <span class="pre">+</span> <span class="pre">fixed(dt)</span> <span class="pre">*</span> <span class="pre">fixed(speed));</span></code> and <code class="docutils literal notranslate"><span class="pre">sin(fixed16(ph))</span></code>
-(turns). <code class="docutils literal notranslate"><span class="pre">time</span></code> alone, or times a literal, is fine. The compiler warns when a
+precision; wrap non-periodic offsets such as a noise scroll to the noise’s
+period, <code class="docutils literal notranslate"><span class="pre">ox</span> <span class="pre">=</span> <span class="pre">mod(ox</span> <span class="pre">+</span> <span class="pre">dt</span> <span class="pre">*</span> <span class="pre">speed,</span> <span class="pre">8.0);</span></code>), and use <code class="docutils literal notranslate"><span class="pre">ph</span></code> in <code class="docutils literal notranslate"><span class="pre">shade()</span></code> —
+<code class="docutils literal notranslate"><span class="pre">fract(led.s</span> <span class="pre">-</span> <span class="pre">ph)</span></code>, <code class="docutils literal notranslate"><span class="pre">sin(ph</span> <span class="pre">*</span> <span class="pre">6.2832)</span></code>. <code class="docutils literal notranslate"><span class="pre">time</span></code> times a literal can’t jump,
+but loses precision after days (below).</p>
+<p><strong>Exact phases: <code class="docutils literal notranslate"><span class="pre">phase_step(ph,</span> <span class="pre">speed);</span></code></strong> (D-678) is that integrator with no
+rounding: a statement in <code class="docutils literal notranslate"><span class="pre">update()</span></code>/<code class="docutils literal notranslate"><span class="pre">init()</span></code> on a scalar <code class="docutils literal notranslate"><span class="pre">state</span> <span class="pre">float</span></code> /
+<code class="docutils literal notranslate"><span class="pre">state</span> <span class="pre">fixed</span></code> / <code class="docutils literal notranslate"><span class="pre">fixed16</span></code> / <code class="docutils literal notranslate"><span class="pre">fixed8</span></code> <code class="docutils literal notranslate"><span class="pre">ph</span></code>. The speed (turns/s) is quantized
+once to Q16.16; the phase itself is a Q0.32 fraction of a turn whose top bits
+are <code class="docutils literal notranslate"><span class="pre">ph</span></code> and whose low bits live in a hidden state slot the compiler adds, and
+each frame adds the wrapping 32-bit product <code class="docutils literal notranslate"><span class="pre">dt_fix</span> <span class="pre">×</span> <span class="pre">speed_fix</span></code> (Q16.16 s ×
+Q16.16 turns/s = Q0.32 turns, exact modulo one turn). Because <code class="docutils literal notranslate"><span class="pre">dt</span></code> on the
+shared time base is whole Q16.16 ticks of shared time (and the preview and the
+local clock carry their sub-tick remainders), the sum telescopes: the phase is
+<code class="docutils literal notranslate"><span class="pre">speed</span> <span class="pre">×</span> <span class="pre">elapsed</span> <span class="pre">time</span></code> to the bit, at any frame rate, for any uptime, and
+fixtures that started together hold identical phases. It is bounded by
+construction (one turn), so it also satisfies the run-indefinitely rule below.
+A hand-written <code class="docutils literal notranslate"><span class="pre">ph</span> <span class="pre">=</span> <span class="pre">fract(ph</span> <span class="pre">+</span> <span class="pre">fixed(dt)</span> <span class="pre">*</span> <span class="pre">fixed(speed))</span></code> instead truncates
+every frame — turns per day of drift, different at each frame rate — and float
+<code class="docutils literal notranslate"><span class="pre">fract(ph</span> <span class="pre">+</span> <span class="pre">dt</span> <span class="pre">*</span> <span class="pre">speed)</span></code> rounds every frame too. In fixed point use
+<code class="docutils literal notranslate"><span class="pre">phase_step(ph,</span> <span class="pre">speed);</span></code> and <code class="docutils literal notranslate"><span class="pre">sin(fixed16(ph))</span></code> (turns). <code class="docutils literal notranslate"><span class="pre">ph</span></code> remains an
+ordinary state: shade() reads it, and a value the effect writes (a reset, a
+seed in <code class="docutils literal notranslate"><span class="pre">init()</span></code>, a mesh rejoin of a <code class="docutils literal notranslate"><span class="pre">shared</span> <span class="pre">state</span></code>) is taken up modulo one
+turn. It is the <code class="docutils literal notranslate"><span class="pre">PhaseStep</span></code> opcode (130: u8 frac, 0 = a float phase; u16 slot;
+u16 hidden; pops dt then speed), <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> format 4: firmware older than that
+refuses the effect (<code class="docutils literal notranslate"><span class="pre">fxb_too_new</span></code> before upload). Cost: ~20 cycles once per
+frame.</p>
+<p><strong>Joining mid-show: <code class="docutils literal notranslate"><span class="pre">phase_sync(ph,</span> <span class="pre">speed);</span></code></strong> (D-684) is <code class="docutils literal notranslate"><span class="pre">phase_step</span></code> locked to
+the effect clock’s integer tick count <code class="docutils literal notranslate"><span class="pre">Frame::ticks</span></code> — on a shared time base the
+shared elapsed time in Q16.16 ticks, <code class="docutils literal notranslate"><span class="pre">floor((now</span> <span class="pre">-</span> <span class="pre">epoch)</span> <span class="pre">ms</span> <span class="pre">×</span> <span class="pre">65536</span> <span class="pre">/</span> <span class="pre">1000)</span></code>
+wrapping at 2^32 (every 65536 s), 0 before the epoch; off it the running sum of
+the local <code class="docutils literal notranslate"><span class="pre">dt</span></code> ticks. Its frame-to-frame change is <code class="docutils literal notranslate"><span class="pre">dt_fix</span></code> while the clock runs
+on, so while <code class="docutils literal notranslate"><span class="pre">ticks</span> <span class="pre">-</span> <span class="pre">dt</span></code> equals the tick count the op saw last frame (a second
+hidden state slot), it steps exactly like <code class="docutils literal notranslate"><span class="pre">phase_step</span></code>. On any break — the
+effect’s first frame, a time base just set (a fixture that rebooted, loaded the
+effect on its own clock and then got the room’s base), a re-align or a step
+back (the clamped <code class="docutils literal notranslate"><span class="pre">dt</span></code> of <code class="docutils literal notranslate"><span class="pre">time_base_frame</span></code>), a shared-state catch-up — it
+re-seeds the Q0.32 phase to <code class="docutils literal notranslate"><span class="pre">speed_fix</span> <span class="pre">×</span> <span class="pre">ticks</span></code> (wrapping): exactly where a
+fixture that has run <code class="docutils literal notranslate"><span class="pre">phase_sync</span></code> at this speed since the epoch is, because that
+one’s phase telescopes to the same product, and a wrapping 32-bit product only
+depends on <code class="docutils literal notranslate"><span class="pre">ticks</span></code> mod 2^32. So fixtures that start an hour, a day or a month
+into the show hold the same phase bit for bit as one that never stopped, at any
+frame rate (<code class="docutils literal notranslate"><span class="pre">fx_compiler/tests/phase_sync.rs</span></code>,
+<code class="docutils literal notranslate"><span class="pre">firmware/player_app/tests/phase_sync_ffi.rs</span></code>). Limits: the seed knows only the
+current speed (after a knob moved mid-show a late joiner lands where a fixture
+that always ran at the new speed is; a mesh <code class="docutils literal notranslate"><span class="pre">shared</span> <span class="pre">state</span></code> phase hands over the
+real one), and a value the effect writes into <code class="docutils literal notranslate"><span class="pre">ph</span></code> is overwritten at the next
+re-seed. The last-ticks slot is never shared. It is the <code class="docutils literal notranslate"><span class="pre">PhaseSync</span></code> opcode (131:
+u8 frac; u16 slot; u16 hidden; u16 last; pops dt then speed; reads
+<code class="docutils literal notranslate"><span class="pre">Frame::ticks</span></code>), <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> format 5. Interpreted on the JIT (the AOT lowers it
+through its helper); ~25 cycles once per frame. The compiler warns when a
 value it can trace to <code class="docutils literal notranslate"><span class="pre">time</span></code> × a uniform reaches a phase builtin (<code class="docutils literal notranslate"><span class="pre">fract</span></code>,
 <code class="docutils literal notranslate"><span class="pre">sin</span></code>/<code class="docutils literal notranslate"><span class="pre">cos</span></code>, <code class="docutils literal notranslate"><span class="pre">mod</span></code>/<code class="docutils literal notranslate"><span class="pre">%</span></code>, <code class="docutils literal notranslate"><span class="pre">floor</span></code>/<code class="docutils literal notranslate"><span class="pre">ceil</span></code>, <code class="docutils literal notranslate"><span class="pre">hash</span></code>, <code class="docutils literal notranslate"><span class="pre">hsv2rgb</span></code>, <code class="docutils literal notranslate"><span class="pre">palette*</span></code>):
 <code class="docutils literal notranslate"><span class="pre">Compiled::warnings</span></code> (<code class="docutils literal notranslate"><span class="pre">fx_compiler/src/lint.rs</span></code>), surfaced by the editor, its
 AI and the agent’s <code class="docutils literal notranslate"><span class="pre">compile_effect</span></code> / <code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code>.</p>
+</section>
+<section id="run-indefinitely-keep-every-state-bounded">
+<h3>Run indefinitely: keep every state bounded<a class="headerlink" href="#run-indefinitely-keep-every-state-bounded" title="Link to this heading">¶</a></h3>
+<p>An effect must run for days or months unchanged, so every <code class="docutils literal notranslate"><span class="pre">state</span></code> value
+<code class="docutils literal notranslate"><span class="pre">update()</span></code> advances stays bounded. A bare <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">=</span> <span class="pre">x</span> <span class="pre">+</span> <span class="pre">dt</span> <span class="pre">*</span> <span class="pre">rate;</span></code> stalls: an f32
+accumulator loses the per-frame step once it is large (at 20 fps and 0.15/s the
+~0.0075 step vanishes past 2^17 ≈ 131k, after ~10 days; one frame with a huge
+<code class="docutils literal notranslate"><span class="pre">dt</span></code> gets there at once), and a <code class="docutils literal notranslate"><span class="pre">fixed</span></code> (Q16.16) one wraps at 32768 and jumps.
+Raw <code class="docutils literal notranslate"><span class="pre">time</span></code> degrades the same way (1/32 s resolution after ~3 days, 1/8 s after
+~12), so long-running motion comes from wrapped state phases, also on fixtures
+kept in step by a shared time base (see <code class="docutils literal notranslate"><span class="pre">set_time_base</span></code> below for the forms that
+stay exact there). Patterns:
+<code class="docutils literal notranslate"><span class="pre">ga</span> <span class="pre">=</span> <span class="pre">fract(ga</span> <span class="pre">+</span> <span class="pre">gimbal</span> <span class="pre">*</span> <span class="pre">dt);</span></code> (used via <code class="docutils literal notranslate"><span class="pre">sin(ga</span> <span class="pre">*</span> <span class="pre">6.2832)</span></code> / <code class="docutils literal notranslate"><span class="pre">fract</span></code>, the wrap
+is invisible), <code class="docutils literal notranslate"><span class="pre">ox</span> <span class="pre">=</span> <span class="pre">mod(ox</span> <span class="pre">+</span> <span class="pre">dt</span> <span class="pre">*</span> <span class="pre">speed,</span> <span class="pre">8.0);</span></code> (noise lattice period), and,
+when whole cycles matter, a carried offset:
+<code class="docutils literal notranslate"><span class="pre">float</span> <span class="pre">s</span> <span class="pre">=</span> <span class="pre">scroll</span> <span class="pre">+</span> <span class="pre">speed</span> <span class="pre">*</span> <span class="pre">dt;</span> <span class="pre">float</span> <span class="pre">n</span> <span class="pre">=</span> <span class="pre">floor(s);</span> <span class="pre">scroll</span> <span class="pre">=</span> <span class="pre">s</span> <span class="pre">-</span> <span class="pre">n;</span> <span class="pre">hueOff</span> <span class="pre">=</span> <span class="pre">fract(hueOff</span> <span class="pre">-</span> <span class="pre">n</span> <span class="pre">*</span> <span class="pre">hueShift);</span></code>.
+Resets (<code class="docutils literal notranslate"><span class="pre">if</span> <span class="pre">(front</span> <span class="pre">&gt;</span> <span class="pre">1.0)</span> <span class="pre">{</span> <span class="pre">front</span> <span class="pre">=</span> <span class="pre">0.0;</span> <span class="pre">}</span></code>), <code class="docutils literal notranslate"><span class="pre">clamp</span></code>/<code class="docutils literal notranslate"><span class="pre">min</span></code>/<code class="docutils literal notranslate"><span class="pre">max</span></code> and decays
+(<code class="docutils literal notranslate"><span class="pre">mix(x,</span> <span class="pre">target,</span> <span class="pre">k)</span></code>) are bounded too. The compiler warns (a correctness
+warning, <code class="docutils literal notranslate"><span class="pre">lint.rs</span></code>) on a scalar/vector <code class="docutils literal notranslate"><span class="pre">state</span></code> that <code class="docutils literal notranslate"><span class="pre">update()</span></code> only ever grows
+with <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">=</span> <span class="pre">x</span> <span class="pre">±</span> <span class="pre">e</span></code> and never wraps or resets.</p>
 <p>The compiler entry point is <code class="docutils literal notranslate"><span class="pre">compile(src)</span> <span class="pre">-&gt;</span> <span class="pre">Result&lt;Compiled,</span> <span class="pre">Vec&lt;Diagnostic&gt;&gt;</span></code>
 where <code class="docutils literal notranslate"><span class="pre">Compiled</span> <span class="pre">{</span> <span class="pre">fxb:</span> <span class="pre">Vec&lt;u8&gt;,</span> <span class="pre">uniforms:</span> <span class="pre">Vec&lt;UniformInfo&gt;,</span> <span class="pre">warnings,</span> <span class="pre">..</span> <span class="pre">}</span></code>; <code class="docutils literal notranslate"><span class="pre">disassemble(fxb)</span></code>
 produces a readable op listing (exposed to the editor as <code class="docutils literal notranslate"><span class="pre">fx_disassemble</span></code>).</p>
@@ -872,6 +943,16 @@ Operands follow inline in the code stream, little-endian.</p>
 <td><p>u8 frac</p></td>
 <td><p>native fixed-point sign/step/floor/ceil/fract/lerp</p></td>
 </tr>
+<tr class="row-even"><td><p>130</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">PhaseStep</span></code> (format 4)</p></td>
+<td><p>frac, u16 slot, hidden</p></td>
+<td><p>exact Q0.32 phase step (<code class="docutils literal notranslate"><span class="pre">phase_step</span></code>), see below</p></td>
+</tr>
+<tr class="row-odd"><td><p>131</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">PhaseSync</span></code> (format 5)</p></td>
+<td><p>frac, u16 slot, hidden, last</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">PhaseStep</span></code> re-seeded from <code class="docutils literal notranslate"><span class="pre">Frame::ticks</span></code> (<code class="docutils literal notranslate"><span class="pre">phase_sync</span></code>)</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -884,14 +965,30 @@ room.min(3), room.max(3). A program reading the room frame sets <code class="doc
 <p><code class="docutils literal notranslate"><span class="pre">time</span></code> is seconds since the effect started — or, once a host sends
 <code class="docutils literal notranslate"><span class="pre">set_time_base</span> <span class="pre">{</span> <span class="pre">epoch_ms</span> <span class="pre">}</span></code> (the multi-fixture shared time base, in the device’s
 own clock), <code class="docutils literal notranslate"><span class="pre">(now</span> <span class="pre">-</span> <span class="pre">epoch_ms)</span> <span class="pre">/</span> <span class="pre">1000</span></code>, held at 0 before the epoch, so fixtures
-animate in step. A fixture’s room pose (<code class="docutils literal notranslate"><span class="pre">set_fixture_pose</span></code>: translation, rotation
+animate in step. On the time base, <code class="docutils literal notranslate"><span class="pre">dt</span></code> is the
+change of that shared time, a whole number of Q16.16 ticks (<code class="docutils literal notranslate"><span class="pre">time_base_frame</span></code>), so
+integrated phases advance alike on every fixture. Effects still keep raw <code class="docutils literal notranslate"><span class="pre">time</span></code>
+out of their motion (it judders after days): <code class="docutils literal notranslate"><span class="pre">phase_sync(ph,</span> <span class="pre">speed);</span></code> (format 5)
+adds exactly for any speed and also lands a fixture that starts late exactly in
+step (it re-seeds from the shared tick count <code class="docutils literal notranslate"><span class="pre">Frame::ticks</span></code>, above);
+<code class="docutils literal notranslate"><span class="pre">phase_step(ph,</span> <span class="pre">speed);</span></code> (format 4) is exact but stays identical only on fixtures
+that started it on the same frame. On format-3 firmware, a rate rounded to 1/128
+turn/s, <code class="docutils literal notranslate"><span class="pre">ph</span> <span class="pre">=</span> <span class="pre">fract(ph</span> <span class="pre">+</span> <span class="pre">dt</span> <span class="pre">*</span> <span class="pre">floor(speed</span> <span class="pre">*</span> <span class="pre">128.0)</span> <span class="pre">/</span> <span class="pre">128.0);</span></code>, is exact on the
+shared dt, and a clock wrapped at 128 s and seeded once in <code class="docutils literal notranslate"><span class="pre">init()</span></code>,
+<code class="docutils literal notranslate"><span class="pre">clk</span> <span class="pre">=</span> <span class="pre">floor(mod(time,</span> <span class="pre">128.0)</span> <span class="pre">*</span> <span class="pre">65536.0)</span> <span class="pre">/</span> <span class="pre">65536.0;</span></code> then
+<code class="docutils literal notranslate"><span class="pre">clk</span> <span class="pre">=</span> <span class="pre">clk</span> <span class="pre">+</span> <span class="pre">dt;</span> <span class="pre">if</span> <span class="pre">(clk</span> <span class="pre">&gt;=</span> <span class="pre">128.0)</span> <span class="pre">{</span> <span class="pre">clk</span> <span class="pre">=</span> <span class="pre">clk</span> <span class="pre">-</span> <span class="pre">128.0;</span> <span class="pre">}</span></code>, lands in step when
+started late, off by <code class="docutils literal notranslate"><span class="pre">time</span></code>’s f32 rounding at the seed
+(<code class="docutils literal notranslate"><span class="pre">fx_compiler/tests/synced_phase.rs</span></code>).</p>
+<p>A fixture’s room pose (<code class="docutils literal notranslate"><span class="pre">set_fixture_pose</span></code>: translation, rotation
 quaternion, scale) maps each LED as <code class="docutils literal notranslate"><span class="pre">room</span> <span class="pre">=</span> <span class="pre">t</span> <span class="pre">+</span> <span class="pre">R(q)</span> <span class="pre">*</span> <span class="pre">(scale</span> <span class="pre">*</span> <span class="pre">pos)</span></code>; the device
 caches it per LED in millimetres (6 B/LED).</p>
 </section>
 <section id="the-fxb-container">
 <h2>The <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> container<a class="headerlink" href="#the-fxb-container" title="Link to this heading">¶</a></h2>
-<p>Magic <code class="docutils literal notranslate"><span class="pre">&quot;FXB1&quot;</span></code>, version 1. An 18-byte fixed header followed by variable sections
-(all multi-byte fields little-endian):</p>
+<p>Magic <code class="docutils literal notranslate"><span class="pre">&quot;FXB1&quot;</span></code>. The version byte is the oldest format that describes the
+effect: 1, 2 (newer uniform widgets), 3 (u16 state/uniform counts after the
+header: 22 bytes) or 4 (format 3 plus the <code class="docutils literal notranslate"><span class="pre">PhaseStep</span></code> opcode). An 18-byte fixed
+header followed by variable sections (all multi-byte fields little-endian):</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -1361,6 +1458,7 @@ mode: bytes 1..2, bit 7 signed) are inert outside <code class="docutils literal 
 <li><a class="reference internal" href="#built-in-functions">Built-in functions</a></li>
 <li><a class="reference internal" href="#example">Example</a></li>
 <li><a class="reference internal" href="#rate-controls-integrate-never-time-speed">Rate controls: integrate, never <code class="docutils literal notranslate"><span class="pre">time</span> <span class="pre">*</span> <span class="pre">speed</span></code></a></li>
+<li><a class="reference internal" href="#run-indefinitely-keep-every-state-bounded">Run indefinitely: keep every state bounded</a></li>
 <li><a class="reference internal" href="#state-initialisation">State initialisation</a></li>
 </ul>
 </li>
