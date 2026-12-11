@@ -1241,7 +1241,17 @@ Messages larger than the payload are fragmented at the port layer (like the swar
 <td><p>broadcast</p></td>
 <td><p>bulk transfers (blob catch-up, M6); lowest relay priority (§10.6)</p></td>
 </tr>
-<tr class="row-even"><td><p>24–31</p></td>
+<tr class="row-even"><td><p>24</p></td>
+<td><p>reserved</p></td>
+<td><p></p></td>
+<td><p>claimed by the live-update authenticator (mesh-tesla, #551)</p></td>
+</tr>
+<tr class="row-odd"><td><p>25</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">CLOCK</span></code></p></td>
+<td><p>broadcast</p></td>
+<td><p>the wall clock on mesh time (<code class="docutils literal notranslate"><span class="pre">schedule.md</span></code> “On a mesh”); admin-class</p></td>
+</tr>
+<tr class="row-even"><td><p>26–31</p></td>
 <td><p>reserved</p></td>
 <td><p></p></td>
 <td><p></p></td>
