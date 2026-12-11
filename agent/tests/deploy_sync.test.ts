@@ -23,7 +23,7 @@ import { localLibrary } from "../src/libraryLocal";
 import { DEFAULT_LEAD_MS, deployLeadMs, MAX_DEPLOY_LEAD_MS } from "../src/schedule";
 import { createServer } from "../src/server";
 import { DECKS_IN_PROTO } from "../src/session";
-import { FakePlayer, yFixture } from "./fakePlayer";
+import { FakePlayer, SAME_INSTANT_MS, yFixture } from "./fakePlayer";
 
 const WASM_ROOT = resolve(process.env["AGENT_WASM_ROOT"] ?? "wasm");
 const SCRATCH = mkdtempSync(join(tmpdir(), "splanc-deploysync-test-"));
@@ -163,13 +163,13 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     // One instant everywhere, after the slow upload finished, each sent ahead of it.
     const c = cuts();
     assert.ok(c.every((x) => x), "every player got a scheduled cut");
-    for (const x of c) assert.ok(Math.abs(x!.dueHubMs - c[0]!.dueHubMs) <= 2, `same instant: ${c.map((y) => y!.dueHubMs)}`);
+    for (const x of c) assert.ok(Math.abs(x!.dueHubMs - c[0]!.dueHubMs) <= SAME_INSTANT_MS, `same instant: ${c.map((y) => y!.dueHubMs)}`);
     assert.ok(c[0]!.dueHubMs >= t0 + 400, "after the slowest player was loaded");
     for (const x of c) assert.ok(x!.at <= x!.dueHubMs, "arrived before it is due");
     // The deck B start rides the same instant as the cut (parked until then).
     for (const p of players) {
       const se = p.scheduled.filter((s) => s.type === "set_effect").at(-1)!;
-      assert.ok(Math.abs(se.dueHubMs - c[0]!.dueHubMs) <= 2);
+      assert.ok(Math.abs(se.dueHubMs - c[0]!.dueHubMs) <= SAME_INSTANT_MS);
       const sub = p.received.filter((m) => m.type === "submit_effect" && m["effectId"] === "storm");
       assert.equal(sub[0]!["deck"], 1, "loaded on the idle deck B first");
       assert.equal(sub[0]!["activate"], false, "parked: its state starts at the switch");
@@ -208,7 +208,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     const r = await call("deploy_effect", { effect_id: "drift", source: DRIFT, players: "all" });
     assert.equal(r.isError, false, r.text);
     const c = cuts();
-    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= 2);
+    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= SAME_INSTANT_MS);
     for (const [name, x] of Object.entries(byName(r.json))) {
       assert.equal(x.result.deck, "B", name);
       assert.equal(x.result.persists_reboot, true, "a copy waits on deck A for a reboot");
@@ -245,7 +245,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     const r = await call("deploy_effect", { effect_id: "storm", source: STORM, players: "all" });
     assert.equal(r.isError, false, r.text);
     const c = cuts();
-    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= 2);
+    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= SAME_INSTANT_MS);
     for (const [i, p] of players.entries()) {
       const sub = p.received.filter((m) => m.type === "submit_effect" && m["effectId"] === "storm");
       assert.equal(sub.length, 1, "one upload: deck A was the idle deck");
@@ -276,7 +276,7 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     assert.deepEqual(r.json.start.not_started, ["Fixture C"]);
     assert.match(r.json.start.note, /Fixture C didn't start/);
     const c = cuts();
-    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= 2, "the two that loaded switch together");
+    assert.ok(Math.abs(c[0]!.dueHubMs - c[1]!.dueHubMs) <= SAME_INSTANT_MS, "the two that loaded switch together");
     assert.equal(players[2]!.scheduled.length, n[2], "nothing scheduled on the failed one");
     assert.equal(players[2]!.effect?.id, "calm", "it keeps playing what it had");
     assert.equal(players[0]!.effect?.id, "storm");

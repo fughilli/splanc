@@ -27,7 +27,7 @@ import { DECKS_IN_PROTO, meshUniformMessages } from "../src/session";
 import { MESH_INNER_MAX } from "../../web/src/net/mesh";
 import { encodeClient } from "../../web/src/net/proto";
 import { FakeMesh } from "./fakeMesh";
-import { FakePlayer, yFixture } from "./fakePlayer";
+import { FakePlayer, SAME_INSTANT_MS, yFixture } from "./fakePlayer";
 
 const WASM_ROOT = resolve(process.env["AGENT_WASM_ROOT"] ?? "wasm");
 const SCRATCH = mkdtempSync(join(tmpdir(), "splanc-meshdeploy-test-"));
@@ -170,10 +170,6 @@ describe("deploys and crossfades through mesh gateways (MCP)", { skip: DECKS_IN_
   /** The gateway of a fake mesh: the member the agent talked to. */
   const gatewayOf = (m: FakeMesh) => m.members.find((p) => talkedTo(p).length > 0)!;
   /** The instant of the last scheduled change of `type` a player got (hub ms). */
-  // "One instant" within the time base's integer-ms rounding: each player's epoch
-  // (set_time_base, Math.round) and each apply_at (schedule.ts, Math.round) round to whole
-  // ms, so two players' dues on one instant differ by up to 2 ms (as in deploy_sync.test).
-  const SAME_INSTANT_MS = 2;
   const lastDue = (p: FakePlayer, type: string) => p.scheduled.filter((s) => s.type === type).at(-1)?.dueHubMs;
 
   test("two meshes and a standalone lamp switch on one frame; members are never opened", async () => {
@@ -329,11 +325,14 @@ describe("deploys and crossfades through mesh gateways (MCP)", { skip: DECKS_IN_
     const starts = lamps.map((p) => glideOf(p)!.at);
     for (const t of starts) assert.ok(Math.abs(t - starts[0]!) <= SAME_INSTANT_MS, `one start: ${starts.join(", ")}`);
     // Frame-smooth and in step: every 10 ms (a frame or so) every lamp shows the same mix,
-    // on the ease curve, never going back.
+    // on the ease curve, never going back. Each lamp is read at the same point of its own
+    // glide: the starts themselves may differ by the time base's whole-ms rounding
+    // (SAME_INSTANT_MS, checked above), and read at one hub instant a lamp that starts
+    // 1 ms early is a sliver ahead (0.000002 at t=0: 1 in 80 runs under load).
     const t0 = starts[0]!;
     let last = -1;
     for (let t = t0 - 100; t <= t0 + 1300; t += 10) {
-      const xs = lamps.map((p) => p.crossfadeAt(t));
+      const xs = lamps.map((p, i) => p.crossfadeAt(t - t0 + starts[i]!));
       for (const x of xs) {
         assert.ok(Math.abs(x - xs[0]!) < 1e-9, `t=${t - t0}: ${xs.join(", ")} ${JSON.stringify(lamps.map((p) => p.xfTimeline.map((e) => ({ ...e, at: Math.round(e.at - t0) }))))}`);
       }
