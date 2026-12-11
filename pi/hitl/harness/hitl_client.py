@@ -157,6 +157,14 @@ _MAX_REQUEUES = 3
 # Scheduling classes understood by a priority-aware hitl-reserved, highest first.
 PRIORITY_CLASSES = ("merge-queue", "pr-ci", "dev")
 
+# When no host can serve a request but some host didn't answer /status, survey again
+# this many times (backing off SURVEY_RETRY_S, 2x, 3x ...) before failing: one dropped
+# /status (a CI runner's first packets over a tailnet that just came up) must not fail a
+# test as "no matching unit" when the only rig with that unit is up. A rig that stays
+# unreachable still fails the test (a down rig is a failure), ~30 s later.
+SURVEY_RETRIES = 3
+SURVEY_RETRY_S = 5.0
+
 
 def _priority() -> str:
     """$HITL_PRIORITY normalized to a class name (default dev). Unknown values pass
@@ -631,7 +639,12 @@ class Reservation:
             slots.append(host_slot(base, st, q, self._unit_matches, self.priority))
         return slots, inventories, errs
 
-    def _pick_server(self, pool: list[str] | None = None, allow_cordoned: bool = True) -> str:
+    def _pick_server(
+        self,
+        pool: list[str] | None = None,
+        allow_cordoned: bool = True,
+        retries: int = SURVEY_RETRIES,
+    ) -> str:
         """Pick a host to reserve on, by what the daemons can actually ADMIT now:
 
         1. a host whose free matching units, after its host-wide and per-class
@@ -655,7 +668,17 @@ class Reservation:
                 "no hosts: set --server, $HITL_HOSTS/$HITL_SERVERS, or join a tailnet "
                 f"with rigs tagged {os.environ.get('HITL_TAG') or DEFAULT_TAG}"
             )
-        slots, inventories, errs = self._survey(pool)
+        for attempt in range(retries + 1):
+            slots, inventories, errs = self._survey(pool)
+            if slots or not errs or attempt == retries:
+                break
+            wait = SURVEY_RETRY_S * (attempt + 1)
+            print(
+                f"[hitl] no matching unit among the hosts that answered; {'; '.join(errs)}: "
+                f"surveying again in {wait:.0f}s",
+                flush=True,
+            )
+            time.sleep(wait)
         live = [s for s in slots if not s.cordoned]
         free = [s for s in live if s.room > 0]
         if free:
@@ -853,7 +876,7 @@ class Reservation:
             others = [b for b in _pool() if b != self.server]
             if not others or not self._reserve_body:
                 return False
-            target = self._pick_server(pool=others, allow_cordoned=False)
+            target = self._pick_server(pool=others, allow_cordoned=False, retries=0)
             res = _post(f"{target}/reserve", self._reserve_body)
         except Exception as e:  # noqa: BLE001 (no alternative: keep waiting here)
             print(f"[hitl] host cordoned; no other host to move to ({e})", flush=True)
