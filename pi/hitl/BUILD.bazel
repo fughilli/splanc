@@ -12,6 +12,7 @@
 load("@rules_python//python:defs.bzl", "py_binary")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@sbc_deploy//deploy:defs.bzl", "sbc_application")
+load(":running_caps.bzl", "HITL_PI_RUNNING_CAPS", "HITL_SDR_RUNNING_CAPS")
 
 # The reservation daemon + CLI now come from the @hitl_reserve Bazel module
 # (github.com/fughilli/hitl-reserve, pinned in //MODULE.bazel), and the nix deploy
@@ -23,6 +24,17 @@ load("@sbc_deploy//deploy:defs.bzl", "sbc_application")
 # hitl_skus_with to run each on-hardware test against every SKU whose capabilities
 # satisfy it). It no longer backs a daemon (the daemon reads reserve/catalog.json).
 exports_files(["skus.bzl"])
+
+# Pinned by //pi/hitl/tests:test_running_caps (probes vs the recorded flags).
+exports_files([
+    "running_caps.bzl",
+    "nix/build-profile.nix",
+    "nix/hitl-amd-ap.nix",
+    "nix/hitl-app.nix",
+    "nix/hitl-phone-daemon.nix",
+    "nix/hitl-sdr.nix",
+    "flake.nix",
+])
 
 # The fx_bench ingest's GitHub API / job-log / release helpers, reused by the
 # per-gate metrics ingest (//pi/hitl/observability/metrics:ingest_lib).
@@ -83,20 +95,30 @@ sbc_application(
     # present (analyzer.FX2Present), so there's no SBC_ANALYZER to detect, commit, or
     # drift. See nix/hitl-app.nix and internal/analyzer. (No detect_caps_cmd — the
     # remaining SBC_* dongle knobs aren't board-probed.)
+    #
+    # The remaining knobs (SBC_AP_DONGLE, SBC_SERIALIZE_FLASH, SBC_AP_LENIENT,
+    # SBC_AP_PMF) round-trip through the closure: nix/build-profile.nix records them
+    # as /etc/sbc/build-profile, `update` restores them from the running rig, and
+    # deploy_live/update refuse to switch to a closure that changes one you didn't
+    # export. running_caps_cmd infers them on a rig deployed before that record.
     name = "hitl",
     attic_cache = _attic_cache,
     attic_endpoint = _attic_endpoint,
     flake = "pi/hitl",
     flake_srcs = [":flake_srcs"],
     hostname = "hitl-rig",
+    running_caps_cmd = HITL_PI_RUNNING_CAPS,
     wifi_config_file = _wifi_config,
 )
 
 # The one-shot "make this rig current" deploy. `:update` reads the board's own
-# hardware (Pi 5 vs Pi 3 -> SBC_BOARD) and committed capability profile
-# (/var/lib/sbc/profile -> SBC_ANALYZER etc.) and deploys the matching closure —
-# no per-board target or SBC_* flags to remember, and the identity is reused from
-# the board (never reset). Aliased to :hitl.update since update autodetects the
+# hardware (Pi 5 vs Pi 3 -> SBC_BOARD) and capability flags (operator env >
+# committed /var/lib/sbc/profile > the running system's /etc/sbc/build-profile,
+# or the running_caps_cmd inference on an older rig) and deploys the matching
+# closure — no per-board target or SBC_* flags to remember (rig-3's
+# SBC_AP_DONGLE=1 SBC_SERIALIZE_FLASH=1 carry over), and the identity is reused
+# from the board (never reset). After the switch the flags are recorded into
+# /var/lib/sbc/profile. Aliased to :hitl.update since update autodetects the
 # board, so it serves every rig (incl. the Pi 3):
 #   bazel run //pi/hitl:update -- hitl-rig-2   # detects LA Pi5, analyzer profile
 alias(
@@ -127,6 +149,7 @@ sbc_application(
     flake = "pi/hitl",
     flake_srcs = [":flake_srcs"],
     hostname = "hitl-rig",
+    running_caps_cmd = HITL_PI_RUNNING_CAPS,
     wifi_config_file = _wifi_config,
 )
 
@@ -154,6 +177,7 @@ sbc_application(
     flake = "pi/hitl",
     flake_srcs = [":flake_srcs"],
     hostname = "amd-rig",
+    running_caps_cmd = HITL_SDR_RUNNING_CAPS,
     # amd-rig is wired (Ethernet); a baked WiFi profile is harmless but unused.
     wifi_config_file = _wifi_config,
 )

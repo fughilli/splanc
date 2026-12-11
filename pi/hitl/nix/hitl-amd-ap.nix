@@ -74,6 +74,16 @@ let
   '');
 in
 {
+  imports = [ ./build-profile.nix ];
+
+  # The env flags read above, recorded into the closure so `:hitl_sdr.update`
+  # carries them (see build-profile.nix). Normalized: exporting these reproduces
+  # this build.
+  hitl.buildProfile = {
+    SBC_AP_REKEY = toString rekeySecs;
+    SBC_AP_LENIENT = if broadcastDhcp then "0" else "1";
+  };
+
   environment.systemPackages = [ pkgs.hostapd pkgs.dnsmasq pkgs.iw ];
 
   # AP subnet clients (the C6 + phone) reach each other + the host; internet via NAT.

@@ -440,7 +440,15 @@ git_override(
     # warm even on a fully-cached build). #26 adds a `secret_tool` seam to fetch the
     # deploy key / tailscale authkey on demand. //pi/hitl:BUILD wires #25 to the
     # tag:attic cache node; the rest are latent until opted into.
-    commit = "23c03bdcefa0cd4b90ea1ec611456984d91a389a",  # attic cache push + deploy cache-awareness (PR #22–#26)
+    # PR #32 (build profile): `update` restores the build-affecting SBC_* flags from
+    # what the RUNNING board was built with (its closure's /etc/sbc/build-profile,
+    # or the new running_caps_cmd inference on an older board), records them into
+    # /var/lib/sbc/profile after each switch, and deploy_live/update refuse to switch
+    # to a closure that changes a flag the operator didn't export. Fixes rig-3's
+    # plain `:update` dropping SBC_AP_DONGLE/SBC_SERIALIZE_FLASH. Also brings in #28
+    # (attic push runs in the background by default).
+    # TODO: repin to the squash-merge commit on sbc-deploy main once #32 merges.
+    commit = "0e089fb0470a566d456c02e9c7130155d95751f9",  # PR #32 head (build profile), on top of main @ e1dfe97 (#28)
     remote = "https://github.com/fughilli/sbc-deploy.git",
 )
 
