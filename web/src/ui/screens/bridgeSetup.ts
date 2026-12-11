@@ -192,7 +192,7 @@ export function BridgeSetupScreen(router: Router): Screen {
       body.push(e);
     }
     page({
-      hero: "link",
+      hero: "bridge",
       title: "Set up a bridge",
       lead: "A bridge (the Splanc Raspberry Pi) holds the connection to each of your fixtures, so the app can drive them all at once.",
       body,
@@ -401,7 +401,7 @@ export function BridgeSetupScreen(router: Router): Screen {
         : `It's online on ${net} and paired with this app.`,
       body: [stageList(s), ...playerList(s.players)],
       actions: actions(
-        Button({ label: "Open the bridge", icon: "play", onClick: () => router.navigate("/bridge") }),
+        Button({ label: "Open the bridge", icon: "bridge", onClick: () => router.navigate("/bridge") }),
         Button({ label: "Done", onClick: () => router.navigate("/") }),
       ),
     });

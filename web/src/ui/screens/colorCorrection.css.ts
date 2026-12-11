@@ -65,7 +65,6 @@ const CSS = `
   background: #1f7a3d;
   border-color: #2e9d52;
   color: #fff;
-  --icon-cut: #1f7a3d;
 }
 
 .cc-sim-row { margin: var(--sp-1) 0; }
