@@ -13,8 +13,12 @@ from __future__ import annotations
 
 from layout_guard import Scenario
 
+# On a phone the code is a tab in the bottom strip (preview on top, uniforms fronted);
+# on desktop it is the center pane, with no tab.
 TO_EDITOR = [
     ("click", "[aria-label='New effect']:visible"),
+    ("wait_for", ".fxlayout .fxpane", 15000),
+    ("click_if", "button[data-pane='code']:visible"),
     ("wait_for", "textarea.fxedit-code", 15000),
     ("wait", 800),
 ]
@@ -85,7 +89,7 @@ SCENARIOS = [
         steps=TO_EDITOR
         + [
             ("fill", "textarea.fxedit-code", UNIFORMS_FX),
-            ("click", "button[data-pane='uniforms']"),
+            ("click_if", "button[data-pane='uniforms']:visible"),
             ("wait_for", ".uniform-panel .upanel-adv summary", 30000),
             ("click", ".uniform-panel .upanel-adv summary"),
             ("wait_for", ".uniform-panel .upanel-mat"),

@@ -33,7 +33,7 @@ the deadline is a FAIL (the user's bug: "Restarting into the updater…" forever
     bazel run //pi/hitl/harness:web_ota_journey -- --server http://hitl-rig-2:8087 \\
         --device c6-003f08 --out /tmp/web-ota
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP` (exit 1 on FAIL), and writes
+Prints `RESULT ... verdict=PASS|FAIL` (exit 1 on FAIL; never a SKIP: D-648), and writes
 timeline.json, console.log, relay.log and the DUT serial log under --out.
 """
 
@@ -250,20 +250,20 @@ async def _welcome(port: int, deadline_s: float = 60.0) -> Any:
 
 
 def _open_flash_sheet(page) -> str:
-    """Open the update flow from the connected device's sheet. Prefer the device
-    sheet's own "Firmware" entry; fall back to the add-device row's chip icon
-    (older builds). Returns which entry point was used."""
-    # The app-bar pill opens the device sheet from every screen (the tab bar is
-    # hidden on first-run onboarding).
-    page.locator(".k-pill").first.click()
-    page.wait_for_selector(".k-sheet", timeout=10_000)
-    page.wait_for_timeout(800)
-    upd = page.get_by_role("button", name=re.compile(r"^(?:Firmware|Update firmware)$"))
-    if upd.count() > 0:
-        upd.first.click()
-        return "device-sheet"
-    page.locator("[aria-label='Flash firmware (USB)']").first.click()
-    return "chip-icon"
+    """Open the OTA flow from the connected fixture's details in Devices."""
+    page.evaluate("location.hash = '#/devices'")
+    page.locator(
+        ".screen--devices-lib button.device-row:has(.device-dot[data-state='connected'])"
+    ).first.click(timeout=20_000)
+    page.get_by_role("button", name="Open device details", exact=True).click(timeout=10_000)
+    update = page.locator(".device-detail").get_by_role(
+        "button", name=re.compile(r"^(?:Firmware|Update firmware)$")
+    )
+    try:
+        update.click(timeout=10_000)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError("Device details has no firmware action (welcome lacks 'ota'?)") from e
+    return "device-detail"
 
 
 class Blackouts:
@@ -405,7 +405,8 @@ def run_browser(
         mark("connected", **page.evaluate(SNAPSHOT_JS))
         result["entry"] = _open_flash_sheet(page)
         mark("flash-sheet", entry=result["entry"])
-        btn = page.get_by_role("button", name="over Wi-Fi")
+        # "Update <name> over Wi-Fi" (not a Devices row's "Connect over Wi-Fi (...)").
+        btn = page.get_by_role("button", name=re.compile(r"^Update .+ over Wi-Fi$"))
         btn.first.wait_for(timeout=60_000)
         legacy_note = page.locator("text=one-time USB update")
         if legacy_note.count() > 0:
@@ -464,9 +465,7 @@ def run(args) -> int:
         if not creds:
             raise HarnessError("rig serves no AP")
         ssid, password = creds
-        res.ssh("mkdir -p /tmp/webota")
-        res.scp_to([args.bundle], "/tmp/webota/")
-        remote = f"/tmp/webota/{os.path.basename(args.bundle)}"
+        remote = res.put(args.bundle)
         _log("[flash] test-key OTA bundle, clean")
         proc = res.ssh_serialized(
             f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds 12",
@@ -535,8 +534,9 @@ def run(args) -> int:
         with open(os.path.join(args.out, "relay.log"), "w") as f:
             f.write(relay.stdout or "")
     except HarnessError as e:
-        _log(f"infrastructure: {e}")
-        checks.append(oc.Check("infrastructure", None, str(e)))
+        # A failed flash / provisioning / bench step FAILS (owner rule; D-648).
+        _log(f"FAIL: infrastructure: {e}")
+        checks.append(oc.Check("infrastructure", False, str(e)))
     except Exception as e:  # noqa: BLE001
         import traceback
 
@@ -555,9 +555,9 @@ def run(args) -> int:
     if v == "FAIL":
         _log(res.serial_tail())
     for c in checks:
-        _log(f"  {'PASS' if c.ok else ('SKIP' if c.ok is None else 'FAIL')} {c.name} {c.detail}")
+        _log(f"  {'PASS' if c.ok else ('N/A' if c.ok is None else 'FAIL')} {c.name} {c.detail}")
     _log(f"RESULT unit={res._unit} verdict={v}")
-    return 1 if v == "FAIL" else 0
+    return 0 if v == "PASS" else 1
 
 
 def main() -> None:

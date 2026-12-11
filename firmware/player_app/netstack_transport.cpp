@@ -730,6 +730,10 @@ uint8_t *tx_ip_slot() { return g_txf + kTxIp; }
 static uint32_t g_tx_busy_until_us = 0;
 static void *g_mesh = nullptr;  // the mesh (mesh_ffi.rs), while on: the only static it costs
 extern "C" uint32_t ns_mesh_settle(void *m, int64_t now_us) __attribute__((weak));
+// The mesh's IP leg (splanc_mesh::ip_leg): datagrams to kMeshIpPort from host members.
+extern "C" uint32_t ns_mesh_ip_rx(void *m, const uint8_t *ip, uint16_t port, const uint8_t *l2, const uint8_t *data,
+                                  uint32_t len, int64_t now_us) __attribute__((weak));
+extern "C" uint32_t ns_mesh_ip_flush(void *m, int64_t now_us) __attribute__((weak));
 constexpr uint32_t kTxPaceCapUs = 16000;
 static void tx_pace_before() {
   if (g_mesh) {
@@ -1004,6 +1008,10 @@ constexpr int kUdpPayloadOff = 20 + 8;  // IPv4 (no options) + UDP, in tx_ip_slo
 // source port) to the log for kLogLeaseMs; it re-sends to stay subscribed. Log text goes
 // out as plain UDP datagrams from udp/9001 (netstack_log_send).
 constexpr uint16_t kLogUdpPort = 9001;
+// The mesh's IP leg (docs/design/mesh-pi-transport.md §2.6): a host member (a Mac's player,
+// which cannot send 802.11 action frames) reaches the mesh through this fixture with the
+// Splanc frames in UDP. Only while the mesh is on; only unicast replies (to its peers).
+constexpr uint16_t kMeshIpPort = 47811;
 constexpr uint32_t kLogLeaseMs = 120000;
 static uint8_t g_log_peer_ip[4];
 static uint16_t g_log_peer_port = 0;
@@ -1069,6 +1077,17 @@ int netstack_log_send(const uint8_t *data, size_t len) {
   send_udp_slot(g_log_peer_ip, kLogUdpPort, g_log_peer_port, (int)len, 64,
                 g_log_peer_mac_ok ? g_log_peer_mac : nullptr);
   return g_tx_refused == refused ? 1 : -1;  // -1: the radio's buffer pool was full
+}
+
+// The mesh's IP leg (mesh_ffi.rs NetIp): one datagram from kMeshIpPort to ip:port. 1 if the
+// radio's buffer pool took it.
+extern "C" uint32_t lm_mesh_ip_send(const uint8_t *ip, uint16_t port, const uint8_t *l2, const uint8_t *data,
+                                    uint32_t len) {
+  if (!g_leased || port == 0 || len > (uint32_t)(kTxIpCap - kUdpPayloadOff)) return 0;
+  const uint32_t refused = g_tx_refused;
+  memcpy(tx_ip_slot() + kUdpPayloadOff, data, len);
+  send_udp_slot(ip, kMeshIpPort, port, (int)len, 64, l2);
+  return g_tx_refused == refused ? 1 : 0;
 }
 
 int netstack_osc_stats(char *buf, size_t cap, bool *run_ended) {
@@ -1456,6 +1475,12 @@ void handle_l3(const uint8_t *pt, int pl) {
       lm_sntp_rx(g_rx_reap_us, g_rx_hw_us, g_rx_hw_ok, ip + 12, sport, dport, udp + 8,
                  (size_t)(udplen - 8));
       g_sntp_stamp = lm_sntp_stamping();
+      return;
+    }
+    if (dport == kMeshIpPort && g_leased) { // the mesh's IP leg (host members)
+      if (g_mesh && ns_mesh_ip_rx)
+        ns_mesh_ip_rx(g_mesh, ip + 12, sport, g_rx_sa_ok ? g_rx_sa : nullptr, udp + 8, (uint32_t)(udplen - 8),
+                      esp_timer_get_time());
       return;
     }
     if (dport == kOscUdpPort && g_leased) { // native OSC (docs/design/live-control.md)
@@ -2093,7 +2118,10 @@ static bool ws_pump() {
       uint8_t *payload = g_s->ws_rx + h.header_len;
       if (h.masked) ws_unmask(payload, h.payload_len, h.mask, 0);
       if (h.opcode == WS_OP_BINARY || h.opcode == WS_OP_CONT) {
-        g_s->takeover.on_client_message(millis());  // client activity (takeover idle clock)
+        // Client activity for the takeover idle clock, except a keepalive (a time_sync_ping
+        // heartbeat): a holder that only pings is idle and hands over (session_takeover.h).
+        if (h.opcode == WS_OP_CONT || lm_takeover::counts_as_activity(payload, (size_t)h.payload_len))
+          g_s->takeover.on_client_message(millis());
         g_push = g_s;  // the app's pushes go to the client that spoke last
         // Hand the message to the SHARED app dispatch (main.cpp): upload-chunk streaming +
         // lm_player_handle + persistence + device-side polling, identical to the vendor ws/wss

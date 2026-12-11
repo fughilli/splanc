@@ -195,7 +195,7 @@ describe("scheduled tools (MCP, several players)", { skip: DECKS_IN_PROTO ? fals
     const off = await call("set_effect", { effect_id: "off", players: "all" });
     assert.equal(off.isError, false, off.text);
     await until("both players' scheduled set_effect", () => dues("set_effect").every((x) => x.length > 0));
-    const [ea, eb] = dues("set_effect").map((x) => x[0]!);
+    const [ea, eb] = dues("set_effect").map((x) => x[x.length - 1]!);
     assert.ok(Math.abs(ea!.dueHubMs - eb!.dueHubMs) <= 2);
 
     // lead_ms 0: on arrival, as before.
@@ -222,18 +222,20 @@ describe("scheduled tools (MCP, several players)", { skip: DECKS_IN_PROTO ? fals
   test("firmware without apply_at: on arrival everywhere by default; an explicit lead names it", async () => {
     await open([SCHED, FEATURES]);
     await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
+    await settle();
+    const n0 = players[0]!.scheduled.length;
     const r = await call("set_uniforms", { values: { level: 0.5 }, players: "all" });
     assert.equal(r.isError, false, r.text);
     assert.equal(r.json.schedule.applied, "on arrival");
     assert.match(r.json.schedule.note, /Fixture B/);
     await settle();
-    assert.equal(players[0]!.scheduled.length, 0);
+    assert.equal(players[0]!.scheduled.length, n0, "set_uniforms wasn't scheduled");
     const lead = await call("set_uniforms", { values: { level: 0.6 }, lead_ms: 200, players: "all" });
     assert.deepEqual(lead.json.schedule.on_arrival, ["Fixture B"]);
     await until("A's scheduled set and B's on-arrival set", () =>
-      players[0]!.scheduled.length > 0 && players[1]!.received.filter((m) => m["type"] === "set_uniforms").length >= 2,
+      players[0]!.scheduled.length > n0 && players[1]!.received.filter((m) => m["type"] === "set_uniforms").length >= 2,
     );
-    assert.equal(players[0]!.scheduled.length, 1);
+    assert.equal(players[0]!.scheduled.length, n0 + 1);
     assert.equal(players[1]!.received.filter((m) => m["applyAtMs"] !== undefined).length, 0);
   });
 

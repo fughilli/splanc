@@ -72,7 +72,10 @@ interface DesktopParent {
   label: string;
 }
 
-type Chrome = { title: string | HTMLElement; details?: { title: string; el?: HTMLElement } } & (
+type Chrome = {
+  title: string | HTMLElement;
+  details?: { title: string; el?: HTMLElement; contentBeforeActions?: boolean };
+} & (
   | { view: "tab"; activeTab: TabId; search: HTMLElement; add?: AddAction }
   | { view: "subpage"; backTo?: string; desktopParent?: DesktopParent; workspace?: boolean; hideStatus?: boolean; action?: HTMLElement }
   | { view: "standalone" | "immersive" }
@@ -529,6 +532,10 @@ export class Shell {
     this.root.classList.toggle("shell--desktop-nav", tab || subpage);
     this.root.classList.toggle("shell--details", tab || Boolean(opts.details));
     this.detailsTitle.textContent = opts.details?.title ?? "Details";
+    const [first, second] = opts.details?.contentBeforeActions
+      ? [this.detailsContent, this.detailsActions]
+      : [this.detailsActions, this.detailsContent];
+    if (first.nextElementSibling !== second) second.before(first);
     const detailsEl = opts.details?.el;
     if (detailsEl?.parentNode) {
       const anchor = document.createComment("Details");

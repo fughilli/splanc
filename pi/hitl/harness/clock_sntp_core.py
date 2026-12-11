@@ -5,8 +5,9 @@ unit-tested in //pi/hitl/tests:test_clock_sntp_core.
 
 The DUT finds its server itself: the lease's NTP servers (DHCP option 42), else pool.ntp.org
 through the lease's DNS and the rig's NAT. A rig whose AP offers neither an NTP server nor a
-way out to the internet can't run this: that is a bench gap (SKIP), not a firmware failure,
-and the verdict says which (the client's own last_result).
+way out to the internet can't run this: that is a broken rig, and it FAILS like any other
+(owner decision D-648: a rig problem fails CI), with the client's own last_result in the
+reason so it is plain whether the rig or the firmware is at fault.
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ GATED = ("sync", "read")
 # [sent, received] window already allows).
 MAX_DELTA_MS = 50.0
 # The client's failures that mean "the rig can't reach a time server" (no internet, no DNS,
-# no NTP server): SKIP (infra). Anything else that never syncs is the firmware's.
+# no NTP server): a rig fault, named as such in the FAIL reason. Anything else that never
+# syncs is the firmware's.
 INFRA_RESULTS = {
     "CLOCK_NTP_RESULT_NO_SERVERS",
     "CLOCK_NTP_RESULT_DNS_TIMEOUT",
@@ -57,14 +59,18 @@ def ntp_result(ntp: dict) -> str:
 def verdict(rep: Report, sync_timeout_s: float) -> tuple[str, list[str]]:
     """PASS: the clock became valid from SNTP within `sync_timeout_s`, every read is SNTP and
     within MAX_DELTA_MS (and its own error) of the harness's UTC window, a sync_now ran another
-    round, and render ran with no late frame in the gated phases. SKIP: never synced, and the
-    client says the rig offered no reachable server. FAIL otherwise."""
+    round, and render ran with no late frame in the gated phases. FAIL otherwise, including
+    when the client says the rig offered no reachable server (a rig fault: D-648)."""
     why: list[str] = []
     res = ntp_result(rep.ntp)
     if rep.synced_after_s is None:
         if res in INFRA_RESULTS or not res:
-            return "SKIP", [f"no time server reachable from the rig ({res or 'no round finished'})"]
-        why.append(f"never synced: {res}")
+            why.append(
+                f"never synced: no time server reachable from the rig "
+                f"({res or 'no round finished'}; a rig fault unless the DUT's DNS/NAT path broke)"
+            )
+        else:
+            why.append(f"never synced: {res}")
     elif rep.synced_after_s > sync_timeout_s:
         why.append(f"synced only after {rep.synced_after_s:.0f} s (> {sync_timeout_s:.0f})")
     reads = [r for r in rep.readings if r.phase == "read"]

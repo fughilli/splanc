@@ -931,18 +931,21 @@ export class LedMapperClient {
   /** Upload a compiled effect (`.fxb` = bytecode + embedded uniform manifest)
    * to the connected device. `activate` makes it the running effect on receipt
    * (the editor's "Send to device" path). `deck` (FUG-110) cues it onto FX deck
-   * A (0, default) or B (1) for crossfading. Reply: result_ready (id=effectId). */
+   * A (0, default) or B (1) for crossfading. `hold` (firmware feature "fx_hold"):
+   * checked and kept, not loaded; a later {@link setEffect} with the same id and deck
+   * loads it, on its `applyAtMs` frame (D-680). Reply: result_ready (id=effectId). */
   async submitEffect(
     effectId: string,
     fxb: Uint8Array,
     activate = true,
     deck = 0,
+    hold = false,
   ): Promise<ResultReadyMessage> {
     // Sharded like submit_map: a compiled effect can exceed one window, and on
     // the BLE transport a whole-frame send would blow the small per-frame cap.
     // Small effects still take the single-window fast path inside sendChunked.
     // Whole-mesh control (mesh M6): every member loads it, all on one frame.
-    if (this.meshRouting()) {
+    if (this.meshRouting() && !hold) {
       try {
         return await this.meshShareEffect(effectId, fxb, { activate, deck });
       } catch (e) {
@@ -953,7 +956,8 @@ export class LedMapperClient {
       }
     }
     this.checkFxbFormat(fxb);
-    this.live.resetDeck(deck);
+    // A held load changes nothing yet: its set_effect resets the deck.
+    if (!hold) this.live.resetDeck(deck);
     // A sharded upload goes out as upload_chunk frames: count it as activity here.
     for (const fn of this.activitySubs) fn();
     return this.sendChunked("EFFECT", {
@@ -962,6 +966,7 @@ export class LedMapperClient {
       fxb,
       activate,
       deck,
+      ...(hold ? { hold: true } : {}),
     } as unknown as ClientMessage);
   }
 

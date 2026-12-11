@@ -180,7 +180,7 @@ async function main(): Promise<void> {
       const screen = MapBrowserScreen(router);
       shell.setChrome({
         title: "Maps", view: "tab", activeTab: "maps", search: screen.search, add: screen.addAction,
-        details: { title: "Map library", el: screen.details },
+        details: { title: "Map library", el: screen.details, contentBeforeActions: true },
       });
       return screen;
     })
@@ -366,6 +366,13 @@ async function main(): Promise<void> {
       shell.setChrome({ title: "Add to mesh", view: "subpage", desktopParent: devicesParent });
       const from = m.query.get("from");
       return MeshFlowScreen(router, "add", { meshId: Number(m.params["id"]) >>> 0, ...(from ? { from } : {}) });
+    })
+    .addLazy("/mesh/bridge/:id", () => import("../screens/bridgeMeshFlow"), ({ BridgeMeshFlowScreen }, m) => {
+      // "Add bridge to mesh" (desk D-629): the paired bridge joins on its own radio, admitted
+      // through a fixture of the mesh (one step per screen).
+      shell.setChrome({ title: "Add bridge to mesh", view: "subpage", desktopParent: devicesParent });
+      const from = m.query.get("from");
+      return BridgeMeshFlowScreen(router, { meshId: Number(m.params["id"]) >>> 0, ...(from ? { from } : {}) });
     })
     .addLazy("/mesh/topology", () => import("../screens/meshTopology"), ({ MeshTopologyScreen }) => {
       // The mesh map: the connected fixture's mesh in 3D (room positions, links, health).

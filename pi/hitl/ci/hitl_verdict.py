@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Turn a HITL `bazel test` run into the lane's verdict (CLI around verdict_core).
 
-  hitl_verdict.py --targets selected.txt --bep bep-1.json [--bep bep-2.json] \
-      --bazel-exit 3 [--bazel-exit 0] --quarantine pi/hitl/ci/quarantine.toml \
-      [--requeue-out requeue.txt] [--json-out verdict.json] [--summary "$GITHUB_STEP_SUMMARY"]
+  hitl_verdict.py --targets selected.txt --bep bep-1.json --bazel-exit 3 \
+      --quarantine pi/hitl/ci/quarantine.toml \
+      [--json-out verdict.json] [--summary "$GITHUB_STEP_SUMMARY"]
 
-Exit 0 when every requested, non-quarantined test passed or was SKIPPED for infra;
-1 otherwise. With --requeue-out it also writes the INFRA targets (one per line) for
-the workflow to re-queue once. Stdlib only.
+Exit 0 when every requested, non-quarantined test passed; 1 otherwise. A rig
+availability failure (RIG_DOWN) always fails, quarantined or not. A test that passed
+only on a retry is FLAKY: it passes, but gets a ::warning and a line in the summary's
+flake list, and --flakes-out writes the flakes as JSON (the record to file). Stdlib only.
 """
 
 from __future__ import annotations
@@ -36,9 +37,9 @@ def main(argv=None) -> int:
     p.add_argument("--bep", action="append", default=[], help="--build_event_json_file, in order")
     p.add_argument("--bazel-exit", action="append", type=int, default=[])
     p.add_argument("--quarantine", default=_DEFAULT_Q)
-    p.add_argument("--requeue-out")
     p.add_argument("--json-out")
     p.add_argument("--summary")
+    p.add_argument("--flakes-out", help="write the run's flakes (FLAKY tests) as JSON")
     a = p.parse_args(argv)
 
     requested = [ln.strip() for ln in _read(a.targets).splitlines() if ln.strip()]
@@ -61,8 +62,10 @@ def main(argv=None) -> int:
     for r in results:
         if r.verdict == vc.FAIL:
             print(f"::error title=HITL FAIL {r.label}::{r.why}")
-        elif r.verdict == vc.INFRA:
-            print(f"::warning title=HITL skipped (infra) {r.label}::{r.why}")
+        elif r.verdict == vc.RIG_DOWN:
+            print(f"::error title=HITL rig down {r.label}::{r.why}")
+        elif r.verdict == vc.FLAKY:
+            print(f"::warning title=HITL flaky {r.label}::{r.why}")
         elif r.verdict == vc.QUARANTINED and r.quarantined_outcome != vc.PASS:
             print(f"::warning title=HITL quarantined {r.label}::{r.quarantined_outcome}: {r.why}")
     if a.summary:
@@ -71,9 +74,9 @@ def main(argv=None) -> int:
     if a.json_out:
         with open(a.json_out, "w") as f:
             json.dump([dataclasses.asdict(r) for r in results], f, indent=1)
-    if a.requeue_out:
-        with open(a.requeue_out, "w") as f:
-            f.write("".join(t + "\n" for t in vc.requeue(results)))
+    if a.flakes_out:
+        with open(a.flakes_out, "w") as f:
+            json.dump([vc.flake_record(r) for r in vc.flakes(results)], f, indent=1)
 
     failed = vc.gating_failures(results)
     odd = [c for c in a.bazel_exit if c not in (0, 3)]  # 3 = some test failed

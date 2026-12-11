@@ -420,6 +420,13 @@
     padding: var(--sp-1) var(--sp-3);
     line-height: 1.2;
   }
+  .desktop-details-home:has(.map-start-card:not([hidden])) .desktop-add {
+    display: none;
+  }
+  .desktop-details .map-start-card .k-btn {
+    display: inline-flex;
+    min-width: 0;
+  }
   .shell--desktop-nav:is(.shell--details, :has(.desktop-details-selection:not(:empty))) .desktop-details {
     display: block;
     min-width: 0;

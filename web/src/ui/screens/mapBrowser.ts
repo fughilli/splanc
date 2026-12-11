@@ -4,7 +4,7 @@
  * NEW screen (no equivalent in main.ts).
  */
 
-import { ActionGrid, Button, Chip, EmptyState, IconButton, Sheet, SheetField, SheetRow, confirmDialog, toast, icon } from "../kit";
+import { ActionGrid, Button, Card, Chip, EmptyState, IconButton, Sheet, SheetField, SheetRow, confirmDialog, toast, icon } from "../kit";
 import { mapStore, renderThumbnail, isThumbnailStale, type StoredMapSummary } from "../../store/mapStore";
 import { sampleMapCardTitle } from "../../store/sampleNames";
 import {
@@ -213,7 +213,18 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
   const bridgeNote = BridgeMapNote();
   const overview = document.createElement("div");
   overview.className = "library-overview";
-  overview.append(deviceCard.el);
+  const emptyTitle = document.createElement("h2");
+  emptyTitle.textContent = "No maps yet";
+  const emptyHint = document.createElement("p");
+  emptyHint.textContent = "Capture a fixture’s LED positions to use in effects.";
+  const emptyLibrary = Card(
+    emptyTitle,
+    emptyHint,
+    Button({ label: "New map", icon: "plus", block: true, onClick: startNewMap }),
+  );
+  emptyLibrary.classList.add("map-start-card");
+  emptyLibrary.hidden = true;
+  overview.append(emptyLibrary, deviceCard.el);
   if (bridgeNote) overview.append(bridgeNote);
   el.append(overview, tagRow, listEl);
 
@@ -244,18 +255,12 @@ export function MapBrowserScreen(router: Router): Screen & { search: HTMLElement
 
     const rows = await mapStore.list({ search, tags: activeTags, sort });
     if (version !== refreshVersion) return;
+    emptyLibrary.hidden = all.length > 0 || Boolean(search.trim());
     listEl.innerHTML = "";
     if (rows.length === 0) {
-      listEl.append(
-        EmptyState({
-          icon: "map",
-          title: all.length === 0 ? "No maps yet — map a fixture" : "No maps match your search",
-          action:
-            all.length === 0
-              ? Button({ label: "New map", icon: "plus", onClick: () => startNewMap() })
-              : undefined,
-        }),
-      );
+      if (emptyLibrary.hidden) {
+        listEl.append(EmptyState({ icon: "map", title: "No maps match your search" }));
+      }
       return;
     }
     appendGrouped(listEl, rows, (m) => m.folder, row, { scope: "maps" });

@@ -77,7 +77,9 @@ def grade(ble: dict, log: str, want_len: int, want_ports: int, effect: bool = Tr
     sent}); `effect` says an effect was running (then it must keep rendering)."""
     problems: list[str] = []
     if not ble.get("found"):
-        return {"verdict": "SKIP", "problems": ["the DUT never showed up in a BLE scan"]}
+        # A provisioned DUT that never advertises FAILS (D-648): a firmware or rig BLE
+        # problem either way, never a SKIP.
+        return {"verdict": "FAIL", "problems": ["the DUT never showed up in a BLE scan"]}
     if ble.get("capabilities") != 1:
         problems.append(f"capabilities={ble.get('capabilities')} (want 1: identify supported)")
     if not ble.get("sent"):
