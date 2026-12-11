@@ -316,7 +316,10 @@ a {
   flex-direction: column;
   align-items: center;
   gap: var(--sp-2);
-  z-index: 200;
+  /* Above sheets (301) and the confirm dialog (320/321): a toast fired from a sheet (the
+     device sheet's mesh actions) was drawn under it, so its confirmation never showed.
+     Below the editor's context menu (400) and full-screen overlays. */
+  z-index: 350;
   pointer-events: none;
 }
 .k-toast {

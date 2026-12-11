@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "mesh-open-mode",
+  "title": "Open a mesh for a show",
+  "summary": "Turn on Open mesh (show mode) and any Splanc fixture nearby that is not in a mesh joins yours by itself and plays along. Only the owner's phone can switch it.",
+  "prs": [721],
+  "route": "#/maps",
+  "demo": "device,meshadmin",
+  "framing": ["phone"],
+  "theme": "dark",
+  "setup": [
+    { "click": ".tab[data-tab='device']", "wait": 700 },
+    { "click": ".device-row:has-text('Living Room') button[title='Options']", "wait": 900 },
+    { "wait_for": ".mesh-section .mesh-row:has-text('Open mesh (show mode)')" },
+    { "scroll": ".k-sheet:has(.mesh-section)", "by": 4000 }
+  ],
+  "steps": [
+    { "wait": 400 },
+    { "click": ".mesh-row:has-text('Open mesh (show mode)') .k-switch", "wait": 1200 },
+    { "click": ".k-confirm button:has-text('Open the mesh')", "wait": 1600 },
+    { "scroll": ".k-sheet:has(.mesh-section)", "by": -640, "duration": 900, "wait": 1600 }
+  ],
+  "tail_ms": 1400
+}
