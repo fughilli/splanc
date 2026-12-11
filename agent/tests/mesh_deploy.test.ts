@@ -170,6 +170,10 @@ describe("deploys and crossfades through mesh gateways (MCP)", { skip: DECKS_IN_
   /** The gateway of a fake mesh: the member the agent talked to. */
   const gatewayOf = (m: FakeMesh) => m.members.find((p) => talkedTo(p).length > 0)!;
   /** The instant of the last scheduled change of `type` a player got (hub ms). */
+  // "One instant" within the time base's integer-ms rounding: each player's epoch
+  // (set_time_base, Math.round) and each apply_at (schedule.ts, Math.round) round to whole
+  // ms, so two players' dues on one instant differ by up to 2 ms (as in deploy_sync.test).
+  const SAME_INSTANT_MS = 2;
   const lastDue = (p: FakePlayer, type: string) => p.scheduled.filter((s) => s.type === type).at(-1)?.dueHubMs;
 
   test("two meshes and a standalone lamp switch on one frame; members are never opened", async () => {
@@ -202,7 +206,7 @@ describe("deploys and crossfades through mesh gateways (MCP)", { skip: DECKS_IN_
     // Every lamp switches at the same instant: a mesh's members and gateway by the timed
     // share (deck A at the frame), the standalone lamp by its crossfade cut.
     const due = [lastDue(by("F"), "set_crossfade")!, ...[m1!, m2!].flatMap((m) => m.members.map((p) => lastDue(p, "submit_effect")!))];
-    for (const d of due) assert.ok(d !== undefined && Math.abs(d - due[0]!) < 1, `one instant: ${due.map((x) => x?.toFixed(1)).join(", ")}`);
+    for (const d of due) assert.ok(d !== undefined && Math.abs(d - due[0]!) <= SAME_INSTANT_MS, `one instant: ${due.map((x) => x?.toFixed(1)).join(", ")}`);
     // Each mesh lamp shows the new effect on deck A (persisted, JIT); no deck-B detour.
     for (const m of [m1!, m2!]) for (const p of m.members) assert.deepEqual(p.visible().map((d) => p.deck(d === "A" ? 0 : 1)!.id), ["storm"], p.name);
     assert.equal(res["Lamp B"].result.deck, "A");
@@ -257,7 +261,7 @@ describe("deploys and crossfades through mesh gateways (MCP)", { skip: DECKS_IN_
     );
     const due = [lastDue(by("F"), "set_crossfade")!];
     for (const p of m1!.members) due.push(p.scheduled.filter((s) => s.type === "set_crossfade").at(-1)!.dueHubMs);
-    for (const d of due) assert.ok(Math.abs(d - due[0]!) < 1, `one instant: ${due.join(", ")}`);
+    for (const d of due) assert.ok(Math.abs(d - due[0]!) <= SAME_INSTANT_MS, `one instant: ${due.join(", ")}`);
     const res = byName(r.json);
     for (const n of all) assert.equal(res[n].ok, true, n);
     assert.match(JSON.stringify(r.json.start.meshes), /predates \\"mesh_cue\\"/);
@@ -290,7 +294,7 @@ describe("deploys and crossfades through mesh gateways (MCP)", { skip: DECKS_IN_
     assert.equal(by("F").crossfade, 1);
     // The fade's end lands on one instant everywhere.
     const ends = [...m1!.members, by("F")].map((p) => p.scheduled.filter((s) => s.type === "set_crossfade").at(-1)!.dueHubMs);
-    for (const e of ends) assert.ok(Math.abs(e - ends[0]!) < 1, ends.join(", "));
+    for (const e of ends) assert.ok(Math.abs(e - ends[0]!) <= SAME_INSTANT_MS, ends.join(", "));
     const res = byName(r.json);
     for (const n of all) assert.equal(res[n].ok, true, `${n}: ${JSON.stringify(res[n])}`);
     assert.equal(res["Lamp B"].result.deck, "B");
@@ -323,7 +327,7 @@ describe("deploys and crossfades through mesh gateways (MCP)", { skip: DECKS_IN_
     );
     const lamps = [...m1!.members, by("F")];
     const starts = lamps.map((p) => glideOf(p)!.at);
-    for (const t of starts) assert.ok(Math.abs(t - starts[0]!) < 1, `one start: ${starts.join(", ")}`);
+    for (const t of starts) assert.ok(Math.abs(t - starts[0]!) <= SAME_INSTANT_MS, `one start: ${starts.join(", ")}`);
     // Frame-smooth and in step: every 10 ms (a frame or so) every lamp shows the same mix,
     // on the ease curve, never going back.
     const t0 = starts[0]!;
