@@ -10,6 +10,7 @@ switches are at most one frame period (+ the time-base skew budget) apart.
 
 from __future__ import annotations
 
+import json
 import statistics
 from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
@@ -88,3 +89,25 @@ def verdict(a: Sequence[Frame], b: Sequence[Frame], old: str, new: str) -> Verdi
         if abs(skew) > limit:
             problems.append(f"switched {skew:+.1f} ms apart (limit {limit:.1f} ms)")
     return Verdict(ok=not problems, skew_ms=skew, limit_ms=limit, problems=problems)
+
+
+def deploy_summary(text: str) -> str | None:
+    """A tool result's summary ("ok on all 2"), or None when the text isn't a result. (A
+    substring test on the text with its spaces stripped never matched: it stripped the
+    summary's own spaces too.)"""
+    try:
+        res = json.loads(text)
+    except ValueError:
+        return None
+    return res.get("summary") if isinstance(res, dict) else None
+
+
+def not_ok(text: str) -> str:
+    """A tool result's entries that weren't ok (the whole text when it isn't JSON): what a
+    failed deploy needs to show, which a prefix of the pretty-printed result cut off."""
+    try:
+        res = json.loads(text)
+    except ValueError:
+        return text[:2000]
+    bad = [r for r in res.get("results", []) if not r.get("ok")]
+    return json.dumps({"summary": res.get("summary"), "not_ok": bad})[:2000]
