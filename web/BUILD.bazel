@@ -216,7 +216,10 @@ ts_project(
     no_emit = True,
     resolve_json_module = True,
     tsconfig = ":tsconfig",
-    deps = TYPE_DEPS + [SPLASH_FRAMES, ":node_modules/vite"],
+    deps = TYPE_DEPS + [
+        SPLASH_FRAMES,
+        ":node_modules/vite",
+    ],
 )
 
 # Unit-test build: src + tests compiled to CommonJS that Node runs directly
