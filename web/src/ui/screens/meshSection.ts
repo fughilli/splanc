@@ -22,6 +22,7 @@ import { meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, type Mesh
 import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
+import { bridgePaired } from "./bridgeMeshFlow";
 
 export interface MeshSectionClient {
   getMesh(timeoutMs?: number): Promise<MeshStateInfo>;
@@ -165,8 +166,14 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       const actions = h("div", "mesh-actions");
       actions.append(
         Button({ label: "Add a fixture to this mesh", icon: "plus", onClick: () => go(`#/mesh/add/${rec.meshId}`) }),
-        Button({ label: "Remove from mesh", variant: "quiet", onClick: () => openMemberSheet(m.members[0]!, m, rec) }),
       );
+      // The paired Splanc bridge joins on its own radio (desk D-629; bridgeMeshFlow.ts).
+      if (rec.role === "admin" && !m.bridgeMember && bridgePaired()) {
+        actions.append(
+          Button({ label: "Add bridge to mesh", icon: "wifi", onClick: () => go(`#/mesh/bridge/${rec.meshId}?from=${encodeURIComponent(opts.deviceId)}`) }),
+        );
+      }
+      actions.append(Button({ label: "Remove from mesh", variant: "quiet", onClick: () => openMemberSheet(m.members[0]!, m, rec) }));
       if (rec.role === "delegate") {
         // Revocable access someone shared (docs/design/share-links.md): no blocking, backups
         // or sharing on; the owner can take it back.

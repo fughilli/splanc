@@ -270,6 +270,7 @@ fn frame_from(ctx: &[u8]) -> Frame {
         imu_gyro: [f(7), f(8), f(9)],
         time_fix: i(10),
         dt_fix: i(11),
+        ticks: 0,
         imu_accel_fix: [i(12), i(13), i(14)],
         imu_gyro_fix: [i(15), i(16), i(17)],
         room_posed: w[18] != 0,

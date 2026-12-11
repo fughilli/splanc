@@ -42,7 +42,8 @@ venv/
 /credentials/
 
 # --- Claude Code ---------------------------------------------------------
-# Local, per-machine settings; the shared skill under .claude/skills/ and the
+# Local, per-machine settings; the shared .claude/settings.json (hooks), the
+# shared skill under .claude/skills/ and the
 # container overlay ARE tracked.
 .claude/settings.local.json
 

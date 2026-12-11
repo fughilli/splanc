@@ -24,6 +24,13 @@
 //! else is refused, as on a C6. Scenes (effect shares, M6) are fetched into RAM and kept,
 //! so the bridge is a custodian that can serve them on.
 //!
+//! **A member with LEDs** ([`Fixture`], issue: host player mesh membership): the same node
+//! carries the host player on a Mac, whose only link is IP to a gateway fixture
+//! ([`crate::udp::Fanout::Gateway`], docs/design/mesh-pi-transport.md §2.6). With a fixture
+//! attached it reports [`Kind::HOST_PLAYER`], applies relayed control and shared scenes
+//! through it (at the scene's show-clock time) and keeps its time base on the mesh's show
+//! epoch, as a C6 member does (firmware/player_app/mesh_ffi.rs `time_base`).
+//!
 //! **Channel.** AP-anchored, like every C6 (mesh.md §4.2): the bridge stays associated to
 //! its Wi-Fi and its adverts announce the channel its interface is on. When the mesh's
 //! adverts say another channel (the bridge is on a 5 GHz network, or a different AP), the
@@ -35,9 +42,9 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use splanc_mesh::blob::{id_of, BlobId, BlobStore, Hash};
+use splanc_mesh::blob::{self as blob_mod, id_of, BlobId, BlobStore, Hash, SceneMsg};
 use splanc_mesh::crypto::{ct_eq, key_hash, DeviceKey, Entropy, PublicKey};
-use splanc_mesh::gateway::{relay_arm, ReplyMsg, Status, StatusMsg};
+use splanc_mesh::gateway::{arm, client_arm, relay_arm, ReplyMsg, Status, StatusMsg};
 use splanc_mesh::host_keys::HostKey;
 use splanc_mesh::membership::{Credentials, MeshState, Mode, Phase, ProvisionSource, STATE_LEN};
 use splanc_mesh::msg::Class;
@@ -52,6 +59,60 @@ pub const P: usize = 200;
 /// "splanc-bridge" (C6s send the FNV-1a of their version string, main.cpp
 /// `lm_mesh_status_fill`). The app tells a bridge from a fixture by it.
 pub const BRIDGE_FIRMWARE: u32 = fnv1a(b"splanc-bridge");
+/// The same for the host player (a Mac's player, a member through a gateway fixture): any
+/// value other than the bridge's is drawn as a fixture.
+pub const HOST_PLAYER_FIRMWARE: u32 = fnv1a(b"splanc-host-player");
+/// How often the time base is reconciled with the mesh's show epoch (the C6's).
+const TB_EVERY_US: i64 = 50_000;
+
+/// What kind of member this node is: its status/join marker and capacity class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kind {
+    pub firmware: u32,
+    pub class: Class,
+}
+
+impl Kind {
+    /// The Pi bridge: no LEDs.
+    pub const BRIDGE: Kind = Kind { firmware: BRIDGE_FIRMWARE, class: Class::Pi };
+    /// The host player (RAM to spare like a Pi: a custodian class).
+    pub const HOST_PLAYER: Kind = Kind { firmware: HOST_PLAYER_FIRMWARE, class: Class::Pi };
+}
+
+/// The player a member drives (the host player), when it has LEDs.
+pub trait Fixture {
+    /// A relayed control frame (an encoded ClientMessage the allow-list passed): apply it.
+    /// Err(code): the player refused it.
+    fn control(&mut self, inner: &[u8]) -> Result<(), u16>;
+    /// A shared effect (a SUBMIT_EFFECT frame) to load at `apply_at_ms` on the show clock,
+    /// or now (None). Err(code): refused.
+    fn effect(&mut self, frame: &[u8], apply_at_ms: Option<u32>) -> Result<(), u16>;
+    /// The mesh's show epoch on this node's clock (ms; the clock `step` is given), or None
+    /// (cleared).
+    fn time_base(&mut self, epoch_ms: Option<i64>);
+    /// Status inputs: frames per second, brightness (0..=255).
+    fn status(&self) -> (u16, u8) {
+        (0, 0)
+    }
+}
+/// A fixture that applies nothing and logs what it was asked (pimesh serve --gateway on a
+/// rig: the HITL host member stands in for the host player).
+pub struct LogFixture;
+
+impl Fixture for LogFixture {
+    fn control(&mut self, inner: &[u8]) -> Result<(), u16> {
+        eprintln!("[fixture] control {} B", inner.len());
+        Ok(())
+    }
+    fn effect(&mut self, frame: &[u8], apply_at_ms: Option<u32>) -> Result<(), u16> {
+        eprintln!("[fixture] effect {} B at {apply_at_ms:?}", frame.len());
+        Ok(())
+    }
+    fn time_base(&mut self, epoch_ms: Option<i64>) {
+        eprintln!("[fixture] time base {epoch_ms:?}");
+    }
+}
+
 /// Provisioner token bytes (D-324).
 pub const TOKEN_LEN: usize = 16;
 /// The persisted record: the mesh state, a token flag, the token.
@@ -227,6 +288,11 @@ pub struct BridgeStats {
     pub controls: u32,
     pub refused: u32,
     pub scenes: u32,
+    /// Scene blobs and controls the fixture applied / failed.
+    pub applied: u32,
+    pub failed: u32,
+    /// Time-base writes (the show epoch mapped onto this clock).
+    pub time_base: u32,
     pub persisted: u32,
     pub persist_failed: u32,
 }
@@ -249,6 +315,12 @@ pub struct Bridge<B: Backhaul> {
     /// How this node's radio was picked (`nl80211`, `brcm`, `udp`), for `status`.
     pub via: String,
     was_member: bool,
+    kind: Kind,
+    /// The player this member drives (None: the bridge, nothing to apply).
+    pub fixture: Option<Box<dyn Fixture + Send>>,
+    tb_next_us: i64,
+    /// What was last written to the fixture's time base (None: never).
+    tb_mine: Option<Option<i64>>,
 }
 
 /// The device's own node id from its MAC (`wifi_p2p::node_id_from_mac`).
@@ -260,8 +332,13 @@ impl<B: Backhaul> Bridge<B> {
     /// The node for `backhaul` (`mac` is its radio's), keyed by `key`; with `dir`, the
     /// persisted state and counter mark are restored from it and kept there.
     pub fn new(mac: [u8; 6], backhaul: B, key: HostKey, dir: Option<PathBuf>, now_us: i64) -> io::Result<Bridge<B>> {
+        Self::with_kind(mac, backhaul, key, dir, now_us, Kind::BRIDGE)
+    }
+
+    /// [`Bridge::new`] for another kind of member (the host player).
+    pub fn with_kind(mac: [u8; 6], backhaul: B, key: HostKey, dir: Option<PathBuf>, now_us: i64, kind: Kind) -> io::Result<Bridge<B>> {
         let counter_mark = dir.as_ref().and_then(|d| fs::read(d.join("counter")).ok()).and_then(|b| b.get(..8).map(|x| u64::from_be_bytes(x.try_into().unwrap()))).unwrap_or(0);
-        let cfg = StackConfig { counter_mark, firmware: BRIDGE_FIRMWARE, class: Class::Pi, ..StackConfig::default() };
+        let cfg = StackConfig { counter_mark, firmware: kind.firmware, class: kind.class, ..StackConfig::default() };
         let mut stack = MeshStack::new(node_id(&mac), mac, backhaul, key, OsRng, cfg).map_err(|e| io::Error::other(format!("{e:?}")))?;
         // No room pose: the topology still goes out ("not placed").
         stack.set_pose(PoseKnown::Unposed);
@@ -280,6 +357,10 @@ impl<B: Backhaul> Bridge<B> {
             host: HostInfo::default(),
             via: String::new(),
             was_member: false,
+            kind,
+            fixture: None,
+            tb_next_us: 0,
+            tb_mine: None,
         };
         b.restore(now_us);
         Ok(b)
@@ -345,13 +426,14 @@ impl<B: Backhaul> Bridge<B> {
         if now_us - self.status_at_us >= STATUS_INPUT_US {
             self.status_at_us = now_us;
             let t = &self.stack.time;
+            let (fps, brightness) = self.fixture.as_ref().map_or((0, 0), |f| f.status());
             self.stack.set_status(StatusMsg {
-                firmware: BRIDGE_FIRMWARE,
+                firmware: self.kind.firmware,
                 uptime_s: ((now_us - self.started_us) / 1_000_000).clamp(0, u32::MAX as i64) as u32,
                 heap_free: self.host.mem_free,
                 heap_min: self.host.mem_min,
-                fps: 0,
-                brightness: 0,
+                fps,
+                brightness,
                 sync: t.state as u8,
                 time_err_us: t.err_us.clamp(0, u16::MAX as i64) as u16,
                 last_error: 0,
@@ -368,6 +450,7 @@ impl<B: Backhaul> Bridge<B> {
         for e in evs {
             self.on_event(now_us, e);
         }
+        self.time_base(now_us);
         let member = self.stack.membership.is_member();
         if member && !self.was_member {
             self.note(format!("member id={:04x}", self.stack.me()));
@@ -378,12 +461,91 @@ impl<B: Backhaul> Bridge<B> {
         }
     }
 
+    /// Keep the fixture's time base on the mesh's show epoch (§6.3), mapped onto this
+    /// node's clock and re-mapped as mesh time slews. Follow only: a member never
+    /// originates an epoch.
+    fn time_base(&mut self, now_us: i64) {
+        if self.fixture.is_none() || now_us < self.tb_next_us || !self.stack.time.synced() {
+            return;
+        }
+        self.tb_next_us = now_us + TB_EVERY_US;
+        let Some(e) = self.stack.time.epoch else { return };
+        let off = self.stack.time.clock.offset_us;
+        let want = e.epoch_mesh_us.map(|x| (x - off).div_euclid(1000) + i64::from((x - off).rem_euclid(1000) >= 500));
+        if self.tb_mine == Some(want) {
+            return;
+        }
+        if self.tb_mine.is_none() || want.is_none() || self.tb_mine.flatten().is_none() {
+            self.note(format!("time base: show epoch gen={} origin={:04x} local_ms={}", e.gen, e.origin, want.unwrap_or(-1)));
+        }
+        self.tb_mine = Some(want);
+        self.stats.time_base += 1;
+        if let Some(f) = self.fixture.as_mut() {
+            f.time_base(want);
+        }
+    }
+
+    /// A scene whose blobs are all held: apply it through the fixture (an effect at its
+    /// show-clock time, a state blob's frames now), as a C6 member does (mesh_blob.rs).
+    fn apply_scene(&mut self, msg: &SceneMsg) -> (Status, u16) {
+        let Some(f) = self.fixture.as_mut() else { return (Status::Ok, 0) };
+        if msg.flags & SceneMsg::APPLY == 0 {
+            return (Status::Ok, 0);
+        }
+        let now = msg.flags & (SceneMsg::NOW | SceneMsg::CATCH_UP) != 0;
+        let (mut status, mut code) = (Status::Ok, 0u16);
+        let mut lines = Vec::new();
+        for (h, _) in msg.blobs() {
+            let Some(bytes) = self.blobs.find(&id_of(h)).map(<[u8]>::to_vec) else {
+                status = Status::Failed;
+                code = splanc_mesh::stack::SceneFail::NO_ROOM;
+                continue;
+            };
+            if client_arm(&bytes).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) {
+                let at = (!now).then_some(msg.apply_at);
+                match f.effect(&bytes, at) {
+                    Ok(()) => {
+                        self.stats.applied += 1;
+                        lines.push(format!("scene op={:x}: effect ({} B) {}", msg.op_id, bytes.len(), at.map_or("now".into(), |t| format!("at show {t} ms"))));
+                    }
+                    Err(c) => {
+                        self.stats.failed += 1;
+                        (status, code) = (Status::Failed, c);
+                    }
+                }
+            } else {
+                // A state blob: its frames in order, each on the allow-list.
+                for fr in blob_mod::frames(&bytes) {
+                    if relay_arm(fr).is_ok() {
+                        match f.control(fr) {
+                            Ok(()) => self.stats.applied += 1,
+                            Err(c) => {
+                                self.stats.failed += 1;
+                                (status, code) = (Status::Failed, c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for l in lines {
+            self.note(l);
+        }
+        (status, code)
+    }
+
     fn on_event(&mut self, _now_us: i64, e: Ev) {
         match e {
             Ev::Control { origin, op_id, want_reply, inner } => {
                 self.stats.controls += 1;
                 let (status, arm, code) = match relay_arm(&inner) {
-                    Ok(a) => (Status::Ok, a, 0),
+                    Ok(a) => match self.fixture.as_mut().map_or(Ok(()), |f| f.control(&inner)) {
+                        Ok(()) => (Status::Ok, a, 0),
+                        Err(c) => {
+                            self.stats.failed += 1;
+                            (Status::Failed, a, c)
+                        }
+                    },
                     Err(r) => {
                         self.stats.refused += 1;
                         let a = splanc_mesh::gateway::client_arm(&inner).map_or(0, |(a, _)| a);
@@ -395,10 +557,11 @@ impl<B: Backhaul> Bridge<B> {
                     let _ = self.stack.reply(origin, &ReplyMsg { op_id, status, arm: arm.min(255) as u8, code });
                 }
             }
-            Ev::Scene { origin, op_id, want_reply } => {
+            Ev::Scene { origin, msg } => {
                 self.stats.scenes += 1;
-                if want_reply {
-                    let _ = self.stack.reply(origin, &ReplyMsg { op_id, status: Status::Ok, arm: 21, code: 0 });
+                let (status, code) = self.apply_scene(&msg);
+                if msg.want_reply() {
+                    let _ = self.stack.reply(origin, &ReplyMsg { op_id: msg.op_id, status, arm: arm::SUBMIT_EFFECT as u8, code });
                 }
             }
             Ev::PersistCounter(c) => {
@@ -514,7 +677,7 @@ impl<B: Backhaul> Bridge<B> {
         let log: Vec<String> = self.log.iter().map(|l| json_str(l)).collect();
         let opt = |v: Option<u8>| v.map_or("null".to_string(), |x| x.to_string());
         format!(
-            "{{\"v\":1,\"node\":{},\"phase\":\"{}\",\"member\":{},\"mesh_id\":{},\"admin_key\":{},\"key_hash\":\"{}\",\"device_key\":\"{}\",\"firmware\":{},\"channel\":{},\"heard_channel\":{},\"channel_ok\":{},\"sync\":{},\"neighbours\":[{}],\"members_heard\":{},\"via\":{},\"uptime_s\":{},\"stats\":{{\"controls\":{},\"refused\":{},\"scenes\":{},\"blobs\":{},\"persisted\":{},\"persist_failed\":{}}},\"log\":[{}]}}",
+            "{{\"v\":1,\"node\":{},\"phase\":\"{}\",\"member\":{},\"mesh_id\":{},\"admin_key\":{},\"key_hash\":\"{}\",\"device_key\":\"{}\",\"firmware\":{},\"channel\":{},\"heard_channel\":{},\"channel_ok\":{},\"sync\":{},\"neighbours\":[{}],\"members_heard\":{},\"via\":{},\"uptime_s\":{},\"stats\":{{\"controls\":{},\"refused\":{},\"applied\":{},\"failed\":{},\"time_base\":{},\"scenes\":{},\"blobs\":{},\"persisted\":{},\"persist_failed\":{}}},\"log\":[{}]}}",
             s.me(),
             self.phase_name(),
             s.membership.is_member(),
@@ -522,7 +685,7 @@ impl<B: Backhaul> Bridge<B> {
             st.is_some_and(|x| x.admin_key.is_some()),
             hex(&key_hash(&pk)),
             hex(&pk),
-            BRIDGE_FIRMWARE,
+            self.kind.firmware,
             opt(ch),
             opt(heard),
             channel_ok,
@@ -533,6 +696,9 @@ impl<B: Backhaul> Bridge<B> {
             (now_us - self.started_us) / 1_000_000,
             self.stats.controls,
             self.stats.refused,
+            self.stats.applied,
+            self.stats.failed,
+            self.stats.time_base,
             self.stats.scenes,
             self.blobs.held.len(),
             self.stats.persisted,
@@ -579,7 +745,7 @@ impl<B: Backhaul> Bridge<B> {
 /// The events the bridge acts on, copied out of the tick's callback.
 enum Ev {
     Control { origin: NodeId, op_id: u32, want_reply: bool, inner: Vec<u8> },
-    Scene { origin: NodeId, op_id: u32, want_reply: bool },
+    Scene { origin: NodeId, msg: SceneMsg },
     PersistCounter(u64),
     Joined(u8),
     Rekeyed(u8),
@@ -592,7 +758,7 @@ impl From<Event<'_>> for Ev {
     fn from(e: Event<'_>) -> Ev {
         match e {
             Event::Control { origin, header, inner } => Ev::Control { origin, op_id: header.op_id, want_reply: header.want_reply(), inner: inner.to_vec() },
-            Event::Scene { origin, msg } => Ev::Scene { origin, op_id: msg.op_id, want_reply: msg.want_reply() },
+            Event::Scene { origin, msg } => Ev::Scene { origin, msg },
             Event::PersistCounter(c) => Ev::PersistCounter(c),
             Event::Joined { epoch } => Ev::Joined(epoch),
             Event::Rekeyed { epoch } => Ev::Rekeyed(epoch),
@@ -621,7 +787,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::radio::{RawRadio, RawRx};
+    use crate::raw::{RawRadio, RawRx};
     use crate::wifi::{WifiBackhaul, WifiConfig};
     use splanc_mesh::host_keys::{AdminSigner, TestRng};
     use splanc_mesh::membership::Credentials;
@@ -889,5 +1055,46 @@ mod tests {
         assert!(b.br.command(0, "leave").contains("locked"));
         assert!(b.br.command(0, "status").contains("\"phase\":\"searching\""));
         assert!(b.br.command(0, "bogus").contains("unknown command"));
+    }
+}
+
+/// A member over the IP radio in gateway mode (a host player, `pimesh serve --gateway`):
+/// docs/design/mesh-pi-transport.md §2.6.
+pub type IpMember = Bridge<crate::wifi::WifiBackhaul<crate::udp::UdpRadio>>;
+
+impl IpMember {
+    /// The member through gateway `gw` (no radio of its own: frames go verbatim to the
+    /// gateway fixture's IP leg, which paces the air: the air's MTU, no airtime budget).
+    pub fn ip_member(mac: [u8; 6], gw: crate::udp::Gateway, key: HostKey, dir: Option<PathBuf>, now_us: i64) -> io::Result<IpMember> {
+        let radio = crate::udp::UdpRadio::gateway(mac, gw)?;
+        let cfg = crate::wifi::WifiConfig { mtu: 250, rate_kbps: 54_000, max_duty: 1.0, default_rssi_dbm: splanc_mesh::ip_leg::IP_RSSI, ..crate::wifi::WifiConfig::default() };
+        let mut b = Bridge::with_kind(mac, crate::wifi::WifiBackhaul::new(radio, cfg), key, dir, now_us, Kind::HOST_PLAYER)?;
+        b.via = "ip-gateway".into();
+        Ok(b)
+    }
+
+    /// Before `step`, while not a member: take the gateway's answer to the hello (with no
+    /// mesh state, provision onto its mesh by approval: the admin admits this node), and
+    /// say hello again when `hello_due` (it also keeps the gateway sending adverts while
+    /// searching and joining). Some(mesh id) when it just asked to join.
+    pub fn ip_join_step(&mut self, now_us: i64, hello_due: bool) -> Option<Result<u32, String>> {
+        if let Some(ch) = self.stack.membership.state.map(|s| s.channel).filter(|c| *c != 0) {
+            self.host.channel = Some(ch);
+        }
+        if self.stack.membership.is_member() {
+            return None;
+        }
+        let mut r = None;
+        if let Some((mesh_id, ch)) = self.stack.node.backhaul.radio.heard_mesh.take() {
+            if self.stack.membership.state.is_none() {
+                r = Some(self.provision(now_us, mesh_id, None, ch, None).map(|_| mesh_id).map_err(|e| e.to_string()));
+            }
+        }
+        if hello_due {
+            if let Err(e) = self.stack.node.backhaul.radio.hello() {
+                self.note(format!("hello failed: {e}"));
+            }
+        }
+        r
     }
 }

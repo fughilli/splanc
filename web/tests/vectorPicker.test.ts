@@ -283,4 +283,9 @@ test("format-2 effects are refused before upload to firmware that runs format 1"
   // Firmware too old to report a format (0): left to the device to answer.
   assert.equal(fxbFormatProblem(fxb(2), 0), null);
   assert.equal(fxbFormatProblem(fxb(2), undefined), null);
+  // Format 4 (D-678) names phase_step() as what needs the update.
+  assert.match(fxbFormatProblem(fxb(4), 3) ?? "", /phase_step\(\).*format 4, the device runs format 3/);
+  // Format 5 (D-684) names phase_sync().
+  assert.match(fxbFormatProblem(fxb(5), 4) ?? "", /phase_sync\(\).*format 5, the device runs format 4/);
+  assert.match(fxbFormatProblem(fxb(2), 1) ?? "", /vector or direction pads/);
 });

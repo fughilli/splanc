@@ -121,3 +121,19 @@ export function scheduleReport(plan: SchedulePlan): Record<string, unknown> {
     },
   };
 }
+
+/** The most deploy_effect waits ahead for its shared start (ms): a player slower than
+ * this to answer starts on arrival instead (a little late, reported). */
+export const MAX_DEPLOY_LEAD_MS = 2000;
+
+/**
+ * deploy_effect's shared start (D-650): how far ahead of "now" to schedule it, from
+ * each player's measured round trip (ms). A player whose effect waits parked takes two
+ * acknowledged requests (start the deck, cut the crossfade) before the instant, so the
+ * slowest one needs about two round trips, plus some slack for Wi-Fi jitter. Never
+ * below the usual lead, never above {@link MAX_DEPLOY_LEAD_MS}.
+ */
+export function deployLeadMs(rttsMs: number[]): number {
+  const worst = Math.max(0, ...rttsMs.filter((r) => Number.isFinite(r)));
+  return Math.min(MAX_DEPLOY_LEAD_MS, Math.max(DEFAULT_LEAD_MS, Math.round(2 * worst + 60)));
+}

@@ -192,9 +192,20 @@ in
   # restarts it on crash; RunAtLoad starts it at boot. Logs to /var/log so a
   # reservation failure is greppable without the container log plumbing the Linux
   # rigs use.
+  #
+  # Wait for the nix store before exec'ing it: /nix is its own APFS volume,
+  # mounted by systems.determinate.nix-store after launchd starts loading
+  # daemons. If the binary is missing at spawn time launchd marks the job
+  # "Missing executable" and never retries (KeepAlive doesn't cover a failed
+  # spawn), so after a power outage the iOS bench stayed down until someone
+  # kickstarted it by hand (2026-12-03). /bin/wait4path is the stock macOS
+  # helper nix-darwin uses for the same reason.
   launchd.daemons.hitl-reserved = {
     serviceConfig = {
       ProgramArguments = [
+        "/bin/sh"
+        "-c"
+        ''/bin/wait4path /nix/store && exec "$0" "$@"''
         "${hitl}/bin/hitl-reserved"
         "--catalog"
         "${catalog}"
@@ -234,7 +245,12 @@ in
   # Only on a build-enabled bench Mac. See the iosAp* rules in the let block above.
   launchd.daemons.hitl-pf-isolation = lib.mkIf iosBuildEnabled {
     serviceConfig = {
-      ProgramArguments = [ "${iosApReapply}" ];
+      ProgramArguments = [
+        "/bin/sh"
+        "-c"
+        ''/bin/wait4path /nix/store && exec "$0"''
+        "${iosApReapply}"
+      ];
       RunAtLoad = true;
       StartInterval = 60;
       UserName = "root";

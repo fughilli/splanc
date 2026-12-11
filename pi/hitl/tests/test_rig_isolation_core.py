@@ -10,6 +10,7 @@ isolation code runs here.
 """
 
 import pytest
+import rig_isolation_core as core
 from rig_isolation_core import board_identities, check_distinct_board_identities
 
 
@@ -55,9 +56,19 @@ def test_board_identity_matching_is_case_insensitive():
 
 def test_boot_order_slot_names_are_not_treated_as_board_identities():
     # Names that are NOT serial-derived (a boot-order slot, a composite bench) yield
-    # no identities -> the probe SKIPs rather than inventing a pass. A regression that
-    # renamed discovered boards to boot-order slots would surface as "nothing to
-    # evaluate", which the wrapper reports as skipped (not a false PR-30 pass).
+    # no identities. A regression that renamed discovered boards to boot-order slots
+    # surfaces as "nothing to evaluate", which FAILS (D-648: never a SKIP, never a
+    # false PR-30 pass).
     units = [{"name": "dut0", "type": "esp32c6"}, {"name": "c6-sdr", "type": "esp32c6+hackrf"}]
     assert board_identities(units) == {}
     assert check_distinct_board_identities(units) == {}
+    status, msg = core.verdict(units)
+    assert status == "FAIL" and msg.startswith("no serial-derived board names to evaluate")
+
+
+def test_verdict_passes_distinct_serial_names_and_fails_a_collision():
+    ok = [{"name": "c6-107950"}, {"name": "c6-123170"}, {"name": "pi-ledmapper-1"}]
+    status, msg = core.verdict(ok)
+    assert status == "PASS" and msg.startswith("2 DUT(s) with distinct advertised identities")
+    status, msg = core.verdict([{"name": "c6-abcdef"}, {"name": "c6-ABCDEF"}])
+    assert status == "FAIL" and "share board identity" in msg

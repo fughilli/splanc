@@ -20,6 +20,16 @@ pub fn start_mapping(
     brightness: f64,
     epoch_ms: i64,
 ) -> Option<i64> {
+    let frame = start_mapping_frame(led_count, bit_period_ms, brightness)?;
+    match player.handle_frame(&frame, epoch_ms, epoch_ms).and_then(|r| r.r#msg) {
+        Some(SMsg::MappingStarted(_)) => player.pattern_epoch_ms(),
+        _ => None,
+    }
+}
+
+/// The encoded `ClientMessage{start_mapping}` frame [`start_mapping`] sends, for
+/// engines driven by frames (`player_host`'s firmware effects engine).
+pub fn start_mapping_frame(led_count: u32, bit_period_ms: f64, brightness: f64) -> Option<Vec<u8>> {
     let mut opts = pb::StartMappingOptions { r#led_count: led_count as i32, ..Default::default() };
     opts.set_bit_period_ms(bit_period_ms);
     opts.set_brightness(brightness);
@@ -33,9 +43,5 @@ pub fn start_mapping(
     // The player decodes requests in place from the wire, so encode the request.
     let mut enc = PbEncoder::new(micropb::heapless::Vec::<u8, 1024>::new());
     req.encode(&mut enc).ok()?;
-    let frame = enc.into_writer();
-    match player.handle_frame(&frame, epoch_ms, epoch_ms).and_then(|r| r.r#msg) {
-        Some(SMsg::MappingStarted(_)) => player.pattern_epoch_ms(),
-        _ => None,
-    }
+    Some(enc.into_writer().to_vec())
 }

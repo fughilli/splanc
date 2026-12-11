@@ -15,7 +15,7 @@ state int n;
 shared state vec2 drift;
 void update() {
     phase = fract(phase + dt * speed);
-    drift = drift + vec2(dt, dt * 2.0);
+    drift = fract(drift + vec2(dt, dt * 2.0));
     n = n + 1;
     agents[0].hue = agents[0].hue + dt;
 }

@@ -17,7 +17,6 @@ import {
   decodeLedRecord,
   fxbHash,
   LED_CTX_BYTES,
-  MAX_STATE,
   parseFxbLayout,
   slotName,
   type CompareReport,
@@ -169,7 +168,9 @@ async function snapshot(
     const w = new Uint32Array((await dbg.readSection("state", deck)).slice().buffer);
     const f = new Float32Array(w.buffer);
     out["state"] = named(Array.from(f.subarray(0, Math.max(layout?.nState ?? 0, 1))), "state", symbols, 64);
-    const flood = w[MAX_STATE + 98 - 1] ?? 0;
+    // The section is the VM's state slots (128 on a C6, 512 on an fx_wide build),
+    // then the flood field, whose last word says whether flood_from() set it.
+    const flood = w[w.length - 1] ?? 0;
     if (flood) out["flood_from"] = "set (led.dist is the flood field)";
   }
   if (inc.has("leds") || inc.has("wire") || inc.has("inputs") || inc.has("buffers")) {

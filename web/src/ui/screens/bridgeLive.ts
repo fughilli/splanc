@@ -11,9 +11,18 @@
  *
  * Every slider goes through BridgeLiveClient.control (coalesced per tick); a
  * slider's release sends its final value at once, committed.
+ *
+ * Failed sends never interrupt: no toasts for a fixture that didn't take a control,
+ * a cue or a query. They go to a bounded per-fixture issues list (net/bridgeIssues.ts)
+ * behind a quiet chip next to the status pill, and to the diagnostics log (rate
+ * limited). Fixture chips show who is unreachable / unknown (net/bridgeReach.ts),
+ * debounced, and stay selectable. A bridge that is down shows in the status pill.
  */
 
-import { Button, Card, Chip, EmptyState, Field, Slider, StatusPill, Switch, toast, confirmDialog } from "../kit";
+import { Button, Card, Chip, EmptyState, Field, Sheet, Slider, StatusPill, Switch, toast, confirmDialog, type SheetHandle } from "../kit";
+import { logEvent } from "../../store/appLogStore";
+import { BridgeIssueLog, issuesLabel, type BridgeIssue } from "../../net/bridgeIssues";
+import { ReachDebouncer, fixtureReach, type FixtureReach } from "../../net/bridgeReach";
 import { effectStore, type StoredEffect } from "../../store/effectStore";
 import {
   BridgeLiveClient,
@@ -21,6 +30,7 @@ import {
   forgetBridge,
   pairWithCode,
   type BridgeCreds,
+  type LiveClientOptions,
   type LiveState,
 } from "../../net/bridgeLive";
 import type { LivePlayer, PerPlayer } from "../../net/liveProtocol";
@@ -29,6 +39,13 @@ import { installBridgeLiveStyles } from "./bridgeLive.css";
 import { ColorSwatch } from "../kit/hsvPicker";
 
 const STORE_KEY = "splanc.bridge.v1";
+
+/** Demo/capture seam (demo/bridgeLiveDemo.ts): options for the screen's client, e.g.
+ * a scripted socket. Unset in every normal load. */
+let clientOptions: LiveClientOptions | undefined;
+export function setBridgeLiveClientOptions(o: LiveClientOptions | undefined): void {
+  clientOptions = o;
+}
 export const DEFAULT_RELAY = "https://splanc.pages.dev";
 
 interface UniformDesc {
@@ -97,6 +114,21 @@ export function BridgeLiveScreen(router: Router): Screen {
 
   const pill = StatusPill(() => void measure());
 
+  // Failed sends: recorded, never toasted (see the header).
+  const issues = new BridgeIssueLog({ log: (msg, data) => logEvent("conn", msg, data) });
+  const reachView = new ReachDebouncer();
+  /** The fixture chips of the last render, by player id (status updates in place). */
+  let chipById = new Map<string, HTMLElement>();
+  let issuesSheet: { sheet: SheetHandle; list: HTMLElement } | null = null;
+  let uiTimer: ReturnType<typeof setTimeout> | null = null;
+  let reachTimer: ReturnType<typeof setInterval> | null = null;
+  const issuesChip = Chip({ label: "Issues", icon: "alert", onClick: () => openIssues() });
+  issuesChip.classList.add("bridge-issues");
+  issuesChip.setAttribute("aria-haspopup", "dialog");
+  issues.subscribe(() => scheduleIssuesUi());
+  const recordFailure = (op: string, e: unknown): void =>
+    issues.record({ code: op, message: `${op}: ${e instanceof Error ? e.message : String(e)}` });
+
   // -- pairing -----------------------------------------------------------------------
 
   function renderPairing(): void {
@@ -155,7 +187,7 @@ export function BridgeLiveScreen(router: Router): Screen {
   function start(): void {
     if (!creds) return renderPairing();
     client?.close();
-    const c = new BridgeLiveClient(creds);
+    const c = new BridgeLiveClient(creds, clientOptions);
     client = c;
     c.events = {
       onState: (s, detail) => {
@@ -174,17 +206,23 @@ export function BridgeLiveScreen(router: Router): Screen {
         void refreshEffect();
       },
       onPlayers: () => render(),
-      onError: (code, msg) => {
-        if (code !== "bad_uniform") toast(msg, { error: true });
+      onError: (code, msg, player) => {
+        // A uniform one of a mixed selection's effects lacks: expected, not an issue.
+        if (code === "bad_uniform") return;
+        const p = player ? c.players.find((x) => x.id === player) : undefined;
+        issues.record({ playerId: player ?? null, ...(p ? { name: p.name } : {}), code, message: msg });
       },
       onFps: (m) => {
-        // Advisory only: a lagging effect keeps playing, just slower.
+        // Advisory only: a lagging effect keeps playing, just slower. The fixture's
+        // chip shows it; the issues list keeps the detail (no toast per fixture).
         if (m.lagging) {
           const rate = m.achieved_fps || m.current_fps;
-          toast(
-            `${m.name}: effect running at ${rate ? `${rate} fps` : "a reduced rate"}, below its ${m.auto ? m.min_fps || 25 : m.target_fps} fps target — it keeps playing.`,
-            { ms: 6000 },
-          );
+          issues.record({
+            playerId: m.player,
+            name: m.name,
+            code: "lagging",
+            message: `effect running at ${rate ? `${rate} fps` : "a reduced rate"}, below its ${m.auto ? m.min_fps || 25 : m.target_fps} fps target (it keeps playing)`,
+          });
         }
       },
       onLan: () => {
@@ -198,11 +236,19 @@ export function BridgeLiveScreen(router: Router): Screen {
       if (e.message !== "revoked") setTimeout(() => client === c && start(), 3000);
     });
     pingTimer = setInterval(() => void measure(true), 15_000);
+    // Failures age out and held status changes mature: re-check the chips (cheap,
+    // attribute writes only when something changed).
+    reachTimer = setInterval(() => applyReach(), 1000);
   }
 
   function stop(): void {
     if (pingTimer) clearInterval(pingTimer);
     pingTimer = null;
+    if (reachTimer) clearInterval(reachTimer);
+    reachTimer = null;
+    if (uiTimer) clearTimeout(uiTimer);
+    uiTimer = null;
+    issuesSheet?.sheet.close();
     client?.close();
     client = null;
   }
@@ -225,13 +271,17 @@ export function BridgeLiveScreen(router: Router): Screen {
       updatePill(c.state);
       if (!quiet) {
         const probe = await c.query("probe", {}, sel());
+        issues.noteResults(probe.results, "probe");
         const dev = (probe.results ?? [])
           .filter((r) => r.ok)
           .map((r) => `${r.player.name} ${(r.result as { device_rtt_ms: number }).device_rtt_ms} ms`);
         toast(`App ⇄ bridge ${Math.round(rtt)} ms (${c.via === "lan" ? "direct" : "via relay"}); bridge ⇄ fixture: ${dev.join(", ") || "n/a"}`, { ms: 6000 });
       }
-    } catch {
-      /* next time */
+    } catch (e) {
+      // The bridge stopped answering on a socket that still looks open: the pill
+      // says so (the reconnect logic takes it from there).
+      if (client === c && c.state === "live") pill.set("error", "Bridge not answering");
+      if (!quiet) recordFailure("latency", e);
     }
   }
 
@@ -251,7 +301,8 @@ export function BridgeLiveScreen(router: Router): Screen {
   footer.className = "bridge-footer";
 
   function renderShell(): void {
-    head.replaceChildren(pill.el);
+    head.replaceChildren(pill.el, issuesChip);
+    updateIssuesChip();
     el.replaceChildren(head, lanNote, fixturesEl, controlsEl, uniformsEl, footer);
     renderControls();
     renderFooter();
@@ -291,6 +342,8 @@ export function BridgeLiveScreen(router: Router): Screen {
   }
 
   function renderFixtures(players: LivePlayer[], rooms: Record<string, string[]>): void {
+    chipById = new Map();
+    reachView.retain(players.map((p) => p.id));
     if (players.length === 0) {
       fixturesEl.replaceChildren(EmptyState({ icon: "device", title: "The bridge hasn't found any fixtures on its network yet" }));
       return;
@@ -339,7 +392,8 @@ export function BridgeLiveScreen(router: Router): Screen {
         : rate
           ? ` · ${rate} fps`
           : "";
-      chip.title = `${p.host}${p.fw ? ` · fw ${p.fw}` : ""}${p.connected ? "" : " · not connected"}${fps}${p.lock ? ` · locked by ${p.lock.by}` : ""}`;
+      chip.dataset["base"] = `${p.host}${p.fw ? ` · fw ${p.fw}` : ""}${fps}${p.lock ? ` · locked by ${p.lock.by}` : ""}`;
+      chipById.set(p.id, chip);
       if (p.fps?.lagging) chip.dataset["lagging"] = "1";
       if (p.lock) {
         const b = document.createElement("span");
@@ -350,6 +404,101 @@ export function BridgeLiveScreen(router: Router): Screen {
       row.append(chip);
     }
     fixturesEl.replaceChildren(row);
+    applyReach();
+  }
+
+  /** Each fixture chip's reachability, debounced; updated in place (no re-render,
+   * no reflow: only its look and tooltip change). Unreachable stays selectable. */
+  function applyReach(): void {
+    const c = client;
+    if (!c) return;
+    const now = Date.now();
+    for (const p of c.players) {
+      const chip = chipById.get(p.id);
+      const shown = reachView.update(p.id, fixtureReach(p, issues.isFailing(p.id)), now);
+      if (!chip) continue;
+      if (chip.dataset["reach"] !== shown) chip.dataset["reach"] = shown;
+      const why = shown === "unreachable" ? (issues.list().find((i) => i.key === p.id)?.message ?? p.reach_error) : undefined;
+      const title = `${p.name}: ${REACH_TEXT[shown]}${why ? ` (${why})` : ""} · ${chip.dataset["base"] ?? p.host}`;
+      if (chip.title !== title) chip.title = title;
+    }
+    updateIssuesChip();
+  }
+
+  /** Coalesce the issues UI (a slider drag can fail many times a second). */
+  function scheduleIssuesUi(): void {
+    if (uiTimer) return;
+    uiTimer = setTimeout(() => {
+      uiTimer = null;
+      applyReach();
+      if (issuesSheet) renderIssueList(issuesSheet.list);
+    }, 250);
+  }
+
+  function unreachableNow(): number {
+    let n = 0;
+    for (const chip of chipById.values()) if (chip.dataset["reach"] === "unreachable") n++;
+    return n;
+  }
+
+  /** The chip keeps its slot (visibility, not display) so the head never reflows. */
+  function updateIssuesChip(): void {
+    const label = issuesLabel(unreachableNow(), issues.size);
+    const span = issuesChip.querySelector("span:last-child");
+    const text = label || "Issues";
+    if (span && span.textContent !== text) span.textContent = text;
+    const hidden = label === "" ? "1" : "0";
+    if (issuesChip.dataset["hidden"] !== hidden) {
+      issuesChip.dataset["hidden"] = hidden;
+      issuesChip.tabIndex = label === "" ? -1 : 0;
+      issuesChip.setAttribute("aria-hidden", String(label === ""));
+    }
+  }
+
+  /** The issues list, opened only by the user (never by itself). */
+  function openIssues(): void {
+    if (issuesSheet) return;
+    const sheet = Sheet("Fixture issues", { onClose: () => (issuesSheet = null) });
+    sheet.body.classList.add("bridge-issues-sheet");
+    const intro = document.createElement("p");
+    intro.className = "bridge-dim";
+    intro.textContent =
+      "Sends that didn't reach a fixture. Nothing here stops the show: the other fixtures keep taking every control, and these are skipped until they answer again.";
+    const list = document.createElement("div");
+    list.className = "bridge-issue-list";
+    const clear = Button({ label: "Clear list", icon: "trash", variant: "quiet", block: true, onClick: () => issues.clear() });
+    sheet.body.append(intro, list, clear);
+    issuesSheet = { sheet, list };
+    renderIssueList(list);
+  }
+
+  function renderIssueList(list: HTMLElement): void {
+    const all = issues.list();
+    if (all.length === 0) {
+      list.replaceChildren(EmptyState({ icon: "check", title: "No issues" }));
+      return;
+    }
+    list.replaceChildren(...all.map(issueRow));
+  }
+
+  function issueRow(i: BridgeIssue): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "bridge-issue";
+    row.dataset["kind"] = i.unreachable ? "unreachable" : "other";
+    const top = document.createElement("div");
+    top.className = "bridge-issue-top";
+    const name = document.createElement("span");
+    name.className = "bridge-issue-name";
+    name.textContent = i.name;
+    const meta = document.createElement("span");
+    meta.className = "bridge-dim";
+    meta.textContent = `${i.count > 1 ? `${i.count}× · ` : ""}last ${clockTime(i.lastAt)}`;
+    top.append(name, meta);
+    const msg = document.createElement("div");
+    msg.className = "bridge-issue-msg";
+    msg.textContent = i.message;
+    row.append(top, msg);
+    return row;
   }
 
   function renderControls(): void {
@@ -431,10 +580,13 @@ export function BridgeLiveScreen(router: Router): Screen {
       on: false,
       label: "Show Mode lock",
       onChange: (on) =>
-        void client?.query("lock", { on }, sel()).then((r) => {
-          const bad = (r.results ?? []).filter((x) => !x.ok);
-          if (bad.length) toast(bad.map((x) => x.error).join("; "), { error: true });
-        }),
+        void client
+          ?.query("lock", { on }, sel())
+          .then((r) => {
+            issues.noteResults(r.results, "lock");
+            if (!r.ok) recordFailure("lock", new Error(r.error ?? "refused"));
+          })
+          .catch((e: unknown) => recordFailure("lock", e)),
     });
     const lockRow = document.createElement("label");
     lockRow.className = "bridge-row";
@@ -444,18 +596,31 @@ export function BridgeLiveScreen(router: Router): Screen {
     tools.className = "bridge-tools";
     tools.append(
       Button({ label: "Sync clocks", variant: "quiet", onClick: () => void align() }),
-      Button({ label: "Identify", variant: "quiet", onClick: () => void client?.query("identify", {}, sel()) }),
+      Button({
+        label: "Identify",
+        variant: "quiet",
+        onClick: () =>
+          void client
+            ?.query("identify", {}, sel())
+            .then((r) => issues.noteResults(r.results, "identify"))
+            .catch((e: unknown) => recordFailure("identify", e)),
+      }),
       Button({ label: "Latency", variant: "quiet", onClick: () => void measure() }),
     );
 
     const cueRow = document.createElement("div");
     cueRow.className = "bridge-cue";
     cueRow.append(pick, cue(0), cue(1));
-    controlsEl.replaceChildren(Card(bri.el, cueRow, fader.el, hsvRow, deckRow, lockRow, tools));
+    // One reserved line under the cue buttons (no toast, no reflow when it changes).
+    cueStatus.className = "bridge-cue-status bridge-dim";
+    cueStatus.setAttribute("aria-live", "polite");
+    controlsEl.replaceChildren(Card(bri.el, cueRow, cueStatus, fader.el, hsvRow, deckRow, lockRow, tools));
   }
 
+  const cueStatus = document.createElement("div");
+
   async function align(): Promise<void> {
-    const r = await client?.query("align", {}, sel());
+    const r = await client?.query("align", {}, sel()).catch((e: unknown) => (recordFailure("sync clocks", e), undefined));
     const d = r?.data as { skew_bound_ms?: number; time_base?: string } | undefined;
     if (d) toast(`Clocks aligned (${d.time_base}; skew ≤ ${d.skew_bound_ms} ms)`);
   }
@@ -464,10 +629,21 @@ export function BridgeLiveScreen(router: Router): Screen {
     const c = client;
     const e = library.find((x) => x.id === id);
     if (!c?.connected || !e) return;
-    toast(`Cueing "${e.name}" on ${selected.size} fixture(s)…`);
+    const n = selected.size;
+    const deckName = d === 0 ? "A" : "B";
+    cueStatus.textContent = `Cueing "${e.name}" on deck ${deckName} (${n} ${n === 1 ? "fixture" : "fixtures"})…`;
     const r = await c.query("deploy", { effect_id: e.id, source: e.source, deck: d }, sel()).catch((err: Error) => ({ ok: false, error: err.message, results: [] as PerPlayer[] }));
-    const failed = (r.results ?? []).filter((x) => !x.ok);
-    if (!r.ok || failed.length) toast(`Cue: ${r.error ?? failed.map((f) => `${f.player.name}: ${f.error}`).join("; ")}`, { error: true });
+    issues.noteResults(r.results, "cue");
+    const results = r.results ?? [];
+    const done = results.filter((x) => x.ok).length;
+    if (!r.ok && results.length === 0) {
+      recordFailure("cue", new Error(r.error ?? "failed"));
+      cueStatus.textContent = `"${e.name}" wasn't cued: the bridge didn't take it (see Issues).`;
+    } else if (done < results.length) {
+      cueStatus.textContent = `"${e.name}" on deck ${deckName}: ${done} of ${results.length} fixtures (the rest are in Issues).`;
+    } else {
+      cueStatus.textContent = `"${e.name}" on deck ${deckName}.`;
+    }
     deck = d;
     void refreshEffect();
   }
@@ -481,6 +657,7 @@ export function BridgeLiveScreen(router: Router): Screen {
     }
     try {
       const r = await c.query("effect", { deck }, sel());
+      issues.noteResults(r.results, "effect");
       const infos = (r.results ?? []).filter((x) => x.ok).map((x) => x.result as EffectInfo);
       effect = infos[0] ?? null;
       const shared = commonUniforms(infos.map((i) => i.uniforms));
@@ -605,10 +782,22 @@ export function BridgeLiveScreen(router: Router): Screen {
     onMount: () => (creds ? start() : renderPairing()),
     onUnmount: () => {
       stop();
+      issuesSheet?.sheet.close();
       unsubLib?.();
       unsubLib = null;
     },
   };
+}
+
+const REACH_TEXT: Record<FixtureReach, string> = {
+  reachable: "reachable",
+  unreachable: "unreachable (sends to it are skipped)",
+  unknown: "not confirmed by the bridge yet",
+};
+
+/** HH:MM:SS, local time. */
+function clockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 /** A live slider's readout: whole numbers on an integer grid, else up to 3

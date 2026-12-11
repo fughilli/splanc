@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <esp_cpu.h>
+#include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <usb/usb_host.h>
 
@@ -131,7 +132,17 @@ static constexpr const char* kLogPrefix = "# ";
 static constexpr const char* kLogPrefix = "";
 #endif
 
-extern "C" void p4_log(const uint8_t* msg, size_t len) { printf("%s%.*s\n", kLogPrefix, (int)len, (const char*)msg); }
+// The player's console (tracker_module.cpp: its ordered ring, which also goes over Wi-Fi);
+// absent in the standalone tracker tools, which print to the UART.
+extern "C" __attribute__((weak)) void lm_tracker_console(const char* msg, size_t len);
+
+extern "C" void p4_log(const uint8_t* msg, size_t len) {
+  if (lm_tracker_console) {
+    lm_tracker_console(reinterpret_cast<const char*>(msg), len);
+    return;
+  }
+  printf("%s%.*s\n", kLogPrefix, (int)len, (const char*)msg);
+}
 
 static void dump_hex(const uint8_t* data, size_t len) {
   static const char kHex[] = "0123456789abcdef";
@@ -162,8 +173,37 @@ void tracker_usb_start(QueueHandle_t reports, int prio) {
   xTaskCreatePinnedToCore(client_task, "usb_client", 4096, nullptr, prio, nullptr, 0);
 }
 
+// The feature exchanges since the device was opened (usb_tracker.h). The tracker's
+// handshake reads its config in ~60 B pieces: a few hundred at most. 33 KB of a debug
+// record, so in PSRAM: as a static it sat in internal RAM, and once the effect VM grew
+// (512 slots) the USB host had no internal DMA memory left for the tracker's IMU
+// endpoint (EP Alloc ESP_ERR_NO_MEM, IMU 0/s).
+constexpr size_t kMaxFeats = 384;
+static TrackerFeature* g_feats = nullptr;
+static size_t g_nfeats = 0;
+
+static void keep_feature(bool set, int rtn, const uint8_t* data, size_t len) {
+  if (g_feats == nullptr) {
+    g_feats = static_cast<TrackerFeature*>(
+        heap_caps_calloc(kMaxFeats, sizeof(TrackerFeature), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (g_feats == nullptr) return;
+  }
+  if (g_nfeats >= kMaxFeats) return;
+  TrackerFeature& f = g_feats[g_nfeats];
+  f.us = esp_timer_get_time();
+  f.rtn = static_cast<int16_t>(rtn);
+  f.set = set ? 1 : 0;
+  f.len = static_cast<uint8_t>(len < sizeof f.data ? len : sizeof f.data);
+  memcpy(f.data, data, f.len);
+  g_nfeats++;  // published after the data (one writer: the tracker task)
+}
+
+size_t tracker_feature_count() { return g_nfeats; }
+const TrackerFeature* tracker_feature(size_t i) { return g_feats != nullptr && i < g_nfeats ? &g_feats[i] : nullptr; }
+
 bool tracker_usb_open(uint16_t* vid, uint16_t* pid) {
   if (g_dev != nullptr || g_new_addr == 0 || g_client == nullptr) return false;
+  g_nfeats = 0;
   const uint8_t addr = g_new_addr;
   g_new_addr = 0;
   g_gone = false;
@@ -286,6 +326,7 @@ extern "C" int p4_tracker_get_feature(uint8_t report_id, uint8_t* buf, size_t le
     buf[0] = report_id;
     n = m + 1;
   }
+  keep_feature(false, n, buf, n > 0 ? static_cast<size_t>(n) : 1);
 #ifdef LH_DUMP
   tracker_dump_feature("GET", n, buf, n > 0 ? n : 1);
 #endif
@@ -296,6 +337,7 @@ extern "C" int p4_tracker_set_feature(const uint8_t* data, size_t len) {
   // SET_REPORT: bmRequestType 0x21 (OUT, class, interface), bRequest 0x09; the id is data[0].
   if (len == 0) return -1;
   int n = control(0x21, 0x09, data[0], data, nullptr, len);
+  keep_feature(true, n >= 0 ? static_cast<int>(len) : n, data, len);
 #ifdef LH_DUMP
   // hidapi's convention, which the recordings carry: a SET returns its length.
   tracker_dump_feature("SET", n >= 0 ? static_cast<int>(len) : n, data, len);
