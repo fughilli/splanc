@@ -76,6 +76,7 @@ py_test(
         "test_mesh_gateway_core.py",
         "test_mesh_host_member_core.py",
         "test_mesh_join_admin_core.py",
+        "test_mesh_lone_gateway_core.py",
         "test_mesh_range_core.py",
         "test_mesh_smoke_core.py",
         "test_mesh_spike_core.py",
