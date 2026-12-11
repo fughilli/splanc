@@ -214,6 +214,88 @@ The same Splanc 802.11 frames in UDP (`udp.rs`): multicast 239.83.77.1:47811 for
 the learned peer address for unicast, MTU 1400. Needs UDP 47811 open in the NixOS firewall
 (closed today) and LAN multicast (use `udp::Fanout::Peers` across routed networks).
 
+### 2.6 A host with no radio: a member through a gateway fixture's IP leg
+
+A Mac (the host player, `docs/host-player.md` "Mesh") cannot send or receive 802.11 action
+frames. It joins through one meshed fixture on its LAN (a C6 netstack lamp, or a P4 + C6
+lamp: its C6 runs the same firmware), and is then an ordinary member: admitted by the admin,
+its own device key and node id, relayed control and shared scenes from any gateway, the
+show epoch.
+
+**Mechanism: §2.5's datagram, carried by the fixture (an IP leg).** The gateway fixture's
+backhaul is `WithIp { air: WifiP2p, ip: IpLeg }` (`firmware/mesh/src/ip_leg.rs`). UDP 47811 on
+the fixture carries the exact 802.11 Public Action frame the air carries (the M10 datagram,
+`pi/mesh_radio/src/udp.rs`). The host runs the full `MeshStack` (the Pi bridge's member,
+`bridge::IpMember`) over `UdpRadio` in gateway mode: every frame goes to the gateway, and
+it hears only the gateway. On the fixture:
+
+- RX: a datagram of this mesh's id becomes an RX frame of the air's queue
+  (`WifiP2p::inject`, `IP_RSSI`), so the stack sees one more neighbour. It never takes the
+  last 2 RX slots (the air keeps them), so it needs no RX RAM of its own.
+- TX: a frame for that neighbour goes over IP only. Anything else that is not radio-only
+  (ranging, an air neighbour's unicast) goes on the air *and* is copied to a 4-slot IP ring
+  (about 1.1 KB, in the mesh block). The transport sends the ring after the tick, on its own
+  stack (the 14 KB tick stack has no room for a CCMP send) and under `BelowRender`.
+- The envelope is sealed per hop, so the host's frames reach the rest of the mesh the way
+  any member's do. Nothing else changes: the gateway forwards, fans out and answers the
+  host like a radio neighbour.
+
+**Discovery.** An unprovisioned host knows no mesh id, and the leg takes only its mesh's
+frames. So it sends a hello (`KIND_IP_HELLO`, the same 30-byte link header) to the gateway
+(`--mesh-gateway HOST`) or to the LAN broadcast (`auto`). The fixture answers with its mesh
+id and channel, at most every 200 ms, to the sender only (an answer is no larger than the
+hello: no amplification). For 5 s after a hello the sender also hears discovery frames
+(adverts, beacons, plain membership) and nothing else. The host provisions with the id and
+no site secret, so it asks to join by approval. It is a pending join in the app like a new
+lamp, and the admin admits it (its device key is in the join). The admin key comes with the
+admit.
+
+**Why not a TLS/wss relay session.** The other way in is a wss connection to a fixture (the
+app's way), with the fixture relaying for the host. That costs a TLS session (about 30 KB of
+heap on a C6 that has about 33 KB free in the mesh image) and one of its 2 TLS slots,
+which the app needs. It would also need a second member protocol on top of `mesh_admin`.
+The IP leg costs about 1.2 KB in the mesh block, carries what the air carries, and reuses
+the whole member (membership, envelope, sessions, scenes, time) unchanged.
+
+**Security: the leg admits no more than the air.** Anyone on the LAN can send UDP to 47811,
+as anyone in radio range can send action frames:
+
+- Only frames with this mesh's id get in. The envelope (AES-CCM, per-sender counters,
+  replay windows) decides the rest, as for air frames. Plain frames are membership traffic
+  only: a join request is a pending entry that only the admin can admit.
+- At most 2 IP peers (`PEERS`). Each is bound to one (address, link MAC, node id), and a
+  second peer cannot speak for a node id that a live peer holds. A new address with the same
+  MAC and id is a DHCP renewal (it keeps the slot). Per-peer token bucket: 200 frames/s,
+  burst 32.
+- Frames go out only as unicast datagrams to peers heard in the last 10 s (5 s for a
+  hello-only peer, discovery only). Nothing is broadcast on the LAN, so the app's wss
+  session never shares airtime with a group flood.
+- `MESH IP off` (console) or `ns_mesh_set(13, 0)` turns the leg off.
+
+**Time.** The host never stamps its TX (no `take_tx_stamp`), so it can never pull mesh
+time. It follows the gateway's beacons with IP latency (a few ms; HITL below). The show epoch
+is mapped onto the player's clock every 50 ms (`Fixture::time_base`), so effects run on the
+fixtures' effect clock to within that.
+
+**Tests.** `pi/mesh_radio/src/host_gateway_tests.rs` covers the whole path. Two C6-like
+fixtures (the firmware's `WithIp` over `WifiP2p` on a simulated air) and the host member
+over real localhost UDP. The host finds the mesh, is listed pending and is admitted. It
+then gets control through either fixture (from `b` it goes over the air to `a`, then over
+IP), a 1.5 KB shared effect at its show-clock time, and the show epoch. A stranger's frames
+get nothing in. `//pi/player_rs:host_mesh_firmware_test` runs the same path with the
+host's fixture being `--engine firmware`'s effects layer: the effect lights at its frame and
+not before, and relayed brightness changes the output. On hardware,
+`//pi/hitl/harness:mesh_host_member` runs one C6 gateway on a rig, with a static aarch64
+`player_host --engine firmware --mesh-gateway <DUT>` in the reservation container as the
+Mac. The engine's state is checked over the player's own wss. `--host pimesh` runs
+`pimesh serve --gateway` instead (the same member, with a logging fixture).
+
+Either engine is the member's fixture through the wss socket's own seam
+(`server::FrameHandler`). Control goes through `handle`, and the show epoch goes in as a
+`set_time_base` frame. A shared effect is queued on `server::SCHEDULE`, and the render loop
+drains it at the frame boundary: `apply_due` for the session core, `apply_due_on` for the
+firmware engine.
+
 ## 3. Category 4 (Public Action), checked in source
 
 The owner switched the frame to Public Action, conditional on this check (Linux 6.12):
