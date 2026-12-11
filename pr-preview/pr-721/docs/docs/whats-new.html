@@ -342,7 +342,9 @@ when its own upload finished. The result’s <code class="docutils literal notra
 scheduled (older firmware starts on arrival) or failed; the others still start together.
 A single fixture deploys as before.</p></li>
 <li><p>An effect with <code class="docutils literal notranslate"><span class="pre">state</span></code> runs on deck B after such a deploy (moving it would restart its
-state). A copy on deck A is what a reboot brings back.</p></li>
+state). A copy on deck A is what a reboot brings back. With firmware that holds an
+upload for its start (<code class="docutils literal notranslate"><span class="pre">fx_hold</span></code>), every such deploy loads onto deck A on the shared
+frame instead: persisted and JIT-compiled, stateful effects included.</p></li>
 <li><p><strong>Meshes go through their gateway.</strong> Deploys, crossfades and rollbacks reach a mesh’s
 fixtures through one of them, on the same frame as everything else. A crossfade is one
 glide every fixture advances on every frame (firmware <code class="docutils literal notranslate"><span class="pre">xf_ramp</span></code>), so it is smooth and
