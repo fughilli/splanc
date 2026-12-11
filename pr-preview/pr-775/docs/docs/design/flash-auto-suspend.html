@@ -400,7 +400,7 @@ manifest: <code class="docutils literal notranslate"><span class="pre">flash_464
 <li><p><code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:flash_render_netstack</span></code> (tagged <code class="docutils literal notranslate"><span class="pre">hitl</span></code>): stores and deletes effects,
 uploads a 512-LED map and back, commits uniforms, saves keypoints, changes color
 correction and renames the device while an effect renders. It fails on any late frame
-in any of those phases, and SKIPs on a flash without suspend support. <code class="docutils literal notranslate"><span class="pre">--allow-no-suspend</span></code> runs
+in any of those phases, and on a flash with auto-suspend off (D-648: never a SKIP). <code class="docutils literal notranslate"><span class="pre">--allow-no-suspend</span></code> runs
 it against an image without auto-suspend (the A/B baseline).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">mesh_join_admin</span></code> is strict again: late frames next to a membership write fail
 (<code class="docutils literal notranslate"><span class="pre">--allow-flash-late</span></code> relaxes it).</p></li>
