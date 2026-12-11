@@ -30,7 +30,7 @@ def test_pick_big_takes_the_largest_under_the_cap():
 
 def test_result_line_and_verdict():
     run = core.Run()
-    assert core.verdict(run) == core.SKIP
+    assert core.verdict(run) == core.FAIL  # never reached (D-648: never a SKIP)
     run.reached = True
     run.check("store", "two", True)
     run.check("reboot", "resumed", True)

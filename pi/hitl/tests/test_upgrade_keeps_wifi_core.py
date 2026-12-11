@@ -82,14 +82,23 @@ def test_grade_reprovisioned_phase_is_a_failure():
     assert g["verdict"] == "FAIL"
 
 
-def test_grade_infra_is_skip():
-    assert core.grade(None, None, None)["verdict"] == "SKIP"
-    assert core.grade({"lease_ip": None}, None, None)["verdict"] == "SKIP"
-    # The update's reset landed in USB download mode: SKIP, not a credential verdict.
+def test_grade_failed_flash_or_provisioning_fails():
+    # Flash + provisioning are the setup: their failure is a FAIL, never a SKIP.
+    for g in (core.grade(None, None, None), core.grade({"lease_ip": None}, None, None)):
+        assert g["verdict"] == "FAIL" and "never leased" in g["problems"][0]
+    # The update IS a flash: an image that never boots the app after it (ensure_booted
+    # already retried the download-mode strap race) is a FAIL.
     g = core.grade(
         {"lease_ip": "1.2.3.4"}, core.parse_boot(NEW_REBOOT), core.parse_boot("wait usb download")
     )
-    assert g["verdict"] == "SKIP"
+    assert g["verdict"] == "FAIL" and "never booted the app after the flash" in g["problems"][0]
+
+
+def test_grade_a_plain_reset_that_never_boots_fails():
+    # D-648: a reset the DUT never comes back from is a DUT/rig fault: FAIL, never SKIP.
+    g = core.grade({"lease_ip": "1.2.3.4"}, core.parse_boot("wait usb download"), None)
+    assert g["verdict"] == "FAIL"
+    assert "reboot: the DUT never booted the app after the reset" in g["problems"]
 
 
 def test_grade_crash_fails_even_with_lease():

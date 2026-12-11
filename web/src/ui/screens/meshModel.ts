@@ -39,6 +39,8 @@ export interface MeshSectionModel {
   pending: MeshPendingInfo[];
   /** The "Control the whole mesh" switch works on this connection. */
   canControl: boolean;
+  /** A Splanc bridge is among the members (its status marker, or the roster's name for it). */
+  bridgeMember: boolean;
 }
 
 const SYNC = ["time not synced yet", "syncing time", "time synced"];
@@ -69,7 +71,7 @@ function memberDetail(m: MeshMemberInfo, self: boolean): string {
 /** The section for `s` (the connected fixture's state), `rec` (this app's record of its
  * mesh, if any) and `selfName` (the connected fixture's name). */
 export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | undefined, selfName: string): MeshSectionModel {
-  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false };
+  const base: MeshSectionModel = { kind: "none", meshName: "", status: "", members: [], pending: [], canControl: false, bridgeMember: false };
   if (!s || !s.on) {
     return { ...base, status: "Link this fixture with your other Splanc fixtures so they change together, on the same frame." };
   }
@@ -111,6 +113,7 @@ export function meshSectionModel(s: MeshStateInfo | null, rec: MeshRecord | unde
     members: rows,
     pending: kind === "admin" ? s.pending ?? [] : [],
     canControl: n > 1 && (kind === "dev" || (kind === "admin" && !!s.session)),
+    bridgeMember: b > 0 || rows.some((r) => !r.self && byNode.get(r.node)?.label === BRIDGE_LABEL && byNode.get(r.node)?.deviceId === ""),
   };
 }
 

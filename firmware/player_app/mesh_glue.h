@@ -22,6 +22,7 @@
 //   MESH KEY <mesh_id> <64 hex>   dev-only site key (LM_MESH_DEVKEY image only)
 //   MESH INFO | MESH NB | MESH STATS   state / neighbours (RSSI, ACKs) / link + envelope counters
 //   MESH POLICY bcast|ucast       data to everyone: one broadcast, or ACKed unicasts (desk #70)
+//   MESH IP on|off                the IP leg: host members (UDP 47811) through this fixture (on)
 //   MESH RATE b|u <code>  MESH TRIES <n>  MESH PWR <byte>   TX rate codes (p2p::RATE_*), retries, power
 //   MESH TEST dst=<id hex>|all port=17|18 n=<count> iv=<us> len=<bytes> ack=0|1 tag=<n>
 //   MESH TESTRX | MESH TESTRESET  test-stream receive counters / clear them
@@ -454,6 +455,9 @@ void service(bool assoc) {
   const int64_t t0 = esp_timer_get_time();
   while (ns_mesh_pump(g_mesh, esp_timer_get_time()) && esp_timer_get_time() - t0 < kPumpBudgetUs) {
   }
+  // The IP leg's datagrams the tick queued (host members): sent here, on loopTask's stack
+  // (a CCMP-encrypting send has no room on the tick's), below render.
+  if (ns_mesh_ip_flush) ns_mesh_ip_flush(g_mesh, esp_timer_get_time());
   // Relayed control for this member (M5): dispatched here, on loopTask's stack, like an app
   // message; at most two per pass (the inbox holds two). Buffers are the mesh block's
   // (ns_mesh_xfer): the transport keeps no static ones (desk #68).
@@ -629,6 +633,11 @@ bool console(const char *line) {
       Serial.printf("[mesh] ? key wants <mesh_id hex> <64 hex>\n");
     }
 #endif
+  } else if (!strcmp(a, "IP on") || !strcmp(a, "IP off")) {
+    // The IP leg (host members through this fixture): on by default.
+    bool on = !strcmp(a + 3, "on");
+    ns_mesh_set(g_mesh, 13, on ? 1 : 0);
+    Serial.printf("[mesh] ok ip=%s\n", on ? "on" : "off");
   } else if (!strncmp(a, "POLICY ", 7)) {
     bool b = !strcmp(a + 7, "bcast");
     ns_mesh_set(g_mesh, 0, b ? 0 : 1);

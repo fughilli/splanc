@@ -31,8 +31,8 @@ same-creds joins are the improv_fresh_join gate's.
 
     bazel run //pi/hitl/harness:improv_wrong_password -- --server http://hitl-rig-1:8087
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP` and one `IMPROV_WRONG_PASSWORD_JSON` line
-(times, no secrets); exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL` and one `IMPROV_WRONG_PASSWORD_JSON` line
+(times, no secrets); exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def _provisioner(res, ssid: str, password: str, timeout: float, address: str | N
     """One provisioner run, returning its whole JSON (ok/error/join_s). The password
     goes over the ssh command line only (never logged here)."""
     cmd = (
-        f"PYTHONPATH=/tmp python3 /tmp/hitl_improv.py provision "
+        f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_improv.py provision "
         f"--ssid {json.dumps(ssid)} --pass {json.dumps(password)} --timeout {timeout:g}"
     )
     if address:
@@ -125,9 +125,7 @@ def run(args) -> int:
             raise SystemExit("rig serves no AP")
         ssid, password = creds
         sent.append(password)
-        res.ssh("mkdir -p /tmp/iwp")
-        res.scp_to([args.bundle], "/tmp/iwp/")
-        remote = f"/tmp/iwp/{os.path.basename(args.bundle)}"
+        remote = res.put(args.bundle)
         if not args.no_flash:
             _log("[setup] flash --erase-fs (clean board)")
             proc = res.ssh_serialized(
@@ -142,7 +140,7 @@ def run(args) -> int:
         address = reserved_board_ble_mac(res)
         if not args.no_flash:
             # The fresh board (erased: no stored network): nothing to fall back to.
-            res.scp_to([_PROVISIONER, _CODEC], "/tmp/")
+            res.scp_to([_PROVISIONER, _CODEC])
             wrong0 = password[:-1] + secrets.token_hex(3) if password else secrets.token_hex(6)
             sent.append(wrong0)
             _log("[fresh] the rig SSID with a wrong password on the erased board")
@@ -154,7 +152,7 @@ def run(args) -> int:
         except HarnessError as e:
             setup = {"ok": False, "error": str(e)}
         _log(f"  {json.dumps(setup)}")
-        res.scp_to([_PROVISIONER, _CODEC], "/tmp/")
+        res.scp_to([_PROVISIONER, _CODEC])
 
         if setup["ok"]:
             _log(f"[baseline] wait {args.coalesce_wait:g}s; the right password again")
@@ -224,7 +222,7 @@ def run(args) -> int:
     )
     for p in g["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if g["verdict"] == "FAIL" else 0
+    return 0 if g["verdict"] == "PASS" else 1
 
 
 def main() -> None:

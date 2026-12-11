@@ -11,7 +11,8 @@ turns them into, per clip and framing:
     <id>-<framing>.jpg    poster frame
 
 The app is served from a built ``//web:dist`` by a local static server, with
-the clip's fixture files layered on top. Demo seams only (``?demo=``, seeded
+the wasm bundles the site stages beside it (effect compiler, preview VM, Sim,
+solver: ``SITE_MOUNTS``) and the clip's fixture files layered on top. Demo seams only (``?demo=``, seeded
 localStorage, fixture JSON): no real device, account or user data is involved.
 """
 
@@ -134,10 +135,49 @@ def ffmpeg_exe() -> str:
 
 # -- serving -------------------------------------------------------------------
 
+# The wasm bundles the published site serves beside the app (web/stage_site.lib.sh):
+# URL prefix -> package path. Without them the effects editor can't compile and the
+# preview stays dark ("Couldn't download the effect compiler").
+SITE_MOUNTS = {
+    "/fx-compiler/": "fx_compiler/fx_compiler_web",
+    "/fx-vm/": "firmware/fx_vm/fx_vm_web",
+    "/pulse/": "firmware/pulse/pulse_web",
+    "/solver/": "solver/solver_web",
+}
+
+
+def site_mounts(dist: str, roots: Optional[list[str]] = None) -> dict[str, str]:
+    """The SITE_MOUNTS to serve for an app built at ``dist``: each bundle from the first
+    of ``roots`` that has it (default: the bazel-bin tree ``dist`` sits in, then the
+    runfiles of ``bazel run``). A bundle the dist itself already holds (a staged site)
+    is left to it; one found nowhere is skipped."""
+    if roots is None:
+        bin_root = os.path.dirname(os.path.dirname(os.path.abspath(dist)))
+        roots = [bin_root, os.getcwd()]
+    out = {}
+    for prefix, rel in SITE_MOUNTS.items():
+        if os.path.isdir(os.path.join(dist, prefix.strip("/"))):
+            continue
+        for root in roots:
+            d = os.path.join(root, rel)
+            if os.path.isdir(d):
+                out[prefix] = d
+                break
+    return out
+
 
 class _Handler(http.server.SimpleHTTPRequestHandler):
     fixtures: dict[str, str] = {}
+    mounts: dict[str, str] = {}
     app_version: str = ""
+
+    def translate_path(self, path):
+        clean = path.split("?", 1)[0].split("#", 1)[0]
+        for prefix, d in self.mounts.items():
+            if clean.startswith(prefix):
+                rest = os.path.normpath("/" + clean[len(prefix) :]).lstrip("/")
+                return os.path.join(d, rest)
+        return super().translate_path(path)
 
     def log_message(self, *a, **k):  # quiet
         pass
@@ -180,9 +220,13 @@ class _Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
-def serve(dist: str, fixtures: dict[str, str], app_version: str) -> tuple[_Server, int]:
+def serve(
+    dist: str, fixtures: dict[str, str], app_version: str, mounts: Optional[dict[str, str]] = None
+) -> tuple[_Server, int]:
     handler = type(
-        "ClipHandler", (_Handler,), {"fixtures": dict(fixtures), "app_version": app_version}
+        "ClipHandler",
+        (_Handler,),
+        {"fixtures": dict(fixtures), "mounts": dict(mounts or {}), "app_version": app_version},
     )
     httpd = _Server(("127.0.0.1", 0), functools.partial(handler, directory=dist))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -527,6 +571,14 @@ def record_all(
 
     os.makedirs(out_dir, exist_ok=True)
     work = tempfile.mkdtemp(prefix="clips-frames-")
+    mounts = site_mounts(dist)
+    absent = [
+        p
+        for p in SITE_MOUNTS
+        if p not in mounts and not os.path.isdir(os.path.join(dist, p.strip("/")))
+    ]
+    if absent:
+        print(f"release_clips: not serving {', '.join(absent)} (bundle not built)", file=sys.stderr)
     entries = []
     try:
         with sync_playwright() as p:
@@ -539,7 +591,7 @@ def record_all(
                     entry["error"] = f"missing fixture file(s): {missing}"
                     entries.append(entry)
                     continue
-                httpd, port = serve(dist, fixtures, spec.app_version)
+                httpd, port = serve(dist, fixtures, spec.app_version, mounts)
                 try:
                     for framing in framings or spec.framing:
                         if framing not in spec.framing and framings is None:

@@ -276,7 +276,7 @@ def run(args: argparse.Namespace) -> int:
                 f.write(boot[d.label])
             m = _BLE_MAC_RE.search(boot[d.label])
             d.ble_mac = m.group(1).lower() if m else ""
-            d.res.scp_to(shipped, "/tmp/")
+            d.res.scp_to(shipped)
             d.proc = None
             d.start(args.bridge_seconds)
 
@@ -627,7 +627,7 @@ def run(args: argparse.Namespace) -> int:
                     b64 = ",".join(base64.b64encode(f).decode() for f in frames)
                     t0 = time.monotonic()
                     cmd = (
-                        f"cd /tmp && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
+                        f"cd {a.res.tmp} && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
                         f"--gap-ms {args.round_gap * 1000:.0f} --tail-s 5 --frames-b64 {b64}"
                     )
                     pr = a.res.ssh(

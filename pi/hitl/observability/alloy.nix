@@ -61,6 +61,12 @@ let
   envFile = "/var/lib/hitl/grafana.env";
 in
 {
+  # Textfile-collector drop dir (see the `textfile` block in alloy.alloy). It is on
+  # tmpfs, so tmpfiles recreates it on every boot. 0755 root: root services write
+  # here, and Alloy's DynamicUser only needs to read it. Created even on hosts that
+  # don't write anything, so the collector never reports a missing directory.
+  systemd.tmpfiles.rules = [ "d /run/hitl-textfile 0755 root root -" ];
+
   systemd.services.hitl-alloy = {
     description = "Grafana Alloy — ship HITL rig metrics to Grafana Cloud";
     wantedBy = [ "multi-user.target" ];

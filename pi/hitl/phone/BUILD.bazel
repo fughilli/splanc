@@ -313,3 +313,10 @@ filegroup(
         "//conditions:default": ["@platforms//:incompatible"],
     }),
 )
+
+# Every phone-bench script, for //pi/hitl/tests' check that nothing copies onto a
+# rig under a fixed /tmp/ name (Reservation.tmp).
+filegroup(
+    name = "py_sources",
+    srcs = glob(["*.py"]),
+)

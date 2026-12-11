@@ -112,8 +112,12 @@ def test_stall_while_window_limited_is_attributed_to_device():
     assert [s.cause for s in stats.stalls] == ["device_busy"]
 
 
-def test_verdict_skip_without_calibration_and_fail_on_drop_or_loss():
-    assert run_status(analyze(parse("END error:x"), FPS))[0] == "SKIP"
+def test_verdict_fails_without_calibration_and_on_drop_or_loss():
+    # D-648: a device that never answered the calibration FAILS, never a SKIP.
+    assert run_status(analyze(parse("END error:x"), FPS)) == (
+        "FAIL",
+        "no calibration pongs (the device never answered)",
+    )
     rows = _stream(100)
     # drop every other pong -> half the frames never confirmed applied
     rows = [r for k, r in enumerate(rows) if not (r.startswith("P") and (k // 3) % 2)]

@@ -32,7 +32,7 @@ import hitl_ws
 from hitl_client import Reservation
 from hitl_loaded_tls import _drive, compile_fx_src, default_flashbundle, default_fx_compile
 from loaded_tls_core import bars_effect_src
-from provision import dut_target, provision_dut
+from provision import check_flash, dut_target, provision_dut
 
 
 def _log(msg: str) -> None:
@@ -126,7 +126,7 @@ def _watcher(res: Reservation, args, out: dict) -> threading.Thread:
         "rm -rf /tmp/ram_watch /tmp/ram_watch.stop /tmp/ram_watch.arm; mkdir -p /tmp/ram_watch; "
         "for i in 1 2 3 4 5 6; do "
         f"hitl-jtag {sets}"
-        f"-f /tmp/{script} > /tmp/ram_watch/openocd.log 2>&1 && break; "
+        f"-f {res.tmp}/{script} > /tmp/ram_watch/openocd.log 2>&1 && break; "
         "[ -e /tmp/ram_watch.stop ] && break; echo attach-retry $i >> /tmp/ram_watch/retries; "
         "sleep 3; done"
     )
@@ -198,12 +198,14 @@ def main() -> int:
     watcher = None
     try:
         ssid, password = res.wifi() or ("", "")
-        res.scp_to([args.bundle, args.watch_tcl], "/tmp/")
+        res.scp_to([args.bundle, args.watch_tcl])
         _log(f"[flash] {os.path.basename(args.bundle)}")
-        res.ssh(
-            f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
-            capture=True,
-            timeout=200,
+        check_flash(
+            res.ssh(
+                f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                capture=True,
+                timeout=200,
+            )
         )
         wout: dict = {}
         watcher = _watcher(res, args, wout)
