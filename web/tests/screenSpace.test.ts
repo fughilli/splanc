@@ -192,7 +192,7 @@ test("a keyboard resize adjusts two phone panes and updates the adjacent handle"
   viewport(390);
   const ws = openWorkspace();
   try {
-    ws.layout.relocateNarrow("preview", "top");
+    ws.layout.relocateNarrow("code", "center");
     const stack = ws.root.querySelector(".fxlayout-nstack")!;
     const [upper, lower] = stack.querySelectorAll(".fxlayout-divider");
     const sizes = (): number[] => shares(stack.style.getPropertyValue("grid-template-rows"));
