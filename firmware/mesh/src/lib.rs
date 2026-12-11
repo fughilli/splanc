@@ -45,6 +45,7 @@ pub mod guest;
 #[cfg(any(test, feature = "host"))]
 pub mod host_keys;
 pub mod interp;
+pub mod ip_leg;
 pub mod link;
 #[cfg(any(test, feature = "loopback", feature = "host"))]
 pub mod loopback;

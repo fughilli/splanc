@@ -48,6 +48,7 @@ use splanc_mesh::ports::Port;
 use splanc_mesh::meshtime::{ShowEpoch, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
 use splanc_mesh::timesync::Adjust;
+use splanc_mesh::ip_leg::{IpAddr, IpLeg, IpLink, WithIp};
 use splanc_mesh::wifi_p2p::{self, ChannelAction, ChannelRule, GroupPolicy, P2pConfig, Radio, RxVerdict, TxResult, WifiP2p};
 use splanc_mesh::NodeId;
 use swarm_net::update::Flash;
@@ -57,7 +58,8 @@ pub mod mesh_gw;
 
 /// The 802.11 mesh payload (§5.2).
 const P: usize = 200;
-type Stack = MeshStack<WifiP2p, P, DevKey, EspRng, 16>;
+/// The air backhaul with the IP leg beside it (host members, `splanc_mesh::ip_leg`).
+type Stack = MeshStack<WithIp, P, DevKey, EspRng, 16>;
 /// `MeshStack::tick` scratch (it needs `scratch_len()`, ~0.7 KB; checked at create).
 const SCRATCH: usize = 1024;
 /// Test traffic: senders tracked per receiver, seqs per sender (bitmap).
@@ -80,6 +82,9 @@ extern "C" {
     // netstack_transport.cpp: the shared TX pacing (the STA path's g_tx_busy_until_us).
     fn lm_mesh_tx_idle() -> u32;
     fn lm_mesh_tx_hold(us: u32);
+    // netstack_transport.cpp: one UDP datagram from the mesh port to `ip:port` (L2 `l2`, or
+    // null: the neighbour table / the AP). 1 if it was handed to the radio.
+    fn lm_mesh_ip_send(ip: *const u8, port: u16, l2: *const u8, data: *const u8, len: u32) -> u32;
     // main.cpp: the frame counter's high-water mark in littlefs (§7.5).
     fn lm_mesh_counter_store(mark: u64) -> u32;
     fn esp_random() -> u32;
@@ -464,8 +469,46 @@ unsafe fn put<T>(dst: *mut T, f: impl FnOnce() -> T) {
 }
 
 #[inline(never)]
-unsafe fn put_backhaul(p: *mut WifiP2p, mac: [u8; 6], channel: u8) {
-    p.write(WifiP2p::new(P2pConfig::new(mac), channel));
+unsafe fn put_backhaul(p: *mut WithIp, mac: [u8; 6], channel: u8) {
+    // Each half in its own frame (no by-value WithIp on the stack).
+    put(core::ptr::addr_of_mut!((*p).air), || WifiP2p::new(P2pConfig::new(mac), channel));
+    put(core::ptr::addr_of_mut!((*p).ip), IpLeg::new);
+}
+
+/// The netstack's UDP send, for the IP leg's flush.
+struct NetIp;
+impl IpLink for NetIp {
+    fn send(&mut self, to: &IpAddr, l2: Option<&[u8; 6]>, d: &[u8]) -> bool {
+        let l2p = l2.map_or(core::ptr::null(), |m| m.as_ptr());
+        unsafe { lm_mesh_ip_send(to.ip.as_ptr(), to.port, l2p, d.as_ptr(), d.len() as u32) != 0 }
+    }
+}
+
+/// A UDP datagram to the mesh port (`splanc_mesh::ip_leg::PORT`) from `ip:port` (`l2`: its
+/// link source, or null), on the transport's RX path. 1 if the mesh took it.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_ip_rx(m: *mut Mesh, ip: *const u8, port: u16, l2: *const u8, data: *const u8, len: u32, now_us: i64) -> u32 {
+    let m = &mut *m;
+    let from = IpAddr { ip: *(ip as *const [u8; 4]), port };
+    let l2 = (!l2.is_null()).then(|| *(l2 as *const [u8; 6]));
+    let d = core::slice::from_raw_parts(data, len as usize);
+    let peers = m.stack.node.backhaul.ip.stats.peers_added;
+    let ok = m.stack.node.backhaul.on_ip(now_us, from, l2, d);
+    if m.stack.node.backhaul.ip.stats.peers_added != peers {
+        let a = from.ip;
+        m.log(format_args!("[mesh] ip peer {}.{}.{}.{}:{} joined the IP leg", a[0], a[1], a[2], a[3], port));
+    }
+    ok as u32
+}
+
+/// Send what the last tick queued for IP members (after the tick, on loopTask's stack).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_ip_flush(m: *mut Mesh, now_us: i64) -> u32 {
+    let m = &mut *m;
+    if m.stack.node.backhaul.ip.tx_pending() == 0 {
+        return 0;
+    }
+    m.stack.node.backhaul.flush(now_us, &mut NetIp) as u32
 }
 
 #[inline(never)]
@@ -1158,7 +1201,8 @@ pub unsafe extern "C" fn ns_mesh_dev_forge(m: *mut Mesh, kind: u32, data: *const
 /// 2 = unicast rate code, 3 = tries, 4 = TX power byte, 5 = TSF read mode (0 floor, 1 raw,
 /// 2 latched), 6 = time beacon period (ms, 0 off), 7 = link ranging on/off, 8 = its zero-range
 /// constant K (raw units x 16), 9 = K is calibrated (1/0), 10 = the ranging period (ms),
-/// 11 = force the FTM phase state on enable (1/0), 12 = force it again now.
+/// 11 = force the FTM phase state on enable (1/0), 12 = force it again now, 13 = the IP leg
+/// on (1/0).
 /// Returns 1 if applied.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
@@ -1181,6 +1225,8 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         // 11: force the phase on enable (1/0); 12: force it again now (when TX is idle).
         11 => m.stack.node.backhaul.ranging.cfg.force_phase = v != 0,
         12 => m.stack.node.backhaul.ranging.force_pending = true,
+        // The IP leg (host members): on by default.
+        13 => m.stack.node.backhaul.ip.enabled = v != 0,
         _ => return 0,
     }
     1
@@ -1312,6 +1358,26 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 w,
                 "[mesh] blobs fetched={} bad_hash={} stalled={} no_room={} chunks_in={} out={} applied={} loaded={} catchups={} peak={}",
                 bl.fetched, bl.bad_hash, bl.stalled, bl.no_room, bl.chunks_in, bl.chunks_out, st.applied, st.loaded, st.catchups_sent, m.blobs.stats.peak,
+            )
+        }
+        (0, 5) => {
+            // The IP leg (host members through this fixture).
+            let (ip, st) = (&b.ip, &b.ip.stats);
+            write!(
+                w,
+                "[mesh] ip on={} peers={} rx={} taken={} off={} not_splanc={} other_mesh={} bad_src={} no_slot={} limited={} full={} tx={} tx_full={} tx_err={}",
+                ip.enabled as u8,
+                ip.live_peers(now).count(),
+                st.rx, st.rx_taken, st.rx_off, st.rx_not_splanc, st.rx_other_mesh, st.rx_bad_src, st.rx_no_slot, st.rx_limited, st.rx_full, st.tx, st.tx_full, st.tx_err,
+            )
+        }
+        (0, i) if (6..6 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
+            let Some(q) = b.ip.peers.iter().flatten().nth((i - 6) as usize) else { return false };
+            let a = q.addr.ip;
+            write!(
+                w,
+                "[mesh] ip peer id={:04x} addr={}.{}.{}.{}:{} member={} age_ms={} rx={} tx_ok={} tx_fail={}",
+                q.id, a[0], a[1], a[2], a[3], q.addr.port, q.confirmed as u8, (now - q.last_us) / 1000, q.rx, q.tx_ok, q.tx_fail,
             )
         }
         (1, i) => {
