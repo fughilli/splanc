@@ -2395,6 +2395,8 @@ function startValuesOf(c: MeshDeployCue): UniformValueFlat[] {
  *    others go on. A player that can't hold it ready (firmware without two decks; an
  *    effect that streams textures, which deck B can't take; no room next to the running
  *    effect) gets a plain deploy that starts on arrival, and says why.
+ *    A player with "fx_hold" (D-680) holds it for deck A instead, and the start loads it
+ *    there on that frame: JIT, persisted, state starting at the switch on every player.
  * 2. One start instant on the shared time base, ahead by what the slowest player's
  *    measured round trip needs (deployLeadMs). The players share one room epoch first
  *    (re-using the one they have, so nothing running jumps in time, as crossfade_to).
@@ -2519,8 +2521,9 @@ async function deployInStep(
           const cue = cueOf.get(p.id)!;
           const at = sched?.bySession.get(s);
           if (!at) {
-            // Its switch is the crossfade cut, the last of its one or two requests.
-            const sendAt = startAt - (cue.parked ? 1.5 : 0.5) * cue.rttMs;
+            // Its switch is the crossfade cut, the last of its one or two requests (a held
+            // load's is its set_effect, the first).
+            const sendAt = startAt - (cue.parked && !cue.held ? 1.5 : 0.5) * cue.rttMs;
             const wait = sendAt - performance.now();
             if (wait > 0) await new Promise((r) => setTimeout(r, wait));
           }
@@ -2630,7 +2633,15 @@ async function deployInStep(
     return {
       player: u.player,
       ok: true,
-      result: { ...base(cue), deck: d.deck, started, persists_reboot: d.persists, ...(d.note ? { note: d.note } : {}) },
+      result: {
+        ...base(cue),
+        deck: d.deck,
+        started,
+        // Held for deck A and loaded there at the start (firmware "fx_hold"): no deck-B run.
+        ...(cue.held ? { loaded: "at the start" } : {}),
+        persists_reboot: d.persists,
+        ...(d.note ? { note: d.note } : {}),
+      },
     };
   });
 

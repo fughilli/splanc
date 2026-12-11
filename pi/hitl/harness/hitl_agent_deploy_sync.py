@@ -14,6 +14,12 @@ gives each a 12-LED linear map, then drives the agent bundle's MCP server
   3. deploy_effect "blue" (with state) on both, captured -> the same, deck B
   4. rollback_effect                                     -> wire: green on both
 
+Firmware with "fx_hold" (D-680) holds each upload for its start and loads it onto deck
+A on the shared frame: green AND blue then land on deck A ("loaded": "at the start"),
+and a last step checks the held load persisted:
+
+  5. deploy_effect "blue" again, reset the first DUT     -> wire: blue after the boot
+
 Every check prints `[ds] PASS|FAIL ...`; the DUT serial logs are captured by the
 Reservations (and dumped on failure).
 
@@ -35,7 +41,7 @@ from contextlib import ExitStack
 
 import hitl_agent_crossfade as xf
 import hitl_fx_keypoints as kp
-from deploy_sync_core import verdict
+from deploy_sync_core import deploy_summary, not_ok, verdict
 from hitl_led_capture import _linear_map
 from hitl_time_base_skew import _broker
 from time_base_skew_core import frames_by_channel
@@ -130,10 +136,13 @@ def run(args: argparse.Namespace) -> int:
         raise SystemExit(f"[ds] a unit has no analyzer tap: {taps}")
     with ExitStack() as stack:
         ports = []
+        rs = []
+        held = {}
         for unit in args.units:
             r = stack.enter_context(
                 kp.PatientReservation(server=args.server, owner=args.owner, device=unit)
             )
+            rs.append(r)
             ssid, pw = r.wifi()
             r.scp_to([bundle])
             fp = r.ssh_serialized(
@@ -154,6 +163,7 @@ def run(args: argparse.Namespace) -> int:
                         all(f in feats for f in ("decks", "crossfade", "apply_at", "time_base")),
                         f"{unit} features {feats}",
                     )
+                    held[unit] = "fx_hold" in feats
                     await s.rpc(_linear_map(kp.LEDS), "result_ready")
                     await s.rpc({"type": "set_led_count", "led_count": kp.LEDS}, "led_count_state")
 
@@ -181,14 +191,19 @@ def run(args: argparse.Namespace) -> int:
                 },
             )
             text = next((c["text"] for c in r0.get("content", []) if c.get("type") == "text"), "")
-            if not r0.get("isError") and '"summary":"ok on all 2"' in text.replace(" ", ""):
+            if not r0.get("isError") and deploy_summary(text) == f"ok on all {len(args.units)}":
                 break
-            _log(f"[ds] first deploy incomplete (attempt {attempt + 1}): {text[:400]}")
+            _log(f"[ds] first deploy incomplete (attempt {attempt + 1}): {not_ok(text)}")
         else:
             raise SystemExit("[ds] the agent could not reach both DUTs")
         time.sleep(1.0)
         for unit in args.units:
             kp.wire(kp.pixel(args.server, unit), "r", f"{unit}: deploy_effect red: red on the wire")
+
+        hold = all(held.get(u) for u in args.units)
+        _log(f"[ds] fx_hold on both: {hold} ({held})")
+        # Held (fx_hold): loaded onto deck A at the start; else through deck B (and moved).
+        how = {"loaded": "at the start"} if hold else {}
 
         g = deploy_captured(args, m, pins, "green", GREEN, "r", "g")
         st = g.get("start", {})
@@ -196,17 +211,31 @@ def run(args: argparse.Namespace) -> int:
         for x in g.get("results", []):
             res = x.get("result") or {}
             check(
-                x.get("ok") and res.get("deck") == "A" and res.get("persists_reboot") is True,
-                f"green on {x['player']['name']}: deck A, persisted ({res})",
+                x.get("ok")
+                and res.get("deck") == "A"
+                and res.get("persists_reboot") is True
+                and all(res.get(k) == v for k, v in how.items()),
+                f"green on {x['player']['name']}: deck A, persisted {how} ({res})",
             )
 
         b = deploy_captured(args, m, pins, "blue", BLUE, "g", "b")
         for x in b.get("results", []):
             res = x.get("result") or {}
-            check(
-                x.get("ok") and res.get("deck") == "B" and res.get("started") == "scheduled",
-                f"blue (with state) on {x['player']['name']}: scheduled, stays on deck B ({res})",
-            )
+            if hold:
+                check(
+                    x.get("ok")
+                    and res.get("deck") == "A"
+                    and res.get("started") == "scheduled"
+                    and res.get("loaded") == "at the start"
+                    and res.get("persists_reboot") is True,
+                    f"blue (with state) on {x['player']['name']}: held, loaded on deck A at the "
+                    f"start ({res})",
+                )
+            else:
+                check(
+                    x.get("ok") and res.get("deck") == "B" and res.get("started") == "scheduled",
+                    f"blue (with state) on {x['player']['name']}: scheduled, stays on deck B ({res})",
+                )
 
         back = m.tool("rollback_effect", {"players": "all"})
         check(
@@ -219,6 +248,28 @@ def run(args: argparse.Namespace) -> int:
         for unit in args.units:
             c = kp.pixel(args.server, unit)
             kp.wire(c, "g", f"{unit}: after rollback: green on the wire")
+
+        if hold:
+            # The held load is what a reboot brings back: blue again (held, deck A), then a
+            # real reset of the first DUT. Green on the wire after the boot = not persisted.
+            b2 = deploy_captured(args, m, pins, "blue2", BLUE, "g", "b")
+            check(
+                all(
+                    (x.get("result") or {}).get("loaded") == "at the start"
+                    for x in b2.get("results", [])
+                ),
+                f"blue again: held on both ({b2.get('results')})",
+            )
+            time.sleep(1.5)  # loopTask persists it right after the load
+            unit = args.units[0]
+            _log(f"[ds] resetting {unit}: the held deck-A load must come back")
+            rs[0].ssh("hitl-monitor --reset --seconds 3", capture=True, timeout=30)
+            time.sleep(5.0)
+            kp.wire(
+                kp.pixel(args.server, unit),
+                "b",
+                f"{unit}: after a reboot: blue (the held load persisted)",
+            )
     FAILS.extend(kp.FAILS)
     _log(f"[ds] {'FAILED: ' + '; '.join(FAILS) if FAILS else 'ALL PASS'}")
     return 1 if FAILS else 0

@@ -1,7 +1,9 @@
 """The deploy-in-step verdict (deploy_sync_core): one switch frame per fixture, no
 dark or flicker frame, and the two switches within one frame + the skew budget."""
 
-from deploy_sync_core import SKEW_BUDGET_MS, colour, find_switch, verdict
+import json
+
+from deploy_sync_core import SKEW_BUDGET_MS, colour, deploy_summary, find_switch, not_ok, verdict
 
 RED = [(200, 0, 0)] * 12
 GREEN = [(0, 200, 0)] * 12
@@ -65,3 +67,22 @@ def test_switch_not_captured():
     assert find_switch(strip(-1.0), "r", "g").problems
     assert "never showed" in find_switch(strip(99.0), "r", "g").problems[0]
     assert find_switch([], "r", "g").problems == ["no frames captured"]
+
+
+def test_deploy_summary_reads_the_pretty_printed_result():
+    # The agent pretty-prints its tool result; a substring test on the text with its
+    # spaces stripped never matched "ok on all 2" (it stripped the summary's own spaces).
+    text = json.dumps({"results": [{"ok": True}, {"ok": True}], "summary": "ok on all 2"}, indent=2)
+    assert deploy_summary(text) == "ok on all 2"
+    assert deploy_summary("player unreachable") is None
+    assert deploy_summary("[1, 2]") is None
+
+
+def test_not_ok_shows_the_failing_entries_not_a_prefix():
+    ok = {"player": {"name": "A"}, "ok": True, "result": {"x": "y" * 500}}
+    bad = {"player": {"name": "B"}, "ok": False, "error": "refused"}
+    out = json.loads(
+        not_ok(json.dumps({"results": [ok, bad], "summary": "1 ok, 1 failed"}, indent=2))
+    )
+    assert out == {"summary": "1 ok, 1 failed", "not_ok": [bad]}
+    assert not_ok("no json here") == "no json here"

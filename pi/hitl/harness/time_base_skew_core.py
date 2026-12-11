@@ -81,6 +81,11 @@ def frames_by_channel(res: dict) -> Dict[str, List[Frame]]:
         items = [(None, res)]
     for ch, block in items:
         for f in block.get("frames") or []:
+            # A frame the capture window cut (the analyzer flags it truncated: e.g. 4 bits
+            # at the capture's last sample) is not what the device sent: its pixels decode
+            # to nothing, which a verdict would read as a dark or flicker frame.
+            if f.get("truncated") or "truncated" in (f.get("flags") or []):
+                continue
             key = ch if ch is not None else (f.get("channel") or f.get("pin"))
             px = [(p["r"], p["g"], p["b"]) for p in (f.get("pixels") or [])]
             out.setdefault(str(key), []).append((f["start_us"] / 1e6, px))

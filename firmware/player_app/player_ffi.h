@@ -107,6 +107,22 @@ const uint8_t *lm_fx_stage_cancel(void);
 // lm_sched_apply bit 8: the staged frame is due; load it with lm_fx_staged_apply (bits back)
 // on a deep stack (mesh_glue's tick stack: a load does not fit the render task's).
 uint32_t lm_fx_staged_apply(void);
+// A direct upload held for its start ("fx_hold", D-680): submit_effect{hold} is copied by
+// the transport (lm_fx_is_hold) and held (lm_fx_hold: reply into out; *kept = 1 keep the
+// copy, *replaced = an earlier held copy to free); a set_effect naming it makes it due and
+// the render task loads it as above, on the stack in front of the frame
+// (lm_fx_direct_pending: that frame, or null for the mesh's). lm_fx_direct_take: the
+// outcome (1 loaded, 2 refused, 0 none; *persist = 1 a deck-A activate: persist it), then
+// free. lm_fx_direct_expire: a held copy nobody started within max_ms, or null.
+// lm_player_handle for a frame replayed from flash (fs_replay): a persisted held load
+// (stored as its submit_effect{hold}) loads instead of being refused as a hold.
+int32_t lm_player_replay(const uint8_t *data, size_t len, int64_t now_ms, uint8_t *out, size_t out_cap);
+uint32_t lm_fx_is_hold(const uint8_t *frame, size_t len);
+int32_t lm_fx_hold(const uint8_t *frame, size_t len, int64_t now_ms, uint8_t *out, size_t out_cap, uint32_t *kept,
+                   const uint8_t **replaced);
+const uint8_t *lm_fx_direct_pending(void);
+uint32_t lm_fx_direct_take(const uint8_t **frame, size_t *len, uint32_t *persist);
+const uint8_t *lm_fx_direct_expire(int64_t now_ms, int64_t max_ms);
 // The look a mesh catch-up carries besides the effect: len(2) || ClientMessage frames
 // (deck A's uniforms, brightness, crossfade). Returns the length, -1 if `cap` is too small.
 int32_t lm_fx_scene_frames(uint8_t *out, size_t cap);

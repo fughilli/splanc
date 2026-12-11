@@ -33,6 +33,8 @@ process.env["SPLANC_CONFIG_DIR"] = join(SCRATCH, "config");
 const OLD_FW = ["effects", "perf", "stored_map", "time_base", "uniform_commit"];
 const DECKS = [...OLD_FW, "list_effects", "decks", "crossfade"];
 const SCHED = [...DECKS, "apply_at"];
+/** A direct upload held for its start, loaded onto deck A on its frame (D-680). */
+const HOLD = [...SCHED, "fx_values_for", "fx_hold"];
 
 /** No state, no buffers: a later copy shows the same frame (moves to deck A). */
 const CALM = `
@@ -337,6 +339,116 @@ describe("deploy_effect starts in step (MCP, several players)", { skip: DECKS_IN
     assert.equal(again.json.time_base, undefined);
     assert.deepEqual(players.map((p) => p.timeBase), before);
     await settle();
+  });
+
+  test("fx_hold: every player loads onto deck A on the instant, stateful too; no deck-B run, no settle", async () => {
+    await open([HOLD, HOLD, HOLD]);
+    await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
+    players[2]!.slow.set("submit_effect", 300);
+    const marks = players.map((p) => p.shown.length);
+    const t0 = performance.now();
+    const r = await call("deploy_effect", { effect_id: "drift", source: DRIFT, players: "all" });
+    assert.equal(r.isError, false, r.text);
+    assert.equal(r.json.start.together, 3);
+    // The held loads' starts: one instant, after the slowest upload, each sent ahead of it.
+    const starts = players.map((p) => p.scheduled.filter((x) => x.type === "set_effect").at(-1)!);
+    for (const x of starts) assert.ok(Math.abs(x.dueHubMs - starts[0]!.dueHubMs) <= 2, `same instant: ${starts.map((y) => y.dueHubMs)}`);
+    assert.ok(starts[0]!.dueHubMs >= t0 + 300);
+    for (const x of starts) assert.ok(x.at <= x.dueHubMs, "arrived before it is due");
+    for (const [i, p] of players.entries()) {
+      const sub = p.received.filter((m) => m.type === "submit_effect" && m["effectId"] === "drift");
+      assert.equal(sub.length, 1, `${p.name}: one upload`);
+      assert.equal(sub[0]!["hold"], true);
+      assert.equal(sub[0]!["deck"] ?? 0, 0, "held for deck A");
+      assert.equal(sub[0]!["activate"], true);
+      assert.equal(p.heldStarts.at(-1)!.effectId, "drift");
+      assert.equal(p.effect?.id, "drift");
+      assert.equal(p.deckB, null, "deck B never used");
+      assert.equal(p.crossfade, 0);
+      assert.ok(!p.received.some((m) => m.type === "set_crossfade" && p.received.indexOf(m) > p.received.indexOf(sub[0]!)), "no cut");
+      // Its start values for the instant, on the effect after its load.
+      const v = p.valuesFor.filter((x) => x.effectId === "drift").at(-1)!;
+      assert.equal(v.applied, "after load");
+      assert.equal(v.applyAtMs, p.heldStarts.at(-1)!.applyAtMs);
+      assert.deepEqual(p.effect!.current.find((c) => c.slot === 0)?.value, [0.5], "speed starts at its default");
+      assertNoBlip(p, marks[i]!, "calm", "drift");
+    }
+    for (const [name, x] of Object.entries(byName(r.json))) {
+      assert.equal(x.result.deck, "A", name);
+      assert.equal(x.result.loaded, "at the start");
+      assert.equal(x.result.persists_reboot, true);
+      assert.equal(x.result.note, undefined, "no deck-B caveats");
+    }
+    // Rollback: deck A was overwritten, so the previous effect is re-uploaded.
+    const back = await call("rollback_effect", { players: "all" });
+    assert.equal(back.isError, false, back.text);
+    for (const p of players) assert.equal(p.effect?.id, "calm");
+  });
+
+  test("fx_hold next to older firmware: one instant; the older one goes through deck B and settles", async () => {
+    await open([HOLD, SCHED]);
+    await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
+    const marks = players.map((p) => p.shown.length);
+    const r = await call("deploy_effect", { effect_id: "storm", source: STORM, players: "all" });
+    assert.equal(r.isError, false, r.text);
+    const held = players[0]!.scheduled.filter((x) => x.type === "set_effect").at(-1)!;
+    const cut = players[1]!.scheduled.filter((x) => x.type === "set_crossfade").at(-1)!;
+    assert.ok(Math.abs(held.dueHubMs - cut.dueHubMs) <= 2, "the held load and the deck-B cut on one instant");
+    assert.equal(players[0]!.received.find((m) => m.type === "submit_effect" && m["effectId"] === "storm")!["hold"], true);
+    const old = players[1]!.received.filter((m) => m.type === "submit_effect" && m["effectId"] === "storm");
+    assert.notEqual(old[0]!["hold"], true, "never a hold to firmware without fx_hold");
+    assert.equal(old[0]!["deck"], 1);
+    for (const [i, p] of players.entries()) {
+      assert.equal(p.effect?.id, "storm");
+      assert.equal(p.deckB, null);
+      assertNoBlip(p, marks[i]!, "calm", "storm");
+    }
+    assert.equal(byName(r.json)["Fixture A"].result.loaded, "at the start");
+    assert.equal(byName(r.json)["Fixture B"].result.loaded, undefined);
+  });
+
+  test("fx_hold while deck B shows: the load and the cut back to deck A on one frame", async () => {
+    await open([HOLD, HOLD]);
+    await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
+    const xf = await call("crossfade_to", { effect_id: "drift", source: DRIFT, seconds: 0, players: "all" });
+    assert.equal(xf.isError, false, xf.text);
+    for (const p of players) assert.equal(p.crossfade, 1);
+    const marks = players.map((p) => p.shown.length);
+    const r = await call("deploy_effect", { effect_id: "storm", source: STORM, players: "all" });
+    assert.equal(r.isError, false, r.text);
+    for (const [i, p] of players.entries()) {
+      const se = p.scheduled.filter((x) => x.type === "set_effect").at(-1)!;
+      const cut = p.scheduled.filter((x) => x.type === "set_crossfade").at(-1)!;
+      assert.ok(Math.abs(se.dueHubMs - cut.dueHubMs) <= 2, "the cut rides the load's instant");
+      const order = p.received.map((m) => m.type);
+      assert.ok(order.lastIndexOf("set_effect") < order.lastIndexOf("set_crossfade"), "load first, then the cut (same frame)");
+      assert.equal(p.effect?.id, "storm");
+      assert.equal(p.deckB?.id, "drift", "the previous effect stays on deck B");
+      assert.equal(p.crossfade, 0);
+      assertNoBlip(p, marks[i]!, "drift", "storm");
+    }
+    const back = await call("rollback_effect", { seconds: 0, players: "all" });
+    assert.equal(back.isError, false, back.text);
+    for (const x of back.json.results) assert.equal(x.result.restored, "drift");
+  });
+
+  test("fx_hold refused (busy): that player takes the idle deck as before, still on the instant", async () => {
+    await open([HOLD, HOLD]);
+    await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
+    players[1]!.nextUploadError = { code: "busy", message: "a shared effect is staged" };
+    const marks = players.map((p) => p.shown.length);
+    const r = await call("deploy_effect", { effect_id: "storm", source: STORM, players: "all" });
+    assert.equal(r.isError, false, r.text);
+    const subs = players[1]!.received.filter((m) => m.type === "submit_effect" && m["effectId"] === "storm");
+    assert.equal(subs[0]!["hold"], true);
+    assert.equal(subs[1]!["deck"], 1, "then the idle deck B");
+    const held = players[0]!.scheduled.filter((x) => x.type === "set_effect").at(-1)!;
+    const cut = players[1]!.scheduled.filter((x) => x.type === "set_crossfade").at(-1)!;
+    assert.ok(Math.abs(held.dueHubMs - cut.dueHubMs) <= 2);
+    for (const [i, p] of players.entries()) {
+      assert.equal(p.effect?.id, "storm");
+      assertNoBlip(p, marks[i]!, "calm", "storm");
+    }
   });
 
   test("one player: deployed on arrival on deck A, nothing scheduled", async () => {
