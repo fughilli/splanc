@@ -695,6 +695,13 @@ pub extern "C" fn ns_ble_set_addr(mac: *const u8) {
     unsafe { HOST.set_random_addr(a) };
 }
 
+/// Supervision timeout of the current BLE link in 10 ms units, for telemetry (0 if not
+/// connected): whether the central applied a requested timeout.
+#[no_mangle]
+pub extern "C" fn ns_ble_supervision_10ms() -> u32 {
+    unsafe { HOST.conn_supervision() as u32 }
+}
+
 /// HCI reason of the last BLE disconnect, for telemetry (0 = none yet).
 #[no_mangle]
 pub extern "C" fn ns_ble_last_disc_reason() -> u32 {

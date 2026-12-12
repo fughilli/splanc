@@ -73,6 +73,10 @@ pub struct BleHost {
     /// Connection Update Complete). 0 when not connected. The coex arbiter uses it to
     /// predict connection-event anchors and yield the radio to BLE only around them.
     conn_interval: u16,
+    /// Supervision timeout of the current link in 10 ms units (LE Connection Complete /
+    /// Connection Update Complete; 0 when not connected). Telemetry: shows whether the
+    /// central applied a requested timeout (L2CAP Connection Parameter Update).
+    conn_supervision: u16,
     /// HCI reason of the last Disconnection Complete (0 = none yet): 0x08 supervision
     /// timeout (RF/coex), 0x13 the central closed it, 0x22 LL response timeout, 0x28
     /// instant passed, 0x3e failed to establish. Telemetry only.
@@ -95,6 +99,7 @@ impl BleHost {
             scan_rsp: [0; 32],
             rand_addr: [0x01, 0x00, 0x00, 0x00, 0xDE, 0xC0], // C0:DE:00:00:00:01
             conn_interval: 0,
+            conn_supervision: 0,
             last_disc_reason: 0,
             scan_rsp_dirty: false,
             scan_rsp_inflight: false,
@@ -104,6 +109,11 @@ impl BleHost {
     /// Negotiated connection interval in 1.25 ms units (0 if not connected).
     pub fn conn_interval(&self) -> u16 {
         self.conn_interval
+    }
+
+    /// Supervision timeout of the current link in 10 ms units (0 if not connected).
+    pub fn conn_supervision(&self) -> u16 {
+        self.conn_supervision
     }
 
     /// HCI reason of the last Disconnection Complete (0 = none yet).
@@ -217,6 +227,9 @@ impl BleHost {
                 if params.len() >= 14 {
                     self.conn_interval = u16::from_le_bytes([params[12], params[13]]);
                 }
+                if params.len() >= 18 {
+                    self.conn_supervision = u16::from_le_bytes([params[16], params[17]]);
+                }
                 0
             }
             EV_LE_META
@@ -225,6 +238,9 @@ impl BleHost {
                 // The central re-negotiated params mid-session: re-capture the interval
                 // (params[4..6], 1.25 ms units) so the coex phase prediction stays aligned.
                 self.conn_interval = u16::from_le_bytes([params[4], params[5]]);
+                if params.len() >= 10 {
+                    self.conn_supervision = u16::from_le_bytes([params[8], params[9]]);
+                }
                 0
             }
             EV_DISCONN => {
@@ -233,6 +249,7 @@ impl BleHost {
                     self.last_disc_reason = params[3];
                 }
                 self.conn_interval = 0;
+                self.conn_supervision = 0;
                 if self.scan_rsp_dirty {
                     // Renamed while connected: load the new scan response first, then
                     // the bring-up tail (ScanRspSent -> Adv Enable) resumes advertising.
@@ -584,6 +601,24 @@ mod tests {
         h.on_event(&cmd_complete(OP_LE_SET_ADV_ENABLE), &mut out);
         assert_eq!(h.state, HostState::Advertising);
         assert!(!h.scan_rsp_pending());
+    }
+
+    #[test]
+    fn supervision_timeout_tracks_connect_and_update() {
+        let mut h = BleHost::new();
+        h.state = HostState::Advertising;
+        let mut out: Buf<64> = Buf::new();
+        // LE Connection Complete: interval 40 (50 ms), latency 0, supervision 500 (5 s).
+        let conn = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x00, 0x40, 0x00, 0x01, 0x00, 1, 2, 3, 4, 5, 6, 40, 0, 0, 0, 0xf4, 0x01, 0x00];
+        h.on_event(&conn, &mut out);
+        assert_eq!((h.conn_interval(), h.conn_supervision()), (40, 500));
+        // LE Connection Update Complete: interval 36, latency 0, supervision 2000 (20 s).
+        let upd = [H4_EVT, EV_LE_META, 0x0a, LE_CONN_UPDATE_COMPLETE, 0x00, 0x40, 0x00, 36, 0, 0, 0, 0xd0, 0x07];
+        h.on_event(&upd, &mut out);
+        assert_eq!((h.conn_interval(), h.conn_supervision()), (36, 2000));
+        let disc = [H4_EVT, EV_DISCONN, 0x04, 0x00, 0x40, 0x00, 0x13];
+        h.on_event(&disc, &mut out);
+        assert_eq!((h.conn_interval(), h.conn_supervision()), (0, 0));
     }
 
     #[test]

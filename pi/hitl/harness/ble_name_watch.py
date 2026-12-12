@@ -67,6 +67,9 @@ async def watch(address: str, want: str, timeout: float, prefix: bool) -> dict:
     t0 = time.monotonic()
     startup_s = round(t0 - _PROC_T0, 2)
     scan_wall = round(time.time(), 3)
+    # The harness waits for this line before it renames (hitl_ble_rename._name_phase):
+    # the scan must already be running when the firmware applies the name.
+    log(f"[watch] scanning (startup {startup_s:.2f}s)")
     try:
         await asyncio.wait_for(done.wait(), timeout=timeout)
     except asyncio.TimeoutError:
@@ -90,6 +93,7 @@ def main() -> int:
     want = base64.b64decode(a.want).decode("utf-8") if a.b64 else a.want
     try:
         t_lock = time.monotonic()
+        log("[watch] waiting for the rig's BLE-adapter lock")
         with _adapter_lock():
             lock_wait = round(time.monotonic() - t_lock, 2)
             result = asyncio.run(watch(a.address, want, a.timeout, a.prefix))
