@@ -330,6 +330,29 @@
 <h1>What’s new<a class="headerlink" href="#what-s-new" title="Link to this heading">¶</a></h1>
 <p>Notable changes, newest first. Each entry links the PRs and the doc that covers
 it in depth. The full history is in the git log and <a class="reference internal" href="#../WORKLOG.md"><span class="xref myst"><code class="docutils literal notranslate"><span class="pre">WORKLOG.md</span></code></span></a>.</p>
+<section id="december-2026">
+<h2>December 2026<a class="headerlink" href="#december-2026" title="Link to this heading">¶</a></h2>
+<section id="agent-deploys-start-in-step">
+<h3>Agent: deploys start in step<a class="headerlink" href="#agent-deploys-start-in-step" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code> on several fixtures starts them on the same frame</strong> (D-650). It loads
+the effect on every fixture first, while the current effect keeps playing, then switches
+all of them on one scheduled frame of their shared clock. Before, each fixture started
+when its own upload finished. The result’s <code class="docutils literal notranslate"><span class="pre">start</span></code> lists any fixture that couldn’t be
+scheduled (older firmware starts on arrival) or failed; the others still start together.
+A single fixture deploys as before.</p></li>
+<li><p>An effect with <code class="docutils literal notranslate"><span class="pre">state</span></code> runs on deck B after such a deploy (moving it would restart its
+state). A copy on deck A is what a reboot brings back. With firmware that holds an
+upload for its start (<code class="docutils literal notranslate"><span class="pre">fx_hold</span></code>), every such deploy loads onto deck A on the shared
+frame instead: persisted and JIT-compiled, stateful effects included.</p></li>
+<li><p><strong>Meshes go through their gateway.</strong> Deploys, crossfades and rollbacks reach a mesh’s
+fixtures through one of them, on the same frame as everything else. A crossfade is one
+glide every fixture advances on every frame (firmware <code class="docutils literal notranslate"><span class="pre">xf_ramp</span></code>), so it is smooth and
+in step with nothing sent while it runs. A deploy’s and a rollback’s start values land
+with the switch, on the same frame (firmware <code class="docutils literal notranslate"><span class="pre">fx_values_for</span></code>).</p></li>
+</ul>
+</section>
+</section>
 <section id="november-2026">
 <h2>November 2026<a class="headerlink" href="#november-2026" title="Link to this heading">¶</a></h2>
 <section id="midi-14-bit-controls-colours-and-vectors-on-knobs">
@@ -1115,6 +1138,10 @@ the way it is.</p></li>
           <div class="toc-tree">
             <ul>
 <li><a class="reference internal" href="#">What’s new</a><ul>
+<li><a class="reference internal" href="#december-2026">December 2026</a><ul>
+<li><a class="reference internal" href="#agent-deploys-start-in-step">Agent: deploys start in step</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#november-2026">November 2026</a><ul>
 <li><a class="reference internal" href="#midi-14-bit-controls-colours-and-vectors-on-knobs">MIDI: 14-bit controls, colours and vectors on knobs</a></li>
 <li><a class="reference internal" href="#effect-language-state-initial-values-and-init">Effect language: state initial values and <code class="docutils literal notranslate"><span class="pre">init()</span></code></a></li>

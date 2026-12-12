@@ -3,10 +3,1016 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.19.0",
+   "tag": "app-v1.19.0",
+   "name": "app-v1.19.0",
+   "date": "2026-12-12T01:33:39Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.19.0",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "h2",
+     "c": [
+      "What's Changed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "p4/tracker: no starvation before a lock; lhd's stations fixed; say why it isn't starting by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/726"
+         },
+         "c": [
+          "#726"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "player: 16 KiB effect bytecode cap on the P4 (C6 stays 4 KiB) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/741"
+         },
+         "c": [
+          "#741"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx: 512 state/uniform slots on the P4 and host (.fxb format 3) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/742"
+         },
+         "c": [
+          "#742"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "p4: task watchdog on render and tracker; recordings above the solve worker by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/743"
+         },
+         "c": [
+          "#743"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "P4: move the tracker's feature log to PSRAM (fixes IMU 0/s since ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/742"
+         },
+         "c": [
+          "#742"
+         ]
+        },
+        ") by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/746"
+         },
+         "c": [
+          "#746"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Player: OSC mailbox counters on the console; 32 entries on the P4 by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/750"
+         },
+         "c": [
+          "#750"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "P4 link: send a message whole or not at all (fixes OTA resume bad_message) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/753"
+         },
+         "c": [
+          "#753"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: per-reservation scratch dir for rig copies; keep AP-less rigs out of the pool by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/736"
+         },
+         "c": [
+          "#736"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app: \"Add bridge to mesh\" flow (admit the paired bridge, D-629) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/709"
+         },
+         "c": [
+          "#709"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Effects editor on phones: preview on top, uniforms-first bottom tabs by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/715"
+         },
+         "c": [
+          "#715"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "android_journeys: unlock the phone before the Wi-Fi recovery join by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/747"
+         },
+         "c": [
+          "#747"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "billing: go-live follow-ups (production alerts, resilient smoke test) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/748"
+         },
+         "c": [
+          "#748"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl/nix: darwin HITL daemons wait for /nix at boot (iOS bench down after outage) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/749"
+         },
+         "c": [
+          "#749"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Agent: refused = busy, sweeps don't evict, per-lamp deadlines + confirmed set_uniforms (postmortem fixes 1, 4, 5) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/768"
+         },
+         "c": [
+          "#768"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Bridge: yield lamps the attached app isn't using (postmortem fix 3) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/767"
+         },
+         "c": [
+          "#767"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Firmware: heartbeat pings don't keep a wss session busy (postmortem fix 2) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/766"
+         },
+         "c": [
+          "#766"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx: effects run indefinitely — keep every state bounded (+ unbounded-state lint) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/735"
+         },
+         "c": [
+          "#735"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl/ci: a down or broken rig fails the job (RIG_DOWN), never re-queued or skipped by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/744"
+         },
+         "c": [
+          "#744"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "docs: multi-user control design (solo meshes, many gateways, claims, cues) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/754"
+         },
+         "c": [
+          "#754"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: no HITL test SKIPs: an ungraded DUT FAILS (D-648) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/771"
+         },
+         "c": [
+          "#771"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx: phase_step(ph, speed) — exact fixed-point phase step (D-678) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/773"
+         },
+         "c": [
+          "#773"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Agent: deploy_effect starts every player on one scheduled frame (D-650) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/772"
+         },
+         "c": [
+          "#772"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx: phase_sync(ph, speed) — late joiners land exactly in step (D-684) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/774"
+         },
+         "c": [
+          "#774"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: AP NAT watchdog -- self-heal a vanished nm-shared table + Prometheus metrics by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/777"
+         },
+         "c": [
+          "#777"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "player_host: Art-Net voxel-cube layouts + the firmware effects engine by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/719"
+         },
+         "c": [
+          "#719"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh: the host player as a member through a gateway fixture's IP leg by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/720"
+         },
+         "c": [
+          "#720"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl/ci: auto-file each HITL flake as a GitHub issue, one per test (D-647) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/770"
+         },
+         "c": [
+          "#770"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "release clips for app-v1.19 by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/779"
+         },
+         "c": [
+          "#779"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Mesh wall clock + group schedules: rules fire on the same frame on every lamp by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/678"
+         },
+         "c": [
+          "#678"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "App: keep the mesh provisioner token (it was decoded as a base64 string) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/648"
+         },
+         "c": [
+          "#648"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: mesh_lone_gateway — a lamp alone in its mesh plays effects (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/708"
+         },
+         "c": [
+          "#708"
+         ]
+        },
+        ", D-634) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/775"
+         },
+         "c": [
+          "#775"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Agent + firmware: multi-player deploys load onto deck A at the start (D-680, fx_hold) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/776"
+         },
+         "c": [
+          "#776"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Agent tests: shared same-instant limit; mesh glide read per lamp start by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/784"
+         },
+         "c": [
+          "#784"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "tools/agent: waitfor + hook so agent waits always have a timeout and a failure condition by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/787"
+         },
+         "c": [
+          "#787"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh: open mode — any device not in a mesh joins an open mesh as a full member by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/721"
+         },
+         "c": [
+          "#721"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/agent-v1.17.2...app-v1.19.0"
+       },
+       "c": [
+        "agent-v1.17.2...app-v1.19.0"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": [
+    "media/122d65f98240b41e6e47.jpg",
+    "media/21a8ca0a4c7cdd5c38a7.webm",
+    "media/3139b1feb861ff9119e1.webm",
+    "media/6a8aaac41729efa42156.mp4",
+    "media/72cc83c690551b3a98bc.webm",
+    "media/94808930ea99bfc096d2.jpg",
+    "media/cfcbc7a77b18cd3f30b0.mp4",
+    "media/f2bbf905ef86d152c6c1.mp4",
+    "media/f671714c7d6e2a2ca7d5.jpg"
+   ],
+   "clips": [
+    {
+     "id": "editor-phone-layout",
+     "title": "Effects editor: preview on top on phones",
+     "summary": "On a phone the editor now opens with the live preview on top and the uniforms below, so you tune an effect while you watch it. Code and AI chat are tabs beside them.",
+     "prs": [
+      715,
+      779
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/f2bbf905ef86d152c6c1.mp4",
+       "webm": "media/3139b1feb861ff9119e1.webm",
+       "poster": "media/122d65f98240b41e6e47.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-add-bridge",
+     "title": "Add your bridge to a mesh",
+     "summary": "From a mesh you own, Add bridge to mesh puts your paired Splanc bridge in it. The app admits it through a fixture, and the bridge then shows on the mesh map.",
+     "prs": [
+      709,
+      779
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/6a8aaac41729efa42156.mp4",
+       "webm": "media/72cc83c690551b3a98bc.webm",
+       "poster": "media/94808930ea99bfc096d2.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-open-mode",
+     "title": "Open a mesh for a show",
+     "summary": "Turn on Open mesh (show mode) and any Splanc fixture nearby that is not in a mesh joins yours by itself and plays along. Only the owner's phone can switch it.",
+     "prs": [
+      721
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/cfcbc7a77b18cd3f30b0.mp4",
+       "webm": "media/21a8ca0a4c7cdd5c38a7.webm",
+       "poster": "media/f671714c7d6e2a2ca7d5.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    }
+   ]
+  },
+  {
    "version": "1.18.1",
    "tag": "app-v1.18.1",
    "name": "app-v1.18.1",
-   "date": "2026-12-06T04:41:42Z",
+   "date": "2026-12-06T04:56:19Z",
    "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.18.1",
    "prerelease": false,
    "body": [

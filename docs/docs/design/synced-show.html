@@ -488,7 +488,8 @@ base is set, main.cpp now asks <code class="docutils literal notranslate"><span 
 as they move <code class="docutils literal notranslate"><span class="pre">time</span></code>;</p></li>
 <li><p>dt is a whole number of Q16.16 ticks (difference of the shared time’s tick
 counts), so <code class="docutils literal notranslate"><span class="pre">dt</span></code> and the VM’s <code class="docutils literal notranslate"><span class="pre">dt_fix</span></code> mirror are both exact and both telescope:
-<code class="docutils literal notranslate"><span class="pre">fixed(dt)</span></code> integrators no longer leak per frame;</p></li>
+<code class="docutils literal notranslate"><span class="pre">fixed(dt)</span></code> itself no longer leaks per frame (but a <code class="docutils literal notranslate"><span class="pre">fixed(dt)</span> <span class="pre">*</span> <span class="pre">fixed(speed)</span></code>
+product still truncates every frame; see the exact phase step below);</p></li>
 <li><p>held at 0 before the epoch (so an epoch set slightly in the future starts every
 player’s integration at the same instant); 0 on a step back (an epoch moved later
 by more than a frame: integrators hold instead of rewinding); the wall frame
@@ -501,9 +502,42 @@ period). Single-fixture use (no time base) is untouched.</p>
 <p><strong>What it does not do alone.</strong> Integrated state matches only if every player starts
 integrating at the same shared instant and sees every uniform change (<code class="docutils literal notranslate"><span class="pre">speed</span></code>) at
 the same shared instant. The first holds for players that loaded the effect before
-one epoch; an effect deployed while the epoch is already running starts on each
-player when its upload lands (a constant offset of <code class="docutils literal notranslate"><span class="pre">speed</span> <span class="pre">×</span> <span class="pre">arrival</span> <span class="pre">skew</span></code>, no
-longer growing). Both need scheduled changes — the section below.</p>
+one epoch, and for a multi-player <code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code>, which starts the effect on one
+scheduled frame (see “Deploys” below); <code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code> still cues its effect running,
+so its state starts when each upload lands (a constant offset of
+<code class="docutils literal notranslate"><span class="pre">speed</span> <span class="pre">×</span> <span class="pre">arrival</span> <span class="pre">skew</span></code>, no longer growing). Both need scheduled changes — the
+section below.</p>
+<p><strong>Exact phase step (D-678).</strong> Even with an exact <code class="docutils literal notranslate"><span class="pre">dt</span></code>, the integrator itself
+rounds: <code class="docutils literal notranslate"><span class="pre">fract(ph</span> <span class="pre">+</span> <span class="pre">fixed(dt)</span> <span class="pre">*</span> <span class="pre">fixed(speed))</span></code> truncates each product, and because
+<code class="docutils literal notranslate"><span class="pre">dt</span></code> takes only a handful of tick values the error repeats instead of averaging
+out (4–53 turns/day; rounding to nearest doesn’t fix it). <code class="docutils literal notranslate"><span class="pre">phase_step(ph,</span> <span class="pre">speed);</span></code>
+keeps the phase as a Q0.32 turn fraction (the visible <code class="docutils literal notranslate"><span class="pre">ph</span></code> plus a hidden low-bits
+state slot) and adds the wrapping product <code class="docutils literal notranslate"><span class="pre">dt_fix</span> <span class="pre">×</span> <span class="pre">speed_fix</span></code>, which is exact
+modulo one turn. The phase is then <code class="docutils literal notranslate"><span class="pre">speed</span> <span class="pre">×</span> <span class="pre">(shared</span> <span class="pre">time</span> <span class="pre">since</span> <span class="pre">the</span> <span class="pre">start)</span></code> to the
+bit, the same at 24, 30 or 60 fps. It integrates (a slider move changes the rate
+from where the phase is, never jumps it) rather than computing
+<code class="docutils literal notranslate"><span class="pre">fract(t</span> <span class="pre">×</span> <span class="pre">speed)</span></code>: that form would be restart-consistent but jumps on every speed
+change, needs an exact shared tick count the VM doesn’t have (<code class="docutils literal notranslate"><span class="pre">time</span></code> is f32), and
+ignores the step-back / re-align clamps above. The start-together caveat above
+still applies. The preview carries its sub-tick dt remainder, and off a time base
+the firmware now hands update() the local frame period as whole ticks with the
+remainder carried (<code class="docutils literal notranslate"><span class="pre">local_dt_ticks</span></code>), so <code class="docutils literal notranslate"><span class="pre">dt_fix</span></code> telescopes everywhere.</p>
+<p><strong>Joining mid-show (D-684).</strong> The start-together caveat is lifted by
+<code class="docutils literal notranslate"><span class="pre">phase_sync(ph,</span> <span class="pre">speed);</span></code>, which gives the VM the exact shared tick count it
+lacked: <code class="docutils literal notranslate"><span class="pre">Frame::ticks</span></code>, the shared elapsed time in Q16.16 ticks (the same ticks
+whose differences are <code class="docutils literal notranslate"><span class="pre">dt</span></code>), wrapping at 2^32. A wrapping 32-bit product only
+depends on its factors mod 2^32, so <code class="docutils literal notranslate"><span class="pre">speed_fix</span> <span class="pre">×</span> <span class="pre">ticks</span></code> is the phase of a
+fixture that has integrated since the epoch, bit for bit, even past the
+65536 s wrap. <code class="docutils literal notranslate"><span class="pre">phase_sync</span></code> integrates like <code class="docutils literal notranslate"><span class="pre">phase_step</span></code> while <code class="docutils literal notranslate"><span class="pre">ticks</span></code> continues
+by <code class="docutils literal notranslate"><span class="pre">dt</span></code> and re-seeds to that product whenever it doesn’t (first frame, a time
+base that arrives after the effect loaded — the reboot case —, a re-align or
+step back that clamped <code class="docutils literal notranslate"><span class="pre">dt</span></code>), so the clamps above re-converge onto shared time
+instead of leaving a permanent offset. What it can’t know is the knob’s
+history: a late joiner after a mid-show speed change lands where a fixture that
+always ran at the new speed would be; on a mesh, <code class="docutils literal notranslate"><span class="pre">shared</span> <span class="pre">state</span></code> hands over the
+gateway’s actual phase. <code class="docutils literal notranslate"><span class="pre">ticks</span></code> is the integer form of the shared time; a
+wrapped f32 <code class="docutils literal notranslate"><span class="pre">time</span></code> (built separately) would not be exact enough for the seed,
+whose rounding would otherwise grow with the show’s age.</p>
 </section>
 <section id="scheduled-changes-apply-at">
 <h2>Scheduled changes (apply_at)<a class="headerlink" href="#scheduled-changes-apply-at" title="Link to this heading">¶</a></h2>
@@ -543,10 +577,142 @@ Ramps and crossfades run on one shared timeline: step <em>i</em> is scheduled fo
 falls behind skips steps instead of drifting late. The final committed set or
 landing position is scheduled too. Residual skew is the time-base skew (half the
 clock-sync round trips) plus at most one render frame.</p>
+<section id="deploys-d-650">
+<h3>Deploys (D-650)<a class="headerlink" href="#deploys-d-650" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code> on several players (<code class="docutils literal notranslate"><span class="pre">deployInStep</span></code>, agent/src/server.ts) starts the
+effect on one frame everywhere instead of as each upload lands:</p>
+<ol class="arabic">
+<li><p><strong>Load, don’t show.</strong> Each player gets the effect on its idle FX deck
+(<code class="docutils literal notranslate"><span class="pre">DeviceSession.cueDeploy</span></code>) while the running effect keeps playing. Deck B (idle
+while deck A shows, or when nothing runs) takes it parked, so its state starts at
+the switch on every player at once. Deck A (idle only while deck B shows) takes
+it running, unseen behind the crossfade: a parked deck-A upload is persisted
+parked and would boot dark. (An effect with state cued there starts its state at
+its upload, so players can be apart by their upload skew; the switch itself is
+still one frame.) A player that fails its upload is reported; the rest
+go on. A player that can’t hold it ready gets a plain deploy that starts on
+arrival, and the result says why: firmware without two decks, an effect that
+streams textures (deck B drops <code class="docutils literal notranslate"><span class="pre">set_texture</span></code>), or no room next to the running
+effect in the shared buffer arena.</p>
+<p><strong>Held for deck A (D-680, firmware <code class="docutils literal notranslate"><span class="pre">fx_hold</span></code>).</strong> A player that advertises it gets
+<code class="docutils literal notranslate"><span class="pre">submit_effect{hold}</span></code> instead: it checks the effect as a load would and keeps the
+frame, and nothing changes. A <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> naming it (same id and deck) is its
+start: the render task loads it onto deck A on the frame of its <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>
+(as a mesh share’s staged load, <code class="docutils literal notranslate"><span class="pre">lm_fx_staged_apply</span></code>), running and persisted,
+the JIT compiling it, and its state starting at the switch on every player. The
+running effect plays until that frame. Its start values go just before, as
+<code class="docutils literal notranslate"><span class="pre">set_uniforms{effect_id,</span> <span class="pre">apply_at_ms}</span></code> for the same instant (<code class="docutils literal notranslate"><span class="pre">fx_values_for</span></code>):
+they land right after the load, on the same frame. With deck B showing, the
+crossfade cut back to A rides the same instant (applied after the load). There is
+no deck-B run and no settle, and the arena needn’t hold two effects. Without a time
+(hub-timed), the player loads it as it takes the <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>, before answering,
+and the values follow as after any upload. A player that can’t hold it (<code class="docutils literal notranslate"><span class="pre">busy</span></code>: a
+mesh share is staged; <code class="docutils literal notranslate"><span class="pre">no_memory</span></code>) takes the idle deck as before. One that never
+gets its start drops the held copy after 30 s. Firmware without <code class="docutils literal notranslate"><span class="pre">fx_hold</span></code> keeps the
+deck path below. On the C6, the held copy (the frame plus the 7 KB stack the load
+runs on: a load is deeper than the render task’s stack, and a lamp outside a mesh
+has no tick stack) is heap only while held, freed once loopTask has persisted the
+load (<code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">dispatch_hold</span></code> / <code class="docutils literal notranslate"><span class="pre">poll_held_load</span></code>).</p>
+</li>
+<li><p><strong>One instant.</strong> The loaded players share one room epoch (re-using the one they
+have; aligned only when they don’t share one). The start is
+<code class="docutils literal notranslate"><span class="pre">now</span> <span class="pre">+</span> <span class="pre">deployLeadMs(...)</span></code> ahead: twice the slowest player’s measured round trip
+(its <code class="docutils literal notranslate"><span class="pre">list_effects</span></code> while cueing, or its clock sync) plus 60 ms, at least 150 ms,
+at most 2 s, since a parked player takes two acknowledged requests.</p></li>
+<li><p><strong>Switch.</strong> <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> (a parked deck) and <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code> (a cut to that deck)
+carry the same <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>, so they apply on one frame: no dark frame, no blend.
+A player without <code class="docutils literal notranslate"><span class="pre">apply_at</span></code> or a time base gets the same requests without one,
+sent from the hub timed to land at the instant (<code class="docutils literal notranslate"><span class="pre">hub_timed</span></code>). A reply that comes
+back after the instant is reported as late.</p></li>
+<li><p><strong>Settle.</strong> An effect that started on deck B also goes onto deck A, running
+unseen, because deck A is what a reboot resumes and what the JIT compiles. An
+effect without <code class="docutils literal notranslate"><span class="pre">state</span></code> or buffers then moves there: its frame is a function of
+time, uniforms and the LED, so the copy on A shows exactly what B does; the
+crossfade cuts to A and deck B is cleared. An effect with state stays on deck B
+(a cut would restart its state, a visible jump) and runs without the JIT until
+the next deploy, which goes to deck A. Uniform changes on deck B aren’t
+persisted. The settle starts only once the instant has passed (plus 100 ms): a
+player acknowledges its scheduled start on arrival, and a settle cut sent before
+the instant would show the effect early, then cut to the cleared deck B.</p></li>
+</ol>
+<p><strong>Meshes</strong> (<code class="docutils literal notranslate"><span class="pre">agent/src/meshDeploy.ts</span></code>; mesh-m6.md “Cue, then switch at a given
+time”). The bridge talks to a mesh only through one gateway, as the multi-user
+claims design (#754) has it: the targets are grouped by mesh, and a mesh’s members
+are never opened (the gateway’s own session is the only one). Each mesh gets one
+share. Standalone lamps keep the steps above. Meshes and standalone lamps start
+on one instant of the shared time base: the gateways are aligned with the lamps,
+and the members follow their gateway’s show clock (a new epoch reaches them in
+the next time beacon, so the bridge waits 1.5 s when a gateway took one). The
+lead is at least 600 ms when a mesh is in the set.</p>
+<ul class="simple">
+<li><p>A gateway with <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>: <strong>two phases.</strong> The cue is a share with <code class="docutils literal notranslate"><span class="pre">hold</span></code>: every
+member fetches and verifies the blob and loads nothing. The switch is the same
+share with <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>, the instant. The gateway skips the fetch it already did
+and each member loads the effect <strong>on deck A at that frame</strong>: persisted,
+JIT-compiled, and right for stateful effects too. This closes D-680 for meshes
+(the deck-B stay below does not happen there). A member that missed the cue
+fetches on the switch and loads late; it answers OK with code <code class="docutils literal notranslate"><span class="pre">0xb011</span></code> and the
+bridge reports it as <code class="docutils literal notranslate"><span class="pre">late</span></code>. A member with no answer is reported as <code class="docutils literal notranslate"><span class="pre">missing</span></code>.</p></li>
+<li><p>A gateway without <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code> (older firmware), or with deck B showing: <strong>the deck
+path</strong>, relayed. The share goes to the idle deck (deck B parked, or deck A
+running unseen), and <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> plus <code class="docutils literal notranslate"><span class="pre">set_crossfade</span></code> are relayed with the same
+<code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>, then settled to deck A as above. The start is synced on old
+firmware too, and the result names the gateway that predates <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>.</p></li>
+<li><p><strong>Start values (D-687).</strong> The effect’s start values (its defaults on a deploy, its
+last values on a rollback) are what the gateway starts with too, on the switch’s
+frame. With <code class="docutils literal notranslate"><span class="pre">fx_values_for</span></code> on every targeted member, they go before the switch as
+relayed <code class="docutils literal notranslate"><span class="pre">set_uniforms{effect_id,</span> <span class="pre">apply_at_ms}</span></code> (as many as one mesh packet each
+takes), scheduled for the switch’s instant. The firmware applies a change due on
+the frame of a staged load right after that load, and drops values meant for
+another effect, so they never touch the outgoing effect. A late member drops them
+and starts with the defaults. On the deck path they go to the idle deck before the
+switch. Without the feature, values other than the defaults are relayed after the
+switch.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code> cues the mesh’s idle deck by a share (deck B running, unseen). The fade
+is <strong>one glide</strong> (D-685) when every targeted member runs the gateway’s own firmware
+build (the <code class="docutils literal notranslate"><span class="pre">firmware</span></code> word in its mesh status, FNV-1a of the version) and that build
+has <code class="docutils literal notranslate"><span class="pre">xf_ramp</span></code>: a relayed <code class="docutils literal notranslate"><span class="pre">set_crossfade{position,</span> <span class="pre">duration_ms,</span> <span class="pre">curve,</span> <span class="pre">apply_at_ms}</span></code>.
+Every member and the gateway advance it on every frame, from the same scheduled
+instant, on the curve (<code class="docutils literal notranslate"><span class="pre">sched_ffi::start_xf_ramp</span></code>). That makes it frame-smooth and in
+step, with nothing on the wire while it runs. A second relayed message near the end
+puts every lamp at the end position at the end instant; a lamp that took the glide
+is already there. Standalone lamps with <code class="docutils literal notranslate"><span class="pre">xf_ramp</span></code> glide the same way over their own
+session. Otherwise the fade’s steps are relayed, each with its <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code> on the
+shared timeline, at most 30 a second and acknowledged before the next. Mesh results
+list every member with <code class="docutils literal notranslate"><span class="pre">via</span></code> (the gateway) and its outcome. <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> takes <code class="docutils literal notranslate"><span class="pre">deck</span></code>
+for <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">set_uniforms</span></code> and <code class="docutils literal notranslate"><span class="pre">blend_keypoints</span></code>.</p>
+<p><strong>Rollback (D-686).</strong> <code class="docutils literal notranslate"><span class="pre">rollback_effect</span></code> on several players, some meshed, goes through
+the gateways too. After <code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code>, the previous effect is still on the other deck
+of every member: a relayed <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> and the fade back (a glide) start on one
+instant. After a deploy, the previous effect is shared again exactly as a deploy shares
+it: a cue, then the timed switch with its last values as start values. Standalone lamps
+roll back as before.</p>
+<p>One player keeps the old path: upload and activate on deck A on arrival. Rollback on
+a standalone lamp works as before: the copy on deck A took the previous effect’s
+place, so rollback re-uploads it (as after any deploy); if the copy failed, it cuts
+straight back to it.</p>
+</section>
 </section>
 <section id="gaps-not-covered-yet">
 <h2>Gaps not covered yet<a class="headerlink" href="#gaps-not-covered-yet" title="Link to this heading">¶</a></h2>
 <ul class="simple">
+<li><p><strong>A deploy no longer resets effect time.</strong> Multi-player deploys used to align a
+fresh epoch after activating (the new effect jumped back to <code class="docutils literal notranslate"><span class="pre">time</span> <span class="pre">≈</span> <span class="pre">0</span></code> a moment
+after it started). They now keep the room epoch, so nothing jumps, and <code class="docutils literal notranslate"><span class="pre">time</span></code>
+keeps growing across deploys (see the float32 note below); <code class="docutils literal notranslate"><span class="pre">align_time</span></code> resets it.</p></li>
+<li><p><strong>A stateful effect deployed to several players runs on deck B</strong> (no JIT) until the
+next deploy, on firmware without <code class="docutils literal notranslate"><span class="pre">fx_hold</span></code>. With it (D-680) every deploy lands on
+deck A, as meshes behind a <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code> gateway do (above).</p></li>
+<li><p><strong>Texture effects still start on arrival.</strong> A held deck-A load could take them, but
+the fallback to the idle deck (<code class="docutils literal notranslate"><span class="pre">busy</span></code>) can’t (deck B drops <code class="docutils literal notranslate"><span class="pre">set_texture</span></code>), so they
+keep the plain path.</p></li>
+<li><p><strong>Mesh members run their gateway’s build.</strong> The bridge compiles once per mesh,
+for the gateway; the estimate is the gateway’s. The glide and start values are
+used only when every targeted member reports the gateway’s own firmware build; a
+member on another build (or one that hasn’t reported yet) gets relayed steps.
+The build word is a hash of the version string, so two dev builds with the same
+version look alike.</p></li>
 <li><p><strong>Pi player_rs and the host player don’t schedule changes yet.</strong> They follow the
 shared time base (#498, with <code class="docutils literal notranslate"><span class="pre">--output-latency-ms</span></code> for DDP/WLED latency) but
 don’t advertise <code class="docutils literal notranslate"><span class="pre">apply_at</span></code>, so the bridge sends them changes on arrival.</p></li>
@@ -650,7 +816,10 @@ analyzers).</p>
 <li><a class="reference internal" href="#sync-budget">Sync budget</a></li>
 <li><a class="reference internal" href="#clock-sync-and-drift-correction">Clock sync and drift correction</a></li>
 <li><a class="reference internal" href="#stateful-effects">Stateful effects</a></li>
-<li><a class="reference internal" href="#scheduled-changes-apply-at">Scheduled changes (apply_at)</a></li>
+<li><a class="reference internal" href="#scheduled-changes-apply-at">Scheduled changes (apply_at)</a><ul>
+<li><a class="reference internal" href="#deploys-d-650">Deploys (D-650)</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#gaps-not-covered-yet">Gaps not covered yet</a></li>
 <li><a class="reference internal" href="#test-plan">Test plan</a></li>
 </ul>
