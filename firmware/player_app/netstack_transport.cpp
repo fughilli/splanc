@@ -382,9 +382,27 @@ lm_join::LastGoodNetwork g_last_good;  // where a rejected password falls back t
 bool g_fallback_pending = false;       // set by the report; netstack_loop does the switch
 lm_wifi_scan::ChannelHop g_hop;
 // BLE supervision timeouts asked of the central: the connect-time one (ble_ffi.rs) and
-// the longer one for an Improv fresh join waiting on an SSID no sweep has seen.
+// the longer one for an Improv fresh join, asked when the credentials arrive and put back
+// by a failure report. The join's Wi-Fi-active stretches (a wrong password's 4-way
+// retries, ~5.6 s to the verdict; the sweeps of an SSID no sweep has seen, ~33 s) can
+// leave connection events unserviced for more than 6 s on rig-2, and the link then dies
+// (0x08) before the report that it was waiting for goes out (improv_wrong_password,
+// improv_fresh_join). A central that declines (iOS caps it at 6 s) keeps its parameters.
 constexpr uint32_t kBleSupervisionMs = 6000;
 constexpr uint32_t kImprovWaitSupervisionMs = 20000;
+// Ask the central for `ms` unless the link already has it (each request is one more LL
+// connection update, whose instant a starved link can miss).
+static void improv_supervision(uint32_t ms) {
+  if (improv_ble_central_connected() && ns_ble_supervision_10ms() != ms / 10)
+    improv_ble_request_supervision_timeout(ms);
+}
+// A wrong password reported on a board with no network to fall back to: the join holds
+// its next auth until the central has the report (LL-acked) or leaves, for at most this
+// long. Re-driving the join at once kept the AP's 4-way retransmits and our M2s on the air
+// right while the error notify waited for a serviced connection event (rig-2: never acked,
+// link lost 0x08). millis() of the report, 0 when not holding.
+constexpr uint32_t kRejectReportHoldMs = 4000;
+uint32_t g_reject_report_ms = 0;
 bool g_force_sweep = false;   // console WIFI SCAN: one sweep now
 bool g_sweep_forced = false;  // the running sweep was forced (not scheduled)
 bool g_force_giveup = false;  // console WIFI GIVEUP: take the random-MAC fallback now
@@ -2836,6 +2854,8 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
   improv_ble_set_join_error(g_fallback_pending ? IMPROV_JOIN_FAILURE_PASSWORD_REJECTED_FELL_BACK
                                                : IMPROV_JOIN_FAILURE_PASSWORD_REJECTED);
   g_improv_join.forget();  // the corrected SendWifi is a fresh join, never a ride
+  improv_supervision(kBleSupervisionMs);  // queued behind the error (the wait is over)
+  g_reject_report_ms = g_fallback_pending ? 0 : (now_ms | 1);
   Serial.printf("[t=%lu] [ble] \"%s\": password rejected (%lu sessions, %lu ms) — Improv "
                 "UNABLE_TO_CONNECT\n", (unsigned long)now_ms, g_ssid,
                 (unsigned long)g_psk_watch.rejected_sessions(),
@@ -3629,10 +3649,24 @@ void netstack_loop() {
   }
   {
     uint32_t ack_ms;
-    if (improv_ble_take_notify_ack_ms(&ack_ms))  // HITL metric: send -> central has it
+    if (improv_ble_take_notify_ack_ms(&ack_ms)) {  // HITL metric: send -> central has it
       Serial.printf("[t=%lu] [ble] improv notify acked in %lu ms\n", (unsigned long)millis(),
                     (unsigned long)ack_ms);
+      g_reject_report_ms = 0;  // the central has the wrong-password report: join again
+    }
+    // The link's supervision timeout as the central applied it (connect, or a request).
+    static uint32_t sup_last = 0;
+    uint32_t sup = ns_ble_supervision_10ms();
+    if (sup != sup_last) {
+      if (sup)
+        Serial.printf("[t=%lu] [ble] supervision timeout %lu ms\n", (unsigned long)millis(),
+                      (unsigned long)sup * 10);
+      sup_last = sup;
+    }
   }
+  if (g_reject_report_ms && (!improv_ble_central_connected() ||
+                             (uint32_t)millis() - g_reject_report_ms >= kRejectReportHoldMs))
+    g_reject_report_ms = 0;
   if (!PLAYER_MODE) g_creds_ready = true;  // non-player transport demo associates immediately
   // As soon as the SSID is committed, latch the AP's real BSSID + channel from the scan
   // cache (once) BEFORE the first auth — so auth/assoc go out on the right channel to the
@@ -3763,15 +3797,15 @@ void netstack_loop() {
       // instant lands in the gap before the next sweep); the report puts 6 s back. A central
       // that declines (iOS caps it at 6 s) keeps its parameters.
       if (improv_was_armed && g_improv_scan.armed() && g_improv_scan.misses() == 1 &&
-          !g_latch_known && improv_ble_central_connected())
-        improv_ble_request_supervision_timeout(kImprovWaitSupervisionMs);
+          !g_latch_known)
+        improv_supervision(kImprovWaitSupervisionMs);  // (asked at SendWifi: a no-op then)
       if (ia == lm_wifi_scan::ImprovScanReport::Action::kReportNotFound) {
         // Tell the provisioning app instead of letting it time out on "waiting for the
         // device to join": Improv error UNABLE_TO_CONNECT (state back to AUTHORIZED, so
         // it can re-send). The creds stay committed and the background rescan goes on —
         // the board still joins if the AP appears, and that lease clears the error.
         improv_ble_set_join_error(IMPROV_JOIN_FAILURE_NOT_FOUND);
-        improv_ble_request_supervision_timeout(kBleSupervisionMs);  // queued behind the error
+        improv_supervision(kBleSupervisionMs);  // queued behind the error
         g_improv_join.forget();  // the app's retry SendWifi is a fresh join, never a ride
         Serial.printf("[t=%lu] [ble] \"%s\" not found in %lu sweeps over %lu s (directed probe "
                       "incl.) — Improv error UNABLE_TO_CONNECT; creds kept, background rescan "
@@ -3800,10 +3834,12 @@ void netstack_loop() {
   bool auth_target = g_scan_matched || (g_improv_scan.armed() && g_latch_known);
   // Nothing for WiFi to send or hear until the next sweep: hand the radio to BLE (coex_timer_cb).
   g_rx_shed_ok = g_radio_up && !g_silent && g_leased && !g_hop.active();
-  g_coex_wifi_idle = st == AUTH && !g_hop.active() &&
-                     !(g_creds_ready && auth_target && autonomous((uint32_t)millis()));
-  if (st == AUTH && g_creds_ready && ns_pmk_ready() && auth_target && !g_hop.active() &&
-      autonomous((uint32_t)millis()) && millis() - t > 200) {
+  // A wrong-password report waiting for the central (g_reject_report_ms): no auth, so
+  // Wi-Fi is idle and BLE has the radio until it is delivered.
+  const bool may_auth = g_creds_ready && auth_target && autonomous((uint32_t)millis()) &&
+                        !g_reject_report_ms;
+  g_coex_wifi_idle = st == AUTH && !g_hop.active() && !may_auth;
+  if (st == AUTH && may_auth && ns_pmk_ready() && !g_hop.active() && millis() - t > 200) {
     static bool deauthed = false;  // once per boot, to this AP (see build_deauth)
     uint32_t now_ms = (uint32_t)millis();
     bool stable = !lm_sta_mac::random_mac_is_build_default() && !g_mac_fallback;
@@ -3951,6 +3987,12 @@ void netstack_loop() {
         redirect_first_ms = 0;  // the redirect goes out on THIS join's lease
         redirect_last_ms = 0;
         improv_ble_set_state(IMPROV_STATE_PROVISIONING);
+        // The join ahead can starve BLE past 6 s (kImprovWaitSupervisionMs): ask for the
+        // longer timeout now, while the link is live (this write just arrived) and the
+        // PMK derive hands BLE most of the radio. A failure report puts 6 s back; a lease
+        // leaves it (the central closes the link once it has the redirect).
+        improv_supervision(kImprovWaitSupervisionMs);
+        g_reject_report_ms = 0;
         Serial.printf("[t=%lu] [ble] wifi-settings received (ssid=%s%s) -> fresh join: %sscan "
                       "now, associating + PROVISIONING\n", (unsigned long)now_ms, s,
                       same_creds ? ", same as committed" : "",
