@@ -383,7 +383,7 @@ bool g_fallback_pending = false;       // set by the report; netstack_loop does 
 lm_wifi_scan::ChannelHop g_hop;
 // BLE supervision timeouts asked of the central: the connect-time one (ble_ffi.rs) and
 // the longer one for an Improv fresh join, asked when the credentials arrive and put back
-// by a failure report. The join's Wi-Fi-active stretches (a wrong password's 4-way
+// by a failure report or the redirect. The join's Wi-Fi-active stretches (a wrong password's 4-way
 // retries, ~5.6 s to the verdict; the sweeps of an SSID no sweep has seen, ~33 s) can
 // leave connection events unserviced for more than 6 s on rig-2, and the link then dies
 // (0x08) before the report that it was waiting for goes out (improv_wrong_password,
@@ -3989,8 +3989,8 @@ void netstack_loop() {
         improv_ble_set_state(IMPROV_STATE_PROVISIONING);
         // The join ahead can starve BLE past 6 s (kImprovWaitSupervisionMs): ask for the
         // longer timeout now, while the link is live (this write just arrived) and the
-        // PMK derive hands BLE most of the radio. A failure report puts 6 s back; a lease
-        // leaves it (the central closes the link once it has the redirect).
+        // PMK derive hands BLE most of the radio. A failure report or the redirect puts
+        // 6 s back.
         improv_supervision(kImprovWaitSupervisionMs);
         g_reject_report_ms = 0;
         Serial.printf("[t=%lu] [ble] wifi-settings received (ssid=%s%s) -> fresh join: %sscan "
@@ -4041,9 +4041,14 @@ void netstack_loop() {
                  g_offer_ip[2], g_offer_ip[3]);
         improv_ble_send_redirect(url);
         improv_ble_set_state(IMPROV_STATE_PROVISIONED);
-        if (redirect_last_ms == 0)
+        if (redirect_last_ms == 0) {
           Serial.printf("[t=%lu] [ble] PROVISIONED -> redirect %s (retrying until central acks)\n",
                         (unsigned long)now, url);
+          // The join is over: 6 s again, queued behind the redirect (the central reads it
+          // first), so a central that leaves without a disconnect the board hears does not
+          // keep the link and its coex slices for 20 s.
+          improv_supervision(kBleSupervisionMs);
+        }
         redirect_last_ms = now;
       }
     }
