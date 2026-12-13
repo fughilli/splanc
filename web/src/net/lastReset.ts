@@ -4,11 +4,11 @@
  * A lamp that crashes (a firmware fault, a hang the watchdog caught, a supply dip)
  * reboots in a few seconds and the app simply reconnects, so the owner only saw the
  * connection drop and never learned why. The welcome now says how long the lamp has
- * been up and why it last restarted; on every (re)connection the app tells the owner
- * once per boot when that restart was not a normal one (or, after a drop it just saw,
- * any restart), and the device sheet shows it.
+ * been up and why it last restarted; every boot the app sees goes into the lamp's
+ * events (store/deviceEvents.ts, the device card's Events), and the device sheet
+ * shows the current one.
  *
- * Pure: the caller passes the welcome, the time and the set of boots already told.
+ * Pure.
  */
 
 export type LastResetKind =
@@ -122,32 +122,5 @@ function resetShort(kind: LastResetKind): string {
       return "woke from sleep";
     default:
       return "unknown";
-  }
-}
-
-/** Only recent restarts are news: an hour-old crash on first connect still is. */
-export const RESTART_NEWS_S = 60 * 60;
-
-/** Boots already told about (per lamp MAC, boot time to the nearest 30 s, so the
- * same boot seen again with clock jitter is not told twice). */
-export class RestartNotices {
-  private readonly told = new Set<string>();
-
-  /**
-   * The notice to show for this welcome, or null. `name` is the lamp's display name;
-   * `droppedAtMs` is when this app lost its connection to the lamp (a reconnect), or
-   * null on a first connection.
-   */
-  notice(name: string, w: BootFields | null | undefined, nowMs: number, droppedAtMs: number | null): string | null {
-    const b = bootInfo(w, nowMs);
-    if (!b || b.uptimeS > RESTART_NEWS_S) return null;
-    // A reconnect to a lamp that booted after the drop (with a few seconds' slack for
-    // the drop being noticed late): it restarted under us, whatever the reason.
-    const restartedUnderUs = droppedAtMs !== null && b.bootedAtMs >= droppedAtMs - 15_000;
-    if (!restartedUnderUs && !abnormal(b.kind)) return null;
-    const key = `${w?.mac ?? ""}@${Math.round(b.bootedAtMs / 30_000)}`;
-    if (this.told.has(key)) return null;
-    this.told.add(key);
-    return `${name} restarted ${agoLabel(b.uptimeS)} ago because ${resetCause(b.kind)}.`;
   }
 }

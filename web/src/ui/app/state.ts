@@ -50,10 +50,8 @@ import { deviceHasMesh, meshFallbackNotice } from "../../net/mesh";
 import { meshMemberName, onMeshResults, unlockMeshOnConnect } from "../../store/meshSession";
 import { meshResultSummary, nodeLabel } from "../screens/meshModel";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
-import { RestartNotices, bootInfo, type BootInfo } from "../../net/lastReset";
-
-/** Restarts already told about this session (net/lastReset.ts). */
-const restartNotices = new RestartNotices();
+import { bootInfo, type BootInfo } from "../../net/lastReset";
+import { deviceEvents, restartEvent } from "../../store/deviceEvents";
 
 export interface ConnStatus {
   state: PillState;
@@ -250,8 +248,6 @@ class AppState {
       toast(meshFallbackNotice(code));
     });
     let wasLagging = false;
-    /** When this client lost its lamp (a reconnect's welcome then says if it restarted). */
-    let droppedAt: number | null = null;
     client.onFpsState((s) => {
       if (s.aborted) toast(fpsAbortMessage(s), { error: true });
       else if (s.lagging && !wasLagging) toast(fpsLagMessage(s));
@@ -298,12 +294,15 @@ class AppState {
       },
       onConnected: (w) => {
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
-        // The lamp restarted (a crash, a hang, a power dip; or anything, after a drop we
-        // saw): say when and why, once per boot (welcome.uptime_s + last_reset).
-        if (this.client === client) this.boot = bootInfo(w as never, Date.now());
-        const restart = restartNotices.notice(name(), w as never, Date.now(), droppedAt);
-        droppedAt = null;
-        if (restart) toast(restart, { ms: 9000 });
+        // The lamp's boot (when + why it last restarted, welcome.uptime_s + last_reset):
+        // the device sheet shows it, and every boot seen goes into the lamp's events
+        // (the device card's Events; deduped by boot, so a reconnect adds nothing).
+        const boot = bootInfo(w as never, Date.now());
+        if (this.client === client) this.boot = boot;
+        if (boot) {
+          const fw = { version: w.fwVersion || null, build: w.fwGitCommit ? w.fwGitCommit.slice(0, 12) : null };
+          void deviceEvents.record(restartEvent(dev.id, boot, Date.now(), fw));
+        }
         // A Calibrate IMU solve that never reached this device (it dropped
         // mid-write): push it now, on every (re)connection, until confirmed.
         void pushPendingOnConnect(client, {
@@ -319,7 +318,6 @@ class AppState {
         }, 2500);
       },
       onDisconnected: () => {
-        droppedAt = Date.now();
         this.setStatus({ state: "connecting", text: "reconnecting…" });
         // The client reconnects by itself (e.g. the device restarting through a
         // firmware update), but only the initial connect() ran the post-welcome

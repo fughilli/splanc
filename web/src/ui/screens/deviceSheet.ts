@@ -733,11 +733,25 @@ function openDeviceDetail(dev: KnownDevice): void {
         },
       },
       {
+        // What happened to this lamp (restarts and why), with Report on anything
+        // abnormal (deviceEventsSheet.ts). Opens over this sheet.
+        label: "Events",
+        icon: "info",
+        onClick: () => {
+          void import("./deviceEventsSheet").then((m) =>
+            m.openDeviceEventsSheet(dev.id, currentLabel || cur.label, {
+              client: () => (deviceStore.activeId() === dev.id && appState.client?.isConnected ? appState.client : null),
+            }),
+          );
+        },
+      },
+      {
         label: "Forget",
         icon: "trash",
         variant: "danger",
         onClick: () => {
           deviceStore.forget(dev.id);
+          void import("../../store/deviceEvents").then((m) => m.deviceEvents.clear(dev.id));
           sheet.close();
         },
       },
