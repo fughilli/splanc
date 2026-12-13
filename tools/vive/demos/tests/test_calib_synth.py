@@ -1,7 +1,7 @@
 """End-to-end synthetic calibration: rub -> fit -> touch loop (next LED, hold detection,
 re-fit, convergence) -> mount -> T_TF, checked against the hidden truth.
 
-    python3 tools/vive/demos/tests/test_calib_synth.py [-v]
+    python3 tools/vive/demos/tests/test_calib_synth.py [-v] [--only=Class | --skip=Class]
 """
 
 import os
@@ -232,6 +232,20 @@ class OutlierRobustness(unittest.TestCase):
         self.assertLess(d.max(), 0.004)
         self.assertEqual(int(np.argmax(resid)), len(touches) - 1)
         self.assertGreater(resid[-1], 0.01)
+
+
+def load_tests(loader, tests, pattern):
+    """--only=Class runs just that class, --skip=Class all but it: BUILD.bazel runs the
+    seed sweep (three more full calibrations) as a target of its own."""
+    only = [a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--only=")]
+    skip = [a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--skip=")]
+    out = unittest.TestSuite()
+    for case in unittest.TestSuite(tests):
+        for t in case if isinstance(case, unittest.TestSuite) else [case]:
+            name = type(t).__name__
+            if (not only or name in only) and name not in skip:
+                out.addTest(t)
+    return out
 
 
 if __name__ == "__main__":
