@@ -32,6 +32,25 @@ def parse_line(line: str) -> tuple[str, dict[str, str]] | None:
     return kind, kv
 
 
+# `MESH DISCOVER [on|off]`'s answer (mesh_glue.h): `[mesh] discovery on (listening)`. Not the
+# boot line `[mesh] discovery: in no mesh (boot); ...` (a colon after the word).
+DISCOVERY_ANSWER = r"\[mesh\] discovery (?:on|off)(?: \(listening\))?\s*$"
+_DISCOVERY = re.compile(r"\[mesh\] discovery (on|off)( \(listening\))?\s*$")
+
+
+def discovery_state(line: str) -> dict[str, bool] | None:
+    """`[mesh] discovery on (listening)` -> {"on": True, "listening": True}; None otherwise.
+
+    Open-mesh discovery (#721, docs/design/mesh.md §7.3a): a fixture in no mesh turns its
+    mesh on at every boot only to listen for an open mesh (heap permitting), so a freshly
+    booted DUT answers `on (listening)` and its `MESH ON` is `ok on (already)`. `MESH
+    DISCOVER off` stops it (a listener's mesh goes off) until the next boot."""
+    m = _DISCOVERY.search(line)
+    if not m:
+        return None
+    return {"on": m.group(1) == "on", "listening": bool(m.group(2))}
+
+
 def triple(v: str) -> tuple[int, int, int]:
     """'a/b/c' -> (a, b, c)."""
     a, b, c = (int(x) for x in v.split("/"))

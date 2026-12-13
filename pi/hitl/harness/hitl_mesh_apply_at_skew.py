@@ -8,7 +8,8 @@ an effect over wss, and drives each console through the non-resetting bridge
 (mesh_serial_bridge.py --abs: every line stamped with the rig's CLOCK_MONOTONIC; the full
 console of every DUT is saved under --out, so a failure comes with its firmware log):
 
-  baseline  mesh OFF: render cadence ([ft] lines)
+  baseline  mesh OFF: render cadence ([ft] lines). A fresh boot listens for an open mesh
+            (#721, MESH DISCOVER): recorded and turned off first (again after the reboot)
   sync      MESH ON + the run's dev site key: formation, then mesh time (each DUT's
             `[mt] state forming|synced`); time from the key to synced
   agree     mesh-time agreement at the AP's beacons (below), after it settles
@@ -418,6 +419,10 @@ def run(args: argparse.Namespace) -> int:
                 d.start(args.bridge_seconds)
                 d.send(f"PROV {ssid} {psk}", secret=True)
                 lease(d, m0)
+        # A fresh boot listens for an open mesh (#721): off, so the baseline is mesh off and
+        # MESH ON makes a fresh mesh (before the settle: the render windows start after it).
+        record["discovery_at_entry"] = {d.label: d.discovery_off() for d in duts}
+        _log(f"discovery at entry (now off): {record['discovery_at_entry']}")
         time.sleep(args.settle)
         record["units"] = {
             d.label: {"unit": d.res._unit, "ip": d.ip, "ble": d.ble_mac} for d in duts
@@ -560,6 +565,9 @@ def run(args: argparse.Namespace) -> int:
                 c.start(args.bridge_seconds)
                 c.send(f"PROV {ssid} {psk}", secret=True)
                 lease(c, m0)
+                # Back in no mesh (the dev key is never persisted), so it listens for an open
+                # mesh again (#721): the expected state after the boot; off before MESH ON.
+                p["discovery_at_boot"] = c.discovery_off()
                 mk = c.mark()
                 t_key = mesh_on(c)
                 p["synced_s"] = wait_synced([c], {c.label: (mk, t_key)}, args.sync_timeout)

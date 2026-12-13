@@ -307,6 +307,10 @@ def run(args: argparse.Namespace) -> int:
                 d.start(args.bridge_seconds)
                 d.send(f"PROV {ssid} {psk}", secret=True)
                 lease(d, m0)
+        # A fresh boot listens for an open mesh (#721): off, so the baseline is mesh off and
+        # MESH ON makes a fresh mesh (before the settle: the render windows start after it).
+        record["discovery_at_entry"] = {d.label: d.discovery_off() for d in duts}
+        _log(f"discovery at entry (now off): {record['discovery_at_entry']}")
         time.sleep(args.settle)
         record["units"] = {
             d.label: {"unit": d.res._unit, "ip": d.ip, "ble": d.ble_mac} for d in duts

@@ -41,9 +41,11 @@ from contextlib import ExitStack
 from hitl_client import Reservation
 from mesh_spike_core import (
     DELIVERY_MIN,
+    DISCOVERY_ANSWER,
     RxStat,
     Scenario,
     TxStat,
+    discovery_state,
     lost_seqs,
     parse_line,
     retries_proven,
@@ -160,6 +162,27 @@ class Dut:
         m = self.mark()
         self.send(line)
         return self.mesh(kind, m, timeout, **match)
+
+    def discovery_off(self, timeout: float = 10.0) -> dict[str, bool]:
+        """Stop open-mesh discovery for this boot; returns the state it found.
+
+        Since #721 a mainline C6 in no mesh turns its mesh on at every boot to listen for an
+        open mesh (mesh.md §7.3a, `MESH DISCOVER`): the expected state of a fresh boot, so a
+        `MESH ON` then answers `ok on (already)` (no fresh block, no `heap after_on`) and a
+        "mesh off" baseline is not off. `MESH DISCOVER off` turns a listener's mesh off and
+        holds until the next boot only: call this again after every reset, before the
+        baseline / `MESH ON`. A DUT latched onto an open mesh (still listening) is turned off.
+        """
+        m = self.mark()
+        self.send("MESH DISCOVER")
+        found = discovery_state(self.wait_raw(DISCOVERY_ANSWER, timeout, m))
+        m = self.mark()
+        self.send("MESH DISCOVER off")
+        now = discovery_state(self.wait_raw(DISCOVERY_ANSWER, timeout, m))
+        if now and now["listening"]:
+            self.cmd("MESH OFF", "ok", timeout)
+        self.log.write(f"#! discovery at entry: {found}; now off\n")
+        return found or {}
 
     def since(self, i: int) -> list[str]:
         with self.cv:
