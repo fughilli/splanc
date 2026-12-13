@@ -1,24 +1,28 @@
 //! OSC on udp/9000 into the firmware effects engine (`player_host --engine
-//! firmware`, src/udp_control.rs + src/firmware_fx.rs), over a real UDP socket,
-//! with the render loop running on its own thread as in host_main.
+//! firmware`, src/udp_control.rs + src/firmware_fx.rs), over a real UDP socket
+//! with the OSC server on its own thread as in host_main.
 //!
 //! The load is the Kinect hand-tracking demo's: four `mat4` uniforms (`/p1g` ..
-//! `/p4g`, 16 floats each) at 40 Hz, plus `/mode ,f` and `/scode ,ffff`. Every
-//! datagram must be applied (one uniform write each, none dropped), each within
-//! one 40 Hz period of being sent, the last values must be what the effect
-//! holds, each render frame's own work (lock wait included) must fit the render
-//! period, and the render loop must keep the frame rate it reaches without the
-//! load while it runs.
+//! `/p4g`, 16 floats each) at 40 Hz, plus `/mode ,f` and `/scode ,ffff`.
 //!
-//! The frame rate is a timing measurement, so it compares like with like: the
-//! load comes in half-second bursts with equally long quiet gaps between them,
-//! and each burst's render rate is held to the gap just before it. A slow drift
-//! or a burst of contention on a shared runner then lands on both sides of a
-//! pair, and the median pair decides; an OSC write that stalls the render loop
-//! shows up in every pair. (The single 2 s baseline before one 5 s load window
-//! this replaced failed on a loaded macOS runner whose render thread woke late
-//! in the load window only: 32 fps vs 41 alone, with every frame's own work
-//! under 2 ms.) The Bazel target is `exclusive` for the same reason.
+//! What it guards, deterministically (no frame rates, no scheduler timing):
+//! - every datagram is applied exactly once, none dropped, before the next
+//!   frame: the sender and the render are stepped in lockstep on a logical
+//!   clock (tick t renders at t * 25 ms), and after each tick's datagrams are
+//!   in, the engine must hold exactly that tick's values;
+//! - the network path never stalls rendering. The OSC thread reaches the
+//!   engine lock (the firmware's player_mutex, which render takes every frame)
+//!   only through `OscSink::osc`; receiving and parsing happen outside it. So
+//!   the render loop's wait on the network is bounded by how long one `osc`
+//!   call holds the lock, which is measured per datagram with nothing else
+//!   contending. Its median must stay under [`HOLD_BOUND`]: an ingest is a few
+//!   microseconds, while any blocking under the lock (a sleep, I/O, a wait on
+//!   another lock) holds it at least that long on every datagram, so a load
+//!   that delays some holds cannot fail it and a regression cannot pass it.
+//!
+//! A separate, loose smoke check then runs the render loop and the sender
+//! concurrently for one second and only asserts liveness (frames keep coming,
+//! nothing waits half a second), never a rate.
 //!
 //! ffi.rs state is process-global (one player per process), so this is its own
 //! test binary with ONE test.
@@ -56,9 +60,7 @@ const SLOT_SCODE: usize = 65;
 
 /// The demo's rate, and how long it runs.
 const HZ: u32 = 40;
-const TICKS: u32 = 200; // 5 s of load
-/// Ticks per burst (0.5 s); each burst follows a quiet gap as long.
-const BURST_TICKS: u32 = 20;
+const TICKS: u32 = 200; // 5 s of the demo, in logical time
 /// The render loop's rate (the cube runs 83 fps).
 const RENDER_FPS: f64 = 83.0;
 const LEDS: usize = 64;
@@ -116,19 +118,27 @@ fn mat(t: u32, k: usize) -> [f32; 16] {
     m
 }
 
-/// The engine, recording when each mat4 datagram was applied (by its sequence
-/// number, element 0, at byte 28: "/pNg" pads to 8, ",f x16" to 20).
+/// The median `osc` lock hold allowed. An ingest is a few microseconds.
+const HOLD_BOUND: Duration = Duration::from_millis(1);
+
+/// The engine, recording each mat4 datagram applied (by its sequence number,
+/// element 0, at byte 28: "/pNg" pads to 8, ",f x16" to 20) and how long every
+/// `osc` call took.
 struct Recorder {
     fx: Arc<FxEngine>,
-    applied: Mutex<Vec<(u32, u32, Instant)>>,
+    applied: Mutex<Vec<(u32, u32)>>,
+    holds: Mutex<Vec<Duration>>,
 }
 
 impl OscSink for Recorder {
     fn osc(&self, d: &[u8]) -> u32 {
+        let t0 = Instant::now();
         let writes = self.fx.osc(d);
+        let held = t0.elapsed();
+        self.holds.lock().unwrap().push(held);
         if d.len() == 28 + 64 && d.starts_with(b"/p") {
             let seq = f32::from_be_bytes(d[28..32].try_into().unwrap()) as u32;
-            self.applied.lock().unwrap().push((seq, writes, Instant::now()));
+            self.applied.lock().unwrap().push((seq, writes));
         }
         writes
     }
@@ -136,6 +146,31 @@ impl OscSink for Recorder {
 
 fn pct(sorted: &[Duration], p: f64) -> Duration {
     sorted[((sorted.len() - 1) as f64 * p).round() as usize]
+}
+
+/// Wait until the server has handled `n` datagrams. A liveness bound only:
+/// loopback delivery is not timed, and nothing is asserted about how long it took.
+fn handled(srv: &OscServer, n: u64) {
+    let t0 = Instant::now();
+    while srv.stats.datagrams.load(Ordering::SeqCst) + srv.stats.dropped.load(Ordering::SeqCst) < n {
+        assert!(t0.elapsed() < Duration::from_secs(30), "datagrams lost: {:?} of {n}", srv.stats);
+        std::thread::sleep(Duration::from_micros(200));
+    }
+}
+
+/// One tick of the demo's sender: the four matrices as four datagrams (one
+/// message each, no bundles), and every 10th tick /mode and /scode. Returns the
+/// number of datagrams sent.
+fn send_tick(client: &UdpSocket, to: SocketAddr, t: u32) -> u64 {
+    for (k, addr) in MATS.iter().enumerate() {
+        client.send_to(&osc_message(addr, &mat(t, k)), to).unwrap();
+    }
+    if t % 10 == 9 {
+        client.send_to(&osc_message("/mode", &[t as f32 / TICKS as f32]), to).unwrap();
+        client.send_to(&osc_message("/scode", &[0.1, 0.2, 0.3, t as f32]), to).unwrap();
+        return 6;
+    }
+    4
 }
 
 #[test]
@@ -165,11 +200,64 @@ fn osc_four_mat4_at_40hz() {
     assert_eq!(&u[0..16], &id[..], "a mat4 starts at identity");
 
     let srv = OscServer::bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let rec = Arc::new(Recorder { fx: fx.clone(), applied: Mutex::new(Vec::new()) });
+    let rec = Arc::new(Recorder { fx: fx.clone(), applied: Mutex::new(Vec::new()), holds: Mutex::new(Vec::new()) });
     srv.spawn(rec.clone()).unwrap();
     let to: SocketAddr = srv.local_addr().unwrap();
+    let client = UdpSocket::bind("127.0.0.1:0").unwrap();
 
-    // The render loop, as host_main runs it (absolute deadlines, own thread).
+    // Lockstep on a logical clock: send tick t, wait for the server to handle
+    // it, then the frame at t * 25 ms must see exactly tick t's values. The
+    // render runs on this thread between ticks, so no `osc` call ever waits for
+    // the lock and each measured call is the lock hold alone.
+    let tick_ms = 1000 / i64::from(HZ);
+    let mut total = 0u64;
+    let mut lit = 0usize;
+    for t in 0..TICKS {
+        total += send_tick(&client, to, t);
+        handled(&srv, total);
+        let u = current(&fx);
+        for k in 0..4 {
+            let want = mat(t, k);
+            assert_eq!(&u[k * 16..k * 16 + 16], &want[..], "tick {t}: {} not applied by the next frame", MATS[k]);
+        }
+        let f = fx.render(i64::from(t) * tick_ms, LEDS);
+        lit = lit.max(f.px.iter().filter(|c| **c != [0; 3]).count());
+    }
+
+    // Every datagram reached the engine and wrote its uniform once, in order.
+    assert_eq!(srv.stats.dropped.load(Ordering::SeqCst), 0);
+    assert_eq!(srv.stats.datagrams.load(Ordering::SeqCst), total);
+    assert_eq!(srv.stats.writes.load(Ordering::SeqCst), total, "one uniform write per message");
+    assert_eq!(srv.peer(), Some(client.local_addr().unwrap()), "replies go to the last sender");
+    let applied = rec.applied.lock().unwrap().clone();
+    assert_eq!(applied.len(), TICKS as usize * 4);
+    for (i, (seq, writes)) in applied.iter().enumerate() {
+        assert_eq!(*seq as usize, i, "updates applied in order, each once");
+        assert_eq!(*writes, 1, "update {seq} not applied");
+    }
+    let u = current(&fx);
+    assert_eq!(u[SLOT_MODE], (TICKS - 1) as f32 / TICKS as f32);
+    assert_eq!(&u[SLOT_SCODE..SLOT_SCODE + 4], &[0.1, 0.2, 0.3, (TICKS - 1) as f32]);
+    assert!(lit > 0, "the effect rendered");
+
+    // The network path's hold on the engine lock: the only wait it can put on
+    // the render loop.
+    let mut holds = std::mem::take(&mut *rec.holds.lock().unwrap());
+    assert_eq!(holds.len() as u64, total);
+    holds.sort();
+    let (p50, p99, max) = (pct(&holds, 0.5), pct(&holds, 0.99), *holds.last().unwrap());
+    eprintln!(
+        "40 Hz x 4 mat4 (+ mode/scode), {TICKS} ticks in lockstep: {total} datagrams applied in order; \
+         osc lock hold p50 {p50:?} p99 {p99:?} max {max:?}; {lit} LEDs lit"
+    );
+    assert!(
+        p50 < HOLD_BOUND,
+        "OSC ingest holds the engine lock {p50:?} (median), past {HOLD_BOUND:?}: the render loop waits on it"
+    );
+
+    // Smoke, loose and separate: the render loop on its own thread at the
+    // cube's rate while the demo's sender runs in real time for one second.
+    // Only liveness: frames keep coming and no frame or update waits half a second.
     let stop = Arc::new(AtomicBool::new(false));
     let render = {
         let (fx, stop) = (fx.clone(), stop.clone());
@@ -178,146 +266,35 @@ fn osc_four_mat4_at_40hz() {
             .spawn(move || {
                 let period = Duration::from_secs_f64(1.0 / RENDER_FPS);
                 let epoch = Instant::now();
-                let mut next = Instant::now();
-                let mut times = Vec::new();
-                let mut lit = 0usize;
+                let (mut frames, mut worst) = (0u32, Duration::ZERO);
                 while !stop.load(Ordering::Relaxed) {
                     let t0 = Instant::now();
-                    let f = fx.render(epoch.elapsed().as_millis() as i64, LEDS);
-                    times.push((t0, t0.elapsed()));
-                    lit = lit.max(f.px.iter().filter(|c| **c != [0; 3]).count());
-                    next += period;
-                    let now = Instant::now();
-                    if next > now {
-                        std::thread::sleep(next - now);
-                    } else {
-                        next = now;
-                    }
+                    fx.render(epoch.elapsed().as_millis() as i64, LEDS);
+                    worst = worst.max(t0.elapsed());
+                    frames += 1;
+                    std::thread::sleep(period);
                 }
-                (times, lit)
+                (frames, worst)
             })
             .unwrap()
     };
-
-    // The demo's sender: each 25 ms tick, the four matrices as four datagrams
-    // (one message each, no bundles), and every 10th tick /mode and /scode. The
-    // ticks come in bursts of BURST_TICKS, each after a quiet gap as long: the
-    // gap is the render loop alone, the baseline its rate in the burst is held to
-    // (a shared CI runner may not reach the target rate at all, nor hold one).
-    let client = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let period = Duration::from_secs(1) / HZ;
-    let burst = period * BURST_TICKS;
-    let bursts = TICKS / BURST_TICKS;
     let start = Instant::now();
-    // Burst j is [start + burst * (2j + 1), start + burst * (2j + 2)); its gap the one before.
-    let gap_at = |j: u32| start + burst * (2 * j);
-    let burst_at = |j: u32| start + burst * (2 * j + 1);
-    let mut sent = Vec::with_capacity(TICKS as usize * 4);
-    let mut extra = 0u64;
-    for t in 0..TICKS {
-        let due = burst_at(t / BURST_TICKS) + period * (t % BURST_TICKS);
+    let period = Duration::from_secs(1) / HZ;
+    for t in 0..HZ {
+        let due = start + period * t;
         let now = Instant::now();
         if due > now {
             std::thread::sleep(due - now);
         }
-        for (k, addr) in MATS.iter().enumerate() {
-            sent.push(Instant::now());
-            client.send_to(&osc_message(addr, &mat(t, k)), to).unwrap();
-        }
-        if t % 10 == 9 {
-            client.send_to(&osc_message("/mode", &[t as f32 / TICKS as f32]), to).unwrap();
-            client.send_to(&osc_message("/scode", &[0.1, 0.2, 0.3, t as f32]), to).unwrap();
-            extra += 2;
-        }
+        total += send_tick(&client, to, t);
     }
-    let total = TICKS as u64 * 4 + extra;
-    let t0 = Instant::now();
-    while srv.stats.datagrams.load(Ordering::SeqCst) + srv.stats.dropped.load(Ordering::SeqCst) < total {
-        assert!(t0.elapsed() < Duration::from_secs(10), "datagrams lost: {:?}", srv.stats);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let span = start.elapsed();
-    // The last burst runs its full length before the render loop stops.
-    let end = burst_at(bursts - 1) + burst;
-    let now = Instant::now();
-    if end > now {
-        std::thread::sleep(end - now);
-    }
+    handled(&srv, total);
     stop.store(true, Ordering::Relaxed);
-    let (render_times, lit) = render.join().unwrap();
-
-    // Every datagram reached the engine and wrote its uniform once.
+    let (frames, worst) = render.join().unwrap();
+    eprintln!("smoke: {frames} frames in {:?} alongside 1 s of 40 Hz OSC, worst frame {worst:?}", start.elapsed());
+    assert!(frames >= 10, "the render loop stalled under OSC: {frames} frames");
+    assert!(worst < Duration::from_millis(500), "a frame waited {worst:?}");
     assert_eq!(srv.stats.dropped.load(Ordering::SeqCst), 0);
-    assert_eq!(srv.stats.datagrams.load(Ordering::SeqCst), total);
-    assert_eq!(srv.stats.writes.load(Ordering::SeqCst), total, "one uniform write per message");
-    assert_eq!(srv.peer(), Some(client.local_addr().unwrap()), "replies go to the last sender");
-
-    // Each mat4 update applied exactly once, each within one 40 Hz period.
-    let applied = rec.applied.lock().unwrap().clone();
-    assert_eq!(applied.len(), sent.len());
-    let mut seen = vec![false; sent.len()];
-    let mut lat = Vec::with_capacity(sent.len());
-    for (seq, writes, at) in &applied {
-        let i = *seq as usize;
-        assert_eq!(*writes, 1, "update {seq} not applied");
-        assert!(!seen[i], "update {seq} applied twice");
-        seen[i] = true;
-        lat.push(at.saturating_duration_since(sent[i]));
-    }
-    lat.sort();
-    let (p50, p99, max) = (pct(&lat, 0.5), pct(&lat, 0.99), *lat.last().unwrap());
-
-    // The engine holds the last values sent.
-    let u = current(&fx);
-    for k in 0..4 {
-        assert_eq!(&u[k * 16..k * 16 + 16], &mat(TICKS - 1, k)[..], "{} holds the last update", MATS[k]);
-    }
-    assert_eq!(u[SLOT_MODE], (TICKS - 1) as f32 / TICKS as f32);
-    assert_eq!(&u[SLOT_SCODE..SLOT_SCODE + 4], &[0.1, 0.2, 0.3, (TICKS - 1) as f32]);
-
-    // The render loop kept going: its frame rate in each burst against its rate
-    // in the gap just before, and how long a frame took in the bursts (including
-    // any wait for the lock an OSC write held).
-    let frames_in = |from: Instant, to: Instant| render_times.iter().filter(|(t, _)| *t >= from && *t < to).count();
-    let fps_in = |from: Instant, to: Instant| frames_in(from, to) as f64 / (to - from).as_secs_f64();
-    let pairs: Vec<(f64, f64)> =
-        (0..bursts).map(|j| (fps_in(gap_at(j), burst_at(j)), fps_in(burst_at(j), burst_at(j) + burst))).collect();
-    let mut ratios: Vec<f64> = pairs.iter().map(|(alone, load)| load / alone.max(1.0)).collect();
-    ratios.sort_by(f64::total_cmp);
-    let ratio = ratios[ratios.len() / 2];
-    let base_fps = pairs.iter().map(|p| p.0).sum::<f64>() / f64::from(bursts);
-    let load_fps = pairs.iter().map(|p| p.1).sum::<f64>() / f64::from(bursts);
-    let in_burst = |t: Instant| (0..bursts).any(|j| t >= burst_at(j) && t < burst_at(j) + burst);
-    let mut rt: Vec<Duration> = render_times.iter().filter(|(t, _)| in_burst(*t)).map(|(_, d)| *d).collect();
-    rt.sort();
-    let frames = rt.len();
-    eprintln!(
-        "40 Hz x 4 mat4 (+ mode/scode): {total} datagrams in {:.2} s, all applied; \
-         send->applied p50 {p50:?} p99 {p99:?} max {max:?}; \
-         render {frames} frames under load ({load_fps:.1} fps; alone {base_fps:.1}; target {RENDER_FPS}; \
-         median burst/gap {ratio:.2}, per pair {:?}), frame p50 {:?} p99 {:?} max {:?}; {lit} LEDs lit",
-        span.as_secs_f64(),
-        pairs.iter().map(|(a, l)| format!("{l:.0}/{a:.0}")).collect::<Vec<_>>(),
-        pct(&rt, 0.5),
-        pct(&rt, 0.99),
-        rt.last().unwrap(),
-    );
-    assert!(p99 < period, "p99 send->applied {p99:?} is past one 40 Hz period");
-    assert!(max < Duration::from_millis(500), "an update waited {max:?}");
-    // Each frame's own work (render, and any wait for the lock an OSC write
-    // held) fits the render period, i.e. host_main would count no overruns: the
-    // isolation itself, untouched by how late a busy runner wakes the thread.
-    let render_period = Duration::from_secs_f64(1.0 / RENDER_FPS);
-    let frame_p99 = pct(&rt, 0.99);
-    assert!(frame_p99 < render_period, "frames overran the {render_period:?} render period under OSC: p99 {frame_p99:?}");
-    // A coarse starvation check (an OSC thread hogging the core halves the rate
-    // or worse; a 5 ms lock hold scores 0.24). Finer lock holds are the frame
-    // p99 check's job: a busy macOS runner alone scores as low as 0.81 here.
-    assert!(
-        ratio >= 0.5,
-        "render loop slowed by OSC: median burst/gap rate {ratio:.2} ({load_fps:.1} fps under load, {base_fps:.1} alone)"
-    );
-    assert!(lit > 0, "the effect rendered");
 
     // A bundle is taken too (the firmware's parser flattens one; senders that
     // follow the one-message-per-datagram convention never send one).

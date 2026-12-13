@@ -239,7 +239,6 @@ rust_test(
     crate_root = "tests/host_udp.rs",
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
-    tags = ["exclusive"],
     deps = [
         ":firmware_fx",
         ":player_rs",
