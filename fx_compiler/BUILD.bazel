@@ -16,8 +16,10 @@ package(default_visibility = ["//visibility:public"])
 rust_library(
     name = "fx_compiler",
     srcs = [
+        "src/groups.rs",
         "src/lang.rs",
         "src/lib.rs",
+        "src/link.rs",
         "src/lint.rs",
         "src/memo.rs",
         "src/opt.rs",
@@ -275,6 +277,25 @@ rust_test(
     name = "halloween_presets_test",
     srcs = ["tests/halloween_presets.rs"],
     compile_data = ["//web:src/halloween/presets.ts"],
+    edition = "2021",
+    deps = [
+        ":fx_compiler",
+        "//firmware/fx_vm",
+    ],
+)
+
+# LED groups (docs/design/led-groups.md): the group built-ins, format-6 imports,
+# diagnostics, memo, the reference semantics, the module generator (against the
+# real fx_vm Module), the module golden, and corpus bytecode unchanged.
+rust_test(
+    name = "groups_test",
+    srcs = ["tests/groups.rs"],
+    compile_data = [
+        "tests/testdata/corpus_fxb_hashes.txt",
+        "tests/testdata/groups_core.fx",
+        "tests/testdata/groups_core.golden",
+    ],
+    data = ["//pi/hitl/harness:fx_benchmarks"],
     edition = "2021",
     deps = [
         ":fx_compiler",
