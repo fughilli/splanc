@@ -45,9 +45,10 @@ use ledmapper_player::{upload_malformed, upload_too_large, Player};
 use ledmapper_view::ledmapper::v1 as pv;
 use pv::client_message::Msg as CArm;
 use ledmapper_store::{
-    decode_submit_map_streamed, decode_submit_topology_streamed, dump, envelope_arm,
+    decode_submit_map_streamed, decode_submit_topology_streamed, dump, envelope_arm, groups,
     parse_upload_chunk, BlockReader, StoreError, StoredAssociation, StoredTopoGeom,
-    Str64, ARM_GET_STORED_MAP, ARM_SUBMIT_MAP, ARM_SUBMIT_TOPOLOGY,
+    Str64, ARM_GET_STORED_MAP, ARM_SUBMIT_GROUPS, ARM_SUBMIT_MAP, ARM_SUBMIT_MODULE,
+    ARM_SUBMIT_TOPOLOGY,
 };
 use micropb::PbRead;
 
@@ -115,6 +116,14 @@ static mut MAP_META: Option<(Str64, u32)> = None;
 /// The resident topology geometry (branch points + segments); the per-LED
 /// associations are folded into FX_LED_TOPO, not kept here. Borrows ARENA.
 static mut GEOM: Option<StoredTopoGeom<'static>> = None;
+/// The stored LED groups (docs/design/led-groups.md §2.6). Never resident: the
+/// submit_groups frame is persisted verbatim (main.cpp kGroupsPath) and the
+/// `LedGroups` body is read back out of it on demand (lm_groups_read) for
+/// get_stored_map. HAS_GROUPS: groups are stored; GROUPS_HASH: FNV-1a 32 of the
+/// body; GROUPS_BODY: the body's (offset, length) inside the frame (= the file).
+static mut HAS_GROUPS: bool = false;
+static mut GROUPS_HASH: u32 = 0;
+static mut GROUPS_BODY: (u32, u32) = (0, 0);
 // BssOption, not Option, for this and the other big Option statics/deck fields: its
 // empty state is all-zero bytes, so they live in .bss instead of .data (which the image
 // would also carry in flash; see //firmware/bss).
@@ -1471,6 +1480,7 @@ pub extern "C" fn lm_player_init(default_led_count: u32) {
         }
         *addr_of_mut!(MAP_META) = None;
         *addr_of_mut!(GEOM) = None;
+        groups_forget();
         FX_TOPO_READY = false;
         FX_UV_READY = false;
         FX_ROOM_READY = false;
@@ -2050,6 +2060,10 @@ pub unsafe extern "C" fn lm_player_handle(
     let reply = match envelope_arm(frame) {
         Some(ARM_SUBMIT_MAP) => handle_map_upload(frame, frame.len()),
         Some(ARM_SUBMIT_TOPOLOGY) => handle_topology_upload(frame, |r: &mut &[u8]| *r = frame, frame.len()),
+        // LED groups: checked in place (never decoded into a struct), persisted by main.cpp.
+        Some(ARM_SUBMIT_GROUPS) => handle_submit_groups(frame),
+        // Group modules need the linker (feature "fx_link", led-groups PR-3).
+        Some(ARM_SUBMIT_MODULE) => dump_error("unsupported", "this firmware can't link group modules"),
         // Dump the stored map+topology (it lives in the arena, not the session
         // core) back out to the phone, one MappingBundle byte-window per call.
         // Encoded ZERO-COPY straight into `out` (never a fat by-value
@@ -3036,6 +3050,8 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
     total: usize,
 ) -> pb::ServerMessage {
     *addr_of_mut!(MAP_META) = None;
+    // A new map drops the groups (D-704): they name LED ids of the old one.
+    groups_forget();
     reset_topo_cache();
     FX_UV_READY = false; // positions changed → uv bounds stale
     FX_ROOM_READY = false; // ...and so are the room-frame positions
@@ -3109,6 +3125,121 @@ unsafe fn handle_topology_upload<R: PbRead<Error = Infallible>>(
             arena_mut().reset();
             upload_error(e)
         }
+    }
+}
+
+// -- LED groups (docs/design/led-groups.md §2.6) ------------------------------
+
+/// The C++ hook that reads the stored groups file (main.cpp kGroupsPath): `cap`
+/// bytes from byte `file_off` of it into `out`. Returns the bytes read (< 0 on an
+/// error). The host builds keep the file in RAM instead (`host_store`).
+#[cfg(not(feature = "host_store"))]
+extern "C" {
+    fn lm_groups_read(file_off: u32, out: *mut u8, cap: usize) -> i32;
+}
+
+/// The host builds' groups "file": the last accepted submit_groups frame.
+#[cfg(feature = "host_store")]
+const HOST_GROUPS_CAP: usize = groups::MAX_ENCODED + 32;
+#[cfg(feature = "host_store")]
+static mut HOST_GROUPS: [u8; HOST_GROUPS_CAP] = [0; HOST_GROUPS_CAP];
+#[cfg(feature = "host_store")]
+static mut HOST_GROUPS_LEN: usize = 0;
+
+#[cfg(feature = "host_store")]
+unsafe fn lm_groups_read(file_off: u32, out: *mut u8, cap: usize) -> i32 {
+    let file = &(*addr_of!(HOST_GROUPS))[..HOST_GROUPS_LEN];
+    let off = (file_off as usize).min(file.len());
+    let n = (file.len() - off).min(cap);
+    core::ptr::copy_nonoverlapping(file.as_ptr().add(off), out, n);
+    n as i32
+}
+
+/// Drop the stored groups (a new map, a clear, or a failed persist).
+unsafe fn groups_forget() {
+    HAS_GROUPS = false;
+    GROUPS_HASH = 0;
+    GROUPS_BODY = (0, 0);
+    #[cfg(feature = "host_store")]
+    {
+        HOST_GROUPS_LEN = 0;
+    }
+}
+
+/// Whether groups are stored (main.cpp: after a submit_groups that answered
+/// result_ready, false means it was a clear, so the file goes).
+///
+/// # Safety
+/// Loop task only, after `lm_player_handle`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_groups_stored() -> bool {
+    HAS_GROUPS
+}
+
+/// main.cpp could not persist the groups it was just sent: forget them, so
+/// get_stored_map never echoes a file that is not there.
+///
+/// # Safety
+/// Loop task only.
+#[no_mangle]
+pub unsafe extern "C" fn lm_groups_forget() {
+    groups_forget();
+}
+
+/// The stored groups' hash (0 = none): what get_stored_map reports as groups_hash.
+///
+/// # Safety
+/// Loop task only.
+#[no_mangle]
+pub unsafe extern "C" fn lm_groups_hash() -> u32 {
+    if HAS_GROUPS {
+        GROUPS_HASH
+    } else {
+        0
+    }
+}
+
+/// submit_groups (feature "led_groups"): check the `LedGroups` body in place
+/// against the stored map ([`groups::check_groups`]) and remember where it sits in
+/// the frame; main.cpp persists the frame verbatim (it is the file the body is read
+/// back from) and deletes the stored group modules. `clear` drops the groups. Reply
+/// result_ready{map_id}, or error no_map / map_mismatch / bad_groups /
+/// groups_too_large (the stored groups are kept on an error).
+unsafe fn handle_submit_groups(frame: &[u8]) -> pb::ServerMessage {
+    let v = match groups::parse_submit_groups(frame) {
+        Ok(Some(v)) => v,
+        _ => return dump_error("bad_groups", "malformed submit_groups"),
+    };
+    let map = (*addr_of!(MAP_META)).as_ref().map(|(id, c)| (id.clone(), *c));
+    let mut r = pb::ResultReady::default();
+    if v.clear {
+        groups_forget();
+        if let Some((id, _)) = map {
+            let _ = r.r#map_id.push_str(id.as_str());
+        }
+        return pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::ResultReady(r)) };
+    }
+    let Some((map_id, led_count)) = map else {
+        return dump_error("no_map", "store a map before its groups");
+    };
+    let body = &frame[v.body_off..v.body_off + v.body_len];
+    match groups::check_groups(body, led_count, map_id.as_str()) {
+        Ok(info) => {
+            #[cfg(feature = "host_store")]
+            {
+                if frame.len() > HOST_GROUPS_CAP {
+                    return dump_error("groups_too_large", "the groups are over 4096 bytes");
+                }
+                (*addr_of_mut!(HOST_GROUPS))[..frame.len()].copy_from_slice(frame);
+                HOST_GROUPS_LEN = frame.len();
+            }
+            HAS_GROUPS = true;
+            GROUPS_HASH = info.hash;
+            GROUPS_BODY = (v.body_off as u32, v.body_len as u32);
+            let _ = r.r#map_id.push_str(map_id.as_str());
+            pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::ResultReady(r)) }
+        }
+        Err(e) => dump_error(e.code(), e.message()),
     }
 }
 
@@ -3194,7 +3325,15 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         segments: g.segments,
         assoc_each: &assoc_each,
     });
-    let total = dump::bundle_len_src(&msrc, tsrc.as_ref());
+    // The LED groups: read out of the stored frame (flash) only for the part of
+    // the window they cover.
+    let (g_off, g_len) = GROUPS_BODY;
+    let groups_read = |off: usize, buf: &mut [u8]| -> usize {
+        let n = lm_groups_read(g_off + off as u32, buf.as_mut_ptr(), buf.len());
+        n.max(0) as usize
+    };
+    let gsrc = HAS_GROUPS.then(|| dump::GroupsSrc { len: g_len as usize, read: &groups_read });
+    let total = dump::bundle_len_src(&msrc, tsrc.as_ref(), gsrc.as_ref());
     // Bound the chunk by the reply field capacity (StoredMapChunk.data).
     let cap = max_len.min(1024);
     let mut chunk = [0u8; 1024];
@@ -3202,6 +3341,7 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         dump::encode_bundle_window_src(
             &msrc,
             tsrc.as_ref(),
+            gsrc.as_ref(),
             offset,
             &mut chunk[..cap],
         )
@@ -3209,9 +3349,11 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         0
     };
     let has_topo = geom.is_some();
+    let groups_hash = if HAS_GROUPS { GROUPS_HASH } else { 0 };
 
     // ServerMessage{ stored_map_chunk=15 { total_len=1, offset=2, data=3,
-    // has_topology=4 } }. Proto3 implicit presence: omit fields at default.
+    // has_topology=4, has_groups=5, groups_hash=6 (fixed32) } }. Proto3 implicit
+    // presence: omit fields at default.
     let mut inner_len = 0usize;
     if total > 0 {
         inner_len += 1 + varint_len(total as u64);
@@ -3224,6 +3366,12 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
     }
     if has_topo {
         inner_len += 2;
+    }
+    if HAS_GROUPS {
+        inner_len += 2;
+    }
+    if groups_hash != 0 {
+        inner_len += 5;
     }
     let need = 1 + varint_len(inner_len as u64) + inner_len;
     if need > out_cap {
@@ -3256,6 +3404,18 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         p += 1;
         ob[p] = 1;
         p += 1;
+    }
+    if HAS_GROUPS {
+        ob[p] = 5 << 3;
+        p += 1;
+        ob[p] = 1;
+        p += 1;
+    }
+    if groups_hash != 0 {
+        ob[p] = (6 << 3) | 5;
+        p += 1;
+        ob[p..p + 4].copy_from_slice(&groups_hash.to_le_bytes());
+        p += 4;
     }
     p as i32
 }
@@ -3543,6 +3703,10 @@ macro_rules! features {
         // set_uniforms{effect_id}: values for that effect only; a scheduled one due with
         // a staged load (a mesh share's timed switch) lands right after it.
         "fx_values_for",
+        // LED groups (docs/design/led-groups.md): submit_groups stores a fixture's
+        // groups next to its map; get_stored_map echoes them (MappingBundle.groups,
+        // StoredMapChunk.has_groups / groups_hash).
+        "led_groups",
         $($extra),*
     ] };
 }
@@ -3606,6 +3770,8 @@ pub const FEATURES: &[&str] = &[
     "apply_at",
     "hue_stagger_pilot",
     "stride_rolling",
+    // LED groups: kept in RAM here (host_store), echoed in get_stored_map.
+    "led_groups",
 ];
 
 /// Read a base-128 varint at `buf[*o..]`, advancing `*o`. None on truncation.
