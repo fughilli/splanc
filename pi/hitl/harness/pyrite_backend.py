@@ -4,7 +4,7 @@ The on-hardware tests run unchanged: they still call res.scp_to / res.ssh("hitl-
 res.forward / res.wifi, and this class answers those calls from the simulator instead of a Raspberry Pi.
 See pi/hitl/sim/README.md for what is served and what raises NotImplementedError.
 
-Env: PYRITE_SIM (sim binary), PYRITE_SF (sim-fixtures checkout: peers; the C6 ROM is built into sim), PYRITE_WS2812 (override the decoder peer path), HITL_PYRITE_ESPTOOL (esptool command),
+Env: PYRITE_SIM (sim binary), PYRITE_PEERS (a github.com/simantic-dev/examples checkout: the BLE central + WS2812 peers; the C6 ROM is built into sim), PYRITE_WS2812 (override the decoder peer path), HITL_PYRITE_ESPTOOL (esptool command),
 HITL_PYRITE_IMAGE (boot this merged flash image at acquire, for --skip-flash runs), HITL_PYRITE_LOGDIR (dump the last boot's full serial there).
 Rig-side `python3 <script>` commands run locally against the bleak shim (sim/shims/python/bleak) over the sim's host-driven BLE central.
 """
@@ -237,12 +237,12 @@ class PyriteReservation(Reservation):
             shutil.copy(state, boot)
         elif os.path.exists(state):
             os.remove(state)
-        sf = os.environ.get("PYRITE_SF") or ""
+        sf = os.environ.get("PYRITE_PEERS") or ""
         central = os.path.join(sf, "peers/ble/host_central.py")
         ws2812 = os.environ.get("PYRITE_WS2812") or os.path.join(sf, "peers/led/ws2812.py")
         for p in (central, ws2812):
             if not os.path.isfile(p):
-                raise ReserveError(f"PYRITE_SF={sf!r} is not a sim-fixtures checkout with {p}")
+                raise ReserveError(f"PYRITE_PEERS={sf!r} is not a simantic-dev/examples checkout with {p}")
         phone = self._render("phone.py", port=self._ble_port, central=central)
         board = self._render("dev.board", phone=phone, ws2812=ws2812)
         scenario = self._render(

@@ -1,5 +1,5 @@
 """bleak on pyrite: the subset of bleak's API the rig-side scripts use (hitl_improv, hitl_ble_player, ble_name_watch,
-ble_identify), served by the simulated C6 over sim-fixtures' peers/ble/host_central.py (HOST_CENTRAL_PORT).
+ble_identify), served by the simulated C6 over simantic-dev/examples' peers/ble/host_central.py (HOST_CENTRAL_PORT).
 
 The backend runs those scripts locally with this directory on PYTHONPATH. One TCP client at a time reaches the peer; the scripts
 already hold the rig's adapter lock (HITL_BLE_ADAPTER_LOCK) while they scan or connect, which serialises them.
@@ -22,7 +22,7 @@ def _central():
     """One HostCentral socket per process: the peer takes the newest connection."""
     global _CENTRAL
     if _CENTRAL is None:
-        path = os.path.join(os.environ["PYRITE_SF"], "peers/ble/host_central_client.py")
+        path = os.path.join(os.environ["PYRITE_PEERS"], "peers/ble/host_central_client.py")
         spec = importlib.util.spec_from_file_location("host_central_client", path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)

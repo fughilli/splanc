@@ -10,7 +10,7 @@ ESP32-C6. The on-hardware tests are not edited: `hitl_client.Reservation` become
 | `scp_to` | copy into the temp dir (`/tmp/x` on the rig is `<temp dir>/x` here) |
 | `hitl-flash <bundle> [--monitor ...]` | `esptool merge_bin` of the bundle's `flash.json` into a 4 MB image, then a **sim restart** with it (`--erase-fs`: a fresh flash; without it the images are written over the flash the sim left, like an esptool update) |
 | `hitl-monitor [--reset] --seconds N` | `--reset` restarts the sim **from the flash the previous run left** (the sim dumps it at SIGTERM), so stored Wi-Fi credentials, the device cert and the filesystem survive like a chip reset; returns the USB-Serial-JTAG text of N sim seconds |
-| `python3 <shipped script>` (`hitl_improv.py provision`, `hitl_ble_player.py exchange`, `ble_name_watch.py`, `ble_identify.py`) | run locally; their `bleak` is `shims/python/bleak`, a bleak-compatible subset over sim-fixtures' host-driven BLE central (`peers/ble/host_central.py`). Improv with any credentials works, so the wrong-password and fresh-join gates run |
+| `python3 <shipped script>` (`hitl_improv.py provision`, `hitl_ble_player.py exchange`, `ble_name_watch.py`, `ble_identify.py`) | run locally; their `bleak` is `shims/python/bleak`, a bleak-compatible subset over the host-driven BLE central in simantic-dev/examples (`peers/ble/host_central.py`). Improv with any credentials works, so the wrong-password and fresh-join gates run |
 | `python3 -c <probe>` to the DUT's LAN address (`stable_identity`) | run locally with `shims/python/sitecustomize.py` mapping `<dut ip>:443/80/81` to the gateway forwards and `:5353/udp` to the gateway's mDNS responder (`mdns:`) |
 | `printf ... > /dev/ttyACM0`, `timeout N cat /dev/ttyACM0` (wired `PROV`, console commands) | the scenario's `uart` bridge on `splanc.usj` (RX), and the USB-Serial-JTAG capture (TX) |
 | `forward(ip, port)` | the in-engine WPA2 AP's gateway forwards device 443/80/81 to localhost |
@@ -23,8 +23,8 @@ ESP32-C6. The on-hardware tests are not edited: `hitl_client.Reservation` become
 
 1. pyrite `sim` 0.11.6 or later (Simantic sends the download link and licence); `PYRITE_SIM=<path to sim>`. The ESP32-C6 mask ROM
    is built into `sim`.
-2. A sim-fixtures checkout for three Python peers (`peers/ble/host_central.py`, `peers/ble/host_central_client.py`,
-   `peers/led/ws2812.py`): `PYRITE_SF=<path>` (Simantic grants read access; `PYRITE_WS2812` overrides the decoder path).
+2. `git clone https://github.com/simantic-dev/examples` for three Python peers (`peers/ble/host_central.py`,
+   `peers/ble/host_central_client.py`, `peers/led/ws2812.py`): `PYRITE_PEERS=<path>` (`PYRITE_WS2812` overrides the decoder path).
 3. esptool (`HITL_PYRITE_ESPTOOL`, default `~/.espressif/python_env/idf6.1_py3.15_env/bin/python -m esptool`).
 4. Python deps: `pip install protobuf grpcio-tools websockets fastapi pydantic numpy scipy`, generate `ledmapper_pb2`
    (`python -m grpc_tools.protoc -Ishared/protocol/proto --python_out=<gen> shared/protocol/proto/ledmapper.proto`),
@@ -35,7 +35,7 @@ ESP32-C6. The on-hardware tests are not edited: `hitl_client.Reservation` become
 
 ```sh
 R=$PWD
-export HITL_BACKEND=pyrite PYRITE_SIM=... PYRITE_SF=...
+export HITL_BACKEND=pyrite PYRITE_SIM=... PYRITE_PEERS=...
 export PYTHONPATH=$R/pi/hitl/harness:$R/pi/server:$GEN:$RULES_REQUIREMENTS/python:$R/pi/hitl/sim/shims:$R/shared/protocol/python:$R/firmware/pattern/python:$R/pi/reconstruction
 # the sim is slower than real time on a loaded host; loosen the harness's own knobs
 export HITL_PYRITE_TIME_SCALE=10 HITL_WS_OPEN_TIMEOUT=240 HITL_WS_RPC_TIMEOUT=240 HITL_WS_CONNECT_SETTLE=900
