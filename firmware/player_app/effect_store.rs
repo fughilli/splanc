@@ -219,8 +219,18 @@ pub unsafe extern "C" fn lm_fxs_last_was_store() -> bool {
 }
 
 /// "fxs.<n>".
-fn file(n: usize) -> ([u8; 5], usize) {
-    ([b'f', b'x', b's', b'.', b'0' + n as u8], 5)
+/// Record `n`'s file name, `fxs.<n>` in decimal (main.cpp opens the same names: the
+/// read-ahead, the loop's record read).
+fn file(n: usize) -> ([u8; 6], usize) {
+    let mut f = [b'f', b'x', b's', b'.', b'0', b'0'];
+    if n < 10 {
+        f[4] = b'0' + n as u8;
+        (f, 5)
+    } else {
+        f[4] = b'0' + (n / 10) as u8;
+        f[5] = b'0' + (n % 10) as u8;
+        (f, 6)
+    }
 }
 
 fn have_store() -> bool {

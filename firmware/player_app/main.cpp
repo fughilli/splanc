@@ -6313,7 +6313,7 @@ static void fs_deferred_flush() {
 }
 
 // Read-ahead for the keypoint and effect-store handlers (PR-41): they look through their
-// files (a keypoint save opens all 16 slots of its effect; a store listing reads 8 record
+// files (a keypoint save opens all 16 slots of its effect; a store listing reads 16 record
 // headers) from inside lm_player_handle, i.e. with the player mutex held, and the render
 // task waited out those littlefs reads (30-70 ms on hitl-rig-1). The files a message can
 // read are known before the lock (the effect's key needs the lock only for a moment, no

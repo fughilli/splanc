@@ -625,12 +625,18 @@ pub unsafe extern "C" fn lm_loop_load(
         Some(CArm::SubmitEffect(s)) => Some(s),
         _ => None,
     });
+    // The load is onto the hidden deck: nothing that shows changes before the boundary, so
+    // the autoscaler keeps its rung (a load restarts its search at DEFAULT_FPS, which is off
+    // the mesh's frame grid: the entry's last seconds ran at ~30 fps and the boundary
+    // applied on plain time, a frame apart between members). It still sees the deck's cost.
+    let gen = super::FPS_GEN;
     let ok = loaded.is_some_and(|s| {
         matches!(
             submit_effect_view(&s, st.deck as usize, true).r#msg,
             Some(ledmapper_pb::ledmapper_::v1_::ServerMessage_::Msg::ResultReady(_))
         )
     });
+    super::FPS_GEN = gen;
     if !ok {
         STAGE = None;
         skip(st.entry, sched_ffi::SKIP_NO_EFFECT);
