@@ -54,7 +54,14 @@ def run_calibration(seed=0, scale_mode="auto", max_touches=10, sim_kw=None, trut
         last_pose = target
         touches.append(calib.Touch(row, held, t))
         prev = res
-        res = calib.fit(ledmap, rubs, touches, prev=prev.params, scale_mode=scale_mode)
+        res = calib.fit(
+            ledmap,
+            rubs,
+            touches,
+            prev=prev.params,
+            scale_mode=scale_mode,
+            multistart=calib.want_multistart(prev, len(touches)),
+        )
         ok, info = calib.converged(ledmap, prev, res, len(touches), scale_mode)
         history.append(info)
         log(
