@@ -209,6 +209,15 @@ pub extern "C" fn lm_fxs_header_cap() -> u32 {
     HEADER_CAP as u32
 }
 
+/// The mesh code a member answers for an error reply ("mesh_store", ledmapper.proto
+/// MeshSend): 0xb021 store_full, 0xb022 store_no_space, 0xb023 no_store; else 1.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fxs_mesh_code(reply: *const u8, len: u32) -> u32 {
+    let r = core::slice::from_raw_parts(reply, len as usize);
+    let has = |c: &[u8]| r.windows(c.len() + 2).any(|w| w[0] == 0x0a && w[1] as usize == c.len() && &w[2..] == c);
+    [(&b"store_full"[..], 0xb021), (b"store_no_space", 0xb022), (b"no_store", 0xb023)].iter().find(|c| has(c.0)).map_or(1, |c| c.1)
+}
+
 /// Whether the submit_effect just handled stored the effect (nothing to persist).
 ///
 /// # Safety

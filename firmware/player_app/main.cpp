@@ -2726,9 +2726,10 @@ extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint
   }
   if (n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmErrorReply) {
     // A refused group module says why (0xb020 stale / 0xb021 bad / 0xb022 too large): the
-    // host tells "reconnect to refresh its groups" from a broken module.
+    // host tells "reconnect to refresh its groups" from a broken module. A store share's
+    // refusal ("mesh_store") gives its own code, for the app's per-member result.
     const uint32_t gm = lm_envelope_arm(in, len) == kArmSubmitModule ? lm_gm_last_code() : 0;
-    *code = gm != 0 ? gm : 1;
+    *code = gm != 0 ? gm : lm_fxs_mesh_code(tx, (uint32_t)n);
     return 1;
   }
   return 0;

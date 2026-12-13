@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::effect_store::{
+    lm_fxs_mesh_code,
     encode_prefix, lm_fxs_find, lm_fxs_last_was_store, lm_fxs_load, lm_fxs_set_store, parse_header, summarize,
     MAX_STORED, SUMMARY_CAP,
 };
@@ -271,6 +272,18 @@ fn store_list_load_delete() {
     names.sort_by_key(|k| k[4..].parse::<usize>().unwrap_or(usize::MAX));
     assert_eq!(names, (0..MAX_STORED).map(|n| format!("fxs.{n}")).collect::<Vec<_>>());
     assert_eq!(err_code(store("one-too-many", "", GREEN)), "store_full");
+    // ... which a mesh member answers with its code ("mesh_store").
+    let raw = |id: &str| {
+        let mut out = vec![0u8; 4096];
+        let f = store_frame(id, "", &compile(GREEN));
+        let n = unsafe { lm_player_handle(f.as_ptr(), f.len(), 0, 0, out.as_mut_ptr(), out.len()) };
+        out.truncate(n.max(0) as usize);
+        out
+    };
+    let full = raw("one-too-many");
+    assert_eq!(unsafe { lm_fxs_mesh_code(full.as_ptr(), full.len() as u32) }, 0xb021);
+    let other = encode(CMsg::GetLoops(pb::GetLoops::default()));
+    assert_eq!(unsafe { lm_fxs_mesh_code(other.as_ptr(), other.len() as u32) }, 1);
     // Replacing still works when full.
     assert!(matches!(store("fx1", "renamed", GREEN), Some(SMsg::ResultReady(_))));
 

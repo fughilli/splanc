@@ -338,7 +338,8 @@ pub struct Share {
     pub at: Option<u32>,
     pub timeout_us: i64,
     pub started_us: i64,
-    /// The gateway switches too (false: `skip_gateway`, the app loaded it here already).
+    /// The gateway switches too (false: `skip_gateway`, the app loaded it here already, or a
+    /// store share, which the gateway stored when it started it).
     pub local: bool,
 }
 
@@ -495,7 +496,11 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             dq_push(m, ptr as *const u8, len);
             continue;
         }
-        if client_arm(bytes).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) {
+        if is_store(bytes) {
+            // "mesh_store": written to this member's effect store by the dispatch (on this
+            // task, below render); nothing changes on a deck. A full store answers its code.
+            dq_push(m, ptr as *const u8, len);
+        } else if client_arm(bytes).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) {
             if catch_up && fxpb {
                 skipped += 1;
                 continue;
@@ -787,7 +792,9 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
     let (hash, len) = (m.blobs.s[i].hash, m.blobs.s[i].len);
     let held = m.bs.held.map(|h| (h.hash, h.targets));
-    match plan(held, &hash, s.targets(), s.hold, s.apply_at) {
+    // A store share is never cued or timed: every target stores it once it has it.
+    let store = is_store(s.inner);
+    match if store { Plan::Distribute(None) } else { plan(held, &hash, s.targets(), s.hold, s.apply_at) } {
         Plan::ApplyHeld(at) => {
             cue_apply(m, conn, op, i, s, at, now_us)?;
             return Ok(n);
@@ -798,7 +805,7 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
         }
         Plan::Distribute(_) => {
             // A new share replaces a cue of another blob.
-            if held.is_some_and(|(h, _)| h != hash) {
+            if !store && held.is_some_and(|(h, _)| h != hash) {
                 drop_held(m);
             }
         }
@@ -817,9 +824,9 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     }
     m.bs.held = None;
     let lead_ms = if s.lead_ms > 0 { s.lead_ms } else { DEFAULT_LEAD_MS };
-    m.bs.share = Some(Share { op, hash, len, lead_ms, at: s.apply_at, timeout_us: 3_000_000, started_us: now_us, local: !s.skip_gateway });
+    m.bs.share = Some(Share { op, hash, len, lead_ms, at: s.apply_at, timeout_us: 3_000_000, started_us: now_us, local: !s.skip_gateway && !store });
     let heap = unsafe { esp_get_free_heap_size() };
-    m.log(format_args!("[mesh] gw share op={op:x} len={len} heap={heap}"));
+    m.log(format_args!("[mesh] gw share op={op:x} len={len} store={} heap={heap}", store as u8));
     Ok(n)
 }
 
@@ -984,9 +991,9 @@ fn cue_apply(m: &mut Mesh, conn: usize, op: u32, i: usize, s: &crate::mesh_gw::S
     Ok(())
 }
 
-/// `submit_effect`'s `effect_id` (field 1), if any.
-fn effect_id(frame: &[u8]) -> &[u8] {
-    let Some((_, body)) = client_arm(frame) else { return &[] };
+/// `submit_effect`'s top-level field `f`: a LEN field's bytes, or a varint's value.
+fn submit_field(frame: &[u8], f: u64) -> Option<(u64, &[u8])> {
+    let (_, body) = client_arm(frame)?;
     let b = &frame[body];
     let mut o = 0usize;
     let var = |b: &[u8], o: &mut usize| -> Option<u64> {
@@ -1002,23 +1009,37 @@ fn effect_id(frame: &[u8]) -> &[u8] {
         None
     };
     while o < b.len() {
-        let Some(key) = var(b, &mut o) else { break };
+        let key = var(b, &mut o)?;
         let len = match key & 7 {
             0 => {
-                var(b, &mut o);
+                let v = var(b, &mut o)?;
+                if key >> 3 == f {
+                    return Some((v, &[]));
+                }
                 continue;
             }
-            2 => var(b, &mut o).unwrap_or(0) as usize,
+            2 => var(b, &mut o)? as usize,
             1 => 8,
             5 => 4,
-            _ => break,
+            _ => return None,
         };
-        if key >> 3 == 1 && key & 7 == 2 {
-            return b.get(o..o + len).unwrap_or(&[]);
+        if key >> 3 == f {
+            return Some((0, b.get(o..o + len)?));
         }
         o += len;
     }
-    &[]
+    None
+}
+
+/// `submit_effect`'s `effect_id` (field 1), if any.
+fn effect_id(frame: &[u8]) -> &[u8] {
+    submit_field(frame, 1).map_or(&[], |f| f.1)
+}
+
+/// A `submit_effect` with `store` (field 5): an effect share that goes into every target's
+/// effect store ("mesh_store") instead of onto a deck.
+pub fn is_store(frame: &[u8]) -> bool {
+    client_arm(frame).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) && submit_field(frame, 5).is_some_and(|f| f.0 != 0)
 }
 
 /// The reply a load of `frame` would give: result_ready{map_id: effect_id} (check 0), or
@@ -1040,6 +1061,21 @@ fn load_reply(frame: &[u8], check: u32, out: &mut [u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_store_share_is_told_apart() {
+        // submit_effect{effect_id: "x", store: true} / {effect_id: "x"} / set_effect{}.
+        let store = [0xaa, 0x01, 5, 0x0a, 1, b'x', 0x28, 0x01];
+        let load = [0xaa, 0x01, 3, 0x0a, 1, b'x'];
+        assert!(is_store(&store));
+        assert!(!is_store(&load));
+        assert!(!is_store(&[0xb2, 0x01, 0]));
+        assert_eq!(effect_id(&store), b"x");
+        assert_eq!(effect_id(&load), b"x");
+        // store: false, and a truncated body.
+        assert!(!is_store(&[0xaa, 0x01, 2, 0x28, 0x00]));
+        assert!(!is_store(&[0xaa, 0x01, 2, 0x28, 0x81]));
+    }
 
     #[test]
     fn a_cue_then_its_switch_skips_the_fetch() {
