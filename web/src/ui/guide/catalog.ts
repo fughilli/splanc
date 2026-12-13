@@ -477,6 +477,65 @@ export const GUIDE_TOPICS: GuideTopic[] = [
     ],
   },
   {
+    id: "led-groups",
+    title: "LED groups",
+    icon: "groups",
+    tab: "maps",
+    route: "/maps",
+    summary: "Name parts of a fixture (tips, faces, rings) so effects can light them on their own.",
+    sections: [
+      {
+        body: [
+          "A group is a named set of LEDs on one map, such as `tips` or `core.face1`. Groups nest: " +
+            "`tips.tip3` is inside `tips`, and a parent includes every LED of its subgroups. Effects " +
+            "ask about them with `in_group(\"tips\")`, `group_index(\"tips\")`, `group_count(\"tips\")` " +
+            "and `group_t(\"tips.tip3\")`.",
+          "Open a map and tap **Groups**. While the panel is open, the 3D view colours each LED by " +
+            "its deepest group; LEDs in no group are grey.",
+        ],
+      },
+      {
+        heading: "Making a group",
+        bullets: [
+          "**New group** opens selection mode: the 3D view fills the screen. Pick LEDs with " +
+            "**Tap**, **Lasso**, **Box**, **Segment** (a whole topology segment) or **Range** (LED " +
+            "numbers in wiring order). Choose **Add** or **Remove**, and use **Invert** or **Clear** " +
+            "as needed. Two fingers (or the right mouse button) turn the view.",
+          "**Nearest side only** (on by default) keeps a lasso or box to the LEDs facing you, so " +
+            "selecting one face of a shell doesn't take the face behind it.",
+          "**Next** asks for the name, where it goes (top level or inside another group) and a " +
+            "colour. Names become lowercase with underscores: \"Tip 3\" is saved as `tip_3`.",
+          "On a computer: T tap, L lasso, B box, I invert, Esc cancel, Enter next.",
+        ],
+      },
+      {
+        heading: "Changing groups",
+        bullets: [
+          "Tap a group to light just its LEDs. Tap its colour dot to recolour it.",
+          "**⋯** has Edit LEDs, Rename, Add child, Move under…, Colour and Delete. Renaming or " +
+            "moving a group takes its subgroups with it.",
+          "A group's row shows how many separate runs of LEDs it has. Fewer, longer runs keep " +
+            "effects small on the device.",
+          "**Save** keeps the groups with the map on this phone. **Send to device** stores them on " +
+            "the fixture; an effect that uses groups switches to the new ones right away, without " +
+            "restarting.",
+          "If the fixture holds different groups for this map, the panel asks which to keep: " +
+            "**Use device's** or **Send mine**.",
+        ],
+      },
+      {
+        heading: "Re-mapping",
+        body: [
+          "A new capture replaces the fixture's map, and the fixture drops its groups. When the " +
+            "new map has the same number of LEDs, the app sends the groups again by itself. " +
+            "Otherwise it keeps them on the new map and asks you to check them in the Groups editor.",
+          "An effect that uses a group a fixture doesn't have still runs there: the group is " +
+            "treated as empty, and the app warns which fixtures lack it.",
+        ],
+      },
+    ],
+  },
+  {
     id: "effects-library",
     title: "The effects library",
     icon: "sparkles",

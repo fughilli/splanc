@@ -188,6 +188,9 @@ class Scenario:
              | ("check", selector) | ("wait", ms) | ("wait_for", selector)
              | ("press", selector, key) | ("hover", selector) (forced: the pointer
              lands on the element's box even under an overlay, e.g. a textarea)
+             | ("drag", selector, [(fx, fy), ...], release) (a mouse drag through
+             points given as fractions of the element's box; release=False leaves
+             the button down, e.g. a lasso in progress)
     network: makes a per-run request handler: handler(route, request) -> bool
              (True = handled); everything else off-origin is blocked
     root:    where to look for controls (the screen, not the app chrome)
@@ -265,6 +268,17 @@ def run_steps(page, steps: list[tuple]) -> None:
             page.locator(st[1]).first.press(st[2], timeout=8000)
         elif op == "hover":
             page.locator(st[1]).first.hover(force=True, timeout=8000)
+        elif op == "drag":
+            box = page.locator(st[1]).first.bounding_box(timeout=8000)
+            pts = [
+                (box["x"] + fx * box["width"], box["y"] + fy * box["height"]) for fx, fy in st[2]
+            ]
+            page.mouse.move(*pts[0])
+            page.mouse.down()
+            for x, y in pts[1:]:
+                page.mouse.move(x, y, steps=4)
+            if len(st) < 4 or st[3]:
+                page.mouse.up()
         elif op == "css":  # inject a stylesheet (the guard's self-test crams a row)
             page.add_style_tag(content=st[1])
         elif op == "wait":

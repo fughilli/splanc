@@ -15,6 +15,7 @@
  * has none, says so to the owner.
  */
 
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
 import { FxPreview, deriveLedTopology, type FxCompiled } from "../../fx/preview";
 import { FxCompilerWorker } from "../../effects/editor/compiler";
@@ -367,7 +368,9 @@ export function PlayModeScreen(router: Router, query: URLSearchParams): Screen {
       if (!r.ok) throw new Error(r.diagnostics[0]?.msg ?? "effect didn't compile");
       void swapPreview(r);
       const dp = await forDevice(c, p);
+      const groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
       await withDeviceLock(() => c.submitEffect(presetEffectId(p), r.bytecode, true, 0));
+      toastGroupWarnings(groupWarns);
       if (selected === p) {
         // Visitor values are live-only (kiosk firmware never persists them anyway).
         c.setUniforms(presetUniformValues(dp, r.uniforms, sliderValues.get(p.id)), false);

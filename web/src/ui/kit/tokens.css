@@ -342,6 +342,24 @@ a {
 .k-toast--err {
   border-color: var(--err);
 }
+.k-toast--action {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  pointer-events: auto;
+}
+.k-toast-action {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0 var(--sp-3);
+  background: transparent;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-ctrl);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
 
 /* --- HelpTip: a floating "?" trigger + popover bubble (shared inline-help
    pattern; the caller positions the wrapper, the popover anchors to the "?") --- */
