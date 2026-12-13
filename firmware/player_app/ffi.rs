@@ -91,6 +91,8 @@ pub mod sched_ffi;
 // LED groups: group modules, the module store and linking (gm.rs, docs/design/led-groups.md).
 pub mod gm;
 pub use gm::*;
+// Loop mode (loop_ffi.rs, docs/design/loop-mode.md).
+pub mod loop_ffi;
 
 /// The frame's `ClientMessage` arm, read IN PLACE (pbview: no by-value
 /// envelope, no capacity profile). None when the frame isn't a valid encoding.
@@ -2103,6 +2105,7 @@ pub unsafe extern "C" fn lm_player_handle(
     }
     let frame = core::slice::from_raw_parts(data, len);
     note_live_control(frame, recv_ms);
+    loop_ffi::note_frame(frame);
     // A control change scheduled on the shared time base (apply_at_ms) waits in
     // SCHED for its frame boundary; the reply goes now.
     if let Some(n) = sched_intercept(frame, recv_ms, out, out_cap) {
