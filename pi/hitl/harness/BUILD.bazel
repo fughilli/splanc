@@ -142,6 +142,7 @@ py_library(
         "clock_rtc_absent_core.py",
         "clock_sntp_core.py",
         "connect_render_core.py",
+        "crossfade_core.py",
         "ctrl_budget_core.py",
         "ctrl_budget_probe.py",
         "device_cert_core.py",
@@ -2430,6 +2431,37 @@ py_binary(
     env = {"HITL_SKU": "esp32c6"},
     imports = ["."],
     main = "hitl_agent_crossfade.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Agent crossfade gate: crossfade_to on one and several analyzer-tapped C6s, with and
+# without lead_ms, read frame by frame off the LED wire (the analyzer's timing op);
+# the call returns within a bound, both decks land, the wire blends over the
+# requested seconds, and set_uniforms still works after (a show-sized manifest too).
+# Pure grading in crossfade_core (unit-tested in //pi/hitl/tests). Needs `node`.
+#   bazel run //pi/hitl/harness:crossfade -- --server http://hitl-rig-2:8087
+py_binary(
+    name = "crossfade",
+    srcs = [
+        "hitl_crossfade.py",
+        "hitl_fx_keypoints.py",
+        "hitl_led_capture.py",
+    ],
+    data = [
+        "//agent:mcp",
+        "//agent:wasm",
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {"HITL_SKU": "esp32c6"},
+    imports = ["."],
+    main = "hitl_crossfade.py",
     tags = ["manual"],
     deps = [
         ":harness",
