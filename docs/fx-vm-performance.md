@@ -135,6 +135,7 @@ benchmark actually exercised). Sorted by cost.
 | MulFixN       | 45.00   | 281.25   |        |
 | MulI          | 45.00   | 281.25   |        |
 | ScaleFix      | 45.00   | 281.25   |        |
+| CallImport    | 40.00   | 250.00   |        |
 | ClampI        | 40.00   | 250.00   |        |
 | ClampVFix     | 40.00   | 250.00   |        |
 | IncLocalI     | 40.00   | 250.00   |        |
@@ -414,6 +415,7 @@ benchmark actually exercised). Sorted by cost.
 | MulI          | 45.00   | 281.25   |        |
 | ScaleFix      | 45.00   | 281.25   |        |
 | UnMath:abs    | 40.15   | 250.94   | yes    |
+| CallImport    | 40.00   | 250.00   |        |
 | ClampI        | 40.00   | 250.00   |        |
 | ClampVFix     | 40.00   | 250.00   |        |
 | IncLocalI     | 40.00   | 250.00   |        |

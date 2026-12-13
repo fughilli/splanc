@@ -12,7 +12,9 @@ use std::fmt::Write as _;
 
 // Bytecode optimizer (FUG-125): decode → peephole/local/CFG passes → re-encode,
 // run over the emitted code just before it is serialized in `finish`.
+pub mod groups;
 pub mod lang;
+pub mod link;
 mod lint;
 mod memo;
 mod opt;
@@ -258,7 +260,7 @@ pub struct UniformInfo {
 /// effect is stamped with the OLDEST format that describes it
 /// ([`fxb_format_for`]), so an effect without new widgets still loads on old
 /// firmware and only one that uses them asks for a firmware update.
-pub const FXB_FORMAT_VERSION: u8 = FXB_FORMAT_SYNC;
+pub const FXB_FORMAT_VERSION: u8 = FXB_FORMAT_LINK;
 /// The original format: the bytecode and manifest every firmware runs.
 pub const FXB_FORMAT_V1: u8 = 1;
 /// Format 1 plus the D-541 widget kinds in the manifest (`vector`,
@@ -277,6 +279,73 @@ pub const FXB_FORMAT_PHASE: u8 = 4;
 /// Format 4 plus the `PhaseSync` opcode (D-684, fx_vm::FORMAT_SYNC): stamped
 /// only on an effect that calls `phase_sync()`.
 pub const FXB_FORMAT_SYNC: u8 = 5;
+/// Format 5 plus the extension block, its IMPORTS table and the `CallImport`
+/// opcode (LED groups, fx_vm::FORMAT_LINK): stamped only on a core with at least
+/// one import (`in_group()` & co.). Header: the wide header, then `ext_len`
+/// (u16) and the extension block (TLVs) before the manifest.
+pub const FXB_FORMAT_LINK: u8 = 6;
+/// The IMPORTS extension's TLV tag (fx_vm::link::TAG_IMPORTS).
+pub const EXT_TAG_IMPORTS: u8 = 0x01;
+/// Most imports one core may declare (fx_vm::link::MAX_IMPORTS).
+pub const MAX_IMPORTS: usize = 32;
+/// Import classes (fx_vm::link::class).
+pub const IMPORT_LED_CONST: u8 = 0;
+pub const IMPORT_FIXTURE_CONST: u8 = 1;
+/// Import return kinds (fx_vm::link::ret).
+pub const IMPORT_RET_BOOL: u8 = 0;
+pub const IMPORT_RET_INT: u8 = 1;
+pub const IMPORT_RET_UNIT: u8 = 2;
+
+/// One import of a core (`Compiled::imports`): slot `slot` is `func(path)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportInfo {
+    pub slot: u8,
+    /// "in_group", "group_index", "group_count", "group_t" or "group_child_t".
+    pub func: String,
+    pub path: String,
+    pub class: u8,
+    pub ret: u8,
+}
+
+impl ImportInfo {
+    /// The IMPORTS symbol: `"<func>:<path>"`.
+    pub fn sym(&self) -> String {
+        format!("{}:{}", self.func, self.path)
+    }
+    /// The raw default (BOOL 0, INT -1 for group_index else 0, UNIT q 0).
+    pub fn default_raw(&self) -> i32 {
+        group_default(&self.func)
+    }
+}
+
+/// The group built-ins: (name, class, ret, default).
+pub const GROUP_FUNCS: &[(&str, u8, u8, i32)] = &[
+    ("in_group", IMPORT_LED_CONST, IMPORT_RET_BOOL, 0),
+    ("group_index", IMPORT_LED_CONST, IMPORT_RET_INT, -1),
+    ("group_count", IMPORT_FIXTURE_CONST, IMPORT_RET_INT, 0),
+    ("group_t", IMPORT_LED_CONST, IMPORT_RET_UNIT, 0),
+    ("group_child_t", IMPORT_LED_CONST, IMPORT_RET_UNIT, 0),
+];
+
+/// The default raw value of group function `func` (0 for an unknown one).
+pub fn group_default(func: &str) -> i32 {
+    GROUP_FUNCS.iter().find(|g| g.0 == func).map_or(0, |g| g.3)
+}
+
+/// The IMPORTS TLV value for `imports` (n, then per entry class, ret, default
+/// i32 LE, sym_len, sym).
+pub fn imports_value(imports: &[ImportInfo]) -> Vec<u8> {
+    let mut v = vec![imports.len() as u8];
+    for i in imports {
+        let sym = i.sym();
+        v.push(i.class);
+        v.push(i.ret);
+        v.extend_from_slice(&i.default_raw().to_le_bytes());
+        v.push(sym.len() as u8);
+        v.extend_from_slice(sym.as_bytes());
+    }
+    v
+}
 
 /// The `.fxb` format an effect with these uniforms is stamped with: the
 /// newest format any of its controls needs (format 1 when none is new).
@@ -337,6 +406,9 @@ pub struct Compiled {
     /// state / locals slots — the FX debugger's symbol table (docs/design/
     /// fx-debugger.md), to name the slots a device snapshot reports.
     pub symbols: Vec<DebugSym>,
+    /// The core's imports (LED group queries), by slot; empty for most effects.
+    /// Non-empty means a format-6 core that a per-fixture group module links.
+    pub imports: Vec<ImportInfo>,
 }
 
 /// One named VM slot range (see [`Compiled::symbols`]).
@@ -693,6 +765,9 @@ pub struct Compiler {
     // PhaseSync (format 5).
     phase_last: HashMap<String, u16>,
     uses_phase_sync: bool,
+    /// LED group queries (`in_group("tips")` & co.), interned by symbol in
+    /// order of first use: the core's IMPORTS table (format 6).
+    imports: Vec<ImportInfo>,
     poll_entry: u16,
     /// `state T x = expr;` initialisers (D-500), in declaration order: the
     /// slot, type, token index of `expr` and the state's name. Compiled into
@@ -900,6 +975,7 @@ impl Compiler {
             uses_phase_step: false,
             phase_last: HashMap::new(),
             uses_phase_sync: false,
+            imports: Vec::new(),
             poll_entry: NO_ENTRY,
             state_inits: Vec::new(),
             init_body: None,
@@ -1155,6 +1231,9 @@ impl Compiler {
         }
         if is_driver && self.update_entry != NO_ENTRY {
             return self.err("a driver has no update(); do the work in poll()");
+        }
+        if is_driver && !self.imports.is_empty() {
+            return self.err("group queries are not available in drivers");
         }
         if is_driver && !self.uniforms.is_empty() {
             return self.err("a driver takes no uniforms (publish values with `export`)");
@@ -3615,6 +3694,12 @@ impl Compiler {
             }
             return Ok(Ty::Int);
         }
+        // LED group queries take a group NAME in quotes (a link-time import).
+        if GROUP_FUNCS.iter().any(|g| g.0 == name) {
+            let ty = self.group_call(name)?;
+            self.lint.taint = lint::Taint::default();
+            return Ok(ty);
+        }
         // Texture ops take a texture NAME (not a value) as their first argument.
         if name == "sample" || name == "paint" {
             let ty = self.texture_call(name)?;
@@ -3731,6 +3816,63 @@ impl Compiler {
             self.emit(sym.slot as u8);
             Ok(Ty::Void)
         }
+    }
+
+    /// `in_group("p")` / `group_index("p")` / `group_count("p")` / `group_t("p")`
+    /// / `group_child_t("p")` (docs/design/led-groups.md): one string literal,
+    /// the group path. Emits `CallImport slot` (the `(` is already consumed),
+    /// interning `"<fn>:<path>"` into the core's import table.
+    fn group_call(&mut self, name: &str) -> Result<Ty, Diagnostic> {
+        let usage = format!("{name}() takes one group name in quotes, e.g. {name}(\"tips\")");
+        let path = match self.cur().clone() {
+            Tok::Str(p) => p,
+            _ => return self.err(usage),
+        };
+        self.advance();
+        if *self.cur() != Tok::Sym(')') {
+            return self.err(usage);
+        }
+        if !groups::valid_path(&path) {
+            return self.err(format!(
+                "group name '{path}': use 1-4 dot-separated names of a-z, 0-9 and _ (e.g. \"tips.tip3\")"
+            ));
+        }
+        let &(_, class, ret, _) = GROUP_FUNCS.iter().find(|g| g.0 == name).expect("a group function");
+        if self.cur_fn == "poll" {
+            return self.err("group queries are not available in drivers");
+        }
+        if class == IMPORT_LED_CONST && !self.in_per_led_code() {
+            return self.err(format!(
+                "{name}() reads the current LED: call it in shade() or in a function shade() calls"
+            ));
+        }
+        self.advance(); // ')'
+        let slot = match self.imports.iter().position(|i| i.func == name && i.path == path) {
+            Some(s) => s,
+            None => {
+                if self.imports.len() >= MAX_IMPORTS {
+                    return self.err(format!(
+                        "too many group queries ({} > {MAX_IMPORTS}): reuse names or combine groups",
+                        self.imports.len() + 1
+                    ));
+                }
+                self.imports.push(ImportInfo {
+                    slot: self.imports.len() as u8,
+                    func: name.to_string(),
+                    path,
+                    class,
+                    ret,
+                });
+                self.imports.len() - 1
+            }
+        };
+        self.emit(fx_vm_op::CALL_IMPORT);
+        self.emit(slot as u8);
+        Ok(match ret {
+            IMPORT_RET_BOOL => Ty::Bool,
+            IMPORT_RET_INT => Ty::Int,
+            _ => Ty::Float,
+        })
     }
 
     /// Parse a builtin's arguments; their lint taints land in `lint.arg_taints`.
@@ -4479,7 +4621,11 @@ impl Compiler {
         let mut report = MemoReport { n_state: self.n_state, prep_entry: NO_ENTRY, ..Default::default() };
         if self.optimize {
             let bufs = self.buf_shapes();
-            let memo_cfg = self.memo.clone();
+            let mut memo_cfg = self.memo.clone();
+            if let Some(m) = memo_cfg.as_mut() {
+                // CallImport's variance follows its import's class.
+                m.import_classes = self.imports.iter().map(|i| i.class).collect();
+            }
             let (code, rep) = opt::optimize(
                 &self.code,
                 &mut self.consts,
@@ -4525,11 +4671,15 @@ impl Compiler {
         // uses a newer widget kind), so old firmware keeps loading the rest.
         // Format 4 (phase_step) keeps format 3's wide header: formats are linear.
         // Format 5 (phase_sync) likewise.
+        let linked = !self.imports.is_empty();
         let wide = self.n_state > u8::MAX as u16
             || self.n_uniform_slots > u8::MAX as u16
             || self.uses_phase_step
-            || self.uses_phase_sync;
-        b.push(if self.uses_phase_sync {
+            || self.uses_phase_sync
+            || linked;
+        b.push(if linked {
+            FXB_FORMAT_LINK
+        } else if self.uses_phase_sync {
             FXB_FORMAT_SYNC
         } else if self.uses_phase_step {
             FXB_FORMAT_PHASE
@@ -4564,6 +4714,15 @@ impl Compiler {
             // Format 3: the full counts follow the fixed header.
             b.extend_from_slice(&self.n_state.to_le_bytes());
             b.extend_from_slice(&self.n_uniform_slots.to_le_bytes());
+        }
+        if linked {
+            // Format 6: ext_len, then the extension block (one IMPORTS TLV).
+            let v = imports_value(&self.imports);
+            let ext_len = 3 + v.len();
+            b.extend_from_slice(&(ext_len as u16).to_le_bytes());
+            b.push(EXT_TAG_IMPORTS);
+            b.extend_from_slice(&(v.len() as u16).to_le_bytes());
+            b.extend_from_slice(&v);
         }
         b.extend_from_slice(&manifest);
         for c in &self.consts {
@@ -4613,6 +4772,7 @@ impl Compiler {
             memo: report,
             warnings,
             symbols: self.dbg_syms,
+            imports: self.imports,
         }
     }
 }
@@ -4636,6 +4796,17 @@ pub fn disassemble(fxb: &[u8]) -> String {
     }
     let ver = fxb[4];
     let wide = ver >= FXB_FORMAT_WIDE && fxb.len() >= 22;
+    // Format 6: the extension block (IMPORTS) after the wide header.
+    let ext: &[u8] = if ver >= FXB_FORMAT_LINK && fxb.len() >= 24 {
+        let ext_len = u16::from_le_bytes([fxb[22], fxb[23]]) as usize;
+        match fxb.get(24..24 + ext_len) {
+            Some(e) => e,
+            None => return "; error: extension block exceeds buffer\n".into(),
+        }
+    } else {
+        &[]
+    };
+    let imports = imports_from_ext(ext);
     let (n_state, n_uniform_slots) = if wide {
         (u16::from_le_bytes([fxb[18], fxb[19]]), u16::from_le_bytes([fxb[20], fxb[21]]))
     } else {
@@ -4658,7 +4829,21 @@ pub fn disassemble(fxb: &[u8]) -> String {
         entry_label(shade_entry)
     );
 
-    let mut o = if wide { 22usize } else { 18 };
+    if !imports.is_empty() {
+        let _ = writeln!(out, "; imports ({}, hash {:08x}):", imports.len(), imports_hash_of(ext));
+        for i in &imports {
+            let _ = writeln!(
+                out,
+                ";   [{}] {} ({}, {}, default {})",
+                i.slot,
+                i.sym(),
+                if i.class == IMPORT_FIXTURE_CONST { "fixture" } else { "led" },
+                ["bool", "int", "unit"].get(i.ret as usize).unwrap_or(&"?"),
+                i.default_raw()
+            );
+        }
+    }
+    let mut o = fxb_header_len(fxb);
     let consts_off = o + manifest_len;
     o = consts_off;
     // Const pool (raw 32-bit words shown as both f32 and i32 — the compiler types
@@ -4709,7 +4894,12 @@ pub fn disassemble(fxb: &[u8]) -> String {
         if pc == shade_entry as usize && shade_entry != NO_ENTRY {
             out.push_str("shade:\n");
         }
-        let (text, len) = decode_op(code, pc);
+        let (mut text, len) = decode_op(code, pc);
+        if code[pc] == fx_vm_op::CALL_IMPORT {
+            if let Some(i) = imports.get(*code.get(pc + 1).unwrap_or(&255) as usize) {
+                let _ = write!(text, " ; {}", i.sym());
+            }
+        }
         let _ = writeln!(out, "{pc:>5}: {text}");
         if len == 0 {
             break;
@@ -4717,6 +4907,94 @@ pub fn disassemble(fxb: &[u8]) -> String {
         pc += len;
     }
     out
+}
+
+/// The `.fxb` header length (the offset of the manifest): 18 before format 3,
+/// 22 for formats 3..=5, `24 + ext_len` from format 6 (fx_vm::Program::parse).
+pub fn fxb_header_len(fxb: &[u8]) -> usize {
+    let ver = fxb.get(4).copied().unwrap_or(0);
+    if ver < FXB_FORMAT_WIDE {
+        18
+    } else if ver < FXB_FORMAT_LINK {
+        22
+    } else {
+        24 + fxb.get(22..24).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as usize)
+    }
+}
+
+/// The IMPORTS value inside an extension block (None when absent/malformed).
+fn imports_value_of(ext: &[u8]) -> Option<&[u8]> {
+    let mut o = 0;
+    while o + 3 <= ext.len() {
+        let len = u16::from_le_bytes([ext[o + 1], ext[o + 2]]) as usize;
+        let v = ext.get(o + 3..o + 3 + len)?;
+        if ext[o] == EXT_TAG_IMPORTS {
+            return Some(v);
+        }
+        o += 3 + len;
+    }
+    None
+}
+
+/// The import hash of an extension block: FNV-1a over the IMPORTS value (1 if
+/// that is 0); 0 with no imports. Matches fx_vm's `Program::import_hash`.
+fn imports_hash_of(ext: &[u8]) -> u32 {
+    match imports_value_of(ext) {
+        Some(v) if !imports_from_ext(ext).is_empty() => match fnv1a32(v) {
+            0 => 1,
+            h => h,
+        },
+        _ => 0,
+    }
+}
+
+/// FNV-1a 32 (offset 0x811c9dc5, prime 0x01000193).
+pub fn fnv1a32(b: &[u8]) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for &x in b {
+        h = (h ^ x as u32).wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+/// Decode an extension block's IMPORTS table (empty when absent/malformed).
+pub fn imports_from_ext(ext: &[u8]) -> Vec<ImportInfo> {
+    let Some(v) = imports_value_of(ext) else { return Vec::new() };
+    let n = *v.first().unwrap_or(&0) as usize;
+    let mut out = Vec::new();
+    let mut o = 1;
+    for slot in 0..n {
+        let Some(h) = v.get(o..o + 7) else { return Vec::new() };
+        let sl = h[6] as usize;
+        let Some(sym) = v.get(o + 7..o + 7 + sl).and_then(|b| std::str::from_utf8(b).ok()) else {
+            return Vec::new();
+        };
+        let (func, path) = sym.split_once(':').unwrap_or((sym, ""));
+        out.push(ImportInfo { slot: slot as u8, func: func.into(), path: path.into(), class: h[0], ret: h[1] });
+        o += 7 + sl;
+    }
+    if o != v.len() || n > MAX_IMPORTS {
+        return Vec::new();
+    }
+    out
+}
+
+/// A compiled `.fxb`'s imports (empty for a core without any).
+pub fn fxb_imports(fxb: &[u8]) -> Vec<ImportInfo> {
+    if fxb.len() < 24 || &fxb[0..4] != b"FXB1" || fxb[4] < FXB_FORMAT_LINK {
+        return Vec::new();
+    }
+    let ext_len = u16::from_le_bytes([fxb[22], fxb[23]]) as usize;
+    fxb.get(24..24 + ext_len).map(imports_from_ext).unwrap_or_default()
+}
+
+/// A compiled `.fxb`'s import hash (0 when it has no imports).
+pub fn fxb_import_hash(fxb: &[u8]) -> u32 {
+    if fxb.len() < 24 || &fxb[0..4] != b"FXB1" || fxb[4] < FXB_FORMAT_LINK {
+        return 0;
+    }
+    let ext_len = u16::from_le_bytes([fxb[22], fxb[23]]) as usize;
+    fxb.get(24..24 + ext_len).map_or(0, imports_hash_of)
 }
 
 fn entry_label(e: u16) -> String {
@@ -4941,6 +5219,7 @@ fn decode_op(code: &[u8], pc: usize) -> (String, usize) {
         ),
         PHASE_STEP => (format!("PHASE_STEP frac={} slot={} hidden={}", b(0), u16at(1), u16at(3)), 6),
         PHASE_SYNC => (format!("PHASE_SYNC frac={} slot={} hidden={} last={}", b(0), u16at(1), u16at(3), u16at(5)), 8),
+        CALL_IMPORT => (format!("CALL_IMPORT {}", b(0)), 2),
         other => (format!("?? 0x{other:02x}"), 0),
     }
 }
@@ -5241,6 +5520,7 @@ mod fx_vm_op {
     pub const PHASE_STEP: u8 = 130;
     // D-684 shared-clock phase (format 5; fx_vm::FORMAT_SYNC).
     pub const PHASE_SYNC: u8 = 131;
+    pub const CALL_IMPORT: u8 = 132;
 }
 
 /// `PhaseStep`'s frac operand for a float phase (mirrors fx_vm::PHASE_F32).

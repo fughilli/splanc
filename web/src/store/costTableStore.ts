@@ -165,6 +165,9 @@ export const DEFAULT_COSTS: CostMap = {
   Hash3Fix: 80,
   RetRgb8: 0,
   RetRgbFix: 10,
+  // LED group query (docs/design/led-groups.md): a call into the linked lane
+  // read; an ESTIMATE (memo.rs op_cycles mirrors it). Usually memoized away.
+  CallImport: 40,
   // float<->int/fixed boundary (soft-float convert; FixFromF measured 249)
   I2F: 249,
   F2I: 249,
