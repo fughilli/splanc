@@ -440,7 +440,9 @@ git_override(
     # warm even on a fully-cached build). #26 adds a `secret_tool` seam to fetch the
     # deploy key / tailscale authkey on demand. //pi/hitl:BUILD wires #25 to the
     # tag:attic cache node; the rest are latent until opted into.
-    commit = "23c03bdcefa0cd4b90ea1ec611456984d91a389a",  # attic cache push + deploy cache-awareness (PR #22–#26)
+    # TEMP pin to sbc-deploy PR #33 (stacked on #29): the rockchip family + Radxa ROCK
+    # Pi 4A+/4B+/4C+ boards (//pi/hitl:hitl_rockpi4). Repin to main once both merge.
+    commit = "0a93811293bdbceab5210b525c175c6d73888b59",  # #22–#26 + rockchip/ROCK Pi 4 (PRs #29, #33)
     remote = "https://github.com/fughilli/sbc-deploy.git",
 )
 

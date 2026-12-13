@@ -30,7 +30,9 @@
     # #7/#8 (persistent hostname identity, `update` autodetect). Kept in lockstep with
     # the @sbc_deploy git_override in //MODULE.bazel. (#22–#26 also touch nix/, so
     # this ?dir=nix input's narHash moves in step with the deploy scripts.)
-    sbc-deploy.url = "github:fughilli/sbc-deploy/23c03bdcefa0cd4b90ea1ec611456984d91a389a?dir=nix";
+    # TEMP: sbc-deploy PR #33 (stacked on #29: rockchip family + ROCK Pi 4 boards);
+    # repin to main once both merge. Lockstep with //MODULE.bazel.
+    sbc-deploy.url = "github:fughilli/sbc-deploy/0a93811293bdbceab5210b525c175c6d73888b59?dir=nix";
     nixpkgs.follows = "sbc-deploy/nixpkgs";
 
     # The generalized reservation system. Not a flake (plain Go module source);
@@ -52,6 +54,10 @@
       # :hitl_pi3) leave it unset ⇒ "" ⇒ the raspberrypi rig; //pi/hitl:hitl_sdr
       # (board = amd64-generic) sets it to "x86_64" ⇒ the amd-rig SDR bench below.
       isX86 = builtins.getEnv "SBC_BOARD_FAMILY" == "x86_64";
+      # //pi/hitl:hitl_rockpi4 (board = rock-pi-4a-plus) sets "rockchip": the same
+      # Pi-rig app modules on a stock-nixpkgs RK3399 system, minus hitl-rpi.nix
+      # (nixos-raspberrypi-only options such as the Pi 5 config.txt USB current cap).
+      isRockchip = builtins.getEnv "SBC_BOARD_FAMILY" == "rockchip";
 
       project = sbc-deploy.lib.mkSbcProject {
         # amd-rig is the one x86_64 SDR bench; the Pi fleet shares hitl-rig (the
@@ -100,7 +106,8 @@
             # The Pi rigs run one daemon on :8087 — the default (empty) extra list
             # yields the alloy.alloy config verbatim.
             (import ./observability/alloy.nix { })
-          ];
+          ]
+          ++ nixpkgs.lib.optional (!isRockchip) ./nix/hitl-rpi.nix;
         # systemModules = [ sbc-deploy.nixosModules.spi ];  # if the DUT needs SPI
       };
 

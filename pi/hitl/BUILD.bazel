@@ -134,6 +134,30 @@ sbc_application(
     wifi_config_file = _wifi_config,
 )
 
+# Radxa ROCK Pi 4A+ (RK3399 "OP1", on-board eMMC, board rev v1.73) variant of the
+# SAME Pi-rig config. The board's `rockchip` family (exported as
+# $SBC_BOARD_FAMILY) makes sbc-deploy build a stock-nixpkgs aarch64 system with
+# mainline U-Boot + kernel instead of nixos-raspberrypi, and flake.nix drops the
+# Pi-only nix/hitl-rpi.nix. Gives //pi/hitl:hitl_rockpi4.{image_sd,deploy_live,
+# ssh,keys,update}. The RK3399 boot ROM tries eMMC before SD, so the SD image
+# boots only over a blank eMMC; once up, dd it onto the eMMC (see the sbc-deploy
+# README, "Radxa ROCK Pi 4"). The 4A+ has NO onboard WiFi, so the provisioning AP
+# must live on the RTL8851BU dongle: always build it with SBC_AP_DONGLE=1.
+#   SBC_AP_DONGLE=1 bazel run //pi/hitl:hitl_rockpi4.image_sd -- --hostname hitl-rig-4 --device /dev/diskN
+#   SBC_AP_DONGLE=1 bazel run //pi/hitl:hitl_rockpi4.deploy_live -- --hostname hitl-rig-4 <host>
+# hitl-rig-4 (commissioned 2026-12-13) runs from eMMC.
+# Not in CI routing until it has proven stable.
+sbc_application(
+    name = "hitl_rockpi4",
+    attic_cache = _attic_cache,
+    attic_endpoint = _attic_endpoint,
+    board = "@sbc_deploy//deploy/boards:rock-pi-4a-plus",
+    flake = "pi/hitl",
+    flake_srcs = [":flake_srcs"],
+    hostname = "hitl-rig",
+    wifi_config_file = _wifi_config,
+)
+
 # amd64 (x86_64) SDR HITL bench — `amd-rig`. The SAME flake, switched to the
 # stock-nixpkgs UEFI system builder by the amd64-generic board (family = x86_64,
 # exported as $SBC_BOARD_FAMILY): flake.nix then selects nix/hitl-sdr.nix +

@@ -332,7 +332,8 @@ in
   };
 
   # USBIP host modules (attach the dev board into the container / to a remote).
-  # Confirmed present in the nixos-raspberrypi kernel (usbip-host/vhci-hcd .ko).
+  # Confirmed present in the nixos-raspberrypi kernel (usbip-host/vhci-hcd .ko);
+  # the stock nixpkgs kernel (Rockchip rigs) ships them as modules too.
   boot.kernelModules = [ "usbip-host" "vhci-hcd" ]
     # rtw89 is built with -DCONFIG_RTW89_LEDS_MC, so rtw89_core_git needs
     # led-class-multicolor's symbols; load it first so the driver resolves them.
@@ -348,17 +349,8 @@ in
   # on this driver, so never blacklist it there.
   boot.blacklistedKernelModules = lib.optionals isPi3 [ "onboard_usb_dev" ];
 
-  # Pi 5 USB current limit. The rigs are powered by a Waveshare PoE HAT (F), which
-  # does no USB-PD negotiation, so the Pi 5 firmware assumes a 3 A supply and caps
-  # total USB current at 600 mA. Four ESP32-C6 DUTs + the RTL8851BU dongle + a
-  # Saleae exceed that: ports trip over-current, DUTs brown out, HITL goes flaky.
-  # usb_max_current_enable=1 lifts the cap to 1.6 A. ASSUMES the PoE+ supply can
-  # really deliver more than 3 A to the Pi. Pi-5-only (a Pi 3 has no such knob);
-  # config.txt is generated, so this must live here, not as a hand edit on the rig.
-  hardware.raspberry-pi.config.all.options.usb_max_current_enable = lib.mkIf (!isPi3) {
-    enable = true;
-    value = true;
-  };
+  # The Pi 5 config.txt USB current limit lives in ./hitl-rpi.nix, imported only for
+  # the Raspberry Pi family (a Rockchip rig has no hardware.raspberry-pi options).
 
   # Dedicated USB AP radio (RTL8851BU / rtw89), only when SBC_AP_DONGLE=1. A
   # post-boot module (not initrd/kernel), so it rides the deploy_live layer — no SD
@@ -870,9 +862,10 @@ in
   # Hardware watchdog. A wedged rig (a Pi 3 locked up by a USB-bus stall under
   # concurrent DUT load — the very thing SBC_SERIALIZE_FLASH prevents — or any
   # kernel/PID1 hang) otherwise stays dead on the tailnet until a human power-cycles
-  # it. The BCM SoC watchdog (/dev/watchdog, bcm2835_wdt — present on every Pi and
-  # loaded by default) lets systemd pet it on a timer and hard-reset the board when
-  # the system stops responding, so an unattended rig self-heals. The BCM hardware
+  # it. The SoC watchdog (/dev/watchdog: bcm2835_wdt on every Pi, dw_wdt on an
+  # RK3399 Rock Pi 4, both bound from the device tree) lets systemd pet it on a
+  # timer and hard-reset the board when the system stops responding, so an
+  # unattended rig self-heals. The BCM hardware
   # caps the timeout at ~15 s, so systemd pings well within that; a clean reboot
   # keeps the watchdog armed too, so even a stuck shutdown recovers.
   systemd.watchdog.runtimeTime = "15s";
