@@ -29,7 +29,10 @@
 #include "ws_codec.h"        // RFC6455 server codec
 #include "improv_ble.h"      // BLE Improv onboarding (advertise + creds)
 #include "improv_codec.h"    // IMPROV_STATE_* constants
-#include "netstack_transport.h"  // our public API + the shared lm_ws_dispatch seam
+#include "netstack_transport.h"
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+#include "clock_watch.h"
+#endif  // our public API + the shared lm_ws_dispatch seam
 #include "session_takeover.h"    // #444: when a newcomer may take over the idle session
 #include "tls_region.h"         // mbedtls's own memory region
 #include "device_cert.h"        // this device's own TLS key + cert (first-boot generated)
@@ -2420,6 +2423,9 @@ static void radio_bringup(bool at_boot) {
   esp_wifi_set_storage(WIFI_STORAGE_RAM);
   esp_wifi_set_mode(WIFI_MODE_STA);
   esp_err_t serr = esp_wifi_start();
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  cw::g_mac_ok = true;
+#endif
   Serial.printf("[netstack] esp_wifi_init(min-bufs)=%d start=%d free=%u dma=%u\n", (int)werr,
                 (int)serr, (unsigned)esp_get_free_heap_size(),
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
