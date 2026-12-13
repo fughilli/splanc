@@ -187,4 +187,12 @@ test("a universal link opens its in-app route; other links don't", () => {
   assert.equal(appLinkHash("https://evil.example/app/#/share?s=1.x"), null);
   assert.equal(appLinkHash("http://splanc.io/app/#/share"), null);
   assert.equal(appLinkHash("not a url"), null);
+  // A kiosk QR opens the visitor screen with its pass (the AASA's "/kiosk?*" fragment).
+  const kiosk = "https://splanc.io/app/#/kiosk?v=1&f=Lobby&m=a1b2c3&p=AAAAAAAAAAAAAAAAAAAAAA&g=3&n=Lobby";
+  assert.equal(appLinkHash(kiosk), "#/kiosk?v=1&f=Lobby&m=a1b2c3&p=AAAAAAAAAAAAAAAAAAAAAA&g=3&n=Lobby");
+  assert.equal(appLinkHash("https://www.splanc.io/app/#/kiosk?v=1"), "#/kiosk?v=1");
+  // Only the routes the site hands to the app: nothing else is opened from a link.
+  assert.equal(appLinkHash("https://splanc.io/app/#/settings"), null);
+  assert.equal(appLinkHash("https://splanc.io/app/#/kiosky?x=1"), null);
+  assert.equal(appLinkHash("https://splanc.io/app/#/sharex"), null);
 });
