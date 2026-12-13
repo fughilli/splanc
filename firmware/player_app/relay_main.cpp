@@ -390,6 +390,8 @@ extern "C" const uint8_t *lm_mesh_deckb_frame(uint32_t *len) {
   return nullptr;
 }
 extern "C" uint32_t lm_fx_check_effect(const uint8_t *, size_t) { return 1; }
+// The module share is a gateway role too (no player core here: refuse as bad_module).
+extern "C" uint32_t lm_gm_check(const uint8_t *, size_t) { return 0xb021; }
 
 // The mesh wall clock (clock_ffi.rs on the players): the front end keeps no wall clock of
 // its own, so it never originates the CLOCK record (no time set) and drops the one it

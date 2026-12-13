@@ -62,6 +62,8 @@ pub const SECTION_LED_CONTEXT: i32 = 6;
 pub const SECTION_LUT: i32 = 7;
 pub const SECTION_RAW: i32 = 8;
 pub const SECTION_GRAPH: i32 = 9;
+/// The deck's LED-groups link region (docs/design/led-groups.md §3.6), raw.
+pub const SECTION_LINK: i32 = 10;
 
 /// Bytes per LED of a SECTION_LED_CONTEXT record (FX_LED_V1) and of the
 /// FX_FRAME_V1 frame context (layouts: ledmapper_fx_vm::dbg).
@@ -514,6 +516,7 @@ unsafe fn section_len(section: i32, d: usize, p: Option<*mut DeckState>) -> Opti
         SECTION_UNIFORMS => vm().map(|_| MAX_UNIFORM_SLOTS * 4)?,
         SECTION_STATE => vm().map(|_| (MAX_STATE + FxVm::FLOOD_WORDS) * 4)?,
         SECTION_GRAPH => vm().map(|v| 4 + v.graph_len() * 12)?,
+        SECTION_LINK => link_len(p?),
         SECTION_ARENA => arena_bytes(p?),
         SECTION_PROGRAM => (*p?).len,
         _ => {
@@ -521,6 +524,21 @@ unsafe fn section_len(section: i32, d: usize, p: Option<*mut DeckState>) -> Opti
             return None;
         }
     })
+}
+
+/// The deck's LED-groups link region (SECTION_LINK): its length, and a window of it.
+/// Out of line: keeps handle_snapshot's frame (on loopTask's stack bound) as it was.
+#[inline(never)]
+unsafe fn link_len(p: *mut DeckState) -> usize {
+    (*p).vm.as_ref().map_or(0, |v| v.link_region().len())
+}
+
+#[inline(never)]
+unsafe fn link_window(w: &mut PbOut, p: *mut DeckState, offset: usize, len: usize) {
+    let region = (*p).vm.as_ref().map_or(&[][..], |v| v.link_region());
+    for i in offset..offset + len {
+        w.byte(region.get(i).copied().unwrap_or(0));
+    }
 }
 
 /// Byte `i` of a non-per-LED section (per-LED ones are written record by record).
@@ -569,7 +587,7 @@ pub(crate) unsafe fn handle_snapshot(frame: &[u8], now_ms: i64, out: *mut u8, ca
     let p = deck(d).filter(|&p| (*p).loaded());
     let deck_section = matches!(
         section,
-        SECTION_UNIFORMS | SECTION_STATE | SECTION_ARENA | SECTION_PROGRAM | SECTION_GRAPH
+        SECTION_UNIFORMS | SECTION_STATE | SECTION_ARENA | SECTION_PROGRAM | SECTION_GRAPH | SECTION_LINK
     );
     if (deck_section || section == SECTION_LED_CONTEXT) && p.is_none() {
         return encode_reply(
@@ -656,6 +674,7 @@ unsafe fn write_window(
                 w.byte(rgb[i % 3]);
             }
         }
+        SECTION_LINK => link_window(w, p.unwrap(), offset, len),
         SECTION_LED_CONTEXT => {
             let p = p.unwrap();
             let mut cur = usize::MAX;
@@ -706,21 +725,21 @@ unsafe fn led_elems(p: *const DeckState, idx: usize, mut f: impl FnMut(&mut u8, 
     });
 }
 
-unsafe fn led_save(p: *const DeckState, idx: usize) -> LedSave {
-    let mut s = LedSave {
-        bytes: [0; SAVE_CAP],
-    };
+#[inline(never)]
+unsafe fn led_save_into(p: *const DeckState, idx: usize, s: &mut LedSave) {
     led_elems(p, idx, |b, k| s.bytes[k] = *b);
-    s
 }
 
+#[inline(never)]
 unsafe fn led_restore(p: *const DeckState, idx: usize, s: &LedSave) {
     led_elems(p, idx, |b, k| *b = s.bytes[k]);
 }
 
 /// The blended effect colour of LED `i` before the LUT / brightness, recomputed
 /// at the paused frame (the render loop's lm_fx_shade, so a cancelled shade or a
-/// missing map entry is black exactly as rendered).
+/// missing map entry is black exactly as rendered). Out of line: inlined, its saves
+/// were laid out per call site in handle_snapshot's frame (loopTask's stack bound).
+#[inline(never)]
 unsafe fn raw_rgb(i: usize) -> [u8; 3] {
     let mut xyz = [0.0f32; 3];
     let mut id = 0u32;
@@ -728,11 +747,24 @@ unsafe fn raw_rgb(i: usize) -> [u8; 3] {
     if !lm_map_led(i as u32, &mut id, xyz.as_mut_ptr()) {
         return [0; 3];
     }
-    let decks = [deck(DECK_A_IDX), deck(super::DECK_B_IDX)];
-    let saved = decks.map(|p| p.filter(|&p| (*p).loaded()).map(|p| (p, led_save(p, i))));
+    // Saved in place, one per deck (an array `.map` here copied the saves several times
+    // over in this frame).
+    let loaded = |d: usize| deck(d).filter(|&p| (*p).loaded());
+    let (pa, pb) = (loaded(DECK_A_IDX), loaded(super::DECK_B_IDX));
+    let mut sa = LedSave { bytes: [0; SAVE_CAP] };
+    let mut sb = LedSave { bytes: [0; SAVE_CAP] };
+    if let Some(p) = pa {
+        led_save_into(p, i, &mut sa);
+    }
+    if let Some(p) = pb {
+        led_save_into(p, i, &mut sb);
+    }
     let ok = super::lm_fx_shade(i as u32, xyz[0], xyz[1], xyz[2], rgb.as_mut_ptr());
-    for (p, s) in saved.iter().flatten() {
-        led_restore(*p, i, s);
+    if let Some(p) = pa {
+        led_restore(p, i, &sa);
+    }
+    if let Some(p) = pb {
+        led_restore(p, i, &sb);
     }
     if ok {
         rgb
@@ -779,7 +811,10 @@ pub(crate) unsafe fn handle_debug_led(frame: &[u8], now_ms: i64, out: *mut u8, c
     };
     // 1) The normal path (JIT included): the colour this deck rendered. Each
     // re-run starts from the LED's paused buffer elements, and leaves them so.
-    let saved = led_save(p, i);
+    let mut saved = LedSave {
+        bytes: [0; SAVE_CAP],
+    };
+    led_save_into(p, i, &mut saved);
     let jit_rgb = fx_shade_one(p, i as u32, xyz[0], xyz[1], xyz[2]);
     led_restore(p, i, &saved);
     // The Led that run used (the deck's per-LED scratch), for the record.

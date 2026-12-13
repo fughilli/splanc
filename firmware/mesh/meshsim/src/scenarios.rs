@@ -1073,6 +1073,94 @@ fn effect_share_and_late_joiner() {
     eprintln!("effect_share: {}; late joiner caught up {ms} ms after joining; rebooted member {rb} ms after its reboot (effect kept)", summary.join("; "));
 }
 
+/// A group module as the sim models it (docs/design/led-groups.md §3.4): the FXM1 header's
+/// import hash (8..12) and groups hash (12..16), then `body` bytes standing in for the code.
+fn module_bytes(import_hash: u32, groups_hash: u32, body: usize, seed: u8) -> Vec<u8> {
+    let mut m = b"FXM1\x01\x00\x01\x00".to_vec();
+    m.extend_from_slice(&import_hash.to_le_bytes());
+    m.extend_from_slice(&groups_hash.to_le_bytes());
+    m.extend_from_slice(&[0; 8]);
+    m.extend(effect_bytes(body, seed));
+    m
+}
+
+fn chunks(n: usize) -> u32 {
+    n.div_ceil(splanc_mesh::blob::CHUNK) as u32
+}
+
+/// LED groups over the mesh (docs/design/led-groups.md §5.2, §10.7): the core goes once to
+/// everyone, each fixture's group module by unicast. A gateway and 4 members: b and c have
+/// identical groups (one module, one batched send), d and e their own. The host sends the
+/// modules first, one result at a time; e's groups changed since the host last saw them, so
+/// e answers 0xb020 (stale_module) and keeps its groups empty. Then the core is shared once;
+/// every member fetches it once and links: OK where it holds the module, NO_MODULE on e. The
+/// relayed blob bytes are exactly the core plus each distinct module once.
+#[test]
+fn core_once_modules_unicast() {
+    use splanc_mesh::gateway::Status;
+    let mut w = room(5, 33);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2, 3, 4], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2, 3, 4], 10_000).expect("members sync");
+    w.run_until(10_000, |w| (0..5).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+
+    const IMPORT: u32 = 0x1a2b_3c4d;
+    let (g_bc, g_d, g_e_host, g_e_now) = (0x1111_1111u32, 0x2222_2222u32, 0x3333_3333u32, 0x4444_4444u32);
+    w.nodes[1].groups_hash = g_bc;
+    w.nodes[2].groups_hash = g_bc;
+    w.nodes[3].groups_hash = g_d;
+    w.nodes[4].groups_hash = g_e_now; // changed since the host cached g_e_host
+    let m_bc = module_bytes(IMPORT, g_bc, 700, 1);
+    let m_d = module_bytes(IMPORT, g_d, 1_300, 2);
+    let m_e = module_bytes(IMPORT, g_e_host, 250, 3);
+    let chunks_before: u32 = (0..5).map(|i| w.nodes[i].stack.blobs.stats.chunks_out).sum();
+
+    // Modules first: one send per distinct module (b+c batched), each waited for.
+    let sends = [(500u32, &m_bc, vec![id(1), id(2)]), (501, &m_d, vec![id(3)]), (502, &m_e, vec![id(4)])];
+    let mut results = Vec::new();
+    for (op, m, to) in &sends {
+        w.send_module(GW, *op, m, Targets::nodes(to).unwrap()).expect("module send");
+        let mut got = None;
+        w.run_until(12_000, |w| {
+            got = w.nodes[GW].stack.fanout.last.filter(|r| r.op_id == *op);
+            got.is_some()
+        });
+        let r = got.unwrap_or_else(|| panic!("module op {op}: no result"));
+        assert!(r.complete, "module op {op}: every target answered");
+        assert_eq!(r.arm, 144, "module op {op}: reported as submit_module");
+        results.push(r);
+    }
+    assert_eq!(results.len(), 3, "3 module sends: 1 batched + 2 single");
+    let (bc, d, e) = (&results[0], &results[1], &results[2]);
+    assert_eq!(bc.n, 2);
+    assert!(bc.status[..2].iter().all(|s| *s == Status::Ok) && d.status[0] == Status::Ok, "b, c, d took theirs");
+    assert_eq!((e.status[0], e.code[0]), (Status::Failed, 0xb020), "e's groups changed: stale_module");
+
+    // The core, once, to everyone.
+    let core = effect_bytes(3_000, 9);
+    w.share_effect(GW, 510, &core, None).expect("share");
+    w.run_until(15_000, |w| (1..5).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 510))).expect("core applied everywhere");
+    let h = sha256(&core);
+    for i in 1..5 {
+        assert_eq!(w.nodes[i].blobs.get(&h), Some(core.as_slice()), "node {i}: the core");
+        // One fetch per blob it lacked: its module (e too: it fetched, then refused) + the core.
+        assert_eq!(w.nodes[i].stack.blobs.stats.fetches, 2, "node {i}: the core fetched once");
+    }
+    let links: Vec<u8> = (1..5).map(|i| w.nodes[i].link_state(IMPORT)).collect();
+    assert_eq!(links, vec![1, 1, 1, 2], "b, c, d link OK; stale e runs with empty groups");
+
+    let chunks_out: u32 = (0..5).map(|i| w.nodes[i].stack.blobs.stats.chunks_out).sum::<u32>() - chunks_before;
+    let want = chunks(core.len()) + chunks(m_bc.len()) + chunks(m_d.len()) + chunks(m_e.len());
+    // Every chunk on the air is a first send of the core or of a distinct module, or a
+    // retransmission some fetching member counted as a duplicate (a re-request that crossed
+    // the data): never a second copy of the batched module, never the core per member.
+    let dup: u32 = (1..5).map(|i| w.nodes[i].stack.blobs.stats.chunks_dup).sum();
+    let st: Vec<_> = (0..5).map(|i| w.nodes[i].stack.blobs.stats).collect();
+    assert_eq!(chunks_out - dup, want, "relayed: the core + each distinct module, once: {st:?}");
+    assert!(dup < chunks(m_bc.len()), "retransmissions only, not a second copy: {dup}");
+    eprintln!("core_once_modules_unicast: 3 module sends, {chunks_out} blob chunks (core {} + modules {}, {dup} retransmitted)", chunks(core.len()), want - chunks(core.len()));
+}
+
 /// Node `i`'s local instant `local_us` in global time (inverts `local = g + off + g·ppm`).
 fn to_global(w: &World, i: usize, local_us: i64) -> i64 {
     let p = w.air.0.borrow().st[w.nodes[i].index].place;

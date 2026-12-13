@@ -1713,6 +1713,12 @@ mod stubs {
         0
     }
     #[no_mangle]
+    extern "C" fn lm_gm_check(f: *const u8, n: usize) -> u32 {
+        // gm.rs's frame check, reduced: a module must be at least an FXM1 header.
+        let b = unsafe { core::slice::from_raw_parts(f, n) };
+        if b.windows(4).any(|w| w == b"FXM1") { 0 } else { 0xb021 }
+    }
+    #[no_mangle]
     extern "C" fn lm_prio_below_render() -> u32 {
         0
     }
@@ -2317,6 +2323,34 @@ mod tests {
                 assert!(r.windows(2).any(|w| w == [0x10, mesh_gw::err::NO_MEMBERS as u8]), "{what}: NO_MEMBERS: {r:02x?}");
                 assert!(unsafe { (*m).bs.held.is_none() }, "{what}: nothing held");
             }
+            // A group module (LED groups): never loaded on the gateway. Without node targets
+            // it is refused (BAD_REQUEST); not a module: the direct reply is bad_module; to a
+            // member that is not in the session: NO_MEMBERS. Nothing stays pending.
+            let module = client(arm::SUBMIT_MODULE, |g| g.bytes(1, b"FXM1\x01\x00\x01\x00\x4d\x3c\x2b\x1a"));
+            let not_module = client(arm::SUBMIT_MODULE, |g| g.bytes(1, b"nope"));
+            let module_to = |inner: &[u8], node: Option<u32>| {
+                let mut b = [0u8; 1200];
+                let n = {
+                    let mut w = mesh_gw::Pb::new(&mut b);
+                    w.msg(99, |s| {
+                        if let Some(id) = node {
+                            s.msg(2, |t| t.u(1, id.into()));
+                        }
+                        s.bytes(3, inner);
+                        s.u(4, 1);
+                    });
+                    assert!(w.ok);
+                    w.n
+                };
+                b[..n].to_vec()
+            };
+            let (n, r, d) = app(m, 1, &module_to(&module, None));
+            assert!(n > 0 && d.is_empty() && r.windows(2).any(|w| w == [0x10, mesh_gw::err::BAD_REQUEST as u8]), "module to everyone: {r:02x?}");
+            let (n, r, d) = app(m, 1, &module_to(&not_module, Some(0x0203)));
+            assert!(n > 0 && d.is_empty() && r.windows(10).any(|w| w == b"bad_module"), "not a module: {r:02x?}");
+            let (n, r, d) = app(m, 1, &module_to(&module, Some(0x0203)));
+            assert!(n > 0 && d.is_empty() && r.windows(2).any(|w| w == [0x10, mesh_gw::err::NO_MEMBERS as u8]), "module, nobody there: {r:02x?}");
+            assert!(unsafe { (*m).bs.module.is_none() }, "no module share pending");
             let (n, r, dispatched) = app(m, 1, &send_frame(&effect, 0));
             assert_eq!(n, -3, "submit_effect (delegate={by_delegate}) is loaded on the gateway, not refused: {r:02x?}");
             assert_eq!(dispatched, effect);

@@ -1041,6 +1041,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// members, or `msg.targets`' nodes), and collect their answers for `timeout_us` when it
     /// wants replies. Returns the packets sent.
     pub fn share(&mut self, now_us: i64, conn: usize, msg: &SceneMsg, timeout_us: i64) -> Result<usize, SendError> {
+        self.share_as(now_us, conn, msg, timeout_us, gateway::arm::SUBMIT_EFFECT as u8)
+    }
+
+    /// [`MeshStack::share`] whose result reports `arm` (a group module's scene: 144).
+    pub fn share_as(&mut self, now_us: i64, conn: usize, msg: &SceneMsg, timeout_us: i64, arm: u8) -> Result<usize, SendError> {
         let mut b = [0u8; SceneMsg::MAX_LEN];
         let n = msg.encode(&mut b).ok_or(SendError::TooBig)?;
         let only = match msg.targets {
@@ -1051,7 +1056,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let sent = self.send_admin(now_us, conn, Port::Scene, &b[..n], only_slice)?;
         if msg.want_reply() {
             let me = self.me();
-            self.fanout.begin(now_us, conn, msg.op_id, gateway::arm::SUBMIT_EFFECT as u8, &msg.targets, timeout_us, me);
+            self.fanout.begin(now_us, conn, msg.op_id, arm, &msg.targets, timeout_us, me);
         }
         Ok(sent)
     }

@@ -254,10 +254,11 @@ fn led_groups_store_and_echo() {
     assert_eq!(unsafe { lm_groups_hash() }, rhash, "the stored groups survive a refusal");
     assert_eq!(bundle_groups(&pull(1024).0).as_deref(), Some(&rbody[..]));
 
-    // Group modules need fx_link (led-groups PR-3).
+    // Group modules are fx_link's (led-groups PR-3, tests/led_link.rs): a truncated one
+    // is refused.
     let mut sm = pb::SubmitModule::default();
     sm.r#fxm.extend_from_slice(b"FXM1").unwrap();
-    assert_eq!(err_code(handle(&encode(CMsg::SubmitModule(sm)))), "unsupported");
+    assert_eq!(err_code(handle(&encode(CMsg::SubmitModule(sm)))), "bad_module");
 
     // Clear.
     let SMsg::ResultReady(r) = handle(&groups_frame(None, true)) else { panic!("cleared") };

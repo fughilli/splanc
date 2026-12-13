@@ -178,6 +178,7 @@ py_library(
         "jit_soak_core.py",
         "kiosk_core.py",
         "lan_relay.py",
+        "led_groups_core.py",
         "led_pattern.py",
         "live_latency_core.py",
         "loaded_tls_core.py",
@@ -474,6 +475,16 @@ filegroup(
     srcs = glob(["benchmarks/*.fx"]),
 )
 
+# LED groups bench programs (docs/design/led-groups.md §10.7) + their 256-LED groups:
+# kept out of the calibration set (:fx_benchmarks) — fx_bench --groups only.
+filegroup(
+    name = "fx_benchmarks_groups",
+    srcs = glob([
+        "benchmarks_groups/*.fx",
+        "benchmarks_groups/*.json",
+    ]),
+)
+
 # Same effects benchmark against the heapless esp32c6_netstack drop-in. The fixture
 # map is chunked (HITL_CHUNK_BYTES=1024) so even the 256-LED map stays small TLS
 # records the from-scratch stack buffers comfortably, and HITL_BUNDLE_RUNFILE points
@@ -499,6 +510,48 @@ py_test(
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         "HITL_CHUNK_BYTES": "1024",
         # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "fx_bench.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# LED groups cost on the heapless netstack (docs/design/led-groups.md §10.7): fx_bench
+# --groups over benchmarks_groups/ at 256 LEDs (groups + each program's group module sent
+# before it, optimized builds). PASS iff G1 grp_memo <= grp_base + max(3%, 15 cycles) and
+# G2 grp_helper <= grp_helper_base + 60 cycles per LED (led_groups_core.groups_acceptance).
+#   bazel test //pi/hitl/harness:fx_bench_groups_netstack --test_env=HITL_SERVER=http://hitl-rig-2:8087
+py_test(
+    name = "fx_bench_groups_netstack",
+    timeout = "eternal",
+    srcs = ["fx_bench.py"],
+    args = [
+        "--ws-scheme",
+        "wss",
+        "--groups",
+        "$(rootpath benchmarks_groups/groups.json)",
+    ],
+    data = [
+        "benchmarks_groups/groups.json",
+        ":fx_benchmarks_groups",
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "//web:tests/testdata/device-bench-esp32c6.json",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
         "HITL_SKU": "esp32c6",
     },
     imports = ["."],
@@ -1398,6 +1451,43 @@ py_test(
     },
     imports = ["."],
     main = "hitl_effect_store.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# LED groups on the netstack C6 (docs/design/led-groups.md §10.7): groups + a group
+# module linked to a running effect, read back paused (SECTION_OUTPUT), surviving a
+# reboot (/lfs/gm), STALE on new groups then relinked live, stale_module refused, a
+# missing group rendering empty, and the 2048-LED / 6-slot bake time off the `[gm] bake`
+# serial line (< 33 ms). Logic-analyzer wire check where the rig has one.
+#   bazel test //pi/hitl/harness:led_groups_netstack --test_env=HITL_SERVER=http://hitl-rig-2:8087
+py_test(
+    name = "led_groups_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_led_capture.py",
+        "hitl_led_groups.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_led_groups.py",
     tags = [
         "hitl",
         "manual",

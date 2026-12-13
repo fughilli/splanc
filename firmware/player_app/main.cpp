@@ -48,6 +48,7 @@
 #include <strings.h>  // strncasecmp (the console "kiosk" command)
 #include <unistd.h>  // fsync — flush a persisted file to flash before rename
 #include <dirent.h>  // the LED-groups module directory (/lfs/gm)
+#include <sys/stat.h>  // mkdir (/lfs/gm)
 #if defined(LM_NETSTACK)
 // The heapless-WiFi transport variant: our own MAC/WPA2/CCMP/DHCP/TCP/TLS/WS replaces vendor
 // WiFi + esp_https_server + the ws:81 listener + mDNS + the lwIP OSC socket. See main.cpp's
@@ -700,6 +701,7 @@ static const int32_t kArmSubmitMap = 13;
 static const int32_t kArmSubmitTopology = 16;
 static const int32_t kArmGetStoredMap = 20;
 static const int32_t kArmSubmitGroups = 143;
+static const int32_t kArmSubmitModule = 144;
 static const int32_t kArmResultReady = 8;
 static const int32_t kArmPlaybackState = 13;
 static const int32_t kArmSubmitEffect = 21;
@@ -964,9 +966,14 @@ extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
   return n;
 }
 
+// LED groups: read the group module an effect frame links to ahead of the player mutex.
+__attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t len);
+static void gm_absent_clear(uint32_t hash);
+
 extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t apply_at_ms, const uint8_t **replaced) {
   *replaced = nullptr;
   if (player_mutex == nullptr) return -1;
+  gm_prefetch(frame, len);  // the render task loads it: no flash read there
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), replaced);
   xSemaphoreGive(player_mutex);
@@ -1475,6 +1482,64 @@ static void group_modules_drop() {
   closedir(d);
 }
 
+// The stored group module for `hash`: /lfs/gm/<hash>.fxm.
+static void gm_path(char *out, size_t cap, uint32_t hash) {
+  snprintf(out, cap, "%s/%08lx.fxm", kModuleDir, (unsigned long)hash);
+}
+
+// Log the last link bake once (docs/design/led-groups.md "Bake cost"): the HITL reads it.
+static void gm_log_bake(const char *why) {
+  static uint32_t logged = 0;
+  uint32_t b[7];
+  lm_gm_bake_stats(b);
+  if (b[6] == logged) return;
+  logged = b[6];
+  Log().printf("[gm] bake %s us=%lu max_us=%lu leds=%lu lanes=%lu live=%lu bytes=%lu n=%lu\n", why,
+               (unsigned long)b[0], (unsigned long)b[1], (unsigned long)b[2], (unsigned long)b[3],
+               (unsigned long)b[4], (unsigned long)b[5], (unsigned long)b[6]);
+}
+
+// A submit_module the player accepted (and bound): keep it as /lfs/gm/<hash>.fxm, and delete
+// the least recently bound module beyond the 12 kept.
+static void gm_persist(const uint8_t *req, size_t req_len) {
+  uint32_t hash = 0, off = 0, len = 0, evict = 0;
+  if (!lm_gm_persist(&hash, &off, &len, &evict)) return;
+  char path[48];
+  if (evict != 0) {
+    gm_path(path, sizeof path, evict);
+    remove(path);
+  }
+  if ((size_t)off + len > req_len) return;
+  mkdir(kModuleDir, 0775);  // EEXIST after the first
+  gm_path(path, sizeof path, hash);
+  const bool ok = fs_write_file(path, req + off, len);
+  gm_absent_clear(hash);
+  Log().printf("[gm] module %08lx stored %s (%u B)%s\n", (unsigned long)hash, ok ? "ok" : "FAILED", (unsigned)len,
+               evict ? ", evicted one" : "");
+}
+
+// Boot: tell the player which modules the store holds (its LRU table), deleting any beyond
+// the 12 kept.
+static void gm_seed() {
+  DIR *d = opendir(kModuleDir);
+  if (d == nullptr) return;
+  char path[48];
+  int n = 0;
+  for (struct dirent *e = readdir(d); e != nullptr; e = readdir(d)) {
+    unsigned long h = 0;
+    char tail[8] = {0};
+    if (sscanf(e->d_name, "%8lx.%4s", &h, tail) != 2 || strcmp(tail, "fxm") != 0 || h == 0) continue;
+    const uint32_t gone = lm_gm_seed((uint32_t)h);
+    n++;
+    if (gone != 0) {
+      gm_path(path, sizeof path, gone);
+      remove(path);
+    }
+  }
+  closedir(d);
+  if (n) Log().printf("[gm] %d group module(s) in the store\n", n);
+}
+
 // A new map: its LED groups (and their modules) no longer apply (D-704). The player
 // dropped them already (handle_map_upload); this drops the files.
 static void groups_files_drop() {
@@ -1529,6 +1594,9 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
       remove(kGroupsPath);
     }
     group_modules_drop();
+  } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitModule) {
+    gm_log_bake("module");
+    gm_persist(req, req_len);
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitTopology) {
     fs_write_file(kTopoPath, req, req_len);
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitEffect &&
@@ -1537,6 +1605,7 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     // bytecode) so it auto-resumes on boot. A new effect supersedes any prior
     // selection/uniforms (they belong to the old effect). Deck B is runtime-only
     // (docs/design/uniform-keypoints.md): a show re-cues it.
+    gm_log_bake("load");
     fs_write_file(kEffectPath, req, req_len);
     remove(kEffectSelPath);
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitEffect && lm_fx_last_deck() == 1 &&
@@ -1674,6 +1743,7 @@ static void fs_begin_and_restore() {
   fs_replay(kMapPath);
   fs_replay(kTopoPath);
   fs_replay(kGroupsPath);  // LED groups: after the map they were checked against
+  gm_seed();  // ...and the group modules built for them, before an effect links to one
   remove(kLegacyPlaybackPath);
   // Resume a user effect after the map/topology it shades over: the .fxb first
   // (submit_effect, activate flag replayed as-sent), then its last selection +
@@ -1902,7 +1972,9 @@ static uint32_t staged_load_now() {
   return lm_mesh_on_tick_stack ? lm_mesh_on_tick_stack(lm_fx_staged_apply) : 0;
 }
 
-static int dispatch_hold(const uint8_t *msg, size_t len) {
+// Out of line: its frame (and the module read-ahead's) stays off dispatch_plain's, which is on
+// loopTask's stack bound.
+__attribute__((noinline)) static int dispatch_hold(const uint8_t *msg, size_t len) {
   if (g_held_lock == nullptr) g_held_lock = xSemaphoreCreateMutex();
   uint8_t *blk = g_held_lock ? static_cast<uint8_t *>(heap_caps_aligned_alloc(16, kHeldLoadStack + len,
                                                                               MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))
@@ -1915,6 +1987,7 @@ static int dispatch_hold(const uint8_t *msg, size_t len) {
   }
   uint32_t kept = 0;
   const uint8_t *replaced = nullptr;
+  if (copy) gm_prefetch(copy, len);  // the render task loads it: no flash read there
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   int32_t n = lm_fx_hold(copy, copy ? len : 0, (int64_t)millis(), tx, sizeof tx, &kept, &replaced);
   xSemaphoreGive(player_mutex);
@@ -2550,7 +2623,10 @@ extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint
     return 1;
   }
   if (n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmErrorReply) {
-    *code = 1;
+    // A refused group module says why (0xb020 stale / 0xb021 bad / 0xb022 too large): the
+    // host tells "reconnect to refresh its groups" from a broken module.
+    const uint32_t gm = lm_envelope_arm(in, len) == kArmSubmitModule ? lm_gm_last_code() : 0;
+    *code = gm != 0 ? gm : 1;
     return 1;
   }
   return 0;
@@ -5983,6 +6059,94 @@ extern "C" int32_t lm_groups_read(uint32_t file_off, uint8_t *out, size_t cap) {
   return (int32_t)n;
 }
 
+// LED groups: the group module an effect about to load links to (/lfs/gm/<hash>.fxm), read
+// here, ahead of the player mutex, so the load's lm_gm_fetch copies it from RAM instead of
+// the render task waiting out a littlefs read. One module (<= the effect cap), kept until a
+// load takes it or another replaces it; the pointer only changes under the player mutex.
+static uint8_t *g_gm_pre = nullptr;
+static size_t g_gm_pre_len = 0;
+static uint32_t g_gm_pre_hash = 0;
+// The read-ahead found no module for this hash: the load links with none, no flash open
+// under the mutex either (cleared when a module for it is stored).
+static uint32_t g_gm_pre_absent = 0;
+
+static void gm_absent_clear(uint32_t hash) {
+  if (hash == 0 || hash != g_gm_pre_absent || player_mutex == nullptr) return;
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  if (g_gm_pre_absent == hash) g_gm_pre_absent = 0;
+  xSemaphoreGive(player_mutex);
+}
+
+__attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t len) {
+  if (!fs_ok || player_mutex == nullptr) return;
+  const uint32_t hash = lm_gm_effect_import_hash(frame, len);
+  if (hash == 0 || hash == g_gm_pre_hash || hash == g_gm_pre_absent) return;
+  char path[48];
+  gm_path(path, sizeof path, hash);
+  uint8_t *buf = nullptr;
+  size_t n = 0;
+  const uint32_t prio = lm_prio_below_render();
+  FILE *f = fs_open(path, "rb");
+  if (f != nullptr) {
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size > 0 && size <= (long)kRxCap) buf = static_cast<uint8_t *>(malloc((size_t)size));
+    if (buf != nullptr) n = fread(buf, 1, (size_t)size, f);
+    if (buf != nullptr && n != (size_t)size) {
+      free(buf);
+      buf = nullptr;
+    }
+    fclose(f);
+  }
+  lm_prio_restore(prio);
+  if (buf == nullptr) {
+    // No module stored: the load links with none (no heap: it reads the flash itself).
+    if (f == nullptr) {
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      g_gm_pre_absent = hash;
+      xSemaphoreGive(player_mutex);
+    }
+    return;
+  }
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  uint8_t *old = g_gm_pre;
+  g_gm_pre = buf;
+  g_gm_pre_len = n;
+  g_gm_pre_hash = hash;
+  xSemaphoreGive(player_mutex);
+  free(old);
+}
+
+// The player's read of a stored group module (ffi.rs gm.rs, under the player mutex): the
+// read-ahead copy when it is the one, else the flash (a load nothing read ahead for: a stored
+// effect, a kiosk or power transition, the boot replay).
+extern "C" int32_t lm_gm_fetch(uint32_t hash, uint8_t *out, size_t cap) {
+  if (g_gm_pre != nullptr && g_gm_pre_hash == hash) {
+    if (g_gm_pre_len > cap) return -2;
+    memcpy(out, g_gm_pre, g_gm_pre_len);
+    const int32_t n = (int32_t)g_gm_pre_len;
+    free(g_gm_pre);
+    g_gm_pre = nullptr;
+    g_gm_pre_len = 0;
+    g_gm_pre_hash = 0;
+    return n;
+  }
+  if (!fs_ok) return -1;
+  if (hash == g_gm_pre_absent) return 0;  // the read-ahead found none
+  char path[48];
+  gm_path(path, sizeof path, hash);
+  FILE *f = fs_open(path, "rb");
+  if (f == nullptr) return 0;
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  int32_t r = -2;
+  if (size > 0 && (size_t)size <= cap) r = (int32_t)fread(out, 1, (size_t)size, f);
+  fclose(f);
+  return r == (int32_t)size ? r : (r < 0 ? r : -1);
+}
+
 static void fs_prefetch(const uint8_t *msg, size_t len) {
   if (!fs_ok) return;
   const int32_t arm = lm_envelope_arm(msg, len);
@@ -5990,6 +6154,7 @@ static void fs_prefetch(const uint8_t *msg, size_t len) {
     fs_prefetch_groups();
     return;
   }
+  if (arm == kArmSubmitEffect) gm_prefetch(msg, len);  // the module its load links to
   const bool kp = arm >= 40 && arm <= 44;  // save / delete / list / get / blend keypoints
   const bool fxs = arm == kArmSubmitEffect || (arm >= 140 && arm <= 142);  // the effect store
   if (!kp && !fxs) return;

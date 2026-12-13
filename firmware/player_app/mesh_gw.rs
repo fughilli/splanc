@@ -698,6 +698,22 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                 m.gw.next_op = m.gw.next_op.wrapping_add(1) | 0x4000_0000;
                 m.gw.next_op
             };
+            // A fixture's LED-groups module: a blob to the targeted members only, applied on
+            // arrival (mesh_blob.rs share_module).
+            if client_arm(s.inner).is_some_and(|(a, _)| a == gateway::arm::SUBMIT_MODULE) {
+                let r = gate(m, conn).and_then(|_| crate::mesh_blob::share_module(m, conn, op, &s, now_us, out));
+                return match r {
+                    Ok(n) => {
+                        m.gw.stats.sends += 1;
+                        n as i32
+                    }
+                    Err(e) => {
+                        m.gw.stats.send_failed += 1;
+                        m.log(format_args!("[mesh] gw module op={op} refused err={e}"));
+                        encode_result::<16>(out, op, e, None, None, 0) as i32
+                    }
+                };
+            }
             // An effect program (mesh M6): any size, shared as a blob and switched on one
             // frame everywhere; the app's direct reply is what the load answers.
             if client_arm(s.inner).is_some_and(|(a, _)| a == gateway::arm::SUBMIT_EFFECT) {
