@@ -9,7 +9,13 @@
 // A FreeRTOS tick hook (1 kHz, ISR context) reads both counters, asks systimer_guard.h
 // whether one jumped, and reloads it on the spot (SYSTIMER LOAD), so a step is undone
 // within a millisecond. [mono] on the [net] cadence reports the checks and repairs, and
-// the first few repairs are logged with the raw before/after values for the record.
+// the first two repairs are logged with the raw before/after values for the record.
+//
+// Footprint: on the C6 IRAM and the heap are the same SRAM, and the boot LED budget
+// (board.max_leds) is sized from what is left, so only the few-instruction tick_hook()
+// shim is in IRAM. The check itself runs from flash and is skipped while the flash cache
+// is off (a flash write/erase): the next check after it compares against the last good
+// reading, so a step in that window is still caught, just a few ms later.
 #pragma once
 
 #include <stdint.h>
@@ -17,6 +23,7 @@
 #include <esp_cpu.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <esp_private/cache_utils.h>  // spi_flash_cache_enabled (IRAM)
 
 #include "systimer_guard.h"
 
@@ -30,7 +37,7 @@ inline volatile uint32_t &R(uintptr_t off) {
 }
 
 // Snapshot and read a counter (the IDF/ROM systimer_hal_get_counter_value sequence).
-inline uint64_t IRAM_ATTR read_unit(int u) {
+inline uint64_t read_unit(int u) {
   volatile uint32_t &op = R(u == 0 ? 0x04 : 0x08);
   op = (1u << 30);  // TIMER_UNITn_UPDATE
   for (int i = 0; i < 1000 && !(op & (1u << 29)); i++) {  // TIMER_UNITn_VALUE_VALID
@@ -46,7 +53,7 @@ inline uint64_t IRAM_ATTR read_unit(int u) {
 }
 
 // Reload a counter: LOAD_HI/LO, then TIMER_UNITn_LOAD.
-inline void IRAM_ATTR load_unit(int u, uint64_t v) {
+inline void load_unit(int u, uint64_t v) {
   R(u == 0 ? 0x0c : 0x14) = (uint32_t)(v >> 32) & 0xFFFFF;
   R(u == 0 ? 0x10 : 0x18) = (uint32_t)v;
   R(u == 0 ? 0x5c : 0x60) = 1;
@@ -64,20 +71,21 @@ struct Event {
   uint64_t f0, f1;    // what they read after the repair
   int64_t step;       // ticks
   uint32_t mac;       // MAC 1 MHz counter at detection
-  char task[12];      // the task the tick interrupted
+  char task[8];       // the task the tick interrupted
 };
+constexpr uint32_t kEvents = 2;
 
 struct State {
   sg::Guard g;
   uint32_t last_cyc = 0;
-  Event ev[4];
+  Event ev[kEvents];
   volatile uint32_t nev = 0;
   uint32_t printed = 0;
 };
 inline State s;
 
-// FreeRTOS tick hook (ISR context, 1 kHz). ~2 us.
-inline void IRAM_ATTR tick() {
+// One check (ISR context, 1 kHz, from tick_hook). ~2 us.
+inline void tick() {
   State &st = s;
   const uint64_t l0 = st.g.last0, l1 = st.g.last1;
   const uint32_t cyc = esp_cpu_get_cycle_count();
@@ -110,7 +118,7 @@ inline void IRAM_ATTR tick() {
   }
   st.g.rebase(f0, f1);
   if (v.fix == sg::Fix::kBoth) st.g.off = v.u1 - v.u0;  // keep the boot offset
-  if (st.nev < 4) {
+  if (st.nev < kEvents) {
     Event &e = st.ev[st.nev];
     e.check = st.g.checks;
     e.fix = (uint8_t)v.fix;
@@ -128,5 +136,9 @@ inline void IRAM_ATTR tick() {
     st.nev = st.nev + 1;
   }
 }
+
+// The registered FreeRTOS tick hook: the only part in IRAM (the tick interrupt also runs
+// while a flash operation has the cache off, when flash code cannot run).
+void tick_hook();
 
 }  // namespace cw

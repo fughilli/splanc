@@ -5090,6 +5090,13 @@ static void loop_priority_follow_data_plane() {
 
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
 // own link diagnostics first and passes the rest here).
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+// The systimer guard's tick hook (clock_watch.h): the IRAM shim around the flash check.
+void IRAM_ATTR cw::tick_hook() {
+  if (spi_flash_cache_enabled()) tick();
+}
+#endif
+
 void netstack_console_hook(const char *line, size_t len) {
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
@@ -5194,7 +5201,7 @@ void setup() {
   log_drain_start();
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   // Keep esp_timer monotonic: a 1 kHz check that undoes a systimer step (clock_watch.h).
-  esp_register_freertos_tick_hook(cw::tick);
+  esp_register_freertos_tick_hook(cw::tick_hook);
 #endif
 #if defined(LM_FLASH_SUSPEND)
   // Flash auto-suspend (PR-41, desk D-459): before anything writes the flash, so a littlefs

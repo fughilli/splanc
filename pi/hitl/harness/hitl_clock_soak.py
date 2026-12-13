@@ -125,7 +125,7 @@ def run(args: argparse.Namespace) -> int:
                 d.send(f"PROV {ssid} {psk}", secret=True)
                 d.ip = _wait_lease(d, m0, args.lease_timeout)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
-        if len(duts) > 1 and not args.no_mesh:
+        if not args.no_mesh:
             mesh_id = f"{secrets.randbits(31) | 1:08x}"
             site = secrets.token_hex(32)
             for d in duts:
@@ -134,18 +134,28 @@ def run(args: argparse.Namespace) -> int:
                 d.mesh("ok", m, 10.0)
                 d.send(f"MESH KEY {mesh_id} {site}", secret=True)
                 d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+        for d in duts:
+            for c in args.console:
+                d.send(c)
         t0 = time.monotonic()
         tag = 100
         k = 0
         injected = 0
         last_inject = time.monotonic()
         while time.monotonic() - t0 < args.soak_seconds:
-            if len(duts) > 1 and not args.no_mesh:
+            if not args.no_mesh:
                 tag += 1
                 s = duts[k % len(duts)]
                 k += 1
                 try:
-                    s.test(tag=tag, n=args.frames, iv=args.interval_us, dst="all", port=18, len=100)
+                    s.test(
+                        tag=tag,
+                        n=args.frames,
+                        iv=args.interval_us,
+                        dst="all",
+                        port=18,
+                        len=args.length,
+                    )
                 except Exception as e:  # noqa: BLE001 — traffic is load, not the verdict
                     _log(f"traffic from {s.label}: {e!r}")
             for d in duts:
@@ -207,6 +217,13 @@ def main() -> int:
     ap.add_argument("--period", type=float, default=10.0, help="seconds between traffic bursts")
     ap.add_argument("--frames", type=int, default=200)
     ap.add_argument("--interval-us", type=int, default=20000)
+    ap.add_argument("--length", type=int, default=100, help="mesh test frame bytes (<= 200)")
+    ap.add_argument(
+        "--console",
+        action="append",
+        default=[],
+        help="console line sent to every DUT before the soak (e.g. 'MESH RATE b 0')",
+    )
     ap.add_argument("--no-mesh", action="store_true")
     ap.add_argument(
         "--inject-every",
