@@ -19,6 +19,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
+load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
@@ -1143,6 +1144,8 @@ rust_static_library(
     crate_name = "mesh_ffi",
     crate_root = "mesh_ffi.rs",
     edition = "2021",
+    # Not on the render path: built for size on the ESP32 images (//firmware:rust_size.bzl).
+    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
         "//conditions:default": ["@platforms//:incompatible"],
