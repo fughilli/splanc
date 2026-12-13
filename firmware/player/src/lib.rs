@@ -838,7 +838,13 @@ impl Player {
             | CMsg::SetClockConfig(_)
             | CMsg::SetSchedule(_)
             | CMsg::DeleteSchedule(_)
-            | CMsg::GetSchedule(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
+            | CMsg::GetSchedule(_)
+            // Loop mode and the kiosk guest pass: the player_app (loop_ffi.rs, kiosk_ffi.rs).
+            | CMsg::SetLoop(_)
+            | CMsg::DeleteLoop(_)
+            | CMsg::GetLoops(_)
+            | CMsg::LoopControl(_)
+            | CMsg::KioskVisitorHello(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
             // Fire-and-forget: Pi-profile telemetry, set_texture (a video frame),
             // and set_jit (the JIT debug/bench toggle) — all handled by the fx
             // layer before they reach here. Dropped.

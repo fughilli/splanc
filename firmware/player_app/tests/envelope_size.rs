@@ -52,3 +52,20 @@ fn server_message_stays_lean() {
     let sz = core::mem::size_of::<pb::ServerMessage>();
     assert!(sz <= 768, "ServerMessage grew to {sz} B (expected <= 768)");
 }
+
+#[test]
+fn loop_and_kiosk_pass_arms_stay_lean() {
+    // Loop mode + the kiosk guest pass (docs/design/loop-mode.md): the firmware reads
+    // set_loop / set_kiosk_config in place and writes loop_state / kiosk_status
+    // zero-copy, so the firmware profile drops their loops, entries and id lists
+    // (gen_main.rs). A jump here means a loop or an entry list came back inline.
+    for (name, sz) in [
+        ("SetLoop", core::mem::size_of::<pb::SetLoop>()),
+        ("LoopState", core::mem::size_of::<pb::LoopState>()),
+        ("SetKioskConfig", core::mem::size_of::<pb::SetKioskConfig>()),
+        ("KioskStatus", core::mem::size_of::<pb::KioskStatus>()),
+        ("LoopControl", core::mem::size_of::<pb::LoopControl>()),
+    ] {
+        assert!(sz <= 256, "{name} grew to {sz} B (expected <= 256)");
+    }
+}
