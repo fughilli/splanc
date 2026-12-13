@@ -6,8 +6,19 @@
 //! `/p4g`, 16 floats each) at 40 Hz, plus `/mode ,f` and `/scode ,ffff`. Every
 //! datagram must be applied (one uniform write each, none dropped), each within
 //! one 40 Hz period of being sent, the last values must be what the effect
-//! holds, and the render loop must keep the frame rate it reaches without the
+//! holds, each render frame's own work (lock wait included) must fit the render
+//! period, and the render loop must keep the frame rate it reaches without the
 //! load while it runs.
+//!
+//! The frame rate is a timing measurement, so it compares like with like: the
+//! load comes in half-second bursts with equally long quiet gaps between them,
+//! and each burst's render rate is held to the gap just before it. A slow drift
+//! or a burst of contention on a shared runner then lands on both sides of a
+//! pair, and the median pair decides; an OSC write that stalls the render loop
+//! shows up in every pair. (The single 2 s baseline before one 5 s load window
+//! this replaced failed on a loaded macOS runner whose render thread woke late
+//! in the load window only: 32 fps vs 41 alone, with every frame's own work
+//! under 2 ms.) The Bazel target is `exclusive` for the same reason.
 //!
 //! ffi.rs state is process-global (one player per process), so this is its own
 //! test binary with ONE test.
@@ -45,7 +56,9 @@ const SLOT_SCODE: usize = 65;
 
 /// The demo's rate, and how long it runs.
 const HZ: u32 = 40;
-const TICKS: u32 = 200; // 5 s
+const TICKS: u32 = 200; // 5 s of load
+/// Ticks per burst (0.5 s); each burst follows a quiet gap as long.
+const BURST_TICKS: u32 = 20;
 /// The render loop's rate (the cube runs 83 fps).
 const RENDER_FPS: f64 = 83.0;
 const LEDS: usize = 64;
@@ -186,20 +199,23 @@ fn osc_four_mat4_at_40hz() {
             .unwrap()
     };
 
-    // First the render loop alone, as the baseline its rate under load is held
-    // to (a shared CI runner may not reach the target rate at all).
-    let baseline_from = Instant::now();
-    std::thread::sleep(Duration::from_secs(2));
-
     // The demo's sender: each 25 ms tick, the four matrices as four datagrams
-    // (one message each, no bundles), and every 10th tick /mode and /scode.
+    // (one message each, no bundles), and every 10th tick /mode and /scode. The
+    // ticks come in bursts of BURST_TICKS, each after a quiet gap as long: the
+    // gap is the render loop alone, the baseline its rate in the burst is held to
+    // (a shared CI runner may not reach the target rate at all, nor hold one).
     let client = UdpSocket::bind("127.0.0.1:0").unwrap();
     let period = Duration::from_secs(1) / HZ;
+    let burst = period * BURST_TICKS;
+    let bursts = TICKS / BURST_TICKS;
     let start = Instant::now();
+    // Burst j is [start + burst * (2j + 1), start + burst * (2j + 2)); its gap the one before.
+    let gap_at = |j: u32| start + burst * (2 * j);
+    let burst_at = |j: u32| start + burst * (2 * j + 1);
     let mut sent = Vec::with_capacity(TICKS as usize * 4);
     let mut extra = 0u64;
     for t in 0..TICKS {
-        let due = start + period * t;
+        let due = burst_at(t / BURST_TICKS) + period * (t % BURST_TICKS);
         let now = Instant::now();
         if due > now {
             std::thread::sleep(due - now);
@@ -221,6 +237,12 @@ fn osc_four_mat4_at_40hz() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let span = start.elapsed();
+    // The last burst runs its full length before the render loop stops.
+    let end = burst_at(bursts - 1) + burst;
+    let now = Instant::now();
+    if end > now {
+        std::thread::sleep(end - now);
+    }
     stop.store(true, Ordering::Relaxed);
     let (render_times, lit) = render.join().unwrap();
 
@@ -253,31 +275,45 @@ fn osc_four_mat4_at_40hz() {
     assert_eq!(u[SLOT_MODE], (TICKS - 1) as f32 / TICKS as f32);
     assert_eq!(&u[SLOT_SCODE..SLOT_SCODE + 4], &[0.1, 0.2, 0.3, (TICKS - 1) as f32]);
 
-    // The render loop kept going: its frame rate under the load against its
-    // rate alone just before, and how long a frame took (including any wait for
-    // the lock an OSC write held).
-    let fps_in = |from: Instant, to: Instant| {
-        let n = render_times.iter().filter(|(t, _)| *t >= from && *t < to).count();
-        n as f64 / (to - from).as_secs_f64()
-    };
-    let base_fps = fps_in(baseline_from, start);
-    let load_fps = fps_in(start, start + span);
-    let mut rt: Vec<Duration> = render_times.iter().filter(|(t, _)| *t >= start).map(|(_, d)| *d).collect();
+    // The render loop kept going: its frame rate in each burst against its rate
+    // in the gap just before, and how long a frame took in the bursts (including
+    // any wait for the lock an OSC write held).
+    let frames_in = |from: Instant, to: Instant| render_times.iter().filter(|(t, _)| *t >= from && *t < to).count();
+    let fps_in = |from: Instant, to: Instant| frames_in(from, to) as f64 / (to - from).as_secs_f64();
+    let pairs: Vec<(f64, f64)> =
+        (0..bursts).map(|j| (fps_in(gap_at(j), burst_at(j)), fps_in(burst_at(j), burst_at(j) + burst))).collect();
+    let mut ratios: Vec<f64> = pairs.iter().map(|(alone, load)| load / alone.max(1.0)).collect();
+    ratios.sort_by(f64::total_cmp);
+    let ratio = ratios[ratios.len() / 2];
+    let base_fps = pairs.iter().map(|p| p.0).sum::<f64>() / f64::from(bursts);
+    let load_fps = pairs.iter().map(|p| p.1).sum::<f64>() / f64::from(bursts);
+    let in_burst = |t: Instant| (0..bursts).any(|j| t >= burst_at(j) && t < burst_at(j) + burst);
+    let mut rt: Vec<Duration> = render_times.iter().filter(|(t, _)| in_burst(*t)).map(|(_, d)| *d).collect();
     rt.sort();
     let frames = rt.len();
     eprintln!(
         "40 Hz x 4 mat4 (+ mode/scode): {total} datagrams in {:.2} s, all applied; \
          send->applied p50 {p50:?} p99 {p99:?} max {max:?}; \
-         render {frames} frames under load ({load_fps:.1} fps; alone {base_fps:.1}; target {RENDER_FPS}), \
-         frame p50 {:?} p99 {:?} max {:?}; {lit} LEDs lit",
+         render {frames} frames under load ({load_fps:.1} fps; alone {base_fps:.1}; target {RENDER_FPS}; \
+         median burst/gap {ratio:.2}, per pair {:?}), frame p50 {:?} p99 {:?} max {:?}; {lit} LEDs lit",
         span.as_secs_f64(),
+        pairs.iter().map(|(a, l)| format!("{l:.0}/{a:.0}")).collect::<Vec<_>>(),
         pct(&rt, 0.5),
         pct(&rt, 0.99),
         rt.last().unwrap(),
     );
     assert!(p99 < period, "p99 send->applied {p99:?} is past one 40 Hz period");
     assert!(max < Duration::from_millis(500), "an update waited {max:?}");
-    assert!(load_fps >= base_fps * 0.8, "render loop slowed by OSC: {load_fps:.1} fps under load, {base_fps:.1} alone");
+    // Each frame's own work (render, and any wait for the lock an OSC write
+    // held) fits the render period, i.e. host_main would count no overruns: the
+    // isolation itself, untouched by how late a busy runner wakes the thread.
+    let render_period = Duration::from_secs_f64(1.0 / RENDER_FPS);
+    let frame_p99 = pct(&rt, 0.99);
+    assert!(frame_p99 < render_period, "frames overran the {render_period:?} render period under OSC: p99 {frame_p99:?}");
+    assert!(
+        ratio >= 0.8,
+        "render loop slowed by OSC: median burst/gap rate {ratio:.2} ({load_fps:.1} fps under load, {base_fps:.1} alone)"
+    );
     assert!(lit > 0, "the effect rendered");
 
     // A bundle is taken too (the firmware's parser flattens one; senders that

@@ -230,13 +230,16 @@ rust_test(
 # OSC on udp/9000 into the firmware effects engine over a real socket, with the
 # render loop running (udp_control.rs + firmware_fx.rs): four mat4 uniforms at
 # 40 Hz, every update applied within a period, the render rate kept. Own binary:
-# ffi.rs state is process-global.
+# ffi.rs state is process-global. `exclusive`: it times a real render thread and
+# 1 ms send->applied latencies, so it runs with no other test sharing the CPUs
+# (CI's macOS runner is 3 cores under 3 parallel actions).
 rust_test(
     name = "host_udp_test",
     srcs = ["tests/host_udp.rs"],
     crate_root = "tests/host_udp.rs",
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
+    tags = ["exclusive"],
     deps = [
         ":firmware_fx",
         ":player_rs",
