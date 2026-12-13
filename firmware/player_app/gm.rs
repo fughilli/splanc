@@ -10,7 +10,7 @@
 //!
 //! **Baking** happens at three moments, all off the per-LED path and all under the player
 //! mutex (so a frame never sees a half-baked region; at worst one frame starts late, by
-//! 13.4 ms for 2048 LEDs x 6 per-LED queries on the C6: led-groups.md §3.11):
+//! 17.8 ms for 2048 LEDs x 6 per-LED queries on the C6: led-groups.md §3.11):
 //! a deck load (`fx_load`: the module comes from the store, `lm_gm_fetch`), a module upload
 //! (`submit_module`: every loaded deck with the module's import hash relinks from the frame,
 //! the effect keeps running, D-708), and a slice that no longer holds the region.
