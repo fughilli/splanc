@@ -393,6 +393,17 @@ async def provision(
     # ack_t/answer_t: the RPC write's ack -> the device's answer (result, PROVISIONED or
     # error), the latency the Improv budgets are defined on (join_s in the JSON).
     state = {"urls": None, "error": None, "state": None, "ack_t": None, "answer_t": None}
+    # The link can die silently mid-join: both ends stop hearing each other and time it
+    # out together, the board's supervision timeout (20 s during a join) later, with
+    # nothing on either side's HCI first (seen on rig-2 in the absent-SSID wait, ~1 in
+    # 10 there). The board keeps the report of a failed join nobody heard and serves it
+    # to the next central (ble_ffi.rs UNDELIVERED_FAIL), so on a drop before the answer
+    # we reconnect and keep waiting, as an app should. `relinks` counts those.
+    lost = asyncio.Event()
+    relinks = 0
+
+    def on_disconnect(_client):
+        lost.set()
 
     def answered():
         state["answer_t"] = state["answer_t"] or time.monotonic()
@@ -461,16 +472,22 @@ async def provision(
                     return {"ok": False, "error": "no Improv device found in scan"}
             device = {"name": nm, "address": dev.address}
             log(f"[improv] provisioning {nm} ({dev.address}) ssid={ssid!r}")
-            client = await _connect(dev, connect_tries, connect_timeout)
+            client = await _connect(
+                dev, connect_tries, connect_timeout, disconnected_callback=on_disconnect
+            )
             log(f"[improv] connected={client.is_connected}")
-            # Subscribe BEFORE writing so the reply is never missed.
-            await asyncio.wait_for(client.start_notify(CH_RPC_RESULT, on_result), GATT_OP_TIMEOUT_S)
-            await asyncio.wait_for(client.start_notify(CH_ERROR, on_error), GATT_OP_TIMEOUT_S)
-            try:
-                await asyncio.wait_for(client.start_notify(CH_STATE, on_state), GATT_OP_TIMEOUT_S)
-                log("[improv] subscribed STATE/ERROR/RESULT")
-            except Exception as e:
-                log(f"[improv] STATE subscribe failed: {type(e).__name__}: {e}")
+
+            async def subscribe(c):
+                # Subscribe BEFORE writing so the reply is never missed.
+                await asyncio.wait_for(c.start_notify(CH_RPC_RESULT, on_result), GATT_OP_TIMEOUT_S)
+                await asyncio.wait_for(c.start_notify(CH_ERROR, on_error), GATT_OP_TIMEOUT_S)
+                try:
+                    await asyncio.wait_for(c.start_notify(CH_STATE, on_state), GATT_OP_TIMEOUT_S)
+                    log("[improv] subscribed STATE/ERROR/RESULT")
+                except Exception as e:
+                    log(f"[improv] STATE subscribe failed: {type(e).__name__}: {e}")
+
+            await subscribe(client)
             rpc = build_wifi_rpc(ssid, password)
             # Never the bytes: the packet carries the Wi-Fi password in clear.
             log(f"[improv] -> RPC_CMD wifi-settings ({len(rpc)} bytes)")
@@ -488,15 +505,61 @@ async def provision(
                 )
                 state["ack_t"] = time.monotonic()
                 log("[improv] write ack; awaiting join…")
-                try:
-                    await asyncio.wait_for(done.wait(), timeout)
-                except asyncio.TimeoutError:
+                deadline = time.monotonic() + timeout
+                while not done.is_set():
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        break
+                    waiters = [
+                        asyncio.ensure_future(done.wait()),
+                        asyncio.ensure_future(lost.wait()),
+                    ]
+                    try:
+                        await asyncio.wait(
+                            waiters, timeout=left, return_when=asyncio.FIRST_COMPLETED
+                        )
+                    finally:
+                        for w in waiters:
+                            w.cancel()
+                    if done.is_set() or not lost.is_set():
+                        continue
+                    # The link dropped before the answer: reconnect and keep waiting.
+                    lost.clear()
+                    relinks += 1
+                    log(f"[improv] link lost {join_s()} s into the join; reconnecting ({relinks})")
+                    if relinks > 3:
+                        break
+                    try:
+                        client = await _connect(
+                            dev, 2, connect_timeout, disconnected_callback=on_disconnect
+                        )
+                        await subscribe(client)
+                        # A report sent while no central was there: the board serves it to
+                        # the new link's reads (a notification only comes for a later one).
+                        on_error(
+                            None,
+                            await asyncio.wait_for(
+                                client.read_gatt_char(CH_ERROR), GATT_OP_TIMEOUT_S
+                            ),
+                        )
+                        on_state(
+                            None,
+                            await asyncio.wait_for(
+                                client.read_gatt_char(CH_STATE), GATT_OP_TIMEOUT_S
+                            ),
+                        )
+                    except _TRANSPORT_ERRORS as e:
+                        log(f"[improv] reconnect failed: {type(e).__name__}: {e}")
+                        lost.set()  # try again while the budget lasts
+                        await asyncio.sleep(1.0)
+                if not done.is_set():
                     if state["state"] != STATE_PROVISIONED:
                         return {
                             "ok": False,
                             "error": "timed out waiting for the player to join",
                             "device": device,
                             "join_s": join_s(),  # the elapsed budget at give-up
+                            "relinks": relinks,
                         }
                 if state["state"] == STATE_PROVISIONED and state["urls"] is None:
                     # PROVISIONED and the RPC result (the redirect URL) are separate
@@ -529,13 +592,20 @@ async def provision(
             except Exception:
                 pass
     if state["error"]:
-        return {"ok": False, "error": state["error"], "device": device, "join_s": join_s()}
+        return {
+            "ok": False,
+            "error": state["error"],
+            "device": device,
+            "join_s": join_s(),
+            "relinks": relinks,
+        }
     return {
         "ok": True,
         "urls": state["urls"],
         "state": state["state"],
         "device": device,
         "join_s": join_s(),
+        "relinks": relinks,
     }
 
 
