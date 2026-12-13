@@ -6077,32 +6077,43 @@ static void gm_absent_clear(uint32_t hash) {
   xSemaphoreGive(player_mutex);
 }
 
+// Read /lfs/gm/<hash>.fxm into `out` (`cap` bytes), or with `out` null into a new heap
+// buffer (*heap, at most `cap`). Its length; 0 when there is none; < 0 on an error or when
+// it is over `cap`.
+static int32_t gm_read(uint32_t hash, uint8_t *out, size_t cap, uint8_t **heap) {
+  char path[48];
+  gm_path(path, sizeof path, hash);
+  FILE *f = fs_open(path, "rb");
+  if (f == nullptr) return 0;
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  int32_t r = -2;
+  if (size > 0 && (size_t)size <= cap) {
+    if (out == nullptr) out = *heap = static_cast<uint8_t *>(malloc((size_t)size));
+    r = out != nullptr ? (int32_t)fread(out, 1, (size_t)size, f) : -1;
+  }
+  fclose(f);
+  if (r == (int32_t)size) return r;
+  if (heap != nullptr && *heap != nullptr) {
+    free(*heap);
+    *heap = nullptr;
+  }
+  return r < 0 ? r : -1;
+}
+
 __attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t len) {
   if (!fs_ok || player_mutex == nullptr) return;
   const uint32_t hash = lm_gm_effect_import_hash(frame, len);
   if (hash == 0 || hash == g_gm_pre_hash || hash == g_gm_pre_absent) return;
-  char path[48];
-  gm_path(path, sizeof path, hash);
   uint8_t *buf = nullptr;
-  size_t n = 0;
   const uint32_t prio = lm_prio_below_render();
-  FILE *f = fs_open(path, "rb");
-  if (f != nullptr) {
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (size > 0 && size <= (long)kRxCap) buf = static_cast<uint8_t *>(malloc((size_t)size));
-    if (buf != nullptr) n = fread(buf, 1, (size_t)size, f);
-    if (buf != nullptr && n != (size_t)size) {
-      free(buf);
-      buf = nullptr;
-    }
-    fclose(f);
-  }
+  const int32_t n = gm_read(hash, nullptr, kRxCap, &buf);
   lm_prio_restore(prio);
-  if (buf == nullptr) {
-    // No module stored: the load links with none (no heap: it reads the flash itself).
-    if (f == nullptr) {
+  if (n <= 0) {
+    // None stored: the load links with none, and doesn't look again. (An error or no heap:
+    // the load reads the flash itself.)
+    if (n == 0) {
       xSemaphoreTake(player_mutex, portMAX_DELAY);
       g_gm_pre_absent = hash;
       xSemaphoreGive(player_mutex);
@@ -6112,7 +6123,7 @@ __attribute__((noinline)) static void gm_prefetch(const uint8_t *frame, size_t l
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   uint8_t *old = g_gm_pre;
   g_gm_pre = buf;
-  g_gm_pre_len = n;
+  g_gm_pre_len = (size_t)n;
   g_gm_pre_hash = hash;
   xSemaphoreGive(player_mutex);
   free(old);
@@ -6134,17 +6145,7 @@ extern "C" int32_t lm_gm_fetch(uint32_t hash, uint8_t *out, size_t cap) {
   }
   if (!fs_ok) return -1;
   if (hash == g_gm_pre_absent) return 0;  // the read-ahead found none
-  char path[48];
-  gm_path(path, sizeof path, hash);
-  FILE *f = fs_open(path, "rb");
-  if (f == nullptr) return 0;
-  fseek(f, 0, SEEK_END);
-  long size = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  int32_t r = -2;
-  if (size > 0 && (size_t)size <= cap) r = (int32_t)fread(out, 1, (size_t)size, f);
-  fclose(f);
-  return r == (int32_t)size ? r : (r < 0 ? r : -1);
+  return gm_read(hash, out, cap, nullptr);
 }
 
 static void fs_prefetch(const uint8_t *msg, size_t len) {

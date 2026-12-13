@@ -698,36 +698,32 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                 m.gw.next_op = m.gw.next_op.wrapping_add(1) | 0x4000_0000;
                 m.gw.next_op
             };
-            // A fixture's LED-groups module: a blob to the targeted members only, applied on
-            // arrival (mesh_blob.rs share_module).
-            if client_arm(s.inner).is_some_and(|(a, _)| a == gateway::arm::SUBMIT_MODULE) {
-                let r = gate(m, conn).and_then(|_| crate::mesh_blob::share_module(m, conn, op, &s, now_us, out));
-                return match r {
-                    Ok(n) => {
-                        m.gw.stats.sends += 1;
-                        n as i32
-                    }
-                    Err(e) => {
-                        m.gw.stats.send_failed += 1;
-                        m.log(format_args!("[mesh] gw module op={op} refused err={e}"));
-                        encode_result::<16>(out, op, e, None, None, 0) as i32
-                    }
-                };
-            }
             // An effect program (mesh M6): any size, shared as a blob and switched on one
-            // frame everywhere; the app's direct reply is what the load answers.
-            if client_arm(s.inner).is_some_and(|(a, _)| a == gateway::arm::SUBMIT_EFFECT) {
-                let r = gate(m, conn).and_then(|_| crate::mesh_blob::share(m, conn, op, &s, now_us, out));
+            // frame everywhere; the app's direct reply is what the load answers. A fixture's
+            // LED-groups module: a blob to the targeted members only, applied on arrival
+            // (mesh_blob.rs share_module).
+            let a = client_arm(s.inner).map(|(a, _)| a);
+            let module = a == Some(gateway::arm::SUBMIT_MODULE);
+            if module || a == Some(gateway::arm::SUBMIT_EFFECT) {
+                let r = gate(m, conn).and_then(|_| {
+                    if module {
+                        crate::mesh_blob::share_module(m, conn, op, &s, now_us, out)
+                    } else {
+                        crate::mesh_blob::share(m, conn, op, &s, now_us, out)
+                    }
+                });
                 return match r {
                     Ok(n) => {
                         m.gw.stats.sends += 1;
-                        m.gw.note_local(op, 0, None);
+                        if !module {
+                            m.gw.note_local(op, 0, None);
+                        }
                         n as i32
                     }
                     // Alone in the session: load it here, as the app asked (see gateway_send).
                     // Not a cue or a timed switch ("mesh_cue"): loading now would show it
                     // early; the refusal tells the caller to use this fixture directly.
-                    Err(err::NO_MEMBERS) if !s.skip_gateway && !s.hold && s.apply_at.is_none() => {
+                    Err(err::NO_MEMBERS) if !module && !s.skip_gateway && !s.hold && s.apply_at.is_none() => {
                         m.gw.stats.sends += 1;
                         m.gw.note_local(op, 0, None);
                         m.stack.scene_changed();
@@ -738,7 +734,7 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                     }
                     Err(e) => {
                         m.gw.stats.send_failed += 1;
-                        m.log(format_args!("[mesh] gw share op={op} refused err={e}"));
+                        m.log(format_args!("[mesh] gw share op={op} module={} refused err={e}", module as u8));
                         encode_result::<16>(out, op, e, None, None, 0) as i32
                     }
                 };

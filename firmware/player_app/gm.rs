@@ -346,6 +346,8 @@ pub(crate) unsafe fn keep(p: *mut DeckState, need: usize) {
 
 /// The groups changed (new groups, a clear, or a new map dropped them): every stored
 /// module goes (main.cpp deletes the files), and the decks keep their lanes, STALE.
+/// Out of line: four callers (code size).
+#[inline(never)]
 pub(crate) unsafe fn groups_changed() {
     // A boot replay of the groups changes nothing stored: the modules on flash were
     // built for exactly these groups (main.cpp seeds the table after this replay).
@@ -412,7 +414,7 @@ pub(crate) unsafe fn handle_submit_module(frame: &[u8]) -> pb::ServerMessage {
     let fxm = match check_frame(frame) {
         Ok(b) => b,
         Err(CODE_MODULE_TOO_LARGE) => {
-            return module_error(CODE_MODULE_TOO_LARGE, "the group module is over this player's effect size")
+            return module_error(CODE_MODULE_TOO_LARGE, "group module over this lamp's effect size")
         }
         Err(_) => return module_error(CODE_BAD_MODULE, "not a valid group module"),
     };
@@ -421,7 +423,7 @@ pub(crate) unsafe fn handle_submit_module(frame: &[u8]) -> pb::ServerMessage {
     if gh != 0 && gh != current_groups_hash() {
         return module_error(
             CODE_STALE_MODULE,
-            "the group module was built for other groups than this fixture's: resend them",
+            "group module built for other groups: resend them",
         );
     }
     let ih = m.import_hash();
@@ -430,9 +432,8 @@ pub(crate) unsafe fn handle_submit_module(frame: &[u8]) -> pb::ServerMessage {
         if !(*p).loaded() {
             continue;
         }
-        let matches = (*p).prog.as_ref().is_some_and(|pr| pr.import_hash() == ih)
-            || Program::parse(&(*p).bytes[..(*p).len]).is_ok_and(|pr| pr.import_hash() == ih);
-        if matches && ih != 0 {
+        // The deck's core import hash, as its load recorded it (0: no imports).
+        if ih != 0 && (*p).link.import_hash == ih {
             bind_arena_src(p, Some(Src::Bytes(fxm)));
         }
     }
@@ -451,7 +452,12 @@ pub(crate) unsafe fn handle_submit_module(frame: &[u8]) -> pb::ServerMessage {
     let off = fxm.as_ptr() as usize - frame.as_ptr() as usize;
     PERSIST = Some((ih, off as u32, fxm.len() as u32, evicted.unwrap_or(0)));
     let mut r = pb::ResultReady::default();
-    let _ = core::fmt::Write::write_fmt(&mut r.r#map_id, format_args!("fxm:{ih:08x}"));
+    // "fxm:%08x", without core::fmt (code size).
+    let mut id = *b"fxm:00000000";
+    for (k, c) in id[4..].iter_mut().enumerate() {
+        *c = b"0123456789abcdef"[((ih >> (28 - 4 * k)) & 0xf) as usize];
+    }
+    let _ = r.r#map_id.push_str(core::str::from_utf8_unchecked(&id)); // ASCII
     pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::ResultReady(r)) }
 }
 

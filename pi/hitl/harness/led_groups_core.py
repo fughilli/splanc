@@ -258,6 +258,16 @@ def la_problems(
     return [f"tips lit on the non-tip channel {k}: {sorted(bad)[:8]}"] if bad else []
 
 
+def unit_has_analyzer(status: dict, unit: str) -> bool:
+    """From a rig's /status: the rig's logic analyzer is present and wired to `unit`'s
+    LED strip (the unit advertises `logic-analyzer-led-strip`)."""
+    u = next((u for u in (status.get("units") or []) if u.get("name") == unit), None)
+    if not u or "logic-analyzer-led-strip" not in (u.get("capabilities") or []):
+        return False
+    a = next((s for s in (status.get("shared") or []) if s.get("kind") == "logic-analyzer"), None)
+    return bool(a and a.get("present"))
+
+
 def result_line(run: Run, fw: str | None = None, extra: dict | None = None) -> str:
     by_phase: dict[str, list[bool]] = {}
     for c in run.checks:

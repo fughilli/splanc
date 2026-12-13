@@ -381,117 +381,11 @@ fn is_boundary(code: &[u8], t: usize) -> bool {
     pc == t
 }
 
-/// Run the module function at `entry` for `led` (bounds-checked; forward-only
-/// branches enforced at run time). None on any fault.
+/// Run the module function at `entry` for `led`: [`mod_trace`]'s value (None on any
+/// fault), its run bookkeeping unused.
+#[inline]
 fn mod_eval(v: &ModView, entry: usize, led: i32) -> Option<i32> {
-    let code = v.code;
-    let mut st = [0i32; MODULE_STACK];
-    let mut sp = 0usize;
-    let mut pc = entry;
-    macro_rules! push {
-        ($x:expr) => {{
-            if sp == MODULE_STACK {
-                return None;
-            }
-            st[sp] = $x;
-            sp += 1;
-        }};
-    }
-    macro_rules! pop {
-        () => {{
-            if sp == 0 {
-                return None;
-            }
-            sp -= 1;
-            st[sp]
-        }};
-    }
-    loop {
-        let op = *code.get(pc)?;
-        pc += 1;
-        match op {
-            mop::PUSH_CONST => {
-                let i = rd16(code, pc)? as usize;
-                pc += 2;
-                push!(rd32(v.consts, i * 4)? as i32);
-            }
-            mop::LOAD_LOCAL => {
-                if rd16(code, pc)? != 0x0100 {
-                    return None;
-                }
-                pc += 2;
-                push!(led);
-            }
-            mop::ADD_I | mop::SUB_I | mop::MUL_I | mop::DIV_I => {
-                let b = pop!();
-                let a = pop!();
-                push!(match op {
-                    mop::ADD_I => a.wrapping_add(b),
-                    mop::SUB_I => a.wrapping_sub(b),
-                    mop::MUL_I => a.wrapping_mul(b),
-                    _ if b == 0 => 0,
-                    _ => a.wrapping_div(b),
-                });
-            }
-            mop::JMP => {
-                let rel = rd16(code, pc)? as i16;
-                pc += 2;
-                if rel < 0 {
-                    return None;
-                }
-                pc += rel as usize;
-            }
-            mop::BR_CMP_I => {
-                let kind = *code.get(pc)?;
-                let rel = rd16(code, pc + 1)? as i16;
-                pc += 3;
-                if rel < 0 {
-                    return None;
-                }
-                let b = pop!();
-                let a = pop!();
-                let t = match kind {
-                    0 => a < b,
-                    1 => a <= b,
-                    2 => a > b,
-                    3 => a >= b,
-                    4 => a == b,
-                    5 => a != b,
-                    _ => return None,
-                };
-                if !t {
-                    pc += rel as usize;
-                }
-            }
-            mop::RET => {
-                if *code.get(pc)? != 1 {
-                    return None;
-                }
-                return Some(pop!());
-            }
-            mop::LOAD_TAB => {
-                let off = rd16(code, pc)? as usize;
-                let count = rd16(code, pc + 2)? as i32;
-                let enc = *code.get(pc + 4)?;
-                pc += 5;
-                let i = pop!();
-                if i < 0 || i >= count {
-                    push!(0);
-                    continue;
-                }
-                let i = i as usize;
-                let d = v.data;
-                push!(match enc {
-                    tab::BIT => ((*d.get(off + i / 8)? >> (i % 8)) & 1) as i32,
-                    tab::I8 => *d.get(off + i)? as i8 as i32,
-                    tab::I16 => rd16(d, off + 2 * i)? as i16 as i32,
-                    tab::U16 => rd16(d, off + 2 * i)? as i32,
-                    _ => return None,
-                });
-            }
-            _ => return None,
-        }
-    }
+    mod_trace(v, entry, led).map(|t| t.value)
 }
 
 /// What [`mod_trace`] learned from one evaluation, for the lane bake: the value, whether
@@ -511,9 +405,12 @@ const P_CONST: u8 = 0;
 const P_LED: u8 = 1;
 const P_DEP: u8 = 2;
 
-/// [`mod_eval`], also tracking which ids share this id's path (see [`Trace`]). A branch
-/// that compares the id itself with a constant bounds the run; any other branch on an
-/// id-dependent value ends it at this id. Same value as `mod_eval` (same code, same faults).
+/// The module interpreter: run the function at `entry` for `led` (bounds-checked;
+/// forward-only branches enforced at run time; None on any fault), also tracking which
+/// ids share this id's path (see [`Trace`]). A branch that compares the id itself with a
+/// constant bounds the run; any other branch on an id-dependent value ends it at this id.
+/// Out of line: the image's one copy (the C6 app slot is tight).
+#[inline(never)]
 fn mod_trace(v: &ModView, entry: usize, led: i32) -> Option<Trace> {
     let code = v.code;
     let mut st = [0i32; MODULE_STACK];
@@ -698,10 +595,10 @@ impl<'a> Module<'a> {
         self.v.n_slots
     }
     pub fn import_hash(&self) -> u32 {
-        u32::from_le_bytes([self.buf[8], self.buf[9], self.buf[10], self.buf[11]])
+        rd32(self.buf, 8).unwrap_or(0) // parse checked the header
     }
     pub fn groups_hash(&self) -> u32 {
-        u32::from_le_bytes([self.buf[12], self.buf[13], self.buf[14], self.buf[15]])
+        rd32(self.buf, 12).unwrap_or(0)
     }
     /// `(entry, lane_bits)`; entry 0xFFFF = empty.
     pub fn slot(&self, i: u8) -> Option<(u16, u8)> {
@@ -833,7 +730,7 @@ fn put_bind(mem: &mut [u8], slot: u8, mode: u8, ret: u8, bits: u8, word: u32) {
 }
 
 /// Write `v` for LED `id` into a `bits` lane. False when an INT value doesn't fit.
-#[inline(always)]
+#[inline(never)]
 fn put_lane(lane: &mut [u8], bits: u8, ret: u8, id: usize, v: i32) -> bool {
     match bits {
         1 => {
@@ -867,55 +764,25 @@ fn put_lane(lane: &mut [u8], bits: u8, ret: u8, id: usize, v: i32) -> bool {
 /// one (a `group_t` ramp, a table lookup) evaluates only the code after the path's last
 /// branch for the rest of it. The values are exactly `m.eval(slot, id)`'s (or the
 /// default where that is None).
+#[inline(never)]
 fn bake_lane(m: &Module, slot: u8, imp: &Import, bits: u8, leds: usize, lane: &mut [u8]) -> bool {
     if bits == 1 {
         lane.fill(0);
     }
-    let entry = match m.slot(slot) {
-        Some((e, _)) if e != EMPTY_ENTRY => e as usize,
-        _ => {
-            for id in 0..leds {
-                if !put_lane(lane, bits, imp.ret, id, imp.default) {
-                    return false;
-                }
-            }
-            return true;
-        }
-    };
+    // An empty slot is its default throughout.
+    let entry = m.slot(slot).filter(|&(e, _)| e != EMPTY_ENTRY).map(|(e, _)| e as usize);
     let mut id = 0usize;
     while id < leds {
-        let Some(t) = mod_trace(&m.v, entry, id as i32) else {
-            if !put_lane(lane, bits, imp.ret, id, imp.default) {
-                return false;
-            }
-            id += 1;
-            continue;
+        // A fault is the default, for this id alone.
+        let (first, end, pc, dep) = match entry.map(|e| (e, mod_trace(&m.v, e, id as i32))) {
+            None => (imp.default, leds, 0, false),
+            Some((e, Some(t))) => (t.value, (t.end.min(leds as i64) as usize).max(id + 1), t.resume.unwrap_or(e), t.dep),
+            Some((_, None)) => (imp.default, id + 1, 0, false),
         };
-        let end = (t.end.min(leds as i64) as usize).max(id + 1);
-        if !put_lane(lane, bits, imp.ret, id, t.value) {
-            return false;
-        }
-        match (t.dep, t.resume) {
-            (false, _) => {
-                for j in id + 1..end {
-                    put_lane(lane, bits, imp.ret, j, t.value);
-                }
-            }
-            (true, Some(pc)) => {
-                for j in id + 1..end {
-                    let v = mod_eval(&m.v, pc, j as i32).unwrap_or(imp.default);
-                    if !put_lane(lane, bits, imp.ret, j, v) {
-                        return false;
-                    }
-                }
-            }
-            (true, None) => {
-                for j in id + 1..end {
-                    let v = mod_eval(&m.v, entry, j as i32).unwrap_or(imp.default);
-                    if !put_lane(lane, bits, imp.ret, j, v) {
-                        return false;
-                    }
-                }
+        for j in id..end {
+            let v = if j == id || !dep { first } else { mod_eval(&m.v, pc, j as i32).unwrap_or(imp.default) };
+            if !put_lane(lane, bits, imp.ret, j, v) {
+                return false;
             }
         }
         id = end;

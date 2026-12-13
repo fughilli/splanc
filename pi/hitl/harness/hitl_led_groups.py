@@ -497,7 +497,7 @@ def run(args) -> int:
             return out
 
         def la() -> list | None:
-            if args.no_capture or not has_analyzer(r.server):
+            if args.no_capture or not has_analyzer(r.server, r._unit):
                 info["la"] = "none"
                 return None
             return capture_via_daemon(r.server, r._unit or "", 0)
@@ -524,19 +524,21 @@ def run(args) -> int:
     return 1 if unreached or core.verdict(run_) != core.PASS else 0
 
 
-def has_analyzer(server: str | None) -> bool:
-    """Whether the rig's daemon advertises a present logic analyzer."""
+def has_analyzer(server: str | None, unit: str | None) -> bool:
+    """Whether the logic analyzer taps THIS unit's LED strip: the unit advertises
+    `logic-analyzer-led-strip` and the rig's analyzer is present. A rig can have an
+    analyzer wired to another unit (rig 1's taps its Pi player): capturing that strip
+    would grade someone else's wire."""
     import urllib.request
 
-    if not server:
+    if not server or not unit:
         return False
     try:
         with urllib.request.urlopen(server.rstrip("/") + "/status", timeout=10) as resp:
             st = json.loads(resp.read())
     except Exception:  # noqa: BLE001
         return False
-    a = next((s for s in (st.get("shared") or []) if s.get("kind") == "logic-analyzer"), None)
-    return bool(a and a.get("present"))
+    return core.unit_has_analyzer(st, unit)
 
 
 def main() -> int:

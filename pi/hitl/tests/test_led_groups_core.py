@@ -147,6 +147,23 @@ def test_la_problems():
     assert core.la_problems([BLUE] * core.LEDS, core.tip_ids())
 
 
+def test_unit_has_analyzer_needs_the_units_own_tap():
+    la = {"kind": "logic-analyzer", "present": True}
+    st = {
+        "units": [
+            {"name": "c6-a", "capabilities": ["led-strip", "logic-analyzer-led-strip"]},
+            {"name": "c6-b", "capabilities": ["led-strip"]},
+        ],
+        "shared": [la],
+    }
+    assert core.unit_has_analyzer(st, "c6-a")
+    # Rig 1: an analyzer on the rig, wired to another unit's strip.
+    assert not core.unit_has_analyzer(st, "c6-b")
+    assert not core.unit_has_analyzer(st, "nope")
+    assert not core.unit_has_analyzer({**st, "shared": [{**la, "present": False}]}, "c6-a")
+    assert not core.unit_has_analyzer({**st, "shared": []}, "c6-a")
+
+
 def test_verdict_and_result_line():
     run = core.Run()
     run.reached = True
