@@ -1,0 +1,281 @@
+/**
+ * Kiosk setup, owner side (loop/kiosk spec §3.9; D-715, D-718, D-720): the v2 status
+ * fields, the draft defaults (code required, AI on, whole group on in a mesh), the
+ * set_kiosk_config it sends (through the real proto codec), and the setup sheet on the
+ * fake DOM: a fresh kiosk is set up end to end, library effects are stored first, the QR
+ * appears with the lamp's pass, and "Make a new code" rotates it.
+ */
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { after, before, beforeEach } from "node:test";
+import { type FakeDomHandle, asFake, installFakeDom, textOf } from "./fakeDom";
+import { button, clearOverlays, settle } from "./deviceFakes";
+import { encodeClient, decodeClient } from "../src/net/proto";
+import type { ClientMessage } from "@ledmapper/protocol";
+import {
+  draftFrom,
+  draftSummary,
+  effectsFromMask,
+  expiryUnixS,
+  kioskSetupFields,
+  kioskV2From,
+  validateDraft,
+} from "../src/net/kioskSetup";
+import { b64urlEncode, parseKioskLink } from "../src/net/kioskLink";
+
+const STORED = [
+  { effectId: "fx-embers", name: "Embers" },
+  { effectId: "fx-aurora", name: "Aurora" },
+  { effectId: "fx-rain", name: "Soft rain" },
+];
+
+test("v2 status fields read from proto3 JSON (pass as base64)", () => {
+  const pass = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+  const v = kioskV2From({
+    guestPassRequired: true,
+    guestPassGen: 4,
+    guestPass: btoa(String.fromCharCode(...pass)),
+    kioskEffectMask: 0b101,
+    loopOnIdle: true,
+    visitorMesh: true,
+    visitorAi: false,
+  });
+  assert.equal(v.guestPassGen, 4);
+  assert.deepEqual(v.guestPass, pass);
+  assert.deepEqual(effectsFromMask(v.kioskEffectMask, STORED), ["fx-embers", "fx-rain"]);
+  assert.equal(v.visitorAi, false);
+  assert.equal(kioskV2From({}).guestPass, null);
+});
+
+test("a fresh kiosk: code required, AI on, whole group in a mesh, back to the loop", () => {
+  const d = draftFrom(null, kioskV2From({}), { stored: STORED, hasLoop: true, inMesh: true, label: "Lobby" });
+  assert.equal(d.guestPassRequired, true);
+  assert.equal(d.visitorAi, true);
+  assert.equal(d.visitorMesh, true);
+  assert.equal(d.idle, "loop");
+  assert.equal(d.idleTimeoutS, 120);
+  const solo = draftFrom(null, kioskV2From({}), { stored: STORED, hasLoop: false, inMesh: false, label: "" });
+  assert.equal(solo.visitorMesh, false);
+  assert.equal(solo.idle, "effect");
+  assert.equal(solo.capture, true);
+});
+
+test("set_kiosk_config fields go through the real codec; a first code is made", () => {
+  const d = draftFrom(null, kioskV2From({}), { stored: STORED, hasLoop: true, inMesh: true, label: "" });
+  d.enabled = true;
+  d.effects = ["fx-aurora"];
+  d.visitorAi = false;
+  d.expiry = "week";
+  const now = Date.UTC(2026, 11, 13, 12);
+  const f = kioskSetupFields(d, { ownerSecret: "s3cret", hasPass: false, inMesh: true, now });
+  assert.equal(f["rotateGuestPass"], true, "no pass yet: make one");
+  assert.equal(f["guestPassNotAfterS"], now / 1000 + 7 * 86_400);
+  const wire = decodeClient(encodeClient({ type: "set_kiosk_config", ...f } as unknown as ClientMessage)) as unknown as Record<string, unknown>;
+  assert.equal(wire["visitorAi"], false);
+  assert.equal(wire["visitorMesh"], true);
+  assert.equal(wire["loopOnIdle"], true);
+  assert.deepEqual((wire["kioskEffects"] as { effectIds: string[] }).effectIds, ["fx-aurora"]);
+  assert.equal(wire["rotateGuestPass"], true);
+  // With a pass already and no rotate asked for, the old signs keep working.
+  assert.equal(kioskSetupFields(d, { ownerSecret: "s", hasPass: true, inMesh: false })["rotateGuestPass"], undefined);
+  assert.equal(kioskSetupFields(d, { ownerSecret: "s", hasPass: true, inMesh: false })["visitorMesh"], undefined);
+});
+
+test("validation and the summary say what visitors get", () => {
+  const d = draftFrom(null, kioskV2From({}), { stored: STORED, hasLoop: false, inMesh: true, label: "" });
+  d.enabled = true;
+  d.expiry = "date";
+  d.expiryDate = "2020-01-01";
+  assert.match(validateDraft(d), /passed/);
+  d.expiryDate = "2999-01-01";
+  assert.equal(validateDraft(d), "");
+  assert.ok(expiryUnixS(d) > Date.now() / 1000);
+  d.idleTimeoutS = 5;
+  assert.match(validateDraft(d), /10 seconds/);
+  d.idleTimeoutS = 120;
+  const rows = draftSummary(d, { effectName: (id) => id, storedCount: 3, meshSize: 3 });
+  const byLabel = new Map(rows.map((r) => [r.label, r.value]));
+  assert.match(byLabel.get("Visitors control") ?? "", /whole group: all 3 fixtures/);
+  assert.match(byLabel.get("Guest code") ?? "", /Needed to play/);
+  assert.match(byLabel.get("Visitors can pick") ?? "", /Any of the 3/);
+});
+
+// -- the sheet on the fake DOM -----------------------------------------------------------
+
+interface Sent {
+  type: string;
+  [k: string]: unknown;
+}
+
+function fakeLamp(opts: { inMesh?: boolean } = {}) {
+  const sent: Sent[] = [];
+  let gen = 0;
+  let pass = new Uint8Array(16);
+  let enabled = false;
+  let unlocked = false;
+  const stored = STORED.map((e) => ({ ...e }));
+  const status = () => ({
+    type: "kiosk_status",
+    enabled,
+    idleTimeoutS: 120,
+    ownerUnlocked: unlocked,
+    hasSecret: enabled,
+    guestPassRequired: gen > 0,
+    guestPassGen: gen,
+    // Only an owner-unlocked reply carries the pass (proto3 JSON: base64).
+    ...(unlocked && gen ? { guestPass: btoa(String.fromCharCode(...pass)) } : {}),
+    loopOnIdle: true,
+    visitorAi: true,
+  });
+  const client = {
+    welcome: { mac: "aa:bb:cc:dd:ee:ff", deviceName: "Lobby Lamp", features: ["kiosk", "kiosk_pass", "effect_store", ...(opts.inMesh ? ["mesh"] : [])] },
+    meshState: opts.inMesh ? { on: true, members: [{}, {}, {}] } : null,
+    async getKioskStatus() {
+      sent.push({ type: "get_kiosk_status" });
+      return status() as never;
+    },
+    async kioskUnlock(secret: string) {
+      sent.push({ type: "kiosk_unlock", secret });
+      unlocked = true;
+      return status() as never;
+    },
+    async setKioskConfig(cfg: Record<string, unknown>) {
+      sent.push({ type: "set_kiosk_config", ...cfg });
+      // The codec must take it.
+      encodeClient({ type: "set_kiosk_config", ...cfg } as unknown as ClientMessage);
+      if (cfg["enabled"] !== undefined) enabled = cfg["enabled"] === true;
+      if (cfg["rotateGuestPass"]) {
+        gen += 1;
+        pass = Uint8Array.from({ length: 16 }, (_, i) => (i * 7 + gen) & 0xff);
+      }
+      unlocked = true;
+      return status() as never;
+    },
+    async listStoredEffects() {
+      return { type: "stored_effect_list", effects: stored, capacity: 16 } as never;
+    },
+    async storeEffect(effectId: string, name: string) {
+      sent.push({ type: "store", effectId });
+      stored.push({ effectId, name });
+      return {};
+    },
+  };
+  return { client, sent, pass: () => pass, gen: () => gen };
+}
+
+let dom: FakeDomHandle;
+let KioskSetup: typeof import("../src/ui/screens/kioskSetup").KioskSetup;
+let setKioskSecret: typeof import("../src/halloween/kioskSecrets").setKioskSecret;
+before(async () => {
+  dom = installFakeDom();
+  ({ KioskSetup } = await import("../src/ui/screens/kioskSetup"));
+  ({ setKioskSecret } = await import("../src/halloween/kioskSecrets"));
+});
+after(() => dom.uninstall());
+beforeEach(() => {
+  clearOverlays();
+  localStorage.clear();
+});
+
+const flush = (n = 8) => settle(n);
+
+function click(root: unknown, text: string, sel = "button"): void {
+  const b = asFake(root)
+    .querySelectorAll(sel)
+    .find((x) => textOf(x).includes(text));
+  assert.ok(b, `no ${sel} with "${text}" in: ${textOf(root as HTMLElement)}`);
+  assert.ok(!(b as unknown as HTMLButtonElement).disabled, `"${text}" is disabled`);
+  b.click();
+}
+
+test("setup end to end: library effect stored first, then the QR with the lamp's pass", async () => {
+  const lamp = fakeLamp({ inMesh: true });
+  let opened = "";
+  const flow = KioskSetup({
+    client: lamp.client as never,
+    onDone: () => undefined,
+    library: async () => [{ id: "lib-comet", name: "Comet", source: "comet-src" }],
+    compile: async (src) => ({ ok: src === "comet-src", bytecode: new Uint8Array([1, 2, 3]) }),
+    appBase: "http://localhost/app/",
+    open: (u) => (opened = u),
+  });
+  document.body.append(flow.el);
+  await flush();
+  const el = flow.el;
+  // 1. on
+  asFake(el).querySelector(".ks-switch .k-switch")!.click();
+  await flush();
+  button("Next", el).click();
+  await flush();
+  // 2. idle: no loop on this lamp -> "This effect"
+  await flush();
+  assert.ok(textOf(el).includes("When nobody's playing"), textOf(el));
+  button("Next", el).click();
+  await flush();
+  // 3. effects: pick Aurora + one from the library
+  click(el, "Aurora", ".pw-tile");
+  click(el, "Add from your library");
+  await flush();
+  click(document.body, "Comet", ".k-sheet .pw-tile");
+  button("Next", el).click();
+  await flush();
+  // 4. visitors: the group switch is there and on (D-720); turn visitor AI off (D-718)
+  await flush();
+  const group = asFake(el).querySelector(".ks-group");
+  assert.ok(group, "the whole-group switch shows in a mesh");
+  assert.match(textOf(group), /all 3 fixtures/);
+  const ai = asFake(el)
+    .querySelectorAll(".ks-switch")
+    .find((r) => textOf(r).includes("AI for visitors"))!;
+  ai.querySelector(".k-switch")!.click();
+  await flush();
+  button("Next", el).click();
+  await flush();
+  // 5. review + save
+  await flush();
+  assert.match(textOf(el), /The whole group/);
+  click(el, "Save and make the QR code");
+  await flush(12);
+  const order = lamp.sent.filter((s) => s.type === "store" || s.type === "set_kiosk_config").map((s) => s.type);
+  assert.deepEqual(order, ["store", "set_kiosk_config"], "store the library effect first");
+  const cfg = lamp.sent.find((s) => s.type === "set_kiosk_config")!;
+  assert.equal(cfg["enabled"], true);
+  assert.equal(cfg["guestPassRequired"], true);
+  assert.equal(cfg["visitorAi"], false);
+  assert.equal(cfg["visitorMesh"], true);
+  assert.equal(cfg["rotateGuestPass"], true);
+  assert.deepEqual((cfg["kioskEffects"] as { effectIds: string[] }).effectIds, ["fx-aurora", "lib-comet"]);
+  // 6. the QR
+  assert.ok(asFake(el).querySelector(".ks-qr [role=img]"), `QR drawn: ${textOf(el)}`);
+  click(el, "Open as a visitor");
+  const link = parseKioskLink(opened);
+  assert.ok(link, opened);
+  assert.equal(link.fixture, "Lobby Lamp");
+  assert.equal(link.mac3, "ddeeff");
+  assert.equal(link.gen, 1);
+  assert.equal(b64urlEncode(link.pass), b64urlEncode(lamp.pass()));
+  assert.ok(opened.startsWith("http://localhost/app/#/kiosk?"));
+  flow.destroy();
+  el.remove();
+});
+
+test("Make a new code rotates the pass (old QRs stop working)", async () => {
+  const lamp = fakeLamp();
+  // An existing kiosk with a code, set up from this phone.
+  await lamp.client.setKioskConfig({ enabled: true, rotateGuestPass: true, ownerSecret: "x" });
+  setKioskSecret("aa:bb:cc:dd:ee:ff", "x");
+  const flow = KioskSetup({ client: lamp.client as never, onDone: () => undefined, library: async () => [] });
+  document.body.append(flow.el);
+  await flush();
+  assert.ok(asFake(flow.el).querySelector(".ks-qr [role=img]"), "a running kiosk opens on its QR");
+  const before = lamp.gen();
+  click(flow.el, "Make a new code");
+  await flush();
+  click(document.body, "Make a new code", ".k-confirm button");
+  await flush(10);
+  assert.equal(lamp.gen(), before + 1);
+  assert.match(textOf(flow.el), /old QR codes no longer work/);
+  flow.destroy();
+  flow.el.remove();
+});

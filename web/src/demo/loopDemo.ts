@@ -30,13 +30,14 @@ const STORED: [string, string][] = [
   ["fx-tide", "Tide pool"],
 ];
 
-export function setupLoopDemo(group: boolean): void {
+export function setupLoopDemo(group: boolean, kiosk = false): void {
   const client = appState.client;
   if (!client) return;
   const base = client.welcome;
   const features = new Set([...(base?.features ?? []), "schedule", "loop", "effect_store", "wall_clock", "keypoints"]);
   if (group) features.add("mesh");
-  const welcome = { ...base, deviceName: "Living Room", features: [...features] };
+  if (kiosk) for (const f of ["kiosk", "kiosk_pass", "kiosk_mesh"]) features.add(f);
+  const welcome = { ...base, deviceName: "Living Room", mac: "24:58:7c:a1:b2:c3", features: [...features] };
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
 
   const stored = STORED.map(([effectId, name]) => ({ effectId, name, fxbBytes: 1800, uniforms: ["speed", "tint"], decks: effectId === "fx-aurora" ? [0] : [] }));
@@ -113,6 +114,7 @@ export function setupLoopDemo(group: boolean): void {
   c["setLoop"] = async () => loopState();
   c["deleteLoop"] = async () => loopState();
   c["loopControl"] = async () => loopState();
+  if (kiosk) setupKiosk(c);
   if (group) {
     c["meshState_"] = { on: true, member: true, node: 0x3a41, meshId: 0x5e1f00d1, members: [{ node: 0x3a41 }, { node: 0x7c02 }, { node: 0x91e4 }] };
     c["meshAll_"] = true;
@@ -127,4 +129,40 @@ export function setupLoopDemo(group: boolean): void {
     c["meshSend"] = async () => result(false);
     c["meshStoreEffect"] = async () => ({ reply: { type: "result_ready" }, mesh: result(true) });
   }
+}
+
+/** `kiosk` (with `loops`): kiosk v2 on the lamp: off at first, with a guest pass once set
+ * up (the owner-unlocked replies carry it), so the setup sheet and its QR render. */
+function setupKiosk(c: Record<string, unknown>): void {
+  let enabled = false;
+  let gen = 0;
+  let pass = new Uint8Array(16);
+  let cfg: Record<string, unknown> = { idleTimeoutS: 120, loopOnIdle: true, visitorAi: true, visitorMesh: true };
+  const status = () => ({
+    type: "kiosk_status",
+    enabled,
+    idleTimeoutS: cfg["idleTimeoutS"],
+    ownerUnlocked: true,
+    hasSecret: enabled,
+    hasAttract: true,
+    attractName: "fx-embers",
+    guestPassRequired: gen > 0 && cfg["guestPassRequired"] !== false,
+    guestPassGen: gen,
+    ...(gen ? { guestPass: btoa(String.fromCharCode(...pass)) } : {}),
+    guestPassNotAfterS: cfg["guestPassNotAfterS"] ?? 0,
+    loopOnIdle: cfg["loopOnIdle"],
+    visitorAi: cfg["visitorAi"],
+    visitorMesh: cfg["visitorMesh"],
+  });
+  c["getKioskStatus"] = async () => status();
+  c["kioskUnlock"] = async () => status();
+  c["setKioskConfig"] = async (next: Record<string, unknown>) => {
+    cfg = { ...cfg, ...next };
+    if (next["enabled"] !== undefined) enabled = next["enabled"] === true;
+    if (next["rotateGuestPass"]) {
+      gen += 1;
+      pass = Uint8Array.from({ length: 16 }, (_, i) => (i * 29 + gen * 7) & 0xff);
+    }
+    return status();
+  };
 }

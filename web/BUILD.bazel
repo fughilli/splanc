@@ -342,6 +342,8 @@ _TEST_SOURCE_DATA = {
     "tests/diffuseRope.test.ts": glob(["tests/testdata/diffuse_rope/**"]),
     # The same frames as a brightness x exposure grid for the diffuse servo's closed loop.
     "tests/diffuseServo.test.ts": glob(["tests/testdata/diffuse_rope/**"]),
+    # The kiosk QR decodes back with jsQR (as a phone camera would).
+    "tests/kioskQr.test.ts": [":node_modules/jsqr"],
     # The shared LED-groups conformance cases (docs/design/led-groups.md §10.1).
     "tests/ledGroups.test.ts": [":ledgroups_" + c for c in _LEDGROUPS_CASES],
 }

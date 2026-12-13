@@ -21,9 +21,10 @@ import { attractDisplayName } from "../../halloween/playLogic";
 import { ensureKioskSecret, kioskSecretFor, setKioskSecret } from "../../halloween/kioskSecrets";
 import { kioskStore } from "../../halloween/kioskStore";
 import { installPlayStyles } from "./playMode.css";
+import { openKioskSetupSheet, type KioskSetupClient } from "./kioskSetup";
 
 export interface KioskSectionClient {
-  readonly welcome: { mac?: string } | null;
+  readonly welcome: { mac?: string; features?: string[]; deviceName?: string } | null;
   getKioskStatus(): Promise<KioskStatusMessage>;
   setKioskConfig(cfg: Omit<SetKioskConfigMessage, "type">): Promise<KioskStatusMessage>;
   kioskUnlock(secret: string): Promise<KioskStatusMessage>;
@@ -144,6 +145,22 @@ export function KioskSection(client: KioskSectionClient): HTMLElement {
     line.className = "kiosk-status-line";
     line.textContent = kioskStatusLine(cur);
     el.append(h, line);
+    // Kiosk v2 firmware (guest code + QR): the whole setup is its own multi-step sheet.
+    if ((client.welcome?.features ?? []).includes("kiosk_pass")) {
+      el.append(
+        Button({
+          label: cur?.enabled ? "Kiosk setup and QR code" : "Set up kiosk mode",
+          variant: "primary",
+          block: true,
+          onClick: () =>
+            openKioskSetupSheet({
+              client: client as unknown as KioskSetupClient,
+              onDone: () => void client.getKioskStatus().then(adopt, () => undefined),
+            }),
+        }),
+      );
+      return;
+    }
 
     const onRow = document.createElement("div");
     onRow.className = "kiosk-row";
