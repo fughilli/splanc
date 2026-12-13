@@ -2599,6 +2599,7 @@ extern "C" void lm_mesh_sessions(uint32_t ws, uint32_t ble);
 // The kiosk's return to the show, relayed to the group a visitor played (D-720): the device ms
 // it applies at here (netstack_transport.cpp; the P4's link_stubs.cpp: none).
 extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms);
+extern "C" bool lm_mesh_on();
 // The group's return goes this far ahead on the show clock: every member fades on one frame.
 static const uint32_t kKioskReturnLeadMs = 300;
 
@@ -4760,7 +4761,8 @@ static void poll_kiosk() {
 #endif
   // The advertisement's kiosk marker (on / pass required / busy / mesh): on a change only.
   static uint8_t adv = 0xff;
-  const uint8_t a = lm_kiosk_adv_flags();
+  // The mesh bit means "a visitor here plays the group": only while this fixture is in one.
+  const uint8_t a = lm_kiosk_adv_flags() & (lm_mesh_on() ? 0xff : (uint8_t)~LM_KIOSK_ADV_MESH);
   if (a != adv) {
     adv = a;
     improv_ble_set_kiosk(a);

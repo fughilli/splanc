@@ -901,7 +901,8 @@ bool lm_kiosk_revert_attract(const uint8_t *fx, size_t fx_len, const uint8_t *un
 uint32_t lm_kiosk_wipe_poll(uint32_t now_ms);
 uint32_t lm_kiosk_scratch_mask(void);
 // The BLE advertisement's kiosk marker (0 = none; bit0 on, bit1 pass required, bit2 busy,
-// bit3 visitors control the mesh group).
+// bit3 visitors control the mesh group; main.cpp clears it while the fixture is in no mesh).
+#define LM_KIOSK_ADV_MESH 8
 uint8_t lm_kiosk_adv_flags(void);
 // The guest pass's entropy source (esp_fill_random), before the loop starts.
 void lm_kiosk_set_rng(void (*f)(uint8_t *, size_t));

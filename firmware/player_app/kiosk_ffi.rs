@@ -510,17 +510,21 @@ fn write_error(out: *mut u8, cap: usize, code: &str, message: &str) -> i32 {
     }
 }
 
-/// kiosk_effect_mask: a bit per effect-store slot holding a kiosk effect (0 = every stored
-/// effect). Reads the store's headers (main.cpp prefetches them for the kiosk arms).
+/// kiosk_effect_mask: bit i = the i-th entry of `list_stored_effects` (the occupied store
+/// slots in order, empty ones skipped) is a kiosk effect; 0 = every stored effect. Reads
+/// the store's headers (main.cpp prefetches them for the kiosk arms).
 unsafe fn effect_mask(c: &Config) -> u32 {
     if c.n_effects == 0 {
         return 0;
     }
     let mut m = 0u32;
-    for n in 0..super::effect_store::MAX_STORED.min(32) {
-        if super::effect_store::slot_id_hash(n).is_some_and(|h| c.effects().contains(&h)) {
-            m |= 1 << n;
+    let mut pos = 0u32;
+    for n in 0..super::effect_store::MAX_STORED {
+        let Some(h) = super::effect_store::slot_id_hash(n) else { continue };
+        if pos < 32 && c.effects().contains(&h) {
+            m |= 1 << pos;
         }
+        pos += 1;
     }
     MASK_CACHE = m;
     m

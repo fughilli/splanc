@@ -361,6 +361,15 @@ async def phase_main(
                 enc({"type": "set_brightness", "brightness": 0.6}),
             ]
             res = await asyncio.to_thread(hold, frames)
+            # A link lost well before the 60 s window is the radio (HCI 0x08 supervision
+            # timeout on a busy rig; the DUT logs no "[kiosk] idle visitor"), not the
+            # takeover: hold once more. A release inside the window passes either way.
+            early = core.EARLY_DROP_S
+            if res.get("ok") and (res.get("released_after_s") or 0) < early:
+                print(
+                    f"[kiosk_visitor] BLE link lost after {res.get('released_after_s')} s; holding again"
+                )
+                res = await asyncio.to_thread(hold, frames)
             if not res.get("ok"):
                 run.skip(P, f"ble transport ({res.get('error')})")
             else:

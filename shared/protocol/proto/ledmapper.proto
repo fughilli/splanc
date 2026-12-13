@@ -905,8 +905,8 @@ message KioskStatus {
   uint32 guest_pass_gen = 12;
   // This connection presented the current pass (kiosk_visitor_hello).
   bool visitor_ok = 13;
-  // The kiosk effects, a bit per effect-store slot (map it through
-  // list_stored_effects; 0 = every stored effect).
+  // The kiosk effects: bit i = the i-th entry of list_stored_effects, in its reply's
+  // order (0 = every stored effect).
   uint32 kiosk_effect_mask = 14;
   // The loop run (loop_id 0 = none), for the visitor's "now playing".
   LoopNow loop = 15;

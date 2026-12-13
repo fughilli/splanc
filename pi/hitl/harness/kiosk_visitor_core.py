@@ -63,6 +63,10 @@ def faded(samples: list[float], to: float) -> bool:
     return any(0.05 < s < 0.95 for s in samples)
 
 
+# A visitor link that drops sooner than this was lost (radio), not released (D-719).
+EARLY_DROP_S = 45.0
+
+
 def takeover_ok(dt_s: float | None) -> bool:
     return dt_s is not None and TAKEOVER_MIN_S <= dt_s <= TAKEOVER_MAX_S
 

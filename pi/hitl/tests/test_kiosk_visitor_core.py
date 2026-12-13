@@ -24,6 +24,7 @@ def test_takeover_window():
     assert not core.takeover_ok(20.0)  # dropped early
     assert not core.takeover_ok(None)  # never released
     assert not core.takeover_ok(140.0)
+    assert core.EARLY_DROP_S < core.TAKEOVER_MIN_S  # an early drop is retried, never passed
 
 
 def test_error_code_and_result_line():

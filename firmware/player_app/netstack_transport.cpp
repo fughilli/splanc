@@ -2287,6 +2287,8 @@ extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms) {
   if (!g_mesh || !ns_mesh_visitor_return) return now_us / 1000;
   return ns_mesh_visitor_return(g_mesh, group, lead_ms, now_us);
 }
+// Whether this fixture is in a mesh right now (the kiosk advert's mesh bit).
+extern "C" bool lm_mesh_on() { return g_mesh != nullptr; }
 extern "C" void lm_mesh_app_done(uint32_t status) {
   if (!g_mesh) return;
   lm_mesh::BelowRender below;  // completes the op: pushes its result to the members (seals)
