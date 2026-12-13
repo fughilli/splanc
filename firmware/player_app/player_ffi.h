@@ -842,9 +842,21 @@ bool lm_loop_active(void);
 // The P4 player's second and third front-end link sessions (link_transport.cpp).
 #define LM_KIOSK_SRC_LINK2 3
 #define LM_KIOSK_SRC_LINK3 4
-#define LM_KIOSK_RECORD_LEN 112
+// A kiosk visitor's play relayed over the mesh by the gateway lamp (D-720).
+#define LM_KIOSK_SRC_MESH_VISITOR 5
+// The /lfs/kiosk.cfg record (v2; a v1 record is LM_KIOSK_RECORD_LEN_V1 bytes and still reads).
+#define LM_KIOSK_RECORD_LEN 172
+#define LM_KIOSK_RECORD_LEN_V1 112
 #define LM_KIOSK_TICK_REVERT 1u
 #define LM_KIOSK_TICK_PUSH 2u
+// D-719: release the BLE central (an idle visitor gives way to the next phone).
+#define LM_KIOSK_TICK_DROP_BLE 4u
+// The return to the show is fading: lm_kiosk_wipe_poll (under the player mutex).
+#define LM_KIOSK_TICK_WIPE 8u
+// lm_kiosk_revert_target.
+#define LM_KIOSK_REVERT_NONE 0u
+#define LM_KIOSK_REVERT_LOOP 1u
+#define LM_KIOSK_REVERT_ATTRACT 2u
 // The gate, before ANY handler: 0 = handle it, >0 = the kiosk_locked error reply's
 // length (written to out; send it instead), -1 = bad args.
 int32_t lm_kiosk_gate(uint8_t src, const uint8_t *data, size_t len, uint32_t now_ms,
@@ -875,6 +887,27 @@ uint32_t lm_kiosk_tick_conns(uint32_t now_ms, uint32_t open_mask);
 bool lm_kiosk_unlocked(uint8_t src);
 // Connection `src` ended: its unlock ends now (the P4's front-end session reset).
 void lm_kiosk_drop(uint8_t src);
+// The return is due: the device ms it starts on (a visitor's "Back to the show" frame, else
+// now); *relay = relay it to the mesh group a visitor played (lm_mesh_visitor_return first).
+int64_t lm_kiosk_revert_due(int64_t now_ms, bool *relay);
+// Where it goes (LM_KIOSK_REVERT_*), and the group it goes to (-1: this lamp only).
+uint32_t lm_kiosk_revert_target(void);
+int32_t lm_kiosk_return_group(void);
+// Under the player mutex: fade to the running loop's entry / to the attract snapshot's frames
+// (read by the caller outside the mutex) from device ms at_ms. False: cut instead.
+bool lm_kiosk_revert_loop(int64_t at_ms);
+bool lm_kiosk_revert_attract(const uint8_t *fx, size_t fx_len, const uint8_t *un, size_t un_len, int64_t at_ms);
+// Under the player mutex, on LM_KIOSK_TICK_WIPE: unload faded-out visitor effects (deck bits).
+uint32_t lm_kiosk_wipe_poll(uint32_t now_ms);
+uint32_t lm_kiosk_scratch_mask(void);
+// The BLE advertisement's kiosk marker (0 = none; bit0 on, bit1 pass required, bit2 busy,
+// bit3 visitors control the mesh group).
+uint8_t lm_kiosk_adv_flags(void);
+// The guest pass's entropy source (esp_fill_random), before the loop starts.
+void lm_kiosk_set_rng(void (*f)(uint8_t *, size_t));
+// The mesh's relayed control: a gateway admin session's (ungated) or a visitor's (D-720).
+void lm_kiosk_internal(void);
+bool lm_kiosk_take_mesh_visitor(void);
 void lm_kiosk_reverted(uint32_t now_ms);
 int32_t lm_kiosk_build_push(uint8_t src, uint32_t now_ms, uint8_t *out, size_t cap);
 void lm_kiosk_push_done(void);

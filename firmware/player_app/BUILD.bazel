@@ -463,6 +463,22 @@ rust_test(
     ],
 )
 
+# Kiosk v2 (kiosk_ffi.rs): the guest pass, the visitor's scratch effect and its wipe after
+# the crossfade back to the show, "Back to the show", the D-719 takeover, the D-720 mesh
+# visitor scope. Own binary (process-global FFI state).
+rust_test(
+    name = "kiosk_visitor_test",
+    srcs = ["tests/kiosk_visitor.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # The on-device effect store (effect_store.rs): store / list / load / delete through
 # the C ABI with an in-memory littlefs, the record format, the kiosk classes.
 rust_test(
@@ -1158,6 +1174,8 @@ _MESH_FFI_SYMS = [
     "ns_mesh_xfer",
     "ns_mesh_status_due",
     "ns_mesh_conns",
+    # Kiosk visitors play the group (D-720): the gateway relays the return to the show.
+    "ns_mesh_visitor_return",
     # Membership and administration (mesh M7).
     "ns_mesh_restore",
     "ns_mesh_persist",

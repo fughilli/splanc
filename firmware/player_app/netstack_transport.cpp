@@ -2280,6 +2280,13 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   lm_mesh::BelowRender below;
   return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
 }
+// The kiosk's return to the show, relayed to the group a visitor played (D-720): the device
+// ms (millis()) it applies at here, `now` without a mesh.
+extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms) {
+  const int64_t now_us = esp_timer_get_time();
+  if (!g_mesh || !ns_mesh_visitor_return) return now_us / 1000;
+  return ns_mesh_visitor_return(g_mesh, group, lead_ms, now_us);
+}
 extern "C" void lm_mesh_app_done(uint32_t status) {
   if (!g_mesh) return;
   lm_mesh::BelowRender below;  // completes the op: pushes its result to the members (seals)

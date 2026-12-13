@@ -277,6 +277,12 @@ unsafe fn header(n: usize) -> Option<Header<'static>> {
     parse_header(&(*addr_of!(FXS_HDR))[..got as usize])
 }
 
+/// Record `n`'s effect id hash (kiosk_ffi::id_hash), None for an empty slot (the kiosk's
+/// effect mask; main.cpp prefetches the headers for the kiosk arms).
+pub(crate) unsafe fn slot_id_hash(n: usize) -> Option<u32> {
+    header(n).map(|h| super::kiosk_ffi::id_hash(h.id))
+}
+
 /// The record holding `id`.
 pub(crate) unsafe fn find(id: &[u8]) -> Option<usize> {
     (0..MAX_STORED).find(|&n| header(n).is_some_and(|h| h.id == id))
@@ -488,6 +494,7 @@ pub unsafe extern "C" fn lm_fxs_load(
     let d = super::deck_index(m.deck());
     FX_LAST_DECK = d as u32;
     super::loop_ffi::note_frame(frame);
+    super::kiosk_ffi::note_frame(frame, 0);
     let stored = parse_header(rec).filter(|h| h.id == m.effect_id().as_bytes()).and_then(|h| {
         let inner = rec.get(h.frame_off..)?;
         match client_arm(inner) {

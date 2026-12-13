@@ -389,6 +389,19 @@ pub unsafe extern "C" fn lm_loop_kiosk_revert() -> bool {
     true
 }
 
+/// The kiosk's return to the show (kiosk_ffi.rs): fade back to the entry in force from
+/// device ms `at_ms` (the frame a mesh group shares). False with no run.
+///
+/// # Safety
+/// Loop task, under the player mutex.
+pub(crate) unsafe fn kiosk_resume(at_ms: i64) -> bool {
+    if run().is_none() {
+        return (*addr_of!(PENDING)).is_some();
+    }
+    resume(Some(at_ms), None);
+    true
+}
+
 /// A loop runs (or is about to): the kiosk's idle revert returns to it.
 #[no_mangle]
 pub extern "C" fn lm_loop_active() -> bool {
@@ -778,6 +791,8 @@ pub unsafe extern "C" fn lm_loop_handle(
     let file = file_of(file, flen);
     let nf = core::slice::from_raw_parts_mut(new_file, new_cap);
     SUBS |= 1 << kiosk_ffi::current_src();
+    // A kiosk visitor's "Back to the show" (loop_control{resume}): the kiosk returns too.
+    kiosk_ffi::note_frame(file_of(frame, len), now_ms);
     let mut shown = file;
     let mut offset = 0;
     let result = match client_arm(file_of(frame, len)) {
