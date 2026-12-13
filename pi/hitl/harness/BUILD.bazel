@@ -2189,3 +2189,23 @@ py_binary(
         requirement("websockets"),
     ],
 )
+
+py_binary(
+    name = "touch_bench",
+    srcs = ["touch_bench.py", "hitl_lamp_power.py", "hitl_led_capture.py"],
+    data = ["//firmware/sensor:drivers/ttp223_touch.fx", "//fx_compiler:fx_compile"],
+    imports = ["."],
+    main = "touch_bench.py",
+    tags = ["manual"],
+    deps = [":harness", "//pi/server", "@rules_python//python/runfiles", requirement("websockets")],
+)
+
+py_binary(
+    name = "touch_probe",
+    srcs = ["touch_probe.py", "hitl_lamp_power.py", "hitl_led_capture.py"],
+    imports = ["."],
+    data = ["//fx_compiler:fx_compile"],
+    main = "touch_probe.py",
+    tags = ["manual"],
+    deps = [":harness", "//pi/server", "@rules_python//python/runfiles", requirement("websockets")],
+)
