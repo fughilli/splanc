@@ -242,20 +242,86 @@ def la_problems(
     """The wire as the logic analyzer decoded it: every non-tip LED lit on one channel
     (blue, wherever the strip's colour order puts it) and every tip lit with that channel
     dark (red, rising to yellow across tip1). Robust to colour order and brightness. None
-    when the capture holds too few pixels to judge."""
+    when the capture holds too few pixels to judge.
+
+    The analyzer's software trigger arms anywhere in the repainted frame, so a capture
+    starts at some LED k and runs on into the next frame (pixels k.., then 0..): judged
+    at the rotation that fits best (la_offset). A tear at a repaint seam fails every
+    rotation; the caller re-captures (la_judge)."""
     if len(px) < n:
         return None
     tips = set(tips)
+    return _la_at(px, tips, n, la_offset(px, tips, n))
 
-    def dom(c) -> int:
-        return max(range(3), key=lambda k: c[k])
 
-    rest_dom = {dom(px[i]) for i in range(n) if i not in tips}
+def la_offset(px: Sequence[Sequence[int]], tips: Iterable[int], n: int = LEDS) -> int:
+    """The LED the capture starts at: the rotation k (px[j] is LED (k + j) % n) whose
+    window has the fewest LEDs out of pattern, preferring 0."""
+    tips = set(tips)
+    best, best_bad = 0, None
+    for k in range(n):
+        bad = _la_bad(px, tips, n, k, best_bad)
+        if bad == 0:
+            return k
+        if best_bad is None or bad < best_bad:
+            best, best_bad = k, bad
+    return best
+
+
+def _dom(c) -> int:
+    return max(range(3), key=lambda i: c[i])
+
+
+def _tip_ok(c, ch: int) -> bool:
+    return max(c) > 8 and 2 * c[ch] < max(c)
+
+
+def _la_bad(px, tips: set, n: int, k: int, limit: int | None) -> int:
+    """LEDs out of pattern at rotation k (stops counting at `limit`)."""
+    ch = None
+    bad = 0
+    for j in range(n):
+        c = px[j]
+        if (k + j) % n in tips:
+            ok = ch is None or _tip_ok(c, ch)
+        else:
+            if ch is None:
+                ch = _dom(c)
+            ok = _dom(c) == ch
+        if not ok:
+            bad += 1
+            if limit is not None and bad >= limit:
+                return bad
+    return bad
+
+
+def _la_at(px, tips: set, n: int, k: int) -> list[str]:
+    led_px = [px[(i - k) % n] for i in range(n)]
+    at = f" (capture from LED {k})"
+    rest_dom = {_dom(led_px[i]) for i in range(n) if i not in tips}
     if len(rest_dom) != 1:
-        return [f"non-tips mix dominant channels {sorted(rest_dom)}"]
-    k = rest_dom.pop()
-    bad = [i for i in tips if i < n and not (max(px[i]) > 8 and 2 * px[i][k] < max(px[i]))]
-    return [f"tips lit on the non-tip channel {k}: {sorted(bad)[:8]}"] if bad else []
+        return [f"non-tips mix dominant channels {sorted(rest_dom)}{at}"]
+    ch = rest_dom.pop()
+    bad = [i for i in tips if i < n and not _tip_ok(led_px[i], ch)]
+    return [f"tips lit on the non-tip channel {ch}: {sorted(bad)[:8]}{at}"] if bad else []
+
+
+def la_judge(capture, tips: Iterable[int], n: int = LEDS, attempts: int = 3):
+    """Capture until one matches: a tear at a repaint seam clears on a fresh capture, a
+    real mismatch fails every one. `(problems, pixels, captures)`; problems None = too
+    short to judge; pixels None = no analyzer."""
+    tips = set(tips)
+    last: tuple = (None, None, 0)
+    for a in range(1, attempts + 1):
+        px = capture()
+        if px is None:
+            return None, None, a
+        probs = la_problems(px, tips, n)
+        if probs == []:
+            return probs, px, a
+        if probs is not None or last[0] is None:
+            last = (probs, px, a)
+    return last
 
 
 def unit_has_analyzer(status: dict, unit: str) -> bool:

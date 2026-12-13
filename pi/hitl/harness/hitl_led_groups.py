@@ -313,19 +313,22 @@ async def phase_main(
         if la is not None:
             P = "la"
             try:
-                cap = await asyncio.to_thread(la)
+                probs, cap, tries = await asyncio.to_thread(
+                    core.la_judge, la, core.tip_ids(core.TIP1), core.LEDS
+                )
             except BaseException as e:  # noqa: BLE001 (capture raises SystemExit)
-                cap = None
+                probs, cap, tries = None, None, 0
                 info["la"] = f"error {type(e).__name__}: {e}"
             if cap is None:
                 info.setdefault("la", "none")
+            elif probs is None:
+                info["la"] = f"short capture ({len(cap)} px)"
             else:
-                probs = core.la_problems(cap, core.tip_ids(core.TIP1))
-                if probs is None:
-                    info["la"] = f"short capture ({len(cap)} px)"
-                else:
-                    info["la"] = "ok" if not probs else "mismatch"
-                    run.check(P, "wire", not probs, "; ".join(probs))
+                info["la"] = "ok" if not probs else "mismatch"
+                info["la_captures"] = tries
+                if probs:
+                    _log(f"[grp] la: first 24 px {list(cap[:24])}")
+                run.check(P, "wire", not probs, "; ".join(probs))
 
         P = "reboot"
         if reboot is None:

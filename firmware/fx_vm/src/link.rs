@@ -730,7 +730,7 @@ fn put_bind(mem: &mut [u8], slot: u8, mode: u8, ret: u8, bits: u8, word: u32) {
 }
 
 /// Write `v` for LED `id` into a `bits` lane. False when an INT value doesn't fit.
-#[inline(never)]
+#[inline(always)] // one caller: the bake's per-LED loop
 fn put_lane(lane: &mut [u8], bits: u8, ret: u8, id: usize, v: i32) -> bool {
     match bits {
         1 => {

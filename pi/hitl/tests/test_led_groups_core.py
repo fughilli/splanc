@@ -164,6 +164,30 @@ def test_unit_has_analyzer_needs_the_units_own_tap():
     assert not core.unit_has_analyzer({**st, "shared": []}, "c6-a")
 
 
+def test_la_aligns_a_capture_that_starts_mid_frame():
+    pat = _pattern()
+    n = core.LEDS
+    tips = core.tip_ids()
+    for k in (1, 37, n // 2, n - 1):
+        # The trigger armed at LED k: k.. then the next frame's 0..
+        cap = pat[k:] + pat + pat[:5]
+        assert core.la_offset(cap, tips) == k
+        assert core.la_problems(cap, tips) == []
+    # A torn window (garbage at the seam) fails; a fresh capture clears it.
+    torn = list(pat)
+    torn[30] = (255, 0, 0)  # LED 30: a non-tip
+    caps = iter([torn, pat[9:] + pat[:9]])
+    probs, px, tries = core.la_judge(lambda: next(caps), tips)
+    assert probs == [] and tries == 2
+    # A real miswire fails every capture.
+    grn = [(0, 200, 0) if i % 2 else c for i, c in enumerate(pat)]
+    probs, _, tries = core.la_judge(lambda: grn, tips)
+    assert probs and tries == 3
+    # No analyzer / too short.
+    assert core.la_judge(lambda: None, tips)[0] is None
+    assert core.la_judge(lambda: pat[:10], tips)[0] is None
+
+
 def test_verdict_and_result_line():
     run = core.Run()
     run.reached = True
