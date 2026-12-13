@@ -21,7 +21,15 @@
  */
 
 import { ClientMessageSchema, SetUniformsSchema } from "../../web/src/gen/ledmapper_pb";
-import { applyAt, LedMapperClient, MeshSendRefused, RequestTimeoutError, ServerErrorReply, type SocketFactory } from "../../web/src/net/client";
+import {
+  applyAt,
+  LedMapperClient,
+  MeshSendRefused,
+  RequestTimeoutError,
+  ServerErrorReply,
+  type PulledMappingBundle,
+  type SocketFactory,
+} from "../../web/src/net/client";
 import type { ClientMessage } from "@ledmapper/protocol";
 import {
   encodeClient,
@@ -379,7 +387,7 @@ export class DeviceSession {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly extraFeatures: string[];
   readonly streamHz: number;
-  private fixture: { mapId: string; bundle: MappingBundle } | null = null;
+  private fixture: { mapId: string; bundle: PulledMappingBundle } | null = null;
   private current: Deployed | null = null;
   private previous: Deployed | null = null;
   /** The live deck as this session last set/learned it (null: not yet known —
@@ -817,8 +825,9 @@ export class DeviceSession {
     };
   }
 
-  /** The stored map + topology, pulled once in chunks and cached by map id. */
-  async mappingBundle(refresh = false): Promise<MappingBundle> {
+  /** The stored map + topology (+ LED groups and the device's groups_hash, firmware
+   * "led_groups"), pulled once in chunks and cached by map id. */
+  async mappingBundle(refresh = false): Promise<PulledMappingBundle> {
     if (this.fixture && !refresh) return this.fixture.bundle;
     const bundle = await this.run(() => this.client.pullStoredMap());
     this.fixture = { mapId: bundle.map?.mapId ?? "", bundle };

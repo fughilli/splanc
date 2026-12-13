@@ -249,6 +249,54 @@ message Topology {
 message MappingBundle {
   OutputMap map = 1;
   Topology topology = 2;
+  // The fixture's LED groups (docs/design/led-groups.md); unset = none.
+  LedGroups groups = 3;
+}
+
+// LED groups (docs/design/led-groups.md): named, nested sets of LED ids on one fixture.
+message LedGroup {
+  // Dotted path, e.g. "tips.tip3": 1..4 segments of [a-z0-9_]{1,24}, <= 63 bytes.
+  string path = 1;
+  // LEDs listed directly on this group, as flat [start, count] pairs (LED id =
+  // wiring order; count >= 1; start + count <= the map's led_count). Hosts send
+  // them sorted by start and merged (no overlap, no adjacency).
+  repeated uint32 ranges = 2 [packed = true];
+  // Display colour 0xRRGGBB for map views and plots; 0 = automatic (palette by position).
+  uint32 color = 3;
+}
+
+message LedGroups {
+  // The OutputMap the groups were authored on; the device refuses a mismatch.
+  string map_id = 1;
+  repeated LedGroup groups = 2;
+}
+
+// Store this fixture's groups (feature "led_groups"). Persisted verbatim next to the
+// map; echoed in get_stored_map (MappingBundle.groups). Deletes every stored group
+// module (they were built for the old groups). Reply: result_ready{map_id}, or error
+// (`no_map`, `map_mismatch`, `bad_groups`, `groups_too_large`).
+message SubmitGroups {
+  LedGroups groups = 1;
+  // Remove the stored groups (and every group module) instead; `groups` is ignored.
+  bool clear = 2;
+}
+
+// A group module (FXM1, docs/design/led-groups.md §Module) for the cores whose import
+// table hashes to its import_hash (feature "fx_link"). Stored (LRU, 12) and bound at
+// once to any loaded deck whose core matches. Reply: result_ready{map_id: "fxm:%08x"
+// of the import hash}, or error (`bad_module`, `module_too_large`, `stale_module`:
+// its groups_hash is not the stored groups').
+message SubmitModule {
+  bytes fxm = 1;
+}
+
+// How a deck's core is linked (StoredEffect.link).
+enum FxLinkState {
+  FX_LINK_NONE = 0;       // the core has no imports
+  FX_LINK_OK = 1;         // every slot bound (lane, const, or live)
+  FX_LINK_NO_MODULE = 2;  // no module for its import hash: every slot at its default
+  FX_LINK_PARTIAL = 3;    // bound, but some slots fell back to default (no arena room / dropped)
+  FX_LINK_STALE = 4;      // bound to a module built for groups since replaced
 }
 
 // Effect tunables (§7.8), mirroring the pulse reference's controls. All
@@ -472,6 +520,8 @@ message UploadChunk {
     EFFECT = 2;    // payload windows reassemble a SubmitEffect frame (large .fxb
                    // bytecode) — lets effect uploads fit the BLE transport's
                    // small per-frame cap, same as map/topology.
+    GROUPS = 3;    // payload windows reassemble a SubmitGroups frame (LED groups)
+    MODULE = 4;    // payload windows reassemble a SubmitModule frame (group module)
   }
   uint32 upload_id = 1;
   uint32 seq = 2;     // 0-based; strictly increasing within an upload_id
@@ -999,6 +1049,12 @@ message StoredEffect {
   bool active = 3;
   // The FX deck it is loaded on (0 = A, 1 = B).
   uint32 deck = 4;
+  // LED groups linking (docs/design/led-groups.md, feature "fx_link"): FNV-1a 32 of
+  // the core's import table (0 = no imports), FNV-1a 32 of the bound group module
+  // (0 = none), and the link state.
+  fixed32 import_hash = 5;
+  fixed32 module_hash = 6;
+  FxLinkState link = 7;
 }
 
 message EffectList {
@@ -1310,6 +1366,9 @@ message ClientMessage {
     ListStoredEffects list_stored_effects = 140;
     LoadStoredEffect load_stored_effect = 141;
     DeleteStoredEffect delete_stored_effect = 142;
+    // LED groups (docs/design/led-groups.md)
+    SubmitGroups submit_groups = 143;
+    SubmitModule submit_module = 144;
     // Mesh membership and administration (mesh M7): join or leave a mesh, unlock the
     // admin session with a signed grant, admit, revoke, eject. Reply: mesh.admin.
     MeshAdmin mesh_admin = 101;
@@ -1904,6 +1963,8 @@ message GetFxSnapshot {
     // The deck's topology graph: u32 n_seg, then per segment f32 length, i32
     // node a, i32 node b (what the VM's graph intrinsics read).
     SECTION_GRAPH = 9;
+    // The deck's LED-groups link region (docs/design/led-groups.md §3.6 layout), raw.
+    SECTION_LINK = 10;
   }
   Section section = 1;
   uint32 deck = 2;
@@ -2688,6 +2749,10 @@ message StoredMapChunk {
   int32 offset = 2;
   bytes data = 3;
   bool has_topology = 4;
+  // Whether the bundle carries LED groups, and the FNV-1a 32 of the stored
+  // LedGroups bytes (0 = none); hosts use this hash, never a re-encode's.
+  bool has_groups = 5;
+  fixed32 groups_hash = 6;
 }
 
 // A declared 2D texture input (buffer kind=1) of the active effect. Lets a

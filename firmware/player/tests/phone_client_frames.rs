@@ -118,6 +118,9 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::ListStoredEffects(_)
         | CMsg::LoadStoredEffect(_)
         | CMsg::DeleteStoredEffect(_)
+        // LED groups: the player_app ffi (handle_submit_groups / submit_module).
+        | CMsg::SubmitGroups(_)
+        | CMsg::SubmitModule(_)
         | CMsg::MeshAdmin(_)
         | CMsg::SetFxState(_)
         | CMsg::SetPower(_)
@@ -230,6 +233,8 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::ListStoredEffects(_) => "list_stored_effects",
         CMsg::LoadStoredEffect(_) => "load_stored_effect",
         CMsg::DeleteStoredEffect(_) => "delete_stored_effect",
+        CMsg::SubmitGroups(_) => "submit_groups",
+        CMsg::SubmitModule(_) => "submit_module",
         CMsg::MeshAdmin(_) => "mesh_admin",
         CMsg::SetFxState(_) => "set_fx_state",
         CMsg::SetPower(_) => "set_power",

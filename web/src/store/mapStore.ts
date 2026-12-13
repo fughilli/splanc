@@ -3,7 +3,7 @@
  *
  * Two object stores in one DB (`ledmapper`):
  *   - `maps_index`   → StoredMapSummary (the browser list; no heavy payload)
- *   - `maps_payload` → { map, topology } keyed by id (lazy-loaded on open)
+ *   - `maps_payload` → { map, topology, groups? } keyed by id (lazy-loaded on open)
  *
  * Screens depend on this interface, never on IndexedDB directly, so the engine
  * can change later (OPFS/export sync) without touching the UI.
@@ -11,7 +11,8 @@
 
 import type { CaptureProfileFlat, ImuCalibrationRecord } from "../capture/captureProfile";
 import type { DetectionRecord, ImuSample, OutputMap, Topology } from "@ledmapper/protocol";
-import { decodeMappingBundle, encodeMappingBundle } from "../net/proto";
+import { decodeMappingBundle, encodeMappingBundle, type MappingBundle } from "../net/proto";
+import type { LedGroupsDoc } from "../geom/ledGroups";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -67,6 +68,8 @@ export interface StoredMapSummary {
   captureProfile?: CaptureProfileFlat;
   /** The fixture IMU's extrinsic calibration against this map (§7). */
   imuCalibration?: ImuCalibrationRecord;
+  /** Number of LED groups on the map (docs/design/led-groups.md); absent = none. */
+  groupCount?: number;
   /** dataURL — small MapView snapshot; may be "" until first browser view. */
   thumbnail: string;
   /** Which thumbnail engine rendered `thumbnail` (see THUMBNAIL_ENGINE_VERSION).
@@ -80,12 +83,15 @@ export interface StoredMap extends StoredMapSummary {
   map: OutputMap;
   mesh?: MeshOverlay;
   topology?: Topology;
+  /** The map's LED groups (docs/design/led-groups.md). */
+  groups?: LedGroupsDoc;
 }
 
 export interface CreateInput {
   map: OutputMap;
   mesh?: MeshOverlay;
   topology?: Topology;
+  groups?: LedGroupsDoc;
   source?: StoredMapSummary["source"];
   name?: string;
   deviceMapId?: string;
@@ -149,6 +155,7 @@ function summaryFromMap(input: CreateInput, id: string, now: string): StoredMapS
   if (input.deviceMapId !== undefined) s.deviceMapId = input.deviceMapId;
   s.mapId = map.mapId ?? "";
   if (input.observations !== undefined) s.supplementable = true;
+  if (input.groups && input.groups.groups.length > 0) s.groupCount = input.groups.groups.length;
   return s;
 }
 
@@ -159,6 +166,24 @@ interface MapPayload {
   mesh?: MeshOverlay;
   topology?: Topology;
   observations?: CaptureObservations;
+  groups?: LedGroupsDoc;
+}
+
+/** A bundle's groups as a library document (undefined when there are none). */
+function groupsOf(bundle: MappingBundle): LedGroupsDoc | undefined {
+  const g = bundle.groups;
+  if (!g || g.groups.length === 0) return undefined;
+  return {
+    mapId: g.mapId,
+    groups: g.groups.map((x) => (x.color ? { path: x.path, ranges: [...x.ranges], color: x.color } : { path: x.path, ranges: [...x.ranges] })),
+  };
+}
+
+/** The MappingBundle a stored map exports as (its groups included when it has some). */
+function bundleOf(rec: StoredMap): MappingBundle {
+  const b: MappingBundle = { map: rec.map, topology: rec.topology ?? emptyTopology(rec.map.mapId) };
+  if (rec.groups && rec.groups.groups.length > 0) b.groups = rec.groups;
+  return b;
 }
 
 class MapStore {
@@ -295,6 +320,7 @@ class MapStore {
     const rec: StoredMap = { ...summary, map: payload.map };
     if (payload.topology) rec.topology = payload.topology;
     if (payload.mesh) rec.mesh = payload.mesh;
+    if (payload.groups) rec.groups = payload.groups;
     return rec;
   }
 
@@ -344,6 +370,7 @@ class MapStore {
     if (input.topology) payload.topology = input.topology;
     if (input.mesh) payload.mesh = validateMesh(input.mesh);
     if (input.observations) payload.observations = input.observations;
+    if (input.groups && input.groups.groups.length > 0) payload.groups = input.groups;
     await this.tx([IDX, PAYLOAD], "readwrite", (tx) => {
       tx.objectStore(IDX).put(summary);
       tx.objectStore(PAYLOAD).put(payload);
@@ -426,6 +453,29 @@ class MapStore {
     this.emit();
   }
 
+  /** Save (or, with null / no groups, remove) the map's LED groups. The caller
+   * validates and normalizes them (geom/ledGroups.ts) first. */
+  async setGroups(id: string, groups: LedGroupsDoc | null): Promise<void> {
+    await this.tx([IDX, PAYLOAD], "readwrite", async (tx) => {
+      const pStore = tx.objectStore(PAYLOAD);
+      const cur = await MapStore.req(pStore.get(id) as IDBRequest<MapPayload | undefined>);
+      if (!cur) throw new Error("no such map");
+      const next: MapPayload = { ...cur };
+      if (groups && groups.groups.length > 0) next.groups = groups;
+      else delete next.groups;
+      pStore.put(next);
+      const iStore = tx.objectStore(IDX);
+      const s = await MapStore.req(iStore.get(id) as IDBRequest<StoredMapSummary | undefined>);
+      if (s) {
+        const ns: StoredMapSummary = { ...s, updatedAt: new Date().toISOString() };
+        if (next.groups) ns.groupCount = next.groups.groups.length;
+        else delete ns.groupCount;
+        iStore.put(ns);
+      }
+    });
+    this.emit();
+  }
+
   /** Persist an edited map geometry (the editor's transform tools) — replaces
    * the stored map, and the topology when one is passed, then regenerates the
    * thumbnail from the new geometry. */
@@ -483,6 +533,7 @@ class MapStore {
     };
     if (rec.topology) input.topology = rec.topology;
     if (rec.mesh) input.mesh = rec.mesh;
+    if (rec.groups) input.groups = rec.groups;
     const newId = await this.create(input);
     // Copy over metadata the create() default wouldn't carry.
     await this.patchSummary(newId, { description: rec.description, tags: rec.tags });
@@ -524,15 +575,17 @@ class MapStore {
     }
     const input: CreateInput = { map: bundle.map, source: opts.source ?? "import" };
     if (bundle.topology) input.topology = bundle.topology;
+    const groups = groupsOf(bundle);
+    if (groups) input.groups = groups;
     if (deviceMapId) input.deviceMapId = deviceMapId;
     return this.create(input);
   }
 
-  /** Encode a stored map (+ its topology) as a .binpb MappingBundle. */
+  /** Encode a stored map (+ its topology and LED groups) as a .binpb MappingBundle. */
   async exportBundle(id: string): Promise<Uint8Array> {
     const rec = await this.get(id);
     if (!rec) throw new Error("no such map");
-    return encodeMappingBundle({ map: rec.map, topology: rec.topology ?? emptyTopology(rec.map.mapId) });
+    return encodeMappingBundle(bundleOf(rec));
   }
 
   /** Export every map (or the given subset) into a single portable library
@@ -546,10 +599,7 @@ class MapStore {
     for (const s of want) {
       const rec = await this.get(s.id);
       if (!rec) continue;
-      const binpb = encodeMappingBundle({
-        map: rec.map,
-        topology: rec.topology ?? emptyTopology(rec.map.mapId),
-      });
+      const binpb = encodeMappingBundle(bundleOf(rec));
       const entry: LibraryBundleEntry = {
         name: s.name,
         description: s.description,
@@ -596,6 +646,7 @@ class MapStore {
         // Full replace in place (topology too — even to empty), keeping the id.
         await this.setMap(p.overwriteId, decoded.map, topology);
         await this.setMesh(p.overwriteId, p.entry.mesh ?? null);
+        await this.setGroups(p.overwriteId, groupsOf(decoded) ?? null);
         const patch: Partial<StoredMapSummary> = {
           name: p.name,
           description: p.entry.description,
@@ -610,6 +661,8 @@ class MapStore {
 
       const input: CreateInput = { map: decoded.map, source: "import", name: p.name };
       input.topology = topology;
+      const groups = groupsOf(decoded);
+      if (groups) input.groups = groups;
       if (p.entry.mesh) input.mesh = p.entry.mesh;
       let dev = p.entry.deviceMapId;
       if (dev && usedDeviceIds.has(dev)) dev = undefined;
