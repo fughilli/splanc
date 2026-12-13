@@ -1,11 +1,13 @@
 """Loop mode on a mesh, on hardware (docs/design/loop-mode.md "On a mesh"): a group's loop
 written once through the gateway steps on the same show-grid frame on two C6 players on one
-rig. The `:esp32c6_netstack_meshdev` image (the dev site key on the console, `[mt] apply k=`
-lines), every console through the non-resetting bridge (the DUT serial logs are saved under
---out and named on FAIL). The two-DUT setup is mesh_clock_schedule's.
+rig. The `:esp32c6_netstack_meshdev` image (`[mt] apply k=` lines), every console through
+the non-resetting bridge (the DUT serial logs are saved under --out and named on FAIL). The
+two-DUT setup is mesh_clock_schedule's, on a closed mesh with this run's admin key
+(//firmware/mesh:mesh_admin_tool, as mesh_effect): an effect share is an M6 scene, which a
+dev mesh's envelope trust does not carry.
 
-  clock   the harness (as the app) opens the gateway session on DUT a, sets its show epoch
-          and its wall clock; DUT b takes it over the mesh
+  clock   the harness (as the app) opens the gateway session on DUT a and unlocks it with the
+          admin's grant, sets its show epoch and its wall clock; DUT b takes it over the mesh
   store   three small effects into BOTH stores with one effect share each
           (mesh_send{submit_effect{store}}, gateway feature "mesh_store")
   loop    the loop (three 20 s entries) as one-entry set_loop pages through the gateway, and
@@ -28,6 +30,7 @@ import base64
 import json
 import math
 import os
+import secrets
 import sys
 import time
 from contextlib import ExitStack
@@ -37,7 +40,10 @@ import mesh_loop_sync_core as core
 from hitl_effect_store import _b64, _rlocation, compile_src
 from hitl_loop import EFFECTS
 from hitl_mesh_clock_schedule import Conn, Skip, _enc, setup_pair, sync
+from hitl_mesh_join_admin import Tool, _unb64, admin_msg
+from hitl_mesh_spike import _runfile
 from mesh_effect_core import late_frames
+from mesh_join_admin_core import admin_error
 from mesh_smoke_core import is_reset, render
 
 DURATIONS_S = [20, 20, 20]
@@ -83,13 +89,58 @@ def stop_bridge(d) -> None:
     d.proc = None
 
 
-async def drive(a, b, args, rep: core.Report, fx: dict, spans: dict, reboot) -> None:
+async def unlock(gw: Conn, b, args, tool: Tool) -> None:
+    """The gateway connection's admin grant (the app's unlock), once b is on its roster; b
+    syncs the session."""
+    member = int(str(b.node_id), 16)
+    end = time.monotonic() + args.form_timeout
+    while True:
+        st = (await gw.call({"type": "get_mesh"}, "mesh")).get("state") or {}
+        if member in {int(x.get("node", 0)) for x in st.get("members", [])}:
+            break
+        if time.monotonic() > end:
+            raise Skip(f"member {b.node_id} never on the gateway's roster")
+        await asyncio.sleep(1.0)
+    m = b.mark()
+    g = tool.grant(
+        secrets.randbits(31) | 1,
+        int(st["node"]),
+        _unb64(st.get("deviceKey")),
+        int(st.get("meshS", 0)) + 3600,
+    )
+    err = admin_error(
+        await gw.call(admin_msg("unlock", grant=base64.b64encode(g).decode()), "mesh")
+    )
+    if err != "MESH_ADMIN_OK":
+        raise Skip(f"unlock: {err}")
+    try:
+        b.wait_raw(r"\[mesh\] session synced", args.sync_timeout, m)
+    except TimeoutError:
+        _log("member: no [mesh] session synced line")
+
+
+def mesh_info(d, name: str) -> None:
+    """`MESH INFO`'s blob counters, into the log (what a share did on each side)."""
+    m = d.mark()
+    d.send("MESH INFO")
+    try:
+        d.wait_raw(r"\[mesh\] infoend", 8.0, m)
+    except TimeoutError:
+        return
+    for t in d.since(m):
+        if "[mesh] blobs " in t or "[mesh] membership " in t:
+            _log(f"{name}: {t.strip()[:300]}")
+
+
+async def drive(
+    a, b, args, rep: core.Report, fx: dict, spans: dict, marks: dict, reboot, tool: Tool
+) -> None:
     gw = await Conn.open(a.url)
     try:
         # -- clock: the gateway's session, its show epoch and wall clock ---------------------
         t0 = time.monotonic()
         mb_mark = b.mark()
-        await gw.call({"type": "get_mesh"}, "mesh")  # opens the gateway session (dev mesh)
+        await unlock(gw, b, args, tool)
         off, rtt = await sync(gw, args.pings)
         epoch = int(round(time.monotonic() * 1000.0 + off + args.epoch_ahead_ms))
         await gw.call({"type": "set_time_base", "epoch_ms": epoch}, "welcome")
@@ -140,6 +191,8 @@ async def drive(a, b, args, rep: core.Report, fx: dict, spans: dict, reboot) -> 
                 "stored_effect_list",
                 fetch_ms=12000,
             )
+        for d, name in ((a, "gateway"), (b, "member")):
+            await asyncio.to_thread(mesh_info, d, name)
         spans["store"] = (t0, time.monotonic())
 
         # -- loop: one-entry pages, then one play for the group ------------------------------
@@ -180,11 +233,21 @@ async def drive(a, b, args, rep: core.Report, fx: dict, spans: dict, reboot) -> 
             if t <= (end_s - 3.0) * 1000.0
         ]
         rebooted = False
+        # Render is gated from here (the setup's store and loop writes stall the chip, by
+        # design), on the member outside its reset and rejoin.
+        marks["run"] = {d.label: d.mark() for d in (a, b)}
         while time.time() < end_s:
             if not rebooted and time.time() >= anchor_s + REBOOT_AT_S:
                 rebooted = True
                 rep.reboot_ms = time.time() * 1000.0
+                marks["reboot"] = b.mark()
                 await asyncio.to_thread(reboot)
+            if (
+                rebooted
+                and "rejoin" not in marks
+                and time.time() * 1000.0 >= rep.reboot_ms + core.REJOIN_MS
+            ):
+                marks["rejoin"] = b.mark()
             await asyncio.sleep(min(5.0, max(0.2, end_s - time.time())))
             await gw.call({"type": "get_clock"}, "clock_state")  # keep the session's socket busy
         spans["run"] = (t0, time.monotonic())
@@ -229,15 +292,17 @@ def run(args: argparse.Namespace) -> int:
     os.makedirs(args.out, exist_ok=True)
     os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
     fx = {eid: compile_src(args.fx_compile, src) for eid, src in EFFECTS.items()}
+    tool = Tool(_runfile(args.tool))
     rep = core.Report()
     spans: dict = {}
     record: dict = {"args": dict(vars(args)), "units": {}}
     duts: list = []
     verdict, why = "FAIL", ["no verdict"]
     boot_text = ""
+    marks: dict = {}
     try:
         with ExitStack() as stack:
-            start = setup_pair(args, stack, record, duts)
+            start = setup_pair(args, stack, record, duts, tool)
             a, b = duts
             ssid, psk = a.res.wifi()
 
@@ -257,7 +322,7 @@ def run(args: argparse.Namespace) -> int:
             with ExitStack() as ap:
                 if not args.no_ap_lock:
                     ap.enter_context(a.res.ap_lock("mesh_loop_sync"))
-                asyncio.run(drive(a, b, args, rep, fx, spans, reboot))
+                asyncio.run(drive(a, b, args, rep, fx, spans, marks, reboot, tool))
             try:
                 asyncio.run(unstore(a.url))
             except Exception as e:  # noqa: BLE001
@@ -277,7 +342,16 @@ def run(args: argparse.Namespace) -> int:
                 rep.frames[name] = core.boundary_frames(lines)
                 rep.plays[name] = core.plays("\n".join(lines))
                 rep.render[name] = render(lines)
-                rep.late[name] = late_frames(lines)
+                run = marks.get("run", {}).get(d.label)
+                if run is None:
+                    rep.late[name] = late_frames(lines)
+                elif name == "member" and "reboot" in marks:
+                    rejoin = d.since(marks["rejoin"]) if "rejoin" in marks else []
+                    rep.late[name] = late_frames(
+                        d.since(run)[: marks["reboot"] - run]
+                    ) + late_frames(rejoin)
+                else:
+                    rep.late[name] = late_frames(d.since(run))
             resets = {d.label: [t for t in d.since(start[d.label]) if is_reset(t)] for d in duts}
             verdict, why = core.verdict(rep)
             # The member's reset is the test's own.
@@ -329,6 +403,10 @@ def main() -> int:
     ap.add_argument(
         "--fxb",
         default=os.environ.get("MESH_FXB_RUNFILE", "_main/pi/hitl/harness/plasmaHueFixed.fxb"),
+    )
+    ap.add_argument(
+        "--tool",
+        default=os.environ.get("MESH_ADMIN_TOOL_RUNFILE", "_main/firmware/mesh/mesh_admin_tool"),
     )
     ap.add_argument(
         "--fx-compile", default=_rlocation("_main/fx_compiler/fx_compile") or "fx_compile"

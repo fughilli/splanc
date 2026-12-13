@@ -55,6 +55,9 @@ extern "C" {
     fn lm_mesh_scene_frames(out: *mut u8, cap: u32) -> i32;
     // main.cpp: deck B's loaded effect frame (null: none), D-465.
     fn lm_mesh_deckb_frame(len: *mut u32) -> *const u8;
+    // loop_ffi.rs: a running loop decides what this fixture shows: true for a frame that
+    // would change it (dropped from a catch-up).
+    fn lm_loop_owns(frame: *const u8, len: usize) -> bool;
 }
 
 /// Blobs a fixture holds at once (receiving + complete + staged).
@@ -501,7 +504,7 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             // task, below render); nothing changes on a deck. A full store answers its code.
             dq_push(m, ptr as *const u8, len);
         } else if client_arm(bytes).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) {
-            if catch_up && fxpb {
+            if catch_up && (fxpb || unsafe { lm_loop_owns(ptr as *const u8, len) }) {
                 skipped += 1;
                 continue;
             }
@@ -527,8 +530,14 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
             }
             dq_push(m, ptr as *const u8, len);
         } else {
-            // A state blob: its frames in order, each on the allow-list.
+            // A state blob: its frames in order, each on the allow-list. A catch-up's leave
+            // what shows to a loop running here (its run is the group's, already in force:
+            // the group's look would replace the entry and pause the run as a manual change).
             for f in blob::frames(bytes) {
+                if catch_up && unsafe { lm_loop_owns(f.as_ptr(), f.len()) } {
+                    skipped += 1;
+                    continue;
+                }
                 if relay_arm(f).is_ok() {
                     frames += 1;
                     dq_push(m, f.as_ptr(), f.len());
@@ -774,11 +783,12 @@ fn scene_work(m: &mut Mesh, now_us: i64) {
 pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, now_us: i64, out: &mut [u8]) -> Result<usize, u32> {
     use crate::mesh_gw::err;
     extern "C" {
-        fn lm_fx_check_effect(frame: *const u8, len: usize) -> u32;
+        fn lm_fx_check_effect(frame: *const u8, len: usize, store_ok: bool) -> u32;
     }
     m.blobs.now_us = now_us;
     // The app's direct reply: what the load would answer.
-    let check = unsafe { lm_fx_check_effect(s.inner.as_ptr(), s.inner.len()) };
+    let store = is_store(s.inner);
+    let check = unsafe { lm_fx_check_effect(s.inner.as_ptr(), s.inner.len(), store) };
     let n = load_reply(s.inner, check, out).ok_or(err::BAD_REQUEST)?;
     if check != 0 {
         return Ok(n);
@@ -793,7 +803,6 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     let (hash, len) = (m.blobs.s[i].hash, m.blobs.s[i].len);
     let held = m.bs.held.map(|h| (h.hash, h.targets));
     // A store share is never cued or timed: every target stores it once it has it.
-    let store = is_store(s.inner);
     match if store { Plan::Distribute(None) } else { plan(held, &hash, s.targets(), s.hold, s.apply_at) } {
         Plan::ApplyHeld(at) => {
             cue_apply(m, conn, op, i, s, at, now_us)?;

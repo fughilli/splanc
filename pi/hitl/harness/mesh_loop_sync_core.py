@@ -84,7 +84,8 @@ def verdict(rep: Report) -> tuple[str, list[str]]:
       anchor after the reboot) and was on the shared frame for every boundary from the
       first one REJOIN_MS after its reset;
     - render ran on both, with no late frame a flash write, an effect load or TLS did not
-      explain."""
+      explain, while the loop ran (the harness hands in the run's lines only: the setup's
+      store and loop writes stall the chip by design; the member's reset is left out)."""
     why: list[str] = []
     for name, r in rep.fanout.items():
         st = member_statuses(r)

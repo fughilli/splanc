@@ -303,11 +303,34 @@ async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> 
         await mb.close()
 
 
-def setup_pair(args: argparse.Namespace, stack: ExitStack, record: dict, duts: list) -> dict:
+async def _provision(url: str, tool) -> str | None:
+    """mesh_admin provision (the app's): this run's mesh id, site secret and admin key."""
+    from hitl_mesh_join_admin import _b64 as b64
+    from hitl_mesh_join_admin import admin_msg
+    from mesh_join_admin_core import admin_error
+
+    c = await Conn.open(url)
+    try:
+        body = {
+            "mesh_id": tool.mesh_id,
+            "site_secret": b64(tool.new["site_secret"]),
+            "admin_key": b64(tool.new["admin_key"]),
+        }
+        return admin_error(await c.call(admin_msg("provision", **body), "mesh", timeout=15.0))
+    finally:
+        await c.close()
+
+
+def setup_pair(
+    args: argparse.Namespace, stack: ExitStack, record: dict, duts: list, tool=None
+) -> dict:
     """Two DUTs on one rig, flashed with the dev mesh image, wire-provisioned onto the rig's
     AP, a map + an effect over wss, MESH ON with one run's dev site key, formed and mesh time
-    synced. `duts` gets [gateway, member] as they are reserved (their logs are named on a
-    FAIL); returns each one's log mark at the start. Bench failures: Skip."""
+    synced. With `tool` (hitl_mesh_join_admin.Tool) the mesh is a closed one with this run's
+    admin key instead (mesh_admin provision over wss, as the app does), both members: M6
+    effect shares need it (a dev mesh's envelope trust carries no scene). `duts` gets
+    [gateway, member] as they are reserved (their logs are named on a FAIL); returns each
+    one's log mark at the start. Bench failures: Skip."""
     bundle = _runfile(args.bundle)
     with open(_runfile(args.fxb), "rb") as fh:
         fxb = fh.read()
@@ -384,14 +407,23 @@ def setup_pair(args: argparse.Namespace, stack: ExitStack, record: dict, duts: l
     record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
     start = {d.label: d.mark() for d in duts}
 
-    mesh_id = f"{secrets.randbits(31) | 1:08x}"
-    site = secrets.token_hex(32)
-    for d in duts:
-        m = d.mark()
-        d.send("MESH ON")
-        d.mesh("ok", m, 10.0)
-        d.send(f"MESH KEY {mesh_id} {site}", secret=True)
-        d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+    if tool is None:
+        mesh_id = f"{secrets.randbits(31) | 1:08x}"
+        site = secrets.token_hex(32)
+        for d in duts:
+            m = d.mark()
+            d.send("MESH ON")
+            d.mesh("ok", m, 10.0)
+            d.send(f"MESH KEY {mesh_id} {site}", secret=True)
+            d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+    else:
+        for d in duts:
+            err = asyncio.run(_provision(d.url, tool))
+            if err != "MESH_ADMIN_OK":
+                raise Skip(f"{d.label}: mesh_admin provision: {err}")
+        end = time.monotonic() + args.form_timeout
+        while time.monotonic() < end and not all(d.info3().get("phase") == "member" for d in duts):
+            time.sleep(1.0)
     ids = {}
     for d in duts:
         d.info3()

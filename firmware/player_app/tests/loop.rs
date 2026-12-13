@@ -15,7 +15,7 @@ use ledmapper_player_ffi::clock_ffi::{lm_clock_test_set_mono_us, lm_clock_tick};
 use ledmapper_player_ffi::effect_store::lm_fxs_set_store;
 use ledmapper_player_ffi::loop_ffi::{
     lm_loop_boot_run, lm_loop_boot_slot, lm_loop_file_for, lm_loop_file_slot, lm_loop_finish, lm_loop_handle,
-    lm_loop_load, lm_loop_resolve, lm_loop_run_record, lm_loop_start, lm_loop_status_line, lm_loop_test_age_manual,
+    lm_loop_load, lm_loop_owns, lm_loop_resolve, lm_loop_run_record, lm_loop_start, lm_loop_status_line, lm_loop_test_age_manual,
     lm_loop_test_reset, lm_loop_tick, RECORD_LEN, SLOT_TMP, TICK_NEED_FILE, TICK_RECORD,
 };
 use ledmapper_player_ffi::sched_ffi::lm_sched_effect_slot;
@@ -393,9 +393,15 @@ fn loops_end_to_end() {
     assert_eq!(crossfade(42_100), 1.0);
     assert_eq!(now_state(42_100).entry_index, 2);
 
-    // -- a manual change pauses it (D-713); boundaries pass; 15 min later it fades back --
+    // -- a mesh catch-up (a member back on the mesh) leaves what shows to the run ---------
     let mut xf = pb::SetCrossfade { position: 0.3, ..Default::default() };
     xf.mode = 0;
+    let xf_frame = encode(CMsg::SetCrossfade(xf.clone()));
+    let bright = encode(CMsg::SetBrightness(pb::SetBrightness { brightness: 0.5, ..Default::default() }));
+    assert!(unsafe { lm_loop_owns(xf_frame.as_ptr(), xf_frame.len()) });
+    assert!(!unsafe { lm_loop_owns(bright.as_ptr(), bright.len()) });
+
+    // -- a manual change pauses it (D-713); boundaries pass; 15 min later it fades back --
     handle_frame(&encode(CMsg::SetCrossfade(xf)), 45_000);
     let log = run(45_000, 63_000);
     assert!(log.iter().any(|l| l == "[loop] pause id=1 why=1"), "{log:?}");

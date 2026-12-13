@@ -2754,7 +2754,7 @@ unsafe fn hold_frame(
     if m.power_slot() != 0 {
         return Err(("bad_fxb", "a held load is a deck load"));
     }
-    match lm_fx_check_effect(frame, len) {
+    match lm_fx_check_effect(frame, len, false) {
         0 => {}
         2 => return Err(("effect_too_large", "effect too large")),
         _ => return Err(("bad_fxb", "effect does not parse")),
@@ -2843,15 +2843,16 @@ pub unsafe extern "C" fn lm_fx_direct_expire(now_ms: i64, max_ms: i64) -> *const
 }
 
 /// Check a submit_effect frame a mesh share is about to distribute, as the load would
-/// (its fxb parses, fits the effect buffer, is not a driver, not a store write), without
-/// loading it: 0 it would load, 1 bad_fxb, 2 effect_too_large.
+/// (its fxb parses, fits the effect buffer, is not a driver, and not a store write unless
+/// `store_ok`: a "mesh_store" share), without loading it: 0 it would load, 1 bad_fxb,
+/// 2 effect_too_large.
 ///
 /// # Safety
 /// `frame` valid for `len` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn lm_fx_check_effect(frame: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn lm_fx_check_effect(frame: *const u8, len: usize, store_ok: bool) -> u32 {
     let Some(CArm::SubmitEffect(m)) = client_arm(core::slice::from_raw_parts(frame, len)) else { return 1 };
-    if m.store() || !pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_FXB) {
+    if (m.store() && !store_ok) || !pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_FXB) {
         return 1;
     }
     let fxb = m.fxb();
