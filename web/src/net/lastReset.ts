@@ -96,10 +96,12 @@ export function agoLabel(s: number): string {
   return `${Math.round(s / 86400)} days`;
 }
 
-/** The device sheet's row: "3 h (last restart: its firmware crashed)". */
-export function uptimeRow(b: BootInfo): string {
-  const why = b.kind === "unknown" ? "" : ` (last restart: ${resetShort(b.kind)})`;
-  return `${agoLabel(b.uptimeS)}${why}`;
+/** The device sheet's rows: ["Running for", "3 h"] and, when the lamp says why,
+ * ["Last restart", "firmware crash"]. Two short rows, so neither wraps on a phone. */
+export function uptimeRows(b: BootInfo): [string, string][] {
+  const rows: [string, string][] = [["Running for", agoLabel(b.uptimeS)]];
+  if (b.kind !== "unknown") rows.push(["Last restart", resetShort(b.kind)]);
+  return rows;
 }
 
 function resetShort(kind: LastResetKind): string {

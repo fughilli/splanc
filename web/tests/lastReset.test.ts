@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decodeServer, encodeServer } from "../src/net/proto";
-import { RestartNotices, bootInfo, uptimeRow } from "../src/net/lastReset";
+import { RestartNotices, bootInfo, uptimeRows } from "../src/net/lastReset";
 import type { ServerMessage } from "@ledmapper/protocol";
 
 const NOW = 1_800_000_000_000;
@@ -50,5 +50,9 @@ test("a normal power-on is told only when it happened under a connection we had"
 test("old restarts aren't news; the sheet row says the uptime and why", () => {
   const n = new RestartNotices();
   assert.equal(n.notice("Tree", { mac: "M", uptimeS: 7200, lastReset: 3 }, NOW, null), null);
-  assert.equal(uptimeRow(bootInfo({ uptimeS: 7200, lastReset: 5 }, NOW)!), "2 h (last restart: power dip)");
+  assert.deepEqual(uptimeRows(bootInfo({ uptimeS: 7200, lastReset: 5 }, NOW)!), [
+    ["Running for", "2 h"],
+    ["Last restart", "power dip"],
+  ]);
+  assert.deepEqual(uptimeRows(bootInfo({ uptimeS: 7200 }, NOW)!), [["Running for", "2 h"]]);
 });

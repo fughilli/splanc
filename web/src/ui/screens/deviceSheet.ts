@@ -68,7 +68,7 @@ import { isBleUrl } from "../../net/bleTransport";
 import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
-import { uptimeRow } from "../../net/lastReset";
+import { uptimeRows } from "../../net/lastReset";
 
 let openHandle: { close: () => void } | null = null;
 
@@ -842,7 +842,7 @@ function openDeviceDetail(dev: KnownDevice): void {
     rowFor("MAC address", cur.bleMac || "unknown (connect once)"),
     rowFor("Firmware version", fwFields.version),
     buildRowFor("Firmware build", fwFields),
-    ...(boot ? [rowFor("Running for", uptimeRow(boot))] : []),
+    ...(boot ? uptimeRows(boot).map(([k, v]) => rowFor(k, v)) : []),
     rowFor("Folder", cur.folder || "Ungrouped"),
   );
 
