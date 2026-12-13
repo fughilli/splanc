@@ -4062,7 +4062,10 @@ void netstack_loop() {
     if (ble_creds_pending && g_leased && improv_ble_central_connected()) {
       uint32_t now = millis();
       if (redirect_first_ms == 0) redirect_first_ms = now;
-      if (now - redirect_first_ms < 12000 && (redirect_last_ms == 0 || now - redirect_last_ms >= 400)) {
+      // Re-sent only once the previous copy is LL-acked (wifi_creds.h redirect_send_due):
+      // a blind re-send into a link the central has silently left drained the DMA heap.
+      if (lm_wifi::redirect_send_due(redirect_first_ms, redirect_last_ms, now,
+                                     improv_ble_notify_hold(now, UINT32_MAX))) {
         char url[40];
         snprintf(url, sizeof url, "http://%u.%u.%u.%u/", g_offer_ip[0], g_offer_ip[1],
                  g_offer_ip[2], g_offer_ip[3]);
