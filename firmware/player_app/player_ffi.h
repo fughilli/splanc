@@ -172,6 +172,15 @@ typedef int32_t (*lm_fxs_write_fn)(const uint8_t *name, size_t name_len, const u
 void lm_fxs_set_store(lm_kp_read_fn read, lm_fxs_write_fn write, lm_kp_remove_fn remove);
 // Whether the submit_effect just handled went to the store (not persisted as deck A's).
 bool lm_fxs_last_was_store(void);
+// -- LED groups (docs/design/led-groups.md) ------------------------------------
+// After a submit_groups that answered result_ready: whether groups are stored (false:
+// it was a clear). lm_groups_forget: the frame could not be persisted, so drop them.
+bool lm_groups_stored(void);
+void lm_groups_forget(void);
+uint32_t lm_groups_hash(void);
+// Implemented by the app (main.cpp): `cap` bytes from byte `file_off` of the stored
+// submit_groups frame into `out`; the bytes read, < 0 on an error.
+int32_t lm_groups_read(uint32_t file_off, uint8_t *out, size_t cap);
 // load_stored_effect: the record ("fxs.<n>") the frame names, or -1. Then, under the
 // player mutex, load the staged record `rec`; the reply goes to out (its length is
 // returned). *persist_len > 0: rec[*persist_off ..] is the submit_effect frame to

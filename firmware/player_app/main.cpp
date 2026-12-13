@@ -47,6 +47,7 @@
 #include <string.h>
 #include <strings.h>  // strncasecmp (the console "kiosk" command)
 #include <unistd.h>  // fsync — flush a persisted file to flash before rename
+#include <dirent.h>  // the LED-groups module directory (/lfs/gm)
 #if defined(LM_NETSTACK)
 // The heapless-WiFi transport variant: our own MAC/WPA2/CCMP/DHCP/TCP/TLS/WS replaces vendor
 // WiFi + esp_https_server + the ws:81 listener + mDNS + the lwIP OSC socket. See main.cpp's
@@ -657,6 +658,12 @@ static const char *kFsBase = "/lfs";
 static const char *kFsPartition = "spiffs";
 static const char *kMapPath = "/lfs/map.pb";
 static const char *kTopoPath = "/lfs/topo.pb";
+// LED groups (docs/design/led-groups.md): the raw submit_groups frame, verbatim like
+// map.pb / topo.pb, replayed after them. The player reads the LedGroups body back out
+// of it for get_stored_map (lm_groups_read). The group modules built for these groups
+// live in kModuleDir (led-groups PR-3); a new map or new groups delete them all.
+static const char *kGroupsPath = "/lfs/groups.pb";
+static const char *kModuleDir = "/lfs/gm";
 // Where the removed native playback effects (pulse/flood) persisted their
 // set_playback frame; deleted at mount so an upgraded board doesn't keep it.
 static const char *kLegacyPlaybackPath = "/lfs/play.pb";
@@ -691,6 +698,8 @@ static bool fs_ok = false;
 // frames for persistence — see lm_envelope_arm.
 static const int32_t kArmSubmitMap = 13;
 static const int32_t kArmSubmitTopology = 16;
+static const int32_t kArmGetStoredMap = 20;
+static const int32_t kArmSubmitGroups = 143;
 static const int32_t kArmResultReady = 8;
 static const int32_t kArmPlaybackState = 13;
 static const int32_t kArmSubmitEffect = 21;
@@ -1452,6 +1461,27 @@ static void flush_fx_sel_save() {
   fx_sel_dirty = false;
 }
 
+// Delete every stored LED-groups module (/lfs/gm/*): they were built for groups that
+// just changed. Nothing there before led-groups PR-3 (the directory may not exist).
+static void group_modules_drop() {
+  DIR *d = opendir(kModuleDir);
+  if (d == nullptr) return;
+  char path[48];
+  for (struct dirent *e = readdir(d); e != nullptr; e = readdir(d)) {
+    if (e->d_name[0] == '.') continue;
+    snprintf(path, sizeof path, "%s/%s", kModuleDir, e->d_name);
+    remove(path);
+  }
+  closedir(d);
+}
+
+// A new map: its LED groups (and their modules) no longer apply (D-704). The player
+// dropped them already (handle_map_upload); this drops the files.
+static void groups_files_drop() {
+  remove(kGroupsPath);
+  group_modules_drop();
+}
+
 // Persist state after a SUCCESSFUL upload/selection so it survives a reboot:
 // the map+topology (fixture) and the effect + its selection (auto-resume the show).
 // A new map invalidates any stored topology.
@@ -1464,7 +1494,12 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   // (sensor-core.md §7). Live uploads only — the boot replay never gets here.
   if (reply_arm == kArmResultReady && req_arm == kArmSubmitMap) lm_map_replaced();
 #endif
-  if (!fs_ok) return;
+  if (!fs_ok) {
+    // Groups the player can't persist can't be echoed either (they are read back
+    // from the file): forget them.
+    if (reply_arm == kArmResultReady && req_arm == kArmSubmitGroups) lm_groups_forget();
+    return;
+  }
   // A locked kiosk persists nothing a visitor does: their effects / uniforms are
   // RAM-only and the idle revert (or a reboot) brings the attract snapshot back.
   if (lm_kiosk_msg_locked()) return;
@@ -1481,6 +1516,19 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   if (reply_arm == kArmResultReady && req_arm == kArmSubmitMap) {
     fs_write_file(kMapPath, req, req_len);
     remove(kTopoPath);  // the previous topology no longer matches this map
+    groups_files_drop();  // ...nor do its LED groups (D-704)
+  } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitGroups) {
+    // New groups (or a clear): the stored frame IS what get_stored_map reads the
+    // groups back from, so a failed write forgets them. Every group module was
+    // built for the old groups.
+    if (!lm_groups_stored()) {
+      remove(kGroupsPath);
+    } else if (!fs_write_file(kGroupsPath, req, req_len)) {
+      Log().printf("littlefs: could not store the LED groups (%u B)\n", (unsigned)req_len);
+      lm_groups_forget();
+      remove(kGroupsPath);
+    }
+    group_modules_drop();
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitTopology) {
     fs_write_file(kTopoPath, req, req_len);
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitEffect &&
@@ -1625,6 +1673,7 @@ static void fs_begin_and_restore() {
   lm_fxs_set_store(kp_fs_read, fxs_fs_write, kp_fs_remove);  // same files, same base
   fs_replay(kMapPath);
   fs_replay(kTopoPath);
+  fs_replay(kGroupsPath);  // LED groups: after the map they were checked against
   remove(kLegacyPlaybackPath);
   // Resume a user effect after the map/topology it shades over: the .fxb first
   // (submit_effect, activate flag replayed as-sent), then its last selection +
@@ -1975,7 +2024,7 @@ static int dispatch_effect_frame(uint8_t *buf, size_t n);
 // An EFFECT upload window, reassembled in RAM (no flash write while it arrives).
 static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *payload) {
   if (ch->seq == 0) {
-    Log().printf("[upload] kind 2 id %u: first window %u B%s (ram)\n", (unsigned)ch->upload_id,
+    Log().printf("[upload] kind %d id %u: first window %u B%s (ram)\n", (int)ch->kind, (unsigned)ch->upload_id,
                  (unsigned)ch->payload_len, ch->last ? " (the only one)" : "");
     upload_ram_free();
     upload_active = false;
@@ -1986,9 +2035,10 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     }
     upload_total = 0;
     upload_next_seq = 0;
-    upload_kind = 2;
+    upload_kind = (int)ch->kind;
     upload_active = true;
-  } else if (!upload_active || upload_ram == nullptr || ch->seq != upload_next_seq) {
+  } else if (!upload_active || upload_ram == nullptr || ch->seq != upload_next_seq ||
+             (int)ch->kind != upload_kind) {
     Log().printf("[upload] window %u out of order (expected %u, active %d): dropped\n", (unsigned)ch->seq,
                  (unsigned)upload_next_seq, (int)upload_active);
     upload_active = false;
@@ -1996,7 +2046,7 @@ static int32_t process_effect_chunk_ram(const LmUploadChunk *ch, const uint8_t *
     return -1;
   }
   if (upload_total + ch->payload_len > kRxCap) {
-    Log().printf("[upload] effect over %u B: dropped\n", (unsigned)kRxCap);
+    Log().printf("[upload] kind %d over %u B: dropped\n", upload_kind, (unsigned)kRxCap);
     upload_active = false;
     upload_ram_free();
     return -1;
@@ -2040,7 +2090,8 @@ static int32_t process_upload_chunk(const LmUploadChunk *ch, const uint8_t *payl
 static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChunk *ch,
                                                                const uint8_t *payload) {
 #if defined(LM_NETSTACK)
-  if (ch->kind == 2) return process_effect_chunk_ram(ch, payload);
+  // EFFECT, GROUPS and MODULE frames are dispatched whole (<= kRxCap): RAM.
+  if (ch->kind == 2 || ch->kind == 3 || ch->kind == 4) return process_effect_chunk_ram(ch, payload);
 #endif
   if (!fs_ok) return -1;  // uploads need the fs (stream-decode + persistence)
 
@@ -2092,7 +2143,8 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
   // (via persist_if_upload) writes the raw .fxb to kEffectPath. Sharding it this
   // way is purely a TRANSPORT concern — it lets a large effect fit the BLE
   // frame cap; the handler still needs the whole frame (<= kRxCap) in one buffer.
-  if (upload_kind == 2) {
+  // GROUPS (3) and MODULE (4) frames go the same way (docs/design/led-groups.md).
+  if (upload_kind == 2 || upload_kind == 3 || upload_kind == 4) {
     if (upload_total > kRxCap) {
       remove(kUploadTmp);
       return -1;  // too large to dispatch in-memory
@@ -2136,6 +2188,7 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
       remove(kUploadTmp);
     } else if (upload_kind == 0) {
       remove(kTopoPath);  // the previous topology no longer matches this map
+      groups_files_drop();  // ...nor do its LED groups (D-704)
     }
 #if defined(LM_SENSORS)
     if (upload_kind == 0) lm_map_replaced();
@@ -5870,16 +5923,70 @@ static FsPre *g_pre = nullptr;
 static int g_pre_n = 0;
 static void fs_prefetch_files(bool kp, uint32_t key);
 
+// LED groups: a get_stored_map streams the groups out of the stored frame (kGroupsPath)
+// from inside lm_player_handle; the frame (<= ~4 KiB) is read ahead here, like the
+// keypoint / store files, so the render task never waits out that read.
+static uint8_t *g_groups_pre = nullptr;
+static size_t g_groups_pre_len = 0;
+
 static void fs_prefetch_drop() {
   for (int i = 0; i < g_pre_n; i++) free(g_pre[i].data);
   free(g_pre);
   g_pre = nullptr;
   g_pre_n = 0;
+  free(g_groups_pre);
+  g_groups_pre = nullptr;
+  g_groups_pre_len = 0;
+}
+
+static void fs_prefetch_groups() {
+  FILE *f = fs_open(kGroupsPath, "rb");
+  if (f == nullptr) return;
+  const uint32_t prio = lm_prio_below_render();
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  if (size > 0 && size <= (long)kRxCap) {
+    g_groups_pre = static_cast<uint8_t *>(malloc((size_t)size));
+    if (g_groups_pre != nullptr) {
+      g_groups_pre_len = fread(g_groups_pre, 1, (size_t)size, f);
+      if (g_groups_pre_len != (size_t)size) {
+        free(g_groups_pre);  // a short read: lm_groups_read goes to the flash
+        g_groups_pre = nullptr;
+        g_groups_pre_len = 0;
+      }
+    }
+  }
+  fclose(f);
+  lm_prio_restore(prio);
+}
+
+// The player's read of the stored groups frame (ffi.rs lm_groups_read): the read-ahead
+// copy when there is one, else the flash.
+extern "C" int32_t lm_groups_read(uint32_t file_off, uint8_t *out, size_t cap) {
+  if (g_groups_pre != nullptr) {
+    if (file_off >= g_groups_pre_len) return 0;
+    size_t n = g_groups_pre_len - file_off;
+    if (n > cap) n = cap;
+    memcpy(out, g_groups_pre + file_off, n);
+    return (int32_t)n;
+  }
+  if (!fs_ok) return -1;
+  FILE *f = fs_open(kGroupsPath, "rb");
+  if (f == nullptr) return -1;
+  size_t n = 0;
+  if (fseek(f, (long)file_off, SEEK_SET) == 0) n = fread(out, 1, cap, f);
+  fclose(f);
+  return (int32_t)n;
 }
 
 static void fs_prefetch(const uint8_t *msg, size_t len) {
   if (!fs_ok) return;
   const int32_t arm = lm_envelope_arm(msg, len);
+  if (arm == kArmGetStoredMap) {
+    fs_prefetch_groups();
+    return;
+  }
   const bool kp = arm >= 40 && arm <= 44;  // save / delete / list / get / blend keypoints
   const bool fxs = arm == kArmSubmitEffect || (arm >= 140 && arm <= 142);  // the effect store
   if (!kp && !fxs) return;

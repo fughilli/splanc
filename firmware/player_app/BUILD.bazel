@@ -455,6 +455,29 @@ rust_test(
     ],
 )
 
+# LED groups (docs/design/led-groups.md §10.4 PR-1): submit_groups, the get_stored_map
+# echo, a new map dropping them, a sharded GROUPS upload, the boot replay. Own binary.
+rust_test(
+    name = "led_groups_test",
+    srcs = ["tests/led_groups.rs"],
+    data = [
+        "//shared/testdata/ledgroups",
+        "//shared/testdata/ledgroups:radiolarian.json",
+    ],
+    edition = "2021",
+    env = {
+        "LEDGROUPS_CASE": "$(rootpath //shared/testdata/ledgroups:radiolarian.json)",
+        "RUST_MIN_STACK": "100663296",
+    },
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:base64",
+        "@crates//:micropb",
+        "@crates//:serde_json",
+    ],
+)
+
 # FX decks + crossfade + uniform keypoints (store hooks, blend, morph, stale
 # recall by name, the shared-arena split) through the C ABI. Own binary.
 rust_test(
