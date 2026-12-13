@@ -528,6 +528,13 @@ every member uses rather than its arrival time. A resume or a skip can carry
 member’s <code class="docutils literal notranslate"><span class="pre">K_LOOP</span></code> frame is the same grid frame (<code class="docutils literal notranslate"><span class="pre">[mt]</span> <span class="pre">apply</span> <span class="pre">k=</span></code> on the dev mesh image). A
 member rebooted mid-run resumes from its record: on uptime until the mesh clock reaches it
 again, then on the shared time line from the next boundary.</p></li>
+<li><p><strong>A member back on the mesh</strong> gets the group’s look as an M6 catch-up. While its own run
+is resumed, that catch-up leaves out the frames that would change what shows
+(<code class="docutils literal notranslate"><span class="pre">lm_loop_owns</span></code>): the run is the group’s, already in force, and the group’s look applied
+over it would replace the entry and pause the run as a manual change on that member only.</p></li>
+<li><p><strong>The rung across a stage.</strong> Staging an entry on the hidden deck keeps the frame-rate
+autoscaler’s rung. A fresh search starts at 30 fps, which is off the 12.5 ms grid, so the
+boundary would apply on plain time and members could land a frame apart.</p></li>
 </ul>
 </section>
 <section id="tests">
@@ -550,8 +557,10 @@ the group’s loop from one anchor on their mesh wall clocks; every boundary lan
 grid frame on all of them; a member rebooted mid-run rejoins on the entry in force and the
 next boundary is on the shared frame; a member missing one entry’s effect is on the shared
 frame for the next. Then <code class="docutils literal notranslate"><span class="pre">set_loop</span></code> and <code class="docutils literal notranslate"><span class="pre">loop_control</span></code> fanned out through the allow-list.</p></li>
-<li><p>HITL <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_loop_sync</span></code> (two DUTs, dev mesh image; pure verdict in
-<code class="docutils literal notranslate"><span class="pre">mesh_loop_sync_core.py</span></code>): the effects shared into both stores, the loop paged and played
+<li><p>HITL <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_loop_sync</span></code> (two DUTs, dev mesh image, a closed mesh with the
+run’s admin key and a grant on the gateway connection, as <code class="docutils literal notranslate"><span class="pre">mesh_effect</span></code>: a dev mesh’s
+envelope trust carries no M6 scene; pure verdict in <code class="docutils literal notranslate"><span class="pre">mesh_loop_sync_core.py</span></code>): the effects
+shared into both stores, the loop paged and played
 through the gateway, every boundary on the same grid frame on both DUTs over four cycles,
 and the member reset mid-run back on the shared frame.</p></li>
 <li><p>HITL <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:loop_fire_netstack</span></code>, with its pure verdict in <code class="docutils literal notranslate"><span class="pre">loop_core.py</span></code>:</p>

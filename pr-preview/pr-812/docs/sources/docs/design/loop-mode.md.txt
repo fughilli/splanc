@@ -168,6 +168,13 @@ stay on the same frame because they agree on the anchor and on time:
   member's `K_LOOP` frame is the same grid frame (`[mt] apply k=` on the dev mesh image). A
   member rebooted mid-run resumes from its record: on uptime until the mesh clock reaches it
   again, then on the shared time line from the next boundary.
+- **A member back on the mesh** gets the group's look as an M6 catch-up. While its own run
+  is resumed, that catch-up leaves out the frames that would change what shows
+  (`lm_loop_owns`): the run is the group's, already in force, and the group's look applied
+  over it would replace the entry and pause the run as a manual change on that member only.
+- **The rung across a stage.** Staging an entry on the hidden deck keeps the frame-rate
+  autoscaler's rung. A fresh search starts at 30 fps, which is off the 12.5 ms grid, so the
+  boundary would apply on plain time and members could land a frame apart.
 
 ## Tests
 
@@ -185,8 +192,10 @@ stay on the same frame because they agree on the anchor and on time:
   grid frame on all of them; a member rebooted mid-run rejoins on the entry in force and the
   next boundary is on the shared frame; a member missing one entry's effect is on the shared
   frame for the next. Then `set_loop` and `loop_control` fanned out through the allow-list.
-- HITL `//pi/hitl/harness:mesh_loop_sync` (two DUTs, dev mesh image; pure verdict in
-  `mesh_loop_sync_core.py`): the effects shared into both stores, the loop paged and played
+- HITL `//pi/hitl/harness:mesh_loop_sync` (two DUTs, dev mesh image, a closed mesh with the
+  run's admin key and a grant on the gateway connection, as `mesh_effect`: a dev mesh's
+  envelope trust carries no M6 scene; pure verdict in `mesh_loop_sync_core.py`): the effects
+  shared into both stores, the loop paged and played
   through the gateway, every boundary on the same grid frame on both DUTs over four cycles,
   and the member reset mid-run back on the shared frame.
 - HITL `//pi/hitl/harness:loop_fire_netstack`, with its pure verdict in `loop_core.py`:
