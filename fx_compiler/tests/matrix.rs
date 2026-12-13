@@ -139,8 +139,8 @@ fn mat_uniform_manifest() {
 /// for every optimizer/memo configuration — which must all agree.
 fn run_update(src: &str, uniforms: &[(usize, &[f32])]) -> Vec<f32> {
     let configs = [
-        CompileOptions { optimize: false, memo: None },
-        CompileOptions { optimize: true, memo: None },
+        CompileOptions { optimize: false, memo: None, ..Default::default() },
+        CompileOptions { optimize: true, memo: None, ..Default::default() },
         CompileOptions::default(),
     ];
     let mut out: Option<Vec<f32>> = None;

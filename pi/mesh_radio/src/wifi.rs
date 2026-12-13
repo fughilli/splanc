@@ -13,7 +13,7 @@ use splanc_mesh::topo::{Link, TX_UNKNOWN};
 use splanc_mesh::{Backhaul, BackhaulId, Busy, NodeId, RxMeta};
 
 use crate::frame::{self, Category, BROADCAST};
-use crate::radio::RawRadio;
+use crate::raw::RawRadio;
 
 #[derive(Clone, Copy, Debug)]
 pub struct WifiConfig {

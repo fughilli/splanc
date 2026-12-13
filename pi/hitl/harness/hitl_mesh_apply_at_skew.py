@@ -88,7 +88,7 @@ class TimeDut(MeshDut):
 
     def start(self, seconds: float) -> None:  # the --abs bridge
         since = self.mark()
-        cmd = f"python3 -u /tmp/mesh_serial_bridge.py --abs --seconds {seconds:.0f}"
+        cmd = f"python3 -u {self.res.tmp}/mesh_serial_bridge.py --abs --seconds {seconds:.0f}"
         argv = self.res._ssh_base() + [
             f"{self.res.user}@{self.res.host}",
             "sh",
@@ -387,7 +387,7 @@ def run(args: argparse.Namespace) -> int:
                 f.write(boot[d.label])
             m = _BLE_MAC_RE.search(boot[d.label])
             d.ble_mac = m.group(1).lower() if m else ""
-            d.res.scp_to(shipped, "/tmp/")
+            d.res.scp_to(shipped)
             d.proc = None
             d.start(args.bridge_seconds)
 

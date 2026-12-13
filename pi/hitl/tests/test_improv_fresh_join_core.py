@@ -81,7 +81,9 @@ def test_join_timeout_fails():
     s = core.parse_serial(SETUP + FRESH_SAME + FRESH_SAME)
     g = core.grade(OK, {"stored": TIMEOUT, "joined": OK, "resend": OK}, s, 20.0)
     assert g["verdict"] == "FAIL"
-    assert g["problems"] == ["stored: no PROVISIONED/redirect within the 20s budget"]
+    assert g["problems"][0] == "stored: no PROVISIONED/redirect within the 20s budget"
+    # The phases this run didn't drive are listed too (D-648: an incomplete proof FAILS).
+    assert all(p.endswith("phase did not run") for p in g["problems"][1:])
 
 
 def test_over_budget_join_fails():
@@ -91,12 +93,24 @@ def test_over_budget_join_fails():
     assert g["verdict"] == "FAIL"
 
 
-def test_setup_or_ble_infra_is_skip():
-    assert core.grade(None, _all(None), None, 20.0)["verdict"] == "SKIP"
-    assert core.grade(NO_DEVICE, _all(None), None, 20.0)["verdict"] == "SKIP"
+def test_failed_setup_or_provisioning_fails_never_skips():
+    # Owner rule (2026-12-04): a failed flash or provisioning FAILS, even when the BLE
+    # link never reached the DUT.
+    g = core.grade(None, _all(None), None, 20.0)
+    assert g["verdict"] == "FAIL" and g["problems"][0].startswith("setup:")
+    g = core.grade(NO_DEVICE, _all(None), None, 20.0)
+    assert g["verdict"] == "FAIL" and NO_DEVICE["error"] in g["problems"][0]
     s = core.parse_serial(SETUP + FRESH_SAME)
     g = core.grade(OK, {"stored": OK, "joined": NO_DEVICE, "resend": NO_DEVICE}, s, 20.0)
-    assert g["verdict"] == "SKIP" and "joined" in g["skip"]
+    assert g["verdict"] == "FAIL"
+    assert any(p.startswith("joined: provisioning never reached the DUT") for p in g["problems"])
+
+
+def test_a_phase_that_did_not_run_fails():
+    # D-648: an incomplete proof is never a SKIP.
+    s = core.parse_serial(SETUP + FRESH_SAME)
+    g = core.grade(OK, {"stored": OK}, s, 20.0)
+    assert g["verdict"] == "FAIL" and "joined: phase did not run" in g["problems"]
 
 
 def test_no_serial_capture_grades_on_the_provisioner_alone():
@@ -121,9 +135,11 @@ def test_absent_ssid_must_report_not_hang():
     assert core.grade(OK, _all(OK, absent=OK), None, 20.0)["verdict"] == "FAIL"
 
 
-def test_absent_ble_infra_is_skip_and_recover_failure_fails():
+def test_absent_ble_infra_fails_and_recover_failure_fails():
     s = core.parse_serial(SETUP + FIXED_SAME)
-    assert core.grade(OK, _all(OK, absent=NO_DEVICE), s, 20.0)["verdict"] == "SKIP"
+    g = core.grade(OK, _all(OK, absent=NO_DEVICE), s, 20.0)
+    assert g["verdict"] == "FAIL"
+    assert g["problems"] == [f"absent: provisioning never reached the DUT: {NO_DEVICE['error']}"]
     ph = _all(OK)
     ph[core.RECOVER] = TIMEOUT
     g = core.grade(OK, ph, core.parse_serial(SETUP + FRESH_SAME * 2 + NOT_FOUND), 20.0)
@@ -159,13 +175,15 @@ def test_blind_phase_that_never_missed_a_sweep_fails():
     assert any("WIFI SCANMISS had no effect" in p for p in g["problems"])
 
 
-def test_no_scanmiss_ack_is_infra():
+def test_no_scanmiss_ack_fails_as_the_console_not_a_provisioning_failure():
     s = core.parse_serial(SETUP + FRESH_SAME * 2 + NOT_FOUND)
     ph = _all(OK)
     for n in core.BLIND_PHASES:
         ph[n] = {"ok": False, "error": "console: no SCANMISS ack"}
     g = core.grade(OK, ph, s, 20.0, 45.0)
-    assert g["verdict"] == "SKIP" and "SCANMISS" in g["skip"]
+    assert g["verdict"] == "FAIL"  # D-648: a DUT console that doesn't answer FAILS
+    assert "blind: console: no SCANMISS ack" in g["problems"]
+    assert not any("provisioning never reached" in p for p in g["problems"])
 
 
 def test_absent_budget_is_reported_in_the_hang_problem():

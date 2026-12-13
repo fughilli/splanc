@@ -17,7 +17,7 @@ unit-tests in //pi/hitl/tests and is the regression guard in a normal
   device has applied, and the lag is how long the oldest NOT-yet-applied value has
   been waiting at the moment the device answered.
 - :func:`verdict` — the gate: p50 / p99 inside budget AND no growth between the
-  first and the last minute. A run that never got a baseline is SKIP, not FAIL.
+  first and the last minute. A run that never got a baseline FAILS too (D-648).
 """
 
 from __future__ import annotations
@@ -216,15 +216,14 @@ def verdict(
     base_rtt_ms: float,
     probe_timeouts: int = 0,
 ) -> tuple[str, list[str]]:
-    """The gate. SKIP without a baseline or with too few samples to judge (the
-    bench, not the firmware); FAIL when the lag is over budget or grows between
-    the first and the last minute.
+    """The gate. FAIL when the lag is over budget or grows between the first and the
+    last minute, and also without a baseline or with too few samples to judge (D-648: a
+    provisioned DUT the probe can't measure is never a SKIP; the reason says which).
 
     A backlogged device starves the probe itself (each echo waits behind the
-    queue), so few samples are NOT automatically a SKIP: a probe that timed out,
-    or the samples there are already over budget, is the symptom — FAIL."""
+    queue): a probe that timed out, or samples already over budget, is named as that."""
     if not baseline_ok:
-        return SKIP, ["no baseline (device never answered before the stream)"]
+        return FAIL, ["no baseline (device never answered before the stream)"]
     allow50 = base_rtt_ms + P50_BUDGET_MS
     allow99 = base_rtt_ms * 2 + P99_BUDGET_MS
     o = Stats.of(overall)
@@ -238,7 +237,7 @@ def verdict(
             starved.append(f"probe echoes starved in the last window ({len(last)} < {MIN_SAMPLES})")
         if starved:
             return FAIL, starved
-        return SKIP, [f"too few probe samples (first={len(first)}, last={len(last)})"]
+        return FAIL, [f"too few probe samples (first={len(first)}, last={len(last)})"]
     reasons = []
     if probe_timeouts:
         reasons.append(f"{probe_timeouts} probe echo(es) timed out")
@@ -322,7 +321,7 @@ def verdict_lan(
     probe_timeouts: int = 0,
 ) -> tuple[str, list[str]]:
     """The on-LAN gate: the tunnel's RTT is gone, so the budgets scale with the frame.
-    Same SKIP/FAIL shape as `verdict` (a starved probe is the backlog: FAIL)."""
+    Same shape as `verdict` (a starved probe is the backlog; too few samples FAILS too)."""
     allow50 = LAN_P50_FRAMES * frame_ms + LAN_P50_MS
     allow99 = LAN_P99_FRAMES * frame_ms + LAN_P99_MS
     o = Stats.of(overall)
@@ -331,7 +330,7 @@ def verdict_lan(
             return FAIL, [
                 f"probe starved ({probe_timeouts} timeouts, p50 {o.p50:.0f}ms over {o.n} samples)"
             ]
-        return SKIP, [f"too few probe samples (first={len(first)}, last={len(last)})"]
+        return FAIL, [f"too few probe samples (first={len(first)}, last={len(last)})"]
     reasons = []
     if probe_timeouts:
         reasons.append(f"{probe_timeouts} probe echo(es) timed out")

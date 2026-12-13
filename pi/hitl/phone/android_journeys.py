@@ -140,11 +140,11 @@ def _ship(res, include_flash: bool) -> None:
     try:
         _log(f"[ship] staging bundle -> {res.host}:{REMOTE_ROOT}")
         res.ssh(f"rm -rf {REMOTE_ROOT} && mkdir -p {REMOTE_ROOT}")
-        res.scp_to([tar], "/tmp/hitl-android-bundle.tar")
+        remote_tar = res.put(tar, "hitl-android-bundle.tar")
         # The phone image has python3 but no tar(1) — extract with python.
         res.ssh(
             'python3 -c "import tarfile; '
-            f"tarfile.open('/tmp/hitl-android-bundle.tar').extractall('{REMOTE_ROOT}')\""
+            f"tarfile.open('{remote_tar}').extractall('{REMOTE_ROOT}')\""
         )
     finally:
         try:
@@ -181,20 +181,33 @@ def _flash(res, monitor_seconds: float, attempts: int = 3) -> None:
     raise SystemExit(f"hitl-flash failed after {attempts} attempts: {last}")
 
 
-def _join_wifi(res, ssid: str, psk: str) -> None:
-    """Put the phone on the C6's AP (Settings-UI taps, in-env where adb lives)."""
+def _join_wifi(res, ssid: str, psk: str, pin: str = "") -> None:
+    """Put the phone on the C6's AP (Settings-UI taps, in-env where adb lives).
+
+    The phone normally stays associated to the AP between runs, so this is a no-op.
+    When the AP went away (rig power loss) the phone falls back to another saved
+    network and only the Settings UI brings it back — which needs the phone UNLOCKED,
+    hence the PIN. A failed join is fatal: the phone can't reach the C6's cert IP from
+    any other network, and continuing only surfaces later as a misleading
+    "Chrome did not accept the device certificate"."""
     _log(f"[wifi] joining the phone to {ssid!r}")
+    env = f"PYTHONPATH={REMOTE_ROOT}/phone "
+    if pin:
+        env += f"HITL_ANDROID_PIN={shlex.quote(pin)} "
     cmd = (
-        f"cd {REMOTE_ROOT}/phone && PYTHONPATH={REMOTE_ROOT}/phone "
+        f"cd {REMOTE_ROOT}/phone && {env}"
         f"python3 android_ble_provision.py --mode join-wifi "
         f"--ssid {shlex.quote(ssid)} --password {shlex.quote(psk)}"
     )
-    proc = res.ssh(cmd, capture=True, timeout=120)
+    proc = res.ssh(cmd, capture=True, timeout=180)
     out = (proc.stdout or "") + (proc.stderr or "")
     for line in out.splitlines():
         _log(f"[wifi] {line}")
     if "JOIN OK" not in out:
-        _log("[wifi] join did not confirm — continuing (the phone may already be on the AP)")
+        raise SystemExit(
+            f"the bench phone is not on {ssid!r} and could not be joined to it "
+            "(see the [wifi] lines above) — it cannot reach the C6 from another network"
+        )
 
 
 def _run_journeys(
@@ -376,7 +389,7 @@ def main() -> int:
             device_ws = f"wss://{host}/ws"
             _log(f"[provision] c6-a reachable at {device_ws} (redirect {redirect})")
 
-        _join_wifi(res, ssid, psk)
+        _join_wifi(res, ssid, psk, pin)
         # A beat for the phone's association + DHCP before the app dials the C6.
         time.sleep(5)
 

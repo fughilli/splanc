@@ -50,8 +50,8 @@ def _fx_compile():
 
 
 def flash(res, bundle, monitor_seconds=6.0):
-    remote = "/tmp/" + os.path.basename(bundle)
-    res.scp_to([bundle], "/tmp/")
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
+    res.scp_to([bundle])
     cmd = f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}"
     print(f"[flash] {cmd}", flush=True)
     proc = res.ssh(cmd, capture=True, timeout=monitor_seconds + 120)
@@ -136,9 +136,9 @@ def main():
         with res.forward(host, port) as lp:
             asyncio.run(activate_effect(f"wss://localhost:{lp}/ws", fxb))
         # now the effect renders [fx] from flash; run the serial-stall probe
-        res.scp_to([_rloc(_PROBE_RUNFILE)], "/tmp/")
+        res.scp_to([_rloc(_PROBE_RUNFILE)])
         print("[led-freeze] running the serial-stall probe on the rig…", flush=True)
-        proc = res.ssh("python3 /tmp/led_freeze_probe.py", capture=True, timeout=120)
+        proc = res.ssh(f"python3 {res.tmp}/led_freeze_probe.py", capture=True, timeout=120)
         sys.stdout.write((proc.stdout or "") + (proc.stderr or ""))
         if proc.returncode != 0:
             print(

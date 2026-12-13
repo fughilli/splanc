@@ -31,8 +31,10 @@ module grades it. Phases (one reservation):
           (load-shedding re-armed while the closed session waited for the peer's FIN).
 
 Every phase gates on its persistent END state (a run of good connections), never on
-one slow attempt (hitl-gate-test-authoring). Infra — no baseline connection, the
-calibration never ran, the rig itself unreachable — is SKIP, not FAIL.
+one slow attempt (hitl-gate-test-authoring). No baseline connection to the provisioned
+DUT, a calibration that never ran, a board that never booted or the rig itself
+unreachable FAILS too, naming which (owner decision D-648: a DUT, firmware or rig
+problem fails CI, never a SKIP).
 """
 
 from __future__ import annotations
@@ -167,7 +169,7 @@ def grade_idle(attempts: list[dict], rig_ok: bool = True, held: bool = True) -> 
     elif run >= STREAK:
         out["verdict"] = "PASS"
     elif not attempts or not rig_ok:
-        out["verdict"] = "SKIP"
+        out["verdict"] = "FAIL"
         out["why"] = "no attempts" if not attempts else "rig unreachable"
     else:
         out["verdict"] = "FAIL"
@@ -190,7 +192,7 @@ def grade_reconnect(
         after = [a["cat"] for a in attempts[attempts.index(f) + 1 :]]
         out["follow"] = longest_ok_run(after)
     if not booted or not rig_ok or not attempts:
-        out["verdict"] = "SKIP"
+        out["verdict"] = "FAIL"
         out["why"] = (
             "board never booted"
             if not booted
@@ -222,7 +224,7 @@ def grade_session(live: dict, held: dict | None, rig_ok: bool = True) -> dict:
     if held is not None:
         out["held"] = bool(held.get("ok"))
     if not live.get("opened"):
-        out["verdict"] = "SKIP" if not rig_ok else "FAIL"
+        out["verdict"] = "FAIL"
         out["why"] = "rig unreachable" if not rig_ok else "the live session never opened"
         return out
     problems = []
@@ -245,8 +247,8 @@ def grade_session(live: dict, held: dict | None, rig_ok: bool = True) -> dict:
     if held is not None and not held.get("ok"):
         problems.append(f"a silent live session was dropped (held {HOLD_IDLE_S:g}s)")
     if problems and not rig_ok:
-        out["verdict"] = "SKIP"
-        out["why"] = "rig unreachable"
+        out["verdict"] = "FAIL"
+        out["why"] = "rig unreachable (" + "; ".join(problems) + ")"
     elif problems:
         out["verdict"] = "FAIL"
         out["why"] = "; ".join(problems)
@@ -300,18 +302,23 @@ def summarize_console(log: str) -> dict:
 
 
 def verdict(baseline_ok: bool, calibrated: bool, phases: dict[str, dict]) -> dict:
-    """Overall: SKIP without a baseline connection or calibration; FAIL if any phase
-    FAILed; PASS if at least one phase PASSed and none failed; SKIP otherwise."""
+    """Overall: PASS if at least one phase PASSed and none failed. FAIL otherwise,
+    including no baseline connection to the provisioned DUT, a calibration that never ran,
+    or no phase graded (D-648: never a SKIP)."""
     if not baseline_ok:
-        return {"verdict": "SKIP", "skip": "no baseline connection (infra)", "problems": []}
+        return {
+            "verdict": "FAIL",
+            "skip": None,
+            "problems": ["no baseline connection to the provisioned DUT"],
+        }
     if not calibrated:
-        return {"verdict": "SKIP", "skip": "heavy effect never calibrated (infra)", "problems": []}
-    problems = [f"{k}: {v.get('why', '')}" for k, v in phases.items() if v["verdict"] == "FAIL"]
+        return {"verdict": "FAIL", "skip": None, "problems": ["the heavy effect never calibrated"]}
+    problems = [f"{k}: {v.get('why', '')}" for k, v in phases.items() if v["verdict"] != "PASS"]
     if problems:
         return {"verdict": "FAIL", "skip": None, "problems": problems}
-    if any(v["verdict"] == "PASS" for v in phases.values()):
+    if phases:
         return {"verdict": "PASS", "skip": None, "problems": []}
-    return {"verdict": "SKIP", "skip": "no phase could be graded", "problems": []}
+    return {"verdict": "FAIL", "skip": None, "problems": ["no phase could be graded"]}
 
 
 # The console windows each phase captures (hitl_heavy_effect_reachability.py saves

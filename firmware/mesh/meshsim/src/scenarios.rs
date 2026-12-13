@@ -965,6 +965,50 @@ fn join_admin_closed_mesh() {
     );
 }
 
+/// "mesh_cue": an effect cued on two members (fetched, nothing applied), then switched at a
+/// time the caller picked (as the agent does for several meshes and standalone lamps at one
+/// instant). The cued members and the gateway apply it on that instant; a member that was
+/// not in the cue fetches it after the switch and applies it late, and says so.
+#[test]
+fn cue_then_switch_at_a_given_time() {
+    let mut w = room(4, 23);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2, 3], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2, 3], 10_000).expect("members sync");
+    w.run_until(10_000, |w| (0..4).all(|i| w.nodes[i].stack.time.synced())).expect("mesh time");
+    let effect = effect_bytes(3_000, 0x2c);
+    let h = sha256(&effect);
+    let cued = Targets::nodes(&[id(1), id(2)]).unwrap();
+    let e = w.cue_effect(GW, 300, &effect, cued).expect("cue");
+    let fetch_ms = w.run_until(10_000, |w| (1..3).all(|i| w.nodes[i].blobs.get(&h).is_some())).expect("cued members hold it");
+    w.run_ms(200);
+    for i in 1..4 {
+        assert!(w.nodes[i].applied.iter().all(|a| a.op_id != 300), "node {i}: a cue applies nothing");
+    }
+    assert!(w.nodes[3].blobs.get(&h).is_none(), "node 3 was not in the cue");
+    // The switch: 150 ms ahead (they hold it: no fetch first), to everyone.
+    let now_ms = w.nodes[GW].stack.time.mesh_us(w.local(GW)) / 1_000;
+    let at = (now_ms + 150) as u32;
+    w.switch_effect(GW, 301, e, Targets::All, at).expect("switch");
+    let ms = w.run_until(15_000, |w| (1..4).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 301))).expect("everyone applied it");
+    for i in 0..3 {
+        let a = w.nodes[i].applied.iter().find(|a| a.op_id == 301).unwrap();
+        assert_eq!(a.mesh_ms, i64::from(at), "node {i}: on the caller's instant");
+        assert!(!a.late, "node {i}: held it in time");
+    }
+    let late = w.nodes[3].applied.iter().find(|a| a.op_id == 301).unwrap().clone();
+    assert!(late.late && late.mesh_ms > i64::from(at), "the member that missed the cue applies it late");
+    assert_eq!(w.nodes[3].blobs.get(&h), Some(effect.as_slice()));
+    // The gateway's result says who was late (code LATE, status OK).
+    w.run_ms(3_100);
+    let r = w.nodes[GW].stack.fanout.take_done_op(301).expect("the switch's result");
+    for k in 0..r.n {
+        assert_eq!(r.status[k], splanc_mesh::gateway::Status::Ok, "{:04x}", r.nodes[k]);
+        assert_eq!(r.code[k] == 0xb011, r.nodes[k] == id(3), "{:04x}: late iff it missed the cue", r.nodes[k]);
+    }
+    eprintln!("cue: held on 2 members {fetch_ms} ms after the cue; switch at +150 ms on the cued ones and the gateway; the uncued member {} ms late ({ms} ms after the switch)", late.mesh_ms - i64::from(at));
+}
+
 /// Bytes that look like an effect program (deterministic per seed).
 fn effect_bytes(n: usize, seed: u8) -> Vec<u8> {
     (0..n).map(|i| ((i * 31 + i / 97) as u8) ^ seed).collect()
@@ -1027,4 +1071,330 @@ fn effect_share_and_late_joiner() {
     assert_eq!(a.skipped, 1, "the effect it already shows is not reloaded");
     assert_eq!(w.nodes[GW].stack.scenes_failed + w.nodes[1].stack.scenes_failed + w.nodes[3].stack.scenes_failed, 0);
     eprintln!("effect_share: {}; late joiner caught up {ms} ms after joining; rebooted member {rb} ms after its reboot (effect kept)", summary.join("; "));
+}
+
+/// Node `i`'s local instant `local_us` in global time (inverts `local = g + off + g·ppm`).
+fn to_global(w: &World, i: usize, local_us: i64) -> i64 {
+    let p = w.air.0.borrow().st[w.nodes[i].index].place;
+    ((local_us - p.clock_offset_us) as f64 / (1.0 + p.clock_ppm / 1e6)) as i64
+}
+
+/// The gateway's wall clock (from the app: true UTC + 3 ms, ±5 ms) to the stack, as the
+/// firmware does every 50 ms; members report the clock they took from the mesh.
+fn feed_wall(w: &mut World, gw: usize, members: &[usize], utc0_us: i64) {
+    use splanc_mesh::wallclock::{LocalWall, Zone, SOURCE_MESH};
+    let zone = Zone::new(b"CET-1CEST,M3.5.0,M10.5.0/3", b"Europe/Berlin").unwrap();
+    let t = w.local(gw);
+    let unix = utc0_us + w.now() + 3_000;
+    w.nodes[gw].stack.set_local_wall(Some(LocalWall { unix_us: unix, at_us: t, err_us: 5_000, source: 3 }), zone);
+    for &i in members {
+        let t = w.local(i);
+        let l = w.nodes[i].stack.wall_map(t).map(|(wml, _, err)| LocalWall { unix_us: t + wml, at_us: t, err_us: err, source: SOURCE_MESH });
+        w.nodes[i].stack.set_local_wall(l, Zone::UTC);
+    }
+}
+
+/// RTC PR-8 (plan §3, D-564): the gateway's admin session sends its wall clock on mesh time
+/// (`CLOCK`, signed per receiver); members with no clock of their own map it through their
+/// mesh-time fits and agree on wall time to mesh-time accuracy; a rule's instant lands on
+/// the same show-epoch grid frame on every member; a late joiner gets it at the next
+/// refresh; a member never re-originates the mesh's time; members' clock status reaches the
+/// gateway. Then the same on a dev mesh (envelope trust), with a group's schedule fanned out
+/// through the relay allow-list.
+#[test]
+fn wall_clock_on_mesh_time() {
+    use splanc_mesh::gateway::{self, ReplyMsg, Status};
+    use splanc_mesh::stack::EpochSource;
+    use splanc_mesh::wallclock::{REFRESH_US, SOURCE_MESH};
+    const UTC0: i64 = 1_795_600_000_000_000;
+    let mut w = room(6, 47);
+    let first: Vec<usize> = (0..5).collect();
+    let members: Vec<usize> = (1..6).collect();
+    let c = creds(&w);
+    form(&mut w, &first, &c, 150, 20_000);
+    w.run_ms(15_000);
+    w.unlock_and_sync(GW, SESSION, &first, 15_000).expect("session");
+    // The show epoch, so frames run on its grid (the members' time base).
+    let epoch_mesh = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+    w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch_mesh)).expect("epoch");
+    for _ in 0..50 {
+        feed_wall(&mut w, GW, &members, UTC0);
+        w.run_ms(200);
+    }
+    let gw_rec = w.nodes[GW].stack.wall.rec.expect("the gateway's own record");
+    assert!(w.nodes[GW].stack.wall.own && gw_rec.origin == id(GW));
+    for &i in &first[1..] {
+        let s = &w.nodes[i].stack.wall;
+        let r = s.rec.unwrap_or_else(|| panic!("node {i} has no record: {:?}", s.stats));
+        assert_eq!(r.origin, id(GW));
+        assert_eq!(r.zone.rule(), b"CET-1CEST,M3.5.0,M10.5.0/3");
+        assert_eq!(s.stats.sent, 0, "a member never re-originates the mesh's time");
+    }
+    // Agreement: every node's wall clock at one global instant (sampled for 20 s).
+    let mut worst = 0;
+    let mut abs_worst = 0;
+    for _ in 0..40 {
+        feed_wall(&mut w, GW, &members, UTC0);
+        w.run_ms(500);
+        let walls: Vec<i64> = first.iter().map(|&i| w.local(i) + w.nodes[i].stack.wall_map(w.local(i)).expect("mapped").0).collect();
+        worst = worst.max(walls.iter().max().unwrap() - walls.iter().min().unwrap());
+        abs_worst = abs_worst.max(walls.iter().map(|x| (x - (UTC0 + w.now() + 3_000)).abs()).max().unwrap());
+    }
+    // A rule's instant, mapped as the firmware does when it hands the rule out (2 s ahead):
+    // through each node's record onto the epoch's grid.
+    let period = 16_667;
+    let fire_unix = UTC0 + w.now() + 2_000_000;
+    let mut ks = Vec::new();
+    let mut global = Vec::new();
+    for &i in &first {
+        let n = &w.nodes[i].stack;
+        let r = n.wall.rec.unwrap();
+        let e = n.time.epoch.and_then(|e| e.epoch_mesh_us).expect("epoch");
+        let m = r.mesh_at(fire_unix);
+        let rel = m - e;
+        let k = rel.div_euclid(period) + i64::from(rel.rem_euclid(period) != 0);
+        ks.push(k);
+        global.push(to_global(&w, i, n.time.local_us(m)));
+    }
+    let skew = global.iter().max().unwrap() - global.iter().min().unwrap();
+    // A late joiner (no clock of its own) gets the record within a refresh.
+    w.power_on(5, Some((&c, ProvisionSource::Factory)));
+    let t0 = w.now();
+    let mut joined_after = None;
+    for _ in 0..(2 * REFRESH_US / 200_000) {
+        feed_wall(&mut w, GW, &members, UTC0);
+        w.run_ms(200);
+        if w.nodes[5].stack.wall.rec.is_some() && w.nodes[5].stack.time.synced() {
+            joined_after = Some((w.now() - t0) / 1000);
+            break;
+        }
+    }
+    // Members' clock status (source Mesh) reaches the gateway.
+    for _ in 0..20 {
+        feed_wall(&mut w, GW, &members, UTC0);
+        w.run_ms(500);
+    }
+    let listed: Vec<(NodeId, u8)> = w.nodes[GW].stack.fanout.members.iter().flatten().filter_map(|m| m.clock.map(|(c, _)| (m.node, c.source))).collect();
+    let sent = w.nodes[GW].stack.wall.stats.sent;
+    println!(
+        "wall clock on mesh time (6 nodes): agreement worst {worst} µs, vs the gateway's clock worst {abs_worst} µs; rule instant skew {skew} µs, grid frames {ks:?}; late joiner had it after {joined_after:?} ms; {sent} records sent in {} s",
+        w.now() / 1_000_000
+    );
+    assert!(worst < 200, "wall-clock agreement {worst} µs");
+    assert!(abs_worst < 1_000, "vs the gateway's clock {abs_worst} µs");
+    assert!(skew < 200, "rule skew {skew} µs");
+    assert!(ks.windows(2).all(|p| p[0] == p[1]), "one grid frame: {ks:?}");
+    assert!(joined_after.is_some_and(|ms| ms <= REFRESH_US / 1000 + 5_000), "late joiner {joined_after:?}");
+    assert!(members[..4].iter().all(|&i| listed.contains(&(id(i), SOURCE_MESH))), "{listed:?}");
+
+    // -- a dev mesh (no admin key): the gateway's envelope session sends it; a group's
+    // schedule is fanned out through the allow-list.
+    let mut w = room(3, 48);
+    let all: Vec<usize> = (0..3).collect();
+    let c = Credentials { mesh_id: w.mesh_id, site_secret: Some(SITE), ..Credentials::default() };
+    form(&mut w, &all, &c, 300, 15_000);
+    w.run_ms(15_000);
+    for _ in 0..20 {
+        feed_wall(&mut w, GW, &all[1..], UTC0);
+        w.run_ms(200);
+    }
+    assert!(w.nodes[1].stack.wall.rec.is_none(), "no session: nothing sent");
+    w.nodes[GW].stack.open_gateway(CONN).expect("envelope trust");
+    for _ in 0..20 {
+        feed_wall(&mut w, GW, &all[1..], UTC0);
+        w.run_ms(200);
+    }
+    assert!(all[1..].iter().all(|&i| w.nodes[i].stack.wall.rec.is_some_and(|r| r.origin == id(GW))));
+    let set_schedule: &[u8] = &[0x92, 0x07, 0];
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, 90, Targets::All, set_schedule, 114, 2_000_000).expect("send");
+    let mut done = None;
+    let mut answered = [false; 3];
+    for _ in 0..300 {
+        w.run_ms(10);
+        for i in 1..3 {
+            for (_, origin, op, inner) in w.nodes[i].controls() {
+                if op == 90 && !answered[i] {
+                    answered[i] = true;
+                    let status = if gateway::relay_arm(&inner).is_ok() { Status::Ok } else { Status::Refused };
+                    w.nodes[i].stack.reply(origin, &ReplyMsg { op_id: op, status, arm: 114, code: 0 }).expect("reply");
+                }
+            }
+        }
+        if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+            done = Some(r);
+            break;
+        }
+    }
+    let r = done.expect("a result");
+    assert!(r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
+}
+
+// ---- Open mode: "open = full member" and discovery (design §7.3a) ----
+
+/// The mesh's mode on fixture `i`.
+fn mode_of(w: &World, i: usize) -> Option<Mode> {
+    w.nodes[i].stack.membership.mode()
+}
+
+/// Form a closed mesh on `idx`, unlock the gateway with the admin's own grant, and switch
+/// the mesh open; returns when every one of them is open.
+fn open_mesh(w: &mut World, idx: &[usize]) {
+    let c = creds(w);
+    form(w, idx, &c, 0, 30_000);
+    w.unlock_and_sync(GW, SESSION, idx, 30_000).expect("session");
+    let t = w.local(GW);
+    w.nodes[GW].stack.set_mode(t, CONN, Mode::Open).expect("the admin opens the mesh");
+    let idx = idx.to_vec();
+    w.run_until(5_000, |w| idx.iter().all(|&i| mode_of(w, i) == Some(Mode::Open))).expect("every member open");
+}
+
+/// A device in no mesh, its discovery on (what the firmware does for an unprovisioned one).
+fn power_on_discovering(w: &mut World, i: usize) {
+    w.power_on(i, None);
+    w.nodes[i].stack.set_discover(true);
+}
+
+#[test]
+fn an_open_mesh_admits_a_discovering_device() {
+    let mut w = room(5, 31);
+    open_mesh(&mut w, &[0, 1, 2]);
+    power_on_discovering(&mut w, 3);
+    let ms = w.run_until(15_000, |w| is_member(w, 3)).expect("the discovering device joins");
+    let s = w.nodes[3].stack.membership.state.unwrap();
+    let g = w.nodes[GW].stack.membership.state.unwrap();
+    assert_eq!((s.mesh_id, s.epoch, s.mesh_key, s.mode, s.channel), (g.mesh_id, g.epoch, g.mesh_key, Mode::Open, g.channel));
+    assert_eq!(s.admin_key, Some(w.admin.public()), "it learned the admin public key");
+    assert_eq!((s.site_secret, s.source), (None, ProvisionSource::Discovered), "never the site secret");
+    assert!(w.nodes[3].events.iter().any(|(_, e)| matches!(e, Ev::Joined { .. })), "Joined: the firmware persists it");
+    assert!(w.nodes[GW].pending().iter().all(|p| p.node != id(3)), "no approval asked");
+    // A full member: it verifies the admin's grant with the key it learned, and is commanded.
+    let sync = w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("joins the admin session");
+    let sent = control(&mut w, 51, Targets::All);
+    w.run_ms(1_500);
+    assert!(receivers(&w, 51, sent).iter().any(|g| g.0 == 3), "commanded like any member");
+    // ... and it stays one across a reboot (its state persisted like a provisioned member's).
+    w.reboot(3);
+    w.run_until(15_000, |w| is_member(w, 3)).expect("a member again after a reboot");
+    assert_eq!(w.nodes[3].saved.map(|s| s.source), Some(ProvisionSource::Discovered));
+    // A second device joins too (one admission per OPEN_ADMIT_GAP_US per member).
+    power_on_discovering(&mut w, 4);
+    w.run_until(15_000, |w| is_member(w, 4)).expect("a second device joins");
+    let admits: u32 = w.nodes.iter().map(|n| n.stack.membership.stats.open_admits).sum();
+    eprintln!("open mesh: a discovering device joined in {ms} ms, synced to the admin session {sync} ms later; {admits} open admissions");
+}
+
+#[test]
+fn a_closed_mesh_ignores_a_discovering_device() {
+    let mut w = room(4, 32);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 0, 30_000);
+    power_on_discovering(&mut w, 3);
+    w.run_ms(20_000);
+    assert!(w.nodes[3].stack.membership.state.is_none(), "it latched onto nothing");
+    assert!(w.nodes[3].stack.membership.discovering());
+    let requests: u32 = w.nodes.iter().map(|n| n.stack.membership.stats.join_requests_heard).sum();
+    assert_eq!(requests, 0, "it never asked");
+    assert!(w.nodes[GW].pending().is_empty());
+    // The admin opens the mesh: now it joins.
+    w.unlock_and_sync(GW, SESSION, &[0, 1, 2], 30_000).expect("session");
+    let t = w.local(GW);
+    w.nodes[GW].stack.set_mode(t, CONN, Mode::Open).unwrap();
+    w.run_until(15_000, |w| is_member(w, 3)).expect("joins once open");
+    // And closed again: the member stays one.
+    let t = w.local(GW);
+    w.nodes[GW].stack.set_mode(t, CONN, Mode::Closed).unwrap();
+    w.run_until(5_000, |w| (0..3).all(|i| mode_of(w, i) == Some(Mode::Closed))).expect("closed everywhere it reached");
+    assert!(is_member(&w, 3));
+}
+
+#[test]
+fn a_revoked_device_is_not_admitted_to_an_open_mesh() {
+    let mut w = room(4, 33);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 0, 30_000);
+    w.unlock_and_sync(GW, SESSION, &[0, 1, 2], 30_000).expect("session");
+    // The admin blocked fixture 3 for good earlier (a rotation with its key revoked).
+    let kh = w.nodes[3].stack.key_hash();
+    let (mk, ss) = ([0xB1u8; 16], [0x1Bu8; 32]);
+    let order = RekeyOrder::sign(&w.admin, w.mesh_id, 2, &mk, &ss, 1, &[kh]);
+    let t = w.local(GW);
+    w.nodes[GW].stack.rotate(t, CONN, order, &mk, &ss, &[], &mut |_| {}).unwrap();
+    w.run_until(30_000, |w| (0..3).all(|i| w.nodes[i].stack.membership.revoked().contains(&kh))).expect("every member holds the revocation");
+    let t = w.local(GW);
+    w.nodes[GW].stack.set_mode(t, CONN, Mode::Open).unwrap();
+    w.run_until(5_000, |w| (0..3).all(|i| mode_of(w, i) == Some(Mode::Open))).expect("open");
+    power_on_discovering(&mut w, 3);
+    w.run_ms(25_000);
+    assert!(!is_member(&w, 3), "the revoked device is refused");
+    let refused: u32 = w.nodes.iter().map(|n| n.stack.membership.stats.revoked).sum();
+    let admits: u32 = w.nodes.iter().map(|n| n.stack.membership.stats.open_admits).sum();
+    assert!(refused > 0);
+    assert_eq!(admits, 0);
+    // It gives up after DISCOVER_GIVE_UP_US and listens again (skipping this mesh a while).
+    w.run_ms(10_000);
+    assert!(w.nodes[3].stack.membership.stats.discover_gave_up >= 1);
+    assert!(!is_member(&w, 3));
+    eprintln!("open mesh: revoked device's requests refused {refused} times");
+}
+
+#[test]
+fn a_delegate_cannot_open_the_mesh() {
+    let n = 4;
+    let mut w = room(n, 34);
+    let all: Vec<usize> = (0..n).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 0, 30_000);
+    let delegate = AdminSigner::from_secret(b"a delegate's key", w.mesh_id);
+    let cert = w.admin.delegation(w.mesh_id, delegate.public(), admin::NO_EXPIRY);
+    let local_s = (w.local(GW) / 1_000_000) as u32;
+    let g = delegate.delegated_grant(w.mesh_id, SESSION, w.nodes[GW].id, w.nodes[GW].stack.dev.public_key(), local_s + 3600);
+    let t = w.local(GW);
+    w.nodes[GW].stack.unlock(t, CONN, &g, Some(&cert)).expect("a certified delegate's grant");
+    let members: Vec<usize> = (1..n).collect();
+    w.run_until(60_000, |w| members.iter().all(|&m| w.nodes[m].synced(SESSION))).expect("synced to the delegate's session");
+    // The gateway refuses a delegate's switch ...
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.set_mode(t, CONN, Mode::Open), Err(SendError::AdminOnly));
+    let mut body = [0u8; 16];
+    let len = splanc_mesh::msg::Command::SetMode { mode: Mode::Open, generation: 1 << 30 }.encode(&mut body).unwrap();
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.send_admin(t, CONN, Port::Membership, &body[..len], None), Err(SendError::AdminOnly));
+    // ... and members refuse one a modified gateway seals anyway under the delegate's session.
+    let gw = &mut w.nodes[GW].stack;
+    let rec: Vec<(NodeId, [u8; 16])> = gw.gateway.as_ref().unwrap().roster().map(|e| (e.node, e.key)).collect();
+    let seq = gw.node.guard.next_sequence().unwrap();
+    let mut pkt = [0u8; 200];
+    let plen = admin::seal_command(w.mesh_id, SESSION, seq, Port::Membership as u8, &body[..len], &rec, &mut pkt).unwrap();
+    gw.node.net.send(BROADCAST, Port::Membership as u8, &pkt[..plen], false).expect("queued");
+    w.run_ms(3_000);
+    assert!(members.iter().all(|&m| mode_of(&w, m) == Some(Mode::Closed)), "members stay closed");
+    let refused: u32 = members.iter().map(|&m| w.nodes[m].stack.mode_refused).sum();
+    assert_eq!(refused as usize, members.len());
+    // The delegate still commands the show.
+    let sent = control(&mut w, 52, Targets::All);
+    w.run_ms(1_500);
+    assert_eq!(receivers(&w, 52, sent).len(), n - 1);
+    // The owner's own session (on another gateway) opens it.
+    w.unlock_and_sync(1, 2, &all, 60_000).expect("owner session");
+    let t = w.local(1);
+    w.nodes[1].stack.set_mode(t, CONN, Mode::Open).expect("the owner may");
+    let others: Vec<usize> = (0..n).filter(|&i| i != GW).collect();
+    w.run_until(5_000, |w| others.iter().all(|&i| mode_of(w, i) == Some(Mode::Open))).expect("open everywhere");
+}
+
+#[test]
+fn a_device_in_a_mesh_does_not_discover() {
+    let mut w = room(4, 35);
+    open_mesh(&mut w, &[0, 1]);
+    // Fixture 2 is in another (closed) mesh, with discovery on: it stays there.
+    let other = Credentials { mesh_id: w.mesh_id ^ 0x0101, ..creds(&w) };
+    w.power_on(2, Some((&other, ProvisionSource::App)));
+    w.nodes[2].stack.set_discover(true);
+    w.run_until(15_000, |w| is_member(w, 2)).expect("member of its own mesh");
+    w.run_ms(15_000);
+    assert_eq!(w.nodes[2].stack.membership.mesh_id(), Some(other.mesh_id), "stays in its mesh");
+    assert_eq!(w.nodes[2].stack.membership.stats.discovered, 0);
+    let asked: u32 = (0..2).map(|i| w.nodes[i].stack.membership.stats.join_requests_heard).sum();
+    assert_eq!(asked, 0, "it never asked the open mesh");
 }

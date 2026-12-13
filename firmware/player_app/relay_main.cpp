@@ -391,6 +391,30 @@ extern "C" const uint8_t *lm_mesh_deckb_frame(uint32_t *len) {
 }
 extern "C" uint32_t lm_fx_check_effect(const uint8_t *, size_t) { return 1; }
 
+// The mesh wall clock (clock_ffi.rs on the players): the front end keeps no wall clock of
+// its own, so it never originates the CLOCK record (no time set) and drops the one it
+// receives. Carrying it to the P4 over the link is a follow-up.
+extern "C" uint32_t lm_clock_wall_get(int64_t *unix_us, int64_t *at_us, int64_t *err_us,
+                                      uint8_t *source) {
+  *unix_us = *at_us = *err_us = 0;
+  *source = 0;
+  return 0;
+}
+extern "C" uint32_t lm_clock_zone_get(const uint8_t **rule, uint32_t *rule_len,
+                                      const uint8_t **name, uint32_t *name_len) {
+  static const uint8_t kEmpty[1] = {0};
+  *rule = *name = kEmpty;
+  *rule_len = *name_len = 0;
+  return 0;
+}
+extern "C" uint32_t lm_clock_mesh(int64_t, int64_t, int64_t, int64_t, uint32_t, uint16_t, bool) {
+  return 0;
+}
+extern "C" uint32_t lm_clock_mesh_zone(const uint8_t *, uint32_t, const uint8_t *, uint32_t) {
+  return 0;
+}
+extern "C" void lm_clock_mesh_clear() {}
+
 namespace {
 
 // One player message from wss session `session` (or the BLE central): the reply's length

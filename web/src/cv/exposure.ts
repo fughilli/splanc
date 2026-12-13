@@ -451,6 +451,15 @@ export const SPOT_SNR_LOW = 8;
  * below CORE_CLIP_OK the servo may step up. */
 export const CORE_CLIP_HIGH = 0.15;
 export const CORE_CLIP_OK = 0.05;
+/** Clipping steers the servo only when at least this many blobs' cores clip. A
+ * strided diffuse frame holds ~10 blobs, so ONE hot spot (the LED nearest the
+ * camera) already reads 10-20% "clipped": on hitl-rig-mac-2 that pinned the
+ * exposure at ~0.32 for whole runs while the median spot sat at SNR ~3.3. */
+export const CLIP_MIN_BLOBS = 2;
+/** Below this spot SNR (half of SPOT_SNR_LOW) most spots are too weak to decode;
+ * exposure may then rise while clipping stays under CORE_CLIP_HIGH (a few
+ * washed cores cost less than every other spot starving). */
+export const SPOT_SNR_STARVED = SPOT_SNR_LOW / 2;
 /** A blob's core counts as clipped at this peak (the CCL saturation cut, ~0.98). */
 const CORE_SAT = 250 / 255;
 /** A channel is "used" by a blob at this fraction of its dominant channel, and
@@ -468,6 +477,8 @@ export interface SpotSignals {
   coreClip: number;
   /** Which channel that was (0 r, 1 g, 2 b), or -1 when nothing clips. */
   clipChannel: number;
+  /** How many blobs clip in that channel (absent: treat clipping as well-supported). */
+  clippedBlobs?: number;
   blobs: number;
 }
 
@@ -507,7 +518,8 @@ export function spotSignals(blobs: readonly Blob[], floor: number | null): SpotS
       clipChannel = k;
     }
   }
-  return { snr: select(spotPeaks, n, n >> 1) / f, coreClip, clipChannel, blobs: n };
+  const clippedBlobs = clipChannel >= 0 ? clipped[clipChannel]! : 0;
+  return { snr: select(spotPeaks, n, n >> 1) / f, coreClip, clipChannel, clippedBlobs, blobs: n };
 }
 let spotPeaks = new Float64Array(256);
 
@@ -525,8 +537,13 @@ export type ServoMove = "down" | "up" | null;
 
 /** Which way the spot signals want the light to move (null = in band). */
 export function spotMove(s: SpotSignals): ServoMove {
-  if (s.coreClip > CORE_CLIP_HIGH) return "down";
-  if (s.snr < SPOT_SNR_LOW && s.coreClip <= CORE_CLIP_OK) return "up";
+  // A lone clipped blob is an outlier, not the scene: it doesn't steer.
+  const clipCounts = (s.clippedBlobs ?? Infinity) >= CLIP_MIN_BLOBS;
+  if (clipCounts && s.coreClip > CORE_CLIP_HIGH) return "down";
+  if (s.snr >= SPOT_SNR_LOW) return null;
+  if (!clipCounts || s.coreClip <= CORE_CLIP_OK) return "up";
+  // Starved spots: brighten through moderate clipping (still under HIGH).
+  if (s.snr < SPOT_SNR_STARVED && s.coreClip <= CORE_CLIP_HIGH) return "up";
   return null;
 }
 
@@ -541,6 +558,13 @@ export const DIFFUSE_BRIGHT_DOWN = 0.6;
  * (and ends early once the signals sit in band for SETTLE_IN_BAND_TICKS). */
 export const DIFFUSE_SETTLE_MS = 8_000;
 export const SETTLE_IN_BAND_TICKS = 2;
+/** After this many brightness reversals the diffuse servo stops stepping
+ * brightness UP (down still passes, for clipping). Where the camera's own AE
+ * rescales the frame (Chrome, AE bias at its floor), brightness can't raise spot
+ * SNR: on the hitl-rig-mac-2 Moto + COIL every step up clipped the cores and every
+ * step down starved them (SNR ~3 either way), a ~20 s limit cycle whose LED
+ * reconfigures restarted the decoder each time. */
+export const BRIGHT_HUNT_REVERSALS = 2;
 /** Without phase boundaries, a held brightness change applies alone once it
  * has been wanted this many consecutive ticks (~10 s). */
 export const HELD_ALONE_TICKS = 5;
@@ -617,10 +641,32 @@ export class DiffuseServo {
   private startMs: number | null = null;
   private inBand = 0;
   private settled = false;
-  private pending: { value: number; up: boolean; ticks: number } | null = null;
+  private pending: { value: number; up: boolean; from: number; ticks: number } | null = null;
+  private lastUp: boolean | null = null;
+  private reversals = 0;
 
   get settling(): boolean {
     return !this.settled;
+  }
+
+  /** Brightness has hunted (up, clip, down, starved, up ...) and no longer
+   * steps up: see BRIGHT_HUNT_REVERSALS. */
+  get upLocked(): boolean {
+    return this.reversals >= BRIGHT_HUNT_REVERSALS;
+  }
+
+  /** Forget the brightness hunt (the camera's exposure mode changed). */
+  resetHunt(): void {
+    this.reversals = 0;
+    this.lastUp = null;
+  }
+
+  /** Record a brightness move that is being applied; returns it. */
+  private applied(value: number, from: number): number {
+    const up = value > from;
+    if (this.lastUp !== null && up !== this.lastUp) this.reversals++;
+    this.lastUp = up;
+    return value;
   }
 
   /**
@@ -633,16 +679,29 @@ export class DiffuseServo {
     if (!this.settled) {
       this.inBand = spotMove(s) === null ? this.inBand + 1 : 0;
       if (this.inBand >= SETTLE_IN_BAND_TICKS || tMs - this.startMs >= DIFFUSE_SETTLE_MS) this.settled = true;
-      else return planDiffuseServo(brightness, exposure, s, true);
+      else {
+        const st = this.unhunt(planDiffuseServo(brightness, exposure, s, true), brightness);
+        if (st.brightness !== undefined) this.applied(st.brightness, brightness);
+        return st;
+      }
     }
-    const st = planDiffuseServo(brightness, exposure, s, false);
+    const st = this.unhunt(planDiffuseServo(brightness, exposure, s, false), brightness);
     if (st.brightness === undefined) {
       this.pending = null;
       return st;
     }
     const up = st.brightness > brightness;
-    this.pending = this.pending !== null && this.pending.up === up ? { value: st.brightness, up, ticks: this.pending.ticks + 1 } : { value: st.brightness, up, ticks: 1 };
+    this.pending =
+      this.pending !== null && this.pending.up === up
+        ? { value: st.brightness, up, from: brightness, ticks: this.pending.ticks + 1 }
+        : { value: st.brightness, up, from: brightness, ticks: 1 };
     return {};
+  }
+
+  /** Once hunting, drop brightness-up proposals (exposure moves still pass). */
+  private unhunt(st: DiffuseServoStep, brightness: number): DiffuseServoStep {
+    if (!this.upLocked || st.brightness === undefined || st.brightness <= brightness) return st;
+    return st.exposure !== undefined ? { exposure: st.exposure } : {};
   }
 
   /** At a stride-phase boundary: the brightness to bundle into that reconfigure
@@ -650,7 +709,7 @@ export class DiffuseServo {
   atPhaseBoundary(): number | null {
     const p = this.pending;
     this.pending = null;
-    return p !== null && p.ticks >= 2 ? p.value : null;
+    return p !== null && p.ticks >= 2 ? this.applied(p.value, p.from) : null;
   }
 
   /** Where no phase boundary is coming (a single phase, or a stride that never
@@ -660,7 +719,7 @@ export class DiffuseServo {
     const p = this.pending;
     if (p === null || p.ticks < minTicks) return null;
     this.pending = null;
-    return p.value;
+    return this.applied(p.value, p.from);
   }
 }
 

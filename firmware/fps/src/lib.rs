@@ -260,6 +260,13 @@ pub struct FpsController {
     grid_us: u32,
     /// The last frame's render compute in µs (0 = unknown).
     last_cpu_us: u32,
+    /// The crossfade hold's expected render compute in µs (0 = none): see
+    /// [`set_hold_cpu`](Self::set_hold_cpu).
+    hold_cpu_us: u32,
+    /// The rung held when the crossfade hold took effect ([`NO_RUNG`] = none).
+    held_from: u32,
+    /// The compute the rung is restored for when the hold ends (0 = the rung as it was).
+    release_cpu_us: u32,
 }
 
 /// `reserved_from` while no reserve is in effect.
@@ -290,6 +297,9 @@ impl FpsController {
             reserved_from: NO_RUNG,
             grid_us: 0,
             last_cpu_us: 0,
+            hold_cpu_us: 0,
+            held_from: NO_RUNG,
+            release_cpu_us: 0,
         }
     }
 
@@ -300,6 +310,7 @@ impl FpsController {
         self.last_overrun_ms = 0;
         self.reserved_from = NO_RUNG;
         self.last_cpu_us = 0;
+        self.held_from = NO_RUNG;
         self.idx = self.clamp_idx(if self.pinned_fps != 0 {
             idx_for_fps(self.pinned_fps)
         } else {
@@ -490,6 +501,70 @@ impl FpsController {
         self.reserved_from != NO_RUNG
     }
 
+    /// Hold the rate for a crossfade (D-692): while both FX decks shade every frame
+    /// (a glide, or a crossfade left between the decks), a frame costs both effects.
+    /// The rung drops AT ONCE (before the frame that would overrun, when the caller
+    /// knows ahead: a scheduled glide) to the fastest one whose period holds
+    /// `cpu_us` of compute at the current duty (and, on a mesh grid, stays on it),
+    /// rather than the window's search stepping down a rung per window through late
+    /// frames (the hitch the owner rule forbids). While held: a frame whose compute
+    /// shows more steps down at once too, and nothing steps up. `cpu_us` = 0 releases:
+    /// the rung held before comes back, capped by `release_cpu_us` (the compute of
+    /// the deck left showing, 0 = unknown: the rung as it was), and the window's
+    /// search goes on from there. Takes effect on the next frame. A pin does not
+    /// exempt an effect (as the reserve).
+    pub fn set_hold_cpu(&mut self, cpu_us: u32, release_cpu_us: u32) {
+        self.hold_cpu_us = cpu_us;
+        self.release_cpu_us = release_cpu_us;
+    }
+
+    /// True while a crossfade hold is in effect.
+    pub fn held(&self) -> bool {
+        self.held_from != NO_RUNG
+    }
+
+    /// The fastest rung at or below `from` whose period holds `cpu_us` at `duty_pct`
+    /// (with the window's headroom: a frame's wall cost is its compute and a little
+    /// more) and stays on the grid; the bottom when none does.
+    fn fit_idx(&self, from: u32, cpu_us: u32, duty_pct: u32) -> u32 {
+        let mut i = from;
+        loop {
+            let period = period_us(fps_at(i));
+            if cpu_fits_at(cpu_us, period, duty_pct)
+                && cpu_us <= headroom_budget_us(period)
+                && grid_ok(period, self.grid_us)
+            {
+                return i;
+            }
+            if i == 0 {
+                return 0;
+            }
+            i -= 1;
+        }
+    }
+
+    /// Enter / follow / leave the crossfade hold before a frame is accounted.
+    fn apply_hold(&mut self, cpu_us: u32) {
+        let duty = self.duty_pct();
+        if self.hold_cpu_us > 0 {
+            if !self.held() {
+                self.held_from = self.idx;
+                self.clear_window();
+            }
+            // The expected compute, or what two frames in a row really showed if more.
+            let need = self.hold_cpu_us.max(cpu_us.min(self.last_cpu_us));
+            let period = period_us(self.rung_fps());
+            if !cpu_fits_at(need, period, duty) || need > headroom_budget_us(period) || !grid_ok(period, self.grid_us) {
+                self.idx = self.fit_idx(self.idx, need, duty);
+            }
+        } else if self.held() {
+            let back = self.clamp_idx(self.held_from);
+            self.idx = if self.release_cpu_us > 0 { self.fit_idx(back, self.release_cpu_us, duty) } else { back };
+            self.held_from = NO_RUNG;
+            self.clear_window();
+        }
+    }
+
     /// The mesh's frame grid period, in µs (0 = none): a reserve then only picks
     /// rungs whose period is a whole number of grid periods or divides it
     /// ([`grid_ok`]), so a member keeps landing on grid frames while it lags.
@@ -588,6 +663,7 @@ impl FpsController {
     /// `cpu_us` = 0 means unknown (the old wall-cost-only behaviour).
     pub fn on_frame_cpu(&mut self, cost_us: u32, cpu_us: u32) -> Decision {
         self.apply_reserve(cpu_us);
+        self.apply_hold(cpu_us);
         self.last_cpu_us = cpu_us;
         let duty = self.duty_pct();
         let period = period_us(self.rung_fps());
@@ -684,7 +760,7 @@ impl FpsController {
             }
         } else {
             self.lagging = false;
-            if !self.is_pinned() && !self.reserved() && missed == 0 && self.idx < self.ceiling_idx() {
+            if !self.is_pinned() && !self.reserved() && !self.held() && missed == 0 && self.idx < self.ceiling_idx() {
                 // Clean window and room to climb: step up only if the worst frame
                 // we saw would still leave 5% headroom at the FASTER rung, so we
                 // don't immediately bounce back down.
@@ -1337,6 +1413,92 @@ mod tests {
         }
         assert_eq!(c.rung_fps(), 80);
         c
+    }
+
+    // -- the crossfade hold (D-692) ------------------------------------------------
+
+    /// What the late-frame check (mesh_effect) flags: a frame start more than 1.5 periods
+    /// of the rung after the previous one.
+    fn late(cost_us: u32, d: Decision, period_before: u32) -> bool {
+        cost_us + d.delay_ms * 1000 > period_before * 3 / 2
+    }
+
+    #[test]
+    fn a_crossfade_hold_drops_before_the_two_deck_frames_and_none_is_late() {
+        // One deck: 9 ms at 80 fps. A glide doubles it: 18 ms.
+        let mut c = at_80(9_000);
+        c.set_hold_cpu(18_000, 9_000);
+        let d = c.on_frame_cpu(9_000, 9_000); // the frame before the glide (the pre-drop)
+        assert!(c.held());
+        // 18 ms at 80% needs 22.5 ms: 40 fps (25 ms) is the fastest such rung.
+        assert_eq!(c.rung_fps(), 40);
+        // The pre-drop frame paces to the NEW rung: one steady 25 ms interval, not late.
+        assert!(!late(9_000, d, period_us(40)));
+        for _ in 0..(WINDOW_N * 3) {
+            let p = period_us(c.rung_fps());
+            let d = c.on_frame_cpu(18_500, 18_000);
+            assert!(!late(18_500, d, p), "a two-deck frame late at {} fps", c.rung_fps());
+            assert_eq!(c.rung_fps(), 40, "steady, never climbs while held");
+        }
+        // Without the hold the window's search steps down a rung per window, late
+        // frames on the way (what the HITL saw).
+        let mut w = at_80(9_000);
+        let mut lates = 0;
+        for _ in 0..(WINDOW_N * 3) {
+            let p = period_us(w.rung_fps());
+            let d = w.on_frame_cpu(18_500, 18_000);
+            lates += late(18_500, d, p) as u32;
+        }
+        assert!(lates > 0);
+    }
+
+    #[test]
+    fn a_hold_that_underestimates_steps_down_at_the_second_heavy_frame() {
+        let mut c = at_80(9_000);
+        c.set_hold_cpu(12_000, 9_000);
+        c.on_frame_cpu(9_000, 9_000);
+        assert_eq!(c.rung_fps(), 65, "12 ms at 80%: 15 ms");
+        c.on_frame_cpu(20_000, 20_000);
+        assert_eq!(c.rung_fps(), 65, "one heavy frame alone doesn't move it");
+        c.on_frame_cpu(20_000, 20_000);
+        assert_eq!(c.rung_fps(), 40, "two in a row: at once to what they need (25 ms)");
+    }
+
+    #[test]
+    fn on_a_mesh_grid_a_hold_picks_a_grid_rung_and_the_release_restores() {
+        let mut c = at_80(9_000);
+        c.set_grid_us(12_500);
+        c.set_hold_cpu(18_000, 9_000);
+        c.on_frame_cpu(9_000, 9_000);
+        assert_eq!(c.rung_fps(), 40);
+        c.set_hold_cpu(0, 9_000);
+        c.on_frame_cpu(9_000, 9_000);
+        assert!(!c.held());
+        assert_eq!(c.rung_fps(), 80, "the deck left showing costs what it did: back to 80");
+    }
+
+    #[test]
+    fn the_release_is_capped_by_the_deck_left_showing() {
+        // Crossfading to a heavier effect: 14 ms alone. Back to 80 would overrun.
+        let mut c = at_80(9_000);
+        c.set_hold_cpu(23_000, 14_000);
+        c.on_frame_cpu(9_000, 9_000);
+        c.set_hold_cpu(0, 14_000);
+        c.on_frame_cpu(14_000, 14_000);
+        // 14 ms at 80%: 17.5 ms -> 55 fps, at once (no late window at 80).
+        assert_eq!(c.rung_fps(), 55);
+    }
+
+    #[test]
+    fn a_hold_outranks_a_pin_and_the_pin_comes_back() {
+        let mut c = at_80(9_000);
+        c.set_target(80);
+        c.set_hold_cpu(18_000, 9_000);
+        c.on_frame_cpu(9_000, 9_000);
+        assert_eq!(c.rung_fps(), 40);
+        c.set_hold_cpu(0, 9_000);
+        c.on_frame_cpu(9_000, 9_000);
+        assert_eq!(c.rung_fps(), 80);
     }
 
     #[test]

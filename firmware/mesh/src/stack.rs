@@ -42,6 +42,7 @@ use crate::node::{MtuTooSmall, Node, NodeConfig, Rx};
 use crate::ports::{ControlHeader, Inbound, Port, Role, RouteCtx, RouteReject, Router, Targets, SESSION_ENVELOPE};
 use crate::rekey::{NewKeys, RekeyMember, RekeyMsg, RekeyOrder, Rekeyer};
 use crate::security::{Domain, FrameGuard, MeshSecurity};
+use crate::wallclock::{ClockStatus, LocalWall, WallMesh, WallRecord, Zone, RECORD_MAX, T_CLOCK_STATUS};
 
 /// Largest plain frame (a `JoinAccept` in its envelope) plus room.
 pub const PLAIN_MAX: usize = 192;
@@ -168,6 +169,9 @@ pub enum Event<'a> {
     /// A newer show epoch (§6.3, M4) arrived in a time beacon: map it onto this device's
     /// time base.
     ShowEpoch(ShowEpoch),
+    /// The admin session's wall-clock record (RTC PR-8, [`crate::wallclock`]) is now in
+    /// force here ([`MeshStack::wall`]): offer it to the device's clock.
+    WallClock { gen: u32, origin: NodeId },
     /// An admin session's gateway confirmed our freshness: its commands are accepted.
     SessionSynced { session: u32, gateway: NodeId },
     /// Gateway: this session's grant expires at `not_after` (mesh seconds); the app should
@@ -195,6 +199,11 @@ pub enum Event<'a> {
     FollowStarted { mesh_id: u32 },
     #[cfg(feature = "open_mode")]
     FollowStopped,
+    /// Discovery (§7.3a): this device, in no mesh, heard open mesh `mesh_id` and is asking
+    /// to join it ([`Event::Joined`] follows once a member admits it).
+    Discovered { mesh_id: u32 },
+    /// Discovery gave up on open mesh `mesh_id` (not admitted in time) and listens again.
+    DiscoveryLost { mesh_id: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,6 +221,9 @@ pub enum SendError {
     Counter,
     /// The rekey order does not verify or does not match the keys.
     BadOrder,
+    /// Only the admin key's own session may do this (a delegate's may not): switching the
+    /// mesh between open and closed (§7.3a).
+    AdminOnly,
 }
 
 /// Where a custodian keeps relays its C6-side queue cannot hold: P4 RAM over SDIO, or a Pi's
@@ -354,12 +366,16 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     rx_hops: u8,
     /// Epoch requests refused by [`EPOCH_POLICY`].
     pub epochs_refused: u32,
+    /// Mode switches refused: not from the admin key's own session (§7.3a).
+    pub mode_refused: u32,
     /// Gateway on a signed mesh (M7): the epoch it originated still has to go out as the
     /// session's `TIME_BASE` (it is also re-sent with every grant broadcast).
     epoch_announce: bool,
     /// Signed `TIME_BASE` commands sent (gateway) and taken (member).
     pub epochs_sent: u32,
     pub epochs_signed: u32,
+    /// The wall clock on mesh time (RTC PR-8): the record in force and when to send ours.
+    pub wall: WallMesh,
     /// Blobs and scenes (M6): the bulk side, the scene this member works on, the gateway's
     /// share in progress, its scene generation and the members to catch up.
     pub blobs: Blobs,
@@ -484,9 +500,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(topo, TopoLocal::new());
         w!(rx_hops, 0);
         w!(epochs_refused, 0);
+        w!(mode_refused, 0);
         w!(epoch_announce, false);
         w!(epochs_sent, 0);
         w!(epochs_signed, 0);
+        w!(wall, WallMesh::new());
         w!(blobs, Blobs::new());
         w!(scene, None);
         w!(dist, None);
@@ -557,6 +575,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         self.pending_acks = [None; CRYPTO_ACKS];
         self.epoch_announce = false;
         self.time.epoch_allowed = None;
+        self.wall.clear();
         self.scene = None;
         self.dist = None;
         self.catchup = [None; CATCHUPS];
@@ -581,6 +600,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     pub fn set_follow(&mut self, f: Follow) {
         self.membership.follow = f;
         self.follower.setting = f;
+    }
+
+    /// Discovery (§7.3a): while in no mesh, join the first open mesh heard. Off by default;
+    /// the firmware turns it on for a device that is in no mesh.
+    pub fn set_discover(&mut self, on: bool) {
+        self.membership.discover = on;
     }
 
     fn sync_keys(&mut self, now_us: i64) {
@@ -618,6 +643,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Note::StateChanged => on(Event::StateChanged),
             Note::Pending(p) => on(Event::Pending(p)),
+            Note::Discovered(mesh_id) => {
+                // Plain frames now go out under the open mesh's id (the join request).
+                self.sync_keys(now_us);
+                on(Event::Discovered { mesh_id });
+            }
             #[cfg(feature = "open_mode")]
             Note::Guest(g) => on(Event::Guest(g)),
         }
@@ -743,6 +773,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         for _ in 0..4 {
             let was = self.membership.phase();
             let out = self.membership.poll(now_us, &self.dev, &mut self.rng, &mut self.plain_tx);
+            if let Some(mesh_id) = self.membership.take_lost() {
+                on(Event::DiscoveryLost { mesh_id });
+            }
             if self.membership.phase() != was {
                 self.sync_keys(now_us);
                 if self.membership.is_member() {
@@ -830,6 +863,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if self.epoch_announce && self.node.net.mesh.can_send() {
                 self.announce_epoch(now_us);
             }
+            // The wall clock (RTC PR-8): a gateway whose own clock is set sends it on mesh time.
+            if self.node.net.mesh.can_send() {
+                self.announce_wall(now_us);
+            }
             // Only when the outbox has room: a packet the mesh can't queue would be lost
             // until the next round (a C6 gateway's outbox holds 4).
             if let (Some(rk), Some(gs), true) = (self.rekeyer.as_mut(), self.gateway.as_ref(), self.node.net.mesh.can_send()) {
@@ -914,6 +951,19 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 if self.node.net.send(BROADCAST, Port::Status as u8, &b[..len], false).is_some() {
                     let jitter = (self.rng.u32() as i64).rem_euclid(topo::TOPO_EVERY_US / 4);
                     self.topo.sent(now_us, &m, topo::TOPO_EVERY_US - jitter);
+                    sent_status = true;
+                }
+            }
+        }
+        // 6d. The wall clock's status (RTC PR-8): its own small packet, not in the same pass.
+        if !sent_status && self.wall.reported && self.membership.is_member() && self.node.net.mesh.can_send() {
+            let st = self.wall.status();
+            if self.wall.status_due(now_us, &st) {
+                let mut b = [0u8; ClockStatus::LEN];
+                if let Some(n) = st.encode(&mut b) {
+                    if self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false).is_some() {
+                        self.wall.status_went(now_us, st);
+                    }
                 }
             }
         }
@@ -1138,6 +1188,55 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
+    /// The connection the wall-clock record goes out under: a signing session, or on a dev
+    /// mesh with no admin key (envelope trust) any connection that opened the gateway.
+    fn clock_conn(&self) -> Option<usize> {
+        self.signing_conn().or_else(|| if self.envelope_trust() { (0..admin::MAX_CONNECTIONS).find(|&c| self.gate.is_unlocked(c)) } else { None })
+    }
+
+    /// The device's own wall clock (None: invalid) and zone, each pass (RTC PR-8). A gateway
+    /// whose clock is set and not from the mesh originates the record from it.
+    pub fn set_local_wall(&mut self, l: Option<LocalWall>, zone: Zone) {
+        self.wall.set_local(l, zone);
+    }
+
+    /// The wall clock in force here mapped onto the local clock: `(UTC − local µs, UTC − mesh
+    /// µs, its error now µs)`. None without a record or before mesh time is synced.
+    pub fn wall_map(&self, now_us: i64) -> Option<(i64, i64, i64)> {
+        let r = self.wall.rec?;
+        if !self.time.synced() {
+            return None;
+        }
+        let err = self.wall.err_now(now_us, if self.wall.own { 0 } else { self.time.err_us })?;
+        Some((r.wall_minus_mesh_us.saturating_add(self.time.clock.offset_us), r.wall_minus_mesh_us, err))
+    }
+
+    /// Send this gateway's wall clock as its session's `CLOCK` record when it is due
+    /// ([`crate::wallclock`]).
+    fn announce_wall(&mut self, now_us: i64) {
+        if !self.time.synced() {
+            return;
+        }
+        let Some(conn) = self.clock_conn() else { return };
+        let Some(c) = self.wall.candidate(now_us, self.time.mesh_us(now_us), self.time.err_us) else { return };
+        if !self.wall.due(now_us, &c) {
+            return;
+        }
+        let mut probe = c;
+        probe.gen = self.wall.rec.map_or(0, |r| r.gen).wrapping_add(1);
+        probe.origin = self.me();
+        let mut b = [0u8; RECORD_MAX];
+        let Some(n) = probe.encode(&mut b) else { return };
+        match self.send_admin(now_us, conn, Port::Clock, &b[..n], None) {
+            // No member confirmed yet: it is still this node's clock (its schedules map
+            // through it); the next round tries the members again.
+            Ok(_) | Err(SendError::NoRecipients) => {
+                self.wall.sent(now_us, self.me(), c);
+            }
+            Err(_) => {}
+        }
+    }
+
     fn send_session(&mut self, to: NodeId, m: &SessionMsg, want_ack: bool) {
         let mut b = [0u8; 200];
         if let Some(n) = m.encode(&mut b) {
@@ -1152,7 +1251,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     self.note_neighbour(now_us, h.src, a.capacity, a.diameter, a.channel);
                 }
                 #[cfg(feature = "open_mode")]
-                if self.membership.state.is_none() {
+                if self.membership.state.is_none() && !self.membership.discover {
                     match self.follower.on_advert(now_us, h, &a) {
                         FollowEvent::Started { mesh_id, open_key } => {
                             self.node.guard.set_guest(mesh_id, open_key);
@@ -1227,6 +1326,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Port::Membership => {
                 if let Some(c) = MemberCommand::decode(body) {
+                    if let MemberCommand::SetMode { .. } = c {
+                        // Admin-only (§7.3a): a session the admin key itself granted, never a
+                        // delegate's (share links). Envelope trust (a dev mesh) has neither.
+                        let delegated = admin && admin::Command::parse(payload).is_none_or(|sc| self.sessions.get(sc.session).is_none_or(|s| s.by.is_some()));
+                        if delegated {
+                            self.mode_refused += 1;
+                            return;
+                        }
+                    }
                     if let MemberCommand::Eject { node, key_hash } = c {
                         // Only an authenticated command reaches here (admin session, or
                         // envelope trust on a dev mesh); it names this device by id and key.
@@ -1249,6 +1357,16 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     }
                 }
             }
+            // The wall clock (RTC PR-8). Admin-class: signed, or envelope trust on a dev mesh
+            // (the router refuses envelope framing on a mesh that holds an admin key).
+            Port::Clock => match WallRecord::decode(body) {
+                Some(r) => {
+                    if self.wall.take(now_us, self.me(), r) {
+                        on(Event::WallClock { gen: r.gen, origin: r.origin });
+                    }
+                }
+                None => self.wall.stats.bad += 1,
+            },
             Port::Status if body.first() == Some(&T_PROBE) => {}
             Port::Status if body.first() == Some(&T_PENDING_JOIN) => {
                 if let Some(p) = PendingJoin::decode(body) {
@@ -1260,6 +1378,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 if let Some(st) = StatusMsg::decode(body) {
                     self.fanout.on_status(now_us, origin, st);
                     self.fanout.note_hops(origin, self.rx_hops.saturating_add(1));
+                }
+            }
+            Port::Status if body.first() == Some(&T_CLOCK_STATUS) => {
+                if let Some(c) = ClockStatus::decode(body) {
+                    self.fanout.on_clock(now_us, origin, c);
                 }
             }
             Port::Status if body.first() == Some(&T_TOPO) => {
@@ -1486,6 +1609,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if !self.membership.is_member() {
             return Err(SendError::NotMember);
         }
+        if port == Port::Membership && body.first() == Some(&crate::msg::T_SET_MODE) {
+            // Admin-only (§7.3a): the admin key's own session, never a delegate's (members
+            // refuse one anyway). Envelope trust (a dev mesh, no admin key) has no delegates.
+            if session != SESSION_ENVELOPE && self.gateway.as_ref().is_none_or(|g| g.grant.session != session || g.grant.by.is_some()) {
+                return Err(SendError::AdminOnly);
+            }
+        }
         if session == SESSION_ENVELOPE {
             // Envelope trust (a dev closed mesh): one packet, no per-receiver MACs; targets
             // are in the control header. Refused here if an admin key appeared since.
@@ -1682,8 +1812,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         Ok(n)
     }
 
+    /// Switch the whole mesh's mode (open / closed / locked; admin-only, §7.3a). The
+    /// generation is mesh seconds (or one more than this gateway's, if that is later), so a
+    /// later switch from any gateway supersedes an earlier one from another, members that
+    /// joined since included (they start at 0).
     pub fn set_mode(&mut self, now_us: i64, conn: usize, mode: Mode) -> Result<usize, SendError> {
-        let generation = self.membership.state.map(|s| s.generation).unwrap_or(0).wrapping_add(1);
+        let generation = self.membership.state.map(|s| s.generation).unwrap_or(0).wrapping_add(1).max(self.mesh_s(now_us));
         self.command(now_us, conn, &MemberCommand::SetMode { mode, generation })
     }
 

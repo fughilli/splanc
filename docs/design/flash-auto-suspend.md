@@ -74,7 +74,7 @@ manifest: `flash_464016_suspend_on`.
 - `//pi/hitl/harness:flash_render_netstack` (tagged `hitl`): stores and deletes effects,
   uploads a 512-LED map and back, commits uniforms, saves keypoints, changes color
   correction and renames the device while an effect renders. It fails on any late frame
-  in any of those phases, and SKIPs on a flash without suspend support. `--allow-no-suspend` runs
+  in any of those phases, and on a flash with auto-suspend off (D-648: never a SKIP). `--allow-no-suspend` runs
   it against an image without auto-suspend (the A/B baseline).
 - `mesh_join_admin` is strict again: late frames next to a membership write fail
   (`--allow-flash-late` relaxes it).

@@ -66,12 +66,25 @@ test("an mDNS advert becomes a fixture at its IPv4 address", () => {
 });
 
 test("a bridge-reported player becomes a fixture", () => {
-  const f = fixtureFromBridge({ id: "58E6C55EED02", name: "Stair Rail", host: "192.168.1.57", fw: "1.20.0" }, 3)!;
+  const f = fixtureFromBridge({ id: "58E6C55EED02", name: "Stair Rail", host: "192.168.1.57", fw: "1.20.0", connected: true }, 3)!;
   assert.equal(f.id, "58:E6:C5:5E:ED:02");
   assert.equal(f.url, "wss://192.168.1.57/ws");
   assert.equal(f.source, "bridge");
-  assert.equal(fixtureFromBridge({ id: "", name: "p", host: "10.0.0.9:8443" }, 0)!.url, "wss://10.0.0.9:8443/ws");
-  assert.equal(fixtureFromBridge({ id: "x", name: "p", host: "" }, 0), null);
+  assert.equal(fixtureFromBridge({ id: "", name: "p", host: "10.0.0.9:8443", connected: true }, 0)!.url, "wss://10.0.0.9:8443/ws");
+  assert.equal(fixtureFromBridge({ id: "x", name: "p", host: "", connected: true }, 0), null);
+});
+
+test("only players the bridge actually reached are on the network", () => {
+  const p = { id: "58E6C55EED02", name: "Stair Rail", host: "192.168.1.57" };
+  // A newer bridge's per-player reach.
+  assert.ok(fixtureFromBridge({ ...p, connected: true, reach: "connected" }, 100));
+  const seen = fixtureFromBridge({ ...p, connected: false, reach: "seen", last_seen: 40 }, 100)!;
+  assert.equal(seen.seenAt, 40, "when the bridge last heard from it");
+  assert.equal(fixtureFromBridge({ ...p, connected: false, reach: "unreachable" }, 100), null);
+  assert.equal(fixtureFromBridge({ ...p, connected: false, reach: "unknown" }, 100), null);
+  // An older bridge (no reach): only a live session counts; remembered ones don't.
+  assert.ok(fixtureFromBridge({ ...p, connected: true }, 100));
+  assert.equal(fixtureFromBridge({ ...p, connected: false }, 100), null);
 });
 
 test("merge: a MAC match marks the known device, even at a new address", () => {

@@ -270,30 +270,37 @@ def run(args) -> int:
     }
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[osc-deck] no DUT ({e}) — SKIP (bench)")
-        return 0
-    status, checks, reasons = core.SKIP, [], ["no run"]
+        _log(f"[osc-deck] FAIL: no DUT ({e})")
+        return 1
+    status, checks, reasons = core.FAIL, [], ["no run"]
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            reasons = ["the rig serves no AP"]
-            return 0
+            status, reasons = core.FAIL, [f"the rig serves no AP (rig {r.server})"]
+            return no_ap("osc-deck", r)
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )
             if fp.returncode != 0:
-                reasons = [f"flash failed rc={fp.returncode} (bench)"]
-                return 0
+                status, reasons = core.FAIL, [f"flash failed rc={fp.returncode}"]
+                return setup_failed("osc-deck", reasons[0], (fp.stdout or "") + (fp.stderr or ""))
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
@@ -301,8 +308,8 @@ def run(args) -> int:
             try:
                 redirect = provision_dut(r, ssid, pw, 90)
             except Exception as e2:  # noqa: BLE001
-                reasons = [f"provisioning failed ({e2}) (bench)"]
-                return 0
+                status, reasons = core.FAIL, [f"provisioning failed ({e2})"]
+                return setup_failed("osc-deck", reasons[0])
         host, port = dut_target(redirect, "wss")
 
         def send(msgs: list[tuple[str, list[float]]]) -> None:
@@ -315,7 +322,7 @@ def run(args) -> int:
             try:
                 checks = asyncio.run(scenario(url, send, fxbs, args.leds))
             except Exception as e:  # noqa: BLE001
-                # A wss drop mid-run: grade what was recorded (no baseline -> SKIP).
+                # A wss drop mid-run: grade what was recorded (no baseline -> FAIL).
                 _log(f"[osc-deck] session ended early ({type(e).__name__}: {e})")
         status, reasons = core.verdict(checks)
         if status == core.FAIL:
@@ -324,7 +331,7 @@ def run(args) -> int:
     finally:
         r.release()
         _log(core.result_line(args.unit or r._unit or "", status, checks, reasons))
-    return 1 if status == core.FAIL else 0
+    return 0 if status == core.PASS else 1
 
 
 def main() -> int:

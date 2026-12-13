@@ -61,8 +61,15 @@ def test_lag_tracker_echo():
 
 def test_verdict():
     good = [40.0] * 50
-    assert core.verdict(False, good, good, good, 30)[0] == core.SKIP
-    assert core.verdict(True, good[:5], good[:5], good, 30)[0] == core.SKIP
+    # D-648: no baseline, or too few samples to judge, FAILS (never a SKIP).
+    assert core.verdict(False, good, good, good, 30) == (
+        core.FAIL,
+        ["no baseline (device never answered before the stream)"],
+    )
+    assert core.verdict(True, good[:5], good[:5], good, 30) == (
+        core.FAIL,
+        ["too few probe samples (first=5, last=5)"],
+    )
     assert core.verdict(True, good, good, good + good, 30) == (core.PASS, [])
     grown = [400.0] * 50
     st, why = core.verdict(True, good, grown, good + grown, 30)
@@ -70,11 +77,11 @@ def test_verdict():
     st, why = core.verdict(True, good, [], good, 30)
     assert st == core.FAIL and "starved" in why[0]
     # A backlog starves the probe itself: a few samples, over budget, or a
-    # probe that timed out, is a FAIL, not a SKIP.
+    # probe that timed out, is named as the backlog.
     st, why = core.verdict(True, [8000.0], [15000.0], [8000.0, 15000.0], 150, probe_timeouts=2)
     assert st == core.FAIL and "timed out" in why[0], why
     assert core.verdict(True, [9000.0], [], [9000.0], 150)[0] == core.FAIL
-    assert core.verdict(True, [40.0], [], [40.0], 150)[0] == core.SKIP
+    assert core.verdict(True, [40.0], [], [40.0], 150)[0] == core.FAIL
 
 
 def _model(sender: str, service_s: float, rtt_s: float, seconds: float):
@@ -213,5 +220,5 @@ def test_gate_rows_and_lan_verdict():
     assert status == core.PASS, why
     status, why = core.verdict_lan(first, last, [x + 200 for x in lags], frame_ms=10.0)
     assert status == core.FAIL and any("p50" in w for w in why)
-    status, _ = core.verdict_lan(first[:3], last, lags, frame_ms=60.0)
-    assert status == core.SKIP, "too few samples, nothing over budget: the bench, not the firmware"
+    status, why = core.verdict_lan(first[:3], last, lags, frame_ms=60.0)
+    assert status == core.FAIL and why[0].startswith("too few probe samples")  # D-648

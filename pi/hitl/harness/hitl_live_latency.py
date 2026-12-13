@@ -22,7 +22,7 @@ This driver reproduces exactly that and asserts it no longer happens:
 ``--sender live`` (default) drives the app's live-control channel (one batched
 set_uniforms in flight, paced on the device's ControlAck, latest value per knob);
 ``--sender naive`` is the app before the fix (one fire-and-forget set_uniforms per
-event) — the A/B the PR shows. No baseline => SKIP (exit 0), never FAIL.
+event) — the A/B the PR shows. No baseline FAILS (D-648: never a SKIP).
 
     bazel run //pi/hitl/harness:live_latency_netstack
     bazel run //pi/hitl/harness:live_latency_netstack -- --sender naive --minutes 3
@@ -233,14 +233,15 @@ async def drive(
             ctx.verify_mode = ssl.CERT_NONE
     empty = core.Stats.of([])
     out: dict[str, Any] = {
-        "status": core.SKIP,
+        "status": core.FAIL,
         "reasons": ["driver did not reach the stream"],
-        "result_line": core.result_line(core.SKIP, sender_kind, empty, empty, empty, "no baseline"),
+        "result_line": core.result_line(core.FAIL, sender_kind, empty, empty, empty, "no baseline"),
     }
     try:
         sock = await _connect_ws(url, ctx, settle_s=args.settle)
     except Exception as e:  # noqa: BLE001
-        _log(f"[live] wss never came up ({type(e).__name__}: {e}) — SKIP")
+        _log(f"[live] FAIL: wss never came up ({type(e).__name__}: {e})")
+        out["reasons"] = [f"no baseline: wss never came up ({type(e).__name__}: {e})"]
         return out
     c = Conn(sock)
     try:
@@ -278,7 +279,8 @@ async def drive(
             f"frame {cyc / 160e3:.1f} ms of {1000 / fps if fps else 0:.1f} ms"
         )
     except Exception as e:  # noqa: BLE001
-        _log(f"[live] setup failed ({type(e).__name__}: {e}) — SKIP")
+        _log(f"[live] FAIL: session setup failed ({type(e).__name__}: {e})")
+        out["reasons"] = [f"session setup failed ({type(e).__name__}: {e})"]
         await sock.close()
         return out
 
@@ -423,7 +425,7 @@ async def drive(
         f"minutes={args.minutes:g} frames_sent={sent_frames} sender_stats={json.dumps(sender.stats)}"
     )
     line = core.result_line(status, sender_kind, fs, ls, os_, extra)
-    if osc and osc[0] == core.FAIL and status != core.SKIP:
+    if osc and osc[0] == core.FAIL:
         status = core.FAIL
         reasons = [*reasons, *osc[1]]
         line = line.replace("verdict=PASS", "verdict=FAIL")
@@ -487,9 +489,9 @@ def judge_lan(text: str, args, frame_ms: float, label: str) -> dict[str, Any]:
     gens = sorted(tr.gen_at.values())
     empty = core.Stats.of([])
     if not gens or not tr.samples:
-        line = core.result_line(core.SKIP, label, empty, empty, empty, f"probe end={info['end']}")
+        line = core.result_line(core.FAIL, label, empty, empty, empty, f"probe end={info['end']}")
         return {
-            "status": core.SKIP,
+            "status": core.FAIL,
             "reasons": [f"probe produced no samples ({info['end']})"],
             "result_line": line,
         }
@@ -523,7 +525,7 @@ def run_lan(r, host: str, port: int, args, fxb: bytes) -> dict[str, Any]:
     probe = _rlocation("_main/pi/hitl/harness/ctrl_budget_probe.py") or os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "ctrl_budget_probe.py"
     )
-    r.scp_to([probe], "/tmp/")
+    r.scp_to([probe])
     time.sleep(1.5)  # the single-slot server re-listens after the setup socket
     min_iv = max(8.0, min(100.0, 1000.0 / st["fps"])) if st["fps"] else 40.0
     runs = [("live", "wss", args.minutes * 60.0)]
@@ -533,7 +535,7 @@ def run_lan(r, host: str, port: int, args, fxb: bytes) -> dict[str, Any]:
     out_dir = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
     for label, transport, secs in runs:
         cmd = (
-            f"python3 /tmp/ctrl_budget_probe.py --host {host} --gate --transport {transport} "
+            f"python3 {r.tmp}/ctrl_budget_probe.py --host {host} --gate --transport {transport} "
             f"--windows 1 --window-s {secs:g} --controls {args.controls} --hz {args.hz:g} "
             f"--probe-ms {args.probe_s * 1000:g} --probe-timeout-s {args.probe_timeout:g} "
             f"--inflight 0 --ack-timeout-ms 0 --min-interval-ms {min_iv:.1f}"
@@ -556,7 +558,7 @@ def run_lan(r, host: str, port: int, args, fxb: bytes) -> dict[str, Any]:
     if "osc" in out:
         o = out["osc"]
         status = gated["status"]
-        if o["status"] == core.FAIL and status != core.SKIP:
+        if o["status"] == core.FAIL:
             status = core.FAIL
         gated = {
             "status": status,
@@ -595,37 +597,47 @@ def run_on_hardware(args) -> int:
             subprocess.run(osc_sender_cmd(ip, n, hz, base), shell=True, check=True)
 
         res = run_all(args.device_ws, local_burst)
-        return 1 if res["status"] == core.FAIL else 0
+        return 0 if res["status"] == core.PASS else 1
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, provision_dut, wire_provision_dut
+    from provision import (
+        HarnessError,
+        dut_target,
+        no_ap,
+        provision_dut,
+        setup_failed,
+        wire_provision_dut,
+    )
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        # Infra, not the firmware: a contended rig that never handed us a DUT. SKIP.
-        _log(f"[live] no DUT ({e}) — SKIP (bench)")
-        return 0
+        # No DUT = the rig is down or broken: a failure to fix, never a SKIP
+        # (pi/hitl/ci/README.md, RIG_DOWN).
+        _log(f"[live] FAIL: no DUT ({e})")
+        return 1
     result: dict[str, Any] = {
-        "status": core.SKIP,
-        "result_line": "RESULT live_latency verdict=SKIP (no run)",
+        "status": core.FAIL,
+        "result_line": "RESULT live_latency verdict=FAIL (no run)",
     }
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[live] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("live", r)
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[live] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "live",
+                    f"flash failed rc={fp.returncode}",
+                    (fp.stdout or "") + (fp.stderr or ""),
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
@@ -633,12 +645,11 @@ def run_on_hardware(args) -> int:
             try:
                 redirect = provision_dut(r, ssid, pw, 90)
             except Exception as e2:  # noqa: BLE001
-                _log(f"[live] provisioning failed ({e2}) — SKIP (bench)")
-                return 0
+                return setup_failed("live", f"provisioning failed ({e2})")
         host, port = dut_target(redirect, "wss")
         if args.path == "lan":
             result = run_lan(r, host, port, args, fxb)
-            return 1 if result.get("status") == core.FAIL else 0
+            return 0 if result.get("status") == core.PASS else 1
         with r.forward(host, port) as local_port:
 
             def rig_burst(n: int, hz: float, base: int) -> None:
@@ -651,7 +662,7 @@ def run_on_hardware(args) -> int:
     finally:
         r.release()
         _log(result.get("result_line", ""))
-    return 1 if result.get("status") == core.FAIL else 0
+    return 0 if result.get("status") == core.PASS else 1
 
 
 def main() -> int:

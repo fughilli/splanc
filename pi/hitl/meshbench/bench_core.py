@@ -6,7 +6,9 @@ Inputs are already-analysed measurements on the controller's clock:
   * scenario marks: (t_rel_us, label) of every RF event;
   * the controller's step log (scheduled vs actual commit times).
 Output: the results JSON (with the HITL_METRIC records of SCHEMA v1 in "metrics"),
-and a PASS / FAIL / SKIP verdict with its reasons.
+and a PASS / FAIL verdict with its reasons. A missing instrument or no measurable
+flip is a FAIL, never a SKIP: a broken bench is an outage to fix (owner rule,
+2026-12-04; pi/hitl/ci/README.md).
 """
 
 from __future__ import annotations
@@ -188,7 +190,7 @@ def metric_line(rec: dict) -> str:
 
 @dataclasses.dataclass
 class Verdict:
-    status: str  # PASS | FAIL | SKIP
+    status: str  # PASS | FAIL
     reasons: list
 
     def line(self, scenario: str) -> str:
@@ -201,13 +203,13 @@ def verdict(
 ) -> Verdict:
     infra = results.get("infra", {})
     if not infra.get("controller", False):
-        return Verdict("SKIP", ["no RF controller (infra)"])
+        return Verdict("FAIL", ["no RF controller (the bench is broken)"])
     if not (infra.get("camera") or infra.get("la")):
-        return Verdict("SKIP", ["neither camera nor analyser available (infra)"])
+        return Verdict("FAIL", ["neither camera nor analyser available (the bench is broken)"])
     meas = results.get("measurements", {})
     if not any(m.get("windows_trusted", 0) for m in meas.values()):
         return Verdict(
-            "SKIP", ["no trusted measurement window: no flips seen (mesh down or LEDs dark?)"]
+            "FAIL", ["no trusted measurement window: no flips seen (mesh down or LEDs dark?)"]
         )
     reasons = []
     for src, m in meas.items():

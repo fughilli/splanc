@@ -67,9 +67,9 @@ BLE_MARKER = "[ble] advertising"  # Improv service is up
 
 def flash(res: Reservation, bundle: str, monitor_seconds: float) -> str:
     """scp the bundle, flash + monitor, return the serial log; assert boot + BLE."""
-    remote = "/tmp/" + os.path.basename(bundle)
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
     print(f"[flash] copying {os.path.basename(bundle)} -> {res.host}:{remote}", flush=True)
-    res.scp_to([bundle], "/tmp/")
+    res.scp_to([bundle])
     # --erase-fs: full chip erase so the DUT boots with no stored WiFi creds and
     # exercises the real first-provision path (no auto-join short-circuit) on a
     # clean littlefs. This is the HITL rig; live-device updates keep their state.

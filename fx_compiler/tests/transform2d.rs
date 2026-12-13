@@ -66,7 +66,8 @@ fn transform2d_is_mat3_only() {
 
 #[test]
 fn transform2d_rides_format_2_without_another_bump() {
-    assert_eq!(FXB_FORMAT_VERSION, FXB_FORMAT_V2, "D-557: still one bump");
+    // Format 3 (wide slots) came later; transform2d still needs only format 2.
+    assert!(FXB_FORMAT_VERSION > FXB_FORMAT_V2);
     let plain = compile(&format!("uniform mat3 m;\nuniform mat4 p;\n{SHADE}")).unwrap();
     assert_eq!(plain.fxb[4], FXB_FORMAT_V1, "plain matrices stay format 1");
     let c = compile(&format!("uniform mat3 m : transform2d;\n{SHADE}")).unwrap();

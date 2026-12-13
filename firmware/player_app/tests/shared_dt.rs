@@ -174,9 +174,20 @@ fn c_abi_render_loop_hands_update_the_shared_dt() {
     unsafe { lm_fx_set_active(true) };
 
     let (mut t, mut dt) = (0.0f32, 0.033f32);
-    // No time base: lm_fx_clock leaves the local clock alone.
+    // No time base: lm_fx_clock leaves the local time alone and hands update() the
+    // wall period as whole Q16.16 ticks, carrying the remainder (D-678): 33 ms is
+    // 2162.688 ticks, so 2162, 2162, then 2163 (the carried .688s add up).
     assert!(!unsafe { lm_fx_clock(1_000, 33, &mut t, &mut dt) });
-    assert_eq!((t, dt), (0.0, 0.033));
+    assert_eq!(t, 0.0);
+    assert!(dt == 2162.0 / 65536.0 || dt == 2163.0 / 65536.0, "dt {dt}");
+    let mut sum = (dt * 65536.0) as u32;
+    for _ in 0..999 {
+        assert!(!unsafe { lm_fx_clock(1_000, 33, &mut t, &mut dt) });
+        sum += (dt * 65536.0) as u32;
+    }
+    // 1000 frames of 33 ms = 33 s = 2162688 ticks, exactly (whatever the carry
+    // was before: it is under one tick).
+    assert_eq!(sum, 2_162_688);
 
     handle(CMsg::SetTimeBase(pb::SetTimeBase { r#epoch_ms: 10_000, ..Default::default() }));
     let mut frame = 0u32;
@@ -210,5 +221,7 @@ fn c_abi_render_loop_hands_update_the_shared_dt() {
     handle(CMsg::SetTimeBase(pb::SetTimeBase { r#clear: true, ..Default::default() }));
     let (mut t2, mut dt2) = (1.5f32, 0.02f32);
     assert!(!unsafe { lm_fx_clock(now + 100, 20, &mut t2, &mut dt2) });
-    assert_eq!((t2, dt2), (1.5, 0.02));
+    // (20 ms as whole ticks: 1310.72, so 1310 or 1311 with the carry.)
+    assert_eq!(t2, 1.5);
+    assert!(dt2 == 1310.0 / 65536.0 || dt2 == 1311.0 / 65536.0, "dt {dt2}");
 }

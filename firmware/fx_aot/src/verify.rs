@@ -104,10 +104,10 @@ pub struct VerifyLimits {
 
 impl VerifyLimits {
     /// The buffers the in-tree callers allocate: a `FRAME_WORDS` frame, an
-    /// `fx_vm::MAX_STATE` state array and the VM's default budget.
+    /// [`crate::STATE_WORDS`] state array (the C6's) and the VM's default budget.
     pub const DEFAULT: VerifyLimits = VerifyLimits {
         frame_bytes: (crate::FRAME_WORDS * 4) as u32,
-        state_bytes: (ledmapper_fx_vm::MAX_STATE * 4) as u32,
+        state_bytes: (crate::STATE_WORDS * 4) as u32,
         budget: crate::DEFAULT_BUDGET,
     };
 }

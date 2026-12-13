@@ -174,6 +174,7 @@ test("via the relay: player list, deploy + align, uniforms/crossfade/brightness 
     assert.ok(w.lan && w.lan.url.startsWith("wss://127.0.0.1:"), JSON.stringify(w.lan));
     assert.match(w.lan_token ?? "", /^spl_lt_/);
     await until(() => c.players.every((p) => p.connected), "players connected");
+    await until(() => c.players.every((p) => p.reach === "connected"), "players reach connected");
 
     const dep = await c.query("deploy", { effect_id: "rain", source: EFFECT }, ["all"]);
     assert.equal(dep.ok, true, JSON.stringify(dep));

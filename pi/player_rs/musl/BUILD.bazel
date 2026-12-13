@@ -80,3 +80,13 @@ static_musl_binary(
     src = "//pi/player_rs:player",
     target_platform = ":aarch64_linux_musl",
 )
+
+# player_host as a static aarch64 binary: the host player (either engine) on any Linux
+# Pi without the Nix closure. The mesh_host_member HITL runs it in the rig's reservation
+# container as the "Mac" (--engine firmware --mesh-gateway <DUT>).
+static_musl_binary(
+    name = "player_host_musl",
+    src = "//pi/player_rs:player_host",
+    out = "player_host",
+    target_platform = ":aarch64_linux_musl",
+)

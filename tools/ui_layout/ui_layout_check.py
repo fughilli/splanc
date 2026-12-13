@@ -79,6 +79,7 @@ def main() -> int:
     )
     ap.add_argument("--viewport", choices=sorted(layout_guard.VIEWPORTS), help="one viewport only")
     ap.add_argument("--theme", choices=layout_guard.THEMES, help="one theme only")
+    ap.add_argument("--size", help="WxH: render --viewport at this size instead (e.g. 1440x900)")
     ap.add_argument(
         "--selftest",
         action="store_true",
@@ -102,6 +103,11 @@ def main() -> int:
     if a.selftest:
         return selftest(dist)
     vps = {a.viewport: layout_guard.VIEWPORTS[a.viewport]} if a.viewport else None
+    if a.size:
+        if not a.viewport:
+            sys.exit("--size needs --viewport")
+        w, h = (int(x) for x in a.size.lower().split("x"))
+        vps = {a.viewport: {"width": w, "height": h}}
     themes = (a.theme,) if a.theme else layout_guard.THEMES
     res = layout_guard.run_scenarios(dist, scenarios, shots, vps, themes)
     bad = {k: v for k, v in res.items() if v}

@@ -7,9 +7,11 @@ the replay BIT-EXACTLY (the on-device JIT included), one LED's re-run locals mus
 match the host's, and a paused engine must auto-resume when its client goes away
 or its hold lease lapses.
 
-Taxonomy (hitl-gate-test-authoring): never reached the device / no baseline =
-SKIP (infra); a byte that differs, a pause that never lapses, or a step that
-didn't land on its exact time = FAIL (the debugger or the engine is wrong).
+Taxonomy (hitl-gate-test-authoring): a byte that differs, a pause that never lapses,
+or a step that didn't land on its exact time = FAIL (the debugger or the engine is
+wrong). Never reaching the device, an effect replay that didn't complete, or an
+auto-resume probe that couldn't reconnect FAILS too, named as such (owner decision
+D-648: a DUT, firmware or rig problem fails CI, never a SKIP).
 Pure (no I/O): unit-tested in //pi/hitl/tests:test_fx_debug_core.
 """
 
@@ -22,7 +24,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 PASS = "pass"
 FAIL = "fail"
-SKIP = "skip"
+SKIP = "skip"  # kept for importers; verdict() never returns it (D-648)
 
 # GetFxSnapshot.Section, by the name the proto JSON uses.
 SECTIONS = {
@@ -186,16 +188,18 @@ def init_state_ok(state: bytes, expect: Sequence[Tuple[int, float]]) -> bool:
 
 
 def verdict(reached: bool, effects: Sequence[EffectResult], resumes: Sequence[ResumeCheck]):
-    """(status, reasons). SKIP when the DUT was never reachable or nothing ran;
-    FAIL on any asserted mismatch; PASS otherwise."""
+    """(status, reasons). PASS only when every effect replayed bit-exact and every
+    auto-resume probe ran and held; FAIL otherwise, including a DUT never reached, an
+    incomplete replay or a probe that couldn't run (D-648: never a SKIP)."""
     if not reached:
-        return SKIP, ["the DUT was never reachable over wss (infra)"]
+        return FAIL, ["the DUT was never reachable over wss"]
     ran = [e for e in effects if e.error is None]
     if not ran:
-        return SKIP, ["no effect completed a replay (infra)"] + [e.summary() for e in effects]
-    reasons = [e.summary() for e in ran if not e.ok()]
+        return FAIL, ["no effect completed a replay"] + [e.summary() for e in effects]
+    reasons = [e.summary() for e in effects if e.error is not None or not e.ok()]
     for r in resumes:
         if r.resumed is None:
+            reasons.append(f"auto-resume on {r.kind}: the probe couldn't run (no session)")
             continue
         if not r.ok():
             reasons.append(
@@ -216,8 +220,8 @@ def result_line(
 
 
 def run_status(status: str) -> int:
-    """Process exit code: only FAIL gates."""
-    return 1 if status == FAIL else 0
+    """Process exit code: anything but PASS fails."""
+    return 0 if status == PASS else 1
 
 
 def frames_tile(sections: Dict[str, int], chunk: int) -> int:

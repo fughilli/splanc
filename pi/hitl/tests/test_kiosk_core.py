@@ -20,16 +20,17 @@ def test_uniform_reads_chunks():
 
 def test_verdict():
     run = core.Run()
-    assert core.verdict(run) == core.SKIP  # never reached the DUT
+    assert core.verdict(run) == core.FAIL  # never reached the DUT (D-648: never a SKIP)
     run.reached = True
-    assert core.verdict(run) == core.SKIP  # nothing graded
+    assert core.verdict(run) == core.FAIL  # nothing graded
     run.check("enable", "status", True)
     assert core.verdict(run) == core.PASS
     run.skip("reboot", "no reconnect")
-    assert core.verdict(run) == core.PASS  # a bench skip is not a failure
+    assert core.verdict(run) == core.FAIL  # a phase cut short FAILS (D-648)
+    assert core.failures(run) == ["reboot: did not run (no reconnect)"]
     run.check("refuse", "rename", False, "renamed")
     assert core.verdict(run) == core.FAIL
-    assert core.failures(run) == ["refuse/rename: renamed"]
+    assert core.failures(run) == ["refuse/rename: renamed", "reboot: did not run (no reconnect)"]
     line = core.result_line(run, "1.2.3")
     assert line.startswith("RESULT kiosk verdict=FAIL fw=1.2.3")
     assert "enable=1/1" in line and "refuse=0/1" in line and "skipped=reboot:no reconnect" in line

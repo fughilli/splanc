@@ -545,6 +545,22 @@ export class MeshStore {
     };
   }
 
+  /** Revocable access for a key someone else holds (a Splanc bridge's own delegate key,
+   * issue #697): the admin key certifies `key` (65 B) until revoked, and it is listed with
+   * the people this phone shared access with, so "Revoke" there takes it back. Admin role
+   * only. Returns the certificate (138 B) for the key's holder. */
+  async certifyKey(meshId: number, key: Uint8Array, label: string): Promise<Uint8Array> {
+    if (key.length !== 65 || key[0] !== 0x04) throw new Error("not a P-256 public key");
+    if (await this.delegation(meshId)) throw new Error("only the mesh's owner can share its access");
+    const cert = await signDelegation(await this.signer(meshId), { meshId: meshId >>> 0, key, notAfter: NO_EXPIRY });
+    const kh = toHex(await keyHash(key));
+    const s = await this.stored(meshId);
+    const entry: DelegateRecord = { keyHash: kh, label: label.trim() || "Someone", issuedAt: new Date().toISOString() };
+    s.delegates = [...(s.delegates ?? []).filter((d) => d.keyHash !== kh), entry];
+    await this.write(s);
+    return cert;
+  }
+
   /** A delegate revoked by a rotation (rotated() already holds the new keys). */
   async markDelegateRevoked(meshId: number, keyHash: string): Promise<MeshRecord> {
     const s = await this.stored(meshId);

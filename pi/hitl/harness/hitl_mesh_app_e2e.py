@@ -410,7 +410,7 @@ def run(args: argparse.Namespace) -> int:
             t.join()
         for d in duts:
             if args.skip_flash:  # iterating: the DUTs already run this image (MESH LEAVE'd)
-                d.res.scp_to(shipped, "/tmp/")
+                d.res.scp_to(shipped)
                 d.proc = None
                 d.start(args.bridge_seconds)
                 d.cmd("MESH LEAVE", "ok", 6.0)
@@ -432,7 +432,7 @@ def run(args: argparse.Namespace) -> int:
                 f.write(boot[d.label])
             if not ble_advertising(boot[d.label]):
                 raise SystemExit(f"[mesh_app_e2e] {d.label}: app never came up")
-            d.res.scp_to(shipped, "/tmp/")
+            d.res.scp_to(shipped)
             d.proc = None
             d.start(args.bridge_seconds)
 

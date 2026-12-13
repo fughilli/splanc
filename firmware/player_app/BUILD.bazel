@@ -24,7 +24,7 @@ load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
 load(":agent_bundle.bzl", "agent_bundle_info")
-load(":led_caps.bzl", "led_cap_defines", "led_cap_rustc_env")
+load(":led_caps.bzl", "host_player_rustc_env", "led_cap_defines", "led_cap_rustc_env")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -195,6 +195,61 @@ rust_library(
     edition = "2021",
     # LED cap SSOT (led_caps.bzl): ffi.rs FX_TOPO_CAP reads env!("LM_MAX_LEDS").
     rustc_env = led_cap_rustc_env(),
+    deps = [
+        "//firmware/arena",
+        "//firmware/bss",
+        "//firmware/clock",
+        "//firmware/fps",
+        "//firmware/fx_jit",
+        "//firmware/fx_vm",
+        "//firmware/keypoint",
+        "//firmware/mdns",
+        "//firmware/netout",
+        "//firmware/osc",
+        "//firmware/ota",
+        "//firmware/player",
+        "//firmware/power",
+        "//firmware/rtc",
+        "//firmware/schedule",
+        "//firmware/sensor",
+        "//firmware/sntp",
+        "//firmware/store",
+        "//firmware/sysmode",
+        "//shared/protocol/rust:ledmapper_pb",
+        "//shared/protocol/rust:ledmapper_view",
+        "@crates//:micropb",
+        "@pbview",
+    ],
+)
+
+# The same ffi.rs for the desktop host player's firmware effects engine
+# (//pi/player_rs:player_host --engine firmware): the host store, at the host
+# player's capacity profile (64Ki LEDs on one channel, 16 MiB FX arena, 1 MiB
+# effects; led_caps.bzl) and its own welcome feature list (`lm_host_player`).
+# One player per process, like the device.
+rust_library(
+    name = "player_ffi_host_player",
+    srcs = [
+        "clock_ffi.rs",
+        "driver_ffi.rs",
+        "effect_store.rs",
+        "ffi.rs",
+        "fxdbg.rs",
+        "kiosk_ffi.rs",
+        "power_ffi.rs",
+        "rtc_ffi.rs",
+        "sched_ffi.rs",
+        "sensor_ffi.rs",
+        "sntp_ffi.rs",
+        "uniform_pool.rs",
+        "wifi_ffi.rs",
+    ],
+    crate_features = ["host_store"],
+    crate_name = "ledmapper_player_ffi",
+    crate_root = "ffi.rs",
+    edition = "2021",
+    rustc_env = host_player_rustc_env(),
+    rustc_flags = ["--cfg=lm_host_player"],
     deps = [
         "//firmware/arena",
         "//firmware/bss",
@@ -518,6 +573,21 @@ rust_test(
     ],
 )
 
+# D-684 phase_sync() through the C ABI render loop: a fixture that boots an
+# hour into the show lights what the early one does. Own binary (FFI globals).
+rust_test(
+    name = "phase_sync_ffi_test",
+    srcs = ["tests/phase_sync_ffi.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Video present-at scheduling (SetTexture.seq/present_at_ms -> TextureAck, the
 # jitter buffer + lm_tex_present). Own binary: fresh process-global FFI state.
 rust_test(
@@ -676,6 +746,74 @@ cc_library(
 cc_library(
     name = "player_module_hdr",
     hdrs = ["player_module.h"],
+)
+
+# Host simulation of a P4 + C6 lamp's internal link (link_sim/link_sim.h): both chips'
+# real link code, compiled unchanged against a fake ESP-IDF (link_sim/fake_idf) over one
+# in-memory SDIO bus and a virtual clock. Covers what the P4 DUTs on the HITL would:
+# fragmentation, the C6's send queue, a stalled P4, session changes.
+cc_library(
+    name = "link_sim_fake_idf",
+    testonly = True,
+    hdrs = glob(["link_sim/fake_idf/**/*.h"]),
+    includes = ["link_sim/fake_idf"],
+)
+
+# The C6 front end's half. Its netstack_* calls (the C6's own Wi-Fi stack) are renamed so
+# they don't collide with link_transport.cpp's P4 netstack_* in the same binary.
+cc_library(
+    name = "link_sim_c6",
+    testonly = True,
+    srcs = ["frontend_link.cpp"],
+    hdrs = [
+        "frontend_link.h",
+        "netstack_transport.h",
+    ],
+    copts = [
+        "-Dnetstack_ws_send_to=c6_netstack_ws_send_to",
+        "-Dnetstack_session_closed=c6_netstack_session_closed",
+        "-Dnetstack_osc_send=c6_netstack_osc_send",
+        "-Dnetstack_log_send=c6_netstack_log_send",
+        "-Dnetstack_osc_stats=c6_netstack_osc_stats",
+        "-Dnetstack_console_inject=c6_netstack_console_inject",
+    ],
+    deps = [
+        ":link_sim_fake_idf",
+        "//firmware/p4/link:link_codec",
+        "//firmware/p4/link:link_mesh",
+    ],
+)
+
+# The P4 player's half.
+cc_library(
+    name = "link_sim_p4",
+    testonly = True,
+    srcs = ["link_transport.cpp"],
+    hdrs = ["netstack_transport.h"],
+    deps = [
+        ":link_sim_fake_idf",
+        ":player_ffi_hdr",
+        "//firmware/p4/link:link_codec",
+        "//firmware/p4/link:link_mesh",
+    ],
+)
+
+cc_test(
+    name = "link_sim_test",
+    srcs = [
+        "link_sim/link_sim.h",
+        "link_sim/link_sim_test.cc",
+        "link_sim/sim.cc",
+    ],
+    includes = ["link_sim"],
+    deps = [
+        ":link_sim_c6",
+        ":link_sim_fake_idf",
+        ":link_sim_p4",
+        ":player_ffi_hdr",
+        "//firmware/p4/link:link_codec",
+        "@rules_requirements//cc:case",
+    ],
 )
 
 cc_test(
@@ -2364,5 +2502,50 @@ py_test(
     deps = [
         "//tools/stack_bound:stack_bound_lib",
         "@rules_python//python/runfiles",
+    ],
+)
+
+# A crossfade glide advanced every frame (set_crossfade{duration_ms}, "xf_ramp") and
+# start values for a staged effect load (set_uniforms{effect_id}, "fx_values_for").
+# Own binary: fresh process-global FFI state.
+rust_test(
+    name = "fx_hold_test",
+    srcs = ["tests/fx_hold.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+rust_test(
+    name = "xf_ramp_test",
+    srcs = ["tests/xf_ramp.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The crossfade hold (D-692): the rate drops before a scheduled glide's first two-deck
+# frame to what the decks' measured compute holds, and none of them runs late.
+# Own binary: fresh process-global FFI state.
+rust_test(
+    name = "xf_hold_test",
+    srcs = ["tests/xf_hold.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
     ],
 )

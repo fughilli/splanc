@@ -38,6 +38,8 @@ export class Liveness {
   lastRx: number;
   /** Why the session was declared dead (null: alive). */
   dead: string | null = null;
+  /** Stopped on purpose (the session was released or forgotten): never declared dead. */
+  private stopped = false;
   private inflight = 0;
   private beating = false;
   private readonly timer: ReturnType<typeof setInterval>;
@@ -102,8 +104,12 @@ export class Liveness {
     }
   }
 
-  /** The session ended some other way: stop watching (no death callback). */
+  /** The session ended some other way: stop watching (no death callback). A heartbeat
+   * already in flight stays quiet too: releasing a session closes its socket, which fails
+   * that ping, and the beat loop must not then call the deliberate close a death (the hub
+   * would drop the released session and mark its player unreachable). */
   stop(): void {
+    this.stopped = true;
     clearInterval(this.timer);
   }
 
@@ -119,14 +125,14 @@ export class Liveness {
   }
 
   private check(): void {
-    if (this.dead || this.beating) return;
+    if (this.dead || this.stopped || this.beating) return;
     if (this.silentMs < (this.inflight > 0 ? this.o.busyMs : this.o.idleMs)) return;
     this.beating = true;
     void (async () => {
       try {
         for (let miss = 0; miss < this.o.misses; miss++) {
           if (await this.beat()) return;
-          if (this.dead) return;
+          if (this.dead || this.stopped) return;
         }
         const s = Math.round(this.silentMs / 100) / 10;
         this.kill(`no reply from the player for ${s} s (${this.o.misses} heartbeat pings unanswered): it rebooted, moved to another IP, or dropped off Wi-Fi`);

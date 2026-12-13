@@ -361,13 +361,13 @@ class Policy:
 
 
 def run_status(stats: Optional[Stats], policy: Policy = Policy()) -> Tuple[str, str]:
-    """('PASS'|'FAIL'|'SKIP', reason). SKIP = no baseline (the device never answered a
-    calibration ping) -> infra, not a regression. A session that dropped mid-stream or
-    applied too few frames is a FAIL."""
+    """('PASS'|'FAIL', reason). No baseline (the device never answered a calibration
+    ping), no frames sent, a session that dropped mid-stream or too few frames applied
+    FAILS (D-648: a provisioned DUT the probe can't reach is never a SKIP)."""
     if stats is None:
-        return "SKIP", "no calibration pongs (device never answered)"
+        return "FAIL", "no calibration pongs (the device never answered)"
     if stats.frames_sent == 0:
-        return "SKIP", "no frames sent"
+        return "FAIL", "no frames sent"
     if stats.end and stats.end != "done":
         return "FAIL", f"stream ended early: {stats.end}"
     ratio = stats.frames_applied / max(1, stats.frames_sent)

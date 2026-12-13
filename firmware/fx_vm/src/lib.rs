@@ -30,8 +30,20 @@ pub struct JitBlock {
 }
 
 pub const MAX_STACK: usize = 128; // f32 slots
+// The state and uniform slot arrays. The C6 keeps 128 of each (its RAM is the
+// TLS heap); a build with `--cfg fx_wide` (the P4, the host player and tools,
+// the web preview) has 512. Slots past 255 are reached by the `*W` opcodes and
+// declared in a format-3 header. The compiler takes its limits per target
+// (fx_compiler::Limits), and a player refuses a program that declares more
+// slots than it has (`Program::fits`).
+#[cfg(fx_wide)]
+pub const MAX_STATE: usize = 512;
+#[cfg(not(fx_wide))]
 pub const MAX_STATE: usize = 128; // raised for arrays/structs (agent sims live here)
 pub const MAX_LOCALS: usize = 128;
+#[cfg(fx_wide)]
+pub const MAX_UNIFORM_SLOTS: usize = 512;
+#[cfg(not(fx_wide))]
 pub const MAX_UNIFORM_SLOTS: usize = 128;
 
 // Topology graph tables the VM carries for graph-walking effects (agentic
@@ -335,11 +347,38 @@ pub enum Op {
     PushConsts,   // u8 n, n x u16 idx : PushConst idx_0 .. PushConst idx_{n-1}
     LoadCtxLanes, // u8 id, u8 src, u8 k, u8 m : LoadCtx id ; Swizzle src->m [k..k+m)
     MulAdd,       // u8 n : a(n) b(n) c(n) -> a + b*c   (Mul n ; Add n)
+    // --- wide slots (format 3) ------------------------------------------------
+    // The same as their narrow forms with a u16 slot / base, for state and
+    // uniform slots past 255 (MAX_STATE / MAX_UNIFORM_SLOTS are 512 on fx_wide
+    // builds). The compiler emits them only for such slots, so every program
+    // that fits in 255 slots is byte-identical to before.
+    LoadUniformW,   // u16 slot, u8 n
+    LoadStateW,     // u16 slot, u8 n
+    StoreStateW,    // u16 slot, u8 n
+    LoadStateIdxW,  // base:u16 stride:u8 off:u8 n:u8 count:u8 ; pop i -> push n slots
+    StoreStateIdxW, // base:u16 stride:u8 off:u8 n:u8 count:u8 ; pop n vals then i
+    // --- exact phase accumulator (format 4, D-678) ----------------------------
+    // `phase_step(ph, speed)`: advance the state phase `ph` by dt * speed turns
+    // with no rounding at all. The phase is a Q0.32 fraction of a turn: its top
+    // bits are the visible `ph` slot (a fixed with `frac` fraction bits, or an
+    // f32 when frac = 0), the whole 32 bits live in a hidden state slot, and the
+    // step is the wrapping 32-bit product dt_fix * speed_fix (Q16.16 seconds
+    // times Q16.16 turns/s = Q0.32 turns, exact mod one turn). See
+    // [`phase_step`].
+    PhaseStep, // u8 frac, u16 slot, u16 hidden ; pop dt (Q16.16), then speed (Q16.16)
+    // --- shared-clock phase (format 5, D-684) ----------------------------------
+    // `phase_sync(ph, speed)`: `PhaseStep` that stays locked to the shared clock.
+    // While the frame's tick count `Frame::ticks` continues from the last frame
+    // (ticks - dt == the `last` slot) it is exactly `PhaseStep`; on any break
+    // (the first frame, a time base set / re-aligned / stepped, a clamped dt)
+    // it re-seeds the phase to `speed * ticks` mod one turn, so a fixture that
+    // joins late lands where one that ran all along is. See [`phase_sync`].
+    PhaseSync, // u8 frac, u16 slot, u16 hidden, u16 last ; pop dt (Q16.16), then speed (Q16.16)
 }
 
 /// The last opcode below the reserved gap, and the last overall.
 const LAST_LOW_OP: u8 = Op::StoreLedCache as u8;
-pub const LAST_OP: u8 = Op::MulAdd as u8;
+pub const LAST_OP: u8 = Op::PhaseSync as u8;
 
 /// A register-oriented I2C master for driver programs (FUG-107). The firmware
 /// backs it with the same ESP-IDF bus as the native sensor core; host tests
@@ -370,6 +409,84 @@ pub mod gq {
 }
 
 pub const FIX_ONE: i32 = 1 << 16;
+
+/// `PhaseStep`'s `frac` operand for a `float` phase (the visible slot is an
+/// f32 holding the phase's top 24 bits).
+pub const PHASE_F32: u8 = 0;
+
+/// The exact phase step behind `phase_step(ph, speed)` (D-678), shared by the
+/// interpreter, the AOT helper and the JIT's reference so all three agree bit
+/// for bit.
+///
+/// The phase is a Q0.32 fraction of a turn `acc`. `vis` is the effect's own
+/// state slot: a fixed with `frac` (1..=31) fraction bits holding `acc >>
+/// (32 - frac)`, or (`frac == PHASE_F32`) an f32 holding `(acc >> 8) / 2^24`,
+/// which f32 represents exactly. `hidden` is the compiler's extra state slot;
+/// its low bits carry the part of `acc` below `vis`. Rebuilding `acc` from
+/// `vis` (top bits) and `hidden` (low bits) each frame means a value the effect
+/// writes into `ph` itself (a reset, a seed in init(), a mesh rejoin copying
+/// it) is simply taken up, modulo one turn; `hidden` adds less than one unit of
+/// `vis` on top.
+///
+/// `inc` is the frame's step, `dt_fix * speed_fix` wrapping in 32 bits: dt is
+/// whole Q16.16 ticks of seconds and speed is Q16.16 turns/s, so the product is
+/// Q0.32 turns, and its low 32 bits are exact modulo one turn. Nothing is ever
+/// rounded, so after any number of frames `acc` is exactly the starting phase
+/// plus `speed_fix * sum(dt_fix)` mod 2^32: on the shared time base that sum is
+/// the elapsed shared time, the same at every frame rate.
+///
+/// Returns the new `(vis, hidden)` raw bits.
+#[inline]
+pub fn phase_step(vis: u32, hidden: u32, frac: u8, inc: u32) -> (u32, u32) {
+    if frac == PHASE_F32 {
+        // f32_to_fix(x, 24): 0 <= x < 1 written by this op is k * 2^-24, read
+        // back exactly; anything else the effect wrote wraps to its fraction
+        // (|x| < 128; beyond that it saturates, still a valid phase).
+        let hi = (f32_to_fix(f32::from_bits(vis), 24) as u32) << 8;
+        let acc = (hi | (hidden & 0xff)).wrapping_add(inc);
+        let v = (acc >> 8) as f32 * (1.0 / 16_777_216.0);
+        return (v.to_bits(), acc);
+    }
+    let frac = frac.clamp(1, 31) as u32;
+    let sh = 32 - frac;
+    // vis << sh drops whole turns (a negative or > 1 value wraps to its
+    // fraction); (hidden << frac) >> frac keeps hidden's low `sh` bits.
+    let acc = ((vis << sh) | ((hidden << frac) >> frac)).wrapping_add(inc);
+    (acc >> sh, acc)
+}
+
+/// The shared-clock phase behind `phase_sync(ph, speed)` (D-684), shared by the
+/// interpreter and the AOT helper.
+///
+/// `ticks` is the frame's [`Frame::ticks`]: the shared time base's elapsed
+/// time in whole Q16.16 ticks (2^-16 s), wrapping at 2^32 (every 65536 s), the
+/// same tick count whose frame-to-frame differences are `dt_fix`. `last` is the
+/// raw bits of the compiler's second hidden slot: the `ticks` this op saw on
+/// its previous frame.
+///
+/// When `ticks - dt == last` the clock continued (dt is exactly the ticks since
+/// the last frame) and this is [`phase_step`] by `dt * speed`. Otherwise (the
+/// effect's first frame, a time base that was just set, re-aligned, stepped
+/// back, a fast-forward that clamped `dt`, a debugger step) the phase is
+/// re-seeded to `speed * ticks` mod one turn: exactly where a fixture that has
+/// been running `phase_sync` at this speed since the epoch is. Both are wrapping
+/// 32-bit products, and the product's low 32 bits only depend on `ticks` mod
+/// 2^32, so the wrap is invisible: a fixture that joins a day (or a month)
+/// into the show lands on the same Q0.32 phase, bit for bit, as one that never
+/// stopped (as long as the speed was the same all along: a seed knows only
+/// the speed now, not a knob's history).
+///
+/// Returns the new `(vis, hidden, last)` raw bits.
+#[inline]
+pub fn phase_sync(vis: u32, hidden: u32, last: u32, frac: u8, speed: i32, dt: i32, ticks: u32) -> (u32, u32, u32) {
+    let (v, h) = if ticks.wrapping_sub(dt as u32) == last {
+        phase_step(vis, hidden, frac, dt.wrapping_mul(speed) as u32)
+    } else {
+        // From zero: the visible and hidden parts of the phase speed * ticks.
+        phase_step(0, 0, frac, (speed as u32).wrapping_mul(ticks))
+    };
+    (v, h, ticks)
+}
 
 /// `(x * 2^frac) as i32` — truncating toward zero, saturating, NaN to 0 — with
 /// integer ops only, bit-exact with the float expression for `frac <= 31`.
@@ -566,7 +683,28 @@ pub const MAGIC: [u8; 4] = *b"FXB1";
 /// Format 2 (D-541/D-557) is format 1's bytecode with newer uniform widget kinds
 /// in the manifest (`vector`, `direction`, ...): firmware older than this
 /// refuses such an effect rather than mishandling its controls.
-pub const FORMAT_VERSION: u8 = 2;
+///
+/// Format 3 adds the wide-slot opcodes (`LoadUniformW`, ...) and two u16 counts
+/// after the 18-byte header (n_state, n_uniform_slots; the u8 header bytes then
+/// hold min(count, 255)). The compiler stamps it only on a program with more
+/// than 255 state or uniform slots.
+///
+/// Format 4 (D-678) adds the `PhaseStep` opcode (`phase_step()`, the exact
+/// phase accumulator). It keeps format 3's wide header. The compiler stamps it
+/// only on an effect that calls `phase_step`, so firmware older than this
+/// refuses that effect (`bad_fxb`, or the host's "update the firmware" check)
+/// instead of faulting on an opcode it doesn't know.
+///
+/// Format 5 (D-684) adds the `PhaseSync` opcode (`phase_sync()`, the phase
+/// locked to the shared clock's tick count [`Frame::ticks`]), stamped only on an
+/// effect that calls it; format 4's layout otherwise.
+pub const FORMAT_VERSION: u8 = 5;
+/// The first format with the wide header and opcodes.
+pub const FORMAT_WIDE: u8 = 3;
+/// The first format with the `PhaseStep` opcode.
+pub const FORMAT_PHASE: u8 = 4;
+/// The first format with the `PhaseSync` opcode and [`Frame::ticks`].
+pub const FORMAT_SYNC: u8 = 5;
 /// The oldest `.fxb` format this VM still executes (every format-1 effect).
 pub const MIN_FORMAT_VERSION: u8 = 1;
 pub const NO_ENTRY: u16 = 0xFFFF;
@@ -575,8 +713,8 @@ pub const NO_ENTRY: u16 = 0xFFFF;
 pub struct Program<'a> {
     consts: &'a [u8], // n_consts * 4 bytes (LE f32; read unaligned)
     code: &'a [u8],
-    pub n_state: u8,
-    pub n_uniform_slots: u8,
+    pub n_state: u16,
+    pub n_uniform_slots: u16,
     pub update_entry: u16, // NO_ENTRY if absent
     pub shade_entry: u16,
     /// The raw uniforms manifest (for the app; the VM ignores it).
@@ -812,6 +950,9 @@ pub enum ParseErr {
     TooShort,
     BadMagic,
     BadVersion,
+    /// The program declares more state or uniform slots than this VM has
+    /// (MAX_STATE / MAX_UNIFORM_SLOTS: a wide effect on a C6).
+    TooManySlots,
 }
 
 fn rd_u16(b: &[u8], o: usize) -> u16 {
@@ -820,7 +961,8 @@ fn rd_u16(b: &[u8], o: usize) -> u16 {
 
 impl<'a> Program<'a> {
     /// Header: magic(4) ver(1) flags(1) n_state(1) n_uniform_slots(1)
-    /// manifest_len(2) n_consts(2) code_len(2) update_entry(2) shade_entry(2)
+    /// manifest_len(2) n_consts(2) code_len(2) update_entry(2) shade_entry(2),
+    /// then from format 3 on n_state(2) n_uniform_slots(2).
     pub fn parse(buf: &'a [u8]) -> Result<Program<'a>, ParseErr> {
         if buf.len() < 18 {
             return Err(ParseErr::TooShort);
@@ -832,14 +974,24 @@ impl<'a> Program<'a> {
             return Err(ParseErr::BadVersion);
         }
         let flags = buf[5];
-        let n_state = buf[6];
-        let n_uniform_slots = buf[7];
         let manifest_len = rd_u16(buf, 8) as usize;
         let n_consts = rd_u16(buf, 10) as usize;
         let code_len = rd_u16(buf, 12) as usize;
         let update_entry = rd_u16(buf, 14);
         let shade_entry = rd_u16(buf, 16);
         let mut o = 18;
+        let (n_state, n_uniform_slots) = if buf[4] >= FORMAT_WIDE {
+            if buf.len() < 22 {
+                return Err(ParseErr::TooShort);
+            }
+            o = 22;
+            (rd_u16(buf, 18), rd_u16(buf, 20))
+        } else {
+            (buf[6] as u16, buf[7] as u16)
+        };
+        if n_state as usize > MAX_STATE || n_uniform_slots as usize > MAX_UNIFORM_SLOTS {
+            return Err(ParseErr::TooManySlots);
+        }
         let manifest = buf.get(o..o + manifest_len).ok_or(ParseErr::TooShort)?;
         o += manifest_len;
         let consts = buf.get(o..o + n_consts * 4).ok_or(ParseErr::TooShort)?;
@@ -911,7 +1063,10 @@ impl<'a> Program<'a> {
         for &b in self.code.iter().chain(self.consts.iter()).chain(self.shared.iter()) {
             eat(b);
         }
-        eat(self.n_state);
+        eat(self.n_state as u8);
+        if self.n_state > 255 {
+            eat((self.n_state >> 8) as u8);
+        }
         h
     }
 
@@ -1086,6 +1241,13 @@ pub struct Frame {
     /// Q16.16 fixed mirrors (see struct doc). Filled by the host FFI.
     pub time_fix: i32,
     pub dt_fix: i32,
+    /// The effect clock in whole Q16.16 ticks (2^-16 s), wrapping at 2^32: on a
+    /// shared time base the shared elapsed time `floor((now - epoch) ms * 65536 /
+    /// 1000)` (0 before the epoch), else the host's running sum of `dt_fix`. Its
+    /// frame-to-frame difference is `dt_fix` whenever the clock ran on
+    /// normally; `phase_sync` (D-684) re-seeds from it when it didn't. Read only
+    /// by `PhaseSync`; a host that never runs format-5 effects may leave it 0.
+    pub ticks: u32,
     pub imu_accel_fix: [i32; 3],
     pub imu_gyro_fix: [i32; 3],
     /// The fixture has a room pose: `led.room` reads `Led::room`. While false
@@ -2628,6 +2790,105 @@ fn run(
                     stack[base + i] = stack[base + i] + bc;
                 }
                 sp = base + n;
+            }
+            // Wide slots (format 3): the narrow forms with a u16 slot / base.
+            Op::LoadUniformW => {
+                let slot = rd16!(pc) as usize;
+                let n = cb!(pc + 2) as usize;
+                pc += 3;
+                for i in 0..n {
+                    push!(*uniforms.get(slot + i).unwrap_or(&0.0));
+                }
+            }
+            Op::LoadStateW => {
+                let slot = rd16!(pc) as usize;
+                let n = cb!(pc + 2) as usize;
+                pc += 3;
+                for i in 0..n {
+                    push!(*state.get(slot + i).unwrap_or(&0.0));
+                }
+            }
+            Op::StoreStateW => {
+                let slot = rd16!(pc) as usize;
+                let n = cb!(pc + 2) as usize;
+                pc += 3;
+                for i in (0..n).rev() {
+                    let v = pop!();
+                    if slot + i < MAX_STATE {
+                        state[slot + i] = v;
+                    }
+                }
+            }
+            Op::LoadStateIdxW => {
+                let base = rd16!(pc) as usize;
+                let stride = cb!(pc + 2) as usize;
+                let off = cb!(pc + 3) as usize;
+                let n = cb!(pc + 4) as usize;
+                let count = cb!(pc + 5) as usize;
+                pc += 6;
+                let i = popi!();
+                let idx = i.clamp(0, count.saturating_sub(1) as i32) as usize;
+                let p = base + idx * stride + off;
+                for k in 0..n {
+                    push!(*state.get(p + k).unwrap_or(&0.0));
+                }
+            }
+            Op::StoreStateIdxW => {
+                let base = rd16!(pc) as usize;
+                let stride = cb!(pc + 2) as usize;
+                let off = cb!(pc + 3) as usize;
+                let n = cb!(pc + 4) as usize;
+                let count = cb!(pc + 5) as usize;
+                pc += 6;
+                #[allow(clippy::int_plus_one)]
+                if sp >= n + 1 {
+                    let i = stack[sp - n - 1].to_bits() as i32;
+                    let idx = i.clamp(0, count.saturating_sub(1) as i32) as usize;
+                    let p = base + idx * stride + off;
+                    for k in 0..n {
+                        if p + k < MAX_STATE {
+                            state[p + k] = stack[sp - n + k];
+                        }
+                    }
+                    sp -= n + 1;
+                }
+            }
+            Op::PhaseStep => {
+                let frac = cb!(pc);
+                let slot = rd16!(pc + 1) as usize;
+                let hidden = rd16!(pc + 3) as usize;
+                pc += 5;
+                let dt = popi!();
+                let speed = popi!();
+                if slot < MAX_STATE && hidden < MAX_STATE {
+                    let inc = dt.wrapping_mul(speed) as u32;
+                    let (v, h) = phase_step(state[slot].to_bits(), state[hidden].to_bits(), frac, inc);
+                    state[slot] = f32::from_bits(v);
+                    state[hidden] = f32::from_bits(h);
+                }
+            }
+            Op::PhaseSync => {
+                let frac = cb!(pc);
+                let slot = rd16!(pc + 1) as usize;
+                let hidden = rd16!(pc + 3) as usize;
+                let last = rd16!(pc + 5) as usize;
+                pc += 7;
+                let dt = popi!();
+                let speed = popi!();
+                if slot < MAX_STATE && hidden < MAX_STATE && last < MAX_STATE {
+                    let (v, h, l) = phase_sync(
+                        state[slot].to_bits(),
+                        state[hidden].to_bits(),
+                        state[last].to_bits(),
+                        frac,
+                        speed,
+                        dt,
+                        frame.ticks,
+                    );
+                    state[slot] = f32::from_bits(v);
+                    state[hidden] = f32::from_bits(h);
+                    state[last] = f32::from_bits(l);
+                }
             }
             Op::Neg => {
                 let n = cb!(pc) as usize;
@@ -4570,6 +4831,8 @@ pub mod dbg {
             imu_gyro: [f(7), f(8), f(9)],
             time_fix: i(10),
             dt_fix: i(11),
+            // Not carried: shade() never reads it (only update()'s PhaseSync).
+            ticks: 0,
             imu_accel_fix: [i(12), i(13), i(14)],
             imu_gyro_fix: [i(15), i(16), i(17)],
             room_posed: w(18) != 0,

@@ -38,6 +38,12 @@ Endpoints (GET or POST):
                                               server.url via CAP_SERVER_URL (cap
                                               sync), so the WKWebView loads the
                                               station app (with ?driver=/&ble=real)
+                       &web_dir=<abs dir>     phone-HITL (bundled): cap sync copies
+                                              this staged app instead of web/dist
+                                              (CAP_WEB_DIR)
+                       &driver_query=<query>  phone-HITL (bundled): hitl-driver
+                                              restores it as the page's ?query
+                                              before the app starts
 
 Named tasks:
 
@@ -206,6 +212,56 @@ _IOS_BUILD_SH = (
     "xcodebuild $C -scheme {scheme} -configuration {configuration} "
     '-sdk iphonesimulator -destination "generic/platform=iOS Simulator" build'
 )
+
+# Quit an app on a device (the end of a HITL run). devicectl terminates by pid
+# only, so find the app's install location and kill the processes running from it.
+# An app that is installed but not running, or not installed, is already "quit".
+# (_fill substitutes {placeholders} in every argv token, so the script avoids them.)
+_DEVICE_TERMINATE_PY = r"""
+import json, subprocess, sys, tempfile
+dev, app = sys.argv[1], sys.argv[2]
+
+def info(*what):
+    with tempfile.NamedTemporaryFile(suffix=".json") as f:
+        subprocess.run(["xcrun", "devicectl", "device", "info", *what, "--device", dev,
+                        "-q", "-j", f.name], check=True, stdout=subprocess.DEVNULL)
+        return json.load(open(f.name))["result"]
+
+apps = info("apps", "--bundle-id", app).get("apps", [])
+if not apps:
+    print(f"[device-terminate] {app} is not installed")
+    sys.exit(0)
+root = apps[0]["url"].rstrip("/") + "/"
+pids = [p["processIdentifier"] for p in info("processes").get("runningProcesses", [])
+        if p.get("executable", "").startswith(root)]
+for pid in pids:
+    subprocess.run(["xcrun", "devicectl", "device", "process", "terminate", "--device", dev,
+                    "--pid", str(pid), "-q"], check=True)
+print(f"[device-terminate] {app}: quit {len(pids)} process(es)")
+"""
+
+# Phone-HITL, bundled app (the hitl-driver task): restore the run's ?driver=… query
+# before the app's module runs. (_fill substitutes {placeholders} in every argv
+# token, so the script avoids them.)
+_HITL_DRIVER_PY = r"""
+import json, os, re
+query = os.environ.get("CAP_HITL_QUERY", "")
+if not query:
+    print("[hitl-driver] no driver_query: app starts normally")
+    raise SystemExit(0)
+open("hitl-driver.js", "w").write(
+    "(function(){var q=" + json.dumps(query) + ";"
+    "if(location.search!=='?'+q)history.replaceState(history.state,'','/?'+q+location.hash);})();\n"
+)
+html = open("index.html").read()
+tag = '<script src="/hitl-driver.js"></script>'
+if tag not in html:
+    html, n = re.subn(r"<head([^>]*)>", lambda m: m.group(0) + tag, html, count=1)
+    if n != 1:
+        raise SystemExit("[hitl-driver] no <head> in index.html")
+    open("index.html", "w").write(html)
+print("[hitl-driver] app starts with ?" + query)
+"""
 
 # Device build (a real iPhone) — mirrors _IOS_BUILD_SH but targets the iphoneos
 # SDK and writes to a fixed -derivedDataPath so `device-install` can find the
@@ -563,6 +619,18 @@ def _tasks() -> dict:
             "cwd": ".",
             "desc": "cap sync ios — copy web/dist + resolve plugins (SPM in Cap 8)",
         },
+        "hitl-driver": {
+            # Phone-HITL, bundled app: after cap-sync, make the app start in driver
+            # mode. The app reads `?driver=…` from location.search, which a bundled
+            # load (capacitor://localhost/) never has, so a tiny classic script that
+            # runs before the app's module restores the query with replaceState (no
+            # navigation). A later normal cap-sync recopies public/ and drops it.
+            # No-op without driver_query.
+            "argv": ["python3", "-c", _HITL_DRIVER_PY],
+            "cwd": "web/ios/App/App/public",
+            "needs_ios": True,
+            "desc": "phone-HITL: start the bundled app with ?<driver_query> (after cap-sync)",
+        },
         "pod-install": {
             "argv": ["pod", "install"],
             "cwd": "web/ios/App",
@@ -624,6 +692,14 @@ def _tasks() -> dict:
             ],
             "cwd": ".",
             "desc": "launch {bundle} on {target} over USB/Wi-Fi (devicectl; no console)",
+        },
+        "device-terminate": {
+            # The end of a HITL run: quit the app so it lets go of the device under
+            # test (a player serves ONE wss session, so a leftover app blocks the
+            # next run's phone).
+            "argv": ["python3", "-c", _DEVICE_TERMINATE_PY, "{target}", "{bundle}"],
+            "cwd": ".",
+            "desc": "quit {bundle} on {target} (devicectl), if it is running",
         },
         # --- TestFlight distribution (tf-*): archive → export .ipa → upload. --- #
         "tf-build-number": {
@@ -766,6 +842,11 @@ _PARAM_DEFAULT = {
 # instead of the bundle). Validated to a plain http(s) URL shape (defence in depth;
 # it only ever becomes an environment value, never a shell token).
 _SERVER_URL_RE = re.compile(r"^https?://[^\s'\"]{1,300}$")
+# Bundled phone-HITL: a staged app dir (cap sync's webDir, via CAP_WEB_DIR) and the
+# query hitl-driver restores (CAP_HITL_QUERY). Env only, never argv; the query is
+# also JSON-encoded where it lands in the page.
+_WEB_DIR_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,250}$")
+_DRIVER_QUERY_RE = re.compile(r"^[A-Za-z0-9=&:/._%+-]{1,400}$")
 
 
 def _params(q: dict) -> dict:
@@ -974,6 +1055,18 @@ class Handler(BaseHTTPRequestHandler):
             if not _SERVER_URL_RE.match(server_url):
                 raise ValueError(f"invalid server_url: {server_url!r}")
             env_over["CAP_SERVER_URL"] = server_url
+        web_dir = q.get("web_dir", [None])[0]
+        if web_dir is not None:
+            if not _WEB_DIR_RE.match(web_dir) or ".." in web_dir.split("/"):
+                raise ValueError(f"invalid web_dir: {web_dir!r}")
+            if not os.path.isfile(os.path.join(web_dir, "index.html")):
+                raise ValueError(f"web_dir has no index.html: {web_dir!r}")
+            env_over["CAP_WEB_DIR"] = web_dir
+        driver_query = q.get("driver_query", [None])[0]
+        if driver_query is not None:
+            if not _DRIVER_QUERY_RE.match(driver_query):
+                raise ValueError(f"invalid driver_query: {driver_query!r}")
+            env_over["CAP_HITL_QUERY"] = driver_query
         # Device builds default to Release, simulator builds stay Debug.
         # Swift compiled -Onone is 10-100x slower, and the native capture path's
         # per-pixel reduction runs 30x/s on real hardware — a Debug device build

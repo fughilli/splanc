@@ -183,6 +183,8 @@ class Scenario:
     search:  a location.search to load with (e.g. "?checkout=success")
     seed:    localStorage key -> value set before the app boots
     steps:   interaction after load: ("click", selector) | ("fill", selector, text)
+             | ("click_if", selector) (only when it is on the page: a tab that
+             exists at one viewport and not the other)
              | ("check", selector) | ("wait", ms) | ("wait_for", selector)
              | ("press", selector, key) | ("hover", selector) (forced: the pointer
              lands on the element's box even under an overlay, e.g. a textarea)
@@ -251,6 +253,10 @@ def run_steps(page, steps: list[tuple]) -> None:
         op = st[0]
         if op == "click":
             page.locator(st[1]).first.click(timeout=8000)
+        elif op == "click_if":
+            loc = page.locator(st[1])
+            if loc.count() > 0:
+                loc.first.click(timeout=8000)
         elif op == "fill":
             page.locator(st[1]).first.fill(st[2], timeout=8000)
         elif op == "check":

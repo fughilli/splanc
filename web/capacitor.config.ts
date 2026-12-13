@@ -24,11 +24,18 @@ import type { CapacitorConfig } from "@capacitor/cli";
 // WKWebView loads it over the LAN and enters driver mode. Native BLE still bridges
 // through the Capacitor Improv plugin. Unset for a normal build → loads the bundle.
 const capServerUrl = process.env.CAP_SERVER_URL;
+// The bundled variant of the same seam: the station stages the app (with the solver
+// at /solver/) and cap sync copies THAT in, so the WKWebView loads it from
+// capacitor://localhost/ (a secure context, like the shipped app) and the
+// ios_build_server `hitl-driver` task restores the `?driver=…` query. Preferred:
+// a LAN http page is not a secure context (no crypto.randomUUID), and iOS 27 swaps
+// it between EnhancedSecurity web processes mid-session.
+const capWebDir = process.env.CAP_WEB_DIR;
 
 const config: CapacitorConfig = {
   appId: "dev.splanc.app",
   appName: "Splanc",
-  webDir: "dist",
+  webDir: capWebDir || "dist",
   ...(capServerUrl
     ? { server: { url: capServerUrl, cleartext: true } }
     : {}),

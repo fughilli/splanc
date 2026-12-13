@@ -131,6 +131,60 @@ second phase with anything but OK gets a catch-up too.
   `ns_mesh_scenes` on loopTask's stack after the tick; the effect load itself on the render
   task at its frame (the only way to switch on one frame).
 
+### Cue, then switch at a given time (`mesh_cue`, synced-show.md "Deploys")
+
+A share today switches at `now + lead_ms` on the gateway, after the fetch. To land
+a mesh on the same frame as other meshes and standalone lamps, the caller picks the
+instant. The gateway advertises `mesh_cue`, and `MeshSend` has two fields:
+
+- `hold = 7`: **cue only.** The blob is distributed and every member fetches and
+  verifies it. The scene is sent without APPLY, so nothing loads. The gateway pins
+  the blob and remembers it (hash and targets) for 30 s (`HELD_US`).
+- `apply_at_ms = 8`: **switch at this show-clock time** (the caller's time base,
+  which the members map through the mesh epoch). For the held hash and targets the
+  gateway skips the fetch and sends one APPLY scene with that instant
+  (`mesh_blob::plan` → `ApplyHeld`). Without a cue it distributes, with the fetch
+  clipped to end 150 ms before the instant (`fetch_until`), then applies at it.
+
+Members need nothing new: a WANT_REPLY scene without APPLY already fetched only,
+and an APPLY scene already staged the frame for its `apply_at`. So **only the
+gateway needs the new firmware**. A member that loads after the instant answers OK
+with code `0xb011` (`LATE`), so the caller can tell a late start from an on-time
+one. A cue or a timed switch with no other member in the session is refused
+(`NO_MEMBERS`) instead of loading on the gateway alone, so the caller can fall
+back to the lamp's direct path.
+
+The staged load is a `submit_effect` with its `deck` and `activate`, so a share can
+also cue deck B (parked, or running unseen for a crossfade). The bridge uses deck A
+at the frame when deck A shows or nothing runs, and the idle deck plus a relayed
+crossfade cut when deck B shows (a late member would otherwise flash the old deck-A
+effect), or when the gateway predates `mesh_cue`.
+
+Tests: `mesh_blob` (`a_cue_then_its_switch_skips_the_fetch`,
+`a_timed_share_stops_fetching_before_its_time`), the lone-gateway refusal in
+`mesh_ffi`, and meshsim `cue_then_switch_at_a_given_time`. There, two of three
+members are cued, all switch at +150 ms, and the cued members and the gateway land
+on the instant. The uncued member is 229 ms late and is the only one with `0xb011`.
+
+**Start values and glides** (D-687, D-685; members need these, unlike the cue).
+`set_uniforms{effect_id}` (`fx_values_for`) holds values for one effect only: a
+deck holding another effect drops them. A scheduled change that is due on the frame a
+staged load lands is applied right after that load (`lm_sched_apply` holds back what
+is due at or after the load's time, and `lm_fx_staged_apply` applies it after the
+load). So start values relayed with the switch's `apply_at_ms` land on the new
+effect on the switch's frame. `set_crossfade{duration_ms, curve}` (`xf_ramp`) is a
+glide every fixture advances per frame from its own position when it applies. The
+bridge relays both only when every targeted member reports the gateway's build.
+Tests: `//firmware/player_app:xf_ramp_test`; HITL `mesh_effect` (the `cue` phase's
+start values on every DUT, and the `deck_b` phase's glides read back on every DUT
+while they run). Cost: bin 2 228 272 → 2 229 408 B (**+1 136 B**); `stack_bound_test`
+unchanged (render bound 3 392 B, loopTask 9 280 B).
+
+**Cost** (default image, PR #772 head as base): bin 2 223 056 → 2 228 288 B
+(**+5 232 B**: `.flash.text` +4 872, `.flash.rodata` +360; IRAM, `.dram0.data` and
+`.bss` unchanged). `layout_test` headroom 70 704 → 65 472 B beyond its reserve.
+`stack_bound_test` is unchanged (loopTask bound 9 280 B).
+
 ## Cost
 
 - **Flash** (default image, both built here from the same base): M7 tip (fc7177a01) 2 275 104 B →

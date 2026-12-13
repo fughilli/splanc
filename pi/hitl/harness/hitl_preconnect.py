@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut
+    from provision import check_flash, dut_target, provision_dut
 
     probe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "preconnect_probe.py")
     res = Reservation(server=a.server, owner=a.owner)
@@ -66,19 +66,21 @@ def main(argv: list[str] | None = None) -> int:
             if not a.bundle or not os.path.exists(a.bundle):
                 raise SystemExit(f"no flash bundle: {a.bundle}")
             _log(f"[flash] {os.path.basename(a.bundle)} -> {res.host}")
-            res.scp_to([a.bundle], "/tmp/")
-            res.ssh(
-                f"hitl-flash /tmp/{os.path.basename(a.bundle)} --erase-fs --monitor --monitor-seconds 6",
-                capture=True,
-                timeout=200,
+            res.scp_to([a.bundle])
+            check_flash(
+                res.ssh(
+                    f"hitl-flash {res.tmp}/{os.path.basename(a.bundle)} --erase-fs --monitor --monitor-seconds 6",
+                    capture=True,
+                    timeout=200,
+                )
             )
         redirect = provision_dut(res, ssid, password, a.improv_timeout, a.improv_attempts)
         host, port = dut_target(redirect, "wss")
         _log(f"[dut] {host}:{port}")
-        res.scp_to([probe], "/tmp/")
+        res.scp_to([probe])
         with res.ap_lock("preconnect probe"):
             p = res.ssh(
-                f"python3 /tmp/preconnect_probe.py {host} --port {port} "
+                f"python3 {res.tmp}/preconnect_probe.py {host} --port {port} "
                 f"--rounds {a.rounds} --idle {a.idle:g}",
                 capture=True,
                 timeout=int(a.rounds * (a.idle + 40) + 60),

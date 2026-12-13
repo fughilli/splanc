@@ -21,7 +21,15 @@ LIB_SRCS = [
 py_binary(
     name = "release_clips",
     srcs = ["release_clips.py"] + LIB_SRCS,
-    data = ["//web:dist"],
+    # The app plus the wasm bundles the site serves beside it (record.SITE_MOUNTS),
+    # so clips of the effects editor compile and preview like the real site.
+    data = [
+        "//firmware/fx_vm:fx_vm_web",
+        "//firmware/pulse:pulse_web",
+        "//fx_compiler:fx_compiler_web",
+        "//solver:solver_web",
+        "//web:dist",
+    ],
     main = "release_clips.py",
     visibility = ["//visibility:public"],
     deps = [

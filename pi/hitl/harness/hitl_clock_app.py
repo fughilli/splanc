@@ -17,7 +17,8 @@ With an effect rendering on a netstack C6:
 
 Every gated phase must show render running (`[ft]` lines) and no `[late]` frame in the DUT
 serial log. Verdict (clock_app_core): PASS / FAIL (the DUT serial log is printed and saved);
-SKIP on bench failures (no DUT, no AP, flash or provisioning failure, no reconnect).
+a DUT that never answers or never reconnects, no DUT, a rig without an AP, or a failed
+flash or provisioning FAILS too (never a SKIP: D-648).
 
     bazel run //pi/hitl/harness:clock_app_netstack -- --server http://hitl-rig-2:8087
 """
@@ -186,14 +187,14 @@ def run(args) -> int:
     fx = compile_src(args.fx_compile, RUN)
 
     from hitl_client import Reservation, ReserveError
-    from provision import HarnessError, dut_target, wire_provision_dut
+    from provision import HarnessError, dut_target, no_ap, setup_failed, wire_provision_dut
 
     r = Reservation(server=args.server, owner=args.owner, device=args.unit)
     try:
         r.acquire()
     except ReserveError as e:
-        _log(f"[clk] no DUT ({e}) — SKIP (bench)")
-        return 0
+        _log(f"[clk] FAIL: no DUT ({e})")
+        return 1
     phases: dict[str, tuple[float, float]] = {}
     rep = core.Report()
     reached = False
@@ -201,23 +202,22 @@ def run(args) -> int:
     try:
         ssid, pw = r.wifi() or (None, None)
         if not ssid:
-            _log("[clk] the rig serves no AP — SKIP")
-            return 0
+            return no_ap("clk", r)
         if args.bundle:
-            r.scp_to([args.bundle], "/tmp/")
+            r.scp_to([args.bundle])
             fp = r.ssh_serialized(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
+                f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
                 capture=True,
                 timeout=240,
             )
             if fp.returncode != 0:
-                _log(f"[clk] flash failed rc={fp.returncode} — SKIP (bench)")
-                return 0
+                return setup_failed(
+                    "clk", f"flash failed rc={fp.returncode}", (fp.stdout or "") + (fp.stderr or "")
+                )
         try:
             redirect = wire_provision_dut(r, ssid, pw, 60)
         except HarnessError as e:
-            _log(f"[clk] wired provisioning failed ({e}) — SKIP (bench)")
-            return 0
+            return setup_failed("clk", f"wired provisioning failed ({e})")
         host, port = dut_target(redirect, "wss")
 
         def restart() -> str:
@@ -241,13 +241,14 @@ def run(args) -> int:
     finally:
         r.release()  # fetches the DUT serial log
     if not reached:
-        _log("[clk] the DUT was never reached — SKIP (bench)")
-        return 0
+        return setup_failed("clk", f"the DUT was never reached ({bench or 'no error recorded'})")
     text = "\n".join(r.serial_logs.values())
     if bench and not rep.readings:
-        _log(f"[clk] RESULT SKIP (bench: {bench})")
-        return 0
-    if bench and "after_restart" not in phases:
+        # A provisioned DUT that never gave a clock reading FAILS (D-648): the firmware
+        # or the rig is broken, and either must be fixed, never skipped.
+        rep.per_phase = core.frames(text, phases)
+        verdict, why = "FAIL", [f"no clock reading from the provisioned DUT: {bench}"]
+    elif bench and "after_restart" not in phases:
         # Reached and synced, but the DUT never came back from its soft reset: that is the
         # thing under test, not the bench.
         rep.per_phase = core.frames(text, phases)
@@ -279,7 +280,7 @@ def run(args) -> int:
     _log(f"[clk] RESULT {verdict} {why}")
     if verdict == "FAIL":
         _log(r.serial_tail())
-    return 1 if verdict == "FAIL" else 0
+    return 0 if verdict == "PASS" else 1
 
 
 def main() -> int:

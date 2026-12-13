@@ -160,3 +160,128 @@ def test_tls_handshake_late_frames_are_reported_not_gated():
     ]
     lf = late_frames(lines)
     assert lf[0]["tls"] and lf[0]["save_us"] is None
+
+
+def test_cue_and_deck_b_phases():
+    from mesh_effect_core import cue_ok, deck_b_ok
+
+    ok = {"a": "MESH_MEMBER_OK"}
+    cue = {
+        "effect_id": "cue100",
+        "cue_members": {"1": "MESH_MEMBER_OK", "2": "MESH_MEMBER_OK"},
+        "loaded_on_cue": [],
+        "switch": {
+            "aligned": True,
+            "k": [7],
+            "codes": {"1": 0, "2": 0},
+            "running": {"a": "cue100", "b": "cue100", "c": "cue100"},
+            "at_err_ms": {"a": 40, "b": 55, "c": 61},
+            "gw_cued": True,
+        },
+    }
+    assert cue_ok(cue, 250.0) == []
+    assert cue_ok({**cue, "loaded_on_cue": ["b"]}, 250.0)
+    late = {**cue, "switch": {**cue["switch"], "codes": {"1": 0, "2": 0xB011}}}
+    assert "0xb011" in cue_ok(late, 250.0)[0]
+    off = {**cue, "switch": {**cue["switch"], "at_err_ms": {"a": 40, "b": 900, "c": 61}}}
+    assert cue_ok(off, 250.0)
+    assert cue_ok({**cue, "switch": {**cue["switch"], "gw_cued": False}}, 250.0)
+    db = {
+        "effect_id": "xfB",
+        "share_members": ok,
+        "fade_members": ok,
+        "back_members": ok,
+        "deck_b": {"a": "xfB", "b": "xfB"},
+        "crossfade": {"b": 1.0, "c": 1.0},
+        "crossfade_back": {"b": 0.0, "c": 0.0},
+        "deck_a": {"a": "storm7", "b": "storm7"},
+    }
+    assert deck_b_ok(db) == []
+    assert deck_b_ok({**db, "crossfade": {"b": 1.0, "c": 0.4}})
+    assert deck_b_ok({**db, "deck_a": {"a": "storm7", "b": "xfB"}})
+    assert deck_b_ok({**db, "fade_members": {"a": "MESH_MEMBER_MISSING"}})
+    # Start values with the switch (D-687): every DUT runs them.
+    sv = {"want": [0.75], "got": {"a": [0.75], "b": [0.75], "c": [0.75]}}
+    assert cue_ok({**cue, "start_values": sv}, 250.0) == []
+    bad = {**sv, "got": {"a": [0.75], "b": [0.5], "c": [0.75]}}
+    assert "start values" in cue_ok({**cue, "start_values": bad}, 250.0)[0]
+    # The glides (D-685).
+    good = {"members": ok, "check": {"ok": True}}
+    assert deck_b_ok({**db, "glide": good, "glide_back": good}) == []
+    assert deck_b_ok({**db, "glide": {**good, "check": {"ok": False}}})
+    assert deck_b_ok({**db, "glide": {**good, "members": {"a": "MESH_MEMBER_MISSING"}}})
+
+
+def test_late_frames_during_a_glide_are_the_crossfade():
+    """Both decks shade every frame while a glide runs: its late frames are reported with it,
+    not gated; one elsewhere in the phase still fails."""
+    from mesh_effect_core import crossfade_lates
+
+    x = {
+        "n": 17,
+        "max_us": 28116,
+        "ago_ms": 603,
+        "effect_load": False,
+        "save_us": None,
+        "tls": False,
+    }
+    y = {"n": 2, "max_us": 26000, "ago_ms": 50, "effect_load": False, "save_us": None, "tls": False}
+    glide = {"members": {"a": "MESH_MEMBER_OK"}, "check": {"ok": True}, "late": {"b": [x]}}
+    p = {"glide": glide, "glide_back": {**glide, "late": {}}}
+    assert crossfade_lates(p) == {"b": [x]}
+    good = {
+        "share": {"rounds": [_round()], "late": {}},
+        "late_joiner": {"caught_up": True, "uniforms_match": True},
+        "reboot": {"caught_up": True},
+    }
+    ok, why = verdict({**good, "deck_b": {**p, "late": {"b": [x]}}}, 5.0)
+    assert not any("late frame" in w for w in why), why
+    ok, why = verdict({**good, "deck_b": {**p, "late": {"b": [x, y]}}}, 5.0)
+    assert any("late frame" in w and "26000" in w for w in why), why
+
+
+def test_glide_check():
+    from mesh_effect_core import curve_at, glide_check
+
+    at, dur = 10_000.0, 6000.0
+
+    def reads(f, rtt=30.0, step=100.0, start=-300.0, end=6400.0):
+        out = []
+        t = at + start
+        while t < at + end:
+            out.append((t, t + rtt, f(t + rtt / 2)))
+            t += step
+        return out
+
+    ease = lambda t: curve_at(1, (t - at) / dur)  # noqa: E731
+    on = {d: reads(ease) for d in "abc"}
+    r = glide_check(on, at, dur, 0.0, 1.0, 1)
+    assert r["ok"], r
+    assert r["a"]["inside"] >= 50 and r["a"]["back"] == 0
+    # One DUT 300 ms behind (not in step): off the curve.
+    late = {**on, "c": reads(lambda t: curve_at(1, (t - at - 300) / dur))}
+    r = glide_check(late, at, dur, 0.0, 1.0, 1)
+    assert not r["ok"] and not r["c"]["ok"] and r["a"]["ok"]
+    # Steps at 10 Hz (choppy: held between steps), read every 20 ms: it repeats values.
+    stepped = {
+        d: reads(lambda t: curve_at(1, ((t - at) // 100 * 100) / dur), step=20.0) for d in "abc"
+    }
+    r = glide_check(stepped, at, dur, 0.0, 1.0, 1)
+    assert r["ok"] is False and r["a"]["still"] > 0.5 * r["a"]["inside"], r["a"]
+    # Steps at 2 Hz: off the curve between them, too.
+    coarse = {d: reads(lambda t: curve_at(1, ((t - at) // 500 * 500) / dur)) for d in "abc"}
+    assert glide_check(coarse, at, dur, 0.0, 1.0, 1)["a"]["over_tol"] > 0
+    # A blip back: not monotonic.
+    blip = [list(x) for x in on["b"]]
+    blip[30][2] -= 0.05
+    r = glide_check({**on, "b": [tuple(x) for x in blip]}, at, dur, 0.0, 1.0, 1)
+    assert r["b"]["back"] >= 1 and not r["ok"]
+    # A cut (no glide): the readings sit at the end at once.
+    cut = {d: reads(lambda t: 1.0 if t >= at else 0.0) for d in "abc"}
+    assert glide_check(cut, at, dur, 0.0, 1.0, 1)["ok"] is False
+    # Too few readings inside the glide.
+    few = {d: reads(ease, step=2000.0) for d in "abc"}
+    assert glide_check(few, at, dur, 0.0, 1.0, 1)["ok"] is False
+    # Linear, falling.
+    lin = {d: reads(lambda t: 1.0 - curve_at(0, (t - at) / 3000.0), end=3400.0) for d in "abc"}
+    assert glide_check(lin, at, 3000.0, 1.0, 0.0, 0)["ok"]

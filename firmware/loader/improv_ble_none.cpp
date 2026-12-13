@@ -15,6 +15,7 @@ bool improv_ble_notify_hold(uint32_t, uint32_t) { return false; }
 bool improv_ble_take_notify_ack_ms(uint32_t *) { return false; }
 extern "C" uint32_t ns_ble_state() { return 0; }
 extern "C" uint32_t ns_ble_last_disc_reason() { return 0; }
+extern "C" uint32_t ns_ble_supervision_10ms() { return 0; }
 uint32_t improv_ble_last_acl_ms() { return 0; }
 uint32_t improv_ble_conn_interval() { return 0; }
 void improv_ble_set_state(uint8_t) {}

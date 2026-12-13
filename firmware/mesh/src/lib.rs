@@ -17,8 +17,9 @@
 //! - [`rekey`]: rotation on removal (signed order, one broadcast, 26 B per member).
 //! - [`membership`]: closed / locked / open modes, provisioning (either path), the
 //!   self-configuring formation, joins by site secret or approval, revocations, groups, mode
-//!   transitions; [`msg`]: their messages and the capacity classes; [`guest`]: open mode
-//!   (feature `open_mode`, off until M7b).
+//!   transitions, open mode as "open = full member" and discovery (design §7.3a); [`msg`]:
+//!   their messages and the capacity classes; [`guest`]: the M7b guest design open mode
+//!   replaced for now (feature `open_mode`, off).
 //! - [`ports`]: §5.3's ports and the dispatch policy in front of them.
 //! - [`timesync`]: mesh time aggregated over many peers; [`meshtime`] (M4): the time beacons
 //!   (two-step completion stamps, two-way over broadcasts), per-neighbour clock fits, sync
@@ -45,6 +46,7 @@ pub mod guest;
 #[cfg(any(test, feature = "host"))]
 pub mod host_keys;
 pub mod interp;
+pub mod ip_leg;
 pub mod link;
 #[cfg(any(test, feature = "loopback", feature = "host"))]
 pub mod loopback;
@@ -59,6 +61,7 @@ pub mod replay;
 pub mod security;
 pub mod stack;
 pub mod timesync;
+pub mod wallclock;
 pub mod topo;
 pub mod wifi_p2p;
 

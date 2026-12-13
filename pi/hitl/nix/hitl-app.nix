@@ -620,6 +620,221 @@ in
     '';
   }];
 
+  # AP NAT watchdog: detect and self-heal a missing `nm-shared-<apIface>` table.
+  # Incident 2026-12-10, hitl-rig-2: the table (the 10.42.0.0/24 masquerade and the
+  # filter_forward chain) vanished while the AP connection stayed up. NM and its
+  # dnsmasq never restarted, and the AP was never cycled, so neither NM nor the
+  # dispatcher above put it back. DUTs still associated and got DHCP, but had no
+  # route out: no SNTP or internet. clock_sntp_netstack failed on main for hours
+  # with nothing in the journal, because NM logs at WARN. It was a targeted delete
+  # of that one table, not `nft flush ruleset`: the iptables-nft and tailscale
+  # tables kept their boot-time handles. Who did it is still unknown.
+  #
+  # Every 30 s this checks that, while the AP is active:
+  #   - the masquerade rule is in the table,
+  #   - the podman0 -> AP accept rule is there (agents reaching DUTs),
+  #   - net.ipv4.ip_forward is 1.
+  # If something is missing, it re-checks 3 s later, so it never races NM's own AP
+  # (re)activation, which deletes and re-adds the table. It then restores what is
+  # missing. The restore is NON-DISRUPTIVE: it rewrites the table with `nft -f`,
+  # rule for rule what NM 1.52 installs (plus the podman0 rule), in one atomic
+  # transaction. That table is NM's, and this stays compatible with it: on the
+  # next AP `down` NM deletes it, and on `up` NM adds and flushes it. No Wi-Fi
+  # drop, and a running test never notices. `nmcli con up ${apConn}`, which drops
+  # every DUT off the AP for a few seconds, is only a FALLBACK: when the nft
+  # restore fails or does not verify, and at most once every 10 min.
+  #
+  # Each detection and restore is logged at err/warning priority, along with a
+  # forensic snapshot (tables, NM/dnsmasq PIDs, active connections) to help find
+  # who deletes the table. The state is exported to Prometheus through Alloy's
+  # textfile collector (observability/alloy.alloy) as hitl_ap_* series.
+  systemd.services.hitl-ap-nat-watchdog = {
+    description = "Detect + restore the provisioning-AP NAT (nm-shared-${apIface}) and export its state";
+    after = [ "NetworkManager.service" ];
+    serviceConfig = {
+      Type = "oneshot";
+      StateDirectory = "hitl-ap-nat-watchdog";
+      ExecStart = pkgs.writeShellScript "hitl-ap-nat-watchdog" ''
+        set -u
+        PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.gnugrep pkgs.gawk pkgs.iproute2 pkgs.procps pkgs.nftables config.networking.networkmanager.package ]}
+        iface=${apIface}
+        conn=${apConn}
+        tbl="nm-shared-$iface"
+        state=/var/lib/hitl-ap-nat-watchdog
+        promdir=/run/hitl-textfile
+        nmcli_min_interval=600
+        # sd-daemon priority prefixes: <3> err, <4> warning, <6> info.
+        log() { echo "<$1>$2"; }
+
+        # Persistent counters (survive reboots; Prometheus counters only need to be
+        # monotonic, and these never go backwards).
+        get() { cat "$state/$1" 2>/dev/null || echo 0; }
+        bump() { echo $(( $(get "$1") + 1 )) > "$state/$1"; }
+        put() { echo "$2" > "$state/$1"; }
+
+        # AP network from the iface's own address (NM's shared default is
+        # 10.42.0.1/24). The masquerade rule uses the NETWORK address.
+        ap_net() {
+          local cidr ip plen a b c d n mask
+          cidr=$(ip -4 -o addr show dev "$iface" scope global 2>/dev/null | awk '{print $4; exit}')
+          [ -n "$cidr" ] || return 1
+          ip=''${cidr%/*}; plen=''${cidr#*/}
+          IFS=. read -r a b c d <<< "$ip"
+          n=$(( (a << 24) | (b << 16) | (c << 8) | d ))
+          mask=$(( plen == 0 ? 0 : (0xffffffff << (32 - plen)) & 0xffffffff ))
+          n=$(( n & mask ))
+          echo "$(( (n >> 24) & 255 )).$(( (n >> 16) & 255 )).$(( (n >> 8) & 255 )).$(( n & 255 ))/$plen"
+        }
+        ap_up() {
+          [ "$(nmcli -t -g GENERAL.STATE connection show "$conn" 2>/dev/null)" = activated ] \
+            && net=$(ap_net)
+        }
+        masq_ok() {
+          nft list chain ip "$tbl" nat_postrouting 2>/dev/null \
+            | grep -qF "ip saddr $net ip daddr != $net masquerade"
+        }
+        podman_ok() {
+          nft list chain ip "$tbl" filter_forward 2>/dev/null \
+            | grep -qF "iifname \"podman0\" oifname \"$iface\" accept"
+        }
+        fwd_ok() { [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]; }
+        all_ok() { masq_ok && podman_ok && fwd_ok; }
+
+        forensics() {
+          log 4 "forensics: tables: $(nft list tables 2>&1 | tr '\n' ' ')"
+          log 4 "forensics: NetworkManager pid=$(pgrep -x NetworkManager | tr '\n' ' ') dnsmasq pid=$(pgrep -f "nm-dnsmasq-$iface" | tr '\n' ' ') uptime=$(cut -d' ' -f1 /proc/uptime)s"
+          log 4 "forensics: active: $(nmcli -t -f NAME,DEVICE,STATE connection show --active 2>&1 | tr '\n' ' ')"
+        }
+
+        # The whole table as NM 1.52 writes it for ipv4.method=shared (+ our podman0
+        # accept ahead of the rejects). add+flush+refill in ONE nft transaction:
+        # atomic, idempotent, and no AP or Wi-Fi disruption.
+        nft_restore() {
+          nft -f - <<EOF
+        add table ip $tbl
+        flush table ip $tbl
+        add chain ip $tbl nat_postrouting { type nat hook postrouting priority srcnat; policy accept; }
+        add rule ip $tbl nat_postrouting ip saddr $net ip daddr != $net masquerade
+        add chain ip $tbl filter_forward { type filter hook forward priority filter; policy accept; }
+        add rule ip $tbl filter_forward iifname "podman0" oifname "$iface" accept
+        add rule ip $tbl filter_forward ip daddr $net oifname "$iface" ct state { established, related } accept
+        add rule ip $tbl filter_forward ip saddr $net iifname "$iface" accept
+        add rule ip $tbl filter_forward iifname "$iface" oifname "$iface" accept
+        add rule ip $tbl filter_forward iifname "$iface" reject
+        add rule ip $tbl filter_forward oifname "$iface" reject
+        EOF
+        }
+
+        net=""
+        if ap_up && ! all_ok; then
+          # Debounce: an AP (re)activation briefly deletes the table. Look again.
+          sleep 3
+          if ap_up && ! all_ok; then
+            now=$(date +%s)
+            put last_missing_ts "$now"
+            if ! masq_ok; then
+              bump missing_nat
+              log 3 "AP NAT MISSING: no '$net' masquerade in ip $tbl (AP $conn on $iface is up). DUTs have no internet. Restoring."
+              forensics
+              if nft_restore && masq_ok && podman_ok; then
+                bump restores_nat_nft; put last_restore_ts "$now"
+                log 3 "AP NAT RESTORED via nft (non-disruptive): ip $tbl rebuilt."
+              else
+                bump restore_failures
+                last_nmcli=$(get last_nmcli_ts)
+                if [ $(( now - last_nmcli )) -ge $nmcli_min_interval ]; then
+                  log 3 "AP NAT nft restore FAILED; falling back to 'nmcli connection up $conn' (drops all DUTs off the AP for a few seconds)."
+                  put last_nmcli_ts "$now"
+                  nmcli --wait 60 connection up "$conn" 2>&1 | while read -r l; do log 4 "nmcli: $l"; done
+                  sleep 2
+                  if ap_up && masq_ok; then
+                    bump restores_nat_nmcli; put last_restore_ts "$(date +%s)"
+                    log 3 "AP NAT RESTORED via nmcli connection up $conn."
+                  else
+                    bump restore_failures
+                    log 3 "AP NAT STILL MISSING after nmcli connection up $conn. Needs a human."
+                  fi
+                else
+                  log 3 "AP NAT STILL MISSING; nmcli fallback rate-limited (last $(( now - last_nmcli ))s ago < ''${nmcli_min_interval}s)."
+                fi
+              fi
+            fi
+            if masq_ok && ! podman_ok; then
+              log 4 "AP container-forward rule missing in ip $tbl filter_forward; re-inserting (podman0 -> $iface)."
+              if nft insert rule ip "$tbl" filter_forward iifname "podman0" oifname "$iface" accept && podman_ok; then
+                bump restores_podman_nft; put last_restore_ts "$now"
+              else
+                bump restore_failures
+                log 3 "AP container-forward rule re-insert FAILED."
+              fi
+            fi
+            if ! fwd_ok; then
+              log 3 "net.ipv4.ip_forward is 0 while the AP is up; setting it to 1."
+              if sysctl -qw net.ipv4.ip_forward=1; then
+                bump restores_ip_forward; put last_restore_ts "$now"
+              else
+                bump restore_failures
+              fi
+            fi
+          fi
+        fi
+
+        # Export the state AFTER any remediation.
+        up=0; nat=0; pod=0
+        if ap_up; then
+          up=1
+          masq_ok && nat=1
+          podman_ok && pod=1
+        fi
+        fwd=0; fwd_ok && fwd=1
+        mkdir -p "$promdir"
+        tmp=$(mktemp "$promdir/.hitl_ap_nat.XXXXXX")
+        cat > "$tmp" <<EOF
+        # HELP hitl_ap_up 1 if the provisioning-AP connection is activated and the AP iface has an IPv4 address.
+        # TYPE hitl_ap_up gauge
+        hitl_ap_up{iface="$iface"} $up
+        # HELP hitl_ap_nat_present 1 if the AP subnet masquerade rule is in the nm-shared table. DUTs have no internet when this is 0 and hitl_ap_up is 1.
+        # TYPE hitl_ap_nat_present gauge
+        hitl_ap_nat_present{iface="$iface"} $nat
+        # HELP hitl_ap_container_forward_present 1 if the podman0->AP accept rule (agents reaching DUTs) is present.
+        # TYPE hitl_ap_container_forward_present gauge
+        hitl_ap_container_forward_present{iface="$iface"} $pod
+        # HELP hitl_ap_ip_forward 1 if net.ipv4.ip_forward is enabled.
+        # TYPE hitl_ap_ip_forward gauge
+        hitl_ap_ip_forward $fwd
+        # HELP hitl_ap_nat_missing_total Times the watchdog found the AP masquerade missing while the AP was up.
+        # TYPE hitl_ap_nat_missing_total counter
+        hitl_ap_nat_missing_total{iface="$iface"} $(get missing_nat)
+        # HELP hitl_ap_nat_restores_total Successful restores, by what was restored and how.
+        # TYPE hitl_ap_nat_restores_total counter
+        hitl_ap_nat_restores_total{iface="$iface",component="nat_table",method="nft"} $(get restores_nat_nft)
+        hitl_ap_nat_restores_total{iface="$iface",component="nat_table",method="nmcli"} $(get restores_nat_nmcli)
+        hitl_ap_nat_restores_total{iface="$iface",component="container_forward",method="nft"} $(get restores_podman_nft)
+        hitl_ap_nat_restores_total{iface="$iface",component="ip_forward",method="sysctl"} $(get restores_ip_forward)
+        # HELP hitl_ap_nat_restore_failures_total Restore attempts that failed or did not verify.
+        # TYPE hitl_ap_nat_restore_failures_total counter
+        hitl_ap_nat_restore_failures_total{iface="$iface"} $(get restore_failures)
+        # HELP hitl_ap_nat_last_restore_timestamp_seconds Unix time of the last successful restore (0 = never).
+        # TYPE hitl_ap_nat_last_restore_timestamp_seconds gauge
+        hitl_ap_nat_last_restore_timestamp_seconds{iface="$iface"} $(get last_restore_ts)
+        # HELP hitl_ap_nat_watchdog_last_run_timestamp_seconds Unix time the watchdog last completed a check.
+        # TYPE hitl_ap_nat_watchdog_last_run_timestamp_seconds gauge
+        hitl_ap_nat_watchdog_last_run_timestamp_seconds $(date +%s)
+        EOF
+        chmod 0644 "$tmp"
+        mv -f "$tmp" "$promdir/hitl_ap_nat.prom"
+      '';
+    };
+  };
+  systemd.timers.hitl-ap-nat-watchdog = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = {
+      OnBootSec = "60s";
+      OnUnitActiveSec = "30s";
+      AccuracySec = "1s";
+    };
+  };
+
   # The radio is AP-only. autoconnect-priority=999 above means NM always brings
   # the AP up on wlan0 in preference to any (baked or seeded) STA profile — an AP
   # connection can always activate, so it wins the device over a lower-priority

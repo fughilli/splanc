@@ -1,0 +1,172 @@
+// The P4 + C6 link, both chips' real code over the simulated bus (link_sim.h).
+//
+// The scenario behind these: an OTA to PixieLamp2 failed with 30 s timeouts and
+// "bad_message" replies. A 4 KiB OTA chunk crosses the link as two fragments; with the
+// C6's send slots full of OSC and the P4 slow to read, the C6 sent the first fragment,
+// gave up on the second, and the P4 decoded the client's next request with that stale
+// fragment in front of it.
+#include <string.h>
+
+#include <random>
+#include <vector>
+
+#include "frontend_link.h"
+#include "link_sim.h"
+#include "rr_case.h"
+
+namespace {
+
+using Bytes = std::vector<uint8_t>;
+
+// A message of `len` bytes whose content says where it came from (so a splice shows).
+Bytes message(size_t len, uint8_t tag) {
+  Bytes b(len);
+  for (size_t i = 0; i < len; i++) b[i] = (uint8_t)(tag * 31 + i * 7);
+  return b;
+}
+
+// frontend_forward, as relay_main.cpp calls it; the reply checked against the stand-in
+// player's when it answers.
+int forward(uint16_t session, const Bytes &m, int timeout_ms) {
+  uint8_t out[64];
+  const int n = frontend_forward(session, m.data(), m.size(), out, sizeof out, timeout_ms);
+  if (n > 0) {
+    const Bytes want = linksim::reply_for(m.size());
+    if ((size_t)n != want.size() || memcmp(out, want.data(), want.size()) != 0) {
+      const unsigned got = n >= 6 ? (unsigned)(out[2] | out[3] << 8 | out[4] << 16 | (unsigned)out[5] << 24) : 0;
+      printf("SPLICED: sent %zu B, the P4 answered for a %u B message\n", m.size(), got);
+      RR_CHECK(!"the reply is not this message's");
+    }
+  }
+  return n;
+}
+
+void osc(int count) {
+  for (int i = 0; i < count; i++) {
+    const Bytes d = message(64, (uint8_t)(200 + i));
+    frontend_link_osc(d.data(), d.size());
+  }
+}
+
+// The size of an OTA chunk message: 4096 B of image plus its protobuf envelope.
+constexpr size_t kOtaChunkMsg = 4096 + 12;
+
+}  // namespace
+
+RR_CASE(boots) {
+  RR_CHECK(linksim::boot());
+  linksim::run_ms(1000);
+  RR_CHECK(frontend_p4_up());
+}
+
+RR_CASE(small_message_round_trip) {
+  RR_CHECK(linksim::boot());
+  const Bytes m = message(100, 1);
+  RR_CHECK(forward(1, m, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == m);
+}
+
+RR_CASE(ota_chunk_crosses_as_two_fragments) {
+  RR_CHECK(linksim::boot());
+  const Bytes m = message(kOtaChunkMsg, 2);
+  RR_CHECK(forward(1, m, 10000) > 0);
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == m);
+}
+
+// The failure itself: three of the C6's four send slots hold OSC the P4 hasn't read, the
+// P4 stalls for 300 ms, and an OTA chunk is forwarded, then a small request. Both must
+// reach the P4 exactly as sent (the old front end sent the chunk's first fragment into
+// the last slot, gave up on the second after 50 ms, and the next request arrived spliced
+// onto the stale fragment).
+RR_CASE(full_send_queue_and_stalled_p4_never_splice) {
+  RR_CHECK(linksim::boot());
+  linksim::p4_stall_ms(300);
+  osc(3);
+  RR_CHECK(linksim::c6_slots_busy() == 3);
+  const Bytes chunk = message(kOtaChunkMsg, 3);
+  const Bytes next = message(40, 4);
+  const int n_chunk = forward(1, chunk, 10000);
+  linksim::run_ms(400);  // the stall is over: the P4 reads whatever the C6 left it
+  const int n_next = forward(1, next, 1000);
+  // Nothing the P4 received may be anything but one of the two, whole.
+  for (const linksim::Delivered &d : linksim::delivered()) {
+    if (d.bytes != chunk && d.bytes != next) {
+      printf("SPLICED: the P4 received %zu B (sent %zu and %zu)\n", d.bytes.size(), chunk.size(), next.size());
+      RR_CHECK(!"a message arrived spliced");
+    }
+  }
+  RR_CHECK(n_chunk > 0 && n_next > 0);
+  RR_CHECK(linksim::delivered().size() == 2);
+  RR_CHECK(linksim::delivered()[0].bytes == chunk);
+  RR_CHECK(linksim::delivered()[1].bytes == next);
+  RR_CHECK(linksim::osc_received().size() == 3);
+}
+
+// A P4 that stays away past the forward's deadline: the message is refused whole (-2, the
+// relay drops the session and the client retries), and nothing of it reaches the P4.
+RR_CASE(stall_past_deadline_sends_nothing) {
+  RR_CHECK(linksim::boot());
+  linksim::p4_stall_ms(2000);
+  osc(3);
+  RR_CHECK(forward(1, message(kOtaChunkMsg, 5), 1000) == -2);
+  linksim::run_ms(1500);  // the stall ends; the P4 drains the OSC
+  const Bytes next = message(40, 6);
+  RR_CHECK(forward(1, next, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == next);
+}
+
+// The P4's own guard, for a partial message an older front end (or a lost frame) leaves
+// behind: a fragment from another session starts over, and the drop is counted.
+RR_CASE(p4_drops_partial_message_on_session_change) {
+  RR_CHECK(linksim::boot());
+  const Bytes stale = message(100, 7), fresh = message(50, 8);
+  lk_header h = {};
+  h.ver = LK_VERSION;
+  h.type = LK_PLAYER;
+  h.flags = LK_MORE;
+  h.session = 1;
+  h.len = (uint16_t)stale.size();
+  linksim::inject_to_p4(h, stale.data());
+  h.flags = 0;
+  h.session = 2;
+  h.len = (uint16_t)fresh.size();
+  linksim::inject_to_p4(h, fresh.data());
+  linksim::run_ms(20);
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == fresh);
+  RR_CHECK(linksim::p4_stats().find("torn=1") != std::string::npos);
+}
+
+// A soak: OTA-sized and small messages with OSC bursts and P4 stalls between them, on a
+// fixed seed. A forward ends one of four ways (frontend_link.h): the P4's reply (n > 0),
+// no reply in time (0: sent, answered too late), the P4 counted down (-1: not sent), or
+// refused whole (-2: not sent). Whatever the mix, the P4 receives every sent message
+// whole and in order, nothing else, and a reply always belongs to its own message.
+RR_CASE(osc_and_stalls_soak) {
+  RR_CHECK(linksim::boot());
+  std::mt19937 rng(746);
+  std::vector<Bytes> sent;
+  int outcomes[4] = {};  // replied, late, down, refused
+  for (int i = 0; i < 300; i++) {
+    if (rng() % 3 == 0) linksim::p4_stall_ms((int)(rng() % 400));
+    osc((int)(rng() % 5));
+    const Bytes m = message(rng() % 2 ? kOtaChunkMsg : 1 + rng() % 200, (uint8_t)i);
+    const int n = forward((uint16_t)(1 + rng() % 2), m, rng() % 4 == 0 ? 200 : 2000);
+    RR_CHECK(n > 0 || n == 0 || n == -1 || n == -2);
+    if (n >= 0) sent.push_back(m);
+    outcomes[n > 0 ? 0 : n == 0 ? 1 : n == -1 ? 2 : 3]++;
+    linksim::run_ms((int)(rng() % 30));
+  }
+  linksim::run_ms(1000);
+  printf("soak: %d replied, %d late, %d P4 down, %d refused; %zu delivered\n", outcomes[0], outcomes[1],
+         outcomes[2], outcomes[3], linksim::delivered().size());
+  RR_CHECK(linksim::delivered().size() == sent.size());
+  for (size_t i = 0; i < sent.size(); i++) RR_CHECK(linksim::delivered()[i].bytes == sent[i]);
+  RR_CHECK(outcomes[0] > 0 && outcomes[3] > 0);  // the soak did reach the refusal path
+  RR_CHECK(linksim::p4_stats().find("torn=0") != std::string::npos);
+}
+
+int main(int argc, char **argv) { return rr::RunCases(argc, argv, "link_sim"); }

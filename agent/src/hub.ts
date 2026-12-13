@@ -39,7 +39,59 @@ export interface PlayerResult<T> {
   ok: boolean;
   result?: T;
   error?: string;
+  /** The player didn't finish within its own deadline (Hub.each `deadlineMs`); the
+   * others were not held up by it. */
+  missed?: true;
+  /** It refused the connection: another client is using it right now (not lost). */
+  busy?: true;
 }
+
+/** Per-call options for {@link Hub.each}. */
+export interface EachOptions {
+  /** Each player's own deadline (ms) for its session plus `fn`: a player that misses it
+   * is reported `missed` and the call returns without waiting for it. Unset: no
+   * deadline (deploys and other long operations). */
+  deadlineMs?: number;
+}
+
+/**
+ * A player refused the connection (ECONNREFUSED on :443). On a Splanc player that means
+ * one thing: its Wi-Fi session is busy with another client that used it in the last 15 s
+ * (firmware session_takeover.h; a C6 serves one client, a P4 two). It is not lost, so
+ * nothing marks it unreachable, sweeps the LAN or hunts for it (Dec 5 show postmortem,
+ * fix 1): the hub retries the same address for a few seconds, and then says it is busy.
+ */
+export class PlayerBusyError extends ToolError {
+  constructor(name: string, host: string, waitedMs: number) {
+    super(
+      `${name} is busy with another client: it refused the connection at ${host} because its Wi-Fi ` +
+        `session is in use (a phone, a bridge app or another agent used it within the last 15 s). ` +
+        `Retried for ${Math.round(waitedMs / 100) / 10} s. It is still there; try again once that client is ` +
+        `done, or close it.`,
+    );
+    this.name = "PlayerBusyError";
+  }
+}
+
+/** One dial attempt was refused (dial() retries, then throws PlayerBusyError). */
+class RefusedError extends Error {}
+
+/** Did a connection fail because the peer refused it (TCP RST to the SYN)? */
+export const isRefused = (why: string): boolean => /ECONNREFUSED|connection refused/i.test(why);
+
+/** Per-player deadline for the quick control tools (set_uniforms, set_brightness,
+ * set_effect): a slow or lost player is reported as missed instead of holding up the
+ * others. Covers a fresh TLS handshake (3 s at worst on a C6), the busy retries (~5 s)
+ * and an mDNS look-up. */
+export const CONTROL_DEADLINE_MS = 12_000;
+/** Per-player deadline for opening sessions (and aligning clocks) before a scheduled
+ * change: a player that misses it applies on arrival rather than delaying the rest. */
+export const SCHEDULE_OPEN_MS = 4_000;
+
+/** Back-off between connection attempts to a busy (refusing) player, ~5 s in all: a
+ * holder that stops sending hands its session over 15 s after its last message, so a
+ * client that just finished frees it soon; one that is still active keeps it. */
+export const BUSY_RETRY_MS = [250, 500, 750, 1000, 1250, 1500];
 
 export interface HubOptions {
   hosts?: string[];
@@ -69,6 +121,9 @@ export interface HubOptions {
   idleReleaseMs?: number;
   /** Drift discipline tuning (timesync.ts); `false` turns it off. */
   drift?: Partial<DriftOptions> | false;
+  /** Delays between connection attempts to a player that refuses (busy with another
+   * client); default {@link BUSY_RETRY_MS}. [] = no retry. */
+  busyRetryMs?: number[];
 }
 
 /**
@@ -125,6 +180,8 @@ export class Hub {
   private idleTimer: ReturnType<typeof setInterval> | null = null;
   /** Sessions whose client events this hub already wrapped (watchSession is re-run on resume). */
   private readonly watched = new WeakSet<DeviceSession>();
+  /** Each session's last socket error (its own dial, its client's reconnects, a resume). */
+  private readonly sockErrors = new WeakMap<DeviceSession, { msg: string; at: number }>();
 
   constructor(private readonly opts: HubOptions) {
     this.config = opts.config ?? loadConfig();
@@ -426,10 +483,25 @@ export class Hub {
       // A socket we let go on purpose (idle release / taken over) is not a drop.
       if (grace || !cur || cur.dead || s.released) return;
       const ms = this.opts.reconnectGraceMs ?? 10_000;
+      const downAt = performance.now();
       grace = setTimeout(() => {
         grace = null;
         const now = this.liveness.get(s);
-        if (now && !s.released && !s.client.isConnected) now.kill(`the connection closed and didn't come back within ${ms / 1000} s`);
+        if (!now || s.released || s.client.isConnected) return;
+        // Its reconnects were refused: the player is there, and another client is using it
+        // (it handed our session over and the close frame was lost, or we were cut off and
+        // someone else got in). Busy, not lost: let it go until the next call, like a
+        // takeover. No search, and no reconnect loop fighting the other client.
+        const err = this.sockErrors.get(s);
+        if (err && err.at >= downAt && isRefused(err.msg)) {
+          s.client.close();
+          this.releaseSession(s, "taken_over");
+          const name = s.client.welcome?.deviceName || mac || host;
+          progress(`${name}: busy with another client (it refused our reconnects); reconnecting on the next call`);
+          this.log(`${name}: busy with another client (reconnects refused); released until the next call`);
+          return;
+        }
+        now.kill(`the connection closed and didn't come back within ${ms / 1000} s`);
       }, ms);
       grace.unref?.();
     };
@@ -485,21 +557,34 @@ export class Hub {
     s.release(why);
   }
 
-  /** Reopen a released session for a call. A player now busy with another client is
-   * reported as such (and stays released: nothing retries in the background). */
+  /** Reopen a released session for a call. A failure is reported as what it is (the
+   * connection error), and the session stays released: nothing retries in the background. */
   private async resume(s: DeviceSession, p: PlayerRecord): Promise<DeviceSession> {
     const host = this.sessionHost.get(s) ?? p.host;
     const was = s.released;
-    try {
-      await s.resume();
-    } catch (e) {
-      s.client.close(); // no background retries: they would fight the client using it
-      s.release(was ?? "idle");
-      throw new ToolError(
-        `can't reopen ${p.name}'s Wi-Fi session at ${host}: ${(e as Error).message}. It serves one ` +
-          `Wi-Fi client at a time and hands over an idle one, so another client (the phone app?) is ` +
-          `actively using it; try again when it is idle, or ask the user to close it.`,
-      );
+    const backoff = this.opts.busyRetryMs ?? BUSY_RETRY_MS;
+    const t0 = performance.now();
+    for (let attempt = 0; ; attempt++) {
+      const tried = performance.now();
+      try {
+        await s.resume();
+        break;
+      } catch (e) {
+        s.client.close(); // no background retries: they would fight a client using it
+        s.release(was ?? "idle");
+        const err = this.sockErrors.get(s);
+        const why = err && err.at >= tried ? err.msg : (e as Error).message;
+        if (isRefused(why)) {
+          // Busy with another client: retry the same address, never look elsewhere.
+          if (attempt < backoff.length) {
+            await sleep(backoff[attempt]!);
+            continue;
+          }
+          this.registry.noteBusy(p.id);
+          throw new PlayerBusyError(p.name, host, performance.now() - t0);
+        }
+        throw new ToolError(resumeFailure(p.name, host, why, was));
+      }
     }
     const live = new Liveness((t) => s.client.ping(t), (why) => this.lost(s, why), this.opts.liveness);
     this.watchSession(s, host, live);
@@ -572,24 +657,54 @@ export class Hub {
     pin?: string,
     opts: { url?: string; features?: string[]; id?: string } = {},
   ): Promise<{ s: DeviceSession; w: WelcomeOf; fp?: string }> {
+    // A refusal means busy (PlayerBusyError): retry the same address for a few seconds.
+    const backoff = this.opts.busyRetryMs ?? BUSY_RETRY_MS;
+    const t0 = performance.now();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.dialOnce(host, name, pin, opts);
+      } catch (e) {
+        if (!(e instanceof RefusedError)) throw e;
+        // Only a known player's refusal means busy; a host that never was one just has
+        // nothing serving :443.
+        if (!isMacId(opts.id ?? "")) throw new ToolError(e.message);
+        if (attempt >= backoff.length) throw new PlayerBusyError(name, host, performance.now() - t0);
+        progress(`${name}: busy with another client (connection refused); retrying…`);
+        await sleep(backoff[attempt]!);
+      }
+    }
+  }
+
+  private async dialOnce(
+    host: string,
+    name: string,
+    pin?: string,
+    opts: { url?: string; features?: string[]; id?: string } = {},
+  ): Promise<{ s: DeviceSession; w: WelcomeOf; fp?: string }> {
     const t0 = performance.now();
     const usePin = this.opts.pin ?? pin;
     progress(`connecting ${name === host ? host : `${name} (${host})`}…`);
     let fp: string | undefined;
     let sockErr: string | undefined;
     let live: Liveness | undefined;
+    const lastErr = { msg: "", at: -Infinity };
     const connectTimeoutMs = this.opts.connectTimeoutMs ?? 8000; // a C6 handshake is ~1 s, 3 s at worst
     const s = new DeviceSession({
       url: opts.url ?? `wss://${host}/ws`,
       socketFactory: nodeSocketFactory(usePin ? { pinSha256: usePin } : {}, {
         onPeer: (x) => (fp = x),
-        onError: (e) => (sockErr ??= e.message),
+        onError: (e) => {
+          sockErr ??= e.message;
+          lastErr.msg = e.message;
+          lastErr.at = performance.now();
+        },
         onRx: () => live?.rx(),
       }),
       features: opts.features ?? [],
       ...(this.opts.streamHz ? { streamHz: this.opts.streamHz } : {}),
       connectTimeoutMs,
     });
+    this.sockErrors.set(s, lastErr);
     try {
       const w = await s.connect();
       progress(`${w.deviceName || name}: connected ${ms(t0)}${w.fwVersion ? ` (firmware ${w.fwVersion})` : ""}`);
@@ -606,6 +721,10 @@ export class Hub {
         why = `no TLS/WebSocket handshake within ${connectTimeoutMs / 1000} s`;
       } else if (why === "connection failed") {
         why = "the connection closed during the TLS/WebSocket handshake";
+      }
+      if (isRefused(why)) {
+        progress(`${name}: refused after ${ms(t0)}`);
+        throw new RefusedError(`can't reach ${name} at ${host}: ${why}`);
       }
       const hint = /EHOSTUNREACH|ETIMEDOUT|ENETUNREACH|handshake within/.test(why) ? neighbourHint(host) : "";
       if (hint) why = `${why}; ${hint}`;
@@ -671,13 +790,25 @@ export class Hub {
       } catch (e) {
         if (p.trust && !trusted(p.trust) && p.trust.kind !== "unverified") throw e; // refused: don't hunt for it
         if (!isMacId(p.id)) throw e;
-        // A known player that stopped answering may just have a new lease (firmware
-        // with a random Wi-Fi MAC per boot gets a new IP every reboot): find it by
-        // id — its mDNS advert (TXT id), else a LAN sweep for its manifest. One
-        // retry there.
-        this.registry.markUnreachable(p.id, (e as Error).message);
-        const moved = await this.registry.relocate(p.id, { mdns: this.opts.mdns !== false });
+        // Busy with another client (it refused): it is right there. Never sweep, hunt or
+        // mark it unreachable. Only mDNS (which connects to no player) may say it moved and
+        // its old address now belongs to something else that refuses :443.
+        // Otherwise: a known player that stopped answering may just have a new lease
+        // (firmware with a random Wi-Fi MAC per boot gets a new IP every reboot): find it
+        // by id — its mDNS advert (TXT id), else a LAN sweep for its manifest. One retry
+        // there.
+        const busy = e instanceof PlayerBusyError;
+        if (!busy) this.registry.markUnreachable(p.id, (e as Error).message);
+        const moved = busy
+          ? this.opts.mdns !== false
+            ? await this.registry.relocate(p.id, { mdns: true, sweep: false, keepReach: true })
+            : undefined
+          : await this.registry.relocate(p.id, { mdns: this.opts.mdns !== false });
         if (!moved) {
+          if (busy) {
+            this.registry.noteBusy(p.id);
+            throw e;
+          }
           this.kickHunt(true);
           throw new ToolError(
             `${(e as Error).message}. Not found anywhere else either (mDNS + a sweep of the local /24s): is ` +
@@ -819,35 +950,64 @@ export class Hub {
     this.dialed.clear();
   }
 
-  /** Run `fn` on every selected player in parallel; one result per player. */
-  async each<T>(sel: Selector, fn: (s: DeviceSession, p: PlayerRecord) => Promise<T>): Promise<PlayerResult<T>[]> {
+  /** Run `fn` on every selected player in parallel; one result per player. With
+   * `deadlineMs`, each player has its own deadline: one that misses it is reported
+   * `missed` (its operation may still finish on the player) and never holds up the others
+   * (Dec 5 show postmortem, fix 4). */
+  async each<T>(sel: Selector, fn: (s: DeviceSession, p: PlayerRecord) => Promise<T>, opts: EachOptions = {}): Promise<PlayerResult<T>[]> {
     const targets = await this.select(sel);
+    const run = (p: PlayerRecord) => this.eachOne(p, fn);
+    const deadline = opts.deadlineMs;
+    if (deadline === undefined || !(deadline > 0)) return Promise.all(targets.map(run));
     return Promise.all(
       targets.map(async (p) => {
-        let s: DeviceSession | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const missed = new Promise<PlayerResult<T>>((resolve) => {
+          timer = setTimeout(
+            () =>
+              resolve({
+                player: { id: p.id, name: p.name },
+                ok: false,
+                missed: true,
+                error:
+                  `${p.name} didn't finish within its ${Math.round(deadline / 100) / 10} s deadline (the other ` +
+                  `players were not held up); it may still apply when it gets there`,
+              }),
+            deadline,
+          );
+        });
         try {
-          s = await this.session(p);
-          const cur = this.registry.get(p.id) ?? [...this.registry.list()].find((r) => this.sessions.get(r.id) === s) ?? p;
-          const live = this.liveness.get(s);
-          this.markUsed(cur.id);
-          const off = s.hold("a tool call"); // never released mid-call (#444)
-          try {
-            const result = live ? await live.watch(fn(s, cur)) : await fn(s, cur);
-            return { player: { id: cur.id, name: cur.name }, ok: true, result };
-          } finally {
-            off();
-          }
-        } catch (e) {
-          const cur = this.registry.get(p.id) ?? p;
-          const error =
-            s && this.deaths.has(s)
-              ? `${cur.name} stopped answering during the call: ${this.deaths.get(s)}. It is marked unreachable and ` +
-                `the bridge is looking for it (mDNS + LAN sweep); list_players shows where it is once found, then retry.`
-              : (e as Error).message;
-          return { player: { id: p.id, name: p.name }, ok: false, error };
+          return await Promise.race([run(p), missed]);
+        } finally {
+          clearTimeout(timer);
         }
       }),
     );
+  }
+
+  private async eachOne<T>(p: PlayerRecord, fn: (s: DeviceSession, p: PlayerRecord) => Promise<T>): Promise<PlayerResult<T>> {
+    let s: DeviceSession | undefined;
+    try {
+      s = await this.session(p);
+      const cur = this.registry.get(p.id) ?? [...this.registry.list()].find((r) => this.sessions.get(r.id) === s) ?? p;
+      const live = this.liveness.get(s);
+      this.markUsed(cur.id);
+      const off = s.hold("a tool call"); // never released mid-call (#444)
+      try {
+        const result = live ? await live.watch(fn(s, cur)) : await fn(s, cur);
+        return { player: { id: cur.id, name: cur.name }, ok: true, result };
+      } finally {
+        off();
+      }
+    } catch (e) {
+      const cur = this.registry.get(p.id) ?? p;
+      const error =
+        s && this.deaths.has(s)
+          ? `${cur.name} stopped answering during the call: ${this.deaths.get(s)}. It is marked unreachable and ` +
+            `the bridge is looking for it (mDNS + LAN sweep); list_players shows where it is once found, then retry.`
+          : (e as Error).message;
+      return { player: { id: p.id, name: p.name }, ok: false, error, ...(e instanceof PlayerBusyError ? { busy: true as const } : {}) };
+    }
   }
 
   // -- rooms -----------------------------------------------------------------------
@@ -925,7 +1085,7 @@ export class Hub {
    * SetTimeBase on the players that support it. Reports the skew bound and who
    * couldn't take it.
    */
-  async alignTime(sel: Selector, hubEpochMs = performance.now()): Promise<Record<string, unknown>> {
+  async alignTime(sel: Selector, hubEpochMs = performance.now(), opts: EachOptions = {}): Promise<Record<string, unknown>> {
     const syncs = new Map<string, ClockSync>();
     const per = await this.each(sel, async (s, p) => {
       // A disciplined player's drift model beats a one-shot sync (it tracks the rate).
@@ -934,12 +1094,12 @@ export class Hub {
         (s.clock && performance.now() - s.clock.at < RESYNC_MS ? s.clock : await s.syncClock());
       syncs.set(p.id, c);
       return c;
-    });
+    }, opts);
     const epochs = deviceEpochs(hubEpochMs, syncs);
     const applied = await this.each(sel, async (s, p) => {
       const e = epochs.get(p.id);
       return e === undefined ? false : s.setTimeBase(e);
-    });
+    }, opts);
     for (const r of applied) {
       const id = r.player.id;
       if (r.ok && r.result === true) {
@@ -972,6 +1132,22 @@ export class Hub {
 const elsewhere = (name: string | undefined, id: string) => (name ? `${name} (${id})` : id);
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** The error for a released session that wouldn't reopen. It names the connection error
+ * and nothing it can't know: a failed connect says the player didn't answer, not that
+ * another client holds it (a host player serves any number of clients, and a device hands
+ * an idle session over rather than refusing). Another client is mentioned only when the
+ * player did hand this session to one (`was` is "taken_over"). */
+export function resumeFailure(name: string, host: string, error: string, was: "idle" | "taken_over" | null): string {
+  const base = `can't reopen ${name}'s session at ${host}: ${error}.`;
+  if (was === "taken_over") {
+    return (
+      `${base} The player last handed this session to another client (the phone app, usually), ` +
+      `which may still be connected; retry, and if it keeps failing check the player is reachable.`
+    );
+  }
+  return `${base} The player didn't answer at that address; retry, and if it keeps failing check it is reachable (list_players, refresh_players).`;
+}
 
 function uniquePrefix(all: PlayerRecord[], key: string): PlayerRecord | undefined {
   const k = key.toLowerCase();

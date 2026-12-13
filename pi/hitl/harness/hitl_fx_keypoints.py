@@ -215,9 +215,9 @@ def run(args: argparse.Namespace) -> int:
             PatientReservation(server=args.server, owner=args.owner, device=args.unit)
         )
         ssid, pw = r.wifi()
-        r.scp_to([bundle], "/tmp/")
+        r.scp_to([bundle])
         fp = r.ssh_serialized(
-            f"hitl-flash /tmp/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 10",
+            f"hitl-flash {r.tmp}/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 10",
             capture=True,
             timeout=180,
         )

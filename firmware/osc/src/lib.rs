@@ -431,7 +431,10 @@ fn find_key(obj: &[u8], key: &[u8]) -> Option<usize> {
 
 /// Uniform slots an address may reach (fx_vm::MAX_UNIFORM_SLOTS): a write that
 /// would start past it is dropped.
+#[cfg(not(fx_wide))]
 pub const MAX_SLOTS: usize = 128;
+#[cfg(fx_wide)]
+pub const MAX_SLOTS: usize = 512;
 
 /// How addresses are resolved to slots.
 pub struct Config<'a> {
@@ -662,6 +665,9 @@ impl<const N: usize> Default for Mailbox<N> {
 }
 
 impl<const N: usize> Mailbox<N> {
+    /// Entries (4 values each; a mat4 takes 4).
+    pub const CAPACITY: usize = N;
+
     pub const fn new() -> Self {
         Mailbox { entries: [EMPTY_ENTRY; N], coalesced: 0, dropped: 0 }
     }

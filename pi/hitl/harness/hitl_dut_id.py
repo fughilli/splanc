@@ -41,8 +41,8 @@ def list_duts(server: str):
 
 
 def flash_blink(res: Reservation, bundle: str) -> None:
-    remote = "/tmp/" + os.path.basename(bundle)
-    res.scp_to([bundle], "/tmp/")
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
+    res.scp_to([bundle])
     proc = res.ssh(
         ["hitl-flash", remote, "--monitor", "--monitor-seconds", "4"],
         capture=True,

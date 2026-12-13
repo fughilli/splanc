@@ -7,7 +7,7 @@
 Fetches the "HITL tests" workflow's runs (every event) for the window, downloads each
 finished hitl_tests job log (the signed log URL is fetched WITHOUT the token), splits
 it into per-target attempts, classifies every failing attempt with the lane's own
-verdict_core.classify_attempt (infra vs test), and prints a markdown table plus the
+verdict_core.classify_attempt (rig availability vs test), and prints a markdown table plus the
 tests that meet the quarantine thresholds in README.md "Flake budget". Stdlib only.
 """
 
@@ -27,7 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import verdict_core as vc  # noqa: E402
 
 WORKFLOW = "hitl.yaml"
-# Thresholds (README.md "Flake budget"); all counted over non-infra attempts only.
+# Thresholds (README.md "Flake budget"); all counted over the test's own attempts,
+# not rig-availability failures (those fail the job; they are the bench's, not the test's).
 MIN_ATTEMPTS = 20
 MIN_FLAKY_RUNS = 3
 MAX_ATTEMPT_FAIL_RATE = 0.20
@@ -108,7 +109,7 @@ def tally(records):
             "runs": 0,
             "attempts": 0,
             "fail": 0,
-            "infra": 0,
+            "rig_down": 0,
             "flaky_runs": 0,
             "red_runs": 0,
             "main_red_runs": 0,
@@ -118,15 +119,15 @@ def tally(records):
     for event, target, r in records:
         s = stats[target]
         kinds = [vc.classify_attempt(b) for b in r["blocks"]]
-        ninfra = sum(k == "infra" for k, _ in kinds)
-        nreal = len(kinds) - ninfra
+        nrig = sum(k == "rig" for k, _ in kinds)
+        nreal = len(kinds) - nrig
         s["runs"] += 1
-        s["attempts"] += r["attempts"] - ninfra
-        s["infra"] += ninfra
+        s["attempts"] += r["attempts"] - nrig
+        s["rig_down"] += nrig
         s["fail"] += nreal
         for k, why in kinds:
-            if k == "infra":
-                s["signatures"]["infra:" + why] += 1
+            if k == "rig":
+                s["signatures"]["rig:" + why] += 1
         if r["status"] in ("PASSED", "FLAKY"):
             s["flaky_runs"] += bool(nreal)
         elif nreal:
@@ -145,14 +146,14 @@ def tally(records):
 
 def table(stats) -> str:
     rows = [
-        "| test | runs | non-infra attempt failures | rate | flaky runs | red runs (main) "
-        "| infra attempts | candidate |",
+        "| test | runs | own attempt failures | rate | flaky runs | red runs (main) "
+        "| rig-down attempts | candidate |",
         "|---|---|---|---|---|---|---|---|",
     ]
     for t, s in sorted(stats.items(), key=lambda kv: -kv[1]["fail_rate"]):
         rows.append(
             f"| `{t}` | {s['runs']} | {s['fail']}/{s['attempts']} | {s['fail_rate']:.1%} | "
-            f"{s['flaky_runs']} | {s['red_runs']} ({s['main_red_runs']}) | {s['infra']} | "
+            f"{s['flaky_runs']} | {s['red_runs']} ({s['main_red_runs']}) | {s['rig_down']} | "
             f"{'**yes**' if s['candidate'] else ''} |"
         )
     return "\n".join(rows) + "\n"

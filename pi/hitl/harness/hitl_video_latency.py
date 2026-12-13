@@ -109,7 +109,7 @@ def run_probe(
     args,
 ) -> str:
     cmd = (
-        f"python3 /tmp/wss_video_latency.py --host {host} --port {port} "
+        f"python3 {res.tmp}/wss_video_latency.py --host {host} --port {port} "
         f"--tex-index {args.tex_index} --width {args.width} --height {args.height} "
         f"--fps {fps:g} --seconds {seconds:g} --mode {mode} --calib {args.calib} "
         f"--noise-pps {noise:g} --present-delay-ms {delay:g}"
@@ -145,7 +145,7 @@ def judge(text: str, fps: float, args) -> tuple[str, str]:
 
 def run_on_hardware(args) -> int:
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut
+    from provision import check_flash, dut_target, provision_dut
 
     plan = parse_plan(args.plan, args.noise_pps)
     probe = _probe_path()
@@ -173,19 +173,20 @@ def run_on_hardware(args) -> int:
             prefix = f"b{b}_" if len(bundles) > 1 else ""
             if bundle:
                 _log(f"[flash] {prefix}{os.path.basename(bundle)} -> {res.host}")
-                remote = f"/tmp/vl{b}_{os.path.basename(bundle)}"
-                res.scp_to([bundle], remote)
-                res.ssh(
-                    f"hitl-flash {remote} --erase-fs "
-                    f"--monitor --monitor-seconds {args.monitor_seconds:g}",
-                    capture=True,
-                    timeout=args.monitor_seconds + 120,
+                remote = res.put(bundle, f"vl{b}_{os.path.basename(bundle)}")
+                check_flash(
+                    res.ssh(
+                        f"hitl-flash {remote} --erase-fs "
+                        f"--monitor --monitor-seconds {args.monitor_seconds:g}",
+                        capture=True,
+                        timeout=args.monitor_seconds + 120,
+                    )
                 )
             redirect = provision_dut(res, ssid, password, args.improv_timeout, args.improv_attempts)
             host, port = dut_target(redirect, "wss")
             with res.forward(host, port) as local_port:
                 asyncio.run(_setup_effect(f"wss://localhost:{local_port}/ws", args, fxb))
-            res.scp_to([probe], "/tmp/")
+            res.scp_to([probe])
             if args.rig_diag and b == 0:
                 # Can this container see the AP's view of the DUT (tx/rx bitrate)?
                 diag = res.ssh(
@@ -223,7 +224,7 @@ def run_on_hardware(args) -> int:
                     f.write(text)
             except OSError:
                 pass
-    if any(v == "FAIL" for v in verdicts):
+    if not verdicts or any(v != "PASS" for v in verdicts):
         return 1
     return 0
 

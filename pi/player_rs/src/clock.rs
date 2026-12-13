@@ -113,6 +113,17 @@ pub fn time_base_frame(prev_since_ms: Option<i64>, since_ms: i64, wall_dt_ms: i6
     (time, dt_ticks as f64 / 65536.0)
 }
 
+/// The shared time base's elapsed `since_ms` as whole Q16.16 ticks, wrapping at
+/// 2^32 (0 before the epoch): the tick count whose differences are
+/// [`time_base_frame`]'s dt. Same as the C6's (ffi.rs `time_base_ticks`), so a
+/// `phase_sync()` phase seeds alike on both (D-684).
+pub fn time_base_ticks(since_ms: i64) -> u32 {
+    if since_ms <= 0 {
+        return 0;
+    }
+    ((since_ms as i128) << 16).div_euclid(1000) as u32
+}
+
 /// Per-effect frame clock: turns successive [`FrameTime`]s into the
 /// (`time`, `dt`) pair update()/shade() see.
 #[derive(Clone, Debug, Default)]
@@ -124,6 +135,11 @@ pub struct EffectClock {
     prev_since_ms: Option<i64>,
     /// Effect time at the last frame, seconds.
     pub time: f64,
+    /// The effect clock in whole Q16.16 ticks at the last frame (fx_vm
+    /// `Frame::ticks`, D-684): on the time base [`time_base_ticks`] of
+    /// `now - epoch`, else the running sum of the local dt's ticks. Its change
+    /// from frame to frame is the frame's `dt_fix` while the clock runs on.
+    pub ticks: u32,
 }
 
 /// Largest dt a free-running frame takes (a stalled host doesn't fast-forward
@@ -143,12 +159,15 @@ impl EffectClock {
                 let (time, dt) = time_base_frame(self.prev_since_ms, s.since_ms, wall_ms);
                 self.prev_since_ms = Some(s.since_ms.max(0));
                 self.time = time;
+                self.ticks = time_base_ticks(s.since_ms);
                 (time, dt)
             }
             None => {
                 self.prev_since_ms = None;
                 let dt = wall_s.map_or(0.0, |w| w.min(MAX_LOCAL_DT_S));
                 self.time += dt;
+                // fx.rs hands the VM dt_fix = q16(dt as f32): the same ticks.
+                self.ticks = self.ticks.wrapping_add(((dt as f32) * 65536.0) as i32 as u32);
                 (self.time, dt)
             }
         }
@@ -168,6 +187,33 @@ mod tests {
     use super::*;
 
     const TICK: f64 = 1.0 / 65536.0;
+
+    #[test]
+    fn the_clock_ticks_continue_by_dt_and_follow_the_shared_time() {
+        // D-684: on the base ticks = the shared elapsed ticks; frame to frame
+        // they move by exactly dt's ticks (what phase_sync() checks), and off it
+        // they sum the local dts.
+        let mut c = EffectClock::default();
+        let mut prev = None;
+        for k in 0..200i64 {
+            let now_us = 3_600_000_000 + k * 33_333;
+            let (_, dt) = c.advance(FrameTime::sample(now_us, Some(0), 0));
+            assert_eq!(c.ticks, time_base_ticks(now_us / 1000));
+            if let Some(p) = prev {
+                assert_eq!(c.ticks.wrapping_sub(p), (dt * 65536.0) as u32, "frame {k}");
+            }
+            prev = Some(c.ticks);
+        }
+        assert_eq!(time_base_ticks(-1), 0);
+        assert_eq!(time_base_ticks(86_400_000), (86_400u64 * 65_536) as u32);
+        let mut l = EffectClock::default();
+        let mut sum = 0u32;
+        for k in 0..50i64 {
+            let (_, dt) = l.advance(FrameTime::sample(k * 20_000, None, 0));
+            sum = sum.wrapping_add(((dt as f32) * 65536.0) as i32 as u32);
+            assert_eq!(l.ticks, sum);
+        }
+    }
 
     #[test]
     fn free_running_without_a_time_base() {

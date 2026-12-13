@@ -146,6 +146,59 @@ def test_full_fleet_queues_where_the_wait_per_unit_is_shortest(monkeypatch):
     assert Reservation(sku="esp32c6")._pick_server() == "http://hitl-rig-2:8087"
 
 
+def _flaky_pool(monkeypatch, statuses, drops):
+    """Like _fake_pool, but `drops[host]` /status reads time out first (#770's CI run:
+    the only rig with a led-mapper-pi unit didn't answer the runner's first survey)."""
+    _fake_pool(monkeypatch, statuses)
+    inner = hitl_client._get
+    left = dict(drops)
+
+    def get(url, timeout=10.0):
+        for h in left:
+            if url == f"http://{h}:8087/status" and left[h] > 0:
+                left[h] -= 1
+                raise TimeoutError("timed out")
+        return inner(url, timeout)
+
+    sleeps = []
+    monkeypatch.setattr(hitl_client, "_get", get)
+    monkeypatch.setattr(hitl_client.time, "sleep", sleeps.append)
+    return sleeps
+
+
+def test_an_unanswered_status_is_surveyed_again_before_no_matching_unit(monkeypatch):
+    # Only rig-1 has a matching unit; its first /status times out.
+    sleeps = _flaky_pool(
+        monkeypatch,
+        {"hitl-rig-1": _status(4, 0), "hitl-rig-2": _status(0, 0)},
+        {"hitl-rig-1": 1},
+    )
+    assert Reservation(sku="esp32c6")._pick_server() == "http://hitl-rig-1:8087"
+    assert sleeps == [hitl_client.SURVEY_RETRY_S]
+
+
+def test_a_rig_that_stays_unreachable_still_fails_after_the_retries(monkeypatch):
+    sleeps = _flaky_pool(
+        monkeypatch,
+        {"hitl-rig-1": _status(4, 0), "hitl-rig-2": _status(0, 0)},
+        {"hitl-rig-1": 99},
+    )
+    r = Reservation(sku="esp32c6")
+    with pytest.raises(hitl_client.ReserveError, match="hitl-rig-1:8087: timed out"):
+        r._pick_server()
+    assert len(sleeps) == hitl_client.SURVEY_RETRIES
+
+
+def test_a_host_that_answered_with_a_match_is_picked_without_waiting(monkeypatch):
+    sleeps = _flaky_pool(
+        monkeypatch,
+        {"hitl-rig-1": _status(4, 0), "hitl-rig-2": _status(5, 0)},
+        {"hitl-rig-1": 99},
+    )
+    assert Reservation(sku="esp32c6")._pick_server() == "http://hitl-rig-2:8087"
+    assert sleeps == []
+
+
 # --- work stealing while queued -------------------------------------------------
 
 

@@ -30,13 +30,28 @@ import { defaultCostTable } from "../../web/src/store/costTableStore";
 import { warningKind } from "../../web/src/fx/preview";
 import type { Pose } from "./config";
 import { lintWarnings, renderPng, preview, type CompileOutcome } from "./fxhost";
-import { Hub, shape, type PlayerResult, type Selector } from "./hub";
+import { CONTROL_DEADLINE_MS, Hub, SCHEDULE_OPEN_MS, shape, type EachOptions, type PlayerResult, type Selector } from "./hub";
 import { localBugOptions, registerFileBug, type BugFilingOptions } from "./bugs";
 import { meshRelay, meshView, type BridgeMesh } from "./bridge/mesh";
 import { DEPLOY_LIBRARY_SHAPE, registerLibraryTools } from "./libraryLocal";
 import { progress, withCancel, withProgress, type ProgressSink } from "./progress";
 import { IDENTITY, bbox, normQuat, placeFixtures, summarizeRoom, yaw, type Quat, type Vec3 } from "./room";
-import { DeviceSession, ToolError, summarize, type Curve, type TextureSource } from "./session";
+import {
+  DeckRoomError,
+  DeviceSession,
+  meshUniformMessages,
+  ToolError,
+  summarize,
+  type Curve,
+  type DeployCue,
+  type MeshDeployCue,
+  type MeshRollback,
+  type TextureSource,
+} from "./session";
+import { groupByMesh, memberOutcome, type MeshPlan } from "./meshDeploy";
+import { MESH_DIRECT_FALLBACK, type MeshResultInfo } from "../../web/src/net/mesh";
+import { MeshSendRefused } from "../../web/src/net/client";
+import type { UniformValueFlat } from "../../web/src/net/proto";
 import { ruleFromInput, type RuleInput } from "./wallSchedule";
 import type { ScheduleRule } from "../../web/src/net/schedule";
 import { buildScene, renderScene, type ColorBy, type SceneFixture } from "./fixtureplot";
@@ -47,6 +62,7 @@ import { canaryRollout, P4_KIND, resolvePackage, type ResolvedPackage } from "./
 import { registerFxDebugTools } from "./fxdebug";
 import type { TrustVerdict } from "./trust";
 import {
+  deployLeadMs,
   MAX_LEAD_MS,
   needsAlign,
   planSchedule,
@@ -246,8 +262,11 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
     contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(obj, null, 2) }],
   });
   /** Fan out, then collapse to the legacy flat shape for one implicit target. */
-  const fan = async <T>(sel: Selector, fn: (s: DeviceSession) => Promise<T>) =>
-    shape(await hub.each(sel, (s) => fn(s)), sel !== undefined);
+  const fan = async <T>(sel: Selector, fn: (s: DeviceSession) => Promise<T>, opts: EachOptions = {}) =>
+    shape(await hub.each(sel, (s) => fn(s), opts), sel !== undefined);
+  /** Quick control tools: each player gets its own deadline (one slow or busy lamp is
+   * reported, never holds up the others). */
+  const control = { deadlineMs: CONTROL_DEADLINE_MS };
 
   // -- resources -------------------------------------------------------------------
   server.registerResource(
@@ -529,21 +548,26 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       description:
         "Send one change to every mesh member at once through a meshed fixture (the gateway), scheduled on the " +
         "mesh's show clock so they apply it on the same frame: `message` is a ClientMessage of type set_brightness " +
-        "{brightness 0..1}, set_effect {effectId, deck?}, set_uniforms {values, deck?, commit?}, set_crossfade or " +
-        "blend_keypoints, with camelCase fields. `nodes` (mesh node ids) or `group` narrows it. Returns each " +
-        "member's answer. On a mesh with an admin key this needs the bridge's delegation from the app.",
+        "{brightness 0..1}, set_effect {effectId}, set_uniforms {values, commit?}, set_crossfade {position 0..1} or " +
+        "blend_keypoints, with camelCase fields. `deck` (A or B) picks the FX deck for set_effect, set_uniforms and " +
+        "blend_keypoints, so an effect cued on deck B of every member (crossfade_to does that) can be selected, tuned " +
+        "and crossfaded to. A message with applyAtMs (ms on the shared time base) lands then and lead_ms is not " +
+        "added. `nodes` (mesh node ids) or `group` narrows it. Returns each member's answer. On a mesh with an admin " +
+        "key this needs the bridge's delegation from the app. deploy_effect and crossfade_to already go through the " +
+        "gateway for meshed lamps.",
       inputSchema: {
         message: z.object({ type: z.string() }).passthrough(),
+        deck: z.enum(["A", "B"]).optional(),
         gateway: z.string().optional(),
         nodes: z.array(z.number().int().min(1).max(0xfffe)).max(8).optional(),
         group: z.number().int().min(1).max(255).optional(),
         lead_ms: z.number().int().min(0).max(10_000).optional(),
       },
     },
-    ({ message, gateway, nodes, group, lead_ms }) =>
+    ({ message, deck, gateway, nodes, group, lead_ms }) =>
       guard(async () =>
         ok(
-          await meshRelay(hub, opts.mesh ?? null, message as { type: string } & Record<string, unknown>, {
+          await meshRelay(hub, opts.mesh ?? null, withMeshDeck(message as { type: string } & Record<string, unknown>, deck), {
             ...(gateway ? { gateway } : {}),
             ...(nodes ? { nodes } : {}),
             ...(group ? { group } : {}),
@@ -788,7 +812,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       guard(async () =>
         ok(
           await scheduled(hub, sel, lead_ms, (at) =>
-            fan(sel, async (s) => ({ brightness: await s.setBrightness(level, at(s)) })),
+            fan(sel, async (s) => ({ brightness: await s.setBrightness(level, at(s)) }), control),
           ),
         ),
       ),
@@ -879,7 +903,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       guard(async () =>
         ok(
           await scheduled(hub, sel, lead_ms, (at) =>
-            fan(sel, async (s) => ({ sent: await s.setUniforms(values, commit ?? false, at(s)) })),
+            fan(sel, async (s) => ({ sent: await s.setUniforms(values, commit ?? false, at(s)), confirmed: true }), control),
           ),
         ),
       ),
@@ -1396,7 +1420,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "Compile effect source with the compiler matching each selected player's firmware (one compile per distinct " +
         "firmware). Returns diagnostics, warnings, the uniform manifest and the bytecode size. Each warning has a " +
         "kind. kind \"correctness\": fix these, e.g. a rate uniform multiplying `time` inside a phase makes the " +
-        "effect jump when the slider moves (integrate it in update()). kind \"perf\" (msg \"warning: perf: …\"): " +
+        "effect jump when the slider moves (integrate it in update()), and a `state` update() only ever grows stalls " +
+        "after days of uptime (effects run indefinitely: wrap it, `x = fract(x + dt * rate)`). kind \"perf\" (msg \"warning: perf: …\"): " +
         "it runs, but slower than it should (e.g. a float literal in fixed maths) — fix them too. Touches nothing " +
         "on the device.",
       inputSchema: { source: z.string(), effect_id: z.string().optional(), players },
@@ -1494,9 +1519,12 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       description:
         "Compile (per firmware) and upload an effect to every selected player; activate=true makes it the running " +
         "effect. Each player's frame cost is estimated first and reported, but the estimate is uncalibrated and " +
-        "never blocks a deploy: the fixture is the measure (measure_effect after deploying). Several players are " +
-        "then put on one shared clock. force is accepted and ignored (kept for older callers). The previous effect is " +
-        "remembered for rollback_effect." +
+        "never blocks a deploy: the fixture is the measure (measure_effect after deploying). Several players start it " +
+        "together: it is loaded on every one first (the running effect keeps playing), then all switch on one " +
+        "scheduled frame of their shared clock (`start` in the result says who was scheduled, timed from the hub, " +
+        "started on arrival on older firmware, or failed; the rest still start together). An effect with state " +
+        "then keeps running on FX deck B (no JIT) until the next deploy; each result's deck and note say so. force " +
+        "is accepted and ignored (kept for older callers). The previous effect is remembered for rollback_effect." +
         (library
           ? " Pass library_id to deploy a library entry (search_effects) instead of source. Successful deploys " +
             "are kept in the effects library: give name, description and tags."
@@ -1565,8 +1593,14 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
   ) =>
       (async () => {
         knownSources.set(effect_id, source);
+        // Several players, activated: meshes are reached through one gateway each (the
+        // members are never opened: meshDeploy.ts), so only the gateways and the
+        // standalone lamps compile; a member runs its gateway's build.
+        const multi = (activate ?? true) && (await hub.select(sel)).length > 1;
+        const meshes = multi ? await groupByMesh(hub, opts.mesh ?? null, (await hub.select(sel)).map((p) => p.id)) : null;
+        const compileSel: Selector = meshes ? [...meshes.standalone, ...meshes.groups.map((g) => g.gateway.id)] : sel;
         // 1. Compile + estimate every target before touching any of them.
-        const builds = await hub.each(sel, async (s, p) => {
+        const builds = await hub.each(compileSel, async (s, p) => {
           const c = await s.compile(source);
           if (!c.ok) {
             throw new ToolError(
@@ -1588,7 +1622,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
           return ok(shape(held, sel !== undefined)) as ReturnType<typeof ok>;
         }
         const over = builds.filter((b) => !(b.result!.est.budget.fraction <= 1));
-        const estimates = Object.fromEntries(
+        const estimates: Record<string, unknown> = Object.fromEntries(
           builds.map((b) => [
             b.player.name,
             {
@@ -1599,6 +1633,9 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             },
           ]),
         );
+        for (const g of meshes?.groups ?? []) {
+          for (const m of g.members.slice(1)) estimates[m.name] = { as: g.gateway.name, note: "a mesh member: estimated as its gateway (its LED count is not read)" };
+        }
         // The estimate is uncalibrated: it never gates a deploy (owner rule; the fixture is the
         // performance gold standard). An over-budget estimate becomes a note, and measure_effect
         // on the device is the real check.
@@ -1609,7 +1646,15 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             findingsText(costFindings(over[0]!.result!.c, source, over[0]!.result!.leds))
           : undefined;
         const compiled = new Map(builds.map((b) => [b.player.id, b.result!.c]));
-        // 2. Deploy everywhere.
+        for (const g of meshes?.groups ?? []) for (const m of g.members) compiled.set(m.id, compiled.get(g.gateway.id)!);
+        // 2. Several players: load it everywhere first, then start it on all of them at
+        // one instant on the shared clock (D-650); a mesh through its gateway.
+        if (meshes) {
+          const r = await deployInStep(hub, effect_id, source, compiled, sel, meshes);
+          const note = estimateNote ? { estimate_note: estimateNote } : {};
+          return ok({ ...r.out, estimates, ...r.extra, ...note });
+        }
+        // One player (or activate=false): upload and activate on arrival.
         const deployed = await hub.each(sel, async (s, p) => {
           const t0 = performance.now();
           progress(`${p.name}: uploading ${effect_id}…`);
@@ -1617,10 +1662,6 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
           progress(`${p.name}: deployed ${effect_id} (${Math.round(performance.now() - t0)} ms)`);
           return r;
         });
-        const okIds = deployed.filter((d) => d.ok).map((d) => d.player.id);
-        // 3. One shared clock across a multi-player deploy.
-        if (okIds.length > 1 && (activate ?? true)) progress(`aligning ${okIds.length} clocks…`);
-        const time = okIds.length > 1 && (activate ?? true) ? await hub.alignTime(okIds) : undefined;
         const out = shape(deployed, sel !== undefined) as Record<string, unknown>;
         const note = estimateNote ? { estimate_note: estimateNote } : {};
         return ok(
@@ -1628,7 +1669,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             ? out && typeof out === "object"
               ? { ...out, ...note }
               : out
-            : { ...out, estimates, ...(time ? { time_base: time } : {}), ...note },
+            : { ...out, estimates, ...note },
         );
       })();
   server.registerTool(
@@ -1640,7 +1681,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
     },
     ({ effect_id, lead_ms, players: sel }) =>
       guard(async () =>
-        ok(await scheduled(hub, sel, lead_ms, (at) => fan(sel, (s) => s.setEffect(effect_id, at(s))))),
+        ok(await scheduled(hub, sel, lead_ms, (at) => fan(sel, (s) => s.setEffect(effect_id, at(s)), control))),
       ),
   );
   server.registerTool(
@@ -1649,10 +1690,12 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       description:
         "Restore the effect that was running before the last deploy_effect or crossfade_to. After a crossfade it " +
         "is still loaded on the other deck, so this fades back to it (over `seconds`, default at once) and calling " +
-        "it again swaps back; after a deploy it is re-uploaded. With nothing to restore the effect is turned off.",
+        "it again swaps back; after a deploy it is re-uploaded. With nothing to restore the effect is turned off. " +
+        "Meshed lamps go through their gateway, as deploy_effect: every member switches (or fades) back on one " +
+        "scheduled frame, with the values it had.",
       inputSchema: { seconds: z.number().min(0).max(600).optional(), players },
     },
-    ({ seconds, players: sel }) => guard(async () => ok(await fan(sel, (s) => s.rollback(seconds ?? 0)))),
+    ({ seconds, players: sel }) => guard(async () => ok(await rollbackEffect(hub, sel, seconds ?? 0, opts.mesh ?? null, fan))),
   );
   server.registerTool(
     "crossfade_to",
@@ -1689,7 +1732,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
           effect_id = r.effectId;
         }
         if (!effect_id) throw new ToolError("pass effect_id (or library_id, a library entry from search_effects)");
-        return ok(await crossfadeTo(hub, { ...a, effect_id, source }));
+        return ok(await crossfadeTo(hub, { ...a, effect_id, source }, opts.mesh ?? null));
       }),
   );
   server.registerTool(
@@ -2031,6 +2074,18 @@ function findingsText(fs: string[]): string {
   return fs.length ? `\nBiggest savings:\n${fs.map((f) => `- ${f}`).join("\n")}` : "";
 }
 
+/** The message types whose FX deck mesh_send's `deck` picks. */
+const MESH_DECK_TYPES = new Set(["set_effect", "set_uniforms", "blend_keypoints"]);
+
+/** mesh_send's `deck` on its message (A = 0, B = 1); refused on a message without a deck. */
+export function withMeshDeck<T extends { type: string } & Record<string, unknown>>(msg: T, deck: "A" | "B" | undefined): T {
+  if (deck === undefined) return msg;
+  if (!MESH_DECK_TYPES.has(msg.type)) {
+    throw new ToolError(`deck applies to ${[...MESH_DECK_TYPES].join(", ")}, not ${msg.type} (the crossfade is one per lamp)`);
+  }
+  return { ...msg, deck: deck === "B" ? 1 : 0 };
+}
+
 interface CrossfadeArgs {
   effect_id: string;
   source?: string | undefined;
@@ -2052,16 +2107,22 @@ interface CrossfadeArgs {
  * (a common start a moment ahead, progress read off the wall clock), so a room
  * crossfades in lockstep.
  */
-async function crossfadeTo(hub: Hub, a: CrossfadeArgs): Promise<unknown> {
+async function crossfadeTo(hub: Hub, a: CrossfadeArgs, mesh: BridgeMesh | null = null): Promise<unknown> {
   const sel = a.players;
   const seconds = a.seconds ?? 5;
   const source = a.source ?? knownSources.get(a.effect_id);
   if (a.source) knownSources.set(a.effect_id, a.source);
+  // Several players: a mesh goes through one gateway (meshDeploy.ts); its members are
+  // never opened and run their gateway's build.
+  const all = await hub.select(sel);
+  const meshes = all.length > 1 ? await groupByMesh(hub, mesh, all.map((p) => p.id)) : null;
+  const groupOf = new Map((meshes?.groups ?? []).map((g) => [g.gateway.id, g]));
+  const direct: Selector = meshes ? [...meshes.standalone, ...groupOf.keys()] : sel;
   let compiled: Map<string, CompileOutcome> | undefined;
   let estimates: Record<string, unknown> | undefined;
   let estimateNote: string | undefined;
   if (source !== undefined) {
-    const builds = await hub.each(sel, async (s, p) => {
+    const builds = await hub.each(direct, async (s, p) => {
       if (!s.decksUsable()) {
         throw new ToolError(`the player's firmware (${s.fwVersion}) has no second FX deck: use deploy_effect`);
       }
@@ -2102,20 +2163,24 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs): Promise<unknown> {
     }
     compiled = new Map(builds.map((b) => [b.player.id, b.result!.c]));
   }
-  // 2. Cue everywhere.
-  const cues = await hub.each(sel, async (s, p) => {
-    progress(`${p.name}: cueing ${a.effect_id}…`);
-    return s.cueCrossfade(a.effect_id, source, compiled?.get(p.id), a.uniforms as Record<string, UniformInput> | undefined, {
-      reuseLoaded: a.source === undefined,
-    });
+  // 2. Cue everywhere: a mesh's idle deck through its gateway (deck B too).
+  const cues = await hub.each(direct, async (s, p) => {
+    const g = groupOf.get(p.id);
+    progress(`${p.name}: cueing ${a.effect_id}${g ? ` on its mesh (${g.members.length} lamps)` : ""}…`);
+    const u = a.uniforms as Record<string, UniformInput> | undefined;
+    if (g) return s.meshCueCrossfade(a.effect_id, source, compiled?.get(p.id), g.targets, u, { reuseLoaded: a.source === undefined });
+    return s.cueCrossfade(a.effect_id, source, compiled?.get(p.id), u, { reuseLoaded: a.source === undefined });
   });
   const cued = cues.filter((c) => c.ok);
   const okIds = cued.map((c) => c.player.id);
+  // A gateway that took a new epoch: its members follow from the next time beacons.
+  const meshEpochs = [...groupOf.keys()].filter((id) => okIds.includes(id)).map((id) => [id, hub.epochOf(id)] as const);
   // 3. One effect clock across the room.
   let time: Record<string, unknown> | undefined;
   if (okIds.length > 1) {
     progress(`aligning ${okIds.length} clocks…`);
     time = await hub.alignTime(okIds, hub.sharedEpoch(okIds) ?? performance.now());
+    if (meshEpochs.some(([id, e]) => hub.epochOf(id) !== e)) await new Promise((r) => setTimeout(r, MESH_EPOCH_SETTLE_MS));
   }
   // 4. Fade together: on firmware with apply_at every step is scheduled on the shared
   // time base (the same mix on the same frame everywhere); else one hub clock.
@@ -2128,27 +2193,58 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs): Promise<unknown> {
     ? await hub.each(okIds, async (s, p) => {
         const cue = cueOf.get(p.id)!;
         const at = sched?.bySession.get(s);
-        const f = await s.fadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, {
-          curve: a.curve ?? "ease",
-          t0,
-          ...(at ? { at } : {}),
-          from: cue.from,
-          ...(mode !== undefined ? { mode } : {}),
-        });
+        const g = groupOf.get(p.id);
+        const fo = { curve: a.curve ?? "ease", t0, ...(at ? { at } : {}), from: cue.from, ...(mode !== undefined ? { mode } : {}) };
+        const f = g
+          ? await s.meshFadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, g.targets, { ...fo, glide: g.glide })
+          : await s.fadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, fo);
         return {
           effect_id: cue.incoming,
           deck: cue.to_deck === 1 ? "B" : "A",
           ...(cue.outgoing ? { previous: cue.outgoing, previous_deck: cue.from_deck === 1 ? "B" : "A" } : { previous: null }),
           uploaded: cue.uploaded,
           ...(cue.bytecode_bytes !== undefined ? { bytecode_bytes: cue.bytecode_bytes } : {}),
-          crossfade: { from: f.from, to: f.to, seconds: cue.from === cue.to ? 0 : seconds, steps: f.steps },
+          crossfade: { from: f.from, to: f.to, seconds: cue.from === cue.to ? 0 : seconds, steps: f.steps, ...(f.glide ? { glide: true } : {}) },
           persists_reboot: cue.to_deck === 0,
           ...(cue.outgoing ? {} : { note: "nothing was running: the effect started at once on deck A" }),
+          ...("members" in f ? { members: f.members } : {}),
         };
       })
     : [];
   const byId = new Map(fades.map((f) => [f.player.id, f]));
-  const results: PlayerResult<unknown>[] = cues.map((c) => (c.ok ? (byId.get(c.player.id) ?? c) : c));
+  const results: PlayerResult<unknown>[] = [];
+  for (const c of cues) {
+    const g = groupOf.get(c.player.id);
+    const f = byId.get(c.player.id);
+    if (!g) {
+      results.push(c.ok ? (f ?? c) : c);
+      continue;
+    }
+    // A mesh: the gateway's fade, each member's from the gateway's answers (the cue's
+    // share or set_effect, then the fade's last step).
+    const via = { via: g.gateway.name, mesh_id: g.meshId.toString(16) };
+    for (const m of g.members) {
+      const isGw = m.id === g.gateway.id;
+      if (!c.ok || !f?.ok) {
+        const why = !c.ok ? `the cue through ${g.gateway.name} failed: ${c.error}` : `the fade through ${g.gateway.name} failed: ${f?.error ?? "no answer"}`;
+        results.push({ player: { id: m.id, name: m.name }, ok: false, error: why });
+        continue;
+      }
+      const { members: last, ...fr } = f.result as Record<string, unknown> & { members?: MeshResultInfo };
+      const cued = isGw ? "ok" : memberOutcome((c.result as { members?: MeshResultInfo }).members, m.node).outcome;
+      const faded = isGw ? "ok" : memberOutcome(last, m.node).outcome;
+      if ((cued === "ok" || cued === "late") && (faded === "ok" || faded === "late")) {
+        results.push({ player: { id: m.id, name: m.name }, ok: true, result: { ...fr, ...via, ...(isGw ? { gateway: true } : {}) } });
+      } else {
+        results.push({
+          player: { id: m.id, name: m.name },
+          ok: false,
+          ...(cued === "missing" || faded === "missing" ? { missed: true as const } : {}),
+          error: `through ${g.gateway.name}: the cue ${cued === "ok" ? "reached it" : `got "${cued}"`}, the fade's last step got "${faded}"`,
+        });
+      }
+    }
+  }
   const out = shape(results, sel !== undefined) as Record<string, unknown>;
   const extra = {
     rollback: "rollback_effect fades back to the previous effect (still loaded on the other deck)",
@@ -2161,6 +2257,534 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs): Promise<unknown> {
   return sel === undefined && results.length === 1
     ? { ...out, ...extra, ...sch, ...note }
     : { ...out, ...(estimates ? { estimates } : {}), ...(time ? { time_base: time } : {}), ...extra, ...sch, ...note };
+}
+
+// -- rollback through mesh gateways (D-686) -------------------------------------------------
+
+/**
+ * rollback_effect. One player, or none of them meshed: each restores its own previous
+ * effect (DeviceSession.rollback), as before. Several, some in a mesh: a mesh goes through
+ * its gateway, the members never opened (meshDeploy.ts), the same way deploy_effect went:
+ * every gateway gets the previous effect ready on its members (still on the other deck
+ * after a crossfade; else shared again, held for the switch), then all of them switch (or
+ * fade) back at ONE instant on the shared time base, a re-shared effect with its last
+ * values riding the switch (D-687). The standalone lamps restore theirs as before.
+ */
+async function rollbackEffect(
+  hub: Hub,
+  sel: Selector,
+  seconds: number,
+  mesh: BridgeMesh | null,
+  fan: <T>(sel: Selector, fn: (s: DeviceSession) => Promise<T>) => Promise<unknown>,
+): Promise<unknown> {
+  const all = await hub.select(sel);
+  const meshes = all.length > 1 ? await groupByMesh(hub, mesh, all.map((p) => p.id)) : null;
+  if (!meshes || meshes.groups.length === 0) return fan(sel, (s) => s.rollback(seconds));
+  const groupOf = new Map(meshes.groups.map((g) => [g.gateway.id, g]));
+  const standalone = meshes.standalone.length ? await hub.each(meshes.standalone, (s) => s.rollback(seconds)) : [];
+  // 1. Ready on every member.
+  const cues = await hub.each([...groupOf.keys()], (s, p) => {
+    progress(`${p.name}: getting the previous effect ready on its mesh…`);
+    return s.meshRollbackCue(groupOf.get(p.id)!.targets);
+  });
+  const ready = cues.filter((c) => c.ok);
+  // 2. One instant for every mesh: the switch reaches the members through the gateway.
+  const valueMsgs = Math.max(0, ...ready.map((c) => (c.result!.kind === "share" && groupOf.get(c.player.id)!.valuesFor ? c.result!.cue.incoming.uniforms.length : 0)));
+  const lead = MESH_DEPLOY_LEAD_MS + (valueMsgs ? Math.ceil(valueMsgs / 8) * MESH_VALUES_LEAD_MS : 0);
+  const sched = ready.length ? await prepareSchedule(hub, ready.map((c) => c.player.id), lead) : undefined;
+  const cueOf = new Map(ready.map((c) => [c.player.id, c.result!]));
+  // 3. Switch (or fade) back together.
+  const starts = ready.length
+    ? await hub.each(
+        ready.map((c) => c.player.id),
+        (s, p) => {
+          const g = groupOf.get(p.id)!;
+          return s.meshRollbackStart(cueOf.get(p.id)! as MeshRollback, g.targets, sched?.bySession.get(s), { seconds, glide: g.glide, valuesFor: g.valuesFor });
+        },
+        { deadlineMs: CONTROL_DEADLINE_MS + lead + seconds * 1000 + 6000 },
+      )
+    : [];
+  const startOf = new Map(starts.map((x) => [x.player.id, x]));
+  const results: PlayerResult<unknown>[] = [...standalone];
+  for (const c of cues) {
+    const g = groupOf.get(c.player.id)!;
+    const via = { via: g.gateway.name, mesh_id: g.meshId.toString(16) };
+    const st = startOf.get(c.player.id);
+    for (const m of g.members) {
+      const isGw = m.id === g.gateway.id;
+      if (!c.ok || !st?.ok) {
+        const why = !c.ok ? `the previous effect couldn't be readied through ${g.gateway.name}: ${c.error}` : `the switch back through ${g.gateway.name} failed: ${st?.error ?? "no answer"}`;
+        results.push({ player: { id: m.id, name: m.name }, ok: false, error: why });
+        continue;
+      }
+      const { members, ...r } = st.result!;
+      const o = isGw ? { outcome: "ok" as const } : memberOutcome(members, m.node);
+      results.push(
+        o.outcome === "ok" || o.outcome === "late"
+          ? { player: { id: m.id, name: m.name }, ok: true, result: { ...r, ...via, ...(isGw ? { gateway: true } : {}), ...(o.outcome === "late" ? { late: true } : {}) } }
+          : {
+              player: { id: m.id, name: m.name },
+              ok: false,
+              ...(o.outcome === "missing" ? { missed: true as const } : {}),
+              error: `no confirmation from it through ${g.gateway.name} (${o.outcome}${o.code ? ` 0x${o.code.toString(16)}` : ""})`,
+            },
+      );
+    }
+  }
+  const out = shape(results, true) as Record<string, unknown>;
+  return {
+    ...out,
+    ...(sched?.time ? { time_base: sched.time } : {}),
+    ...(meshes.notes.length ? { note: meshes.notes.join("; ") } : {}),
+  };
+}
+
+// -- deploy in step (D-650) -----------------------------------------------------------------
+
+/** Whether an effect's output is a function of time, uniforms and the LED alone (no
+ * `state`, no buffers): a copy started later shows exactly the same frame. Unknown (a
+ * compiler without a symbol table) counts as stateful. */
+function stateless(c: CompileOutcome): boolean {
+  return c.symbols !== undefined && !c.symbols.some((x) => x.kind === "state" || x.kind === "buffer");
+}
+
+interface InStepUpload {
+  cue?: DeployCue;
+  /** Deployed (and started) on arrival instead, and why. */
+  now?: { result: Record<string, unknown>; why: string };
+}
+
+interface MeshUpload {
+  cue?: MeshDeployCue;
+  /** Shared and started on the mesh's own frame instead (the M6 share), and why. */
+  now?: { result: MeshResultInfo; why: string };
+  /** The gateway is alone in its session: deployed as a standalone lamp. */
+  alone?: { cue: DeployCue; why: string };
+}
+
+/** How far ahead a start that includes a mesh goes, at least (ms): the switch reaches the
+ * members through the gateway (one admin unicast per member, ACKed), and an older gateway's
+ * deck switch is two relayed messages, the second after the first is acknowledged. */
+export const MESH_DEPLOY_LEAD_MS = 600;
+/** How long members get to follow a gateway's new time base (the show epoch rides in the
+ * time beacons, every 0.5 s; mesh.md §6.3). */
+export const MESH_EPOCH_SETTLE_MS = 1500;
+/** How long after a deploy's start instant its move to deck A begins (ms): a few frames,
+ * so the scheduled start has applied everywhere first. */
+export const SETTLE_AFTER_MS = 100;
+/** What each relayed set_uniforms of a mesh switch's start values adds to its lead (ms):
+ * one relayed control's round trip, with margin. */
+export const MESH_VALUES_LEAD_MS = 300;
+
+/** How many relayed set_uniforms a mesh cue's start values take. */
+function meshValueMessages(c: MeshDeployCue): number {
+  return meshUniformMessages(startValuesOf(c), 0, { effectId: c.effectId, applyAtMs: 0xffff_ffff }).length;
+}
+
+/** A cue's start values as the gateway sends them (its defaults). */
+function startValuesOf(c: MeshDeployCue): UniformValueFlat[] {
+  return c.incoming.uniforms.map((u) => ({ slot: u.slot, value: u.default }));
+}
+
+/**
+ * deploy_effect on several players (D-650): every player starts the new effect on the
+ * same frame, instead of each one as its upload lands.
+ *
+ * 1. Load it everywhere without showing it: on each player's idle FX deck (cueDeploy),
+ *    while the running effect keeps playing. A player that fails here is reported; the
+ *    others go on. A player that can't hold it ready (firmware without two decks; an
+ *    effect that streams textures, which deck B can't take; no room next to the running
+ *    effect) gets a plain deploy that starts on arrival, and says why.
+ *    A player with "fx_hold" (D-680) holds it for deck A instead, and the start loads it
+ *    there on that frame: JIT, persisted, state starting at the switch on every player.
+ * 2. One start instant on the shared time base, ahead by what the slowest player's
+ *    measured round trip needs (deployLeadMs). The players share one room epoch first
+ *    (re-using the one they have, so nothing running jumps in time, as crossfade_to).
+ * 3. Start: each player switches to the deck on that frame (apply_at). One that can't
+ *    take a scheduled change (firmware without "apply_at", or no shared time base) is
+ *    sent its switch from the hub's clock, timed to land at the instant (within about
+ *    its one-way latency), and says so.
+ * 4. An effect that started on deck B is also put on deck A (settleOnDeckA), the deck
+ *    a reboot resumes and the JIT compiles. One with no state moves there, invisibly,
+ *    as both decks show the same frame; one with state keeps showing on deck B (moving
+ *    it would restart its state: a visible jump), and the result says so.
+ */
+async function deployInStep(
+  hub: Hub,
+  effect_id: string,
+  source: string,
+  compiled: Map<string, CompileOutcome>,
+  sel: Selector,
+  meshes: MeshPlan | null = null,
+): Promise<{ out: Record<string, unknown>; extra: Record<string, unknown> }> {
+  const direct: Selector = meshes ? meshes.standalone : sel;
+  const groupOf = new Map((meshes?.groups ?? []).map((g) => [g.gateway.id, g]));
+  // 1. Load everywhere, showing nothing new yet: each standalone lamp directly, each mesh
+  // through its gateway (one share per mesh).
+  const directIds = meshes ? meshes.standalone : (await hub.select(sel)).map((p) => p.id);
+  const ups = directIds.length
+    ? await hub.each(direct, async (s, p): Promise<InStepUpload> => {
+        const c = compiled.get(p.id)!;
+        const t0 = performance.now();
+        progress(`${p.name}: uploading ${effect_id}…`);
+        let why: string | undefined;
+        if (!s.decksUsable()) why = `its firmware (${s.fwVersion}) has no second FX deck to hold the effect ready on`;
+        else if (c.textures.length > 0) why = "the effect streams textures, which only deck A takes, so it loads there at once";
+        else {
+          try {
+            const cue = await s.cueDeploy(effect_id, source, c);
+            progress(`${p.name}: ${effect_id} ready (${Math.round(performance.now() - t0)} ms)`);
+            return { cue };
+          } catch (e) {
+            if (!(e instanceof DeckRoomError)) throw e;
+            why = "the effect doesn't fit next to the running one (the two FX decks share one buffer arena)";
+          }
+        }
+        const result = await s.deployEffect(effect_id, source, true, c);
+        progress(`${p.name}: deployed ${effect_id} on arrival (${Math.round(performance.now() - t0)} ms)`);
+        return { now: { result, why } };
+      })
+    : [];
+  const meshUps = groupOf.size
+    ? await hub.each([...groupOf.keys()], async (s, p): Promise<MeshUpload> => {
+        const g = groupOf.get(p.id)!;
+        const c = compiled.get(p.id)!;
+        const t0 = performance.now();
+        progress(`${p.name}: sharing ${effect_id} with its mesh (${g.members.length} lamps)…`);
+        let why: string | undefined;
+        if (!s.decksUsable()) why = `the gateway's firmware (${s.fwVersion}) has no second FX deck to hold the effect ready on`;
+        else if (c.textures.length > 0) why = "the effect streams textures, which a mesh share doesn't carry";
+        else {
+          try {
+            const cue = await s.meshCueDeploy(effect_id, source, c, g.targets);
+            progress(`${p.name}: ${effect_id} ${cue.kind === "held" ? "held" : "ready"} on its mesh (${Math.round(performance.now() - t0)} ms)`);
+            return { cue };
+          } catch (e) {
+            // Alone in its session (every other member off): it is a standalone lamp now.
+            if (e instanceof MeshSendRefused && MESH_DIRECT_FALLBACK.has(e.reason)) {
+              const cue = await s.cueDeploy(effect_id, source, c);
+              return { alone: { cue, why: `the mesh gateway refused (${e.reason}): its members are not reachable through it now` } };
+            }
+            if (!(e instanceof DeckRoomError)) throw e;
+            why = "the effect doesn't fit next to the running one (the two FX decks share one buffer arena)";
+          }
+        }
+        // As a standalone lamp's plain deploy: the mesh's own share, which switches every
+        // member together on a frame of the mesh's choosing, as soon as they hold it.
+        const r = await s.meshShare(effect_id, c.fxb, { deck: 0, activate: true, ...g.targets });
+        progress(`${p.name}: ${effect_id} shared and started on its mesh (${Math.round(performance.now() - t0)} ms)`);
+        return { now: { result: r, why } };
+      })
+    : [];
+  const cueOf = new Map<string, DeployCue>();
+  for (const u of ups) if (u.ok && u.result!.cue) cueOf.set(u.player.id, u.result!.cue);
+  for (const u of meshUps) if (u.ok && u.result!.alone) cueOf.set(u.player.id, u.result!.alone.cue);
+  const meshCueOf = new Map<string, MeshDeployCue>();
+  for (const u of meshUps) if (u.ok && u.result!.cue) meshCueOf.set(u.player.id, u.result!.cue);
+  const ids = [...cueOf.keys(), ...meshCueOf.keys()];
+
+  // 2. One shared time base (every lamp that has the effect, so they run it in phase; a
+  // mesh through its gateway, whose time base the mesh's show clock follows), then one
+  // start instant far enough ahead for the slowest. The room epoch they already share is
+  // re-used, so nothing that is running jumps in time.
+  let time: Record<string, unknown> | undefined;
+  const loaded = [...ups.filter((u) => u.ok).map((u) => u.player.id), ...meshUps.filter((u) => u.ok).map((u) => u.player.id)];
+  const epochs = loaded.map((id) => hub.epochOf(id));
+  const meshEpochsBefore = [...meshCueOf.keys()].map((id) => hub.epochOf(id));
+  let meshEpochNote: string | undefined;
+  if (loaded.length > 1 && (epochs.some((e) => e === undefined) || new Set(epochs).size > 1)) {
+    progress(`aligning ${loaded.length} clocks…`);
+    time = await hub.alignTime(loaded, hub.sharedEpoch(loaded) ?? performance.now(), { deadlineMs: SCHEDULE_OPEN_MS });
+    // A gateway that took a new epoch starts a new show-clock generation; its members
+    // learn it from the next time beacons (every 0.5 s). Give them that before the instant.
+    if ([...meshCueOf.keys()].some((id, i) => hub.epochOf(id) !== meshEpochsBefore[i])) {
+      progress("letting the meshes' members take the new time base…");
+      await new Promise((r) => setTimeout(r, MESH_EPOCH_SETTLE_MS));
+      meshEpochNote = `the meshes took the room's time base first (${MESH_EPOCH_SETTLE_MS} ms for their members to follow)`;
+    }
+  }
+  const rtts = [...cueOf.values()].map((c) => c.rttMs).concat([...meshCueOf.values()].map((c) => c.rttMs));
+  // A held mesh cue's start values go (relayed, scheduled) before its switch: each takes a
+  // mesh round trip of the lead.
+  const valueMsgs = Math.max(0, ...[...meshCueOf.entries()].map(([id, c]) => (c.kind === "held" && groupOf.get(id)!.valuesFor ? meshValueMessages(c) : 0)));
+  const lead = Math.max(deployLeadMs(rtts), meshCueOf.size ? MESH_DEPLOY_LEAD_MS + valueMsgs * MESH_VALUES_LEAD_MS : 0);
+  const sched = ids.length ? await prepareSchedule(hub, ids, lead) : undefined;
+  const firstAt = sched ? [...sched.plan.scheduled.values()][0] : undefined;
+  const startAt = firstAt?.atHubMs ?? performance.now() + lead;
+  if (ids.length) progress(`starting ${effect_id} on ${ids.length} player(s) and mesh(es) together…`);
+
+  // 3. Start: on the shared frame, or timed from the hub; a mesh through its gateway.
+  const starts = cueOf.size
+    ? await hub.each(
+        [...cueOf.keys()],
+        async (s, p) => {
+          const cue = cueOf.get(p.id)!;
+          const at = sched?.bySession.get(s);
+          if (!at) {
+            // Its switch is the crossfade cut, the last of its one or two requests (a held
+            // load's is its set_effect, the first).
+            const sendAt = startAt - (cue.parked && !cue.held ? 1.5 : 0.5) * cue.rttMs;
+            const wait = sendAt - performance.now();
+            if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+          }
+          const r = await s.startDeploy(cue, at);
+          // The answer is back: the request reached the player about half a round trip ago.
+          const arrived = performance.now() - cue.rttMs / 2;
+          return { ...r, late_ms: r.scheduled && arrived > startAt ? Math.round(arrived - startAt) : 0 };
+        },
+        { deadlineMs: CONTROL_DEADLINE_MS + lead },
+      )
+    : [];
+  const meshStarts = meshCueOf.size
+    ? await hub.each(
+        [...meshCueOf.keys()],
+        async (s, p) => {
+          // Its start values (D-687): what the gateway starts with too, on the switch's frame.
+          const c = meshCueOf.get(p.id)!;
+          return s.meshStartDeploy(c, sched?.bySession.get(s), { values: s.cueValues(c), valuesFor: groupOf.get(p.id)!.valuesFor });
+        },
+        { deadlineMs: CONTROL_DEADLINE_MS + lead + 3000 },
+      )
+    : [];
+  const startOf = new Map(starts.map((x) => [x.player.id, x]));
+  const meshStartOf = new Map(meshStarts.map((x) => [x.player.id, x]));
+
+  // 4. Started on deck B: a copy on deck A, so a reboot brings it back; a stateless one
+  // moves there (invisibly). A held mesh cue landed on deck A already. Only once the
+  // instant has passed: a player acknowledges its scheduled start on arrival, and the move
+  // (a cut on arrival) must not land before it, nor deck B be cleared under it.
+  const settleIds = starts.filter((x) => x.ok && x.result!.deck === "B").map((x) => x.player.id);
+  const anySettle = settleIds.length > 0 || meshStarts.some((x) => x.ok && x.result!.deck === "B");
+  const untilPast = startAt + SETTLE_AFTER_MS - performance.now();
+  if (anySettle && untilPast > 0) await new Promise((r) => setTimeout(r, untilPast));
+  const settled = settleIds.length
+    ? await hub.each(settleIds, (s, p) => s.settleOnDeckA(effect_id, stateless(compiled.get(p.id)!)), {
+        deadlineMs: CONTROL_DEADLINE_MS,
+      })
+    : [];
+  const meshSettleIds = meshStarts.filter((x) => x.ok && x.result!.deck === "B").map((x) => x.player.id);
+  const meshSettled = meshSettleIds.length
+    ? await hub.each(meshSettleIds, (s, p) => s.meshSettleOnDeckA(meshCueOf.get(p.id)!, stateless(compiled.get(p.id)!)), {
+        deadlineMs: CONTROL_DEADLINE_MS + 6000,
+      })
+    : [];
+  const settleOf = new Map([...settled, ...meshSettled].map((x) => [x.player.id, x]));
+
+  const names = {
+    scheduled: [] as string[],
+    hubTimed: [] as string[],
+    onArrival: [] as string[],
+    late: [] as string[],
+    meshTimed: [] as string[],
+  };
+  const base = (r: { bytecodeBytes: number; uniformNames: string[] }) => ({
+    effect_id,
+    bytecode_bytes: r.bytecodeBytes,
+    uniforms: r.uniformNames,
+  });
+  /** The deck note of a lamp that started on deck B (stateful, or not moved). */
+  const deckNotes = (id: string, onB: boolean, sl: PlayerResult<unknown> | undefined): { deck: "A" | "B"; persists: boolean; note?: string } => {
+    const moved = onB && sl?.ok === true && stateless(compiled.get(id)!);
+    const copied = onB && sl?.ok === true;
+    const deck = onB && !moved ? "B" : "A";
+    const notes: string[] = [];
+    if (deck === "B") {
+      notes.push(
+        stateless(compiled.get(id)!)
+          ? `it runs on FX deck B: it couldn't move to deck A (${sl?.error ?? "no answer"})`
+          : "it runs on FX deck B: it keeps state (or buffers), and moving it to deck A would restart that state, " +
+              "a visible jump",
+      );
+      notes.push("deck B runs without the JIT");
+      notes.push(
+        copied
+          ? "a copy on deck A is what a reboot brings back (uniform changes made from now on are not kept over a reboot)"
+          : "a reboot brings back the previous effect (deck A couldn't take a copy)",
+      );
+    }
+    return { deck, persists: !onB || copied, ...(notes.length ? { note: `${notes.join("; ")}. The next deploy goes to deck A.` } : {}) };
+  };
+  const results: PlayerResult<unknown>[] = ups.map((u) => {
+    if (!u.ok) return u;
+    if (u.result!.now) {
+      names.onArrival.push(u.player.name);
+      return {
+        player: u.player,
+        ok: true,
+        result: { ...u.result!.now.result, deck: "A", started: "on arrival", persists_reboot: true, note: `started on arrival: ${u.result!.now.why}` },
+      };
+    }
+    const cue = u.result!.cue!;
+    const st = startOf.get(u.player.id);
+    if (!st || !st.ok) {
+      return {
+        player: u.player,
+        ok: false,
+        ...(st?.missed ? { missed: true as const } : {}),
+        error:
+          `${effect_id} was uploaded (waiting on deck ${cue.deck === 1 ? "B" : "A"}) but didn't start: ` +
+          `${st?.error ?? "no answer"}. The effect that was running keeps playing; deploy again to retry.`,
+      };
+    }
+    const started = st.result!.scheduled ? "scheduled" : "hub-timed";
+    (started === "scheduled" ? names.scheduled : names.hubTimed).push(u.player.name);
+    if (st.result!.late_ms > 0) names.late.push(`${u.player.name} (~${st.result!.late_ms} ms)`);
+    const d = deckNotes(u.player.id, st.result!.deck === "B", settleOf.get(u.player.id));
+    return {
+      player: u.player,
+      ok: true,
+      result: {
+        ...base(cue),
+        deck: d.deck,
+        started,
+        // Held for deck A and loaded there at the start (firmware "fx_hold"): no deck-B run.
+        ...(cue.held ? { loaded: "at the start" } : {}),
+        persists_reboot: d.persists,
+        ...(d.note ? { note: d.note } : {}),
+      },
+    };
+  });
+
+  // A mesh: the gateway's own outcome, and each member's from the gateway's answers.
+  const meshReport: Record<string, unknown>[] = [];
+  for (const u of meshUps) {
+    const g = groupOf.get(u.player.id)!;
+    const via = { via: g.gateway.name, mesh_id: g.meshId.toString(16) };
+    if (!u.ok) {
+      for (const m of g.members) results.push({ player: { id: m.id, name: m.name }, ok: false, error: `${effect_id} didn't reach the mesh through ${g.gateway.name}: ${u.error}` });
+      meshReport.push({ gateway: g.gateway.name, ...via, lamps: g.members.length, path: "failed" });
+      continue;
+    }
+    if (u.result!.alone) {
+      // The gateway goes the standalone way (started below with the others); its members
+      // weren't reachable through it.
+      const st = startOf.get(u.player.id);
+      const cue = u.result!.alone.cue;
+      if (st?.ok) (st.result!.scheduled ? names.scheduled : names.hubTimed).push(u.player.name);
+      const d = st?.ok ? deckNotes(u.player.id, st.result!.deck === "B", settleOf.get(u.player.id)) : undefined;
+      results.push(
+        st?.ok
+          ? { player: u.player, ok: true, result: { ...base(cue), deck: d!.deck, started: st.result!.scheduled ? "scheduled" : "hub-timed", persists_reboot: d!.persists, ...(d!.note ? { note: d!.note } : {}) } }
+          : { player: u.player, ok: false, error: `${effect_id} was uploaded but didn't start: ${st?.error ?? "no answer"}` },
+      );
+      for (const m of g.members.slice(1)) results.push({ player: { id: m.id, name: m.name }, ok: false, error: `not started: ${u.result!.alone.why}` });
+      meshReport.push({ gateway: g.gateway.name, ...via, lamps: g.members.length, path: "gateway alone", note: u.result!.alone.why });
+      continue;
+    }
+    if (u.result!.now) {
+      names.meshTimed.push(...g.members.map((m) => m.name));
+      const r = u.result!.now.result;
+      for (const m of g.members) {
+        const o = m.id === g.gateway.id ? { outcome: "ok" as const } : memberOutcome(r, m.node);
+        results.push(
+          o.outcome === "ok" || o.outcome === "late"
+            ? { player: { id: m.id, name: m.name }, ok: true, result: { effect_id, deck: "A", started: "mesh-timed", ...via, persists_reboot: true, note: `started with its mesh on the mesh's own frame: ${u.result!.now.why}` } }
+            : { player: { id: m.id, name: m.name }, ok: false, ...(o.outcome === "missing" ? { missed: true as const } : {}), error: `no confirmation from it through ${g.gateway.name} (${o.outcome}${o.code ? ` 0x${o.code.toString(16)}` : ""})` },
+        );
+      }
+      meshReport.push({ gateway: g.gateway.name, ...via, lamps: g.members.length, path: "mesh share (on the mesh's own frame)", note: u.result!.now.why });
+      continue;
+    }
+    const cue = u.result!.cue!;
+    const st = meshStartOf.get(u.player.id);
+    if (!st || !st.ok) {
+      for (const m of g.members) {
+        results.push({
+          player: { id: m.id, name: m.name },
+          ok: false,
+          ...(st?.missed ? { missed: true as const } : {}),
+          error:
+            `${effect_id} was loaded through ${g.gateway.name} (${cue.kind === "held" ? "held for the switch" : `waiting on deck ${cue.deck === 1 ? "B" : "A"}`}) ` +
+            `but the switch failed: ${st?.error ?? "no answer"}. The effect that was running keeps playing; deploy again to retry.`,
+        });
+      }
+      meshReport.push({ gateway: g.gateway.name, ...via, lamps: g.members.length, path: cue.kind === "held" ? "cue" : "idle deck", switched: false });
+      continue;
+    }
+    const scheduled = st.result!.scheduled;
+    const d = deckNotes(u.player.id, st.result!.deck === "B", settleOf.get(u.player.id));
+    const late: string[] = [];
+    for (const m of g.members) {
+      const isGw = m.id === g.gateway.id;
+      const o = isGw ? { outcome: "ok" as const } : memberOutcome(st.result!.switched, m.node);
+      const had = isGw ? "ok" : memberOutcome(cue.cued, m.node).outcome;
+      if (o.outcome === "ok" || o.outcome === "late") {
+        if (o.outcome === "late") late.push(m.name);
+        (scheduled ? names.scheduled : names.meshTimed).push(m.name);
+        const notes = [
+          ...(o.outcome === "late" ? [`it loaded the effect after the instant (it ${had === "ok" ? "had" : "hadn't"} fetched it in time) and started late`] : []),
+          ...(d.note ? [d.note] : []),
+        ];
+        results.push({
+          player: { id: m.id, name: m.name },
+          ok: true,
+          result: {
+            ...base(cue),
+            deck: d.deck,
+            started: scheduled ? "scheduled" : "mesh-timed",
+            ...(isGw ? { gateway: true } : {}),
+            ...via,
+            ...(o.outcome === "late" ? { late: true } : {}),
+            persists_reboot: d.persists,
+            ...(notes.length ? { note: notes.join("; ") } : {}),
+          },
+        });
+      } else {
+        results.push({
+          player: { id: m.id, name: m.name },
+          ok: false,
+          ...(o.outcome === "missing" ? { missed: true as const } : {}),
+          error:
+            o.outcome === "missing"
+              ? `no answer from it through ${g.gateway.name}: it may have switched, or missed the switch (it catches up when it rejoins the gateway's session)`
+              : `it ${o.outcome === "refused" ? "refused" : "failed"} the switch through ${g.gateway.name}${o.code ? ` (code 0x${o.code.toString(16)})` : ""}; the gateway sends it a catch-up`,
+        });
+      }
+    }
+    if (late.length) names.late.push(...late.map((n) => `${n} (mesh member: loaded after the instant)`));
+    meshReport.push({
+      gateway: g.gateway.name,
+      ...via,
+      lamps: g.members.length,
+      path: cue.kind === "held" ? "cue held on every member, loaded on deck A at the instant" : `idle deck ${cue.deck === 1 ? "B" : "A"}, relayed switch at the instant`,
+      ...(st.result!.values ? { start_values: st.result!.values } : {}),
+      ...(cue.kind === "deck" && !g.cue ? { note: `the gateway's firmware (${g.gateway.session.fwVersion}) predates "mesh_cue": the effect went by deck ${cue.deck === 1 ? "B" : "A"}` } : {}),
+    });
+  }
+
+  const failed = results.filter((r) => !r.ok).map((r) => r.player.name);
+  const start: Record<string, unknown> = {
+    lead_ms: lead,
+    together: names.scheduled.length + names.hubTimed.length,
+    ...(names.scheduled.length ? { scheduled: names.scheduled } : {}),
+    ...(names.hubTimed.length ? { hub_timed: names.hubTimed } : {}),
+    ...(names.meshTimed.length ? { mesh_timed: names.meshTimed } : {}),
+    ...(names.onArrival.length ? { on_arrival: names.onArrival } : {}),
+    ...(failed.length ? { not_started: failed } : {}),
+    ...(meshReport.length ? { meshes: meshReport } : {}),
+  };
+  const notes: string[] = [];
+  if (names.hubTimed.length) {
+    notes.push(
+      `${names.hubTimed.join(", ")} can't take a scheduled start (firmware without "apply_at", or no shared time ` +
+        "base): the hub sent their switch timed to land at the same instant, so they may be a few tens of ms off",
+    );
+  }
+  if (names.meshTimed.length) notes.push(`${names.meshTimed.join(", ")} switched together with their mesh, on a frame the mesh picked (not the others' instant)`);
+  if (names.onArrival.length) notes.push(`${names.onArrival.join(", ")} started on arrival, before the others (see each one's note)`);
+  if (names.late.length) notes.push(`the start reached ${names.late.join(", ")} after the instant: they started that much late`);
+  if (failed.length) notes.push(`${failed.join(", ")} didn't start (see each one's error); the others started together`);
+  if (meshEpochNote) notes.push(meshEpochNote);
+  if (meshes?.notes.length) notes.push(...meshes.notes);
+  if (notes.length) start["note"] = notes.join("; ");
+  return {
+    out: shape(results, true) as Record<string, unknown>,
+    extra: {
+      start,
+      ...(time ? { time_base: time } : sched?.time ? { time_base: sched.time } : {}),
+      rollback: "rollback_effect restores the previous effect on every player",
+    },
+  };
 }
 
 // -- scheduled changes (schedule.ts; docs/design/synced-show.md) ---------------------------
@@ -2183,10 +2807,13 @@ async function prepareSchedule(hub: Hub, sel: Selector, lead: number | undefined
   const targets = await hub.select(sel);
   if (lead === undefined && targets.length < 2) return empty;
   const sessions = new Map<string, DeviceSession>();
+  // Each player's session gets its own deadline: one that is slow to open (busy, or being
+  // looked for) is planned without apply_at (it applies on arrival, and its own call
+  // reports it) instead of delaying everyone's schedule (Dec 5 show postmortem, fix 4).
   const candidates = () =>
     Promise.all(
       targets.map(async (p): Promise<ScheduleCandidate> => {
-        const s = await hub.session(p).catch(() => undefined);
+        const s = await withDeadline(hub.session(p), SCHEDULE_OPEN_MS);
         if (s) sessions.set(p.id, s);
         return { id: p.id, name: p.name, applyAt: s?.canApplyAt() ?? false, epochHubMs: hub.epochOf(p.id) };
       }),
@@ -2196,7 +2823,7 @@ async function prepareSchedule(hub: Hub, sel: Selector, lead: number | undefined
   if (needsAlign(c, lead)) {
     const ids = targets.map((p) => p.id);
     progress(`aligning ${ids.length} clocks…`);
-    time = await hub.alignTime(ids, hub.sharedEpoch(ids) ?? performance.now());
+    time = await hub.alignTime(ids, hub.sharedEpoch(ids) ?? performance.now(), { deadlineMs: SCHEDULE_OPEN_MS });
     c = await candidates();
   }
   const plan = planSchedule(c, lead, performance.now());
@@ -2206,6 +2833,16 @@ async function prepareSchedule(hub: Hub, sel: Selector, lead: number | undefined
     if (s) bySession.set(s, at);
   }
   return { plan, bySession, ...(time ? { time } : {}) };
+}
+
+/** `p`'s value, or undefined if it fails or takes longer than `ms` (it keeps running). */
+async function withDeadline<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p.catch(() => undefined), new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Run a fan-out with each player's scheduled instant (undefined: on arrival), and

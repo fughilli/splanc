@@ -16,6 +16,8 @@
 //!       --len L  --da MAC  --channel C  --dwell MS  --freq MHz  --rate KBPS  --secs S
 //!       --mac MAC (monitor: our A2)
 //!       serve: --state-dir DIR (/var/lib/splanc-mesh)  --socket PATH (/run/splanc-mesh/mesh.sock)
+//!              --gateway HOST[:PORT]|auto: no radio; a member through a meshed fixture's IP
+//!              leg, as the host player is (§2.6; <if> is unused, --mac picks the address)
 
 use std::collections::HashMap;
 use std::io;
@@ -50,6 +52,7 @@ struct Opts {
     csv: bool,
     state_dir: String,
     socket: String,
+    gateway: Option<String>,
 }
 
 fn opts() -> Opts {
@@ -79,6 +82,7 @@ fn opts() -> Opts {
         csv: false,
         state_dir: "/var/lib/splanc-mesh".into(),
         socket: "/run/splanc-mesh/mesh.sock".into(),
+        gateway: None,
     };
     let mut i = 2;
     while i + 1 < a.len() + 1 && i < a.len() {
@@ -102,6 +106,7 @@ fn opts() -> Opts {
             "--rx" => o.rx = if v == "nl" { BrcmRx::Nl80211 } else { BrcmRx::Tap },
             "--state-dir" => o.state_dir = v.clone(),
             "--socket" => o.socket = v.clone(),
+            "--gateway" => o.gateway = Some(v.clone()),
             "--csv" => {
                 o.csv = true;
                 i -= 1; // a flag
@@ -425,11 +430,12 @@ fn node(o: &Opts) -> io::Result<()> {
 /// interface's radio on its own thread, driven every 2 ms; one JSON line per command on the
 /// control socket (the agent's agent/src/bridge/mesh.ts).
 fn serve(o: &Opts) -> io::Result<()> {
-    use std::io::{Read, Write};
-    use std::os::unix::net::{UnixListener, UnixStream};
     use splanc_mesh_linux::bridge::{self, Bridge, OsRng};
     use splanc_mesh_linux::radio::ThreadedRadio;
 
+    if let Some(g) = &o.gateway {
+        return serve_gateway(o, g);
+    }
     let via = match o.via.as_str() {
         "auto" => if radio::auto_via(&o.ifname) == Via::Nl80211 { "nl80211" } else { "brcm" }.to_string(),
         v => v.to_string(),
@@ -459,20 +465,9 @@ fn serve(o: &Opts) -> io::Result<()> {
     let mut b = Bridge::new(mac, bh, key, Some(dir), now())?;
     b.via = via;
 
-    let sock = std::path::Path::new(&o.socket);
-    if let Some(d) = sock.parent() {
-        std::fs::create_dir_all(d)?;
-    }
-    let _ = std::fs::remove_file(sock);
-    let listener = UnixListener::bind(sock)?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o660))?;
-    }
-    listener.set_nonblocking(true)?;
-    let mut clients: Vec<(UnixStream, Vec<u8>)> = Vec::new();
-    let (mut host_at, mut mem_min) = (i64::MIN / 2, u32::MAX);
+    let mut ctl = Control::bind(&o.socket)?;
     eprintln!("pimesh serve: node {:04x} ({}), socket {}", b.stack.me(), sys::fmt_mac(&mac), o.socket);
+    let (mut host_at, mut mem_min) = (i64::MIN / 2, u32::MAX);
     loop {
         let t = now();
         b.stack.node.backhaul.set_now(t);
@@ -485,12 +480,94 @@ fn serve(o: &Opts) -> io::Result<()> {
             b.host.mem_min = mem_min;
         }
         b.step(t);
-        while let Ok((c, _)) = listener.accept() {
-            if c.set_nonblocking(true).is_ok() && clients.len() < 8 {
-                clients.push((c, Vec::new()));
+        ctl.serve(|line| b.command(t, line));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// `pimesh serve --gateway`: the member through a gateway fixture's IP leg (the host
+/// player's member, src/bridge.rs `IpMember`; a HITL stand-in for it on a rig).
+fn serve_gateway(o: &Opts, g: &str) -> io::Result<()> {
+    use splanc_mesh::crypto::Entropy;
+    use splanc_mesh_linux::bridge::{self, IpMember, LogFixture, OsRng};
+    use splanc_mesh_linux::udp::{Gateway, PORT};
+    use std::net::ToSocketAddrs;
+
+    let gw = if g == "auto" {
+        Gateway::auto()
+    } else {
+        let a = if g.contains(':') { g.to_string() } else { format!("{g}:{PORT}") };
+        Gateway::fixed(a.to_socket_addrs()?.find(|a| a.is_ipv4()).ok_or_else(|| io::Error::other(format!("--gateway {g}: no IPv4 address")))?)
+    };
+    let dir = std::path::PathBuf::from(&o.state_dir);
+    std::fs::create_dir_all(&dir)?;
+    let key = bridge::load_or_create_key(&dir.join("device.key"), &mut OsRng)?;
+    // A locally administered address of our own unless --mac says (the host player uses
+    // its welcome MAC).
+    let mac = match o.mac {
+        Some(m) => m,
+        None => {
+            let mut m = [0u8; 6];
+            OsRng.fill(&mut m);
+            m[0] = (m[0] & 0xfc) | 0x02;
+            m
+        }
+    };
+    let t0 = Instant::now();
+    let now = || t0.elapsed().as_micros() as i64;
+    let mut b = IpMember::ip_member(mac, gw, key, Some(dir), now())?;
+    b.fixture = Some(Box::new(LogFixture));
+    let mut ctl = Control::bind(&o.socket)?;
+    eprintln!("pimesh serve: node {:04x} ({}) via gateway {g}, socket {}", b.stack.me(), sys::fmt_mac(&mac), o.socket);
+    let mut hello_at = i64::MIN / 2;
+    loop {
+        let t = now();
+        b.stack.node.backhaul.set_now(t);
+        let due = t - hello_at >= 1_000_000;
+        if due {
+            hello_at = t;
+        }
+        match b.ip_join_step(t, due) {
+            Some(Ok(id)) => eprintln!("pimesh serve: mesh {id:08x} found: asked to join (pending admit)"),
+            Some(Err(e)) => eprintln!("pimesh serve: join refused: {e}"),
+            None => {}
+        }
+        b.step(t);
+        ctl.serve(|line| b.command(t, line));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The control socket: one JSON line per command (the agent's agent/src/bridge/mesh.ts).
+struct Control {
+    listener: std::os::unix::net::UnixListener,
+    clients: Vec<(std::os::unix::net::UnixStream, Vec<u8>)>,
+}
+
+impl Control {
+    fn bind(path: &str) -> io::Result<Control> {
+        let sock = std::path::Path::new(path);
+        if let Some(d) = sock.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let _ = std::fs::remove_file(sock);
+        let listener = std::os::unix::net::UnixListener::bind(sock)?;
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o660))?;
+        }
+        listener.set_nonblocking(true)?;
+        Ok(Control { listener, clients: Vec::new() })
+    }
+
+    fn serve(&mut self, mut command: impl FnMut(&str) -> String) {
+        use std::io::{Read, Write};
+        while let Ok((c, _)) = self.listener.accept() {
+            if c.set_nonblocking(true).is_ok() && self.clients.len() < 8 {
+                self.clients.push((c, Vec::new()));
             }
         }
-        clients.retain_mut(|(c, buf)| {
+        self.clients.retain_mut(|(c, buf)| {
             let mut tmp = [0u8; 1024];
             match c.read(&mut tmp) {
                 Ok(0) => return false,
@@ -503,7 +580,7 @@ fn serve(o: &Opts) -> io::Result<()> {
             }
             while let Some(i) = buf.iter().position(|&x| x == b'\n') {
                 let line: Vec<u8> = buf.drain(..=i).collect();
-                let reply = b.command(t, String::from_utf8_lossy(&line).trim());
+                let reply = command(String::from_utf8_lossy(&line).trim());
                 // A reply is a few KB at most: write it whole, giving up on a client that
                 // stops reading (the loop never waits on it for long).
                 let _ = c.set_nonblocking(false);
@@ -516,7 +593,6 @@ fn serve(o: &Opts) -> io::Result<()> {
             }
             true
         });
-        std::thread::sleep(Duration::from_millis(2));
     }
 }
 

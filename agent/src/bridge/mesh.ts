@@ -441,7 +441,8 @@ export async function meshRelay(
     s.client.meshSend(msg as never, {
       ...(opts.nodes ? { nodes: opts.nodes } : {}),
       ...(opts.group ? { group: opts.group } : {}),
-      ...(opts.leadMs !== undefined ? { leadMs: opts.leadMs } : { leadMs: 150 }),
+      // A message that carries its own instant (applyAtMs) is left alone (lead 0).
+      ...(opts.leadMs !== undefined ? { leadMs: opts.leadMs } : { leadMs: msg["applyAtMs"] !== undefined ? 0 : 150 }),
       ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
     }),
   );

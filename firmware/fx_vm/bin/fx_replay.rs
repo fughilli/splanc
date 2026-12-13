@@ -17,7 +17,8 @@
 //! Outputs, written to the same dir:
 //!   raw.bin           per LED, the effect's RGB (3 B)
 //!   output.bin        per LED, through the LUT + `--brightness` (main.cpp cc_apply)
-//!   state_out.bin     the state after the frame (SECTION_STATE layout)
+//!   state_out.bin     the state after the frame (SECTION_STATE layout, the
+//!                     device's slot count: 128 on a C6, 512 on an fx_wide build)
 //!   arena_out.bin     the buffers after the frame
 //!   led<N>.bin        for each `--led N`: the debug_fx_led re-run (isolated, zeroed
 //!                     scratch) as rgb (3 B) + MAX_LOCALS f32 locals
@@ -56,6 +57,19 @@ fn output_stage(rgb: [u8; 3], lut: &[u8], brightness: u8) -> [u8; 3] {
     c
 }
 
+/// The device's state-slot count, from its SECTION_STATE length in words (its
+/// slots, then Vm::FLOOD_WORDS of flood field).
+fn state_slots(section_words: usize) -> Result<usize, String> {
+    match section_words.checked_sub(Vm::FLOOD_WORDS) {
+        Some(n) if n <= MAX_STATE => Ok(n),
+        _ => Err(format!(
+            "state.bin: {section_words} words; want the device's state slots (at most \
+             {MAX_STATE}) + {} flood words",
+            Vm::FLOOD_WORDS
+        )),
+    }
+}
+
 fn run() -> Result<(), String> {
     let mut dir: Option<PathBuf> = None;
     let mut brightness: u8 = 255;
@@ -91,11 +105,17 @@ fn run() -> Result<(), String> {
     {
         *dst = f32::from_bits(w);
     }
+    // SECTION_STATE is the DEVICE's state slots, then the flood field
+    // (Vm::FLOOD_WORDS). The slot count is the device's, not ours: a C6 has 128,
+    // while this tool is an fx_wide build with MAX_STATE = 512. Split the section
+    // by its own length and write state_out.bin back in the same layout, or the
+    // flood words land in state slots 128.. and the output is 512 slots long.
     let st = words(&read(&dir, "state.bin")?);
-    for (dst, w) in vm.state.iter_mut().zip(&st) {
+    let slots = state_slots(st.len())?;
+    for (dst, w) in vm.state.iter_mut().zip(&st[..slots]) {
         *dst = f32::from_bits(*w);
     }
-    vm.set_flood_words(st.get(MAX_STATE..).unwrap_or(&[]));
+    vm.set_flood_words(&st[slots..]);
     let g = words(&read(&dir, "graph.bin")?);
     let n_seg = (g.first().copied().unwrap_or(0) as usize).min(g.len().saturating_sub(1) / 3);
     let seg = |k: usize, j: usize| g[1 + 3 * k + j];
@@ -125,7 +145,7 @@ fn run() -> Result<(), String> {
         out[i * 3..i * 3 + 3].copy_from_slice(&output_stage(c, &lut, brightness));
     }
     let mut state_out = Vec::new();
-    for v in vm.state.iter() {
+    for v in vm.state[..slots].iter() {
         state_out.extend(v.to_bits().to_le_bytes());
     }
     for k in 0..Vm::FLOOD_WORDS {
@@ -171,5 +191,21 @@ fn main() -> ExitCode {
             eprintln!("fx_replay: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_section_width_is_the_devices() {
+        // A C6 snapshot (128 slots) on this fx_wide host tool: the section keeps the
+        // C6's 128 slots, not the tool's MAX_STATE (the fx_debug_netstack HITL gate
+        // diffed a 226-word C6 section against a 610-word replay).
+        assert_eq!(state_slots(128 + Vm::FLOOD_WORDS), Ok(128));
+        assert_eq!(state_slots(MAX_STATE + Vm::FLOOD_WORDS), Ok(MAX_STATE));
+        assert!(state_slots(Vm::FLOOD_WORDS - 1).is_err());
+        assert!(state_slots(MAX_STATE + Vm::FLOOD_WORDS + 1).is_err());
     }
 }

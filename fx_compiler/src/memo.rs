@@ -83,6 +83,9 @@ pub struct MemoConfig {
     pub max_led_cache_bytes: usize,
     /// Minimum estimated C6 cycles saved per LED per frame for a memo candidate.
     pub min_memo_saving: u32,
+    /// The target's state slots (`Limits::state_slots`): hoisted values take
+    /// fresh state slots, never past this (nor past 255: they are narrow).
+    pub state_cap: usize,
 }
 
 impl Default for MemoConfig {
@@ -92,6 +95,7 @@ impl Default for MemoConfig {
             led_cache: true,
             max_led_cache_bytes: 16,
             min_memo_saving: 150,
+            state_cap: 128,
         }
     }
 }
@@ -123,7 +127,7 @@ pub struct MemoReport {
     /// Cumulative group boundaries (fx_vm `led_cache_fit` picks a prefix).
     pub led_cache_groups: Vec<u8>,
     /// `n_state` after hoisting.
-    pub n_state: u8,
+    pub n_state: u16,
     /// Byte offset of the per-frame prepare entry (0xFFFF = none).
     pub prep_entry: u16,
     /// Estimated C6 cycles saved per LED per steady-state frame (all cached).
@@ -162,6 +166,7 @@ pub fn op_cycles(ins: &Ins) -> u32 {
         | op::STORE_LOCAL
         | op::STORE_STATE
         | op::TEE_LOCAL => SLOT_CYCLES * b(1),
+        op::LOAD_UNIFORM_W | op::LOAD_STATE_W | op::STORE_STATE_W => SLOT_CYCLES * b(2),
         op::LOAD_CTX => 10,
         op::SWIZZLE => 8 * b(1),
         op::ADD => 124 * b(0),
@@ -242,6 +247,7 @@ pub fn op_cycles(ins: &Ins) -> u32 {
         op::HASH3_FIX => 80,
         op::GRAPH_QUERY => 30,
         op::LOAD_STATE_IDX | op::LOAD_LOCAL_IDX => 20 + SLOT_CYCLES * b(3),
+        op::LOAD_STATE_IDX_W => 20 + SLOT_CYCLES * b(4),
         _ => 4,
     };
     DISPATCH_CYCLES + extra
@@ -324,6 +330,10 @@ fn eff(ins: &Ins, bufs: &[BufShape]) -> Option<Eff> {
         op::PUSH_CONST => pure(0, 1),
         op::LOAD_UNIFORM | op::LOAD_STATE | op::LOAD_LOCAL => pure(0, b(1)),
         op::STORE_STATE | op::STORE_LOCAL => store(b(1), 0),
+        op::LOAD_UNIFORM_W | op::LOAD_STATE_W => pure(0, b(2)),
+        op::STORE_STATE_W => store(b(2), 0),
+        op::LOAD_STATE_IDX_W => pure(1, b(4)),
+        op::STORE_STATE_IDX_W => store(b(4) + 1, 0),
         op::LOAD_CTX => pure(0, ctx_width(ins.ops[0])),
         op::ADD | op::SUB | op::MUL | op::DIV => pure(2 * b(0), b(0)),
         op::NEG => pure(b(0), b(0)),
@@ -419,6 +429,10 @@ fn eff(ins: &Ins, bufs: &[BufShape]) -> Option<Eff> {
         op::LOAD_CTX_FIX => pure(0, 1),
         op::FILL_LOCAL | op::INC_LOCAL_I => store(0, 0),
         op::TEE_LOCAL => store(b(1), b(1)),
+        // Pops speed and dt, writes the phase + its hidden slot (state).
+        op::PHASE_STEP => store(2, 0),
+        // The same, plus the last-ticks slot (and it reads Frame::ticks).
+        op::PHASE_SYNC => store(2, 0),
         // Never present before this pass (JitCall is patched in by firmware).
         _ => return None,
     })
@@ -442,6 +456,11 @@ fn intrinsic(ins: &Ins, locals: &HashMap<u8, Variance>) -> Vec<Variance> {
         op::LOAD_CTX | op::LOAD_CTX_FIX => vec![ctx_variance(b(0))],
         // Mutable / aliased storage.
         op::LOAD_LOCAL_IDX | op::LOAD_BUF | op::SAMPLE_TEX => vec![Dynamic],
+        // Wide slots (past 255): the hoist/memo bookkeeping tracks u8 state
+        // slots, so a wide read is never moved (conservative, still correct).
+        op::LOAD_UNIFORM_W | op::LOAD_STATE_W | op::LOAD_STATE_IDX_W => {
+            vec![Dynamic; if ins.op == op::LOAD_STATE_IDX_W { b(4) } else { b(2) } as usize]
+        }
         // Graph tables change only with the topology (which also invalidates
         // the LED cache and is re-read by every hoisted per-frame range).
         _ => vec![Const],
@@ -539,7 +558,7 @@ fn analyze(prog: &Prog, bufs: &[BufShape]) -> Option<Analysis> {
     // shade() is read-only on `state` by construction; if anything it can run
     // writes state anyway, state reads are not frame-invariant.
     let state_written = (0..n)
-        .any(|p| shade_all[p] && matches!(prog.ins[p].op, op::STORE_STATE | op::STORE_STATE_IDX));
+        .any(|p| shade_all[p] && matches!(prog.ins[p].op, op::STORE_STATE | op::STORE_STATE_IDX | op::STORE_STATE_W | op::STORE_STATE_IDX_W | op::PHASE_STEP | op::PHASE_SYNC));
 
     // Local definition counts over everything shade can execute (callees too).
     let mut def_count: HashMap<u8, u32> = HashMap::new();
@@ -742,7 +761,7 @@ fn blocks(
             .try_fold(p, |m, v| v.start.map(|s| m.min(s)));
         let opv = ins_vals.iter().fold(Variance::Const, |a, v| join(a, v.var));
         let mut intr = intrinsic(ii, locals);
-        if state_written && matches!(ii.op, op::LOAD_STATE | op::LOAD_STATE_IDX) {
+        if state_written && matches!(ii.op, op::LOAD_STATE | op::LOAD_STATE_IDX | op::LOAD_STATE_W | op::LOAD_STATE_IDX_W) {
             intr = vec![Variance::Dynamic];
         }
         let outs: Vec<AVal> = (0..e.pushes)
@@ -907,7 +926,7 @@ fn hoist_deps(an: &Analysis, reads: &BTreeSet<u8>, prog: &Prog) -> Option<Vec<u8
 
 /// Run the pass. Mutates `prog` (and nothing else) on success; returns the
 /// report. `n_state` is the program's state slot count before hoisting.
-pub(crate) fn run(prog: &mut Prog, bufs: &[BufShape], n_state: u8, cfg: &MemoConfig) -> MemoReport {
+pub(crate) fn run(prog: &mut Prog, bufs: &[BufShape], n_state: u16, cfg: &MemoConfig) -> MemoReport {
     let mut report = MemoReport {
         n_state,
         prep_entry: 0xFFFF,
@@ -1005,7 +1024,8 @@ pub(crate) fn run(prog: &mut Prog, bufs: &[BufShape], n_state: u8, cfg: &MemoCon
             let slot = if let Some(&s) = hoist_keys.get(&key) {
                 s
             } else {
-                if next_state + c.words as usize > crate::MAX_STATE {
+                // Hoisted slots stay narrow (u8): the rewrite below emits LoadState.
+                if next_state + c.words as usize > cfg.state_cap.min(256) {
                     continue;
                 }
                 let s = next_state as u8;
@@ -1063,7 +1083,7 @@ pub(crate) fn run(prog: &mut Prog, bufs: &[BufShape], n_state: u8, cfg: &MemoCon
     report.cycles_saved_per_led = saved.min(u32::MAX as u64) as u32;
     report.led_cache_words = groups.last().copied().unwrap_or(0);
     report.led_cache_groups = groups;
-    report.n_state = next_state as u8;
+    report.n_state = next_state as u16;
 
     // --- build the prep block from the ORIGINAL instructions -----------------
     let mut prep: Vec<Ins> = Vec::new();

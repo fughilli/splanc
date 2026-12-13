@@ -36,12 +36,15 @@
 # a required status check (main has no branch protection), so the skip never blocks
 # a merge by itself; the merge queue enforces HITL-green for non-`nohitl` PRs.
 #
-# What fails the job (pi/hitl/ci/README.md). An infra outcome — the reservation
-# never activated (deadline, stalled queue, unhealthy rig), no rig had a matching
-# unit, the rig's ssh/tunnel failed, the test was killed while still queued — is not
-# a test failure: such a test is re-queued once and then SKIPPED with a warning. A
-# test in pi/hitl/ci/quarantine.toml runs and reports but doesn't gate. Every other
-# failure gates.
+# What fails the job (pi/hitl/ci/README.md). Every failure gates. A rig
+# availability failure (the reservation never activated: deadline, stalled queue,
+# unhealthy rig; no reachable rig with a matching unit; the rig's daemon/ssh/tunnel
+# failed; killed while still queued) is reported as RIG_DOWN naming the rig, and
+# fails the job even if a retry passed elsewhere; it is never re-queued or skipped.
+# A failed flash or provisioning of the DUT fails the test (never a SKIP). A test that
+# passes only on a retry is FLAKY: the job passes, but it warns and lists the flake.
+# A test in pi/hitl/ci/quarantine.toml runs and reports but doesn't gate, unless its
+# rig was down.
 #
 # Which tests run. push to main and workflow_dispatch run the whole pool. A
 # pull_request or merge_group runs only the pool tests its diff can affect
@@ -123,6 +126,13 @@ jobs:
     if: >-
       github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'hitl') && (github.event.action != 'labeled' || contains(fromJSON('["hitl", "hitl-android", "hitl-ios"]'), github.event.label.name)))
     runs-on: ubuntu-latest
+    # The repo default (read) plus issues: write, for the "File HITL flakes" step
+    # (D-647). A job-level block replaces the default for every scope, hence
+    # contents/actions: read for checkout and the caches.
+    permissions:
+      contents: read
+      actions: read
+      issues: write
     # The hard ceiling for the whole run (GitHub's maximum). Reservation waits are
     # progress-driven (see HITL_DEADLINE / HITL_HOLD_MAX below), so this — not a fixed
     # per-reservation timeout — is what bounds a run in a burst.
@@ -520,34 +530,31 @@ jobs:
           echo "HITL class=$HITL_PRIORITY; reservation deadline $(date -u -d @"$HITL_DEADLINE" +%H:%MZ)"
           rc=0
           # The verdict (pi/hitl/ci/hitl_verdict.py) reads the run's build events and
-          # each failing attempt's log: a test whose every failing attempt was infra
-          # (reservation never activated, no rig with a matching unit, rig ssh/tunnel
-          # failure, killed while still queued) is re-queued ONCE, and if it is still
-          # infra it is SKIPPED with a warning instead of failing the job. A test listed
-          # in pi/hitl/ci/quarantine.toml runs and reports but never fails the job. Any
-          # other failure gates, exactly as before. See pi/hitl/ci/README.md.
+          # each failing attempt's log. Every failure gates; a rig availability failure
+          # (reservation never activated, no reachable rig with a matching unit, rig
+          # daemon/ssh/tunnel failure, killed while still queued) is reported as
+          # RIG_DOWN with the rig's name and gates even if a retry passed on another
+          # rig. Nothing is re-queued or skipped: a down rig is an outage to fix, and a
+          # failed flash or provisioning of the DUT is a test FAIL. A test that passes
+          # only on a retry is FLAKY: it passes, with a ::warning and a line in the
+          # summary's flake list; on main and in the merge queue each flake is filed
+          # as a hitl-flaky issue from hitl-flakes.json ("File HITL flakes" below). A test listed in pi/hitl/ci/quarantine.toml runs and
+          # reports but doesn't fail the job (unless its rig was down). See
+          # pi/hitl/ci/README.md.
           echo "::group::HITL tests (GATING)"
           t="$RUNNER_TEMP"
           if [ -n "$all" ]; then
             echo "$all" | tr ' ' '\n' | sed '/^$/d' > "$t/hitl-targets.txt"
             BEP="$t/hitl-bep-1.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$all" && e1=0 || e1=$?
             verdict_args=(--targets "$t/hitl-targets.txt" --bep "$t/hitl-bep-1.json" --bazel-exit "$e1")
-            python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
-              --requeue-out "$t/hitl-requeue.txt" > /dev/null || true
-            # (Not past HITL_DEADLINE: a re-queued test would give up at once.)
-            if [ -s "$t/hitl-requeue.txt" ] && [ "$(date +%s)" -lt "$HITL_DEADLINE" ]; then
-              echo "re-queueing the infra-only failures once:"; cat "$t/hitl-requeue.txt"
-              BEP="$t/hitl-bep-2.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" \
-                run_hitl_set "$(cat "$t/hitl-requeue.txt")" && e2=0 || e2=$?
-              verdict_args+=(--bep "$t/hitl-bep-2.json" --bazel-exit "$e2")
-            fi
           else
             echo "No pool test can be affected by this change: none run (see the step summary)."
           fi
           echo "::endgroup::"
           if [ -n "$all" ]; then
             python3 pi/hitl/ci/hitl_verdict.py "${verdict_args[@]}" \
-              --json-out "$t/hitl-verdict.json" --summary "$GITHUB_STEP_SUMMARY" || rc=1
+              --json-out "$t/hitl-verdict.json" --flakes-out "$t/hitl-flakes.json" \
+              --summary "$GITHUB_STEP_SUMMARY" || rc=1
           fi
 
           # The web-OTA journey (//pi/hitl/harness:web_ota_journey, tagged `hitl_web`):
@@ -722,11 +729,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: hitl-verdict
-          path: ${{ runner.temp }}/hitl-verdict.json
+          path: |
+            ${{ runner.temp }}/hitl-verdict.json
+            ${{ runner.temp }}/hitl-flakes.json
           retention-days: 14
           if-no-files-found: ignore
 
       - name: Upload DUT serial logs
+        id: serial_logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -734,6 +744,20 @@ jobs:
           path: hitl-serial-logs
           retention-days: 14
           if-no-files-found: ignore
+
+      # D-647: every flake (a test that passed only on a retry) is filed as a GitHub
+      # issue, one per test (title "HITL flaky: <label>", label hitl-flaky); a repeat
+      # is a comment on the open issue. Only main and merge-queue runs file
+      # (flake_issues_core.should_file): a PR run tests unlanded code, which may be
+      # what made the test flaky; its flakes stay in its summary. A filing error
+      # doesn't fail the tests (continue-on-error), but shows on the run.
+      - name: File HITL flakes
+        if: always()
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HITL_SERIAL_LOGS_URL: ${{ steps.serial_logs.outputs.artifact-url }}
+        run: python3 pi/hitl/ci/file_flakes.py --flakes "$RUNNER_TEMP/hitl-flakes.json"
 
       - name: Upload HITL JUnit evidence
         if: always()

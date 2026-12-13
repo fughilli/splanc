@@ -171,9 +171,9 @@ def run(args: argparse.Namespace) -> int:
         if not creds:
             raise SystemExit("[rd] this rig runs no provisioning AP")
         ssid, pw = creds
-        r.scp_to([bundle], "/tmp/")
+        r.scp_to([bundle])
         fp = r.ssh_serialized(
-            f"hitl-flash /tmp/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 10",
+            f"hitl-flash {r.tmp}/{os.path.basename(bundle)} --erase-fs --monitor --monitor-seconds 10",
             capture=True,
             timeout=180,
         )

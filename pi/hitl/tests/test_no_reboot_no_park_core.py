@@ -122,9 +122,12 @@ def test_nonet_phase_fails_on_restart_to_rescan():
     assert "background-scan" in text
 
 
-def test_verdict_skips_on_infra_and_fails_on_misbehaviour():
-    assert core.verdict(False, None, None, None)["verdict"] == "SKIP"
-    assert core.verdict(True, None, None, None)["verdict"] == "SKIP"
+def test_verdict_fails_on_infra_and_on_misbehaviour():
+    # D-648: never provisioned / the slow phase never ran FAIL, never a SKIP.
+    g = core.verdict(False, None, None, None)
+    assert g["verdict"] == "FAIL" and g["problems"][0].startswith("setup:")
+    g = core.verdict(True, None, None, None)
+    assert g["verdict"] == "FAIL" and g["problems"][0].startswith("slow:")
     slow = core.grade_slow(LAGGING, 75.0, [0.5])
     nonet = core.grade_nonet(NONET_OK, 95.0)
     assert core.verdict(True, slow, nonet, True)["verdict"] == "PASS"

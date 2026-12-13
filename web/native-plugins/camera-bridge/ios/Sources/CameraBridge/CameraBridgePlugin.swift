@@ -163,7 +163,13 @@ public class CameraBridge: CAPPlugin, CAPBridgedPlugin {
         device = dev
         startImu()
         clog("started: \(describe(dev))")
-        DispatchQueue.main.async { self.installPreview(sess) }
+        DispatchQueue.main.async {
+            self.installPreview(sess)
+            // Keep the display on while the camera runs: an auto-lock mid-capture
+            // stops the camera (iOS suspends capture on lock) and, on the HITL
+            // bench, leaves the screen dark for the next run's screenshots.
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
         call.resolve(info(dev, sess))
     }
 
@@ -180,6 +186,7 @@ public class CameraBridge: CAPPlugin, CAPBridgedPlugin {
             clog("stopped")
             DispatchQueue.main.async {
                 self.removePreview()
+                UIApplication.shared.isIdleTimerDisabled = false
                 call.resolve()
             }
         }
@@ -562,6 +569,12 @@ extension CameraBridge: AVCaptureVideoDataOutputSampleBufferDelegate {
             "measureH": r.measureHeight,
             "measure": wantMeasure ? r.measure.base64EncodedString() : "",
             "tCaptureMs": tCapture,
+            // The adaptive detector's noise floor for this frame (response units,
+            // [0, 1]; 0 when the adaptive detector is off). The diffuse servo's spot
+            // SNR is blob peak over THIS floor; without it the JS side could only
+            // estimate the floor from the blobs themselves, which reads ~2 at any
+            // exposure and left the servo blind on iOS.
+            "noiseFloor": adapt ? Double(reducer.lastAdaptiveFloor) : 0,
             // IMU rides along with the frames rather than on its own event: at
             // 100 Hz that would be 100 bridge calls a second, and the samples are
             // consumed against these frames anyway.

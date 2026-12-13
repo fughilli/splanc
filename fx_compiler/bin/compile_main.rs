@@ -31,8 +31,11 @@ fn main() {
     // `--no-memo` keeps the optimizer but skips the variance pass (per-frame
     // hoisting + per-LED memoization) — the A/B leg for the memo benchmark.
     let memo = !args.iter().any(|a| a == "--no-memo");
+    // `--wide` compiles for an fx_wide player (the P4, the host player): 512 state /
+    // uniform slots, `.fxb` format 3 past 255. Default: the C6's 128 / 128.
+    let wide = args.iter().any(|a| a == "--wide");
     let args: Vec<String> =
-        args.into_iter().filter(|a| a != "--no-opt" && a != "--no-memo").collect();
+        args.into_iter().filter(|a| a != "--no-opt" && a != "--no-memo" && a != "--wide").collect();
     let src = if args.len() > 1 {
         std::fs::read_to_string(&args[1]).expect("read source file")
     } else {
@@ -43,6 +46,7 @@ fn main() {
     let opts = ledmapper_fx_compiler::CompileOptions {
         optimize,
         memo: memo.then(ledmapper_fx_compiler::MemoConfig::default),
+        limits: if wide { ledmapper_fx_compiler::Limits::WIDE } else { ledmapper_fx_compiler::Limits::C6 },
     };
     match ledmapper_fx_compiler::compile_with(&src, &opts) {
         Ok(c) => {

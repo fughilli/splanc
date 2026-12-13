@@ -60,8 +60,21 @@ const fail = (s) => {
   console.error(`FAIL: ${s}`);
   process.exit(1);
 };
+// A network blip (connect timeout, reset) must not abort a run that is waiting on a real
+// payment: the account token lives only in this process, so a crash orphans the purchase.
+async function fetchRetry(url, init, tries = 6) {
+  for (let i = 1; ; i++) {
+    try {
+      return await fetch(url, init);
+    } catch (e) {
+      if (i >= tries) throw e;
+      console.error(`  (network error on ${new URL(url).pathname}: ${e.cause?.code ?? e.message}; retry ${i}/${tries - 1})`);
+      await sleep(2000 * i);
+    }
+  }
+}
 async function api(path, init = {}, token) {
-  const r = await fetch(`${RELAY}${path}`, {
+  const r = await fetchRetry(`${RELAY}${path}`, {
     ...init,
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(init.headers ?? {}) },
   });
@@ -75,7 +88,7 @@ async function api(path, init = {}, token) {
   return { status: r.status, body, text };
 }
 async function stripe(path, form) {
-  const r = await fetch(`https://api.stripe.com/v1${path}`, {
+  const r = await fetchRetry(`https://api.stripe.com/v1${path}`, {
     method: form ? "POST" : "GET",
     headers: { authorization: `Bearer ${SK}`, "content-type": "application/x-www-form-urlencoded" },
     ...(form ? { body: new URLSearchParams(form).toString() } : {}),
@@ -136,7 +149,7 @@ if (SIGNED) {
   );
 }
 let bal = 0;
-for (let i = 0; i < 120; i++) {
+for (let i = 0; i < 720; i++) { // up to 1 h for a person to pay
   bal = (await api("/billing/balance", {}, token)).body.balance_credits ?? 0;
   if (bal >= pack.credits) break;
   await sleep(5000);

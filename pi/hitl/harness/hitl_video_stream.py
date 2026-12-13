@@ -311,10 +311,10 @@ def _stream_rigside(res, device_ip: str, port: int, args) -> bool:
     streamer = default_wss_stream()
     if not streamer:
         raise SystemExit("wss streamer (pi/hitl/harness/wss_stream.py) not found in runfiles")
-    res.scp_to([streamer], "/tmp/")
+    res.scp_to([streamer])
     fmt = _TEX_FORMAT_CODE.get(args.format, 1)
     cmd = (
-        f"python3 /tmp/{os.path.basename(streamer)} {device_ip} {port} {args.tex_index} "
+        f"python3 {res.tmp}/{os.path.basename(streamer)} {device_ip} {port} {args.tex_index} "
         f"{args.width} {args.height} {fmt} {args.seconds:g} {args.sync_every} {args.min_fps:g}"
     )
     _log(f"[stream] rig-side: {cmd}")
@@ -431,7 +431,7 @@ def _tls_terminating_proxy(target_host: str, target_port: int):
 
 def run_on_hardware(args) -> bool:
     from hitl_client import Reservation
-    from provision import dut_target, provision_dut
+    from provision import check_flash, dut_target, provision_dut
 
     fxb = compile_fx_src(
         args.fx_compile, bars_effect_src(args.width, args.height, comp=args.tex_comp)
@@ -462,12 +462,14 @@ def run_on_hardware(args) -> bool:
 
         if args.bundle:
             _log(f"[flash] {os.path.basename(args.bundle)} → {res.host}")
-            res.scp_to([args.bundle], "/tmp/")
-            res.ssh(
-                f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs "
-                f"--monitor --monitor-seconds {args.monitor_seconds:g}",
-                capture=True,
-                timeout=args.monitor_seconds + 120,
+            res.scp_to([args.bundle])
+            check_flash(
+                res.ssh(
+                    f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs "
+                    f"--monitor --monitor-seconds {args.monitor_seconds:g}",
+                    capture=True,
+                    timeout=args.monitor_seconds + 120,
+                )
             )
 
         if not ssid:

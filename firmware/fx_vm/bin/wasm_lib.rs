@@ -12,6 +12,8 @@ pub struct FxPreview {
     bytes: Vec<u8>, // owned .fxb; re-parsed per tick (cheap header parse)
     vm: Vm,
     frame: Frame,
+    // The effect clock in Q16.16 ticks (Frame::ticks, D-684): the sum of the dts.
+    ticks: u32,
     // Hidden-buffer/texture arena (the browser mirror of the device's fx arena).
     // BYTE-addressed (FUG-10 packed storage). Sized to prog.arena_bytes(led_count)
     // in update(); resize preserves contents so buffers persist across frames
@@ -36,6 +38,7 @@ impl FxPreview {
             bytes: fxb.to_vec(),
             vm: Vm::new(),
             frame: Frame::default(),
+            ticks: 0,
             arena: Vec::new(),
             topo_seg: Vec::new(),
             topo_s: Vec::new(),
@@ -131,6 +134,10 @@ impl FxPreview {
         // Q16.16 mirrors so a fixed-only shader (LoadCtxFix) previews identically
         // to the device, which caches these fixed forms (FUG-122).
         let q16 = |x: f32| (x * 65536.0) as i32;
+        // The preview's effect clock in ticks: the running sum of dt_fix (whole
+        // ticks, preview.ts carries the remainder), so a `phase_sync()` phase
+        // steps like `phase_step()` from 0 here (one fixture, no shared base).
+        self.ticks = self.ticks.wrapping_add(q16(dt) as u32);
         self.frame = Frame {
             time,
             dt,
@@ -138,6 +145,7 @@ impl FxPreview {
             led_count,
             time_fix: q16(time),
             dt_fix: q16(dt),
+            ticks: self.ticks,
             ..Default::default()
         };
         if let Ok(prog) = Program::parse(&self.bytes) {

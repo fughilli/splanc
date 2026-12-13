@@ -22,8 +22,9 @@ background while the effect keeps rendering). The gate checks both on real hardw
                time keep climbing), the effect keeps running, background scans run —
                and then valid credentials join again.
 
-Asserting-gate convention: an infra problem (never provisioned, wss never came up,
-no serial captured) is SKIP; FAIL only when the device demonstrably misbehaved.
+Asserting-gate convention: FAIL when the device demonstrably misbehaved, and also when
+it was never provisioned or the wss never came up (owner decision D-648: a DUT,
+firmware or rig problem fails CI, never a SKIP; the problem line says which).
 """
 
 from __future__ import annotations
@@ -197,15 +198,20 @@ def grade_nonet(log: str, seconds: float) -> dict:
 def verdict(
     provisioned: bool, slow: dict | None, nonet: dict | None, rejoined: bool | None
 ) -> dict:
-    """Overall verdict. SKIP when the DUT never got onto the network or the phases
-    couldn't run (infra); FAIL on any graded problem or a failed rejoin."""
+    """Overall verdict. FAIL on any graded problem or a failed rejoin, and also when the
+    DUT never got onto the network or the slow-effect phase couldn't run (a failed
+    provisioning, or a provisioned DUT the harness can't drive: D-648, never a SKIP)."""
     if not provisioned:
-        return {"verdict": "SKIP", "skip": "the DUT never leased on the rig AP", "problems": []}
+        return {
+            "verdict": "FAIL",
+            "skip": None,
+            "problems": ["setup: the DUT never leased on the rig AP (provisioning failed)"],
+        }
     if slow is None:
         return {
-            "verdict": "SKIP",
-            "skip": "the slow-effect phase didn't run (wss/upload)",
-            "problems": [],
+            "verdict": "FAIL",
+            "skip": None,
+            "problems": ["slow: the slow-effect phase didn't run (wss/upload never worked)"],
         }
     problems = list(slow["problems"])
     if nonet is not None:

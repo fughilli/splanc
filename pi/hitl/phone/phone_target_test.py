@@ -6,11 +6,13 @@ CI/in-container and pins the adb/simctl/devicectl invocations each station will 
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
 import subprocess
 import unittest
+import urllib.parse
 from unittest.mock import patch
 
 os.environ.setdefault("HITL_ANDROID_SERIAL", "")  # keep _adb_base() deterministic
@@ -41,6 +43,14 @@ class AppUrlTests(unittest.TestCase):
         self.assertEqual(t.host_alias, "10.0.2.2")
         self.assertIn("http://10.0.2.2:8000/?driver=ws://10.0.2.2:9000/", t.app_url(PORTS))
         self.assertEqual(t.rewrite_device_ws("wss://127.0.0.1:8443/ws"), "wss://10.0.2.2:8443/ws")
+
+    def test_app_query_appends_lever_overrides(self) -> None:
+        t = BrowserTarget()
+        t.app_query = "?stride=8&strideplan=0"
+        self.assertEqual(
+            t.app_url(PORTS),
+            "http://127.0.0.1:8000/?driver=ws://127.0.0.1:9000/&stride=8&strideplan=0",
+        )
 
     def test_real_targets_request_real_ble(self) -> None:
         for t in (AndroidDeviceTarget(), IosDeviceTarget(udid="UDID")):
@@ -246,6 +256,88 @@ class CommandPlanTests(unittest.TestCase):
         self.assertIn("server_url=", run)
         self.assertNotIn("url%3D&", run)
         self.assertIn("ble%3Dreal", run)  # url-encoded &ble=real inside server_url
+
+    def test_ios_device_close_quits_the_app_and_does_not_deep_sleep(self) -> None:
+        t = IosDeviceTarget(udid="00008110-DEADBEEF")
+        plan = t.close_plan()
+        self.assertEqual(len(plan), 1)  # no idevicediagnostics sleep: it drops USB
+        run = " ".join(plan[0])
+        self.assertIn("task=device-terminate", run)
+        self.assertIn("target=00008110-DEADBEEF", run)
+        self.assertIn("bundle=dev.splanc.app", run)
+        self.assertNotIn("idevicediagnostics", run)
+
+    def test_android_close_closes_the_app_tab_before_sleeping(self) -> None:
+        t = AndroidDeviceTarget()
+        calls: list[str] = []
+        with (
+            patch.object(
+                t, "_close_previous_driver_tabs", side_effect=lambda: calls.append("tabs")
+            ),
+            patch("phone_target._adb_prefix", return_value=["adb"]),
+            patch(
+                "phone_target.subprocess.run",
+                side_effect=lambda argv, **kw: calls.append(" ".join(argv)),
+            ),
+        ):
+            asyncio.run(t.close())
+        self.assertEqual(calls[0], "tabs")
+        self.assertEqual(calls[-1], "adb shell input keyevent KEYCODE_SLEEP")
+
+    def test_android_close_still_sleeps_when_chrome_is_unreachable(self) -> None:
+        t = AndroidDeviceTarget()
+        ran: list[str] = []
+        with (
+            patch.object(t, "_close_previous_driver_tabs", side_effect=OSError("no chrome")),
+            patch("phone_target._adb_prefix", return_value=["adb"]),
+            patch(
+                "phone_target.subprocess.run",
+                side_effect=lambda argv, **kw: ran.append(" ".join(argv)),
+            ),
+        ):
+            asyncio.run(t.close())
+        self.assertEqual(ran[-1], "adb shell input keyevent KEYCODE_SLEEP")
+
+    def test_ios_device_bundles_the_staged_app_with_the_driver_query(self) -> None:
+        t = IosDeviceTarget(udid="00008110-DEADBEEF")
+        with patch.dict(os.environ, {"HITL_STATION_IP": "192.168.100.17"}):
+            plan = t.command_plan(PORTS, web_dir="/tmp/hitl-ios-web-x/app")
+        self.assertEqual(len(plan), 1)
+        q = dict(p.split("=", 1) for p in plan[0][-1].split("?", 1)[1].split("&"))
+        self.assertEqual(
+            q["task"], "cap-sync%2Chitl-driver%2Cdevice-build%2Cdevice-install%2Cdevice-launch"
+        )
+        self.assertEqual(q["web_dir"], "%2Ftmp%2Fhitl-ios-web-x%2Fapp")
+        # The query the app starts with: driver + real BLE, dialing the station IP.
+        self.assertEqual(
+            urllib.parse.unquote(q["driver_query"]),
+            "driver=ws://192.168.100.17:9000/&ble=real",
+        )
+        self.assertNotIn("server_url", q)
+
+    def test_ios_device_stages_a_readable_copy_and_removes_it(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as src_base:
+            dist = os.path.join(src_base, "dist")
+            os.makedirs(os.path.join(dist, "assets"))
+            with open(os.path.join(dist, "index.html"), "w") as f:
+                f.write("<html><head></head></html>")
+            root = os.path.join(src_base, "root")
+            os.makedirs(root)
+            for e in os.listdir(dist):
+                os.symlink(os.path.join(dist, e), os.path.join(root, e))
+            t = IosDeviceTarget(udid="X")
+            with patch.dict(os.environ, {"HITL_IOS_STAGE_DIR": src_base}):
+                app = t._stage_web(root)
+            self.assertTrue(app.startswith(src_base))
+            self.assertTrue(os.path.isfile(os.path.join(app, "index.html")))
+            self.assertFalse(os.path.islink(os.path.join(app, "index.html")))
+            self.assertEqual(os.stat(os.path.dirname(app)).st_mode & 0o777, 0o755)
+            self.assertEqual(os.stat(os.path.join(app, "index.html")).st_mode & 0o777, 0o644)
+            with patch("phone_target.subprocess.run"):
+                asyncio.run(t.close())
+            self.assertFalse(os.path.exists(os.path.dirname(app)))
 
     def test_ios_device_dials_station_ip_when_set(self) -> None:
         os.environ["HITL_STATION_IP"] = "100.64.0.9"

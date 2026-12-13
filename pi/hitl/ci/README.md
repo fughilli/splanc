@@ -6,55 +6,134 @@ run into the job's result.
 
 ## Verdicts
 
-| verdict     | when                                                                   | gates? |
-| ----------- | ---------------------------------------------------------------------- | ------ |
-| PASS        | passed, possibly after a retry                                         | —      |
-| FAIL        | at least one failing attempt that was not infra, and no attempt passed | yes    |
-| INFRA       | every failing attempt was infra; re-queued once, then SKIPPED          | no     |
-| QUARANTINED | listed in `quarantine.toml`; runs and reports PASS/FAIL/INFRA          | no     |
+| verdict     | when                                                                      | gates? |
+| ----------- | ------------------------------------------------------------------------- | ------ |
+| PASS        | passed, every attempt                                                     | —      |
+| FLAKY       | passed on a retry after a failing attempt of its own                      | no     |
+| FAIL        | at least one failing attempt, and no attempt passed                       | yes    |
+| RIG_DOWN    | any attempt hit a rig availability failure, even if a later one passed    | yes    |
+| QUARANTINED | listed in `quarantine.toml`; runs and reports PASS/FAIL (not if RIG_DOWN) | no     |
 
-Infra (`verdict_core.classify_attempt`) is deliberately narrow — the test never got a
-fair run:
+A down or broken rig fails the job. It is never re-queued or skipped: a power cut or
+a lost network link is an outage to fix (battery backup, a durable connection), and
+hiding it lets the bench rot (owner rule, 2026-12-04). The summary names every rig
+that failed (`Rig availability failure on: …`) and each RIG_DOWN row says which class
+and rig. RIG_DOWN gates even when a retry later passed on another rig, and even for a
+quarantined test: quarantine excuses a test's own flakiness, not the bench.
+
+A rig availability failure (`verdict_core.classify_attempt` -> `rig`) is:
 
 - the reservation never activated, i.e. any of hitl_client's give-ups
-  (`did not activate …`): the CI deadline (`HITL_DEADLINE`), a stalled queue, an
-  unhealthy rig (daemon unreachable, or no unit can serve the request), the safety
-  cap, or a fixed timeout; or it was released before activating;
-- no reachable rig had a matching unit;
+  (`did not activate …`): the CI deadline (`HITL_DEADLINE`, `ci_deadline`), a
+  stalled queue (`queue_stalled`), an unhealthy rig (daemon unreachable,
+  `rig_unreachable`; or no unit can serve the request, `no_unit_can_serve`), the
+  safety cap or a fixed timeout (`reservation_timeout`); or it was released before
+  activating (`released_before_activating`);
+- no reachable rig had a matching unit, including every candidate rig being
+  unreachable (`no_matching_unit`);
 - the rig's ssh or tunnel failed (`could not probe DUT … from the rig (ssh …)`,
-  `tunnel … did not come up`), or its daemon answered with an HTTP error;
-- bazel killed the test while it was still queued (a `queued:` line, no `reserved:`).
+  `tunnel … did not come up`, `rig_ssh`), or its daemon answered with an HTTP error
+  (`rig_http`);
+- the reserved rig serves no AP (`no_ap`; the drivers print
+  `FAIL: the rig serves no AP (rig <url>)` via `provision.no_ap`, never SKIP). Unpinned
+  reservations are routed away from rigs without an AP, so reaching one is a broken rig
+  or a routing bug, and both must be loud;
+- bazel killed the test while it was still queued (a `queued:` line, no `reserved:`,
+  `killed_while_queued`).
 
 A DUT that won't boot, join Wi-Fi, lease, open its socket, or that drops off the
-network is **not** infra: that can be the firmware under test. Those count against
-the test's flake budget. A failure marker in the test's own output (`AssertionError`,
-`FAIL`, `verdict=FAIL`, `PROBLEM:`, `off-margin`) always makes the attempt a test
-failure, unless the line is itself the reserve error the harness reports.
+network is an ordinary FAIL: that can be the firmware under test, and it counts
+against the test's flake budget. So is a **failed flash or provisioning of the DUT**
+(owner decision, 2026-12-04): the drivers report it as `[tag] FAIL: flash failed …` /
+`FAIL: provisioning failed …` (`provision.setup_failed`, `provision.check_flash`) and
+exit non-zero, never SKIP, and the DUT serial log is printed and uploaded
+(`hitl-serial-logs`) as for any failure. A driver may not ignore `hitl-flash`'s exit
+status (that would test whatever image was already on the board); a unit test fails
+if one does, or if one logs a flash/provisioning failure as a SKIP.
+
+**No HITL test SKIPs** (owner decision D-648, 2026-12-10: "Fail them all"). A test that
+can't grade a provisioned DUT FAILS, with a reason that says which, the same as a down
+rig: no baseline connection, a reset that never reconnects (too few observed boots in
+rejoin_loop included), a BLE scan or transport that never sees the board, a rig with
+no reachable time server (clock_sntp), a flash with auto-suspend off (flash_render), a
+phase that didn't run, and a rig that advertises no serial-derived DUT names
+(rig_isolation, which now reserves only units with the discovery `chip:<soc>`
+capability, so a hand-named bench is routed away instead). Drivers report it with
+`provision.ungraded(tag, why)` or their core's FAIL reasons, and exit 0 only on PASS.
+A unit test fails if a driver or core grades one of these SKIP / exit 0 again. The
+one grade left that doesn't fail by itself is ble_rename's INCONCLUSIVE: a rename
+latency the scan could only bound from above, on a side phase, while the new name did
+reach the air. If its core phase (adv) is inconclusive, the run FAILS.
+
+A failure marker in the test's own output (`AssertionError`, `FAIL`, `verdict=FAIL`,
+`PROBLEM:`, `off-margin`) always makes the attempt a test failure, unless the line is
+itself the reserve error the harness reports.
+
+## Flakes
+
+A test that fails and then passes on a retry (`--flaky_test_attempts`) is **FLAKY**
+(owner decision, 2026-12-04: "mark flaky but pass"). The job passes, but the flake is
+never silent:
+
+- the verdict row reads `pass (flaky)` with the failing attempts' classes;
+- the job prints `::warning title=HITL flaky <test>::passed after N failing attempt(s) (…)`,
+  which shows on the run and the PR's checks;
+- the step summary lists every flake ("Flaky: N test(s) passed only on a retry") with
+  its failing attempts;
+- `hitl-flakes.json` (in the `hitl-verdict` artifact) holds one record per flake: the
+  test, each failing attempt (number, bazel status, class) and the attempt that passed.
+  The DUT serial logs of the failing attempts are in `hitl-serial-logs`.
+
+A quarantined test that flaked is listed too. A rig availability failure is never
+downgraded to FLAKY: it stays RIG_DOWN and gates.
+
+### Filing (D-647)
+
+Flakes are filed automatically, one GitHub issue per flaky test, by the workflow's
+"File HITL flakes" step (`file_flakes.py`; the policy is `flake_issues_core.py`, unit
+tested in `//pi/hitl/tests:hitl_test`):
+
+- the issue is titled `HITL flaky: <label>`, carries the `hitl-flaky` label (created on
+  first use) and a hidden `<!-- hitl-flaky: <label> -->` key, so re-titling it is fine;
+- a repeat while it's open is a **comment** on it (the oldest open one if there are
+  duplicates), not a new issue; once it's closed, the next flake opens a new issue that
+  links the closed one;
+- each issue/comment has the run link, event, ref and commit, every failing attempt
+  (status, why, rig, DUT unit, reservation), the attempt that passed, and the
+  `hitl-serial-logs` artifact link with the attempt's log file names;
+- only the post-merge push to main, merge-queue runs and workflow_dispatch runs of main
+  file. A PR run tests code that hasn't landed and may itself be the cause, so its flakes
+  stay in its summary. The job needs `issues: write` for this; a filing error shows on
+  the run but doesn't fail the tests.
+
+Run it by hand with `python3 pi/hitl/ci/file_flakes.py --flakes hitl-flakes.json
+--dry-run` (with GITHUB_TOKEN/GITHUB_REPOSITORY set, it reads the existing issues too).
 
 ## Flake budget
 
 Measured with `flake_report.py` over the trailing 7 days of hitl.yaml runs (main
-pushes, the periodic dispatch runs, PRs and merge groups), counting only non-infra
-attempts:
+pushes, the periodic dispatch runs, PRs and merge groups), counting only the test's
+own attempts (rig availability failures fail the job, but they are the bench's, not
+the test's):
 
-- **attempt failure rate** = non-infra failing attempts / non-infra attempts;
+- **attempt failure rate** = own failing attempts / own attempts;
 - **flaky runs** = runs where the test failed and then passed on the same commit
   (proof the failure isn't the change under test);
-- **red runs on main** = push/dispatch runs where every attempt failed, not on infra.
+- **red runs on main** = push/dispatch runs where every attempt failed on its own.
 
 A test is a **quarantine candidate** when all of:
 
-1. at least 20 non-infra attempts in the window (enough data), and
+1. at least 20 own attempts in the window (enough data), and
 2. at least 3 flaky runs (it fails without a code change), and
 3. an attempt failure rate of 20% or more, **or** at least 2 red runs on main.
 
-The lane's budget is a non-infra attempt failure rate under 5% per test; anything
+The lane's budget is an own-attempt failure rate under 5% per test; anything
 above that is worth an issue even below the quarantine bar.
 
 Quarantining is a reviewed change to `quarantine.toml`: every entry names the test,
 the reason (with the numbers), an issue, an owner, the date and a review date at
 most 14 days out. Quarantined tests keep running, so the data keeps coming. **Exit**
-when a fix has landed and the test has had 20 consecutive runs without a non-infra
-failure, or re-decide at the review date (the verdict summary flags entries past it).
+when a fix has landed and the test has had 20 consecutive runs without a failure of its
+own, or re-decide at the review date (the verdict summary flags entries past it).
 Never quarantine a test whose failures started with a specific change: that's a
 regression, revert or fix it.

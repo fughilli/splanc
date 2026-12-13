@@ -18,9 +18,18 @@ still work afterwards. Phases:
   running the serial log from the first rename on: no reset, the [fx] frame counter
           keeps advancing.
 
-Infra (a BLE scan/connect that never got going, the rig's provisioner hanging) grades
-SKIP, never FAIL (pi/hitl gate rules); a phase whose transport worked but whose
-assertion did not is a FAIL.
+A phase whose BLE scan or connect never got going (the scanner never saw the board, the
+rig's BLE stack failed), a phase that didn't run, or a missing serial capture FAILS, like
+a phase whose assertion did not hold (owner decision D-648: a DUT, firmware or rig
+problem fails CI, never a SKIP). So does a failed flash or provisioning (the setup, or
+the improv phase, even with the rig's provisioner hanging: owner rule, 2026-12-04;
+pi/hitl/ci/README.md).
+
+The one grade that is neither: INCONCLUSIVE, a latency the scan could only bound from
+above (it started after the firmware applied the name, or the harness clock includes the
+link teardown) while the new name did reach the air. It doesn't fail on its own, but the
+run PASSes only when the core claim (adv: a live rename on air within the budget, and
+the board kept running) was measured; an inconclusive adv phase FAILS the run.
 """
 
 from __future__ import annotations
@@ -30,7 +39,8 @@ import re
 import no_reboot_no_park_core as nrnp
 
 ALL_PHASES = ("adv", "conn", "long", "final", "improv")
-# Errors that mean the rig's BLE/central side never got going, not a firmware verdict.
+# Errors that mean the rig's BLE/central side never got going. They FAIL like any other
+# (D-648); the reason names them as the rig's so the fix is plain.
 INFRA_MARKERS = (
     "no player device found",
     "no Improv device found",
@@ -50,9 +60,17 @@ BLE_DISCONNECTED_RE = re.compile(_STAMP + r".*\[ble\] link state=\d+ connected=0
 MIN_FX_SAMPLES = 5  # [fx] lines are 1 Hz while an effect renders
 
 
+INCONCLUSIVE = "INCONCLUSIVE"
+
+
 def is_infra(error: str | None) -> bool:
     e = error or ""
     return any(m in e for m in INFRA_MARKERS)
+
+
+def _err(error: str) -> str:
+    """A phase error, flagged as the rig's BLE side when it is (it FAILS either way)."""
+    return f"{error} (the rig's BLE side)" if is_infra(error) else error
 
 
 def on_air_s(watch: dict | None, lead_s: float) -> float | None:
@@ -108,17 +126,18 @@ def fw_latency(p: dict | None, log: str, after_disconnect: bool = False) -> dict
 
 
 def grade_name_phase(p: dict | None, budget: float) -> tuple[str, str]:
-    """(verdict, why) for a phase that must put a new name on the air: PASS/FAIL/SKIP."""
+    """(verdict, why) for a phase that must put a new name on the air:
+    PASS/FAIL/INCONCLUSIVE."""
     if p is None:
-        return "SKIP", "not run"
+        return "FAIL", "not run"
     if p.get("error"):
-        return ("SKIP" if is_infra(p["error"]) else "FAIL"), p["error"]
+        return "FAIL", _err(p["error"])
     w = p.get("watch") or {}
     if not w.get("names"):
-        # Not one sighting of the board, under any name: the rig's scan never got going
-        # (the btusb wedge returns empty scans — hitl-bt-wedge). A board that stopped
-        # advertising would also fail the improv phase, which is graded on its own.
-        return "SKIP", w.get("error") or "the scanner never saw the board"
+        # Not one sighting of the board, under any name: the board stopped advertising,
+        # or the rig's scan never got going (the btusb wedge returns empty scans —
+        # hitl-bt-wedge). Either FAILS (D-648).
+        return "FAIL", w.get("error") or "the scanner never saw the board"
     fw = p.get("fw")
     if fw and p.get("on_air_s") is not None:
         t = fw["fw_s"]
@@ -129,7 +148,7 @@ def grade_name_phase(p: dict | None, budget: float) -> tuple[str, str]:
             return "PASS", f"on air {t:.2f}s after the firmware applied it{how}"
         if fw["bracketed"]:
             return "FAIL", f"new name took {t:.1f}s > {budget:g}s (firmware clock)"
-        return "SKIP", f"scan started late; bound {t:.1f}s > {budget:g}s is inconclusive"
+        return INCONCLUSIVE, f"scan started late; bound {t:.1f}s > {budget:g}s"
     t = p.get("on_air_s")
     if t is None:
         last = w["names"][-1][1]
@@ -139,7 +158,10 @@ def grade_name_phase(p: dict | None, budget: float) -> tuple[str, str]:
             # The very first sighting already carried the new name: it was on the air
             # before the scan could start (ssh + adapter-lock wait), so the latency is
             # only bounded by t: inconclusive, not a firmware failure.
-            return "SKIP", f"already on air at the first sighting; bound {t:.1f}s > {budget:g}s"
+            return (
+                INCONCLUSIVE,
+                f"already on air at the first sighting; bound {t:.1f}s > {budget:g}s",
+            )
         return "FAIL", f"new name took {t:.1f}s > {budget:g}s"
     if not all(n[2] for n in w["names"] if n[1]):
         return "FAIL", "a named sighting lacked the Improv service UUID"
@@ -148,11 +170,10 @@ def grade_name_phase(p: dict | None, budget: float) -> tuple[str, str]:
 
 def grade_conn(p: dict | None, budget: float) -> tuple[str, str]:
     if p is None:
-        return "SKIP", "not run"
+        return "FAIL", "not run"
     ex = p.get("exchange") or {}
     if not ex.get("ok"):
-        err = ex.get("error") or "BLE exchange failed"
-        return ("SKIP" if is_infra(err) else "FAIL"), err
+        return "FAIL", _err(ex.get("error") or "BLE exchange failed")
     names = p.get("reply_names") or []
     if len(names) < 3 or names[-1] != p.get("want"):
         return "FAIL", f"link did not carry the rename + a follow-up request: {names}"
@@ -161,7 +182,7 @@ def grade_conn(p: dict | None, budget: float) -> tuple[str, str]:
         # Harness-clock fallback only: it counts from the central's disconnect REQUEST,
         # which BlueZ may not turn into a terminate (the board then waits out the
         # supervision timeout before advertising resumes) — inconclusive.
-        return "SKIP", why + " (harness clock; includes the link teardown)"
+        return INCONCLUSIVE, why + " (harness clock; includes the link teardown)"
     return v, why
 
 
@@ -169,13 +190,13 @@ def grade_long(p: dict | None) -> tuple[str, str]:
     """The long name must not break the advertisement: the board is still seen with
     the Improv service. Seeing the Shortened name itself is a bonus (BlueZ may mask it)."""
     if p is None:
-        return "SKIP", "not run"
+        return "FAIL", "not run"
     if p.get("error"):
-        return ("SKIP" if is_infra(p["error"]) else "FAIL"), p["error"]
+        return "FAIL", _err(p["error"])
     w = p.get("watch") or {}
     names = w.get("names") or []
     if not names:
-        return "SKIP", w.get("error") or "the scanner never saw the board"
+        return "FAIL", w.get("error") or "the scanner never saw the board"
     if not any(n[2] for n in names):
         return "FAIL", "board advertised without the Improv service after a 32-byte rename"
     if w.get("ok"):
@@ -184,12 +205,13 @@ def grade_long(p: dict | None) -> tuple[str, str]:
 
 
 def grade_improv(p: dict | None) -> tuple[str, str]:
+    """A failed Improv provisioning is a FAIL even when the rig's BLE side never got
+    going (owner rule, 2026-12-04: a failed provisioning never SKIPs)."""
     if p is None:
-        return "SKIP", "not run"
+        return "FAIL", "not run"
     if p.get("ok"):
         return "PASS", "provisioned"
-    err = p.get("error") or "provisioning failed"
-    return ("SKIP" if is_infra(err) else "FAIL"), err
+    return "FAIL", p.get("error") or "provisioning failed"
 
 
 def after_first_rename(log: str) -> str:
@@ -201,7 +223,7 @@ def grade_running(log: str) -> tuple[str, str]:
     """No reset and the effect kept rendering from the first rename to the end."""
     tail = after_first_rename(log)
     if not tail:
-        return "SKIP", "no rename in the serial log (capture missing)"
+        return "FAIL", "no rename in the serial log (the rename never applied, or no capture)"
     r = nrnp.resets(tail)
     if r:
         return "FAIL", f"the board reset after the rename: {r}"
@@ -226,19 +248,17 @@ def grade(phases: dict, log: str, budget: float) -> dict:
         "improv": grade_improv(phases.get("improv")),
         "running": grade_running(log),
     }
-    verdicts = [v for v, _ in checks.values()]
     problems = [f"{k}: {why}" for k, (v, why) in checks.items() if v == "FAIL"]
-    skips = [f"{k}: {why}" for k, (v, why) in checks.items() if v == "SKIP"]
-    if "FAIL" in verdicts:
-        verdict = "FAIL"
-    elif checks["adv"][0] == "PASS" and checks["running"][0] == "PASS":
-        # The core claim (a live rename reaches the air, nothing restarts) was proven.
-        verdict = "PASS"
-    else:
-        verdict = "SKIP"
+    inconclusive = [f"{k}: {why}" for k, (v, why) in checks.items() if v == INCONCLUSIVE]
+    if not problems and checks["adv"][0] != "PASS":
+        # The core claim (a live rename reaches the air within the budget) was never
+        # measured: a run that proves nothing FAILS (D-648).
+        problems.append(f"adv: the live rename's latency was not measured ({checks['adv'][1]})")
     return {
-        "verdict": verdict,
+        # PASS = the core claim (a live rename reaches the air, nothing restarts) proven
+        # and nothing failed.
+        "verdict": "FAIL" if problems else "PASS",
         "checks": {k: {"verdict": v, "why": why} for k, (v, why) in checks.items()},
         "problems": problems,
-        "skips": skips,
+        "inconclusive": inconclusive,
     }

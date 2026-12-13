@@ -17,7 +17,7 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 
-use crate::radio::{RawRadio, RawRx};
+use crate::raw::{RawRadio, RawRx};
 
 pub const END: u8 = 0xC0;
 const ESC: u8 = 0xDB;

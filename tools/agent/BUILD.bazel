@@ -1,0 +1,24 @@
+# Agent tooling: tools/agent/waitfor and the PreToolUse hook that sends every wait
+# through it (wired in .claude/settings.json).
+load("@rules_python//python:defs.bzl", "py_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+exports_files([
+    "waitfor",
+    "no_unbounded_wait.py",
+])
+
+sh_test(
+    name = "waitfor_test",
+    size = "small",
+    srcs = ["waitfor_test.sh"],
+    data = ["waitfor"],
+    env = {"WAITFOR": "tools/agent/waitfor"},
+)
+
+py_test(
+    name = "no_unbounded_wait_test",
+    size = "small",
+    srcs = ["no_unbounded_wait_test.py"],
+    data = ["no_unbounded_wait.py"],
+)

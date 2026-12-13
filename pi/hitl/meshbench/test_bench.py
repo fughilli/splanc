@@ -49,9 +49,12 @@ def test_untrusted_windows_are_ignored():
     assert bc.phase_stats(ws, MARKS)["pre"]["max"] == pytest.approx(0.2)
 
 
-def test_verdict_skip_fail_pass():
-    assert bc.verdict({"infra": {"controller": False}}).status == "SKIP"
-    assert bc.verdict({"infra": {"controller": True}}).status == "SKIP"
+def test_verdict_fail_pass():
+    # A missing instrument is a broken bench: FAIL, never SKIP (owner rule, 2026-12-04).
+    assert bc.verdict({"infra": {"controller": False}}).status == "FAIL"
+    assert bc.verdict({"infra": {"controller": True}}).status == "FAIL"
+    no_flips = {"infra": {"controller": True, "camera": True}, "measurements": {}}
+    assert bc.verdict(no_flips).status == "FAIL"
     base = {"infra": {"controller": True, "camera": True}, "controller": {"late_max_us": 3}}
     r = bc.build_results(
         {"name": "t"}, MARKS, base["controller"], {"camera": _windows([0.3] * 20)}, base["infra"]

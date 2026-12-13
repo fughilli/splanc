@@ -82,16 +82,20 @@ def percentile(values: list[float], p: float) -> float | None:
 def grade(boots: list[dict], window_ms: int, p95_limit_ms: int, min_boots: int) -> dict:
     """PASS iff at least `min_boots` boots were observed, every observed boot leased
     within `window_ms`, and the p95 time-to-lease is <= `p95_limit_ms`. Boots that never
-    came up (USB download-mode strap race, monitor glitch) are infra: excluded and
-    counted, and too many of them is SKIP."""
+    came up (USB download-mode strap race, monitor glitch) are excluded from the lease
+    stats and counted; too many of them FAILS (D-648: a reset the DUT doesn't come back
+    from, or a rig that can't watch it boot, is a DUT/rig fault to fix, never a SKIP)."""
     observed = [b for b in boots if b.get("booted")]
     infra = len(boots) - len(observed)
     if len(observed) < min_boots:
         return {
-            "verdict": "SKIP",
-            "problems": [],
-            "skip": f"only {len(observed)} boots observed ({infra} infra)",
-            "stats": {},
+            "verdict": "FAIL",
+            "problems": [
+                f"only {len(observed)}/{len(boots)} boots observed (need {min_boots}): "
+                f"{infra} reset(s) never showed a boot on the serial console"
+            ],
+            "skip": None,
+            "stats": {"boots": len(observed), "infra": infra},
         }
     leased = [
         b["lease_ms"]

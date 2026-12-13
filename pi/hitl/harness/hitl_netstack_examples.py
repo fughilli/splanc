@@ -42,8 +42,8 @@ def _bundle(target: str):
 
 
 def flash_and_capture(res: Reservation, bundle: str) -> str:
-    remote = "/tmp/" + os.path.basename(bundle)
-    res.scp_to([bundle], "/tmp/")
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
+    res.scp_to([bundle])
     proc = res.ssh(
         ["hitl-flash", remote, "--monitor", "--monitor-seconds", "6"],
         capture=True,

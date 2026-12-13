@@ -104,8 +104,9 @@ def test_grade_pass_fail_skip():
         }
     }
     assert core.grade(r, ("scan",))["verdict"] == "FAIL"
-    # Nothing measured: SKIP (infra), never FAIL.
-    assert core.grade({"light": {}}, ("scan",))["verdict"] == "SKIP"
+    # Nothing measured: FAIL (D-648: never a SKIP).
+    g = core.grade({"light": {}}, ("scan",))
+    assert g["verdict"] == "FAIL" and g["problems"][0].startswith("no phase produced")
     # A time-base jump fails regardless of the cadence.
     r = {"heavy": {"scan": {"wire": good["wire"], "device": {"windows": 5, "dt_max_ms": 1500}}}}
     assert core.grade(r, ("scan",))["verdict"] == "FAIL"

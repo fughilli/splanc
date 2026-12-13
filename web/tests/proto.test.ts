@@ -158,12 +158,15 @@ test("set_crossfade round-trips + welcome carries the crossfade echo (FUG-110)",
     const req = { type: "set_crossfade", position, mode };
     // set_crossfade isn't in the flat schema union (client casts, like
     // set_brightness), so cast at the boundary. An unset live-control seq
-    // decodes as 0 (no presence).
-    assert.deepEqual(decodeClient(encodeClient(req as never)), { ...req, seq: 0 });
+    // decodes as 0 (no presence), as do an unset glide length and curve.
+    assert.deepEqual(decodeClient(encodeClient(req as never)), { ...req, seq: 0, durationMs: 0, curve: 0 });
   }
   // The live-control channel's seq + the device's ControlAck (feature "control_ack").
-  const live = { type: "set_crossfade", position: 0.25, mode: 0, seq: 42 };
+  const live = { type: "set_crossfade", position: 0.25, mode: 0, seq: 42, durationMs: 0, curve: 0 };
   assert.deepEqual(decodeClient(encodeClient(live as never)), live);
+  // A glide ("xf_ramp"): its length and curve, on the shared time base.
+  const glide = { type: "set_crossfade", position: 1, mode: 0, seq: 0, applyAtMs: 5000, durationMs: 6000, curve: 1 };
+  assert.deepEqual(decodeClient(encodeClient(glide as never)), glide);
   assert.deepEqual(decodeServer(encodeServer({ type: "control_ack", seq: 42 } as never)), {
     type: "control_ack",
     seq: 42,
@@ -202,9 +205,12 @@ test("effect arms carry the deck selector (FUG-110)", () => {
     values: [{ slot: 0, value: [0.5] }],
     deck: 1,
   };
-  assert.deepEqual(decodeClient(encodeClient(su as never)), { ...su, seq: 0 });
-  const seqd = { ...su, commit: false, seq: 7 };
+  assert.deepEqual(decodeClient(encodeClient(su as never)), { ...su, seq: 0, effectId: "" });
+  const seqd = { ...su, commit: false, seq: 7, effectId: "" };
   assert.deepEqual(decodeClient(encodeClient(seqd as never)), seqd);
+  // Values for one effect only ("fx_values_for"), scheduled.
+  const forOne = { ...su, commit: false, seq: 0, effectId: "storm", applyAtMs: 1234 };
+  assert.deepEqual(decodeClient(encodeClient(forOne as never)), forOne);
 });
 
 test("set_fps / fps_state round-trip (FUG-82 autoscaler arms)", () => {
@@ -344,4 +350,14 @@ test("TS re-encode of every golden decodes back to the same object", () => {
       assert.deepEqual(stripNulls(again), stripNulls(flat));
     }
   }
+});
+
+test("a provision answer's provisioner token decodes to 16 bytes (D-324)", () => {
+  // The firmware's MeshAdminResult: op 1 (provision), OK, the token as bytes field 4.
+  const tok = Uint8Array.from({ length: 16 }, (_, i) => i + 1);
+  const wire = encodeServer({ type: "mesh", admin: { op: 1, error: "MESH_ADMIN_OK", provisionerToken: tok } } as never);
+  const back = decodeServer(wire) as unknown as { admin?: { provisionerToken?: unknown } };
+  const got = back.admin?.provisionerToken;
+  assert.ok(got instanceof Uint8Array, `a Uint8Array, not ${typeof got}`);
+  assert.deepEqual([...(got as Uint8Array)], [...tok]);
 });

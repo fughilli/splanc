@@ -76,6 +76,44 @@ void the_close_relistens_once_acked_or_after_the_linger() {
   assert(!p.closing());
 }
 
+// ClientMessage frames as the clients encode them: the oneof arm's tag first.
+const uint8_t kPing[] = {0x12, 0x09, 0x09, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f};  // time_sync_ping{t0: 1}
+const uint8_t kSetUniforms[] = {0xba, 0x01, 0x00};                        // set_uniforms{} (arm 23)
+const uint8_t kGetStatus[] = {0x4a, 0x00};                                // get_status{} (arm 9)
+const uint8_t kSetPower[] = {0x92, 0x08, 0x00};                           // set_power{} (arm 130)
+
+void a_time_sync_ping_is_not_activity_and_control_is() {
+  assert(!counts_as_activity(kPing, sizeof kPing) && "the heartbeat");
+  assert(counts_as_activity(kSetUniforms, sizeof kSetUniforms));
+  assert(counts_as_activity(kGetStatus, sizeof kGetStatus));
+  assert(counts_as_activity(kSetPower, sizeof kSetPower) && "a two-byte tag");
+  // Unreadable first tags count (never make a busy session idle by accident).
+  assert(counts_as_activity(nullptr, 0));
+  const uint8_t truncated[] = {0x92};
+  assert(counts_as_activity(truncated, sizeof truncated));
+  const uint8_t overlong[] = {0x80, 0x80, 0x80, 0x80, 0x80, 0x12};
+  assert(counts_as_activity(overlong, sizeof overlong));
+}
+
+// The Dec 5 show: a holder that only heartbeats (a time_sync_ping every 4 s, the agent's
+// busy cadence) must still go idle kIdleMs after its last real message, so a newcomer can
+// take the lamp over. The transport feeds the clock only what counts_as_activity.
+void a_holder_that_only_pings_goes_idle() {
+  Policy p;
+  Ask ask;
+  p.on_session_start(0);
+  p.on_client_message(1000);  // a real control message
+  uint32_t t = 1000;
+  for (; t < 1000 + kIdleMs; t += 4000) {
+    if (counts_as_activity(kPing, sizeof kPing)) p.on_client_message(t);
+    assert(!p.idle(true, t, [&] { return ask(); }));
+  }
+  assert(p.idle(true, 1000 + kIdleMs, [&] { return ask(); }) && "pings didn't keep it busy");
+  // A real message makes it busy again.
+  if (counts_as_activity(kSetUniforms, sizeof kSetUniforms)) p.on_client_message(1000 + kIdleMs + 1);
+  assert(!p.idle(true, 1000 + kIdleMs + 2, [&] { return ask(); }));
+}
+
 void the_close_payload_is_code_4001_and_the_reason() {
   uint8_t b[64];
   size_t n = close_payload(b, sizeof b);
@@ -94,6 +132,8 @@ int main() {
   not_live_or_closing_is_never_idle();
   the_close_relistens_once_acked_or_after_the_linger();
   the_close_payload_is_code_4001_and_the_reason();
+  a_time_sync_ping_is_not_activity_and_control_is();
+  a_holder_that_only_pings_goes_idle();
   std::puts("session_takeover_test: ok");
   return 0;
 }

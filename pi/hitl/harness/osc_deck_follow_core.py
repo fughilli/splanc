@@ -7,10 +7,10 @@ uniform on a deck read back with get_effect_uniforms); this module encodes the O
 datagrams, grades the checks and renders the RESULT line.
 
 Gating (see hitl-gate-test-authoring): the first deck-A OSC write is the BASELINE —
-it proves datagrams from the rig reach the DUT at all. Never seeing it is the
-bench (or the long-standing OSC path, which live_latency_netstack gates), so the
-run SKIPs. Once the baseline landed, any deck-follow expectation that doesn't hold
-is the regression: FAIL.
+it proves datagrams from the rig reach the DUT at all. Never seeing it FAILS (owner
+decision D-648: the rig's path or the OSC listener is broken, never a SKIP), named as
+the baseline so it reads apart from a deck-follow regression. Once the baseline landed,
+any deck-follow expectation that doesn't hold is the regression: FAIL.
 """
 
 from __future__ import annotations
@@ -111,11 +111,12 @@ class Check:
 
 
 def verdict(checks: list[Check]) -> tuple[str, list[str]]:
-    """(status, reasons). SKIP when the baseline never landed (or nothing ran)."""
+    """(status, reasons). FAIL, named as the baseline, when the baseline never landed
+    (or nothing ran): D-648, never a SKIP."""
     base = [c for c in checks if c.baseline]
     if not base or not all(c.ok for c in base):
         why = [c.describe() for c in base if not c.ok] or ["no baseline check ran"]
-        return SKIP, [f"baseline OSC never reached deck A ({'; '.join(why)})"]
+        return FAIL, [f"baseline OSC never reached deck A ({'; '.join(why)})"]
     bad = [c.describe() for c in checks if not c.baseline and not c.ok]
     return (FAIL, bad) if bad else (PASS, [])
 

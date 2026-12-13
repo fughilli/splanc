@@ -15,7 +15,7 @@ use swarm_net::net::{NetOf, PORT_APP};
 use swarm_net::update::{Flash, PAGE_SIZE};
 
 use crate::frame::{self, Category};
-use crate::radio::{RawRadio, RawRx};
+use crate::raw::{RawRadio, RawRx};
 use crate::serial::{self, SerialRadio, SlipDecoder};
 use crate::udp::{Fanout, UdpRadio};
 use crate::wifi::{source_node, WifiBackhaul, WifiConfig};

@@ -30,7 +30,7 @@ fn state(c: &Compiled, vm: &Vm, name: &str) -> Vec<f32> {
         .iter()
         .find(|s| s.kind == "state" && s.name == name)
         .unwrap_or_else(|| panic!("no state {name}"));
-    vm.state[s.slot as usize..(s.slot + s.width) as usize].to_vec()
+    vm.state[s.slot as usize..s.slot as usize + s.width as usize].to_vec()
 }
 
 /// Both optimizer settings: (state after `updates` frames).

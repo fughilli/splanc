@@ -115,7 +115,7 @@ def _phase(res, unit: str | None, seconds: float, line: str | None) -> tuple[str
     def capture() -> None:
         try:
             la["res"] = _la(res.server, unit, int((seconds + LEAD_S - ARM_S) * 1000))
-        except Exception as e:  # noqa: BLE001 — no analyzer data is SKIP-worthy, not fatal
+        except Exception as e:  # noqa: BLE001 — no analyzer data: grade on [ft]
             la["err"] = repr(e)
 
     out: dict = {}
@@ -185,9 +185,9 @@ def run(args) -> int:
         ssid, password = res.wifi() or (None, None)
         if not ssid:
             raise SystemExit("rig serves no AP")
-        res.scp_to([args.bundle], "/tmp/")
+        res.scp_to([args.bundle])
         proc = res.ssh_serialized(
-            f"hitl-flash /tmp/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 10",
+            f"hitl-flash {res.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 10",
             capture=True,
             timeout=320,
         )
@@ -198,7 +198,10 @@ def run(args) -> int:
             try:
                 url = wire_provision_dut(res, ssid, password, args.lease_timeout)
             except HarnessError as e:
-                _log(f"[{name}] provisioning failed: {e} — skipping this effect")
+                # A failed provisioning FAILS the gate (never a skip): record it, and
+                # measure the remaining effects.
+                _log(f"[{name}] FAIL: provisioning failed: {e}")
+                policy_problems.append(f"{name}: provisioning failed: {e}")
                 continue
             with res.forward(urlparse(url).hostname, 443) as port:
                 asyncio.run(_load_effect(f"wss://localhost:{port}/ws", fxb, args.leds))
@@ -271,7 +274,7 @@ def run(args) -> int:
         tail = res.serial_tail()
         if tail:
             _log(tail)
-    return 1 if (args.gate and g["verdict"] == "FAIL") else 0
+    return 1 if (args.gate and g["verdict"] != "PASS") else 0
 
 
 def main() -> None:

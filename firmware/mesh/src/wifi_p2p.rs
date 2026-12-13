@@ -537,6 +537,11 @@ impl WifiP2p {
         self.channel
     }
 
+    /// The newest clock reading this backhaul has seen (pump, received frames).
+    pub fn now_us(&self) -> i64 {
+        self.now_us
+    }
+
     /// The radio is on `ch` now (a rejoin or the AP moved). Neighbours stay: they follow
     /// the same AP.
     pub fn set_channel(&mut self, ch: u8) {
@@ -945,6 +950,21 @@ impl WifiP2p {
         s.meta = RxMeta { len: p.payload.len(), rssi_dbm: rssi, rx_us, src_mac: p.sa, backhaul: self.backhaul };
         self.rx_len += 1;
         RxVerdict::Taken
+    }
+
+    /// A mesh frame that came in on another leg of this node (the IP leg,
+    /// [`crate::ip_leg`]): queued for the mesh like a received one, sharing this queue (no
+    /// RAM of its own), as long as `keep_free` slots stay free for the air. False if not.
+    pub fn inject(&mut self, meta: RxMeta, payload: &[u8], keep_free: usize) -> bool {
+        if payload.len() > MTU || self.rx_len + keep_free >= RXQ {
+            return false;
+        }
+        let i = (self.rx_head + self.rx_len) % RXQ;
+        let s = &mut self.rxq[i];
+        s.buf[..payload.len()].copy_from_slice(payload);
+        s.meta = RxMeta { len: payload.len(), ..meta };
+        self.rx_len += 1;
+        true
     }
 
     /// Update (or add) the neighbour a frame came from; true if it is a MAC retry of the

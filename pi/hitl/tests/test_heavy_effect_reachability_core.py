@@ -64,13 +64,16 @@ def test_idle_fails_on_slow_but_completed_handshakes():
     assert core.grade_idle(a)["verdict"] == "FAIL"
 
 
-def test_idle_skips_when_the_rig_is_gone():
+def test_idle_fails_when_the_rig_is_gone():
+    # D-648: a rig problem fails CI, never a SKIP; the reason says it was the rig.
     a = [att(core.REJECTED, 0.1)] * 3
-    assert core.grade_idle(a, rig_ok=False)["verdict"] == "SKIP"
-    assert core.grade_idle([])["verdict"] == "SKIP"
+    g = core.grade_idle(a, rig_ok=False)
+    assert g["verdict"] == "FAIL" and g["why"] == "rig unreachable"
+    assert core.grade_idle([])["why"] == "no attempts"
+    assert core.grade_idle([])["verdict"] == "FAIL"
 
 
-def test_reconnect_pass_fail_skip():
+def test_reconnect_pass_fail():
     ok = [att(core.TIMEOUT, 8.5, 5), att(core.OK, 1.0, 20)] + [att(core.OK, 1.0, 25)] * 3
     g = core.grade_reconnect(ok, 60)
     assert g["verdict"] == "PASS" and g["first_ok_s"] == 20 and g["follow"] == 3
@@ -81,8 +84,10 @@ def test_reconnect_pass_fail_skip():
     flaky = [att(core.OK, 1.0, 20), att(core.TIMEOUT, 8.5, 30), att(core.OK, 1.0, 40)]
     flaky += [att(core.TIMEOUT, 8.5, 50)]
     assert core.grade_reconnect(flaky, 60)["verdict"] == "FAIL"
-    assert core.grade_reconnect(never, 60, booted=False)["verdict"] == "SKIP"
-    assert core.grade_reconnect(never, 60, rig_ok=False)["verdict"] == "SKIP"
+    g = core.grade_reconnect(never, 60, booted=False)
+    assert g["verdict"] == "FAIL" and g["why"] == "board never booted"  # D-648
+    g = core.grade_reconnect(never, 60, rig_ok=False)
+    assert g["verdict"] == "FAIL" and g["why"] == "rig unreachable"
 
 
 CONSOLE = (
@@ -110,13 +115,17 @@ def test_console_summary():
 def test_overall_verdict():
     p = {"verdict": "PASS"}
     f = {"verdict": "FAIL", "why": "x"}
-    s = {"verdict": "SKIP"}
-    assert core.verdict(False, True, {"idle": f})["verdict"] == "SKIP"
-    assert core.verdict(True, False, {})["verdict"] == "SKIP"
-    assert core.verdict(True, True, {"idle": p, "boot": s})["verdict"] == "PASS"
+    # D-648: no baseline / no calibration / nothing graded FAIL, never SKIP.
+    g = core.verdict(False, True, {"idle": f})
+    assert g["verdict"] == "FAIL"
+    assert g["problems"] == ["no baseline connection to the provisioned DUT"]
+    g = core.verdict(True, False, {})
+    assert g["verdict"] == "FAIL" and g["problems"] == ["the heavy effect never calibrated"]
+    assert core.verdict(True, True, {"idle": p, "boot": p})["verdict"] == "PASS"
     g = core.verdict(True, True, {"idle": p, "rejoin": f})
     assert g["verdict"] == "FAIL" and g["problems"] == ["rejoin: x"]
-    assert core.verdict(True, True, {"idle": s})["verdict"] == "SKIP"
+    g = core.verdict(True, True, {})
+    assert g["verdict"] == "FAIL" and g["problems"] == ["no phase could be graded"]
 
 
 def test_result_line():
@@ -201,11 +210,13 @@ def test_session_fails_on_a_drop_a_reset_reconnect_or_a_dropped_hold():
     assert g["verdict"] == "PASS"
 
 
-def test_session_needs_reports_and_skips_on_infra():
+def test_session_needs_reports_and_fails_on_infra():
     assert core.grade_session(live(reports=0), None)["verdict"] == "FAIL"
-    assert core.grade_session(live(opened=False), None, rig_ok=False)["verdict"] == "SKIP"
+    g = core.grade_session(live(opened=False), None, rig_ok=False)
+    assert g["verdict"] == "FAIL" and g["why"] == "rig unreachable"  # D-648
     assert core.grade_session(live(opened=False), None)["verdict"] == "FAIL"
-    assert core.grade_session(live(deaths=2), None, rig_ok=False)["verdict"] == "SKIP"
+    g = core.grade_session(live(deaths=2), None, rig_ok=False)
+    assert g["verdict"] == "FAIL" and g["why"].startswith("rig unreachable (session declared")
 
 
 def test_session_result_line_and_window():

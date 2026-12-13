@@ -15,8 +15,9 @@ The baseline is the steady phase of the same effect (no Wi-Fi activity): an excu
 is a frame interval that deviates from the steady median by more than the steady
 phase's own spread allows.
 
-Asserting-gate convention: infra (no analyzer data, no [ft] lines, a phase that could
-not be driven) is SKIP; FAIL only on a measured excursion.
+Asserting-gate convention: FAIL on a measured excursion. A rig without an analyzer is
+graded on the device's own [ft] timing; a run where no phase produced wire OR device
+timing (no [ft] lines, nothing driven) FAILS too (owner decision D-648: never a SKIP).
 """
 
 from __future__ import annotations
@@ -201,9 +202,9 @@ def grade(
                 )
     if measured == 0:
         return {
-            "verdict": "SKIP",
-            "skip": "no phase produced wire or device timing",
-            "problems": [],
+            "verdict": "FAIL",
+            "skip": None,
+            "problems": ["no phase produced wire or device timing (no analyzer data, no [ft])"],
         }
     return {"verdict": "FAIL" if problems else "PASS", "skip": None, "problems": problems}
 

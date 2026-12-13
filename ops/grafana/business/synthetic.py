@@ -11,7 +11,7 @@ over N days. Grafana Cloud Logs silently drops lines more than about an hour
 old (the push still answers 204), so --compress-minutes M squeezes the N days
 into the last M minutes: a preview, not a history. The
 dashboards' $env variable never selects "synthetic" by default, and the alert
-rules watch production|sandbox only, so this data can't page anyone.
+rules watch production only, so this data can't page anyone.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """The FX debugger HITL gate's pure logic (fx_debug_core): chunk reassembly, the
-byte/locals diffs, and the verdict taxonomy — infra is SKIP, any mismatch or a
-pause that doesn't lapse is FAIL."""
+byte/locals diffs, and the verdict taxonomy — any mismatch, a pause that doesn't
+lapse, or a DUT/replay/probe that never completed is FAIL (D-648: never a SKIP)."""
 
 import base64
 import struct
@@ -80,18 +80,24 @@ def test_verdict_taxonomy():
         ResumeCheck("disconnect", True, "disconnect", True),
     ]
 
-    assert verdict(False, [], [])[0] == SKIP
-    assert verdict(True, [infra], res_ok)[0] == SKIP
+    # D-648: never reached, or a replay that didn't complete, FAILS (never a SKIP).
+    assert verdict(False, [], []) == (FAIL, ["the DUT was never reachable over wss"])
+    assert verdict(True, [infra], res_ok)[0] == FAIL
     st, reasons = verdict(True, [ok, infra], res_ok)
+    assert st == FAIL and reasons == ["c: not run (timeout)"]
+    st, reasons = verdict(True, [ok], res_ok)
     assert st == PASS and reasons == ["a: bit-exact (32 LEDs, jit_blocks=2)"]
     st, reasons = verdict(True, [ok, bad], res_ok)
     assert st == FAIL and "first 4" in reasons[0]
-    assert run_status(st) == 1 and run_status(SKIP) == 0 and run_status(PASS) == 0
+    assert run_status(st) == 1 and run_status(SKIP) == 1 and run_status(PASS) == 0
 
-    # A pause that never lapsed fails; a probe that couldn't run doesn't.
+    # A pause that never lapsed fails; so does a probe that couldn't run (D-648).
     stuck = [ResumeCheck("disconnect", False, "", None)]
     assert verdict(True, [ok], stuck)[0] == FAIL
-    assert verdict(True, [ok], [ResumeCheck("disconnect", None)])[0] == PASS
+    assert verdict(True, [ok], [ResumeCheck("disconnect", None)]) == (
+        FAIL,
+        ["auto-resume on disconnect: the probe couldn't run (no session)"],
+    )
     wrong_reason = [ResumeCheck("timeout", True, "disconnect", True)]
     assert verdict(True, [ok], wrong_reason)[0] == FAIL
     frozen = [ResumeCheck("timeout", True, "timeout", False)]

@@ -24,7 +24,7 @@
 //! bounded output is clean) and `fract(ph + dt * speed)` (`dt`, not `time`) are
 //! all silent. One warning per source line that formed the product.
 
-use crate::Diagnostic;
+use crate::{Diagnostic, Tok};
 use std::collections::{BTreeSet, HashMap};
 
 /// What an expression's value depends on (for the lints only).
@@ -184,9 +184,10 @@ impl Lint {
         };
         let epoch = if matches!(name, "floor" | "ceil" | "hash") {
             format!(
-                " For an epoch (floor/hash of the product), wrap `{ph}` by hand and count the wraps: \
-                 `{ph} = {ph} + dt * {x}; if ({ph} >= 1.0) {{ {ph} = {ph} - 1.0; epoch = epoch + 1.0; }}` \
-                 with `state float epoch;`."
+                " For an epoch (floor/hash of the product), carry the whole cycles into a BOUNDED count \
+                 (effects run indefinitely; an ever-growing count stalls after days): \
+                 `float s = {ph} + dt * {x}; float n = floor(s); {ph} = s - n; epoch = mod(epoch + n, 1024.0);` \
+                 with `state float epoch;`, then `hash(epoch)`."
             )
         } else {
             String::new()
@@ -209,4 +210,311 @@ impl Lint {
             ),
         });
     }
+}
+
+// -- unbounded state accumulators ----------------------------------------------
+//
+// **Every effect must run indefinitely**: a `state` that update() advances by
+// adding to itself (`ga = ga + gimbal * dt;`) and never wraps or resets grows
+// forever. An f32 accumulator stalls: once the value passes rate·dt / 2⁻²⁴, the
+// per-frame step is below half an ulp and is lost (at 20 fps and 0.15/s that is
+// ~131k, i.e. after ~10 days; one bad frame with a huge `dt` gets there at
+// once). A `fixed` (Q16.16) one wraps at 32768 and jumps. The fix is a bounded
+// form: `x = fract(x + dt * rate);` (a phase used through sin/cos/fract), `mod`
+// to a noise lattice's period, or a carried offset when the whole part matters.
+//
+// The check is a token pass over the source (the single-pass code generator does
+// not keep an AST). It is deliberately conservative — it only flags a scalar /
+// vector `state` X when
+//   - some statement in update() (or a helper update() calls) is exactly
+//     `X = X ± e;` or `X = e + X;` at the top level of the right-hand side, with
+//     `e` not mentioning X (so `X = X + (t - X) * k` decay and `X = X - floor(X)`
+//     are not accumulators), and that statement is not inside an `if` whose
+//     condition reads X (`if (X >= 1.0) X = X - 1.0;` is a reset), and
+//   - NO other statement in any function but init()/shade() writes X in any
+//     other form (`X = fract(...)`, `X = 0.0`, `X = s - n`, `X = X * 0.9`, ...):
+//     any such write may be the reset, so the variable is left alone.
+// Accumulators hidden behind a local (`float s = X + dt; X = s;` alone) are
+// missed; that is the accepted cost of zero false positives.
+
+/// State types the accumulator lint tracks (`int`/`bool` counters, arrays,
+/// structs and matrices are left alone).
+const ACC_TYPES: &[&str] = &[
+    "float", "vec2", "vec3", "vec4", "fixed", "fixed16", "fixed8",
+];
+
+/// Type keywords that start a local / parameter declaration (shadowing).
+const DECL_TYPES: &[&str] = &[
+    "float", "vec2", "vec3", "vec4", "int", "bool", "fixed", "fixed16", "fixed8", "mat3", "mat4",
+];
+
+fn is_sym(t: &Tok, c: char) -> bool {
+    *t == Tok::Sym(c)
+}
+
+fn ident(t: &Tok) -> Option<&str> {
+    match t {
+        Tok::Ident(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// Index of the bracket matching the opener at `i` (or the last token).
+fn matching(toks: &[(Tok, u32, u32)], i: usize) -> usize {
+    let (open, close) = match toks[i].0 {
+        Tok::Sym('(') => ('(', ')'),
+        Tok::Sym('[') => ('[', ']'),
+        _ => ('{', '}'),
+    };
+    let mut depth = 0i32;
+    for (j, (t, _, _)) in toks.iter().enumerate().skip(i) {
+        if is_sym(t, open) {
+            depth += 1;
+        } else if is_sym(t, close) {
+            depth -= 1;
+            if depth == 0 {
+                return j;
+            }
+        }
+    }
+    toks.len() - 1
+}
+
+/// Index one past the end of the statement starting at `i` (within `end`).
+fn stmt_end(toks: &[(Tok, u32, u32)], i: usize, end: usize) -> usize {
+    if i >= end {
+        return end;
+    }
+    let t = &toks[i].0;
+    if is_sym(t, '{') {
+        return (matching(toks, i) + 1).min(end);
+    }
+    if matches!(ident(t), Some("if") | Some("for")) && i + 1 < end && is_sym(&toks[i + 1].0, '(') {
+        let body = matching(toks, i + 1) + 1;
+        let mut e = stmt_end(toks, body, end);
+        if ident(t) == Some("if") && e < end && ident(&toks[e].0) == Some("else") {
+            e = stmt_end(toks, e + 1, end);
+        }
+        return e;
+    }
+    let mut depth = 0i32;
+    for (j, (t, _, _)) in toks.iter().enumerate().take(end).skip(i) {
+        match t {
+            Tok::Sym('(') | Tok::Sym('[') | Tok::Sym('{') => depth += 1,
+            Tok::Sym(')') | Tok::Sym(']') | Tok::Sym('}') => depth -= 1,
+            Tok::Sym(';') if depth <= 0 => return j + 1,
+            _ => {}
+        }
+    }
+    end
+}
+
+/// `if` guards in `toks[start..end]`: (identifiers read by the condition, the
+/// guarded token range — the then-branch and any else-branch).
+fn if_guards(
+    toks: &[(Tok, u32, u32)],
+    start: usize,
+    end: usize,
+) -> Vec<(Vec<String>, usize, usize)> {
+    let mut out = Vec::new();
+    for i in start..end {
+        if ident(&toks[i].0) == Some("if") && i + 1 < end && is_sym(&toks[i + 1].0, '(') {
+            let close = matching(toks, i + 1);
+            let cond: Vec<String> = toks[i + 2..close]
+                .iter()
+                .filter_map(|(t, _, _)| ident(t).map(str::to_string))
+                .collect();
+            out.push((cond, close + 1, stmt_end(toks, i, end)));
+        }
+    }
+    out
+}
+
+/// Is the operator token at `k` (a `+`/`-`) binary, given the previous token?
+fn binary_at(toks: &[(Tok, u32, u32)], k: usize, start: usize) -> bool {
+    k > start
+        && matches!(
+            toks[k - 1].0,
+            Tok::Ident(_) | Tok::Num(..) | Tok::FixNum(..) | Tok::Sym(')') | Tok::Sym(']')
+        )
+}
+
+/// Whether the right-hand side `toks[a..b]` is an accumulation of `x`: its
+/// top-level additive terms include a bare `+x` and no other term mentions `x`.
+fn is_accumulation(toks: &[(Tok, u32, u32)], mut a: usize, mut b: usize, x: &str) -> bool {
+    // Strip redundant outer parentheses: `x = (x + e);`.
+    while b > a + 1 && is_sym(&toks[a].0, '(') && matching(toks, a) == b - 1 {
+        a += 1;
+        b -= 1;
+    }
+    // Split into (sign, term range) at depth-0 binary + / -.
+    let mut terms: Vec<(bool, usize, usize)> = Vec::new();
+    let (mut depth, mut t0, mut neg) = (0i32, a, false);
+    for k in a..b {
+        match toks[k].0 {
+            Tok::Sym('(') | Tok::Sym('[') => depth += 1,
+            Tok::Sym(')') | Tok::Sym(']') => depth -= 1,
+            Tok::Sym(c @ ('+' | '-')) if depth == 0 && binary_at(toks, k, a) => {
+                terms.push((neg, t0, k));
+                t0 = k + 1;
+                neg = c == '-';
+            }
+            _ => {}
+        }
+    }
+    terms.push((neg, t0, b));
+    if terms.len() < 2 {
+        return false;
+    }
+    let mentions = |s: usize, e: usize| toks[s..e].iter().any(|(t, _, _)| ident(t) == Some(x));
+    let selfs: Vec<_> = terms
+        .iter()
+        .filter(|&&(neg, s, e)| !neg && e == s + 1 && ident(&toks[s].0) == Some(x))
+        .collect();
+    selfs.len() == 1 && terms.iter().filter(|&&(_, s, e)| mentions(s, e)).count() == 1
+}
+
+/// Warnings for `state` accumulators update() grows without bound.
+pub(crate) fn unbounded_state(toks: &[(Tok, u32, u32)]) -> Vec<Diagnostic> {
+    // Top level: state declarations and function bodies.
+    let mut states: Vec<(String, String)> = Vec::new(); // (name, type)
+    let mut funcs: Vec<(String, usize, usize)> = Vec::new(); // (name, body `{`, body `}`)
+    let mut struct_names: Vec<String> = Vec::new();
+    let n = toks.len();
+    let mut i = 0;
+    while i < n {
+        let t = &toks[i].0;
+        if is_sym(t, '{') {
+            // A struct body or anything else braced at top level.
+            i = matching(toks, i) + 1;
+            continue;
+        }
+        if ident(t) == Some("struct") {
+            if let Some(name) = toks.get(i + 1).and_then(|t| ident(&t.0)) {
+                struct_names.push(name.to_string());
+            }
+        }
+        if ident(t) == Some("state") && i + 3 < n {
+            if let (Some(ty), Some(name)) = (ident(&toks[i + 1].0), ident(&toks[i + 2].0)) {
+                if ACC_TYPES.contains(&ty) && !is_sym(&toks[i + 3].0, '[') {
+                    states.push((name.to_string(), ty.to_string()));
+                }
+            }
+        }
+        let decl_kw = i > 0
+            && matches!(
+                ident(&toks[i - 1].0),
+                Some("state" | "uniform" | "export" | "texture" | "buffer")
+            );
+        if !decl_kw && i + 2 < n && ident(t).is_some() && is_sym(&toks[i + 2].0, '(') {
+            if let Some(name) = ident(&toks[i + 1].0) {
+                let close = matching(toks, i + 2);
+                if close + 1 < n && is_sym(&toks[close + 1].0, '{') {
+                    let body_end = matching(toks, close + 1);
+                    funcs.push((name.to_string(), i + 2, body_end));
+                    i = body_end + 1;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    if states.is_empty() {
+        return Vec::new();
+    }
+    // Functions update() reaches (itself and the helpers it calls, transitively).
+    let mut reach: BTreeSet<String> = BTreeSet::new();
+    let mut todo = vec!["update".to_string()];
+    while let Some(f) = todo.pop() {
+        if !reach.insert(f.clone()) {
+            continue;
+        }
+        for (name, a, b) in &funcs {
+            if *name != f {
+                continue;
+            }
+            for k in *a..*b {
+                if let Some(callee) = ident(&toks[k].0) {
+                    if is_sym(&toks[k + 1].0, '(') && funcs.iter().any(|(g, _, _)| g == callee) {
+                        todo.push(callee.to_string());
+                    }
+                }
+            }
+        }
+    }
+    // Classify every write of a tracked state.
+    let mut accum: HashMap<&str, (u32, u32)> = HashMap::new();
+    let mut bounded: BTreeSet<&str> = BTreeSet::new();
+    for (fname, a, b) in &funcs {
+        if fname == "init" || fname == "shade" {
+            continue;
+        }
+        let in_update = reach.contains(fname);
+        let guards = if_guards(toks, *a, *b);
+        // Locals / parameters that shadow a state name in this function.
+        let shadowed: BTreeSet<&str> = (*a..*b)
+            .filter(|&k| {
+                ident(&toks[k].0).is_some_and(|ty| {
+                    DECL_TYPES.contains(&ty) || struct_names.iter().any(|s| s == ty)
+                })
+            })
+            .filter_map(|k| ident(&toks[k + 1].0))
+            .collect();
+        for k in *a + 1..*b {
+            let Some(x) = ident(&toks[k].0) else { continue };
+            let Some((x, _)) = states.iter().find(|(s, _)| s == x) else {
+                continue;
+            };
+            if shadowed.contains(x.as_str()) || !is_sym(&toks[k + 1].0, '=') {
+                continue;
+            }
+            let at_stmt_start = matches!(
+                toks[k - 1].0,
+                Tok::Sym('{') | Tok::Sym('}') | Tok::Sym(';') | Tok::Sym(')')
+            ) || ident(&toks[k - 1].0) == Some("else");
+            if !at_stmt_start {
+                continue;
+            }
+            let end = stmt_end(toks, k, *b).saturating_sub(1); // the `;`
+            let guarded = guards
+                .iter()
+                .any(|(cond, s, e)| *s <= k && k < *e && cond.iter().any(|c| c == x));
+            if in_update && !guarded && is_accumulation(toks, k + 2, end, x) {
+                accum.entry(x.as_str()).or_insert((toks[k].1, toks[k].2));
+            } else if !is_accumulation(toks, k + 2, end, x) || guarded {
+                bounded.insert(x.as_str());
+            }
+        }
+    }
+    let mut out: Vec<Diagnostic> = Vec::new();
+    for (x, ty) in &states {
+        let Some(&(line, col)) = accum.get(x.as_str()) else {
+            continue;
+        };
+        if bounded.contains(x.as_str()) {
+            continue;
+        }
+        let fails = if ty.starts_with("fixed") {
+            "a `fixed` accumulator wraps (Q16.16 at ±32768) and the effect jumps"
+        } else {
+            "a float accumulator gets so large that the per-frame step `dt * rate` falls below its \
+             precision and the effect stalls (at 20 fps and 0.15/s after ~10 days; one long frame \
+             gets there at once)"
+        };
+        out.push(Diagnostic {
+            line,
+            col,
+            msg: format!(
+                "warning: `state {ty} {x}` grows without bound (`{x} = {x} + …` every frame, never \
+                 wrapped or reset). Effects must run indefinitely: after days of uptime {fails}. Keep \
+                 it bounded — `{x} = fract({x} + dt * rate);` when it is only used through \
+                 sin/cos/fract (a phase in turns: `sin({x} * 6.2832)`), `mod({x} + …, period)` for a \
+                 noise/lattice offset, or, when its whole part matters, carry the dropped whole cycles \
+                 into a bounded offset: `float s = {x} + dt * rate; float n = floor(s); {x} = s - n; \
+                 offset = fract(offset + n * step);`."
+            ),
+        });
+    }
+    out.sort_by_key(|d| (d.line, d.col));
+    out
 }

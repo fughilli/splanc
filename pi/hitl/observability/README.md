@@ -121,6 +121,36 @@ Health/failure signals worth alerting on: a nonzero
 `rate(hitl_lease_expirations_total)` (clients dying mid-session), or
 `hitl_queue_depth` staying high (bench under-provisioned for CI load).
 
+### Host health via the textfile collector
+
+Rig services that are not the daemon export through Alloy's `textfile` collector.
+Each writes a `*.prom` file into `/run/hitl-textfile`, which `alloy.nix` creates,
+and Alloy pushes those series with the host metrics (`job="node"`, plus `rig`).
+For now the only writer is the AP NAT watchdog (`hitl-ap-nat-watchdog.timer` in
+`nix/hitl-app.nix`, every 30 s):
+
+| Metric                                               | Type    | Meaning                                                                                             |
+| ---------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------- |
+| `hitl_ap_up{iface}`                                  | gauge   | Provisioning AP is activated and has its IPv4 address.                                              |
+| `hitl_ap_nat_present{iface}`                         | gauge   | AP-subnet masquerade is in `nm-shared-<iface>` (DUT internet).                                      |
+| `hitl_ap_container_forward_present{iface}`           | gauge   | `podman0 -> AP` accept rule is present (agents reaching DUTs).                                      |
+| `hitl_ap_ip_forward`                                 | gauge   | `net.ipv4.ip_forward` is 1.                                                                         |
+| `hitl_ap_nat_missing_total{iface}`                   | counter | Times the masquerade was found missing while the AP was up.                                         |
+| `hitl_ap_nat_restores_total{iface,component,method}` | counter | Restores: `nat_table`/`nft`, `nat_table`/`nmcli`, `container_forward`/`nft`, `ip_forward`/`sysctl`. |
+| `hitl_ap_nat_restore_failures_total{iface}`          | counter | Restore attempts that failed or did not verify.                                                     |
+| `hitl_ap_nat_last_restore_timestamp_seconds{iface}`  | gauge   | Unix time of the last successful restore (0 = never).                                               |
+| `hitl_ap_nat_watchdog_last_run_timestamp_seconds`    | gauge   | Unix time of the last completed check (staleness).                                                  |
+
+Worth alerting on:
+
+- `hitl_ap_up == 1 and hitl_ap_nat_present == 0`: DUTs have no internet and the
+  watchdog could not fix it.
+- `increase(hitl_ap_nat_restores_total[1h]) > 0`: something keeps deleting NM's
+  table. Look in the rig's journal for `journalctl -u hitl-ap-nat-watchdog`, which
+  includes a forensic snapshot.
+- `time() - hitl_ap_nat_watchdog_last_run_timestamp_seconds > 300`: the watchdog
+  has stopped running.
+
 ## 2. Reporting from GitHub
 
 Two complementary options — use either or both:

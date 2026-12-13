@@ -10,6 +10,7 @@
 //! `pi/led_driver/led_driver/{fpga_spi,spi}.py` it replaces, pinned by the same
 //! encoder vectors.
 
+pub mod artnet_cube;
 pub mod clock;
 pub mod fx;
 pub mod health;
@@ -21,6 +22,7 @@ pub mod render;
 pub mod schedule;
 pub mod server;
 pub mod session;
+pub mod udp_control;
 pub mod wire;
 
 pub use render::{render_colors, render_fpga, tick_fpga, RecordingSink, Sink};

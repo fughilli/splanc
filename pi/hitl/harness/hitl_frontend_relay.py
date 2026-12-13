@@ -123,8 +123,8 @@ async def concurrent(ws_url: str, n: int, hold_s: float) -> list[bool]:
 
 
 def flash(res: Reservation, bundle: str, monitor_seconds: float) -> str:
-    remote = "/tmp/" + os.path.basename(bundle)
-    res.scp_to([bundle], "/tmp/")
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
+    res.scp_to([bundle])
     cmd = f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}"
     print(f"[flash] {cmd}", flush=True)
     proc = res.ssh_serialized(cmd, capture=True, timeout=monitor_seconds + 120)

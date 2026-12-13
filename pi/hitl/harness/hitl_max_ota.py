@@ -47,7 +47,7 @@ Images: pi/hitl/max_ota_images.sh OUT_DIR (nix-built, so not Bazel data), then
         --device pi-ledmapper-1 --log-dir /tmp/max-ota-logs
     # or attach to an SSH forward you already hold:  --ssh-port 40123
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP`; exit 0 on PASS/SKIP, 1 on FAIL.
+Prints `RESULT ... verdict=PASS|FAIL`; exit 0 on PASS, 1 on FAIL (never a SKIP: D-648).
 """
 
 from __future__ import annotations
@@ -721,9 +721,9 @@ def run(args) -> int:
         + json.dumps({"report": report, "checks": [c.__dict__ for c in checks]}, default=str)
     )
     for c in checks:
-        _log(f"  {'PASS' if c.ok else ('SKIP' if c.ok is None else 'FAIL')} {c.name} {c.detail}")
+        _log(f"  {'PASS' if c.ok else ('N/A' if c.ok is None else 'FAIL')} {c.name} {c.detail}")
     _log(f"RESULT phases={','.join(args.phases)} verdict={v}")
-    return 1 if v == "FAIL" else 0
+    return 0 if v == "PASS" else 1
 
 
 _SHOWN = ("offset", "size", "state", "last_result", "error", "app_version")

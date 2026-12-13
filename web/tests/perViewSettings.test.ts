@@ -268,7 +268,7 @@ test("the phone and desktop modes keep separate arrangements, so switching modes
 
   const phone = openWorkspace("narrow");
   // The desktop move didn't leak into the phone arrangement (still the default).
-  assert.ok(tabsIn(phone, ".fxlayout-nregion--bottom").includes("preview"));
+  assert.deepEqual(tabsIn(phone, ".fxlayout-nregion--top"), ["preview"]);
   phone.relocateNarrow("chat", "top");
   closeWorkspace(phone);
 
@@ -281,8 +281,7 @@ test("the phone and desktop modes keep separate arrangements, so switching modes
   }
   const phone2 = openWorkspace("narrow");
   try {
-    assert.deepEqual(tabsIn(phone2, ".fxlayout-nregion--top"), ["chat"]);
-    assert.ok(tabsIn(phone2, ".fxlayout-nregion--bottom").includes("preview"));
+    assert.deepEqual(tabsIn(phone2, ".fxlayout-nregion--top"), ["preview", "chat"]);
   } finally {
     closeWorkspace(phone2);
     localStorage.removeItem(LAYOUT_KEY);

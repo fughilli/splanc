@@ -36,6 +36,24 @@ export interface MeshShareOptions {
   timeoutMs?: number;
   /** The app's op id for the pushed result (0: the fixture picks one). */
   opId?: number;
+  /** A cue (gateway feature "mesh_cue", {@link deviceHasMeshCue}): every target fetches it
+   * and answers (the pushed result: OK = holds it); nothing loads anywhere until a share of
+   * the same effect to the same targets with {@link applyAtMs}. Older gateways ignore it. */
+  hold?: boolean;
+  /** Switch at this time on the show clock (ms on the time base, as a scheduled change's
+   * applyAtMs) instead of `leadMs` after every target holds it ("mesh_cue"). A cued effect
+   * switches without fetching again; members that load it after the time answer OK with
+   * code {@link MESH_MEMBER_LATE}. Older gateways ignore it. */
+  applyAtMs?: number;
+}
+
+/** A member's answer to an effect share it loaded after the share's time (status OK). */
+export const MESH_MEMBER_LATE = 0xb011;
+
+/** Whether a gateway takes cues and timed switches ({@link MeshShareOptions.hold},
+ * {@link MeshShareOptions.applyAtMs}). */
+export function deviceHasMeshCue(w: { features?: string[] } | null | undefined): boolean {
+  return (w?.features ?? []).includes("mesh_cue");
 }
 
 /** The `mesh_send` that shares the encoded `submit_effect` frame `inner`. */
@@ -52,6 +70,8 @@ export function meshShareMessage(inner: Uint8Array, o: MeshShareOptions = {}): C
     wantReply: o.wantReply ?? true,
     ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
     ...(o.leadMs ? { leadMs: o.leadMs } : {}),
+    ...(o.hold ? { hold: true } : {}),
+    ...(o.applyAtMs !== undefined ? { applyAtMs: Math.max(0, Math.round(o.applyAtMs)) >>> 0 } : {}),
   } as unknown as ClientMessage;
 }
 

@@ -11,7 +11,7 @@ backoff (up to 60 s) and could time out; a user failed to put a board back on th
 phone hotspot that way.
 
 The gate, in ONE reservation:
-  1. flash --erase-fs and Improv-provision the rig AP (the setup; failure = SKIP);
+  1. flash --erase-fs and Improv-provision the rig AP (the setup; failure = FAIL);
   2. reset: the board rejoins from its stored creds; Improv the SAME creds at once
      ("stored" phase) — must PROVISION (redirect + PROVISIONED) within the join budget;
   3. once past the re-send coalesce window, Improv the same creds again on the joined
@@ -35,10 +35,13 @@ The gate, in ONE reservation:
 Serial: every same-creds phase that the firmware saw must print a fresh join (or, for
 the resend, ride the fresh join just started), and NEVER the old short-circuit lines.
 
-Verdicts follow the asserting-gate convention: an infra/transient problem (no boot,
-the setup provision never joined, a BLE scan/connect failure) is SKIP, not FAIL; FAIL
-means the firmware got the creds and did not join + answer in time, or took the old
-short-circuit.
+Verdicts: a failed flash or provisioning is a FAIL, never a SKIP (owner rule,
+2026-12-04; pi/hitl/ci/README.md): the setup provision never joining, or any phase's
+provisioner failing to reach the DUT (no Improv device, a BLE scan/connect failure). FAIL
+also means the firmware got the creds and did not join + answer in time, or took the old
+short-circuit, and so does a phase that did not run or a console that never took
+`WIFI SCANMISS` (D-648: an incomplete proof, or a DUT console that doesn't answer, is
+never a SKIP).
 """
 
 from __future__ import annotations
@@ -72,14 +75,17 @@ CRASH_RE = re.compile(
     r"Guru Meditation|abort\(\) was called|Backtrace:|rst:0x[0-9a-f]+ \((?:PANIC|TG|LP_WDT|RTC_WDT)"
 )
 
-# Provisioner errors that are the bench's, not the firmware's: the BLE scan/connect
-# never reached the DUT, so the firmware never saw the creds.
+# Provisioner errors where the BLE scan/connect never reached the DUT, so the firmware
+# never saw the creds. Still a failed provisioning: a FAIL (classify -> "infra").
 INFRA_ERRORS = (
     "no Improv device found",
     "BLE transport failed",
     "provisioner gave no JSON",
     "no SCANMISS ack",  # the console never took WIFI SCANMISS (bench, not firmware)
 )
+# The only infra error that is not a provisioning failure (the DUT's USB console). It
+# FAILS too (D-648), named as the console's.
+NOT_PROVISIONING = ("no SCANMISS ack",)
 JOIN_TIMEOUT = "timed out waiting for the player to join"
 UNABLE = "unable_to_connect"
 
@@ -234,6 +240,12 @@ def classify(result: dict | None) -> str:
     return "fail"
 
 
+def not_provisioning(result: dict) -> bool:
+    """An infra error that is not a failed provisioning (the console, not the DUT's
+    Improv). It FAILS (D-648), but is reported as the console's, not Improv's."""
+    return any(e in str(result.get("error") or "") for e in NOT_PROVISIONING)
+
+
 def grade(
     setup: dict | None,
     phases: dict,
@@ -249,11 +261,16 @@ def grade(
     budget_s: the Improv join timeout every same-creds phase must beat;
     absent_budget_s: the budget the absent SSID's UNABLE_TO_CONNECT must beat (default
     budget_s; the firmware waits ~30 s before reporting, under the app's 45 s).
-    Returns {"verdict": PASS|FAIL|SKIP, "problems": [...], "skip": reason|None}.
+    Returns {"verdict": PASS|FAIL, "problems": [...], "skip": None}.
     """
     absent_budget_s = budget_s if absent_budget_s is None else absent_budget_s
     if classify(setup) != "ok":
-        return {"verdict": "SKIP", "problems": [], "skip": "setup provision never joined (infra)"}
+        why = (setup or {}).get("error") or "did not run"
+        return {
+            "verdict": "FAIL",
+            "problems": [f"setup: the flash + provisioning never joined ({why})"],
+            "skip": None,
+        }
     problems: list[str] = []
     infra: list[str] = []
     seen = 0  # phases the firmware demonstrably received
@@ -264,7 +281,10 @@ def grade(
             infra.append(f"{name}: phase did not run")
             continue
         if c == "infra":
-            infra.append(f"{name}: {r.get('error')}")
+            if not_provisioning(r):
+                infra.append(f"{name}: {r.get('error')}")
+            else:
+                problems.append(f"{name}: provisioning never reached the DUT: {r.get('error')}")
             continue
         seen += 1
         if c == "fail":
@@ -280,7 +300,9 @@ def grade(
     # The absent SSID: the app must be told (UNABLE_TO_CONNECT), not left waiting.
     ra = phases.get(ABSENT)
     ca = classify(ra)
-    if ca in ("missing", "infra"):
+    if ca == "infra" and not not_provisioning(ra):
+        problems.append(f"{ABSENT}: provisioning never reached the DUT: {ra.get('error')}")
+    elif ca in ("missing", "infra"):
         infra.append(f"{ABSENT}: " + ("phase did not run" if ca == "missing" else ra.get("error")))
     else:
         seen += 1
@@ -324,14 +346,13 @@ def grade(
                 f"serial: {serial['fresh_same']} fresh join(s) of the committed creds, "
                 f"want >= {want_fresh}"
             )
+    # Phases that did not run, or whose console never took WIFI SCANMISS: not the whole
+    # proof, so the run FAILS (D-648), naming them.
+    problems += infra
+    if not seen and not problems:
+        problems.append("nothing ran")
     if problems:
         return {"verdict": "FAIL", "problems": problems, "skip": None}
-    if not seen:
-        return {"verdict": "SKIP", "problems": [], "skip": "; ".join(infra) or "nothing ran"}
-    if infra:
-        # Some phases passed, the rest never reached the firmware: not a firmware fault,
-        # but not the whole proof either.
-        return {"verdict": "SKIP", "problems": [], "skip": "; ".join(infra)}
     return {"verdict": "PASS", "problems": [], "skip": None}
 
 

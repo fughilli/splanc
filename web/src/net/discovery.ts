@@ -31,6 +31,7 @@ import { isIosNative } from "./native";
 import type { NativeMdnsEvent } from "./nativeSocket";
 import type { LivePlayer } from "./liveProtocol";
 import type { BridgeCreds } from "./bridgeLive";
+import { bridgeSaysReachable } from "./bridgeReach";
 
 export type FoundSource = "mdns" | "bridge";
 
@@ -91,7 +92,13 @@ export function fixtureFromMdns(e: NativeMdnsEvent, now: number): FoundFixture |
 }
 
 /** A player the paired bridge reports, as a found fixture. */
-export function fixtureFromBridge(p: Pick<LivePlayer, "id" | "name" | "host" | "fw">, now: number): FoundFixture | null {
+export function fixtureFromBridge(
+  p: Pick<LivePlayer, "id" | "name" | "host" | "fw" | "connected" | "reach" | "last_seen">,
+  now: number,
+): FoundFixture | null {
+  // Only what the bridge actually reached lately is "on the network": it also lists
+  // fixtures it only remembers, or that left (net/bridgeReach.ts).
+  if (!bridgeSaysReachable(p)) return null;
   const raw = (p.host ?? "").trim();
   if (!raw) return null;
   let host = raw;
@@ -112,7 +119,8 @@ export function fixtureFromBridge(p: Pick<LivePlayer, "id" | "name" | "host" | "
     url: wssUrl(host, port),
     ...(p.fw ? { fw: p.fw } : {}),
     source: "bridge",
-    seenAt: now,
+    // A live session is contact now; otherwise when the bridge last heard from it.
+    seenAt: p.reach === "seen" && p.last_seen && p.last_seen < now ? p.last_seen : now,
   };
 }
 
@@ -154,6 +162,8 @@ export function mergeDiscovered(known: readonly KnownDevice[], found: readonly F
 const BRIDGE_CREDS_KEY = "splanc.bridge.v1";
 const BRIDGE_MIN_INTERVAL_MS = 120_000;
 const BRIDGE_TIMEOUT_MS = 8_000;
+/** After the welcome, wait this long for the bridge's re-checked player list. */
+const BRIDGE_SETTLE_MS = 4_000;
 /** Bridge answers are a snapshot: forget them if not refreshed for this long. */
 const BRIDGE_TTL_MS = 10 * 60_000;
 
@@ -277,6 +287,21 @@ class Discovery {
     if (f) this.report(f);
   }
 
+  /** One bridge player list: its reachable players are found now; bridge-sourced
+   * entries it no longer vouches for (left, or only remembered) drop out. */
+  private reportBridge(players: readonly LivePlayer[]): void {
+    const at = Date.now();
+    const keep = new Set<string>();
+    for (const p of players) {
+      const f = fixtureFromBridge(p, at);
+      if (!f) continue;
+      keep.add(f.key);
+      this.found.set(f.key, f);
+    }
+    this.forget((f) => f.source === "bridge" && !keep.has(f.key));
+    this.emit();
+  }
+
   /** Ask the paired bridge which players it sees (rate-limited, best effort). */
   private pollBridge(): void {
     const creds = readBridgeCreds();
@@ -288,12 +313,20 @@ class Discovery {
       const client = new BridgeLiveClient(creds);
       try {
         const timeout = new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), BRIDGE_TIMEOUT_MS));
+        // The bridge re-checks who is there when an app attaches and pushes the
+        // corrected list a moment later: take the welcome's, then any update briefly.
+        const updated = new Promise<void>((resolve) => {
+          client.events.onPlayers = (players) => {
+            if (players !== client.welcome?.players) {
+              this.reportBridge(players);
+              resolve();
+            }
+          };
+          setTimeout(resolve, BRIDGE_SETTLE_MS);
+        });
         const w = await Promise.race([client.connect(), timeout]);
-        const at = Date.now();
-        for (const p of w.players ?? []) {
-          const f = fixtureFromBridge(p, at);
-          if (f) this.report(f);
-        }
+        this.reportBridge(w.players ?? []);
+        await updated;
       } catch {
         // bridge offline / relay unreachable: nothing new
       } finally {

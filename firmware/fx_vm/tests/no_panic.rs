@@ -12,7 +12,7 @@ use ledmapper_fx_vm::*;
 fn fxb(flags: u8, update: u16, shade: u16, consts: &[f32], code: &[u8], buffers: &[(u8, u8, u8, u16, u16)]) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(&MAGIC);
-    b.push(FORMAT_VERSION);
+    b.push(FORMAT_WIDE - 1); // the narrow header (u8 slot counts)
     b.push(flags | if buffers.is_empty() { 0 } else { FLAG_BUFFERS });
     b.push(8); // n_state
     b.push(4); // n_uniform_slots

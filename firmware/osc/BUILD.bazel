@@ -7,6 +7,7 @@ byte in :osc_test; the socket task and the FX VM binding live in the app.
 """
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//firmware/fx_vm:fx_wide.bzl", "FX_WIDE_FLAGS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -15,6 +16,8 @@ rust_library(
     srcs = ["src/lib.rs"],
     crate_name = "ledmapper_osc",
     edition = "2021",
+    # MAX_SLOTS follows the VM's MAX_UNIFORM_SLOTS (128 on the C6, else 512).
+    rustc_flags = FX_WIDE_FLAGS,
 )
 
 # Host micro-benchmark: by-name vs by-slot ingest cost + one-time table build

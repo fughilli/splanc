@@ -125,8 +125,10 @@ const NOTE_N: usize = 6;
 static mut NOTES: [Option<(u8, u8, i64)>; NOTE_N] = [None; NOTE_N];
 const NOTE_FIRE: u8 = 1;
 const NOTE_SKIP: u8 = 2;
+/// The fire was mapped through the mesh's wall clock (v: the grid frame, -1 off the grid).
+const NOTE_MESH: u8 = 3;
 
-/// Render-side ramps: (from, to, start device ms, duration ms).
+/// Render-side ramps: (from, to, start device ms, duration ms, curve).
 #[derive(Clone, Copy)]
 struct Ramp {
     from: f32,
@@ -135,6 +137,35 @@ struct Ramp {
     ms: u32,
     /// The value this ramp last wrote (someone else moving it cancels the ramp).
     last: f32,
+    /// [`CURVE_LINEAR`] .. [`CURVE_EASE_OUT`] (SetCrossfade.curve).
+    curve: u8,
+}
+
+/// SetCrossfade.curve: linear, ease (smoothstep), ease in (t^2), ease out.
+pub(crate) const CURVE_LINEAR: u8 = 0;
+pub(crate) const CURVE_EASE: u8 = 1;
+pub(crate) const CURVE_EASE_IN: u8 = 2;
+pub(crate) const CURVE_EASE_OUT: u8 = 3;
+
+/// Start a crossfade glide to `to` over `ms` from where the crossfade is now, at device
+/// ms `start` (set_crossfade{duration_ms}, "xf_ramp"): advanced every frame by
+/// [`ramps_frame`]; any other crossfade move ends it. Replaces a glide already running
+/// (a schedule's too).
+pub(crate) unsafe fn start_xf_ramp(to: f64, mode: u32, ms: u32, curve: u32, start: i64) {
+    let to = if to.is_finite() { (to as f32).clamp(0.0, 1.0) } else { 0.0 };
+    note_xf_toward(to as f64);
+    let from = player().crossfade();
+    // The mode now (the glide keeps it), and `last` the value it holds.
+    player().set_crossfade(from as f64, mode);
+    let from = player().crossfade();
+    RAMP_XF = Some(Ramp {
+        from,
+        to,
+        start,
+        ms: ms.max(1),
+        last: from,
+        curve: if curve <= u32::from(CURVE_EASE_OUT) { curve as u8 } else { CURVE_LINEAR },
+    });
 }
 static mut RAMP_BRIGHT: Option<Ramp> = None;
 static mut RAMP_XF: Option<Ramp> = None;
@@ -471,16 +502,24 @@ unsafe fn pend(p: Pending) -> bool {
 /// clock at `utc_ms`.
 unsafe fn on_fire(f: Fire, now_ms: i64, utc_ms: i64) -> u32 {
     let s = f.slot;
-    let due = if f.catch_up {
-        now_ms
-    } else {
-        now_ms + (f.at_s * 1000 - utc_ms).max(0)
+    // On a mesh (RTC PR-8) the instant goes through the mesh's wall-clock record, the same
+    // mesh instant on every member, onto the show epoch's frame grid: a group's rule fires on
+    // the same frame everywhere. Elsewhere: this lamp's own clock.
+    let period_us = 1_000_000 / i64::from((*addr_of!(super::FPS)).rung_fps().max(1));
+    let mesh = if f.catch_up { None } else { clock_ffi::mesh_due_ms(f.at_s * 1_000_000, now_ms, period_us) };
+    let due = match (f.catch_up, mesh) {
+        (true, _) => now_ms,
+        (false, Some((d, _))) => d.max(now_ms),
+        (false, None) => now_ms + (f.at_s * 1000 - utc_ms).max(0),
     };
     if live_now() {
         skip(s.id, SKIP_LIVE);
         return TICK_LOG;
     }
     note(s.id, NOTE_FIRE, due - now_ms);
+    if let Some((_, k)) = mesh {
+        note(s.id, NOTE_MESH, k.unwrap_or(-1));
+    }
     let mut b = [0u8; HDR + 8];
     match s.kind {
         ActionKind::Power => {
@@ -709,6 +748,10 @@ pub(crate) unsafe fn set_frame_ms(now_ms: i64) {
     FRAME_MS = now_ms;
 }
 
+pub(crate) unsafe fn frame_ms() -> i64 {
+    FRAME_MS
+}
+
 /// Apply one internal frame at the frame boundary. Returns SCHED_* bits.
 pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
     if f.len() < HDR {
@@ -740,6 +783,7 @@ pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
                     start: now,
                     ms,
                     last: from,
+                    curve: CURVE_LINEAR,
                 });
             }
         }
@@ -758,6 +802,7 @@ pub(crate) unsafe fn apply_internal(f: &[u8]) -> u32 {
                     start: now,
                     ms,
                     last: from,
+                    curve: CURVE_LINEAR,
                 });
             }
         }
@@ -814,7 +859,17 @@ fn ramp_value(r: &Ramp, now_ms: i64) -> (f32, bool) {
     if t >= 1.0 {
         (r.to, true)
     } else {
-        (r.from + (r.to - r.from) * t, false)
+        (r.from + (r.to - r.from) * curve_at(r.curve, t), false)
+    }
+}
+
+/// The glide's progress at `t` (0..1) on `curve` (the agent's curveAt, session.ts).
+fn curve_at(curve: u8, t: f32) -> f32 {
+    match curve {
+        CURVE_EASE => t * t * (3.0 - 2.0 * t),
+        CURVE_EASE_IN => t * t,
+        CURVE_EASE_OUT => 1.0 - (1.0 - t) * (1.0 - t),
+        _ => t,
     }
 }
 
@@ -824,6 +879,11 @@ fn ramp_value(r: &Ramp, now_ms: i64) -> (f32, bool) {
 pub extern "C" fn lm_sched_ramping() -> bool {
     // SAFETY: a single-word read; a stale answer only affects logging.
     unsafe { (*addr_of!(RAMP_BRIGHT)).is_some() }
+}
+
+/// A crossfade glide is running (the crossfade hold, D-692).
+pub(crate) unsafe fn xf_ramping() -> bool {
+    (*addr_of!(RAMP_XF)).is_some()
 }
 
 // -- status (loop task) ------------------------------------------------------------
@@ -877,6 +937,9 @@ pub unsafe extern "C" fn lm_sched_status_line(now_ms: i64, out: *mut u8, cap: us
         match what {
             NOTE_FIRE => {
                 let _ = write!(l, "[sched] fire id={id} in_ms={v}");
+            }
+            NOTE_MESH => {
+                let _ = write!(l, "[sched] mesh id={id} k={v}");
             }
             _ => {
                 let _ = write!(l, "[sched] skip id={id} why={v}");

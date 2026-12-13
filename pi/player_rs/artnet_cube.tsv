@@ -1,0 +1,8 @@
+# Art-Net layout for `player_host --output artnet --artnet-layout <this file>`.
+# One 20x20x20 voxel cube driven by two GICO-6612PRO controllers, each carrying
+# half of its Z slices (start:stop:step). Offset places the cube in the world
+# voxel grid; Orientation maps it like vd-prod's apply_orientation_transform.
+# An optional 7th column sets the controller's base universe (default 0).
+Controller IP	Port	Size	Offset	Z Slices	Orientation
+2.0.99.5	6454	20,20,20	10, 10, 10	0:10:1	Y,X,-Z
+2.0.99.6	6454	20,20,20	10, 10, 10	10:20:1	Y,X,-Z

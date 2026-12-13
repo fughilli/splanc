@@ -104,6 +104,62 @@ def ensure_booted(res, log: str, monitor_seconds: float, attempts: int = BOOT_AT
     return log  # unreachable: the loop returns on boot or raises when spent
 
 
+def setup_failed(tag: str, what: str, output: str = "", lines: int = 40) -> int:
+    """Report a failed flash or provisioning of the DUT as a test FAILURE and return
+    the exit code (1). It is never a SKIP (owner rule, 2026-12-04; see
+    pi/hitl/ci/README.md): the image under test may not flash or join, and a broken
+    bench is a failure to fix, not noise to hide.
+
+    Prints `[tag] FAIL: <what>` (a failure marker the CI verdict reads) and the tail of
+    the flash / provisioning output. Return it from the driver while the reservation
+    is still open: `release()` saves the DUT serial log, and hitl_client's exit hook
+    prints its tail when the process exits non-zero."""
+    print(f"[{tag}] FAIL: {what}", flush=True)
+    tail = "\n".join((output or "").strip().splitlines()[-lines:])
+    if tail:
+        print(f"[{tag}] flash/provisioning output (last {lines} lines):\n{tail}", flush=True)
+    return 1
+
+
+def ungraded(tag: str, why: str) -> int:
+    """The test could not grade a provisioned DUT (no baseline connection, a reset it
+    never came back from, a BLE scan that never saw it, ...): report a FAIL and return 1.
+
+    Owner decision D-648: these used to be SKIPs (exit 0), which let a DUT, firmware or
+    rig problem pass CI. Prints `[tag] FAIL: <why>` (a failure marker the CI verdict
+    reads). Like setup_failed, return it while the reservation is still open, so the DUT
+    serial log is saved and its tail printed when the process exits non-zero."""
+    print(f"[{tag}] FAIL: {why}", flush=True)
+    return 1
+
+
+def no_ap(tag: str, res) -> int:
+    """The reserved rig serves no AP: report a FAIL naming the rig and return 1.
+
+    A broken rig is a CI failure, never a SKIP (owner rule; pi/hitl/ci/README.md), and
+    unpinned reservations are routed away from rigs without an AP, so reaching one is a
+    rig fault or a routing bug: both must be loud. The `(rig <url>)` suffix lets the
+    CI verdict name the rig (verdict_core `no_ap`, a RIG_DOWN)."""
+    print(f"[{tag}] FAIL: the rig serves no AP (rig {getattr(res, 'server', None)})", flush=True)
+    return 1
+
+
+class FlashError(RuntimeError):
+    """hitl-flash failed. Deliberately NOT a HarnessError, so no driver's bench
+    handler can turn it into a SKIP: it propagates and fails the test."""
+
+
+def check_flash(proc, lines: int = 40):
+    """Raise FlashError (with the tail of hitl-flash's output) unless the flash
+    succeeded; return `proc`. Wrap every `hitl-flash` call whose result a driver would
+    otherwise ignore: a failed flash must FAIL, not test whatever image was already on
+    the board (owner rule, 2026-12-04; pi/hitl/ci/README.md)."""
+    if proc.returncode != 0:
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip().splitlines()[-lines:]
+        raise FlashError(f"FAIL: flash failed rc={proc.returncode}\n" + "\n".join(out))
+    return proc
+
+
 def dut_target(redirect: str, scheme: str) -> tuple[str, int]:
     """Device redirect (http://<ip>/) -> (host, ws_port) for the player socket.
 
@@ -141,7 +197,7 @@ def _run_provisioner(
     # Run with the container's python3 (has bleak); PYTHONPATH lets the shipped
     # hitl_improv import the shipped improv codec.
     cmd = (
-        f"PYTHONPATH=/tmp python3 /tmp/hitl_improv.py provision "
+        f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_improv.py provision "
         f"--ssid {json.dumps(ssid)} --pass {json.dumps(password)} --timeout {timeout:g}"
     )
     if address:
@@ -248,7 +304,7 @@ def provision_dut(
     to override; None auto-derives it, and a failed read falls back to name scan.
     """
     print("[improv] shipping provisioner + provisioning DUT over BLE…", flush=True)
-    res.scp_to([_PROVISIONER, _CODEC], "/tmp/")
+    res.scp_to([_PROVISIONER, _CODEC])
     if address is None:
         address = reserved_board_ble_mac(res)
         if address:

@@ -56,13 +56,16 @@ fn make_frame(fi: u32, n: usize) -> Frame {
         led_count: n as u32,
         time_fix: q16(time),
         dt_fix: q16(dt),
+        // D-684: a clock that starts 10 s in (phase_sync seeds on frame 0) and
+        // then runs on by dt_fix (it steps).
+        ticks: (10u32 << 16).wrapping_add(fi.wrapping_mul(q16(dt) as u32)),
         ..Default::default()
     }
 }
 
 /// Run `n` LEDs over `frames` frames through the native image; compare each RGB
 /// to the VM. Returns Err on the first mismatch.
-fn differential(name: &str, fxb: &[u8], uniforms: &[(u8, Vec<f32>)]) -> Result<bool, String> {
+fn differential(name: &str, fxb: &[u8], uniforms: &[(u16, Vec<f32>)]) -> Result<bool, String> {
     let prog = Program::parse(fxb).map_err(|e| format!("{name}: parse {e:?}"))?;
     let Some(img) = lower(&prog) else {
         return Ok(false); // refused — VM fallback, nothing to compare
@@ -226,10 +229,38 @@ vec3 shade(Led led) {
   return c * fract(led.s + level);
 }"#;
 
+/// D-678 phase_step(): float and fixed phases, seeded and read in shade().
+const PHASE_STEP: &str = r#"uniform float speed : -2.0 .. 2.0 = 0.7;
+state float ph = 0.9;
+state fixed q;
+state fixed16 r;
+void update() {
+  phase_step(ph, speed);
+  phase_step(q, speed * 3.0);
+  phase_step(r, -0.37);
+}
+vec3 shade(Led led) {
+  return vec3(fract(led.s - ph), float(q), float(r));
+}"#;
+
+/// D-684 phase_sync(): seeded from the clock on the first frame, then stepped.
+const PHASE_SYNC: &str = r#"uniform float speed : -2.0 .. 2.0 = 0.7;
+state float ph;
+state fixed q;
+void update() {
+  phase_sync(ph, speed);
+  phase_sync(q, speed * 3.0);
+}
+vec3 shade(Led led) {
+  return vec3(fract(led.s - ph), float(q), 0.5);
+}"#;
+
 fn corpus() -> Vec<(&'static str, &'static str)> {
     vec![
         ("init_state", INIT_STATE),
         ("init_only", INIT_ONLY),
+        ("phase_step", PHASE_STEP),
+        ("phase_sync", PHASE_SYNC),
         (
             "band",
             r#"uniform float speed : 0.0 .. 5.0 = 1.0;
@@ -402,7 +433,7 @@ const STUDY: &[(&str, &str)] = &[
     ),
 ];
 
-fn compile(src: &str) -> Option<(Vec<u8>, Vec<(u8, Vec<f32>)>)> {
+fn compile(src: &str) -> Option<(Vec<u8>, Vec<(u16, Vec<f32>)>)> {
     let c = ledmapper_fx_compiler::compile(src).ok()?;
     let u = c
         .uniforms
@@ -458,7 +489,12 @@ fn native_matches_vm() {
 /// fallback) and matches the VM frame for frame (`native_matches_vm`).
 #[test]
 fn init_block_lowers() {
-    for (name, src) in [("init_state", INIT_STATE), ("init_only", INIT_ONLY)] {
+    for (name, src) in [
+        ("init_state", INIT_STATE),
+        ("init_only", INIT_ONLY),
+        ("phase_step", PHASE_STEP),
+        ("phase_sync", PHASE_SYNC),
+    ] {
         let (fxb, uniforms) = compile(src).expect("compiles");
         assert_eq!(differential(name, &fxb, &uniforms), Ok(true), "{name} fell back to the VM");
     }

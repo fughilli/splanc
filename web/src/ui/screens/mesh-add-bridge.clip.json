@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "mesh-add-bridge",
+  "title": "Add your bridge to a mesh",
+  "summary": "From a mesh you own, Add bridge to mesh puts your paired Splanc bridge in it. The app admits it through a fixture, and the bridge then shows on the mesh map.",
+  "prs": [709],
+  "route": "#/maps",
+  "demo": "device,meshjoinbridge",
+  "framing": ["phone"],
+  "theme": "dark",
+  "setup": [
+    { "click": ".tab[data-tab='device']", "wait": 700 },
+    { "click": ".device-row:has-text('Living Room') button[title='Options']", "wait": 900 },
+    { "wait_for": ".mesh-section button:has-text('Add bridge to mesh')" },
+    { "scroll": ".k-sheet:has(.mesh-section)", "by": 4000 }
+  ],
+  "steps": [
+    { "wait": 300 },
+    { "click": ".mesh-section button:has-text('Add bridge to mesh')", "wait": 300 },
+    { "wait_for": ".cf-actions button:has-text('Add bridge')", "timeout": 8000 },
+    { "wait": 700 },
+    { "click": ".cf-actions button:has-text('Add bridge')", "wait": 300 },
+    { "wait_for": ".cf-title:has-text('Your bridge is in')", "timeout": 12000 },
+    { "wait": 1000 },
+    { "click": ".cf-actions button:has-text('Show the mesh map')", "wait": 1800 }
+  ],
+  "tail_ms": 1200
+}

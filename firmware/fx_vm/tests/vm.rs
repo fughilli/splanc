@@ -860,6 +860,8 @@ fn classify(op: Op) -> Cov {
         | Swap | Pop | BrFalse | Jmp | Logic | Call | RetFn | LoadStateIdx | StoreStateIdx
         | LoadLocalIdx | StoreLocalIdx | GraphQuery | LoadBuf | StoreBuf | FloodFrom
         | FillLocal => TypeAgnostic,
+        // Wide-slot forms (format 3) of the typed-storage moves above.
+        LoadUniformW | LoadStateW | StoreStateW | LoadStateIdxW | StoreStateIdxW => TypeAgnostic,
         // FUG-125 superinstructions: fusions of existing sequences. TeeLocal is a
         // typed-storage move; IncLocalI/BrCmpI are strictly-integer (no soft-float).
         TeeLocal | IncLocalI | BrCmpI => TypeAgnostic,
@@ -917,6 +919,11 @@ fn classify(op: Op) -> Cov {
         | DotFix | LengthFix | DistanceFix | NormalizeFix | CrossFix | SmoothstepFix | ClampVFix
         | MixVFix | Hsv2RgbFix | PaletteFix | Atan2Fix | LogFix | TanFix | PowFix | HashFix
         | Hash3Fix | RetRgb8 | RetRgbFix | LoadCtxFix => IntFixedNative,
+        // D-678 exact phase step: wrapping integer maths on the Q0.32 phase (a
+        // float phase only converts its 24-bit visible slot, bit-exactly).
+        PhaseStep => IntFixedNative,
+        // D-684: the same maths, seeded from the integer Frame::ticks.
+        PhaseSync => IntFixedNative,
     }
 }
 

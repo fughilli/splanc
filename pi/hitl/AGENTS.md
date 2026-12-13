@@ -132,11 +132,18 @@ In the test body, reuse the harness rather than reimplementing the rig dance
 
 - `hitl_client.Reservation(server, owner).acquire()` reserves a **free** rig from
   the pool (owner defaults to `$HITL_OWNER`; rig selection is automatic via
-  tailnet tag discovery). Always `release()` in a `finally`.
-- flash the bundle (`res.scp_to` + `res.ssh("hitl-flash …")`), then
+  tailnet tag discovery, and skips a rig that serves no provisioning AP unless
+  you pin a server/unit or set `HITL_NEEDS_AP=0`). Always `release()` in a
+  `finally`.
+- flash the bundle (`remote = res.put(bundle)`, then
+  `res.ssh(f"hitl-flash {remote} …")`), then
   `provision.provision_dut(res, ssid, password, …)` (SSID/PSK default to the
   rig's own AP via `res.wifi()`), then `res.forward(host, port)` to tunnel the
   DUT's player socket to a localhost port.
+- copy files onto the rig only into `res.tmp`, the reservation's own scratch
+  dir (`res.put` / `res.scp_to` default to it), never to a fixed `/tmp/` name: a
+  Mac rig runs every reservation as one user on a shared `/tmp`, where a stale
+  read-only copy from an earlier holder blocks yours.
 - to read the DUT's real radio link as the rig's AP sees it (tx/rx bitrate,
   retries, tx_failed, signal), call `res.wifi_station(dut_ip)`. It claims that
   station for your reservation and returns its `iw station dump` stats, e.g.
@@ -148,6 +155,24 @@ In the test body, reuse the harness rather than reimplementing the rig dance
 - exit non-zero to fail. Keep the pass/fail + math **pure** in a `_core.py`
   module and unit-test it in `//pi/hitl/tests` (globbed into `hitl_test`), so the
   verdict logic is covered without hardware.
+- don't turn a down or broken rig into a pass. If the reservation can't be made
+  or the rig's daemon, ssh or tunnel fails, let hitl_client's error propagate (or
+  print it as `FAIL: …`). The lane's verdict reports it as **RIG_DOWN** with the
+  rig's name, and that fails the job; it is never re-queued or skipped
+  (`pi/hitl/ci/README.md`). Treat a rig outage as an outage to fix.
+- a rig that serves no AP is a broken rig (or a routing bug), not a SKIP:
+  `return provision.no_ap(tag, res)`, which prints a FAIL naming the rig.
+- nothing else SKIPs either (D-648): no baseline connection, a reset that never
+  reconnects, a BLE scan that never sees the board, a phase that never ran — report
+  it as a FAIL (`return provision.ungraded(tag, why)` or the core's FAIL reason) and
+  exit 0 only on PASS. A test that can't apply to some rig is routed away from it
+  (require the capability), not skipped there.
+- don't turn a failed flash or provisioning into a SKIP either: check `hitl-flash`'s
+  exit status (wrap it in `provision.check_flash`) and report a failed flash or
+  provisioning with `return provision.setup_failed(tag, what, output)` while the
+  reservation is open, so the DUT serial log is saved and printed. A test that only
+  passes on a retry is reported FLAKY (it passes, with a warning and a flake record;
+  main and merge-queue runs file it as a `hitl-flaky` issue, one per test).
 
 Accept a `--device-ws` override to skip reserve/flash/provision and hit an
 already-reachable board directly — handy for a fast local one-off.

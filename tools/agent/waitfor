@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# waitfor — the one sanctioned way for an agent to wait on a condition.
+#
+# Every wait states how long it may take and what failure looks like, so it can never
+# hang silently on a condition that will never come true. (A PreToolUse hook,
+# tools/agent/no_unbounded_wait.py, rejects hand-rolled `until`/`while … sleep` loops.)
+#
+#   tools/agent/waitfor --timeout 30m [--every 20s] [--label name] \
+#                       --ok '<cmd>' --fail '<cmd>'
+#   tools/agent/waitfor --timeout 2h --pid <pid>      # wait for a process to exit
+#
+#   --ok    shell command; exit 0 means done          -> waitfor exits 0
+#   --fail  shell command; exit 0 means the wait can no longer succeed
+#           (the job died, the PR failed or closed, the runner exited) -> exits 1.
+#           Required with --ok. If no failure state truly exists: --fail never
+#   --pid   wait until that PID exits. Prefer this, or one script that runs the
+#           steps in order, over grepping a log for a line someone might never write.
+#   --while-pid PID (repeatable)  also FAIL as soon as that process exits while --ok
+#           is still false: the job that should produce the result has died.
+#
+# Exit: 0 ok · 1 fail condition · 2 timeout · 64 usage. The last line always reads
+# "waitfor[<label>]: OK|FAIL|TIMEOUT ...". Run it with run_in_background and you are
+# woken whichever way it ends.
+#
+# `pgrep -f` / `pkill -f` in a condition is refused: the shell that launched the wait
+# carries the pattern in its own command line, so the check always matches itself
+# (that kept a fail check false for hours). Save the job's PID ($!) and use
+# --pid / --while-pid instead.
+set -u
+if [ "${1:-}" != --from-env ]; then
+  timeout="" every=20 ok="" fail="" pid="" label="wait" alive=""
+  die(){ echo "waitfor: $*" >&2; exit 64; }
+  secs(){ case $1 in *h) echo $(( ${1%h}*3600 ));; *m) echo $(( ${1%m}*60 ));; *s) echo "${1%s}";;
+          ""|*[!0-9]*) echo "waitfor: bad duration '$1'" >&2; return 1;; *) echo "$1";; esac; }
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || case $1 in -h|--help) ;; *) die "$1 needs a value";; esac
+    case $1 in
+      --timeout) timeout=$(secs "$2") || exit 64; shift 2;;
+      --every) every=$(secs "$2") || exit 64; shift 2;;
+      --ok) ok=$2; shift 2;;
+      --fail) fail=$2; shift 2;;
+      --pid) pid=$2; shift 2;;
+      --label) label=$2; shift 2;;
+      --while-pid) case $2 in ""|*[!0-9]*) die "bad pid '$2'";; esac; alive="$alive $2"; shift 2;;
+      -h|--help) sed -n '2,24p' "$0"; exit 0;;
+      *) die "unknown argument '$1'";;
+    esac
+  done
+  [ -n "$timeout" ] || die "--timeout is required (no unbounded waits)"
+  [ "$timeout" -le 43200 ] || die "--timeout over 12h: watch a terminal state, or split the wait"
+  if [ -n "$pid" ]; then
+    [ -z "$ok$fail" ] || die "--pid cannot be combined with --ok/--fail"
+    case $pid in ""|*[!0-9]*) die "bad pid '$pid'";; esac
+    ok="! pid_alive $pid"; fail=never
+  else
+    [ -n "$ok" ] || die "--ok or --pid is required"
+    [ -n "$fail" ] || die "--fail is required: which state means this can no longer succeed? (--fail never if none)"
+  fi
+  case "$ok $fail" in *pgrep*-f*|*pkill*-f*|*pidof*)
+    die "pgrep -f/pidof in a condition matches the launching shell itself; save \$! and use --pid/--while-pid";; esac
+  # Re-exec so the conditions live in the environment, not in waitfor's argv.
+  WAITFOR_OK=$ok WAITFOR_FAIL=$fail WAITFOR_TIMEOUT=$timeout WAITFOR_EVERY=$every \
+    WAITFOR_LABEL=$label WAITFOR_ALIVE=$alive exec "$0" --from-env
+fi
+export WAITFOR_OK WAITFOR_FAIL
+# A zombie (exited, never reaped by its parent) still answers kill -0: treat it as gone.
+pid_alive(){ kill -0 "$1" 2>/dev/null || return 1; [ "$(awk '{print $3}' /proc/$1/stat 2>/dev/null)" != Z ]; }
+export -f pid_alive
+start=$(date +%s); n=0
+say(){ echo "waitfor[$WAITFOR_LABEL]: $* ($(( $(date +%s)-start ))s, $(date -u +%H:%M:%SZ))"; }
+check(){ WAITFOR_COND=$1 bash -c 'eval "$WAITFOR_COND"' >/dev/null 2>&1; }
+while :; do
+  if check "$WAITFOR_OK"; then say OK; exit 0; fi
+  if [ "$WAITFOR_FAIL" != never ] && check "$WAITFOR_FAIL"; then
+    say "FAIL: fail condition true: $WAITFOR_FAIL"; exit 1
+  fi
+  for p in ${WAITFOR_ALIVE:-}; do
+    if ! pid_alive "$p"; then
+      check "$WAITFOR_OK" && { say OK; exit 0; }   # it may have finished just now
+      say "FAIL: process $p exited before the ok condition held"; exit 1
+    fi
+  done
+  if [ $(( $(date +%s)-start )) -ge "$WAITFOR_TIMEOUT" ]; then
+    say "TIMEOUT after ${WAITFOR_TIMEOUT}s waiting for: $WAITFOR_OK"; exit 2
+  fi
+  n=$((n+1)); [ $((n % 10)) -eq 0 ] && say "still waiting"
+  sleep "$WAITFOR_EVERY"
+done

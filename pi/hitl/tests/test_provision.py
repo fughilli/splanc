@@ -130,11 +130,13 @@ class ProvisionRes:
     reserved-board MAC (so the name-scan path is taken), and never actually ships
     files. Paired with a fake provisioner injected via monkeypatch."""
 
+    tmp = "/tmp/hitl-res-fake"
+
     def __init__(self):
         self.reset_calls = 0
 
-    def scp_to(self, locals_, remote_dir):
-        pass
+    def scp_to(self, locals_, remote_dir=None):
+        return []
 
     def ssh(self, cmd, capture=False, timeout=None):
         # reserved_board_ble_mac + the per-retry reset both go through here.

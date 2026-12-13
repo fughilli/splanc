@@ -114,6 +114,18 @@ def test_frames_by_channel_splits_a_two_channel_capture():
     assert abs(percentile(s.per_frame_ms, 50) - 9.0) < 3.0
 
 
+def test_frames_by_channel_drops_the_frame_the_capture_window_cut():
+    # rig-2 agent_deploy_sync: each channel's last frame started on the capture's last
+    # sample (4 bits, no LEDs, flagged truncated) and read as a dark/flicker frame.
+    fr = frames(0.0, seconds=1.0)
+    d6 = _timing_frames(fr, "D6")
+    cut = {"index": len(d6), "channel": "D6", "start_us": 7_000_000, "bits": 4, "leds": 0}
+    res = {"frames": d6 + [dict(cut, truncated=True, flags=["truncated"])]}
+    assert len(frames_by_channel(res)["D6"]) == len(fr)
+    res = {"frames": d6 + [dict(cut, flags=["truncated", "short_gap_before"])]}
+    assert len(frames_by_channel(res)["D6"]) == len(fr)
+
+
 def test_frames_by_channel_single_channel_and_untagged():
     fr = frames(0.0, seconds=1.0)
     assert sorted(frames_by_channel({"frames": _timing_frames(fr, "D6")})) == ["D6"]

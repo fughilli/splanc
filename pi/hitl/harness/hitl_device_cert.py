@@ -141,8 +141,8 @@ print("RACE_JSON " + json.dumps(out))
 def _flash_first_boot(res, bundle: str, monitor_seconds: float) -> str:
     from provision import ensure_booted
 
-    remote = f"/tmp/{os.path.basename(bundle)}"
-    res.scp_to([bundle], "/tmp/")
+    remote = f"{res.tmp}/{os.path.basename(bundle)}"
+    res.scp_to([bundle])
     _log(f"[flash] {os.path.basename(bundle)} --erase-fs (clean: no stored identity)")
     proc = res.ssh_serialized(
         f"hitl-flash {remote} --erase-fs --monitor --monitor-seconds {monitor_seconds:g}",

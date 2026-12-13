@@ -25,7 +25,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 import type { HubConfig } from "../src/config";
 import { loadFxHost } from "../src/fxhost";
-import { Hub } from "../src/hub";
+import { Hub, resumeFailure } from "../src/hub";
 import { Liveness } from "../src/liveness";
 import { neighbourHint, parseProcArp } from "../src/netdiag";
 import { errorText } from "../src/socket";
@@ -201,7 +201,9 @@ describe("a player that moves to a new IP", () => {
     const c = await mcp(hub);
     try {
       assert.equal((await call(c, "set_brightness", { level: 0.5 })).isError, false);
-      await lamp.stop(); // RST/close: the bridge's socket closes; nothing listens there now
+      // The bridge's socket closes and the address now drops connections (a refusal there
+      // would mean busy with another client, not gone).
+      await lamp.vanish();
       const back = await fake("PixieLamp", LAMP);
       cleanup.push(back);
       lan.push(back.host);
@@ -344,12 +346,13 @@ describe("a player that moves to a new IP", () => {
     const c = await mcp(hub);
     try {
       assert.equal((await call(c, "set_brightness", { level: 0.5 })).isError, false);
-      await lamp.stop(); // gone for good: nothing listens anywhere
+      await lamp.vanish(); // gone for good: not a Splanc player at that address any more
       lan.length = 0;
       await until(() => hub.registry.get(LAMP)?.checked === "unreachable", "marked unreachable");
       const r = await call(c, "deploy_effect", { effect_id: "mood", source: EFFECT, players: "PixieLamp" });
       const err: string = r.json?.results?.[0]?.error ?? r.text;
-      assert.match(err, /can't reach PixieLamp at 127\.0\.0\.1:\d+: .*ECONNREFUSED/);
+      assert.match(err, /can't reach PixieLamp at 127\.0\.0\.1:\d+: /);
+      assert.doesNotMatch(err, /busy/);
       assert.match(err, /Not found anywhere else either/);
       // A name that was never a player: still a specific answer.
       const none = await call(c, "set_brightness", { level: 0.5, players: "Nobody" });
@@ -406,6 +409,33 @@ describe("liveness", () => {
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(live.dead, null);
     live.stop();
+  });
+
+  test("a session stopped mid-ping (idle release closes its socket) is never declared dead", async () => {
+    // live_yield_test flake: the hub's idle release stops the heartbeat and closes the
+    // socket while a ping is in flight; the close fails that ping, and the beat loop
+    // used to go on, miss again on the closed socket and kill the released session.
+    let failPing!: (e: Error) => void;
+    let pinged!: () => void;
+    const inFlight = new Promise<void>((r) => (pinged = r));
+    let closed = false;
+    const deaths: string[] = [];
+    const live = new Liveness(
+      () => {
+        if (closed) return Promise.reject(new Error("not connected"));
+        pinged();
+        return new Promise((_, rej) => (failPing = rej));
+      },
+      (why) => deaths.push(why),
+      { idleMs: 20, busyMs: 20, pingTimeoutMs: 10_000, misses: 2 },
+    );
+    await inFlight;
+    live.stop(); // releaseSession: stop watching...
+    closed = true; // ...then client.close(): failWaiters rejects the pending ping
+    failPing(new Error("client closed"));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(deaths, []);
+    assert.equal(live.dead, null);
   });
 });
 
@@ -499,6 +529,27 @@ describe("the bridge's Wi-Fi session is released when idle and yields to a takeo
     }
   });
 
+  test("a released session that won't reopen reports the connection error, not another client", async () => {
+    const lamp = await fake("PixieLamp", LAMP);
+    cleanup.push(lamp);
+    const hub = hubOn([lamp.host], emptyConfig(), { idleReleaseMs: 300, liveness: { idleMs: 5000, busyMs: 5000, pingTimeoutMs: 1000, misses: 2 } });
+    const c = await mcp(hub);
+    try {
+      assert.equal((await call(c, "set_brightness", { level: 0.5, players: "PixieLamp" })).isError, false);
+      await until(() => lamp.openSessions === 0, "the idle session released");
+      await lamp.vanish(); // the player goes away (a dropped Wi-Fi link, a reboot)
+
+      const r = await call(c, "set_brightness", { level: 0.2, players: "PixieLamp" });
+      const res = r.json.results[0];
+      assert.equal(res.ok, false, r.text);
+      assert.match(res.error, /^can't reopen PixieLamp's session at 127\.0\.0\.1:\d+: /);
+      assert.match(res.error, /didn't answer/);
+      assert.doesNotMatch(res.error, /another client|one Wi-Fi client/, "a failed connect is not blamed on another client");
+    } finally {
+      hub.close();
+    }
+  });
+
   test("taken over by another client: the bridge backs off (no reconnect) until the next call", async () => {
     const lamp = await fake("PixieLamp", LAMP);
     cleanup.push(lamp);
@@ -523,5 +574,21 @@ describe("the bridge's Wi-Fi session is released when idle and yields to a takeo
     } finally {
       hub.close();
     }
+  });
+});
+
+describe("resumeFailure: the message for a session that wouldn't reopen", () => {
+  test("after an idle release it reports the error and that the player didn't answer", () => {
+    const m = resumeFailure("splanc-player", "192.168.100.170", "connection failed", "idle");
+    assert.match(m, /^can't reopen splanc-player's session at 192\.168\.100\.170: connection failed\./);
+    assert.match(m, /didn't answer/);
+    assert.doesNotMatch(m, /another client/);
+  });
+
+  test("after a takeover it says the player last handed the session to another client", () => {
+    const m = resumeFailure("PixieLamp", "10.0.0.5", "connection refused", "taken_over");
+    assert.match(m, /connection refused\./);
+    assert.match(m, /handed this session to another client/);
+    assert.doesNotMatch(m, /serves one Wi-Fi client/);
   });
 });

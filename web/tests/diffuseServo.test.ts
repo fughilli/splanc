@@ -31,16 +31,21 @@ import {
   AE_BIAS_MIN,
   AE_BIAS_STEP,
   blobPopulation,
+  BRIGHT_HUNT_REVERSALS,
   type BlobPopulation,
+  CLIP_MIN_BLOBS,
   CORE_CLIP_HIGH,
+  CORE_CLIP_OK,
   DiffuseServo,
   DIFFUSE_SETTLE_MS,
   HELD_ALONE_TICKS,
   planDiffuseServo,
   planLedBrightness,
   type SpotSignals,
+  spotMove,
   spotSignals,
   SPOT_SNR_LOW,
+  SPOT_SNR_STARVED,
 } from "../src/cv/exposure";
 import { blobCrowding, type BlobCrowding, initialLightServo, planLightServo } from "../src/cv/lightServo";
 import type { Blob } from "../src/cv/types";
@@ -303,4 +308,71 @@ test("closed loop on the rope frames: the diffuse servo decodes more and restart
   assert.ok(tot.diffuseServo >= best + 0.05, `mean yield ${tot.diffuseServo} vs ${best}`);
   assert.ok(restarts.diffuseServo <= Math.max(restarts.planLedBrightness, restarts.lightServo) / 2, "restarts");
   assert.ok(worst >= -0.03, `worst start loses ${worst}`);
+});
+
+test("spotMove: one clipped blob among ~10 doesn't hold the exposure down (hitl-rig-mac-2)", () => {
+  // The bench's strided COIL frames: ~10 blobs, the nearest LED clipping, the
+  // median spot at SNR ~3.3. Before, 1 clipped blob read coreClip 0.2 and the
+  // servo stepped exposure DOWN; now a lone clipped blob doesn't steer.
+  const lone: SpotSignals = { snr: 3.3, coreClip: 0.2, clipChannel: 0, clippedBlobs: 1, blobs: 10 };
+  assert.equal(spotMove(lone), "up");
+  // Two or more clipped blobs are a real bloom: still down above CORE_CLIP_HIGH.
+  assert.equal(spotMove({ ...lone, clippedBlobs: CLIP_MIN_BLOBS, coreClip: CORE_CLIP_HIGH + 0.05 }), "down");
+});
+
+test("spotMove: starved spots raise exposure through moderate clipping, marginal ones don't", () => {
+  const mid = (CORE_CLIP_OK + CORE_CLIP_HIGH) / 2;
+  assert.equal(spotMove({ snr: SPOT_SNR_STARVED - 0.5, coreClip: mid, clipChannel: 1, clippedBlobs: 3, blobs: 20 }), "up");
+  assert.equal(spotMove({ snr: SPOT_SNR_STARVED + 0.5, coreClip: mid, clipChannel: 1, clippedBlobs: 3, blobs: 20 }), null);
+  assert.equal(spotMove({ snr: SPOT_SNR_LOW + 1, coreClip: 0, clipChannel: -1, clippedBlobs: 0, blobs: 20 }), null);
+});
+
+test("spotSignals: reports how many blobs clip in the worst channel", () => {
+  const hot = blob({ r: 1, g: 0.1, b: 0.1, peak: 1 });
+  const cool = blob({ r: 0.4, g: 0.05, b: 0.05, peak: 0.4 });
+  const s = spotSignals([hot, cool, cool, cool, cool], 0.1)!; // median SNR 4: marginal
+  assert.equal(s.clipChannel, 0);
+  assert.equal(s.clippedBlobs, 1);
+  assert.equal(spotMove(s), "up", "a single hot core among dim spots doesn't steer down");
+});
+
+test("DiffuseServo: brightness that hunts (up clips, down starves) stops stepping up", () => {
+  // The hitl-rig-mac-2 Moto + COIL trace: AE bias on its floor, so brightness is
+  // the only lever and SNR sits ~3 whatever it is; up clips 3 of ~12 cores.
+  const sv = new DiffuseServo();
+  const floor = lever(AE_BIAS_MIN);
+  let t = 0;
+  for (; t <= DIFFUSE_SETTLE_MS; t += 2000) sv.tick(t, 0.2, floor, sig(SPOT_SNR_LOW + 1)); // settle in band
+  assert.equal(sv.settling, false);
+  let b = 0.2;
+  const applied: number[] = [];
+  for (let cycle = 0; cycle < 8; cycle++) {
+    // Dim: starved, no clip -> wants up. Bright: clipping -> wants down.
+    const s: SpotSignals =
+      b <= 0.2 ? { ...sig(3.1), clippedBlobs: 0 } : { snr: 3.4, coreClip: 0.25, clipChannel: 0, clippedBlobs: 3, blobs: 12 };
+    for (let i = 0; i < HELD_ALONE_TICKS; i++) sv.tick((t += 2000), b, floor, s);
+    const held = sv.takeHeld(HELD_ALONE_TICKS);
+    if (held !== null) {
+      applied.push(held);
+      b = held;
+    }
+  }
+  // up, down, up (two reversals: locked), down to the unclipped level, then
+  // every later "up" is dropped.
+  assert.equal(applied.length, 2 + BRIGHT_HUNT_REVERSALS);
+  assert.equal(sv.upLocked, true);
+  assert.ok(b <= 0.2, `parked at the dim, unclipped level (got ${b})`);
+});
+
+test("DiffuseServo: a one-off reversal doesn't lock brightness", () => {
+  const sv = new DiffuseServo();
+  let t = 0;
+  for (; t <= DIFFUSE_SETTLE_MS; t += 2000) sv.tick(t, 0.5, lever(AE_BIAS_MIN), sig(SPOT_SNR_LOW + 1));
+  // Up once (starved), then down once (clipping): one reversal.
+  for (let i = 0; i < HELD_ALONE_TICKS; i++) sv.tick((t += 2000), 0.5, lever(AE_BIAS_MIN), sig(2));
+  const up = sv.takeHeld(HELD_ALONE_TICKS)!;
+  assert.ok(up > 0.5);
+  for (let i = 0; i < HELD_ALONE_TICKS; i++) sv.tick((t += 2000), up, lever(AE_BIAS_MIN), { snr: 9, coreClip: 0.3, clipChannel: 0, clippedBlobs: 4, blobs: 12 });
+  assert.ok(sv.takeHeld(HELD_ALONE_TICKS)! < up);
+  assert.equal(sv.upLocked, false);
 });

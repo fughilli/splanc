@@ -51,6 +51,12 @@ class PhoneTarget(abc.ABC):
     name: str = "base"
     #: "virtual" (app-seam mock BLE) or "real" (device OS BLE stack)
     ble_mode: str = "virtual"
+    #: the station's served app dir (web/dist + solver/), set by phone_e2e before
+    #: launch, for targets that bundle the app instead of loading it over the LAN
+    serve_root: str | None = None
+    # Extra app URL parameters (`stride=6&bitms=140`): the capture screen's lever
+    # overrides, so a HITL sweep can pin a lever without rebuilding the app.
+    app_query: str = ""
 
     @property
     def host_alias(self) -> str:
@@ -68,6 +74,8 @@ class PhoneTarget(abc.ABC):
         url = f"http://{alias}:{ports.http}/?driver=ws://{alias}:{ports.driver}/"
         if self.ble_mode == "real":
             url += "&ble=real"
+        if self.app_query:
+            url += "&" + self.app_query.lstrip("&?")
         return url
 
     def rewrite_device_ws(self, device_ws: str) -> str:
@@ -468,6 +476,12 @@ class AndroidDeviceTarget(PhoneTarget):
         asyncio.run(reload())
 
     async def close(self) -> None:
+        # Let go of the device under test: close this run's app tab, so it stops
+        # holding (and retrying) the device's wss once the run is over.
+        try:
+            self._close_previous_driver_tabs()
+        except Exception as e:  # noqa: BLE001 — teardown is best effort
+            print(f"[chrome] could not close the app tab: {e}", file=sys.stderr)
         for p in self._reversed:
             subprocess.run(_adb_prefix() + ["reverse", "--remove", f"tcp:{p}"], check=False)
         self._reversed.clear()
@@ -540,14 +554,36 @@ class IosDeviceTarget(PhoneTarget):
         self.udid = udid or os.environ.get("HITL_IOS_UDID", "")
         self.bundle_id = bundle_id or os.environ.get("IOS_BUNDLE_ID", "dev.splanc.app")
         self._ios = IosBuildClient()
+        self._staged: str | None = None  # temp dir holding the bundled app copy
+        self._web_dir = ""
 
     @property
     def host_alias(self) -> str:
         return os.environ.get("HITL_STATION_IP", "127.0.0.1")
 
-    def command_plan(self, ports: StationPorts, app_url: str = "") -> list[list[str]]:
+    def command_plan(
+        self, ports: StationPorts, app_url: str = "", web_dir: str = ""
+    ) -> list[list[str]]:
         url = app_url or self.app_url(ports)
         tgt = self.udid or "device"
+        web_dir = web_dir or self._web_dir
+        if web_dir:
+            # Bundled (preferred): cap-sync copies the station's app (web_dir) into
+            # the native app, so the WKWebView loads it from capacitor://localhost/,
+            # a secure context like the shipped app; hitl-driver then restores this
+            # run's ?driver=… query before the app starts. Loading the app over LAN
+            # http instead (below) is not a secure context (no crypto.randomUUID,
+            # so captures can't be saved) and iOS 27 swaps such a page between
+            # EnhancedSecurity web processes mid-session, dropping the driver.
+            return [
+                self._ios.run(
+                    "cap-sync,hitl-driver,device-build,device-install,device-launch",
+                    web_dir=web_dir,
+                    driver_query=urllib.parse.urlsplit(url).query,
+                    target=tgt,
+                    bundle=self.bundle_id,
+                ),
+            ]
         # A native WKWebView loads the BUNDLED web/dist (capacitor://localhost/) with
         # no query string, so the ?driver=/&ble=real seam (web/src/ui/app/main.ts) can
         # never see them there. Instead we point Capacitor's `server.url` at the
@@ -567,18 +603,54 @@ class IosDeviceTarget(PhoneTarget):
             ),
         ]
 
+    def _stage_web(self, root: str) -> str:
+        """Copy the served app (symlinks resolved) somewhere the build server, which
+        runs as another user, can read: a world-readable temp dir."""
+        import shutil
+        import tempfile
+
+        # Not the default temp dir: on macOS that is a per-user /var/folders/… path
+        # other users cannot traverse.
+        base = tempfile.mkdtemp(
+            prefix="hitl-ios-web-", dir=os.environ.get("HITL_IOS_STAGE_DIR", "/tmp")
+        )
+        dst = os.path.join(base, "app")
+        shutil.copytree(root, dst, symlinks=False)
+        for d, _dirs, files in os.walk(base):
+            os.chmod(d, 0o755)
+            for f in files:
+                os.chmod(os.path.join(d, f), 0o644)
+        self._staged = base
+        return dst
+
     async def launch(self, ports: StationPorts) -> None:
+        if self.serve_root and not self._web_dir:
+            self._web_dir = self._stage_web(self.serve_root)
         for argv in self.command_plan(ports):
             subprocess.run(argv, check=True)
 
+    def close_plan(self) -> list[list[str]]:
+        """Quit the app.
+
+        Quitting lets go of the device under test: the app would otherwise keep its
+        wss open, and a player serves one session at a time, so the next run's phone
+        could not connect. The display is NOT put to sleep: `idevicediagnostics
+        sleep` is a deep sleep that takes the iPhone off USB for 30-60 s, and the
+        next run's install then fails ("device disconnected immediately after
+        connecting"). Seen on both bench iPhones, 2026-12-03.
+        """
+        return [
+            self._ios.run("device-terminate", target=self.udid or "device", bundle=self.bundle_id)
+        ]
+
     async def close(self) -> None:
-        # Leave the iPhone display OFF between runs (mirrors the Android
-        # KEYCODE_SLEEP) — the bench idles otherwise, burning panel lifetime.
-        # idevicediagnostics sleep works over usbmux (no Xcode / Developer Mode).
-        argv = ["idevicediagnostics"]
-        if self.udid:
-            argv += ["-u", self.udid]
-        subprocess.run(argv + ["sleep"], check=False)
+        if self._staged:
+            import shutil
+
+            shutil.rmtree(self._staged, ignore_errors=True)
+            self._staged, self._web_dir = None, ""
+        for argv in self.close_plan():
+            subprocess.run(argv, check=False)
 
 
 _TARGETS: dict[str, type[PhoneTarget]] = {
