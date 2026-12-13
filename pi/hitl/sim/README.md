@@ -21,10 +21,10 @@ ESP32-C6. The on-hardware tests are not edited: `hitl_client.Reservation` become
 
 ## Setup
 
-1. A pyrite `sim` with the C6 Wi-Fi/BLE join, the AP, and the USB-Serial-JTAG work. At the time of writing these are on open pyrite PRs
-   (#5997, #6026, #6049 BLE + Improv + Wi-Fi join; #6074 AP; #6084 channels; #6006 USJ; #6097 host-driven BLE central + mDNS gateway); build a local merge and point `PYRITE_SIM` at it.
-2. sim-fixtures checkout (ROM + peers): `PYRITE_SF=<path>` (needs `peers/ble/host_central.py` + `host_central_client.py` (sim-fixtures PR #1923),
-   `peers/led/ws2812.py`, `third-party/esp-rom/esp32c6_rom.elf`; `PYRITE_WS2812` overrides the decoder path).
+1. pyrite `sim` 0.11.6 or later (Simantic sends the download link and licence); `PYRITE_SIM=<path to sim>`. The ESP32-C6 mask ROM
+   is built into `sim`.
+2. A sim-fixtures checkout for three Python peers (`peers/ble/host_central.py`, `peers/ble/host_central_client.py`,
+   `peers/led/ws2812.py`): `PYRITE_SF=<path>` (Simantic grants read access; `PYRITE_WS2812` overrides the decoder path).
 3. esptool (`HITL_PYRITE_ESPTOOL`, default `~/.espressif/python_env/idf6.1_py3.15_env/bin/python -m esptool`).
 4. Python deps: `pip install protobuf grpcio-tools websockets fastapi pydantic numpy scipy`, generate `ledmapper_pb2`
    (`python -m grpc_tools.protoc -Ishared/protocol/proto --python_out=<gen> shared/protocol/proto/ledmapper.proto`),
