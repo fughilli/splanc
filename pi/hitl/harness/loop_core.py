@@ -91,6 +91,8 @@ class Report:
     durations_s: list[int] = field(default_factory=list)
     fades_ms: list[int] = field(default_factory=list)
     clock_err_ms: float = 0.0
+    # The console's output across the soft reset (the boot lines: the capture is paused).
+    restart_log: str = ""
     # The boundaries the harness waited through, before / after the soft reset.
     expect_before: list[tuple[int, float]] = field(default_factory=list)
     expect_after: list[tuple[int, float]] = field(default_factory=list)

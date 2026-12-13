@@ -160,7 +160,11 @@ async def drive(url: str, fx: dict, leds: int, phases: dict, rep: core.Report, r
         await c.close()
 
     t0 = time.time()
-    await asyncio.to_thread(restart)
+    # The capture pauses for the console command: its output carries the boot's lines.
+    rep.restart_log = await asyncio.to_thread(restart)
+    for line in rep.restart_log.splitlines():
+        if "[loop]" in line or "rst:" in line:
+            _log(f"[loop] boot: {line.strip()}")
     await asyncio.sleep(8.0)
     mark("restart", t0)
 
@@ -257,7 +261,7 @@ def run(args) -> int:
         r.release()  # fetches the DUT serial log
     if not reached:
         return setup_failed("loop", f"the DUT was never reached ({bench or 'no error recorded'})")
-    text = "\n".join(r.serial_logs.values())
+    text = "\n".join([*r.serial_logs.values(), rep.restart_log])
     rep.per_phase = core.frames(text, phases)
     rep.boundary_lines = core.boundaries(text)
     rep.xf_lines = core.xf_done(text)
