@@ -50,6 +50,10 @@ import { deviceHasMesh, meshFallbackNotice } from "../../net/mesh";
 import { meshMemberName, onMeshResults, unlockMeshOnConnect } from "../../store/meshSession";
 import { meshResultSummary, nodeLabel } from "../screens/meshModel";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
+import { RestartNotices, bootInfo, type BootInfo } from "../../net/lastReset";
+
+/** Restarts already told about this session (net/lastReset.ts). */
+const restartNotices = new RestartNotices();
 
 export interface ConnStatus {
   state: PillState;
@@ -80,6 +84,9 @@ class AppState {
   /** id of the map selected in the workspace (drives Effects, deep links). */
   selectedMapId: string | null = null;
   theme: "dark" | "light" = "dark";
+  /** The connected lamp's boot (when + why it last restarted), from its latest welcome;
+   * null from firmware that doesn't report it. */
+  boot: BootInfo | null = null;
 
   private connTimer: number | null = null;
 
@@ -243,6 +250,8 @@ class AppState {
       toast(meshFallbackNotice(code));
     });
     let wasLagging = false;
+    /** When this client lost its lamp (a reconnect's welcome then says if it restarted). */
+    let droppedAt: number | null = null;
     client.onFpsState((s) => {
       if (s.aborted) toast(fpsAbortMessage(s), { error: true });
       else if (s.lagging && !wasLagging) toast(fpsLagMessage(s));
@@ -287,8 +296,14 @@ class AppState {
         deviceStore.setActive(null);
         this.setStatus({ state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name()) });
       },
-      onConnected: () => {
+      onConnected: (w) => {
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
+        // The lamp restarted (a crash, a hang, a power dip; or anything, after a drop we
+        // saw): say when and why, once per boot (welcome.uptime_s + last_reset).
+        if (this.client === client) this.boot = bootInfo(w as never, Date.now());
+        const restart = restartNotices.notice(name(), w as never, Date.now(), droppedAt);
+        droppedAt = null;
+        if (restart) toast(restart, { ms: 9000 });
         // A Calibrate IMU solve that never reached this device (it dropped
         // mid-write): push it now, on every (re)connection, until confirmed.
         void pushPendingOnConnect(client, {
@@ -304,6 +319,7 @@ class AppState {
         }, 2500);
       },
       onDisconnected: () => {
+        droppedAt = Date.now();
         this.setStatus({ state: "connecting", text: "reconnecting…" });
         // The client reconnects by itself (e.g. the device restarting through a
         // firmware update), but only the initial connect() ran the post-welcome
@@ -524,6 +540,7 @@ class AppState {
   private detach(): string | null {
     this.clearReconnectWatch();
     const old = this.client;
+    this.boot = null;
     // Detach first: closing fires onDisconnected, which must not treat this
     // deliberate close as a drop to watch for a reconnect.
     this.client = null;

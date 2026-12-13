@@ -2299,6 +2299,12 @@ message Welcome {
   // loader (ota.mode == MODE_LOADER), not the player — offer recovery/update, not the
   // player UI. Absent on the player (ask it with get_ota_status).
   OtaStatus ota = 16;
+  // Seconds since the device last booted, at this reply. With last_reset, lets a client
+  // say "this lamp restarted 2 min ago because it crashed" after a dropped connection.
+  // 0 on older firmware (and in the first second after boot).
+  uint32 uptime_s = 17;
+  // Why the device last restarted (esp_reset_reason at boot). UNKNOWN on older firmware.
+  LastReset last_reset = 18;
 }
 
 // One LED output channel's hardware config, carried in hardware_config_state.
@@ -3762,4 +3768,16 @@ message ServerMessage {
     LoopState loop_state = 75;
     // 76: reserved (a kiosk visitor-queue push).
   }
+}
+
+// Why a device last restarted (Welcome.last_reset), from the chip's reset reason.
+enum LastReset {
+  LAST_RESET_UNKNOWN = 0;
+  LAST_RESET_POWER_ON = 1;   // power was applied (plugged in, a power cut)
+  LAST_RESET_SOFTWARE = 2;   // a deliberate restart: a firmware update, a settings change
+  LAST_RESET_CRASH = 3;      // a firmware fault (panic / abort / exception)
+  LAST_RESET_WATCHDOG = 4;   // a watchdog: the firmware hung
+  LAST_RESET_BROWNOUT = 5;   // the supply voltage sagged (weak power supply or cable)
+  LAST_RESET_EXTERNAL = 6;   // the reset button / pin, or the USB serial's reset
+  LAST_RESET_DEEP_SLEEP = 7; // woke from deep sleep
 }
