@@ -1126,10 +1126,18 @@ export class LedMapperClient {
    * output. Runtime-only (a reboot returns to 0.0 / RGB). Reply: welcome (echoes
    * the applied crossfade; a scheduled one — `applyAtMs`, as setEffect — echoes
    * the position before it). */
-  async setCrossfade(position: number, mode = 0, applyAtMs?: number): Promise<WelcomeMessage> {
+  async setCrossfade(
+    position: number,
+    mode = 0,
+    applyAtMs?: number,
+    glide?: { durationMs: number; curve?: number },
+  ): Promise<WelcomeMessage> {
     const p = Math.min(1, Math.max(0, position));
+    // `glide` (firmware feature "xf_ramp"): the device glides there over durationMs
+    // (curve 0 linear, 1 ease); older firmware ignores it and cuts.
+    const ramp = glide && glide.durationMs > 0 ? { durationMs: Math.min(600_000, Math.round(glide.durationMs)), curve: glide.curve ?? 1 } : {};
     return (await this.request(
-      { type: "set_crossfade", position: p, mode, ...applyAt(applyAtMs) } as unknown as ClientMessage,
+      { type: "set_crossfade", position: p, mode, ...applyAt(applyAtMs), ...ramp } as unknown as ClientMessage,
       "welcome",
     )) as unknown as WelcomeMessage;
   }
@@ -1564,6 +1572,15 @@ export class LedMapperClient {
    * connection is owner-unlocked. */
   async setKioskConfig(cfg: Omit<SetKioskConfigMessage, "type">, timeoutMs = 5000): Promise<KioskStatusMessage> {
     const msg = { type: "set_kiosk_config", ...cfg } as unknown as ClientMessage;
+    return (await this.request(msg, "kiosk_status", timeoutMs)) as unknown as KioskStatusMessage;
+  }
+
+  /** A visitor presents the kiosk QR's guest pass (feature "kiosk_pass", D-715): this
+   * connection may then play until it drops. Rejects with a ServerErrorReply
+   * "kiosk_bad_pass" (wrong pass or generation; a 2 s lockout follows) or
+   * "kiosk_pass_expired". `gen` 0 = any generation. */
+  async kioskVisitorHello(pass: Uint8Array, gen: number, timeoutMs = 5000): Promise<KioskStatusMessage> {
+    const msg = { type: "kiosk_visitor_hello", pass, gen: Math.max(0, Math.floor(gen)) >>> 0 } as unknown as ClientMessage;
     return (await this.request(msg, "kiosk_status", timeoutMs)) as unknown as KioskStatusMessage;
   }
 

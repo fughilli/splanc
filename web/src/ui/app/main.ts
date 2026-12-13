@@ -68,9 +68,9 @@ import { MeshTopologyScreen } from "../screens/meshTopology";
 import { warmActiveProvider } from "../../effects/ai/generate";
 import { refreshFreeTierLimit } from "../../effects/ai/tiers";
 import { AcidModeScreen } from "../screens/acidMode";
-import { PlayModeScreen } from "../screens/playMode";
+import { KioskVisitorScreen, forgetVisitorDevices, setKioskScratchOpener } from "../screens/kioskVisitor";
 import { installKioskChip } from "../screens/kioskChip";
-import { isPlayHash } from "../../halloween/playSession";
+import { isKioskHash, kioskRoute, LEGACY_PLAY_PATH, legacyPlayRoute, rememberTarget, takePending } from "../../net/kioskVisitor";
 import { installShakeToEnter } from "../acid/shake";
 import { shakeConfirmLine, SHAKE_CONFIRM_LINES } from "../acid/narrate";
 import { confirmDialog, toast } from "../kit";
@@ -94,9 +94,21 @@ async function main(): Promise<void> {
   initAppearance();
   initKeyboardViewport();
 
-  // Halloween play mode (`#/play?f=…` from a QR code): a visitor goes straight to
-  // the effects — no splash, no onboarding, no tour hint.
-  const startedInPlay = isPlayHash(location.hash);
+  // The installed app's first launch after a kiosk visit (loop/kiosk spec §3.4): the tab
+  // left the fixture in localStorage (30 min) because the installed app opens at its
+  // start_url and the QR's fragment is lost. Take it once and go back to that kiosk.
+  if (!isKioskHash(location.hash)) {
+    const launched = new URLSearchParams(location.search).get("source") === "pwa";
+    const pending = launched ? takePending(localStorageOrNull()) : null;
+    if (pending) {
+      rememberTarget(sessionStorageOrNull(), pending);
+      history.replaceState(history.state, "", `${location.pathname}${location.search}#${kioskRoute(pending)}`);
+    }
+  }
+
+  // A kiosk QR (`#/kiosk?…`, or an old Halloween `#/play?f=…`): a visitor goes straight to
+  // the lights — no splash, no onboarding, no tour hint, none of this phone's own lamps.
+  const startedInPlay = isKioskHash(location.hash);
 
   if (!startedInPlay) {
     // Both through the build: the canonical motion (hash-pinned) and the logo
@@ -140,6 +152,8 @@ async function main(): Promise<void> {
   let tuneWorker: FxCompilerWorker | null = null;
   setTuneCompiler((src) => (tuneWorker ??= new FxCompilerWorker()).compile(src));
   setLoopCompiler((src) => (tuneWorker ??= new FxCompilerWorker()).compile(src));
+  // The kiosk visitor's "Make your own" sheet (it compiles with the worker).
+  setKioskScratchOpener((ctx) => void import("../screens/kioskScratch").then((m) => m.openKioskScratch(ctx)));
   shell.attach(router);
 
   // Ask for persistent storage so the library isn't evicted (design doc §9.6).
@@ -160,8 +174,10 @@ async function main(): Promise<void> {
     // router.start() so the BLE/capture swaps are live before any screen mounts.
     const { initDriver } = await import("../../driver/harness");
     await initDriver(driverParam, router);
-  } else {
+  } else if (!startedInPlay) {
     appState.restoreActive(urlOverride);
+    // A visit that ended without "Exit" (closed tab, crash) left its fixture record.
+    forgetVisitorDevices();
   }
 
   const effectsHome = () => {
@@ -417,10 +433,18 @@ async function main(): Promise<void> {
       shell.setChrome({ title: "About", view: "subpage" });
       return AboutScreen(router, m.query.get("tab") === "docs" ? "docs" : "about");
     })
-    .add("/play", (m) => {
-      // Halloween play mode: the screen owns the viewport (no tabs, no ⋯ menu).
+    .add("/kiosk", (m) => {
+      // The visitor screen at a public install: it owns the viewport (no tabs, no ⋯ menu).
       shell.setChrome({ title: "Play", view: "immersive" });
-      return PlayModeScreen(router, m.query);
+      return KioskVisitorScreen(router, m.query);
+    })
+    .add(LEGACY_PLAY_PATH, (m) => {
+      // Halloween play mode retired: old printed QR codes (`#/play?f=X`) land on the kiosk
+      // screen for that fixture (no pass).
+      const to = legacyPlayRoute(m.query);
+      history.replaceState(history.state, "", `${location.pathname}${location.search}#${to}`);
+      shell.setChrome({ title: "Play", view: "immersive" });
+      return KioskVisitorScreen(router, new URLSearchParams(to.split("?")[1] ?? ""));
     })
     .add("/acid", (m) => {
       // Overlay chrome: the mode owns the whole viewport (its own pill + exit).
@@ -506,7 +530,7 @@ async function main(): Promise<void> {
   // "What's new?" (release notes) runs first: after an update it shows a sparkle
   // bubble in the same corner and the tour hint stays away this launch; on a
   // fresh install it stays quiet and the tour hint owns the corner.
-  const cornerSuppressed = effectsDemo || startedInPlay || isPlayHash(location.hash);
+  const cornerSuppressed = effectsDemo || startedInPlay || isKioskHash(location.hash);
   const whatsNewShown = initWhatsNew({ suppressed: cornerSuppressed });
   if (!cornerSuppressed && !whatsNewShown) maybeShowFirstRunHint(router);
 
@@ -521,7 +545,8 @@ async function main(): Promise<void> {
   let shakePrompting = false;
   installShakeToEnter(() => {
     const path = location.hash.replace(/^#/, "").split("?")[0];
-    if (shakePrompting || path === "/acid") return;
+    // Not on the visitor screen: a visitor gets none of the owner's modes.
+    if (shakePrompting || path === "/acid" || isKioskHash(location.hash)) return;
     shakePrompting = true;
     // Rotate the line so repeat shakers don't see the same quip every time.
     const line = shakeConfirmLine(Math.floor(Date.now() / 1000) % SHAKE_CONFIRM_LINES.length);
@@ -539,3 +564,18 @@ async function main(): Promise<void> {
 }
 
 void main();
+
+function localStorageOrNull(): Storage | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+function sessionStorageOrNull(): Storage | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}

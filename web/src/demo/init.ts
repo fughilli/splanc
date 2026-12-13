@@ -68,10 +68,9 @@
  *                gateway with whole-mesh control on (writes go through mesh_send).
  *                `kiosk` with either: kiosk v2 (guest code + QR setup sheet);
  *                `kiosk-down` (group): one member misses the group kiosk write.
- *   play / play-revert / play-nomap / play-off — Halloween play mode: a
- *                connected "SpookySplanc1" in kiosk mode (countdown 1:42) with a
- *                stored map; `play-revert` fires an idle revert after 5 s;
- *                `play-nomap` has no stored map; `play-off` is not connected.
+ *   kiosk-visitor[-connect|-ios|-desktop|-busy|-refused|-nopass|-make] — the
+ *                kiosk visitor screen (`#/kiosk`) on a simulated kiosk v2 fixture;
+ *                see demo/kioskVisitorDemo.ts.
  *
  * These are genuine seams into the real stores/clients — no production path
  * calls them. Each scenario is independent so a shot can combine them
@@ -88,6 +87,7 @@ import type { CompileRequest } from "../effects/editor/compilerMessages";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
 import { setupBridgeLiveDemo } from "./bridgeLiveDemo";
 import { setupLoopDemo } from "./loopDemo";
+import { setupKioskVisitorDemo } from "./kioskVisitorDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
 type CaptureCanvas = HTMLCanvasElement & { captureStream(fps?: number): MediaStream };
@@ -129,8 +129,11 @@ export function initDemoMode(scenarios: Set<string>): void {
   }
   const bridge = [...scenarios].find((s) => s.startsWith("bridge-"));
   if (bridge) setupBridgeSetupDemo(bridge.slice("bridge-".length));
-  const play = [...scenarios].find((s) => s === "play" || s.startsWith("play-"));
-  if (play) void setupPlayDemo(play);
+  const visitor = [...scenarios].find((s) => s === "kiosk-visitor" || s.startsWith("kiosk-visitor-"));
+  if (visitor) {
+    if (visitor === "kiosk-visitor-make") stubPresetCompiler();
+    setupKioskVisitorDemo(visitor);
+  }
   // Last: it wraps the (possibly fxstub'd) effect upload for whole-mesh control.
   const joinBridge = [...scenarios].find((s) => s === "meshjoinbridge" || s.startsWith("meshjoinbridge-"));
   if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || joinBridge) {
@@ -141,7 +144,7 @@ export function initDemoMode(scenarios: Set<string>): void {
 }
 
 /** The compiler wasm isn't served by the static screenshot server: answer the
- * play screen's compiles with the scalar uniforms declared in the source (enough
+ * kiosk visitor's "Make your own" compiles with the scalar uniforms declared in the source (enough
  * for the tiles' sliders). */
 function stubPresetCompiler(): void {
   const Orig = globalThis.Worker;
@@ -191,53 +194,6 @@ function stubPresetCompiler(): void {
     };
     return w as unknown as Worker;
   } as unknown as typeof Worker;
-}
-
-/** Halloween play mode with a kiosk-mode fixture (see the header). */
-async function setupPlayDemo(kind: string): Promise<void> {
-  setupWebBluetooth();
-  if (kind === "play-off") return;
-  const dev = deviceStore.upsert("ble:demo-spooky-1", "SpookySplanc1");
-  deviceStore.setActive(dev.id);
-  const client = new LedMapperClient(dev.wssUrl);
-  Object.defineProperty(client, "isConnected", { configurable: true, get: () => true });
-  appState.setDemoConnection(client, { state: "connected", text: "connected", certUrl: null, error: null });
-  setupDeviceMap(kind === "play-nomap" ? "none" : "saved");
-  const kiosk = {
-    enabled: true,
-    idleTimeoutS: 120,
-    idleRemainingS: 102,
-    attractActive: false,
-    hasAttract: true,
-    attractName: "boo-haunted-glow",
-    attractBrightness: 0.6,
-    ownerUnlocked: false,
-    hasSecret: true,
-    event: "KIOSK_EVENT_NONE",
-  };
-  const welcome = {
-    type: "welcome",
-    sessionId: "demo",
-    deviceName: "SpookySplanc1",
-    mac: "AA:BB:CC:00:0B:01",
-    features: ["effects", "stored_map", "decks", "kiosk", "uniform_commit"],
-    codeParams: { ledCount: 64 },
-    kiosk,
-  };
-  Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
-  const c = client as unknown as Record<string, unknown>;
-  c["submitEffect"] = async (effectId: string) => ({ type: "result_ready", id: effectId });
-  c["setUniforms"] = () => true;
-  c["getKioskStatus"] = async () => ({ type: "kiosk_status", ...kiosk });
-  stubPresetCompiler();
-  const { kioskStore } = await import("../halloween/kioskStore");
-  const { normalizeKioskStatus } = await import("../net/kiosk");
-  kioskStore.start();
-  kioskStore.apply(normalizeKioskStatus(kiosk)!);
-  if (kind === "play-revert") {
-    const reverted = { ...kiosk, idleRemainingS: 0, attractActive: true, event: "KIOSK_EVENT_REVERTED" };
-    setTimeout(() => kioskStore.apply(normalizeKioskStatus(reverted)!), 5000);
-  }
 }
 
 /** The Calibrate-IMU screen without hardware (sensor-core.md §7.3): stub the

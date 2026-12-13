@@ -94,3 +94,69 @@ SCENARIOS = [
         search=DOWN,
     ),
 ]
+
+
+# -- the visitor screen (PR 6): `#/kiosk?…` from the QR, web/src/demo/kioskVisitorDemo.ts.
+# A 16-byte all-zero demo pass; the screen scrubs it from the address bar on load.
+VISITOR = "#/kiosk?v=1&f=Lobby%20Lamp&m=a1b2c3&p=AAAAAAAAAAAAAAAAAAAAAA&g=4&n=Lobby%20lights"
+VROOT = ".screen--kiosk"
+
+
+def visitor(
+    id_: str,
+    demo: str,
+    expect: str,
+    steps: list | None = None,
+    route: str = VISITOR,
+    root: str = VROOT,
+) -> Scenario:
+    return Scenario(
+        id_,
+        route,
+        search=f"?demo={demo}",
+        steps=[("wait_for", VROOT, 15000)] + (steps or []),
+        root=root,
+        expect=expect,
+        settle_ms=600,
+    )
+
+
+MAKE = ".k-sheet:has(.kv-sheet)"
+
+SCENARIOS += [
+    visitor("kiosk-v-01-connect", "kiosk-visitor-connect", btn("Tap to connect")),
+    visitor("kiosk-v-02-playing", "kiosk-visitor", ".kv-tile"),
+    visitor(
+        "kiosk-v-03-tiles",
+        "kiosk-visitor",
+        ".kv-tile",
+        steps=[("wait_for", ".kv-tile", 15000), ("hover", f'{VROOT} .kv-tile:has-text("Sunrise")')],
+    ),
+    visitor("kiosk-v-04-ios", "kiosk-visitor-ios", f'{VROOT} :text("Get the Splanc app")'),
+    visitor("kiosk-v-05-desktop", "kiosk-visitor-desktop", f"{VROOT} .kv-qr"),
+    visitor("kiosk-v-06-busy", "kiosk-visitor-busy", f'{VROOT} :text("Someone else is playing")'),
+    visitor("kiosk-v-07-refused", "kiosk-visitor-refused", f'{VROOT} :text("out of date")'),
+    visitor(
+        "kiosk-v-08-nopass",
+        "kiosk-visitor-nopass",
+        f'{VROOT} :text("Scan the QR code at the installation")',
+        route="#/kiosk?f=Lobby%20Lamp",
+    ),
+    visitor(
+        "kiosk-v-09-damaged",
+        "kiosk-visitor-connect",
+        f'{VROOT} :text("Scan the QR code again")',
+        route="#/kiosk?v=1&f=Lobby&p=xx&g=1",
+    ),
+    visitor(
+        "kiosk-v-10-make",
+        "kiosk-visitor-make",
+        f"{MAKE} .kv-code",
+        steps=[
+            ("wait_for", ".kv-make", 15000),
+            ("click", ".kv-make"),
+            ("wait_for", f"{MAKE} .kv-code", 15000),
+        ],
+        root=MAKE,
+    ),
+]
