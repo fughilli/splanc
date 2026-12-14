@@ -5,30 +5,28 @@
  * fixture's group module, so the load links the first frame. Effects without
  * groups are untouched (no request, no delay).
  *
- * The planning itself is groupLink.ts (shared with the agent); this is the thin
+ * The planning itself is groupLink.ts (shared with the agent, including the D-705
+ * refusal text and usesGroups); this is the thin
  * wrapper every app send path calls: effect editor, tune sheet, play mode, show
  * mode and the stored-effects store action.
  */
 
 import type { LedMapperClient } from "../net/client";
-import { groupWarnings, planLinks, readDeviceGroups, sendModuleDirect, type DeviceGroupsInfo, type LinkTarget } from "./groupLink";
+import {
+  canLink,
+  groupWarnings,
+  linkUnsupportedMessage,
+  maxModuleBytesFor,
+  planLinks,
+  readDeviceGroups,
+  sendModuleDirect,
+  usesGroups,
+  type DeviceGroupsInfo,
+  type LinkTarget,
+} from "./groupLink";
 import { deviceGroups } from "../store/deviceGroups";
 import { parseBundleHeader } from "../store/deviceMap";
 import { Sheet, toast } from "../ui/kit";
-
-/** The `.fxb` format that carries an import table (format 6 is stamped only on
- * a core with at least one group query). */
-export const FXB_FORMAT_LINK = 6;
-
-/** Whether `fxb` queries LED groups (has imports). */
-export function usesGroups(fxb: Uint8Array): boolean {
-  return fxb.length > 4 && fxb[0] === 0x46 && fxb[1] === 0x58 && fxb[2] === 0x42 && fxb[3] === 0x31 && fxb[4]! >= FXB_FORMAT_LINK;
-}
-
-/** D-705: an effect with groups needs the fixture to link it. */
-export function linkUnsupportedMessage(name: string): string {
-  return `${name}: this firmware can't run effects that use LED groups: update the firmware`;
-}
 
 /**
  * Send `fxb`'s group module to the connected fixture (direct) before the
@@ -39,15 +37,15 @@ export async function linkGroupsBeforeSend(client: LedMapperClient, fxb: Uint8Ar
   if (!usesGroups(fxb)) return [];
   const features = client.welcome?.features ?? [];
   const name = client.welcome?.deviceName || "This fixture";
-  if (!features.includes("fx_link")) throw new Error(linkUnsupportedMessage(name));
+  if (!canLink(features)) throw new Error(linkUnsupportedMessage(name));
   const groups = await deviceGroupsFor(client);
   const target: LinkTarget = {
     id: client.welcome?.mac ?? name,
     name,
     groups,
-    maxModuleBytes: features.includes("fx_wide") ? 16384 : 4096,
+    maxModuleBytes: maxModuleBytesFor(features),
   };
-  const plan = planLinks(fxb, [target]);
+  const plan = await planLinks(fxb, [target]);
   for (const t of plan.perTarget) await sendModuleDirect(client, t);
   return groupWarnings(plan);
 }

@@ -211,10 +211,11 @@ is the LED at output index N. The file is named after the map plus today's date.
 it opens the share sheet; choose **Save to Files**.
 
 - **CSV (TouchDesigner, spreadsheets)** — columns
-  `index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength`.
-  Positions are in **metres**. In TouchDesigner, point a Table DAT's File at the CSV and wire it
-  into a DAT to SOP's Points DAT. You get one point per LED, numbered by `index`, and the other
-  columns become point attributes.
+  `index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength,groups`.
+  Positions are in **metres**. `groups` lists the LED's most specific LED groups, separated by `;`
+  (empty when it is in none). In TouchDesigner, point a Table DAT's File at the CSV and wire it into
+  a DAT to SOP's Points DAT. You get one point per LED, numbered by `index`, and the other columns
+  become point attributes.
 - **Chromatik fixture (.lxf)** — copy it into the Fixtures folder under your Chromatik home
   directory and add it from the Fixture Chooser. Its points follow output order (one component per
   channel). A **Scale** parameter sets units per metre: the default 100 means centimetres; set 1 for

@@ -13,7 +13,7 @@
  */
 
 import type { FxDiagnostic } from "../../fx/preview";
-import { OUTPUT_SCHEMA, SYSTEM_PROMPT } from "./system-prompt";
+import { fixtureGroupsBlock, OUTPUT_SCHEMA, SYSTEM_PROMPT, type GroupTreeLine } from "./system-prompt";
 import {
   BUG_REPORT_GUIDE,
   CHAT_SYSTEM_COMPACT,
@@ -634,6 +634,8 @@ export async function runChatTurn(
   let system = turnOpts.compactSystem ? CHAT_SYSTEM_COMPACT : baseChatSystem(provider.id);
   if (deviceCosts) system += `\n\n${deviceCosts}`;
   if (systemExtra) system += `\n\n${systemExtra}`;
+  const groupsBlock = fixtureGroupsBlock(turnOpts.fixture?.groups);
+  if (groupsBlock) system += `\n\n${groupsBlock}`;
   // The on-fixture tool's guidance rides only with the tool (and never on the
   // condensed local-model prompt, which already says to use perf tools on ask).
   const devicePerf = hooks.onMeasureOnDevice !== undefined;
@@ -861,4 +863,7 @@ export interface ChatTurnOptions {
   finishAfterScript?: (result: string) => boolean;
   /** Replace set_script's `summary` description (see withSummaryDescription). */
   summaryDescription?: string;
+  /** The editor's target fixture: its LED groups become a FIXTURE GROUPS block in the
+   * system prompt (docs/design/led-groups.md §6; geom/groupTree.ts groupTreeLines). */
+  fixture?: { groups?: GroupTreeLine[] };
 }

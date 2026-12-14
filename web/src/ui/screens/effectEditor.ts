@@ -26,7 +26,9 @@
  *     shared MidiRouter moves the uniform controls live as knobs turn.
  */
 
-import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
+import { deviceGroupsFor, linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
+import { groupTreeLines } from "../../geom/groupTree";
+import type { LedGroupsDoc } from "../../geom/ledGroups";
 import { forgetCreditsSession, formatCredits, isOutOfCredits, isSignedOut, takeLowBalanceWarning } from "../../effects/ai/providers/credits";
 import { openCreditsFlow } from "./creditsFlow";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
@@ -2107,6 +2109,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
         deviceCosts,
         undefined,
         demoProvider,
+        await fixtureTurnOpts(),
       );
       clearChatStatus();
       turnEnd = result.outcome;
@@ -2711,4 +2714,29 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       mapView = null;
     },
   };
+}
+
+/** The AI turn's target fixture (docs/design/led-groups.md §6): its LED groups become the
+ * prompt's FIXTURE GROUPS block. The connected device's groups when it stores groups (a
+ * header peek, then the host cache), else the selected map's saved groups; none = no
+ * block. Never fails the turn. */
+async function fixtureTurnOpts(): Promise<{ fixture?: { groups: ReturnType<typeof groupTreeLines> } }> {
+  try {
+    let doc: LedGroupsDoc | null = null;
+    let leds = 0;
+    const c = appState.client;
+    if (c?.isConnected && (c.welcome?.features ?? []).includes("led_groups")) {
+      const info = await deviceGroupsFor(c);
+      doc = info.groups;
+      leds = info.ledCount;
+    } else if (appState.selectedMapId) {
+      const rec = await mapStore.get(appState.selectedMapId);
+      doc = rec?.groups ?? null;
+      leds = rec?.map.ledCount ?? 0;
+    }
+    const lines = groupTreeLines(doc, leds);
+    return lines.length ? { fixture: { groups: lines } } : {};
+  } catch {
+    return {};
+  }
 }

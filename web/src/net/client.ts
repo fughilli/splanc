@@ -109,13 +109,14 @@ import {
   meshLargeSender,
   meshRoute,
   MESH_DIRECT_FALLBACK,
+  MESH_INNER_MAX,
   type MeshAdminOp,
   type MeshAdminResultInfo,
   type MeshInfoMessage,
   type MeshResultInfo,
   type MeshStateInfo,
 } from "./mesh";
-import { meshEffectMessage, meshShareMessage, type MeshShareOptions } from "./meshEffect";
+import { meshEffectMessage, meshModuleMessage, meshShareMessage, type MeshModuleOptions, type MeshShareOptions } from "./meshEffect";
 export type { MeshShareOptions } from "./meshEffect";
 
 /** {@link LedMapperClient.pullStoredMap}'s result: the bundle plus the device's
@@ -1020,6 +1021,54 @@ export class LedMapperClient {
     for (const fn of this.activitySubs) fn();
     const inner = encodeClient(meshEffectMessage(effectId, fxb, opts));
     return this.sendChunked("EFFECT", meshShareMessage(inner, opts));
+  }
+
+  /** Send an LED group module to mesh members (docs/design/led-groups.md §5.2; members
+   * with feature "fx_link"): one `mesh_send{inner: submit_module}` to `o.nodes` (at most
+   * 8), the gateway skipped by default (it takes its own module directly). A module that
+   * fits one mesh packet is relayed as one; a bigger one goes as a mesh blob (sharded like
+   * an effect share). Resolves with the members' answers (the pushed mesh.result: a member
+   * whose groups changed answers code 0xb020, meshEffect.ts MESH_MEMBER_STALE_MODULE). */
+  async meshShareModule(fxm: Uint8Array, o: MeshModuleOptions): Promise<MeshResultInfo> {
+    const innerMsg = meshModuleMessage(fxm);
+    const inner = encodeClient(innerMsg);
+    const skipGateway = o.skipGateway ?? true;
+    if (inner.length <= MESH_INNER_MAX) {
+      return this.meshSend(innerMsg, { nodes: o.nodes, skipGateway, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) });
+    }
+    const opId = o.opId || (((Date.now() & 0xffff) << 12) | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
+    const wait = (o.timeoutMs || 12_000) + 5000;
+    let off: () => void = () => undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = new Promise<MeshResultInfo>((resolve, reject) => {
+      timer = setTimeout(() => {
+        off();
+        reject(new Error(`no mesh result for module op ${opId} in ${wait} ms`));
+      }, wait);
+      off = this.onMeshResult((r) => {
+        if ((r.opId ?? 0) >>> 0 !== opId && meshResultError(r) === null) return;
+        clearTimeout(timer);
+        off();
+        resolve(r);
+      });
+    });
+    try {
+      await this.sendChunked(
+        "EFFECT",
+        meshShareMessage(inner, {
+          nodes: o.nodes,
+          skipGateway,
+          wantReply: true,
+          opId,
+          ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
+        }),
+      );
+    } catch (e) {
+      clearTimeout(timer);
+      off();
+      throw e;
+    }
+    return result;
   }
 
   /** Select the active effect by id ("" or "off" clears it). `deck` (FUG-110)
