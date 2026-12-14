@@ -48,21 +48,34 @@ test("v2 status fields read from proto3 JSON (pass as base64)", () => {
   assert.equal(kioskV2From({}).guestPass, null);
 });
 
+test("the effect mask indexes the reply's order, not name order", () => {
+  // Reply order: Embers, Aurora, Soft rain. Name order would be Aurora, Embers, Soft rain.
+  assert.deepEqual(effectsFromMask(0b001, STORED), ["fx-embers"]);
+  assert.deepEqual(effectsFromMask(0b110, STORED), ["fx-aurora", "fx-rain"]);
+  const d = draftFrom({ enabled: true, idleTimeoutS: 120, hasAttract: true }, kioskV2From({ kioskEffectMask: 0b001 }), {
+    replyOrder: STORED,
+    hasLoop: false,
+    inMesh: false,
+    label: "",
+  });
+  assert.deepEqual(d.effects, ["fx-embers"]);
+});
+
 test("a fresh kiosk: code required, AI on, whole group in a mesh, back to the loop", () => {
-  const d = draftFrom(null, kioskV2From({}), { stored: STORED, hasLoop: true, inMesh: true, label: "Lobby" });
+  const d = draftFrom(null, kioskV2From({}), { replyOrder: STORED, hasLoop: true, inMesh: true, label: "Lobby" });
   assert.equal(d.guestPassRequired, true);
   assert.equal(d.visitorAi, true);
   assert.equal(d.visitorMesh, true);
   assert.equal(d.idle, "loop");
   assert.equal(d.idleTimeoutS, 120);
-  const solo = draftFrom(null, kioskV2From({}), { stored: STORED, hasLoop: false, inMesh: false, label: "" });
+  const solo = draftFrom(null, kioskV2From({}), { replyOrder: STORED, hasLoop: false, inMesh: false, label: "" });
   assert.equal(solo.visitorMesh, false);
   assert.equal(solo.idle, "effect");
   assert.equal(solo.capture, true);
 });
 
 test("set_kiosk_config fields go through the real codec; a first code is made", () => {
-  const d = draftFrom(null, kioskV2From({}), { stored: STORED, hasLoop: true, inMesh: true, label: "" });
+  const d = draftFrom(null, kioskV2From({}), { replyOrder: STORED, hasLoop: true, inMesh: true, label: "" });
   d.enabled = true;
   d.effects = ["fx-aurora"];
   d.visitorAi = false;
@@ -83,7 +96,7 @@ test("set_kiosk_config fields go through the real codec; a first code is made", 
 });
 
 test("validation and the summary say what visitors get", () => {
-  const d = draftFrom(null, kioskV2From({}), { stored: STORED, hasLoop: false, inMesh: true, label: "" });
+  const d = draftFrom(null, kioskV2From({}), { replyOrder: STORED, hasLoop: false, inMesh: true, label: "" });
   d.enabled = true;
   d.expiry = "date";
   d.expiryDate = "2020-01-01";
@@ -108,11 +121,11 @@ interface Sent {
   [k: string]: unknown;
 }
 
-function fakeLamp(opts: { inMesh?: boolean } = {}) {
+function fakeLamp(opts: { inMesh?: boolean; enabled?: boolean; mask?: number } = {}) {
   const sent: Sent[] = [];
   let gen = 0;
   let pass = new Uint8Array(16);
-  let enabled = false;
+  let enabled = opts.enabled ?? false;
   let unlocked = false;
   const stored = STORED.map((e) => ({ ...e }));
   const status = () => ({
@@ -127,6 +140,7 @@ function fakeLamp(opts: { inMesh?: boolean } = {}) {
     ...(unlocked && gen ? { guestPass: btoa(String.fromCharCode(...pass)) } : {}),
     loopOnIdle: true,
     visitorAi: true,
+    kioskEffectMask: opts.mask ?? 0,
   });
   const client = {
     welcome: { mac: "aa:bb:cc:dd:ee:ff", deviceName: "Lobby Lamp", features: ["kiosk", "kiosk_pass", "effect_store", ...(opts.inMesh ? ["mesh"] : [])] },
@@ -276,6 +290,38 @@ test("Make a new code rotates the pass (old QRs stop working)", async () => {
   await flush(10);
   assert.equal(lamp.gen(), before + 1);
   assert.match(textOf(flow.el), /old QR codes no longer work/);
+  flow.destroy();
+  flow.el.remove();
+});
+
+test("the sheet reads the effect mask in reply order (the store list is shown by name)", async () => {
+  // Kiosk on, no code yet, mask bit 0 = the reply's first effect (Embers), not the first
+  // by name (Aurora).
+  const lamp = fakeLamp({ enabled: true, mask: 0b001 });
+  setKioskSecret("aa:bb:cc:dd:ee:ff", "x");
+  const flow = KioskSetup({ client: lamp.client as never, onDone: () => undefined, library: async () => [] });
+  document.body.append(flow.el);
+  await flush();
+  button("Next", flow.el).click();
+  await flush();
+  button("Next", flow.el).click();
+  await flush();
+  assert.match(textOf(flow.el), /Effects visitors can pick/);
+  const picked = asFake(flow.el)
+    .querySelectorAll(".pw-tile")
+    .filter((t) => t.getAttribute("aria-pressed") === "true")
+    .map((t) => textOf(t));
+  assert.equal(picked.length, 1, picked.join("|"));
+  assert.match(picked[0]!, /Embers/);
+  // Saving sends the ids, not a mask: nothing to get wrong on the way back.
+  button("Next", flow.el).click();
+  await flush();
+  button("Next", flow.el).click();
+  await flush();
+  click(flow.el, "Save and make the QR code");
+  await flush(12);
+  const cfg = lamp.sent.find((x) => x.type === "set_kiosk_config")!;
+  assert.deepEqual((cfg["kioskEffects"] as { effectIds: string[] }).effectIds, ["fx-embers"]);
   flow.destroy();
   flow.el.remove();
 });

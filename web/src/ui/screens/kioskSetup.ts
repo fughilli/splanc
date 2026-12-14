@@ -713,7 +713,8 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
       stored = eff ? normalizeStoredEffects(eff) : { effects: [], capacity: STORE_CAPACITY };
       hasLoop = (loops?.loops.length ?? 0) > 0;
       for (const e of lib) library.set(e.id, e);
-      draft = draftFrom(v1, v2 ?? kioskV2From({}), { stored: stored.effects, hasLoop, inMesh, label: c.welcome?.deviceName ?? "" });
+      // The mask indexes the reply's own order, not the name-sorted `stored` view.
+      draft = draftFrom(v1, v2 ?? kioskV2From({}), { replyOrder: eff?.effects ?? [], hasLoop, inMesh, label: c.welcome?.deviceName ?? "" });
       // An owner reopening a running kiosk with a code goes straight to the QR.
       if (v1?.enabled && v2?.guestPass) step = "qr";
     } catch (e) {

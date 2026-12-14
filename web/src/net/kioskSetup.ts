@@ -96,17 +96,21 @@ export interface KioskDraft {
   label: string;
 }
 
-/** Effect ids from the device's mask over its stored-effect slots. */
-export function effectsFromMask(mask: number, stored: readonly { effectId: string }[]): string[] {
+/** Effect ids from the device's kiosk_effect_mask. Bit i is the i-th entry of the
+ * list_stored_effects reply **in reply order** (so the mask stays right after a stored
+ * effect is deleted). Pass the reply's list as it came, never the app's name-sorted
+ * view (net/effectStore normalizeStoredEffects sorts by name). */
+export function effectsFromMask(mask: number, replyOrder: readonly { effectId: string }[]): string[] {
   if (!mask) return [];
-  return stored.filter((_, i) => i < 32 && (mask >>> i) & 1).map((e) => e.effectId);
+  return replyOrder.filter((_, i) => i < 32 && (mask >>> i) & 1).map((e) => e.effectId);
 }
 
 /** Today's draft, from the device. `hasLoop`: the lamp has a loop to return to. */
 export function draftFrom(
   v1: { enabled: boolean; idleTimeoutS: number; hasAttract: boolean } | null,
   v2: KioskV2,
-  opts: { stored: readonly { effectId: string }[]; hasLoop: boolean; inMesh: boolean; label: string },
+  /** `replyOrder`: the list_stored_effects reply's effects as they came (see effectsFromMask). */
+  opts: { replyOrder: readonly { effectId: string }[]; hasLoop: boolean; inMesh: boolean; label: string },
 ): KioskDraft {
   const fresh = !v1?.enabled;
   return {
@@ -114,7 +118,7 @@ export function draftFrom(
     idleTimeoutS: v1?.idleTimeoutS || KIOSK_DEFAULT_IDLE_S,
     idle: opts.hasLoop && (fresh || v2.loopOnIdle) ? "loop" : "effect",
     capture: fresh && !v1?.hasAttract,
-    effects: effectsFromMask(v2.kioskEffectMask, opts.stored),
+    effects: effectsFromMask(v2.kioskEffectMask, opts.replyOrder),
     // D-715: the code is required by default.
     guestPassRequired: fresh ? true : v2.guestPassRequired,
     expiry: v2.guestPassNotAfterS ? "date" : "never",
