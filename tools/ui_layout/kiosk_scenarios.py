@@ -14,6 +14,7 @@ from layout_guard import Scenario
 
 GROUP = "?demo=device,loops-group,kiosk"
 SOLO = "?demo=device,loops,kiosk"
+DOWN = "?demo=device,loops-group,kiosk,kiosk-down"
 
 
 def btn(text: str) -> str:
@@ -76,5 +77,18 @@ SCENARIOS = [
         "kiosk-07-qr-actions",
         TO_QR + [("hover", f'{SHEET} button:has-text("Make a new code")')],
         f"{SHEET} .ks-rotate",
+    ),
+    # D-742: every lamp in the group gets kiosk mode; each lamp's answer (all saved)...
+    sc(
+        "kiosk-08-group-result",
+        TO_QR + [("hover", f'{SHEET} button:has-text("Print the sign")')],
+        f"{SHEET} .ks-group-result .lp-member",
+    ),
+    # ...and with one lamp that missed it: the answers and "Try those lamps again".
+    sc(
+        "kiosk-09-group-retry",
+        TO_QR + [("hover", f'{SHEET} button:has-text("Try those lamps again")')],
+        btn("Try those lamps again"),
+        search=DOWN,
     ),
 ]

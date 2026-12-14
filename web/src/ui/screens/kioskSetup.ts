@@ -37,7 +37,10 @@ import type { KioskStatusMessage, SetKioskConfigMessage, StoredEffectListMessage
 import { downloadBlob, printSign, qrElement, qrFileStem, qrMatrix, qrPngBlob, qrSvgText, signHtml } from "../qr";
 import { ensureKioskSecret, kioskSecretFor, setKioskSecret } from "../../halloween/kioskSecrets";
 import { kioskStore } from "../../halloween/kioskStore";
-import { loopCompile, loopLibrary, type CompileFn, type LibraryEffect } from "./loopBuilder";
+import { loopCompile, loopLibrary, memberList, type CompileFn, type LibraryEffect } from "./loopBuilder";
+import { GroupOutcome, sendToGroup, type GroupClient } from "../../net/groupWrite";
+import { nodeLabel } from "./meshModel";
+import type { ClientMessage } from "@ledmapper/protocol";
 import { installPowerStyles } from "./power.css";
 import { installScheduleStyles } from "./schedule.css";
 import { installLoopStyles } from "./loop.css";
@@ -50,7 +53,9 @@ export interface KioskSetupClient {
   listStoredEffects(): Promise<StoredEffectListMessage>;
   storeEffect(effectId: string, name: string, fxb: Uint8Array): Promise<unknown>;
   getLoops?(loopId?: number): Promise<LoopState>;
-  readonly meshState?: { on?: boolean; members?: unknown[] } | null;
+  readonly meshState?: { on?: boolean; node?: number; members?: unknown[] } | null;
+  /** Whole-mesh writes (net/groupWrite.ts): D-742 turns kiosk mode on for every lamp. */
+  meshSend?: GroupClient["meshSend"];
 }
 
 export interface KioskSetupOpts {
@@ -102,6 +107,8 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
   let statusErr = false;
   let destroyed = false;
   let customTimeout = false;
+  /** D-742: each lamp's answer to the group kiosk write (null: not in a mesh / not sent). */
+  let group: GroupOutcome | null = null;
 
   const nameOf = (id: string): string => stored?.effects.find((e) => e.effectId === id)?.name || library.get(id)?.name || id;
   const onLamp = (id: string): boolean => stored?.effects.some((e) => e.effectId === id) ?? false;
@@ -473,14 +480,19 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
       card.append(t, v);
     }
     parts.push(card);
-    if (d.enabled && inMesh && d.visitorMesh) {
+    if (inMesh) {
       const g = document.createElement("div");
       g.className = "lp-group";
-      g.textContent = `Visitors connect to this lamp (${c.welcome?.deviceName ?? "this lamp"}); it passes what they play to the other fixtures.`;
+      const name = c.welcome?.deviceName ?? "this lamp";
+      g.textContent = d.enabled
+        ? `Saving turns kiosk mode on for all ${meshSize} lamps in this group. The QR code points at ${name}` +
+          (d.visitorMesh ? `, which passes what visitors play to the others.` : ".")
+        : `Saving turns kiosk mode off on all ${meshSize} lamps in this group.`;
       parts.push(g);
     }
     const toStore = d.effects.filter((x) => !onLamp(x));
     if (d.enabled && toStore.length) parts.push(note(`Saving stores ${toStore.length} effect${toStore.length === 1 ? "" : "s"} from your library on the lamp first.`));
+    if (!d.enabled) parts.push(...groupCard(d));
     const err = validateDraft(d);
     if (err) parts.push(note(err, true));
     if (status) parts.push(note(status, statusErr));
@@ -514,7 +526,7 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
     meta.className = "pw-tile-hint";
     meta.textContent = `Code ${v2?.guestPassGen ?? 0} · ${expiryWords(v2?.guestPassNotAfterS ?? 0).toLowerCase()}${v2?.guestPassRequired ? "" : " · not needed to play"}`;
     card.append(head, qr, lab, meta);
-    parts.push(card);
+    parts.push(card, ...groupCard(d));
     const f = Field({ label: "Name on the sign", value: d.label, placeholder: name });
     f.input.maxLength = 40;
     f.input.addEventListener("change", () => {
@@ -613,6 +625,80 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
     if (ids.length) stored = normalizeStoredEffects(await c.listStoredEffects());
   }
 
+  /** The set_kiosk_config every other lamp in the group gets (D-742): kiosk mode on (or off)
+   * with the same timing and visitor rights, so a member takes the visitors' plays the
+   * setup lamp relays to it (#818 members only take them with their own kiosk on). No guest
+   * pass: visitors connect to the setup lamp, which checks it. The owner secret is the same
+   * one, so this phone can unlock each lamp later; no kiosk effect list (store order is per
+   * lamp, and the setup lamp picks what visitors play). */
+  function memberConfig(d: KioskDraft, secret: string): ClientMessage {
+    const m: Record<string, unknown> = {
+      type: "set_kiosk_config",
+      enabled: d.enabled,
+      idleTimeoutS: Math.round(d.idleTimeoutS),
+      ownerSecret: secret,
+      guestPassRequired: false,
+      loopOnIdle: d.idle === "loop",
+      visitorAi: d.visitorAi,
+      visitorMesh: d.visitorMesh,
+      visitorMeshGroup: 0,
+    };
+    if (d.enabled && d.idle === "effect" && d.capture) m["captureAttractFromCurrent"] = true;
+    return m as unknown as ClientMessage;
+  }
+
+  /** Write the kiosk config to every lamp in the group; each lamp's answer lands in `group`. */
+  async function writeGroup(d: KioskDraft, secret: string): Promise<void> {
+    if (!inMesh || !c.meshSend) return;
+    const out = new GroupOutcome();
+    group = out;
+    status = `Turning kiosk mode ${d.enabled ? "on" : "off"} on every lamp in the group…`;
+    render();
+    try {
+      await sendToGroup(c as unknown as GroupClient, memberConfig(d, secret), out, 6000);
+    } catch (e) {
+      out.error = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  async function retryGroup(d: KioskDraft): Promise<void> {
+    if (busy) return;
+    busy = true;
+    render();
+    try {
+      await writeGroup(d, await unlocked());
+      status = "";
+    } catch (e) {
+      status = `Couldn't reach the group: ${errText(e)}`;
+      statusErr = true;
+    } finally {
+      busy = false;
+      if (!destroyed) render();
+    }
+  }
+
+  /** "Kiosk mode on each lamp": the group write's answers (D-742). */
+  function groupCard(d: KioskDraft): HTMLElement[] {
+    if (!group) return [];
+    const cap = document.createElement("div");
+    cap.className = "pw-section-cap";
+    cap.textContent = d.enabled ? "Kiosk mode on each lamp" : "Kiosk mode off on each lamp";
+    const self = c.meshState?.node ?? 0;
+    const label = (n: number): string => (n === self ? `${c.welcome?.deviceName ?? "This lamp"} (the QR's lamp)` : nodeLabel(n));
+    const out: HTMLElement[] = [cap, note(group.line(), !group.allOk), memberList(group.rows(), label)];
+    out[2]!.classList.add("ks-group-result");
+    if (!group.allOk) {
+      out.push(
+        note(
+          "Visitors' choices only play on lamps with kiosk mode on. Check those lamps are powered and in range, then try again.",
+          true,
+        ),
+        Button({ label: "Try those lamps again", block: true, disabled: busy, onClick: () => void retryGroup(d) }),
+      );
+    }
+    return out;
+  }
+
   async function save(d: KioskDraft): Promise<void> {
     if (busy) return;
     busy = true;
@@ -627,14 +713,19 @@ export function KioskSetup(opts: KioskSetupOpts): { el: HTMLElement; destroy: ()
       adopt(await c.setKioskConfig(fields as Omit<SetKioskConfigMessage, "type">));
       // The reply to an owner's write carries the pass; read it back if it didn't.
       if (d.enabled && !v2?.guestPass) adopt(await c.getKioskStatus());
+      // D-742: the rest of the group gets kiosk mode too (the QR still points at this lamp).
+      await writeGroup(d, secret);
       d.rotate = false;
       d.capture = false;
       status = "";
-      // On: the QR screen that follows says it worked.
-      if (!d.enabled) toast("Kiosk mode off");
       busy = false;
+      // On: the QR screen that follows says it worked, with each lamp's answer.
       if (d.enabled) go("qr");
-      else opts.onDone();
+      else if (group && !group.allOk) go("review");
+      else {
+        toast(group ? "Kiosk mode off on every lamp" : "Kiosk mode off");
+        opts.onDone();
+      }
     } catch (e) {
       status = `Couldn't save: ${errText(e)}`;
       statusErr = true;

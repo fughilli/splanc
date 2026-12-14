@@ -121,8 +121,11 @@ interface Sent {
   [k: string]: unknown;
 }
 
-function fakeLamp(opts: { inMesh?: boolean; enabled?: boolean; mask?: number } = {}) {
+function fakeLamp(opts: { inMesh?: boolean; enabled?: boolean; mask?: number; memberDown?: number } = {}) {
   const sent: Sent[] = [];
+  /** Group writes (mesh_send inners), and how many more times a member misses one. */
+  const meshSends: Record<string, unknown>[] = [];
+  let downFor = opts.memberDown ?? 0;
   let gen = 0;
   let pass = new Uint8Array(16);
   let enabled = opts.enabled ?? false;
@@ -144,7 +147,25 @@ function fakeLamp(opts: { inMesh?: boolean; enabled?: boolean; mask?: number } =
   });
   const client = {
     welcome: { mac: "aa:bb:cc:dd:ee:ff", deviceName: "Lobby Lamp", features: ["kiosk", "kiosk_pass", "effect_store", ...(opts.inMesh ? ["mesh"] : [])] },
-    meshState: opts.inMesh ? { on: true, members: [{}, {}, {}] } : null,
+    // A 3-lamp mesh: this lamp (0x3a41, the gateway) and two members.
+    meshState: opts.inMesh ? { on: true, member: true, node: 0x3a41, members: [{ node: 0x3a41 }, { node: 0x7c02 }, { node: 0x91e4 }] } : null,
+    meshAll: !!opts.inMesh,
+    async meshSend(inner: Record<string, unknown>) {
+      sent.push({ type: "mesh_send", inner: inner["type"] });
+      meshSends.push(inner);
+      // The codec must take it, and it must fit one mesh packet.
+      assert.ok(encodeClient(inner as unknown as ClientMessage).length <= 160, "fits one mesh packet");
+      const down = downFor > 0;
+      if (down) downFor -= 1;
+      return {
+        opId: meshSends.length,
+        complete: true,
+        members: [
+          { node: 0x7c02, status: "MESH_MEMBER_OK" },
+          { node: 0x91e4, status: down ? "MESH_MEMBER_MISSING" : "MESH_MEMBER_OK" },
+        ],
+      };
+    },
     async getKioskStatus() {
       sent.push({ type: "get_kiosk_status" });
       return status() as never;
@@ -175,7 +196,7 @@ function fakeLamp(opts: { inMesh?: boolean; enabled?: boolean; mask?: number } =
       return {};
     },
   };
-  return { client, sent, pass: () => pass, gen: () => gen };
+  return { client, sent, meshSends, pass: () => pass, gen: () => gen };
 }
 
 let dom: FakeDomHandle;
@@ -324,4 +345,52 @@ test("the sheet reads the effect mask in reply order (the store list is shown by
   assert.deepEqual((cfg["kioskEffects"] as { effectIds: string[] }).effectIds, ["fx-embers"]);
   flow.destroy();
   flow.el.remove();
+});
+
+test("D-742: a 3-lamp mesh kiosk turns kiosk mode on for every lamp; each answer shows; the QR stays on this lamp", async () => {
+  const lamp = fakeLamp({ inMesh: true, memberDown: 1 });
+  let opened = "";
+  const flow = KioskSetup({ client: lamp.client as never, onDone: () => undefined, library: async () => [], appBase: "http://localhost/app/", open: (u) => (opened = u) });
+  document.body.append(flow.el);
+  await flush();
+  const el = flow.el;
+  asFake(el).querySelector(".ks-switch .k-switch")!.click();
+  await flush();
+  for (let i = 0; i < 4; i++) {
+    button("Next", el).click();
+    await flush();
+  }
+  assert.match(textOf(el), /turns kiosk mode on for all 3 lamps/);
+  click(el, "Save and make the QR code");
+  await flush(14);
+  // This lamp first (it makes the pass), then one group write to the others.
+  const order = lamp.sent.filter((x) => x.type === "set_kiosk_config" || x.type === "mesh_send").map((x) => x.type);
+  assert.deepEqual(order, ["set_kiosk_config", "mesh_send"]);
+  const own = lamp.sent.find((x) => x.type === "set_kiosk_config")!;
+  const member = lamp.meshSends[0]!;
+  assert.equal(member["type"], "set_kiosk_config");
+  assert.equal(member["enabled"], true);
+  assert.equal(member["visitorMesh"], true);
+  assert.equal(member["ownerSecret"], own["ownerSecret"], "the same owner secret on every lamp");
+  assert.equal(member["rotateGuestPass"], undefined, "no guest pass on members");
+  assert.equal(member["guestPass"], undefined);
+  // Each lamp's answer: one member missed it.
+  const rows = asFake(el).querySelectorAll(".ks-group-result .lp-member");
+  assert.equal(rows.length, 3, textOf(el));
+  assert.match(textOf(el), /Saved on 2 of 3 fixtures/);
+  assert.ok(rows.some((r) => textOf(r).includes("Lobby Lamp (the QR's lamp)") && textOf(r).includes("Saved")));
+  assert.ok(rows.some((r) => textOf(r).includes("Didn't answer in time")));
+  // Try again reaches it.
+  click(el, "Try those lamps again");
+  await flush(10);
+  assert.equal(lamp.meshSends.length, 2);
+  assert.match(textOf(el), /Saved on all 3 fixtures/);
+  assert.ok(!textOf(el).includes("Try those lamps again"));
+  // The QR still names this lamp.
+  click(el, "Open as a visitor");
+  const link = parseKioskLink(opened);
+  assert.equal(link?.fixture, "Lobby Lamp");
+  assert.equal(link?.mac3, "ddeeff");
+  flow.destroy();
+  el.remove();
 });

@@ -30,7 +30,7 @@ const STORED: [string, string][] = [
   ["fx-tide", "Tide pool"],
 ];
 
-export function setupLoopDemo(group: boolean, kiosk = false): void {
+export function setupLoopDemo(group: boolean, kiosk = false, memberDown = false): void {
   const client = appState.client;
   if (!client) return;
   const base = client.welcome;
@@ -127,6 +127,15 @@ export function setupLoopDemo(group: boolean, kiosk = false): void {
       ],
     });
     c["meshSend"] = async () => result(false);
+    // `kiosk-down`: one member misses the first group kiosk write (D-742's per-lamp answers).
+    if (memberDown) {
+      let missed = false;
+      c["meshSend"] = async (inner: { type?: string }) => {
+        if (inner.type !== "set_kiosk_config" || missed) return result(false);
+        missed = true;
+        return { opId: 9, complete: true, members: [{ node: 0x7c02, status: "MESH_MEMBER_OK" }, { node: 0x91e4, status: "MESH_MEMBER_MISSING" }] };
+      };
+    }
     c["meshStoreEffect"] = async () => ({ reply: { type: "result_ready" }, mesh: result(true) });
   }
 }
