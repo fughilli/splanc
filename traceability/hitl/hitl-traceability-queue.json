@@ -296,6 +296,12 @@
     },
     {
       "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:video_latency_netstack",
+      "message": "//pi/hitl/harness:video_latency_netstack pi/hitl/harness/video_latency_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
       "entity": "//pi/hitl/phone:ios_journeys",
       "message": "//pi/hitl/phone:ios_journeys pi/hitl/phone/ios_journeys error and traces to no requirement",
       "route": "autonomous"
