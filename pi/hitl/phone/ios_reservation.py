@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 """Reservation-driven iOS journey runner — drive the Mac iOS bench from the container.
 
-This is the hands-off entrypoint the container/CI uses: it RESERVES the `ios-phone`
-unit on the Mac over the tailnet (hitl_client.Reservation), ships the phone-HITL
-harness + its data into the reserved (scoped-SSH) session, and runs `phone_e2e` ON
-THE MAC. The Mac is where the station must run: the real iPhone reaches the served
-app + driver WS over the LAN, and the launchd `ios-build-server` (hitl-darwin.nix)
-builds/installs/launches the Capacitor app there. So the container is the
-orchestrator; the Mac executes host-natively. No human runs anything on the Mac.
+This is the hands-off entrypoint the container/CI uses: it RESERVES a free unit of
+type `ios-phone` on any tagged rig (mac-mini's `ios-phone`, hitl-rig-mac-2's ios-16e
+and ios-15, ...; see phone_pool.py), ships the phone-HITL harness + its data into the
+reserved (scoped-SSH) session, and runs `phone_e2e` ON THE MAC. The Mac is where the
+station must run: the real iPhone reaches the served app + driver WS over the LAN,
+and the launchd `ios-build-server` (hitl-darwin.nix) builds/installs/launches the
+Capacitor app there. So the container is the orchestrator; the Mac executes
+host-natively. No human runs anything on the Mac.
 
 Mirrors the rig lane's "ship the harness into the reservation and run it with the
 session's python" pattern (pi/hitl/harness/provision.py), adapted for the darwin
 runner (no container — a scoped `ssh hitl@mac` session with python3+websockets,
 node/pnpm/cap, esptool, devicectl on PATH; see nix/hitl-darwin.nix).
 
+    bazel run //pi/hitl/phone:ios_reservation -- --journeys smoke --ble-mode virtual
     bazel run //pi/hitl/phone:ios_reservation -- \
-        --server http://mac-mini:8087 --journeys smoke --ble-mode virtual
+        --server http://hitl-rig-mac-2:8087 --unit ios-16e --journeys smoke   # pinned
 
 Env markers the reserved session injects (per the catalog / darwin runner): the
 iPhone UDID (HITL_IOS_UDID), the C6 adapter serial (HITL_ADAPTER_SERIAL) and the
@@ -33,6 +35,10 @@ import sys
 import tarfile
 import tempfile
 
+# Where the payload lands when no reservation dir is given (tests, by-hand runs).
+# _run puts it under the reservation's own scratch dir (Reservation.tmp) instead: a
+# Mac rig runs every reservation as one user on one /tmp, so two iPhones of one
+# bench (hitl-rig-mac-2 has two) would otherwise unpack over each other's payload.
 REMOTE_ROOT = "/tmp/hitl-ios"
 
 
@@ -140,6 +146,7 @@ def remote_run_cmd(
     wifi_pass: str = "",
     improv_name: str = "",
     extra: str = "",
+    root: str = REMOTE_ROOT,
 ) -> str:
     """The shell command run in the reserved Mac session to launch phone_e2e.
 
@@ -157,13 +164,13 @@ def remote_run_cmd(
         "PATH=/run/current-system/sw/bin:$PATH",
         f'HITL_STATION_IP="$({station_ip_expr})"',
         f"IOS_BUILD_SERVER=http://127.0.0.1:{build_port}",
-        f"HITL_WEB_DIST={REMOTE_ROOT}/web/dist",
-        f"HITL_SOLVER_WEB={REMOTE_ROOT}/solver",
-        f"PYTHONPATH={REMOTE_ROOT}",
+        f"HITL_WEB_DIST={root}/web/dist",
+        f"HITL_SOLVER_WEB={root}/solver",
+        f"PYTHONPATH={root}",
     ]
     args = [
         "python3",
-        f"{REMOTE_ROOT}/phone_e2e.py",
+        f"{root}/phone_e2e.py",
         "--phone-target",
         "ios-phone",
         "--journeys",
@@ -184,7 +191,7 @@ def remote_run_cmd(
     if extra:
         args += shlex.split(extra)
     quoted = " ".join(shlex.quote(a) if a not in env else a for a in args)
-    return f"set -e; cd {REMOTE_ROOT}; " + " ".join(env) + " " + quoted
+    return f"set -e; cd {root}; " + " ".join(env) + " " + quoted
 
 
 # The station-IP probe: the iPhone must reach the station at an address ON ITS OWN
@@ -201,7 +208,7 @@ STATION_IP_EXPR = " || ".join(
 )
 
 
-def resolve_improv_name(res) -> str:
+def resolve_improv_name(res, root: str = REMOTE_ROOT) -> str:
     """Read the reserved C6's CURRENT advertised BLE (Improv) name from its console.
 
     iOS/CoreBluetooth never exposes a peripheral's MAC — only an opaque per-app UUID —
@@ -219,7 +226,7 @@ def resolve_improv_name(res) -> str:
     advertises. Returns "" if the name can't be read."""
     cmd = (
         "export PATH=/run/current-system/sw/bin:$PATH; "
-        f"python3 {REMOTE_ROOT}/ios_serial_diag.py --monitor-only --app-reset "
+        f"python3 {root}/ios_serial_diag.py --monitor-only --app-reset "
         f'--serial "$HITL_ADAPTER_SERIAL" --fallback "$HITL_ESP_PORT" '
         "--warmup 3 --seconds 8"
     )
@@ -237,13 +244,13 @@ def resolve_improv_name(res) -> str:
     return matches[-1] if matches else ""
 
 
-def discover_c6_cmd(serial_env: str = "$HITL_ADAPTER_SERIAL") -> str:
+def discover_c6_cmd(serial_env: str = "$HITL_ADAPTER_SERIAL", root: str = REMOTE_ROOT) -> str:
     """Command to resolve the reserved C6's serial port in-session (for flashing).
 
     Uses the nix pyEnv python (which has pyserial); the reserved session's bare
     `python3` is the system one on macOS and lacks it."""
     return (
-        f"/run/current-system/sw/bin/python3 {REMOTE_ROOT}/serial_discovery.py "
+        f"/run/current-system/sw/bin/python3 {root}/serial_discovery.py "
         f'--serial {serial_env} --fallback "$HITL_ESP_PORT"'
     )
 
@@ -258,11 +265,11 @@ _C6_IMAGES = [
 ]
 
 
-def flash_c6_cmd(port: str) -> str:
+def flash_c6_cmd(port: str, root: str = REMOTE_ROOT) -> str:
     """Extract the shipped netstack flashbundle and flash the C6 at `port` with
     esptool, then hard-reset into the app. Host-native (no container / hitl-flash on
     the Mac), so we drive esptool directly against the discovered port."""
-    fb = f"{REMOTE_ROOT}/firmware"
+    fb = f"{root}/firmware"
     imgs = " ".join(f"{off} x/{f}" for off, f in _C6_IMAGES)
     return (
         "set -e; export PATH=/run/current-system/sw/bin:$PATH; "
@@ -274,16 +281,27 @@ def flash_c6_cmd(port: str) -> str:
     )
 
 
-def _run(args: argparse.Namespace) -> int:
-    import hitl_client  # noqa: E402  (harness dep; resolved via imports=["."])
+def needs_wifi(ble_mode: str, journeys: str, wifi_ssid: str) -> bool:
+    """Whether the run needs the reserved rig to name a Wi-Fi network: real BLE
+    provisions the real C6 (smoke included), so it needs one unless the caller
+    passed --wifi-ssid."""
+    return ble_mode == "real" and bool(journeys) and not wifi_ssid
 
-    res = hitl_client.Reservation(
-        server=args.server or os.environ.get("HITL_SERVER"),
-        owner=args.owner,
-        device=args.unit,
+
+def _run(args: argparse.Namespace) -> int:
+    import phone_pool  # noqa: E402
+
+    kwargs = phone_pool.reservation_kwargs(
+        phone_pool.IOS, dict(os.environ), server=args.server, unit=args.unit, owner=args.owner
     )
-    res.acquire()
+    res, _facts = phone_pool.acquire(
+        phone_pool.IOS,
+        kwargs,
+        needs_wifi=needs_wifi(args.ble_mode, args.journeys, args.wifi_ssid),
+        ssid=args.wifi_ssid,
+    )
     try:
+        root = res.tmp + "/ios"
         # 1. Stage + ship the payload as one tar, unpack on the Mac.
         with tempfile.TemporaryDirectory() as td:
             tarpath = os.path.join(td, "hitl-ios-payload.tar")
@@ -294,19 +312,16 @@ def _run(args: argparse.Namespace) -> int:
             # DIRS that a plain `rm -rf` can't clear ("Can't unlink … Permission
             # denied") — leaving stale files the next tar can't overwrite. Make it
             # writable first, and again after extraction so the next run can clean it.
+            res.ssh(f"chmod -R u+w {root} 2>/dev/null; rm -rf {root}; mkdir -p {root}")
+            res.scp_to([tarpath], root + "/")
             res.ssh(
-                f"chmod -R u+w {REMOTE_ROOT} 2>/dev/null; rm -rf {REMOTE_ROOT}; "
-                f"mkdir -p {REMOTE_ROOT}"
-            )
-            res.scp_to([tarpath], REMOTE_ROOT + "/")
-            res.ssh(
-                f"cd {REMOTE_ROOT} && tar xf hitl-ios-payload.tar && "
-                f"rm -f hitl-ios-payload.tar && chmod -R u+w {REMOTE_ROOT}"
+                f"cd {root} && tar xf hitl-ios-payload.tar && "
+                f"rm -f hitl-ios-payload.tar && chmod -R u+w {root}"
             )
 
         # 2. Confirm the C6 is discoverable dynamically (informational for smoke;
         #    required for connect+). Never fatal for the device-free smoke lane.
-        c6 = res.ssh(discover_c6_cmd(), capture=True, timeout=60)
+        c6 = res.ssh(discover_c6_cmd(root=root), capture=True, timeout=60)
         port = (c6.stdout or "").strip()
         if port:
             print(f"[ios-res] C6 serial port (dynamic): {port}", flush=True)
@@ -322,7 +337,7 @@ def _run(args: argparse.Namespace) -> int:
             if not port:
                 raise SystemExit("--flash-c6: C6 serial port not resolved")
             print(f"[ios-res] flashing C6 netstack firmware on {port} …", flush=True)
-            fc = res.ssh(flash_c6_cmd(port), capture=True, timeout=300)
+            fc = res.ssh(flash_c6_cmd(port, root), capture=True, timeout=300)
             print((fc.stdout or "")[-1500:], flush=True)
             if fc.returncode != 0:
                 print((fc.stderr or "")[-1500:], flush=True)
@@ -333,7 +348,7 @@ def _run(args: argparse.Namespace) -> int:
         #     including smoke, which provisions the REAL C6 in real mode.
         improv_name = args.improv_name
         if not improv_name and args.ble_mode == "real":
-            improv_name = resolve_improv_name(res)
+            improv_name = resolve_improv_name(res, root)
             print(f"[ios-res] reserved C6 Improv name: {improv_name!r}", flush=True)
             if not improv_name:
                 print(
@@ -346,11 +361,11 @@ def _run(args: argparse.Namespace) -> int:
         #     does on its console DURING the phone's BLE provision (BLE/WiFi coex
         #     diagnosis: does it associate then get knocked off, or never associate?).
         #     It holds the USB-serial port + captures to a file we fetch after the run.
-        monitor_log = REMOTE_ROOT + "/serial_monitor.log"
+        monitor_log = root + "/serial_monitor.log"
         if args.serial_monitor > 0:
             mon = (
                 "export PATH=/run/current-system/sw/bin:$PATH; "
-                f"( nohup python3 {REMOTE_ROOT}/ios_serial_diag.py --monitor-only "
+                f"( nohup python3 {root}/ios_serial_diag.py --monitor-only "
                 f'--serial "$HITL_ADAPTER_SERIAL" --fallback "$HITL_ESP_PORT" '
                 f"--warmup 2 --seconds {args.serial_monitor:g} "
                 f"> {monitor_log} 2>&1 < /dev/null & ) ; echo monitor-started"
@@ -370,6 +385,7 @@ def _run(args: argparse.Namespace) -> int:
             wifi_pass=args.wifi_pass,
             improv_name=improv_name,
             extra=f"--app-query {shlex.quote(args.app_query)}" if args.app_query else "",
+            root=root,
         )
         print(f"[ios-res] running on the Mac:\n  {cmd}", flush=True)
         cp = res.ssh(cmd, capture=False, timeout=args.timeout)
@@ -380,7 +396,7 @@ def _run(args: argparse.Namespace) -> int:
             # left behind, holds the C6's port past the reservation — the NEXT run's
             # flash then fails ("device reports readiness to read but returned no data").
             log = res.ssh(
-                f"pkill -f {REMOTE_ROOT}/ios_serial_diag.py; sleep 1; cat {monitor_log} 2>/dev/null",
+                f"pkill -f {root}/ios_serial_diag.py; sleep 1; cat {monitor_log} 2>/dev/null",
                 capture=True,
                 timeout=30,
             )
@@ -396,14 +412,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--server",
-        default=os.environ.get("HITL_SERVER"),
-        help="pin the Mac daemon, e.g. http://mac-mini:8087",
+        default="",
+        help="pin one daemon, e.g. http://hitl-rig-mac-2:8087 (else $HITL_IOS_SERVER / "
+        "$HITL_SERVER; unset = any tagged rig with a free ios-phone unit)",
     )
     ap.add_argument(
         "--unit",
-        default=os.environ.get("HITL_DEVICE") or "ios-phone",
-        help="unit to reserve by name (default ios-phone, the home bench's one iPhone; "
-        "hitl-rig-mac-2 names each phone: ios-16e, ios-15, and ios-16e+coil etc.)",
+        default="",
+        help="pin a unit by name, e.g. ios-16e or ios-16e+coil on hitl-rig-mac-2 (else "
+        "$HITL_IOS_UNIT / $HITL_DEVICE; unset = any unit of type ios-phone)",
     )
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER"))
     ap.add_argument(

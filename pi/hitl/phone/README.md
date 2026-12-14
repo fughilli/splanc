@@ -204,12 +204,12 @@ out of scope for this bench.
 The Android journeys run **unattended** in the HITL CI lane as
 `//pi/hitl/phone:android_journeys` (a `py_test`), so they accumulate regular reps on
 real hardware the same way the rig DUT tests do. The test is the committed form of the
-by-hand bench scenario: it **reserves amd-rig's `android-phone` unit by name on the
-pinned phone daemon** (`http://amd-rig:8088` — the SECOND `hitl-reserved` instance;
-tailnet discovery only reaches `:8087`, so it is pinned, not discovered), ships this
+by-hand bench scenario: it **reserves a free unit of type `android-phone` on any rig**
+(see _Which rig a phone lane runs on_ below), ships this
 harness + the built web app + solver + the netstack flash bundle into the reservation
-env, then in-env: `hitl-flash` c6-a → `wire_provision_dut` it onto **`amd-rig-ap`**
-(a deterministic DHCP IP, independent of the phone chooser) → `join_wifi` the phone
+env, then in-env: `hitl-flash` the unit's C6 → `wire_provision_dut` it onto the rig's
+network (**`amd-rig-ap`** on amd-rig; a deterministic DHCP IP, independent of the phone
+chooser) → `join_wifi` the phone
 onto the same AP → runs `phone_e2e --phone-target android-phone --ble-mode real` for
 `connect,config,mapping_capture,mapping_renegotiate,mapping_solve`. The journey drives the **real Web
 Bluetooth provision + cert-trust via adb/uiautomator taps**; because the C6 is already
@@ -220,15 +220,52 @@ the served app + driver-WS (`adb reverse`), and the C6 are all co-located on amd
 Run it by hand (from a tailnet-joined container):
 
 ```sh
-bazel test //pi/hitl/phone:android_journeys           # reserves amd-rig:8088, all 4 journeys
+bazel test //pi/hitl/phone:android_journeys           # any free android-phone unit, all journeys
 bazel run  //pi/hitl/phone:android_journeys -- \
-    --journeys connect,config --no-flash               # fast loop on c6-a's current firmware
+    --server http://amd-rig:8088 --journeys connect,config --no-flash   # pinned, c6-a's firmware
 ```
+
+### Which rig a phone lane runs on
+
+Both phone lanes (`android_journeys`, `ios_journeys` / `ios_reservation`) reserve by
+unit **type** (`android-phone` / `ios-phone`, plus the caps `adb` / `ios-device` and
+`real-ble`), not by unit name or server, across every rig in the pool
+(`phone_pool.py`):
+
+- the rigs tailnet discovery finds (tag `tag:splanc-hitl`, each probed on `:8087`):
+  mac-mini (`ios-phone`), hitl-rig-mac-2 (`ios-16e`, `ios-15`, `android-qr`,
+  `android-2m`), and any bench that joins later;
+- plus the daemons discovery can't see, from `$HITL_EXTRA_SERVERS` (comma list;
+  default `http://amd-rig:8088`, amd-rig's phone daemon; `none` for none).
+
+The pick is the same capacity-aware, weighted-random pick the C6 tests use, so a free
+phone anywhere wins over a queue. The `+coil` units (and other `pin_only` variants)
+have their own types, so a lane never lands on one unpinned.
+
+A unit can match by type and still not be able to run a lane, for reasons only its
+session shows. The lane probes the reserved session and, when the unit can't run it,
+releases it at once and tries the next rig:
+
+- **iOS, real BLE**: the phone provisions the unit's C6 onto a Wi-Fi network both can
+  reach, named by `HITL_WIFI_SSID`/`HITL_WIFI_PASS` in the session env (on a Mac, the
+  daemon user's `~/.ssh/environment`; a `--wifi-ssid` overrides). A Mac with none
+  can still run virtual-BLE journeys.
+- **Android**: the harness needs a Linux rig container (`hitl-flash`, `/dev/ttyACM0`)
+  and a network the phone and C6 share: the session's `HITL_WIFI_SSID`, else the
+  rig's lab AP in `phone_pool.RIG_WIFI` (amd-rig → `amd-rig-ap`). A Mac session
+  (hitl-rig-mac-2's Motorolas) is routed away from until the harness learns the
+  darwin runner.
+
+When no rig is left, the lane FAILS and names each rig's reason; it never skips.
+Pins are for debugging and are never routed away from: `--server` /
+`$HITL_IOS_SERVER` / `$HITL_ANDROID_SERVER` / `$HITL_SERVER` pin a daemon, and
+`--unit` / `$HITL_IOS_UNIT` / `$HITL_ANDROID_UNIT` / `$HITL_DEVICE` pin a unit by
+name (e.g. `ios-16e+coil`).
 
 **When it runs in the lane** (`.github/workflows/hitl.yaml`). The test is tagged
 `hitl_android` (NOT `hitl`), so the gating pool query `attr(tags, "\bhitl\b", …)` does
-**not** pick it up — there is only ONE Android unit, and running it on every PR would
-bottleneck the whole fleet behind it. Instead:
+**not** pick it up — there are only a few Android units, and running it on every PR
+would bottleneck the whole fleet behind them. Instead:
 
 - **Scheduled 6h run (the Mac-cron `workflow_dispatch`): ALWAYS.** This is where the
   regular reps come from — every scheduled HITL run exercises the Android journeys.
