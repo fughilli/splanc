@@ -843,7 +843,9 @@ export function KioskVisitorScreen(router: Router, query: URLSearchParams): Scre
     nowLabel.textContent = playing ? "Now playing" : "Playing now";
     controls.hidden = !playing;
     effects.hidden = !playing;
-    make.hidden = !playing || (!v2.visitorAi && !scratchOpener) || !features().includes("kiosk_pass");
+    // The owner's "AI for visitors" switch (D-718) governs "Make your own": off, visitors
+    // pick from the owner's effects only (as kiosk setup tells the owner).
+    make.hidden = !playing || !v2.visitorAi || !scratchOpener || !features().includes("kiosk_pass");
     back.hidden = !playing;
     if (showFixture) renderNow();
     if (playing) {

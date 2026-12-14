@@ -151,10 +151,23 @@ SCENARIOS += [
     visitor(
         "kiosk-v-10-make",
         "kiosk-visitor-make",
+        f"{MAKE} .kv-ask textarea",
+        steps=[
+            ("wait_for", ".kv-make", 15000),
+            ("click", ".kv-make"),
+            ("wait_for", f"{MAKE} .kv-ask textarea", 15000),
+        ],
+        root=MAKE,
+    ),
+    # ...and the code, unfolded.
+    visitor(
+        "kiosk-v-11-make-code",
+        "kiosk-visitor-make",
         f"{MAKE} .kv-code",
         steps=[
             ("wait_for", ".kv-make", 15000),
             ("click", ".kv-make"),
+            ("click", f"{MAKE} .kv-more summary"),
             ("wait_for", f"{MAKE} .kv-code", 15000),
         ],
         root=MAKE,

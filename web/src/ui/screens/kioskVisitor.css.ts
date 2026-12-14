@@ -187,6 +187,11 @@ const CSS = `
   border-radius: var(--r-ctrl);
   padding: 10px;
 }
+.kv-more summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--text-dim); list-style: none; }
+.kv-more summary::-webkit-details-marker { display: none; }
+.kv-more summary::before { content: "\\25B8"; transition: transform 0.15s; }
+.kv-more[open] summary::before { transform: rotate(90deg); }
+.kv-more[open] summary { margin-bottom: 8px; }
 .kv-note { font-size: var(--f-caption); color: var(--text-dim); margin: 0; }
 
 /* Floating kiosk countdown chip (effects workspace / Acid Mode / anywhere but #/kiosk). */

@@ -1,7 +1,7 @@
 /**
  * "Make your own" for a kiosk visitor (loop/kiosk spec §3.6 step 4; D-717, D-718): a
- * scratch effects workspace in its own sheet, with the code, a live preview and an AI
- * chat.
+ * scratch effects workspace in its own sheet: a live preview, an AI prompt ("describe a
+ * look") and, folded away, the code.
  *
  *  - The draft lives in memory and this tab's sessionStorage only. It reaches the
  *    phone's effects library only through the explicit "Keep a copy on my phone".
@@ -82,7 +82,7 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
   diag.className = "kv-diag";
   diag.setAttribute("role", "status");
 
-  const run = Button({ label: "Run on the light", variant: "primary", block: true, onClick: () => void runOnLight() });
+
   const keep = Button({ label: "Keep a copy on my phone", variant: "quiet", block: true, onClick: () => void keepCopy() });
   const note = document.createElement("p");
   note.className = "kv-note";
@@ -90,13 +90,16 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
 
   // -- AI ------------------------------------------------------------------------------
   const route = visitorAiRoute(isAiConfigured(), ctx.visitorAi);
+  // With AI the prompt is the one primary action (its result plays by itself); "Run on the
+  // light" is for code edits.
+  const run = Button({ label: "Run on the light", variant: route === "none" ? "primary" : "quiet", block: true, onClick: () => void runOnLight() });
   const provider: AiProvider | undefined = route === "free" ? makeDemoProvider(DEMO_AI_ENDPOINT, { vision: true, maxTokens: 2500, timeoutMs: 60_000 }) : undefined;
   const chatAbort = new AbortController();
   const history: ChatMessage[] = [];
   const ai = document.createElement("section");
   ai.className = "kv-section";
   const aiHead = document.createElement("h3");
-  aiHead.textContent = "Ask AI";
+  aiHead.textContent = "Describe your effect";
   const chat = document.createElement("div");
   chat.className = "kv-chat";
   const ask = document.createElement("div");
@@ -104,12 +107,20 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
   const askBox = document.createElement("textarea");
   askBox.placeholder = "Describe a look: slow purple waves, fireflies, a sunrise…";
   askBox.setAttribute("aria-label", "Describe your effect");
-  const askBtn = Button({ label: "Ask AI", block: true, onClick: () => void askAi() });
+  const askBtn = Button({ label: "Make it", variant: "primary", block: true, onClick: () => void askAi() });
   ask.append(askBox, askBtn);
   ai.append(aiHead, chat, ask);
   ai.hidden = route === "none";
 
-  body.append(previewBox, code, diag, run, ai, keep, note);
+  // The prompt leads: a visitor describes a look; the code is there for the curious.
+  const more = document.createElement("details");
+  more.className = "kv-more";
+  const moreHead = document.createElement("summary");
+  moreHead.textContent = "Edit the code";
+  more.append(moreHead, code);
+  more.open = route === "none";
+
+  body.append(previewBox, ai, diag, run, more, keep, note);
 
   // -- compile + preview ---------------------------------------------------------------
   let compileSeq = 0;
@@ -253,16 +264,20 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
     chat.scrollTop = chat.scrollHeight;
   }
 
+  /** The AI's latest script compiled: play it once the turn ends. */
+  let aiScriptOk = false;
+
   async function onSetScript(source: string): Promise<string> {
     code.value = source;
     saveScratch(session(), { name: draft.name, source });
     const r = await compile();
+    aiScriptOk = r.ok;
     if (!r.ok) {
       const d = r.diagnostics[0];
       return `Compile failed${d ? ` at line ${d.line}: ${d.msg}` : ""}. Fix it and call set_script again.`;
     }
     const names = r.uniforms.map((u: FxUniform) => u.name).join(", ");
-    return `OK: it compiled${names ? ` (controls: ${names})` : ""} and shows in the preview. The visitor taps "Run on the light" to play it.`;
+    return `OK: it compiled${names ? ` (controls: ${names})` : ""} and shows in the preview. It plays on the light when you finish.`;
   }
 
   async function askAi(): Promise<void> {
@@ -271,6 +286,7 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
     askBox.value = "";
     say("me", text);
     askBtn.disabled = true;
+    aiScriptOk = false;
     pushUserAsk(history, `${text}\n\nThe current effect:\n${code.value}`);
     try {
       const res = await runChatTurn(
@@ -285,7 +301,10 @@ export function openKioskScratch(ctx: KioskScratchContext): void {
         provider,
         { maxRounds: 4, finishAfterScript: (r) => r.startsWith("OK:") },
       );
-      if (!disposed) say("ai", res.text.trim() || "Done. Tap Run on the light to see it.");
+      if (disposed) return;
+      say("ai", res.text.trim() || "Done.");
+      // What they asked for goes straight onto the light (wiped after the visit, D-717).
+      if (aiScriptOk && ctx.connected()) await runOnLight();
     } catch (e) {
       if (disposed || chatAbort.signal.aborted) return;
       say("ai", isDemoAiBusy(e) ? DEMO_BUSY_MESSAGE : `That didn't work: ${e instanceof Error ? e.message : String(e)}`);
