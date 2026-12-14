@@ -86,6 +86,10 @@
   #                                      inside iosApSubnet); DHCP hands out .10-.250
   #   pskFile ? "/var/lib/hitl/bench-ap.psk"  WPA2 passphrase, ROOT-ONLY (0600), made
   #                                      once on the Mac, never in the store or repo
+  #   advertise ? true                   tell reservations about it (HITL_WIFI_SSID/PASS
+  #                                      in the session env). false while the bench's
+  #                                      phones aren't on it yet: a real-BLE phone lane
+  #                                      then routes away from this rig, as before
   # See "Managed bench AP" below for what it runs and why not Internet Sharing.
 , benchAp ? null
 }:
@@ -188,6 +192,7 @@ let
       apIf = "ap1";
       address = "192.168.2.1";
       pskFile = "${stateDir}/bench-ap.psk";
+      advertise = true;
     } // benchAp;
   benchApTool = pkgs.runCommandCC "hitl-bench-ap" { } ''
     mkdir -p $out/bin
@@ -217,8 +222,9 @@ let
   # Wi-Fi port comes up as a client first) or anything that knocks the AP down.
   # Never touches the wired uplink or the tailnet: it only changes wifiIf/apIf and
   # the bridge. Also writes HITL_WIFI_SSID/HITL_WIFI_PASS into the reservation
-  # user's ~/.ssh/environment (the seam phone_e2e and the phone fitness check read),
-  # keeping any other lines there; the passphrase is never echoed.
+  # user's ~/.ssh/environment (the seam phone_e2e and the phone fitness check read)
+  # when advertise is on, and strips them when it's off, keeping any other lines
+  # there; the passphrase is never echoed.
   benchApUp = pkgs.writeShellScript "hitl-bench-ap-up" ''
     set -u
     psk=${benchApCfg.pskFile}
@@ -239,9 +245,12 @@ let
     env=/Users/${daemonUser}/.ssh/environment
     if [ -d "$(dirname "$env")" ]; then
       want=$(mktemp)
+      advertise=${if benchApCfg.advertise then "1" else ""}
       { [ -f "$env" ] && grep -Ev '^HITL_WIFI_(SSID|PASS)=' "$env"
-        echo "HITL_WIFI_SSID=${benchApCfg.ssid}"
-        printf 'HITL_WIFI_PASS=%s\n' "$(cat "$psk")"; } >"$want"
+        if [ -n "$advertise" ]; then
+          echo "HITL_WIFI_SSID=${benchApCfg.ssid}"
+          printf 'HITL_WIFI_PASS=%s\n' "$(cat "$psk")"
+        fi; } >"$want"
       if ! cmp -s "$want" "$env"; then
         install -m 600 -o ${daemonUser} "$want" "$env"
       fi
