@@ -344,7 +344,7 @@ parsed by <code class="docutils literal notranslate"><span class="pre">pi/hitl/o
 data the <a class="reference external" href="https://splanc.grafana.net/d/hitl-performance">HITL performance dashboard</a>
 plots.</p></li>
 <li><p><strong>Statistics.</strong> Each one is over the <strong>main lane</strong>: pushes to main, the merge
-queue, and manual dispatches on main. PR branches carry work-in-progress
+queue, and the 6-hourly scheduled runs. PR branches carry work-in-progress
 failures, so they are left out. <code class="docutils literal notranslate"><span class="pre">n</span></code> counts samples, and a gate can measure several
 per run. <strong>Limit/p50</strong> and <strong>limit/p95</strong> are the headroom; for a floor (<code class="docutils literal notranslate"><span class="pre">&gt;=</span></code>) the
 ratio is inverted to p50/limit.</p></li>

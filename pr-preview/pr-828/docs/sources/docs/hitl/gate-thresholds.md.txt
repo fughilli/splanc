@@ -17,7 +17,7 @@ recommendation below needs owner approval first (one review-desk item per gate).
   data the [HITL performance dashboard](https://splanc.grafana.net/d/hitl-performance)
   plots.
 - **Statistics.** Each one is over the **main lane**: pushes to main, the merge
-  queue, and manual dispatches on main. PR branches carry work-in-progress
+  queue, and the 6-hourly scheduled runs. PR branches carry work-in-progress
   failures, so they are left out. `n` counts samples, and a gate can measure several
   per run. **Limit/p50** and **limit/p95** are the headroom; for a floor (`>=`) the
   ratio is inverted to p50/limit.
