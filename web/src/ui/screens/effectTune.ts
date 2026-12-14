@@ -8,6 +8,7 @@
  * drawer). If a fixture connects while the sheet is open, the effect starts.
  */
 
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { Button, Sheet } from "../kit";
 import { UniformPanel } from "../../effects/editor/uniform-panel";
 import { withDeviceLock } from "../../effects/devicePerf";
@@ -145,8 +146,11 @@ export function openEffectTune(router: Router, e: StoredEffect): void {
         return;
       }
       panel.setManifest(r.uniforms);
+      // LED groups: the fixture's group module goes first, so the load links frame 1.
+      const groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
       await withDeviceLock(() => c.submitEffect(e.id, r.bytecode, true));
       if (disposed) return;
+      toastGroupWarnings(groupWarns);
       const values = panel.values();
       if (values.length > 0) c.setUniforms(values);
       const devId = deviceStore.activeId();

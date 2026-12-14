@@ -26,6 +26,7 @@
  *     shared MidiRouter moves the uniform controls live as knobs turn.
  */
 
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { forgetCreditsSession, formatCredits, isOutOfCredits, isSignedOut, takeLowBalanceWarning } from "../../effects/ai/providers/credits";
 import { openCreditsFlow } from "./creditsFlow";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
@@ -2203,7 +2204,11 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     if (!c?.isConnected) return { kind: "not_connected", autoPush: autoPushCb.checked };
     devStatus.textContent = "Uploading…";
     try {
+      // LED groups (led-groups §5.1): the fixture's group module first, so the
+      // load links the first frame.
+      const groupWarns = await linkGroupsBeforeSend(c, bytecode);
       await c.submitEffect(effectId, bytecode, true);
+      toastGroupWarnings(groupWarns);
       lastPushedFxb = bytecode; // flashed — auto-push dedupes against this
       lastPushedDevice = deviceStore.activeId();
       if (heldDraft !== null && bytesEqual(heldDraft, bytecode)) heldDraft = null;
@@ -2237,7 +2242,11 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     }
     devStatus.textContent = "Storing…";
     try {
-      await withDeviceLock(() => c.storeEffect(effectId, effectName, r.bytecode));
+      await withDeviceLock(async () => {
+        // A stored core with groups needs its module on the device too (§5.3).
+        toastGroupWarnings(await linkGroupsBeforeSend(c, r.bytecode));
+        return c.storeEffect(effectId, effectName, r.bytecode);
+      });
       devStatus.textContent = "Stored on the device (Device settings → Stored effects).";
     } catch (e) {
       devStatus.textContent = `store failed: ${storeErrorText(e)}`;
