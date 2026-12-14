@@ -611,6 +611,11 @@ void discover(const char *why) {
 // (its state persisted) turns the mesh back on; one in no mesh listens for an open mesh
 // (discovery, above).
 void boot() {
+#if defined(LM_MESH_SPIKE)
+  // The test-only M3a spike image: its own RX path (link_recv) only runs while g_mesh is
+  // off, and its console can't turn the mainline mesh off, so it never discovers (#721).
+  return;
+#endif
   if (g_mesh || !ns_mesh_size || !lm_mesh_state_load || !ns_mesh_state_len) return;
   uint8_t probe[8];
   if (lm_mesh_state_load(probe, sizeof probe) == 0) {

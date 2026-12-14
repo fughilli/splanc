@@ -51,6 +51,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -631,12 +632,23 @@ def run(args: argparse.Namespace) -> int:
                     before = {d.label: gw_counters(d) for d in duts[1:]}
                     marks = {d.label: d.mark() for d in duts}
                     ops = {}
+                    # The dev console relay (`MESH CTL`) needs a dev mesh's envelope trust. On
+                    # this admin mesh a must refuse it outright (`fail ctl op=0`): nothing
+                    # reaches a member, so the members' own refusal (gateway::relay_arm, unit
+                    # tested) can't be driven from here and the gateway's refusal is the gate.
+                    relay_refused: dict[int, bool] = {}
                     for arm, flat in DISALLOWED.items():
-                        r = a.cmd(f"MESH CTL {_enc(flat).hex()}", "ok", 5.0)
-                        ops[arm] = int(r.get("op", 0))
+                        mk = a.mark()
+                        a.send(f"MESH CTL {_enc(flat).hex()}")
+                        line = a.wait_raw(r"\[mesh\] (?:ok|fail) ctl op=\d+", 5.0, mk)
+                        m_op = re.search(r"op=(\d+)", line)
+                        op = int(m_op.group(1)) if m_op else 0
+                        relay_refused[arm] = "fail ctl" in line
+                        if op:
+                            ops[arm] = op
                         await asyncio.sleep(0.8)
                     await asyncio.sleep(2.5)
-                    by_arm: dict[int, list[str]] = {arm: [] for arm in DISALLOWED}
+                    by_arm: dict[int, list[str]] = {arm: [] for arm in ops}
                     for d in duts[1:]:
                         for rf in refusals(d.since(marks[d.label])):
                             if rf["arm"] in by_arm and d.label not in by_arm[rf["arm"]]:
@@ -654,6 +666,7 @@ def run(args: argparse.Namespace) -> int:
                             if after[k].get("ctl_ok", 0) != before[k].get("ctl_ok", 0)
                         },
                         "gateway_refused": p.get("gateway_refused"),
+                        "console_relay_refused": relay_refused,
                     }
                 await close_gw()
 

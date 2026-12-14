@@ -36,7 +36,7 @@ import threading
 import time
 from contextlib import ExitStack
 
-from hitl_client import HostSlot, Reservation, ReserveError, _pool
+from hitl_client import HostSlot, Reservation, ReserveError, _get, _pool
 
 # Once the first unit of a gang is active, how long the others get to activate before the
 # gang lets go of everything and backs off (a held-but-idle DUT is a DUT nobody else gets).
@@ -78,9 +78,23 @@ def _deadline() -> float:
 
 
 def _pick(n: int, server: str | None, sku: str, units: list[str | None]) -> str:
-    probe = Reservation(server=server, sku=sku, device=next((u for u in units if u), None))
+    probe = Reservation(server=server, sku=sku)
     if probe._pinned_server:
         return probe.server  # type: ignore[return-value]
+    named = {u for u in units if u}
+    if named:
+        # Named units (e.g. the ones a rig's logic analyzer taps) pick the rig themselves.
+        seen = []
+        for base in _pool():
+            try:
+                names = {u.get("name") for u in (_get(base + "/status").get("units") or [])}
+            except Exception as e:  # noqa: BLE001
+                seen.append(f"{base}: {e}")
+                continue
+            if named <= names:
+                return base
+            seen.append(f"{base}: {sorted(names)}")
+        raise ReserveError(f"no reachable rig holds all of {sorted(named)}; " + "; ".join(seen))
     slots, inventories, errs = probe._survey(_pool())
     base = choose_gang_host(slots, n, random.Random())
     if base is None:

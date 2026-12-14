@@ -65,6 +65,8 @@ def test_lease_and_reset_lines():
         )
         == "10.42.0.9"
     )
+    assert lease_ip("954537867541 DHCP reply: type=5 yiaddr=10.42.0.52") == "10.42.0.52"
+    assert lease_ip("DHCP reply: type=2 yiaddr=10.42.0.52") is None  # an OFFER, not a lease
     assert lease_ip("[mesh] ok on") is None
     assert is_reset("ESP-ROM:esp32c6-20220919") and is_reset("rst:0x15 (USB_UART_HPSYS)")
     assert not is_reset("[mesh] info id=3170")
