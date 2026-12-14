@@ -255,6 +255,29 @@ releases it at once and tries the next rig:
   rig's lab AP in `phone_pool.RIG_WIFI` (amd-rig → `amd-rig-ap`). A Mac session
   (hitl-rig-mac-2's Motorolas) is routed away from until the harness learns the
   darwin runner.
+- **iOS, any mode**: the unit's iPhone must be on USB (`idevice_id -l`); an unplugged
+  or powered-off iPhone is routed away from (a pin to it FAILS).
+
+#### A bench's own AP, and putting its phones on it
+
+A Mac bench can run its own Wi-Fi AP, declared per host in its nix-darwin flake with
+`hitl-darwin.nix`'s `benchAp` (`{ ssid; channel; advertise ? true; }`, WPA2 passphrase in
+the root-only `/var/lib/hitl/bench-ap.psk`, never in the repo or the store). It is
+bridged as `bridge100` with DHCP, so it looks to the phone lanes exactly like mac-mini's
+Internet Sharing AP, and the same pf anchor keeps it off the LAN and the tailnet.
+`advertise` puts `HITL_WIFI_SSID`/`HITL_WIFI_PASS` in the reservation env; leave it off
+until the bench's phones are on the AP.
+
+`ensure_phone_on_ap.py` puts a phone on its rig's AP, idempotently (it checks first):
+
+```sh
+# in a reserved phone unit's session (HITL_WIFI_SSID/PASS from the rig):
+python3 ensure_phone_on_ap.py --ensure --forget <home SSID>
+```
+
+On Android it joins over adb (falling back to the Settings UI) and forgets the home
+network; android_journeys' Wi-Fi step goes through it. iOS can't be joined from the
+command line: join the iPhone by hand once and turn Auto-Join off for the home network.
 
 When no rig is left, the lane FAILS and names each rig's reason; it never skips.
 Pins are for debugging and are never routed away from: `--server` /
