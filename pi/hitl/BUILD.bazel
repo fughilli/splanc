@@ -145,8 +145,14 @@ sbc_application(
 # must live on the RTL8851BU dongle: always build it with SBC_AP_DONGLE=1.
 #   SBC_AP_DONGLE=1 bazel run //pi/hitl:hitl_rockpi4.image_sd -- --hostname hitl-rig-4 --device /dev/diskN
 #   SBC_AP_DONGLE=1 bazel run //pi/hitl:hitl_rockpi4.deploy_live -- --hostname hitl-rig-4 <host>
-# hitl-rig-4 (commissioned 2026-12-13) runs from eMMC.
-# Not in CI routing until it has proven stable.
+# Commissioning a board: boot any SD image over the blank eMMC, build the rig image
+# with `image_sd -- --no-write --hostname hitl-rig-N`, copy the .img.zst to the
+# running board, `zstd -dc | dd of=/dev/mmcblk0 conv=fsync` there (verify the
+# readback sha256), power off, pull the SD and boot. Then put the tagged tailnet
+# authkey in /var/lib/tailscale/authkey and restart tailscaled-autoconnect (the
+# boot stays "starting" until it joins).
+# hitl-rig-4 and hitl-rig-5 (both commissioned 2026-12-13) run from eMMC, each with
+# one C6; both passed //pi/hitl/harness:e2e_netstack pinned via $HITL_SERVER.
 sbc_application(
     name = "hitl_rockpi4",
     attic_cache = _attic_cache,
