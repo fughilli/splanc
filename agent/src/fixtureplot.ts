@@ -11,8 +11,9 @@ import { exportRows } from "../../web/src/geom/mapExport";
 import type { Pose } from "./config";
 import { category, confidenceColor, plotScene, ramp, type PlotPoint, type PlotResult, type RGB, type Vec3 } from "./plot";
 import { applyPose, bbox } from "./room";
+import { autoColor, resolveGroups, type LedGroupsDoc } from "../../web/src/geom/ledGroups";
 
-export type ColorBy = "index" | "confidence" | "segment" | "channel" | "fixture" | "effect";
+export type ColorBy = "index" | "confidence" | "segment" | "channel" | "fixture" | "effect" | "group";
 
 export interface SceneFixture {
   name: string;
@@ -24,12 +25,44 @@ export interface SceneFixture {
   posed?: boolean;
   /** An effect frame: colour by LED id (map ids). */
   effect?: Map<number, RGB>;
+  /** The fixture's LED groups (colour by group). */
+  groups?: LedGroupsDoc | null;
+}
+
+const NO_GROUP: RGB = [90, 90, 100];
+
+/** Colour by group (§6 plot_fixture color_by "group"): each LED takes the colour of the
+ * child of `parent` it belongs to (the first child in order, as group_index), or of the
+ * top-level group when `parent` is absent; non-members grey. Colours come from the
+ * group's own colour, else autoColor by child index. */
+export function groupColoring(
+  doc: LedGroupsDoc | null | undefined,
+  ledCount: number,
+  parent?: string,
+): { colorOf: (led: number) => RGB; legend: { color: RGB; label: string }[]; missing: boolean } {
+  if (!doc || doc.groups.length === 0) return { colorOf: () => NO_GROUP, legend: [], missing: parent !== undefined };
+  const res = resolveGroups(doc, ledCount);
+  const kids = parent === undefined ? res.roots : (res.byPath.get(parent)?.children ?? []);
+  const own = new Map(doc.groups.map((g) => [g.path, g.color ?? 0]));
+  const rgb = (v: number): RGB => [(v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff];
+  const colors = kids.map((k, i) => rgb(own.get(k) || autoColor(i)));
+  const idx = new Int32Array(ledCount).fill(-1);
+  kids.forEach((k, i) => {
+    for (const id of res.byPath.get(k)?.members ?? []) if (idx[id] === -1) idx[id] = i;
+  });
+  const legend = kids.map((k, i) => ({ color: colors[i]!, label: `${k}: ${res.byPath.get(k)?.members.length ?? 0} LEDs` }));
+  return {
+    colorOf: (led) => (led >= 0 && led < ledCount && idx[led]! >= 0 ? colors[idx[led]!]! : NO_GROUP),
+    legend,
+    missing: parent !== undefined && !res.byPath.has(parent),
+  };
 }
 
 const r3 = (v: number) => +v.toFixed(3);
 
 /** Build the plot points + summary for `fixtures`, coloured by `colorBy`. */
-export function buildScene(fixtures: SceneFixture[], colorBy: ColorBy) {
+export function buildScene(fixtures: SceneFixture[], colorBy: ColorBy, opts: { group?: string } = {}) {
+  const groupLegend: { color: RGB; label: string }[] = [];
   const points: PlotPoint[] = [];
   const summary: Record<string, unknown>[] = [];
   let chain = 0;
@@ -44,6 +77,8 @@ export function buildScene(fixtures: SceneFixture[], colorBy: ColorBy) {
     const segIds = [...new Set(rows.map((r) => r.segment).filter((s) => s >= 0))].sort((a, b) => a - b);
     const pts: Vec3[] = [];
     let lastChannel = -1;
+    const grp = colorBy === "group" ? groupColoring(f.groups, n, opts.group) : null;
+    if (grp) for (const l of grp.legend) if (!groupLegend.some((x) => x.label === l.label)) groupLegend.push(l);
     for (const row of rows) {
       const xyz = (f.pose ? applyPose(f.pose, row.xyz as Vec3) : row.xyz) as Vec3;
       pts.push(xyz);
@@ -68,6 +103,9 @@ export function buildScene(fixtures: SceneFixture[], colorBy: ColorBy) {
         case "effect":
           color = f.effect?.get(row.index) ?? [0, 0, 0];
           break;
+        case "group":
+          color = grp!.colorOf(row.index);
+          break;
         default:
           color = ramp(n > 1 ? row.index / (n - 1) : 0);
       }
@@ -85,13 +123,17 @@ export function buildScene(fixtures: SceneFixture[], colorBy: ColorBy) {
       ...(n - mapped > 0 ? { interpolated_ids: idRanges(rows.filter((r) => !r.mapped).map((r) => r.index)) } : {}),
       channels: [...channels.entries()].map(([channel, leds]) => ({ channel, leds })),
       segments: segIds.length,
+      ...(grp ? { groups: grp.legend.map((l) => l.label), ...(grp.missing ? { group_missing: opts.group } : {}) } : {}),
       ...(f.pose ? { pose: { ...f.pose, posed: f.posed ?? true } } : {}),
       bounding_box_m: box
         ? { min: box.min.map(r3), max: box.max.map(r3), size: box.max.map((m, k) => r3(m - box.min[k]!)) }
         : null,
     });
   });
-  const legend = legendFor(colorBy, fixtures, points);
+  const legend =
+    colorBy === "group"
+      ? [...groupLegend.slice(0, 12), { color: NO_GROUP, label: "GREY = IN NO GROUP" }]
+      : legendFor(colorBy, fixtures, points);
   return { points, summary, legend };
 }
 

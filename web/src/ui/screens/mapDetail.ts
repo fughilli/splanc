@@ -349,7 +349,7 @@ export function MapDetailScreen(
       // Export for other show software (TouchDesigner CSV / Chromatik .lxf).
       // Exports what's on screen, including unsaved transform edits.
       actionTile("download", "Export", () => {
-        if (rec) openMapExportSheet({ name: rec.name, map: rec.map, topology: currentTopology ?? rec.topology ?? null });
+        if (rec) void exportMap(rec, currentTopology ?? rec.topology ?? null);
       }),
     );
     // Supplemental capture (FUG-112): re-scan and fuse into this map to fill
@@ -468,7 +468,7 @@ export function MapDetailScreen(
     grid.className = "k-actiongrid";
     grid.append(
       actionTile("download", "Export", () => {
-        if (rec) openMapExportSheet({ name: rec.name, map: rec.map, topology: currentTopology ?? null });
+        if (rec) void exportMap(rec, currentTopology ?? null);
       }),
     );
     void deviceImuReady(appState.client).then((ready) => {
@@ -485,6 +485,13 @@ export function MapDetailScreen(
 
   // Only one editor panel is open at a time. Switching crossfades the panels
   // while the region's split divider animates to the new height (roll out / up).
+  /** The export sheet, with the map's saved LED groups (the CSV's groups column):
+   * read at click time, so groups saved in the panel since load are included. */
+  const exportMap = async (r: NonNullable<typeof rec>, topology: Topology | null) => {
+    const groups = (await mapStore.get(mapId).catch(() => undefined))?.groups ?? r.groups ?? null;
+    openMapExportSheet({ name: r.name, map: r.map, topology, groups });
+  };
+
   type PanelId = "none" | "xform" | "topo" | "mesh" | "groups";
   let activePanel: PanelId = "none";
   const panelEl = (which: Exclude<PanelId, "none">): HTMLElement =>

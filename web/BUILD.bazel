@@ -121,6 +121,13 @@ copy_to_bin(
         "src/effects/editor/lang-table.gen.ts",
         "src/effects/editor/lang-types.ts",
         "src/fx/fxDebug.ts",  # the FX debugger (pause/step/snapshot/replay/compare)
+        # LED groups (docs/design/led-groups.md): the link planner the bridge deploys with,
+        # the group model, the suggestion heuristics and the outline (get/set/suggest_groups).
+        "src/fx/groupLink.ts",
+        "src/geom/groupSuggest.ts",
+        "src/geom/groupTree.ts",
+        "src/geom/ledGroups.ts",
+        "src/net/ledGroupsWire.ts",
         "src/fx/preview.ts",
         "src/fx/wasmLoad.ts",  # preview.ts's retrying wasm loader
         "src/gen/ledmapper_pb.ts",

@@ -10,6 +10,7 @@ import {
   exportFileName,
   exportRows,
   idRanges,
+  ledGroupColumn,
   mapToCsv,
   mapToLxf,
 } from "../src/geom/mapExport";
@@ -43,9 +44,9 @@ test("CSV: TouchDesigner Points DAT header, one row per LED in output order", ()
   assert.deepEqual(header, [...CSV_COLUMNS]);
   assert.deepEqual(header.slice(0, 4), ["index", "P(0)", "P(1)", "P(2)"]);
   assert.equal(rows.length, 3);
-  assert.deepEqual(rows[0], ["0", "0", "0", "0", "1", "0.5", "0", "0", "-1", "0", "0"]);
+  assert.deepEqual(rows[0], ["0", "0", "0", "0", "1", "0.5", "0", "0", "-1", "0", "0", ""]);
   // arclength = |(0.1, 0.2, 0.3)| along the strip; no topology → segment -1.
-  assert.deepEqual(rows[1], ["1", "0.1", "0.2", "0.3", "1", "0.9", "0", "1", "-1", "0.37417", "0"]);
+  assert.deepEqual(rows[1], ["1", "0.1", "0.2", "0.3", "1", "0.9", "0", "1", "-1", "0.37417", "0", ""]);
   assert.deepEqual(rows[2]!.slice(0, 4), ["2", "1.23457", "-2", "0"]);
   // No trailing newline (a Table DAT would load an empty row) and no comments.
   assert.ok(!csv.endsWith("\n"));
@@ -114,8 +115,8 @@ test("topology associations fill segment + segment_arclength", () => {
     associations: [{ ledId: 1, segmentId: 7, footArclength: 0.25, dPerp: 0.01 }],
   };
   const { rows } = parseCsv(mapToCsv(map, { topology }));
-  assert.deepEqual(rows[0]!.slice(8), ["-1", "0", "0"]);
-  assert.deepEqual(rows[1]!.slice(8), ["7", "1", "0.25"]);
+  assert.deepEqual(rows[0]!.slice(8, 11), ["-1", "0", "0"]);
+  assert.deepEqual(rows[1]!.slice(8, 11), ["7", "1", "0.25"]);
 });
 
 // #396: a ~4 m strip wound as a coil (a lamp) whose stored topology is ONE short
@@ -244,4 +245,26 @@ test("idRanges + exportFileName", () => {
   const d = new Date(2026, 9, 5);
   assert.equal(exportFileName("Coil lamp / v2", "csv", d), "Coil_lamp_v2-2026-10-05.csv");
   assert.equal(exportFileName("  ", "lxf", d), "map-2026-10-05.lxf");
+});
+
+test("CSV groups column: each LED's most specific groups, ;-separated in list order", () => {
+  const map = mapOf([led(0, [0, 0, 0]), led(1, [1, 0, 0]), led(2, [2, 0, 0]), led(3, [3, 0, 0])], 4);
+  const groups = {
+    mapId: "m1",
+    groups: [
+      { path: "tips", ranges: [0, 1] },
+      { path: "tips.tip1", ranges: [1, 2] },
+      { path: "band", ranges: [2, 2] },
+    ],
+  };
+  // LED 0: only in tips itself; 1: tip1 (tips is its parent); 2: tip1 + band; 3: band.
+  assert.deepEqual(ledGroupColumn(groups, 4), ["tips", "tips.tip1", "tips.tip1;band", "band"]);
+  const { header, rows } = parseCsv(mapToCsv(map, { groups }));
+  const col = header.indexOf("groups");
+  assert.equal(col, header.length - 1, "groups is the last column");
+  assert.deepEqual(
+    rows.map((r) => r[col]),
+    ["tips", "tips.tip1", "tips.tip1;band", "band"],
+  );
+  assert.deepEqual(ledGroupColumn(null, 2), ["", ""]);
 });

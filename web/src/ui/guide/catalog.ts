@@ -443,8 +443,9 @@ export const GUIDE_TOPICS: GuideTopic[] = [
         bullets: [
           "**CSV (TouchDesigner, spreadsheets)** — columns " +
             "`index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength," +
-            "segment_arclength`. " +
-            "Positions are in **metres**. " +
+            "segment_arclength,groups`. " +
+            "Positions are in **metres**. `groups` lists the LED's most specific LED groups, " +
+            "separated by `;` (empty when it is in none). " +
             "In TouchDesigner, point a Table DAT's File at the CSV and wire it into a DAT to SOP's " +
             "Points DAT. You get one point per LED, numbered by `index`, and the other columns " +
             "become point attributes.",
