@@ -55,7 +55,6 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 
-from hitl_client import Reservation
 from hitl_mesh_smoke import MeshDut, _load_effect, _wait_lease
 from hitl_mesh_spike import _BLE_MAC_RE, _ble_hold, _flash, _runfile
 from mesh_apply_at_skew_core import (
@@ -68,6 +67,7 @@ from mesh_apply_at_skew_core import (
     skew_summary,
     verdict,
 )
+from mesh_gang import acquire_gang
 from mesh_smoke_core import formed, is_reset, render
 from provision import ble_advertising
 from sync import best_sample, sync_sample
@@ -346,9 +346,8 @@ def run(args: argparse.Namespace) -> int:
 
     with ExitStack() as stack:
         units = args.units or [None] * args.duts
-        for i, unit in enumerate(units):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""

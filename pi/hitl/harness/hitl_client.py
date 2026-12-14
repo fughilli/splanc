@@ -557,6 +557,10 @@ class Reservation:
         # first use, removed at release().
         self._tmp: str | None = None
         self._shipped: set[str] = set()  # remote paths scp_to wrote this reservation
+        # Set by abort() from another thread: a queued acquire() gives up (releases its
+        # slot and raises ReserveError). mesh_gang uses it to let go of a partial gang.
+        self._abort = threading.Event()
+        self._abort_reason = ""
 
     # --- lifecycle -------------------------------------------------------
     def acquire(self) -> None:
@@ -788,6 +792,9 @@ class Reservation:
             reason = watch.verdict(now)
             if reason:
                 break
+            if self._abort.is_set():
+                reason = f"(aborted: {self._abort_reason})"
+                break
             try:
                 r = _get(f"{self.server}/reservation/{self.id}")
             except urllib.error.HTTPError as e:
@@ -865,6 +872,16 @@ class Reservation:
             pass
         # "(rig <url>)" lets the CI verdict name the rig that is down.
         raise ReserveError(f"reservation {reservation_id} did not activate {reason} (rig {server})")
+
+    def abort(self, reason: str) -> None:
+        """Make a queued acquire() (in another thread) give up within ~2 s: it releases
+        its slot and raises ReserveError. No effect once the reservation is active."""
+        self._abort_reason = reason
+        self._abort.set()
+
+    @property
+    def aborted(self) -> bool:
+        return self._abort.is_set()
 
     def _migrate_off_cordoned(self) -> bool:
         """Our host went into maintenance while we were queued (a redeploy drain can

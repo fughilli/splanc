@@ -8,13 +8,20 @@ Holds the DUTs of one rig (per-run reservations, released at the end), flashes t
 DUT, and drives
 each console through the non-resetting bridge (every line stamped with the rig's clock; the
 full console of every DUT is saved under --out, so a failure comes with its firmware log).
-Then, with the mesh on (dev site key, desk #67) and synced:
+Then, with the mesh formed and synced:
+
+  sync      MESH ON, then the app's mesh_admin provision over wss with this run's mesh id,
+            site secret and admin key (//firmware/mesh:mesh_admin_tool, as mesh_effect): a
+            closed mesh. Not the dev MESH KEY: a dev mesh's envelope trust carries no M6
+            effect share, so `deploy` never reached a member (D-745).
 
   gateway   a wss client on DUT a: get_mesh (opens the gateway session; lists b and c);
+            the admin's grant unlocks it (b and c sync the admin session);
             DUT b's own set_time_base is REFUSED (desk #79: only the gateway's session starts
             a show epoch); a's set_time_base starts it and every DUT maps it
   deploy    a small effect (`meshHue`, 71 B: no uniforms) onto deck B of every DUT, through a
-            only (one mesh_send{submit_effect}: the existing message path, no M6 blobs)
+            only (one mesh_send{submit_effect}: since M6, #614, an effect share: every member
+            fetches it and answers in the mesh result)
   control   rounds of mesh_send{set_brightness | set_crossfade (deck A <-> B: the effect
             changes) | set_uniforms (deck A gain)} with lead_ms, want_reply, through a only.
             Apply skew across a, b, c against the AP-beacon reference (M4's), the pushed
@@ -25,9 +32,10 @@ Then, with the mesh on (dev site key, desk #67) and synced:
             check): rename, OTA, Wi-Fi policy, time base, kiosk unlock; every member refuses
             each one, and a refuses a mesh_send carrying one
   ble       a's wss closed; a BLE central (the rig's adapter, in a's container) opens the
-            gateway session and sends rounds of mesh_send{set_brightness} over the player
-            BLE transport: skew, per-member results, latency
-  off       MESH OFF; heap back
+            gateway session, unlocks it with a grant and sends rounds of
+            mesh_send{set_brightness} over the player BLE transport: skew, per-member
+            results, latency
+  off       MESH LEAVE (the rig as found: the membership is persisted); heap back
 
 The effect keeps running throughout; render fps per phase from the [ft] lines; no resets.
 Writes results.json + results.md to --out; exit 0 iff mesh_gateway_core.verdict passes.
@@ -49,11 +57,11 @@ import threading
 import time
 from contextlib import ExitStack, contextmanager
 
-from hitl_client import Reservation
 from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _BLE_MAC_RE, _flash, _runfile
 from mesh_apply_at_skew_core import ap_pairs, applies, oracle_rms_us
+from mesh_gang import acquire_gang
 from mesh_gateway_core import (
     all_ok,
     cluster_rounds,
@@ -234,9 +242,8 @@ def run(args: argparse.Namespace) -> int:
 
     with ExitStack() as stack:
         units = args.units or [None] * args.duts
-        for i, unit in enumerate(units):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""
@@ -325,19 +332,54 @@ def run(args: argparse.Namespace) -> int:
             with phase("baseline"):
                 time.sleep(args.render_seconds)
 
-            mesh_id = f"{secrets.randbits(31) | 1:08x}"
-            site = secrets.token_hex(32)
+            # A closed mesh with this run's admin key (mesh_admin_tool), as the app forms
+            # one: M6 effect shares need the admin session (a dev MESH KEY mesh drops them).
+            # (Imported here: hitl_mesh_join_admin imports this module.)
+            from hitl_mesh_join_admin import Tool, _b64, admin_msg
+            from mesh_join_admin_core import admin_error
+
+            tool = Tool(_runfile(args.tool))
+            session = secrets.randbits(31) | 1
+
+            async def provision(d: TimeDut) -> str | None:
+                c = Gw(await _hello(d.url))
+                try:
+                    _, rep = await c.request(
+                        admin_msg(
+                            "provision",
+                            mesh_id=tool.mesh_id,
+                            site_secret=_b64(tool.new["site_secret"]),
+                            admin_key=_b64(tool.new["admin_key"]),
+                        )
+                    )
+                    return admin_error(rep)
+                finally:
+                    await c.close()
+
+            def grant(st: dict) -> str:
+                g = tool.grant(
+                    session,
+                    int(st["node"]),
+                    base64.b64decode(st.get("deviceKey") or ""),
+                    int(st.get("meshS", 0)) + args.grant_ttl_s,
+                )
+                return base64.b64encode(g).decode()
 
             with phase("sync") as p:
                 key_t = {}
+                p["provision"] = {}
                 for d in duts:
                     mk = d.mark()
                     d.send("MESH ON")
                     d.mesh("ok", mk, 10.0)
                     d.wait_raw(r"\[mesh\] heap after_on", 10.0, mk)
-                    d.send(f"MESH KEY {mesh_id} {site}", secret=True)
                     key_t[d.label] = (mk, time.monotonic())
-                    d.mesh("ok", mk, 5.0, mesh_id=mesh_id)
+                    p["provision"][d.label] = asyncio.run(provision(d))
+                end = time.monotonic() + args.form_timeout
+                while time.monotonic() < end and not all(
+                    d.info3().get("phase") == "member" for d in duts
+                ):
+                    time.sleep(1.0)
                 ids = {}
                 for d in duts:
                     d.info3()
@@ -399,6 +441,18 @@ def run(args: argparse.Namespace) -> int:
                     await asyncio.sleep(1.0)
                 p["state"] = st
                 p["members_listed"] = sorted(int(m.get("node", 0)) for m in st.get("members", []))
+                # The admin's grant unlocks this connection: the gateway relays for it.
+                loop_state["state"] = st
+                mu = {d.label: d.mark() for d in duts[1:]}
+                _, rep = await gw.request(admin_msg("unlock", grant=grant(st)))
+                p["unlock_error"] = admin_error(rep)
+                p["session_synced"] = {}
+                for d in duts[1:]:
+                    try:
+                        d.wait_raw(r"\[mesh\] session synced", args.sync_timeout, mu[d.label])
+                        p["session_synced"][d.label] = True
+                    except TimeoutError:
+                        p["session_synced"][d.label] = False
                 # The show clock: a's set_time_base (time-synced like the app) starts it.
                 ms = {d.label: d.mark() for d in duts}
                 samples = []
@@ -436,7 +490,8 @@ def run(args: argparse.Namespace) -> int:
                 p["direct_ms"] = round(dt * 1000, 1)
                 if reply.get("type") == "mesh":
                     p["error"] = (reply.get("result") or {}).get("error")
-                res = await gw.result(op, 6.0)
+                # A share: every member fetches the blob, then the switch is `lead_ms` out.
+                res = await gw.result(op, 15.0)
                 p["result"] = res[1] if res else None
                 p["result_ms"] = round((res[0] - t0) * 1000, 1) if res else None
                 p["results"] = {
@@ -446,8 +501,10 @@ def run(args: argparse.Namespace) -> int:
                 if not (res and all_ok(res[1], n_members)):
                     # Too big for one mesh packet (M6): load deck B on each DUT directly, so the
                     # control rounds still change the effect.
-                    p["fallback"] = "direct per-DUT upload"
-                    for d in duts:
+                    # Not to a: a second client there would take over the gateway session
+                    # (#444), and a loaded its own copy already.
+                    p["fallback"] = "direct per-member upload"
+                    for d in duts[1:]:
                         s = await _hello(d.url)
                         async with s:
                             await _rpc(s, inner, ("result_ready",), timeout=10.0)
@@ -613,6 +670,7 @@ def run(args: argparse.Namespace) -> int:
                     frames = [
                         _enc({"type": "hello", "client": "mesh_gateway_ble", "app_version": "1"}),
                         _enc({"type": "get_mesh"}),
+                        _enc(admin_msg("unlock", grant=grant(loop_state["state"]))),
                     ]
                     ops = []
                     for r in range(args.ble_rounds):
@@ -669,7 +727,7 @@ def run(args: argparse.Namespace) -> int:
                             results[int(r["opId"])] = (t, r)
                     sends = []
                     for i, op in enumerate(ops):
-                        st = sent_t.get(i + 2)
+                        st = sent_t.get(i + 3)  # after hello, get_mesh, unlock
                         rr = results.get(op)
                         sends.append(
                             {
@@ -702,8 +760,8 @@ def run(args: argparse.Namespace) -> int:
             with phase("off") as p:
                 for d in duts:
                     m = d.mark()
-                    d.send("MESH OFF")
-                    d.mesh("ok", m, 5.0)
+                    d.send("MESH LEAVE")  # erases the persisted membership, then mesh off
+                    d.wait_raw(r"\[mesh\] heap after_off", 10.0, m)
                     p.setdefault("heap", {})[d.label] = d.mesh("heap", m, 5.0)
 
         resets = {d.label: [t for t in d.since(start_mark[d.label]) if is_reset(t)] for d in duts}
@@ -750,6 +808,11 @@ def main() -> int:
     ap.add_argument(
         "--fxb-b", default=os.environ.get("MESH_FXB_B_RUNFILE", "_main/pi/hitl/harness/meshHue.fxb")
     )
+    ap.add_argument(
+        "--tool",
+        default=os.environ.get("MESH_ADMIN_TOOL_RUNFILE", "_main/firmware/mesh/mesh_admin_tool"),
+    )
+    ap.add_argument("--grant-ttl-s", type=int, default=12 * 3600)
     ap.add_argument("--leds", type=int, default=60)
     ap.add_argument("--render-seconds", type=float, default=15.0)
     ap.add_argument("--form-timeout", type=float, default=30.0)

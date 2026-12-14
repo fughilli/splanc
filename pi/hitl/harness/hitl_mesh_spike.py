@@ -39,6 +39,7 @@ import time
 from contextlib import ExitStack
 
 from hitl_client import Reservation
+from mesh_gang import acquire_gang, export_serial_log
 from mesh_spike_core import (
     DELIVERY_MIN,
     DISCOVERY_ANSWER,
@@ -223,6 +224,9 @@ class Dut:
             except Exception:  # noqa: BLE001
                 self.proc.kill()
         self.log.close()
+        # CI keeps every DUT's console (the bridge owns the tty, so hitl_client's own
+        # serial capture is off): a failure comes with its firmware log.
+        export_serial_log(self.log.name, self.res.id or "")
 
 
 class Bench:
@@ -327,9 +331,10 @@ def run(args: argparse.Namespace) -> int:
     results: dict = {"args": {k: v for k, v in vars(args).items()}, "units": {}}
     with ExitStack() as stack:
         duts: list[Dut] = []
-        for i, unit in enumerate(args.units or [None, None]):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(
+            acquire_gang(stack, args.units or [None, None], args.server, args.owner)
+        ):
             _log(f"[mesh_spike] reserved {r._unit} ({r.id})")
             d = Dut(r, "ab"[i], args.out)
             stack.callback(d.close)

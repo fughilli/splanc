@@ -48,13 +48,13 @@ import sys
 import time
 from contextlib import ExitStack
 
-from hitl_client import Reservation
 from hitl_led_capture import capture
 from hitl_mesh_apply_at_skew import TimeDut, _hello
 from hitl_mesh_gateway import Gw, mesh_send
 from hitl_mesh_join_admin import Tool, _b64, _unb64, admin_msg
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
+from mesh_gang import acquire_gang
 from mesh_join_admin_core import member_status, membership
 from mesh_lone_gateway_core import (
     admin_refusal,
@@ -167,9 +167,8 @@ def run(args: argparse.Namespace) -> int:
         return m
 
     with ExitStack() as stack:
-        for i, unit in enumerate(args.units):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(acquire_gang(stack, args.units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""
