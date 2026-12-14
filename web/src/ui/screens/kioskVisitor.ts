@@ -31,6 +31,7 @@ import { countdownLine } from "../../net/kiosk";
 import { kioskV2From, type KioskV2 } from "../../net/kioskSetup";
 import { buildKioskLink } from "../../net/kioskLink";
 import { deviceHasLoops, flatLoopNow, loopControlMessage, NO_LOOP_NOW, type LoopNow } from "../../net/loop";
+import { deviceHasMesh } from "../../net/mesh";
 import { uniformsFromManifest } from "../../net/effectStore";
 import { ServerErrorReply, type LedMapperClient } from "../../net/client";
 import type { KioskStatusMessage, StoredEffectListMessage } from "../../net/proto";
@@ -404,6 +405,7 @@ export function KioskVisitorScreen(router: Router, query: URLSearchParams): Scre
 
   function endVisit(): void {
     const c = client();
+    c?.setMeshVisitor(false);
     if (c) appState.disconnect();
     resetConnectAttempt();
     forgetVisitorDevices();
@@ -469,8 +471,10 @@ export function KioskVisitorScreen(router: Router, query: URLSearchParams): Scre
       const ls = await once(() => c.getLoops(0)).catch(() => null);
       loopNames = new Map((ls?.loops ?? []).map((l) => [l.id, l.name]));
     }
-    // D-720: a visitor's play reaches the kiosk's mesh group through this fixture.
-    if (v2.visitorMesh && feats.includes("mesh")) c.setMeshAll(true);
+    // D-720: a mesh kiosk shares its visitor's plays with its group: they go as mesh_send
+    // through this lamp (the gateway picks the group), and to this lamp alone if it refuses
+    // (not in a mesh, sharing off, no pass). Only with a pass the lamp took (or none needed).
+    c.setMeshVisitor(v2.visitorMesh && deviceHasMesh(w) && (visitorOk || !v2.guestPassRequired));
     const xf = (w as { crossfade?: number } | null)?.crossfade ?? 0;
     deck = loopNow.loopId > 0 ? loopNow.showingDeck : xf >= 0.5 ? 1 : 0;
     const b = (w as { brightness?: number } | null)?.brightness;

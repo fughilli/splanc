@@ -46,6 +46,9 @@ import { bleRequestOptions, PLAYER_SERVICE_UUID } from "../src/net/bleTransport"
 import { IMPROV_SERVICE } from "../src/net/improv";
 import { pickPlayer } from "../src/net/nativeBlePlayer";
 import { NO_LOOP_NOW } from "../src/net/loop";
+import { MESH_VISITOR_EXTRA_TYPES, meshRoute } from "../src/net/mesh";
+import { encodeClient } from "../src/net/proto";
+import type { ClientMessage } from "@ledmapper/protocol";
 
 const PASS = Uint8Array.from({ length: GUEST_PASS_BYTES }, (_, i) => (i * 29 + 7) & 0xff);
 const LINK = buildKioskLink({ fixture: "Lobby Lamp", mac3: "a1b2c3", pass: PASS, gen: 4, label: "Lobby lights" });
@@ -331,4 +334,16 @@ test("decks, the MAC check and the AI route", () => {
   assert.equal(visitorAiRoute(true, false), "own", "their own provider is theirs");
   assert.equal(visitorAiRoute(false, true), "free");
   assert.equal(visitorAiRoute(false, false), "none", "the owner turned the free AI off");
+});
+
+test("D-720 routing: a visitor's load and 'Back to the show' relay; other loop actions and owner routing don't", () => {
+  const m = (o: Record<string, unknown>): ClientMessage => o as unknown as ClientMessage;
+  const kind = (o: Record<string, unknown>, extra?: ReadonlySet<string>): string => meshRoute(m(o), encodeClient, extra).kind;
+  const load = { type: "load_stored_effect", effectId: "embers", deck: 1, activate: true };
+  assert.equal(kind(load, MESH_VISITOR_EXTRA_TYPES), "wrap");
+  assert.equal(kind(load), "direct", "an owner's gateway keeps to the relay list");
+  assert.equal(kind({ type: "loop_control", action: "LOOP_ACTION_RESUME" }, MESH_VISITOR_EXTRA_TYPES), "wrap");
+  assert.equal(kind({ type: "loop_control", action: "LOOP_ACTION_STOP" }, MESH_VISITOR_EXTRA_TYPES), "direct");
+  assert.equal(kind({ type: "set_crossfade", position: 1, mode: 0, durationMs: 1500, curve: 1 }, MESH_VISITOR_EXTRA_TYPES), "wrap");
+  assert.equal(kind({ type: "get_kiosk_status" }, MESH_VISITOR_EXTRA_TYPES), "direct");
 });

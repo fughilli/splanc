@@ -45,13 +45,14 @@ g["history"] = {
 };
 Object.assign(location, { pathname: "/app/", search: "" });
 
+import { decodeClient } from "../src/net/proto";
 import { GUEST_PASS_BYTES, buildKioskLink, b64urlEncode } from "../src/net/kioskLink";
 import { appState } from "../src/ui/app/state";
 import { deviceStore } from "../src/store/deviceStore";
 import { resetConnectAttempt } from "../src/net/kioskSession";
 import { KioskVisitorScreen } from "../src/ui/screens/kioskVisitor";
 import type { Router, Screen } from "../src/ui/app/router";
-import { FakeLan, FakePlayerGatt, advance, button, clearOverlays, installBluetooth, settle, type BluetoothStub } from "./deviceFakes";
+import { FakeLan, FakePlayerGatt, advance, button, clearOverlays, installBluetooth, settle, toasts, type BluetoothStub } from "./deviceFakes";
 
 const PASS = Uint8Array.from({ length: GUEST_PASS_BYTES }, (_, i) => (i * 13 + 3) & 0xff);
 const MANIFEST = new TextEncoder().encode(
@@ -93,16 +94,24 @@ interface Board {
   dev: FakePlayerGatt;
   state: Record<string, unknown>;
   gen: number;
+  /** The inner ops of every mesh_send the lamp got, in order. */
+  meshInner: string[];
 }
 
 /** A kiosk v2 lamp: guest pass gen 4 required, kiosk effects Aurora + Embers, a loop. */
-function kioskBoard(opts: { passRequired?: boolean } = {}): Board {
+/** `mesh`: the lamp is a mesh gateway whose kiosk shares visitor plays with its group
+ * (D-720): "relay" applies a visitor mesh_send here and answers OK, "refuse" answers
+ * NO_MESH and applies nothing (a lamp left alone in its mesh). */
+function kioskBoard(opts: { passRequired?: boolean; mesh?: "relay" | "refuse" } = {}): Board {
   const dev = new FakePlayerGatt({ mac: "58:E6:C5:A1:B2:C3", deviceName: "Lobby Lamp" }, { id: "bt-lobby" });
   dev.player.features = ["effects", "decks", "crossfade", "kiosk", "kiosk_pass", "effect_store", "loop"];
+  if (opts.mesh) dev.player.features.push("mesh");
   const b: Board = {
     dev,
     gen: 4,
+    meshInner: [],
     state: {
+      visitorMesh: opts.mesh !== undefined,
       enabled: true,
       idleTimeoutS: 120,
       idleRemainingS: 0,
@@ -127,6 +136,22 @@ function kioskBoard(opts: { passRequired?: boolean } = {}): Board {
       else fn();
     };
     switch (msg.type) {
+      case "mesh_send": {
+        dev.player.received.push(msg);
+        // proto3 JSON: the inner bytes decode as base64.
+        const raw = msg["inner"];
+        const bytes = typeof raw === "string" ? Uint8Array.from(atob(raw), (ch) => ch.charCodeAt(0)) : (raw as Uint8Array);
+        const inner = decodeClient(bytes) as unknown as typeof msg;
+        b.meshInner.push(inner.type);
+        const opId = msg["opId"];
+        if (opts.mesh === "refuse") {
+          return reply({ type: "mesh", result: { opId, error: "MESH_SEND_NO_MESH" } } as unknown as ServerMessage);
+        }
+        // The gateway applies the play here too (its reply is the app's answer), then
+        // reports the members' answers.
+        dev.player.handle(inner, reply);
+        return reply({ type: "mesh", result: { opId, error: 0 } } as unknown as ServerMessage);
+      }
       case "kiosk_visitor_hello": {
         dev.player.received.push(msg);
         const p = String(msg["pass"] ?? "").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -290,4 +315,57 @@ test("a damaged link says to scan the QR again and offers no connect", async () 
   const s = open("v=1&f=Lobby&p=short&g=1");
   assert.match(text(s), /Scan the QR code again/);
   assert.throws(() => button("Tap to connect", s.el));
+});
+
+test("a mesh kiosk: the visitor's plays go to the group as mesh_send (D-720)", async () => {
+  const b = kioskBoard({ mesh: "relay" });
+  bt = installBluetooth(() => b.dev);
+  const s = open(linkQuery());
+  button("Tap to connect", s.el).click();
+  await advance(3000);
+  assert.equal(sent(b, "kiosk_visitor_hello").length, 1, "the hello goes to this lamp");
+  assert.deepEqual(b.meshInner, [], "nothing relayed before a play");
+
+  button("Embers", s.el).click();
+  await advance(1000);
+  assert.deepEqual(b.meshInner, ["load_stored_effect", "set_crossfade"], "the tile and its fade go to the group");
+  assert.equal(sent(b, "load_stored_effect")[0]!["deck"], 1);
+  assert.equal(sent(b, "set_crossfade")[0]!["durationMs"], 1500);
+  assert.match(text(s), /Embers/);
+  assert.equal(sent(b, "get_effect_uniforms").at(-1)!["deck"], 1, "reads stay on this lamp");
+
+  button("Back to the show", s.el).click();
+  await advance(500);
+  assert.equal(b.meshInner.at(-1), "loop_control");
+  assert.equal(sent(b, "loop_control")[0]!["action"], "LOOP_ACTION_RESUME");
+});
+
+test("a mesh kiosk that refuses (alone in its mesh): the play goes to this lamp alone", async () => {
+  const b = kioskBoard({ mesh: "refuse" });
+  bt = installBluetooth(() => b.dev);
+  const s = open(linkQuery());
+  button("Tap to connect", s.el).click();
+  await advance(3000);
+  button("Embers", s.el).click();
+  await advance(1500);
+  assert.equal(b.meshInner[0], "load_stored_effect", "tried the group first");
+  const load = sent(b, "load_stored_effect");
+  assert.equal(load.length, 1, "then sent here directly");
+  assert.equal(load[0]!["effectId"], "embers");
+  assert.equal(sent(b, "set_crossfade").length, 1, "the fade too, here");
+  assert.match(text(s), /Embers/);
+  assert.deepEqual(toasts().filter((t) => /Couldn't/.test(t)), []);
+});
+
+test("a kiosk without visitor_mesh keeps its visitor's plays to this lamp", async () => {
+  const b = kioskBoard();
+  b.dev.player.features!.push("mesh");
+  bt = installBluetooth(() => b.dev);
+  const s = open(linkQuery());
+  button("Tap to connect", s.el).click();
+  await advance(3000);
+  button("Embers", s.el).click();
+  await advance(1000);
+  assert.equal(sent(b, "mesh_send").length, 0);
+  assert.equal(sent(b, "load_stored_effect").length, 1);
 });
