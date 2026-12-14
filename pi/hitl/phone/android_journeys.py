@@ -185,32 +185,40 @@ def _flash(res, monitor_seconds: float, attempts: int = 3) -> None:
 
 
 def _join_wifi(res, ssid: str, psk: str, pin: str = "") -> None:
-    """Put the phone on the C6's AP (Settings-UI taps, in-env where adb lives).
+    """Put the phone on the C6's AP (in-env where adb lives): ensure_phone_on_ap.
 
-    The phone normally stays associated to the AP between runs, so this is a no-op.
-    When the AP went away (rig power loss) the phone falls back to another saved
-    network and only the Settings UI brings it back — which needs the phone UNLOCKED,
-    hence the PIN. A failed join is fatal: the phone can't reach the C6's cert IP from
-    any other network, and continuing only surfaces later as a misleading
-    "Chrome did not accept the device certificate"."""
-    _log(f"[wifi] joining the phone to {ssid!r}")
-    env = f"PYTHONPATH={REMOTE_ROOT}/phone "
+    It checks the current network first, so the usual case (the phone stayed on the
+    AP between runs) is a no-op. Otherwise it joins over adb (a shell network
+    suggestion, with the captive-portal check off so an internet-less bench AP isn't
+    dropped as "no internet"), falling back to the Settings-UI join, which needs the
+    phone UNLOCKED, hence the PIN. A failed join is fatal: the phone can't reach the
+    C6's cert IP from any other network, and continuing only surfaces later as a
+    misleading "Chrome did not accept the device certificate"."""
+    _log(f"[wifi] putting the phone on {ssid!r}")
+    env = f"PYTHONPATH={REMOTE_ROOT}/phone HITL_WIFI_PASS={shlex.quote(psk)} "
     if pin:
         env += f"HITL_ANDROID_PIN={shlex.quote(pin)} "
     cmd = (
         f"cd {REMOTE_ROOT}/phone && {env}"
-        f"python3 android_ble_provision.py --mode join-wifi "
-        f"--ssid {shlex.quote(ssid)} --password {shlex.quote(psk)}"
+        f"python3 ensure_phone_on_ap.py --ensure --ssid {shlex.quote(ssid)} --wait 45"
     )
-    proc = res.ssh(cmd, capture=True, timeout=180)
+    proc = res.ssh(cmd, capture=True, timeout=360)
     out = (proc.stdout or "") + (proc.stderr or "")
     for line in out.splitlines():
         _log(f"[wifi] {line}")
-    if "JOIN OK" not in out:
+    if not joined(out, ssid):
         raise SystemExit(
             f"the bench phone is not on {ssid!r} and could not be joined to it "
             "(see the [wifi] lines above) — it cannot reach the C6 from another network"
         )
+
+
+def joined(out: str, ssid: str) -> bool:
+    """Whether ensure_phone_on_ap's output says the phone ended on `ssid`."""
+    return any(
+        line == f"after: ssid={ssid}" or line == f"after: ssid={ssid} (already on it)"
+        for line in out.splitlines()
+    )
 
 
 def _run_journeys(

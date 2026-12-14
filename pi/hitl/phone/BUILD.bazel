@@ -16,6 +16,7 @@ py_library(
     srcs = [
         "android_ble_provision.py",
         "driver_server.py",
+        "ensure_phone_on_ap.py",
         "journey_runner.py",
         "launcher.py",
         "mock_device.py",
@@ -194,6 +195,13 @@ py_test(
 
 # Phone-lane rig selection (by unit type across the discovered pool + extra daemons,
 # pins, and routing away from a rig that can't run the lane), on fake daemons.
+py_test(
+    name = "ensure_phone_on_ap_test",
+    srcs = ["ensure_phone_on_ap_test.py"],
+    imports = ["."],
+    deps = [":phone"],
+)
+
 py_test(
     name = "phone_pool_test",
     srcs = ["phone_pool_test.py"],
