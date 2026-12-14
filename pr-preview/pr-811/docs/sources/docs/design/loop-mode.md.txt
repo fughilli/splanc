@@ -8,6 +8,9 @@ itself, for example "red for 10 min, then the aurora for 10 min with a 5 s cross
 runs with no app connected, survives a reboot, and on a mesh every member cues on the same
 frame.
 
+A player with the engine says `"loop"` in its features (welcome); the app shows its loop
+screens only to such players. The desktop host player does not run loops and does not say it.
+
 ## The loop
 
 A `Loop` (ledmapper.proto) has:

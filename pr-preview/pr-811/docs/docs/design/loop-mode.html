@@ -334,6 +334,8 @@ the protocol. PR 2 adds mesh loops: the effect-store share and the relayed loop 
 itself, for example “red for 10 min, then the aurora for 10 min with a 5 s crossfade”. It
 runs with no app connected, survives a reboot, and on a mesh every member cues on the same
 frame.</p>
+<p>A player with the engine says <code class="docutils literal notranslate"><span class="pre">&quot;loop&quot;</span></code> in its features (welcome); the app shows its loop
+screens only to such players. The desktop host player does not run loops and does not say it.</p>
 <section id="the-loop">
 <h2>The loop<a class="headerlink" href="#the-loop" title="Link to this heading">¶</a></h2>
 <p>A <code class="docutils literal notranslate"><span class="pre">Loop</span></code> (ledmapper.proto) has:</p>
