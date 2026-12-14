@@ -33,7 +33,14 @@ in
 {
   launchd.daemons.hitl-alloy = {
     serviceConfig = {
-      ProgramArguments = [ "${run}" ];
+      # Wait for the /nix volume at boot: a store path as argv[0] fails to spawn before
+      # it mounts and launchd never retries (see hitl-reserved in hitl-darwin.nix).
+      ProgramArguments = [
+        "/bin/sh"
+        "-c"
+        ''/bin/wait4path /nix/store && exec "$0"''
+        "${run}"
+      ];
       RunAtLoad = true;
       KeepAlive = true;
       ThrottleInterval = 300;

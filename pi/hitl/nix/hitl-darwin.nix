@@ -272,6 +272,7 @@ in
         "/bin/sh"
         "-c"
         ''
+          /bin/wait4path /nix/store  # curl/python are store paths; see hitl-reserved
           tok=$(cat ${dispatchTokenFile} 2>/dev/null) || exit 0
           [ -n "$tok" ] || exit 0
           exec ${pkgs.curl}/bin/curl -sS -X POST \
@@ -325,6 +326,7 @@ in
         "/bin/sh"
         "-c"
         ''
+          /bin/wait4path /nix/store  # curl/python are store paths; see hitl-reserved
           set -a
           [ -f ${iosBuildEnvFile} ] && . ${iosBuildEnvFile}
           set +a
