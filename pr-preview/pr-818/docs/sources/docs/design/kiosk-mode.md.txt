@@ -143,8 +143,8 @@ unlock does not re-enable it; disable the kiosk first.
   every visitor's pass at once.
 - **Kiosk effects.** `kiosk_effects{effect_ids}` (at most 8; empty = every stored
   effect) are the stored effects a visitor may `load_stored_effect`; others are refused
-  `kiosk_not_allowed`. `kiosk_status.kiosk_effect_mask` has a bit per store slot that
-  holds one.
+  `kiosk_not_allowed`. `kiosk_status.kiosk_effect_mask` bit i says the i-th entry of
+  `list_stored_effects` (in the reply's own order) is one.
 - **One visitor at a time (D-719).** A BLE central that is not owner-unlocked and has
   not played for 60 s (or never played, 60 s after connecting) is disconnected
   gracefully (`improv_ble_request_disconnect`), once per connection, so the next phone
@@ -152,7 +152,8 @@ unlock does not re-enable it; disable the kiosk first.
 - **The advertisement.** The BLE scan response carries a kiosk marker before the name
   (shortened to fit): Manufacturer Specific Data `05 FF FF FF 'K' flags` (company id
   0xFFFF, the reserved test id), flags bit0 kiosk on, bit1 the QR's pass is required,
-  bit2 a visitor is connected, bit3 visitors control the mesh group. The primary
+  bit2 a visitor is connected, bit3 visitors control the mesh group (set only while the
+  fixture is in a mesh). The primary
   advertisement (the Improv service UUID phones filter on) is unchanged. Advertising
   stops while a central is connected, so "busy" is seen only by a scanner that caught
   the last advertisement.

@@ -511,8 +511,8 @@ without a clock the pass stands, rotation is the real revocation). A rotation en
 every visitor’s pass at once.</p></li>
 <li><p><strong>Kiosk effects.</strong> <code class="docutils literal notranslate"><span class="pre">kiosk_effects{effect_ids}</span></code> (at most 8; empty = every stored
 effect) are the stored effects a visitor may <code class="docutils literal notranslate"><span class="pre">load_stored_effect</span></code>; others are refused
-<code class="docutils literal notranslate"><span class="pre">kiosk_not_allowed</span></code>. <code class="docutils literal notranslate"><span class="pre">kiosk_status.kiosk_effect_mask</span></code> has a bit per store slot that
-holds one.</p></li>
+<code class="docutils literal notranslate"><span class="pre">kiosk_not_allowed</span></code>. <code class="docutils literal notranslate"><span class="pre">kiosk_status.kiosk_effect_mask</span></code> bit i says the i-th entry of
+<code class="docutils literal notranslate"><span class="pre">list_stored_effects</span></code> (in the reply’s own order) is one.</p></li>
 <li><p><strong>One visitor at a time (D-719).</strong> A BLE central that is not owner-unlocked and has
 not played for 60 s (or never played, 60 s after connecting) is disconnected
 gracefully (<code class="docutils literal notranslate"><span class="pre">improv_ble_request_disconnect</span></code>), once per connection, so the next phone
@@ -520,7 +520,8 @@ can connect.</p></li>
 <li><p><strong>The advertisement.</strong> The BLE scan response carries a kiosk marker before the name
 (shortened to fit): Manufacturer Specific Data <code class="docutils literal notranslate"><span class="pre">05</span> <span class="pre">FF</span> <span class="pre">FF</span> <span class="pre">FF</span> <span class="pre">'K'</span> <span class="pre">flags</span></code> (company id
 0xFFFF, the reserved test id), flags bit0 kiosk on, bit1 the QR’s pass is required,
-bit2 a visitor is connected, bit3 visitors control the mesh group. The primary
+bit2 a visitor is connected, bit3 visitors control the mesh group (set only while the
+fixture is in a mesh). The primary
 advertisement (the Improv service UUID phones filter on) is unchanged. Advertising
 stops while a central is connected, so “busy” is seen only by a scanner that caught
 the last advertisement.</p></li>
