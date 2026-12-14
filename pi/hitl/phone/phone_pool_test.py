@@ -310,6 +310,18 @@ class FitnessTest(unittest.TestCase):
         self.assertEqual(unfit(phone_pool.IOS, "mac-mini", MINI_IOS, True), "")
         self.assertIn("UDID", unfit(phone_pool.IOS, "m", {"ios_udid": ""}, False))
 
+    def test_ios_needs_its_iphone_on_usb(self) -> None:
+        unfit = phone_pool.unfit_reason
+        off = dict(MINI_IOS, ios_attached="no")
+        self.assertIn("not attached", unfit(phone_pool.IOS, "m", off, False))
+        self.assertEqual(unfit(phone_pool.IOS, "m", dict(MINI_IOS, ios_attached="yes"), False), "")
+        # A rig without idevice_id reports nothing: not a reason to route away.
+        self.assertEqual(unfit(phone_pool.IOS, "m", MINI_IOS, False), "")
+
+    def test_probe_reports_attachment_without_the_udid(self) -> None:
+        self.assertIn("ios_attached=", phone_pool.PROBE_CMD)
+        self.assertNotIn('printf "%s" "$HITL_IOS_UDID"', phone_pool.PROBE_CMD)
+
     def test_android_harness_needs_a_linux_rig_container(self) -> None:
         unfit = phone_pool.unfit_reason
         self.assertIn(

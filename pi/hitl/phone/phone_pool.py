@@ -110,6 +110,10 @@ PROBE_CMD = (
     'printf "wifi_ssid=%s\\n" "$HITL_WIFI_SSID"; '
     'printf "wifi_pass=%s\\n" "${HITL_WIFI_PASS:+set}"; '
     'printf "ios_udid=%s\\n" "${HITL_IOS_UDID:+set}"; '
+    # Is that iPhone actually on USB? (yes/no; empty when the rig has no idevice_id.)
+    'if [ -n "$HITL_IOS_UDID" ] && command -v idevice_id >/dev/null 2>&1; then '
+    'printf "ios_attached=%s\\n" '
+    '"$(idevice_id -l 2>/dev/null | grep -qx "$HITL_IOS_UDID" && echo yes || echo no)"; fi; '
     'printf "android_serial=%s\\n" "${HITL_ANDROID_SERIAL:+set}"; '
     'printf "hitl_flash=%s\\n" "$(command -v hitl-flash >/dev/null 2>&1 && echo yes)"; '
     'printf "ttyacm0=%s\\n" "$(test -e /dev/ttyACM0 && echo yes)"'
@@ -161,6 +165,8 @@ def unfit_reason(
     if lane is IOS:
         if facts.get("ios_udid") != "set":
             return f"{rig}: the unit's session has no HITL_IOS_UDID (no iPhone to drive)"
+        if facts.get("ios_attached") == "no":
+            return f"{rig}: the unit's iPhone is not attached (not on USB: unplugged or off)"
     if lane is ANDROID:
         if facts.get("android_serial") != "set":
             return f"{rig}: the unit's session has no HITL_ANDROID_SERIAL (no phone to drive)"
