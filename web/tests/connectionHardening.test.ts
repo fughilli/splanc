@@ -554,7 +554,7 @@ test("a network drop that outlasts the warm budget (device still holding the dea
   assert.equal(appState.status.state, "connected");
 });
 
-test("falling back to Bluetooth keeps the device's Wi-Fi address, and switching back is one tap (#444)", async () => {
+test("falling back to Bluetooth keeps the device's Wi-Fi address and offers a switch back (#444)", async () => {
   await trustedOnce("10.0.0.66", 0x66, "Big Lamp");
   const board = new FakePlayerGatt({ mac: mac(0x66), deviceName: "Big Lamp" }, { id: "bt-lamp" });
   const bt = installBluetooth(() => board);
@@ -574,7 +574,8 @@ test("falling back to Bluetooth keeps the device's Wi-Fi address, and switching 
     await settle();
     clearOverlays();
     openDeviceSheet();
-    buttonTitled("Connect over Wi-Fi (10.0.0.66)").click();
+    all(".device-library-card")[0]!.click();
+    button("Connect over Wi-Fi", all(".device-summary")[0]).click();
     await settle();
     assert.equal(appState.status.state, "connected");
     assert.equal(appState.client?.url, "wss://10.0.0.66/ws");

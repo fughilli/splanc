@@ -250,32 +250,19 @@ async def _welcome(port: int, deadline_s: float = 60.0) -> Any:
 
 
 def _open_flash_sheet(page) -> str:
-    """Open the update flow the way a user does: the app-bar pill opens the Devices
-    sheet; the connected fixture's row's ⋮ ("Options") opens its Device sheet, whose
-    "Update firmware" tile opens the Flash sheet (#642 moved the entry there from the
-    Devices sheet itself). Returns which entry point was used."""
-    # The app-bar pill opens the Devices sheet from every screen (the tab bar is
-    # hidden on first-run onboarding).
-    page.locator(".k-pill").first.click()
-    page.wait_for_selector(".k-sheet", timeout=10_000)
-    page.wait_for_timeout(800)
-    # The connected fixture's row leads the list (.device-row--lead).
-    opts = page.locator(".device-row--lead [aria-label='Options']")
-    if opts.count() == 0:
-        opts = page.locator(
-            ".device-row:has(.device-dot[data-state='connected']) [aria-label='Options']"
-        )
-    if opts.count() == 0:
-        raise RuntimeError("Devices sheet: no connected fixture row with an Options (⋮) button")
-    opts.first.click()
-    upd = page.get_by_role("button", name="Update firmware", exact=True)
+    """Open the OTA flow from the connected fixture's details in Devices."""
+    page.evaluate("location.hash = '#/devices'")
+    page.locator(
+        ".screen--devices-lib button.device-row:has(.device-dot[data-state='connected'])"
+    ).first.click(timeout=20_000)
+    page.get_by_role("button", name="Open device details", exact=True).click(timeout=10_000)
+    update = page.locator(".device-detail").get_by_role(
+        "button", name=re.compile(r"^(?:Firmware|Update firmware)$")
+    )
     try:
-        upd.first.wait_for(timeout=10_000)
+        update.click(timeout=10_000)
     except Exception as e:  # noqa: BLE001
-        raise RuntimeError(
-            "Device sheet has no 'Update firmware' (welcome lacks the 'ota' feature?)"
-        ) from e
-    upd.first.click()
+        raise RuntimeError("Device details has no firmware action (welcome lacks 'ota'?)") from e
     return "device-detail"
 
 

@@ -287,8 +287,7 @@ function dismissBanner(persist = false): void {
 function buildBanner(mode: LaunchMode): HTMLElement {
   const stale = mode === "stale";
   const wrap = document.createElement("div");
-  wrap.className = "pwa-banner";
-  if (stale) wrap.classList.add("pwa-banner--stale");
+  wrap.className = `pwa-banner pwa-banner--${mode}`;
   wrap.setAttribute("role", "dialog");
   wrap.setAttribute("aria-label", "Install Splanc");
 

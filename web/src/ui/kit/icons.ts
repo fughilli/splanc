@@ -25,12 +25,16 @@ export type IconName =
   | "pause"
   | "upload"
   | "download"
+  | "copy"
   | "search"
+  | "sort"
   | "tag"
   | "trash"
   | "edit"
   | "save"
   | "back"
+  | "menu"
+  | "sidebar"
   | "more"
   | "settings"
   | "plus"
@@ -46,7 +50,7 @@ export type IconName =
   | "info"
   | "arrow-up"
   | "folder"
-  | "chevron"
+  | "chevron-down"
   | "move"
   | "grid"
   | "triad"
@@ -111,16 +115,21 @@ const PATHS: Record<IconName, string> = {
   pause: `<rect x="7" y="5" width="3" height="14"/><rect x="14" y="5" width="3" height="14"/>`,
   upload: `<path d="M12 16V5"/><path d="M7 9l5-5 5 5"/><path d="M5 19h14"/>`,
   download: `<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 19h14"/>`,
+  copy: `<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>`,
   search: `<circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/>`,
+  // Tabler Icons 3.55.0, sort-descending. See web/public/licenses/tabler-icons.txt.
+  sort: `<g stroke-width="2"><path d="M4 6l9 0"/><path d="M4 12l7 0"/><path d="M4 18l7 0"/><path d="M15 15l3 3l3 -3"/><path d="M18 6l0 12"/></g>`,
   tag: `<path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.2"/>`,
   trash: `<path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 13h10l1-13"/>`,
   edit: `<path d="M4 20h4l10-10-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>`,
   // Floppy disk (save): notched body, bottom label, top shutter.
   save: `<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/>`,
   back: `<path d="M15 5l-7 7 7 7"/>`,
+  menu: `<path d="M4 6h16M4 12h16M4 18h16"/>`,
+  sidebar: `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>`,
   more: `<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>`,
   settings: `<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>`,
-  plus: `<path d="M12 5v14M5 12h14"/>`,
+  plus: `<path d="M12 5v14M5 12h14" style="stroke-width:var(--plus-stroke-width,1.5)"/>`,
   close: `<path d="M6 6l12 12M18 6L6 18"/>`,
   bluetooth: `<path d="M7 8l10 8-5 4V4l5 4-10 8"/>`,
   // Power plug: two prongs up, the plug head, a cord down.
@@ -136,7 +145,7 @@ const PATHS: Record<IconName, string> = {
   info: `<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>`,
   "arrow-up": `<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>`,
   folder: `<path d="M3 7a2 2 0 0 1 2-2h3.5l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`,
-  chevron: `<path d="M9 6l6 6-6 6"/>`,
+  "chevron-down": `<path d="m6 9 6 6 6-6"/>`,
   // Four-way move arrows (relocate a pane between regions).
   // Isometric wireframe cube (the digital-twin mesh overlay).
   cube: `<path d="M12 2.8 20 7.4V16.6L12 21.2 4 16.6V7.4Z"/><path d="M4 7.4 12 12 20 7.4M12 12V21.2"/>`,
