@@ -3772,6 +3772,10 @@ macro_rules! features {
         // Wall-clock schedules (docs/design/schedule.md): set / delete / get_schedule ->
         // schedule_state, sunrise / sunset from set_clock_config's location.
         "schedule",
+        // Loop mode (docs/design/loop-mode.md): set / delete / get_loops, loop_control ->
+        // loop_state, a schedule rule's loop action. The app shows its loop screens only
+        // to players that say so.
+        "loop",
         // set_crossfade{duration_ms, curve}: a glide the device advances every frame
         // (sched_ffi::start_xf_ramp), on the shared time base with apply_at_ms.
         "xf_ramp",

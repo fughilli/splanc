@@ -19,7 +19,7 @@ use ledmapper_player_ffi::loop_ffi::{
     lm_loop_test_reset, lm_loop_tick, RECORD_LEN, SLOT_TMP, TICK_NEED_FILE, TICK_RECORD,
 };
 use ledmapper_player_ffi::sched_ffi::lm_sched_effect_slot;
-use ledmapper_player_ffi::{lm_player_handle, lm_player_init, lm_sched_apply};
+use ledmapper_player_ffi::{lm_player_handle, lm_player_init, lm_sched_apply, FEATURES};
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
 use pb::ServerMessage_::Msg as SMsg;
@@ -298,6 +298,7 @@ fn loops_end_to_end() {
     *LOOPS.lock().unwrap() = Some(HashMap::new());
     lm_player_init(16);
     unsafe { lm_loop_test_reset() };
+    assert!(FEATURES.contains(&"loop"), "the app shows its loop screens only on \"loop\"");
     unsafe { lm_fxs_set_store(Some(fs_read), Some(fs_write), Some(fs_remove)) };
     store("red", RED, true); // deck A shows red
     store("green", GREEN, false);
