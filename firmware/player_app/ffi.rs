@@ -3804,8 +3804,11 @@ pub const FEATURES: &[&str] = features!();
 /// the caller's show-clock time), mesh_blob.rs; older gateways ignore both fields.
 /// "fx_hold": submit_effect{hold}, then a set_effect naming it loads it on that
 /// set_effect's frame (lm_fx_hold; the C6 netstack's dispatch, main.cpp).
+/// "mesh_store": a gateway shares `mesh_send{inner: submit_effect{store}}` into every
+/// target's effect store (mesh_blob.rs, docs/design/loop-mode.md "On a mesh"), and a
+/// member answers a refusal with its store code; older gateways load it on a deck instead.
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold");
+pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///
