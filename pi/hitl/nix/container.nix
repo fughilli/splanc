@@ -184,7 +184,7 @@ let
     destination = "/bin/hitl-flash";
     text = ''
       #!${pyEnv}/bin/python3
-      import argparse, json, os, re, subprocess, sys, tarfile, tempfile
+      import argparse, json, os, re, subprocess, sys, tarfile, tempfile, time
       def syntax():
           v = subprocess.run(["esptool", "version"], capture_output=True, text=True)
           m = re.search(r"v?(\d+)\.", (v.stdout or "") + (v.stderr or ""))
@@ -229,7 +229,28 @@ let
       for img in m["images"]:
           cmd += [img["offset"], os.path.join(d, img["file"])]
       sys.stderr.write("+ " + " ".join(cmd) + "\n")
-      rc = subprocess.call(cmd)
+      # A blank (or crashed) C6 boot-loops: every ROM reset drops its native USB,
+      # so it re-enumerates every ~2-3 s and esptool can lose the race to open
+      # the port (ENXIO) or sync. Once esptool syncs it holds the chip in download
+      # mode, so a few quick retries reliably catch it (seen 2026-12-13 on a new
+      # C6 on hitl-rig-5). Retry ONLY these connect-stage failures: a failure
+      # after the write started is a real error and is reported as-is.
+      CONNECT_ERRORS = ("could not open port", "the port is busy or doesn't exist",
+                        "Failed to connect to", "No serial data received")
+      attempts = int(os.environ.get("HITL_FLASH_CONNECT_ATTEMPTS", "6"))
+      for attempt in range(1, attempts + 1):
+          p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+          out = []
+          for line in p.stdout:
+              sys.stdout.buffer.write(line); sys.stdout.buffer.flush()
+              out.append(line.decode("utf-8", "replace"))
+          rc = p.wait()
+          text = "".join(out)
+          if rc == 0 or attempt == attempts or not any(e in text for e in CONNECT_ERRORS):
+              break
+          sys.stderr.write("hitl-flash: esptool could not connect (attempt %d/%d); retrying\n"
+                           % (attempt, attempts))
+          time.sleep(0.5)
       if rc or not a.monitor:
           sys.exit(rc)
       # No monitor-side reset: the flash already reset into the app.
