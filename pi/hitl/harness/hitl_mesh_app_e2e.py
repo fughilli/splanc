@@ -84,6 +84,10 @@ DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
 
 
+# The uniforms pane's sliders, not the first range input on the page.
+UNIFORM_SLIDER = ".upanel-grid input[type=range]"
+
+
 def _log(msg: str) -> None:
     print(f"[mesh_app_e2e] {msg}", flush=True)
 
@@ -741,8 +745,9 @@ def run(args: argparse.Namespace) -> int:
                 app.click("[aria-label='New effect']")
                 app.wait("textarea.fxedit-code", 20_000)
                 page.locator("textarea.fxedit-code").first.fill(effect_src)
-                # Compiled: the uniforms pane lists the effect's sliders.
-                app.wait("input[type=range]", 60_000)
+                # Compiled: the uniforms pane lists the effect's sliders (scoped: the editor's clock
+                # scrubber has a hidden range input ahead of them in the DOM).
+                app.wait(UNIFORM_SLIDER, 60_000)
                 page.wait_for_timeout(1000)
                 app.shot(f"editor-{name}-compiled")
                 marks = {d.label: d.mark() for d in duts}
@@ -778,15 +783,15 @@ def run(args: argparse.Namespace) -> int:
             with step("slider") as s:
                 app.close_sheets()
                 app.go(st["editor"])
-                app.wait("input[type=range]", 60_000)
-                if not app.visible("input[type=range]"):
+                app.wait(UNIFORM_SLIDER, 60_000)
+                if not app.visible(UNIFORM_SLIDER):
                     raise RuntimeError("the editor's uniform sliders are not shown")
                 marks = {d.label: d.mark() for d in duts}
                 # A drag: live moves go on arrival; the value let go is committed (the
                 # editor commits 600 ms after the last move) and scheduled on the mesh
                 # clock, so every fixture settles on one frame.
                 for v in (0.6, 0.8, 1.0, 1.2, 1.4, 1.6):
-                    app.set_range("input[type=range]", v, release=False)
+                    app.set_range(UNIFORM_SLIDER, v, release=False)
                     page.wait_for_timeout(60)
                 got = {d.label: wait_line(d, r"\[mt\] apply ", marks[d.label], 6.0) for d in duts}
                 page.wait_for_timeout(1500)

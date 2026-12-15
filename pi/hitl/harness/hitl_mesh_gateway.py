@@ -703,7 +703,8 @@ def run(args: argparse.Namespace) -> int:
                     t0 = time.monotonic()
                     cmd = (
                         f"cd {a.res.tmp} && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
-                        f"--gap-ms {args.round_gap * 1000:.0f} --tail-s 5 --frames-b64 {b64}"
+                        f"--gap-ms {args.round_gap * 1000:.0f} --tail-s 5 --reconnects 2 --preamble 3 "
+                        f"--frames-b64 {b64}"
                     )
                     pr = a.res.ssh(
                         cmd, capture=True, timeout=args.ble_rounds * args.round_gap + 180
@@ -717,6 +718,7 @@ def run(args: argparse.Namespace) -> int:
                     )
                     p["ble_ok"] = res.get("ok")
                     p["ble_error"] = res.get("error")
+                    p["ble_reconnects"] = res.get("reconnects") or []
                     sent_t = {i: t for i, t in res.get("sent", [])}
                     decoded = []
                     for t, b in res.get("got", []):
