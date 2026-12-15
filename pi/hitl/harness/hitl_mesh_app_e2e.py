@@ -152,6 +152,34 @@ async def _set_pose(ws_url: str, pose: dict | None) -> None:
         await _rpc(sock, msg, "welcome")
 
 
+_DOM_DIAG_JS = """() => ({
+  sheets: [...document.querySelectorAll('.k-sheet')].map((e) => ({
+    title: (e.querySelector('.k-sheet-head')?.textContent || '').trim().slice(0, 40),
+    open: e.isConnected, display: getComputedStyle(e).display, vis: getComputedStyle(e).visibility,
+    rect: (() => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })(),
+    sections: [...e.querySelectorAll('.device-detail > *')]
+      .map((c) => c.className + (c.hidden ? '[hidden]' : '')).slice(0, 40),
+  })),
+  mesh: [...document.querySelectorAll('.mesh-section')].map((e) => ({
+    hidden: e.hidden, text: (e.textContent || '').slice(0, 80),
+    rect: (() => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })(),
+  })),
+  rows: [...document.querySelectorAll('.device-row')].map((r) => ({
+    text: (r.textContent || '').trim().slice(0, 60),
+    dot: r.querySelector('.device-dot')?.getAttribute('data-state'),
+  })),
+  hash: location.hash,
+})"""
+
+
+def _throttle(ctx, page) -> None:
+    """MESH_APP_CPU_THROTTLE=N: run the page's JS N times slower (Chromium's CDP CPU
+    throttling), as on a loaded CI runner. Diagnostic knob; off by default."""
+    rate = float(os.environ.get("MESH_APP_CPU_THROTTLE", "0") or 0)
+    if rate > 1:
+        ctx.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": rate})
+
+
 class App:
     """The app in one Chromium page: taps, waits and screenshots (both widths)."""
 
@@ -272,7 +300,15 @@ class App:
         row = ".device-row:has(.device-dot[data-state='connected'])"
         self.wait(row, 20_000)
         self.click(f"{row} button[title='Options'], {row} button[aria-label='Options']")
-        self.wait(".mesh-section:not([hidden])", 20_000)
+        try:
+            self.wait(".mesh-section:not([hidden])", 20_000)
+        except Exception:
+            # What the page had instead: every Mesh section and sheet (D-mesh-import diag).
+            _log(
+                "open_device_sheet: no visible Mesh section; DOM: "
+                + json.dumps(self.page.evaluate(_DOM_DIAG_JS))
+            )
+            raise
         self.page.locator(".mesh-section").first.scroll_into_view_if_needed(timeout=3000)
         self.page.wait_for_timeout(800)
 
@@ -535,6 +571,7 @@ def run(args: argparse.Namespace) -> int:
             " window.__meshResGet = (window.__meshResGet || 0) + 1; return v; }; })();"
         )
         page = ctx.new_page()
+        _throttle(ctx, page)
         app = App(page, shots, args.out, lg)
         ui.append(app)
 
@@ -1001,6 +1038,7 @@ def run(args: argparse.Namespace) -> int:
                 )
                 ctx2.add_init_script(lg.seed_js(seed, "light"))
                 page2 = ctx2.new_page()
+                _throttle(ctx2, page2)
                 app2 = App(page2, shots, args.out, lg, "browser-console-phone2.log")
                 app2.n = app.n
                 app2.layout = app.layout  # one layout report for both phones

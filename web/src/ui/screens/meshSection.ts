@@ -620,7 +620,10 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
   try {
     void refresh()
       .then(() => setTimeout(tick, POLL_MS))
-      .catch(hide);
+      .catch((e: unknown) => {
+        console.error(`[mesh-section] DIAG first refresh failed: ${(e as Error)?.name}: ${(e as Error)?.message ?? e}`);
+        hide();
+      });
   } catch {
     hide();
   }
