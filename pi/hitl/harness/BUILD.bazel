@@ -1837,6 +1837,12 @@ py_test(
         "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
         "HITL_CHUNK_BYTES": "1024",
         "HITL_SKU": "esp32c6",
+        # Quarantined on hitl-rig-4 and hitl-rig-5 only (owner decision D-752, D-753):
+        # both rigs' APs share channel 6 and their lossy links break the wss stream
+        # (fixed by #833, mbedTLS partial-header read). It still runs and gates on every
+        # other rig. Remove this line once rig-5 is on its own channel and the test
+        # passes there.
+        "HITL_TEST_EXCLUDE_HOSTS": "hitl-rig-4 hitl-rig-5",
     },
     imports = ["."],
     main = "hitl_video_latency.py",
