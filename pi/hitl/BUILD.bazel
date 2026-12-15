@@ -153,6 +153,11 @@ sbc_application(
 # boot stays "starting" until it joins).
 # hitl-rig-4 and hitl-rig-5 (both commissioned 2026-12-13) run from eMMC, each with
 # one C6; both passed //pi/hitl/harness:e2e_netstack pinned via $HITL_SERVER.
+# Per-rig AP: channel by hostname in nix/hitl-app.nix (rig-4 on 6, rig-5 on 1; the
+# two sit side by side, and sharing 6 failed video_latency_netstack: 9/20 vs 22/22 on
+# 1). No txpower knob: rtw89_8851bu accepts `iw set txpower` but its output doesn't
+# change (rig-4's beacons read -33/-34/-34 dBm at 20/10/5 dBm). rig-4's DUT is too close
+# to the dongle (heard at -13 dBm); the fix is physical (a 0.5-1 m USB extension).
 sbc_application(
     name = "hitl_rockpi4",
     attic_cache = _attic_cache,
