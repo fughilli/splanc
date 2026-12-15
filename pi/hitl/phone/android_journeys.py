@@ -215,10 +215,13 @@ def _join_wifi(res, ssid: str, psk: str, pin: str = "") -> None:
 
 def joined(out: str, ssid: str) -> bool:
     """Whether ensure_phone_on_ap's output says the phone ended on `ssid`."""
-    return any(
-        line == f"after: ssid={ssid}" or line == f"after: ssid={ssid} (already on it)"
-        for line in out.splitlines()
-    )
+    for line in out.splitlines():
+        line = line.strip()
+        if line == f"after: ssid={ssid}":
+            return True
+        if line.startswith(f"after: ssid={ssid} (") and "could not join" not in line:
+            return True
+    return False
 
 
 def _run_journeys(

@@ -74,8 +74,64 @@ def _sh(cmd: list[str], timeout: float = 30) -> str:
     return (p.stdout or "") + (p.stderr or "")
 
 
-def android_ssid() -> str:
-    return parse_status_ssid(_sh(adb_prefix() + ["shell", "cmd", "wifi", "status"]))
+def wifi_cmd_denied(out: str) -> bool:
+    """Whether `cmd wifi` refused the shell uid (Samsung, Android 10): "Uid 2000 does
+    not have access to wifi commands". The phone's state is then UNKNOWN from it."""
+    low = (out or "").lower()
+    return (
+        "securityexception" in low
+        or "security exception" in low
+        or "does not have access to wifi" in low
+    )
+
+
+_WIFIINFO_RE = re.compile(r'mWifiInfo:?\s*\[?\s*SSID:\s*"?([^",\]\n]*?)"?\s*,[^\n]*')
+
+
+def parse_dumpsys_wifi_ssid(dump: str) -> str:
+    """The associated SSID from `dumpsys wifi`'s `mWifiInfo` line, trusted only with
+    `Supplicant state: COMPLETED` on that line; "" if not associated. Needs no root."""
+    for m in _WIFIINFO_RE.finditer(dump or ""):
+        ssid = m.group(1).strip()
+        if ssid.lower() in ("", "<unknown ssid>", "null", "<none>", "0x"):
+            continue
+        if re.search(r"Supplicant state:\s*COMPLETED", m.group(0)):
+            return ssid
+    return ""
+
+
+def parse_connectivity_ssid(dump: str) -> str:
+    """The connected WIFI network's SSID from `dumpsys connectivity` (the network
+    agent's `extra:` field, or an `SSID: "<ssid>"` in its capabilities)."""
+    for line in (dump or "").splitlines():
+        if "WIFI" not in line or "CONNECTED" not in line:
+            continue
+        m = re.search(r'extra:\s*"([^"]+)"', line) or re.search(r'SSID:\s*"([^"]+)"', line)
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
+def android_ssid() -> str | None:
+    """The SSID the phone is on, "" when it is on none, or None when it can't be told
+    (`cmd wifi` denied to the shell uid and dumpsys shows no association)."""
+    status = _sh(adb_prefix() + ["shell", "cmd", "wifi", "status"])
+    denied = wifi_cmd_denied(status)
+    if not denied:
+        ssid = parse_status_ssid(status)
+        if ssid:
+            return ssid
+    ssid = parse_dumpsys_wifi_ssid(_sh(adb_prefix() + ["shell", "dumpsys", "wifi"]))
+    if ssid:
+        return ssid
+    ssid = parse_connectivity_ssid(_sh(adb_prefix() + ["shell", "dumpsys", "connectivity"]))
+    if ssid:
+        return ssid
+    return None if denied else ""
+
+
+def _show(ssid: str | None) -> str:
+    return "unknown" if ssid is None else ssid
 
 
 def join_plan(help_text: str, ssid: str, psk: str) -> list[list[str]]:
@@ -104,7 +160,7 @@ NO_VALIDATION = ["settings", "put", "global", "captive_portal_mode", "0"]
 
 def android_ensure(ssid: str, psk: str, forget: list[str], wait: float) -> int:
     before = android_ssid()
-    print(f"before: ssid={before}", flush=True)
+    print(f"before: ssid={_show(before)}", flush=True)
     _sh(adb_prefix() + ["shell", *NO_VALIDATION])
     if forget:
         listing = _sh(adb_prefix() + ["shell", "cmd", "wifi", "list-networks"])
@@ -115,6 +171,8 @@ def android_ensure(ssid: str, psk: str, forget: list[str], wait: float) -> int:
         print(f"after: ssid={before} (already on it)", flush=True)
         return 0
     helps = _sh(adb_prefix() + ["shell", "cmd", "wifi", "help"])
+    if wifi_cmd_denied(helps):
+        helps = ""  # no shell joins on this phone: straight to the Settings UI
     for argv in join_plan(helps, ssid, psk):
         print(f"joining with: cmd wifi {argv[2]} {ssid!r}", flush=True)
         _sh(adb_prefix() + ["shell", *argv], timeout=60)
@@ -136,11 +194,18 @@ def android_ensure(ssid: str, psk: str, forget: list[str], wait: float) -> int:
             [sys.executable, tool, "--mode", "join-wifi", "--ssid", ssid, "--password", psk],
             timeout=240,
         )
+        for line in out.splitlines():
+            if psk and psk in line:
+                line = line.replace(psk, "<psk>")
+            print(f"  ui: {line}", flush=True)
         cur = android_ssid()
-        if "JOIN OK" in out and cur == ssid:
-            print(f"after: ssid={cur}", flush=True)
+        # The UI tool confirms association itself (dumpsys); a read-back that can't
+        # tell (None) doesn't overrule it, only a different network does.
+        if "JOIN OK" in out and cur in (ssid, None):
+            note = "" if cur else " (confirmed by the Settings-UI join)"
+            print(f"after: ssid={ssid}{note}", flush=True)
             return 0
-    print(f"after: ssid={android_ssid()} (could not join {ssid!r})", flush=True)
+    print(f"after: ssid={_show(android_ssid())} (could not join {ssid!r})", flush=True)
     return 1
 
 
@@ -179,7 +244,7 @@ def main(argv: list[str] | None = None) -> int:
             return 3
         return 0
     if args.check:
-        print(f"ssid={android_ssid()}", flush=True)
+        print(f"ssid={_show(android_ssid())}", flush=True)
         return 0
     if not args.ssid:
         print("no AP: pass --ssid or set HITL_WIFI_SSID in the rig's session env", file=sys.stderr)

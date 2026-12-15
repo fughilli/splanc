@@ -104,6 +104,14 @@ class JoinWifiTests(unittest.TestCase):
         with mock.patch.object(aj, "_log"):
             aj._join_wifi(res, "amd-rig-ap", "pw")
 
+    def test_ui_confirmed_join_passes_when_the_ssid_is_unreadable(self) -> None:
+        res = self._res(
+            "before: ssid=unknown\njoining through the Settings UI\n"
+            "after: ssid=amd-rig-ap (confirmed by the Settings-UI join)\n"
+        )
+        with mock.patch.object(aj, "_log"):
+            aj._join_wifi(res, "amd-rig-ap", "pw")
+
     def test_failed_join_is_fatal_not_a_later_cert_error(self) -> None:
         res = self._res("before: ssid=HomeNet\nafter: ssid=HomeNet (could not join 'amd-rig-ap')\n")
         with mock.patch.object(aj, "_log"), self.assertRaises(SystemExit) as cm:
