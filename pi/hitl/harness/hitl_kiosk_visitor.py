@@ -14,6 +14,8 @@
    unloaded (scratch_active false) and the attract show runs at its brightness;
 8. back: a visitor's loop_control{resume} ("Back to the show") returns at once;
 9. rotate: the owner rotates the pass; the old one is refused;
+9b. ai_off (D-751): with "AI for visitors" off the lamp refuses a visitor's own effect
+   (kiosk_not_allowed) while the kiosk's list still plays; switched on again, it plays;
 10. adv: the BLE scan response carries the kiosk marker (0xFFFF 'K', on + pass required);
 11. takeover (D-719): a BLE visitor that plays then idles is released after ~60 s.
 
@@ -129,6 +131,21 @@ async def visitor_hello(c: hk.Conn, pass_b64: str, gen: int) -> dict:
 
 async def crossfade(c: hk.Conn) -> float:
     return float((await hello(c)).get("crossfade") or 0.0)
+
+
+async def owner_kiosk(url: str, change: dict, run, phase: str, tag: str) -> None:
+    """The owner unlocks on a connection of its own and changes the kiosk config."""
+    c = await hk.connect(url, hitl_ws.RECONNECT_SETTLE)
+    try:
+        await hello(c)
+        r = await c.call({"type": "kiosk_unlock", "secret": SECRET}, "kiosk_status")
+        run.check(phase, f"unlocked_{tag}", r.get("ownerUnlocked"), str(r))
+        s = await c.call({"type": "set_kiosk_config", **change}, "kiosk_status")
+        want = {"visitor_ai": "visitorAi"}
+        ok = all(bool(s.get(want.get(k, k))) == v for k, v in change.items())
+        run.check(phase, f"config_{tag}", ok, str(s)[:200])
+    finally:
+        await c.close()
 
 
 async def phase_main(
@@ -337,6 +354,40 @@ async def phase_main(
         run.check(P, "new_pass_ok", r.get("visitorOk"), str(r))
         pass_b64 = new_b64
         await c.close()
+
+        # -- D-751: "AI for visitors" off: the lamp refuses a visitor's own effect ------
+        P = "ai_off"
+        await owner_kiosk(url, {"visitor_ai": False}, run, P, "off")
+        v = await hk.connect(url, hitl_ws.RECONNECT_SETTLE)
+        c = v
+        await hello(v)
+        r = await visitor_hello(v, pass_b64, 2)
+        run.check(P, "visitor_ok", r.get("visitorOk"), str(r))
+        own = {
+            "type": "submit_effect",
+            "effect_id": "__mine",
+            "fxb": hk._b64(fxb["visitor"]),
+            "deck": 1,
+            "activate": True,
+        }
+        r = await v.call(own, None)
+        run.check(P, "own_effect_refused", core.error_code(r) == "kiosk_not_allowed", str(r)[:200])
+        r = await v.call(
+            {"type": "load_stored_effect", "effect_id": "__calm", "deck": 1, "activate": True}, None
+        )
+        run.check(P, "kiosk_effect_plays", r.get("type") != "error", str(r)[:200])
+        await v.close()
+        await owner_kiosk(url, {"visitor_ai": True}, run, P, "on")
+        v = await hk.connect(url, hitl_ws.RECONNECT_SETTLE)
+        c = v
+        await hello(v)
+        await visitor_hello(v, pass_b64, 2)
+        r = await v.call(own, "result_ready")
+        run.check(P, "own_effect_after_on", r.get("type") == "result_ready", str(r)[:200])
+        # Leave the show as it was: back to it at once.
+        await v.call({"type": "loop_control", "action": 5}, None)
+        await asyncio.sleep(3.5)
+        await v.close()
 
         # -- BLE ------------------------------------------------------------------------
         if adv is not None:

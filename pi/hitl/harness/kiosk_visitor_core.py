@@ -29,6 +29,7 @@ PHASES = (
     "return",
     "back",
     "rotate",
+    "ai_off",
     "adv",
     "takeover",
     "driver",

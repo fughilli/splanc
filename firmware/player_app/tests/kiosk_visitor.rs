@@ -373,5 +373,31 @@ fn visitor_flow() {
     assert_eq!(err_code(send(m, now, CMsg::SetBrightness(pb::SetBrightness::default()))), "kiosk_locked");
     let g = unsafe { lm_kiosk_gate(b, ms.as_ptr(), ms.len(), now, o.as_mut_ptr(), o.len()) };
     assert_eq!(err_code(decode_reply(&o[..g as usize])), "kiosk_locked");
+
+    // D-751: "AI for visitors" off. The lamp refuses a visitor's OWN effect (direct, as a
+    // whole-mesh share, or relayed to a member); the kiosk's list still plays, and the
+    // owner's session is untouched.
+    let mut ai = pb::SetKioskConfig::default();
+    ai.set_visitor_ai(false);
+    ai.set_visitor_mesh(true);
+    let s = status(send(w, now, CMsg::SetKioskConfig(ai)));
+    assert!(!s.r#visitor_ai && s.r#visitor_mesh);
+    assert!(matches!(send_frame(w, now, &submit_frame("owner-c", GREEN, 1)), Some(SMsg::ResultReady(_))), "the owner's own effect");
+    assert!(status(hello(b, now, &[5u8; 16], 3)).r#visitor_ok);
+    let own = submit_frame("mine3", GREEN, 1);
+    assert_eq!(err_code(send_frame(b, now, &own)), "kiosk_not_allowed");
+    assert_ne!(err_code(send(b, now, lse("calm"))), "kiosk_not_allowed", "the kiosk's list still plays");
+    assert!(!matches!(brightness(b, now, 0.5), Some(SMsg::Error(_))));
+    let share = mesh_send(&own);
+    let g = unsafe { lm_kiosk_gate(b, share.as_ptr(), share.len(), now, o.as_mut_ptr(), o.len()) };
+    assert_eq!(err_code(decode_reply(&o[..g as usize])), "kiosk_not_allowed");
+    assert_eq!(unsafe { lm_kiosk_gate(b, ms.as_ptr(), ms.len(), now, o.as_mut_ptr(), o.len()) }, 0, "a shared brightness still goes");
+    assert_eq!(err_code(send_frame(m, now, &own)), "kiosk_not_allowed", "a member refuses it too");
+    assert!(!matches!(send(m, now, CMsg::SetBrightness(pb::SetBrightness { r#brightness: 0.6, ..Default::default() })), Some(SMsg::Error(_))));
+    // On again: their own effect plays.
+    let mut on = pb::SetKioskConfig::default();
+    on.set_visitor_ai(true);
+    assert!(status(send(w, now, CMsg::SetKioskConfig(on))).r#visitor_ai);
+    assert!(matches!(send_frame(b, now, &own), Some(SMsg::ResultReady(_))));
     let _ = (k::EVENT_REVERTED, TICK_PUSH);
 }

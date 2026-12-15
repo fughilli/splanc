@@ -175,7 +175,10 @@ unlock does not re-enable it; disable the kiosk first.
     `loop_control{resume}` 300 ms ahead on the show clock, so every lamp fades back on
     one frame.
 - **AI authoring (D-718)** is the app's: `visitor_ai` (default on) is stored and
-  reported for it; the firmware has no part in it.
+  reported for it. With it off the lamp also refuses a visitor's OWN effect (D-751):
+  a `submit_effect`, a sharded effect upload, or a `mesh_send` of one, direct or relayed
+  to a member, answers `kiosk_not_allowed`; the kiosk's list still plays. Owner sessions
+  are not affected.
 
 ## Owner
 

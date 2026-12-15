@@ -194,6 +194,19 @@ fn submit_stores(frame: &[u8]) -> bool {
     matches!(client_arm(frame), Some(CArm::SubmitEffect(m)) if m.store())
 }
 
+/// Whether a Play-class `frame` (envelope arm `arm`) carries a visitor's OWN effect: a
+/// submit_effect (never stored), a sharded effect upload, or a mesh_send of one. With
+/// "AI for visitors" off (D-751) only the kiosk's list plays for a visitor.
+fn visitor_own_effect(arm: u32, frame: &[u8]) -> bool {
+    match arm {
+        21 | 29 => true,
+        ARM_MESH_SEND => matches!(visitor_mesh_inner(frame).and_then(client_arm), Some(CArm::SubmitEffect(_))),
+        _ => false,
+    }
+}
+
+const OWN_OFF: &str = "this kiosk plays only its own effects for visitors (AI for visitors is off)";
+
 /// Whether `frame` is a loop_control{resume}.
 fn is_resume(frame: &[u8]) -> bool {
     matches!(client_arm(frame), Some(CArm::LoopControl(m)) if m.action() == LOOP_RESUME)
@@ -627,6 +640,9 @@ pub unsafe extern "C" fn lm_kiosk_gate(
         if !c.enabled || !c.visitor_mesh || !play {
             return refuse("kiosk_locked", "this lamp does not take a kiosk visitor's play");
         }
+        if !c.visitor_ai && envelope_arm(frame).is_some_and(|a| visitor_own_effect(a, frame)) {
+            return refuse("kiosk_not_allowed", OWN_OFF);
+        }
         note_activity(now_ms);
         MESH_HELD = true;
         return 0;
@@ -673,6 +689,9 @@ pub unsafe extern "C" fn lm_kiosk_gate(
                 },
                 _ => None,
             };
+            if !c.visitor_ai && visitor_own_effect(arm, frame) {
+                return refuse("kiosk_not_allowed", OWN_OFF);
+            }
             if stored.is_some_and(|id| !c.allows(id.as_bytes())) {
                 return refuse("kiosk_not_allowed", "that effect is not one of this kiosk's effects");
             }
