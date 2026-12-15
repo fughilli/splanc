@@ -10,9 +10,13 @@ import hitl_client
 from hitl_client import _host_of, _pool
 
 
-def _hosts(monkeypatch, hosts, exclude=None):
+def _hosts(monkeypatch, hosts, exclude=None, test_exclude=None):
     monkeypatch.setenv("HITL_HOSTS", hosts)
     monkeypatch.delenv("HITL_SERVERS", raising=False)
+    if test_exclude is None:
+        monkeypatch.delenv("HITL_TEST_EXCLUDE_HOSTS", raising=False)
+    else:
+        monkeypatch.setenv("HITL_TEST_EXCLUDE_HOSTS", test_exclude)
     if exclude is None:
         monkeypatch.delenv("HITL_EXCLUDE_HOSTS", raising=False)
     else:
@@ -62,3 +66,34 @@ def test_unknown_excluded_host_is_harmless(monkeypatch):
     ]
     # sanity: the module exposes the knob wiring we rely on.
     assert hasattr(hitl_client, "_pool")
+
+
+# Per-test fence ($HITL_TEST_EXCLUDE_HOSTS, set in one target's BUILD env): it adds to
+# the lane-wide $HITL_EXCLUDE_HOSTS the workflow forwards, never replaces it.
+ALL5 = "hitl-rig-1 hitl-rig-2 hitl-rig-3 hitl-rig-4 hitl-rig-5"
+
+
+def test_test_fence_alone(monkeypatch):
+    assert _hosts(monkeypatch, ALL5, test_exclude="hitl-rig-4 hitl-rig-5") == [
+        "hitl-rig-1",
+        "hitl-rig-2",
+        "hitl-rig-3",
+    ]
+
+
+def test_test_fence_merges_with_lane_fence(monkeypatch):
+    # CI's netstack lane fences rig-3; video_latency fences rig-4/5 on top.
+    assert _hosts(monkeypatch, ALL5, "hitl-rig-3", "hitl-rig-4,hitl-rig-5") == [
+        "hitl-rig-1",
+        "hitl-rig-2",
+    ]
+
+
+def test_lane_fence_alone_keeps_rig_4_and_5(monkeypatch):
+    # Tests without the per-test fence still use rig-4/5.
+    assert _hosts(monkeypatch, ALL5, "hitl-rig-3") == [
+        "hitl-rig-1",
+        "hitl-rig-2",
+        "hitl-rig-4",
+        "hitl-rig-5",
+    ]

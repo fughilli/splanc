@@ -161,10 +161,22 @@ def _pool(extra: list[str] | None = None, exclude: list[str] | None = None) -> l
     # Pi 3 onboard AP drops the DUT's protected unicast; tracked as a firmware RX bug),
     # while the vendor-stack lane still uses it. Matched by hostname, so it applies
     # whether the pool came from $HITL_HOSTS or tailnet-tag discovery.
-    excl = set((os.environ.get("HITL_EXCLUDE_HOSTS") or "").replace(",", " ").split())
+    excl = _excluded_hosts()
     if excl:
         urls = [u for u in urls if _host_of(u) not in excl]
     return urls
+
+
+def _excluded_hosts() -> set[str]:
+    """Hostnames fenced out of this run's pool: the lane-wide $HITL_EXCLUDE_HOSTS (set by
+    the CI workflow, forwarded with --test_env) merged with $HITL_TEST_EXCLUDE_HOSTS, a
+    per-test fence a single target sets in its BUILD `env`. The two are separate
+    variables so neither overrides the other: the workflow's --test_env would replace a
+    BUILD `env` value for the same name, silently dropping one of the fences."""
+    excl: set[str] = set()
+    for name in ("HITL_EXCLUDE_HOSTS", "HITL_TEST_EXCLUDE_HOSTS"):
+        excl |= set((os.environ.get(name) or "").replace(",", " ").split())
+    return excl
 
 
 # How many times a queued reservation re-queues after the daemon forgets it (404),

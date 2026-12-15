@@ -8,6 +8,7 @@ import pytest
 _SELECTION_ENV = (
     "HITL_SKU",
     "HITL_EXCLUDE_HOSTS",
+    "HITL_TEST_EXCLUDE_HOSTS",
     "HITL_TAG",
     "HITL_HOSTS",
     "HITL_SERVERS",
