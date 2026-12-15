@@ -91,6 +91,58 @@
     "source": "catalog.json"
   },
   {
+    "host": "hitl-rig-4",
+    "board": "Radxa ROCK Pi 4A+",
+    "unit": "(auto-discovered)",
+    "dut": "c6-* (auto)",
+    "type": "esp32c6",
+    "kind": "usb",
+    "capabilities": "flash, jtag, improv, wss-app, led-strip, chip:esp32c6",
+    "identifier": "auto \u2014 USB-JTAG by-id",
+    "discovered": true,
+    "pin_only": false,
+    "source": "catalog.json"
+  },
+  {
+    "host": "hitl-rig-4",
+    "board": "Radxa ROCK Pi 4A+",
+    "unit": "(shared)",
+    "dut": "logic-analyzer",
+    "type": "logic-analyzer",
+    "kind": "logic-analyzer",
+    "capabilities": "logic-analyzer",
+    "identifier": "fx2lafw",
+    "discovered": false,
+    "pin_only": false,
+    "source": "catalog.json"
+  },
+  {
+    "host": "hitl-rig-5",
+    "board": "Radxa ROCK Pi 4A+",
+    "unit": "(auto-discovered)",
+    "dut": "c6-* (auto)",
+    "type": "esp32c6",
+    "kind": "usb",
+    "capabilities": "flash, jtag, improv, wss-app, led-strip, chip:esp32c6",
+    "identifier": "auto \u2014 USB-JTAG by-id",
+    "discovered": true,
+    "pin_only": false,
+    "source": "catalog.json"
+  },
+  {
+    "host": "hitl-rig-5",
+    "board": "Radxa ROCK Pi 4A+",
+    "unit": "(shared)",
+    "dut": "logic-analyzer",
+    "type": "logic-analyzer",
+    "kind": "logic-analyzer",
+    "capabilities": "logic-analyzer",
+    "identifier": "fx2lafw",
+    "discovered": false,
+    "pin_only": false,
+    "source": "catalog.json"
+  },
+  {
     "host": "amd-rig",
     "board": "x86_64 (SDR + phone bench)",
     "unit": "c6-sdr",

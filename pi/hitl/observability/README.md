@@ -40,7 +40,7 @@ capacity series and publishes it on the `hitl-capacity-data` release for the
 Every host pushes through the same Alloy pipeline once it has been seeded with the
 fleet-identical `grafana.env` (`bazel run //pi/hitl:seed_grafana -- <host>`):
 
-- **The Pi rigs** (`hitl-rig-1..3`): `alloy.nix` (NixOS systemd unit).
+- **The Pi rigs** (`hitl-rig-1..3`, and the ROCK Pi 4A+ `hitl-rig-4`/`hitl-rig-5`): `alloy.nix` (NixOS systemd unit).
 - **`amd-rig`** runs two reservation daemons, the SDR bench on `:8087` and the
   phone bench (the Android phone) on `:8088` (`nix/hitl-phone-daemon.nix`).
   `alloy.nix` takes an `extraScrapeJobs` argument; `flake.nix` passes the `:8088`
