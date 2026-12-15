@@ -540,6 +540,26 @@ jobs:
           # as a hitl-flaky issue from hitl-flakes.json ("File HITL flakes" below). A test listed in pi/hitl/ci/quarantine.toml runs and
           # reports but doesn't fail the job (unless its rig was down). See
           # pi/hitl/ci/README.md.
+          # Playwright's chrome-headless-shell links GTK/ATK system libraries. The
+          # runner ships them only as dependencies of the preinstalled browsers, and
+          # "Free runner disk space" purges those browsers, so autoremove takes the
+          # libraries too (libatk-1.0.so.0 missing -> BrowserType.launch:
+          # TargetClosedError on every attempt). Reinstall Playwright's own
+          # chromium dependency list (ubuntu26.04: playwright 1.61 nativeDeps).
+          # Used by the web lane and by the pool's browser test (mesh_app_e2e).
+          install_chromium_libs() {  # $1 = who needs them (for the warning)
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends \
+              libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
+              libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
+              libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
+              libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
+              || echo "::warning title=$1::could not install Chromium's libraries"
+          }
+          # The mesh suites (//pi/hitl/harness:mesh_*) gate here like every pool test;
+          # each holds 2-3 DUTs of ONE rig (mesh_gang.py: all or none, so concurrent
+          # mesh tests can't deadlock). mesh_app_e2e drives the real app in Chromium.
+          if echo "$all" | grep -q ':mesh_app_e2e$'; then install_chromium_libs mesh_app_e2e; fi
           echo "::group::HITL tests (GATING)"
           t="$RUNNER_TEMP"
           if [ -n "$all" ]; then
@@ -563,19 +583,7 @@ jobs:
           web="${{ steps.select.outputs.web_tests }}"
           if [ -n "$web" ]; then
             echo "::group::web-OTA journey (REPORT-ONLY)"
-            # Playwright's chrome-headless-shell links GTK/ATK system libraries. The
-            # runner ships them only as dependencies of the preinstalled browsers, and
-            # "Free runner disk space" purges those browsers, so autoremove takes the
-            # libraries too (libatk-1.0.so.0 missing -> BrowserType.launch:
-            # TargetClosedError on every attempt). Reinstall Playwright's own
-            # chromium dependency list (ubuntu26.04: playwright 1.61 nativeDeps).
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends \
-              libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
-              libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
-              libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
-              libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
-              || echo "::warning title=web-OTA journey::could not install Chromium's libraries"
+            install_chromium_libs "web-OTA journey"
             BEP="$t/hitl-bep-web.json" HITL_EXCLUDE_HOSTS="hitl-rig-3" run_hitl_set "$web" \
               || echo "::warning title=web-OTA journey failed (report-only)::$web"
             echo "::endgroup::"

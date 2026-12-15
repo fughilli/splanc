@@ -48,13 +48,13 @@ import sys
 import time
 from contextlib import ExitStack
 
-from hitl_client import Reservation
 from hitl_led_capture import capture
 from hitl_mesh_apply_at_skew import TimeDut, _hello
 from hitl_mesh_gateway import Gw, mesh_send
 from hitl_mesh_join_admin import Tool, _b64, _unb64, admin_msg
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
+from mesh_gang import acquire_gang
 from mesh_join_admin_core import member_status, membership
 from mesh_lone_gateway_core import (
     admin_refusal,
@@ -130,10 +130,19 @@ def run(args: argparse.Namespace) -> int:
     def wire(d: TimeDut, tag: str) -> list:
         """The analyzer's read of d's LED wire, saved under --out. A failed capture raises
         RuntimeError (hitl_led_capture raises SystemExit, which would skip the verdict)."""
-        try:
-            px = capture(d.res, d.res._unit, args.samples)[: args.leds]
-        except SystemExit as e:
-            raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
+        for attempt in (1, 2):
+            try:
+                px = capture(d.res, d.res._unit, args.samples)[: args.leds]
+                break
+            except SystemExit as e:
+                # The analyzer daemon reports sigrok exiting 0 with an EMPTY .sr (an fx2lafw
+                # USB acquisition abort on a busy rig bus) as "never fired" with no
+                # "after Ns"; a real no-trigger waits out its deadline and says "after".
+                # Only the abort is retried, once; the DUT is rendering throughout.
+                aborted = "never fired" in str(e) and " after " not in str(e)
+                if attempt == 2 or not aborted:
+                    raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
+                _log(f"wire {d.label} {tag}: analyzer acquisition aborted (empty capture); again")
         with open(os.path.join(args.out, f"wire-{d.label}-{tag}.json"), "w") as f:
             json.dump(px, f)
         _log(f"wire {d.label} {tag}: {len(px)} px, lit {lit(px)}, first {px[:2]}")
@@ -167,9 +176,8 @@ def run(args: argparse.Namespace) -> int:
         return m
 
     with ExitStack() as stack:
-        for i, unit in enumerate(args.units):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(acquire_gang(stack, args.units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""
