@@ -456,6 +456,8 @@ export class LedMapperClient {
   private meshFallbackSubs = new Set<(code: string) => void>();
   private meshOps_ = 0;
   private meshState_: MeshStateInfo | null = null;
+  /** The get_mesh read in flight, shared by concurrent getMesh() callers. */
+  private meshRead_: Promise<MeshStateInfo> | null = null;
   // Lamp power: power_state replies AND the device's unsolicited pushes.
   private powerSubs = new Set<(s: PowerState) => void>();
 
@@ -1555,11 +1557,24 @@ export class LedMapperClient {
   /** The mesh this fixture is in. Only for players advertising "mesh" (net/mesh.ts
    * deviceHasMesh); others reject with an error ("unsupported", or "bad_message" on firmware
    * older than the mesh arms). On a dev
-   * mesh this also opens the gateway session for this connection. */
-  async getMesh(timeoutMs = 5000): Promise<MeshStateInfo> {
-    const r = (await this.request({ type: "get_mesh" } as unknown as ClientMessage, "mesh", timeoutMs)) as unknown as MeshInfoMessage;
-    this.meshState_ = r.state ?? {};
-    return this.meshState_;
+   * mesh this also opens the gateway session for this connection.
+   *
+   * Concurrent callers share the read in flight: request() is single-flight per reply
+   * type, so a second get_mesh (the connect-time unlock and the device sheet's Mesh
+   * section both read on a new connection) would otherwise reject with "request already
+   * pending for mesh" instead of getting the same answer. */
+  getMesh(timeoutMs = 5000): Promise<MeshStateInfo> {
+    if (this.meshRead_) return this.meshRead_;
+    const read = this.request({ type: "get_mesh" } as unknown as ClientMessage, "mesh", timeoutMs)
+      .then((r) => {
+        this.meshState_ = (r as unknown as MeshInfoMessage).state ?? {};
+        return this.meshState_;
+      })
+      .finally(() => {
+        if (this.meshRead_ === read) this.meshRead_ = null;
+      });
+    this.meshRead_ = read;
+    return read;
   }
 
   /** The mesh with its topology (the mesh map): every member's room pose, hops and radio

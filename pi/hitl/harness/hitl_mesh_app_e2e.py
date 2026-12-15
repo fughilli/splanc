@@ -152,6 +152,37 @@ async def _set_pose(ws_url: str, pose: dict | None) -> None:
         await _rpc(sock, msg, "welcome")
 
 
+# What the page held when the Mesh section never showed: every sheet and its sections, every
+# Mesh section (hidden flag, text, box), the device rows and the route. Logged only on a
+# failed wait, so a pass pays nothing.
+_DOM_DIAG_JS = """() => ({
+  sheets: [...document.querySelectorAll('.k-sheet')].map((e) => ({
+    title: (e.querySelector('.k-sheet-head')?.textContent || '').trim().slice(0, 40),
+    open: e.isConnected, display: getComputedStyle(e).display, vis: getComputedStyle(e).visibility,
+    rect: (() => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })(),
+    sections: [...e.querySelectorAll('.device-detail > *')]
+      .map((c) => c.className + (c.hidden ? '[hidden]' : '')).slice(0, 40),
+  })),
+  mesh: [...document.querySelectorAll('.mesh-section')].map((e) => ({
+    hidden: e.hidden, text: (e.textContent || '').slice(0, 80),
+    rect: (() => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); })(),
+  })),
+  rows: [...document.querySelectorAll('.device-row')].map((r) => ({
+    text: (r.textContent || '').trim().slice(0, 60),
+    dot: r.querySelector('.device-dot')?.getAttribute('data-state'),
+  })),
+  hash: location.hash,
+})"""
+
+
+def _throttle(ctx, page) -> None:
+    """MESH_APP_CPU_THROTTLE=N: run the page's JS N times slower (Chromium's CDP CPU
+    throttling), as on a loaded CI runner. Diagnostic knob; off by default."""
+    rate = float(os.environ.get("MESH_APP_CPU_THROTTLE", "0") or 0)
+    if rate > 1:
+        ctx.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": rate})
+
+
 class App:
     """The app in one Chromium page: taps, waits and screenshots (both widths)."""
 
@@ -272,7 +303,15 @@ class App:
         row = ".device-row:has(.device-dot[data-state='connected'])"
         self.wait(row, 20_000)
         self.click(f"{row} button[title='Options'], {row} button[aria-label='Options']")
-        self.wait(".mesh-section:not([hidden])", 20_000)
+        try:
+            self.wait(".mesh-section:not([hidden])", 20_000)
+        except Exception:
+            # What the page had instead: every Mesh section and sheet (it is what a failure is debugged from).
+            _log(
+                "open_device_sheet: no visible Mesh section; DOM: "
+                + json.dumps(self.page.evaluate(_DOM_DIAG_JS))
+            )
+            raise
         self.page.locator(".mesh-section").first.scroll_into_view_if_needed(timeout=3000)
         self.page.wait_for_timeout(800)
 
@@ -447,8 +486,9 @@ def run(args: argparse.Namespace) -> int:
             if d.label in fwd:
                 fwd.pop(d.label).close()
             es = ExitStack()
-            # Keep the app's saved address across a re-lease: same local port when free.
-            port = es.enter_context(d.res.forward(d.ip, 443))
+            # Keep the app's saved address across a re-lease: same local port when free
+            # (the app keeps dialling wss://dut-<x>.localhost:<port>).
+            port = es.enter_context(d.res.forward(d.ip, 443, ports.get(d.label)))
             fwd[d.label] = es
             stack.callback(es.close)
             ports[d.label] = port
@@ -535,6 +575,7 @@ def run(args: argparse.Namespace) -> int:
             " window.__meshResGet = (window.__meshResGet || 0) + 1; return v; }; })();"
         )
         page = ctx.new_page()
+        _throttle(ctx, page)
         app = App(page, shots, args.out, lg)
         ui.append(app)
 
@@ -1001,6 +1042,7 @@ def run(args: argparse.Namespace) -> int:
                 )
                 ctx2.add_init_script(lg.seed_js(seed, "light"))
                 page2 = ctx2.new_page()
+                _throttle(ctx2, page2)
                 app2 = App(page2, shots, args.out, lg, "browser-console-phone2.log")
                 app2.n = app.n
                 app2.layout = app.layout  # one layout report for both phones
@@ -1059,10 +1101,15 @@ def run(args: argparse.Namespace) -> int:
                     _log(f"{d.label}: MESH LEAVE failed {e!r}")
 
         record["layout"] = app.layout
-        with open(os.path.join(args.out, "app-frames.tsv"), "w") as f:
-            t0 = app.frames[0][0] if app.frames else 0.0
-            for ft, u, k, n, h in app.frames:
-                f.write(f"{ft - t0:.3f}\t{u}\t{k}\t{n}\t{h}\n")
+        # Phone 1's frames, and phone 2's (the import step's second browser) when it ran.
+        phones = [("app-frames.tsv", app)] + (
+            [("app-frames-phone2.tsv", ui[0])] if ui and ui[0] is not app else []
+        )
+        for name, who in phones:
+            with open(os.path.join(args.out, name), "w") as f:
+                t0 = who.frames[0][0] if who.frames else 0.0
+                for ft, u, k, n, h in who.frames:
+                    f.write(f"{ft - t0:.3f}\t{u}\t{k}\t{n}\t{h}\n")
         record["late_summary"] = late_summary(record["late"])
         ok, why = verdict(record, strict_late=args.strict_late)
         if record.get("layout"):

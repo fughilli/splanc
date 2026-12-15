@@ -1209,3 +1209,30 @@ test("a waitForWelcome that times out rejects with RequestTimeoutError", async (
   scheduled[scheduled.length - 1]!();
   await assert.rejects(p, (e: unknown) => e instanceof RequestTimeoutError);
 });
+
+test("concurrent getMesh calls share one get_mesh instead of rejecting the second", async () => {
+  // A new connection reads the mesh twice at once (the connect-time unlock and the device
+  // sheet's Mesh section). request() is single-flight per reply type, so the second read
+  // used to reject with "request already pending for mesh", and the section hid itself.
+  const { client, sockets } = makeClient();
+  void client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+
+  const a = client.getMesh();
+  const b = client.getMesh();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(s.allSent().filter((m) => m.type === "get_mesh").length, 1, "one read on the wire");
+  s.receive({ type: "mesh", state: { on: true, meshId: 7, node: 3 } });
+  const [sa, sb] = await Promise.all([a, b]);
+  assert.equal(sa.meshId, 7);
+  assert.equal(sb, sa, "both callers get the same answer");
+
+  // Settled: the next call reads the fixture again.
+  const c = client.getMesh();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.equal(s.allSent().filter((m) => m.type === "get_mesh").length, 2, "a later call reads again");
+  s.receive({ type: "mesh", state: { on: false } });
+  assert.equal((await c).on, false);
+});

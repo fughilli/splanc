@@ -1579,7 +1579,7 @@ class Reservation:
         )
 
     @contextmanager
-    def forward(self, remote_host: str, remote_port: int):
+    def forward(self, remote_host: str, remote_port: int, local_port: int | None = None):
         """Local-forward a fresh localhost port to remote_host:remote_port via the rig.
 
         The tunnel's far end is dialed FROM the reservation's container (the -L
@@ -1589,9 +1589,14 @@ class Reservation:
         Preflight: assert the target is reachable from the rig first (all forwards
         in this harness target a just-provisioned DUT), turning a stray-board
         association into a clear error rather than a downstream socket timeout.
+
+        `local_port`: reuse that port when it is free (a re-lease after a DUT reboot:
+        a browser keeps the saved wss://…:<port> address); otherwise a fresh one.
         """
         self.assert_reachable(remote_host, ports=(remote_port, 80, 81, 443))
-        local_port = _free_local_port()
+        local_port = (
+            local_port if local_port and _local_port_free(local_port) else _free_local_port()
+        )
         # ExitOnForwardFailure so ssh dies (rather than sitting with no tunnel) if the
         # local bind fails — otherwise the caller would burn its retry budget dialing a
         # port nothing listens on.
@@ -1714,6 +1719,15 @@ def _ap_holder_script(lock_dir: str, hb_timeout: float) -> str:
         "    if not r or not sys.stdin.readline():\n"
         "        break\n"  # heartbeat gap (caller gone) or EOF (clean release)
     )
+
+
+def _local_port_free(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+        return True
 
 
 def _free_local_port() -> int:
