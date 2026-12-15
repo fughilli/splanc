@@ -135,7 +135,7 @@
     <div class="layout">
       <nav class="toc">
 <div class="nav-group"><div class="nav-head">Getting started</div><a href="#welcome">Welcome to Splanc</a></div>
-<div class="nav-group"><div class="nav-head">Maps</div><a href="#maps-library">The maps library</a><a href="#calibrate-imu">Calibrating a fixture's motion sensor</a><a href="#capture">Mapping a fixture with the camera</a><a href="#map-workspace">The mapping workspace</a></div>
+<div class="nav-group"><div class="nav-head">Maps</div><a href="#maps-library">The maps library</a><a href="#calibrate-imu">Calibrating a fixture's motion sensor</a><a href="#capture">Mapping a fixture with the camera</a><a href="#map-workspace">The mapping workspace</a><a href="#led-groups">LED groups</a></div>
 <div class="nav-group"><div class="nav-head">Effects</div><a href="#effects-library">The effects library</a><a href="#effect-editor">The effect editor</a><a href="#show-mode">Show Mode &amp; the mixing deck</a></div>
 <div class="nav-group"><div class="nav-head">Devices</div><a href="#connect-device">Connecting a device</a><a href="#device-management">Managing devices</a><a href="#mesh">Meshing fixtures</a><a href="#flashing">Flashing firmware</a><a href="#color-correction">Color correction</a><a href="#performance">Performance &amp; calibration</a></div>
 <div class="nav-group"><div class="nav-head">Settings &amp; help</div><a href="#midi">MIDI controllers</a><a href="#appearance">Appearance &amp; behavior</a><a href="#debug-bundles">Debug mode &amp; capture bundles</a><a href="#help">Help, tutorial &amp; about</a></div>
@@ -235,7 +235,7 @@
 <h4>Exporting a map to other software</h4>
 <p><strong>Export</strong> opens a sheet with two formats. Both have one entry per LED in output order, so entry N is the LED at output index N. The file is named after the map plus today's date. On iPhone and iPad it opens the share sheet; choose <strong>Save to Files</strong>.</p>
 <ul>
-<li><strong>CSV (TouchDesigner, spreadsheets)</strong> — columns <code>index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength</code>. Positions are in <strong>metres</strong>. In TouchDesigner, point a Table DAT's File at the CSV and wire it into a DAT to SOP's Points DAT. You get one point per LED, numbered by <code>index</code>, and the other columns become point attributes.</li>
+<li><strong>CSV (TouchDesigner, spreadsheets)</strong> — columns <code>index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength,groups</code>. Positions are in <strong>metres</strong>. <code>groups</code> lists the LED's most specific LED groups, separated by <code>;</code> (empty when it is in none). In TouchDesigner, point a Table DAT's File at the CSV and wire it into a DAT to SOP's Points DAT. You get one point per LED, numbered by <code>index</code>, and the other columns become point attributes.</li>
 <li><strong>Chromatik fixture (.lxf)</strong> — copy it into the Fixtures folder under your Chromatik home directory and add it from the Fixture Chooser. Its points follow output order (one component per channel). A <strong>Scale</strong> parameter sets units per metre: the default 100 means centimetres; set 1 for metres or 39.37 for inches.</li>
 <li><strong>Unmapped LEDs</strong> still get an entry so the indices line up. They have <code>mapped = 0</code>, and their position is interpolated between their mapped neighbours (clamped at the ends), the same place the device renders them.</li>
 <li><strong>Channels</strong> — maps don't store a channel layout. If a connected device's per-channel LED counts add up to this map's LED count, the export uses them. Otherwise every LED is on channel 0.</li>
@@ -243,6 +243,33 @@
 <li><strong>Axes</strong> — Splanc maps are +Y up, right-handed, which matches TouchDesigner and Chromatik, so nothing needs converting. For Z-up tools such as Blender, pick <strong>Z up</strong> before exporting the CSV.</li>
 </ul>
 <p>The 3D view honors the render knobs in Settings ▸ Appearance (LED size, glow, background, ground grid, and axes triad).</p>
+</div>
+</article>
+<article class="topic" id="led-groups">
+<div class="topic-figure"><svg viewBox="0 0 340 600" role="img" aria-label="LED groups screen" class="figure-svg" xmlns="http://www.w3.org/2000/svg"><rect x="8" y="8" width="324" height="584" rx="28" fill="var(--fig-bg)" stroke="var(--fig-border)" stroke-width="2" /><text x="28" y="52" font-size="17" font-weight="700" fill="var(--fig-text)">Splanc</text><rect x="232" y="36" width="80" height="22" rx="11" fill="var(--fig-panel)" /><text x="272" y="51" text-anchor="middle" font-size="11" fill="var(--fig-dim)">Device</text><line x1="20" y1="72" x2="320" y2="72" stroke="var(--fig-border)" /><text x="28" y="112" font-size="16" font-weight="700" fill="var(--fig-accent)">LED groups</text><text x="28" y="140" font-size="12" fill="var(--fig-dim)">Name parts of a fixture (tips, faces,</text><text x="28" y="160" font-size="12" fill="var(--fig-dim)">rings) so effects can light them on their</text><text x="28" y="180" font-size="12" fill="var(--fig-dim)">own.</text><line x1="20" y1="520" x2="320" y2="520" stroke="var(--fig-border)" /><circle cx="70.0" cy="545" r="5" fill="var(--fig-accent)" /><text x="70.0" y="565" text-anchor="middle" font-size="11" fill="var(--fig-accent)">Maps</text><circle cx="170.0" cy="545" r="5" fill="var(--fig-dim)" /><text x="170.0" y="565" text-anchor="middle" font-size="11" fill="var(--fig-dim)">Effects</text><circle cx="270.0" cy="545" r="5" fill="var(--fig-dim)" /><text x="270.0" y="565" text-anchor="middle" font-size="11" fill="var(--fig-dim)">Device</text></svg></div>
+<div class="topic-body">
+<h3>LED groups</h3>
+<p class="summary">Name parts of a fixture (tips, faces, rings) so effects can light them on their own.</p>
+<p>A group is a named set of LEDs on one map, such as <code>tips</code> or <code>core.face1</code>. Groups nest: <code>tips.tip3</code> is inside <code>tips</code>, and a parent includes every LED of its subgroups. Effects ask about them with <code>in_group(&quot;tips&quot;)</code>, <code>group_index(&quot;tips&quot;)</code>, <code>group_count(&quot;tips&quot;)</code> and <code>group_t(&quot;tips.tip3&quot;)</code>.</p>
+<p>Open a map and tap <strong>Groups</strong>. While the panel is open, the 3D view colours each LED by its deepest group; LEDs in no group are grey.</p>
+<h4>Making a group</h4>
+<ul>
+<li><strong>New group</strong> opens selection mode: the 3D view fills the screen. Pick LEDs with <strong>Tap</strong>, <strong>Lasso</strong>, <strong>Box</strong>, <strong>Segment</strong> (a whole topology segment) or <strong>Range</strong> (LED numbers in wiring order). Choose <strong>Add</strong> or <strong>Remove</strong>, and use <strong>Invert</strong> or <strong>Clear</strong> as needed. Two fingers (or the right mouse button) turn the view.</li>
+<li><strong>Nearest side only</strong> (on by default) keeps a lasso or box to the LEDs facing you, so selecting one face of a shell doesn't take the face behind it.</li>
+<li><strong>Next</strong> asks for the name, where it goes (top level or inside another group) and a colour. Names become lowercase with underscores: &quot;Tip 3&quot; is saved as <code>tip_3</code>.</li>
+<li>On a computer: T tap, L lasso, B box, I invert, Esc cancel, Enter next.</li>
+</ul>
+<h4>Changing groups</h4>
+<ul>
+<li>Tap a group to light just its LEDs. Tap its colour dot to recolour it.</li>
+<li><strong>⋯</strong> has Edit LEDs, Rename, Add child, Move under…, Colour and Delete. Renaming or moving a group takes its subgroups with it.</li>
+<li>A group's row shows how many separate runs of LEDs it has. Fewer, longer runs keep effects small on the device.</li>
+<li><strong>Save</strong> keeps the groups with the map on this phone. <strong>Send to device</strong> stores them on the fixture; an effect that uses groups switches to the new ones right away, without restarting.</li>
+<li>If the fixture holds different groups for this map, the panel asks which to keep: <strong>Use device's</strong> or <strong>Send mine</strong>.</li>
+</ul>
+<h4>Re-mapping</h4>
+<p>A new capture replaces the fixture's map, and the fixture drops its groups. When the new map has the same number of LEDs, the app sends the groups again by itself. Otherwise it keeps them on the new map and asks you to check them in the Groups editor.</p>
+<p>An effect that uses a group a fixture doesn't have still runs there: the group is treated as empty, and the app warns which fixtures lack it.</p>
 </div>
 </article>
 </section>
