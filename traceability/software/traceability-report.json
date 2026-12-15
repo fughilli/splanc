@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4230,
+    "test_cases": 4249,
     "gaps": 41
   },
   "levels": [
@@ -3649,6 +3649,12 @@
       "description": "The device firmware and associated protocols shall manage memory carefully enough to support intended networking, control, and effect workloads on target hardware.",
       "evidence": [
         {
+          "name": "memory_workloads_test::a_group_effect_at_the_cap_links_lanes_out_of_the_fx_arena",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:memory_workloads_test"
+        },
+        {
           "name": "memory_workloads_test::a_map_at_the_full_led_cap_uploads_in_small_windows_and_decodes_off_flash",
           "status": "passed",
           "level": "simulation",
@@ -3727,6 +3733,15 @@
           "path": "firmware/player_app/tests/memory_workloads.rs",
           "line": 271,
           "symbol": "fn an_effect_with_per_led_state_renders_every_led_at_the_cap"
+        },
+        {
+          "ids": [
+            "PR-21"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/tests/memory_workloads.rs",
+          "line": 298,
+          "symbol": "fn a_group_effect_at_the_cap_links_lanes_out_of_the_fx_arena"
         }
       ]
     },
