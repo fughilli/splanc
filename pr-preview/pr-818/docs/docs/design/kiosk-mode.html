@@ -546,7 +546,10 @@ one frame.</p></li>
 </ul>
 </li>
 <li><p><strong>AI authoring (D-718)</strong> is the app’s: <code class="docutils literal notranslate"><span class="pre">visitor_ai</span></code> (default on) is stored and
-reported for it; the firmware has no part in it.</p></li>
+reported for it. With it off the lamp also refuses a visitor’s OWN effect (D-751):
+a <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code>, a sharded effect upload, or a <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> of one, direct or relayed
+to a member, answers <code class="docutils literal notranslate"><span class="pre">kiosk_not_allowed</span></code>; the kiosk’s list still plays. Owner sessions
+are not affected.</p></li>
 </ul>
 </section>
 <section id="owner">
