@@ -1499,6 +1499,7 @@ cc_library(
         "serial_log.h",
         "session_takeover.h",
         "sta_mac.h",
+        "tls_bio_rx.h",
         "tls_region.cpp",
         "wifi_creds.h",
         "wifi_scan.h",
@@ -2381,6 +2382,22 @@ cc_test(
     srcs = ["psk_reject_test.cc"],
     deps = [
         ":psk_reject",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+# The TLS receive BIO's read policy: never hand mbedtls a partial record header (the
+# ESP-IDF dynamic-buffer port loses it). Header-only; netstack_transport includes it.
+cc_library(
+    name = "tls_bio_rx",
+    hdrs = ["tls_bio_rx.h"],
+)
+
+cc_test(
+    name = "tls_bio_rx_test",
+    srcs = ["tls_bio_rx_test.cc"],
+    deps = [
+        ":tls_bio_rx",
         "@rules_requirements//cc:case",
     ],
 )

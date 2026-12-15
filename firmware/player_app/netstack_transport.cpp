@@ -35,6 +35,7 @@
 #include "device_cert.h"        // this device's own TLS key + cert (first-boot generated)
 #include "dhcp_reply.h"
 #include "icmp_echo.h"
+#include "tls_bio_rx.h"      // TLS BIO: never split a record header (dynamic-buffer port bug)
 #include "wifi_creds.h"     // persisted WiFi credentials: restore / persist decisions
 #include "wifi_scan.h"      // in-place background rescan (never a reboot)
 #include "esp_system.h"     // esp_get_free_heap_size
@@ -123,6 +124,7 @@ uint32_t ns_tcp_tick(uint32_t now_ms, uint8_t *out, uint32_t cap); // stack RTO:
 uint32_t ns_tcp_tx_pending(void);  // send side holds queued/unacked data (RTO + window live)
 uint32_t ns_tcp_window_ack(uint8_t *out, uint32_t cap); // window-update ACK after draining rx
 uint32_t ns_tcp_recv(uint8_t *out, uint32_t cap);
+uint32_t ns_tcp_rx_avail(void);  // received in-order bytes not yet read (ns_tcp_recv)
 void ns_tcp_listen(const uint8_t *src, uint16_t sport, uint32_t iss); // passive open (server)
 uint32_t ns_tcp_abort(uint8_t *out, uint32_t cap); // RST|ACK to the current peer (0 = none)
 uint32_t ns_tcp_seq_diag(uint32_t *out);           // bytes (acked, snd_nxt, high-water)
@@ -1770,10 +1772,20 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len) {
   if (s->bio_tx++ < 24) Serial.printf("  bio_send len=%u took=%u\n", (unsigned)len, (unsigned)acc);
   return (int)acc;
 }
+// Reads of a record header's size are all-or-nothing (tls_bio_rx.h): the ESP-IDF dynamic
+// buffer port keeps a partly read header in a stack local and loses it, so a header split
+// across two reads (in-order data stalled mid-header on a lossy link) corrupted the stream.
+static uint32_t g_bio_hdr_hold = 0;  // reads held back that way (the [net] line's hdr_hold)
 static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
   Session *s = static_cast<Session *>(ctx);
   ns_tcp_select((uint32_t)sess_index(s));
-  uint32_t n = ns_tcp_recv(buf, (uint32_t)len);
+  const uint32_t avail = ns_tcp_rx_avail();
+  const size_t take = tls_bio_rx_take(len, avail);
+  if (take == 0) {
+    if (avail > 0) g_bio_hdr_hold++;  // a partial record header waits for its tail
+    return MBEDTLS_ERR_SSL_WANT_READ;
+  }
+  uint32_t n = ns_tcp_recv(buf, (uint32_t)take);
   if (n == 0) return MBEDTLS_ERR_SSL_WANT_READ;
   if (s->bio_rx++ < 24) Serial.printf("  bio_recv want=%u got=%u\n", (unsigned)len, n);
   return (int)n;
@@ -2298,14 +2310,14 @@ int netstack_net_stats(char *buf, size_t cap) {
   const uint32_t shed = ns_mac_rx_shed_count(side);
   return snprintf(buf, cap,
                   "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u ring_hwm=%u ring_full=%u "
-                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u",
+                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
                   (unsigned)t[5], (unsigned)t[6], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
                   (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max,
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
                   (unsigned)(g_rc.prob(g_rc.last_best()) / 100), (unsigned)shed, (unsigned)side[0], (unsigned)side[1], (unsigned)hk[0], (unsigned)hk[1],
-                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4]);
+                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold);
 }
 
 // Bring up the heapless WiFi transport. Call from the app's setup() AFTER the shared player
