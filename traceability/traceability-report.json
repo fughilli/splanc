@@ -18,8 +18,8 @@
     "risks_mitigated": 6,
     "mitigations": 12,
     "mitigations_verified": 6,
-    "test_cases": 4306,
-    "gaps": 36
+    "test_cases": 4307,
+    "gaps": 37
   },
   "levels": [
     {
@@ -7793,6 +7793,12 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:mesh_app_e2e",
       "message": "//pi/hitl/harness:mesh_app_e2e pi/hitl/harness/mesh_app_e2e error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/phone:ios_journeys",
+      "message": "//pi/hitl/phone:ios_journeys pi/hitl/phone/ios_journeys error and traces to no requirement",
       "route": "autonomous"
     },
     {
