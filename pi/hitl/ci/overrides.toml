@@ -103,3 +103,5 @@ paths = [
   "web/src/net/capacitorImprov.ts",
 ]
 lanes = ["ios"]
+
+# DIAG (draft PR, not for merge): touching this map forces the full HITL suite, as on main.
