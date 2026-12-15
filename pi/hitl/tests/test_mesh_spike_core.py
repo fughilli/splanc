@@ -66,6 +66,8 @@ def test_ghost_retry_proof():
 def test_timestamp_and_verdict():
     rx = RxStat.from_kv(parse_line(RX)[1])
     assert timestamp_found(rx)
+    busy = RxStat.from_kv(parse_line(RX.replace("ia_err_avg=35", "ia_err_avg=3776"))[1])
+    assert timestamp_found(busy)  # a shared channel's CSMA backoff (rig-2 under CI load)
     bad = RxStat.from_kv(parse_line(RX.replace("ia_err_avg=35", "ia_err_avg=90000"))[1])
     assert not timestamp_found(bad)
     good = Scenario("idle.bcast_1M.a_to_b", 30, None, rx)  # 30 of 30 accepted

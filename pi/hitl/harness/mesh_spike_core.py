@@ -257,12 +257,16 @@ def retries_proven(ghost: Scenario) -> bool:
 
 
 def timestamp_found(
-    rx: RxStat | None, max_ia_err_us: int = 2000, max_lag_spread_us: int = 50_000
+    rx: RxStat | None, max_ia_err_us: int = 5000, max_lag_spread_us: int = 50_000
 ) -> bool:
     """The RX-vector timestamp is a µs clock stamped at reception: consecutive probes' Δts
     at the receiver match the sender's Δt (its software stamp before TX) within MAC
     contention jitter, and it sits a constant offset behind the receiver's esp_timer (the
-    reap lag only spreads by how long a frame waited in the ring)."""
+    reap lag only spreads by how long a frame waited in the ring).
+
+    The sender stamps before channel access, so the error is CSMA backoff: ~35 µs on a
+    quiet channel, 2.7-3.8 ms average on a rig whose AP and other meshes share it (CI).
+    A stamp that isn't the radio's is off by tens of ms; 5 ms keeps the two apart."""
     return bool(
         rx
         and rx.ia_n >= 10

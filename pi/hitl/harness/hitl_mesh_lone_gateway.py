@@ -130,10 +130,19 @@ def run(args: argparse.Namespace) -> int:
     def wire(d: TimeDut, tag: str) -> list:
         """The analyzer's read of d's LED wire, saved under --out. A failed capture raises
         RuntimeError (hitl_led_capture raises SystemExit, which would skip the verdict)."""
-        try:
-            px = capture(d.res, d.res._unit, args.samples)[: args.leds]
-        except SystemExit as e:
-            raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
+        for attempt in (1, 2):
+            try:
+                px = capture(d.res, d.res._unit, args.samples)[: args.leds]
+                break
+            except SystemExit as e:
+                # The analyzer daemon reports sigrok exiting 0 with an EMPTY .sr (an fx2lafw
+                # USB acquisition abort on a busy rig bus) as "never fired" with no
+                # "after Ns"; a real no-trigger waits out its deadline and says "after".
+                # Only the abort is retried, once; the DUT is rendering throughout.
+                aborted = "never fired" in str(e) and " after " not in str(e)
+                if attempt == 2 or not aborted:
+                    raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
+                _log(f"wire {d.label} {tag}: analyzer acquisition aborted (empty capture); again")
         with open(os.path.join(args.out, f"wire-{d.label}-{tag}.json"), "w") as f:
             json.dump(px, f)
         _log(f"wire {d.label} {tag}: {len(px)} px, lit {lit(px)}, first {px[:2]}")
