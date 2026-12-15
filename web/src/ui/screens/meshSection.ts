@@ -609,7 +609,11 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
 
   const tick = (): void => {
     if (!el.isConnected) return; // the sheet re-rendered or closed
-    if (!busy) void refresh().catch(() => (lastKey === "" ? hide() : undefined));
+    if (!busy)
+      void refresh().catch((e: unknown) => {
+        console.warn(`[mesh] the Mesh section could not read the mesh: ${(e as Error)?.message ?? e}`);
+        if (lastKey === "") hide();
+      });
     setTimeout(tick, POLL_MS);
   };
   // A new per-member result: show it without waiting for the poll.
@@ -617,12 +621,14 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     if (!el.isConnected && lastKey !== "") return unsub();
     if (c === client && !busy) void refresh().catch(() => undefined);
   });
-  try {
-    void refresh()
-      .then(() => setTimeout(tick, POLL_MS))
-      .catch(hide);
-  } catch {
-    hide();
-  }
+  // The first read: shown as soon as it succeeds. A failed one (a get_mesh already in
+  // flight on this connection, a slow fixture) leaves the section hidden until the next
+  // poll reads the mesh: never hidden for the sheet's whole life.
+  void refresh()
+    .catch((e: unknown) => {
+      console.warn(`[mesh] the Mesh section could not read the mesh: ${(e as Error)?.message ?? e}`);
+      hide();
+    })
+    .finally(() => setTimeout(tick, POLL_MS));
   return el;
 }
