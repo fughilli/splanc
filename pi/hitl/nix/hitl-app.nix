@@ -107,11 +107,17 @@ let
   # WiFi APs don't channel-hop (that's BLE/FHSS) and hostapd ACS only picks once at
   # boot (two rigs can collide), so pin distinct channels statically: rig-1→1,
   # rig-2→11 (max separation), everything else (rig-3 Pi 3, one-off boxes)→6.
+  # rig-5 moved off 6 (2026-12-15): rig-4 and rig-5 sit side by side, and on a shared
+  # channel 6 (also overlapping a loud neighbour network on 7) their links ran at
+  # 23–34% retries, which failed video_latency_netstack. A scan from rig-5 heard
+  # rig-1 at -57 dBm on 1 vs rig-2 at -47 dBm on 11, and 3/9 sit inside the ch7
+  # neighbour, so rig-5 shares 1 with the farther rig-1.
   # amd-rig's provisioning AP is already pinned to ch1 in hitl-amd-ap.nix; it
   # doesn't run the netstack suite, so its overlap with rig-1 is benign.
   apChannel =
     if config.networking.hostName == "hitl-rig-1" then 1
     else if config.networking.hostName == "hitl-rig-2" then 11
+    else if config.networking.hostName == "hitl-rig-5" then 1
     else 6;
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so
   # a box is addressed identically everywhere (hostname = tailscale name = SSID).
