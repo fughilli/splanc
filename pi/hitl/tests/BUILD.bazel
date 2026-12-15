@@ -62,6 +62,7 @@ py_test(
         "test_jit_soak.py",
         "test_kiosk_core.py",
         "test_lan_relay.py",
+        "test_led_groups_core.py",
         "test_led_pattern.py",
         "test_live_latency.py",
         "test_loaded_tls.py",

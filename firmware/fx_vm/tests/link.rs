@@ -495,3 +495,134 @@ vec3 shade(Led led) {{
         assert_eq!(a, render(&fxb, n, Some(&live), false), "case {case}: live, no memo");
     }
 }
+
+// --- run-length bake == per-LED evaluation --------------------------------------
+
+/// A random module function over the id: a tree of id/constant compares (every kind,
+/// both operand orders, some on a derived value) with constant, linear and table leaves.
+fn rand_func(rng: &mut Lcg, depth: u32, n: u32, consts: &mut Vec<i32>, data: &mut Vec<u8>) -> Vec<u8> {
+    let k = |v: i32, consts: &mut Vec<i32>| -> [u8; 3] {
+        consts.push(v);
+        let i = (consts.len() - 1) as u16;
+        [0x00, i as u8, (i >> 8) as u8]
+    };
+    let local = [0x04u8, 0, 1];
+    if depth == 0 || rng.below(4) == 0 {
+        let mut c = Vec::new();
+        match rng.below(4) {
+            0 => {
+                c.extend(k(rng.below(5) as i32 - 2, consts));
+            }
+            1 => {
+                // ((id + a) * b) / d
+                c.extend(local);
+                c.extend(k(rng.below(64) as i32 - 32, consts));
+                c.push(0x23);
+                c.extend(k(1 + rng.below(70000) as i32, consts));
+                c.push(0x25);
+                c.extend(k(rng.below(9) as i32, consts));
+                c.push(0x26);
+            }
+            2 => {
+                // table[id - lo]
+                let count = 1 + rng.below(200) as u16;
+                let enc = rng.below(4) as u8;
+                let off = data.len() as u16;
+                let bytes = match enc {
+                    0 => (count as usize).div_ceil(8),
+                    1 => count as usize,
+                    _ => 2 * count as usize,
+                };
+                data.extend((0..bytes).map(|_| rng.next() as u8));
+                c.extend(local);
+                c.extend(k(rng.below(n) as i32, consts));
+                c.push(0x24);
+                c.extend([0xF0, off as u8, (off >> 8) as u8, count as u8, (count >> 8) as u8, enc]);
+            }
+            _ => {
+                c.extend(local);
+            }
+        }
+        c.extend([0x21, 1]);
+        return c;
+    }
+    let left = rand_func(rng, depth - 1, n, consts, data);
+    let right = rand_func(rng, depth - 1, n, consts, data);
+    let kind = rng.below(6) as u8;
+    let pivot = rng.below(n + 2) as i32 - 1;
+    let mut c = Vec::new();
+    match rng.below(6) {
+        0 => {
+            c.extend(k(pivot, consts));
+            c.extend(local);
+        }
+        1 => {
+            c.extend(local);
+            c.extend(k(1, consts));
+            c.push(0x23);
+            c.extend(k(pivot, consts));
+        }
+        _ => {
+            c.extend(local);
+            c.extend(k(pivot, consts));
+        }
+    }
+    let rel = left.len() as u16;
+    c.extend([0x68, kind, rel as u8, (rel >> 8) as u8]);
+    c.extend(left);
+    c.extend(right);
+    c
+}
+
+#[test]
+fn run_length_bake_matches_per_led_eval() {
+    // Lanes come from a run-length bake (one traced evaluation per run): every LED of
+    // every lane must equal the module run LED by LED (the LIVE region), for compiled
+    // modules (above) and for random trees over every compare kind and leaf shape.
+    let (fxb, imps) = core(
+        "vec3 shade(Led led) {
+  float a = float(group_index(\"a\"));
+  if (in_group(\"b\")) { return vec3(group_t(\"a\"), a, 0.0); }
+  return vec3(a, group_t(\"b\"), float(group_index(\"b\")));
+}",
+    );
+    let prog = Program::parse(&fxb).unwrap();
+    let ns = prog.n_imports();
+    let mut rng = Lcg(0xba4e_0001);
+    let mut checked = 0;
+    for case in 0..400 {
+        let n = 1 + rng.below(1500);
+        let mut consts = Vec::new();
+        let mut data = Vec::new();
+        let mut code = Vec::new();
+        let mut slots = Vec::new();
+        for _ in 0..ns {
+            let depth = rng.below(7);
+            let f = rand_func(&mut rng, depth, n, &mut consts, &mut data);
+            let bits = [8u8, 16, 32, 1][rng.below(4) as usize];
+            slots.push((code.len() as u16, bits));
+            code.extend(f);
+        }
+        let mut m = hand_module(&code, &consts, &data, &slots);
+        m[8..12].copy_from_slice(&prog.import_hash().to_le_bytes());
+        let Ok(module) = Module::parse(&m) else { panic!("case {case}: generated module must parse") };
+        let mut lanes = vec![0u8; 1 << 16];
+        let mut live = vec![0u8; 1 << 16];
+        let rl = link_forced(&prog, Some(&module), n as usize, 0, &mut lanes, FORCE_AUTO);
+        let rv = link_forced(&prog, Some(&module), n as usize, 0, &mut live, FORCE_LIVE);
+        assert_eq!(rl.state, LinkState::Ok as u8, "case {case}");
+        assert_eq!((rl.live, rv.lanes), (0, 0), "case {case}");
+        for imp in &imps {
+            for i in 0..n {
+                assert_eq!(
+                    read_slot(&prog, &lanes[..rl.bytes], imp.slot, i).to_bits(),
+                    read_slot(&prog, &live[..rv.bytes], imp.slot, i).to_bits(),
+                    "case {case} slot {} led {i}",
+                    imp.slot
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 100_000, "{checked}");
+}

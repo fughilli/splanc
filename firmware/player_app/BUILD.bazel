@@ -109,6 +109,7 @@ rust_static_library(
         "effect_store.rs",
         "ffi.rs",
         "fxdbg.rs",
+        "gm.rs",
         "kiosk_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -179,6 +180,7 @@ rust_library(
         "effect_store.rs",
         "ffi.rs",
         "fxdbg.rs",
+        "gm.rs",
         "kiosk_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -236,6 +238,7 @@ rust_library(
         "effect_store.rs",
         "ffi.rs",
         "fxdbg.rs",
+        "gm.rs",
         "kiosk_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -476,6 +479,22 @@ rust_test(
         "@crates//:base64",
         "@crates//:micropb",
         "@crates//:serde_json",
+    ],
+)
+
+# LED groups linking (docs/design/led-groups.md §10.4 PR-3): submit_module, live relink,
+# the module store (LRU 12), STALE on new groups, list_effects / SECTION_LINK, deck B's
+# lanes, the "reboot" relink. Own binary.
+rust_test(
+    name = "led_link_test",
+    srcs = ["tests/led_link.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
     ],
 )
 
