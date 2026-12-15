@@ -115,7 +115,11 @@ def _discover_tailnet_rigs(status_json: str | None = None) -> list[str]:
         return []
 
     def host(n: dict) -> str:
-        return n.get("HostName") or (n.get("DNSName") or "").rstrip(".")
+        # The MagicDNS name's first label, not HostName: HostName is the OS's own
+        # name, which on a Mac is "Mac mini" (a space, unusable in a URL), while the
+        # MagicDNS label ("mac-mini") is what the tailnet resolves.
+        dns = (n.get("DNSName") or "").rstrip(".")
+        return dns.split(".", 1)[0] if dns else (n.get("HostName") or "")
 
     def tagged(n: dict | None) -> bool:
         return bool(n) and tag in (n.get("Tags") or [])
@@ -130,14 +134,27 @@ def _discover_tailnet_rigs(status_json: str | None = None) -> list[str]:
     return sorted(h for h in hosts if h)
 
 
-def _pool() -> list[str]:
+def _split_hosts(raw: str | None) -> list[str]:
+    return (raw or "").replace(",", " ").split()
+
+
+def _pool(extra: list[str] | None = None, exclude: list[str] | None = None) -> list[str]:
     """Canonical base URLs: $HITL_HOSTS (or legacy $HITL_SERVERS) if set, else rigs
-    discovered on the tailnet by the HITL tag."""
-    raw = os.environ.get("HITL_HOSTS") or os.environ.get("HITL_SERVERS") or ""
-    tokens = raw.replace(",", " ").split()
+    discovered on the tailnet by the HITL tag.
+
+    Discovery only reaches each rig's default daemon port (:8087). A second daemon on
+    a rig (amd-rig's phone daemon on :8088) is added with `extra`, merged into the
+    pool however it was built (the phone lanes pass it; see pi/hitl/phone/phone_pool).
+    `exclude` drops exact base URLs (a caller routing away from one daemon without
+    fencing its whole host)."""
+    tokens = _split_hosts(os.environ.get("HITL_HOSTS") or os.environ.get("HITL_SERVERS"))
     if not tokens:
         tokens = _discover_tailnet_rigs()
+    tokens += list(extra or [])
     urls = _norm(tokens)
+    if exclude:
+        drop = set(_norm(list(exclude)))
+        urls = [u for u in urls if u not in drop]
     # $HITL_EXCLUDE_HOSTS (comma/space list of hostnames) fences specific rigs OUT of
     # this run's pool. Used to keep a test lane off a rig it can't run on — e.g. the
     # netstack lane skips a rig whose AP the heapless netstack can't yet join (rig-3's
@@ -475,7 +492,8 @@ def needs_rig_ap(pinned_server: bool, device: str | None) -> bool:
     $HITL_NEEDS_AP=1/0 decides outright. Otherwise: yes, unless the caller brings
     its own network ($HITL_WIFI_SSID), pinned a rig ($HITL_SERVER / server=) or a
     unit (device=) — a pin is an explicit choice the pool must not override (the
-    phone/SDR benches have no AP and are only ever reached pinned)."""
+    SDR bench has no AP and is only ever reached pinned; the phone lanes pass
+    needs_ap=False to Reservation instead, since their benches serve no rig AP)."""
     env = os.environ.get("HITL_NEEDS_AP", "").strip()
     if env:
         return env not in ("0", "false", "no")
@@ -503,6 +521,9 @@ class Reservation:
         sku: str | None = None,
         device: str | None = None,
         hitl: list[str] | None = None,
+        extra_servers: list[str] | None = None,
+        exclude_servers: list[str] | None = None,
+        needs_ap: bool | None = None,
     ) -> None:
         # $HITL_SERVER pins a specific rig for every script (the old CLI honored it on
         # every subcommand); an explicit arg still wins.
@@ -551,8 +572,16 @@ class Reservation:
         self.serial_capture = os.environ.get("HITL_SERIAL_CAPTURE", "1") != "0"
         self._serial_on = False
         self.serial_logs: dict[str, str] = {}
-        # Route only to rigs that serve a provisioning AP (see needs_rig_ap).
-        self.needs_ap = needs_rig_ap(self._pinned_server, self.device)
+        # Route only to rigs that serve a provisioning AP (see needs_rig_ap). A caller
+        # that brings its own network (the phone benches: the phone and its C6 share
+        # the bench's own Wi-Fi, not a rig AP in /status) passes needs_ap=False.
+        self.needs_ap = (
+            needs_rig_ap(self._pinned_server, self.device) if needs_ap is None else needs_ap
+        )
+        # Daemons discovery can't see (a rig's second daemon on another port) and base
+        # URLs this request must not use; both apply to every survey (see _pool).
+        self.extra_servers = list(extra_servers or [])
+        self.exclude_servers = list(exclude_servers or [])
         # This reservation's private scratch dir on the rig (see `tmp`); created on
         # first use, removed at release().
         self._tmp: str | None = None
@@ -600,6 +629,9 @@ class Reservation:
         hitl_metrics.set_context(rig=_host_of(self.server or "") or None, dut=self._unit)
         self._start_hold_watchdog()
         self._serial_start()
+
+    def _pool(self) -> list[str]:
+        return _pool(self.extra_servers, self.exclude_servers)
 
     def _survey(self, pool: list[str]) -> tuple[list[HostSlot], list[str], list[str]]:
         """GET every pool host's /status (+ /queue on a priority-aware daemon) and rate
@@ -662,7 +694,7 @@ class Reservation:
         The pick is a snapshot; a queued reservation keeps re-checking the pool and
         moves when another host could start it at once (see _try_rebalance)."""
         if pool is None:
-            pool = [self.server] if self.server else _pool()
+            pool = [self.server] if self.server else self._pool()
         if not pool:
             raise ReserveError(
                 "no hosts: set --server, $HITL_HOSTS/$HITL_SERVERS, or join a tailnet "
@@ -722,7 +754,7 @@ class Reservation:
             return
         budget = float(os.environ.get("HITL_BACKOFF_MAX") or 1800)
         give_up_at = time.time() + budget
-        pool = [self.server] if self.server else _pool()
+        pool = [self.server] if self.server else self._pool()
         while True:
             wait = self._dev_retry_after(pool)
             remaining = give_up_at - time.time()
@@ -873,7 +905,7 @@ class Reservation:
         if self._pinned_server:
             return False
         try:
-            others = [b for b in _pool() if b != self.server]
+            others = [b for b in self._pool() if b != self.server]
             if not others or not self._reserve_body:
                 return False
             target = self._pick_server(pool=others, allow_cordoned=False, retries=0)
@@ -920,7 +952,7 @@ class Reservation:
 
     def _try_rebalance(self) -> bool:
         """Move to another host that can start us now. Returns whether we moved."""
-        others = [b for b in _pool() if b != self.server]
+        others = [b for b in self._pool() if b != self.server]
         if not others:
             return False
         try:
@@ -1041,7 +1073,9 @@ class Reservation:
         if not self.serial_capture or not self.user:
             return
         try:
-            p = self.ssh(serial_capture.install_cmd(), capture=True, timeout=60, _raw=True)
+            p = self.ssh(
+                serial_capture.install_cmd(self._serial_dir()), capture=True, timeout=60, _raw=True
+            )
             out = ((p.stdout or "") + (p.stderr or "")).strip().splitlines()
             line = out[-1] if out else f"rc={p.returncode}"
             self._serial_on = (
@@ -1053,12 +1087,24 @@ class Reservation:
         except Exception as e:  # noqa: BLE001 — capture must never fail the test
             print(f"[serial] capture unavailable: {e}", flush=True)
 
+    def _serial_dir(self) -> str:
+        """The serial logger's dir: per reservation, since a Mac rig shares /tmp."""
+        reservation_tmp_dir(self.id or "")  # validates the id for the shell
+        return serial_capture.remote_dir(self.id or "")
+
     def _serial_fetch(self) -> None:
         if not self._serial_on:
             return
         self._serial_on = False
         try:
-            p = self.ssh(serial_capture.fetch_cmd(), capture=True, timeout=90, _raw=True)
+            d = self._serial_dir()
+            # Dump, then drop the dir: on a Mac rig it would outlive the reservation.
+            p = self.ssh(
+                serial_capture.fetch_cmd(d) + f"; rm -rf {shlex.quote(d)}",
+                capture=True,
+                timeout=90,
+                _raw=True,
+            )
             logs = serial_capture.parse_fetch(p.stdout or "")
         except Exception as e:  # noqa: BLE001
             print(f"[serial] could not fetch the DUT serial log: {e}", flush=True)
@@ -1140,7 +1186,7 @@ class Reservation:
         if isinstance(remote_cmd, list):
             remote_cmd = shlex.join(remote_cmd)
         if not _raw and self._serial_on and serial_capture.needs_port(remote_cmd):
-            remote_cmd = serial_capture.wrap_port_cmd(remote_cmd)
+            remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
         argv = self._ssh_base() + [f"{self.user}@{self.host}", "sh", "-c", shlex.quote(remote_cmd)]
         return subprocess.run(
             argv,
@@ -1186,7 +1232,7 @@ class Reservation:
             remote_cmd = shlex.join(remote_cmd)
         # Pause the serial capture INSIDE the base64'd command (ssh() can't see it).
         if self._serial_on and serial_capture.needs_port(remote_cmd):
-            remote_cmd = serial_capture.wrap_port_cmd(remote_cmd)
+            remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
         b64 = base64.b64encode(remote_cmd.encode()).decode()
         py = (
             "import base64,fcntl,os,subprocess,sys;"

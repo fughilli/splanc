@@ -1,5 +1,6 @@
-"""Automated iOS phone-HITL journeys — the CI rep on the Mac mini `ios-phone` unit
-(real iPhone + real C6 `c6-c`, the Mac's hitl-reserved daemon on :8087).
+"""Automated iOS phone-HITL journeys — the CI rep on any free unit of type
+`ios-phone` (a real iPhone + its real C6) on any tagged rig: mac-mini's `ios-phone`,
+hitl-rig-mac-2's ios-16e / ios-15, and whatever bench joins the tailnet next.
 
 The iOS counterpart of android_journeys: a thin, env-configured wrapper over the
 reservation-driven runner (ios_reservation.py), which reserves the unit, ships the
@@ -9,15 +10,16 @@ the Capacitor app on the iPhone). This process only orchestrates; a non-zero exi
 from the remote phone_e2e (any journey failing) fails the test.
 
 Tagged `hitl_ios` (NOT `hitl`) for the same reason Android is tagged `hitl_android`:
-there is ONE iOS unit, so it must not ride along on every PR. The HITL workflow runs
+there are only a few iOS units, so it must not ride along on every PR. The HITL workflow runs
 it on every periodic (workflow_dispatch) run, and a PR opts in with the `hitl-ios`
 label / a `[hitl-ios]` tag / an iOS-affecting path (see .github/workflows/hitl.yaml).
 
 Knobs (env, so CI forwards them with --test_env; CLI args after `--` override):
-  HITL_IOS_SERVER     Mac daemon            (default http://mac-mini:8087)
+  HITL_IOS_SERVER     pin one daemon        (default: none, any tagged rig)
+  HITL_IOS_UNIT       pin a unit by name    (default: none, any ios-phone unit)
   HITL_IOS_JOURNEYS   comma list            (default: smoke)
   HITL_IOS_BLE_MODE   virtual | real        (default: virtual)
-  HITL_IOS_FLASH_C6   1 = flash c6-c first  (needed by real-BLE connect+ journeys)
+  HITL_IOS_FLASH_C6   1 = flash the unit's C6 first (needed by real-BLE connect+)
 
 Run it:
   bazel test -c opt //pi/hitl/phone:ios_journeys
@@ -31,7 +33,6 @@ import sys
 
 import ios_reservation
 
-DEFAULT_SERVER = "http://mac-mini:8087"
 DEFAULT_JOURNEYS = "smoke"
 DEFAULT_BLE_MODE = "virtual"
 
@@ -39,9 +40,13 @@ DEFAULT_BLE_MODE = "virtual"
 def ci_argv(env: dict[str, str], extra: list[str]) -> list[str]:
     """The ios_reservation argv for this CI rep: env-configured defaults, then any
     explicit CLI args (argparse keeps the LAST occurrence, so `extra` overrides)."""
-    argv = [
-        "--server",
-        env.get("HITL_IOS_SERVER") or DEFAULT_SERVER,
+    argv = []
+    # Unpinned by default: ios_reservation picks a free ios-phone unit on any rig.
+    if env.get("HITL_IOS_SERVER"):
+        argv += ["--server", env["HITL_IOS_SERVER"]]
+    if env.get("HITL_IOS_UNIT"):
+        argv += ["--unit", env["HITL_IOS_UNIT"]]
+    argv += [
         "--owner",
         env.get("HITL_OWNER") or "ios-ci",
         "--journeys",

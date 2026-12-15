@@ -76,6 +76,22 @@
   # bench itself needs are always passed first, so this stays safe. Set false to keep
   # only the explicit iosApBlockedNets drops and let clients reach the internet.
 , iosApIntraSubnetOnly ? true
+  # The bench's own Wi-Fi AP, run by this module (a Mac whose AP is NOT hand-made
+  # Internet Sharing). null = no managed AP (mac-mini: Internet Sharing set up in
+  # System Settings). Otherwise an attrset, per host:
+  #   { ssid = "hitl-rig-mac-2"; channel = 1; }      # required
+  #   wifiIf  ? "en1"                    the built-in Wi-Fi port that becomes the AP
+  #   apIf    ? "ap1"                    the AP interface macOS brings up for it
+  #   address ? "192.168.2.1"            the station address on iosApBridgeIf (/24,
+  #                                      inside iosApSubnet); DHCP hands out .10-.250
+  #   pskFile ? "/var/lib/hitl/bench-ap.psk"  WPA2 passphrase, ROOT-ONLY (0600), made
+  #                                      once on the Mac, never in the store or repo
+  #   advertise ? true                   tell reservations about it (HITL_WIFI_SSID/PASS
+  #                                      in the session env). false while the bench's
+  #                                      phones aren't on it yet: a real-BLE phone lane
+  #                                      then routes away from this rig, as before
+  # See "Managed bench AP" below for what it runs and why not Internet Sharing.
+, benchAp ? null
 }:
 { config, pkgs, lib, ... }:
 
@@ -158,6 +174,88 @@ let
     # (never unconditionally — pfctl -e bumps an enable refcount every call).
     /sbin/pfctl -s info 2>/dev/null | grep -q 'Status: Enabled' \
       || /sbin/pfctl -e 2>/dev/null || true
+  '';
+
+  # Managed bench AP (see the benchAp arg). The Wi-Fi side of Internet Sharing has
+  # no CLI (System Settings drives a private CoreWLAN host-AP call), and with the
+  # NetworkSharing daemon started headless from a com.apple.nat plist it brings up
+  # nothing on macOS 27. So the module does the same three things itself: put the
+  # Wi-Fi port in WPA2 host-AP mode (hitl-bench-ap, bench-ap/bench_ap.m), bridge the
+  # AP interface as iosApBridgeIf with the station address (the same layout Internet
+  # Sharing makes, so the pf anchor above and ios_reservation's bridge100 probe work
+  # unchanged), and serve DHCP on it with the stock bootpd. No NAT and no forwarding:
+  # the bench is intra-subnet only, which is what iosApIntraSubnetOnly enforces anyway.
+  benchApCfg =
+    if benchAp == null then null
+    else {
+      wifiIf = "en1";
+      apIf = "ap1";
+      address = "192.168.2.1";
+      pskFile = "${stateDir}/bench-ap.psk";
+      advertise = true;
+    } // benchAp;
+  benchApTool = pkgs.runCommandCC "hitl-bench-ap" { } ''
+    mkdir -p $out/bin
+    $CC -fobjc-arc -Wno-arc-performSelector-leaks -framework Foundation \
+      -framework CoreWLAN ${./bench-ap/bench_ap.m} -o $out/bin/hitl-bench-ap
+  '';
+  benchApPrefix = lib.concatStringsSep "."
+    (lib.take 3 (lib.splitString "." benchApCfg.address));
+  benchApDhcp = pkgs.writeText "bootpd.plist" ''
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0"><dict>
+      <key>bootp_enabled</key><false/>
+      <key>dhcp_enabled</key><array><string>${iosApBridgeIf}</string></array>
+      <key>Subnets</key><array><dict>
+        <key>name</key><string>hitl-bench-ap</string>
+        <key>net_address</key><string>${benchApPrefix}.0</string>
+        <key>net_mask</key><string>255.255.255.0</string>
+        <key>net_range</key><array><string>${benchApPrefix}.10</string><string>${benchApPrefix}.250</string></array>
+        <key>allocate</key><true/>
+        <key>lease_max</key><integer>3600</integer>
+        <key>dhcp_router</key><string>${benchApCfg.address}</string>
+      </dict></array>
+    </dict></plist>
+  '';
+  # Idempotent; run at load and every 60 s, so it also heals after a reboot (the
+  # Wi-Fi port comes up as a client first) or anything that knocks the AP down.
+  # Never touches the wired uplink or the tailnet: it only changes wifiIf/apIf and
+  # the bridge. Also writes HITL_WIFI_SSID/HITL_WIFI_PASS into the reservation
+  # user's ~/.ssh/environment (the seam phone_e2e and the phone fitness check read)
+  # when advertise is on, and strips them when it's off, keeping any other lines
+  # there; the passphrase is never echoed.
+  benchApUp = pkgs.writeShellScript "hitl-bench-ap-up" ''
+    set -u
+    psk=${benchApCfg.pskFile}
+    if [ ! -s "$psk" ]; then
+      echo "hitl-bench-ap: $psk missing; create it once (root, 0600)" >&2
+      exit 0
+    fi
+    ${benchApTool}/bin/hitl-bench-ap start ${benchApCfg.wifiIf} \
+      ${lib.escapeShellArg benchApCfg.ssid} ${toString benchApCfg.channel} "$psk" \
+      >/dev/null || exit 0
+    br=${iosApBridgeIf}
+    /sbin/ifconfig "$br" >/dev/null 2>&1 || /sbin/ifconfig "$br" create
+    /sbin/ifconfig "$br" | grep -q "member: ${benchApCfg.apIf} " \
+      || /sbin/ifconfig "$br" addm ${benchApCfg.apIf}
+    /sbin/ifconfig "$br" | grep -q "inet ${benchApCfg.address} " \
+      || /sbin/ifconfig "$br" inet ${benchApCfg.address} netmask 255.255.255.0
+    /sbin/ifconfig "$br" up
+    env=/Users/${daemonUser}/.ssh/environment
+    if [ -d "$(dirname "$env")" ]; then
+      want=$(mktemp)
+      advertise=${if benchApCfg.advertise then "1" else ""}
+      { [ -f "$env" ] && grep -Ev '^HITL_WIFI_(SSID|PASS)=' "$env"
+        if [ -n "$advertise" ]; then
+          echo "HITL_WIFI_SSID=${benchApCfg.ssid}"
+          printf 'HITL_WIFI_PASS=%s\n' "$(cat "$psk")"
+        fi; } >"$want"
+      if ! cmp -s "$want" "$env"; then
+        install -m 600 -o ${daemonUser} "$want" "$env"
+      fi
+      rm -f "$want"
+    fi
   '';
 
   # The shared user each reservation SSHes into (the darwin runner scopes access by
@@ -257,6 +355,39 @@ in
       StandardOutPath = "/var/log/hitl-pf-isolation.log";
       StandardErrorPath = "/var/log/hitl-pf-isolation.err.log";
     };
+  };
+
+  #### Managed bench AP (launchd) ###########################################
+  # Only with benchAp set; see benchApUp in the let block. The AP keeper re-runs
+  # every 60 s; DHCP is the stock bootpd kept in the foreground (KeepAlive), reading
+  # the managed /etc/bootpd.plist.
+  launchd.daemons.hitl-bench-ap = lib.mkIf (benchAp != null) {
+    serviceConfig = {
+      ProgramArguments = [
+        "/bin/sh"
+        "-c"
+        ''/bin/wait4path /nix/store && exec "$0"''
+        "${benchApUp}"
+      ];
+      RunAtLoad = true;
+      StartInterval = 60;
+      UserName = "root";
+      StandardOutPath = "/var/log/hitl-bench-ap.log";
+      StandardErrorPath = "/var/log/hitl-bench-ap.err.log";
+    };
+  };
+  launchd.daemons.hitl-bench-dhcp = lib.mkIf (benchAp != null) {
+    serviceConfig = {
+      ProgramArguments = [ "/usr/libexec/bootpd" "-D" "-d" ];
+      RunAtLoad = true;
+      KeepAlive = true;
+      UserName = "root";
+      StandardOutPath = "/var/log/hitl-bench-dhcp.log";
+      StandardErrorPath = "/var/log/hitl-bench-dhcp.log";
+    };
+  };
+  environment.etc."bootpd.plist" = lib.mkIf (benchAp != null) {
+    source = benchApDhcp;
   };
 
   #### Periodic HITL pipeline trigger (launchd) ##############################
