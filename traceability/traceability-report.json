@@ -18,8 +18,8 @@
     "risks_mitigated": 6,
     "mitigations": 12,
     "mitigations_verified": 6,
-    "test_cases": 4320,
-    "gaps": 36
+    "test_cases": 4322,
+    "gaps": 41
   },
   "levels": [
     {
@@ -7791,8 +7791,38 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:mesh_app_e2e",
-      "message": "//pi/hitl/harness:mesh_app_e2e pi/hitl/harness/mesh_app_e2e error and traces to no requirement",
+      "entity": "//pi/hitl/harness:ble_capture_e2e_netstack",
+      "message": "//pi/hitl/harness:ble_capture_e2e_netstack pi/hitl/harness/ble_capture_e2e_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_host_member",
+      "message": "//pi/hitl/harness:mesh_host_member pi/hitl/harness/mesh_host_member error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:ota_gate",
+      "message": "//pi/hitl/harness:ota_gate pi/hitl/harness/ota_gate error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:rejoin_loop",
+      "message": "//pi/hitl/harness:rejoin_loop pi/hitl/harness/rejoin_loop error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/phone:android_journeys",
+      "message": "//pi/hitl/phone:android_journeys pi/hitl/phone/android_journeys error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/phone:ios_journeys",
+      "message": "//pi/hitl/phone:ios_journeys pi/hitl/phone/ios_journeys error and traces to no requirement",
       "route": "autonomous"
     },
     {
