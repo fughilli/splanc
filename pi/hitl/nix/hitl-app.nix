@@ -119,6 +119,13 @@ let
     else if config.networking.hostName == "hitl-rig-2" then 11
     else if config.networking.hostName == "hitl-rig-5" then 1
     else 6;
+  # Per-rig fixed AP transmit power in mBm (100 mBm = 1 dBm); null = driver auto.
+  # Only for the RTL8851BU dongle AP (rtw89), and only takes effect with the
+  # BSS_CHANGED_TXPOWER fix in rtl8851bu.nix: unpatched, rtw89 ignores it. Set at
+  # the PHY (`iw phy <phy> set txpower fixed`): on 6.12 `iw dev ap0 set txpower` is
+  # a no-op. Use it to stop the AP saturating a DUT that sits too close to the dongle.
+  apTxpowerMbm = {
+  }.${config.networking.hostName} or null;
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so
   # a box is addressed identically everywhere (hostname = tailscale name = SSID).
   apSsid = config.networking.hostName;
@@ -616,7 +623,19 @@ in
         || ${pkgs.nftables}/bin/nft insert rule ip "$tbl" filter_forward \
              iifname "podman0" oifname "${apIface}" accept 2>/dev/null || true
     '';
-  }];
+  }] ++ lib.optional (useApDongle && apTxpowerMbm != null) {
+    # Fixed AP txpower (apTxpowerMbm above), re-applied on every AP `up`: NM
+    # (re)activation and a module reload both reset it. Resolve the phy from the
+    # netdev each time, since the phy index changes when the module reloads.
+    type = "basic";
+    source = pkgs.writeShellScript "hitl-ap-txpower" ''
+      iface="$1"; action="$2"
+      [ "$iface" = "${apIface}" ] && [ "$action" = up ] || exit 0
+      phy=$(cat /sys/class/net/${apIface}/phy80211/name 2>/dev/null) || exit 0
+      ${pkgs.iw}/bin/iw phy "$phy" set txpower fixed ${toString apTxpowerMbm} \
+        || echo "hitl-ap-txpower: failed to set ${toString apTxpowerMbm} mBm on $phy" >&2
+    '';
+  };
 
   # AP NAT watchdog: detect and self-heal a missing `nm-shared-<apIface>` table.
   # Incident 2026-12-10, hitl-rig-2: the table (the 10.42.0.0/24 masquerade and the
