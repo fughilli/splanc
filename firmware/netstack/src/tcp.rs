@@ -70,7 +70,7 @@ fn csum(data: &[u8], mut sum: u32) -> u16 {
 pub struct TcpStats {
     /// Inbound data segments (any sequence).
     pub rx_segs: u32,
-    /// Data segments beyond `rcv_nxt` (a gap before them): discarded, re-ACKed at rcv_nxt.
+    /// Data segments beyond `rcv_nxt` (a gap before them): buffered out of order if they fit.
     pub rx_ooo: u32,
     /// Data segments wholly before `rcv_nxt` (a retransmit of bytes we already had).
     pub rx_dup: u32,
@@ -2036,5 +2036,143 @@ mod tests {
             self.state = State::Established;
             self.build(SYN | ACK, self.snd_nxt, &[], out)
         }
+    }
+
+    /// xorshift32: a fixed-seed PRNG so the lossy-link property test is deterministic.
+    struct Rng(u32);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            self.0 = x;
+            x
+        }
+        fn below(&mut self, n: u32) -> u32 {
+            self.next() % n.max(1)
+        }
+    }
+
+    /// Byte `i` of the test stream: a pattern with no short period, so a byte delivered at
+    /// the wrong offset (twice, out of order, or across a gap) never matches by accident.
+    fn stream_byte(i: u32) -> u8 {
+        let x = i.wrapping_mul(0x9e37_79b1);
+        (x >> 24) as u8 ^ (i >> 8) as u8
+    }
+
+    /// One lossy-link run: a sender streams `total` bytes at `srv` through a link that drops,
+    /// reorders, duplicates and re-segments (retransmits with different boundaries, partial
+    /// overlaps of what the receiver holds, probes past its window), while the app reads at
+    /// random sizes and sometimes stalls long enough to close the window. The byte stream
+    /// the app reads must be exactly the sent stream, and all of it must arrive.
+    fn lossy_link_run(seed: u32, total: u32) -> TcpStats {
+        let (mut cli, mut srv) = established_pair();
+        let mut rng = Rng(seed);
+        let base = srv.rcv_nxt;
+        // The peer's view of the receiver: highest cumulative ACK and advertised right edge.
+        let mut acked = 0u32;
+        let mut right = RX_BUF as u32;
+        // In-flight datagrams on the "air", delivered in random order.
+        const AIR: usize = 12;
+        let mut air = [[0u8; 1600]; AIR];
+        let mut air_len = [0usize; AIR];
+        let mut n_air = 0usize;
+        let mut got = 0u32; // stream bytes the app has read
+        let mut stalled = 0u32; // app read-stall steps left
+        let mut ack = [0u8; 1600];
+        let mut steps = 0u32;
+        while got < total {
+            steps += 1;
+            assert!(steps < 400_000, "seed {seed:#x}: no progress (got {got}/{total})");
+            // Sender: put a segment on the air. Usually new-ish data from just past the
+            // cumulative ACK, sometimes a re-segmented retransmit that straddles the ACK
+            // point, sometimes a few bytes past the advertised window.
+            if n_air < AIR && rng.below(3) != 0 {
+                let back = if rng.below(4) == 0 { rng.below(600) } else { 0 };
+                let start = acked.saturating_sub(back) + rng.below((right - acked).max(1) + 200);
+                let start = start.min(total.saturating_sub(1));
+                let len = (1 + rng.below(1400)).min(total - start);
+                let mut data = [0u8; 1400];
+                for (k, b) in data[..len as usize].iter_mut().enumerate() {
+                    *b = stream_byte(start + k as u32);
+                }
+                let n = cli.build(PSH | ACK, base.wrapping_add(start), &data[..len as usize], &mut air[n_air]);
+                air_len[n_air] = n;
+                n_air += 1;
+            }
+            // Link: deliver (maybe duplicated), drop, or hold a random in-flight datagram.
+            if n_air > 0 && rng.below(4) != 0 {
+                let i = rng.below(n_air as u32) as usize;
+                let fate = rng.below(10);
+                if fate >= 3 {
+                    let r = srv.on_ip(steps, &air[i][..air_len[i]], &mut ack);
+                    if r > 0 {
+                        let t = &ack[IP_HDR..r];
+                        let a = u32::from_be_bytes([t[8], t[9], t[10], t[11]]).wrapping_sub(base);
+                        let w = ((t[14] as u32) << 8) | t[15] as u32;
+                        if seq_gt(a, acked) {
+                            acked = a;
+                        }
+                        right = right.max(a + w);
+                    }
+                }
+                if fate != 9 {
+                    // Not duplicated: the datagram leaves the air.
+                    n_air -= 1;
+                    air[i] = air[n_air];
+                    air_len[i] = air_len[n_air];
+                }
+            }
+            // App: read a random amount, or stall (lets the window fill and close).
+            if stalled > 0 {
+                stalled -= 1;
+            } else if rng.below(40) == 0 {
+                stalled = rng.below(300);
+            } else {
+                let d = srv.rx_data();
+                let want = (rng.below(1800) as usize).min(d.len());
+                for (k, &b) in d[..want].iter().enumerate() {
+                    assert_eq!(
+                        b,
+                        stream_byte(got + k as u32),
+                        "seed {seed:#x}: stream byte {} corrupted (step {steps})",
+                        got + k as u32
+                    );
+                }
+                got += want as u32;
+                srv.take_rx_n(want);
+                // A drained window is announced (window_ack), as the transport does.
+                let w = srv.window_ack(&mut ack);
+                if w > 0 {
+                    let t = &ack[IP_HDR..w];
+                    let a = u32::from_be_bytes([t[8], t[9], t[10], t[11]]).wrapping_sub(base);
+                    let win = ((t[14] as u32) << 8) | t[15] as u32;
+                    right = right.max(a + win);
+                }
+            }
+            // The peer may also learn the window from a later ACK; keep it honest.
+            right = right.max(srv.rcv_nxt.wrapping_sub(base) + (RX_BUF - srv.rx_len) as u32);
+        }
+        assert_eq!(srv.rcv_nxt.wrapping_sub(base), total, "seed {seed:#x}");
+        srv.stats
+    }
+
+    /// Lossy Wi-Fi regression (hitl-rig-4/5 video_latency_netstack: the inbound TLS stream
+    /// arrived misaligned under loss/reorder, mbedtls read garbage record lengths and the
+    /// device closed the connection). Deterministic: fixed seeds, logical steps.
+    #[test]
+    fn lossy_link_delivers_the_exact_byte_stream() {
+        let mut agg = TcpStats::default();
+        for seed in 1..=300u32 {
+            let s = lossy_link_run(seed.wrapping_mul(0x2545_f491) | 1, 60_000);
+            agg.rx_ooo += s.rx_ooo;
+            agg.rx_dup += s.rx_dup;
+            agg.rx_trunc += s.rx_trunc;
+            agg.zero_wnd += s.zero_wnd;
+        }
+        // The run must actually exercise the paths it is guarding.
+        assert!(agg.rx_ooo > 1000 && agg.rx_dup > 1000, "{agg:?}");
+        assert!(agg.rx_trunc > 0 && agg.zero_wnd > 0, "{agg:?}");
     }
 }

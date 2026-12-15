@@ -390,6 +390,13 @@ pub extern "C" fn ns_tcp_window_ack(out: *mut u8, cap: u32) -> u32 {
     }
 }
 
+/// Received in-order application bytes not yet taken by `ns_tcp_recv` (0 = none / no
+/// connection). The TLS BIO uses it to never hand mbedtls part of a record header.
+#[no_mangle]
+pub extern "C" fn ns_tcp_rx_avail() -> u32 {
+    unsafe { cur().as_ref().map(|c| c.rx_data().len() as u32).unwrap_or(0) }
+}
+
 /// Copy any received application bytes into `out` and clear the buffer.
 #[no_mangle]
 pub extern "C" fn ns_tcp_recv(out: *mut u8, cap: u32) -> u32 {
