@@ -1780,7 +1780,10 @@ static void poll_device_rename() {
   // BLE advertisement. The soft-AP is reconfigured live only while it's still up
   // (it's torn down once a LAN is joined).
   names_from_identity();
-#if !defined(LM_LINK)
+#if !defined(LM_NETSTACK)
+  // Vendor-WiFi builds only. The netstack (and LM_LINK, which implies it) never inits
+  // esp_netif and its own DHCP sends no hostname, so this call was a no-op there that
+  // still linked Arduino WiFi + esp_netif + lwIP (~72 KB of flash, D-729).
   WiFi.setHostname(g_hostname);
   if (softap_up) {
     WiFi.softAPsetHostname(g_hostname);

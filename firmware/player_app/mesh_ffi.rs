@@ -1361,7 +1361,8 @@ fn range_enable(m: &mut Mesh, on: bool) -> bool {
             if p.is_null() {
                 return false;
             }
-            unsafe { p.write(PeerTable::new()) };
+            // In place: a `p.write(PeerTable::new())` puts the ~4 KB table on loopTask's stack.
+            unsafe { PeerTable::init_in_place(p) };
             r.attach(unsafe { &mut *p });
         }
         r.set_enabled(true);
