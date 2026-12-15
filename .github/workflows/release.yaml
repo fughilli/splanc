@@ -63,9 +63,7 @@ jobs:
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -187,9 +185,7 @@ jobs:
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -385,9 +381,7 @@ jobs:
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -477,9 +471,7 @@ jobs:
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -546,9 +538,7 @@ jobs:
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -709,9 +699,7 @@ jobs:
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6

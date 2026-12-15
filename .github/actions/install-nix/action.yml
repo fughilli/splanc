@@ -1,0 +1,15 @@
+name: Install Nix
+description: >-
+  Single-user Nix (nix-quick-install-action, so /nix is cacheable) plus the
+  nix-build shim that clears a stale <out>.tmp left when Bazel kills a
+  rules_nixpkgs nix-build mid-registration (tools/ci/nix_tmp_sweep.py).
+runs:
+  using: composite
+  steps:
+    - uses: nixbuild/nix-quick-install-action@v30
+      with:
+        nix_conf: experimental-features = nix-command flakes
+    # Ahead of ~/.nix-profile/bin on PATH (later $GITHUB_PATH entries win), so
+    # rules_nixpkgs' repository_ctx.which("nix-build") finds the shim.
+    - shell: bash
+      run: echo "$GITHUB_WORKSPACE/tools/ci/nixshim" >> "$GITHUB_PATH"

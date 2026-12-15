@@ -239,9 +239,7 @@ jobs:
       # flash-bundle pulls in the esp32c6 image (mbedtls + Arduino core from
       # source), the dominant cost, so we reuse the firmware disk-cache namespace.
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
