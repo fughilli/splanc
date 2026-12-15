@@ -402,6 +402,11 @@ in
   launchd.daemons.hitl-bench-dhcp = lib.mkIf (benchAp != null) {
     serviceConfig = {
       ProgramArguments = [ "/usr/libexec/bootpd" "-D" "-d" ];
+      # bootpd reads /etc/bootpd.plist only at start. Naming the config here makes
+      # a change to it change this plist, so darwin-rebuild restarts bootpd. (A
+      # bootpd left on the old config handed out the Mac's own home-LAN resolver,
+      # which the pf anchor blocks: no DNS on the bench.)
+      EnvironmentVariables.HITL_BOOTPD_CONFIG = "${benchApDhcp}";
       RunAtLoad = true;
       KeepAlive = true;
       UserName = "root";
