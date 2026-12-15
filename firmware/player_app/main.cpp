@@ -5883,6 +5883,18 @@ void loop() {
                  stk_free("loopTask"), stk_free("render"), stk_free("xmit"), stk_free("logdrain"),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+#if defined(LM_CONSOLE_TX_WATCH)
+    // A console TX stall the drain task's watchdog cleared since the last status line
+    // (console_watch.h, D-754): the USB-Serial-JTAG FIFO was stuck while the host polled.
+    {
+      uint32_t ms, kicks, total, conf, raw, ena;
+      if (Log().console_report_due(&ms, &kicks, &total, &conf, &raw, &ena))
+        Log().printf("[console] TX was stuck %lu ms; %lu kick(s) cleared it (ep1_conf=0x%lx int_raw=0x%lx "
+                     "int_ena=0x%lx; cleared since boot %lu)\n",
+                     (unsigned long)ms, (unsigned long)kicks, (unsigned long)conf, (unsigned long)raw,
+                     (unsigned long)ena, (unsigned long)total);
+    }
+#endif
     // The OSC mailbox since boot (once OSC has arrived): whether a host's uniform
     // stream fits in one frame's mailbox. dropped > 0 means whole messages (a mat4
     // is 4 entries) were lost because the mailbox filled between two frames.

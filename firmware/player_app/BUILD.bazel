@@ -918,6 +918,7 @@ cc_test(
 cc_library(
     name = "device_cert",
     srcs = [
+        "console_watch.h",
         "device_cert.cpp",
         "serial_log.h",
     ],
@@ -975,6 +976,7 @@ cc_library(
     name = "improv_ble",
     srcs = ["improv_ble.cpp"],
     hdrs = [
+        "console_watch.h",
         "improv_ble.h",
         "serial_log.h",
     ],
@@ -1258,6 +1260,7 @@ cc_library(
         "player_ffi.h",
         "sensor_bus.cpp",
         "sensor_bus.h",
+        "console_watch.h",
         "serial_log.h",
         ":agent_bundle_h",
         ":build_info_h",
@@ -1405,6 +1408,7 @@ rust_test(
 cc_binary(
     name = "player_app_frontend",
     srcs = [
+        "console_watch.h",
         "frontend_link.cpp",
         "frontend_link.h",
         "player_ffi.h",
@@ -1473,6 +1477,7 @@ flash_bundle(
 cc_library(
     name = "ota_app",
     srcs = [
+        "console_watch.h",
         "ota_app.cpp",
         "serial_log.h",
         ":build_info_h",
@@ -1507,6 +1512,7 @@ cc_library(
     name = "netstack_transport" + sfx,
     srcs = [
         "ble_address.h",
+        "console_watch.h",
         "dhcp_reply.h",
         "icmp_echo.h",
         "join_guard.h",
@@ -1581,6 +1587,7 @@ cc_library(
     name = "improv_ble_netstack",
     srcs = [
         "ble_address.h",
+        "console_watch.h",
         "improv_ble_netstack.cpp",
         "serial_log.h",
     ],
@@ -1837,6 +1844,7 @@ P4_PLAYER_MODULES = select({
 cc_binary(
     name = "player_app_link_sdio",
     srcs = [
+        "console_watch.h",
         "device_cert.h",
         "eth_p4.cpp",
         "eth_p4.h",
@@ -1978,6 +1986,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_oscbench",
     srcs = [
+        "console_watch.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2057,6 +2066,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_fxjitbench",
     srcs = [
+        "console_watch.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2324,6 +2334,22 @@ cc_test(
     ],
 )
 
+# The console TX watchdog (D-754): when the USB-Serial-JTAG console is stuck though the
+# host polls it (serial_log.h kicks it).
+cc_library(
+    name = "console_watch",
+    hdrs = ["console_watch.h"],
+)
+
+cc_test(
+    name = "console_watch_test",
+    srcs = ["console_watch_test.cc"],
+    deps = [
+        ":console_watch",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 # Adaptive TX rate control for the netstack data path (Minstrel-like, legacy rates).
 cc_library(
     name = "rate_ctl",
@@ -2520,6 +2546,7 @@ py_test(
     name = "frontend_stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "console_watch.h",
         "mesh_glue.h",
         "relay_main.cpp",
         "serial_log.h",
@@ -2545,6 +2572,7 @@ py_test(
     name = "stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "console_watch.h",
         "main.cpp",
         "player_module.h",
         "sensor_bus.cpp",
