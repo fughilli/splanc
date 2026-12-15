@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4209,
+    "test_cases": 4210,
     "gaps": 41
   },
   "levels": [
@@ -4283,6 +4283,15 @@
           "path": "requirements/traceability_site.py",
           "line": 21,
           "text": "the published traceability report"
+        },
+        {
+          "ids": [
+            "PR-25"
+          ],
+          "relation": "implements",
+          "path": "tools/ci/nix_tmp_sweep.py",
+          "line": 3,
+          "text": "CI stays operable when Bazel interrupts a Nix fetch"
         }
       ],
       "verified_in": [
