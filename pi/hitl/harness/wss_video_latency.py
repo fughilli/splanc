@@ -41,6 +41,7 @@ Usage: wss_video_latency.py --host IP --port 443 --width 24 --height 24 --fps 30
 """
 import argparse
 import base64
+import collections
 import fcntl
 import os
 import select
@@ -385,6 +386,12 @@ def main():
     n_frames = int(a.seconds * a.fps)
     t_start = now_ms() + 50.0
     app_q = bytearray()
+    # Bytes still to send of each WebSocket message queued in app_q, oldest first.
+    # pump_tx never writes past the head message, so every TLS record carries at most
+    # one message, as the web app's ws.send does per frame. One write spanning the whole
+    # backlog made 16 KB records after a stall, and the DUT cannot allocate a 16 KB TLS
+    # input buffer (largest free block ~14 KB): it dropped the connection mid-test.
+    app_msgs = collections.deque()
     seq = 0
     skipped = 0
     reason = "done"
@@ -444,12 +451,15 @@ def main():
     def pump_tx():
         while app_q:
             try:
-                n = s.send(app_q[:16384])
+                n = s.send(app_q[: app_msgs[0]])
             except (ssl.SSLWantWriteError, ssl.SSLWantReadError, BlockingIOError):
                 return
             if n <= 0:
                 return
             del app_q[:n]
+            app_msgs[0] -= n
+            if app_msgs[0] == 0:
+                app_msgs.popleft()
 
     noise = None
     noise_next = 0.0
@@ -467,7 +477,7 @@ def main():
         present_at = 0
         if a.present_delay_ms > 0:
             present_at = max(1, int(t_sched + a.present_delay_ms + off - epoch))
-        msg = ws_frame(
+        tex = ws_frame(
             client_set_texture(
                 a.tex_index,
                 a.width,
@@ -477,14 +487,16 @@ def main():
                 present_at=present_at,
             )
         )
-        msg += ws_frame(client_ping(t))
-        app_q.extend(msg)
+        ping = ws_frame(client_ping(t))
+        for m in (tex, ping):
+            app_q.extend(m)
+            app_msgs.append(len(m))
         pending_pongs += 1
         inflight[t] = True
         pump_tx()
         emit(
             "F %d %.3f %.3f %d %d %d %d"
-            % (fseq, t_sched, t, len(app_q), outq(s), len(msg), skipped)
+            % (fseq, t_sched, t, len(app_q), outq(s), len(tex) + len(ping), skipped)
         )
         skipped = 0
         emit_tcp(t, tcp_info(s))
