@@ -1097,10 +1097,14 @@ def run(args: argparse.Namespace) -> int:
                     _log(f"{d.label}: MESH LEAVE failed {e!r}")
 
         record["layout"] = app.layout
-        with open(os.path.join(args.out, "app-frames.tsv"), "w") as f:
-            t0 = app.frames[0][0] if app.frames else 0.0
-            for ft, u, k, n, h in app.frames:
-                f.write(f"{ft - t0:.3f}\t{u}\t{k}\t{n}\t{h}\n")
+        # Phone 1's frames, and phone 2's (the import step's second browser) on their own.
+        for name, who in (("app-frames.tsv", app), ("app-frames-phone2.tsv", ui[0] if ui else app)):
+            if who is app and name != "app-frames.tsv":
+                continue
+            with open(os.path.join(args.out, name), "w") as f:
+                t0 = who.frames[0][0] if who.frames else 0.0
+                for ft, u, k, n, h in who.frames:
+                    f.write(f"{ft - t0:.3f}\t{u}\t{k}\t{n}\t{h}\n")
         record["late_summary"] = late_summary(record["late"])
         ok, why = verdict(record, strict_late=args.strict_late)
         if record.get("layout"):
