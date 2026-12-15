@@ -558,6 +558,12 @@ archive_override(
         # the loader): -Os in the toolchain's compile flags. -O0 also kept vendor
         # lwip/esp_netif code alive through dead branches; ~180 KB less flash.
         "//patches:embedded-toolchain-os.patch",
+        # mbedtls-dynamic-idle-alert: the dynamic-buffer port's idle TX buffer (37 B)
+        # is too small for the alerts mbedtls sends from paths its --wrap shims never
+        # see (BAD_RECORD_MAC inside mbedtls_ssl_read: an intra-object call). The
+        # encrypted alert overran it by 2 B -> CORRUPT HEAP at the next close_notify.
+        # Sizes the idle buffer for one protected alert record. Upstream to embedded next.
+        "//patches:embedded-mbedtls-dynamic-idle-alert.patch",
     ],
     strip_prefix = "embedded-0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d",
     urls = ["https://github.com/fughilli/embedded/archive/0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d.tar.gz"],
