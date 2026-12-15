@@ -71,11 +71,15 @@
 , iosApBridgeIf ? "bridge100"
 , iosApSubnet ? "192.168.2.0/24"
 , iosApBlockedNets ? [ "192.168.68.0/24" "100.64.0.0/10" ]
-  # When true (default), drop ALL off-subnet unicast from the bench (internet egress
-  # included) — the strict "only intra-subnet" posture. DHCP/mDNS/broadcast that the
-  # bench itself needs are always passed first, so this stays safe. Set false to keep
-  # only the explicit iosApBlockedNets drops and let clients reach the internet.
-, iosApIntraSubnetOnly ? true
+  # When true, drop ALL off-subnet unicast from the bench (internet egress included),
+  # the strict "only intra-subnet" posture. Default false: an iPhone has to reach
+  # Apple to validate a development-signed app's profile ("Profile Needs Network
+  # Validation"), and without the internet iOS refuses to launch the app ("invalid
+  # code signature, inadequate entitlements or its profile has not been explicitly
+  # trusted"; mac-mini's iOS lane, 2026-12-15). Apple's validation hosts aren't all
+  # in 17.0.0.0/8, so an allow-list isn't safe. false keeps the iosApBlockedNets
+  # drops (home LAN + tailnet) and lets the bench reach the internet.
+, iosApIntraSubnetOnly ? false
   # The bench's own Wi-Fi AP, run by this module (a Mac whose AP is NOT hand-made
   # Internet Sharing). null = no managed AP (mac-mini: Internet Sharing set up in
   # System Settings). Otherwise an attrset, per host:
@@ -86,6 +90,10 @@
   #                                      inside iosApSubnet); DHCP hands out .10-.250
   #   pskFile ? "/var/lib/hitl/bench-ap.psk"  WPA2 passphrase, ROOT-ONLY (0600), made
   #                                      once on the Mac, never in the store or repo
+  #   uplinkIf ? "en0"                   the wired uplink the bench's internet is NATed
+  #                                      out of (unless iosApIntraSubnetOnly)
+  #   dns ? [ "1.1.1.1" "8.8.8.8" ]      DNS servers DHCP hands the bench (no DNS proxy
+  #                                      runs on the Mac, unlike Internet Sharing)
   #   advertise ? true                   tell reservations about it (HITL_WIFI_SSID/PASS
   #                                      in the session env). false while the bench's
   #                                      phones aren't on it yet: a real-BLE phone lane
@@ -152,8 +160,14 @@ let
   iosApCatchAll =
     lib.optionalString iosApIntraSubnetOnly
       "block drop in quick on ${iosApBridgeIf} from ${iosApSubnet} to ! ${iosApSubnet}";
+  # The managed bench AP NATs the bench out of its uplink itself (Internet Sharing
+  # does that on its own on mac-mini). Translation rules come first in an anchor; the
+  # stock pf.conf's `nat-anchor "com.apple/*"` evaluates them.
+  iosApNat = lib.optionalString (benchAp != null && !iosApIntraSubnetOnly)
+    "nat on ${benchApCfg.uplinkIf} inet from ${iosApSubnet} to ! ${iosApSubnet} -> (${benchApCfg.uplinkIf})";
   iosApAnchorBody = pkgs.writeText "hitl-isolation.pf" ''
     # Managed by pi/hitl/nix/hitl-darwin.nix — do not edit by hand.
+    ${iosApNat}
     pass  in quick on ${iosApBridgeIf} from ${iosApSubnet} to ${iosApSubnet}
     pass  in quick on ${iosApBridgeIf} proto udp from any to any port 67
     pass  in quick on ${iosApBridgeIf} from ${iosApSubnet} to 224.0.0.0/4
@@ -183,8 +197,10 @@ let
   # Wi-Fi port in WPA2 host-AP mode (hitl-bench-ap, bench-ap/bench_ap.m), bridge the
   # AP interface as iosApBridgeIf with the station address (the same layout Internet
   # Sharing makes, so the pf anchor above and ios_reservation's bridge100 probe work
-  # unchanged), and serve DHCP on it with the stock bootpd. No NAT and no forwarding:
-  # the bench is intra-subnet only, which is what iosApIntraSubnetOnly enforces anyway.
+  # unchanged), and serve DHCP on it with the stock bootpd. Unless iosApIntraSubnetOnly,
+  # it also forwards and NATs the bench out of uplinkIf (iosApNat): iOS needs the
+  # internet to validate development-signed apps. The pf anchor still drops the
+  # home LAN and the tailnet (iosApBlockedNets).
   benchApCfg =
     if benchAp == null then null
     else {
@@ -192,6 +208,8 @@ let
       apIf = "ap1";
       address = "192.168.2.1";
       pskFile = "${stateDir}/bench-ap.psk";
+      uplinkIf = "en0";
+      dns = [ "1.1.1.1" "8.8.8.8" ];
       advertise = true;
     } // benchAp;
   benchApTool = pkgs.runCommandCC "hitl-bench-ap" { } ''
@@ -215,6 +233,7 @@ let
         <key>allocate</key><true/>
         <key>lease_max</key><integer>3600</integer>
         <key>dhcp_router</key><string>${benchApCfg.address}</string>
+        <key>dhcp_domain_name_server</key><array>${lib.concatMapStrings (d: "<string>${d}</string>") benchApCfg.dns}</array>
       </dict></array>
     </dict></plist>
   '';
@@ -242,6 +261,10 @@ let
     /sbin/ifconfig "$br" | grep -q "inet ${benchApCfg.address} " \
       || /sbin/ifconfig "$br" inet ${benchApCfg.address} netmask 255.255.255.0
     /sbin/ifconfig "$br" up
+    # Route the bench out of the uplink (NATed by the pf anchor), or not at all.
+    want_fwd=${if iosApIntraSubnetOnly then "0" else "1"}
+    [ "$(/usr/sbin/sysctl -n net.inet.ip.forwarding)" = "$want_fwd" ] \
+      || /usr/sbin/sysctl -w net.inet.ip.forwarding="$want_fwd" >/dev/null
     env=/Users/${daemonUser}/.ssh/environment
     if [ -d "$(dirname "$env")" ]; then
       want=$(mktemp)
@@ -379,6 +402,11 @@ in
   launchd.daemons.hitl-bench-dhcp = lib.mkIf (benchAp != null) {
     serviceConfig = {
       ProgramArguments = [ "/usr/libexec/bootpd" "-D" "-d" ];
+      # bootpd reads /etc/bootpd.plist only at start. Naming the config here makes
+      # a change to it change this plist, so darwin-rebuild restarts bootpd. (A
+      # bootpd left on the old config handed out the Mac's own home-LAN resolver,
+      # which the pf anchor blocks: no DNS on the bench.)
+      EnvironmentVariables.HITL_BOOTPD_CONFIG = "${benchApDhcp}";
       RunAtLoad = true;
       KeepAlive = true;
       UserName = "root";
