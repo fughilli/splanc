@@ -123,7 +123,7 @@ let
   # Only for the RTL8851BU dongle AP (rtw89), and only takes effect with the
   # BSS_CHANGED_TXPOWER fix in rtl8851bu.nix: unpatched, rtw89 ignores it. Set at
   # the PHY (`iw phy <phy> set txpower fixed`): on 6.12 `iw dev ap0 set txpower` is
-  # a no-op. Use it to stop the AP saturating a DUT that sits too close to the dongle.
+  # a no-op. Empty on purpose: lowering it didn't help rig-4 (see BUILD.bazel).
   apTxpowerMbm = {
   }.${config.networking.hostName} or null;
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so

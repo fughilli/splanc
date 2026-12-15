@@ -155,10 +155,12 @@ sbc_application(
 # one C6; both passed //pi/hitl/harness:e2e_netstack pinned via $HITL_SERVER.
 # Per-rig AP: channel by hostname in nix/hitl-app.nix (rig-4 on 6, rig-5 on 1; the
 # two sit side by side, and sharing 6 failed video_latency_netstack: 9/20 vs 22/22 on
-# 1). AP txpower: apTxpowerMbm in nix/hitl-app.nix, per hostname (empty for now). It
-# needs the rtw89 BSS_CHANGED_TXPOWER fix in rtl8851bu.nix: unpatched, rtw89 ignores
-# txpower (rig-4's beacons read -33/-34/-34 dBm at 20/10/5 dBm). rig-4's DUT sits
-# close to the dongle (heard at -13 dBm), which saturates the C6's receiver.
+# 1). AP txpower: apTxpowerMbm in nix/hitl-app.nix, per hostname, deliberately empty.
+# It needs the rtw89 BSS_CHANGED_TXPOWER fix (#850): unpatched, rtw89 ignores txpower.
+# Lowering it does NOT fix rig-4: with #850, 20/10/5/0 dBm all left AP->DUT at
+# 1-5.5 Mbit/s. The DUT sits close to the dongle (heard at -13 dBm) and overloads the
+# AP's receiver, so the AP loses ACKs. That needs physical separation (a USB
+# extension) or a cap on the DUT's own txpower. rig-5 is fine at auto.
 sbc_application(
     name = "hitl_rockpi4",
     attic_cache = _attic_cache,
