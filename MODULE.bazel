@@ -472,7 +472,13 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # 7b8495c (PR #19, squash-merged on main): activation no longer renews a dead
+    # 1796297 (hitl-reserve PR #23, branch runner-host-tty-name; RE-PIN to its squash
+    # commit once merged): serial ttys keep their host kernel name in the container
+    # (/dev/ttyACM2, with the catalog /dev/ttyACM0 and the by-id path as symlinks;
+    # HITL_TTY rewritten), so pyserial/esptool sysfs lookups by name hit the right
+    # device (rig-5: a CH343 owned the host's ttyACM0 and the C6s got the classic
+    # reset). Also carries 3d8d616 (PR #20): lock components shared across units.
+    # Prior: 7b8495c (PR #19, squash-merged on main): activation no longer renews a dead
     # waiter's lease (a client that died while queued held the unit one more full
     # lease), and a waiter whose lease already lapsed is never started (reap-sweep
     # container churn). Pairs with catalog lease_seconds 1800 -> 300.
@@ -500,7 +506,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "7b8495c62feaf9ea92a0a1f58b4845561f9133fa",
+    commit = "17962975cd58586ec5d6ad8d2320cab1e5ba7b80",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
