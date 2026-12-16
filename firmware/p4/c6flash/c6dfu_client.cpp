@@ -223,6 +223,8 @@ void c6dfu_strap_reset(const C6Pins& p) {
   // the app's SECONDARY init stage reads the strap. Generous: holding costs nothing.
   vTaskDelay(pdMS_TO_TICKS(3000));
   gpio_set_direction((gpio_num_t)p.d2, GPIO_MODE_INPUT);
+  gpio_pulldown_dis((gpio_num_t)p.d2);
+  gpio_pullup_en((gpio_num_t)p.d2);
 }
 
 int c6dfu_open(const C6Pins& pins, int timeout_ms, C6DfuInfo* info, C6Log log) {

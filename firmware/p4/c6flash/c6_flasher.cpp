@@ -110,9 +110,13 @@ void drive_low(int pin) {
   gpio_set_level((gpio_num_t)pin, 0);
 }
 
+// An input with its pull-up and no pull-down: a released strap must read high at the C6 (the
+// board's 51k pull-ups lose to a pull-down left on from reset).
 void release(int pin) {
   if (pin < 0) return;
   gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT);
+  gpio_pulldown_dis((gpio_num_t)pin);
+  gpio_pullup_en((gpio_num_t)pin);
 }
 
 // The DFU strap (c6-sdio-dfu.md §1.2): SDIO D2 low (C6 GPIO22), and the IO9 bodge pin too
@@ -413,8 +417,18 @@ bool c6_card_answers(const C6Pins& pins) {
 }
 
 void c6_reset_normal(const C6Pins& pins) {
+  // D2 driven high through the reset and the C6's boot, until its front end's strap check
+  // has passed: a released D2 read low at the C6 on rig-5 board B, so every "normal" reset
+  // (the player's at boot, too) sent the front end into the flasher.
   strap(pins, false);
+  if (pins.d2 >= 0) {
+    gpio_reset_pin((gpio_num_t)pins.d2);
+    gpio_set_direction((gpio_num_t)pins.d2, GPIO_MODE_OUTPUT);
+    gpio_set_level((gpio_num_t)pins.d2, 1);
+  }
   pulse_en(pins);
+  vTaskDelay(pdMS_TO_TICKS(1000));
+  release(pins.d2);
 }
 
 int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*, ...)) {

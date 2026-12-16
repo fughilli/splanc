@@ -695,6 +695,9 @@ enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP };
 static int c6_update(C6Via via) {
   const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
   if (via == C6_VIA_COMMAND && g_essl) {
+    // send_msg sends nothing on a link that isn't up, and a front end about to be replaced
+    // never got that far (rig-5 board B: the command was silently dropped).
+    g_up = true;
     send_link(LK_OP_DFU, nullptr, 0);
     vTaskDelay(pdMS_TO_TICKS(300));  // the front end erases otadata and restarts
   }
