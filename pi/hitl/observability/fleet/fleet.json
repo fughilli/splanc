@@ -31,7 +31,7 @@
     {
       "host": "mac-mini",
       "board": "Mac mini (darwin runner)",
-      "role": "iOS bench (real iPhone + C6)",
+      "role": "iOS bench (two real iPhones, each with a C6)",
       "catalogs": ["catalog-mac.json"]
     }
   ]
