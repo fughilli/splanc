@@ -9,6 +9,13 @@ declare module "*?url" {
   export default src;
 }
 
+// Vite `?raw` imports resolve to the file's text (the startup splash reads the
+// logo's wordmark outline from web/public/icons/splanc.svg — see ui/app/splash.ts).
+declare module "*?raw" {
+  const text: string;
+  export default text;
+}
+
 // Vite `?worker` imports resolve to a Worker constructor for the bundled module
 // (used to bundle the web-llm engine host — see providers/webllm.ts).
 declare module "*?worker" {

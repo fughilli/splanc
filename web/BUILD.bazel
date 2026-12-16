@@ -330,6 +330,11 @@ _TEST_SOURCE_DATA = {
     "tests/rollingStride.test.ts": [
         ":kernel_golden_stride_rolling",
     ],
+    # The canonical splash motion and the logo the startup splash plays (both hash-pinned).
+    "tests/splashMotion.test.ts": [
+        SPLASH_FRAMES,
+        "public/icons/splanc.svg",
+    ],
     # The canonical TTP223 touch driver touchDriverSource() must reproduce.
     "tests/touchDriver.test.ts": [":drivers_ttp223_touch"],
     # Real diffused-rope frames + exact LED centres (tests/tools/build_diffuse_dataset.py).
@@ -682,7 +687,7 @@ js_run_devserver(
     data = SRCS + CSS + [
         SPLASH_FRAMES,
         "index.html",
-        "public/fonts/bangers-latin-400.woff2",
+        "public/icons/splanc.svg",
         "wall.html",
         "effects.html",
         "scene.html",

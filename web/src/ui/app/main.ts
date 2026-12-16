@@ -68,7 +68,7 @@ import { installShakeToEnter } from "../acid/shake";
 import { shakeConfirmLine, SHAKE_CONFIRM_LINES } from "../acid/narrate";
 import { confirmDialog, toast } from "../kit";
 import { initAppearance } from "../../store/appearance";
-import { maybeShowSplash } from "./splash";
+import { maybeShowSplash, parseWordmark } from "./splash";
 import { maybeShowFirstRunHint } from "../guide/tour";
 import { initWhatsNew } from "../whatsnew/whatsNew";
 import { chatLogStore, chatLogDumpOnBootEnabled } from "../../store/chatLogStore";
@@ -91,9 +91,15 @@ async function main(): Promise<void> {
   const startedInPlay = isPlayHash(location.hash);
 
   if (!startedInPlay) {
-    void maybeShowSplash(() =>
-      import("../../../../shared/brand/splash/frames.json").then(({ titleFrames }) => titleFrames),
-    );
+    // Both through the build: the canonical motion (hash-pinned) and the logo
+    // whose wordmark follows it, in one lazy chunk loaded only when it plays.
+    void maybeShowSplash(async () => {
+      const [{ titleFrames }, logo] = await Promise.all([
+        import("../../../../shared/brand/splash/frames.json"),
+        import("../../../public/icons/splanc.svg?raw"),
+      ]);
+      return { titleFrames, wordmark: parseWordmark(logo.default) };
+    });
   }
 
   installIconSprite();
