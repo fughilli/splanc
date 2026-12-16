@@ -159,6 +159,7 @@ py_library(
         "device_cert_core.py",
         "e2e_phases.py",
         "effect_store_core.py",
+        "esptool_reset.py",
         "flash_render_core.py",
         "frontend_relay_core.py",
         "fx_bench_core.py",

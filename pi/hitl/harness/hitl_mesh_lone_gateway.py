@@ -300,9 +300,12 @@ def run(args: argparse.Namespace) -> int:
 
             # -- off -------------------------------------------------------------------
             stop_bridge(b)
+            park = (
+                f"--chip esp32c6 --port /dev/ttyACM0 --before {b.res.esptool_before}"
+                " --after no_reset chip_id"
+            )
             pr = b.res.ssh(
-                "esptool.py --chip esp32c6 --port /dev/ttyACM0 --after no_reset chip_id"
-                " || esptool --chip esp32c6 --port /dev/ttyACM0 --after no_reset chip_id",
+                f"esptool.py {park} || esptool {park}",
                 capture=True,
                 timeout=90,
             )
