@@ -2249,15 +2249,26 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
                                   : -2;
     }
   }
+  // The gateway's own work (a share's or cue's staging and blob hash, every target's session
+  // seal) runs below render like the rest of the mesh's (PR-40): at loopTask's priority, which
+  // is render's on a settled link (#371), a few ms of it round-robined with a frame and made it
+  // late (mesh_effect deck_b, #867: one 21 ms frame as the gateway sent the crossfade's op).
+  // No deadline: the app's mesh_send waits on its reply, not on a handshake timer. A mesh_send's
+  // inner (-3) is dispatched by the caller after this returns, at loopTask's own priority.
+  lm_mesh::BelowRender below;
   return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
 }
 extern "C" void lm_mesh_app_done(uint32_t status) {
-  if (g_mesh) ns_mesh_gw_local_done(g_mesh, status);
+  if (!g_mesh) return;
+  lm_mesh::BelowRender below;  // completes the op: pushes its result to the members (seals)
+  ns_mesh_gw_local_done(g_mesh, status);
 }
 // The app's set_time_base on `conn` was handled (desk #79: only the gateway's session starts
 // a show epoch).
 extern "C" void lm_mesh_note_time_base(uint32_t conn) {
-  if (g_mesh) ns_mesh_app_time_base(g_mesh, conn);
+  if (!g_mesh) return;
+  lm_mesh::BelowRender below;  // may originate a show epoch (a signed mesh send)
+  ns_mesh_app_time_base(g_mesh, conn);
 }
 // The app connections now (main.cpp, every loop pass): one that went away or was replaced
 // ends whatever gateway session it held.
