@@ -191,12 +191,13 @@ def run(args) -> int:
         board = core.parse_board_line(console(res, "BOARD STATUS"))
         _log(f"[board] {board}")
         for name in phases:
-            cmd = core.PHASES[name]
-            if cmd:
+            cmds = core.PHASES[name]
+            if cmds:
                 if board is None:
                     _log(f"[{name}] skipped: the firmware has no BOARD console (old image)")
                     continue
-                console(res, cmd)
+                for cmd in cmds:
+                    console(res, cmd)
                 time.sleep(args.settle)
                 # Read the switch back (the pin levels) so a phase is never mislabeled.
                 console(res, "BOARD STATUS")

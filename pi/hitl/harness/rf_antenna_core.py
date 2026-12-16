@@ -17,11 +17,13 @@ from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
 # The console command for each phase ("asis" sends nothing: the firmware as flashed).
-PHASES = {
-    "asis": None,
-    "rfsw-off": "BOARD RFSW OFF",
-    "onboard": "BOARD ANTENNA ONBOARD",
-    "external": "BOARD ANTENNA EXTERNAL",
+# Each phase is self-contained (console lines in order): an antenna phase powers the
+# switch first, so a preceding rfsw-off phase can't leave it measured unpowered.
+PHASES: dict[str, tuple[str, ...]] = {
+    "asis": (),
+    "rfsw-off": ("BOARD RFSW OFF",),
+    "onboard": ("BOARD RFSW ON", "BOARD ANTENNA ONBOARD"),
+    "external": ("BOARD RFSW ON", "BOARD ANTENNA EXTERNAL"),
 }
 
 # A phase whose median AP-side signal is below this, or that lost the station,

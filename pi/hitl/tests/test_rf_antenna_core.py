@@ -60,3 +60,10 @@ def test_parse_board_line():
         == "generic"
     )
     assert core.parse_board_line("nothing here") is None
+
+
+def test_antenna_phases_power_the_switch_first():
+    # rfsw-off before an antenna phase must not leave that phase measured unpowered.
+    for name in ("onboard", "external"):
+        assert core.PHASES[name][0] == "BOARD RFSW ON"
+    assert core.PHASES["asis"] == ()
