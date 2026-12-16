@@ -209,7 +209,7 @@ async function main(): Promise<void> {
       });
       return screen;
     })
-    .add("/map/:id/groups", (m) => {
+    .addLazy("/map/:id/groups", () => Promise.all([import("../screens/mapDetail"), ensureBuiltinMaps()]), ([{ MapDetailScreen }], m) => {
       const screen = MapDetailScreen(router, m.params["id"]!, { groupsOpen: true });
       shell.setChrome({
         title: screen.title, view: "subpage", backTo: "/maps",
