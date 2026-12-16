@@ -98,11 +98,9 @@ def should_seed(env: Mapping[str, str], system: str) -> bool:
     return all(before_mode(env, n) == USB_RESET for n in duts(env))
 
 
-# One ssh round trip: the OS, then the identity env (KEY=VALUE lines).
-PROBE_CMD = (
-    "uname -s; env | grep -E "
-    "'^HITL_(UNIT_TYPE|ESPTOOL_BEFORE|ADAPTER_SERIAL|TTY)(_[0-9]+)?=' || true"
-)
+# One ssh round trip: the OS, then the whole env (parse_probe keeps HITL_* only).
+# Plain `env`: the reservation container's toolbox has no grep.
+PROBE_CMD = "uname -s; env"
 
 
 def parse_probe(out: str) -> tuple[str, dict[str, str]]:

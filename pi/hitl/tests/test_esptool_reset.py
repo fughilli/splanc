@@ -165,6 +165,15 @@ def test_seed_cmd_writes_the_config(tmp_path):
     assert cp.get("esptool", "custom_reset_sequence") == er.USB_JTAG_SEQUENCE
 
 
+def test_probe_needs_only_uname_and_env():
+    # The reservation container has no grep (2026-12-16 rig-5: a grep probe saw an
+    # empty env, so nothing was seeded). Keep the probe to uname + env.
+    assert er.PROBE_CMD == "uname -s; env"
+    out = "Linux\nPATH=/bin\nHITL_UNIT_TYPE=esp32c6\nHITL_SSH_USER=agent\nHOME=/home/agent\n"
+    system, env = er.parse_probe(out)
+    assert system == "Linux" and er.should_seed(env, system)
+
+
 def test_seed_and_probe_do_not_trip_serial_capture():
     # Reservation runs them _raw, but keep them free of port-user tokens anyway.
     import serial_capture
