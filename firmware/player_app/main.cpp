@@ -1160,7 +1160,14 @@ static board_profile::Board g_board = board_profile::kGeneric;
 static bool g_board_detected = false;  // auto-detected (vs set with "BOARD ...")
 static board_profile::Antenna g_antenna = board_profile::kAntNone;
 static bool g_rf_power = false;  // the XIAO RF switch is powered (GPIO3 LOW)
-static void rf_switch_set_antenna(board_profile::Antenna a, bool persist);
+static void rf_switch_set_antenna(board_profile::Antenna a, bool persist, bool tell_player);
+// An antenna change from the app is on probation (the U.FL may have nothing on it, and
+// then the change takes the lamp off Wi-Fi with no way back from the app): unless a
+// client message arrives within kAntProbationMs of it, the previous antenna returns.
+static constexpr uint32_t kAntProbationMs = 30000;
+static uint32_t g_ant_probe_ms = 0;  // 0 = no change on probation
+static board_profile::Antenna g_ant_prev = board_profile::kAntNone;
+static uint32_t g_rx_msgs = 0, g_ant_probe_msgs = 0;  // messages handled (all / at the change)
 [[maybe_unused]] static void board_console(const char *args, size_t len);
 static int g_hw_gpio0 = LED_DATA_PIN;
 static int g_hw_gpio1 = LED_DATA_PIN_2;
@@ -1323,7 +1330,12 @@ static void poll_hardware_config() {
   // An antenna change (set_hardware_config.rf_antenna): applied at once and persisted.
   const uint8_t ant = lm_rf_antenna();
   if (g_board == board_profile::kXiaoC6 && ant != board_profile::kAntNone && ant != g_antenna) {
-    rf_switch_set_antenna((board_profile::Antenna)ant, true);
+    g_ant_prev = g_antenna;
+    g_ant_probe_ms = millis() | 1;
+    g_ant_probe_msgs = g_rx_msgs;
+    rf_switch_set_antenna((board_profile::Antenna)ant, true, false);  // the player set it
+    Log().printf("[board] antenna change on probation: a client message within %u s keeps it\n",
+                 (unsigned)(kAntProbationMs / 1000));
   }
   bool commit = lm_hw_config_commit() != 0;
   // Color order: apply to both channels immediately.
@@ -1955,6 +1967,7 @@ static void poll_kiosk_config() {
 }
 
 static void poll_after_message() {
+  g_rx_msgs++;
   fs_usage_refresh();
   poll_kiosk_config();
   poll_device_rename();
@@ -5275,12 +5288,13 @@ static bool g_flash_suspend = false;
   g_rf_power = power;
 }
 
-// Switch the XIAO's antenna live (the console, the app); `persist` writes NVS "rf_ant".
-static void rf_switch_set_antenna(board_profile::Antenna a, bool persist) {
+// Switch the XIAO's antenna live (the console, the app); `persist` writes NVS "rf_ant";
+// `tell_player` updates the player's copy (caller holds player_mutex).
+static void rf_switch_set_antenna(board_profile::Antenna a, bool persist, bool tell_player) {
   if (g_board != board_profile::kXiaoC6 || a == board_profile::kAntNone) return;
   g_antenna = a;
   gpio_set_level((gpio_num_t)board_profile::kXiaoAntennaGpio, board_profile::antenna_level(a));
-  lm_set_rf_antenna((uint8_t)a);
+  if (tell_player) lm_set_rf_antenna((uint8_t)a);
   if (persist) prefs.putInt("rf_ant", (int)a);
   Log().printf("[board] antenna %s%s\n", board_profile::antenna_name(a), persist ? " (saved)" : "");
 }
@@ -5365,7 +5379,10 @@ static void board_begin() {
         Serial.printf("[board] no antenna switch on %s\n", board_profile::name(g_board));
         return;
       }
-      rf_switch_set_antenna((board_profile::Antenna)p.arg, true);
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      rf_switch_set_antenna((board_profile::Antenna)p.arg, true, true);
+      xSemaphoreGive(player_mutex);
+      g_ant_probe_ms = 0;  // a console choice is deliberate: no probation
       break;
     case board_profile::kCmdRfPower:
       if (g_board != board_profile::kXiaoC6) {
@@ -5944,6 +5961,21 @@ void loop() {
     Log().printf(r > 0 ? "[hw] RMT reconfigured to gpio=%d/%d\n"
                        : "[hw] RMT reconfigure to gpio=%d/%d FAILED\n",
                  g_hw_reconfig_done_gpio0, g_hw_reconfig_done_gpio1);
+  }
+  // An app antenna change no client message followed (board_profile.h): the link died on
+  // the new antenna, so the previous one comes back (persisted).
+  if (g_ant_probe_ms && (uint32_t)(millis() - g_ant_probe_ms) >= kAntProbationMs) {
+    g_ant_probe_ms = 0;
+    if (g_rx_msgs != g_ant_probe_msgs) {
+      Log().printf("[board] antenna %s kept\n", board_profile::antenna_name(g_antenna));
+    } else {
+      Log().printf("[board] no client message for %u s on the %s antenna: back to %s\n",
+                   (unsigned)(kAntProbationMs / 1000), board_profile::antenna_name(g_antenna),
+                   board_profile::antenna_name(g_ant_prev));
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      rf_switch_set_antenna(g_ant_prev, true, true);
+      xSemaphoreGive(player_mutex);
+    }
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
     Log().printf("[led] restarting to resize the LED buffers\n");

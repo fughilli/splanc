@@ -1,5 +1,5 @@
 {
-  "comment": "Mesh HITL bench catalog (docs/design/mesh-hitl-rig.md §10). NOT DEPLOYED YET: the bench host (a NanoPi-class SBC, question Q1) has no sbc-deploy board target, and every board serial below is a placeholder (00:00:00:00:C6:0n for the C6 DUTs, 00:00:00:00:F4:0n for the P4 boards, SERIAL_* for the instruments) that the assembly checklist (§12 step 9) replaces with the real USB serials. One composite, pin_only unit: the RP2350 RF controller, four TinyC6 u.FL DUTs on the conducted RF matrix, two P4+C6 boards, the overhead camera and the 16-channel analyser, reserved atomically (the timing measurement needs all of them at once, and nothing else may touch the conducted DUTs). Per-DUT env follows the c6-sdr convention: HITL_TTY / HITL_ADAPTER_SERIAL for DUT 0 and the _N suffix for DUT N, so the toolbox's --dut N works unchanged. The instruments are addressed by HITL_RFCTL_TTY, HITL_CAMERA_DEV and HITL_LA_DRIVER; HITL_LA_MAP names what each analyser channel taps (a DUT strip, or the controller's SYNC line) and HITL_MESHBENCH_LAYOUT_JSON is the camera's ROI layout (§7.4), both filled at assembly.",
+  "comment": "Mesh HITL bench catalog (docs/design/mesh-hitl-rig.md §10). NOT DEPLOYED YET: the bench host (a NanoPi-class SBC, question Q1) has no sbc-deploy board target, and every board serial below is a placeholder (00:00:00:00:C6:0n for the C6 DUTs, 00:00:00:00:F4:0n for the P4 boards, SERIAL_* for the instruments) that the assembly checklist (§12 step 9) replaces with the real USB serials. One composite, pin_only unit: the RP2350 RF controller, four TinyC6 u.FL DUTs on the conducted RF matrix, two P4+C6 boards, the overhead camera and the 16-channel analyser, reserved atomically (the timing measurement needs all of them at once, and nothing else may touch the conducted DUTs). HITL_DUT_ANTENNA[_N]=external puts a DUT with an antenna switch (the Seeed XIAO ESP32-C6, whose GPIO14 picks the ceramic antenna or the U.FL) on its U.FL before provisioning (pi/hitl/harness/provision.py, docs/design/xiao-esp32c6.md); a board without a switch ignores it. Per-DUT env follows the c6-sdr convention: HITL_TTY / HITL_ADAPTER_SERIAL for DUT 0 and the _N suffix for DUT N, so the toolbox's --dut N works unchanged. The instruments are addressed by HITL_RFCTL_TTY, HITL_CAMERA_DEV and HITL_LA_DRIVER; HITL_LA_MAP names what each analyser channel taps (a DUT strip, or the controller's SYNC line) and HITL_MESHBENCH_LAYOUT_JSON is the camera's ROI layout (§7.4), both filled at assembly.",
   "workspace": "splanc",
   "lease_seconds": 3600,
   "ssh_port_base": 2222,
@@ -45,6 +45,7 @@
       ],
       "env": {
         "HITL_ADAPTER_SERIAL": "00:00:00:00:C6:00",
+        "HITL_DUT_ANTENNA": "external",
         "HITL_TTY": "/dev/ttyACM0"
       }
     },
@@ -57,6 +58,7 @@
       ],
       "env": {
         "HITL_ADAPTER_SERIAL_1": "00:00:00:00:C6:01",
+        "HITL_DUT_ANTENNA_1": "external",
         "HITL_TTY_1": "/dev/ttyACM1"
       }
     },
@@ -69,6 +71,7 @@
       ],
       "env": {
         "HITL_ADAPTER_SERIAL_2": "00:00:00:00:C6:02",
+        "HITL_DUT_ANTENNA_2": "external",
         "HITL_TTY_2": "/dev/ttyACM2"
       }
     },
@@ -81,6 +84,7 @@
       ],
       "env": {
         "HITL_ADAPTER_SERIAL_3": "00:00:00:00:C6:03",
+        "HITL_DUT_ANTENNA_3": "external",
         "HITL_TTY_3": "/dev/ttyACM3"
       }
     },

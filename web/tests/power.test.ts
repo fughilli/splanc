@@ -194,6 +194,15 @@ test("touch pin options exclude LED data pins and suggest GPIO 3", () => {
   assert.equal(suggestedTouchPin([]), null);
 });
 
+test("on a Seeed XIAO ESP32-C6 the touch pin defaults to GPIO 2, never 3 or 14", () => {
+  // The XIAO's catalog (board_caps_xiao.textproto) leaves out GPIO 3 + 14, its RF
+  // switch; its LED defaults are 20 and 21.
+  const xiaoRecommended = [0, 1, 2, 18, 19, 20, 21, 22, 23];
+  const opts = touchPinOptions(xiaoRecommended, [20, 21], -1);
+  assert.ok(!opts.includes(3) && !opts.includes(14));
+  assert.equal(suggestedTouchPin(opts), 2);
+});
+
 test("trigger live readout", () => {
   assert.match(triggerLiveLine(null), /Waiting/);
   assert.match(triggerLiveLine(st()), /No sensor/);

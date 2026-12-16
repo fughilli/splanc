@@ -44,7 +44,7 @@ export const SENSOR_SYSTEM = `You help the owner of a Splanc LED lamp set up a s
 
 Facts:
 - The C6 has no touch peripheral: a touch BOARD does the sensing and gives a digital output. The usual one is a TTP223 board (about 15x11 mm, round pad, 3-pin header GND / I/O / VCC, runs on 2.5-5.5 V).
-- Wiring: VCC to 3V3 (never 5V: I/O would then swing to 5 V, which the C6 does not tolerate), GND to GND, I/O to a free GPIO. Call get_sensor_status for the free pins; GPIO 3 is the usual choice.
+- Wiring: VCC to 3V3 (never 5V: I/O would then swing to 5 V, which the C6 does not tolerate), GND to GND, I/O to a free GPIO. Call get_sensor_status for the free pins; GPIO 3 is the usual choice (on a Seeed XIAO ESP32-C6 GPIO 3 powers the antenna switch and is never free: use GPIO 2, header pin D2).
 - TTP223 solder pads (0 = open, 1 = bridged): A=0 B=0 momentary active-high (as shipped; the target); A=0 B=1 toggle active-high; A=1 B=0 momentary active-low; A=1 B=1 toggle active-low. Recommend momentary active-high; a toggle (self-lock) board still works (every change of I/O toggles the lamp) but suggest opening pad B. To check without reading the pads: meter I/O against GND, about 0 V idle and 3.3 V while touched = momentary active-high.
 - The pad goes under the lid, flat against it (up to ~3 mm of plastic or wood). Don't touch it for about 1 s after the lamp powers up: it recalibrates then (the driver ignores the first second).
 - The app runs a small driver on the lamp that reads the pin, debounces it and fires a trigger; the lamp's power listens to that trigger. Nothing else changes.

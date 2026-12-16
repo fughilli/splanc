@@ -284,7 +284,10 @@ export function touchPinOptions(recommended: number[], busy: number[], current: 
 /** The pin the app suggests first (the COIL kit's GPIO 3), or the lowest free
  * option when that one is taken. */
 export function suggestedTouchPin(options: number[]): number | null {
+  // GPIO 3 is the canonical touch pin; a Seeed XIAO ESP32-C6 reserves it (its antenna
+  // switch, so its catalog leaves it out): GPIO 2 (header D2) there.
   if (options.includes(3)) return 3;
+  if (options.includes(2)) return 2;
   return options[0] ?? null;
 }
 

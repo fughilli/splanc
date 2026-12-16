@@ -3615,6 +3615,11 @@ void netstack_loop() {
         } else if (plen >= 6 && strncasecmp(pbuf, "CLOCK ", 6) == 0) {
           // The wall clock (clock_ffi.rs): CLOCK STATUS / CLOCK RESTART, main.cpp's hook.
           netstack_console_hook(pbuf, plen);
+        } else if (plen >= 5 && strncasecmp(pbuf, "BOARD", 5) == 0 &&
+                   (plen == 5 || pbuf[5] == ' ')) {
+          // The board profile (board_profile.h): BOARD STATUS / XIAO / GENERIC / AUTO /
+          // ANTENNA ONBOARD|EXTERNAL / RFSW ON|OFF, main.cpp's hook.
+          netstack_console_hook(pbuf, plen);
         } else if (plen >= 5 && strncmp(pbuf, "WIFI ", 5) == 0) {
           // Link diagnostics on the console (the HITL wifi_cadence gate drives each
           // recovery path on demand to time the LED output across it):

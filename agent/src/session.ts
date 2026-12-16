@@ -1293,6 +1293,26 @@ export class DeviceSession {
     };
     const err = touchConfigError(tc);
     if (err) throw new ToolError(`touch sensor: ${err}`);
+    // The board's pin catalog (hardware_config_state.board): a pin it leaves out is not
+    // free (a Seeed XIAO ESP32-C6 drives GPIO 3 and 14, its antenna switch, and the
+    // firmware refuses them to a driver). No catalog (older firmware): no check.
+    try {
+      const hw = await this.run(() => this.client.getHardwareConfig());
+      const pins = hw?.board?.gpioPins ?? [];
+      if (pins.length > 0 && !pins.some((p) => p.gpio === cfg.gpio)) {
+        const free = pins
+          .filter((p) => p.safety === "PIN_SAFETY_RECOMMENDED")
+          .map((p) => p.gpio)
+          .filter((g) => !(hw?.channels ?? []).some((c) => c.gpio === g));
+        throw new ToolError(
+          `GPIO ${cfg.gpio} is not a free pin on this board (${hw?.board?.board || "unknown board"}); ` +
+            `free pins: ${free.join(", ")}`,
+        );
+      }
+    } catch (e) {
+      if (e instanceof ToolError) throw e;
+      /* best effort: the firmware refuses a reserved pin anyway (driver_state gpio_reserved) */
+    }
     // One driver runs at a time: note what this one replaces (e.g. an IMU driver).
     let replaced: string[] | null = null;
     try {

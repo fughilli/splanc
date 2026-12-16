@@ -94,7 +94,7 @@ def flash(res: Reservation, bundle: str, monitor_seconds: float) -> str:
 
 
 async def _ws_checks(
-    ws_url: str, new_name: str, insecure: bool, expected_caps: dict | None
+    ws_url: str, new_name: str, insecure: bool, expected_caps: list[dict] | dict | None
 ) -> dict:
     import websockets
     from server import proto_wire
@@ -204,7 +204,10 @@ async def _ws_checks(
             print("[ws] BOARD CAPS skipped — no descriptor in runfiles", flush=True)
         else:
             hw = await rpc(sock, {"type": "get_hardware_config"}, "hardware_config_state")
-            diffs = board_caps.diff_board_caps(expected_caps, hw.get("board"))
+            # One C6 image, several boards (a XIAO ESP32-C6 reports its own
+            # descriptor): diff against the one the device says it is.
+            expected = board_caps.pick_expected(expected_caps, hw.get("board"))
+            diffs = board_caps.diff_board_caps(expected, hw.get("board"))
             if diffs:
                 raise E2EFailure("board capabilities mismatch:\n  " + "\n  ".join(diffs))
             board = hw.get("board") or {}
@@ -385,7 +388,9 @@ def cert_page_check(ws_url: str, insecure: bool) -> None:
     )
 
 
-def ws_checks(ws_url: str, new_name: str, insecure: bool, expected_caps: dict | None) -> None:
+def ws_checks(
+    ws_url: str, new_name: str, insecure: bool, expected_caps: list[dict] | dict | None
+) -> None:
     welcome = asyncio.run(_ws_checks(ws_url, new_name, insecure, expected_caps))
     # After the WS session closes (slot freed), assert the cert-trust landing page —
     # the one-shot GET / the webapp's popup trust flow depends on (FUG: netstack
@@ -419,19 +424,30 @@ def default_bundle() -> str | None:
 
 # The board-caps descriptor (single source of truth for the BOARD CAPS phase),
 # shipped in runfiles as a data dep so the check pins what the image embeds.
-_CAPS_RUNFILE = "_main/firmware/player_app/board_caps.textproto"
+_CAPS_RUNFILES = (
+    "_main/firmware/player_app/board_caps.textproto",
+    # A Seeed XIAO ESP32-C6 (rig-4) installs its own (firmware/player_app/board_profile.h).
+    "_main/firmware/player_app/board_caps_xiao.textproto",
+)
 
 
-def default_board_caps() -> dict | None:
-    """Parse the checked-in board_caps.textproto from runfiles, if present."""
+def default_board_caps() -> list[dict] | None:
+    """Parse the checked-in board descriptors from runfiles, generic first; None if
+    the generic one is absent (a bare local run)."""
     try:
         from python.runfiles import runfiles
 
-        path = runfiles.Create().Rlocation(_CAPS_RUNFILE)
-        if not path or not os.path.exists(path):
-            return None
-        with open(path, encoding="utf-8") as f:
-            return board_caps.parse_expected(f.read())
+        r = runfiles.Create()
+        out: list[dict] = []
+        for rf in _CAPS_RUNFILES:
+            path = r.Rlocation(rf)
+            if not path or not os.path.exists(path):
+                if not out:
+                    return None
+                continue
+            with open(path, encoding="utf-8") as f:
+                out.append(board_caps.parse_expected(f.read()))
+        return out or None
     except Exception:
         return None
 

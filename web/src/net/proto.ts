@@ -581,6 +581,9 @@ export interface HardwareConfigStateMessage {
   /** LEDs (summed across channels) this boot's buffers hold (absent on older
    * firmware). */
   ledCapacity?: number;
+  /** The board's RF antenna switch (a Seeed XIAO ESP32-C6); absent / UNSPECIFIED:
+   * the board has none (net/antenna.ts). */
+  rfAntenna?: "RF_ANTENNA_UNSPECIFIED" | "RF_ANTENNA_ONBOARD" | "RF_ANTENNA_EXTERNAL";
 }
 
 // -- Color-correction read-back (flat shapes) -------------------------------

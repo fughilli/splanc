@@ -134,6 +134,11 @@ TTP223 module            ESP32-C6 SuperMini
   I/O  ----------------  GPIO 3   (any free "recommended" pin: 0-3, 10, 11, 22, 23)
 ```
 
+On a **Seeed XIAO ESP32-C6** GPIO 3 is not free: it powers the board's RF switch
+(and GPIO 14 picks its antenna). The firmware drives and reserves both
+(docs/design/xiao-esp32c6.md), so use **GPIO 2** (header pin D2) there; the app
+suggests it and refuses 3 and 14.
+
 Target setting: **active-high, momentary**, the boards' as-shipped default
 (solder pads A = 0, B = 0, i.e. both open). Check the module before mounting it:
 
