@@ -79,6 +79,9 @@ def payload_manifest() -> list[tuple[str, str]]:
         # C6 console reader: the Improv-name readback (pins the phone to THIS board)
         # and the optional wired capture during a phone BLE provision.
         ("pi/hitl/phone/ios_serial_diag.py", "ios_serial_diag.py"),
+        # UI automation (WebDriverAgent client): the allowlist watcher phone_target
+        # runs during the journeys answers the app's permission prompts.
+        ("pi/hitl/phone/ios_ui.py", "ios_ui.py"),
         # The built web app + solver deployment the station serves, and the firmware
         # bundle for flashing the C6 (connect+ journeys).
         ("web/dist", "web/dist"),
@@ -104,6 +107,7 @@ REQUIRED_ARCS = frozenset(
         "journeys",
         "serial_discovery.py",
         "ios_serial_diag.py",
+        "ios_ui.py",
         "web/dist",
     }
 )
@@ -166,6 +170,7 @@ def remote_run_cmd(
         f"IOS_BUILD_SERVER=http://127.0.0.1:{build_port}",
         f"HITL_WEB_DIST={root}/web/dist",
         f"HITL_SOLVER_WEB={root}/solver",
+        f"HITL_UI_SHOTS={root}/ui-shots",
         f"PYTHONPATH={root}",
     ]
     args = [
@@ -283,6 +288,35 @@ def flash_c6_cmd(port: str, root: str = REMOTE_ROOT) -> str:
     )
 
 
+def fetch_ui_shots(res, root: str, dest: str = "") -> list[str]:
+    """Copy back the screenshots the UI watcher took of unknown system prompts, so a
+    permission regression is visible from the container/CI, not only on the Mac."""
+    import base64
+
+    dest = (
+        dest
+        or os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
+        or tempfile.mkdtemp(prefix="ios-ui-shots-")
+    )
+    r = res.ssh(
+        f'cd {root}/ui-shots 2>/dev/null && for f in *.png; do [ -f "$f" ] && '
+        'printf "%s " "$f" && base64 < "$f" | tr -d "\\n" && echo; done; true',
+        capture=True,
+        timeout=120,
+    )
+    got = []
+    for line in (r.stdout or "").splitlines():
+        name, _, b64 = line.partition(" ")
+        if not name.endswith(".png") or "/" in name or not b64:
+            continue
+        path = os.path.join(dest, name)
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(b64))
+        got.append(path)
+        print(f"[ui-watch] unknown-prompt screenshot -> {path}", flush=True)
+    return got
+
+
 def needs_wifi(ble_mode: str, journeys: str, wifi_ssid: str) -> bool:
     """Whether the run needs the reserved rig to name a Wi-Fi network: real BLE
     provisions the real C6 (smoke included), so it needs one unless the caller
@@ -391,6 +425,7 @@ def _run(args: argparse.Namespace) -> int:
         )
         print(f"[ios-res] running on the Mac:\n  {cmd}", flush=True)
         cp = res.ssh(cmd, capture=False, timeout=args.timeout)
+        fetch_ui_shots(res, root)
 
         # 4b. Retrieve the concurrent serial capture (if any) for the coex diagnosis.
         if args.serial_monitor > 0:
