@@ -202,6 +202,7 @@ py_library(
         "no_reboot_no_park_core.py",
         "osc_deck_follow_core.py",
         "ota_core.py",
+        "phase_timer.py",
         "power_core.py",
         "provision.py",
         "rejoin_loop_core.py",
