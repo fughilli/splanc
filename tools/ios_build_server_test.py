@@ -3,6 +3,10 @@
 A Mac bench serves several iPhone units from one build server and one checkout,
 so two units' runs must not interleave their cap-sync/build/install steps."""
 
+import os
+import stat
+import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -95,6 +99,45 @@ class WorkspaceLockTest(unittest.TestCase):
             self.assertEqual(log[0][:2], ("start", "device-terminate"))
         finally:
             srv._WORKSPACE_LOCK.release()
+
+
+class DeviceBuildDestinationTest(unittest.TestCase):
+    """device-build targets the named iPhone (and registers it) only for a UDID."""
+
+    def _xcodebuild_args(self, target):
+        with tempfile.TemporaryDirectory() as d:
+            fake = os.path.join(d, "xcodebuild")
+            with open(fake, "w") as f:
+                f.write('#!/bin/sh\nprintf "%s\\n" "$@" > "$XCB_ARGS"\n')
+            os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+            out = os.path.join(d, "args")
+            params = dict(srv._PARAM_DEFAULT, configuration="Release")
+            if target is not None:
+                params["target"] = target
+            argv = srv._fill(srv._tasks()["device-build"]["argv"], params)
+            env = {"PATH": d + ":/usr/bin:/bin", "XCB_ARGS": out, "HOME": d}
+            subprocess.run(argv, cwd=d, env=env, check=True, capture_output=True)
+            with open(out) as f:
+                return f.read().split("\n")
+
+    def _dest(self, args):
+        return args[args.index("-destination") + 1]
+
+    def test_udid_builds_for_that_iphone_and_registers_it(self):
+        args = self._xcodebuild_args("00008110-001A7C6A2144801E")
+        self.assertEqual(self._dest(args), "id=00008110-001A7C6A2144801E")
+        self.assertIn("-allowProvisioningDeviceRegistration", args)
+        self.assertIn("-allowProvisioningUpdates", args)
+
+    def test_legacy_40_hex_udid(self):
+        udid = "a" * 40
+        self.assertEqual(self._dest(self._xcodebuild_args(udid)), "id=" + udid)
+
+    def test_a_name_or_no_target_stays_generic(self):
+        for target in (None, "iPhone 17", "Bench iPhone; rm -rf /"):
+            args = self._xcodebuild_args(target)
+            self.assertEqual(self._dest(args), "generic/platform=iOS")
+            self.assertNotIn("-allowProvisioningDeviceRegistration", args)
 
 
 if __name__ == "__main__":

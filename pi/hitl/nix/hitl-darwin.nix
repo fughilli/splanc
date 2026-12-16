@@ -132,8 +132,11 @@ let
   # lives in this service PATH rather than systemPackages. Xcode's xcodebuild/devicectl/
   # xcrun/simctl come from /usr/bin (+ DEVELOPER_DIR), kept after the store paths.
   iosBuildTools = with pkgs; [ pyEnv nodejs pnpm cocoapods git bazelisk jq coreutils ];
+  # /nix/var/nix/profiles/default/bin: the web-build task's bazel shells out to
+  # nix-build (rules_nixpkgs), which the launchd env otherwise can't find
+  # ("nix-build not found in PATH"). The Mac's Nix is Determinate, not in the store.
   iosBuildPath =
-    "${lib.makeBinPath iosBuildTools}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+    "${lib.makeBinPath iosBuildTools}:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
   # Signing + App Store Connect secrets for the build server, sourced at launch from a
   # file OUTSIDE the nix store (never world-readable): HITL_SIGN_KEYCHAIN,
   # HITL_SIGN_KEYCHAIN_PASS, HITL_SIGN_TEAM, and the HITL_ASC_* trio for a paid team.

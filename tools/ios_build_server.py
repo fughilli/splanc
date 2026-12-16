@@ -266,10 +266,10 @@ print("[hitl-driver] app starts with ?" + query)
 
 # Device build (a real iPhone) — mirrors _IOS_BUILD_SH but targets the iphoneos
 # SDK and writes to a fixed -derivedDataPath so `device-install` can find the
-# signed .app. `generic/platform=iOS` builds WITHOUT the device attached (only
-# install + launch need it), which keeps this robust over a flaky Wi-Fi link;
-# `-allowProvisioningUpdates` lets automatic signing register/refresh the
-# provisioning profile — the same signing `cap run` already set up over USB.
+# signed .app. With a target UDID it builds for that iPhone and registers it (see
+# the destination block below); otherwise `generic/platform=iOS` builds WITHOUT the
+# device attached (only install + launch need it). `-allowProvisioningUpdates` lets
+# automatic signing create/refresh the provisioning profile.
 # Headless signing (bench): when a reservation injects a DEDICATED signing keychain
 # (HITL_SIGN_KEYCHAIN = its path, HITL_SIGN_KEYCHAIN_PASS = its own password — never
 # the user's login password), unlock it and put it on the user search list so
@@ -306,12 +306,25 @@ _DEVICE_BUILD_SH = (
     '-authenticationKeyID $HITL_ASC_KEY_ID -authenticationKeyIssuerID $HITL_ASC_ISSUER_ID"; '
     '  echo "[device-build] using ASC API key $HITL_ASC_KEY_ID for headless provisioning"; '
     "fi; "
+    # Destination: the target iPhone itself when the request names it by UDID ($1;
+    # the phone-HITL device lane always does), plus -allowProvisioningDeviceRegistration,
+    # so a newly attached phone registers itself in the team and the managed profile
+    # is regenerated to include it. A generic destination never registers anything:
+    # a new bench iPhone (mac-mini's iPhone 13, 2026-12-16) then got a profile without
+    # its UDID and devicectl install failed with 0xe8008012. Anything else (no target,
+    # a simulator/device name) keeps the generic destination, which builds with the
+    # device absent. $1 is an argv, never spliced into this script.
+    'DEST="generic/platform=iOS"; REG=""; '
+    'if printf "%s" "$1" | grep -Eqx "[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}|[0-9A-Fa-f]{40}"; then '
+    '  DEST="id=$1"; REG="-allowProvisioningDeviceRegistration"; '
+    "fi; "
     'if [ -e App.xcworkspace ]; then C="-workspace App.xcworkspace"; '
     'else C="-project App.xcodeproj"; fi; '
-    'echo "[device-build] xcodebuild $C -scheme {scheme} -configuration {configuration} -sdk iphoneos $TEAM_ARG"; '
+    'echo "[device-build] xcodebuild $C -scheme {scheme} -configuration {configuration} '
+    '-sdk iphoneos -destination $DEST $REG $TEAM_ARG"; '
     "xcodebuild $C -scheme {scheme} -configuration {configuration} "
-    '-sdk iphoneos -destination "generic/platform=iOS" '
-    "-derivedDataPath build -allowProvisioningUpdates $ASC_ARGS $TEAM_ARG build"
+    '-sdk iphoneos -destination "$DEST" '
+    "-derivedDataPath build -allowProvisioningUpdates $REG $ASC_ARGS $TEAM_ARG build"
 )
 
 # --------------------------------------------------------------------------- #
@@ -658,10 +671,13 @@ def _tasks() -> dict:
         # which reaches a device over USB *or* Wi-Fi — unlike `cap run`/native-run
         # (ios-run), whose device discovery can't see network-connected devices.
         "device-build": {
-            "argv": ["bash", "-c", _DEVICE_BUILD_SH],
+            # {target} rides as $1 (see _DEVICE_BUILD_SH): a UDID builds for that
+            # iPhone and registers it with the team if it is new.
+            "argv": ["bash", "-c", _DEVICE_BUILD_SH, "device-build", "{target}"],
             "cwd": "web/ios/App",
             "needs_ios": True,
-            "desc": "xcodebuild a signed device .app (iphoneos SDK) for wireless deploy",
+            "desc": "xcodebuild a signed device .app (iphoneos SDK); &target=<UDID> builds "
+            "for that iPhone and registers it if new",
         },
         "device-install": {
             # Product path matches device-build's -derivedDataPath (relative to cwd).
