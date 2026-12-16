@@ -55,6 +55,7 @@ RELEASE_TAG = "fleet-inventory"
 # shown in the table's "identifier" column.
 _ID_KEYS = [
     "HITL_IOS_UDID",
+    "HITL_IOS_SIM_UDID",
     "HITL_ANDROID_SERIAL",
     "HITL_ADAPTER_SERIAL",
     "HITL_ESP_PORT",

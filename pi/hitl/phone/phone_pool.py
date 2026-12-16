@@ -55,6 +55,10 @@ class Lane:
 
 IOS = Lane("ios", "HITL_IOS", "ios-phone", ("ios-device", "real-ble"), "ios-ci")
 ANDROID = Lane("android", "HITL_ANDROID", "android-phone", ("adb", "real-ble"), "android-ci")
+# The iOS Simulator + a real C6 over the ImpossiBLE bridge (mac-mini's `ios-sim`). Its
+# units are pin_only (see catalog-mac.json), so a run names the unit; see
+# ios_reservation.py --phone-target ios-sim.
+IOS_SIM = Lane("ios-sim", "HITL_IOS_SIM", "ios-sim", ("ios-sim", "real-ble"), "ios-ci")
 
 
 def _hosts(raw: str) -> list[str]:
@@ -114,6 +118,10 @@ PROBE_CMD = (
     'if [ -n "$HITL_IOS_UDID" ] && command -v idevice_id >/dev/null 2>&1; then '
     'printf "ios_attached=%s\\n" '
     '"$(idevice_id -l 2>/dev/null | grep -qx "$HITL_IOS_UDID" && echo yes || echo no)"; fi; '
+    'printf "ios_sim=%s\\n" "${HITL_IOS_SIM_UDID:+set}"; '
+    'printf "ios_sim_ble=%s\\n" "$HITL_IOS_SIM_BLE"; '
+    # The ImpossiBLE provider's socket: the bridge is up (ios-sim real BLE).
+    'printf "impossible_sock=%s\\n" "$(test -S /tmp/impossible.sock && echo yes)"; '
     'printf "android_serial=%s\\n" "${HITL_ANDROID_SERIAL:+set}"; '
     'printf "hitl_flash=%s\\n" "$(command -v hitl-flash >/dev/null 2>&1 && echo yes)"; '
     'printf "ttyacm0=%s\\n" "$(test -e /dev/ttyACM0 && echo yes)"'
@@ -167,6 +175,14 @@ def unfit_reason(
             return f"{rig}: the unit's session has no HITL_IOS_UDID (no iPhone to drive)"
         if facts.get("ios_attached") == "no":
             return f"{rig}: the unit's iPhone is not attached (not on USB: unplugged or off)"
+    if lane is IOS_SIM:
+        if facts.get("ios_sim") != "set":
+            return f"{rig}: the unit's session has no HITL_IOS_SIM_UDID (no simulator to drive)"
+        if facts.get("ios_sim_ble") == "impossible" and facts.get("impossible_sock") != "yes":
+            return (
+                f"{rig}: the unit's BLE bridge is down: the ImpossiBLE-Mac provider is not "
+                "running (no /tmp/impossible.sock; it runs in the build user's login session)"
+            )
     if lane is ANDROID:
         if facts.get("android_serial") != "set":
             return f"{rig}: the unit's session has no HITL_ANDROID_SERIAL (no phone to drive)"
@@ -183,6 +199,33 @@ def unfit_reason(
     return ""
 
 
+def unit_scoped(lane: Lane, facts: dict[str, str]) -> bool:
+    """Whether an unfit verdict is about the reserved unit's own phone (its UDID /
+    serial missing, its iPhone off USB) rather than the rig (no network for the
+    lane, not a Linux container). A rig serves several phone units (mac-mini:
+    ios-phone + ios-phone-2; hitl-rig-mac-2: ios-16e + ios-15), so a unit-scoped
+    problem routes to a sibling unit on the same rig, not off the rig."""
+    if lane is IOS:
+        return facts.get("ios_udid") != "set" or facts.get("ios_attached") == "no"
+    if lane is IOS_SIM:
+        return facts.get("ios_sim") != "set"
+    if lane is ANDROID:
+        return facts.get("android_serial") != "set"
+    return False
+
+
+def sibling_unit(lane: Lane, status: dict, skip: set[str]) -> str:
+    """A unit on this rig, other than `skip`, that the lane could run on: its type
+    and caps (free or busy: pinning it queues on the same rig). "" if none."""
+    for u in status.get("units") or []:
+        name = u.get("name") or ""
+        if not name or name in skip or u.get("type") != lane.unit_type:
+            continue
+        if set(lane.caps).issubset(set(u.get("capabilities") or [])):
+            return name
+    return ""
+
+
 def acquire(
     lane: Lane,
     kwargs: dict,
@@ -191,22 +234,29 @@ def acquire(
     reservation_cls=None,
     host_of: Callable[[str], str] | None = None,
     log: Callable[[str], None] = lambda m: print(m, flush=True),
+    status_of: Callable[[str], dict] | None = None,
 ):
     """Reserve a unit that can run `lane`; returns (reservation, probe facts).
 
     An unpinned run routes away from a rig whose unit is unfit (released at once)
     and tries the rest of the pool. A pinned run, or a pool with no fit rig left,
-    raises SystemExit naming every reason: that's a FAIL, never a skip."""
-    if reservation_cls is None or host_of is None:
+    raises SystemExit naming every reason: that's a FAIL, never a skip.
+
+    When the problem is the unit's own phone (see unit_scoped), the next try pins a
+    sibling unit on the same rig (from its /status) before leaving the rig."""
+    if reservation_cls is None or host_of is None or status_of is None:
         import hitl_client
 
         reservation_cls = reservation_cls or hitl_client.Reservation
         host_of = host_of or hitl_client._host_of
+        status_of = status_of or (lambda base: hitl_client._get(base + "/status", timeout=10))
     pinned = bool(kwargs.get("server") or kwargs.get("device"))
     excluded: list[str] = []
+    unfit_units: dict[str, set[str]] = {}  # server -> its units found unfit
     reasons: list[str] = []
+    next_kw = kwargs
     for _ in range(MAX_ROUTE_AWAY + 1):
-        res = reservation_cls(**kwargs, exclude_servers=list(excluded))
+        res = reservation_cls(**next_kw, exclude_servers=list(excluded))
         try:
             res.acquire()
         except Exception as e:  # noqa: BLE001 — no matching unit left (or a rig down)
@@ -230,6 +280,18 @@ def acquire(
         res.release()
         if pinned:
             raise SystemExit(f"FAIL: the pinned unit can't run the {lane.name} journeys: {why}")
+        next_kw = kwargs
+        if unit_scoped(lane, facts) and res.server and res._unit:
+            skip = unfit_units.setdefault(res.server, set())
+            skip.add(res._unit)
+            try:
+                other = sibling_unit(lane, status_of(res.server), skip)
+            except Exception:  # noqa: BLE001 — rig unreachable now: just leave it
+                other = ""
+            if other:
+                log(f"[{lane.name}-pool] {res._unit} can't run it ({why}); trying {other}")
+                next_kw = {**kwargs, "server": res.server, "device": other}
+                continue
         log(f"[{lane.name}-pool] routing away from {res.server}: {why}")
         excluded.append(res.server)
     raise SystemExit(f"FAIL: no rig can run the {lane.name} journeys: " + "; ".join(reasons))

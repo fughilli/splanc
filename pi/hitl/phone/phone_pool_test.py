@@ -322,6 +322,21 @@ class FitnessTest(unittest.TestCase):
         self.assertIn("ios_attached=", phone_pool.PROBE_CMD)
         self.assertNotIn('printf "%s" "$HITL_IOS_UDID"', phone_pool.PROBE_CMD)
 
+    def test_ios_sim_needs_its_simulator_and_a_running_bridge(self) -> None:
+        unfit = phone_pool.unfit_reason
+        sim = {"os": "Darwin", "ios_sim": "set", "wifi_ssid": "ap", "wifi_pass": "set"}
+        bridged = dict(sim, ios_sim_ble="impossible", impossible_sock="yes")
+        self.assertEqual(unfit(phone_pool.IOS_SIM, "mac-mini", bridged, True), "")
+        down = dict(bridged, impossible_sock="")
+        self.assertIn("ImpossiBLE", unfit(phone_pool.IOS_SIM, "mac-mini", down, True))
+        # A simulator unit without the bridge runs virtual BLE: no socket needed.
+        self.assertEqual(unfit(phone_pool.IOS_SIM, "mac-mini", sim, False), "")
+        self.assertIn("HITL_IOS_SIM_UDID", unfit(phone_pool.IOS_SIM, "m", {"ios_sim": ""}, False))
+        # The real-iPhone checks don't apply to the simulator lane.
+        self.assertEqual(unfit(phone_pool.IOS_SIM, "m", dict(bridged, ios_udid=""), False), "")
+        self.assertTrue(phone_pool.unit_scoped(phone_pool.IOS_SIM, {"ios_sim": ""}))
+        self.assertIn("impossible_sock=", phone_pool.PROBE_CMD)
+
     def test_android_harness_needs_a_linux_rig_container(self) -> None:
         unfit = phone_pool.unfit_reason
         self.assertIn(
@@ -351,7 +366,9 @@ class FitnessTest(unittest.TestCase):
 
 class FakeRes:
     """Reservation stand-in: `plan` maps each base URL to (unit, probe facts) and
-    `order` is the pick order (first base not excluded)."""
+    `order` is the pick order (first base not excluded). A rig with several units
+    maps to a list of (unit, facts): the daemon hands out the first one unless the
+    request pins a unit by name."""
 
     log: list = []
 
@@ -363,12 +380,15 @@ class FakeRes:
         left = [b for b in self.order if b not in self.kw["exclude_servers"]]
         if not left:
             raise hitl_client.ReserveError("no reachable host with a matching unit")
-        self.server = left[0]
-        self._unit = self.plan[self.server][0]
-        FakeRes.log.append(("acquire", self.server))
+        self.server = self.kw.get("server") or left[0]
+        units = self.plan[self.server]
+        units = units if isinstance(units, list) else [units]
+        want = self.kw.get("device")
+        self._unit, self._facts = next(u for u in units if not want or u[0] == want)
+        FakeRes.log.append(("acquire", self.server, self._unit))
 
     def ssh(self, cmd, capture=False, timeout=None):
-        facts = self.plan[self.server][1]
+        facts = self._facts
         return SimpleNamespace(stdout="".join(f"{k}={v}\n" for k, v in facts.items()))
 
     def release(self):
@@ -387,6 +407,15 @@ class AcquireTest(unittest.TestCase):
         FakeRes.log = []
 
     def run_acquire(self, order, plan, kwargs=None, needs_wifi=True, lane=phone_pool.IOS):
+        def status_of(base):
+            units = plan[base] if isinstance(plan[base], list) else [plan[base]]
+            caps = list(lane.caps)
+            return {
+                "units": [
+                    {"name": n, "type": lane.unit_type, "capabilities": caps} for n, _ in units
+                ]
+            }
+
         return phone_pool.acquire(
             lane,
             kwargs or {"server": None},
@@ -394,6 +423,7 @@ class AcquireTest(unittest.TestCase):
             reservation_cls=_cls(order, plan),
             host_of=hitl_client._host_of,
             log=lambda m: None,
+            status_of=status_of,
         )
 
     def test_routes_away_from_an_unfit_rig_to_a_fit_one(self) -> None:
@@ -402,7 +432,12 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual((res.server, res._unit), (self.MINI, "ios-phone"))
         self.assertEqual(facts["wifi_ssid"], "mac-mini-hitl")
         self.assertEqual(
-            FakeRes.log, [("acquire", self.MAC2), ("release", self.MAC2), ("acquire", self.MINI)]
+            FakeRes.log,
+            [
+                ("acquire", self.MAC2, "ios-16e"),
+                ("release", self.MAC2),
+                ("acquire", self.MINI, "ios-phone"),
+            ],
         )
 
     def test_a_fit_first_pick_is_kept(self) -> None:
@@ -425,11 +460,67 @@ class AcquireTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             self.run_acquire([self.MAC2, self.MINI], plan, kwargs={"device": "ios-16e"})
         self.assertIn("pinned unit", str(cm.exception))
-        self.assertEqual(FakeRes.log, [("acquire", self.MAC2), ("release", self.MAC2)])
+        self.assertEqual(FakeRes.log, [("acquire", self.MAC2, "ios-16e"), ("release", self.MAC2)])
 
     def test_a_down_pool_propagates_the_reserve_error(self) -> None:
         with self.assertRaises(hitl_client.ReserveError):
             self.run_acquire([], {})
+
+    # mac-mini serves two iPhone units (ios-phone, ios-phone-2): a problem with one
+    # unit's own iPhone moves to its sibling on the same rig, not off the rig.
+    def test_an_unplugged_iphone_moves_to_its_sibling_on_the_same_rig(self) -> None:
+        off_usb = dict(MINI_IOS, ios_attached="no")
+        ok = dict(MINI_IOS, ios_attached="yes")
+        plan = {
+            self.MINI: [("ios-phone-2", off_usb), ("ios-phone", ok)],
+            self.MAC2: ("ios-16e", MAC2_IOS),
+        }
+        res, _ = self.run_acquire([self.MINI, self.MAC2], plan)
+        self.assertEqual((res.server, res._unit), (self.MINI, "ios-phone"))
+        self.assertEqual(
+            FakeRes.log,
+            [
+                ("acquire", self.MINI, "ios-phone-2"),
+                ("release", self.MINI),
+                ("acquire", self.MINI, "ios-phone"),
+            ],
+        )
+
+    def test_a_rig_problem_leaves_the_rig_without_trying_siblings(self) -> None:
+        # mac-2 has no bench network: both its iPhones are unfit for real BLE, so the
+        # lane leaves the rig at once.
+        plan = {
+            self.MAC2: [("ios-16e", MAC2_IOS), ("ios-15", MAC2_IOS)],
+            self.MINI: ("ios-phone", MINI_IOS),
+        }
+        res, _ = self.run_acquire([self.MAC2, self.MINI], plan)
+        self.assertEqual(res.server, self.MINI)
+        self.assertNotIn(("acquire", self.MAC2, "ios-15"), FakeRes.log)
+
+    def test_every_unit_on_a_rig_unfit_then_the_rig_is_left(self) -> None:
+        off_usb = dict(MINI_IOS, ios_attached="no")
+        plan = {
+            self.MINI: [("ios-phone", off_usb), ("ios-phone-2", off_usb)],
+            self.MAC2: ("ios-16e", dict(MAC2_IOS, wifi_ssid="b", wifi_pass="set")),
+        }
+        res, _ = self.run_acquire([self.MINI, self.MAC2], plan)
+        self.assertEqual(res.server, self.MAC2)
+        self.assertEqual(
+            [e for e in FakeRes.log if e[0] == "acquire"],
+            [
+                ("acquire", self.MINI, "ios-phone"),
+                ("acquire", self.MINI, "ios-phone-2"),
+                ("acquire", self.MAC2, "ios-16e"),
+            ],
+        )
+
+    def test_unit_scoped(self) -> None:
+        ios = phone_pool.IOS
+        self.assertTrue(phone_pool.unit_scoped(ios, {"ios_udid": ""}))
+        self.assertTrue(phone_pool.unit_scoped(ios, {"ios_udid": "set", "ios_attached": "no"}))
+        self.assertFalse(phone_pool.unit_scoped(ios, MAC2_IOS))
+        self.assertTrue(phone_pool.unit_scoped(phone_pool.ANDROID, {"android_serial": ""}))
+        self.assertFalse(phone_pool.unit_scoped(phone_pool.ANDROID, MAC2_ANDROID))
 
     def test_android_skips_a_darwin_unit_for_amd_rig(self) -> None:
         amd = "http://amd-rig:8088"

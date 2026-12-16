@@ -229,18 +229,55 @@ class CommandPlanTests(unittest.TestCase):
         self.assertEqual(seen[1], "Led Widget ED4555")
 
     def test_ios_sim_serverurl_via_run_endpoint_loopback(self) -> None:
-        t = IosSimulatorTarget()
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HITL_IOS_SIM_UDID", None)
+            os.environ.pop("HITL_IOS_SIM_BLE", None)
+            t = IosSimulatorTarget()
         plan = t.command_plan(PORTS)
         self.assertEqual(t.host_alias, "127.0.0.1")
+        self.assertEqual(t.ble_mode, "virtual")
         run = " ".join(plan[-1])
         # The real server's single /run?task= endpoint, not per-task routes.
         self.assertIn("/run?", run)
-        self.assertIn("task=cap-sync%2Cios-run", run)
+        self.assertIn("task=sim-boot%2Ccap-sync%2Csim-build%2Csim-install%2Csim-launch", run)
         self.assertIn("target=booted", run)
         # server.url carries the station app URL (loopback) with ?driver=; url-encoded.
         self.assertIn("server_url=", run)
         self.assertIn("127.0.0.1%3A8000", run)
         self.assertIn("driver%3D", run)
+        # Virtual BLE never asks for the bridge.
+        self.assertNotIn("sim_ble", run)
+
+    def test_ios_sim_bundled_real_ble_with_impossible_bridge(self) -> None:
+        env = {"HITL_IOS_SIM_UDID": "CA41E40B-SIM", "HITL_IOS_SIM_BLE": "impossible"}
+        with patch.dict(os.environ, env):
+            t = IosSimulatorTarget()
+        self.assertEqual(t.ble_mode, "real")
+        run = " ".join(t.command_plan(PORTS, web_dir="/tmp/hitl-ios-web-x/app")[0])
+        self.assertIn(
+            "task=sim-boot%2Ccap-sync%2Chitl-driver%2Csim-build%2Csim-install%2Csim-launch", run
+        )
+        self.assertIn("target=CA41E40B-SIM", run)
+        self.assertIn("sim_ble=impossible", run)
+        self.assertIn("web_dir=%2Ftmp%2Fhitl-ios-web-x%2Fapp", run)
+        # The driver query (with ble=real) rides as driver_query, no server.url.
+        self.assertIn("driver_query=", run)
+        self.assertIn("ble%3Dreal", run)
+        self.assertNotIn("server_url", run)
+
+    def test_ios_sim_ble_mode_override_drops_the_bridge(self) -> None:
+        env = {"HITL_PHONE_TARGET": "ios-sim", "HITL_IOS_SIM_BLE": "impossible"}
+        with patch.dict(os.environ, env):
+            t = make_target(ble_mode="virtual")
+        self.assertIsInstance(t, IosSimulatorTarget)
+        self.assertNotIn("sim_ble", " ".join(t.command_plan(PORTS)[0]))
+
+    def test_ios_sim_close_quits_the_app(self) -> None:
+        with patch.dict(os.environ, {"HITL_IOS_SIM_UDID": "SIM-1"}):
+            plan = IosSimulatorTarget().close_plan()
+        run = " ".join(plan[0])
+        self.assertIn("task=sim-terminate", run)
+        self.assertIn("target=SIM-1", run)
 
     def test_ios_device_build_install_launch(self) -> None:
         t = IosDeviceTarget(udid="00008110-DEADBEEF")

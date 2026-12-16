@@ -233,7 +233,7 @@ unit **type** (`android-phone` / `ios-phone`, plus the caps `adb` / `ios-device`
 (`phone_pool.py`):
 
 - the rigs tailnet discovery finds (tag `tag:splanc-hitl`, each probed on `:8087`):
-  mac-mini (`ios-phone`), hitl-rig-mac-2 (`ios-16e`, `ios-15`, `android-qr`,
+  mac-mini (`ios-phone`, `ios-phone-2`), hitl-rig-mac-2 (`ios-16e`, `ios-15`, `android-qr`,
   `android-2m`), and any bench that joins later;
 - plus the daemons discovery can't see, from `$HITL_EXTRA_SERVERS` (comma list;
   default `http://amd-rig:8088`, amd-rig's phone daemon; `none` for none).
@@ -257,6 +257,10 @@ releases it at once and tries the next rig:
   darwin runner.
 - **iOS, any mode**: the unit's iPhone must be on USB (`idevice_id -l`); an unplugged
   or powered-off iPhone is routed away from (a pin to it FAILS).
+
+A problem with the unit's own phone (no UDID/serial in its env, iPhone off USB) first
+tries a sibling unit of the same type on the same rig, since a rig can serve several
+phones; a rig problem (no network, not a Linux container) leaves the rig at once.
 
 #### A bench's own AP, and putting its phones on it
 
@@ -365,6 +369,68 @@ finish and solve. A tripod phone doesn't move, so the decode is what it measures
 needs camera motion and is reported, not asserted. The app needs camera permission on the
 phone (a one-time on-device prompt).
 
+## iOS Simulator with real BLE (mac-mini `ios-sim` unit)
+
+The iOS Simulator has no Bluetooth of its own. The `ios-sim` unit gives it the Mac's
+**built-in** radio through [ImpossiBLE](https://github.com/mickeyl/ImpossiBLE) (MIT):
+
+- a small Objective-C **shim** inside the simulated app swizzles `CBCentralManager` /
+  `CBPeripheral` and sends every call as JSON over the Unix socket `/tmp/impossible.sock`;
+- the **provider**, the menu-bar app `ImpossiBLE-Mac` in Passthrough mode, replays them
+  on the Mac's own CoreBluetooth and sends the results back.
+
+So the Capacitor app runs `ble=real` in the Simulator exactly as on an iPhone: it
+scans, provisions the unit's real C6 (`c6-e`) over Improv, and then connects to it over
+wss on the bench AP (`mac-mini-hitl`; the Simulator shares the Mac's network).
+
+**How the pieces fit:**
+
+| Piece                                                                               | Where                                                                                                                     | Runs as                    |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| provider `~/Applications/ImpossiBLE-Mac.app`                                        | launchd agent `org.nixos.impossible-ble` (`hitl-darwin.nix`, Aqua session only)                                           | the iOS build user (kevin) |
+| shim `~/Library/Application Support/splanc-hitl/impossible/libImpossiBLE-sim.dylib` | injected at launch by `ios_build_server`'s `sim-launch` (`&sim_ble=impossible` sets `SIMCTL_CHILD_DYLD_INSERT_LIBRARIES`) | inside the simulated app   |
+| simulator `hitl-ios-sim` (iPhone 17, iOS 27)                                        | the build user's CoreSimulator set; `HITL_IOS_SIM_UDID` in the catalog                                                    | the build server (kevin)   |
+
+The shim is **never linked** into `dev.splanc.app`: it is injected into one simulator
+launch, so no device, TestFlight or App Store build can carry it. The provider must run
+in the build user's **login (GUI) session**: macOS grants Bluetooth only through a TCC
+prompt, and a LaunchDaemon (no GUI session) can't be granted it.
+
+**One-time setup** (as the build user, no sudo):
+
+```sh
+pi/hitl/phone/impossible/install.sh     # builds the pinned upstream commit, installs both, starts the provider
+```
+
+The first start shows **"“ImpossiBLE-Mac” would like to use Bluetooth."** on the Mac's
+screen; click **Allow** once (or System Settings → Privacy & Security → Bluetooth). The
+provider is signed with the bench's development identity, so the grant survives
+rebuilds. After a `darwin-rebuild switch` the launchd agent keeps it running.
+
+**Run it.** The unit is `pin_only` and of type `ios-sim`, so the CI iOS lane (type
+`ios-phone`) never lands on it; reserve it by target:
+
+```sh
+bazel run //pi/hitl/phone:ios_reservation -- --server http://mac-mini:8087 \
+    --phone-target ios-sim --ble-mode real --flash-c6 --journeys smoke,connect
+```
+
+or, on the Mac as the build user (before the catalog is live), drive phone_e2e directly
+against the build server with the unit's env:
+
+```sh
+HITL_PHONE_TARGET=ios-sim HITL_IOS_SIM_UDID=<udid> HITL_IOS_SIM_BLE=impossible \
+IOS_BUILD_SERVER=http://127.0.0.1:8099 HITL_WEB_DIST=<web/dist> \
+python3 pi/hitl/phone/phone_e2e.py --phone-target ios-sim --journeys smoke,connect \
+    --wifi-ssid mac-mini-hitl --wifi-pass "$HITL_WIFI_PASS" --improv-name "<the C6's name>"
+```
+
+The lane probe routes away from (or, pinned, fails on) a unit whose bridge is down
+(`/tmp/impossible.sock` missing), and `sim-launch` refuses a real-BLE launch without the
+shim or the socket, so a missing bridge fails at once instead of as a BLE scan timeout.
+Limits from upstream: the central role only (all the app needs), and one simulated app
+at a time per provider.
+
 ## BOM (MVP stations)
 
 **Android station** — an **Apple-silicon Mac mini** (emulator via Hypervisor.framework) OR a
@@ -377,11 +443,11 @@ Mac mini below can host **both** the Android and iOS lanes — one machine cover
 | USB Bluetooth dongle (e.g. RTL8761/CSR 4.0+) | for the real-BLE tier (Netsim/Bumble ↔ host BlueZ) |
 | 1× ESP32-C6 dev board (optional) | real device over RF; or use the shared rig |
 
-**iOS station (later):**
+**iOS station:**
 | Item | Notes |
 |---|---|
 | Apple-silicon Mac mini | the only host that runs the iOS Simulator + `tools/ios_build_server.py` |
-| USB Bluetooth dongle | for the ImpossiBLE → host-radio BLE bridge |
+| (none) | the ImpossiBLE bridge uses the Mac's built-in Bluetooth (no dongle) |
 | 1× iPhone (cheapest supported) + USB-C cable | real-device BLE (the Simulator has none) |
 
 **Shared:** access to the HITL rig (`$HITL_SERVER`) + ≥1 reservable ESP32-C6 for the
@@ -412,4 +478,5 @@ its real-GATT test are done and CI-tested in-container, and the app has the `?bl
 what's left there is the station-only spike (emulator boot + Netsim + the Web Bluetooth chooser
 under automation). Remaining: on a **macOS or linux-x86_64 + KVM** station (arm64-Linux
 emulator is discontinued upstream — no pin possible), boot the emulator + run the journeys,
-then the emulator real-BLE spike over Netsim, then the iOS station (ImpossiBLE).
+then the emulator real-BLE spike over Netsim. The iOS station is live: real iPhones
+(`ios-phone`, `ios-phone-2`) and the Simulator with real BLE over ImpossiBLE (`ios-sim`).

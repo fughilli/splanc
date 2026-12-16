@@ -100,6 +100,12 @@
   #                                      then routes away from this rig, as before
   # See "Managed bench AP" below for what it runs and why not Internet Sharing.
 , benchAp ? null
+  # The ios-sim unit's BLE bridge: run the ImpossiBLE-Mac provider (real Bluetooth for
+  # the iOS Simulator, on the Mac's built-in radio) as a launchd agent in the iOS build
+  # user's login session. Inert until that user has installed it with
+  # pi/hitl/phone/impossible/install.sh (the agent is gated on the app being there),
+  # so a bench without an ios-sim unit is unaffected. Needs iosBuildUser.
+, iosSimBleBridge ? true
 }:
 { config, pkgs, lib, ... }:
 
@@ -132,8 +138,11 @@ let
   # lives in this service PATH rather than systemPackages. Xcode's xcodebuild/devicectl/
   # xcrun/simctl come from /usr/bin (+ DEVELOPER_DIR), kept after the store paths.
   iosBuildTools = with pkgs; [ pyEnv nodejs pnpm cocoapods git bazelisk jq coreutils ];
+  # /nix/var/nix/profiles/default/bin: the web-build task's bazel shells out to
+  # nix-build (rules_nixpkgs), which the launchd env otherwise can't find
+  # ("nix-build not found in PATH"). The Mac's Nix is Determinate, not in the store.
   iosBuildPath =
-    "${lib.makeBinPath iosBuildTools}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+    "${lib.makeBinPath iosBuildTools}:/nix/var/nix/profiles/default/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
   # Signing + App Store Connect secrets for the build server, sourced at launch from a
   # file OUTSIDE the nix store (never world-readable): HITL_SIGN_KEYCHAIN,
   # HITL_SIGN_KEYCHAIN_PASS, HITL_SIGN_TEAM, and the HITL_ASC_* trio for a paid team.
@@ -296,7 +305,8 @@ let
   # The job no-ops if it's absent/empty, so a Mac without the token still deploys.
   dispatchTokenFile = "${stateDir}/github-dispatch.token";
 
-  # The iOS catalog (two units: ios-phone + ios-sim, each with its own C6).
+  # The iOS catalog (mac-mini: two real-iPhone units, ios-phone + ios-phone-2, each
+  # with its own C6; see the catalog's comment).
   catalog = ../reserve/catalog-mac.json;
 
   # Tailnet name holders reach this Mac by (also the reservation Endpoint host).
@@ -515,6 +525,53 @@ in
         CAP_DISABLE_TELEMETRY = "true";
       };
     };
+  };
+
+  #### ios-sim: the ImpossiBLE BLE bridge (built-in radio) ####################
+  # The ios-sim unit's simulated app provisions a REAL C6 over CoreBluetooth: a shim
+  # that ios_build_server's sim-launch injects into the app forwards every
+  # CoreBluetooth call over /tmp/impossible.sock to this provider, which replays it on
+  # the Mac's own Bluetooth (Passthrough mode). See pi/hitl/phone/impossible/.
+  #
+  # Why a user AGENT in the GUI (Aqua) session and not a daemon: macOS grants
+  # Bluetooth only through TCC, and TCC needs a responsible app in a login session to
+  # ask (and remember) — a LaunchDaemon has none, so CoreBluetooth stays
+  # "unauthorized" there. The provider is also the Simulator's peer: both run as the
+  # iOS build user (the build server launches the Simulator as that user), so the
+  # socket needs no cross-user permissions. The one-time Bluetooth grant is clicked on
+  # the Mac's screen ("“ImpossiBLE-Mac” would like to use Bluetooth" -> Allow).
+  #
+  # The app itself is NOT built by nix: upstream is a SwiftPM GUI app with a git
+  # dependency, built by install.sh as the build user and signed with the bench's
+  # development identity, so the Bluetooth grant (keyed on its signature) survives
+  # rebuilds. KeepAlive is gated on the binary, so the agent idles until it is there.
+  launchd.user.agents.impossible-ble = lib.mkIf (iosBuildEnabled && iosSimBleBridge) {
+    serviceConfig =
+      let
+        app = "/Users/${toString iosBuildUser}/Applications/ImpossiBLE-Mac.app/Contents/MacOS/ImpossiBLE-Mac";
+      in
+      {
+        ProgramArguments = [
+          "/bin/sh"
+          "-c"
+          ''
+            # Passthrough to the real radio (the app restores this mode at start; it
+            # has no CLI flag for it).
+            /usr/bin/defaults write com.impossible.ble-mac SelectedProviderMode passthrough
+            # One provider owns the socket: retire a copy started by hand (install.sh
+            # before this agent existed) so the two don't fight over it.
+            /usr/bin/pkill -x ImpossiBLE-Mac && sleep 1
+            exec ${app}
+          ''
+        ];
+        RunAtLoad = true;
+        KeepAlive.PathState."${app}" = true;
+        # Only in the login (GUI) session: Bluetooth TCC and the menu-bar UI need it.
+        LimitLoadToSessionType = "Aqua";
+        ProcessType = "Interactive";
+        StandardOutPath = "/Users/${toString iosBuildUser}/Library/Logs/impossible-ble.log";
+        StandardErrorPath = "/Users/${toString iosBuildUser}/Library/Logs/impossible-ble.err.log";
+      };
   };
 
   #### sshd: scope the reservation user #######################################
