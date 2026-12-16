@@ -370,7 +370,7 @@ body.is-locked {
   right: var(--sp-2);
   z-index: 5;
   display: flex;
-  gap: var(--sp-1);
+  gap: var(--sp-2);
 }
 .viewtoggle {
   display: inline-flex;
@@ -497,11 +497,17 @@ body.is-locked {
   background: transparent;
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--motion-screen) var(--ease);
+  /* Hidden once faded: no focus or screen-reader stop on a closed panel. */
+  visibility: hidden;
+  transition:
+    opacity var(--motion-screen) var(--ease),
+    visibility 0s linear var(--motion-screen);
 }
 .detail-panelregion .detail-panel--show {
   opacity: 1;
   pointer-events: auto;
+  visibility: visible;
+  transition: opacity var(--motion-screen) var(--ease);
 }
 .toggle-chip {
   background: var(--surface-2);

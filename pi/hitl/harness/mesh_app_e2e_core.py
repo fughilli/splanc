@@ -10,7 +10,9 @@ import re
 
 from mesh_effect_core import ap_refs, applied, on_ap_clock
 
-_UNLOCK = re.compile(r"\[mesh\] unlock conn=(\d+) session=(\d+) not_after=(\d+) -> (\w+)")
+_UNLOCK = re.compile(
+    r"\[mesh\] unlock conn=(\d+) session=(\d+) not_after=(\d+)(?: by=(\w+))? -> (\w+)"
+)
 _MT_APPLY = re.compile(r"\[mt\] apply us=(-?\d+) k=(-?\d+) ms=(-?\d+)")
 _RESET = re.compile(r"rst:0x|ESP-ROM:|boot:0x")
 _LATE = re.compile(r"\[late\] n=(\d+) max=(\d+) ago_ms=(\d+)")
@@ -47,7 +49,7 @@ def unlocks(lines: list[str]) -> list[dict]:
                     "conn": int(m.group(1)),
                     "session": int(m.group(2)),
                     "not_after": int(m.group(3)),
-                    "ok": m.group(4) == "ok",
+                    "ok": m.group(5) == "ok",
                 }
             )
     return out

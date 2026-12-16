@@ -11,6 +11,13 @@
 
 pub type Rgb = (u8, u8, u8);
 
+/// The import linker (LED groups): IMPORTS table, FXM1 modules, link regions.
+pub mod link;
+pub use link::{
+    decode as import_decode, fnv1a32, link as link_module, link_bytes_all_lanes, Import, LinkReport, LinkState,
+    ModErr, Module, MAX_IMPORTS,
+};
+
 /// A native code segment produced by the on-device JIT (`firmware/fx_jit`), for
 /// one hot straight-line integer/fixed block. The firmware compiles the block,
 /// copies the machine code into an executable region, and hands the VM a table of
@@ -374,11 +381,18 @@ pub enum Op {
     // it re-seeds the phase to `speed * ticks` mod one turn, so a fixture that
     // joins late lands where one that ran all along is. See [`phase_sync`].
     PhaseSync, // u8 frac, u16 slot, u16 hidden, u16 last ; pop dt (Q16.16), then speed (Q16.16)
+    // --- linked imports (format 6, LED groups) ----------------------------------
+    // `in_group("tips")` & co.: push import `slot`'s value for the current LED
+    // (pops nothing). The core's IMPORTS table names the slot; a per-fixture
+    // module, baked by `link::link` into a region bound with `Vm::set_link`,
+    // supplies the value (a pre-decoded constant, a per-LED lane, or the module
+    // run live); unbound, the slot reads the core's default. See `link.rs`.
+    CallImport, // u8 slot
 }
 
 /// The last opcode below the reserved gap, and the last overall.
 const LAST_LOW_OP: u8 = Op::StoreLedCache as u8;
-pub const LAST_OP: u8 = Op::PhaseSync as u8;
+pub const LAST_OP: u8 = Op::CallImport as u8;
 
 /// A register-oriented I2C master for driver programs (FUG-107). The firmware
 /// backs it with the same ESP-IDF bus as the native sensor core; host tests
@@ -698,13 +712,21 @@ pub const MAGIC: [u8; 4] = *b"FXB1";
 /// Format 5 (D-684) adds the `PhaseSync` opcode (`phase_sync()`, the phase
 /// locked to the shared clock's tick count [`Frame::ticks`]), stamped only on an
 /// effect that calls it; format 4's layout otherwise.
-pub const FORMAT_VERSION: u8 = 5;
+///
+/// Format 6 (LED groups) adds an extension block after the wide header
+/// (`ext_len` u16 at offset 22, then TLVs `{tag u8, len u16, value}`; unknown
+/// tags are skipped), its IMPORTS table, and the `CallImport` opcode. Stamped
+/// only on a core with at least one import. Header length: 18 before format 3,
+/// 22 for formats 3..=5, `24 + ext_len` from 6.
+pub const FORMAT_VERSION: u8 = 6;
 /// The first format with the wide header and opcodes.
 pub const FORMAT_WIDE: u8 = 3;
 /// The first format with the `PhaseStep` opcode.
 pub const FORMAT_PHASE: u8 = 4;
 /// The first format with the `PhaseSync` opcode and [`Frame::ticks`].
 pub const FORMAT_SYNC: u8 = 5;
+/// The first format with the extension block, imports and `CallImport`.
+pub const FORMAT_LINK: u8 = 6;
 /// The oldest `.fxb` format this VM still executes (every format-1 effect).
 pub const MIN_FORMAT_VERSION: u8 = 1;
 pub const NO_ENTRY: u16 = 0xFFFF;
@@ -737,6 +759,9 @@ pub struct Program<'a> {
     memo_trailer: &'a [u8],
     /// The shared-state footer's `(slot, width)` pairs (empty when absent).
     shared: &'a [u8],
+    /// The format-6 extension block (TLVs; empty before format 6). Decoded
+    /// lazily (`link.rs`), like the memo trailer.
+    ext: &'a [u8],
 }
 
 /// flags bit: a buffer descriptor table follows `code` in the `.fxb`.
@@ -962,7 +987,8 @@ fn rd_u16(b: &[u8], o: usize) -> u16 {
 impl<'a> Program<'a> {
     /// Header: magic(4) ver(1) flags(1) n_state(1) n_uniform_slots(1)
     /// manifest_len(2) n_consts(2) code_len(2) update_entry(2) shade_entry(2),
-    /// then from format 3 on n_state(2) n_uniform_slots(2).
+    /// then from format 3 on n_state(2) n_uniform_slots(2), then from format 6
+    /// on ext_len(2) and the extension block.
     pub fn parse(buf: &'a [u8]) -> Result<Program<'a>, ParseErr> {
         if buf.len() < 18 {
             return Err(ParseErr::TooShort);
@@ -980,11 +1006,18 @@ impl<'a> Program<'a> {
         let update_entry = rd_u16(buf, 14);
         let shade_entry = rd_u16(buf, 16);
         let mut o = 18;
+        let mut ext: &[u8] = &[];
         let (n_state, n_uniform_slots) = if buf[4] >= FORMAT_WIDE {
             if buf.len() < 22 {
                 return Err(ParseErr::TooShort);
             }
             o = 22;
+            if buf[4] >= FORMAT_LINK {
+                let ext_len = *buf.get(22).ok_or(ParseErr::TooShort)? as usize
+                    | (*buf.get(23).ok_or(ParseErr::TooShort)? as usize) << 8;
+                ext = buf.get(24..24 + ext_len).ok_or(ParseErr::TooShort)?;
+                o = 24 + ext_len;
+            }
             (rd_u16(buf, 18), rd_u16(buf, 20))
         } else {
             (buf[6] as u16, buf[7] as u16)
@@ -1037,6 +1070,7 @@ impl<'a> Program<'a> {
             flags,
             memo_trailer,
             shared,
+            ext,
         })
     }
 
@@ -1344,6 +1378,13 @@ pub struct Vm {
     memo_ptr: *mut u8,
     memo_words: u8,
     memo_leds: usize,
+    // The link region (`link::link`, bound via set_link): what `CallImport`
+    // reads. Null/0 = unbound (every import reads the core's default).
+    link_ptr: *const u8,
+    link_len: usize,
+    // `memo_ptr` or `link_ptr` is set: shade() binds the invocation static. One
+    // flag so the per-LED test stays a single load + branch, as before.
+    bind_shade: bool,
     // Per-frame prepare (Program::prep_entry): has it run for the frame/program
     // identified by `prep_key`, since the last update()/set_uniform/set_graph?
     prep_valid: bool,
@@ -1403,6 +1444,23 @@ fn memo_store(idx: u32, slot: usize, n: usize, stack: &[f32; MAX_STACK], sp: usi
     mem[o + slot / 8] |= 1 << (slot % 8);
 }
 
+/// `CallImport`: import `slot`'s stack word for LED `idx` from the bound link
+/// region (see `link.rs`), else the core's default.
+#[inline(never)]
+fn import_word(prog: &Program, slot: u8, idx: u32, owner: *const f32) -> f32 {
+    // SAFETY: as in memo_load.
+    if let Some(m) = unsafe { &*core::ptr::addr_of!(ACTIVE_MEMO) } {
+        if m.owner == owner && !m.link_ptr.is_null() {
+            // SAFETY: bound via set_link with `link_len` live bytes.
+            let mem = unsafe { core::slice::from_raw_parts(m.link_ptr, m.link_len) };
+            if let Some(w) = link::region_word(mem, slot, idx) {
+                return w;
+            }
+        }
+    }
+    prog.import_default_word(slot)
+}
+
 /// The per-LED memo cache for the shade() invocation in flight: set by
 /// `run_shade_counted` while it holds [`MEMO_LOCK`] (None otherwise), read by
 /// the interpreter's memo ops. A static, not an argument — see the op arms.
@@ -1415,6 +1473,9 @@ struct Memo {
     len: usize,
     words: u8,
     leds: usize,
+    /// The bound link region (null/0 = none), for `CallImport`.
+    link_ptr: *const u8,
+    link_len: usize,
 }
 
 
@@ -1509,6 +1570,9 @@ impl Default for Vm {
             memo_ptr: core::ptr::null_mut(),
             memo_words: 0,
             memo_leds: 0,
+            link_ptr: core::ptr::null(),
+            link_len: 0,
+            bind_shade: false,
             prep_valid: false,
             prep_key: [0; PREP_KEY_WORDS],
         }
@@ -1664,6 +1728,7 @@ impl Vm {
         self.memo_ptr = mem.as_mut_ptr();
         self.memo_words = words;
         self.memo_leds = leds;
+        self.bind_shade = true;
         self.invalidate_led_cache();
     }
 
@@ -1672,6 +1737,64 @@ impl Vm {
         self.memo_ptr = core::ptr::null_mut();
         self.memo_words = 0;
         self.memo_leds = 0;
+        self.bind_shade = !self.link_ptr.is_null();
+    }
+
+    /// Bind a link region produced by [`link::link`] (`&mem[..report.bytes]`;
+    /// unbind with [`Vm::clear_link`]). Invalidates the per-LED memo cache (its
+    /// words may hold old import results) and the per-frame prepare (hoisted
+    /// per-fixture constants). The caller keeps `mem` alive, unmoved and
+    /// unwritten while bound (the set_led_cache contract). A region too short for
+    /// its own slot table unbinds instead.
+    pub fn set_link(&mut self, mem: &[u8]) {
+        if !link::region_ok(mem) {
+            self.clear_link();
+            return;
+        }
+        self.link_ptr = mem.as_ptr();
+        self.link_len = mem.len();
+        self.bind_shade = true;
+        self.prep_valid = false;
+        self.invalidate_led_cache();
+    }
+
+    /// Unbind the link region: every import reads the core's default.
+    pub fn clear_link(&mut self) {
+        let was = !self.link_ptr.is_null();
+        self.link_ptr = core::ptr::null();
+        self.link_len = 0;
+        self.bind_shade = !self.memo_ptr.is_null();
+        if was {
+            self.prep_valid = false;
+            self.invalidate_led_cache();
+        }
+    }
+
+    /// The bound link region (empty when none): the FX debugger / tests.
+    pub fn link_region(&self) -> &[u8] {
+        if self.link_ptr.is_null() {
+            &[]
+        } else {
+            // SAFETY: bound via set_link; the caller keeps it alive.
+            unsafe { core::slice::from_raw_parts(self.link_ptr, self.link_len) }
+        }
+    }
+
+    /// The link-only invocation binding for frame code (update/init/prep): no
+    /// LED cache, just the region. None when no region is bound.
+    #[inline]
+    fn link_guard(&self) -> Option<MemoGuard> {
+        (!self.link_ptr.is_null()).then(|| {
+            MemoGuard::bind(Memo {
+                owner: self.stack.as_ptr(),
+                ptr: core::ptr::null_mut(),
+                len: 0,
+                words: 0,
+                leds: 0,
+                link_ptr: self.link_ptr,
+                link_len: self.link_len,
+            })
+        })
     }
 
     /// Mark every cached slot empty (keeps the binding). Call when the map or
@@ -1987,6 +2110,9 @@ impl Vm {
         // update() writes `state` — the hoisted per-frame values derived from it
         // are recomputed before the next shade().
         self.prep_valid = false;
+        // Imports (group_count, or a helper's group query at LED 0) read the
+        // bound link region.
+        let _link_guard = self.link_guard();
         // update() writes `state`/`dist_src` in place — the intended persistence.
         let (_out, _rgb, outcome, counters) = run(
             prog,
@@ -2112,6 +2238,7 @@ impl Vm {
             node_seg: &self.node_seg,
             node_side: &self.node_side,
         };
+        let _link_guard = self.link_guard();
         let (_out, _rgb, _outcome, counters) = run(
             prog,
             &self.uniforms,
@@ -2185,13 +2312,15 @@ impl Vm {
         };
         // The per-LED memo cache, if bound (disjoint host memory, see
         // set_led_cache), for this invocation's memo ops.
-        let _memo_guard = (!self.memo_ptr.is_null()).then(|| {
+        let _memo_guard = self.bind_shade.then(|| {
             MemoGuard::bind(Memo {
                 owner: self.stack.as_ptr(),
                 ptr: self.memo_ptr,
                 len: led_cache_bytes(self.memo_words, self.memo_leds),
                 words: self.memo_words,
                 leds: self.memo_leds,
+                link_ptr: self.link_ptr,
+                link_len: self.link_len,
             })
         });
         let g = GraphRef {
@@ -4058,6 +4187,13 @@ fn run(
                 let n = cb!(pc + 1) as usize;
                 pc += 2;
                 memo_store(led.idx, slot, n, stack, sp);
+            }
+            // Out of line, reading the region from the invocation static like
+            // the memo ops (no run() argument: that costs every program, #328).
+            Op::CallImport => {
+                let slot = cb!(pc);
+                pc += 1;
+                push!(import_word(prog, slot, led.idx, stack.as_ptr()));
             }
         }
     }

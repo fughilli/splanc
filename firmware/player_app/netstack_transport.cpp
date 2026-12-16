@@ -35,6 +35,7 @@
 #include "device_cert.h"        // this device's own TLS key + cert (first-boot generated)
 #include "dhcp_reply.h"
 #include "icmp_echo.h"
+#include "tls_bio_rx.h"      // TLS BIO: never split a record header (dynamic-buffer port bug)
 #include "wifi_creds.h"     // persisted WiFi credentials: restore / persist decisions
 #include "wifi_scan.h"      // in-place background rescan (never a reboot)
 #include "esp_system.h"     // esp_get_free_heap_size
@@ -67,7 +68,7 @@ size_t lm_sntp_status_line(int64_t now_us, uint8_t *out, size_t cap) __attribute
 extern "C" {
 void ns_mac_rx_install();
 void ns_mac_rx_stats(uint32_t *out);  // [ring high-water, full-ring polls] (high-water resets)
-void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit]
+void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit, bad_csum]
 uint32_t ns_aes_selftest(uint8_t *out); // FIPS-197 AES-128: bit0=enc ok, bit1=dec ok; out=ciphertext
 uint32_t ns_mac_recv(uint8_t *out, uint32_t cap);
 uint32_t ns_mac_rx_pending(void);
@@ -123,6 +124,7 @@ uint32_t ns_tcp_tick(uint32_t now_ms, uint8_t *out, uint32_t cap); // stack RTO:
 uint32_t ns_tcp_tx_pending(void);  // send side holds queued/unacked data (RTO + window live)
 uint32_t ns_tcp_window_ack(uint8_t *out, uint32_t cap); // window-update ACK after draining rx
 uint32_t ns_tcp_recv(uint8_t *out, uint32_t cap);
+uint32_t ns_tcp_rx_avail(void);  // received in-order bytes not yet read (ns_tcp_recv)
 void ns_tcp_listen(const uint8_t *src, uint16_t sport, uint32_t iss); // passive open (server)
 uint32_t ns_tcp_abort(uint8_t *out, uint32_t cap); // RST|ACK to the current peer (0 = none)
 uint32_t ns_tcp_seq_diag(uint32_t *out);           // bytes (acked, snd_nxt, high-water)
@@ -382,9 +384,27 @@ lm_join::LastGoodNetwork g_last_good;  // where a rejected password falls back t
 bool g_fallback_pending = false;       // set by the report; netstack_loop does the switch
 lm_wifi_scan::ChannelHop g_hop;
 // BLE supervision timeouts asked of the central: the connect-time one (ble_ffi.rs) and
-// the longer one for an Improv fresh join waiting on an SSID no sweep has seen.
+// the longer one for an Improv fresh join, asked when the credentials arrive and put back
+// by a failure report or the redirect. The join's Wi-Fi-active stretches (a wrong password's 4-way
+// retries, ~5.6 s to the verdict; the sweeps of an SSID no sweep has seen, ~33 s) can
+// leave connection events unserviced for more than 6 s on rig-2, and the link then dies
+// (0x08) before the report that it was waiting for goes out (improv_wrong_password,
+// improv_fresh_join). A central that declines (iOS caps it at 6 s) keeps its parameters.
 constexpr uint32_t kBleSupervisionMs = 6000;
 constexpr uint32_t kImprovWaitSupervisionMs = 20000;
+// Ask the central for `ms` unless the link already has it (each request is one more LL
+// connection update, whose instant a starved link can miss).
+static void improv_supervision(uint32_t ms) {
+  if (improv_ble_central_connected() && ns_ble_supervision_10ms() != ms / 10)
+    improv_ble_request_supervision_timeout(ms);
+}
+// A wrong password reported on a board with no network to fall back to: the join holds
+// its next auth until the central has the report (LL-acked) or leaves, for at most this
+// long. Re-driving the join at once kept the AP's 4-way retransmits and our M2s on the air
+// right while the error notify waited for a serviced connection event (rig-2: never acked,
+// link lost 0x08). millis() of the report, 0 when not holding.
+constexpr uint32_t kRejectReportHoldMs = 4000;
+uint32_t g_reject_report_ms = 0;
 bool g_force_sweep = false;   // console WIFI SCAN: one sweep now
 bool g_sweep_forced = false;  // the running sweep was forced (not scheduled)
 bool g_force_giveup = false;  // console WIFI GIVEUP: take the random-MAC fallback now
@@ -1752,10 +1772,20 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len) {
   if (s->bio_tx++ < 24) Serial.printf("  bio_send len=%u took=%u\n", (unsigned)len, (unsigned)acc);
   return (int)acc;
 }
+// Reads of a record header's size are all-or-nothing (tls_bio_rx.h): the ESP-IDF dynamic
+// buffer port keeps a partly read header in a stack local and loses it, so a header split
+// across two reads (in-order data stalled mid-header on a lossy link) corrupted the stream.
+static uint32_t g_bio_hdr_hold = 0;  // reads held back that way (the [net] line's hdr_hold)
 static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
   Session *s = static_cast<Session *>(ctx);
   ns_tcp_select((uint32_t)sess_index(s));
-  uint32_t n = ns_tcp_recv(buf, (uint32_t)len);
+  const uint32_t avail = ns_tcp_rx_avail();
+  const size_t take = tls_bio_rx_take(len, avail);
+  if (take == 0) {
+    if (avail > 0) g_bio_hdr_hold++;  // a partial record header waits for its tail
+    return MBEDTLS_ERR_SSL_WANT_READ;
+  }
+  uint32_t n = ns_tcp_recv(buf, (uint32_t)take);
   if (n == 0) return MBEDTLS_ERR_SSL_WANT_READ;
   if (s->bio_rx++ < 24) Serial.printf("  bio_recv want=%u got=%u\n", (unsigned)len, n);
   return (int)n;
@@ -2267,7 +2297,7 @@ static uint32_t g_loop_gap_max_us = 0;
 static uint32_t g_loop_last_us = 0;
 
 int netstack_net_stats(char *buf, size_t cap) {
-  uint32_t r[2] = {0, 0}, t[7] = {0, 0, 0, 0, 0, 0, 0};
+  uint32_t r[2] = {0, 0}, t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   ns_mac_rx_stats(r);
   ns_tcp_stats(t);
   uint32_t gap = g_loop_gap_max_us;
@@ -2279,15 +2309,15 @@ int netstack_net_stats(char *buf, size_t cap) {
   uint32_t side[2] = {0, 0};
   const uint32_t shed = ns_mac_rx_shed_count(side);
   return snprintf(buf, cap,
-                  "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u ring_hwm=%u ring_full=%u "
-                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u",
+                  "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u csum=%u ring_hwm=%u ring_full=%u "
+                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
-                  (unsigned)t[5], (unsigned)t[6], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
+                  (unsigned)t[5], (unsigned)t[6], (unsigned)t[7], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
                   (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max,
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
                   (unsigned)(g_rc.prob(g_rc.last_best()) / 100), (unsigned)shed, (unsigned)side[0], (unsigned)side[1], (unsigned)hk[0], (unsigned)hk[1],
-                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4]);
+                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold);
 }
 
 // Bring up the heapless WiFi transport. Call from the app's setup() AFTER the shared player
@@ -2568,7 +2598,8 @@ static void coex_timer_cb(void *) {
   // loopTask is stalled moves the kept frames pinning the head into a side queue served first.
   if (g_rx_shed_ok) {
     const bool stalled = (uint32_t)esp_timer_get_time() - g_rx_service_us > kRxStallUs;
-    ns_mac_rx_shed(OUR_MAC, g_bssid, g_mesh != nullptr /* mesh: AP beacons = time ref */, stalled);
+    // A member keeps AP beacons (mesh time's reference); a listener (discovery only) doesn't.
+    ns_mac_rx_shed(OUR_MAC, g_bssid, g_mesh != nullptr && !lm_mesh::g_listen_only, stalled);
   }
   // Offline at runtime: the MAC was released to sleep (netstack_set_wifi_policy) — keep
   // it there (no force-awake), BLE has the radio.
@@ -2835,6 +2866,8 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
   improv_ble_set_join_error(g_fallback_pending ? IMPROV_JOIN_FAILURE_PASSWORD_REJECTED_FELL_BACK
                                                : IMPROV_JOIN_FAILURE_PASSWORD_REJECTED);
   g_improv_join.forget();  // the corrected SendWifi is a fresh join, never a ride
+  improv_supervision(kBleSupervisionMs);  // queued behind the error (the wait is over)
+  g_reject_report_ms = g_fallback_pending ? 0 : (now_ms | 1);
   Serial.printf("[t=%lu] [ble] \"%s\": password rejected (%lu sessions, %lu ms) — Improv "
                 "UNABLE_TO_CONNECT\n", (unsigned long)now_ms, g_ssid,
                 (unsigned long)g_psk_watch.rejected_sessions(),
@@ -3628,10 +3661,24 @@ void netstack_loop() {
   }
   {
     uint32_t ack_ms;
-    if (improv_ble_take_notify_ack_ms(&ack_ms))  // HITL metric: send -> central has it
+    if (improv_ble_take_notify_ack_ms(&ack_ms)) {  // HITL metric: send -> central has it
       Serial.printf("[t=%lu] [ble] improv notify acked in %lu ms\n", (unsigned long)millis(),
                     (unsigned long)ack_ms);
+      g_reject_report_ms = 0;  // the central has the wrong-password report: join again
+    }
+    // The link's supervision timeout as the central applied it (connect, or a request).
+    static uint32_t sup_last = 0;
+    uint32_t sup = ns_ble_supervision_10ms();
+    if (sup != sup_last) {
+      if (sup)
+        Serial.printf("[t=%lu] [ble] supervision timeout %lu ms\n", (unsigned long)millis(),
+                      (unsigned long)sup * 10);
+      sup_last = sup;
+    }
   }
+  if (g_reject_report_ms && (!improv_ble_central_connected() ||
+                             (uint32_t)millis() - g_reject_report_ms >= kRejectReportHoldMs))
+    g_reject_report_ms = 0;
   if (!PLAYER_MODE) g_creds_ready = true;  // non-player transport demo associates immediately
   // As soon as the SSID is committed, latch the AP's real BSSID + channel from the scan
   // cache (once) BEFORE the first auth — so auth/assoc go out on the right channel to the
@@ -3762,15 +3809,15 @@ void netstack_loop() {
       // instant lands in the gap before the next sweep); the report puts 6 s back. A central
       // that declines (iOS caps it at 6 s) keeps its parameters.
       if (improv_was_armed && g_improv_scan.armed() && g_improv_scan.misses() == 1 &&
-          !g_latch_known && improv_ble_central_connected())
-        improv_ble_request_supervision_timeout(kImprovWaitSupervisionMs);
+          !g_latch_known)
+        improv_supervision(kImprovWaitSupervisionMs);  // (asked at SendWifi: a no-op then)
       if (ia == lm_wifi_scan::ImprovScanReport::Action::kReportNotFound) {
         // Tell the provisioning app instead of letting it time out on "waiting for the
         // device to join": Improv error UNABLE_TO_CONNECT (state back to AUTHORIZED, so
         // it can re-send). The creds stay committed and the background rescan goes on —
         // the board still joins if the AP appears, and that lease clears the error.
         improv_ble_set_join_error(IMPROV_JOIN_FAILURE_NOT_FOUND);
-        improv_ble_request_supervision_timeout(kBleSupervisionMs);  // queued behind the error
+        improv_supervision(kBleSupervisionMs);  // queued behind the error
         g_improv_join.forget();  // the app's retry SendWifi is a fresh join, never a ride
         Serial.printf("[t=%lu] [ble] \"%s\" not found in %lu sweeps over %lu s (directed probe "
                       "incl.) — Improv error UNABLE_TO_CONNECT; creds kept, background rescan "
@@ -3799,10 +3846,12 @@ void netstack_loop() {
   bool auth_target = g_scan_matched || (g_improv_scan.armed() && g_latch_known);
   // Nothing for WiFi to send or hear until the next sweep: hand the radio to BLE (coex_timer_cb).
   g_rx_shed_ok = g_radio_up && !g_silent && g_leased && !g_hop.active();
-  g_coex_wifi_idle = st == AUTH && !g_hop.active() &&
-                     !(g_creds_ready && auth_target && autonomous((uint32_t)millis()));
-  if (st == AUTH && g_creds_ready && ns_pmk_ready() && auth_target && !g_hop.active() &&
-      autonomous((uint32_t)millis()) && millis() - t > 200) {
+  // A wrong-password report waiting for the central (g_reject_report_ms): no auth, so
+  // Wi-Fi is idle and BLE has the radio until it is delivered.
+  const bool may_auth = g_creds_ready && auth_target && autonomous((uint32_t)millis()) &&
+                        !g_reject_report_ms;
+  g_coex_wifi_idle = st == AUTH && !g_hop.active() && !may_auth;
+  if (st == AUTH && may_auth && ns_pmk_ready() && !g_hop.active() && millis() - t > 200) {
     static bool deauthed = false;  // once per boot, to this AP (see build_deauth)
     uint32_t now_ms = (uint32_t)millis();
     bool stable = !lm_sta_mac::random_mac_is_build_default() && !g_mac_fallback;
@@ -3950,6 +3999,12 @@ void netstack_loop() {
         redirect_first_ms = 0;  // the redirect goes out on THIS join's lease
         redirect_last_ms = 0;
         improv_ble_set_state(IMPROV_STATE_PROVISIONING);
+        // The join ahead can starve BLE past 6 s (kImprovWaitSupervisionMs): ask for the
+        // longer timeout now, while the link is live (this write just arrived) and the
+        // PMK derive hands BLE most of the radio. A failure report or the redirect puts
+        // 6 s back.
+        improv_supervision(kImprovWaitSupervisionMs);
+        g_reject_report_ms = 0;
         Serial.printf("[t=%lu] [ble] wifi-settings received (ssid=%s%s) -> fresh join: %sscan "
                       "now, associating + PROVISIONING\n", (unsigned long)now_ms, s,
                       same_creds ? ", same as committed" : "",
@@ -3998,9 +4053,14 @@ void netstack_loop() {
                  g_offer_ip[2], g_offer_ip[3]);
         improv_ble_send_redirect(url);
         improv_ble_set_state(IMPROV_STATE_PROVISIONED);
-        if (redirect_last_ms == 0)
+        if (redirect_last_ms == 0) {
           Serial.printf("[t=%lu] [ble] PROVISIONED -> redirect %s (retrying until central acks)\n",
                         (unsigned long)now, url);
+          // The join is over: 6 s again, queued behind the redirect (the central reads it
+          // first), so a central that leaves without a disconnect the board hears does not
+          // keep the link and its coex slices for 20 s.
+          improv_supervision(kBleSupervisionMs);
+        }
         redirect_last_ms = now;
       }
     }

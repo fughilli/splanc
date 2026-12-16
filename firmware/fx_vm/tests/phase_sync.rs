@@ -104,9 +104,10 @@ fn the_interpreter_seeds_then_steps() {
 #[test]
 fn format_4_firmware_would_refuse_it() {
     // A VM that only knew format 4 rejects the header (BadVersion), never
-    // reaching the unknown opcode; this VM accepts 5 and refuses 6.
+    // reaching the unknown opcode; this VM accepts 5 and refuses anything past
+    // its newest format (format 6, LED groups, came after 5).
     let mut bytes = sync_prog(16);
-    assert_eq!(FORMAT_VERSION, FORMAT_SYNC);
+    assert!(FORMAT_VERSION > FORMAT_SYNC);
     assert!(Program::parse(&bytes).is_ok());
     bytes[4] = FORMAT_VERSION + 1;
     assert!(matches!(Program::parse(&bytes), Err(ParseErr::BadVersion)));

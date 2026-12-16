@@ -29,6 +29,7 @@ from scipy.spatial import cKDTree
 MAPPED0_WEIGHT = 0.2
 BASE_RADIUS = 0.025  # m, the tracker base's flat contact disc
 BASE_CLEARANCE = 0.002  # m, how far the base may stand off the LED and still count
+SD_REUSE = 1e-4  # signed_distance reuses the last neighbour sets within this many spacings
 
 
 class LedMap:
@@ -47,6 +48,23 @@ class LedMap:
         self.centroid = self.p.mean(0)
         self.n = self._normals(min(k_normal, n))
         self.basis, self.jet = self._jets(min(max(k_normal, 12), n))
+        # signed_distance's per-LED table, field-major so one gather gives each field
+        # contiguous: the local axes and the LED's offset along them (both over h), the
+        # 2-jet, the weight and the position.
+        Eh = self.basis / self.h
+        self._sd_table = np.ascontiguousarray(
+            np.concatenate(
+                [
+                    Eh.reshape(n, 9),
+                    np.einsum("ni,nij->nj", self.p, Eh),
+                    self.jet,
+                    self.w[:, None],
+                    self.p,
+                ],
+                1,
+            ).T
+        )
+        self._sd_last = None  # (q, the gathered table) of the last signed_distance query
         # Principal axes of the cloud (for coverage/span measures).
         X = self.p - self.centroid
         vals, vecs = np.linalg.eigh(X.T @ X / n)
@@ -196,26 +214,39 @@ class LedMap:
     def signed_distance(self, q):
         """Signed distance (F units) of points q to the LED surface, + outside: the
         distance to each of the k nearest LEDs' local quadric (first order: height
-        difference over the slope), blended with smooth distance weights."""
+        difference over the slope), blended with smooth distance weights.
+
+        Most calls come from the solver's finite-difference Jacobian, which moves the same
+        points by ~1e-8 m: when every point is within SD_REUSE * spacing of the last call's,
+        that call's neighbour sets (and their gathered table) are reused instead of querying
+        the tree again (the k-NN query and the gather are most of the cost). Same
+        neighbours, same result; only a point sitting on a neighbour-set boundary keeps the
+        set it had a micrometre away."""
         q = np.atleast_2d(q)
-        d, nb = self.tree.query(q, k=self.k_query)
-        wt = self.w[nb] * np.exp(-((d / self.h) ** 2)) + 1e-12
-        wt = wt / wt.sum(1, keepdims=True)
-        L = np.einsum("nki,nkij->nkj", q[:, None] - self.p[nb], self.basis[nb]) / self.h
-        u, v, w = L[..., 0], L[..., 1], L[..., 2]
-        J = self.jet[nb]
-        hgt = (
-            J[..., 0]
-            + J[..., 1] * u
-            + J[..., 2] * v
-            + J[..., 3] * u * u
-            + J[..., 4] * u * v
-            + J[..., 5] * v * v
-        )
-        gu = J[..., 1] + 2 * J[..., 3] * u + J[..., 4] * v
-        gv = J[..., 2] + J[..., 4] * u + 2 * J[..., 5] * v
+        last = self._sd_last
+        if (
+            last is not None
+            and last[0].shape == q.shape
+            and np.abs(q - last[0]).max() < SD_REUSE * self.spacing
+        ):
+            P = last[1]
+        else:
+            _, nb = self.tree.query(q, k=self.k_query)
+            P = self._sd_table[:, nb.reshape(len(q), -1)]  # (22, n, k)
+            self._sd_last = (q.copy(), P)
+        x, y, z = q[:, 0, None], q[:, 1, None], q[:, 2, None]
+        # (q - p) in the LED's frame (e1, e2, n), over h.
+        u = x * P[0] + y * P[3] + z * P[6] - P[9]
+        v = x * P[1] + y * P[4] + z * P[7] - P[10]
+        w = x * P[2] + y * P[5] + z * P[8] - P[11]
+        J0, J1, J2, J3, J4, J5 = P[12:18]
+        hgt = J0 + u * (J1 + J3 * u + J4 * v) + v * (J2 + J5 * v)
+        gu = J1 + 2 * J3 * u + J4 * v
+        gv = J2 + J4 * u + 2 * J5 * v
         dist = (w - hgt) / np.sqrt(1 + gu * gu + gv * gv)
-        return (wt * dist).sum(1) * self.h
+        d2 = (x - P[19]) ** 2 + (y - P[20]) ** 2 + (z - P[21]) ** 2
+        wt = P[18] * np.exp(-d2 / self.h**2) + 1e-12
+        return (wt * dist).sum(1) / wt.sum(1) * self.h
 
     def signed_distance_planar(self, q):
         """Signed distance to the plane through the weighted centroid of the k nearest LEDs

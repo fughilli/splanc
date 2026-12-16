@@ -11,6 +11,7 @@
  */
 
 import type { OutputMap, Topology } from "@ledmapper/protocol";
+import type { LedGroupsDoc } from "../../geom/ledGroups";
 import { Button, Chip, Sheet, toast } from "../kit";
 import { appState } from "../app/state";
 import {
@@ -56,7 +57,13 @@ async function deviceChannelLayout(ledCount: number): Promise<number[] | null> {
   }
 }
 
-export function openMapExportSheet(input: { name: string; map: OutputMap; topology: Topology | null }): void {
+export function openMapExportSheet(input: {
+  name: string;
+  map: OutputMap;
+  topology: Topology | null;
+  /** The map's LED groups (the CSV's groups column); null/absent = none. */
+  groups?: LedGroupsDoc | null;
+}): void {
   installStyles();
   const { name, map, topology } = input;
   const sheet = Sheet("Export map");
@@ -103,7 +110,7 @@ export function openMapExportSheet(input: { name: string; map: OutputMap; topolo
       label: "CSV — TouchDesigner, spreadsheets",
       icon: "download",
       block: true,
-      onClick: () => save("csv", "text/csv", () => mapToCsv(map, { topology, channels, up })),
+      onClick: () => save("csv", "text/csv", () => mapToCsv(map, { topology, channels, up, groups: input.groups ?? null })),
     }),
     Button({
       label: "Chromatik fixture (.lxf)",

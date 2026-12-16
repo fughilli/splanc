@@ -30,9 +30,16 @@ import base64
 import re
 import shlex
 
-# Where the logger lives + writes inside the reservation (per-reservation container /
-# session, so a fixed path is fine).
+# Where the logger lives + writes inside the reservation. A container rig's /tmp is
+# private to the reservation, but a Mac (darwin) rig runs every reservation as one
+# user on the host's one /tmp, so hitl_client uses remote_dir(<reservation id>).
 REMOTE_DIR = "/tmp/hitl-serial"
+
+
+def remote_dir(res_id: str) -> str:
+    """This reservation's own logger dir (the caller validates `res_id`)."""
+    return f"{REMOTE_DIR}-{res_id}"
+
 
 # Commands that open the DUT's serial port themselves. Matched against the command
 # string a test hands to Reservation.ssh(); a match pauses the capture around it.
@@ -144,16 +151,45 @@ import os, signal, sys, threading, time
 MAX_BYTES = 32 * 1024 * 1024
 
 
+def norm_serial(s):
+    return "".join(ch for ch in (s or "") if ch.isalnum()).upper()
+
+
+def port_by_adapter_serial(want, comports=None):
+    """The serial port whose USB serial number is `want` (a C6's USB-JTAG serial is
+    its MAC, e.g. 98:88:E0:71:1B:88; compared without separators). A Mac bench gives
+    each unit only HITL_ADAPTER_SERIAL: macOS numbers /dev/cu.usbmodem* by USB
+    location, so a fixed path can't be baked into its catalog."""
+    want = norm_serial(want)
+    if not want:
+        return ""
+    if comports is None:
+        try:
+            from serial.tools import list_ports
+        except Exception:
+            return ""
+        comports = list_ports.comports()
+    for c in comports:
+        if norm_serial(getattr(c, "serial_number", "")) == want:
+            return c.device
+    return ""
+
+
 def ports():
     """DUT ttys in this reservation: HITL_TTY[_N] (rig units), else HITL_ESP_PORT (the
-    phone benches), else /dev/ttyACM0 when present."""
+    phone benches), else the port of HITL_ADAPTER_SERIAL (a Mac bench unit names its
+    C6 only by serial), else /dev/ttyACM0 when present."""
     found = []
     for n in range(8):
         p = os.environ.get("HITL_TTY" + ("" if n == 0 else "_%d" % n))
         if p:
             found.append((n, p))
     if not found:
-        p = os.environ.get("HITL_ESP_PORT") or ("/dev/ttyACM0" if os.path.exists("/dev/ttyACM0") else "")
+        p = (
+            os.environ.get("HITL_ESP_PORT")
+            or port_by_adapter_serial(os.environ.get("HITL_ADAPTER_SERIAL"))
+            or ("/dev/ttyACM0" if os.path.exists("/dev/ttyACM0") else "")
+        )
         if p:
             found.append((0, p))
     return found

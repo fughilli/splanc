@@ -811,6 +811,9 @@ impl Player {
             | CMsg::ListStoredEffects(_)
             | CMsg::LoadStoredEffect(_)
             | CMsg::DeleteStoredEffect(_)
+            // So are LED groups and group modules (player_app ffi).
+            | CMsg::SubmitGroups(_)
+            | CMsg::SubmitModule(_)
             // The FX debugger lives in the fx layer (player_app ffi) too.
             | CMsg::FxDebugControl(_)
             | CMsg::GetFxSnapshot(_)

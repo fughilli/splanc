@@ -1,0 +1,127 @@
+From b5be63a958fffa5589f025a7adce44e272f6306e Mon Sep 17 00:00:00 2001
+From: Claude Agent <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 15:37:24 +0000
+Subject: [PATCH] wifi: rtw89: honour mac80211 TX power (BSS_CHANGED_TXPOWER)
+
+rtw89 never handles BSS_CHANGED_TXPOWER, and as a chanctx driver it never
+sees IEEE80211_CONF_CHANGE_POWER either (mac80211 masks it), so
+'iw phy <phy> set txpower fixed|limit <mBm>' is accepted and reported back
+by mac80211 while the chip keeps transmitting at its by-rate/regulatory
+table power.
+
+Record bss_conf->txpower per vif link and fold the highest active value
+into rtw89_query_sar(), so it caps the per-rate TX power limit (and RU
+limit) tables written by set_txpwr: every frame, including beacons, is
+limited. Before this change an RTL8851BU AP's beacon, measured from a
+neighbouring radio, read -33/-34/-34/-34 dBm at 20/10/5/0 dBm settings;
+after, -33/-37/-40/-45 dBm.
+---
+ core.h     |  2 ++
+ mac80211.c | 12 ++++++++++++
+ sar.c      | 39 ++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 52 insertions(+), 1 deletion(-)
+
+diff --git a/core.h b/core.h
+index 08fe4e3..c84ca8b 100644
+--- a/core.h
++++ b/core.h
+@@ -4947,6 +4947,8 @@ struct rtw89_vif_link {
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+ 	struct rtw89_reg_6ghz_tpe reg_6ghz_tpe;
+ #endif
++	/* mac80211 bss_conf->txpower (dBm; INT_MIN = not set yet) */
++	int user_txpwr;
+ 
+ 	u8 mac_id;
+ 	u8 port;
+diff --git a/mac80211.c b/mac80211.c
+index 9450a15..bc06bd3 100644
+--- a/mac80211.c
++++ b/mac80211.c
+@@ -136,6 +136,7 @@ static int __rtw89_ops_add_iface_link(struct rtw89_dev *rtwdev,
+ 	rtwvif_link->chanctx_assigned = false;
+ 	rtwvif_link->chanctx_idx = RTW89_CHANCTX_0;
+ 	rtwvif_link->reg_6ghz_power = RTW89_REG_6GHZ_POWER_DFLT;
++	rtwvif_link->user_txpwr = INT_MIN;
+ 	rtwvif_link->rand_tsf_done = false;
+ 	rtwvif_link->detect_bcn_count = 0;
+ 	rtwvif_link->last_sync_bcn_tsf = 0;
+@@ -807,6 +808,17 @@ static void rtw89_ops_link_info_changed(struct ieee80211_hw *hw,
+ 	if (changed & BSS_CHANGED_TPE)
+ 		rtw89_reg_6ghz_recalc(rtwdev, rtwvif_link, true);
+ #endif
++
++	/* mac80211 reports `iw ... set txpower` (and the regulatory/AP
++	 * power constraint) only through bss_conf->txpower: with chanctx
++	 * ops hw->conf.power_level is never updated. Feed it into the TX
++	 * power limit so it caps every frame (beacons, mgmt and data).
++	 */
++	if ((changed & BSS_CHANGED_TXPOWER) &&
++	    rtwvif_link->user_txpwr != conf->txpower) {
++		rtwvif_link->user_txpwr = conf->txpower;
++		rtw89_core_set_chip_txpwr(rtwdev);
++	}
+ }
+ 
+ static int rtw89_ops_start_ap(struct ieee80211_hw *hw,
+diff --git a/sar.c b/sar.c
+index e61154e..da304ff 100644
+--- a/sar.c
++++ b/sar.c
+@@ -271,7 +271,45 @@ static const char *rtw89_tas_state_str(enum rtw89_tas_state state)
+ 	}
+ }
+ 
++/* Highest txpower (MAC unit) any active vif link asked for via mac80211
++ * (iw set txpower fixed/limited, regulatory max when automatic), or
++ * RTW89_SAR_TXPWR_MAC_MAX if none has been set.
++ */
++static s8 rtw89_query_user_txpwr(struct rtw89_dev *rtwdev)
++{
++	const u8 fct_mac = rtwdev->chip->txpwr_factor_mac;
++	struct rtw89_vif_link *rtwvif_link;
++	struct rtw89_vif *rtwvif;
++	unsigned int link_id;
++	int max_dbm = INT_MIN;
++
++	rtw89_for_each_rtwvif(rtwdev, rtwvif)
++		rtw89_vif_for_each_link(rtwvif, rtwvif_link, link_id)
++			max_dbm = max(max_dbm, rtwvif_link->user_txpwr);
++
++	if (max_dbm == INT_MIN)
++		return RTW89_SAR_TXPWR_MAC_MAX;
++
++	max_dbm = clamp_t(int, max_dbm, -(1 << 7), 1 << 7);
++	return (s8)clamp_t(s32, max_dbm << fct_mac,
++			   RTW89_SAR_TXPWR_MAC_MIN,
++			   RTW89_SAR_TXPWR_MAC_MAX);
++}
++
++static s8 __rtw89_query_sar(struct rtw89_dev *rtwdev,
++			    const struct rtw89_sar_parm *sar_parm);
++
+ s8 rtw89_query_sar(struct rtw89_dev *rtwdev, const struct rtw89_sar_parm *sar_parm)
++{
++	lockdep_assert_wiphy(rtwdev->hw->wiphy);
++
++	return min(__rtw89_query_sar(rtwdev, sar_parm),
++		   rtw89_query_user_txpwr(rtwdev));
++}
++EXPORT_SYMBOL(rtw89_query_sar);
++
++static s8 __rtw89_query_sar(struct rtw89_dev *rtwdev,
++			    const struct rtw89_sar_parm *sar_parm)
+ {
+ 	const enum rtw89_sar_sources src = rtwdev->sar.src;
+ 	/* its members are protected by rtw89_sar_set_src() */
+@@ -311,7 +349,6 @@ s8 rtw89_query_sar(struct rtw89_dev *rtwdev, const struct rtw89_sar_parm *sar_pa
+ 
+ 	return rtw89_txpwr_sar_to_mac(rtwdev, fct, cfg);
+ }
+-EXPORT_SYMBOL(rtw89_query_sar);
+ 
+ int rtw89_print_sar(struct rtw89_dev *rtwdev, char *buf, size_t bufsz,
+ 		    const struct rtw89_sar_parm *sar_parm)
+-- 
+2.43.0
+

@@ -32,6 +32,32 @@ strip, wire or branch) joined at **branch points**:
 Without topology (a fixture mapped but not segmented), `led.seg`/`led.s`/`led.dist`
 carry no structure — the summary's `topology` is null. Use `led.pos` instead.
 
+## Finding and defining groups
+
+Groups name parts of a fixture (`tips.tip3`, `core.face1`) so an effect can treat
+them differently (`effect-language.md` "Groups"). The workflow:
+
+1. `get_groups` — what the fixture has already (`tree_text` is an outline with
+   LED counts). Existing groups belong to the user: never replace or delete them
+   without asking.
+2. `suggest_groups` — a proposal from the shape (writes nothing): `tips` = the
+   branches that end away from the centre (on a radiolarian, its spikes), `core` =
+   the rest, `faces` = clusters on the core shell; also `segments`, `channels`,
+   `bands` (height quartiles) when asked with `kinds`. It returns each group's
+   LED ranges, why, its id-run count (`stats.fragmentation`: many runs make a
+   bigger group module, so prefer groups that follow the wiring) and a plot.
+3. Show the user the proposal (and the plot) and confirm the names.
+4. `set_groups {groups: [{path, ranges: [[start, count]]}], mode}` — `replace`
+   (default), `merge` (add/replace paths) or `delete`; `copy_from` copies another
+   fixture's groups. Running group effects relink at once.
+5. `plot_fixture {color_by: "group"}` (optionally `group: "tips"` to colour by its
+   children) to check them on the shape.
+
+LED ids are the wiring order (channel 0's LEDs first), the same ids as `led.idx`
+and the map. `group_t` runs in LED-id order, so "from base to tip" assumes the
+tip is wired from its base outward: check with `plot_fixture` (wiring order is
+drawn) and say so if it isn't.
+
 ## Choosing coordinates
 
 | The user wants...                     | Use                    |

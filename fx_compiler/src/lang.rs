@@ -1265,6 +1265,67 @@ pub static LANG: &[LangEntry] = &[
         related: &["led.dist", "term", "term_count"],
         ..E
     },
+    // -- built-ins: LED groups (docs/design/led-groups.md) -----------------------
+    LangEntry {
+        name: "in_group",
+        category: "groups",
+        scope: Scope::Any,
+        sigs: &["in_group(\"path\")"],
+        summary: "true when this LED is in the named group of the fixture's map (or any of its subgroups), e.g. in_group(\"tips\"). bool",
+        doc: "Group names are dotted paths of 1-4 parts made of a-z, 0-9 and _ (\"tips\", \"tips.tip3\"), defined per fixture in the app's Map screen. A group includes every LED of its subgroups. The name must be a string literal. Each fixture links its own groups when the effect is deployed, so one effect runs on fixtures with different maps. A group the fixture doesn't have reads as empty (false) and the deploy warns. Reads the current LED: use it in shade() or a function shade() calls.",
+        example: "vec3 shade(Led led) {\n  if (in_group(\"tips\")) { return vec3(1.0, 0.4, 0.0); }\n  return vec3(0.0, 0.1, 0.4);\n}",
+        related: &["group_index", "group_count", "group_t", "group_child_t"],
+        cost: "0 when memoized, ~40 cycles otherwise",
+        ..E
+    },
+    LangEntry {
+        name: "group_index",
+        category: "groups",
+        scope: Scope::Any,
+        sigs: &["group_index(\"path\")"],
+        summary: "which child of the named group this LED is in: 0..group_count-1, or -1 when in none (or the group is missing). int",
+        doc: "Children are the groups one level below the path (\"tips.tip1\", \"tips.tip2\", ... under \"tips\"), in the order they were written (the app sorts them by name, tip2 before tip10). When children overlap, the LED counts in the first one that contains it. An LED listed directly on the parent but in no child reads -1, as does every LED when the group is missing on the fixture. Reads the current LED: use it in shade() or a function shade() calls.",
+        example: "float h = float(group_index(\"tips\")) / float(max(group_count(\"tips\"), 1));",
+        related: &["group_count", "in_group", "group_child_t"],
+        cost: "0 when memoized, ~40 cycles otherwise",
+        ..E
+    },
+    LangEntry {
+        name: "group_count",
+        category: "groups",
+        scope: Scope::Any,
+        sigs: &["group_count(\"path\")"],
+        summary: "the number of children of the named group (0 for a group without subgroups, or a missing one). int",
+        doc: "The same for every LED of the fixture, so it may be used anywhere, update() included (but not in a state initial value). A group the fixture doesn't have reads 0. Usually the divisor that turns group_index() into a 0..1 hue or phase.",
+        example: "float h = float(group_index(\"tips\")) / float(max(group_count(\"tips\"), 1));",
+        related: &["group_index", "in_group"],
+        cost: "0 when memoized, ~40 cycles otherwise",
+        ..E
+    },
+    LangEntry {
+        name: "group_t",
+        category: "groups",
+        scope: Scope::Any,
+        sigs: &["group_t(\"path\")"],
+        summary: "this LED's 0..1 position within the named group, in LED order (first LED 0.0, last 1.0); 0.0 outside it or when missing. float",
+        doc: "Orders the group's LEDs (with all of its subgroups) by LED id, wiring order, and spreads them evenly from exactly 0.0 to exactly 1.0. A single-LED group is 0.0. An LED outside the group, or every LED when the fixture lacks it, reads 0.0. Reads the current LED: use it in shade() or a function shade() calls.",
+        example: "float t = group_t(\"tips.tip3\");",
+        related: &["group_child_t", "in_group"],
+        cost: "0 when memoized, ~40 cycles otherwise",
+        ..E
+    },
+    LangEntry {
+        name: "group_child_t",
+        category: "groups",
+        scope: Scope::Any,
+        sigs: &["group_child_t(\"path\")"],
+        summary: "this LED's 0..1 position within whichever child of the named group it is in (group_t of that child); 0.0 when in none. float",
+        doc: "group_t(\"tips.tipK\") for the child K that group_index(\"tips\") picks, so one call makes every tip glow from base to tip without naming each one. Overlapping children: the first child containing the LED wins. An LED in no child, or a missing group, reads 0.0. Reads the current LED: use it in shade() or a function shade() calls.",
+        example: "float t = group_child_t(\"tips\");",
+        related: &["group_t", "group_index"],
+        cost: "0 when memoized, ~40 cycles otherwise",
+        ..E
+    },
     // -- built-ins: triggers ---------------------------------------------------
     LangEntry {
         name: "fired",

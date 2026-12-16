@@ -16,6 +16,7 @@ load("@pbview//:defs.bzl", "pbview_library")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -93,6 +94,8 @@ rust_library(
     crate_name = "swarm_net",
     crate_root = "src/lib.rs",
     edition = "2021",
+    # Not on the render path: built for size on the ESP32 images (//firmware:rust_size.bzl).
+    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
     deps = [
         ":swarm_wire_rs",
         "@pbview",

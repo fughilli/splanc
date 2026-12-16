@@ -39,6 +39,12 @@ Useful overrides: --no-bundle (measure what's already flashed), --device-ws
 wss://<ip>/ws (skip the rig, device already reachable), --wifi-ssid/--wifi-pass
 (a real AP instead of the rig's), --ws-scheme wss, --benchmarks-dir.
 
+LED groups mode (docs/design/led-groups.md §10.7, :fx_bench_groups_netstack):
+--groups <groups.json> runs benchmarks_groups/ (the JSON's directory) compiled with
+the optimizer on, stores the groups after each program's map and sends its group
+module before it, then judges the run by led_groups_core.groups_acceptance (G1 memo,
+G2 lane path) instead of the calibration golden.
+
 Offline (rebuild a bundle from a recorded session, no rig):
   bazel run //pi/hitl/harness:fx_bench -- --replay session.json --out bundle.json
 """
@@ -155,7 +161,7 @@ def resolve_out(explicit: str | None) -> str:
     return os.path.join(outdir, "fx_bench_bundle.json")
 
 
-def compile_fx(fx_compile: str, src_path: str) -> bytes:
+def compile_fx(fx_compile: str, src_path: str, optimize: bool = False) -> bytes:
     """Compile a `.fx` source file to `.fxb` bytes via the fx_compile CLI. Writes
     the artifact to a temp file (not next to the source — the benchmarks ride in
     read-only-ish runfiles and we don't want to litter the tree).
@@ -170,7 +176,8 @@ def compile_fx(fx_compile: str, src_path: str) -> bytes:
     fd, out = tempfile.mkstemp(suffix=".fxb")
     os.close(fd)
     try:
-        subprocess.run([fx_compile, "--no-opt", src_path, out], check=True)
+        opt = [] if optimize else ["--no-opt"]
+        subprocess.run([fx_compile, *opt, src_path, out], check=True)
         with open(out, "rb") as f:
             return f.read()
     finally:
@@ -178,6 +185,76 @@ def compile_fx(fx_compile: str, src_path: str) -> bytes:
             os.unlink(out)
         except OSError:
             pass
+
+
+def compile_group_module(
+    fx_compile: str, src_path: str, groups_json: str, leds: int, groups_hash: int
+) -> bytes:
+    """The group module (LED groups, docs/design/led-groups.md) of `src_path` for the
+    fixture's groups `groups_json` on `leds` LEDs, bound to the device's `groups_hash`.
+    Empty when nothing the effect asks for resolves (then nothing is sent)."""
+    fd, fxb = tempfile.mkstemp(suffix=".fxb")
+    os.close(fd)
+    fd, fxm = tempfile.mkstemp(suffix=".fxm")
+    os.close(fd)
+    try:
+        subprocess.run(
+            [
+                fx_compile,
+                src_path,
+                fxb,
+                "--groups",
+                groups_json,
+                "--leds",
+                str(leds),
+                "--groups-hash",
+                str(groups_hash),
+                "--module-out",
+                fxm,
+            ],
+            check=True,
+        )
+        with open(fxm, "rb") as f:
+            return f.read()
+    finally:
+        for p in (fxb, fxm):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+
+async def _submit_groups_and_module(sock, groups_doc: dict, module_for) -> int:
+    """fx_bench --groups: store the fixture's groups (after the map, which drops them),
+    read the device's groups hash back, then send the effect's group module for it before
+    the effect, so its load links on the first frame. Returns the groups hash."""
+    r = await _rpc_any(sock, {"type": "submit_groups", "groups": groups_doc}, "result_ready")
+    if r.get("type") != "result_ready":
+        raise SystemExit(f"FAIL: submit_groups refused: {r}")
+    s = await _rpc(sock, {"type": "get_stored_map", "offset": 0, "max_len": 1}, "stored_map_chunk")
+    gh = int(s.get("groupsHash", 0) or 0)
+    fxm = module_for(gh)
+    if fxm:
+        r = await _rpc_any(
+            sock,
+            {"type": "submit_module", "fxm": base64.b64encode(fxm).decode("ascii")},
+            "result_ready",
+        )
+        if r.get("type") != "result_ready":
+            raise SystemExit(f"FAIL: submit_module refused: {r}")
+    return gh
+
+
+async def _rpc_any(sock, flat: dict[str, Any], expect: str) -> dict[str, Any]:
+    """_rpc that also returns an error reply instead of waiting past it."""
+    from server import proto_wire
+
+    await sock.send(proto_wire.encode_client(flat))
+    while True:
+        raw = await asyncio.wait_for(sock.recv(), timeout=hitl_ws.RPC_TIMEOUT)
+        msg = proto_wire.decode_server(raw)
+        if msg.get("type") in (expect, "error"):
+            return msg
 
 
 def discover_benchmarks(bench_dir: str) -> tuple[list[str], list[str]]:
@@ -247,7 +324,13 @@ async def _submit_map(sock, led_count: int) -> None:
 
 
 async def measure_program(
-    sock, label: str, fxb: bytes, led_count: int, settle_ms: int, debug: bool = False
+    sock,
+    label: str,
+    fxb: bytes,
+    led_count: int,
+    settle_ms: int,
+    debug: bool = False,
+    groups: tuple[dict, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """Load a map + strip length, submit a compiled program, enable FULL perf,
     settle, drain a PerfReport, and return (bundle sample or None if no usable
@@ -261,6 +344,9 @@ async def measure_program(
         # a big map never becomes one oversized TLS record (see _submit_map).
         await _submit_map(sock, led_count)
         await _rpc(sock, {"type": "set_led_count", "led_count": led_count}, "led_count_state")
+    if groups is not None:
+        # LED groups (fx_bench --groups): groups + this effect's module before the effect.
+        await _submit_groups_and_module(sock, groups[0], groups[1])
     # submit_effect validates + persists the .fxb and replies result_ready; wait
     # for it so the effect is actually loaded before we start timing it.
     await _rpc(
@@ -556,8 +642,14 @@ async def _measure(
     # Measure the lightest programs first (empty / sweeps / single-op) so the fit's
     # fixed-overhead + per-LED anchors land even if a heavy program later wedges
     # the board.
+    grp = getattr(args, "groups", None)
+    groups_doc = None
+    if grp:
+        with open(grp) as f:
+            groups_doc = json.load(f)
+
     def order(src: str) -> int:
-        return len(compile_fx(args.fx_compile, src))
+        return len(compile_fx(args.fx_compile, src, optimize=bool(grp)))
 
     cpu_hz = 0
     fit_samples: list[dict[str, Any]] = []
@@ -570,13 +662,22 @@ async def _measure(
             break
         for src in srcs:
             label = os.path.basename(src).removesuffix(".heldout.fx").removesuffix(".fx")
-            fxb = compile_fx(args.fx_compile, src)
+            # The groups mode measures what the app ships: optimized (memo on).
+            fxb = compile_fx(args.fx_compile, src, optimize=bool(grp))
             leds = intended_led_count(src)
+            gctx = None
+            if groups_doc is not None:
+                gctx = (
+                    groups_doc,
+                    lambda gh, src=src, leds=leds: compile_group_module(
+                        args.fx_compile, src, grp, leds, gh
+                    ),
+                )
             _log(f"measuring [{kind}] {label} ({len(fxb)} B) @ {leds or '?'} LEDs…")
             for attempt in range(1, 4):
                 try:
                     sample, report = await measure_program(
-                        sock, label, fxb, leds, args.settle_ms, args.debug
+                        sock, label, fxb, leds, args.settle_ms, args.debug, gctx
                     )
                     cpu_hz = cpu_hz or cpu_hz_of(report)
                     if sample is None:
@@ -728,9 +829,10 @@ def main() -> None:
     ap.add_argument("--replay", help="rebuild from a recorded session JSON (no hardware)")
     ap.add_argument(
         "--benchmarks-dir",
-        default=default_benchmarks_dir(),
+        default=None,
         help="directory of .fx programs (*.heldout.fx = validation); "
-        "defaults to the bundled calibration set in runfiles",
+        "defaults to the bundled calibration set in runfiles (with --groups: the "
+        "groups JSON's directory)",
     )
     ap.add_argument(
         "--fx-compile",
@@ -821,6 +923,14 @@ def main() -> None:
     )
     ap.add_argument("--debug", action="store_true", help="log each raw PerfReport summary")
     ap.add_argument(
+        "--groups",
+        default=None,
+        help="LED groups mode (docs/design/led-groups.md §10.7): the fixture's groups JSON. "
+        "Each program is compiled optimized, the groups are stored after its map and its "
+        "group module sent before it; the run is judged by the groups acceptance "
+        "(led_groups_core.groups_acceptance), not the calibration golden",
+    )
+    ap.add_argument(
         "--fail-on-reboot",
         action="store_true",
         help="strict gate: fail the run if the DUT dropped the socket mid-sweep at "
@@ -835,6 +945,12 @@ def main() -> None:
         "flag is what separates the two enforced golden sets.",
     )
     args = ap.parse_args()
+    if not args.benchmarks_dir:
+        args.benchmarks_dir = (
+            os.path.dirname(os.path.abspath(args.groups))
+            if args.groups
+            else default_benchmarks_dir()
+        )
 
     if args.replay:
         bundle = run_replay(args)
@@ -855,6 +971,17 @@ def main() -> None:
     reason = run_health_failure(bundle.get("runHealth"), args.fail_on_reboot)
     if reason:
         raise SystemExit(f"FAIL: unstable HITL run — {reason}")
+
+    # LED groups mode: its own acceptance (G1 memo, G2 lane path), no calibration golden.
+    if args.groups:
+        from led_groups_core import acceptance_lines, groups_acceptance
+
+        acc = groups_acceptance(list(bundle["fit"]) + list(bundle["heldout"]))
+        for line in acceptance_lines(acc):
+            _log(line)
+        if not acc["ok"]:
+            raise SystemExit("FAIL: LED groups bench over its thresholds")
+        return
 
     # Regenerate the golden from this run instead of checking against it.
     if args.emit_golden:
