@@ -3446,7 +3446,11 @@ void netstack_loop() {
         // that M2 — the wrong-password watch (psk_reject.h) may abandon this session
         // (re-drive auth now rather than sit out the AP's M1 retries) or report it.
         if (code == 1 && rl > 0 && (kinfo & 0x0100) == 0 && (kinfo & 0x0080) != 0) {
-          lm_join::PskRejectWatch::Action pa = g_psk_watch.on_m1_answered((uint32_t)millis());
+          // EAPOL-Key body: 802.1X header(4) + descriptor type(1) + key info(2) + key length(2),
+          // then the 8-byte big-endian Key Replay Counter (dedups MAC-level M1 duplicates).
+          uint64_t replay = 0;
+          for (int k = 9; k < 17 && k < elen; k++) replay = (replay << 8) | e[k];
+          lm_join::PskRejectWatch::Action pa = g_psk_watch.on_m1_answered((uint32_t)millis(), replay);
           if (pa != lm_join::PskRejectWatch::Action::kNone) {
             psk_reject_act(pa);
             st = AUTH;
