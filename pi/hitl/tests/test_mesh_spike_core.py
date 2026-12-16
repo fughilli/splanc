@@ -1,10 +1,14 @@
 """The mesh spike's console parsing and verdicts (mesh_spike_core): the lines below are
 the exact formats mesh_spike_impl.h prints."""
 
+import re
+
 from mesh_spike_core import (
+    DISCOVERY_ANSWER,
     RxStat,
     Scenario,
     TxStat,
+    discovery_state,
     parse_line,
     rate_hist,
     retries_proven,
@@ -62,6 +66,8 @@ def test_ghost_retry_proof():
 def test_timestamp_and_verdict():
     rx = RxStat.from_kv(parse_line(RX)[1])
     assert timestamp_found(rx)
+    busy = RxStat.from_kv(parse_line(RX.replace("ia_err_avg=35", "ia_err_avg=3776"))[1])
+    assert timestamp_found(busy)  # a shared channel's CSMA backoff (rig-2 under CI load)
     bad = RxStat.from_kv(parse_line(RX.replace("ia_err_avg=35", "ia_err_avg=90000"))[1])
     assert not timestamp_found(bad)
     good = Scenario("idle.bcast_1M.a_to_b", 30, None, rx)  # 30 of 30 accepted
@@ -83,3 +89,21 @@ def test_lost_seqs():
     assert lost_seqs("ff" * 32, 100) == []
     assert lost_seqs("fe" + "ff" * 31, 20) == [0]
     assert lost_seqs("ff7f" + "00" * 30, 18) == [15, 16, 17]
+
+
+def test_discovery_state():
+    # MESH DISCOVER's answers (mesh_glue.h); the boot line is not one.
+    assert discovery_state("123 [mesh] discovery on (listening)") == {"on": True, "listening": True}
+    assert discovery_state("[mesh] discovery on") == {"on": True, "listening": False}
+    assert discovery_state("[mesh] discovery off") == {"on": False, "listening": False}
+    assert discovery_state("[mesh] discovery off (listening)") == {"on": False, "listening": True}
+    assert (
+        discovery_state("[mesh] discovery: in no mesh (boot); listening for an open mesh to join")
+        is None
+    )
+    assert re.search(DISCOVERY_ANSWER, "9 [mesh] discovery on (listening)")
+    assert not re.search(DISCOVERY_ANSWER, "[mesh] discovery: in no mesh (boot); listening")
+    assert (
+        discovery_state("[mesh] discovery: off (boot; largest free block 1, free 2; needs 3 and 4)")
+        is None
+    )

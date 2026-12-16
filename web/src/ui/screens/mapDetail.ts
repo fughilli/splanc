@@ -25,6 +25,8 @@ import {
   type MapXform,
 } from "../../geom/mapTransform";
 import { MeshPanel } from "./meshPanel";
+import { GroupsPanel, type GroupsPanelHandle } from "./groupsPanel";
+import { deviceGroupsLink } from "./groupDevice";
 import { MapView } from "../mapview";
 import { Button, Card, Slider, toast, icon, type IconName } from "../kit";
 import { mapStore, type StoredMap } from "../../store/mapStore";
@@ -78,7 +80,7 @@ function cleanupToOptions(cleanup: number, base: RawOpts): RawOpts {
 export function MapDetailScreen(
   router: Router,
   mapId: string,
-  opts: { topologyOpen?: boolean; preview?: boolean } = {},
+  opts: { topologyOpen?: boolean; groupsOpen?: boolean; preview?: boolean } = {},
 ): Screen {
   const el = document.createElement("div");
   el.className = "screen screen--detail";
@@ -118,9 +120,13 @@ export function MapDetailScreen(
   const meshPanel = document.createElement("div");
   meshPanel.className = "detail-topo detail-mesh detail-panel";
 
+  // LED groups (docs/design/led-groups.md §7) — filled in load().
+  const groupsPanelEl = document.createElement("div");
+  groupsPanelEl.className = "detail-topo detail-groups detail-panel";
+
   const panelRegion = document.createElement("div");
   panelRegion.className = "detail-panelregion";
-  panelRegion.append(xformPanel, topoPanel, meshPanel);
+  panelRegion.append(xformPanel, topoPanel, meshPanel, groupsPanelEl);
   // Once the region has fully rolled up (height reached 0), drop scroll mode and
   // release the frozen 3D-view height — deferred to here (not on the toggle) so
   // closing rolls up cleanly instead of the view snapping back mid-animation.
@@ -157,6 +163,8 @@ export function MapDetailScreen(
   let xformTile: HTMLElement | null = null;
   let topoTile: HTMLElement | null = null;
   let meshTile: HTMLElement | null = null;
+  let groupsTile: HTMLElement | null = null;
+  let groups: GroupsPanelHandle | null = null;
   // Topology "Save" (floppy) — greyed until the working topology differs from the
   // one stored in the record. `storedTopoSig` is that record's signature.
   let topoSaveBtn: HTMLButtonElement | null = null;
@@ -295,6 +303,8 @@ export function MapDetailScreen(
     appState.setSelectedMap(mapId);
     const map: OutputMap = rec.map;
     view = new MapView(canvas, map);
+    // The hint line stops short of the view toggles in the top-right corner.
+    view.hintRightInset = () => (viewToggles.offsetWidth ? viewToggles.offsetWidth + 8 : 0);
     view.setTrajectory(map.trajectory ?? null);
     view.setMesh(rec.mesh ?? null);
     view.start();
@@ -322,17 +332,30 @@ export function MapDetailScreen(
     grid.className = "k-actiongrid";
     xformTile = actionTile("move", "Transform", toggleXform);
     topoTile = actionTile("tree", "Topology", toggleTopo);
+    groupsTile = actionTile("groups", "Groups", toggleGroups);
     meshTile = actionTile("cube", "Digital twin", toggleMesh);
     meshPanel.append(MeshPanel(mapId, rec.mesh ?? null, (mesh) => view?.setMesh(mesh), () => refreshPanelHeight()));
+    groups = GroupsPanel({
+      mapId,
+      map: () => rec!.map,
+      topology: () => currentTopology ?? rec?.topology ?? null,
+      view: () => view,
+      screenEl: el,
+      stage,
+      initial: rec.groups ?? null,
+      onLayout: () => refreshPanelHeight(),
+    });
+    groupsPanelEl.append(groups.el);
     grid.append(
       xformTile,
       topoTile,
+      groupsTile,
       meshTile,
       actionTile("map-to-device", "Push", () => void sendToDevice()),
       // Export for other show software (TouchDesigner CSV / Chromatik .lxf).
       // Exports what's on screen, including unsaved transform edits.
       actionTile("download", "Export", () => {
-        if (rec) openMapExportSheet({ name: rec.name, map: rec.map, topology: currentTopology ?? rec.topology ?? null });
+        if (rec) void exportMap(rec, currentTopology ?? rec.topology ?? null);
       }),
     );
     // Supplemental capture (FUG-112): re-scan and fuse into this map to fill
@@ -380,6 +403,7 @@ export function MapDetailScreen(
     // navigating — navigating to the route we're already on would re-resolve the
     // router and remount this screen in an infinite loop (blank/thrashing page).
     if (opts.topologyOpen) openTopoPanel();
+    else if (opts.groupsOpen) setActivePanel("groups");
   }
 
   // Read-only preview of the connected device's map, pulled into memory but not
@@ -393,6 +417,8 @@ export function MapDetailScreen(
     }
     const map: OutputMap = rec.map;
     view = new MapView(canvas, map);
+    // The hint line stops short of the view toggles in the top-right corner.
+    view.hintRightInset = () => (viewToggles.offsetWidth ? viewToggles.offsetWidth + 8 : 0);
     view.setTrajectory(map.trajectory ?? null);
     view.start();
     const counts = deviceMaps.lastPulled()?.info;
@@ -439,7 +465,7 @@ export function MapDetailScreen(
     grid.className = "k-actiongrid";
     grid.append(
       actionTile("download", "Export", () => {
-        if (rec) openMapExportSheet({ name: rec.name, map: rec.map, topology: currentTopology ?? null });
+        if (rec) void exportMap(rec, currentTopology ?? null);
       }),
     );
     addCalibrationAction(grid, "Calibrate IMU", () => void calibrateFromDevice((r) => router.navigate(r)));
@@ -500,10 +526,17 @@ export function MapDetailScreen(
 
   // Only one editor panel is open at a time. Switching crossfades the panels
   // while the region's split divider animates to the new height (roll out / up).
-  type PanelId = "none" | "xform" | "topo" | "mesh";
+  /** The export sheet, with the map's saved LED groups (the CSV's groups column):
+   * read at click time, so groups saved in the panel since load are included. */
+  const exportMap = async (r: NonNullable<typeof rec>, topology: Topology | null) => {
+    const groups = (await mapStore.get(mapId).catch(() => undefined))?.groups ?? r.groups ?? null;
+    openMapExportSheet({ name: r.name, map: r.map, topology, groups });
+  };
+
+  type PanelId = "none" | "xform" | "topo" | "mesh" | "groups";
   let activePanel: PanelId = "none";
   const panelEl = (which: Exclude<PanelId, "none">): HTMLElement =>
-    which === "xform" ? xformPanel : which === "topo" ? topoPanel : meshPanel;
+    which === "xform" ? xformPanel : which === "topo" ? topoPanel : which === "mesh" ? meshPanel : groupsPanelEl;
 
   // Set the region to the active panel's full natural height (absolute panels
   // size to their content) — the region never scrolls internally; the overall
@@ -535,12 +568,19 @@ export function MapDetailScreen(
     xformPanel.classList.toggle("detail-panel--show", which === "xform");
     topoPanel.classList.toggle("detail-panel--show", which === "topo");
     meshPanel.classList.toggle("detail-panel--show", which === "mesh");
+    groupsPanelEl.classList.toggle("detail-panel--show", which === "groups");
+    // Groups: the view keeps 55 vh on phones / docks the panel right when wide,
+    // and colours LEDs by group while the panel is open.
+    el.classList.toggle("detail--groups-open", which === "groups");
+    if (which === "groups") groups?.activate();
+    else groups?.deactivate();
     panelRegion.classList.toggle("detail-panelregion--open", which !== "none");
     refreshPanelHeight();
     // Light up the active toggle tile (the panels are mutually exclusive).
     xformTile?.classList.toggle("k-actiontile--on", which === "xform");
     topoTile?.classList.toggle("k-actiontile--on", which === "topo");
     meshTile?.classList.toggle("k-actiontile--on", which === "mesh");
+    groupsTile?.classList.toggle("k-actiontile--on", which === "groups");
   }
 
   // Open the topology panel (no routing — the /topology route deep-links it on
@@ -553,6 +593,10 @@ export function MapDetailScreen(
   function toggleTopo(): void {
     if (activePanel === "topo") setActivePanel("none");
     else openTopoPanel();
+  }
+
+  function toggleGroups(): void {
+    setActivePanel(activePanel === "groups" ? "none" : "groups");
   }
 
   function toggleMesh(): void {
@@ -1046,7 +1090,16 @@ export function MapDetailScreen(
       if (currentTopology && currentTopology.segments.length > 0) {
         await client.submitTopology(currentTopology);
       }
-      toast("Sent to device");
+      // A new map makes the device drop its groups (D-704): send this map's
+      // saved groups back with it (same map, so the LED count matches).
+      const saved = (await mapStore.get(mapId))?.groups ?? null;
+      const link = deviceGroupsLink();
+      if (saved && saved.groups.length > 0 && link.supported(client)) {
+        await link.send(client, { ...saved, mapId: rec.map.mapId }, rec.map.ledCount);
+        toast(`Sent to device with ${saved.groups.length} LED group${saved.groups.length === 1 ? "" : "s"}`);
+      } else {
+        toast("Sent to device");
+      }
     } catch (e) {
       toast(`Send failed: ${e instanceof Error ? e.message : e}`, { error: true });
     }
@@ -1069,6 +1122,7 @@ export function MapDetailScreen(
       window.removeEventListener("resize", onResize);
       stopCalibrationCheck?.();
       topoAbort?.abort();
+      groups?.dispose();
       view?.stop();
       view = null;
     },

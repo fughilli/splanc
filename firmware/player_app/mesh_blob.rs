@@ -71,6 +71,15 @@ pub const HELD_US: i64 = 30_000_000;
 /// A member's answer to a scene it loaded after the scene's time (`MeshMemberResult.code`
 /// with status OK): it switched on arrival, late.
 pub const LATE: u16 = 0xb011;
+/// A member's answer to a group module (docs/design/led-groups.md §5.2; status FAILED):
+/// built for other groups than its own (the host's copy of them is out of date) ...
+pub const STALE_MODULE: u16 = 0xb020;
+/// ... not a valid module ...
+pub const BAD_MODULE: u16 = 0xb021;
+/// ... over the member's effect size.
+pub const MODULE_TOO_LARGE: u16 = 0xb022;
+/// How long a module share collects answers when the app gives no `timeout_ms`.
+pub const MODULE_TIMEOUT_US: i64 = 10_000_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlotState {
@@ -391,6 +400,18 @@ pub struct DqEnd {
     pub heap_min: u32,
     pub status: Status,
     pub code: u16,
+    /// The arm the answer reports (submit_effect, or submit_module for a group module).
+    pub arm: u8,
+}
+
+/// A group module share on the gateway (docs/design/led-groups.md §5.2): its blob stays
+/// pinned (members fetch it from here) until every target answered or `until_us`.
+#[derive(Clone, Copy)]
+pub struct ModShare {
+    pub op: u32,
+    pub hash: Hash,
+    pub want_reply: bool,
+    pub until_us: i64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -406,6 +427,9 @@ pub struct BlobState {
     pub share: Option<Share>,
     /// A cue waiting for its switch ("mesh_cue").
     pub held: Option<Held>,
+    /// A group module share in progress (one at a time: a member holds one scene).
+    pub module: Option<ModShare>,
+    pub modules_sent: u32,
     /// The op ids of shares' second phases (their results queue catch-ups for failures).
     pub share_ops: [u32; 2],
     /// The lowest free heap seen while a blob was in flight, and since when one was.
@@ -424,8 +448,8 @@ impl BlobState {
     }
 }
 
-fn reply(m: &mut Mesh, origin: NodeId, op: u32, status: Status, code: u16) {
-    let _ = m.stack.reply(origin, &ReplyMsg { op_id: op, status, arm: arm::SUBMIT_EFFECT as u8, code });
+fn reply(m: &mut Mesh, origin: NodeId, op: u32, status: Status, code: u16, a: u8) {
+    let _ = m.stack.reply(origin, &ReplyMsg { op_id: op, status, arm: a, code });
 }
 
 /// A scene whose blobs are all held (member): apply it.
@@ -445,7 +469,7 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         let _ = heap;
         m.log(format_args!("[mesh] scene have op={:x} fetch_ms={fetch_ms} heap_min={heap_min}", msg.op_id));
         if msg.want_reply() {
-            reply(m, origin, msg.op_id, Status::Ok, 0);
+            reply(m, origin, msg.op_id, Status::Ok, 0, arm::SUBMIT_EFFECT as u8);
         }
         return;
     }
@@ -453,6 +477,7 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
     let now = msg.flags & SceneMsg::NOW != 0;
     let (mut status, mut code) = (Status::Ok, 0u16);
     let (mut staged, mut late, mut skipped, mut frames) = (false, false, 0u8, 0);
+    let mut answer_arm = arm::SUBMIT_EFFECT as u8;
     for (h, _) in msg.blobs() {
         let Some(i) = m.blobs.held(h) else {
             status = Status::Failed;
@@ -463,6 +488,13 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         m.blobs.s[i].used_us = now_us;
         // SAFETY: the slot owns the bytes; nothing frees it during this call.
         let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len) };
+        if client_arm(bytes).is_some_and(|(a, _)| a == arm::SUBMIT_MODULE) {
+            // A group module (LED groups): dispatched on arrival, never staged; the
+            // dispatch's code (0xb020 stale / 0xb021 bad / 0xb022 too large) is the answer.
+            answer_arm = arm::SUBMIT_MODULE as u8;
+            dq_push(m, ptr as *const u8, len);
+            continue;
+        }
         if client_arm(bytes).is_some_and(|(a, _)| a == arm::SUBMIT_EFFECT) {
             if catch_up && fxpb {
                 skipped += 1;
@@ -501,7 +533,7 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
     }
     m.bs.applied += 1;
     let _ = (frames, heap);
-    m.bs.dq_end = Some(DqEnd { origin, op: msg.op_id, reply: msg.want_reply(), staged, late, catch_up, skipped, fetch_ms, heap_min, status, code });
+    m.bs.dq_end = Some(DqEnd { origin, op: msg.op_id, reply: msg.want_reply(), staged, late, catch_up, skipped, fetch_ms, heap_min, status, code, arm: answer_arm });
     if m.bs.dq_i >= m.bs.dq_n {
         dq_finish(m);
     }
@@ -531,7 +563,7 @@ fn dq_finish(m: &mut Mesh) {
         e.op, e.staged as u8, e.late as u8, e.catch_up as u8, e.skipped, code, e.fetch_ms, e.heap_min
     ));
     if e.reply {
-        reply(m, e.origin, e.op, e.status, code);
+        reply(m, e.origin, e.op, e.status, code, e.arm);
     }
 }
 
@@ -607,7 +639,7 @@ fn stage_local(m: &mut Mesh, i: usize, at: Option<u32>) -> &'static str {
     } else {
         // Loaded now (no show clock, or its time passed): through the dispatch queue, no
         // answer to send.
-        m.bs.dq_end = Some(DqEnd { origin: 0, op: 0, reply: false, staged: false, late: true, catch_up: false, skipped: 0, fetch_ms: 0, heap_min: 0, status: Status::Ok, code: 0 });
+        m.bs.dq_end = Some(DqEnd { origin: 0, op: 0, reply: false, staged: false, late: true, catch_up: false, skipped: 0, fetch_ms: 0, heap_min: 0, status: Status::Ok, code: 0, arm: arm::SUBMIT_EFFECT as u8 });
         dq_push(m, ptr as *const u8, len);
         "now"
     }
@@ -690,6 +722,11 @@ pub unsafe fn after_tick(m: &mut Mesh, now_us: i64) {
     if let Some(node) = m.bs.work.catch_up.take() {
         catch_up(m, node, now_us);
     }
+    if let Some(ms) = m.bs.module {
+        if now_us >= ms.until_us || (ms.want_reply && !m.stack.fanout.has_op(ms.op)) {
+            module_done(m, ms);
+        }
+    }
     if m.bs.held.is_some_and(|h| now_us - h.since_us >= HELD_US) {
         drop_held(m);
         m.log(format_args!("[mesh] gw cue expired (no switch)"));
@@ -744,7 +781,7 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     if s.inner.len() > blob::BLOB_MAX {
         return Err(err::TOO_BIG);
     }
-    if m.bs.share.is_some() || m.stack.dist.is_some() {
+    if m.bs.share.is_some() || m.stack.dist.is_some() || m.bs.module.is_some() {
         return Err(err::BUSY);
     }
     let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
@@ -784,6 +821,105 @@ pub fn share(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, n
     let heap = unsafe { esp_get_free_heap_size() };
     m.log(format_args!("[mesh] gw share op={op:x} len={len} heap={heap}"));
     Ok(n)
+}
+
+/// The gateway's `mesh_send{inner: submit_module, targets{nodes}}` (LED groups, docs/design/
+/// led-groups.md §5.2): one fixture's group module (or several fixtures' identical one) to
+/// the targeted members only, as a blob they fetch from here and dispatch on arrival (no
+/// show-clock switch, never loaded on the gateway: the host sends its own module direct).
+/// The app's direct reply is result_ready{map_id: "fxm:<import hash>"} (or error
+/// bad_module / module_too_large); each member's answer comes in the MeshResult (code
+/// 0xb020 stale / 0xb021 bad / 0xb022 too large). One at a time, and not during an effect
+/// share: a member holds one pending scene, so the host waits for each result (BUSY).
+pub fn share_module(m: &mut Mesh, conn: usize, op: u32, s: &crate::mesh_gw::Send<'_>, now_us: i64, out: &mut [u8]) -> Result<usize, u32> {
+    use crate::mesh_gw::err;
+    extern "C" {
+        fn lm_gm_check(frame: *const u8, len: usize) -> u32;
+    }
+    m.blobs.now_us = now_us;
+    let check = unsafe { lm_gm_check(s.inner.as_ptr(), s.inner.len()) };
+    let n = module_reply(s.inner, check, out).ok_or(err::BAD_REQUEST)?;
+    if check != 0 {
+        return Ok(n);
+    }
+    // A module is one fixture's: name the members (never every member or a group).
+    if s.n_nodes == 0 {
+        return Err(err::BAD_REQUEST);
+    }
+    if s.inner.len() > blob::BLOB_MAX {
+        return Err(err::TOO_BIG);
+    }
+    if m.bs.share.is_some() || m.stack.dist.is_some() || m.bs.module.is_some() {
+        return Err(err::BUSY);
+    }
+    let Some(i) = m.blobs.put(s.inner, true) else { return Err(err::BUSY) };
+    let (hash, len) = (m.blobs.s[i].hash, m.blobs.s[i].len);
+    let flags = SceneMsg::APPLY | SceneMsg::NOW | if s.want_reply { SceneMsg::WANT_REPLY } else { 0 };
+    let timeout = if s.timeout_ms == 0 { MODULE_TIMEOUT_US } else { i64::from(s.timeout_ms.min(60_000)) * 1000 };
+    let Some(msg) = SceneMsg::new(op, flags, 0, s.targets(), &[(hash, len as u16)]) else {
+        m.blobs.s[i].pinned = false;
+        return Err(err::BAD_REQUEST);
+    };
+    if let Err(e) = m.stack.share_as(now_us, conn, &msg, timeout, arm::SUBMIT_MODULE as u8) {
+        m.blobs.s[i].pinned = false;
+        return Err(crate::mesh_gw::send_err(e));
+    }
+    m.bs.module = Some(ModShare { op, hash, want_reply: s.want_reply, until_us: now_us + timeout + 1_000_000 });
+    m.bs.modules_sent += 1;
+    m.log(format_args!("[mesh] gw module op={op:x} len={len} to={}", s.n_nodes));
+    Ok(n)
+}
+
+/// A module share is over (every target answered, or its time ran out): let its blob go.
+fn module_done(m: &mut Mesh, ms: ModShare) {
+    m.bs.module = None;
+    if let Some(i) = m.blobs.held(&ms.hash) {
+        m.blobs.s[i].pinned = false;
+    }
+}
+
+/// The `fxm` of a submit_module frame (field 1 of its body).
+fn module_fxm(frame: &[u8]) -> &[u8] {
+    let Some((_, body)) = client_arm(frame) else { return &[] };
+    let b = &frame[body];
+    if b.first() != Some(&0x0a) {
+        return &[];
+    }
+    let mut o = 1usize;
+    let mut len = 0usize;
+    for sh in (0..35).step_by(7) {
+        let Some(&x) = b.get(o) else { return &[] };
+        o += 1;
+        len |= usize::from(x & 0x7f) << sh;
+        if x & 0x80 == 0 {
+            return b.get(o..o + len).unwrap_or(&[]);
+        }
+    }
+    &[]
+}
+
+/// The reply a submit_module of `frame` would give: result_ready{map_id: "fxm:<import hash>"}
+/// (check 0), or error{code: bad_module | module_too_large}.
+fn module_reply(frame: &[u8], check: u32, out: &mut [u8]) -> Option<usize> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut id = *b"fxm:00000000";
+    let (arm, s): (u8, &[u8]) = match check {
+        0 => {
+            let f = module_fxm(frame);
+            let h = f.get(8..12).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+            for k in 0..8 {
+                id[4 + k] = HEX[((h >> (28 - 4 * k)) & 0xf) as usize];
+            }
+            (8, &id[..])
+        }
+        0xb022 => (9, b"module_too_large"),
+        _ => (9, b"bad_module"),
+    };
+    let n = s.len();
+    let o = out.get_mut(..4 + n)?;
+    o[..4].copy_from_slice(&[(arm << 3) | 2, (2 + n) as u8, 0x0a, n as u8]);
+    o[4..].copy_from_slice(s);
+    Some(4 + n)
 }
 
 /// The show clock for a cue's switch: start one now if there is none (desk #79), so the
@@ -923,6 +1059,27 @@ mod tests {
         assert_eq!(plan(None, &h, two, false, Some(7)), Plan::Distribute(Some(7)));
         // The cue's blob without a time: a plain share.
         assert_eq!(plan(Some((h, all)), &h, all, false, None), Plan::Distribute(None));
+    }
+
+    #[test]
+    fn a_module_reply_names_its_import_hash() {
+        // ClientMessage{ submit_module(144) { fxm(1) = "FXM1" v1 0 n 0 | import_hash ... } }.
+        let mut fxm = b"FXM1\x01\x00\x01\x00".to_vec();
+        fxm.extend_from_slice(&0x1a2b_3c4du32.to_le_bytes());
+        fxm.extend_from_slice(&[0; 12]);
+        let mut body = vec![0x0a, fxm.len() as u8];
+        body.extend_from_slice(&fxm);
+        let mut frame = vec![0x82, 0x09, body.len() as u8];
+        frame.extend_from_slice(&body);
+        assert_eq!(module_fxm(&frame), &fxm[..]);
+        let mut out = [0u8; 64];
+        let n = module_reply(&frame, 0, &mut out).unwrap();
+        assert_eq!(&out[..n], b"\x42\x0e\x0a\x0cfxm:1a2b3c4d");
+        let n = module_reply(&frame, 0xb022, &mut out).unwrap();
+        assert_eq!(&out[4..n], b"module_too_large");
+        let n = module_reply(&frame, 0xb021, &mut out).unwrap();
+        assert_eq!(&out[4..n], b"bad_module");
+        assert_eq!(module_fxm(&[0x82, 0x09, 0]), &[] as &[u8]);
     }
 
     #[test]

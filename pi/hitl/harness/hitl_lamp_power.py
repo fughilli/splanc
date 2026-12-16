@@ -8,9 +8,10 @@
 4. transition: store an ON and an OFF transition effect (submit_effect
    power_slot), style EFFECT 1.5 s each: off and on each settle after ~1.5 s;
 5. trigger: the TTP223 touch driver (firmware/sensor/drivers/ttp223_touch.fx)
-   on GPIO 3 through the driver VM, bound with toggle_trigger; the rig has no
-   GPIO into the DUT, so the pin's internal pull is driven (sim_gpio/sim_pull):
-   each simulated press toggles the lamp (push source = TRIGGER, trigger_count);
+   retargeted to TOUCH_GPIO (2) through the driver VM, bound with toggle_trigger;
+   the rig has no GPIO into the DUT, so the pin's internal pull is driven
+   (sim_gpio/sim_pull): each simulated press toggles the lamp (push source =
+   TRIGGER, trigger_count);
 6. reboot (hitl-monitor --reset): the lamp comes back OFF (the saved state),
    with its transitions and trigger binding;
 7. fps: on again; the effect runs at the rate it had before (within 10%).
@@ -40,7 +41,12 @@ from typing import Callable
 import hitl_ws
 import power_core as core
 
-TOUCH_GPIO = 3
+# The simulated touch pin: the internal pull is all that drives it, so it must have
+# nothing wired to it on ANY rig DUT. Not GPIO 3, the product's touch pin (the
+# canonical driver): rig-4's DUTs are real lamps with hardware wired to GPIO 3.
+# There one lamp's pin is held (the internal pulls never move it: no tap
+# toggles) and the other cold-boots (USB drops) as soon as the pin is reconfigured.
+TOUCH_GPIO = 2
 TRANSITION_MS = 1500
 
 SHOW = """uniform float speed : 0.0 .. 4.0 = 1.0;

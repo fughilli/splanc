@@ -40,6 +40,14 @@ single symbols are the FX arena/texture buffers (`FX_ARENA`, `FX_TEX_PREV`,
 buffer (`rx`), and the WiFi connection-manager state. Run `.ram_chart` against
 the current `-c opt` image for the live numbers.
 
+LED groups add no static RAM (docs/design/led-groups.md §3.7, §3.11). A group effect's
+per-LED lanes (1 bit per LED for `in_group`, 8 or 16 for `group_index`, 32 for `group_t`)
+are baked into the effect's own `FX_ARENA` slice, between its buffers and its memo cache, and
+a module that has to run live is copied there too. The group modules themselves live on flash
+(`/lfs/gm`); the one a load is about to link is read ahead into a transient heap buffer
+(at most the 4 KiB effect cap, freed by that load). The module store's recency table is 12
+entries (100 B in `.bss`).
+
 ## What the chart can't see (runtime heap)
 
 The static chart is a *ceiling* on free heap, not a measurement. The big runtime

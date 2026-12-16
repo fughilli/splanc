@@ -58,7 +58,8 @@ test("Remap shows a busy spinner for the whole AI turn, then a completion flash,
   panel = new MidiMapPanel("fx-remap", { onRemap: turn.onRemap });
   document.body.appendChild(panel.node);
 
-  assert.equal(textOf(remapBtn()), "✨ Remap");
+  assert.equal(textOf(remapBtn()), "Remap");
+  assert.equal(remapBtn().querySelector("use")?.getAttribute("href"), "#ic-ai");
   assert.equal(remapBtn().disabled, false);
 
   remapBtn().click();
@@ -97,7 +98,8 @@ test("Remap shows a busy spinner for the whole AI turn, then a completion flash,
   mock.timers.tick(1599);
   assert.equal(textOf(remapBtn()), "✓ Mapped");
   mock.timers.tick(1);
-  assert.equal(textOf(remapBtn()), "✨ Remap");
+  assert.equal(textOf(remapBtn()), "Remap");
+  assert.equal(remapBtn().querySelector("use")?.getAttribute("href"), "#ic-ai");
   assert.ok(!remapBtn().classList.contains("done"));
 });
 
@@ -125,5 +127,6 @@ test("a remap started during the completion flash keeps its busy state until it 
   await settle();
   assert.equal(textOf(remapBtn()), "✓ Mapped");
   mock.timers.tick(1600);
-  assert.equal(textOf(remapBtn()), "✨ Remap");
+  assert.equal(textOf(remapBtn()), "Remap");
+  assert.equal(remapBtn().querySelector("use")?.getAttribute("href"), "#ic-ai");
 });

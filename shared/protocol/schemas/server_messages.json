@@ -331,7 +331,16 @@
           "contentEncoding": "base64",
           "description": "Base64-encoded bytes [offset, offset+len) of the MappingBundle."
         },
-        "hasTopology": { "type": "boolean" }
+        "hasTopology": { "type": "boolean" },
+        "hasGroups": {
+          "type": "boolean",
+          "description": "Whether the bundle carries LED groups (MappingBundle.groups; docs/design/led-groups.md)."
+        },
+        "groupsHash": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "FNV-1a 32 of the stored LedGroups bytes (0 = none). Hosts use this hash, never one recomputed from a re-encode."
+        }
       }
     }
   }

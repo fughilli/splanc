@@ -511,6 +511,16 @@ fn frac_over_30_stays_on_vm() {
     }
 }
 
+/// LED groups (v1): a core with a `CallImport` stays on the VM (no lowering).
+#[test]
+fn call_import_stays_on_vm() {
+    let src = "vec3 shade(Led led) {\n  if (in_group(\"tips\")) { return vec3(1.0, 0.4, 0.0); }\n  return vec3(0.0, 0.1, 0.4);\n}";
+    let (fxb, _) = compile(src).expect("group effect compiles");
+    let prog = Program::parse(&fxb).unwrap();
+    assert_eq!(prog.n_imports(), 1);
+    assert!(lower(&prog).is_none(), "a CallImport program must stay on the VM");
+}
+
 #[test]
 fn direct_helpers_match_raw_vm_words() {
     use fxv::Op;

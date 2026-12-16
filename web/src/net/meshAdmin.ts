@@ -9,7 +9,7 @@
  * once sent.
  */
 
-import { meshAdminError, type MeshAdminOp, type MeshAdminResultInfo, type MeshPendingInfo, type MeshStateInfo } from "./mesh";
+import { meshAdminError, MESH_MODE, type MeshAdminOp, type MeshAdminResultInfo, type MeshPendingInfo, type MeshStateInfo } from "./mesh";
 import { decodeDelegation, keyHash, NO_EXPIRY, ORDER_REVOKED, randomBytes, randomU32, signGrant, signRekeyOrder, toHex, type MeshAdminSigner } from "./meshKeys";
 import type { MeshMemberRecord, MeshRecord } from "../store/meshStore";
 
@@ -209,6 +209,13 @@ export async function admitPending(c: MeshAdminClient, p: MeshPendingInfo): Prom
  * again). Through the unlocked gateway. */
 export async function ejectMember(c: MeshAdminClient, node: number, keyHashHex: string): Promise<void> {
   await admin(c, { eject: { node, keyHash: fromHex8(keyHashHex) } });
+}
+
+/** Switch the whole mesh open ("show mode": any Splanc fixture nearby that is in no mesh
+ * joins it as a full member) or closed (mesh.md §7.3a). Through the gateway unlocked with the
+ * owner's own key: a delegate's (shared access) is refused with MESH_ADMIN_ADMIN_ONLY. */
+export async function setMeshMode(c: MeshAdminClient, mode: "open" | "closed"): Promise<void> {
+  await admin(c, { setMode: { mode: MESH_MODE[mode] } });
 }
 
 /** The connected fixture leaves its mesh: with its provisioner token (D-324), or on a

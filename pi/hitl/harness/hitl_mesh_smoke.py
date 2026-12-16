@@ -8,7 +8,8 @@ desk #67), wire-provisions every DUT onto the rig AP, loads a map + an effect ov
 then drives each DUT's console through a non-resetting bridge (mesh_serial_bridge.py; the
 full console of every DUT is saved under --out, so a failure comes with its firmware log):
 
-  baseline   mesh OFF: render cadence ([ft] lines), heap
+  baseline   mesh OFF: render cadence ([ft] lines), heap. A fresh boot listens for an open
+             mesh (#721, MESH DISCOVER): the test records that and turns it off first
   on         MESH ON + the run's random dev site key on every DUT: formation time (each
              lists every other as a member neighbour: link table + advert), heap
   delivery   policy ucast (desk #70 default: data fans out as ACKed unicasts): a broadcast
@@ -42,8 +43,8 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 
-from hitl_client import Reservation
 from hitl_mesh_spike import Dut, _flash, _runfile
+from mesh_gang import acquire_gang
 from mesh_smoke_core import (
     Delivery,
     Results,
@@ -220,9 +221,8 @@ def run(args: argparse.Namespace) -> int:
 
     with ExitStack() as stack:
         units = args.units or [None] * args.duts
-        for i, unit in enumerate(units):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
             d = MeshDut(r, LABELS[i], args.out)
             stack.callback(d.close)
@@ -288,6 +288,10 @@ def run(args: argparse.Namespace) -> int:
                 # PROV answers "re-received at IP" at once (or the lease, if still joining).
                 d.send(f"PROV {ssid} {psk}", secret=True)
                 d.ip = _wait_lease(d, m0, args.lease_timeout)
+        # A fresh boot listens for an open mesh (#721): stop it so the baseline is mesh off
+        # and MESH ON makes a fresh mesh (no reset follows from here: off holds).
+        record["discovery_at_entry"] = {d.label: d.discovery_off() for d in duts}
+        _log(f"discovery at entry (now off): {record['discovery_at_entry']}")
         time.sleep(args.settle)
         record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
         start_mark = {d.label: d.mark() for d in duts}

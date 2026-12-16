@@ -16,9 +16,11 @@ py_library(
     srcs = [
         "android_ble_provision.py",
         "driver_server.py",
+        "ensure_phone_on_ap.py",
         "journey_runner.py",
         "launcher.py",
         "mock_device.py",
+        "phone_pool.py",
         "phone_target.py",
         "reservation_backend.py",
     ],
@@ -108,13 +110,13 @@ py_binary(
     ],
 )
 
-# Automated iOS phone-HITL journeys — the unattended CI rep on the Mac mini's
-# `ios-phone` unit (real iPhone + real C6). A thin env-configured wrapper over
+# Automated iOS phone-HITL journeys — the unattended CI rep on any free unit of type
+# `ios-phone` (real iPhone + real C6) on any rig (phone_pool.py). A thin env-configured wrapper over
 # :ios_reservation (reserve, ship the harness, run phone_e2e ON THE MAC). See
 # ios_journeys.py.
 #
-# Tagged `hitl_ios` (NOT `hitl`), exactly like :android_journeys: only ONE iOS unit
-# exists, so it must stay out of the per-PR `\bhitl\b` query. The periodic run always
+# Tagged `hitl_ios` (NOT `hitl`), exactly like :android_journeys: only a few iOS units
+# exist, so it must stay out of the per-PR `\bhitl\b` query. The periodic run always
 # includes it and a PR opts in (label / tag / path) — the lane collects it with
 # `attr(tags, "hitl_ios", tests(//...))`. See .github/workflows/hitl.yaml.
 py_test(
@@ -156,16 +158,16 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
-# Automated Android phone-HITL journeys — the unattended CI rep on amd-rig's
-# `android-phone` unit (real Samsung phone + real C6, :8088 phone daemon). Reserves
-# the unit BY NAME on a PINNED server (tailnet discovery only reaches :8087), ships
+# Automated Android phone-HITL journeys — the unattended CI rep on any free unit of
+# type `android-phone` (a real phone + real C6; today amd-rig's, on its :8088 phone
+# daemon, which phone_pool.py adds to the discovered pool), ships
 # this harness + the web app + solver + netstack bundle into the env, flashes +
-# provisions c6-a onto amd-rig-ap, puts the phone on the AP, and runs phone_e2e in-env
+# provisions its C6 onto the rig's network, puts the phone on it, and runs phone_e2e in-env
 # (real Web-Bluetooth + cert-trust via adb/uiautomator). See android_journeys.py.
 #
 # Tagged `hitl_android` (NOT `hitl`): the CI lane's gating query is
 # `attr(tags, "\bhitl\b", tests(//...))`, and the `_` keeps this OUT of that word-
-# boundary match — so it never runs on every PR (only ONE android unit exists, which
+# boundary match — so it never runs on every PR (only a few android units exist, which
 # would bottleneck the fleet). The scheduled 6h run always includes it, and a PR opts
 # in via the `hitl-android` label / a path-match / a `[hitl-android]` tag — the lane
 # collects it with `attr(tags, "hitl_android", tests(//...))`. See .github/workflows/hitl.yaml.
@@ -175,7 +177,7 @@ py_test(
     srcs = ["android_journeys.py"],
     data = [
         "phone_e2e.py",  # the in-env entrypoint (shipped alongside :phone's modules)
-        "//firmware/player_app:esp32c6_netstack_flashbundle",  # flashed onto c6-a
+        "//firmware/player_app:esp32c6_netstack_flashbundle",  # flashed onto the unit's C6
         "//solver:solver_web",  # on-device deep-mapping solve, served at /solver/
         "//web:dist",  # the LED Mapper app, served to the phone's Chrome
     ],
@@ -188,6 +190,26 @@ py_test(
     deps = [
         ":phone",  # phone_e2e's modules + journeys + //pi/hitl/harness (hitl_client/provision)
         "@rules_python//python/runfiles",
+    ],
+)
+
+# ensure_phone_on_ap: parsing, join plans and the join flow, on a fake adb.
+py_test(
+    name = "ensure_phone_on_ap_test",
+    srcs = ["ensure_phone_on_ap_test.py"],
+    imports = ["."],
+    deps = [":phone"],
+)
+
+# Phone-lane rig selection (by unit type across the discovered pool + extra daemons,
+# pins, and routing away from a rig that can't run the lane), on fake daemons.
+py_test(
+    name = "phone_pool_test",
+    srcs = ["phone_pool_test.py"],
+    imports = ["."],
+    deps = [
+        ":phone",
+        "//pi/hitl/harness",
     ],
 )
 
