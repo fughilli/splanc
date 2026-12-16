@@ -257,3 +257,59 @@ def test_no_ble_adapter_env_uses_default(monkeypatch):
     dev = _Dev(ADDR, "Led Widget 9C9E07")
     _run(hitl_improv._connect(dev, tries=1, connect_timeout=1.0))
     assert _StubClient.last_adapter is None
+
+
+# --- post-connect GATT steps are bounded (led_capture_netstack 4-min hang) ----
+
+
+class _HangClient(_StubClient):
+    """Connects, then one GATT step never returns (a BlueZ D-Bus call left unanswered)."""
+
+    hang_on = "start_notify"
+    disconnects = 0
+
+    async def start_notify(self, *_a):
+        if _HangClient.hang_on == "start_notify":
+            await asyncio.Event().wait()
+
+    async def write_gatt_char(self, *_a, **_k):
+        if _HangClient.hang_on == "write":
+            await asyncio.Event().wait()
+
+    async def disconnect(self):
+        _HangClient.disconnects += 1
+        if _HangClient.hang_on in ("start_notify", "disconnect"):
+            await asyncio.Event().wait()  # teardown wedges too: must not hold the result
+
+
+def _provision_with(monkeypatch, hang_on):
+    monkeypatch.setattr(hitl_improv, "BleakClient", _HangClient)
+    monkeypatch.setattr(hitl_improv, "GATT_OP_TIMEOUT_S", 0.05, raising=False)
+    monkeypatch.setattr(hitl_improv, "DISCONNECT_TIMEOUT_S", 0.05, raising=False)
+    monkeypatch.setattr(hitl_improv.asyncio, "sleep", _no_sleep)
+
+    async def _found(*_a, **_k):
+        return _Dev(ADDR, "Led Widget 9C9E07"), "Led Widget 9C9E07"
+
+    monkeypatch.setattr(hitl_improv, "find", _found)
+    _reset_client([True])
+    _HangClient.hang_on, _HangClient.disconnects = hang_on, 0
+
+    async def go():  # a hang would block here forever; the outer bound fails the test instead
+        return await asyncio.wait_for(
+            hitl_improv.provision("ssid", "pw", ADDR, None, 1.0, timeout=1.0), 5.0
+        )
+
+    return _run(go())
+
+
+def test_a_hung_subscribe_is_a_transport_error_not_a_hang(monkeypatch):
+    r = _provision_with(monkeypatch, "start_notify")
+    assert r["ok"] is False
+    assert r["error"].startswith("BLE transport failed: TimeoutError")  # -> the caller retries
+    assert _HangClient.disconnects == 1  # the wedged teardown was attempted, and bounded
+
+
+def test_a_hung_write_is_a_transport_error_not_a_hang(monkeypatch):
+    r = _provision_with(monkeypatch, "write")
+    assert r["ok"] is False and "BLE transport failed" in r["error"]
