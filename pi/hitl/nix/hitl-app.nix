@@ -128,8 +128,7 @@ let
   # BSS_CHANGED_TXPOWER fix in rtl8851bu.nix: unpatched, rtw89 ignores it. Set at
   # the PHY (`iw phy <phy> set txpower fixed`): on 6.12 `iw dev ap0 set txpower` is
   # a no-op. Empty on purpose: lowering it didn't help rig-4; channel 11 did (see BUILD.bazel).
-  apTxpowerMbm = {
-  }.${config.networking.hostName} or null;
+  apTxpowerMbm = { }.${config.networking.hostName} or null;
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so
   # a box is addressed identically everywhere (hostname = tailscale name = SSID).
   apSsid = config.networking.hostName;
