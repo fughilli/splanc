@@ -12,8 +12,11 @@
 //   C6 MIGRATE  the ESP-Hosted migration (a factory C6)
 //   C6 RESET    EN pulse, no strap
 //   C6 STUCK    flash a front end stand-in that hangs (the strap must get it back: C6 DFU)
+//   C6 PROBE    EN pulse, then report each second for 45 s whether the C6 answers SDIO
 //   C6 TEAR     erase the front end's first 4 KB (the bootloader falls back to the rescue app)
 #include <Arduino.h>
+#include <esp_log.h>
+#include <driver/gpio.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -41,22 +44,44 @@ int bring_up() {
 char g_line[64];
 size_t g_n = 0;
 
+// Matches a command anywhere in the line (a console bridge can prepend noise).
+bool is(const char* line, const char* cmd) { return strstr(line, cmd) != nullptr; }
+
 void command(const char* l) {
   int rc = 0;
-  if (!strcmp(l, "C6 DFU")) {
+  if (is(l, "C6 DFU")) {
     rc = c6_flash(kWaveshareP4Wifi6, kFrontend, C6_ENTER_STRAP, printf);
-  } else if (!strcmp(l, "C6 MIGRATE")) {
+  } else if (is(l, "C6 MIGRATE")) {
     rc = c6_migrate_hosted(kWaveshareP4Wifi6, kFrontend, printf);
-  } else if (!strcmp(l, "C6 BRINGUP")) {
+  } else if (is(l, "C6 BRINGUP")) {
     rc = bring_up();
-  } else if (!strcmp(l, "C6 RESET")) {
+  } else if (is(l, "C6 PROBE")) {
+    // D2 driven high through the reset and the rescue app's window: no strap can be seen.
+    const gpio_num_t d2 = (gpio_num_t)kWaveshareP4Wifi6.d2;
+    gpio_reset_pin(d2);
+    gpio_set_direction(d2, GPIO_MODE_OUTPUT);
+    gpio_set_level(d2, 1);
     c6_reset_normal(kWaveshareP4Wifi6);
-  } else if (!strcmp(l, "C6 STUCK")) {
+    gpio_set_direction(d2, GPIO_MODE_OUTPUT);
+    gpio_set_level(d2, 1);
+    printf("c6migrate: D2 held high for 15 s\n");
+    vTaskDelay(pdMS_TO_TICKS(15000));
+    for (int t = 1; t <= 45; t++) {
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      esp_log_level_set("*", ESP_LOG_NONE);
+      const bool up = c6_card_answers(kWaveshareP4Wifi6);
+      esp_log_level_set("*", ESP_LOG_ERROR);
+      printf("c6migrate: t=%2d s SDIO %s\n", t, up ? "ANSWERS" : "-");
+    }
+  } else if (is(l, "C6 RESET")) {
+    c6_reset_normal(kWaveshareP4Wifi6);
+  } else if (is(l, "C6 STUCK")) {
     rc = c6_flash(kWaveshareP4Wifi6, kStuck, C6_ENTER_STRAP, printf);
-  } else if (!strcmp(l, "C6 TEAR")) {
+  } else if (is(l, "C6 TEAR")) {
     rc = c6_flash(kWaveshareP4Wifi6, kTear, C6_ENTER_STRAP, printf);
   } else {
-    printf("c6migrate: commands: C6 DFU | C6 MIGRATE | C6 BRINGUP | C6 RESET | C6 STUCK | C6 TEAR\n");
+    if (strcmp(l, "help")) printf("c6migrate: unknown line '%s'\n", l);
+    printf("c6migrate: commands: C6 DFU | C6 MIGRATE | C6 BRINGUP | C6 RESET | C6 PROBE | C6 STUCK | C6 TEAR\n");
     return;
   }
   printf("c6migrate: %s -> RESULT %d\n", l, rc);
@@ -64,8 +89,21 @@ void command(const char* l) {
 
 }  // namespace
 
+// Lines come from either console: UART0 (the board's USB-UART bridge; Serial0 with
+// ARDUINO_USB_CDC_ON_BOOT) or the P4's own USB (Serial).
+void take(int ch) {
+  if (ch == '\r' || ch == '\n') {
+    g_line[g_n] = 0;
+    if (g_n) command(g_line);
+    g_n = 0;
+  } else if (g_n + 1 < sizeof g_line) {
+    g_line[g_n++] = (char)ch;
+  }
+}
+
 void setup() {
   Serial.begin(115200);
+  Serial0.begin(115200);
   delay(300);
   const uint8_t* sha = c6_bundle_app_sha(kFrontend);
   printf("c6migrate: front end bundle %u B, app ELF sha ", (unsigned)kFrontend.len);
@@ -75,15 +113,7 @@ void setup() {
 }
 
 void loop() {
-  while (Serial.available()) {
-    const int ch = Serial.read();
-    if (ch == '\r' || ch == '\n') {
-      g_line[g_n] = 0;
-      if (g_n) command(g_line);
-      g_n = 0;
-    } else if (g_n + 1 < sizeof g_line) {
-      g_line[g_n++] = (char)ch;
-    }
-  }
+  while (Serial0.available()) take(Serial0.read());
+  while (Serial.available()) take(Serial.read());
   delay(10);
 }

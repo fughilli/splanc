@@ -18,7 +18,9 @@
 
 namespace {
 
-constexpr uint32_t kMigrationWindowMs = 10000;
+// Long enough for the P4 to finish with ESP-Hosted (an unanswered RPC costs it 5 s), close
+// it and hold the strap. Only ever spent during the one-time migration.
+constexpr uint32_t kMigrationWindowMs = 30000;
 
 // The app partition to go back to: any other app slot holding a valid image, OTA slots
 // first (ESP-Hosted runs from one), then factory.

@@ -399,6 +399,13 @@ bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size, const u
   return false;
 }
 
+bool c6_card_answers(const C6Pins& pins) {
+  Ctx c = {};
+  const bool up = host_up(c, pins);
+  sdmmc_host_deinit();
+  return up;
+}
+
 void c6_reset_normal(const C6Pins& pins) {
   strap(pins, false);
   pulse_en(pins);

@@ -1,6 +1,10 @@
 # Reflashing the P4 board's ESP32-C6 without the GPIO9 bodge
 
-Status: implemented on branch `c6-sdio-dfu`. Hardware results are at the end.
+Status: **the recommended mechanism (§1, ROM force-download) does not work on the C6.**
+The forced path boots the ROM into `USB_BOOT`, which never starts the SDIO slave. Proven
+by the ROM disassembly and on rig-5 board A, whose C6 is now unreachable over SDIO (§8).
+Do not flash any image from this branch onto a factory P4 board. The way forward is the
+owner's plan (§1.3), reworked in §9.
 
 Today the P4 reflashes its C6 (`//firmware/p4/c6flash`, `p4-c6-split.md` §5.1) by holding
 the C6's IO9 boot strap low while it pulses EN. That puts the C6 ROM into its download
@@ -242,9 +246,52 @@ The factory ESP-Hosted bootloader and partition table are untouched until step 4
 
 ## 7. Recovering a stuck front end by hand
 
-On the P4's USB console, `C6 DFU` runs the strap path and reflashes the carried image.
-`C6 RESET` pulses EN with no strap.
+Only the bench image (`//firmware/p4/c6flash:esp32p4_c6migrate`) has console commands:
+`C6 DFU`, `C6 MIGRATE`, `C6 BRINGUP`, `C6 RESET`, `C6 PROBE`, `C6 STUCK`, `C6 TEAR`. The
+player has none.
 
-## 8. Hardware results
+## 8. Hardware results (rig-5, 2026-12-16)
 
-See the PR description for the run log on rig-5's two P4 boards.
+Board A (P4 CH343 5CF7153559, no bodge) ran the bench image:
+
+1. `C6 MIGRATE` against the factory C6. Its slave answered ESP-Hosted RPCs over SDIO but
+   not the version request (`Req_GetCoprocessorFwVersion` timed out, so its version is
+   unknown; it predates that RPC). OTA begin, write and end of the 285 KB rescue app all
+   succeeded; `Req_OTAActivate` got no answer (the old slave boots the new image on end).
+2. From then on nothing on the C6 answers SDIO card init: not ESP-Hosted, not the ROM.
+   Checked with EN pulses, with the D2 strap held, with D2 driven high through the
+   rescue app's window, and once a second for 60 s after a reset.
+
+Why, from the C6 ROM (`esp32c6_rev0_rom.elf`, esp-rom-elfs 20260528, `main` at
+0x400188d0): the ROM starts the SDIO slave (`sip_init_attach`) only for strap values
+1 and 4 to 7 (GPIO9 low, GPIO8 high: "DOWNLOAD(USB/UART0/SDIO_...)"). The forced
+download path presents strap 0 (`USB_BOOT`, "wait usb download": the banner rig-5's C6
+devkits print after a USB-JTAG reset into download). That mode serves only the C6's own
+USB-Serial-JTAG. So every route in this branch that ends in `c6dfu_enter_rom_download()`
+(the link `LK_OP_DFU` command, the D2 boot check, the rescue app) parks the C6 where the P4
+cannot reach it.
+
+Board A's C6 now boots the rescue app, which ends in that state. Recovering it needs the
+IO9 bodge (then the old strap path works), or the C6's own USB or UART0 (J2 pads on the
+Waveshare board; whether its USB is routed anywhere is unverified). Board B is untouched:
+factory P4 and factory C6.
+
+## 9. The way forward: the owner's plan
+
+The C6 has to run its own SDIO downloader, because the ROM's is reachable only through the
+GPIO9 strap. Sketch:
+
+- **Our own C6 second-stage bootloader** (IDF bootloader, our sdkconfig). It checks D2
+  (GPIO22) at boot (IDF's `CONFIG_BOOTLOADER_APP_TEST` with a short hold time, or a
+  custom hook) and a flag word in LP memory. Either one selects the flasher app; normal
+  boots pay one pin read, so the lamp doesn't blip.
+- **A flasher app in the test partition**: an IDF `sdio_slave` app that takes images
+  from the P4 and writes flash. It replaces the ROM's SIP and stub on the P4 side.
+- **The front end** takes the link DFU command, sets the flag and restarts.
+- **Grace window for a stuck app**: the P4 holds D2 low and pulses EN; the bootloader
+  boots the flasher.
+- **Migration**: ESP-Hosted OTA installs the flasher app (proven above: the factory
+  slave accepts an OTA). The flasher must then work standalone on the factory layout. It
+  must accept the P4's bootloader, partition table and images over SDIO, and must never
+  hand off to a mode the P4 can't reach. Rewriting the bootloader sectors stays the
+  one window in which a power cut bricks the board.

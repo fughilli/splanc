@@ -70,5 +70,9 @@ enum { C6_MIGRATE_NOT_HOSTED = -200 };
 constexpr uint32_t C6_RESCUE_OFFSET = 0x10000;  // the app/test slot (partitions_c6_frontend.csv)
 int c6_migrate_hosted(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
 
+// Whether anything on the C6 answers SDIO card init right now (the ROM downloader, our
+// front end, ESP-Hosted). Takes and frees the SDMMC host.
+bool c6_card_answers(const C6Pins& pins);
+
 // Reset the C6 into its own firmware (no strap: EN pulsed, D2 and IO9 released).
 void c6_reset_normal(const C6Pins& pins);
