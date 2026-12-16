@@ -1,0 +1,138 @@
+# HITL capacity recommender: "what exactly should I add to the pool?"
+# (pi/hitl/observability/capacity/recommend). Daily: replay the measured HITL demand
+# through the approved scheduler (hitl-reserve tools/schedsim, pinned below) on the live
+# fleet and on the fleet plus each buildable candidate (recommend/catalog.json), then
+# upload recommendations.json to the `hitl-capacity-data` release, which the
+# "What to add to the pool?" section of the HITL capacity dashboard reads.
+#
+# Inputs:
+#   - fleet: each rig's /status over the tailnet (HITL environment's TS_AUTHKEY; read
+#     only). Unreachable rigs fall back to recommend/fleet_status_snapshot.json.
+#   - demand: the rigs' hitl-reserved journals, read over Tailscale SSH when the CI tag
+#     is allowed to (read-only grep); otherwise the demand bank on the release
+#     (caprec-bank.json.gz, refreshed with `run_caprec.py bank --ssh ...` from a tailnet
+#     host) scaled by the live demand drift from capacity.json.
+#   - CI history for run attribution: GitHub API (GITHUB_TOKEN).
+# PRs that touch the recommender only run its unit tests.
+name: HITL capacity recommender
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'pi/hitl/observability/capacity/recommend/**'
+      - '.github/workflows/hitl-capacity-recommend.yaml'
+  pull_request:
+    paths:
+      - 'pi/hitl/observability/capacity/recommend/**'
+      - '.github/workflows/hitl-capacity-recommend.yaml'
+
+permissions:
+  contents: read
+
+env:
+  # hitl-reserve tools/schedsim: the scheduler simulator (PR #24, approved design D-790).
+  # Move this to the merged commit once #24 lands.
+  SCHEDSIM_REPO: https://github.com/fughilli/hitl-reserve.git
+  SCHEDSIM_REF: 2b4b2dd95171d8ecd805f696ce92849090031b65
+  HOSTS: hitl-rig-1,hitl-rig-2,hitl-rig-4,hitl-rig-5
+
+concurrency:
+  group: hitl-capacity-recommend-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch the scheduler simulator
+        run: |
+          set -euo pipefail
+          git init -q schedsim-src && cd schedsim-src
+          git fetch -q --depth 1 "$SCHEDSIM_REPO" "$SCHEDSIM_REF" && git checkout -q FETCH_HEAD
+      - name: Unit tests
+        working-directory: pi/hitl/observability/capacity/recommend
+        run: SCHEDSIM_DIR="$GITHUB_WORKSPACE/schedsim-src/tools/schedsim" python3 test_caprec.py
+
+  # Read-only tailnet reads: /status of each rig, and the journals if Tailscale SSH lets
+  # the CI tag in. Best effort: publish falls back to the snapshot / release bank.
+  observe:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: HITL
+    continue-on-error: true
+    steps:
+      - name: Join the tailnet
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --accept-routes
+      - name: Read /status and journals (read-only)
+        run: |
+          mkdir -p observe/status observe/journal
+          for h in ${HOSTS//,/ }; do
+            curl -sf -m 15 "http://$h:8087/status" -o "observe/status/$h.json" || rm -f "observe/status/$h.json"
+            timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "root@$h" \
+              "nice -n 19 journalctl -t hitl-reserved --since '-8d' --no-pager -o short-iso | grep -E ' reserve: | reconcile: .* active | release: '" \
+              > "observe/journal/$h.txt" 2>/dev/null || rm -f "observe/journal/$h.txt"
+          done
+          ls -la observe/status observe/journal
+      - uses: actions/upload-artifact@v4
+        with:
+          name: observe
+          path: observe
+          retention-days: 3
+
+  publish:
+    needs: [test, observe]
+    if: always() && needs.test.result == 'success' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write # the hitl-capacity-data release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Fetch the scheduler simulator
+        run: |
+          set -euo pipefail
+          git init -q schedsim-src && cd schedsim-src
+          git fetch -q --depth 1 "$SCHEDSIM_REPO" "$SCHEDSIM_REF" && git checkout -q FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: observe
+          path: observe
+      - name: Replay candidates and refresh the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          R=pi/hitl/observability/capacity/recommend/run_caprec.py
+          export SCHEDSIM_DIR="$GITHUB_WORKSPACE/schedsim-src/tools/schedsim"
+          mkdir -p out
+          BANK_ARGS=(--bank-from-release --live-scale)
+          if [ -n "$(ls observe/journal/*.txt 2>/dev/null)" ] && [ "$(cat observe/journal/*.txt | wc -l)" -gt 1000 ]; then
+            # Fresh journals: rebuild the bank (labels from the CI logs of the same days).
+            python3 "$R" labels --repo "${{ github.repository }}" --since "$(date -u -d '-8 days' +%F)" --out out/labels.json || echo '[]' > out/labels.json
+            python3 "$R" bank --journal-dir observe/journal --days 7 --repo "${{ github.repository }}" --labels out/labels.json --out out/caprec-bank.json.gz
+            BANK_ARGS=(--bank out/caprec-bank.json.gz --upload-bank)
+          fi
+          python3 "$R" publish --repo "${{ github.repository }}" "${BANK_ARGS[@]}" \
+            --status-hosts "$HOSTS" --status-dir observe/status \
+            --procs "$(nproc)" --out-dir out --upload-release | tee out/summary.txt
+          {
+            echo '### HITL capacity recommendations'
+            sed 's/^/    /' out/summary.txt
+          } >> "$GITHUB_STEP_SUMMARY"

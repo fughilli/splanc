@@ -1,0 +1,197 @@
+{
+  "comment": "Owner-tunable inputs of the HITL capacity recommender (README.md next to this file). PRICES AND LEAD TIMES ARE PLACEHOLDERS: rough 2026-12 street prices, not quotes. Edit 'parts' and 'labour' and every candidate's cost follows. A candidate is a template x a placement; 'placements: existing' expands to every CI rig that has C6 units now.",
+  "currency": "USD",
+  "labour": {
+    "usd_per_hour": 0,
+    "comment": "0 = owner time not costed. Set a rate to charge build_hours below.",
+    "build_hours": {
+      "board": 0.5,
+      "logic_analyzer": 1.0,
+      "attenuator_pair": 2.0,
+      "host": 6.0,
+      "phone": 2.0
+    }
+  },
+  "parts": {
+    "c6_devkit": {
+      "usd": 10,
+      "lead_days": 7,
+      "placeholder": true,
+      "note": "ESP32-C6 dev board + 3-LED strip stub + USB cable (as the rig-1/2 DUTs)"
+    },
+    "xiao_c6": {
+      "usd": 7,
+      "lead_days": 7,
+      "placeholder": true,
+      "note": "Seeed XIAO ESP32-C6 with U.FL (as rig-4)"
+    },
+    "ufl_pigtail": { "usd": 4, "lead_days": 7, "placeholder": true, "note": "U.FL to SMA pigtail" },
+    "p4c6_board": {
+      "usd": 55,
+      "lead_days": 14,
+      "placeholder": true,
+      "note": "ESP32-P4 + ESP32-C6 board (catalog-meshbench esp32p4-c6)"
+    },
+    "logic_analyzer": {
+      "usd": 20,
+      "lead_days": 7,
+      "placeholder": true,
+      "note": "8-ch 24 MHz fx2 sigrok analyser + level shifting/wiring, tapping the DUT strip (as rig-2)"
+    },
+    "prog_attenuator": {
+      "usd": 42.29,
+      "lead_days": 10,
+      "placeholder": false,
+      "note": "Jeanoko USB step attenuator, B0FHSZ6N8G (docs/design/mesh-hitl-rig.md 11.1)"
+    },
+    "sma_kit": {
+      "usd": 15,
+      "lead_days": 7,
+      "placeholder": true,
+      "note": "controlled-length SMA lines + fixed pad for one pair"
+    },
+    "hub_port": {
+      "usd": 8,
+      "lead_days": 7,
+      "placeholder": true,
+      "note": "share of a powered USB hub per added board"
+    },
+    "pi5_host": {
+      "usd": 210,
+      "lead_days": 10,
+      "placeholder": true,
+      "note": "Pi 5 8 GB + PSU + SD + case + powered hub + USB Wi-Fi AP radio (a new rig and AP domain)"
+    },
+    "android_phone": {
+      "usd": 150,
+      "lead_days": 7,
+      "placeholder": true,
+      "note": "used Android phone + its monitor C6"
+    },
+    "iphone": {
+      "usd": 450,
+      "lead_days": 7,
+      "placeholder": true,
+      "note": "used iPhone + its monitor C6"
+    }
+  },
+  "hosts": {
+    "comment": "Hosts the replay leaves out (fenced or down). Racks group AP domains; the scheduler does not use them yet.",
+    "exclude": ["hitl-rig-3"],
+    "max_duts": {
+      "hitl-rig-1": 6,
+      "hitl-rig-2": 6,
+      "hitl-rig-4": 4,
+      "hitl-rig-5": 6,
+      "hitl-rig-new": 6
+    },
+    "max_duts_comment": "PLACEHOLDER board slots per rig (USB ports on the powered hub, AP airtime). A candidate that needs more than the free slots is not offered; a bundle counts the slots it uses. More DUTs per AP also adds airtime contention, which the replay does not model.",
+    "racks": {
+      "hitl-rig-1": "rack:lab-a",
+      "hitl-rig-2": "rack:lab-a",
+      "hitl-rig-4": "rack:lab-b",
+      "hitl-rig-5": "rack:lab-b"
+    }
+  },
+  "unit_annotations": {
+    "comment": "Capabilities /status does not report yet (the registry PR will). rig-4's DUTs are XIAO C6s with U.FL.",
+    "c6-86ff9c": { "caps_add": ["ufl", "xiao"] },
+    "c6-877188": { "caps_add": ["ufl", "xiao"] }
+  },
+  "generalize_pins": {
+    "comment": "CI tests that pin units only because of what those units have. The replay asks for the capability instead, so a new board with it can serve them. Any other pin (an agent debugging one board) stays a pin.",
+    "mesh_lone_gateway": {
+      "caps": ["logic-analyzer-led-strip"],
+      "why": "reads both DUTs' LED wires: needs 2 analyser-tapped C6s in one RF domain"
+    },
+    "xiao-rf": { "caps": ["ufl"], "why": "XIAO U.FL RF experiments" }
+  },
+  "demand_overrides": {
+    "comment": "Planned demand that the journals cannot show yet. Disabled by default: with enabled=false the recommender only uses measured demand, so features nobody requests today (rf-atten, P4) earn no benefit. Example: set enabled=true to make mesh_range need the attenuator bench.",
+    "enabled": false,
+    "rules": { "mesh_range": { "caps_add": ["rf-atten"] } }
+  },
+  "policy": {
+    "comment": "The scheduler policy the replay uses: the approved design (hitl-reserve PR #24, desk D-790/D-791): per-daemon plans, client quote routing, scarce capabilities first, a guaranteed slot after 30 min.",
+    "name": "plan-fed",
+    "scarce_first": true,
+    "reserve_after_s": 1800,
+    "scarce_penalty_s": 300
+  },
+  "search": {
+    "growth": [1.0, 1.5, 2.0],
+    "bundle_steps": 4,
+    "bundle_width": 6,
+    "min_reduction_pct": 1.0,
+    "bootstrap": 400,
+    "rank_by": "value",
+    "recommendations": 5
+  },
+  "candidates": [
+    {
+      "key": "c6",
+      "title": "plain C6 DUT",
+      "board": "c6_devkit",
+      "count": [1, 2],
+      "logic_analyzer": [false],
+      "placements": "existing"
+    },
+    {
+      "key": "c6-la",
+      "title": "C6 DUT with a logic analyzer",
+      "board": "c6_devkit",
+      "count": [1, 2],
+      "logic_analyzer": [true],
+      "placements": "existing"
+    },
+    {
+      "key": "la-retrofit",
+      "title": "logic analyzer on an existing C6",
+      "retrofit": true,
+      "placements": "existing"
+    },
+    {
+      "key": "xiao-atten",
+      "title": "XIAO C6 pair with a programmable attenuator between them",
+      "board": "xiao_c6",
+      "count": [2],
+      "logic_analyzer": [false, true],
+      "attenuator_pair": true,
+      "placements": ["hitl-rig-4"]
+    },
+    {
+      "key": "p4c6",
+      "title": "P4+C6 DUT",
+      "board": "p4c6_board",
+      "type": "esp32p4-c6",
+      "caps": ["flash", "monitor", "led-strip", "led-strip-16", "p4", "c6-coproc"],
+      "count": [2],
+      "logic_analyzer": [false, true],
+      "attenuator_pair": false,
+      "placements": ["hitl-rig-5"]
+    },
+    {
+      "key": "host",
+      "title": "new Pi host rig",
+      "board": "c6_devkit",
+      "count": [2, 4],
+      "logic_analyzer": [false],
+      "new_host": true,
+      "parts": ["pi5_host"]
+    },
+    {
+      "key": "phone-android",
+      "title": "Android phone unit",
+      "phone": "android-phone",
+      "parts": ["android_phone"],
+      "placements": ["hitl-rig-mac-2"]
+    },
+    {
+      "key": "phone-ios",
+      "title": "iPhone unit",
+      "phone": "ios-phone",
+      "parts": ["iphone"],
+      "placements": ["hitl-rig-mac-2"]
+    }
+  ]
+}

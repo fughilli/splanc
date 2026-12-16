@@ -228,7 +228,7 @@
       "title": "How to read this",
       "options": {
         "mode": "markdown",
-        "content": "**Board deficit = boards required to meet the wait SLO − healthy boards installed.** Above 0 means buy\nthat many boards of that kind; below 0 is spare capacity. Required boards come from an Erlang-C\n(M/M/c) model of each capability pool: the arrival rate at the **peak** (p90 of the hourly rates over\nthe last 7 days) and the mean hold, sized so that **merge-queue requests wait at most `$slo` min at\np95** (and, under priority scheduling, PR CI stays under its 40 min client timeout).\n\n* **C6 + logic analyzer** is a subset of the C6 boards: buy its deficit as LA-tapped C6s. The\n  **ESP32-C6** number is the plain-board shortfall left after that.\n* **Growth** multiplies today's demand (e.g. ×3 for the Kickstarter). **Headroom** is how far demand\n  can grow before the deficit reaches 0 (below ×1 = already short).\n* **Policy**: `fifo` is today's daemon; `priority` is merge-queue > PR CI > dev scheduling. `current`\n  follows whatever the rigs run. Efficiency (priority scheduling, skipped tests, fewer wasted holds)\n  lowers demand and the requirement; it never counts as extra boards.\n* **Usable** boards are what the daemons' concurrency caps let run at once; healthy − usable is\n  capacity lost to caps (fix the config, not by buying).\n\nModel, data and caveats: `pi/hitl/observability/capacity/README.md`."
+        "content": "**Board deficit = boards required to meet the wait SLO − healthy boards installed.** Above 0 means buy\nthat many boards of that kind; below 0 is spare capacity. Required boards come from an Erlang-C\n(M/M/c) model of each capability pool: the arrival rate at the **peak** (p90 of the hourly rates over\nthe last 7 days) and the mean hold, sized so that **merge-queue requests wait at most `$slo` min at\np95** (and, under priority scheduling, PR CI stays under its 40 min client timeout).\n\n* **C6 + logic analyzer** is a subset of the C6 boards: buy its deficit as LA-tapped C6s. The\n  **ESP32-C6** number is the plain-board shortfall left after that.\n* **Growth** multiplies today's demand (e.g. ×3 for the Kickstarter). **Headroom** is how far demand\n  can grow before the deficit reaches 0 (below ×1 = already short).\n* **Policy**: `fifo` is today's daemon; `priority` is merge-queue > PR CI > dev scheduling. `current`\n  follows whatever the rigs run. Efficiency (priority scheduling, skipped tests, fewer wasted holds)\n  lowers demand and the requirement; it never counts as extra boards.\n* **Usable** boards are what the daemons' concurrency caps let run at once; healthy − usable is\n  capacity lost to caps (fix the config, not by buying).\n\nModel, data and caveats: `pi/hitl/observability/capacity/README.md`. **What exactly to buy** (a what-if\nreplay of real demand per candidate build) is the \"What to add to the pool?\" section below."
       },
       "id": 1,
       "gridPos": {
@@ -1179,13 +1179,1382 @@
     {
       "id": 1013,
       "type": "row",
-      "title": "Offered load (demand board-hours ÷ healthy board-hours)",
+      "title": "What to add to the pool? (what-if replay of measured demand through the approved scheduler)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
         "y": 27
+      }
+    },
+    {
+      "type": "text",
+      "title": "How to read the recommendations",
+      "options": {
+        "mode": "markdown",
+        "content": "**What to add, ranked by queue time saved.** A what-if replay: the last week's measured HITL\nreservations (per test: boards, capabilities, same-RF-domain constraint, hold time) are replayed through\nthe **approved scheduler** (hitl-reserve PR #24: per-rig plans, scarce boards first) on today's fleet, then\non today's fleet plus each buildable addition from `recommend/catalog.json`. Percentages are the drop in\n**mean queue wait** over the same jobs; the 90% interval is a bootstrap over (day, hour) blocks. **Value** is\n% per $100. Prices are owner-editable placeholders. The **buying order** adds one item at a time, best value\nfirst, re-replaying with everything bought so far. Agents: read `recommendations.json` on the same release\n(`recommendations[].recommendation`, `bundle.sentence`). Model and limits: `recommend/README.md`."
+      },
+      "id": 14,
+      "gridPos": {
+        "h": 7,
+        "w": 16,
+        "x": 0,
+        "y": 28
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Replayed demand",
+      "description": "The days of reservations replayed and when the journals were last read.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "window",
+          "columns": [
+            {
+              "selector": "end",
+              "text": "last day",
+              "type": "string"
+            },
+            {
+              "selector": "jobs",
+              "text": "jobs replayed",
+              "type": "number"
+            },
+            {
+              "selector": "bank_built_at",
+              "text": "journals read",
+              "type": "string"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center",
+        "orientation": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "id": 15,
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 28
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Today (replay): mean / p90 wait",
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "baseline",
+          "columns": [
+            {
+              "selector": "mean_min",
+              "text": "mean wait",
+              "type": "number"
+            },
+            {
+              "selector": "p90_min",
+              "text": "p90 wait",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "center",
+        "orientation": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "decimals": 1,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "id": 16,
+      "gridPos": {
+        "h": 3,
+        "w": 8,
+        "x": 16,
+        "y": 28
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Recommended additions (best value per kind of build)",
+      "description": "Each row alone, against today's fleet. The tests it helps most are named in the sentence.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "recommendations",
+          "columns": [
+            {
+              "selector": "recommendation",
+              "text": "recommendation",
+              "type": "string"
+            },
+            {
+              "selector": "cost_usd",
+              "text": "est. cost",
+              "type": "number"
+            },
+            {
+              "selector": "mean_pct",
+              "text": "mean wait −%",
+              "type": "number"
+            },
+            {
+              "selector": "ci_lo",
+              "text": "90% CI low",
+              "type": "number"
+            },
+            {
+              "selector": "ci_hi",
+              "text": "90% CI high",
+              "type": "number"
+            },
+            {
+              "selector": "p90_pct",
+              "text": "p90 wait −%",
+              "type": "number"
+            },
+            {
+              "selector": "per_100usd",
+              "text": "−% per $100",
+              "type": "number"
+            },
+            {
+              "selector": "ci_wall_delta_min",
+              "text": "CI run Δ (min)",
+              "type": "number"
+            },
+            {
+              "selector": "lead_days",
+              "text": "lead (days)",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean wait −%"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "#B7DBAB",
+                      "value": 3
+                    },
+                    {
+                      "color": "#73BF69",
+                      "value": 10
+                    },
+                    {
+                      "color": "#37872D",
+                      "value": 25
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p90 wait −%"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "#B7DBAB",
+                      "value": 3
+                    },
+                    {
+                      "color": "#73BF69",
+                      "value": 10
+                    },
+                    {
+                      "color": "#37872D",
+                      "value": 25
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "est. cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "recommendation"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 760
+              }
+            ]
+          }
+        ]
+      },
+      "id": 17,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 31
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Buying order (greedy: best value first, cumulative)",
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "bundle.steps",
+          "columns": [
+            {
+              "selector": "step",
+              "text": "step",
+              "type": "number"
+            },
+            {
+              "selector": "describe",
+              "text": "add",
+              "type": "string"
+            },
+            {
+              "selector": "cost_usd",
+              "text": "cost",
+              "type": "number"
+            },
+            {
+              "selector": "marginal_pct",
+              "text": "this step −%",
+              "type": "number"
+            },
+            {
+              "selector": "cumulative_pct",
+              "text": "cumulative −%",
+              "type": "number"
+            },
+            {
+              "selector": "ci_lo",
+              "text": "90% CI low",
+              "type": "number"
+            },
+            {
+              "selector": "ci_hi",
+              "text": "90% CI high",
+              "type": "number"
+            },
+            {
+              "selector": "mean_min",
+              "text": "mean wait (min)",
+              "type": "number"
+            },
+            {
+              "selector": "p90_min",
+              "text": "p90 wait (min)",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "this step −%"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "#B7DBAB",
+                      "value": 3
+                    },
+                    {
+                      "color": "#73BF69",
+                      "value": 10
+                    },
+                    {
+                      "color": "#37872D",
+                      "value": 25
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cumulative −%"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "#B7DBAB",
+                      "value": 3
+                    },
+                    {
+                      "color": "#73BF69",
+                      "value": 10
+                    },
+                    {
+                      "color": "#37872D",
+                      "value": 25
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "add"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 520
+              }
+            ]
+          }
+        ]
+      },
+      "id": 18,
+      "gridPos": {
+        "h": 7,
+        "w": 14,
+        "x": 0,
+        "y": 39
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "barchart",
+      "title": "Mean wait by request shape: today vs top recommendation vs buying order",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "bars",
+          "columns": [
+            {
+              "selector": "shape",
+              "text": "shape",
+              "type": "string"
+            },
+            {
+              "selector": "baseline_mean_min",
+              "text": "today",
+              "type": "number"
+            },
+            {
+              "selector": "top_mean_min",
+              "text": "top recommendation",
+              "type": "number"
+            },
+            {
+              "selector": "bundle_mean_min",
+              "text": "buying order",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "options": {
+        "xField": "shape",
+        "orientation": "horizontal",
+        "groupWidth": 0.7,
+        "barWidth": 0.9,
+        "showValue": "auto",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "id": 19,
+      "gridPos": {
+        "h": 7,
+        "w": 10,
+        "x": 14,
+        "y": 39
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Which tests benefit (minutes of queue wait saved per day)",
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "benefits",
+          "columns": [
+            {
+              "selector": "rank",
+              "text": "rec #",
+              "type": "number"
+            },
+            {
+              "selector": "candidate",
+              "text": "addition",
+              "type": "string"
+            },
+            {
+              "selector": "test",
+              "text": "test",
+              "type": "string"
+            },
+            {
+              "selector": "saved_min_per_day",
+              "text": "saved min/day",
+              "type": "number"
+            },
+            {
+              "selector": "share",
+              "text": "share of saving",
+              "type": "number"
+            },
+            {
+              "selector": "wait_change_pct",
+              "text": "its wait Δ%",
+              "type": "number"
+            },
+            {
+              "selector": "jobs_per_day",
+              "text": "jobs/day",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "share of saving"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              }
+            ]
+          }
+        ]
+      },
+      "id": 20,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 46
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Demand growth: mean wait at ×1 / ×1.5 / ×2 demand",
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "growth",
+          "columns": [
+            {
+              "selector": "growth",
+              "text": "demand ×",
+              "type": "number"
+            },
+            {
+              "selector": "config",
+              "text": "fleet",
+              "type": "string"
+            },
+            {
+              "selector": "mean_min",
+              "text": "mean wait (min)",
+              "type": "number"
+            },
+            {
+              "selector": "p90_min",
+              "text": "p90 (min)",
+              "type": "number"
+            },
+            {
+              "selector": "over_1h_per_day",
+              "text": "waits > 1 h per day",
+              "type": "number"
+            },
+            {
+              "selector": "mean_pct_vs_baseline",
+              "text": "−% vs today's fleet",
+              "type": "number"
+            },
+            {
+              "selector": "ci_wall_mean_min",
+              "text": "CI run (min)",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "−% vs today's fleet"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "#B7DBAB",
+                      "value": 3
+                    },
+                    {
+                      "color": "#73BF69",
+                      "value": 10
+                    },
+                    {
+                      "color": "#37872D",
+                      "value": 25
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "id": 21,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 46
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Every candidate (sortable)",
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "candidates",
+          "columns": [
+            {
+              "selector": "rank_impact",
+              "text": "impact rank",
+              "type": "number"
+            },
+            {
+              "selector": "rank_value",
+              "text": "value rank",
+              "type": "number"
+            },
+            {
+              "selector": "id",
+              "text": "id",
+              "type": "string"
+            },
+            {
+              "selector": "describe",
+              "text": "addition",
+              "type": "string"
+            },
+            {
+              "selector": "cost_usd",
+              "text": "cost",
+              "type": "number"
+            },
+            {
+              "selector": "mean_pct",
+              "text": "mean −%",
+              "type": "number"
+            },
+            {
+              "selector": "ci_lo",
+              "text": "CI low",
+              "type": "number"
+            },
+            {
+              "selector": "ci_hi",
+              "text": "CI high",
+              "type": "number"
+            },
+            {
+              "selector": "p90_pct",
+              "text": "p90 −%",
+              "type": "number"
+            },
+            {
+              "selector": "per_100usd",
+              "text": "−% per $100",
+              "type": "number"
+            },
+            {
+              "selector": "over_1h_per_day",
+              "text": "waits > 1 h/day",
+              "type": "number"
+            },
+            {
+              "selector": "tests",
+              "text": "mostly helps",
+              "type": "string"
+            },
+            {
+              "selector": "no_demand",
+              "text": "no measured demand",
+              "type": "boolean"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mean −%"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "#B7DBAB",
+                      "value": 3
+                    },
+                    {
+                      "color": "#73BF69",
+                      "value": 10
+                    },
+                    {
+                      "color": "#37872D",
+                      "value": 25
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p90 −%"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    },
+                    {
+                      "color": "#B7DBAB",
+                      "value": 3
+                    },
+                    {
+                      "color": "#73BF69",
+                      "value": 10
+                    },
+                    {
+                      "color": "#37872D",
+                      "value": 25
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "addition"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 420
+              }
+            ]
+          }
+        ]
+      },
+      "id": 22,
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Measured demand per test (shape and hold time)",
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "demand.tests",
+          "columns": [
+            {
+              "selector": "test",
+              "text": "test",
+              "type": "string"
+            },
+            {
+              "selector": "boards",
+              "text": "boards",
+              "type": "number"
+            },
+            {
+              "selector": "caps",
+              "text": "capabilities",
+              "type": "string"
+            },
+            {
+              "selector": "colocation",
+              "text": "colocation",
+              "type": "string"
+            },
+            {
+              "selector": "pinned",
+              "text": "pinned",
+              "type": "boolean"
+            },
+            {
+              "selector": "per_day",
+              "text": "per day",
+              "type": "number"
+            },
+            {
+              "selector": "hold_mean_min",
+              "text": "hold mean (min)",
+              "type": "number"
+            },
+            {
+              "selector": "hold_p90_min",
+              "text": "hold p90",
+              "type": "number"
+            },
+            {
+              "selector": "merge_queue",
+              "text": "merge-queue",
+              "type": "number"
+            },
+            {
+              "selector": "pr_ci",
+              "text": "PR CI",
+              "type": "number"
+            },
+            {
+              "selector": "dev",
+              "text": "dev",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "id": 23,
+      "gridPos": {
+        "h": 9,
+        "w": 16,
+        "x": 0,
+        "y": 63
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "type": "table",
+      "title": "Arrivals per day",
+      "description": "",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "grafanacloud-infinity"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "demand.arrivals",
+          "columns": [
+            {
+              "selector": "day",
+              "text": "day",
+              "type": "string"
+            },
+            {
+              "selector": "jobs",
+              "text": "jobs",
+              "type": "number"
+            },
+            {
+              "selector": "merge_queue",
+              "text": "merge-queue",
+              "type": "number"
+            },
+            {
+              "selector": "pr_ci",
+              "text": "PR CI",
+              "type": "number"
+            },
+            {
+              "selector": "dev",
+              "text": "dev",
+              "type": "number"
+            },
+            {
+              "selector": "ci_runs_mq",
+              "text": "MQ runs",
+              "type": "number"
+            },
+            {
+              "selector": "ci_runs_pr",
+              "text": "PR runs",
+              "type": "number"
+            },
+            {
+              "selector": "board_hours",
+              "text": "board-h",
+              "type": "number"
+            }
+          ],
+          "filters": []
+        }
+      ],
+      "transformations": [],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "id": 24,
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 16,
+        "y": 63
+      },
+      "datasource": {
+        "type": "yesoreyeram-infinity-datasource",
+        "uid": "grafanacloud-infinity"
+      }
+    },
+    {
+      "id": 1025,
+      "type": "row",
+      "title": "Offered load (demand board-hours ÷ healthy board-hours)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 72
       }
     },
     {
@@ -1346,12 +2715,12 @@
         },
         "overrides": []
       },
-      "id": 14,
+      "id": 26,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 28
+        "y": 73
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1501,12 +2870,12 @@
         },
         "overrides": []
       },
-      "id": 15,
+      "id": 27,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 28
+        "y": 73
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1671,12 +3040,12 @@
         },
         "overrides": []
       },
-      "id": 16,
+      "id": 28,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 36
+        "y": 81
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1792,12 +3161,12 @@
         },
         "overrides": []
       },
-      "id": 17,
+      "id": 29,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 36
+        "y": 81
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1805,7 +3174,7 @@
       }
     },
     {
-      "id": 1018,
+      "id": 1030,
       "type": "row",
       "title": "Efficiency (shows up as lower demand)",
       "collapsed": false,
@@ -1813,7 +3182,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 44
+        "y": 89
       }
     },
     {
@@ -1897,12 +3266,12 @@
         },
         "overrides": []
       },
-      "id": 19,
+      "id": 31,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 45
+        "y": 90
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1985,12 +3354,12 @@
         },
         "overrides": []
       },
-      "id": 20,
+      "id": 32,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 45
+        "y": 90
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2098,12 +3467,12 @@
         },
         "overrides": []
       },
-      "id": 21,
+      "id": 33,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 53
+        "y": 98
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2302,12 +3671,12 @@
           }
         ]
       },
-      "id": 22,
+      "id": 34,
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 53
+        "y": 98
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2315,7 +3684,7 @@
       }
     },
     {
-      "id": 1023,
+      "id": 1035,
       "type": "row",
       "title": "Validation: is the model honest? (pool $vpool, variant $variant)",
       "collapsed": false,
@@ -2323,7 +3692,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 61
+        "y": 106
       }
     },
     {
@@ -2395,12 +3764,12 @@
         "overrides": []
       },
       "description": "Measured: every request the queue had to serve (activated, or timed out in the queue; requests withdrawn early by cancelled runs excluded). Model: an hour-by-hour Erlang-C mixture at each hour's arrivals on the boards usable that hour. Past the 40 min client timeout the measured curve is censored (waits stop being recorded).",
-      "id": 24,
+      "id": 36,
       "gridPos": {
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 62
+        "y": 107
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2506,12 +3875,12 @@
         },
         "overrides": []
       },
-      "id": 25,
+      "id": 37,
       "gridPos": {
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 62
+        "y": 107
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
