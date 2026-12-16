@@ -18,8 +18,8 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 58,
-    "gaps": 47
+    "test_cases": 57,
+    "gaps": 46
   },
   "levels": [
     {
@@ -1701,12 +1701,6 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:fpga_ws281x_led-mapper-pi",
       "message": "//pi/hitl/harness:fpga_ws281x_led-mapper-pi pi/hitl/harness/fpga_ws281x_led-mapper-pi error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:lamp_power_netstack",
-      "message": "//pi/hitl/harness:lamp_power_netstack pi/hitl/harness/lamp_power_netstack error and traces to no requirement",
       "route": "autonomous"
     },
     {

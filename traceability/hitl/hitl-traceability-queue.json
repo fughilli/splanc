@@ -301,12 +301,6 @@
       "route": "autonomous"
     },
     {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:lamp_power_netstack",
-      "message": "//pi/hitl/harness:lamp_power_netstack pi/hitl/harness/lamp_power_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
       "kind": "high-risk-open",
       "entity": "RISK-2",
       "message": "high risk; mitigation is OPEN",
