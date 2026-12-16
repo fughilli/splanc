@@ -68,7 +68,7 @@ size_t lm_sntp_status_line(int64_t now_us, uint8_t *out, size_t cap) __attribute
 extern "C" {
 void ns_mac_rx_install();
 void ns_mac_rx_stats(uint32_t *out);  // [ring high-water, full-ring polls] (high-water resets)
-void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit]
+void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit, bad_csum]
 uint32_t ns_aes_selftest(uint8_t *out); // FIPS-197 AES-128: bit0=enc ok, bit1=dec ok; out=ciphertext
 uint32_t ns_mac_recv(uint8_t *out, uint32_t cap);
 uint32_t ns_mac_rx_pending(void);
@@ -2297,7 +2297,7 @@ static uint32_t g_loop_gap_max_us = 0;
 static uint32_t g_loop_last_us = 0;
 
 int netstack_net_stats(char *buf, size_t cap) {
-  uint32_t r[2] = {0, 0}, t[7] = {0, 0, 0, 0, 0, 0, 0};
+  uint32_t r[2] = {0, 0}, t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   ns_mac_rx_stats(r);
   ns_tcp_stats(t);
   uint32_t gap = g_loop_gap_max_us;
@@ -2309,10 +2309,10 @@ int netstack_net_stats(char *buf, size_t cap) {
   uint32_t side[2] = {0, 0};
   const uint32_t shed = ns_mac_rx_shed_count(side);
   return snprintf(buf, cap,
-                  "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u ring_hwm=%u ring_full=%u "
+                  "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u csum=%u ring_hwm=%u ring_full=%u "
                   "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
-                  (unsigned)t[5], (unsigned)t[6], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
+                  (unsigned)t[5], (unsigned)t[6], (unsigned)t[7], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
                   (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max,
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
