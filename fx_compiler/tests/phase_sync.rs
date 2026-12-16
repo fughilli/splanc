@@ -277,7 +277,8 @@ fn it_needs_format_5_and_names_its_errors() {
     let c = compile(&src("float")).unwrap();
     assert_eq!(c.fxb[4], FXB_FORMAT_SYNC);
     assert_eq!(FXB_FORMAT_SYNC, FORMAT_SYNC);
-    assert_eq!(FXB_FORMAT_VERSION, FORMAT_SYNC);
+    // The newest format moved on (format 6, LED groups); 5 is still stamped.
+    assert!(FXB_FORMAT_VERSION > FORMAT_SYNC);
     for (s, want) in [
         ("state float ph;\nvec3 shade(Led led) { phase_sync(ph, 1.0); return vec3(ph); }", "phase_sync() is only valid in update()"),
         ("state vec2 ph;\nvoid update() { phase_sync(ph, 1.0); }\nvec3 shade(Led led) { return vec3(0.0); }", "phase_sync(): 'ph' must be a scalar"),

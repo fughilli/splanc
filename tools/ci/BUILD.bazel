@@ -1,0 +1,16 @@
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+# CI-only nix-build shim support (see nix_tmp_sweep.py and
+# .github/actions/install-nix). Stdlib only.
+py_library(
+    name = "nix_tmp_sweep",
+    srcs = ["nix_tmp_sweep.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "nix_tmp_sweep_test",
+    size = "small",
+    srcs = ["nix_tmp_sweep_test.py"],
+    deps = [":nix_tmp_sweep"],
+)

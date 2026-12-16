@@ -19,6 +19,7 @@ load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
+load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
@@ -108,6 +109,7 @@ rust_static_library(
         "effect_store.rs",
         "ffi.rs",
         "fxdbg.rs",
+        "gm.rs",
         "kiosk_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -178,6 +180,7 @@ rust_library(
         "effect_store.rs",
         "ffi.rs",
         "fxdbg.rs",
+        "gm.rs",
         "kiosk_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -235,6 +238,7 @@ rust_library(
         "effect_store.rs",
         "ffi.rs",
         "fxdbg.rs",
+        "gm.rs",
         "kiosk_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -445,6 +449,45 @@ rust_test(
 rust_test(
     name = "effect_store_test",
     srcs = ["tests/effect_store.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# LED groups (docs/design/led-groups.md §10.4 PR-1): submit_groups, the get_stored_map
+# echo, a new map dropping them, a sharded GROUPS upload, the boot replay. Own binary.
+rust_test(
+    name = "led_groups_test",
+    srcs = ["tests/led_groups.rs"],
+    data = [
+        "//shared/testdata/ledgroups",
+        "//shared/testdata/ledgroups:radiolarian.json",
+    ],
+    edition = "2021",
+    env = {
+        "LEDGROUPS_CASE": "$(rootpath //shared/testdata/ledgroups:radiolarian.json)",
+        "RUST_MIN_STACK": "100663296",
+    },
+    deps = [
+        ":player_ffi_host",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:base64",
+        "@crates//:micropb",
+        "@crates//:serde_json",
+    ],
+)
+
+# LED groups linking (docs/design/led-groups.md §10.4 PR-3): submit_module, live relink,
+# the module store (LRU 12), STALE on new groups, list_effects / SECTION_LINK, deck B's
+# lanes, the "reboot" relink. Own binary.
+rust_test(
+    name = "led_link_test",
+    srcs = ["tests/led_link.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
@@ -875,6 +918,7 @@ cc_test(
 cc_library(
     name = "device_cert",
     srcs = [
+        "console_watch.h",
         "device_cert.cpp",
         "serial_log.h",
     ],
@@ -932,6 +976,7 @@ cc_library(
     name = "improv_ble",
     srcs = ["improv_ble.cpp"],
     hdrs = [
+        "console_watch.h",
         "improv_ble.h",
         "serial_log.h",
     ],
@@ -1120,6 +1165,8 @@ rust_static_library(
     crate_name = "mesh_ffi",
     crate_root = "mesh_ffi.rs",
     edition = "2021",
+    # Not on the render path: built for size on the ESP32 images (//firmware:rust_size.bzl).
+    rustc_flags = COLD_CRATE_RUSTC_FLAGS,
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
         "//conditions:default": ["@platforms//:incompatible"],
@@ -1213,6 +1260,7 @@ cc_library(
         "player_ffi.h",
         "sensor_bus.cpp",
         "sensor_bus.h",
+        "console_watch.h",
         "serial_log.h",
         ":agent_bundle_h",
         ":build_info_h",
@@ -1360,6 +1408,7 @@ rust_test(
 cc_binary(
     name = "player_app_frontend",
     srcs = [
+        "console_watch.h",
         "frontend_link.cpp",
         "frontend_link.h",
         "player_ffi.h",
@@ -1428,6 +1477,7 @@ flash_bundle(
 cc_library(
     name = "ota_app",
     srcs = [
+        "console_watch.h",
         "ota_app.cpp",
         "serial_log.h",
         ":build_info_h",
@@ -1462,6 +1512,7 @@ cc_library(
     name = "netstack_transport" + sfx,
     srcs = [
         "ble_address.h",
+        "console_watch.h",
         "dhcp_reply.h",
         "icmp_echo.h",
         "join_guard.h",
@@ -1473,6 +1524,7 @@ cc_library(
         "serial_log.h",
         "session_takeover.h",
         "sta_mac.h",
+        "tls_bio_rx.h",
         "tls_region.cpp",
         "wifi_creds.h",
         "wifi_scan.h",
@@ -1535,6 +1587,7 @@ cc_library(
     name = "improv_ble_netstack",
     srcs = [
         "ble_address.h",
+        "console_watch.h",
         "improv_ble_netstack.cpp",
         "serial_log.h",
     ],
@@ -1791,6 +1844,7 @@ P4_PLAYER_MODULES = select({
 cc_binary(
     name = "player_app_link_sdio",
     srcs = [
+        "console_watch.h",
         "device_cert.h",
         "eth_p4.cpp",
         "eth_p4.h",
@@ -1932,6 +1986,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_oscbench",
     srcs = [
+        "console_watch.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2011,6 +2066,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_fxjitbench",
     srcs = [
+        "console_watch.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2278,6 +2334,22 @@ cc_test(
     ],
 )
 
+# The console TX watchdog (D-754): when the USB-Serial-JTAG console is stuck though the
+# host polls it (serial_log.h kicks it).
+cc_library(
+    name = "console_watch",
+    hdrs = ["console_watch.h"],
+)
+
+cc_test(
+    name = "console_watch_test",
+    srcs = ["console_watch_test.cc"],
+    deps = [
+        ":console_watch",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 # Adaptive TX rate control for the netstack data path (Minstrel-like, legacy rates).
 cc_library(
     name = "rate_ctl",
@@ -2355,6 +2427,22 @@ cc_test(
     srcs = ["psk_reject_test.cc"],
     deps = [
         ":psk_reject",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+# The TLS receive BIO's read policy: never hand mbedtls a partial record header (the
+# ESP-IDF dynamic-buffer port loses it). Header-only; netstack_transport includes it.
+cc_library(
+    name = "tls_bio_rx",
+    hdrs = ["tls_bio_rx.h"],
+)
+
+cc_test(
+    name = "tls_bio_rx_test",
+    srcs = ["tls_bio_rx_test.cc"],
+    deps = [
+        ":tls_bio_rx",
         "@rules_requirements//cc:case",
     ],
 )
@@ -2458,6 +2546,7 @@ py_test(
     name = "frontend_stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "console_watch.h",
         "mesh_glue.h",
         "relay_main.cpp",
         "serial_log.h",
@@ -2483,6 +2572,7 @@ py_test(
     name = "stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "console_watch.h",
         "main.cpp",
         "player_module.h",
         "sensor_bus.cpp",

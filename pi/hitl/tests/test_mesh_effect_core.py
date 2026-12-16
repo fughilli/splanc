@@ -57,6 +57,13 @@ def test_late_frames_attributed():
     assert [x["effect_load"] for x in lf] == [True, False, False]
     # The write logged after the second [late] line ended in that window: attributed too.
     assert [x["save_us"] for x in lf] == [None, 0, 0]
+    # The gateway staging a cued effect (seen in CI: one 19.5 ms frame) is a load.
+    cue = [FT, "[mesh] gw cue apply op=306 at=90818 cued_ms=2575 local=staged", FT]
+    cue += ["[late] n=1 max=19514 ago_ms=183"]
+    assert late_frames(cue)[0]["effect_load"]
+    assert not late_frames([FT, "[mesh] gw cue apply op=1 at=2 cued_ms=3 local=none", FT, cue[-1]])[
+        0
+    ]["effect_load"]
 
 
 def _round(**kw):

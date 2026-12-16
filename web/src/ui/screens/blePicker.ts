@@ -158,7 +158,7 @@ export function pickNativeBleDevice<T>(
         },
       });
       rows.set(hit.deviceId, btn);
-      const blinkBtn = Button({ label: "Blink", icon: "sparkles", variant: "quiet" });
+      const blinkBtn = Button({ label: "Blink", icon: "blink", variant: "quiet" });
       blinkBtn.title = "Blink its lights";
       blinkBtn.setAttribute("aria-label", "Blink its lights");
       blinkBtn.addEventListener("click", () => void blink(hit.deviceId, blinkBtn));

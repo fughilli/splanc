@@ -568,13 +568,13 @@ fn dump_src_matches_the_slice_dump() {
         assoc_each: &assoc_each,
     };
     let want_len = ledmapper_store::dump::bundle_len(&map, Some(&topo));
-    let got_len = ledmapper_store::dump::bundle_len_src(&msrc, Some(&tsrc));
+    let got_len = ledmapper_store::dump::bundle_len_src(&msrc, Some(&tsrc), None);
     assert_eq!(got_len, want_len, "src bundle_len == slice bundle_len");
 
     let mut a = vec![0u8; want_len];
     let mut b = vec![0u8; want_len];
     ledmapper_store::dump::encode_bundle_window(&map, Some(&topo), 0, &mut a);
-    ledmapper_store::dump::encode_bundle_window_src(&msrc, Some(&tsrc), 0, &mut b);
+    ledmapper_store::dump::encode_bundle_window_src(&msrc, Some(&tsrc), None, 0, &mut b);
     assert_eq!(a, b, "src dump == slice dump, byte-for-byte");
 }
 

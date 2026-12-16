@@ -23,7 +23,7 @@ export const TEST_CERT_SHA256 =
 export const TEST_CERT2_SHA256 =
   "BA:5B:E9:6F:A9:C8:7C:CA:6C:45:06:E2:1D:49:1E:78:EA:E8:75:7F:BA:E7:2A:5A:82:F6:FD:16:54:AC:6B:40";
 
-type Msg = Record<string, unknown> & { type: string };
+export type Msg = Record<string, unknown> & { type: string };
 
 export interface FakeEffect {
   id: string;
@@ -681,6 +681,12 @@ export class FakePlayer {
         const frame = Buffer.concat(parts.map((p) => Buffer.from(p, "base64")));
         const inner = decodeClient(new Uint8Array(frame)) as unknown as Msg;
         this.received.push(inner);
+        const innerExtra = this.handlers.get(inner.type);
+        if (innerExtra) {
+          const r = innerExtra(inner);
+          if (r) this.reply(ws, r);
+          return;
+        }
         if (inner["powerSlot"]) return this.reply(ws, this.storePowerEffect(inner));
         if (inner["store"] === true) {
           this.storedEffects.set(inner["effectId"] as string, String(inner["name"] ?? ""));

@@ -170,6 +170,9 @@ pub(crate) fn op_len(code: &[u8], pc: usize) -> Option<usize> {
         LOAD_STATE_IDX_W | STORE_STATE_IDX_W => 7,
         PHASE_STEP => 6,
         PHASE_SYNC => 8,
+        // LED groups: `[132][slot]`, a pure push (never folded: its value is
+        // only known at link time).
+        CALL_IMPORT => 2,
         _ => return None,
     };
     Some(n)
@@ -277,6 +280,9 @@ pub(crate) struct Prog {
     /// The per-frame prepare entry the memo pass synthesizes (never decoded:
     /// it only exists after `crate::memo::run`).
     pub(crate) prep: Option<u32>,
+    /// Each import slot's class (LED groups; `CallImport`'s variance), set by
+    /// the memo pass from its config. Empty = every import is Dynamic.
+    pub(crate) import_classes: Vec<u8>,
     next_id: u32,
 }
 
@@ -348,6 +354,7 @@ fn decode(code: &[u8], update: u16, shade: u16) -> Option<Prog> {
         update: entry(update)?,
         shade: entry(shade)?,
         prep: None,
+        import_classes: Vec::new(),
         next_id: offs.len() as u32,
     })
 }
