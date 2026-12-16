@@ -158,6 +158,49 @@ def fit_clock(run: Run) -> Optional[ClockFit]:
     return ClockFit(pre[0], pre[1], drift, min(pre[2], post[2]))
 
 
+# The device answers pings strictly in order, so the device times (t1) of successive
+# answers never go backwards. A drop larger than this is the device clock (millis())
+# stepping back, not queueing: in-order processing can only delay a later answer.
+CLOCK_STEP_MS = 1000.0
+# A real device crystal drifts by tens of ppm. A fitted drift beyond this means the
+# clock moved between the two calibration bursts (a step the stream didn't catch).
+MAX_DRIFT_PPM = 1000.0
+
+
+@dataclass
+class ClockStep:
+    """The device clock went back by at least `back_ms` between two in-order answers.
+    `at_seq` is the first frame answered after the step (None: the step fell before
+    the first or after the last frame, next to a calibration burst). A lower bound:
+    the device time that passed between the two answers is unknown, so the real step
+    is `back_ms` plus that."""
+
+    at_seq: Optional[int]
+    back_ms: float
+    where: str = ""
+
+
+def find_clock_steps(run: Run, min_back_ms: float = CLOCK_STEP_MS) -> List[ClockStep]:
+    """Backward device-clock steps, from every in-order device answer: the pre burst,
+    each applied frame's trailing ping, the post burst."""
+    pts: List[Tuple[float, float, Optional[int], str]] = []
+    pts += [(t0, t1, None, "pre") for t0, t1, _ in run.cal.get("pre", [])]
+    pts += [(f.t_enq, f.t1_dev, f.seq, "frame") for f in run.frames if f.t1_dev is not None]
+    pts += [(t0, t1, None, "post") for t0, t1, _ in run.cal.get("post", [])]
+    pts.sort(key=lambda p: p[0])
+    steps: List[ClockStep] = []
+    for a, b in zip(pts, pts[1:]):
+        if b[1] - a[1] < -min_back_ms:
+            if b[2] is not None:
+                where = f"at frame {b[2]}"
+            elif b[3] == "post":
+                where = "after the last frame"
+            else:
+                where = "before the first frame"
+            steps.append(ClockStep(b[2], a[1] - b[1], where))
+    return steps
+
+
 def percentile(values: Sequence[float], q: float) -> float:
     if not values:
         return float("nan")
@@ -205,6 +248,13 @@ class Stats:
     shown_late_ms: List[float] = field(default_factory=list)
     disp_intervals_ms: List[float] = field(default_factory=list)
     dev_dropped: int = 0
+    # Backward device-clock steps (find_clock_steps): any one voids every latency,
+    # interval and stall above, which all go through the clock fit.
+    clock_steps: List[ClockStep] = field(default_factory=list)
+
+    @property
+    def clock_invalid(self) -> bool:
+        return bool(self.clock_steps) or abs(self.drift_ppm) > MAX_DRIFT_PPM
 
     @property
     def fps_applied(self) -> float:
@@ -320,6 +370,7 @@ def analyze(
         shown_late_ms=late,
         disp_intervals_ms=disp_ivl,
         dev_dropped=dev_dropped,
+        clock_steps=find_clock_steps(run),
     )
 
 
@@ -370,6 +421,18 @@ def run_status(stats: Optional[Stats], policy: Policy = Policy()) -> Tuple[str, 
         return "FAIL", "no frames sent"
     if stats.end and stats.end != "done":
         return "FAIL", f"stream ended early: {stats.end}"
+    if stats.clock_steps:
+        st = max(stats.clock_steps, key=lambda c: c.back_ms)
+        more = f" (+{len(stats.clock_steps) - 1} more)" if len(stats.clock_steps) > 1 else ""
+        return "FAIL", (
+            f"device clock stepped back >= {st.back_ms:.0f} ms {st.where}{more}: "
+            "latencies invalid (millis() discontinuity)"
+        )
+    if abs(stats.drift_ppm) > MAX_DRIFT_PPM:
+        return "FAIL", (
+            f"device clock inconsistent: fitted drift {stats.drift_ppm:.0f} ppm "
+            f"(> {MAX_DRIFT_PPM:.0f}): latencies invalid (millis() discontinuity)"
+        )
     ratio = stats.frames_applied / max(1, stats.frames_sent)
     if ratio < policy.min_applied_ratio:
         return "FAIL", f"applied {ratio:.2%} of frames (< {policy.min_applied_ratio:.0%})"
@@ -386,6 +449,18 @@ def result_line(stats: Optional[Stats], status: Tuple[str, str]) -> str:
     verdict, reason = status
     if stats is None:
         return f"RESULT verdict={verdict} reason={reason.replace(' ', '_')}"
+    if stats.clock_invalid:
+        # Every latency/interval/stall number went through a broken clock fit: print
+        # none of them (no fake latencies on the dashboards), only what is still true.
+        steps = ",".join(f"{c.back_ms:.0f}" for c in stats.clock_steps) or "-"
+        return (
+            f"RESULT verdict={verdict} fps_target={stats.fps_target:g} "
+            f"sent={stats.frames_sent} applied={stats.frames_applied} "
+            f"skipped={stats.frames_skipped} seconds={stats.seconds:.1f} "
+            f"clock_steps={len(stats.clock_steps)} clock_step_back_ms={steps} "
+            f"drift_ppm={stats.drift_ppm:.1f} end={stats.end} "
+            f"reason={reason.replace(' ', '_')}"
+        )
     causes = ",".join(f"{k}:{v}" for k, v in sorted(stats.stall_causes().items())) or "-"
     gaps = sorted((s.gap_ms for s in stats.stalls), reverse=True)
     return (

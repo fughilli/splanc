@@ -19,6 +19,13 @@
 //    it ends (AP deauth/disassoc, or our 4 s FOURWAY watchdog) after >= 2 answered M1s;
 //  - an AP that deauths within kQuickRejectMs of our M2 (no retransmits at all) rejected
 //    it outright.
+// Only DISTINCT M1s count: the authenticator bumps the EAPOL Key Replay Counter on every
+// retransmit (802.11i; hostapd inc_byte_array), while an M1 whose 802.11 ACK was lost is
+// re-sent by the AP's MAC as the very same frame, same replay counter, within a few ms.
+// On a lossy link (rig-4: the AP hears the board at -13 dBm) three such MAC retries of ONE
+// M1 arrived inside ~35 ms and were counted as three refused M2s: the right password was
+// reported rejected ~100 ms before the 4-way completed. A copy of the M1 we just answered
+// is still answered (our M2 may be what got lost), but it is no evidence.
 // A lost M3 looks different: the AP got M2 and retransmits M3, not M1 — so a session that
 // answered ONE M1 and then timed out (every M3 copy lost on a busy channel) is not counted.
 // A rejected session is abandoned at once (the caller re-drives auth) instead of waiting
@@ -67,9 +74,13 @@ class PskRejectWatch {
     reported_ = false;
     reset_session();
   }
-  // We answered a 4-way M1 with an M2 at `now`.
-  __attribute__((noinline)) Action on_m1_answered(uint32_t now) {
+  // We answered a 4-way M1 carrying EAPOL Key Replay Counter `replay` with an M2 at `now`.
+  // A repeat of the replay counter already answered this session is a MAC-level duplicate
+  // of the same M1 (a lost 802.11 ACK), not the AP re-sending it: not counted.
+  __attribute__((noinline)) Action on_m1_answered(uint32_t now, uint64_t replay) {
     if (!armed_) return Action::kNone;
+    if (answered_ > 0 && replay == last_replay_) return Action::kNone;
+    last_replay_ = replay;
     answered_++;
     last_m2_ms_ = now;
     if (answered_ >= kRejectM1Answers) return reject();
@@ -120,6 +131,7 @@ class PskRejectWatch {
   void reset_session() {
     answered_ = 0;
     last_m2_ms_ = 0;
+    last_replay_ = 0;
   }
 
   bool armed_ = false;
@@ -127,6 +139,7 @@ class PskRejectWatch {
   uint32_t rejected_ = 0;
   uint32_t answered_ = 0;
   uint32_t last_m2_ms_ = 0;
+  uint64_t last_replay_ = 0;
   uint32_t start_ms_ = 0;
 };
 

@@ -32,6 +32,12 @@ import type { AddAction } from "../app/shell";
 
 type Sort = "updated" | "name";
 
+interface PlaybackState {
+  playingId: string | null;
+  onDeviceIds: ReadonlySet<string>;
+  deviceName: string;
+}
+
 export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLElement; addAction: AddAction; details: HTMLElement } {
   installEffectsHomeStyles();
   const el = document.createElement("div");
@@ -80,6 +86,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     void c
       .getEffectUniforms()
       .then((r) => {
+        if (appState.client !== c || deviceStore.activeId() !== devId || !c.isConnected) return;
         if (r.effectId && !nowPlaying.get(devId)) nowPlaying.set(devId, r.effectId);
       })
       .catch(() => undefined);
@@ -89,10 +96,22 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   let activeTags: string[] = [];
   let sort: Sort = "updated";
 
-  // FUG-110: effects the app has pushed to the connected device (green badge +
-  // the "On <device>" section). Recomputed each refresh; `row()` reads it.
-  let onDeviceIds = new Set<string>();
-  let deviceName = "";
+  // Playback marks (Playing, the green "on device" badge, FUG-110) update rows
+  // in place: fixture replies arrive often and must not rebuild the list.
+  let playback: PlaybackState = { playingId: null, onDeviceIds: new Set(), deviceName: "device" };
+  const playbackRows = new Set<(state: PlaybackState) => void>();
+
+  function renderPlayback(): void {
+    const client = appState.client;
+    const devId = client?.isConnected ? deviceStore.activeId() : null;
+    playback = {
+      playingId: nowPlaying.get(devId),
+      onDeviceIds: new Set(deviceEffects.list(devId)),
+      deviceName: client?.welcome?.deviceName || deviceStore.active()?.label || "device",
+    };
+    renderCard();
+    for (const update of playbackRows) update(playback);
+  }
 
   // Lazily renders each effect's 64×64 preview clip into its thumbnail when the
   // row scrolls into view, one render at a time (FUG-80).
@@ -128,10 +147,6 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
   let refreshVersion = 0;
   async function refresh(): Promise<void> {
     const version = ++refreshVersion;
-    // Which effects live on the connected device (drives the badge + section).
-    const devId = appState.client?.isConnected ? deviceStore.activeId() : null;
-    onDeviceIds = new Set(devId ? deviceEffects.list(devId) : []);
-    deviceName = appState.client?.welcome?.deviceName || deviceStore.active()?.label || "";
 
     const all = await effectStore.list();
     if (version !== refreshVersion) return;
@@ -160,6 +175,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     const focusTarget = listEl.contains(document.activeElement) ? sheetFocusTarget() : undefined;
     // Rebuilding the list: drop the old tiles' observers/URLs before re-observing.
     tiles.reset();
+    playbackRows.clear();
     listEl.replaceChildren();
 
     if (rows.length === 0 && all.length === 0) {
@@ -194,8 +210,6 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
 
   function row(e: StoredEffect): HTMLElement {
     const builtin = isBuiltinEffect(e.id);
-    const devId = appState.client?.isConnected ? deviceStore.activeId() : null;
-    const isPlaying = devId !== null && nowPlaying.get(devId) === e.id;
 
     const thumb = document.createElement("span");
     thumb.className = "map-thumb";
@@ -211,15 +225,6 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
     name.className = "map-name";
     name.textContent = e.name;
     info.appendChild(name);
-    // Green "on device" badge (FUG-110) when this effect has been pushed to the
-    // connected device.
-    if (onDeviceIds.has(e.id) && !isPlaying) {
-      const badge = document.createElement("span");
-      badge.className = "fx-device-badge";
-      badge.title = `On ${deviceName || "device"}`;
-      badge.setAttribute("aria-label", `On ${deviceName || "device"}`);
-      name.append(badge);
-    }
     // Built-ins: one plain line about the look (their seed date means nothing).
     const blurb = starterBlurb(e.id);
     if (blurb) {
@@ -233,14 +238,14 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       meta.textContent = shortDate(e.updatedAt);
       info.appendChild(meta);
     }
-    if (isPlaying) {
-      const p = document.createElement("span");
-      p.className = "fxhome-playing";
-      p.textContent = "Playing";
-      info.append(p);
-    }
+    const playing = document.createElement("span");
+    playing.className = "fxhome-playing";
+    playing.textContent = "Playing";
+    const badge = document.createElement("span");
+    badge.className = "fx-device-badge";
+    let tags: HTMLElement | null = null;
     if (e.tags.length > 0 && !builtin) {
-      const tags = document.createElement("span");
+      tags = document.createElement("span");
       tags.className = "map-rowtags";
       tags.textContent = e.tags.map((t) => `#${t}`).join(" ");
       info.append(tags);
@@ -248,7 +253,24 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
 
     const r = libraryCard("map-row", e.id, () => openEffectTune(router, e, refresh), thumb, info);
     if (builtin) r.classList.add("fxhome-row--builtin");
-    if (isPlaying) r.classList.add("fxhome-row--playing");
+    const updatePlayback = (state: PlaybackState): void => {
+      const isPlaying = state.playingId === e.id;
+      r.classList.toggle("fxhome-row--playing", isPlaying);
+      if (isPlaying && !playing.parentNode) info.insertBefore(playing, tags);
+      if (!isPlaying) playing.remove();
+      if (state.onDeviceIds.has(e.id) && !isPlaying) {
+        const label = "On " + state.deviceName;
+        if (badge.title !== label) {
+          badge.title = label;
+          badge.setAttribute("aria-label", label);
+        }
+        if (!badge.parentNode) name.append(badge);
+      } else {
+        badge.remove();
+      }
+    };
+    playbackRows.add(updatePlayback);
+    updatePlayback(playback);
     return r;
   }
 
@@ -265,11 +287,12 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       unsubs.push(
         appState.subscribe(() => {
           hydratePlaying();
-          void refresh();
+          renderPlayback();
         }),
       );
-      unsubs.push(deviceEffects.subscribe(() => void refresh()));
-      unsubs.push(nowPlaying.subscribe(() => void refresh()));
+      unsubs.push(deviceEffects.subscribe(renderPlayback));
+      unsubs.push(nowPlaying.subscribe(renderPlayback));
+      renderPlayback();
       hydratePlaying();
       void refresh();
     },
@@ -278,6 +301,7 @@ export function EffectsBrowserScreen(router: Router): Screen & { search: HTMLEle
       tiles.dispose();
       for (const u of unsubs) u();
       unsubs.length = 0;
+      playbackRows.clear();
     },
   };
 }

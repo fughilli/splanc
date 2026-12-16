@@ -36,7 +36,7 @@ import { ConnectActions, FoundList, openFlashEntry } from "./connectPicker";
 import type { Screen } from "../app/router";
 import { setTabMenuItems } from "../app/tabMenu";
 import { appendGrouped, openFolderPicker } from "./folders";
-import { deviceImuReady } from "../../store/deviceMap";
+import { deviceImuAvailability, deviceSupportsImuCalibration, knownImuAvailability } from "../../store/deviceMap";
 import { inLoader } from "../../net/otaUpdate";
 import { WifiPolicySection } from "./wifiPolicySection";
 import { KioskSection } from "./kioskSection";
@@ -174,6 +174,7 @@ function mountDeviceList(list: HTMLElement, close?: () => void): DeviceListHandl
   };
   const unsubMesh = meshStore.subscribe(loadMeshes);
   loadMeshes();
+  if (appState.client?.isConnected) void deviceImuAvailability(appState.client);
   refresh();
   return {
     search: (value) => {
@@ -870,21 +871,47 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       SheetRow({ label: "Color correction", icon: "gamma", onClick: () => navigate("#/settings/color-correction") }),
       SheetRow({ label: "Hardware", icon: "chip", onClick: () => navigate("#/settings/hardware") }),
     );
-    void (async () => {
-      if (!(await deviceImuReady(client))) return;
-      const { calibrateFromDevice, deviceMaps } = await import("./deviceMapCard");
-      const st = await deviceMaps.probe(client);
-      if (closed || shownClient !== client || (st.kind !== "saved" && st.kind !== "unsaved")) return;
+    if (deviceSupportsImuCalibration(w)) {
+      const session = w?.sessionId;
+      const isCurrent = (): boolean => !closed && shownClient === client &&
+        client.isConnected && client.welcome?.sessionId === session;
       const calibrate = SheetRow({
         label: "Calibrate IMU",
         icon: "camera",
         onClick: () => {
+          if (!isCurrent()) return;
           calibrate.disabled = true;
-          void calibrateFromDevice((route) => navigate(`#${route}`)).finally(() => { calibrate.disabled = false; });
+          const label = calibrate.querySelector("span");
+          if (label) label.textContent = "Copying…";
+          void import("./deviceMapCard")
+            .then(({ calibrateFromDevice }) => {
+              if (isCurrent()) return calibrateFromDevice((route) => {
+                if (isCurrent()) navigate(`#${route}`);
+              });
+            })
+            .finally(() => {
+              if (label) label.textContent = "Calibrate IMU";
+              calibrate.disabled = !isCurrent();
+            });
         },
       });
-      settings.append(calibrate);
-    })().catch(() => undefined);
+      calibrate.classList.add("k-fade-disabled");
+      calibrate.disabled = true;
+      const place = (): void => {
+        if (!calibrate.parentNode) settings.append(calibrate);
+      };
+      const known = knownImuAvailability(client);
+      if (known && known !== "none") place();
+      void (async () => {
+        const imu = await deviceImuAvailability(client);
+        if (!isCurrent() || imu === "none") return;
+        place();
+        if (imu !== "ready") return;
+        const { deviceMaps } = await import("./deviceMapCard");
+        const state = await deviceMaps.probe(client);
+        if (isCurrent()) calibrate.disabled = state.kind !== "saved" && state.kind !== "unsaved";
+      })().catch(() => undefined);
+    }
 
     if (deviceHasPower(w)) {
       live.append(PowerSection(client, {

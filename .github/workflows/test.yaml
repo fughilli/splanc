@@ -449,10 +449,13 @@ jobs:
           if-no-files-found: error
 
   # Per-PR staging preview: publish _site under pr-preview/pr-N/ on gh-pages and
-  # drop a sticky comment on the PR with the link. Same-repo PRs only (fork PRs
-  # get a read-only token and can't push gh-pages — the step just no-ops).
+  # drop a sticky comment on the PR with the link. Same-repo PRs only: a fork PR
+  # gets a read-only token, so its gh-pages push fails with a 403 (it does not
+  # no-op), and that red check blocked fork PRs in the merge queue. Skip it there.
   deploy-preview:
-    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    if: >-
+      github.event_name == 'pull_request' && github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     needs: build-site
     runs-on: ubuntu-latest
     permissions:
@@ -486,7 +489,9 @@ jobs:
   # PR closed/merged: remove its pr-preview/pr-N/ directory and update the
   # comment. Runs without a build — hence a separate, cheap job.
   cleanup-preview:
-    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: write
