@@ -17,6 +17,7 @@ import {
 } from "../../net/debugServer";
 import { isNativePlatform } from "../../net/native";
 import { icon, toast } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 
 type JsQRFn = (
   data: Uint8ClampedArray,
@@ -145,6 +146,7 @@ export function openDebugServerConnect(deps: DebugServerConnectDeps = {}): Debug
 
   const overlay = document.createElement("div");
   overlay.className = "qrscan";
+  overlay.setAttribute("data-keyboard-surface", "");
 
   const video = document.createElement("video");
   video.className = "qrscan-video";
@@ -206,6 +208,7 @@ export function openDebugServerConnect(deps: DebugServerConnectDeps = {}): Debug
   urlInput.className = "dbgconn-input";
   urlInput.type = "url";
   urlInput.autocomplete = "off";
+  urlInput.enterKeyHint = "go";
   urlInput.placeholder = "https://192.168.x.x:8093";
   urlInput.value = debugServerUrl();
   const drawerRow = document.createElement("div");
@@ -253,7 +256,8 @@ export function openDebugServerConnect(deps: DebugServerConnectDeps = {}): Debug
     drawer.classList.toggle("open", open);
     bar.style.display = open ? "none" : "flex";
     if (!connecting) hint.textContent = restingHint();
-    if (open) urlInput.focus();
+    if (open) urlInput.focus({ preventScroll: true });
+    else urlInput.blur();
   };
 
   const showFailure = (r: Extract<DebugServerProbe, { ok: false }>): void => {
@@ -326,7 +330,7 @@ export function openDebugServerConnect(deps: DebugServerConnectDeps = {}): Debug
   urlBack.addEventListener("click", () => openDrawer(false));
   urlGo.addEventListener("click", () => void attempt(urlInput.value));
   urlInput.addEventListener("keydown", (e) => {
-    if ((e as KeyboardEvent).key === "Enter") void attempt(urlInput.value);
+    if (e.key === "Enter" && !isImeComposing(e)) void attempt(urlInput.value);
   });
   retryBtn.addEventListener("click", () => {
     if (failedUrl !== null) void attempt(failedUrl);

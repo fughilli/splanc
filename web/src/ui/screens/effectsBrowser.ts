@@ -30,9 +30,17 @@ import { nowPlaying } from "../../store/nowPlaying";
 import { openEffectTune } from "./effectTune";
 import { openDeviceSheet } from "./deviceSheet";
 import { installEffectsHomeStyles } from "./effectsHome.css";
+import { librarySearch } from "./librarySearch";
+import { openLibraryTextEditor } from "./libraryTextEditor";
 import type { Router, Screen } from "../app/router";
 
 type Sort = "updated" | "name";
+
+interface PlaybackState {
+  playingId: string | null;
+  onDeviceIds: ReadonlySet<string>;
+  deviceName: string;
+}
 
 export function EffectsBrowserScreen(router: Router): Screen {
   installEffectsHomeStyles();
@@ -44,7 +52,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
 
   // -- fixture card: what the app is connected to + the one next step --------
   const card = document.createElement("section");
-  card.className = "fxhome-card";
+  card.className = "fxhome-card library-overview";
   function renderCard(): void {
     const devId = deviceStore.activeId();
     const playingId = appState.client?.isConnected ? nowPlaying.get(devId) : null;
@@ -82,6 +90,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
     void c
       .getEffectUniforms()
       .then((r) => {
+        if (appState.client !== c || deviceStore.activeId() !== devId || !c.isConnected) return;
         if (r.effectId && !nowPlaying.get(devId)) nowPlaying.set(devId, r.effectId);
       })
       .catch(() => undefined);
@@ -91,43 +100,38 @@ export function EffectsBrowserScreen(router: Router): Screen {
   let activeTags: string[] = [];
   let sort: Sort = "updated";
 
-  // FUG-110: effects the app has pushed to the connected device (green badge +
-  // the "On <device>" section). Recomputed each refresh; `row()` reads it.
-  let onDeviceIds = new Set<string>();
-  let deviceName = "";
+  let playback: PlaybackState = { playingId: null, onDeviceIds: new Set(), deviceName: "device" };
+  const playbackRows = new Set<(state: PlaybackState) => void>();
+
+  function renderPlayback(): void {
+    const client = appState.client;
+    const devId = client?.isConnected ? deviceStore.activeId() : null;
+    playback = {
+      playingId: nowPlaying.get(devId),
+      onDeviceIds: new Set(deviceEffects.list(devId)),
+      deviceName: client?.welcome?.deviceName || deviceStore.active()?.label || "device",
+    };
+    renderCard();
+    for (const update of playbackRows) update(playback);
+  }
 
   // Lazily renders each effect's 64×64 preview clip into its thumbnail when the
   // row scrolls into view, one render at a time (FUG-80).
   const tiles = new EffectPreviewTiles();
 
-  // -- search + sort --------------------------------------------------------
-  const searchWrap = document.createElement("div");
-  searchWrap.className = "maps-search";
-  searchWrap.appendChild(icon("search"));
-  const searchInput = document.createElement("input");
-  searchInput.type = "search";
-  searchInput.placeholder = "search name / #tag …";
-  searchInput.addEventListener("input", () => {
-    search = searchInput.value;
-    void refresh();
+  const toolbar = librarySearch<Sort>({
+    label: "Search effects",
+    sorts: [["updated", "Recent"], ["name", "Name"]],
+    onSearch: (query) => {
+      search = query;
+      el.toggleAttribute("data-searching", Boolean(query.trim()));
+      void refresh();
+    },
+    onSort: (value) => {
+      sort = value;
+      void refresh();
+    },
   });
-  searchWrap.appendChild(searchInput);
-  const sortSel = document.createElement("select");
-  sortSel.className = "maps-sort";
-  for (const [v, label] of [
-    ["updated", "Recent"],
-    ["name", "Name"],
-  ] as [Sort, string][]) {
-    const o = document.createElement("option");
-    o.value = v;
-    o.textContent = label;
-    sortSel.appendChild(o);
-  }
-  sortSel.addEventListener("change", () => {
-    sort = sortSel.value as Sort;
-    void refresh();
-  });
-  searchWrap.appendChild(sortSel);
 
   // -- AI key affordance: a compact floating "?" help tip, shown ONLY until a
   // key is configured. Once a key is saved, AI generation just works, so the
@@ -170,9 +174,6 @@ export function EffectsBrowserScreen(router: Router): Screen {
   }
   renderAiHelp();
 
-  // Toolbar row: the search field takes the space; the "?" tip floats at its end.
-  const toolbar = document.createElement("div");
-  toolbar.className = "fxlib-toolbar";
   // Show Mode (cue + crossfade) lives in the app-bar ⋯ menu as a tab-context
   // action. (The "Connect debug server" affordance moved to Settings ▸ Debugging.)
   const tabMenuItems = [
@@ -182,7 +183,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
       onClick: () => router.navigate("/show"),
     },
   ];
-  toolbar.append(searchWrap, aiHelp);
+  toolbar.append(aiHelp);
 
   const tagRow = document.createElement("div");
   tagRow.className = "maps-tags";
@@ -193,7 +194,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
   // -- FAB (body-mounted, exactly like the map browser) ---------------------
   const fab = document.createElement("button");
   fab.type = "button";
-  fab.className = "fab";
+  fab.className = "fab library-fab";
   fab.title = "New effect";
   fab.setAttribute("aria-label", "New effect");
   fab.appendChild(icon("plus"));
@@ -204,15 +205,13 @@ export function EffectsBrowserScreen(router: Router): Screen {
     router.navigate(`/effects/edit/${id}`);
   }
 
-  el.append(card, toolbar, tagRow, listEl);
+  el.append(toolbar, card, tagRow, listEl);
 
+  let refreshVersion = 0;
   async function refresh(): Promise<void> {
-    // Which effects live on the connected device (drives the badge + section).
-    const devId = appState.client?.isConnected ? deviceStore.activeId() : null;
-    onDeviceIds = new Set(devId ? deviceEffects.list(devId) : []);
-    deviceName = appState.client?.welcome?.deviceName || deviceStore.active()?.label || "";
-
+    const version = ++refreshVersion;
     const all = await effectStore.list();
+    if (version !== refreshVersion) return;
     namesById = new Map(all.map((e) => [e.id, e.name]));
     renderCard();
     // Chips only for the user's own tags (plus any filter already on): the
@@ -234,8 +233,10 @@ export function EffectsBrowserScreen(router: Router): Screen {
     }
 
     const rows = await effectStore.list({ search, tags: activeTags, sort });
+    if (version !== refreshVersion) return;
     // Rebuilding the list: drop the old tiles' observers/URLs before re-observing.
     tiles.reset();
+    playbackRows.clear();
     listEl.replaceChildren();
 
     if (rows.length === 0 && all.length === 0) {
@@ -286,10 +287,6 @@ export function EffectsBrowserScreen(router: Router): Screen {
         open();
       }
     });
-    const devId = appState.client?.isConnected ? deviceStore.activeId() : null;
-    const isPlaying = devId !== null && nowPlaying.get(devId) === e.id;
-    if (isPlaying) r.classList.add("fxhome-row--playing");
-
     const thumb = document.createElement("div");
     thumb.className = "map-thumb";
     thumb.appendChild(icon("sparkles"));
@@ -303,15 +300,6 @@ export function EffectsBrowserScreen(router: Router): Screen {
     const name = document.createElement("div");
     name.className = "map-name";
     name.textContent = e.name;
-    // Green "on device" badge (FUG-110) when this effect has been pushed to the
-    // connected device.
-    if (onDeviceIds.has(e.id) && !isPlaying) {
-      const badge = document.createElement("span");
-      badge.className = "fx-device-badge";
-      badge.title = `On ${deviceName || "device"}`;
-      badge.setAttribute("aria-label", `On ${deviceName || "device"}`);
-      name.append(badge);
-    }
     // Built-ins: one plain line about the look (their seed date means nothing).
     const blurb = starterBlurb(e.id);
     if (blurb) {
@@ -325,18 +313,38 @@ export function EffectsBrowserScreen(router: Router): Screen {
       meta.textContent = shortDate(e.updatedAt);
       info.append(name, meta);
     }
-    if (isPlaying) {
-      const p = document.createElement("div");
-      p.className = "fxhome-playing";
-      p.textContent = "Playing";
-      info.append(p);
-    }
+    const playing = document.createElement("div");
+    playing.className = "fxhome-playing";
+    playing.textContent = "Playing";
+    const badge = document.createElement("span");
+    badge.className = "fx-device-badge";
+    let tags: HTMLElement | null = null;
     if (e.tags.length > 0 && !isStarter(e) && !isExample(e)) {
-      const tags = document.createElement("div");
+      tags = document.createElement("div");
       tags.className = "map-rowtags";
       tags.textContent = e.tags.map((t) => `#${t}`).join(" ");
       info.append(tags);
     }
+
+    const updatePlayback = (state: PlaybackState): void => {
+      const isPlaying = state.playingId === e.id;
+      r.classList.toggle("fxhome-row--playing", isPlaying);
+      if (isPlaying && !playing.parentNode) info.insertBefore(playing, tags);
+      if (!isPlaying) playing.remove();
+
+      if (state.onDeviceIds.has(e.id) && !isPlaying) {
+        const label = "On " + state.deviceName;
+        if (badge.title !== label) {
+          badge.title = label;
+          badge.setAttribute("aria-label", label);
+        }
+        if (!badge.parentNode) name.append(badge);
+      } else {
+        badge.remove();
+      }
+    };
+    playbackRows.add(updatePlayback);
+    updatePlayback(playback);
 
     const more = IconButton("more", { title: "More" });
     more.addEventListener("click", (ev) => {
@@ -371,14 +379,16 @@ export function EffectsBrowserScreen(router: Router): Screen {
                 label: "Rename",
                 icon: "edit" as const,
                 onClick: act(() =>
-                  void editText("Rename", e.name, (v) => effectStore.rename(e.id, v).then(refresh)),
+                  openLibraryTextEditor("Rename", "Effect name", e.name, (v) =>
+                    effectStore.rename(e.id, v).then(refresh),
+                  ),
                 ),
               },
               {
                 label: "Tags",
                 icon: "tag" as const,
                 onClick: act(() =>
-                  void editText("Tags (space-separated)", e.tags.join(" "), (v) =>
+                  openLibraryTextEditor("Tags", "Effect tags (space-separated)", e.tags.join(" "), (v) =>
                     effectStore.setTags(e.id, v.split(/\s+/)).then(refresh),
                   ),
                 ),
@@ -432,8 +442,6 @@ export function EffectsBrowserScreen(router: Router): Screen {
     );
   }
 
-  // Repaint the badge + device section when the device connection or the
-  // on-device set changes (e.g. a cue from Show Mode, or a reconnect).
   const unsubs: Array<() => void> = [];
 
   return {
@@ -444,15 +452,18 @@ export function EffectsBrowserScreen(router: Router): Screen {
       unsubs.push(
         appState.subscribe(() => {
           hydratePlaying();
-          void refresh();
+          renderPlayback();
         }),
       );
-      unsubs.push(deviceEffects.subscribe(() => void refresh()));
-      unsubs.push(nowPlaying.subscribe(() => void refresh()));
+      unsubs.push(deviceEffects.subscribe(renderPlayback));
+      unsubs.push(nowPlaying.subscribe(renderPlayback));
+      renderPlayback();
       hydratePlaying();
       void refresh();
     },
     onUnmount: () => {
+      refreshVersion++;
+      playbackRows.clear();
       aiTip?.close();
       fab.remove();
       tiles.dispose();
@@ -461,22 +472,6 @@ export function EffectsBrowserScreen(router: Router): Screen {
       unsubs.length = 0;
     },
   };
-}
-
-function editText(title: string, value: string, save: (v: string) => Promise<void> | void): void {
-  const sheet = Sheet(title);
-  const input = document.createElement("input");
-  input.className = "sheet-input";
-  input.value = value;
-  const btn = Button({
-    label: "Save",
-    block: true,
-    onClick: () => {
-      void Promise.resolve(save(input.value.trim())).then(() => sheet.close());
-    },
-  });
-  sheet.body.append(input, btn);
-  input.focus();
 }
 
 function shortDate(iso: string): string {

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1d1d1d">
+  <title>$title · Splanc Snapshot</title>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <svg class="status-symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="status-error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M12 7.5v5m0 4h.01"/>
+    </symbol>
+    <symbol id="status-caveat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M11 4.5a1.15 1.15 0 0 1 2 0l8.2 14.3a1.15 1.15 0 0 1-1 1.7H3.8a1.15 1.15 0 0 1-1-1.7Z"/>
+      <path d="M12 9v4m0 3.5h.01"/>
+    </symbol>
+  </svg>
+  <a class="skip-link" href="#content">Skip to content</a>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <a class="brand" href="index.html">
+          <img src="data:image/svg+xml;base64,$logo" alt="Splanc" width="30" height="30">
+          <span>Snapshot</span>
+        </a>
+        <button type="button" class="nav-toggle" aria-controls="flow-navigation" aria-expanded="false">Browse flows</button>
+      </div>
+      <nav id="flow-navigation" aria-label="Snapshot flows"><div class="nav-inner">
+        <ul class="nav-groups">
+$nav
+        </ul>
+        <a class="nav-audit" href="audit.md" download="Splanc screen audit.md">Screen audit</a>
+      </div></nav>
+    </aside>
+    <main id="content" tabindex="-1">
+      <h1 class="flow-heading" id="$flow">$title</h1>
+$sections
+    </main>
+  </div>
+  <dialog class="viewer" aria-labelledby="viewer-title">
+    <header class="viewer-header">
+      <h2 id="viewer-title" aria-live="polite"></h2>
+      <div class="viewer-controls">
+        <button type="button" data-previous>Previous</button>
+        <button type="button" data-next>Next</button>
+        <button type="button" data-close autofocus>Close</button>
+      </div>
+    </header>
+    <div class="viewer-body" tabindex="0" role="region" aria-label="Full screenshot">
+      <img class="viewer-image" alt="">
+    </div>
+  </dialog>
+  <script src="site.js" defer></script>
+</body>
+</html>

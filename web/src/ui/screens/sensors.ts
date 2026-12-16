@@ -15,6 +15,7 @@
  */
 
 import { Button, Card, toast } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import { renderMarkdown } from "../markdown";
@@ -180,7 +181,7 @@ export function SensorsScreen(_router: Router, deps: { compile?: DriverCompile }
   chatRow.className = "sn-chat-row";
   chatRow.append(input, sendBtn);
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !isImeComposing(e)) {
       e.preventDefault();
       void send();
     }
