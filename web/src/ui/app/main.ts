@@ -171,6 +171,10 @@ async function main(): Promise<void> {
       shell.setChrome({ title: "Topology", back: true, tabs: true });
       return MapDetailScreen(router, m.params["id"]!, { topologyOpen: true });
     })
+    .add("/map/:id/groups", (m) => {
+      shell.setChrome({ title: "Groups", back: true, tabs: true });
+      return MapDetailScreen(router, m.params["id"]!, { groupsOpen: true });
+    })
     .add("/effects", () => {
       shell.setChrome({ title: "Effects", tabs: true });
       return EffectsBrowserScreen(router);

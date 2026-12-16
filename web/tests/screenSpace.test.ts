@@ -454,11 +454,11 @@ test("opening a Map Detail editor panel keeps the 3D view's size and closing rel
   }
 });
 
-test("Map Detail's Digital twin is a panel tile beside Transform and Topology, and there is no Pull [rr:PR-4]", async () => {
+test("Map Detail's Digital twin is a panel tile beside Transform, Topology and Groups, and there is no Pull [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
     const labels = el.querySelectorAll(".detail-actions .k-actiontile").map((t) => textOf(t));
-    assert.deepEqual(labels.slice(0, 4), ["Transform", "Topology", "Digital twin", "Push"]);
+    assert.deepEqual(labels.slice(0, 5), ["Transform", "Topology", "Groups", "Digital twin", "Push"]);
     assert.ok(!labels.includes("Pull"), "copying the device's map lives on the Maps tab's device card");
     assert.ok(el.querySelector(".detail-actions details") === null, "no collapsible card under the tiles");
 

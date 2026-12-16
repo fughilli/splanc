@@ -8,7 +8,7 @@
 # AP support), packaged from morrownr/rtw89 which backports 8851BU-USB to kernels
 # 6.6+. The rig runs 6.12.87, so the in-tree rtw89 (which only gained 8851BU USB in
 # 6.14+) is too old — hence this out-of-tree build. Because it's a clean kbuild
-# delegation (make -C $KDIR M=$PWD modules), no source patching is needed on 6.12,
+# delegation (make -C $KDIR M=$PWD modules), no kernel-compat patching is needed on 6.12,
 # unlike the old vendor drivers.
 #
 # Built against the rig's kernel via boot.extraModulePackages (a post-boot module,
@@ -28,6 +28,15 @@ stdenv.mkDerivation {
     rev = "e2be1a0e049d2d3a9c2f47a88ba6f1a4f713dfea";
     hash = "sha256-k9UtFCm8TvnJAidHOTsGfg0rkIOy0CvL8OsP6uiulEk=";
   };
+
+  # Make `iw dev ap0 set txpower fixed|limited <mBm>` actually change radiated
+  # power. Upstream rtw89 ignores BSS_CHANGED_TXPOWER (and, being a chanctx
+  # driver, never sees hw->conf.power_level), so iw reported the new value while
+  # the chip kept transmitting at the regulatory/by-rate table power. The patch
+  # records bss_conf->txpower per vif link and folds it into rtw89_query_sar(),
+  # i.e. into the per-rate TX power limit table, which caps every frame —
+  # beacons, management and data. See rtl8851bu-txpower.patch.
+  patches = [ ./rtl8851bu-txpower.patch ];
 
   nativeBuildInputs = kernel.moduleBuildDependencies;
 

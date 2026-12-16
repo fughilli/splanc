@@ -15,7 +15,12 @@ import type { TopologyDebug, TopologyStage } from "../topology/extract";
 import { applySimilarity, fitSimilarity, type Similarity } from "../geom/fit";
 import { countPlacement } from "../geom/inferred";
 import { transformMeshVertex, type MeshOverlay } from "../geom/mesh";
-import { renderSettings } from "../store/appearance";
+import { getAppearance, renderSettings } from "../store/appearance";
+import { boxSelect, lassoSelect, pickNearest, type Pt2, type ScreenPt } from "./screens/groupSelectModel";
+
+/** LED-groups selection tool (docs/design/led-groups.md §7). */
+export type SelectionTool = "off" | "tap" | "lasso" | "box";
+export type SelectionOp = "add" | "remove" | "toggle";
 
 /** Which diagnostic overlays to draw over the topology (all off by default —
  * MapView pays no cost until a layer is switched on from the Debug section). */
@@ -79,6 +84,8 @@ export class MapView {
   /** CSS px at the right of the bottom stats line that a host's overlaid controls cover
    * (the effects editor's preview buttons): the line is cut short with "…" before it. */
   statsRightInset: () => number = () => 0;
+  /** CSS px at the right of the top hint line kept clear (overlaid buttons). */
+  hintRightInset: () => number = () => 0;
   /** Tight, pose-aware framing: scale to the LEDs' projected extent in the
    * current orbit pose (rather than the conservative 3D bounding sphere) so the
    * fixture fills the frame. Used for thumbnails; see useThumbnailFraming(). */
@@ -119,9 +126,24 @@ export class MapView {
   /** Called with the map.leds index of a TAPPED LED (a click without a drag,
    * within ~14 px). Null = picking off (the default). */
   onLedPick: ((index: number) => void) | null = null;
-  // Last drawn screen positions (CSS px) for picking.
-  private lastPts: { idx: number; sx: number; sy: number }[] = [];
+  // Last drawn screen positions (CSS px) for picking; depth = distance along
+  // the view axis (larger = farther), LED id = map.leds[idx].id.
+  private lastPts: { idx: number; id: number; sx: number; sy: number; depth: number }[] = [];
   private downAt: { x: number; y: number } | null = null;
+
+  // LED groups (led-groups §7): per-LED group colours (map.leds index; null =
+  // dim grey), the selection rings (by LED id), the inherited rings (members
+  // from child groups, not editable here) and the active selection tool.
+  private groupColors: (string | null)[] | null = null;
+  private selectedIds: ReadonlySet<number> | null = null;
+  private lockedIds: ReadonlySet<number> | null = null;
+  private tool: SelectionTool = "off";
+  private onSelect: ((ids: number[], op: SelectionOp) => void) | null = null;
+  /** Lasso / box keep only the LEDs on the camera's side of the centroid. */
+  selectionNearestSide = true;
+  // The lasso polygon / box corners being drawn (canvas CSS px), and whether the
+  // gesture removes (Alt / Option held).
+  private drag: { pts: Pt2[]; remove: boolean } | null = null;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -187,6 +209,42 @@ export class MapView {
   /** Highlight one LED (map.leds index) as selected; null clears. */
   setSelectedLed(index: number | null): void {
     this.selectedLed = index;
+  }
+
+  /** Colour LEDs by group (one CSS colour per map.leds index; null = dim grey).
+   * Null switches back to the confidence shading. Effect colours win. */
+  setGroupColors(colors: (string | null)[] | null): void {
+    this.groupColors = colors;
+  }
+
+  /** Ring the selected LEDs (by LED id); null clears. */
+  setSelectedLeds(ids: ReadonlySet<number> | null): void {
+    this.selectedIds = ids;
+  }
+
+  /** Dashed rings on LEDs that are selected but not editable here (a group's
+   * members inherited from its children); null clears. */
+  setLockedLeds(ids: ReadonlySet<number> | null): void {
+    this.lockedIds = ids;
+  }
+
+  /**
+   * Select LEDs with one finger / the left mouse button instead of orbiting
+   * ("off" restores the normal camera). While a tool is on, two fingers (or the
+   * right / middle mouse button) orbit, and pinch / wheel zoom. `tap` reports
+   * the nearest LED (~14 px) as "toggle"; `lasso` / `box` report the LEDs inside
+   * as "add" ("remove" with Alt held).
+   */
+  setSelectionTool(tool: SelectionTool, onSelect: (ids: number[], op: SelectionOp) => void): void {
+    this.tool = tool;
+    this.onSelect = tool === "off" ? null : onSelect;
+    this.drag = null;
+    if (tool !== "off") this.autoOrbit = false;
+  }
+
+  /** The last drawn LED positions (CSS px, by LED id). */
+  screenPositions(): ScreenPt[] {
+    return this.lastPts.map((p) => ({ id: p.id, x: p.sx, y: p.sy, depth: p.depth }));
   }
 
   /** Set (or clear) the topology-diagnostics overlay + which layers to draw.
@@ -314,6 +372,17 @@ export class MapView {
         this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         this.downAt = this.pointers.size === 1 ? { x: e.clientX, y: e.clientY } : null;
         this.autoOrbit = false;
+        // Selection gesture: one finger / left button draws; a second finger
+        // cancels it (the user is orbiting instead).
+        if (this.tool === "lasso" || this.tool === "box") {
+          const primary = this.pointers.size === 1 && (e.pointerType !== "mouse" || e.button === 0);
+          if (primary) {
+            const r = c.getBoundingClientRect();
+            this.drag = { pts: [{ x: e.clientX - r.left, y: e.clientY - r.top }], remove: e.altKey };
+          } else {
+            this.drag = null;
+          }
+        }
         this.lastInput = performance.now();
         e.preventDefault();
       },
@@ -330,7 +399,33 @@ export class MapView {
         // also CSS px — map 1:1 for panning.
         const s = 1;
 
-        if (this.pointers.size === 1) {
+        const selecting = this.tool !== "off";
+        if (selecting && this.pointers.size === 1 && this.drag) {
+          const r = c.getBoundingClientRect();
+          const p = { x: cur.x - r.left, y: cur.y - r.top };
+          if (this.tool === "box") this.drag.pts = [this.drag.pts[0]!, p];
+          else {
+            const last = this.drag.pts[this.drag.pts.length - 1]!;
+            if (Math.hypot(p.x - last.x, p.y - last.y) >= 3) this.drag.pts.push(p);
+          }
+        } else if (selecting && this.pointers.size === 1) {
+          // Tap tool (or a non-primary mouse button): right / middle drag orbits.
+          if (e.pointerType === "mouse" && (e.buttons & 6) !== 0) {
+            this.yaw += (cur.x - prev.x) * 0.008;
+            this.pitch = clamp(this.pitch + (cur.y - prev.y) * 0.008, -1.55, 1.55);
+          }
+        } else if (selecting && this.pointers.size === 2) {
+          // Two fingers orbit (centroid delta) and pinch-zoom while selecting.
+          const [a, b] = [...this.pointers.entries()].map(([id, p]) => ({
+            prev: p,
+            cur: id === e.pointerId ? cur : p,
+          }));
+          this.yaw += ((a!.cur.x + b!.cur.x - a!.prev.x - b!.prev.x) / 2) * 0.008;
+          this.pitch = clamp(this.pitch + ((a!.cur.y + b!.cur.y - a!.prev.y - b!.prev.y) / 2) * 0.008, -1.55, 1.55);
+          const dPrev = Math.hypot(a!.prev.x - b!.prev.x, a!.prev.y - b!.prev.y);
+          const dCur = Math.hypot(a!.cur.x - b!.cur.x, a!.cur.y - b!.cur.y);
+          if (dPrev > 1e-3) this.zoom = clamp(this.zoom * (dCur / dPrev), 0.05, 40);
+        } else if (this.pointers.size === 1) {
           const dx = cur.x - prev.x;
           const dy = cur.y - prev.y;
           const mousePan = e.pointerType === "mouse" && ((e.buttons & 6) !== 0 || e.shiftKey);
@@ -361,13 +456,20 @@ export class MapView {
       opts,
     );
 
-    const drop = (e: PointerEvent) => this.pointers.delete(e.pointerId);
+    const drop = (e: PointerEvent) => {
+      this.pointers.delete(e.pointerId);
+      if (e.type === "pointercancel") this.drag = null;
+    };
     // A tap (no drag) picks the nearest drawn LED for onLedPick.
     c.addEventListener(
       "pointerup",
       (e) => {
         const d = this.downAt;
         this.downAt = null;
+        if (this.tool !== "off") {
+          this.finishSelection(e, d);
+          return;
+        }
         if (!this.onLedPick || !d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
         const r = c.getBoundingClientRect();
         const x = e.clientX - r.left;
@@ -400,6 +502,36 @@ export class MapView {
     );
     // Right-drag pans; keep the context menu off the viewport.
     c.addEventListener("contextmenu", (e) => e.preventDefault(), opts);
+  }
+
+  /** End a selection gesture: a tap picks, a lasso / box selects what's inside. */
+  private finishSelection(e: PointerEvent, down: { x: number; y: number } | null): void {
+    const cb = this.onSelect;
+    const drag = this.drag;
+    this.drag = null;
+    if (!cb) return;
+    const r = this.canvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const tapped = down !== null && Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 5;
+    const pts = this.screenPositions();
+    if (tapped) {
+      // A tap with any tool toggles the LED under the finger.
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      const id = pickNearest(pts, x, y);
+      if (id !== null) cb([id], "toggle");
+      return;
+    }
+    // (This pointer is still listed: the drop listener runs after this one.)
+    if (!drag || this.pointers.size > 1) return;
+    const opts = { nearestSide: this.selectionNearestSide };
+    const ids =
+      this.tool === "box" && drag.pts.length >= 2
+        ? boxSelect(pts, drag.pts[0]!, drag.pts[1]!, opts)
+        : this.tool === "lasso"
+          ? lassoSelect(pts, [...drag.pts, { x, y }], opts)
+          : [];
+    cb(ids, drag.remove ? "remove" : "add");
   }
 
   // -- rendering ----------------------------------------------------------
@@ -583,7 +715,7 @@ export class MapView {
 
     const pts = leds.map((l, i) => ({ ...proj(l.xyz), led: l, idx: i }));
     pts.sort((a, b) => a.depth - b.depth);
-    this.lastPts = pts.map((p) => ({ idx: p.idx, sx: p.sx, sy: p.sy }));
+    this.lastPts = pts.map((p) => ({ idx: p.idx, id: p.led.id, sx: p.sx, sy: p.sy, depth: -p.depth }));
 
     // -- ground truth: aligned points, delta vectors, magnitudes -----------
     this.ensureFit();
@@ -688,6 +820,22 @@ export class MapView {
         ctx.fillStyle = r + g + b < 12 ? "rgb(60 60 68)" : `rgb(${r} ${g} ${b})`;
         ctx.fill();
       }
+    } else if (this.groupColors !== null) {
+      // Group colours (led-groups §7): each LED in its group's colour, LEDs in
+      // no group (or outside the focused one) dim grey. Light theme outlines the
+      // dots so pale group colours stay visible on a light viewport.
+      const gc = this.groupColors;
+      const outline = getAppearance().mode === "light";
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgb(0 0 0 / 0.45)";
+      for (const p of pts) {
+        const col = gc[p.idx] ?? null;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, (col ? 3.6 : 2.4) * ledScale, 0, Math.PI * 2);
+        ctx.fillStyle = col ?? "rgb(110 110 120 / 0.45)";
+        ctx.fill();
+        if (outline && col) ctx.stroke();
+      }
     } else {
       for (const p of pts) {
         const c = p.led.confidence;
@@ -713,6 +861,46 @@ export class MapView {
         ctx.lineWidth = sel ? 2.5 : 1.75;
         ctx.stroke();
       }
+    }
+
+    // LED-group selection: a bright ring per selected LED, a dashed one per
+    // inherited (non-editable) member, then the lasso / box being drawn.
+    if (this.selectedIds !== null || this.lockedIds !== null) {
+      const ring = getAppearance().mode === "light" ? "#1a1a1f" : "#ffffff";
+      for (const p of pts) {
+        const id = p.led.id;
+        const sel = this.selectedIds?.has(id) ?? false;
+        const locked = !sel && (this.lockedIds?.has(id) ?? false);
+        if (!sel && !locked) continue;
+        ctx.beginPath();
+        ctx.arc(p.sx, p.sy, 6 * ledScale, 0, Math.PI * 2);
+        ctx.strokeStyle = sel ? ring : "rgb(160 160 170 / 0.8)";
+        ctx.lineWidth = sel ? 2 : 1.25;
+        ctx.setLineDash(locked ? [2, 2] : []);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+    if (this.drag !== null && this.drag.pts.length >= 2) {
+      const d = this.drag.pts;
+      ctx.save();
+      ctx.beginPath();
+      if (this.tool === "box") {
+        const a = d[0]!;
+        const b = d[1]!;
+        ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      } else {
+        ctx.moveTo(d[0]!.x, d[0]!.y);
+        for (const q of d) ctx.lineTo(q.x, q.y);
+        ctx.closePath();
+      }
+      ctx.fillStyle = this.drag.remove ? "rgb(242 85 90 / 0.12)" : "rgb(91 124 250 / 0.14)";
+      ctx.fill();
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = this.drag.remove ? "rgb(242 85 90 / 0.95)" : "rgb(120 150 255 / 0.95)";
+      ctx.stroke();
+      ctx.restore();
     }
 
     // -- pipeline-stage inspector: draw the selected stage's graph (edges +
@@ -776,7 +964,8 @@ export class MapView {
     }
 
     // -- topology overlay: the extracted skeleton polylines over the LEDs -----
-    if (this.stage === null && this.topology !== null) {
+    // Off while LEDs show their group colours: the skeleton would hide them.
+    if (this.stage === null && this.topology !== null && this.groupColors === null) {
       ctx.lineWidth = 2;
       ctx.strokeStyle = "rgb(80 220 255 / 0.9)";
       for (const seg of this.topology.segments) {
@@ -897,7 +1086,7 @@ export class MapView {
       }
     }
 
-    if (this.showStats) {
+    if (this.showStats && this.tool === "off") {
       ctx.fillStyle = "#aaa";
       ctx.font = "12px system-ui";
       // stats is optional on OutputMap — the reprojection solve summary is only
@@ -918,8 +1107,12 @@ export class MapView {
         12,
         h - 12,
       );
-      ctx.fillStyle = "#666";
-      ctx.fillText("drag orbit · 2-finger pan · pinch/scroll zoom", 12, 18);
+      // A selection tool's hint lives in the selection toolbar (the top of the
+      // view holds its Cancel / title bar).
+      if (this.tool === "off") {
+        ctx.fillStyle = "#666";
+        ctx.fillText(fitText(ctx, "drag orbit · 2-finger pan · pinch/scroll zoom", w - 24 - this.hintRightInset()), 12, 18);
+      }
     }
   }
 }

@@ -80,6 +80,24 @@ fn main() -> std::io::Result<()> {
         Config::new().max_bytes(if firmware { 1 } else { 512 }),
     );
 
+    // LED groups (docs/design/led-groups.md). The firmware reads submit_groups and
+    // submit_module in place (the ffi hand-walks the frame: //firmware/store groups.rs)
+    // and streams MappingBundle.groups zero-copy out of flash (get_stored_map), so its
+    // profile drops / stubs them from the by-value envelopes. The host profile holds a
+    // real document: 128 groups (the v1 limit) of up to 64 range words each (tests
+    // with more fragmented groups encode by hand), and a module up to the C6's 4 KiB.
+    if firmware {
+        g.configure(".ledmapper.v1.SubmitGroups.groups", Config::new().skip(true));
+        g.configure(".ledmapper.v1.MappingBundle.groups", Config::new().skip(true));
+    } else {
+        g.configure(".ledmapper.v1.LedGroups.groups", Config::new().max_len(128));
+        g.configure(".ledmapper.v1.LedGroup.ranges", Config::new().max_len(64));
+    }
+    g.configure(
+        ".ledmapper.v1.SubmitModule.fxm",
+        Config::new().max_bytes(if firmware { 1 } else { 4096 }),
+    );
+
     // Batched telemetry (Pi-profile arms; players silently drop them).
     g.configure(
         ".ledmapper.v1.Detections.batch",

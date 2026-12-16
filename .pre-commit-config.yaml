@@ -18,6 +18,7 @@ exclude: |
     firmware/pattern/testdata/golden_.*\.json|
     patches/.*\.patch|
     pi/provisioning/nix/brcmfmac-actframe/.*\.patch|
+    pi/hitl/nix/.*\.patch|
     pnpm-lock\.yaml|
     requirements\.lock
   )$

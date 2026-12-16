@@ -108,6 +108,34 @@ class LoggerTests(unittest.TestCase):
             self.assertRegex(ln, r"^\d\d:\d\d:\d\d\.\d{3}Z ")
 
 
+class AdapterSerialTests(unittest.TestCase):
+    """A Mac bench unit names its C6 only by USB serial (HITL_ADAPTER_SERIAL)."""
+
+    def _ns(self):
+        ns: dict = {}
+        exec(compile(sc.REMOTE_LOGGER, "logger.py", "exec"), ns)
+        return ns
+
+    def test_port_by_adapter_serial(self) -> None:
+        ns = self._ns()
+        ports = [
+            mock.Mock(device="/dev/cu.usbmodem31101", serial_number="98:88:E0:71:3C:DC"),
+            mock.Mock(device="/dev/cu.usbmodem31401", serial_number="98:88:E0:71:1B:88"),
+        ]
+        self.assertEqual(
+            ns["port_by_adapter_serial"]("98:88:e0:71:1b:88", ports), "/dev/cu.usbmodem31401"
+        )
+        self.assertEqual(ns["port_by_adapter_serial"]("00:00", ports), "")
+        self.assertEqual(ns["port_by_adapter_serial"]("", ports), "")
+
+    def test_ports_prefers_explicit_paths(self) -> None:
+        ns = self._ns()
+        with mock.patch.dict(
+            os.environ, {"HITL_ESP_PORT": "/dev/cu.x", "HITL_ADAPTER_SERIAL": "AA"}, clear=True
+        ):
+            self.assertEqual(ns["ports"](), [(0, "/dev/cu.x")])
+
+
 class HelperTests(unittest.TestCase):
     def test_log_filename(self) -> None:
         self.assertEqual(
@@ -133,6 +161,7 @@ class ReservationWiringTests(unittest.TestCase):
     def _res(self) -> hitl_client.Reservation:
         r = hitl_client.Reservation(server="http://rig:8087")
         r.user, r.host, r.port, r._keyfile = "u", "rig", 22, "/dev/null"
+        r.id = "abc123"
         r._serial_on = True
         return r
 
@@ -147,6 +176,14 @@ class ReservationWiringTests(unittest.TestCase):
             self.assertIn("logger.py stop", self._sent(run))
             r.ssh("cat /tmp/x", capture=True)
             self.assertNotIn("logger.py", self._sent(run))
+
+    def test_logger_dir_is_per_reservation(self) -> None:
+        # A Mac rig runs every reservation as one user on one /tmp: a shared logger
+        # dir would let one reservation's release stop another's capture.
+        r = self._res()
+        with mock.patch.object(hitl_client.subprocess, "run") as run:
+            r.ssh("hitl-flash /tmp/b.tar", capture=True)
+        self.assertIn("/tmp/hitl-serial-abc123/logger.py stop", self._sent(run))
 
     def test_ssh_serialized_wraps_inside_the_base64(self) -> None:
         r = self._res()

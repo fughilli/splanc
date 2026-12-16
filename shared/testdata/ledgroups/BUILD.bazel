@@ -1,0 +1,12 @@
+"""LED-groups conformance cases (docs/design/led-groups.md §10.1), shared by the TS
+(web/tests/ledGroups.test.ts), device (firmware/store/tests/groups.rs) and Rust
+reference (fx_compiler) tests. Regenerate with `python3 gen.py`."""
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(glob(["*.json"]))
+
+filegroup(
+    name = "ledgroups",
+    srcs = glob(["*.json"]),
+)

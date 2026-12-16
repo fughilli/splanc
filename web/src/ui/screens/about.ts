@@ -68,6 +68,11 @@ const DEP_GROUPS: { title: string; note: string; deps: Dependency[] }[] = [
     ],
   },
   {
+    title: "Icons",
+    note: "Tabler outline SVGs used across the interface.",
+    deps: [{ name: "Tabler Icons 3.55.0", license: "MIT", url: assetUrl("licenses/tabler-icons.txt") }],
+  },
+  {
     title: "Fonts",
     note: "Self-hosted typefaces, latin-subset.",
     deps: [

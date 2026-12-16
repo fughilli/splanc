@@ -50,13 +50,26 @@ py_binary(
 )
 
 # The tests import app.py and flashlight.py as modules next to them.
-# test_calib_synth runs the calibration solver ~3 minutes; test_buttons and
-# test_app_synthetic run the app in real time, several minutes on a loaded CI runner.
+# test_calib_synth runs the calibration solver end to end four times (~1 minute
+# together), so its seed sweep is a target of its own (test_calib_synth_seeds below);
+# test_buttons and test_app_synthetic run the app in real time, and the fits in both.
 LARGE_TESTS = [
     "tests/test_app_synthetic.py",
     "tests/test_buttons.py",
     "tests/test_calib_synth.py",
 ]
+
+TEST_ARGS = {"tests/test_calib_synth.py": ["--skip=SeedSweep"]}
+
+# One BLAS thread per test. The fits' small least-squares solves gain nothing from more,
+# and with Bazel running tests in parallel on a 3-core macOS runner the extra BLAS
+# threads only fight the other tests for the cores (OpenBLAS threads spin while waiting).
+BLAS_ONE_THREAD = {
+    "MKL_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "1",
+    "OPENBLAS_NUM_THREADS": "1",
+    "VECLIB_MAXIMUM_THREADS": "1",
+}
 
 [
     py_test(
@@ -67,11 +80,23 @@ LARGE_TESTS = [
             "flashlight.py",
             f,
         ],
+        args = TEST_ARGS.get(f, []),
+        env = BLAS_ONE_THREAD,
         main = f,
         deps = [":lib"],
     )
     for f in glob(["tests/test_*.py"])
 ]
+
+py_test(
+    name = "test_calib_synth_seeds",
+    size = "large",
+    srcs = ["tests/test_calib_synth.py"],
+    args = ["--only=SeedSweep"],
+    env = BLAS_ONE_THREAD,
+    main = "tests/test_calib_synth.py",
+    deps = [":lib"],
+)
 
 # effects/flashlight_pose.glsl on the real effect VM (the compiler and simulator wasm
 # from //agent:wasm): the stylus validity gate, frame by frame.

@@ -662,13 +662,30 @@ function ensureToastHost(): HTMLElement {
   return toastHost;
 }
 
-export function toast(message: string, opts: { error?: boolean; ms?: number } = {}): void {
+export function toast(
+  message: string,
+  opts: { error?: boolean; ms?: number; action?: { label: string; onClick: () => void } } = {},
+): void {
   logToast(message, opts.error === true); // diagnostics app log (never throws)
   const host = ensureToastHost();
   const t = document.createElement("div");
   t.className = "k-toast";
   if (opts.error) t.classList.add("k-toast--err");
   t.textContent = message;
+  if (opts.action) {
+    // One trailing action ("Details"), spaced off the text; the toast stays tappable.
+    const act = opts.action;
+    t.classList.add("k-toast--action");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "k-toast-action";
+    b.textContent = act.label;
+    b.addEventListener("click", () => {
+      t.remove();
+      act.onClick();
+    });
+    t.append(b);
+  }
   host.append(t);
   requestAnimationFrame(() => t.classList.add("k-toast--in"));
   setTimeout(() => {

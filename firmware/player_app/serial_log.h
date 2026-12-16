@@ -18,10 +18,24 @@
 #define FIRMWARE_PLAYER_APP_SERIAL_LOG_H_
 
 #include <Arduino.h>
+#include <esp_log.h>
+#include <soc/soc_caps.h>
+
+#include <cstdarg>
+#include <cstdio>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+
+// The console TX watchdog (console_watch.h, D-754): where the console is the C6/C3's own
+// USB-Serial-JTAG (Arduino HWCDC). The P4 (LM_LINK) logs to its UART0.
+#if SOC_USB_SERIAL_JTAG_SUPPORTED && !defined(LM_LINK)
+#define LM_CONSOLE_TX_WATCH 1
+#include <hal/usb_serial_jtag_ll.h>
+
+#include "console_watch.h"
+#endif
 
 #if defined(LM_LINK)
 extern "C" size_t link_log_write(const uint8_t *data, size_t len);  // link_transport.cpp
@@ -80,10 +94,72 @@ class RingLog : public Print {
     // The P4 player: link_transport.cpp owns the console (UART0; the link is on SDIO).
     pend_off_ += link_log_write(pend_ + pend_off_, pend_n_ - pend_off_);
 #else
+    const size_t before = pend_off_;
     pend_off_ += Serial.write(pend_ + pend_off_, pend_n_ - pend_off_);
+#if defined(LM_CONSOLE_TX_WATCH)
+    tx_watch(pend_off_ > before, pend_off_ < pend_n_);
+#endif
 #endif
     if (pend_off_ < pend_n_) vTaskDelay(pdMS_TO_TICKS(2));  // console busy/full: retry
   }
+
+#if defined(LM_CONSOLE_TX_WATCH)
+  // The console TX watchdog (console_watch.h): one look per drain write. `polled`: the
+  // host sent an IN token for the console's endpoint since the last look (the hardware's
+  // IN_TOKEN_REC_IN_EP1 flag, which HWCDC neither enables nor clears). A kick flushes
+  // the IN FIFO (sends what an uncoordinated writer left in it, or a zero-length packet)
+  // and re-arms IN_EMPTY, so the next host pickup brings HWCDC's ISR back. Drain task only.
+  void tx_watch(bool progressed, bool pending) {
+    const bool polled = (usb_serial_jtag_ll_get_intraw_mask() & USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1) != 0;
+    if (polled) usb_serial_jtag_ll_clr_intsts_mask(USB_SERIAL_JTAG_INTR_TOKEN_REC_IN_EP1);
+    switch (watch_.observe((uint32_t)millis(), pending, progressed, polled)) {
+      case lm_console::Act::kKick:
+        if (kick_raw_ == 0) {
+          // What the stuck console looked like at its first kick (for the recovery line).
+          kick_conf_ = USB_SERIAL_JTAG.ep1_conf.val;
+          kick_raw_ = usb_serial_jtag_ll_get_intraw_mask() | 0x80000000u;
+          kick_ena_ = USB_SERIAL_JTAG.int_ena.val;
+        }
+        portENTER_CRITICAL(&kick_mux_);  // HWCDC's ISR read-modify-writes INT_ENA too
+        usb_serial_jtag_ll_txfifo_flush();
+        usb_serial_jtag_ll_ena_intr_mask(USB_SERIAL_JTAG_INTR_SERIAL_IN_EMPTY);
+        portEXIT_CRITICAL(&kick_mux_);
+        break;
+      case lm_console::Act::kRecovered:
+        // Reported by the 5 s status line (console_report_due): a printf here would put
+        // newlib's vfprintf on this task's 1.5 KB stack.
+        rep_conf_ = kick_conf_;
+        rep_raw_ = kick_raw_ & 0x7FFFFFFFu;
+        rep_ena_ = kick_ena_;
+        kick_raw_ = 0;
+        break;
+      case lm_console::Act::kNone:
+        break;
+    }
+  }
+
+ public:
+  // The last cleared stall, for the status line: true once per new recovery.
+  bool console_report_due(uint32_t *stuck_ms, uint32_t *kicks, uint32_t *total, uint32_t *conf, uint32_t *raw,
+                          uint32_t *ena) {
+    const uint32_t n = watch_.recoveries();
+    if (n == reported_) return false;
+    reported_ = n;
+    *stuck_ms = watch_.last_stuck_ms();
+    *kicks = watch_.last_kicks();
+    *total = n;
+    *conf = rep_conf_;
+    *raw = rep_raw_;
+    *ena = rep_ena_;
+    return true;
+  }
+
+ private:
+  lm_console::TxWatch watch_;
+  uint32_t kick_conf_ = 0, kick_raw_ = 0, kick_ena_ = 0;
+  uint32_t rep_conf_ = 0, rep_raw_ = 0, rep_ena_ = 0, reported_ = 0;
+  portMUX_TYPE kick_mux_ = portMUX_INITIALIZER_UNLOCKED;
+#endif
 
  private:
   static constexpr size_t kCap = 8192;  // power of two
@@ -133,12 +209,28 @@ inline bool &log_drain_running() {
   static bool running = false;
   return running;
 }
+// ESP-IDF's own log lines (ESP_LOGE/W from its components and the vendor libraries) into
+// the ring as well (D-754). By default they go to ESP-IDF's console, which on these images
+// also writes them straight into the USB-Serial-JTAG FIFO (the secondary console), behind
+// HWCDC's back: they spliced into the middle of our lines, and a byte it leaves unflushed
+// there silences HWCDC for good (console_watch.h). Lines logged from an ISR or with the
+// scheduler suspended (the ring's mutex can't be taken there) are dropped; ESP-IDF logs
+// those with ESP_EARLY_LOG / ESP_DRAM_LOG, which never come through here.
+inline int idf_log_vprintf(const char *fmt, va_list ap) {
+  if (xPortInIsrContext() || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return 0;
+  char line[128];
+  const int n = vsnprintf(line, sizeof line, fmt, ap);
+  if (n > 0) Log().write(reinterpret_cast<const uint8_t *>(line), (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+  return n;
+}
+
 inline void log_drain_start() {
   static StackType_t stack[1536 / sizeof(StackType_t)];
   static StaticTask_t tcb;
   xTaskCreateStatic(log_drain_task, "logdrain", sizeof stack, nullptr, tskIDLE_PRIORITY + 1,
                     stack, &tcb);
   log_drain_running() = true;
+  esp_log_set_vprintf(idf_log_vprintf);
 }
 
 // The console for code shared with a binary that may not run the drain task (the OTA

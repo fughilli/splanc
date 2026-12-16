@@ -107,20 +107,20 @@ export class Shell {
     );
     // Live VJ through a bridge (all fixtures from one place, via the relay or the LAN).
     this.menu.appendChild(
-      this.menuItem("link", "Live via bridge", () => this.router?.navigate("/bridge")),
+      this.menuItem("bridge", "Live via bridge", () => this.router?.navigate("/bridge")),
     );
     // Performance (FUG-11): the live/predicted frame-budget panel + budget bar,
     // and from there device calibration + the profile manager. Always available
     // so it's discoverable (offline it shows the predicted cost model).
     this.menu.appendChild(
-      this.menuItem("graph", "Performance", () => this.router?.navigate("/perf")),
+      this.menuItem("performance", "Performance", () => this.router?.navigate("/perf")),
     );
     const install = installMenuItem(() => this.closeMenu());
     if (install) this.menu.appendChild(install);
     // Docs: deep-links to the About screen's Documentation tab, which links out
     // to the published developer docs (and, soon, the user guide) — FUG-104.
     this.menu.appendChild(
-      this.menuItem("help", "Docs", () => this.router?.navigate("/about?tab=docs")),
+      this.menuItem("docs", "Docs", () => this.router?.navigate("/about?tab=docs")),
     );
     // About: project description, licensing/copyright, and open-source
     // disclosures (FUG-96). Always available.
@@ -192,12 +192,7 @@ export class Shell {
       btn.dataset["tab"] = tab.id;
       const wrap = document.createElement("span");
       wrap.className = "tab-icon";
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("viewBox", "0 0 24 24");
-      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-      use.setAttribute("href", `#ic-${tab.icon}`);
-      svg.appendChild(use);
-      wrap.appendChild(svg);
+      wrap.append(icon(tab.icon));
       const label = document.createElement("span");
       label.className = "tab-label";
       label.textContent = tab.label;
