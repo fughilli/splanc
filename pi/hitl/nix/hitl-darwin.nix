@@ -296,7 +296,8 @@ let
   # The job no-ops if it's absent/empty, so a Mac without the token still deploys.
   dispatchTokenFile = "${stateDir}/github-dispatch.token";
 
-  # The iOS catalog (two units: ios-phone + ios-sim, each with its own C6).
+  # The iOS catalog (mac-mini: two real-iPhone units, ios-phone + ios-phone-2, each
+  # with its own C6; see the catalog's comment).
   catalog = ../reserve/catalog-mac.json;
 
   # Tailnet name holders reach this Mac by (also the reservation Endpoint host).

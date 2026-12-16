@@ -107,6 +107,7 @@ import re
 import shutil
 import socket
 import subprocess
+import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -771,6 +772,27 @@ def _tasks() -> dict:
     }
 
 
+# One build at a time per checkout. A Mac bench serves several iPhone units
+# (mac-mini: ios-phone + ios-phone-2; hitl-rig-mac-2: ios-16e + ios-15) from ONE
+# build server and ONE workspace, and each unit's run is a chained
+# cap-sync,hitl-driver,device-build,device-install,device-launch. Two runs at once
+# would overwrite each other's web payload, driver query and signed .app (same
+# web/ios/App/App/public and -derivedDataPath build), so a phone could be handed
+# the other run's app. Tasks that touch the workspace take this lock; the run
+# holds it until its first task that doesn't (device-launch etc.), so a second
+# phone's build waits for the first one's install, not for its whole journey.
+_WORKSPACE_LOCK = threading.Lock()
+# Tasks that only talk to a device or list things: no workspace files involved.
+# device-log streams until the client disconnects, so it must never hold the lock.
+_LOCK_FREE_TASKS = frozenset(
+    {"doctor", "device-launch", "device-log", "device-terminate", "list-devices", "list-sims"}
+)
+
+
+def _needs_workspace_lock(name: str) -> bool:
+    return name not in _LOCK_FREE_TASKS
+
+
 # Convenience chains — each expands to a stop-on-failure sequence of tasks above.
 # No pod-install: Capacitor 8 resolves iOS deps via Swift Package Manager, so
 # `cap sync` is the whole story (pod-install stays available for Pods setups).
@@ -1093,15 +1115,29 @@ class Handler(BaseHTTPRequestHandler):
                 f"[ios-build] CAP_SERVER_URL={env_over['CAP_SERVER_URL']} "
                 "(cap sync bakes this as Capacitor server.url)\n\n"
             )
-        for name in seq:
-            if name == "doctor":
-                self._write(doctor_report() + "\n")
-                continue
-            rc = self._run_one(name, tasks[name], params, env_over)
-            if rc != 0:
-                self._write(f"\n[ios-build] task {name!r} failed (exit {rc}); stopping.\n")
-                return
-        self._write("\n[ios-build] all tasks OK.\n")
+        held = False
+        try:
+            for name in seq:
+                if _needs_workspace_lock(name):
+                    if not held:
+                        if not _WORKSPACE_LOCK.acquire(blocking=False):
+                            self._write("[ios-build] another run is using the workspace; waiting\n")
+                            _WORKSPACE_LOCK.acquire()
+                        held = True
+                elif held:
+                    _WORKSPACE_LOCK.release()
+                    held = False
+                if name == "doctor":
+                    self._write(doctor_report() + "\n")
+                    continue
+                rc = self._run_one(name, tasks[name], params, env_over)
+                if rc != 0:
+                    self._write(f"\n[ios-build] task {name!r} failed (exit {rc}); stopping.\n")
+                    return
+            self._write("\n[ios-build] all tasks OK.\n")
+        finally:
+            if held:
+                _WORKSPACE_LOCK.release()
 
     def _run_one(self, name: str, task: dict, params: dict, env_over: dict | None = None) -> int:
         cwd = str(Path(CFG["workspace"]) / task.get("cwd", "."))
