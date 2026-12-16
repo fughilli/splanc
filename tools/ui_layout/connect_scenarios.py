@@ -12,6 +12,10 @@ from __future__ import annotations
 from layout_guard import Scenario
 
 DEVICES = [
+    # The first route's chrome is applied (set on every tab view, phone or wide).
+    # Before that the shell shows its default phone tab bar even at desktop width,
+    # and a click resolved to that tab then waits on it after the rail takes over.
+    ("wait_for", ".shell--desktop-nav", 15000),
     ("click", '.tab[data-tab=device]:visible, .desktop-rail a[href="#/devices"]:visible'),
     ("wait_for", ".screen--devices-lib"),
 ]
