@@ -6,6 +6,7 @@
  */
 
 import { Button, Sheet, icon } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 
 /** Open a sheet to choose a folder for an item (or create a new one / ungroup).
  * `current` is the item's folder (""=ungrouped); `existing` the known folders. */
@@ -40,20 +41,24 @@ export function openFolderPicker(opts: {
 
   const newWrap = document.createElement("div");
   newWrap.className = "folder-new";
+  const field = document.createElement("label");
+  field.className = "k-field";
+  const caption = document.createElement("span");
+  caption.className = "k-field-label";
+  caption.textContent = "New folder name";
   const input = document.createElement("input");
-  input.className = "sheet-input";
-  input.placeholder = "New folder name…";
+  input.enterKeyHint = "done";
+  field.append(caption, input);
   const commit = (): void => {
     const name = input.value.trim();
     if (name) pick(name);
   };
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      commit();
-    }
+    if (e.key !== "Enter" || isImeComposing(e)) return;
+    e.preventDefault();
+    commit();
   });
-  newWrap.append(input, Button({ label: "Create", onClick: commit }));
+  newWrap.append(field, Button({ label: "Create", onClick: commit }));
 
   sheet.body.append(list, newWrap);
 }

@@ -35,6 +35,7 @@
 
 import { firmwareCardFields, type FirmwareCardFields } from "../../buildInfo";
 import { ActionGrid, Button, IconButton, Sheet, icon, toast } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import { ClockSection } from "./clockSection";
 import { deviceHasWallClock } from "../../net/wallClock";
 import { ScheduleSection } from "./scheduleSection";
@@ -654,6 +655,7 @@ function openDeviceDetail(dev: KnownDevice): void {
     };
     input.addEventListener("blur", () => finish(false)); // tap away cancels
     input.addEventListener("keydown", (e) => {
+      if (isImeComposing(e)) return;
       if (e.key === "Enter") {
         e.preventDefault();
         finish(true);
@@ -663,7 +665,7 @@ function openDeviceDetail(dev: KnownDevice): void {
       }
     });
     nameRow.replaceChildren(input, saveBtn);
-    input.focus();
+    input.focus({ preventScroll: true });
     input.select();
   };
 
