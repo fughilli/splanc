@@ -516,29 +516,110 @@ class IosBuildClient:
 
 class IosSimulatorTarget(PhoneTarget):
     """The iOS Simulator (macOS host). Shares the host loopback, so 127.0.0.1 works.
-    The Capacitor app is installed + opened via simctl (through ios_build_server).
-    The Simulator has no BLE, so ble stays virtual unless an ImpossiBLE bridge is
-    wired later."""
+    The Capacitor app is built, installed and launched on a simulator through
+    ios_build_server's sim-* tasks (simctl).
+
+    BLE: the Simulator has no Bluetooth of its own, so by default the app uses the
+    virtual (app-seam) mock. On a station with the ImpossiBLE bridge
+    (pi/hitl/phone/impossible/: a shim injected into the simulated app that forwards
+    CoreBluetooth to the ImpossiBLE-Mac provider on the Mac's own radio), the unit's
+    env carries HITL_IOS_SIM_BLE=impossible and the target runs ble=real: the app
+    provisions the unit's real C6 over CoreBluetooth exactly like a real iPhone,
+    and sim-launch injects the shim (sim_ble=impossible) for that launch only.
+
+    The simulator is the unit's dedicated device, HITL_IOS_SIM_UDID (a UDID or a
+    name simctl accepts); sim-boot boots it if it isn't running."""
 
     name = "ios-sim"
     ble_mode = "virtual"
 
-    def __init__(self, bundle_id: str | None = None) -> None:
+    def __init__(self, sim: str | None = None, bundle_id: str | None = None) -> None:
+        self.sim = sim or os.environ.get("HITL_IOS_SIM_UDID", "") or "booted"
         self.bundle_id = bundle_id or os.environ.get("IOS_BUNDLE_ID", "dev.splanc.app")
+        if os.environ.get("HITL_IOS_SIM_BLE", "") == "impossible":
+            self.ble_mode = "real"
         self._ios = IosBuildClient()
+        self._staged: str | None = None
+        self._web_dir = ""
 
-    def command_plan(self, ports: StationPorts, app_url: str = "") -> list[list[str]]:
+    def _sim_ble(self) -> str:
+        # Inject the bridge only for a real-BLE run; a virtual run never touches
+        # CoreBluetooth, and sim-launch refuses real BLE without a running provider.
+        return "impossible" if self.ble_mode == "real" else ""
+
+    def command_plan(
+        self, ports: StationPorts, app_url: str = "", web_dir: str = ""
+    ) -> list[list[str]]:
         url = app_url or self.app_url(ports)
-        # Same server.url mechanism as the real device: bake the station app URL into
-        # the Capacitor config so the Simulator's WKWebView loads it (with ?driver=)
-        # instead of the bundle, then build+install+launch on the booted sim.
+        web_dir = web_dir or self._web_dir
+        # sim-boot first and sim-launch last: neither touches the workspace, so the
+        # build server's workspace lock covers only cap-sync..sim-install (a phone
+        # unit's build on the same server waits for that much, not for the boot).
+        if web_dir:
+            # Bundled (preferred, like the real iPhone): the app loads from
+            # capacitor://localhost/ (a secure context) and hitl-driver restores the
+            # run's ?driver=… query before the app starts.
+            return [
+                self._ios.run(
+                    "sim-boot,cap-sync,hitl-driver,sim-build,sim-install,sim-launch",
+                    web_dir=web_dir,
+                    driver_query=urllib.parse.urlsplit(url).query,
+                    target=self.sim,
+                    bundle=self.bundle_id,
+                    sim_ble=self._sim_ble(),
+                ),
+            ]
+        # No served app dir: bake the station URL as Capacitor server.url instead.
         return [
-            self._ios.run("cap-sync,ios-run", server_url=url, target="booted"),
+            self._ios.run(
+                "sim-boot,cap-sync,sim-build,sim-install,sim-launch",
+                server_url=url,
+                target=self.sim,
+                bundle=self.bundle_id,
+                sim_ble=self._sim_ble(),
+            ),
         ]
 
+    def close_plan(self) -> list[list[str]]:
+        """Quit the app, so it lets go of the player (one wss session at a time) and,
+        with real BLE, of the bridge (the provider serves one simulator app)."""
+        return [self._ios.run("sim-terminate", target=self.sim, bundle=self.bundle_id)]
+
     async def launch(self, ports: StationPorts) -> None:
+        if self.serve_root and not self._web_dir:
+            self._web_dir, self._staged = stage_web_for_build_server(self.serve_root)
         for argv in self.command_plan(ports):
             subprocess.run(argv, check=True)
+
+    async def close(self) -> None:
+        if self._staged:
+            import shutil
+
+            shutil.rmtree(self._staged, ignore_errors=True)
+            self._staged, self._web_dir = None, ""
+        for argv in self.close_plan():
+            subprocess.run(argv, check=False)
+
+
+def stage_web_for_build_server(root: str) -> tuple[str, str]:
+    """Copy the served app (symlinks resolved) somewhere the build server, which runs
+    as another user, can read: a world-readable temp dir. Returns (app dir, the temp
+    dir to remove afterwards)."""
+    import shutil
+    import tempfile
+
+    # Not the default temp dir: on macOS that is a per-user /var/folders/… path
+    # other users cannot traverse.
+    base = tempfile.mkdtemp(
+        prefix="hitl-ios-web-", dir=os.environ.get("HITL_IOS_STAGE_DIR", "/tmp")
+    )
+    dst = os.path.join(base, "app")
+    shutil.copytree(root, dst, symlinks=False)
+    for d, _dirs, files in os.walk(base):
+        os.chmod(d, 0o755)
+        for f in files:
+            os.chmod(os.path.join(d, f), 0o644)
+    return dst, base
 
 
 class IosDeviceTarget(PhoneTarget):
@@ -604,23 +685,8 @@ class IosDeviceTarget(PhoneTarget):
         ]
 
     def _stage_web(self, root: str) -> str:
-        """Copy the served app (symlinks resolved) somewhere the build server, which
-        runs as another user, can read: a world-readable temp dir."""
-        import shutil
-        import tempfile
-
-        # Not the default temp dir: on macOS that is a per-user /var/folders/… path
-        # other users cannot traverse.
-        base = tempfile.mkdtemp(
-            prefix="hitl-ios-web-", dir=os.environ.get("HITL_IOS_STAGE_DIR", "/tmp")
-        )
-        dst = os.path.join(base, "app")
-        shutil.copytree(root, dst, symlinks=False)
-        for d, _dirs, files in os.walk(base):
-            os.chmod(d, 0o755)
-            for f in files:
-                os.chmod(os.path.join(d, f), 0o644)
-        self._staged = base
+        """Stage the served app for the build server (see stage_web_for_build_server)."""
+        dst, self._staged = stage_web_for_build_server(root)
         return dst
 
     async def launch(self, ports: StationPorts) -> None:

@@ -1,5 +1,5 @@
 {
-  "comment": "Mac mini iOS HITL bench catalog — read by hitl-reserved --runner darwin on the Mac (nix/hitl-darwin.nix). Unlike the Linux benches there is NO container: the darwin runner grants each reservation a scoped SSH login into the shared daemon user, and the iPhones (devicectl/usbmux) and the C6s (esptool over /dev/cu.usbmodem*) are reached host-native from that session. So components carry NO 'devices' mounts; hardware is selected by env markers instead: a C6 by its USB serial (HITL_ADAPTER_SERIAL = its MAC), an iPhone by its UDID. No C6 component pins a serial PORT (HITL_ESP_PORT): macOS numbers /dev/cu.usbmodem<N> by USB location and renumbers on replug/hub changes (c6-c's pinned /dev/cu.usbmodem21101 vanished when the boards moved to usbmodem31x01, so flashing fell back to discovery and the serial logger opened a dead path). The harness resolves the port from HITL_ADAPTER_SERIAL at reservation time (pi/hitl/harness/serial_discovery.py, serial_capture.py), as on hitl-rig-mac-2. Two real-iPhone units, both type ios-phone so the CI iOS lane (phone_pool.py: --require-caps ios-device,real-ble) can land on either: ios-phone = iPhone SE 3 (00008110-000E5CE10251A01E) + c6-c (8C:FD:49:12:56:E8); ios-phone-2 = iPhone 13 (00008110-001A7C6A2144801E) + c6-d (7C:0C:5F:CB:57:74, formerly hitl-rig-5's DUT c6-cb5774). SPARE: a third C6 is attached and deliberately unused, 7C:0C:5F:CB:12:64 (formerly hitl-rig-4's DUT c6-cb1264), available for a future unit (e.g. a third iPhone or an ios-sim unit). Both iPhones are on the bench AP mac-mini-hitl. host/workspace + the unit sshd-port range are passed as flags by hitl-darwin.nix, not baked here.",
+  "comment": "Mac mini iOS HITL bench catalog — read by hitl-reserved --runner darwin on the Mac (nix/hitl-darwin.nix). Unlike the Linux benches there is NO container: the darwin runner grants each reservation a scoped SSH login into the shared daemon user, and the iPhones (devicectl/usbmux) and the C6s (esptool over /dev/cu.usbmodem*) are reached host-native from that session. So components carry NO 'devices' mounts; hardware is selected by env markers instead: a C6 by its USB serial (HITL_ADAPTER_SERIAL = its MAC), an iPhone by its UDID. No C6 component pins a serial PORT (HITL_ESP_PORT): macOS numbers /dev/cu.usbmodem<N> by USB location and renumbers on replug/hub changes (c6-c's pinned /dev/cu.usbmodem21101 vanished when the boards moved to usbmodem31x01, so flashing fell back to discovery and the serial logger opened a dead path). The harness resolves the port from HITL_ADAPTER_SERIAL at reservation time (pi/hitl/harness/serial_discovery.py, serial_capture.py), as on hitl-rig-mac-2. Two real-iPhone units, both type ios-phone so the CI iOS lane (phone_pool.py: --require-caps ios-device,real-ble) can land on either: ios-phone = iPhone SE 3 (00008110-000E5CE10251A01E) + c6-c (8C:FD:49:12:56:E8); ios-phone-2 = iPhone 13 (00008110-001A7C6A2144801E) + c6-d (7C:0C:5F:CB:57:74, formerly hitl-rig-5's DUT c6-cb5774). Third unit, ios-sim = the iOS Simulator + c6-e (7C:0C:5F:CB:12:64, formerly hitl-rig-4's DUT c6-cb1264): the simulated app provisions that real C6 over the Mac's BUILT-IN Bluetooth through the ImpossiBLE bridge (pi/hitl/phone/impossible/). It is pin_only and of type ios-sim, so the CI iOS lane (type ios-phone) never lands on it. Both iPhones are on the bench AP mac-mini-hitl. host/workspace + the unit sshd-port range are passed as flags by hitl-darwin.nix, not baked here.",
   "workspace": "splanc",
   "lease_seconds": 1800,
   "ssh_port_base": 2400,
@@ -11,6 +11,10 @@
     "ios-dev": {
       "kind": "usb",
       "capabilities": ["ios-device", "real-ble", "web-bluetooth", "camera"]
+    },
+    "ios-sim-dev": {
+      "kind": "virtual",
+      "capabilities": ["ios-sim", "real-ble"]
     }
   },
   "components": [
@@ -47,6 +51,24 @@
         "HITL_IOS_UDID": "00008110-001A7C6A2144801E",
         "HITL_PHONE_TARGET": "ios-phone"
       }
+    },
+    {
+      "comment": "The ios-sim unit's C6 DUT (7C:0C:5F:CB:12:64, formerly hitl-rig-4's c6-cb1264). Same shape as c6-c: selected only by its USB serial, port resolved at reservation time.",
+      "name": "c6-e",
+      "type": "esp32c6",
+      "env": {
+        "HITL_ADAPTER_SERIAL": "7C:0C:5F:CB:12:64"
+      }
+    },
+    {
+      "comment": "The ios-sim unit's simulator: a dedicated iOS Simulator device (hitl-ios-sim, iPhone 17, iOS 27) in the iOS build user's CoreSimulator set, driven by tools/ios_build_server.py's sim-* tasks (the build server runs as that user; the hitl session never runs simctl itself). HITL_IOS_SIM_UDID selects it. HITL_IOS_SIM_BLE=impossible says the station has the ImpossiBLE bridge: the ImpossiBLE-Mac provider runs in the build user's login session on the Mac's built-in radio (launchd agent org.nixos.impossible-ble, hitl-darwin.nix) and sim-launch injects the shim into the app, so phone_e2e runs ble=real like a real iPhone. No device node: kind virtual.",
+      "name": "ios-sim-dev",
+      "type": "ios-sim-dev",
+      "env": {
+        "HITL_IOS_SIM_UDID": "CA41E40B-4C0E-4C22-AAEF-A9E8EE2B9A10",
+        "HITL_IOS_SIM_BLE": "impossible",
+        "HITL_PHONE_TARGET": "ios-sim"
+      }
     }
   ],
   "units": [
@@ -68,6 +90,17 @@
       "capabilities": ["ios-device", "real-ble", "web-bluetooth", "flash", "improv", "wss-app"],
       "env": {
         "HITL_PHONE_TARGET": "ios-phone"
+      }
+    },
+    {
+      "comment": "SIMULATOR unit: the iOS Simulator + c6-e. phone_e2e --phone-target ios-sim builds the Capacitor app for the simulator, installs it and launches it with the ImpossiBLE shim injected (never linked into the app), and the simulated app provisions the REAL C6 over CoreBluetooth, bridged to the Mac's built-in radio, then connects to it over wss on the bench AP. pin_only: it is the only unit of its kind, its BLE depends on a GUI-session app and a one-time Bluetooth grant on the Mac, and no CI lane asks for it yet, so a caps-only request (e.g. real-ble) must never land on it by accident. Reserve it by name (ios_reservation --phone-target ios-sim).",
+      "name": "ios-sim",
+      "type": "ios-sim",
+      "pin_only": true,
+      "components": ["ios-sim-dev", "c6-e"],
+      "capabilities": ["ios-sim", "real-ble", "flash", "improv", "wss-app"],
+      "env": {
+        "HITL_PHONE_TARGET": "ios-sim"
       }
     }
   ]

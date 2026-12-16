@@ -44,6 +44,10 @@ Endpoints (GET or POST):
                        &driver_query=<query>  phone-HITL (bundled): hitl-driver
                                               restores it as the page's ?query
                                               before the app starts
+                       &sim_ble=impossible    ios-sim real BLE: sim-launch injects
+                                              the ImpossiBLE shim (needs the
+                                              provider running; see
+                                              pi/hitl/phone/impossible/)
 
 Named tasks:
 
@@ -63,6 +67,12 @@ Named tasks:
     device-launch  `devicectl device process launch` — start the app on a device
     open-xcode     `cap open ios` — open the project in Xcode on the host
     list-sims      `xcrun simctl list devices available`
+    sim-boot       boot simulator {target} (UDID) if needed, wait until it is ready
+    sim-build      `xcodebuild build` for the simulator into build-sim/ (unsigned)
+    sim-install    `simctl install` the sim .app on {target}
+    sim-launch     `simctl launch` {bundle} on {target}; &sim_ble=impossible injects
+                   the ImpossiBLE shim (real BLE through the Mac's radio)
+    sim-terminate  quit {bundle} on {target}, if it is running
     list-devices   `xcrun xctrace list devices` — real devices + sims with UDIDs
 
     tf-build-number  stamp CFBundleVersion ($IOS_BUILD_NUMBER, else epoch)
@@ -599,6 +609,60 @@ _TF_UPLOAD_SH = (
 )
 
 
+# --- iOS Simulator (the ios-sim HITL unit) ---------------------------------- #
+# Its own -derivedDataPath (build-sim) so a simulator build never shares products
+# with the signed device build (build/). Code signing off: a simulator app needs
+# none (the linker's ad-hoc signature is enough to run on Apple silicon).
+_SIM_BUILD_SH = (
+    "set -e; "
+    'if [ -e App.xcworkspace ]; then C="-workspace App.xcworkspace"; '
+    'else C="-project App.xcodeproj"; fi; '
+    'echo "[sim-build] xcodebuild $C -scheme {scheme} -configuration {configuration} (simulator)"; '
+    "xcodebuild $C -scheme {scheme} -configuration {configuration} "
+    '-sdk iphonesimulator -destination "generic/platform=iOS Simulator" '
+    "-derivedDataPath build-sim CODE_SIGNING_ALLOWED=NO build"
+)
+
+# Boot the simulator if it isn't (bootstatus -b boots it and blocks until SpringBoard
+# is up; on an already-booted device it returns at once).
+_SIM_BOOT_SH = (
+    "set -e; " 'echo "[sim-boot] simctl bootstatus $1 -b"; ' 'xcrun simctl bootstatus "$1" -b'
+)
+
+# The ImpossiBLE provider's socket. A ble=real ios-sim run REQUIRES it and the shim
+# (pi/hitl/phone/impossible/install.sh puts it under Application Support; override
+# with $IMPOSSIBLE_SHIM): without them the app would just see Bluetooth "powered
+# off" and the run would fail much later, at the BLE scan.
+IMPOSSIBLE_SOCK = "/tmp/impossible.sock"
+
+# Launch on the simulator. sim_ble=impossible (env CAP_SIM_BLE) injects the shim
+# into THIS launch only (SIMCTL_CHILD_ vars reach the app's environment): the
+# library is never linked into the app, so no device/TestFlight build can carry it.
+# The shim swizzles CoreBluetooth in +load and forwards it to the ImpossiBLE-Mac
+# provider over /tmp/impossible.sock, which drives the Mac's own radio.
+_SIM_LAUNCH_SH = (
+    'set -e; dev="$1"; app="$2"; '
+    'if [ "${CAP_SIM_BLE:-}" = impossible ]; then '
+    '  shim="${IMPOSSIBLE_SHIM:-$HOME/Library/Application Support/splanc-hitl/impossible/libImpossiBLE-sim.dylib}"; '
+    '  [ -f "$shim" ] || { echo "[sim-launch] sim_ble=impossible but no shim at $shim '
+    '(run pi/hitl/phone/impossible/install.sh as this user)" >&2; exit 2; }; '
+    f'  sock="${{IMPOSSIBLE_SOCK:-{IMPOSSIBLE_SOCK}}}"; '
+    '  [ -S "$sock" ] || { echo "[sim-launch] sim_ble=impossible but the '
+    'ImpossiBLE provider is not running (no $sock)" >&2; exit 2; }; '
+    '  export SIMCTL_CHILD_DYLD_INSERT_LIBRARIES="$shim"; '
+    '  echo "[sim-launch] real BLE: injecting the ImpossiBLE shim ($shim)"; '
+    "fi; "
+    'echo "[sim-launch] simctl launch --terminate-running-process $dev $app"; '
+    'xcrun simctl launch --terminate-running-process "$dev" "$app"'
+)
+
+# Quit the app (end of a HITL run). Not running / not installed = already quit.
+_SIM_TERMINATE_SH = (
+    'xcrun simctl terminate "$1" "$2" 2>/dev/null '
+    '&& echo "[sim-terminate] quit $2" || echo "[sim-terminate] $2 was not running"'
+)
+
+
 def _tasks() -> dict:
     return {
         "install": {
@@ -785,6 +849,41 @@ def _tasks() -> dict:
             "cwd": ".",
             "desc": "list bootable simulator devices",
         },
+        # --- iOS Simulator (ios-sim HITL unit): boot → build → install → launch. --- #
+        "sim-boot": {
+            "argv": ["bash", "-c", _SIM_BOOT_SH, "sim-boot", "{target}"],
+            "cwd": ".",
+            "desc": "boot simulator {target} (name or UDID) if needed and wait until ready",
+        },
+        "sim-build": {
+            "argv": ["bash", "-c", _SIM_BUILD_SH],
+            "cwd": "web/ios/App",
+            "needs_ios": True,
+            "desc": "xcodebuild the simulator .app into build-sim/ (unsigned; no launch)",
+        },
+        "sim-install": {
+            "argv": [
+                "xcrun",
+                "simctl",
+                "install",
+                "{target}",
+                "build-sim/Build/Products/{configuration}-iphonesimulator/App.app",
+            ],
+            "cwd": "web/ios/App",
+            "needs_ios": True,
+            "desc": "install the simulator .app on {target} (simctl)",
+        },
+        "sim-launch": {
+            "argv": ["bash", "-c", _SIM_LAUNCH_SH, "sim-launch", "{target}", "{bundle}"],
+            "cwd": ".",
+            "desc": "launch {bundle} on simulator {target}; &sim_ble=impossible injects the "
+            "ImpossiBLE shim (real BLE via the Mac's radio)",
+        },
+        "sim-terminate": {
+            "argv": ["bash", "-c", _SIM_TERMINATE_SH, "sim-terminate", "{target}", "{bundle}"],
+            "cwd": ".",
+            "desc": "quit {bundle} on simulator {target}, if it is running",
+        },
     }
 
 
@@ -801,7 +900,17 @@ _WORKSPACE_LOCK = threading.Lock()
 # Tasks that only talk to a device or list things: no workspace files involved.
 # device-log streams until the client disconnects, so it must never hold the lock.
 _LOCK_FREE_TASKS = frozenset(
-    {"doctor", "device-launch", "device-log", "device-terminate", "list-devices", "list-sims"}
+    {
+        "doctor",
+        "device-launch",
+        "device-log",
+        "device-terminate",
+        "list-devices",
+        "list-sims",
+        "sim-boot",
+        "sim-launch",
+        "sim-terminate",
+    }
 )
 
 
@@ -885,6 +994,8 @@ _SERVER_URL_RE = re.compile(r"^https?://[^\s'\"]{1,300}$")
 # also JSON-encoded where it lands in the page.
 _WEB_DIR_RE = re.compile(r"^/[A-Za-z0-9._/-]{1,250}$")
 _DRIVER_QUERY_RE = re.compile(r"^[A-Za-z0-9=&:/._%+-]{1,400}$")
+# ios-sim real BLE (CAP_SIM_BLE, read by sim-launch). Env only; one known value.
+_SIM_BLE_VALUES = ("impossible",)
 
 
 def _params(q: dict) -> dict:
@@ -1105,6 +1216,11 @@ class Handler(BaseHTTPRequestHandler):
             if not _DRIVER_QUERY_RE.match(driver_query):
                 raise ValueError(f"invalid driver_query: {driver_query!r}")
             env_over["CAP_HITL_QUERY"] = driver_query
+        sim_ble = q.get("sim_ble", [None])[0]
+        if sim_ble is not None:
+            if sim_ble not in _SIM_BLE_VALUES:
+                raise ValueError(f"invalid sim_ble: {sim_ble!r}")
+            env_over["CAP_SIM_BLE"] = sim_ble
         # Device builds default to Release, simulator builds stay Debug.
         # Swift compiled -Onone is 10-100x slower, and the native capture path's
         # per-pixel reduction runs 30x/s on real hardware — a Debug device build

@@ -232,5 +232,31 @@
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac.json"
+  },
+  {
+    "host": "mac-mini",
+    "board": "Mac mini (darwin runner)",
+    "unit": "ios-sim",
+    "dut": "c6-e",
+    "type": "esp32c6",
+    "kind": "usb",
+    "capabilities": "flash, monitor, improv, wss-app, led-strip",
+    "identifier": "7C:0C:5F:CB:12:64",
+    "discovered": false,
+    "pin_only": true,
+    "source": "catalog-mac.json"
+  },
+  {
+    "host": "mac-mini",
+    "board": "Mac mini (darwin runner)",
+    "unit": "ios-sim",
+    "dut": "ios-sim-dev",
+    "type": "ios-sim-dev",
+    "kind": "virtual",
+    "capabilities": "ios-sim, real-ble",
+    "identifier": "CA41E40B-4C0E-4C22-AAEF-A9E8EE2B9A10",
+    "discovered": false,
+    "pin_only": true,
+    "source": "catalog-mac.json"
   }
 ]

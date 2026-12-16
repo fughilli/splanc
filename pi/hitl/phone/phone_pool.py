@@ -55,6 +55,10 @@ class Lane:
 
 IOS = Lane("ios", "HITL_IOS", "ios-phone", ("ios-device", "real-ble"), "ios-ci")
 ANDROID = Lane("android", "HITL_ANDROID", "android-phone", ("adb", "real-ble"), "android-ci")
+# The iOS Simulator + a real C6 over the ImpossiBLE bridge (mac-mini's `ios-sim`). Its
+# units are pin_only (see catalog-mac.json), so a run names the unit; see
+# ios_reservation.py --phone-target ios-sim.
+IOS_SIM = Lane("ios-sim", "HITL_IOS_SIM", "ios-sim", ("ios-sim", "real-ble"), "ios-ci")
 
 
 def _hosts(raw: str) -> list[str]:
@@ -114,6 +118,10 @@ PROBE_CMD = (
     'if [ -n "$HITL_IOS_UDID" ] && command -v idevice_id >/dev/null 2>&1; then '
     'printf "ios_attached=%s\\n" '
     '"$(idevice_id -l 2>/dev/null | grep -qx "$HITL_IOS_UDID" && echo yes || echo no)"; fi; '
+    'printf "ios_sim=%s\\n" "${HITL_IOS_SIM_UDID:+set}"; '
+    'printf "ios_sim_ble=%s\\n" "$HITL_IOS_SIM_BLE"; '
+    # The ImpossiBLE provider's socket: the bridge is up (ios-sim real BLE).
+    'printf "impossible_sock=%s\\n" "$(test -S /tmp/impossible.sock && echo yes)"; '
     'printf "android_serial=%s\\n" "${HITL_ANDROID_SERIAL:+set}"; '
     'printf "hitl_flash=%s\\n" "$(command -v hitl-flash >/dev/null 2>&1 && echo yes)"; '
     'printf "ttyacm0=%s\\n" "$(test -e /dev/ttyACM0 && echo yes)"'
@@ -167,6 +175,14 @@ def unfit_reason(
             return f"{rig}: the unit's session has no HITL_IOS_UDID (no iPhone to drive)"
         if facts.get("ios_attached") == "no":
             return f"{rig}: the unit's iPhone is not attached (not on USB: unplugged or off)"
+    if lane is IOS_SIM:
+        if facts.get("ios_sim") != "set":
+            return f"{rig}: the unit's session has no HITL_IOS_SIM_UDID (no simulator to drive)"
+        if facts.get("ios_sim_ble") == "impossible" and facts.get("impossible_sock") != "yes":
+            return (
+                f"{rig}: the unit's BLE bridge is down: the ImpossiBLE-Mac provider is not "
+                "running (no /tmp/impossible.sock; it runs in the build user's login session)"
+            )
     if lane is ANDROID:
         if facts.get("android_serial") != "set":
             return f"{rig}: the unit's session has no HITL_ANDROID_SERIAL (no phone to drive)"
@@ -191,6 +207,8 @@ def unit_scoped(lane: Lane, facts: dict[str, str]) -> bool:
     problem routes to a sibling unit on the same rig, not off the rig."""
     if lane is IOS:
         return facts.get("ios_udid") != "set" or facts.get("ios_attached") == "no"
+    if lane is IOS_SIM:
+        return facts.get("ios_sim") != "set"
     if lane is ANDROID:
         return facts.get("android_serial") != "set"
     return False

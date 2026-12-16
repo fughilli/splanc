@@ -147,6 +147,7 @@ def remote_run_cmd(
     improv_name: str = "",
     extra: str = "",
     root: str = REMOTE_ROOT,
+    phone_target: str = "ios-phone",
 ) -> str:
     """The shell command run in the reserved Mac session to launch phone_e2e.
 
@@ -172,7 +173,7 @@ def remote_run_cmd(
         "python3",
         f"{root}/phone_e2e.py",
         "--phone-target",
-        "ios-phone",
+        phone_target,
         "--journeys",
         journeys,
         "--ready-timeout",
@@ -288,14 +289,25 @@ def needs_wifi(ble_mode: str, journeys: str, wifi_ssid: str) -> bool:
     return ble_mode == "real" and bool(journeys) and not wifi_ssid
 
 
+def lane_for(phone_target: str, unit: str):
+    """(phone_pool lane, unit pin) for a phone target. The ios-sim unit is pin_only,
+    so an unpinned ios-sim run pins the bench's `ios-sim` unit by name."""
+    import phone_pool  # noqa: E402
+
+    if phone_target == "ios-sim":
+        return phone_pool.IOS_SIM, unit or os.environ.get("HITL_IOS_SIM_UNIT") or "ios-sim"
+    return phone_pool.IOS, unit
+
+
 def _run(args: argparse.Namespace) -> int:
     import phone_pool  # noqa: E402
 
+    lane, unit = lane_for(args.phone_target, args.unit)
     kwargs = phone_pool.reservation_kwargs(
-        phone_pool.IOS, dict(os.environ), server=args.server, unit=args.unit, owner=args.owner
+        lane, dict(os.environ), server=args.server, unit=unit, owner=args.owner
     )
     res, _facts = phone_pool.acquire(
-        phone_pool.IOS,
+        lane,
         kwargs,
         needs_wifi=needs_wifi(args.ble_mode, args.journeys, args.wifi_ssid),
         ssid=args.wifi_ssid,
@@ -386,6 +398,7 @@ def _run(args: argparse.Namespace) -> int:
             improv_name=improv_name,
             extra=f"--app-query {shlex.quote(args.app_query)}" if args.app_query else "",
             root=root,
+            phone_target=args.phone_target,
         )
         print(f"[ios-res] running on the Mac:\n  {cmd}", flush=True)
         cp = res.ssh(cmd, capture=False, timeout=args.timeout)
@@ -421,6 +434,14 @@ def main(argv=None) -> int:
         default="",
         help="pin a unit by name, e.g. ios-16e or ios-16e+coil on hitl-rig-mac-2 (else "
         "$HITL_IOS_UNIT / $HITL_DEVICE; unset = any unit of type ios-phone)",
+    )
+    ap.add_argument(
+        "--phone-target",
+        default="ios-phone",
+        choices=["ios-phone", "ios-sim"],
+        help="ios-phone (a real iPhone unit, default) or ios-sim (the iOS Simulator unit: "
+        "real BLE through the Mac's radio via ImpossiBLE; pins the `ios-sim` unit unless "
+        "--unit / $HITL_IOS_SIM_UNIT names another)",
     )
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER"))
     ap.add_argument(

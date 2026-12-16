@@ -322,6 +322,21 @@ class FitnessTest(unittest.TestCase):
         self.assertIn("ios_attached=", phone_pool.PROBE_CMD)
         self.assertNotIn('printf "%s" "$HITL_IOS_UDID"', phone_pool.PROBE_CMD)
 
+    def test_ios_sim_needs_its_simulator_and_a_running_bridge(self) -> None:
+        unfit = phone_pool.unfit_reason
+        sim = {"os": "Darwin", "ios_sim": "set", "wifi_ssid": "ap", "wifi_pass": "set"}
+        bridged = dict(sim, ios_sim_ble="impossible", impossible_sock="yes")
+        self.assertEqual(unfit(phone_pool.IOS_SIM, "mac-mini", bridged, True), "")
+        down = dict(bridged, impossible_sock="")
+        self.assertIn("ImpossiBLE", unfit(phone_pool.IOS_SIM, "mac-mini", down, True))
+        # A simulator unit without the bridge runs virtual BLE: no socket needed.
+        self.assertEqual(unfit(phone_pool.IOS_SIM, "mac-mini", sim, False), "")
+        self.assertIn("HITL_IOS_SIM_UDID", unfit(phone_pool.IOS_SIM, "m", {"ios_sim": ""}, False))
+        # The real-iPhone checks don't apply to the simulator lane.
+        self.assertEqual(unfit(phone_pool.IOS_SIM, "m", dict(bridged, ios_udid=""), False), "")
+        self.assertTrue(phone_pool.unit_scoped(phone_pool.IOS_SIM, {"ios_sim": ""}))
+        self.assertIn("impossible_sock=", phone_pool.PROBE_CMD)
+
     def test_android_harness_needs_a_linux_rig_container(self) -> None:
         unfit = phone_pool.unfit_reason
         self.assertIn(

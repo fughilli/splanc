@@ -140,5 +140,109 @@ class DeviceBuildDestinationTest(unittest.TestCase):
             self.assertNotIn("-allowProvisioningDeviceRegistration", args)
 
 
+class SimulatorTasksTest(unittest.TestCase):
+    """The ios-sim unit's simulator chain and its ImpossiBLE (real BLE) seam."""
+
+    def setUp(self):
+        srv.CFG.setdefault("workspace", "/nonexistent")
+
+    def test_sim_chain_locks_build_and_install_not_boot_or_launch(self):
+        log = []
+        _run(
+            _FakeHandler(log),
+            "sim-boot,cap-sync,hitl-driver,sim-build,sim-install,sim-launch",
+        )
+        starts = {e[1]: e[2] for e in log if e[0] == "start"}
+        self.assertFalse(starts["sim-boot"])
+        self.assertTrue(starts["sim-build"])
+        self.assertTrue(starts["sim-install"])
+        self.assertFalse(starts["sim-launch"])
+        self.assertFalse(srv._WORKSPACE_LOCK.locked())
+
+    def test_sim_ble_only_accepts_impossible(self):
+        seen = []
+
+        class Rec(_FakeHandler):
+            def _run_one(self, name, task, params, env_over=None):
+                seen.append(dict(env_over or {}))
+                return 0
+
+        h = Rec([])
+        h._run("sim-launch", {"target": ["hitl-ios-sim"], "sim_ble": ["impossible"]})
+        self.assertEqual(seen[-1].get("CAP_SIM_BLE"), "impossible")
+        with self.assertRaises(ValueError):
+            h._run("sim-launch", {"target": ["hitl-ios-sim"], "sim_ble": ["/tmp/evil.dylib"]})
+
+    def _launch(self, env, tmp):
+        """Run the real sim-launch script with a fake `xcrun` that prints its env."""
+        xcrun = os.path.join(tmp, "xcrun")
+        with open(xcrun, "w") as f:
+            f.write(
+                '#!/bin/sh\necho "xcrun $*"\necho "INSERT=${SIMCTL_CHILD_DYLD_INSERT_LIBRARIES:-}"\n'
+            )
+        os.chmod(xcrun, stat.S_IRWXU)
+        argv = srv._fill(srv._tasks()["sim-launch"]["argv"], {"target": "SIM", "bundle": "dev.x"})
+        return subprocess.run(
+            argv,
+            env={"PATH": tmp + ":/usr/bin:/bin", "HOME": tmp, **env},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_virtual_launch_injects_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self._launch({}, tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("xcrun simctl launch --terminate-running-process SIM dev.x", r.stdout)
+        self.assertIn("INSERT=\n", r.stdout)
+
+    def test_real_ble_without_shim_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self._launch(
+                {"CAP_SIM_BLE": "impossible", "IMPOSSIBLE_SHIM": tmp + "/missing.dylib"}, tmp
+            )
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no shim", r.stderr)
+        self.assertNotIn("simctl launch", r.stdout)
+
+    def test_real_ble_without_provider_fails_loudly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shim = os.path.join(tmp, "lib.dylib")
+            open(shim, "w").close()
+            r = self._launch(
+                {
+                    "CAP_SIM_BLE": "impossible",
+                    "IMPOSSIBLE_SHIM": shim,
+                    "IMPOSSIBLE_SOCK": tmp + "/none.sock",
+                },
+                tmp,
+            )
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("provider is not running", r.stderr)
+
+    def test_real_ble_injects_the_shim_when_the_provider_runs(self):
+        import socket
+
+        with tempfile.TemporaryDirectory() as tmp:
+            shim = os.path.join(tmp, "lib.dylib")
+            open(shim, "w").close()
+            sock_path = os.path.join(tmp, "p.sock")
+            sock = socket.socket(socket.AF_UNIX)
+            sock.bind(sock_path)
+            try:
+                r = self._launch(
+                    {
+                        "CAP_SIM_BLE": "impossible",
+                        "IMPOSSIBLE_SHIM": shim,
+                        "IMPOSSIBLE_SOCK": sock_path,
+                    },
+                    tmp,
+                )
+            finally:
+                sock.close()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("INSERT=" + shim, r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

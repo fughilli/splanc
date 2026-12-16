@@ -245,7 +245,10 @@ py_test(
     ],
     imports = ["."],
     main = "ios_reservation_test.py",
-    deps = ["@rules_python//python/runfiles"],
+    deps = [
+        ":phone",  # phone_pool (the lane an --phone-target picks)
+        "@rules_python//python/runfiles",
+    ],
 )
 
 py_test(

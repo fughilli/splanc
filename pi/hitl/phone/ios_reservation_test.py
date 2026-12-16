@@ -8,6 +8,7 @@ import os
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 import ios_reservation as ir
 
@@ -96,6 +97,27 @@ class RemoteCmdTests(unittest.TestCase):
         self.assertIn("--ble-mode virtual", cmd)
         # UDID is NOT injected here — it rides in from the reservation env.
         self.assertNotIn("HITL_IOS_UDID", cmd)
+
+    def test_remote_run_cmd_ios_sim_target(self) -> None:
+        cmd = ir.remote_run_cmd(
+            ir.STATION_IP_EXPR,
+            journeys="smoke,connect",
+            ble_mode="real",
+            build_port=8099,
+            ready_timeout=120.0,
+            phone_target="ios-sim",
+        )
+        self.assertIn("--phone-target ios-sim", cmd)
+        self.assertNotIn("--phone-target ios-phone", cmd)
+
+    def test_ios_sim_runs_pin_the_pin_only_unit(self) -> None:
+        import phone_pool
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HITL_IOS_SIM_UNIT", None)
+            self.assertEqual(ir.lane_for("ios-sim", ""), (phone_pool.IOS_SIM, "ios-sim"))
+            self.assertEqual(ir.lane_for("ios-sim", "ios-sim-2"), (phone_pool.IOS_SIM, "ios-sim-2"))
+            self.assertEqual(ir.lane_for("ios-phone", ""), (phone_pool.IOS, ""))
 
     def test_remote_run_cmd_device_ws_for_connect(self) -> None:
         cmd = ir.remote_run_cmd(
