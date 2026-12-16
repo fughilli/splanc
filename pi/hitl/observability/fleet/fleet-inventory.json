@@ -206,5 +206,31 @@
     "discovered": false,
     "pin_only": false,
     "source": "catalog-mac.json"
+  },
+  {
+    "host": "mac-mini",
+    "board": "Mac mini (darwin runner)",
+    "unit": "ios-phone-2",
+    "dut": "c6-d",
+    "type": "esp32c6",
+    "kind": "usb",
+    "capabilities": "flash, monitor, improv, wss-app, led-strip",
+    "identifier": "7C:0C:5F:CB:57:74",
+    "discovered": false,
+    "pin_only": false,
+    "source": "catalog-mac.json"
+  },
+  {
+    "host": "mac-mini",
+    "board": "Mac mini (darwin runner)",
+    "unit": "ios-phone-2",
+    "dut": "ios-dev-2",
+    "type": "ios-dev",
+    "kind": "usb",
+    "capabilities": "ios-device, real-ble, web-bluetooth, camera",
+    "identifier": "00008110-001A7C6A2144801E",
+    "discovered": false,
+    "pin_only": false,
+    "source": "catalog-mac.json"
   }
 ]

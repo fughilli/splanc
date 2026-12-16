@@ -206,15 +206,18 @@ export async function promptInstall(): Promise<void> {
   toast("To install, use your browser's “Install app” / “Add to Home screen”.");
 }
 
-/** Wire up service worker + install events, and offer the first-load banner. */
-export function initPwa(): void {
+/** Wire up service worker + install events, and offer the first-load banner.
+ * `dev` is the bundler's dev-server flag (`import.meta.env.DEV`, read by the
+ * browser-only entry in app/main.ts, since this module also runs in the CJS
+ * unit-test build). */
+export function initPwa(opts: { dev?: boolean } = {}): void {
   // Inside the native wrapper there's nothing to install and no service worker to
   // register (assets are bundled in the app) — skip the entire PWA path. Without
   // this, isIosSafari() is true in the iOS WKWebView and the "Add to Home Screen"
   // banner would show inside the already-native app.
   if (isNativePlatform()) return;
 
-  registerServiceWorker();
+  registerServiceWorker(opts.dev === true);
 
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault(); // keep the default mini-infobar from showing
@@ -240,9 +243,29 @@ export function initPwa(): void {
   }
 }
 
-function registerServiceWorker(): void {
+/**
+ * Whether this load should register the service worker. It needs a secure
+ * context (https, or http://localhost, which Chrome treats as secure). Two loads
+ * skip it even then:
+ *  - the dev server (`vite dev`): a SW would cache dev assets over HMR;
+ *  - HITL driver mode (`?driver=<ws-url>`): each rig run serves the app from
+ *    a fresh random localhost port, i.e. a new origin, so registering would
+ *    leave one more SW (and its cache) on the rig phone per run.
+ */
+export function shouldRegisterServiceWorker(env: {
+  secureContext: boolean;
+  dev: boolean;
+  search: string;
+}): boolean {
+  if (!env.secureContext || env.dev) return false;
+  return !new URLSearchParams(env.search).has("driver");
+}
+
+function registerServiceWorker(dev: boolean): void {
   if (!("serviceWorker" in navigator)) return;
-  if (location.protocol !== "https:") return; // SW needs a secure context
+  if (!shouldRegisterServiceWorker({ secureContext: window.isSecureContext, dev, search: location.search })) {
+    return;
+  }
   window.addEventListener("load", () => {
     // Resolve sw.js against the document so it registers at the deploy root and
     // its default scope covers exactly this deployment — whether served from an
