@@ -25,9 +25,11 @@ def test_unlocks():
         [
             "[mesh] unlock conn=1 session=77 not_after=900 -> ok",
             "[mesh] unlock conn=2 session=78 not_after=901 -> refused",
+            "954295464870 [mesh] unlock conn=1 session=79 not_after=902 by=admin -> ok",
+            "[mesh] unlock conn=1 session=80 not_after=903 by=delegate -> refused",
         ]
     )
-    assert [x["ok"] for x in u] == [True, False]
+    assert [x["ok"] for x in u] == [True, False, True, False]
     assert u[0] == {"conn": 1, "session": 77, "not_after": 900, "ok": True}
 
 

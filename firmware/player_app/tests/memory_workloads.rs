@@ -287,3 +287,85 @@ fn an_effect_with_per_led_state_renders_every_led_at_the_cap() {
         }
     }
 }
+
+/// LED groups at the cap (docs/design/led-groups.md §10.4 PR-3): a 3-query group effect on a
+/// full-cap map links every query as a lane, out of the FX arena the effect already owns
+/// (no heap, no new static: the player has neither to give), and renders every LED.
+#[test]
+fn a_group_effect_at_the_cap_links_lanes_out_of_the_fx_arena() {
+    use ledmapper_fx_compiler::groups::{encode_groups, groups_from_json, groups_hash};
+    use ledmapper_player_ffi::{lm_gm_deck_link, lm_groups_hash};
+    rr::verifies!("PR-21");
+    lm_player_init(64);
+    unsafe { lm_fx_clear() };
+    let cap = FX_TOPO_CAP as u32;
+    match upload_sharded(&submit_map_frame("m-cap", cap), pb::UploadChunk_::Kind::Map, ARM_SUBMIT_MAP) {
+        SMsg::ResultReady(_) => {}
+        other => panic!("map stored, got {other:?}"),
+    }
+    // 12 tips of 64 LEDs over the back half, the front half "core".
+    let tips: Vec<String> = (0..12)
+        .map(|k| format!(r#"{{"path":"tips.tip{}","ranges":[{},64]}}"#, k + 1, cap / 2 + 64 * k))
+        .collect();
+    let g = groups_from_json(&format!(
+        r#"{{"map_id":"m-cap","groups":[{},{{"path":"core","ranges":[0,{}]}}]}}"#,
+        tips.join(","),
+        cap / 2
+    ))
+    .unwrap();
+    let len = |f: u32, b: &[u8], out: &mut Vec<u8>| {
+        let mut k = ((f << 3) | 2) as u64;
+        while k >= 0x80 {
+            out.push(k as u8 | 0x80);
+            k >>= 7;
+        }
+        out.push(k as u8);
+        let mut n = b.len() as u64;
+        while n >= 0x80 {
+            out.push(n as u8 | 0x80);
+            n >>= 7;
+        }
+        out.push(n as u8);
+        out.extend_from_slice(b);
+    };
+    let wrap = |arm: u32, field: u32, b: &[u8]| {
+        let mut inner = Vec::new();
+        len(field, b, &mut inner);
+        let mut f = Vec::new();
+        len(arm, &inner, &mut f);
+        f
+    };
+    assert!(matches!(handle(&wrap(143, 1, &encode_groups(&g))), Some(SMsg::ResultReady(_))));
+    assert_eq!(unsafe { lm_groups_hash() }, groups_hash(&g));
+    let src = "vec3 shade(Led led) {\n\
+                 float t = group_t(\"core\");\n\
+                 float k = float(group_index(\"tips\")) / 12.0;\n\
+                 if (in_group(\"tips\")) { return vec3(1.0, k, 0.0); }\n\
+                 return vec3(0.0, t, 1.0);\n\
+               }\n";
+    let fxb = ledmapper_fx_compiler::compile(src).unwrap_or_else(|d| panic!("effect compiles: {d:?}")).fxb;
+    let m = ledmapper_fx_compiler::link::group_module(&fxb, Some(&g), cap, groups_hash(&g), 4096).unwrap();
+    assert!(!m.fxm.is_empty(), "{:?}", m.warnings);
+    assert!(matches!(handle(&wrap(144, 1, &m.fxm)), Some(SMsg::ResultReady(_))));
+    let mut body = Vec::new();
+    len(1, b"grp", &mut body);
+    len(2, &fxb, &mut body);
+    body.extend([3 << 3, 1]);
+    let mut frame = Vec::new();
+    len(21, &body, &mut frame);
+    assert!(matches!(handle(&frame), Some(SMsg::ResultReady(_))));
+    let mut l = [0u32; 6];
+    assert!(unsafe { lm_gm_deck_link(0, l.as_mut_ptr()) });
+    assert_eq!(l[0], 1, "linked OK, nothing dropped: {l:?}");
+    assert_eq!((l[4], l[5]), (3, 0), "three lanes, nothing live: {l:?}");
+    // bool 1 bit + int 8 bits + unit 32 bits per LED, + header and slot table.
+    assert!(l[3] as usize <= cap as usize * 41 / 8 + 64 + 16, "region {} B", l[3]);
+    assert!(unsafe { lm_fx_update(0.0, 1.0 / 30.0, 0, cap) });
+    for i in 0..cap {
+        let mut rgb = [0u8; 3];
+        assert!(unsafe { lm_fx_shade(i, 0.0, 0.0, 0.0, rgb.as_mut_ptr()) });
+        let tip = i >= cap / 2 && i < cap / 2 + 12 * 64;
+        assert_eq!(rgb[0] > 200, tip, "led {i}: {rgb:?}");
+        assert_eq!(rgb[2] > 200, !tip, "led {i}: {rgb:?}");
+    }
+}

@@ -10,6 +10,8 @@
  *   manifest_len u16 · n_consts u16 · code_len u16 · update_entry u16 ·
  *   shade_entry u16
  * From format 3 (wide slots) on, n_state u16 · n_uniform_slots u16 follow it.
+ * From format 6 (LED group imports) on, ext_len u16 and an ext_len-byte
+ * extension block (TLVs: the import table) follow those.
  * Then: manifest(manifest_len) · consts(n_consts*4) · code(code_len).
  * If (flags & 0x01) a buffer table follows: n_buffers u8, then n_buffers ×
  *   [kind u8, elem u8, comp u8, w u16, h u16].
@@ -31,12 +33,18 @@ const BUF_DESC_LEN = 7;
 export const FXB_FORMAT_WIDE = 3;
 /** Format 3 plus the PhaseStep opcode (fx_vm FORMAT_PHASE). */
 export const FXB_FORMAT_PHASE = 4;
-/** The newest format: format 4 plus the PhaseSync opcode (fx_vm FORMAT_SYNC, D-684). */
+/** Format 4 plus the PhaseSync opcode (fx_vm FORMAT_SYNC, D-684). */
 export const FXB_FORMAT_SYNC = 5;
+/** The newest format: format 5 plus the header extension block (LED group
+ * imports) and the CallImport opcode (fx_vm FORMAT_LINK, docs/design/led-groups.md). */
+export const FXB_FORMAT_LINK = 6;
 
-/** Bytes before the manifest: 18, or 22 from format 3 on. */
+/** Bytes before the manifest: 18; 22 from format 3 on; 24 + ext_len from
+ * format 6 on. */
 export function fxbHeaderLen(fxb: Uint8Array): number {
-  return (fxb[4] ?? 0) >= FXB_FORMAT_WIDE ? 22 : 18;
+  const v = fxb[4] ?? 0;
+  if (v >= FXB_FORMAT_LINK) return 24 + ((fxb[22] ?? 0) | ((fxb[23] ?? 0) << 8));
+  return v >= FXB_FORMAT_WIDE ? 22 : 18;
 }
 
 /** One texture buffer declared by a compiled effect. `index` is its position in

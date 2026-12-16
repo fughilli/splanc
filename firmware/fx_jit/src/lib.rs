@@ -621,6 +621,9 @@ pub fn op_len(code: &[u8], pc: usize) -> Option<usize> {
         PhaseStep => 6,
         // D-684: never JIT-compiled (it reads Frame::ticks), only sized.
         PhaseSync => 8,
+        // LED groups: a linked import (out-of-line VM helper), never JIT-
+        // compiled; it ends a straight-line block like LoadCtx.
+        CallImport => 2,
     })
 }
 
@@ -1060,6 +1063,15 @@ pub mod emu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// LED groups: `CallImport` is sized (2 bytes) but never JIT-compiled, so
+    /// it ends a straight-line block.
+    #[test]
+    fn call_import_is_sized_and_ends_a_block() {
+        let code = [Op::CallImport as u8, 3, Op::PushConst as u8, 0, 0];
+        assert_eq!(op_len(&code, 0), Some(2));
+        assert!(op_to_ir(&code, 0).is_none());
+    }
 
     #[test]
     fn encodings_match_known_words() {

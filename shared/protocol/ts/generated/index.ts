@@ -626,6 +626,10 @@ export interface StoredMapChunkMessage {
   /** Base64-encoded bytes [offset, offset+len) of the MappingBundle. */
   data: string;
   hasTopology: boolean;
+  /** Whether the bundle carries LED groups (docs/design/led-groups.md). */
+  hasGroups?: boolean;
+  /** FNV-1a 32 of the stored LedGroups bytes (0 = none). */
+  groupsHash?: number;
 }
 
 export type ServerMessage =

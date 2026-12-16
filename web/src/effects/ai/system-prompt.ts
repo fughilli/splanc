@@ -283,3 +283,53 @@ export const OUTPUT_SCHEMA = {
   },
   required: ["script", "notes"],
 } as const;
+
+// -- the target fixture's LED groups (docs/design/led-groups.md §6) -----------------------
+
+/** One line of a fixture's group outline: a top-level group, its LED count and its
+ * children's names (`core (180 LEDs): face1..face6`). */
+export interface GroupTreeLine {
+  path: string;
+  leds: number;
+  children: string[];
+}
+
+/** Lines of the fixture block at most (the rest is summarized in one line). */
+export const FIXTURE_GROUPS_MAX_LINES = 40;
+
+/** Compact child names: a numbered run `face1, face2, … face6` reads `face1..face6`. */
+export function compactChildNames(names: readonly string[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < names.length; ) {
+    const m = /^(.*?)(\d+)$/.exec(names[i]!);
+    let j = i;
+    if (m) {
+      const stem = m[1]!;
+      let k = Number(m[2]);
+      while (j + 1 < names.length && names[j + 1] === `${stem}${k + 1}`) {
+        j++;
+        k++;
+      }
+    }
+    out.push(j - i >= 2 ? `${names[i]}..${names[j]}` : names.slice(i, j + 1).join(", "));
+    i = j + 1;
+  }
+  return out.join(", ");
+}
+
+/** The prompt block naming the target fixture's groups ("" when it has none). */
+export function fixtureGroupsBlock(lines: readonly GroupTreeLine[] | undefined): string {
+  if (!lines || lines.length === 0) return "";
+  const body = lines.map((l) => `  ${l.path} (${l.leds} LEDs)${l.children.length ? `: ${compactChildNames(l.children)}` : ""}`);
+  const cap = FIXTURE_GROUPS_MAX_LINES - 1;
+  const shown = body.length > cap ? [...body.slice(0, cap - 1), `  … ${body.length - (cap - 1)} more groups`] : body;
+  return `FIXTURE GROUPS (use in_group("p"), group_index("p"), group_count("p"), group_t("p"), group_child_t("p")):\n${shown.join("\n")}`;
+}
+
+/** The effect system prompt, plus the target fixture's group block when it has groups
+ * (appended last, so the frozen prefix stays cacheable). */
+export function buildSystemPrompt(opts: { compact?: boolean; fixture?: { groups?: GroupTreeLine[] } } = {}): string {
+  const base = opts.compact ? SYSTEM_PROMPT_COMPACT : SYSTEM_PROMPT;
+  const block = fixtureGroupsBlock(opts.fixture?.groups);
+  return block ? `${base}\n\n${block}` : base;
+}

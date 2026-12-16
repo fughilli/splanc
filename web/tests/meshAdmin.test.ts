@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { decodeClient, encodeClient } from "../src/net/proto";
-import { meshAdminMessage, type MeshAdminOp, type MeshAdminResultInfo, type MeshResultInfo, type MeshStateInfo } from "../src/net/mesh";
+import { meshAdminError, meshAdminMessage, meshModeName, MESH_MODE, type MeshAdminOp, type MeshAdminResultInfo, type MeshResultInfo, type MeshStateInfo } from "../src/net/mesh";
 import {
   adminSignerFromSecret,
   fromHex,
@@ -32,11 +32,12 @@ import {
   revocationReplaces,
   revokeMembers,
   REV_REPLACE,
+  setMeshMode,
   unlockFixture,
   unlockedSession,
   waitForMember,
 } from "../src/net/meshAdmin";
-import { meshSectionModel, nodeLabel } from "../src/ui/screens/meshModel";
+import { meshModeLine, meshSectionModel, nodeLabel } from "../src/ui/screens/meshModel";
 import { flowSteps, provisionFailureText } from "../src/ui/screens/meshFlowModel";
 
 // Reference vectors from `mesh_admin_tool` (firmware/mesh/tool/main.rs) with a throwaway
@@ -395,6 +396,35 @@ test("the Mesh section model", () => {
   const dev = meshSectionModel({ ...s, adminKey: false }, undefined, "Desk");
   assert.equal(dev.kind, "dev");
   assert.equal(dev.canControl, true);
+});
+
+test("open mesh (show mode): the wire, the admin op, the refusal and the section model", async () => {
+  // MeshAdmin.set_mode survives the proto boundary with its MeshMode.
+  const back = decodeClient(encodeClient(meshAdminMessage({ setMode: { mode: MESH_MODE.open } }))) as unknown as { setMode: { mode: string | number } };
+  assert.equal(meshModeName(back.setMode.mode), "open");
+  assert.equal(meshModeName(undefined), "closed", "the proto default");
+  assert.equal(meshModeName("MESH_MODE_LOCKED"), "locked");
+  // The op the app sends, and a delegate's gateway refusing it.
+  const fx = new FakeFixture();
+  await setMeshMode(fx, "open");
+  await setMeshMode(fx, "closed");
+  assert.deepEqual(fx.ops, [{ setMode: { mode: 2 } }, { setMode: { mode: 0 } }]);
+  fx.answer["setMode"] = { op: 8, error: 11 };
+  await assert.rejects(setMeshMode(fx, "open"), (e: unknown) => e instanceof MeshAdminFailure && /owner/.test(e.message));
+  assert.equal(meshAdminError({ error: "MESH_ADMIN_ADMIN_ONLY" }), "only the mesh's owner can do that");
+  // The section shows the mode to members, and says a fixture in no mesh listens for one.
+  const s: MeshStateInfo = { on: true, member: true, node: 1, meshId: 5, adminKey: true, sync: 2, mode: 2 };
+  assert.equal(meshSectionModel(s, undefined, "Desk").mode, "open");
+  assert.match(meshModeLine("open"), /not in a mesh joins/);
+  const { mode: _open, ...closed } = s;
+  assert.equal(meshSectionModel(closed, undefined, "Desk").mode, "closed");
+  const none = meshSectionModel({ on: false, discovering: true }, undefined, "Desk");
+  assert.equal(none.kind, "none");
+  assert.equal(none.mode, null);
+  assert.match(none.status, /joins any open mesh/);
+  const joining = meshSectionModel({ on: true, phase: 2, discovering: true, meshId: 9 }, undefined, "Desk");
+  assert.equal(joining.kind, "joining");
+  assert.equal(joining.status, "Joining an open mesh nearby…");
 });
 
 test("the flow: one step per screen", () => {

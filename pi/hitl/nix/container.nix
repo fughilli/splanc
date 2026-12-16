@@ -191,6 +191,23 @@ let
           major = int(m.group(1)) if m else 4
           return ("write-flash", "--flash-mode", "--flash-freq", "--flash-size") if major >= 5 \
               else ("write_flash", "--flash_mode", "--flash_freq", "--flash_size")
+      # --before from the DUT's catalog identity, never esptool's auto-detection:
+      # esptool looks the port up in sysfs BY NAME, and this container's renamed
+      # /dev/ttyACM0 is the host's ttyACM0 there (rig-5: a CH343 bridge), so it
+      # would pick the classic DTR/RTS reset and miss download mode on a native
+      # USB-JTAG C6. Mirrors pi/hitl/harness/esptool_reset.py (kept in step by
+      # pi/hitl/tests/test_esptool_reset.py).
+      def esptool_before(dut):
+          suf = "" if str(dut) == "0" else "_" + str(dut)
+          explicit = os.environ.get("HITL_ESPTOOL_BEFORE" + suf, "").strip()
+          if explicit:
+              return explicit.lower().replace("-", "_")
+          if os.environ.get("HITL_UNIT_TYPE", "").strip() in ("esp32c6", "esp32c3"):
+              return "usb_reset"
+          if re.match(r"^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$",
+                      os.environ.get("HITL_ADAPTER_SERIAL" + suf, "").strip()):
+              return "usb_reset"
+          return "default_reset"
       def dut_port(dut, explicit):
           # Resolve the serial port for a reserved DUT: --port wins; else the
           # daemon-set HITL_TTY[_N] for DUT N; else the ttyACMN positional default.
@@ -204,6 +221,8 @@ let
       ap.add_argument("--dut", default="0", help="reserved DUT index (0,1,...); resolves --port from HITL_TTY[_N]")
       ap.add_argument("--port", default=None, help="serial port (overrides --dut)")
       ap.add_argument("--baud", default="460800")
+      ap.add_argument("--before", default=None,
+                      help="esptool --before (default: usb_reset for a native USB-JTAG DUT, else default_reset)")
       ap.add_argument("--monitor", action="store_true", help="read serial after flashing")
       ap.add_argument("--monitor-seconds", type=float, default=10.0)
       # HITL clean-slate: full chip erase before writing, so the DUT comes up with
@@ -219,9 +238,13 @@ let
       with tarfile.open(a.bundle) as t: t.extractall(d)
       m = json.load(open(os.path.join(d, "flash.json")))
       wf, fm, ff, fs = syntax()
+      before = (a.before or esptool_before(a.dut)).replace("-", "_")
+      if wf == "write-flash":  # esptool v5 spells the reset modes with dashes
+          before = before.replace("_", "-")
       # Flash and hard-reset into the app; the monitor then reads the boot logs
       # that follow (reopen-on-disconnect survives the native-USB re-enumeration).
       cmd = ["esptool", "--chip", m["chip"], "--port", a.port, "--baud", a.baud,
+             "--before", before,
              "--after", "hard_reset", wf, fm, m.get("flash_mode", "keep"),
              ff, m.get("flash_freq", "keep"), fs, m.get("flash_size", "keep")]
       if a.erase_fs:
@@ -248,8 +271,25 @@ let
     destination = "/bin/hitl-monitor";
     text = ''
       #!${pyEnv}/bin/python3
-      import argparse, os, subprocess, sys, time
+      import argparse, os, re, subprocess, sys, time
       import serial
+      # --before from the DUT's catalog identity, never esptool's auto-detection:
+      # esptool looks the port up in sysfs BY NAME, and this container's renamed
+      # /dev/ttyACM0 is the host's ttyACM0 there (rig-5: a CH343 bridge), so it
+      # would pick the classic DTR/RTS reset and miss download mode on a native
+      # USB-JTAG C6. Mirrors pi/hitl/harness/esptool_reset.py (kept in step by
+      # pi/hitl/tests/test_esptool_reset.py).
+      def esptool_before(dut):
+          suf = "" if str(dut) == "0" else "_" + str(dut)
+          explicit = os.environ.get("HITL_ESPTOOL_BEFORE" + suf, "").strip()
+          if explicit:
+              return explicit.lower().replace("-", "_")
+          if os.environ.get("HITL_UNIT_TYPE", "").strip() in ("esp32c6", "esp32c3"):
+              return "usb_reset"
+          if re.match(r"^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$",
+                      os.environ.get("HITL_ADAPTER_SERIAL" + suf, "").strip()):
+              return "usb_reset"
+          return "default_reset"
       ap = argparse.ArgumentParser()
       ap.add_argument("--dut", default="0", help="reserved DUT index (0,1,...); resolves --port from HITL_TTY[_N]")
       ap.add_argument("--port", default=None, help="serial port (overrides --dut)")
@@ -263,8 +303,8 @@ let
                                   "/dev/ttyACM" + ("0" if suf == "" else str(a.dut)))
       if a.reset:
           # esptool knows the native USB-Serial-JTAG reset sequence; a bare RTS
-          # pulse does NOT reset a native-USB C6.
-          subprocess.run(["esptool", "--port", a.port, "--before", "default_reset",
+          # pulse does NOT reset a native-USB C6. Say which reset (see above).
+          subprocess.run(["esptool", "--port", a.port, "--before", esptool_before(a.dut),
                           "--after", "hard_reset", "run"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
       deadline = time.time() + a.seconds if a.seconds > 0 else None

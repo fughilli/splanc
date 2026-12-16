@@ -405,7 +405,11 @@ class App:
                 prev = self.fit
                 self.refit_pending = False
             try:
-                ms = multistart if multistart is not None else (prev is None or len(touches) <= 3)
+                ms = (
+                    multistart
+                    if multistart is not None
+                    else calib.want_multistart(prev, len(touches))
+                )
                 res = calib.fit(
                     self.ledmap,
                     rubs,

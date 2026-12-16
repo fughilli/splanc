@@ -249,6 +249,44 @@ vectors `clamp mix smoothstep dot cross length normalize distance`; colour
 → 0..1; textures `sample paint`; topology `seg_count seg_len seg_node node_deg
 node_seg node_side term_count term flood_from(node)`.
 
+## Groups (named sets of LEDs)
+
+A fixture can carry LED groups: named, nested sets of LED ids such as `tips`,
+`tips.tip3` or `core.face1` (1-4 dot-separated names of `a-z 0-9 _`; a parent
+holds all its children's LEDs). `get_groups` lists them; the fixture summary
+shows the top of the tree. Query them with a group name **in quotes** (one string
+literal, never a variable):
+
+| Builtin              | Value for this LED                                                                        | Group missing / LED not in it |
+| -------------------- | ----------------------------------------------------------------------------------------- | ----------------------------- |
+| `in_group("p")`      | bool: the LED is in `p` (or any child of it)                                              | `false`                       |
+| `group_index("p")`   | int: which child of `p` holds it, 0..n-1 (the FIRST child in order when children overlap) | `-1`                          |
+| `group_count("p")`   | int: how many children `p` has (0 for a leaf)                                             | `0`                           |
+| `group_t("p")`       | float 0..1: position of the LED within `p`, in LED-id order (first 0, last 1)             | `0.0`                         |
+| `group_child_t("p")` | float 0..1: position within whichever child of `p` holds the LED                          | `0.0`                         |
+
+- Call `in_group`, `group_index`, `group_t` and `group_child_t` in `shade()` (or a
+  function it calls): they read the current LED. `group_count` works anywhere.
+- Keep them in `shade()` itself: there an expression with a group query is cached
+  per LED and costs nothing after the first frame. In a helper function or
+  `update()` each call costs ~40 cycles per LED (`estimate_effect` says so).
+- A group the fixture doesn't have reads as empty (the table's last column): the
+  effect still deploys and runs; `deploy_effect` returns `group_warnings` naming
+  the fixtures that lack it. One effect works across fixtures with different
+  groups: each fixture links its own.
+- Group effects need firmware with `fx_link`; older firmware refuses them
+  ("update firmware to use groups"). See `examples/group_tips.fx`.
+
+```glsl
+vec3 shade(Led led) {
+  if (in_group("tips")) {
+    float k = float(group_index("tips")) / float(max(group_count("tips"), 1));
+    return hsv2rgb(k, 0.8, 1.0) * group_child_t("tips");   // each tip fills base to end
+  }
+  return vec3(0.0, 0.1, 0.4);
+}
+```
+
 ## Performance (the player has no FPU)
 
 The player is an ESP32-C6 at 160 MHz with no floating-point unit. `shade()` runs
