@@ -22,3 +22,14 @@ issue = "https://github.com/fughilli/splanc/issues/846"
 owner = "orchestrator"
 since = 2026-12-15
 review_by = 2026-12-22
+
+# rig-1's network DUT pi-ledmapper-1 (splanc-max-2.local) went offline around 04:00 UTC
+# 2026-12-16, most likely unplugged during a rack tidy. Needs a hands-on check; remove this
+# entry once the Pi is back on hitl-rig-1 and the test passes pinned to pi-ledmapper-1.
+[[quarantine]]
+test = "//pi/hitl/harness:fpga_ws281x_led-mapper-pi"
+reason = "rig-1 DUT splanc-max-2 offline since 2026-12-16 ~04:00 UTC (not on rig-1's AP, no lease); hardware check pending"
+issue = "https://github.com/fughilli/splanc/issues/863"
+owner = "orchestrator"
+since = 2026-12-16
+review_by = 2026-12-19
