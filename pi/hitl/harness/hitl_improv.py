@@ -51,6 +51,15 @@ from improv import (  # noqa: E402
 # the harness used to surface; we catch it here and retry / report it precisely.
 _TRANSPORT_ERRORS = (BleakError, asyncio.TimeoutError, OSError, EOFError)
 
+# Bounds on the GATT steps after the link is up. BlueZ can leave a D-Bus call
+# (StartNotify before the services resolved, a write, a disconnect) without a reply
+# for good: CI saw the board connected and then nothing for 4+ minutes until the bazel
+# test timeout killed the whole test, while the same race on another run raised "Service
+# Discovery has not been performed yet" at once and the retry provisioned it. Bounded,
+# a hang becomes that same transport error and the caller's provisioning retry runs.
+GATT_OP_TIMEOUT_S = 15.0
+DISCONNECT_TIMEOUT_S = 10.0
+
 
 def _resolve_usb_hci() -> str:
     """The first Bluetooth controller on the USB bus (a dongle), or "" if none.
@@ -348,7 +357,9 @@ async def _connect(
                 continue
         client = BleakClient(dev, timeout=connect_timeout, **_adapter_kwargs(), **client_kwargs)
         try:
-            await client.connect()
+            # bleak's own timeout covers the connect; the outer bound also covers the
+            # service resolution it waits for (BlueZ can leave that without a reply).
+            await asyncio.wait_for(client.connect(), connect_timeout + GATT_OP_TIMEOUT_S)
             if client.is_connected:
                 return client
             raise BleakError("connect returned but link is not up")
@@ -357,7 +368,8 @@ async def _connect(
             msg = str(e) or "(no message — likely a connect timeout)"
             log(f"[improv] connect {i}/{tries} failed: {type(e).__name__}: {msg}")
             try:
-                await client.disconnect()  # tear down any half-open link before retrying
+                # tear down any half-open link before retrying
+                await asyncio.wait_for(client.disconnect(), DISCONNECT_TIMEOUT_S)
             except Exception:
                 pass
             dev = None  # BlueZ has dropped it; force a fresh rediscover next try
@@ -452,10 +464,10 @@ async def provision(
             client = await _connect(dev, connect_tries, connect_timeout)
             log(f"[improv] connected={client.is_connected}")
             # Subscribe BEFORE writing so the reply is never missed.
-            await client.start_notify(CH_RPC_RESULT, on_result)
-            await client.start_notify(CH_ERROR, on_error)
+            await asyncio.wait_for(client.start_notify(CH_RPC_RESULT, on_result), GATT_OP_TIMEOUT_S)
+            await asyncio.wait_for(client.start_notify(CH_ERROR, on_error), GATT_OP_TIMEOUT_S)
             try:
-                await client.start_notify(CH_STATE, on_state)
+                await asyncio.wait_for(client.start_notify(CH_STATE, on_state), GATT_OP_TIMEOUT_S)
                 log("[improv] subscribed STATE/ERROR/RESULT")
             except Exception as e:
                 log(f"[improv] STATE subscribe failed: {type(e).__name__}: {e}")
@@ -471,7 +483,9 @@ async def provision(
             # INSIDE the adapter lock (order adapter→AP; see _ap_lock). Best-effort:
             # no lock dir (rig not yet redeployed) ⇒ unserialized, exactly as today.
             async with _ap_lock("DHCP-join window"):
-                await client.write_gatt_char(CH_RPC_CMD, rpc, response=True)
+                await asyncio.wait_for(
+                    client.write_gatt_char(CH_RPC_CMD, rpc, response=True), GATT_OP_TIMEOUT_S
+                )
                 state["ack_t"] = time.monotonic()
                 log("[improv] write ack; awaiting join…")
                 try:
@@ -511,7 +525,7 @@ async def provision(
     finally:
         if client is not None:
             try:
-                await client.disconnect()
+                await asyncio.wait_for(client.disconnect(), DISCONNECT_TIMEOUT_S)
             except Exception:
                 pass
     if state["error"]:
