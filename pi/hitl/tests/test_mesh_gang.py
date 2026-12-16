@@ -96,8 +96,11 @@ def test_gang_all_active(fake):
 def test_partial_gang_lets_go_then_retries(fake):
     # Round 1: only the first member ever activates; round 2: all do.
     fake.gate = lambda r: fake.made.index(r) == 0 or len(fake.made) > 3
+    # gather_s is also round 2's budget: all three must activate within it of the first,
+    # each from its own polling thread. 0.05 s was less than one late thread on a loaded
+    # macOS CI runner, which sent the gang to a third round (got == made[6:9]).
     with ExitStack() as st:
-        got = mesh_gang.acquire_gang(st, [None] * 3, gather_s=0.05, log=lambda m: None)
+        got = mesh_gang.acquire_gang(st, [None] * 3, gather_s=1.0, log=lambda m: None)
     first = fake.made[:3]
     assert first[0].released == ["cancelled"]  # the held unit was let go
     assert all(r.aborted for r in first[1:])  # the queued ones gave up their slots
