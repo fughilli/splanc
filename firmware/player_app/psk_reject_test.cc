@@ -11,29 +11,32 @@
 using lm_join::PskRejectWatch;
 using A = PskRejectWatch::Action;
 
+// Each distinct M1 the AP sends carries a new EAPOL Key Replay Counter.
+static uint64_t g_rc = 0;
+
 // hostapd with a wrong passphrase: M1 at 0, 100 ms, 1.1 s, 2.1 s, deauth reason 15 at 3.1 s.
 static void test_hostapd_wrong_password_reports_in_the_second_session() {
   PskRejectWatch w;
   w.on_fresh_join(1000);
   uint32_t t = 3000;  // after the forced sweep, PMK ready
-  assert(w.on_m1_answered(t) == A::kNone);
-  assert(w.on_m1_answered(t + 100) == A::kNone);
+  assert(w.on_m1_answered(t, ++g_rc) == A::kNone);
+  assert(w.on_m1_answered(t + 100, ++g_rc) == A::kNone);
   // The third answered M1 (9 M2 copies, none accepted): abandon the session now.
-  assert(w.on_m1_answered(t + 1100) == A::kAbandon);
+  assert(w.on_m1_answered(t + 1100, ++g_rc) == A::kAbandon);
   assert(w.armed() && !w.reported());
   assert(w.rejected_sessions() == 1);
   // The caller re-drove auth; the AP's next session rejects too -> report.
   t += 1300;
-  assert(w.on_m1_answered(t) == A::kNone);
-  assert(w.on_m1_answered(t + 100) == A::kNone);
-  assert(w.on_m1_answered(t + 1100) == A::kReportRejected);
+  assert(w.on_m1_answered(t, ++g_rc) == A::kNone);
+  assert(w.on_m1_answered(t + 100, ++g_rc) == A::kNone);
+  assert(w.on_m1_answered(t + 1100, ++g_rc) == A::kReportRejected);
   assert(!w.armed() && w.reported());
   // ~3.5 s after the first M1: "a few seconds", not the app's 45 s timeout.
   assert(t + 1100 - 3000 < 5000);
   // Reported once: further sessions (the join keeps retrying) stay quiet.
-  assert(w.on_m1_answered(t + 2000) == A::kNone);
-  assert(w.on_m1_answered(t + 2100) == A::kNone);
-  assert(w.on_m1_answered(t + 3100) == A::kNone);
+  assert(w.on_m1_answered(t + 2000, ++g_rc) == A::kNone);
+  assert(w.on_m1_answered(t + 2100, ++g_rc) == A::kNone);
+  assert(w.on_m1_answered(t + 3100, ++g_rc) == A::kNone);
   assert(w.on_session_end(true, t + 4000) == A::kNone);
   // A later lease (the AP let us in after all) clears the error once.
   assert(w.take_clear_on_lease());
@@ -44,9 +47,9 @@ static void test_hostapd_wrong_password_reports_in_the_second_session() {
 static void test_quick_deauth_after_m2_is_a_rejection() {
   PskRejectWatch w;
   w.on_fresh_join(0);
-  assert(w.on_m1_answered(2000) == A::kNone);
+  assert(w.on_m1_answered(2000, ++g_rc) == A::kNone);
   assert(w.on_session_end(true, 2050) == A::kAbandon);
-  assert(w.on_m1_answered(2400) == A::kNone);
+  assert(w.on_m1_answered(2400, ++g_rc) == A::kNone);
   assert(w.on_session_end(true, 2450) == A::kReportRejected);
   assert(w.reported());
 }
@@ -55,11 +58,11 @@ static void test_quick_deauth_after_m2_is_a_rejection() {
 static void test_two_answered_m1s_then_timeout_is_a_rejection() {
   PskRejectWatch w;
   w.on_fresh_join(0);
-  w.on_m1_answered(1000);
-  w.on_m1_answered(2000);
+  w.on_m1_answered(1000, ++g_rc);
+  w.on_m1_answered(2000, ++g_rc);
   assert(w.on_session_end(false, 5000) == A::kAbandon);
-  w.on_m1_answered(6000);
-  w.on_m1_answered(7000);
+  w.on_m1_answered(6000, ++g_rc);
+  w.on_m1_answered(7000, ++g_rc);
   assert(w.on_session_end(true, 9000) == A::kReportRejected);
 }
 
@@ -67,13 +70,13 @@ static void test_two_answered_m1s_then_timeout_is_a_rejection() {
 static void test_m3_disarms() {
   PskRejectWatch w;
   w.on_fresh_join(0);
-  assert(w.on_m1_answered(1000) == A::kNone);
-  assert(w.on_m1_answered(1100) == A::kNone);  // hostapd's 100 ms retransmit crossed M2
+  assert(w.on_m1_answered(1000, ++g_rc) == A::kNone);
+  assert(w.on_m1_answered(1100, ++g_rc) == A::kNone);  // hostapd's 100 ms retransmit crossed M2
   w.on_m3();
   assert(!w.armed() && !w.reported());
-  assert(w.on_m1_answered(5000) == A::kNone);
-  assert(w.on_m1_answered(5100) == A::kNone);
-  assert(w.on_m1_answered(6100) == A::kNone);
+  assert(w.on_m1_answered(5000, ++g_rc) == A::kNone);
+  assert(w.on_m1_answered(5100, ++g_rc) == A::kNone);
+  assert(w.on_m1_answered(6100, ++g_rc) == A::kNone);
   assert(!w.take_clear_on_lease());
 }
 
@@ -82,20 +85,20 @@ static void test_m3_disarms() {
 static void test_lost_m3_is_not_a_rejection() {
   PskRejectWatch w;
   w.on_fresh_join(0);
-  w.on_m1_answered(1000);
+  w.on_m1_answered(1000, ++g_rc);
   assert(w.on_session_end(true, 4100) == A::kNone);  // slow deauth, one M1
-  w.on_m1_answered(5000);
+  w.on_m1_answered(5000, ++g_rc);
   assert(w.on_session_end(false, 9000) == A::kNone);  // our watchdog, one M1
   assert(w.armed() && w.rejected_sessions() == 0);
   // One rejected session, then a lost-M3 session, then a rejected one: not "in a row".
-  w.on_m1_answered(10000);
-  w.on_m1_answered(10100);
-  assert(w.on_m1_answered(11100) == A::kAbandon);
-  w.on_m1_answered(12000);
+  w.on_m1_answered(10000, ++g_rc);
+  w.on_m1_answered(10100, ++g_rc);
+  assert(w.on_m1_answered(11100, ++g_rc) == A::kAbandon);
+  w.on_m1_answered(12000, ++g_rc);
   assert(w.on_session_end(true, 15000) == A::kNone);
-  w.on_m1_answered(16000);
-  w.on_m1_answered(16100);
-  assert(w.on_m1_answered(17100) == A::kAbandon);  // run restarted at 1
+  w.on_m1_answered(16000, ++g_rc);
+  w.on_m1_answered(16100, ++g_rc);
+  assert(w.on_m1_answered(17100, ++g_rc) == A::kAbandon);  // run restarted at 1
   assert(!w.reported());
 }
 
@@ -105,25 +108,25 @@ static void test_session_without_m2_is_neutral() {
   PskRejectWatch w;
   w.on_fresh_join(0);
   assert(w.on_session_end(true, 2000) == A::kNone);
-  w.on_m1_answered(3000);
-  w.on_m1_answered(3100);
-  assert(w.on_m1_answered(4100) == A::kAbandon);
+  w.on_m1_answered(3000, ++g_rc);
+  w.on_m1_answered(3100, ++g_rc);
+  assert(w.on_m1_answered(4100, ++g_rc) == A::kAbandon);
   assert(w.on_session_end(false, 8000) == A::kNone);  // no M2 in this one
-  w.on_m1_answered(9000);
-  w.on_m1_answered(9100);
-  assert(w.on_m1_answered(10100) == A::kReportRejected);
+  w.on_m1_answered(9000, ++g_rc);
+  w.on_m1_answered(9100, ++g_rc);
+  assert(w.on_m1_answered(10100, ++g_rc) == A::kReportRejected);
 }
 
 // Not armed (a stored-creds or wired-PROV join, or cancelled): never reports.
 static void test_unarmed_or_cancelled_never_reports() {
   PskRejectWatch w;
-  for (uint32_t i = 0; i < 10; i++) assert(w.on_m1_answered(i * 100) == A::kNone);
+  for (uint32_t i = 0; i < 10; i++) assert(w.on_m1_answered(i * 100, ++g_rc) == A::kNone);
   assert(w.on_session_end(true, 2000) == A::kNone);
   w.on_fresh_join(0);
-  w.on_m1_answered(1000);
-  w.on_m1_answered(1100);
+  w.on_m1_answered(1000, ++g_rc);
+  w.on_m1_answered(1100, ++g_rc);
   w.cancel();
-  assert(w.on_m1_answered(2100) == A::kNone);
+  assert(w.on_m1_answered(2100, ++g_rc) == A::kNone);
   assert(!w.reported() && !w.take_clear_on_lease());
 }
 
@@ -131,16 +134,16 @@ static void test_unarmed_or_cancelled_never_reports() {
 static void test_fresh_join_rearms() {
   PskRejectWatch w;
   w.on_fresh_join(0);
-  w.on_m1_answered(1000);
-  w.on_m1_answered(1100);
-  w.on_m1_answered(2100);
-  w.on_m1_answered(3000);
-  w.on_m1_answered(3100);
-  assert(w.on_m1_answered(4100) == A::kReportRejected);
+  w.on_m1_answered(1000, ++g_rc);
+  w.on_m1_answered(1100, ++g_rc);
+  w.on_m1_answered(2100, ++g_rc);
+  w.on_m1_answered(3000, ++g_rc);
+  w.on_m1_answered(3100, ++g_rc);
+  assert(w.on_m1_answered(4100, ++g_rc) == A::kReportRejected);
   w.on_fresh_join(9000);
   assert(w.armed() && !w.reported() && w.rejected_sessions() == 0);
   assert(w.started_ms() == 9000);
-  w.on_m1_answered(10000);
+  w.on_m1_answered(10000, ++g_rc);
   w.on_m3();
   assert(!w.armed() && !w.reported());
 }
@@ -149,7 +152,7 @@ static void test_fresh_join_rearms() {
 static void test_quick_window_is_wrap_safe() {
   PskRejectWatch w;
   w.on_fresh_join(0xfffff000u);
-  w.on_m1_answered(0xffffff00u);
+  w.on_m1_answered(0xffffff00u, ++g_rc);
   assert(w.on_session_end(true, 0x00000100u) == A::kAbandon);  // 512 ms later, wrapped
 }
 
@@ -176,14 +179,80 @@ static void test_last_good_network_fallback() {
 static void test_fell_back_lease_does_not_clear() {
   PskRejectWatch w;
   w.on_fresh_join(0);
-  w.on_m1_answered(1000);
-  w.on_m1_answered(1100);
-  w.on_m1_answered(2100);
-  w.on_m1_answered(3000);
-  w.on_m1_answered(3100);
-  assert(w.on_m1_answered(4100) == A::kReportRejected);
+  w.on_m1_answered(1000, ++g_rc);
+  w.on_m1_answered(1100, ++g_rc);
+  w.on_m1_answered(2100, ++g_rc);
+  w.on_m1_answered(3000, ++g_rc);
+  w.on_m1_answered(3100, ++g_rc);
+  assert(w.on_m1_answered(4100, ++g_rc) == A::kReportRejected);
   w.on_fell_back();
   assert(!w.take_clear_on_lease());
+}
+
+// rig-4 (the AP hears the board at -13 dBm): the AP's MAC re-sent ONE M1 three times in
+// ~35 ms (lost 802.11 ACKs: same frame, same replay counter), then M3 arrived. Those copies
+// are not the AP refusing M2 — the right password must never be reported rejected.
+static void test_mac_duplicates_of_one_m1_are_not_a_rejection() {
+  PskRejectWatch w;
+  w.on_fresh_join(0);
+  const uint64_t rc = 7;
+  assert(w.on_m1_answered(22085, rc) == A::kNone);
+  assert(w.on_m1_answered(22100, rc) == A::kNone);
+  assert(w.on_m1_answered(22120, rc) == A::kNone);
+  assert(w.on_m1_answered(22125, rc) == A::kNone);
+  assert(w.armed() && w.rejected_sessions() == 0);
+  // Two answered M1s worth of evidence at most would be needed to reject on session end:
+  // duplicates count once, so a timeout now is a single answered M1 (not a rejection).
+  assert(w.on_session_end(false, 26000) == A::kNone);
+  assert(w.rejected_sessions() == 0);
+  // Next session: duplicates again, then M3 — the join succeeds, nothing reported.
+  assert(w.on_m1_answered(26100, rc + 1) == A::kNone);
+  assert(w.on_m1_answered(26110, rc + 1) == A::kNone);
+  assert(w.on_m1_answered(26130, rc + 1) == A::kNone);
+  w.on_m3();
+  assert(!w.armed() && !w.reported());
+  assert(!w.take_clear_on_lease());
+}
+
+// A wrong password on the lossy link: each real retransmit (new replay counter) may arrive
+// several times. Only the distinct M1s count, so it is still reported in two sessions.
+static void test_wrong_password_with_mac_duplicates_still_reports() {
+  PskRejectWatch w;
+  w.on_fresh_join(0);
+  uint64_t rc = 100;
+  uint32_t t = 3000;
+  for (int session = 0; session < 2; session++) {
+    for (int m1 = 0; m1 < 3; m1++) {
+      uint32_t at = t + (m1 == 0 ? 0 : m1 == 1 ? 100 : 1100);
+      // A decision re-drives auth (the caller leaves FOURWAY), so later copies of that M1
+      // never reach the watch: stop there. It lands on the FIRST copy of the third M1.
+      for (int dup = 0; dup < 3; dup++) {
+        A a = w.on_m1_answered(at + dup * 10, rc);
+        if (a != A::kNone) {
+          assert(dup == 0 && m1 == 2);
+          assert(a == (session == 0 ? A::kAbandon : A::kReportRejected));
+          break;
+        }
+      }
+      rc++;
+      if (m1 < 2) assert(w.armed() && w.rejected_sessions() == (uint32_t)session);
+    }
+    t += 1300;
+  }
+  assert(w.reported());
+}
+
+// A new association may restart the AP's counter: a value seen in the previous session is
+// a new M1 in this one (the dedup is per session).
+static void test_replay_dedup_is_per_session() {
+  PskRejectWatch w;
+  w.on_fresh_join(0);
+  assert(w.on_m1_answered(1000, 1) == A::kNone);
+  assert(w.on_m1_answered(1100, 2) == A::kNone);
+  assert(w.on_m1_answered(2100, 3) == A::kAbandon);
+  assert(w.on_m1_answered(2500, 3) == A::kNone);  // new session: counts (1 answered)
+  assert(w.on_m1_answered(2600, 4) == A::kNone);
+  assert(w.on_m1_answered(3600, 5) == A::kReportRejected);
 }
 
 int main(int argc, char **argv) {
@@ -203,5 +272,10 @@ int main(int argc, char **argv) {
           {"quick_window_is_wrap_safe", test_quick_window_is_wrap_safe},
           {"last_good_network_fallback", test_last_good_network_fallback},
           {"fell_back_lease_does_not_clear", test_fell_back_lease_does_not_clear},
+          {"mac_duplicates_of_one_m1_are_not_a_rejection",
+           test_mac_duplicates_of_one_m1_are_not_a_rejection},
+          {"wrong_password_with_mac_duplicates_still_reports",
+           test_wrong_password_with_mac_duplicates_still_reports},
+          {"replay_dedup_is_per_session", test_replay_dedup_is_per_session},
       });
 }
