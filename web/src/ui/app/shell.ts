@@ -32,15 +32,15 @@ const TABS: (AppLink & { id: TabId })[] = [
 const APP_LINKS: AppLink[] = [
   { icon: "settings", label: "Settings", route: "/settings" },
   { icon: "midi", label: "MIDI controllers", route: "/settings/midi" },
-  { icon: "link", label: "Live via bridge", route: "/bridge" },
-  { icon: "graph", label: "Performance", route: "/perf" },
-  { icon: "help", label: "Docs", route: "/about?tab=docs" },
+  { icon: "bridge", label: "Live via bridge", route: "/bridge" },
+  { icon: "performance", label: "Performance", route: "/perf" },
+  { icon: "docs", label: "Docs", route: "/about?tab=docs" },
   { icon: "info", label: "About", route: "/about" },
   { icon: "mic", label: "Acid mode", route: "/acid" },
 ];
 
-const SHOW_MODE: AppLink = { icon: "effect-to-device", label: "Show mode", route: "/show" };
-const AI_SETUP: AppLink = { icon: "sparkles", label: AI_SETUP_TITLE, route: AI_SETUP_ROUTE };
+const SHOW_MODE: AppLink = { icon: "show-mode", label: "Show mode", route: "/show" };
+const AI_SETUP: AppLink = { icon: "ai", label: AI_SETUP_TITLE, route: AI_SETUP_ROUTE };
 const RAIL_KEY = "splanc.desktop-nav.collapsed";
 const COMPACT_RAIL_QUERY = "(width < 720px), (pointer: coarse)";
 

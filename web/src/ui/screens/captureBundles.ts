@@ -134,7 +134,7 @@ export function captureBundlesGroup(group: GroupFn, row: RowFn, segmented: Segme
       actions.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end";
       actions.append(
         Button({ label: "Export", icon: "download", variant: "quiet", onClick: () => void exportBundle(m) }),
-        Button({ label: "Share", icon: "upload", variant: "quiet", onClick: () => void shareBundle(m) }),
+        Button({ label: "Share", icon: "share", variant: "quiet", onClick: () => void shareBundle(m) }),
         Button({
           label: "Delete",
           icon: "trash",

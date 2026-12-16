@@ -182,7 +182,7 @@ export function openSnapshotSheet(
   const cancel = Button({ label: "Cancel send", variant: "quiet", block: true, onClick: () => ctl?.abort() });
   cancel.classList.add("diag-cancel");
   cancel.style.display = "none";
-  const share = Button({ label: "Share", icon: "upload", block: true, onClick: () => void doShare() });
+  const share = Button({ label: "Share", icon: "share", block: true, onClick: () => void doShare() });
   share.classList.add("diag-share");
   const save = Button({ label: "Save file", icon: "save", variant: "quiet", block: true, onClick: () => void doSave() });
   save.classList.add("diag-save");

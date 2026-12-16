@@ -1646,6 +1646,16 @@ body.is-locked {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.show-cue {
+  flex: none;
+  gap: 2px;
+  font-size: var(--f-caption);
+  font-weight: 600;
+}
+.show-cue svg {
+  width: 16px;
+  height: 16px;
+}
 .show-cue-a {
   color: var(--accent);
 }
@@ -4178,6 +4188,7 @@ body.is-locked {
 .appbar-menu-item svg {
   width: 18px;
   height: 18px;
+  flex: none;
 }
 .appbar-menu-divider {
   flex-shrink: 0;
