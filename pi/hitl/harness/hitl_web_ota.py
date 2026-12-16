@@ -83,7 +83,9 @@ SNAPSHOT_JS = """
   const q = (s) => document.querySelector(s);
   const st = q('.flash-status');
   const log = q('.flash-log');
-  const pill = q('.k-pill');
+  // The visible pill (the sidebar's own is hidden below 600 px).
+  const pill = [...document.querySelectorAll('.k-pill')].find((p) => p.getClientRects().length > 0)
+    || q('.k-pill');
   return {
     status: st ? st.textContent : null,
     statusClass: st ? st.className : null,
@@ -398,7 +400,8 @@ def run_browser(
         page.goto(url)
         mark("loaded", url=url)
         page.wait_for_function(
-            "() => { const p = document.querySelector('.k-pill');"
+            "() => { const p = [...document.querySelectorAll('.k-pill')]"
+            ".find((e) => e.getClientRects().length > 0);"
             " return p && p.dataset.state === 'connected'; }",
             timeout=120_000,
         )
