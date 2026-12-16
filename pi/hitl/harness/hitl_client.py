@@ -41,6 +41,7 @@ import urllib.request
 from contextlib import contextmanager
 from typing import NamedTuple
 
+import esptool_reset
 import hitl_metrics
 import serial_capture
 
@@ -584,6 +585,9 @@ class Reservation:
         self.serial_capture = os.environ.get("HITL_SERIAL_CAPTURE", "1") != "0"
         self._serial_on = False
         self.serial_logs: dict[str, str] = {}
+        # esptool --before for DUT 0, from the unit's catalog identity (see
+        # esptool_reset); set at acquire(). Tests that run esptool themselves use it.
+        self.esptool_before = esptool_reset.DEFAULT_RESET
         # Route only to rigs that serve a provisioning AP (see needs_rig_ap). A caller
         # that brings its own network (the phone benches: the phone and its C6 share
         # the bench's own Wi-Fi, not a rig AP in /status) passes needs_ap=False.
@@ -645,6 +649,7 @@ class Reservation:
         hitl_metrics.set_context(rig=_host_of(self.server or "") or None, dut=self._unit)
         self._start_hold_watchdog()
         self._serial_start()
+        self._esptool_setup()
 
     def _pool(self) -> list[str]:
         return _pool(self.extra_servers, self.exclude_servers)
@@ -1115,6 +1120,28 @@ class Reservation:
             print(f"[serial] {line}", flush=True)
         except Exception as e:  # noqa: BLE001 — capture must never fail the test
             print(f"[serial] capture unavailable: {e}", flush=True)
+
+    # --- esptool reset selection (esptool_reset) ---------------------------
+    def _esptool_setup(self) -> None:
+        """Resolve DUT 0's esptool --before from the unit's identity env and, in a
+        native-USB Linux reservation container, seed the USB-JTAG esptool config so
+        hitl-flash / hitl-monitor / ad-hoc esptool never fall back to sysfs
+        auto-detection (wrong in a container whose /dev/ttyACM0 is renamed). Never
+        fails the test: on any error the toolbox's own behaviour stands."""
+        if not self.user:
+            return
+        try:
+            p = self.ssh(esptool_reset.PROBE_CMD, capture=True, timeout=30, _raw=True)
+            system, env = esptool_reset.parse_probe(p.stdout or "")
+            self.esptool_before = esptool_reset.before_mode(env)
+            if not esptool_reset.should_seed(env, system):
+                print(f"[esptool] --before {self.esptool_before} (no config seeded)", flush=True)
+                return
+            q = self.ssh(esptool_reset.seed_cmd(), capture=True, timeout=30, _raw=True)
+            out = ((q.stdout or "") + (q.stderr or "")).strip().splitlines()
+            print(f"[esptool] {out[-1] if out else f'seed rc={q.returncode}'}", flush=True)
+        except Exception as e:  # noqa: BLE001 — must never fail the test
+            print(f"[esptool] reset selection unavailable: {e}", flush=True)
 
     def _serial_dir(self) -> str:
         """The serial logger's dir: per reservation, since a Mac rig shares /tmp."""

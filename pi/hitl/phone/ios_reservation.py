@@ -276,7 +276,9 @@ def flash_c6_cmd(port: str, root: str = REMOTE_ROOT) -> str:
         f"cd {fb}; rm -rf x; mkdir x; "
         "tar xf esp32c6_netstack_flashbundle.tar -C x; "
         f"esptool.py --chip esp32c6 --port {shlex.quote(port)} --baud 460800 "
-        "--before default_reset --after hard_reset write_flash "
+        # The bench C6 is a native USB-Serial-JTAG board: say so, rather than rely on
+        # esptool's port auto-detection (wrong whenever the OS's port metadata is).
+        "--before usb_reset --after hard_reset write_flash "
         f"--flash_mode keep --flash_freq keep --flash_size keep {imgs}"
     )
 
