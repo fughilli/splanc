@@ -148,6 +148,8 @@ class RemoteCmdTests(unittest.TestCase):
         cmd = ir.flash_c6_cmd("/dev/cu.usbmodem21101")
         self.assertIn("esptool.py --chip esp32c6", cmd)
         self.assertIn("--port /dev/cu.usbmodem21101", cmd)
+        # native USB-JTAG C6: never left to esptool's port auto-detection
+        self.assertIn("--before usb_reset --after hard_reset", cmd)
         self.assertIn("write_flash", cmd)
         # the four fixed images at their offsets
         self.assertIn("0x0 x/esp32c6_bootloader.bin", cmd)
