@@ -240,44 +240,8 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:ble_capture_e2e_netstack",
-      "message": "//pi/hitl/harness:ble_capture_e2e_netstack pi/hitl/harness/ble_capture_e2e_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:ble_player_e2e_netstack",
-      "message": "//pi/hitl/harness:ble_player_e2e_netstack pi/hitl/harness/ble_player_e2e_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:clock_app_netstack",
-      "message": "//pi/hitl/harness:clock_app_netstack pi/hitl/harness/clock_app_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:fpga_ws281x_led-mapper-pi",
       "message": "//pi/hitl/harness:fpga_ws281x_led-mapper-pi pi/hitl/harness/fpga_ws281x_led-mapper-pi error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:fx_bench_netstack",
-      "message": "//pi/hitl/harness:fx_bench_netstack pi/hitl/harness/fx_bench_netstack error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:improv_wrong_password",
-      "message": "//pi/hitl/harness:improv_wrong_password pi/hitl/harness/improv_wrong_password error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:upgrade_keeps_wifi",
-      "message": "//pi/hitl/harness:upgrade_keeps_wifi pi/hitl/harness/upgrade_keeps_wifi error and traces to no requirement",
       "route": "autonomous"
     },
     {
