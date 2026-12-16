@@ -101,8 +101,7 @@ rules), handle refunds, and keep the financial records the law requires.
   email is erased, every Apple or Google sign-in is removed, and every device
   is signed out.
 - The ledger and purchase records, which hold no name or contact details, are
-  kept as long as tax and accounting law requires
-  **[OWNER: retention period, e.g. 7 years]**.
+  kept for 7 years, as tax and accounting law requires.
 - Apple's and Stripe's own refund processes stay available to you.
 
 ## Optional recovery email
@@ -353,22 +352,22 @@ bases:
 
 ## How long we keep it
 
-| Data                                     | Kept                                                                                |
-| ---------------------------------------- | ----------------------------------------------------------------------------------- |
-| Splanc AI credits account                | Until you delete it                                                                 |
-| Ledger and purchase records              | As long as tax and accounting law requires **[OWNER: period]**, also after deletion |
-| Recovery email (scrambled copy and hint) | Until you remove it or delete the account                                           |
-| Email codes                              | 10 minutes, or until used                                                           |
-| Apple / Google sign-in link              | Until you remove it, delete the account, or Apple tells us you stopped using it     |
-| Apple's token (encrypted)                | Revoked and erased when you remove the sign-in or delete the account                |
-| Sign-in one-time codes                   | 10 minutes                                                                          |
-| Prompts                                  | Not stored by Splanc; Anthropic: up to 30 days (2 years if flagged)                 |
-| AI problem reports                       | 90 days                                                                             |
-| Device feedback                          | At most 90 days                                                                     |
-| Request logs                             | 30 days                                                                             |
-| Business-monitoring counts               | No personal data; kept as long as useful                                            |
-| IP rate-limit counters                   | At most 1 day                                                                       |
-| Stripe event ids                         | 30 days                                                                             |
+| Data                                     | Kept                                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------------------- |
+| Splanc AI credits account                | Until you delete it                                                             |
+| Ledger and purchase records              | 7 years (tax and accounting law), also after deletion                           |
+| Recovery email (scrambled copy and hint) | Until you remove it or delete the account                                       |
+| Email codes                              | 10 minutes, or until used                                                       |
+| Apple / Google sign-in link              | Until you remove it, delete the account, or Apple tells us you stopped using it |
+| Apple's token (encrypted)                | Revoked and erased when you remove the sign-in or delete the account            |
+| Sign-in one-time codes                   | 10 minutes                                                                      |
+| Prompts                                  | Not stored by Splanc; Anthropic: up to 30 days (2 years if flagged)             |
+| AI problem reports                       | 90 days                                                                         |
+| Device feedback                          | At most 90 days                                                                 |
+| Request logs                             | 30 days                                                                         |
+| Business-monitoring counts               | No personal data; kept as long as useful                                        |
+| IP rate-limit counters                   | At most 1 day                                                                   |
+| Stripe event ids                         | 30 days                                                                         |
 
 ## Your rights and choices
 
