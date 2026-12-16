@@ -47,12 +47,39 @@ cc_library(
     name = "c6_flasher",
     srcs = [
         "c6_flasher.cpp",
-        "c6_migrate.cpp",
         ":c6_stub_c",
     ],
     hdrs = ["c6_flasher.h"],
     target_compatible_with = _P4_ONLY,
     deps = ["@embedded//libs/board:arduino_core"],
+)
+
+# The P4's side of the C6 flasher app (c6-sdio-dfu.md §3): what the player links.
+cc_library(
+    name = "c6dfu_client",
+    srcs = ["c6dfu_client.cpp"],
+    hdrs = ["c6dfu_client.h"],
+    target_compatible_with = _P4_ONLY,
+    deps = [
+        ":c6_flasher",
+        "//firmware/c6dfu:c6dfu_proto",
+        "//firmware/p4/link:link_codec",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+# The one-time ESP-Hosted migration (§5): ESP-Hosted's host stack comes with it. Only the
+# bench image links it; the player never migrates.
+cc_library(
+    name = "c6_migrate",
+    srcs = ["c6_migrate.cpp"],
+    target_compatible_with = _P4_ONLY,
+    deps = [
+        ":c6_flasher",
+        ":c6dfu_client",
+        "//firmware/c6dfu:c6dfu_proto",
+        "@embedded//libs/board:arduino_core",
+    ],
 )
 
 # -- the C6's flash layout on the P4 boards (docs/design/c6-sdio-dfu.md §4) -------------
@@ -71,18 +98,20 @@ py_test(
     data = [
         "partitions_c6_frontend.csv",
         ":c6_bundle_frontend",
+        ":c6_bundle_full",
         ":partitions_c6_frontend",
-        "//firmware/c6dfu:esp32c6_rescue",
+        "//firmware/c6dfu:esp32c6_flasher",
         "//firmware/player_app:esp32c6_frontend",
         "@embedded//libs/vendor:partitions_huge_app",
     ],
     env = {
         "APP_BINS": "$(rootpaths //firmware/player_app:esp32c6_frontend)",
         "BUNDLE": "$(rootpath :c6_bundle_frontend)",
+        "FLASHER_BINS": "$(rootpaths //firmware/c6dfu:esp32c6_flasher)",
+        "FULL_BUNDLE": "$(rootpath :c6_bundle_full)",
         "CSV": "$(rootpath partitions_c6_frontend.csv)",
         "HUGE_APP_BIN": "$(rootpath @embedded//libs/vendor:partitions_huge_app)",
         "PT_BIN": "$(rootpath :partitions_c6_frontend)",
-        "RESCUE_BINS": "$(rootpaths //firmware/c6dfu:esp32c6_rescue)",
     },
     # Builds the C6 images (like //firmware/loader:layout_test).
     target_compatible_with = ["@platforms//os:linux"],
@@ -99,27 +128,44 @@ py_library(
 )
 
 # The C6 front end (Wi-Fi, BLE, TLS for the P4 player): what //firmware/player_app:
-# esp32p4_player_c6 carries and keeps on the board's C6. Written in this order (§2): the
-# rescue app (app/test) and the front end (ota_0) first, then otadata (boot_app0 selects
-# ota_0), the partition table, and the bootloader last. c6flash skips any image already in
-# place (by MD5), so after the first flash only the front end is ever rewritten.
+# esp32p4_player_c6 carries and keeps on a migrated C6's ota_0, through the flasher
+# (docs/design/c6-sdio-dfu.md §2). The front end alone: the player never writes the
+# bootloader, the table or the flasher.
 genrule(
     name = "c6_bundle_frontend",
+    srcs = ["//firmware/player_app:esp32c6_frontend"],
+    outs = ["c6_bundle_frontend/c6_bundle.bin"],
+    cmd = ("$(execpath :c6_bundle) --app 0x70000 $@ " +
+           "0x70000=$$(ls $(locations //firmware/player_app:esp32c6_frontend) | grep '\\.bin$$')"),
+    tools = [":c6_bundle"],
+)
+
+# Everything on the P4 board's C6, for the one-time migration and the bodged boards' ROM
+# path (c6migrate, §5). Written in this order: the flasher (factory) and the front end
+# (ota_0) first, then otadata (boot_app0 selects ota_0), the partition table, and the
+# bootloader last. Each writer skips an image already in place (by MD5).
+genrule(
+    name = "c6_bundle_full",
     srcs = [
         ":partitions_c6_frontend",
-        "//firmware/c6dfu:esp32c6_rescue",
+        "//firmware/c6dfu:esp32c6_flasher",
         "//firmware/player_app:esp32c6_frontend",
         "@embedded//libs/board:esp32c6_bootloader_bin",
         "@embedded//libs/vendor:boot_app0",
     ],
-    outs = ["c6_bundle_frontend/c6_bundle.bin"],
+    outs = ["c6_bundle_full/c6_full.bin"],
     cmd = ("$(execpath :c6_bundle) --app 0x70000 $@ " +
-           "0x10000=$$(ls $(locations //firmware/c6dfu:esp32c6_rescue) | grep '\\.bin$$') " +
+           "0x10000=$$(ls $(locations //firmware/c6dfu:esp32c6_flasher) | grep '\\.bin$$') " +
            "0x70000=$$(ls $(locations //firmware/player_app:esp32c6_frontend) | grep '\\.bin$$') " +
            "0xe000=$(execpath @embedded//libs/vendor:boot_app0) " +
            "0x8000=$(execpath :partitions_c6_frontend) " +
            "0x0=$(execpath @embedded//libs/board:esp32c6_bootloader_bin)"),
     tools = [":c6_bundle"],
+)
+
+c_resource_library(
+    name = "c6_bundle_full_res",
+    srcs = [":c6_bundle_full"],
 )
 
 c_resource_library(
@@ -129,7 +175,7 @@ c_resource_library(
 
 # Bench bundles for c6migrate's recovery drills (docs/design/c6-sdio-dfu.md §8): a front
 # end that hangs ("C6 STUCK": the strap must get it back) and a torn front-end write
-# ("C6 TEAR": its first 4 KB erased, so the bootloader falls back to the rescue app).
+# ("C6 TEAR": its first 4 KB erased, so the bootloader falls back to the flasher).
 genrule(
     name = "c6_bundle_stuck",
     srcs = ["//firmware/c6dfu:esp32c6_stuck_test"],
@@ -157,18 +203,20 @@ c_resource_library(
     srcs = [":c6_bundle_tear"],
 )
 
-# Bring-up: bring the board's C6 onto the front end the way the P4 player does at boot
-# (LK_OP_DFU, the SDIO D2 strap, else the one-time ESP-Hosted migration), report, then idle.
-# Its USB console takes "C6 DFU" (strap + reflash) and "C6 MIGRATE" to run a step again.
+# The bench image (c6-sdio-dfu.md §6): the one-time migration and the recovery drills, one
+# console command at a time ("C6 MIGRATE", "C6 DFU", "C6 RECOVER", ...; see the source).
 cc_binary(
     name = "c6migrate",
     srcs = ["c6migrate_main.cpp"],
     target_compatible_with = _P4_ONLY,
     deps = [
-        ":c6_bundle_frontend_res",
+        ":c6_bundle_full_res",
         ":c6_bundle_stuck_res",
         ":c6_bundle_tear_res",
         ":c6_flasher",
+        ":c6_migrate",
+        ":c6dfu_client",
+        "//firmware/c6dfu:c6dfu_proto",
         "@embedded//libs/board:arduino_core",
     ],
 )

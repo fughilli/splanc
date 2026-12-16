@@ -1,7 +1,8 @@
 """The P4 board's C6 flash layout and bundle hold what ships (docs/design/c6-sdio-dfu.md):
-the front end and the rescue app fit their slots with headroom, the shared partitions keep
-huge_app's offsets (a C6 already on huge_app keeps its data), the rescue slot is app/test,
-and the bundle writes the images in the order that keeps every moment bootable."""
+the front end and the flasher fit their slots with headroom, the shared partitions keep
+huge_app's offsets (a C6 already on huge_app keeps its data), the flasher is the one factory
+app, the full bundle writes the images in the order that keeps every moment bootable, and
+the player's bundle carries the front end alone."""
 
 import hashlib
 import os
@@ -80,37 +81,49 @@ class LayoutTest(unittest.TestCase):
         for name in ("nvs", "otadata", "spiffs", "coredump"):
             self.assertEqual(ours[name], huge[name], name)
 
-    def test_rescue_is_a_test_app_and_there_is_no_factory(self):
-        _, typ, sub, _, _, _ = self.parts["rescue"]
-        self.assertEqual((typ, sub), ("app", "test"))
-        self.assertFalse(any(r[2] == "factory" for r in self.parts.values()))
+    def test_flasher_is_the_factory_app(self):
+        _, typ, sub, _, _, _ = self.parts["flasher"]
+        self.assertEqual((typ, sub), ("app", "factory"))
+        self.assertEqual([r[0] for r in self.parts.values() if r[2] == "factory"], ["flasher"])
         self.assertEqual(self.parts["app0"][2], "ota_0")
+        # No test slot: the bootloader's fallback order must end at the flasher.
+        self.assertFalse(any(r[2] == "test" for r in self.parts.values()))
 
     def test_front_end_fits_with_headroom(self):
         _, size = self.slot("app0")
         n = os.path.getsize(bin_of("APP_BINS"))
         self.assertLessEqual(n, size - 64 * 1024, "front end is %d B in a %d B slot" % (n, size))
 
-    def test_rescue_fits_with_headroom(self):
-        _, size = self.slot("rescue")
-        n = os.path.getsize(bin_of("RESCUE_BINS"))
-        self.assertLessEqual(n, size - 16 * 1024, "rescue is %d B in a %d B slot" % (n, size))
+    def test_flasher_fits_with_headroom(self):
+        _, size = self.slot("flasher")
+        n = os.path.getsize(bin_of("FLASHER_BINS"))
+        self.assertLessEqual(n, size - 16 * 1024, "flasher is %d B in a %d B slot" % (n, size))
 
-    def test_bundle_order_and_contents(self):
-        with open(rf("BUNDLE"), "rb") as f:
+    def test_full_bundle_order_and_contents(self):
+        with open(rf("FULL_BUNDLE"), "rb") as f:
             images, sha = bundle_images(f.read())
-        rescue_off, _ = self.slot("rescue")
+        flasher_off, _ = self.slot("flasher")
         app_off, _ = self.slot("app0")
-        # Rescue and front end first, the bootloader last (§2).
-        self.assertEqual([o for o, _ in images], [rescue_off, app_off, 0xE000, 0x8000, 0x0])
+        # Flasher and front end first, the bootloader last (§5.1).
+        self.assertEqual([o for o, _ in images], [flasher_off, app_off, 0xE000, 0x8000, 0x0])
         with open(bin_of("APP_BINS"), "rb") as f:
             app = f.read()
         self.assertEqual(images[1][1][: len(app)], app)
         self.assertEqual(sha, app[c6_bundle.ELF_SHA_AT : c6_bundle.ELF_SHA_AT + 32])
-        with open(bin_of("RESCUE_BINS"), "rb") as f:
+        with open(bin_of("FLASHER_BINS"), "rb") as f:
             self.assertEqual(images[0][1][: os.path.getsize(f.name)], f.read())
         with open(rf("PT_BIN"), "rb") as f:
             self.assertEqual(images[3][1], f.read())
+
+    def test_player_bundle_is_the_front_end_alone(self):
+        with open(rf("BUNDLE"), "rb") as f:
+            images, sha = bundle_images(f.read())
+        app_off, _ = self.slot("app0")
+        self.assertEqual([o for o, _ in images], [app_off])
+        with open(bin_of("APP_BINS"), "rb") as f:
+            app = f.read()
+        self.assertEqual(images[0][1][: len(app)], app)
+        self.assertEqual(sha, app[c6_bundle.ELF_SHA_AT : c6_bundle.ELF_SHA_AT + 32])
 
 
 if __name__ == "__main__":

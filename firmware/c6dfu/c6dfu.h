@@ -1,6 +1,6 @@
-// Put the ESP32-C6 into its ROM downloader from software, without the IO9 strap
-// (docs/design/c6-sdio-dfu.md). The ROM's joint download mode listens on the SDIO slave,
-// where the P4's c6flash finds it.
+// The C6 side of the bodge-free reflash (docs/design/c6-sdio-dfu.md): read the SDIO D2
+// "virtual strap" the P4 holds across a reset, and hand the C6 to the flasher app in the
+// factory slot.
 #pragma once
 
 #include "firmware/c6dfu/c6dfu_strap.h"
@@ -9,17 +9,17 @@
 extern "C" {
 #endif
 
-// Set LP_AON_FORCE_DOWNLOAD_BOOT and reset the HP system: the ROM takes the download path.
-// The bit survives the reset; the P4's EN pulse after flashing (a chip reset) clears it.
-__attribute__((noreturn)) void c6dfu_enter_rom_download(void);
-
-// Read the SDIO D2 strap now (pull-up on, input), debounced (c6dfu_strap_held). Safe from
-// the earliest init: registers and ROM delays only.
+// Whether the P4 holds SDIO D2 (C6 GPIO22) low now (c6dfu_strap_held): one pin read when
+// it doesn't. Leaves the pin as an input with its pull-up; SDIO slave init takes it back.
 int c6dfu_strap_asserted(void);
 
-// Clear a force-download bit left set (a reset the ROM didn't honour it on). Returns
-// whether it was set.
-int c6dfu_clear_force_download(void);
+// Whether this board's partition table has the flasher (a factory app labelled
+// C6DFU_FLASHER_LABEL): only then does c6dfu_boot_flasher() lead anywhere.
+int c6dfu_have_flasher(void);
+
+// Restart into the flasher: erase otadata, so the bootloader boots the factory slot, and
+// restart. Returns (0) only when this table has no flasher: nothing was changed.
+int c6dfu_boot_flasher(void);
 
 #ifdef __cplusplus
 }

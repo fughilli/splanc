@@ -12,6 +12,8 @@
 #include "fake_idf.h"
 #include "firmware/p4/c6flash/c6_bundle_frontend_res.h"
 #include "firmware/p4/c6flash/c6_flasher.h"
+#include "firmware/p4/c6flash/c6dfu_client.h"
+#include "nvs.h"
 #include "frontend_link.h"
 #include "netstack_transport.h"
 #include "player_ffi.h"
@@ -226,10 +228,31 @@ esp_err_t essl_send_packet(essl_handle_t, const void *start, size_t len, uint32_
 const unsigned char c6_bundle_bin[] = {0};
 const size_t c6_bundle_bin_len = sizeof c6_bundle_bin;
 const uint8_t *c6_bundle_app_sha(const C6Bundle &) { return kSha; }
-int c6_flash(const C6Pins &, const C6Bundle &, C6Enter, int (*)(const char *, ...)) { return -1; }
+int c6_flash(const C6Pins &, const C6Bundle &, int (*)(const char *, ...)) { return -1; }
 int c6_migrate_hosted(const C6Pins &, const C6Bundle &, int (*)(const char *, ...)) { return C6_MIGRATE_NOT_HOSTED; }
 void c6_reset_normal(const C6Pins &) {}
 bool c6_card_answers(const C6Pins &) { return true; }
+// c6dfu_client.h: never reached (the simulated C6 always runs the carried image).
+void c6dfu_strap_reset(const C6Pins &) {}
+int c6dfu_open(const C6Pins &, int, C6DfuInfo *, C6Log) { return C6DFU_R_NO_FLASHER; }
+void c6dfu_close() {}
+int c6dfu_install(const C6Bundle &, C6Log) { return C6DFU_R_NO_FLASHER; }
+// nvs.h: in memory.
+esp_err_t nvs_open(const char *, nvs_open_mode_t, nvs_handle_t *out) {
+  *out = 1;
+  return ESP_OK;
+}
+static uint8_t g_nvs_ours = 0;
+esp_err_t nvs_get_u8(nvs_handle_t, const char *, uint8_t *out) {
+  *out = g_nvs_ours;
+  return ESP_OK;
+}
+esp_err_t nvs_set_u8(nvs_handle_t, const char *, uint8_t v) {
+  g_nvs_ours = v;
+  return ESP_OK;
+}
+esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
+void nvs_close(nvs_handle_t) {}
 // The front end's LK_OP_DFU hook (relay_main.cpp on the chip): the P4 never sends it here,
 // because the simulated C6 always runs the carried image.
 void frontend_dfu_requested(void) {}

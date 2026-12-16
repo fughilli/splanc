@@ -1,6 +1,6 @@
-// The SDIO D2 "virtual strap" (docs/design/c6-sdio-dfu.md §1.2): the P4 holds the C6's
-// SDIO D2 line (C6 GPIO22) low across a reset to ask the C6 for its ROM downloader. This
-// header is the pure decision, shared by the front end's boot hook, the rescue app and the
+// The SDIO D2 "virtual strap" (docs/design/c6-sdio-dfu.md §2.2): the P4 holds the C6's
+// SDIO D2 line (C6 GPIO22) low across a reset to ask the C6 for its flasher app. This
+// header is the pure decision, shared by the front end's boot hook and the
 // host test; the pin reads and the delay are passed in.
 #pragma once
 

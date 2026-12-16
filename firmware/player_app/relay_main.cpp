@@ -865,11 +865,12 @@ void netstack_console_hook(const char *line, size_t len) {
   frontend_link_log(t);
 }
 
-// LK_OP_DFU (docs/design/c6-sdio-dfu.md): the P4 is about to reflash this C6 over SDIO.
+// LK_OP_DFU (docs/design/c6-sdio-dfu.md §2.1): the P4 is about to reflash this C6 over SDIO:
+// restart into the flasher app.
 void frontend_dfu_requested(void) {
-  Log().printf("[dfu] the P4 asked for the ROM downloader: resetting into it\n");
+  Log().printf("[dfu] the P4 asked for the flasher: restarting into it\n");
   delay(30);  // the line above, out over the link
-  c6dfu_enter_rom_download();
+  if (!c6dfu_boot_flasher()) Log().printf("[dfu] no flasher partition on this C6: staying\n");
 }
 
 void setup() {

@@ -8,9 +8,11 @@
 // image whose region already holds it (by MD5) is not written at all, so the bootloader and
 // partition table are written only when they change.
 //
-// Getting the C6 into its ROM downloader needs no IO9 bodge (c6-sdio-dfu.md §1.2): our C6
-// images enter it themselves, on LK_OP_DFU or when the P4 holds SDIO D2 low across a reset.
-// The SDIO pins are slot 1 through the GPIO matrix. The SDMMC host must be free.
+// This ROM path needs the IO9 bodge wire: the C6 ROM starts its SDIO downloader only for
+// the GPIO9 strap (c6-sdio-dfu.md §7). Bodge-free boards go through our flasher app instead
+// (c6dfu_client.h); this path stays for boards with the wire and for their one-time move to
+// the flasher layout. The SDIO pins are slot 1 through the GPIO matrix. The SDMMC host must
+// be free.
 #pragma once
 
 #include <stddef.h>
@@ -23,11 +25,11 @@ struct C6Pins {
 };
 
 // The Waveshare ESP32-P4-WIFI6 / Espressif P4 boards: EN on GPIO54, SDIO slot 1 on
-// 18/19/14..17. GPIO4 is where older bring-up boards jumpered the C6's IO9 (pad 4 of J2): it
-// is still driven low during a strap reset so a C6 that predates the strap check (an old
-// front end, a blank C6) is caught on boards that have the wire. Bodge-free boards don't
-// need it: GPIO4 is then an unconnected header pin.
-constexpr C6Pins kWaveshareP4Wifi6 = {54, 4, 18, 19, 14, 15, 16, 17};
+// 18/19/14..17. GPIO4 is where bring-up boards jumpered the C6's IO9 (pad 4 of J2); on a
+// bodge-free board it is an unconnected header pin, and c6_flash simply finds no ROM.
+constexpr C6Pins kWaveshareP4Wifi6 = {54, -1, 18, 19, 14, 15, 16, 17};
+// The same board with the bodge wire (C6 IO9 -> P4 GPIO4): only c6migrate's "C6 BRINGUP".
+constexpr C6Pins kWaveshareP4Wifi6Bodged = {54, 4, 18, 19, 14, 15, 16, 17};
 
 // A c6_bundle.py blob: its images and the app's ELF SHA-256.
 struct C6Bundle {
@@ -40,19 +42,10 @@ const uint8_t* c6_bundle_app_sha(const C6Bundle& b);
 
 // The image the bundle writes at `offset` (uncompressed size, zlib stream), or false.
 bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** z, uint32_t* zsize);
-
-// How the C6 gets to its ROM downloader for c6_flash.
-enum C6Enter {
-  // Hold SDIO D2 (and the IO9 bodge pin) low, pulse EN, keep holding 1.5 s: our front end's
-  // boot check or the rescue app sees the strap; a bodged board's ROM sees IO9.
-  C6_ENTER_STRAP,
-  // Hold SDIO D2 low without a reset: the rescue app, just installed through ESP-Hosted and
-  // running, is waiting for it (c6-sdio-dfu.md §5.2). Avoids a reset, which the factory
-  // bootloader could answer with a rollback.
-  C6_ENTER_STRAP_HOLD,
-  // The front end was just sent LK_OP_DFU and is resetting into the ROM by itself.
-  C6_ENTER_COMMANDED,
-};
+// Its images in write order: how many, the i-th one's offset, an offset's MD5 (16 bytes).
+uint32_t c6_bundle_count(const C6Bundle& b);
+uint32_t c6_bundle_offset(const C6Bundle& b, uint32_t i);
+bool c6_bundle_md5(const C6Bundle& b, uint32_t offset, const uint8_t** md5);
 
 // c6_flash's results. Negative = failed; the "no downloader" ones mean the C6 never reached
 // its ROM downloader (or isn't listening on SDIO there), so nothing was written.
@@ -65,19 +58,20 @@ enum {
 };
 inline bool c6_flash_no_downloader(int rc) { return rc <= C6_FLASH_NO_CARD && rc >= C6_FLASH_NO_STUB; }
 
-// Get the C6 into its ROM downloader (`enter`), upload the stub, write and verify every
-// image that differs, then reset it into its new firmware (EN pulse: a chip reset, which
-// also clears the force-download bit). Progress goes to `log` (printf-like; may be null).
-int c6_flash(const C6Pins& pins, const C6Bundle& bundle, C6Enter enter, int (*log)(const char* fmt, ...));
+// Get the C6 into its ROM downloader (IO9 low across EN: needs pins.boot, the bodge), upload
+// the stub, write and verify every image that differs, then reset it into its new firmware
+// (EN pulse). Progress goes to `log` (printf-like; may be null).
+int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
 
-// The one-time migration of a factory C6 (Espressif's ESP-Hosted slave, c6-sdio-dfu.md
-// §5.2): install the bundle's rescue image (the one at C6_RESCUE_OFFSET) through
-// ESP-Hosted's own OTA, then c6_flash(C6_ENTER_STRAP_HOLD) the whole bundle. Returns 0 when
-// the C6 now runs the bundle; C6_MIGRATE_NOT_HOSTED when no ESP-Hosted slave answered;
-// another negative on failure (the rescue app hands a C6 that didn't make it back to
-// ESP-Hosted on its own).
+// The one-time migration of a factory C6 (Espressif's ESP-Hosted slave, c6-sdio-dfu.md §5):
+// install the full bundle's flasher (the image at C6_FLASHER_OFFSET) through ESP-Hosted's
+// own OTA; from that foreign slot the flasher writes itself into our factory slot and our
+// partition table, restarts on our layout and writes the front end. Never called by the
+// player: c6migrate's "C6 MIGRATE" only, until the path is proven on hardware. Returns 0
+// when the C6 runs the front end; C6_MIGRATE_NOT_HOSTED when no ESP-Hosted slave answered
+// (nothing was changed); another negative on failure (logged with what state it left).
 enum { C6_MIGRATE_NOT_HOSTED = -200 };
-constexpr uint32_t C6_RESCUE_OFFSET = 0x10000;  // the app/test slot (partitions_c6_frontend.csv)
+constexpr uint32_t C6_FLASHER_OFFSET = 0x10000;  // the factory slot (partitions_c6_frontend.csv)
 int c6_migrate_hosted(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
 
 // Whether anything on the C6 answers SDIO card init right now (the ROM downloader, our

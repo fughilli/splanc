@@ -1,10 +1,11 @@
 """Reflash the P4 board's ESP32-C6 without the IO9 bodge (docs/design/c6-sdio-dfu.md).
 
-- c6dfu: put the C6 into its ROM downloader from software (LP_AON force-download bit),
-  and read the SDIO D2 "virtual strap" the P4 holds across a reset.
-- c6dfu_boot_hook: the front end's earliest-init strap check (alwayslink).
-- esp32c6_rescue: the tiny app in the C6's app/test slot (and the ESP-Hosted migration's
-  first step) that hands the C6 to the ROM downloader.
+- c6dfu_proto: the P4 <-> flasher protocol (pure; the P4's client uses it too).
+- c6dfu: read the SDIO D2 "virtual strap" the P4 holds across a reset; restart into the
+  flasher.
+- c6dfu_boot_hook: the front end's boot-time strap check (alwayslink).
+- esp32c6_flasher: the flasher app in the C6's factory slot, our SDIO downloader (also the
+  ESP-Hosted migration's first step).
 """
 
 load("@embedded//rules:firmware.bzl", "firmware_binary")
@@ -34,11 +35,27 @@ cc_test(
 )
 
 cc_library(
+    name = "c6dfu_proto",
+    hdrs = ["c6dfu_proto.h"],
+    deps = ["//firmware/p4/link:link_codec"],
+)
+
+cc_test(
+    name = "c6dfu_proto_test",
+    srcs = ["c6dfu_proto_test.cc"],
+    deps = [
+        ":c6dfu_proto",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_library(
     name = "c6dfu",
     srcs = ["c6dfu.cpp"],
     hdrs = ["c6dfu.h"],
     target_compatible_with = _C6_ONLY,
     deps = [
+        ":c6dfu_proto",
         ":c6dfu_strap",
         "@embedded//libs/board:arduino_core",
     ],
@@ -54,18 +71,19 @@ cc_library(
 )
 
 cc_binary(
-    name = "rescue",
-    srcs = ["rescue_main.cpp"],
+    name = "flasher",
+    srcs = ["flasher_main.cpp"],
     target_compatible_with = _C6_ONLY,
     deps = [
-        ":c6dfu",
+        ":c6dfu_proto",
+        "//firmware/p4/link:link_codec",
         "@embedded//libs/board:arduino_core",
     ],
 )
 
 firmware_binary(
-    name = "esp32c6_rescue",
-    binary = ":rescue",
+    name = "esp32c6_flasher",
+    binary = ":flasher",
     board = "esp32c6",
     opt_mode = "opt",
     tags = ["manual"],

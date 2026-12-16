@@ -9,7 +9,10 @@
 // network": on the P4 the radio is the front end's business.
 //
 // At boot the P4 checks that the C6 runs the front-end image it carries, by the ELF
-// SHA-256 in the C6's HELLO, and flashes it over SDIO when it doesn't (//firmware/p4/c6flash).
+// SHA-256 in the C6's HELLO, and updates it through the C6's flasher app when it doesn't
+// (docs/design/c6-sdio-dfu.md §2; //firmware/p4/c6flash:c6dfu_client). It never touches a C6
+// that hasn't been migrated onto the flasher layout (a factory ESP-Hosted C6, an old front
+// end): that is c6migrate's job, by hand, until the migration is proven on hardware.
 #include <driver/sdmmc_host.h>
 #include <esp_serial_slave_link/essl.h>
 #include <esp_serial_slave_link/essl_sdio.h>
@@ -18,6 +21,8 @@
 
 #include "firmware/p4/c6flash/c6_bundle_frontend_res.h"
 #include "firmware/p4/c6flash/c6_flasher.h"
+#include "firmware/p4/c6flash/c6dfu_client.h"
+#include <nvs.h>
 #include <esp_expression_with_stack.h>  // a staged shared effect loads on a stack of its own
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
@@ -650,34 +655,58 @@ bool netstack_osc_send(const uint8_t *data, size_t len) {
   return true;
 }
 
-// Get the C6 onto the front end this P4 carries, without the IO9 bodge
-// (docs/design/c6-sdio-dfu.md §1.2, §5):
-// 1. a front end that obeys LK_OP_DFU (LK_FE_DFU in its HELLO) is told to go to its ROM
-//    downloader;
-// 2. otherwise, or if that didn't take: the SDIO D2 strap across an EN pulse (our front end's
-//    boot check and the rescue app answer it; so does the ROM of a board with the old IO9
-//    wire);
-// 3. no ROM downloader answering at all: a factory C6 (ESP-Hosted). Migrate it once.
-// The link must be up (step 1) or closed; it is closed on return.
-static int c6_bring_to_bundle(const C6Bundle &bundle) {
-  static bool migrate_tried = false;
-  int rc = -1;
-  if (g_essl && g_c6_sha_valid && (g_c6_features & LK_FE_DFU)) {
-    send_link(LK_OP_DFU, nullptr, 0);
-    vTaskDelay(pdMS_TO_TICKS(50));  // the front end logs it and resets
-    sdio_close();
-    rc = c6_flash(kWaveshareP4Wifi6, bundle, C6_ENTER_COMMANDED, printf);
-    if (rc == 0) return 0;
+// Whether this board's C6 is ours (it has said HELLO as the flasher, or as a front end
+// that takes LK_OP_DFU): only then may the P4 reset it, strap it or write it. Kept in NVS,
+// so a C6 that hangs after a P4 reboot is still recovered. A factory ESP-Hosted C6 or an
+// old front end never sets it: the P4 leaves those alone (c6migrate migrates them).
+static bool c6_is_ours() {
+  static int cached = -1;
+  if (cached >= 0) return cached != 0;
+  nvs_handle_t h;
+  uint8_t v = 0;
+  if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u8(h, "ours", &v);
+    nvs_close(h);
   }
+  cached = v;
+  return v != 0;
+}
+
+static void c6_mark_ours() {
+  if (c6_is_ours()) return;
+  nvs_handle_t h;
+  if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
+    nvs_set_u8(h, "ours", 1);
+    nvs_commit(h);
+    nvs_close(h);
+  }
+  printf("[link] this C6 runs our flasher layout: the P4 may update and recover it from now on\n");
+}
+
+// Bring a C6 of ours onto the front end this P4 carries, through its flasher app (§2):
+//   C6_VIA_FLASHER   the flasher already runs (its HELLO);
+//   C6_VIA_COMMAND   the front end (LK_FE_DFU) is told to restart into it, on the open link;
+//   C6_VIA_STRAP     no front end answers: SDIO D2 held across an EN pulse (a stuck app).
+// The link is closed on return; 0 once the flasher has booted the new front end.
+enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP };
+static int c6_update(C6Via via) {
+  const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
+  if (via == C6_VIA_COMMAND && g_essl) {
+    send_link(LK_OP_DFU, nullptr, 0);
+    vTaskDelay(pdMS_TO_TICKS(300));  // the front end erases otadata and restarts
+  }
+  g_up = false;
   sdio_close();
-  rc = c6_flash(kWaveshareP4Wifi6, bundle, C6_ENTER_STRAP, printf);
-  if (c6_flash_no_downloader(rc) && !migrate_tried) {
-    // Once per boot: the migration resets the C6 a few times, and a C6 it can't migrate
-    // stays on its factory firmware (the rescue app hands it back).
-    migrate_tried = true;
-    printf("[link] no C6 ROM downloader on the strap: trying the one-time ESP-Hosted migration\n");
-    rc = c6_migrate_hosted(kWaveshareP4Wifi6, bundle, printf);
-    if (rc == C6_MIGRATE_NOT_HOSTED) printf("[link] not an ESP-Hosted C6 either: needs the IO9 wire (see c6-sdio-dfu.md)\n");
+  if (via == C6_VIA_STRAP) {
+    printf("[link] no front end: holding the SDIO D2 strap across a C6 reset (its flasher)\n");
+    c6dfu_strap_reset(kWaveshareP4Wifi6);
+  }
+  C6DfuInfo info = {};
+  int rc = c6dfu_open(kWaveshareP4Wifi6, 10000, &info, printf);
+  if (rc == 0) rc = c6dfu_install(bundle, printf);
+  if (rc) {
+    c6dfu_close();
+    printf("[link] C6 update failed (%d)\n", rc);
   }
   return rc;
 }
@@ -696,7 +725,9 @@ void netstack_setup(void) {
   const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
   const uint8_t *want = c6_bundle_app_sha(bundle);
   for (int attempt = 0; attempt < 2; attempt++) {
-    c6_reset_normal(kWaveshareP4Wifi6);
+    // Only once: a front end the flasher just booted is still proving itself (rollback
+    // pending), and a reset then would send it back to the flasher.
+    if (attempt == 0 && c6_is_ours()) c6_reset_normal(kWaveshareP4Wifi6);
     g_c6_sha_valid = false;
     if (sdio_open()) {
       // Its HELLO starts with its loop(), after its whole setup (BLE, the TLS key, the
@@ -712,31 +743,52 @@ void netstack_setup(void) {
       printf("[link] SDIO up but no HELLO from the C6 (rx %u B, %u frames, %u noise)\n", (unsigned)g_stats.rx_bytes,
              (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_noise);
     }
-    if (g_c6_sha_valid && want && memcmp(g_c6_sha, want, 32) == 0) {
+    const bool flasher = g_c6_sha_valid && (g_c6_features & LK_FE_FLASHER);
+    const bool dfu_capable = g_c6_sha_valid && (g_c6_features & LK_FE_DFU);
+    if (flasher || dfu_capable) c6_mark_ours();
+    if (g_c6_sha_valid && !flasher && want && memcmp(g_c6_sha, want, 32) == 0) {
       g_up = true;
       printf("[link] C6 front end up over SDIO, image %02x%02x%02x%02x (matches)\n", want[0], want[1], want[2],
              want[3]);
       send_hello();
       return;
     }
-    if (attempt == 1) break;
-    if (g_c6_sha_valid) {
-      printf("[link] C6 runs image %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x: flashing the C6\n",
-             g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
-    } else {
-      printf("[link] no front end answering on SDIO: flashing the C6\n");
+    if (g_c6_sha_valid && !flasher && !dfu_capable) {
+      // A front end from before the flasher layout (a bodged board's): it runs, but this P4
+      // can't update it without the IO9 wire. c6migrate's "C6 BRINGUP" moves it over.
+      g_up = true;
+      printf("[link] C6 runs an older front end %02x%02x%02x%02x (no flasher on its layout): using it as is;\n"
+             "[link] update it once with c6migrate (docs/design/c6-sdio-dfu.md §5.3)\n",
+             g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3]);
+      send_hello();
+      return;
     }
-    c6_bring_to_bundle(bundle);
+    if (attempt == 1) break;
+    if (flasher) {
+      printf("[link] the C6 is in its flasher: installing front end %02x%02x%02x%02x\n", want[0], want[1], want[2],
+             want[3]);
+      c6_update(C6_VIA_FLASHER);
+    } else if (dfu_capable) {
+      printf("[link] C6 runs image %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x: updating it\n", g_c6_sha[0],
+             g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
+      c6_update(C6_VIA_COMMAND);
+    } else if (c6_is_ours()) {
+      c6_update(C6_VIA_STRAP);
+    } else {
+      printf("[link] no front end on SDIO, and this C6 was never ours (a factory ESP-Hosted C6?): leaving it\n"
+             "[link] alone. Migrate it once with c6migrate's C6 MIGRATE (docs/design/c6-sdio-dfu.md §5)\n");
+      sdio_close();
+      break;
+    }
   }
   printf("[link] the C6 front end isn't answering yet: retrying with backoff\n");
 }
 
 // The front end can come up late (its first boot generates its TLS key), or come back
-// after the link was lost: keep looking. Misses back off (5 s, 10 s, 20 s ... 5 min); every
-// third one resets the C6 first, so a front end whose SDIO slave is wedged comes back, and
-// every sixth one reflashes it (the strap path: a front end that hangs in boot is caught by
-// its own strap check), never more often than the backoff allows. Never an endless 5 s EN
-// pulse train.
+// after the link was lost: keep looking. Misses back off (5 s, 10 s, 20 s ... 5 min). On a
+// C6 of ours every third one resets it first (a wedged SDIO slave comes back) and every
+// sixth one recovers it through the flasher (the D2 strap: a front end that hangs in boot),
+// never more often than the backoff allows. A C6 that isn't ours is only ever looked at.
 static void sdio_retry() {
   static int64_t next = 0;
   static int misses = 0;
@@ -746,10 +798,10 @@ static void sdio_retry() {
   next = now + backoff_us;
   g_c6_sha_valid = false;
   ++misses;
-  if (misses % 6 == 0) {
-    printf("[link] front end still not answering: reflashing the C6\n");
-    c6_bring_to_bundle({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
-  } else if (misses % 3 == 0) {
+  if (c6_is_ours() && misses % 6 == 0) {
+    printf("[link] front end still not answering: recovering the C6 through its flasher\n");
+    c6_update(C6_VIA_STRAP);
+  } else if (c6_is_ours() && misses % 3 == 0) {
     printf("[link] front end still not answering: resetting the C6\n");
     c6_reset_normal(kWaveshareP4Wifi6);
   }
@@ -760,7 +812,12 @@ static void sdio_retry() {
     sdio_rx();
     vTaskDelay(pdMS_TO_TICKS(10));
   }
-  if (g_c6_sha_valid) {
+  if (g_c6_sha_valid && (g_c6_features & LK_FE_FLASHER)) {
+    c6_mark_ours();
+    printf("[link] the C6 is in its flasher: installing the front end\n");
+    c6_update(C6_VIA_FLASHER);
+    next = esp_timer_get_time();  // look for the new front end's HELLO right away
+  } else if (g_c6_sha_valid) {
     g_up = true;
     misses = 0;
     backoff_us = 5 * 1000 * 1000;

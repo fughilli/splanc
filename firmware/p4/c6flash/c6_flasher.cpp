@@ -136,26 +136,15 @@ void pulse_en(const C6Pins& p) {
   gpio_set_level((gpio_num_t)p.en, 1);
 }
 
-// Put the C6 on its way to the ROM downloader.
-void enter_download(const C6Pins& p, C6Enter how) {
-  switch (how) {
-    case C6_ENTER_STRAP:
-      strap(p, true);
-      pulse_en(p);
-      // ROM (IO9 latched here on a bodged board) + bootloader + the image check
-      // (power-on SHA of a 2 MB app) + the front end's CORE-stage strap read, with margin.
-      vTaskDelay(pdMS_TO_TICKS(1500));
-      strap(p, false);
-      break;
-    case C6_ENTER_STRAP_HOLD:
-      // The rescue app polls every ~20 ms and needs 20 ms of low.
-      drive_low(p.d2);
-      vTaskDelay(pdMS_TO_TICKS(1500));
-      release(p.d2);
-      break;
-    case C6_ENTER_COMMANDED:
-      break;
-  }
+// Put the C6 on its way to the ROM downloader: IO9 (the bodge wire) low across an EN pulse.
+// D2 low with it: a C6 already on the front end restarts into the flasher instead, and
+// answers nothing here (c6_flash reports C6_FLASH_NO_CARD; c6dfu_* takes it from there).
+void enter_download(const C6Pins& p) {
+  strap(p, true);
+  pulse_en(p);
+  // ROM (IO9 latched at reset), with margin.
+  vTaskDelay(pdMS_TO_TICKS(1500));
+  strap(p, false);
   vTaskDelay(pdMS_TO_TICKS(300));  // the ROM brings its SDIO slave up
 }
 
@@ -399,6 +388,23 @@ bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size, const u
   return false;
 }
 
+uint32_t c6_bundle_count(const C6Bundle& b) { return c6_bundle_app_sha(b) ? le32(b.data + 4) : 0; }
+
+uint32_t c6_bundle_offset(const C6Bundle& b, uint32_t i) {
+  return i < c6_bundle_count(b) && 40 + (uint64_t)(i + 1) * 28 <= b.len ? le32(b.data + 40 + i * 28) : 0xffffffffu;
+}
+
+bool c6_bundle_md5(const C6Bundle& b, uint32_t offset, const uint8_t** md5) {
+  const uint32_t count = c6_bundle_count(b);
+  for (uint32_t i = 0; i < count && 40 + (uint64_t)(i + 1) * 28 <= b.len; i++) {
+    if (le32(b.data + 40 + i * 28) == offset) {
+      *md5 = b.data + 40 + i * 28 + 12;
+      return true;
+    }
+  }
+  return false;
+}
+
 bool c6_card_answers(const C6Pins& pins) {
   Ctx c = {};
   const bool up = host_up(c, pins);
@@ -411,21 +417,24 @@ void c6_reset_normal(const C6Pins& pins) {
   pulse_en(pins);
 }
 
-int c6_flash(const C6Pins& pins, const C6Bundle& bundle, C6Enter enter, int (*log)(const char*, ...)) {
+int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*, ...)) {
   Ctx c = {};
   c.log = log;
   if (!c6_bundle_app_sha(bundle)) {
     LOG(c, "c6flash: not a C6 bundle\n");
     return -1;
   }
+  if (pins.boot < 0) {
+    LOG(c, "c6flash: this board has no IO9 wire: the ROM downloader is out of reach\n");
+    return C6_FLASH_NO_CARD;
+  }
   const uint32_t count = le32(bundle.data + 4);
   c.dma = static_cast<uint8_t*>(heap_caps_malloc(kMaxTransaction + 64, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
   if (!c.dma) return -2;
   int rc = 0;
   const int64_t t0 = esp_timer_get_time();
-  static const char* const kHow[] = {"strap + reset", "strap, no reset", "commanded"};
-  LOG(c, "c6flash: C6 to its ROM downloader (%s)\n", kHow[enter]);
-  enter_download(pins, enter);
+  LOG(c, "c6flash: C6 to its ROM downloader (IO9 strap + reset)\n");
+  enter_download(pins);
   if (!host_up(c, pins)) {
     LOG(c, "c6flash: no SDIO answer from the C6 ROM\n");
     rc = C6_FLASH_NO_CARD;
@@ -469,7 +478,7 @@ int c6_flash(const C6Pins& pins, const C6Bundle& bundle, C6Enter enter, int (*lo
   }
   sdmmc_host_deinit();
   heap_caps_free(c.dma);
-  c6_reset_normal(pins);  // boot whatever is in flash now (a chip reset: clears force-download)
+  c6_reset_normal(pins);  // boot whatever is in flash now
   LOG(c, "c6flash: %s in %u ms\n", rc == 0 ? "done" : "failed", (unsigned)((esp_timer_get_time() - t0) / 1000));
   return rc;
 }

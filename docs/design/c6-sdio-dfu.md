@@ -1,297 +1,291 @@
 # Reflashing the P4 board's ESP32-C6 without the GPIO9 bodge
 
-Status: **the recommended mechanism (§1, ROM force-download) does not work on the C6.**
-The forced path boots the ROM into `USB_BOOT`, which never starts the SDIO slave. Proven
-by the ROM disassembly and on rig-5 board A, whose C6 is now unreachable over SDIO (§8).
-Do not flash any image from this branch onto a factory P4 board. The way forward is the
-owner's plan (§1.3), reworked in §9.
+Status: implemented on branch `c6-sdio-dfu`. The migration and the recovery drills are not
+yet verified on hardware (§6, §12).
 
 Today the P4 reflashes its C6 (`//firmware/p4/c6flash`, `p4-c6-split.md` §5.1) by holding
-the C6's IO9 boot strap low while it pulses EN. That puts the C6 ROM into its download
-mode, which listens on the SDIO slave. The P4 then uploads Espressif's flasher stub over
-SDIO and writes the images. Holding IO9 needs a bodge wire from the C6's IO9 pad to P4
-GPIO4. This design drops the wire.
+the C6's IO9 boot strap low while it pulses EN. That starts the C6 ROM's SDIO downloader;
+the P4 uploads Espressif's flasher stub through it and writes the images. Holding IO9 needs
+a bodge wire from the C6's IO9 pad to P4 GPIO4. This design drops the wire.
 
-The owner's goals are fixed:
+The owner's goals:
 
 - no bodge wire;
-- the P4 can always put the C6 back into a mode where it can reflash it;
-- a C6 app that is stuck can be recovered by power-cycling the C6 and catching it early
-  in boot (the "grace window");
-- the factory C6 firmware is replaced once, and every later update is bodge-free.
+- a command in the C6 app, and a C6 boot path of ours, that hand the C6 to an SDIO
+  downloader the P4 can always reach;
+- the factory boot path is told once to boot ours (the one-time migration);
+- a C6 app that is stuck is recovered by the P4 power-cycling the C6 and catching it at
+  boot.
 
-The mechanism was left open. This document compares two mechanisms and recommends one.
+## 1. The mechanism
 
-## 1. The cheaper mechanism: let C6 software force the ROM downloader
+The C6 has to run an SDIO downloader of its own: the ROM's is reachable only through the
+GPIO9 strap (§7). So:
 
-### 1.1 What the silicon offers
+- **The flasher app** (`//firmware/c6dfu:esp32c6_flasher`) sits in the C6's factory slot,
+  labelled `flasher`. It is an IDF `sdio_slave` app that speaks the link's framing
+  (`firmware/p4/link/link_codec.h`): a HELLO with `LK_FE_FLASHER`, then the flasher
+  protocol (§3). It writes any flash range except its own image.
+- **The second-stage bootloader stays stock IDF.** It already does what we need: with
+  otadata blank it boots the factory slot, and it falls back to the factory slot whenever
+  ota_0 fails validation. The factory slot is the flasher.
+- **The front end** (`relay_main.cpp`, ota_0) hands the C6 to the flasher in two ways. It
+  obeys `LK_OP_DFU` from the P4, and its boot hook checks the SDIO D2 strap (§2.2). Either
+  way it erases otadata and restarts (`c6dfu_boot_flasher`).
+- **The P4** (`//firmware/p4/c6flash:c6dfu_client`) drives the flasher. The player uses it
+  for regular updates and recovery, and only on a C6 already migrated (§2.4).
 
-- **A register bit that forces download boot.** `LP_AON_SYS_CFG_REG` bit 30,
-  `LP_AON_FORCE_DOWNLOAD_BOOT` (`soc/esp32c6/register/soc/lp_aon_reg.h` in the pinned
-  IDF v5.5.4). It is in the always-on LP domain. A system reset or CPU reset keeps it.
-  A chip reset clears it: EN pulsed low, power-on, brown-out. With the bit set, the ROM
-  takes the download path at the next HP reset, whatever IO9 says. It is the C6
-  counterpart of the `RTC_CNTL_FORCE_DOWNLOAD_BOOT` bit that IDF's USB console and
-  arduino-esp32's "restart into the bootloader" use on the S2, S3 and C3.
-- **An eFuse that can disable it.** `EFUSE_DIS_FORCE_DOWNLOAD` (BLK0 bit 12) turns the
-  bit off. It is burned only when flash encryption is enabled in release mode, which no
-  board of ours does.
-- **The ROM downloader listens on SDIO.** The strap path already proves this on our
-  boards: the bodge puts the C6 in "joint download" mode, and the P4 talks the ROM's SIP
-  protocol over SDIO (bring-up 2026-11-11).
-- **What still needs hardware proof.** Whether the downloader the *forced* path enters
-  also listens on SDIO. No Espressif document says so either way. The strap and the bit
-  feed the same boot-mode decision in the ROM, and the downloader is the same code, so
-  this is expected. Section 8 records the measured result, and section 5.2 makes the
-  migration safe even if the answer is no.
+"Our bootloader" is therefore the flasher plus the front end's boot hook, not a rebuilt
+second-stage bootloader. A custom second stage would add nothing the stock one lacks here.
+Installing it would rewrite the bootloader sectors, the one write a power cut turns into a
+brick. And the build has no IDF bootloader target (it uses the prebuilt one).
 
-### 1.2 How the P4 asks for it
+## 2. Getting into the flasher, and back out
 
-Once a C6 image of ours is running, three triggers lead to the same place: the bit is
-set, the C6 resets into the ROM, and the existing c6flash SIP and stub path writes the
-images. None of them needs the bodge.
+### 2.1 The commanded path (the regular update)
 
-| Trigger | When it's used | How it works |
+The P4 sees a HELLO from a front end whose image SHA differs from the one it carries:
+
+1. The P4 sends `LK_OP_DFU` (front ends with `LK_FE_DFU` only).
+2. The front end erases otadata and restarts.
+3. The bootloader boots the flasher, and the P4 waits for its HELLO.
+4. The P4 checks the front end's slot by MD5. If it differs, it erases, writes in 4000-byte
+   chunks and verifies by MD5.
+5. `C6DFU_BOOT_OTA0`: the flasher sets ota_0 (`esp_ota_set_boot_partition` checks the
+   image first) and restarts.
+
+### 2.2 The SDIO D2 strap (a stuck front end)
+
+The P4 holds SDIO D2 (C6 GPIO22) low, pulses EN and keeps holding for 3 s
+(`c6dfu_strap_reset`). The front end's boot hook (`c6dfu_boot_hook.cpp`) runs as an
+`ESP_SYSTEM_INIT_FN` in the SECONDARY stage: after flash and heap are up, before
+`app_main`, Wi-Fi, BLE or any of our setup. It reads GPIO22 with its pull-up on. If the line
+stays low for 20 ms (`c6dfu_strap.h`), it calls `c6dfu_boot_flasher`.
+
+- An app that hangs or crashes anywhere in its own code is caught.
+- SDIO traffic can't fake it: the board has 51k pull-ups on D0–D3, and a data transfer
+  holds a line for tens of µs, not 20 ms.
+
+### 2.3 Torn writes and bad front ends
+
+- **A power cut during a front-end write:** otadata was erased before the write began, so
+  every boot lands in the flasher.
+- **A front end that fails validation:** the bootloader falls back to the factory slot.
+- **A front end that boots but never proves healthy:** the flasher boots new images with
+  rollback pending. The front end's OTA health check (`ota_app.cpp`) marks it valid, or
+  rolls it back to the flasher.
+- **The P4 that sent the C6 to the flasher goes away:** with no request for 60 s, the
+  flasher boots ota_0 if it validates. Otherwise it stays.
+
+### 2.4 What the player does (and never does)
+
+`link_transport.cpp` remembers in NVS (`c6dfu/ours`) that its C6 has said HELLO as the
+flasher, or as a front end with `LK_FE_DFU`. Only for such a C6 does the player:
+
+- pulse EN at boot;
+- update it (§2.1);
+- recover it when no front end answers (§2.2, at most every sixth backoff step:
+  5 s … 5 min).
+
+**The player never migrates a C6.** A factory ESP-Hosted C6 gets one log line pointing at
+c6migrate. A front end from before the flasher layout (a bodged board's) is used as it is,
+with a log line. The player no longer calls the ROM path at all. That replaces main's
+unconditional `c6_flash` and its endless EN pulses.
+
+## 3. The flasher protocol
+
+The protocol is in `firmware/c6dfu/c6dfu_proto.h` (pure, host-tested by
+`c6dfu_proto_test`). It travels in `LK_LINK` frames whose op byte is `LK_OP_FLASH`.
+
+- A request is `op, cmd, tag, args`. A reply is `op, cmd | 0x80, tag, status, data`.
+- One request is in flight at a time. The reply is the flow control: a write is
+  acknowledged once it is in flash.
+
+| cmd | arguments | reply data |
 | --- | --- | --- |
-| **`LK_OP_DFU` link command** | the front end is up (normal update) | The P4 sends `LK_LINK{LK_OP_DFU}`. The front end sets the bit and resets. It advertises the command in its HELLO with the feature bit `LK_FE_DFU` |
-| **SDIO D2 "virtual strap"** | the front end is stuck, or hangs before the link is up | The P4 holds SDIO D2 (C6 GPIO22) low while it pulses EN, and keeps it low for 1.5 s. The front end's earliest init (`ESP_SYSTEM_INIT_FN`, CORE stage, before FreeRTOS, Wi-Fi, BLE or any constructor of ours) reads GPIO22 with its pull-up on. If the pin stays low for 20 ms, it sets the bit and resets |
-| **Rescue app** | the front end's image is invalid (a torn write, an erased slot) | The partition table gets a small `app/test` partition holding `c6_rescue`. The stock IDF bootloader boots `ota_0` (the front end). When that image fails validation, it falls back to the test app. The rescue app enters the ROM downloader at once |
+| INFO | – | the running partition, flash size, layout (ours or foreign) |
+| ERASE | off, len (4 KB-aligned) | – |
+| WRITE | off, ≤ 4000 B | – |
+| MD5 | off, len | 16-byte MD5 (the C6 ROM's MD5) |
+| BOOT | mode: OTA0, FLASHER, BACK (to the app it was installed over), RESTART | – |
 
-Why D2: the C6's SDIO pins are fixed (CMD 18, CLK 19, D0..D3 20..23). They are not boot
-straps, and the P4 can drive any of them as a plain GPIO when its SDMMC host is down.
+ERASE and WRITE are refused (`C6DFU_OVERLAPS_RUNNING`) if they touch the flasher's own
+image, and refused if they run past the end of flash.
 
-- CLK can idle low, and CMD and D0 carry the card's own signalling. D2 only moves during
-  data transfers, and it idles high: the P4's slot pull-ups and the board's pull-ups hold
-  it there.
-- A 512-byte block at 20 MHz holds a data line for about 50 µs. A reset in the middle of
-  traffic can't hold D2 low for 20 ms. Only the P4's deliberate hold can.
+## 4. The C6's partition table on the P4 boards
 
-### 1.3 Option B: the owner's plan, a C6 bootloader of our own
+From `firmware/p4/c6flash/partitions_c6_frontend.csv`: huge_app, with the factory slot cut
+from the front of the app slot. nvs, otadata, spiffs and coredump keep huge_app's offsets.
 
-Replace the IDF second-stage bootloader with ours. Ours would:
-
-1. wait 2 s at every boot for an SDIO command;
-2. implement its own flashing protocol over SDIO, or force the ROM downloader as above;
-3. then boot the app.
-
-The ESP-provided bootloader would be asked once to DFU into ours.
-
-### 1.4 Comparison
-
-| | A: ROM force-download + rescue app + D2 strap (recommended) | B: our own second-stage bootloader |
-| --- | --- | --- |
-| New code on the C6 | about 60 lines in the front end, plus a few-KB rescue app. Both are ordinary IDF apps built by the existing rules | a bare-metal bootloader built from IDF bootloader sources (no Bazel rule for that exists here), plus an SDIO slave driver and a flash protocol in it |
-| Flash protocol | the existing, hardware-proven c6flash SIP and stub path, unchanged | new: written, tested and kept in step on both sides |
-| The bootloader at 0x0 | the stock IDF one, written once at migration and then never again (c6flash skips images whose MD5 already matches) | ours, and every fix to it is a bootloader rewrite: the one write that bricks a board if it tears |
-| Boot cost for the lamp | one GPIO read, a few µs; 20 ms only while the P4 asserts the strap | 2 s at every C6 boot, unless it is gated on the same strap, which removes the reason for having it |
-| Stuck-app recovery | P4: hold D2, pulse EN | P4: pulse EN, talk to the bootloader within 2 s |
-| Bad-image recovery | the IDF bootloader falls back to the rescue app | ours would have to check the image too |
-| Unrecoverable cases (bodge needed) | torn bootloader or partition-table write (at migration only); a broken rescue app *and* a broken front end at once; eFuse `DIS_FORCE_DOWNLOAD` | the same, plus any bug in our bootloader |
-
-**Recommendation: A.** It meets every goal, and it adds no protocol: everything after
-"the C6 is in its ROM downloader" is the path we already run. It keeps the
-best-tested piece, the IDF bootloader, and stops rewriting it. The owner's grace window
-survives as a window the P4 *opens* (the strap), so the C6 never waits for it. B costs
-more and carries more brick risk, and it buys nothing A lacks. B remains a later step if
-A's force-download ever proves unreliable: B's bootloader would check the same D2 strap.
-
-## 2. Safety
-
-**A bad front end:**
-
-- *Its image is invalid* (a torn write, a bad CRC or SHA): the bootloader skips it and
-  boots the rescue app. The rescue app enters the ROM downloader. The P4 sees no HELLO,
-  reflashes, and checks every image by MD5.
-- *It is valid but hangs or crash-loops:* the P4 sees no HELLO. With backoff, it holds
-  the D2 strap and pulses EN. The front end's CORE-stage check runs before anything that
-  could hang, so the C6 lands in the ROM downloader.
-- *It runs but answers wrong* (another image): the P4 sends `LK_OP_DFU`, or uses the
-  strap if the front end predates the command.
-
-**Write order and atomicity.** Flash erase is not atomic, so c6flash orders and skips
-writes to keep every moment bootable:
-
-1. **Skip what is already there.** Before writing an image, c6flash asks the stub for
-   the MD5 of that region. If it matches, the image is not written. In steady state only
-   the front end's slot is ever written, so the bootloader and the partition table are
-   written exactly once, at migration.
-2. **Order the writes so each step leaves the board bootable.** The order is: rescue
-   (test slot), front end (`ota_0`), otadata, partition table, bootloader.
-   - A torn front-end write leaves a valid rescue app.
-   - A torn rescue write leaves a valid front end.
-   - A torn otadata write makes the IDF bootloader "try all partitions", which still
-     boots the front end.
-
-**Bootloader and partition-table updates are rare and verified.**
-
-- They come only from a P4 release whose bundle carries a different bootloader. Today
-  that is the arduino-esp32 prebuilt bootloader, pinned with the SDK.
-- Each one is MD5-checked after writing.
-- They are written last, so the window in which a board can be bricked is the roughly
-  0.3 s erase and write of 0x0..0x5000.
-- They can't be made atomic: the ROM reads exactly one bootloader at 0x0.
-
-**What can still brick a board and needs the IO9 bodge, or the C6's UART pads plus IO9:**
-
-- power lost during the bootloader write (only at migration, or after a bootloader
-  change);
-- power lost during the partition-table write (same occasions);
-- a front end that hangs or crashes *before* its CORE-stage init runs, released
-  together with a broken rescue app. Both must fail at once; CI boots both;
-- the `DIS_FORCE_DOWNLOAD` eFuse burned (we never burn it);
-- a C6 flash chip failure.
-
-On the Waveshare P4 boards, the C6's UART0 and IO9 are reachable only on the 4-pad
-array next to the C6 module (J2). The C6's USB pins are not routed to a connector. So a
-bricked C6 needs a bodge or pogo pins on J2.
-
-## 3. Boot-time cost for the lamp
-
-The LEDs hang off the P4, and the P4 renders from its own flash with the link down
-(`p4-c6-split.md` §4.5), so no C6 boot or reflash blanks the lamp. The C6's own boot
-time is still worth keeping short, because Wi-Fi and wss come back later the longer it
-takes.
-
-- **Normal boot: one GPIO read, a few µs.** The check costs 20 ms only while D2 is low,
-  which happens only when the P4 asks.
-- **No fixed 2 s window anywhere.** The front end never waits.
-- **The rescue app's 10 s window.** The rescue app waits for the strap only when it runs
-  from an OTA slot. That happens only during the one-time migration from ESP-Hosted
-  (§5). Under our own partition table it enters the downloader at once.
-- **The P4 side.** A reflash parks the link: about 1.5 s of strap hold, then the
-  transfer (about 30 s for the 1.8 MB front end at the stub's rate). Clients see the C6
-  drop and come back, as after any C6 reboot. The P4 keeps rendering throughout.
-
-The retry loop in `link_transport.cpp` used to pulse EN every 15 s forever. It now backs
-off 5 s, 10 s, 20 s … 5 min, and it never reflashes more than once per backoff step.
-
-## 4. Partition table for the P4 board's C6
-
-`firmware/p4/c6flash/partitions_c6_frontend.csv` is huge_app with a rescue slot carved
-out of the front of the app slot. nvs, otadata, spiffs and coredump keep their offsets,
-so a C6 that is already on huge_app keeps its Wi-Fi credentials, name and TLS identity.
-
-| Partition | Type | Offset | Size |
+| name | type | offset | size |
 | --- | --- | --- | --- |
-| nvs | data/nvs | 0x9000 | 20K |
-| otadata | data/ota | 0xe000 | 8K |
-| rescue | **app/test** | 0x10000 | 128K |
-| app0 | app/ota_0 | 0x30000 | 2880K |
-| spiffs | data/spiffs | 0x310000 | 896K |
-| coredump | data/coredump | 0x3F0000 | 64K |
+| nvs | data/nvs | 0x9000 | 0x5000 (20 KB) |
+| otadata | data/ota | 0xE000 | 0x2000 (8 KB) |
+| flasher | app/factory | 0x10000 | 0x60000 (384 KB) |
+| app0 | app/ota_0 | 0x70000 | 0x2A0000 (2688 KB) |
+| spiffs | data/spiffs | 0x310000 | 0xE0000 (896 KB) |
+| coredump | data/coredump | 0x3F0000 | 0x10000 (64 KB) |
 
-- **Why `test`, not `factory`.** With otadata erased, the IDF bootloader prefers a
-  `factory` app. It boots a `test` app only as the last resort. The front end's OTA code
-  (`ota_app.cpp`) also treats a `factory` app as "the loader". So `test` keeps the front
-  end the default boot, and leaves its OTA behaviour exactly as on huge_app.
-- **The bundle's otadata.** It is `boot_app0.bin`, which selects `ota_0`.
-- **The layout test.** `//firmware/p4/c6flash:layout_test` checks that the front end
-  fits with at least 64 KB to spare and the rescue app with at least 16 KB, and that the
-  shared partitions match huge_app's offsets.
+- The flasher is 292 KB (`layout_test` keeps 16 KB of headroom).
+- The front end fits with more than 64 KB to spare.
+- The front end's OTA code ignores a factory slot labelled `flasher`: it is not a network
+  OTA loader.
+
+Bundles (`c6_bundle.py`):
+
+- **The player's bundle** (`c6_bundle_frontend`) is the front end alone. The player never
+  writes the bootloader, the table or the flasher.
+- **The full bundle** (`c6_bundle_full`: flasher, front end, otadata, table, bootloader, in
+  that order) is c6migrate's.
 
 ## 5. The one-time migration
 
-### 5.1 Boards that already run our front end (the bodge fitted)
+### 5.1 Factory boards (ESP-Hosted on the C6, no bodge)
 
-Nothing extra is needed. Their front end predates `LK_OP_DFU` and the strap check, so the
-new P4 image falls back to the strap path. That path also drives the old IO9 bodge pin
-(GPIO4) when the board config has one. The flash writes the new table, the rescue app
-and the new front end. From then on the bodge is unused and can be removed.
+c6migrate's `C6 MIGRATE` (`c6_migrate.cpp`) runs these steps:
 
-### 5.2 Factory boards (ESP-Hosted on the C6, no bodge)
+1. **Probe.** EN pulse, then SDIO card init. A C6 that answers nothing is not ESP-Hosted:
+   stop, nothing changed. (ESP-Hosted's host code corrupts its heap on a silent card.)
+2. **ESP-Hosted OTA of the flasher image.** The host stack is ESP-Hosted's own API, not
+   arduino's wrapper. The slave writes it into its inactive OTA slot. Old slaves boot it on
+   OTA end; newer ones (2.6+) are sent `activate`.
+3. **The flasher on the foreign layout.**
+   - The P4 waits up to 20 s for its HELLO. If none, an EN pulse and 20 s more: the factory
+     bootloader boots the new slot.
+   - The flasher marks itself valid, so a reset doesn't roll it back.
+4. **The flasher writes itself into our factory slot (0x10000).**
+   - It refuses if that overlaps the slot it runs from.
+   - On any failure: `BOOT_BACK` to ESP-Hosted. Nothing of ours is left.
+5. **Our partition table (0x8000).** This is the one bricking window (§8).
+6. **Erase otadata (0xE000) and nvs, then `BOOT_RESTART`.** The factory bootloader reads
+   our table, finds otadata blank and boots the flasher from the factory slot.
+7. **On our layout:** erase spiffs (fresh littlefs), write the front end, `BOOT_OTA0`.
 
-The C6 ships with Espressif's ESP-Hosted slave, which talks to the P4 over the same
-SDIO bus. ESP-Hosted can update itself from its host: `esp_hosted_slave_ota_begin`,
-`write`, `end` and `activate` write an image into its own OTA slot and boot it. The
-pinned P4 SDK carries the ESP-Hosted host (v2.12.8, `esp32-hal-hosted.c` in
-arduino-esp32 3.3.10). So the P4 can ask the factory firmware to install our rescue app:
+The factory bootloader stays. Our table and images are stock IDF formats it reads. Writing
+our bootloader too would add a second bricking window, for nothing.
 
-1. **Detect.** The P4 resets the C6 and opens SDIO, and no HELLO arrives. A strap-path
-   flash then fails to reach a ROM downloader. A factory C6 behaves exactly like this.
-2. **Install the rescue app through ESP-Hosted.** `hostedInitWiFi()` connects to the
-   slave and logs its version. The P4 streams the bundle's rescue image (the same bytes
-   that go to the test slot) through the slave OTA, activates it and closes ESP-Hosted.
-3. **Catch it in the strap window.** Running from an OTA slot, the rescue app waits up
-   to 10 s for D2 low. The P4 holds the strap and pulses EN (the ordinary strap path),
-   and the rescue app forces the ROM downloader.
-4. **Flash everything.** c6flash writes the full bundle: rescue, front end, otadata,
-   table, and the bootloader last. From then on the board is on §1.2's triggers.
-5. **If the forced downloader does not answer on SDIO**, the board is put back as it
-   came:
-   - the P4 releases the strap and pulses EN;
-   - the rescue app sees no strap within its window;
-   - it selects the other app slot (the factory ESP-Hosted image) and restarts;
-   - the P4 logs it and stops trying.
+### 5.2 Board after migration
 
-The factory ESP-Hosted bootloader and partition table are untouched until step 4.
+The board has:
 
-**Brick windows during migration:**
+- the factory bootloader;
+- our table;
+- the flasher in factory;
+- the front end in ota_0.
 
-- *Step 2 cannot brick.* ESP-Hosted writes its own inactive slot, and the old image
-  stays bootable.
-- *Step 4 can brick only in the bootloader or partition-table write* (§2). Each of those
-  writes comes after the front end and the rescue app are written and verified.
+After that, the player keeps it up to date (§2.4).
 
-## 6. Code
+### 5.3 Bodged boards
 
-| Where | What |
+A board with the IO9 wire, running an older front end on the huge_app layout, moves over
+once with c6migrate's `C6 BRINGUP`. That is the ROM path (`c6_flash` with
+`kWaveshareP4Wifi6Bodged`), writing the full bundle. The player only uses its old front end
+as it is.
+
+## 6. Hardware plan
+
+### 6.1 Board A (rig-5, CH343 5CF7153559)
+
+Board A's C6 is in its USB-only ROM downloader after the failed ROM-route test (§12).
+Recovering it needs the IO9 wire or the C6's own UART/USB (desk D-771).
+
+Once recovered (on the bodge or the C6's UART), make it factory again: flash ESP-Hosted
+back, or run `C6 BRINGUP` and then run the migration from a fresh ESP-Hosted image if one
+can be had. Then, on the bench image `esp32p4_c6migrate`:
+
+1. `C6 MIGRATE`: the full migration (§5.1); `C6 STATUS` shows the front end.
+2. `C6 DFU`: the commanded path. The front end is already in place, so expect an MD5 skip,
+   then a front end with a different SHA.
+3. `C6 STUCK`, then `C6 RECOVER`: the stuck-app recovery with the D2 strap.
+4. `C6 TEAR`: a torn front-end write followed by a reset, which must land in the flasher;
+   then `C6 DFU`.
+5. Flash `esp32p4_player_c6`. Check that it updates the C6 through `LK_OP_DFU` and recovers
+   `C6 STUCK` (run from the bench image first) through the strap.
+
+### 6.2 Board B (rig-5, CH343 5CF7155722): the final smoke test
+
+Board B runs only after board A has passed every step above. Each step, and its recovery
+if it fails:
+
+| step | what runs | if it fails | recovery |
+| --- | --- | --- | --- |
+| B0 | flash `esp32p4_c6migrate` onto the P4 (esptool over the CH343) | P4 doesn't boot | reflash the P4 over the CH343 (the P4 is never at risk) |
+| B1 | `C6 STATUS`: no HELLO expected (ESP-Hosted) | – | read-only |
+| B2 | `C6 MIGRATE` steps 1–2 (probe, ESP-Hosted OTA) | OTA error | none needed: ESP-Hosted keeps running (it writes only its inactive slot) |
+| B3 | step 3: flasher HELLO on the foreign layout | no HELLO after reset | ESP-Hosted's bootloader rolls back to ESP-Hosted, or the flasher's 60 s idle timeout hands back |
+| B4 | step 4: flasher into 0x10000 | refused or failed | `BOOT_BACK` to ESP-Hosted (automatic) |
+| B5 | step 5: partition table | write error (power is not cut on the bench) | rerun `C6 MIGRATE` before any reset: the flasher still runs. A cut inside the ~50 ms write needs the bodge |
+| B6 | step 6: otadata erase, restart onto our layout | no HELLO | EN pulse: blank otadata, so the bootloader boots the flasher |
+| B7 | step 7: front end into ota_0, boot it | write or verify error | the C6 stays in the flasher; `C6 DFU` retries |
+| B8 | flash `esp32p4_player_c6`; the C6 comes up; a front end with another SHA is updated through `LK_OP_DFU` | no HELLO | `C6 RECOVER` from the bench image (D2 strap) |
+
+## 7. Why not the C6 ROM's own downloader
+
+The first version of this design forced the ROM downloader from software: the
+`LP_AON_FORCE_DOWNLOAD_BOOT` bit, then a reset. It cannot work.
+
+**The ROM code.** `esp32c6_rev0_rom.elf` (esp-rom-elfs 20260528), `main` at 0x400188d0:
+
+- The ROM starts the SDIO slave (`sip_init_attach`) only for strap values 1 and 4 to 7.
+  Those are GPIO9 low with GPIO8 high: "DOWNLOAD(USB/UART0/SDIO_...)".
+- The forced path presents strap 0, `USB_BOOT` ("wait usb download"). That mode serves only
+  the C6's own USB-Serial-JTAG. rig-5's C6 devkits print that same banner after a USB-JTAG
+  reset into download.
+
+**On hardware (rig-5 board A, 2026-12-16).**
+
+- The factory ESP-Hosted slave accepted an OTA of the old rescue app over SDIO. The
+  slave's version is unknown: it doesn't answer `Req_GetCoprocessorFwVersion`.
+- The rescue app ended in the forced downloader.
+- From then on nothing answered SDIO card init: across EN pulses, with D2 held, with D2
+  driven high, or once a second for 60 s.
+
+## 8. What can still brick a board
+
+- **Factory boards:** a power cut during the migration's partition-table write (one 4 KB
+  sector, ~50 ms), once per board. Recovery is the IO9 wire or the C6's UART0 (the J2 pads).
+  Whether the Waveshare board routes the C6's USB anywhere is unverified.
+- **A front end without the boot hook** that hangs with a valid image. Ours links it
+  (`c6dfu_boot_hook`, alwayslink). A future front end that dropped it would be recoverable
+  only by a torn-write fallback.
+- **Not a brick risk:**
+  - any front-end write (§2.3);
+  - the flasher writing anything outside its own slot;
+  - the player (it never touches a C6 it hasn't seen as ours).
+
+## 9. Boot-time cost for the lamp
+
+A normal front-end boot pays one GPIO read (a few µs) in the SECONDARY init stage. Only
+while the P4 holds D2 low does the check take 20 ms, and then the C6 restarts into the
+flasher anyway. There is no grace window at every boot, so a lamp never blips for this.
+The "2 s grace window" is the P4's 3 s strap hold across a reset.
+
+## 10. P4 image size
+
+- **The player** carries only the front end, not the flasher, table or bootloader, and does
+  not link ESP-Hosted. Its release (tracker) build is 3,027,600 B, in the 3 MB slot with
+  118 KB to spare. main's is 3,042,320 B.
+- **The bench image** `esp32p4_c6migrate` carries the full bundle and ESP-Hosted: 2.09 MB.
+
+## 11. Code
+
+| where | what |
 | --- | --- |
-| `firmware/c6dfu/` | `c6dfu.h`: `c6dfu_enter_rom_download()` and the strap read. `c6dfu_strap.h`: the debounce, a pure function with a host test. `c6dfu_boot_hook.cpp`: the front end's CORE-stage check. `rescue_main.cpp`: the rescue app |
-| `firmware/p4/link/link_codec.h` | `LK_OP_DFU = 10`, `LK_FE_DFU = 1 << 1` |
-| `firmware/player_app/frontend_link.cpp`, `relay_main.cpp` | the front end handles `LK_OP_DFU` and advertises `LK_FE_DFU` |
-| `firmware/p4/c6flash/c6_flasher.*` | entry modes (`C6_ENTER_STRAP`, `C6_ENTER_COMMANDED`), an optional bodge pin (`boot = -1` when it isn't fitted), MD5 skip, ordered writes. `c6_migrate_hosted()` does §5.2 |
-| `firmware/p4/c6flash/c6_bundle.py` | `--app` names the front end's offset. Images keep the command-line order |
-| `firmware/player_app/link_transport.cpp` | the bring-up: command, then strap, then the ESP-Hosted migration, with backoff |
-| `//firmware/p4/c6flash:esp32p4_c6migrate` | bring-up image: run the whole procedure once on the P4's serial console, then idle |
+| `firmware/c6dfu/c6dfu_proto.h` | the flasher protocol (pure) + `c6dfu_proto_test` |
+| `firmware/c6dfu/c6dfu_strap.h` | the strap debounce (pure) + `c6dfu_strap_test` |
+| `firmware/c6dfu/c6dfu.cpp`, `c6dfu_boot_hook.cpp` | strap read, `c6dfu_boot_flasher`, the front end's boot hook |
+| `firmware/c6dfu/flasher_main.cpp` | the flasher app |
+| `firmware/c6dfu/stuck_test_main.cpp` | a hanging front-end stand-in with the boot hook (bench) |
+| `firmware/p4/c6flash/c6dfu_client.*` | the P4's flasher client |
+| `firmware/p4/c6flash/c6_migrate.cpp` | the ESP-Hosted migration (bench image only) |
+| `firmware/p4/c6flash/c6_flasher.*` | bundle access; the ROM path (bodged boards only) |
+| `firmware/p4/c6flash/c6migrate_main.cpp` | the bench image's console commands |
+| `firmware/player_app/link_transport.cpp` | the player: update and recover a C6 of ours |
+| `firmware/player_app/relay_main.cpp` | the front end: `LK_OP_DFU` restarts into the flasher |
 
-## 7. Recovering a stuck front end by hand
+## 12. Hardware results
 
-Only the bench image (`//firmware/p4/c6flash:esp32p4_c6migrate`) has console commands:
-`C6 DFU`, `C6 MIGRATE`, `C6 BRINGUP`, `C6 RESET`, `C6 PROBE`, `C6 STUCK`, `C6 TEAR`. The
-player has none.
-
-## 8. Hardware results (rig-5, 2026-12-16)
-
-Board A (P4 CH343 5CF7153559, no bodge) ran the bench image:
-
-1. `C6 MIGRATE` against the factory C6. Its slave answered ESP-Hosted RPCs over SDIO but
-   not the version request (`Req_GetCoprocessorFwVersion` timed out, so its version is
-   unknown; it predates that RPC). OTA begin, write and end of the 285 KB rescue app all
-   succeeded; `Req_OTAActivate` got no answer (the old slave boots the new image on end).
-2. From then on nothing on the C6 answers SDIO card init: not ESP-Hosted, not the ROM.
-   Checked with EN pulses, with the D2 strap held, with D2 driven high through the
-   rescue app's window, and once a second for 60 s after a reset.
-
-Why, from the C6 ROM (`esp32c6_rev0_rom.elf`, esp-rom-elfs 20260528, `main` at
-0x400188d0): the ROM starts the SDIO slave (`sip_init_attach`) only for strap values
-1 and 4 to 7 (GPIO9 low, GPIO8 high: "DOWNLOAD(USB/UART0/SDIO_...)"). The forced
-download path presents strap 0 (`USB_BOOT`, "wait usb download": the banner rig-5's C6
-devkits print after a USB-JTAG reset into download). That mode serves only the C6's own
-USB-Serial-JTAG. So every route in this branch that ends in `c6dfu_enter_rom_download()`
-(the link `LK_OP_DFU` command, the D2 boot check, the rescue app) parks the C6 where the P4
-cannot reach it.
-
-Board A's C6 now boots the rescue app, which ends in that state. Recovering it needs the
-IO9 bodge (then the old strap path works), or the C6's own USB or UART0 (J2 pads on the
-Waveshare board; whether its USB is routed anywhere is unverified). Board B is untouched:
-factory P4 and factory C6.
-
-## 9. The way forward: the owner's plan
-
-The C6 has to run its own SDIO downloader, because the ROM's is reachable only through the
-GPIO9 strap. Sketch:
-
-- **Our own C6 second-stage bootloader** (IDF bootloader, our sdkconfig). It checks D2
-  (GPIO22) at boot (IDF's `CONFIG_BOOTLOADER_APP_TEST` with a short hold time, or a
-  custom hook) and a flag word in LP memory. Either one selects the flasher app; normal
-  boots pay one pin read, so the lamp doesn't blip.
-- **A flasher app in the test partition**: an IDF `sdio_slave` app that takes images
-  from the P4 and writes flash. It replaces the ROM's SIP and stub on the P4 side.
-- **The front end** takes the link DFU command, sets the flag and restarts.
-- **Grace window for a stuck app**: the P4 holds D2 low and pulses EN; the bootloader
-  boots the flasher.
-- **Migration**: ESP-Hosted OTA installs the flasher app (proven above: the factory
-  slave accepts an OTA). The flasher must then work standalone on the factory layout. It
-  must accept the P4's bootloader, partition table and images over SDIO, and must never
-  hand off to a mode the P4 can't reach. Rewriting the bootloader sectors stays the
-  one window in which a power cut bricks the board.
+- **2026-12-16, board A:** the ROM route failed as described in §7. Board A's C6 needs
+  rescue (desk D-771).
+- **Board B:** untouched (factory P4, factory C6).
+- **The flasher route:** pending board A's recovery.

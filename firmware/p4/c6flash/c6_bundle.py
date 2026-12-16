@@ -1,9 +1,9 @@
 """Pack the C6 images into one blob the P4 image carries (docs/design/p4-c6-split.md §5.1).
 
-    c6_bundle.py [--app 0x70000] out.bin 0x10000=rescue.bin 0x70000=app.bin 0xe000=otadata.bin \
+    c6_bundle.py [--app 0x70000] out.bin 0x10000=flasher.bin 0x70000=app.bin 0xe000=otadata.bin \
         0x8000=partitions.bin 0x0=bootloader.bin
 
-The images are written in the order given (docs/design/c6-sdio-dfu.md §2): rescue and app
+The images are written in the order given (docs/design/c6-sdio-dfu.md §4): flasher and app
 first, the bootloader last, so every moment of a reflash leaves something bootable.
 --app names the front end's offset (its ELF SHA-256 is the bundle's identity); default
 0x10000 (huge_app).
@@ -68,9 +68,7 @@ def _pack(images: list, elf_sha: bytes) -> tuple:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument(
-        "--app", type=lambda v: None if v == "none" else int(v, 0), default=APP_OFFSET
-    )
+    ap.add_argument("--app", type=lambda v: None if v == "none" else int(v, 0), default=APP_OFFSET)
     ap.add_argument("out")
     ap.add_argument("images", nargs="+")
     a = ap.parse_args()
