@@ -30,6 +30,9 @@ const CSS = `
   gap: var(--sp-2);
   min-height: 52px;
   border-bottom: 1px solid var(--border);
+  /* Rows' buttons stay >= 8 px apart even when a narrow panel wraps the count. */
+  padding-block: 4px;
+  box-sizing: border-box;
   padding-left: calc(var(--grp-depth, 0) * 18px);
 }
 .grp-row:last-child { border-bottom: 0; }
@@ -116,6 +119,8 @@ const CSS = `
   inset: 0;
   z-index: 200;
   height: auto !important;
+  /* The shell pads the stage on desktop; full screen has no gutter. */
+  padding: 0;
   background: #000;
 }
 .screen--detail.detail--selecting .detail-canvas { border-radius: 0; flex: 1 1 0; height: 100%; }

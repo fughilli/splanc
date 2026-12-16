@@ -867,6 +867,11 @@
     margin-top: var(--sp-2);
     border-top: 0;
   }
+  /* Four panel tools (Transform, Topology, Groups, Digital twin): two rows of
+     two rather than three and a lone fourth. */
+  .desktop-details .detail-tools:has(> .k-actiontile:nth-of-type(4)):not(:has(> .k-actiontile:nth-of-type(5))) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   @container (width < 17.5rem) {
     .desktop-details .detail-tools {
       grid-template-columns: repeat(2, minmax(0, 1fr));
