@@ -72,6 +72,16 @@ const paths = {
   eye: tablerIcons["eye"],
   "eye-off": tablerIcons["eye-off"],
   wifi: tablerIcons["wifi"],
+  // LED groups: three clusters of dots, one ringed (a named set of LEDs).
+  groups: `<circle cx="7" cy="7" r="4.2"/><g fill="currentColor" stroke="none"><circle cx="5.6" cy="6" r="1.1"/><circle cx="8.4" cy="6" r="1.1"/><circle cx="7" cy="8.6" r="1.1"/><circle cx="16" cy="6" r="1.1"/><circle cx="18.6" cy="8" r="1.1"/><circle cx="6" cy="16.5" r="1.1"/><circle cx="8.6" cy="18.6" r="1.1"/><circle cx="16" cy="16" r="1.1"/><circle cx="18.6" cy="18.4" r="1.1"/><circle cx="15.4" cy="19" r="1.1"/></g>`,
+  // Selection tools (LED groups editor).
+  tap: `<path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11"/><path d="M12 10.5V9.5a1.5 1.5 0 0 1 3 0V12"/><path d="M15 11.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-.6a6 6 0 0 1-4.9-2.6L4 14.6a1.5 1.5 0 0 1 2.4-1.8L9 15.5"/>`,
+  lasso: `<path d="M7.5 17.2C4.6 16 3 14 3 11.5 3 7.4 7 4 12 4s9 3.4 9 7.5-4 7.5-9 7.5c-1 0-1.9-.1-2.8-.4" stroke-dasharray="3 2.2"/><circle cx="7.6" cy="18.8" r="1.8"/><path d="M7.4 20.6C7 21.6 6 22 5 22"/>`,
+  "box-select": `<rect x="4" y="4" width="16" height="16" rx="1.5" stroke-dasharray="3 2.4"/><g fill="currentColor" stroke="none"><circle cx="9.5" cy="10" r="1.3"/><circle cx="14.5" cy="10" r="1.3"/><circle cx="12" cy="14.5" r="1.3"/></g>`,
+  segment: `<path d="M3 18c4-1 5-9 9-9s5 8 9 7"/><g fill="currentColor" stroke="none"><circle cx="7" cy="14.2" r="1.5"/><circle cx="12" cy="9" r="1.5"/><circle cx="17" cy="14.4" r="1.5"/></g>`,
+  range: `<path d="M4 7v10M20 7v10"/><path d="M4 12h16"/><path d="M7.5 9.5 4.8 12l2.7 2.5M16.5 9.5l2.7 2.5-2.7 2.5"/>`,
+  invert: `<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>`,
+  eraser: `<path d="M8.5 20H20"/><path d="M4.6 14.6 13.8 5.4a2 2 0 0 1 2.8 0l3.4 3.4a2 2 0 0 1 0 2.8L11.4 20H8.6l-4-4a1 1 0 0 1 0-1.4z"/><path d="M9 10l5 5"/>`,
 } as const;
 
 export type IconName = keyof typeof paths;

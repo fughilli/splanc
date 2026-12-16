@@ -57,7 +57,6 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from hitl_client import Reservation
 from hitl_mesh_apply_at_skew import TimeDut
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
@@ -74,6 +73,7 @@ from mesh_app_e2e_core import (
     verdict,
 )
 from mesh_effect_core import scenes
+from mesh_gang import acquire_gang
 from mesh_join_admin_core import membership
 from mesh_smoke_core import is_reset
 from provision import ble_advertising
@@ -82,6 +82,10 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 LABELS = "abc"
 DESKTOP = {"width": 1280, "height": 800}
 PHONE = {"width": 390, "height": 844}
+
+
+# The uniforms pane's sliders, not the first range input on the page.
+UNIFORM_SLIDER = ".upanel-grid input[type=range]"
 
 
 def _log(msg: str) -> None:
@@ -189,10 +193,19 @@ class App:
         self.console.write(f"{time.strftime('%H:%M:%S')} {s}\n")
         self.console.flush()
 
+    # The desktop details panel (a card's details on desktop). The app re-hosts it
+    # as a bottom sheet below 600 px and back, so a viewport flip keeps it open.
+    _PANEL_OPEN_JS = (
+        "() => !!document.querySelector('.desktop-details-selection > .desktop-detail-panel')"
+    )
+
     def shot(self, name: str) -> None:
-        """`NN-name-{desktop,phone}.png`, each checked by the layout guard."""
+        """`NN-name-{desktop,phone}.png`, each checked by the layout guard. The
+        viewport flip must leave an open details panel open, so the journey's
+        next click still finds its target."""
         self.n += 1
         base = f"{self.n:02d}-{name}"
+        panel_before = self.page.evaluate(self._PANEL_OPEN_JS)
         for vname, vp in (("desktop", DESKTOP), ("phone", PHONE)):
             self.page.set_viewport_size(vp)
             self.page.wait_for_timeout(500)
@@ -201,6 +214,11 @@ class App:
                     "() => { document.querySelectorAll('[data-e2e-top]').forEach(e =>"
                     " e.removeAttribute('data-e2e-top'));"
                     " const c = document.querySelectorAll('.k-confirm, .k-sheet');"
+                    # On desktop a card's details sit in the details column, not a sheet.
+                    " const p = document.querySelector("
+                    "'.desktop-details-selection > .desktop-detail-panel');"
+                    " if (!c.length && p) { p.setAttribute('data-e2e-top', '1');"
+                    " return '[data-e2e-top]'; }"
                     # The effect editor is checked per region, as its layout-guard scenarios
                     # do (tools/ui_layout/editor_scenarios.py): its dense docks sit on their
                     # panes' content by design; the strips and the toolbar are what can cram.
@@ -218,6 +236,11 @@ class App:
             self.lg.shoot(self.page, self.shots / f"{base}-{vname}.png", vp)
         self.page.set_viewport_size(DESKTOP)
         self.page.wait_for_timeout(300)
+        if panel_before and not self.page.evaluate(self._PANEL_OPEN_JS):
+            # Fail here, naming the cause, rather than as a later click timeout.
+            raise RuntimeError(
+                f"shot {base}: the desktop/phone viewport flip closed the open details panel"
+            )
         _log(f"shot {base}")
 
     def click(self, sel: str, timeout: float = 10_000) -> None:
@@ -383,9 +406,8 @@ def run(args: argparse.Namespace) -> int:
 
     with ExitStack() as stack:
         units = args.units or [None] * 3
-        for i, unit in enumerate(units):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""
@@ -742,8 +764,9 @@ def run(args: argparse.Namespace) -> int:
                 app.click("[aria-label='New effect']:visible")
                 app.wait("textarea.fxedit-code", 20_000)
                 page.locator("textarea.fxedit-code").first.fill(effect_src)
-                # Compiled: the uniforms pane lists the effect's sliders.
-                app.wait("input[type=range]", 60_000)
+                # Compiled: the uniforms pane lists the effect's sliders (scoped: the editor's clock
+                # scrubber has a hidden range input ahead of them in the DOM).
+                app.wait(UNIFORM_SLIDER, 60_000)
                 page.wait_for_timeout(1000)
                 app.shot(f"editor-{name}-compiled")
                 marks = {d.label: d.mark() for d in duts}
@@ -779,15 +802,15 @@ def run(args: argparse.Namespace) -> int:
             with step("slider") as s:
                 app.close_sheets()
                 app.go(st["editor"])
-                app.wait("input[type=range]", 60_000)
-                if not app.visible("input[type=range]"):
+                app.wait(UNIFORM_SLIDER, 60_000)
+                if not app.visible(UNIFORM_SLIDER):
                     raise RuntimeError("the editor's uniform sliders are not shown")
                 marks = {d.label: d.mark() for d in duts}
                 # A drag: live moves go on arrival; the value let go is committed (the
                 # editor commits 600 ms after the last move) and scheduled on the mesh
                 # clock, so every fixture settles on one frame.
                 for v in (0.6, 0.8, 1.0, 1.2, 1.4, 1.6):
-                    app.set_range("input[type=range]", v, release=False)
+                    app.set_range(UNIFORM_SLIDER, v, release=False)
                     page.wait_for_timeout(60)
                 got = {d.label: wait_line(d, r"\[mt\] apply ", marks[d.label], 6.0) for d in duts}
                 page.wait_for_timeout(1500)

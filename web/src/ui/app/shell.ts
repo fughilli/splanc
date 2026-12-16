@@ -149,7 +149,8 @@ export class Shell {
       this.closeMenu();
       this.syncBackLabel();
       this.syncRailCollapsed();
-      clearDetails(this.detailsSelection);
+      // An open details panel moves between the column and a bottom sheet by
+      // itself (kit Sheet), so a resize or unfold never discards it.
       this.placeDetails();
     });
     this.compactRail.addEventListener("change", () => this.syncRailCollapsed());

@@ -909,7 +909,7 @@ body.is-locked {
   right: var(--sp-2);
   z-index: 5;
   display: flex;
-  gap: var(--sp-1);
+  gap: var(--sp-2);
 }
 @media (max-width: 26rem) {
   .detail-viewtoggles {
@@ -991,6 +991,14 @@ body.is-locked {
 .detail-tools {
   inline-size: max-content;
   min-inline-size: 100%;
+  /* Separate controls, not one segmented strip: keep them visibly apart. */
+  gap: var(--sp-2);
+}
+/* The editor's actions under its panel tabs (mapDetail.ts): own row, own scroll,
+ * kept clear of the tabs above it. */
+.detail-actionrow {
+  border-top: 1px solid var(--border);
+  padding-top: var(--sp-1);
 }
 .detail-tools .k-actiontile {
   flex: 1 0 auto;

@@ -21,7 +21,15 @@
  */
 
 import { ClientMessageSchema, SetUniformsSchema } from "../../web/src/gen/ledmapper_pb";
-import { applyAt, LedMapperClient, MeshSendRefused, RequestTimeoutError, ServerErrorReply, type SocketFactory } from "../../web/src/net/client";
+import {
+  applyAt,
+  LedMapperClient,
+  MeshSendRefused,
+  RequestTimeoutError,
+  ServerErrorReply,
+  type PulledMappingBundle,
+  type SocketFactory,
+} from "../../web/src/net/client";
 import type { ClientMessage } from "@ledmapper/protocol";
 import {
   encodeClient,
@@ -65,7 +73,26 @@ import { P4_KIND } from "./firmware";
 import type { Pose } from "./config";
 import { FxDebugger } from "../../web/src/fx/fxDebug";
 import { fxLimitsFor } from "../../web/src/fx/preview";
-import { compile, type CompileOutcome, type Toolchain } from "./fxhost";
+import { compile, groupModuleGenerator, type CompileOutcome, type Toolchain } from "./fxhost";
+import type { GroupsCache } from "./groupsCache";
+import {
+  coreImports,
+  groupWarnings,
+  linkStateName,
+  linkUnsupportedMessage,
+  maxModuleBytesFor,
+  ModuleSendCache,
+  planLinks,
+  relinkAfterGroupsChange,
+  sendModulesViaMesh,
+  type DeviceGroupsInfo,
+  type LinkPlan,
+  type LinkTarget,
+  type TargetLink,
+  type RelinkReport,
+} from "../../web/src/fx/groupLink";
+import { normalizeGroups, resolveGroups, validateGroups, type LedGroupsDoc } from "../../web/src/geom/ledGroups";
+import { groupTreeLines, groupTreeText } from "../../web/src/geom/groupTree";
 import { cancellation, progress } from "./progress";
 import type { ClockSync } from "./timesync";
 import { pushWallClock, rtcChipName, type ClockState, type RtcChip } from "../../web/src/net/wallClock";
@@ -73,7 +100,7 @@ import { scanLabel } from "../../web/src/hardware/sensorDb";
 import { hostPosixTz } from "./hostTz";
 import { clockView, timeFromInput, zoneFromInput } from "./wallclock";
 import { applyAtOf, type Scheduled } from "./schedule";
-import { MESH_INNER_MAX, MESH_LEAD_MS, meshResultError, type MeshResultInfo } from "../../web/src/net/mesh";
+import { BRIDGE_FIRMWARE, MESH_INNER_MAX, MESH_LEAD_MS, meshResultError, type MeshResultInfo } from "../../web/src/net/mesh";
 import { deviceHasMeshCue, type MeshShareOptions } from "../../web/src/net/meshEffect";
 import {
   readSchedule,
@@ -379,7 +406,7 @@ export class DeviceSession {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly extraFeatures: string[];
   readonly streamHz: number;
-  private fixture: { mapId: string; bundle: MappingBundle } | null = null;
+  private fixture: { mapId: string; bundle: PulledMappingBundle } | null = null;
   private current: Deployed | null = null;
   private previous: Deployed | null = null;
   /** The live deck as this session last set/learned it (null: not yet known —
@@ -817,8 +844,9 @@ export class DeviceSession {
     };
   }
 
-  /** The stored map + topology, pulled once in chunks and cached by map id. */
-  async mappingBundle(refresh = false): Promise<MappingBundle> {
+  /** The stored map + topology (+ LED groups and the device's groups_hash, firmware
+   * "led_groups"), pulled once in chunks and cached by map id. */
+  async mappingBundle(refresh = false): Promise<PulledMappingBundle> {
     if (this.fixture && !refresh) return this.fixture.bundle;
     const bundle = await this.run(() => this.client.pullStoredMap());
     this.fixture = { mapId: bundle.map?.mapId ?? "", bundle };
@@ -1135,6 +1163,7 @@ export class DeviceSession {
           `${e.effectId} doesn't compile:\n${c.diagnostics.map((x) => `${x.line}:${x.col}: ${x.msg}`).join("\n")}`,
         );
       }
+      await this.linkGroups(c.fxb);
       await this.run(() => this.client.storeEffect(e.effectId, e.name, c.fxb));
     }
     // <= 4 rules per frame: a replace sends the first frame with replace_all, then upserts.
@@ -1338,6 +1367,7 @@ export class DeviceSession {
       if ((spec.uniforms?.length ?? 0) > MAX_TRANSITION_UNIFORMS) {
         throw new ToolError(`at most ${MAX_TRANSITION_UNIFORMS} uniform values per transition (got ${spec.uniforms!.length})`);
       }
+      await this.linkGroups(spec.effect.fxb);
       await this.run(() => this.client.storeTransitionEffect(slot, spec.effect!.effectId, spec.effect!.fxb));
       stored[dir] = spec.effect.effectId;
     }
@@ -1881,6 +1911,286 @@ export class DeviceSession {
     return compile(source, await this.getToolchain(), fxLimitsFor(this.features()));
   }
 
+  // -- LED groups (docs/design/led-groups.md §5/§6) ----------------------------------
+
+  /** The host's copy of fixtures' groups (the hub's; groupsCache.ts). */
+  groupsCache: GroupsCache | undefined;
+  /** Modules this session already sent (skip re-sending: §5.1). */
+  private readonly modulesSent = new ModuleSendCache();
+  /** The last group link of each core (by import hash), for the deploy results. */
+  private readonly links = new Map<number, GroupLink>();
+
+  private get deviceName(): string {
+    return this.client.welcome?.deviceName || "this player";
+  }
+
+  /** This fixture's LED groups as the device stores them (with ITS groups_hash), from
+   * the pulled bundle; re-pulled when the device's hash moved (one small window checks).
+   * Written to the host's groups cache. */
+  async groupsInfo(refresh = false): Promise<DeviceGroupsInfo> {
+    let b = await this.mappingBundle(refresh);
+    if (!refresh && this.has("led_groups")) {
+      const peek = await this.run(() => this.client.peekStoredMap(64)).catch(() => null);
+      if (peek && (peek.groupsHash >>> 0) !== (b.groupsHash >>> 0)) b = await this.mappingBundle(true);
+    }
+    const g = b.groups;
+    const info: DeviceGroupsInfo = {
+      mapId: b.map?.mapId ?? "",
+      ledCount: b.map?.ledCount ?? 0,
+      groupsHash: b.groupsHash >>> 0,
+      groups: g && g.groups.length ? { mapId: g.mapId, groups: g.groups.map((x) => ({ ...x, ranges: [...x.ranges] })) } : null,
+    };
+    const mac = this.client.welcome?.mac;
+    if (mac) {
+      this.groupsCache?.put(mac, {
+        name: this.client.welcome?.deviceName ?? "",
+        mapId: info.mapId,
+        ledCount: info.ledCount,
+        groupsHash: info.groupsHash,
+        groups: info.groups ?? { mapId: info.mapId, groups: [] },
+      });
+    }
+    return info;
+  }
+
+  /** Before a core with group queries is loaded here (deck, hold, store, mesh share from
+   * this gateway): refuse on firmware that can't link it (D-705), else generate this
+   * fixture's group module and send it first, so the load links the first frame. A core
+   * without queries: nothing (null). A module the device holds already is not re-sent. */
+  async linkGroups(fxb: Uint8Array): Promise<GroupLink | null> {
+    const { importHash, imports } = coreImports(fxb);
+    if (imports.length === 0) return null;
+    if (!this.has("fx_link")) throw new ToolError(linkUnsupportedMessage(this.deviceName));
+    const gen = groupModuleGenerator(await this.getToolchain());
+    const plan1 = async (refresh: boolean) => {
+      const groups = await this.groupsInfo(refresh);
+      const target: LinkTarget = {
+        id: this.client.welcome?.mac || this.deviceName,
+        name: this.deviceName,
+        groups,
+        maxModuleBytes: maxModuleBytesFor(this.features()),
+      };
+      return { groups, plan: await planLinks(fxb, [target], gen) };
+    };
+    let { groups, plan } = await plan1(false);
+    let l = plan.perTarget[0]!;
+    if (this.modulesSent.needsSend(l)) {
+      try {
+        await this.run(() => this.client.submitModule(l.module!.fxm));
+      } catch (e) {
+        if (!(e instanceof ToolError && /stale_module/.test(e.message))) throw e;
+        // The device's groups changed under this host's copy: re-read them once.
+        ({ groups, plan } = await plan1(true));
+        l = plan.perTarget[0]!;
+        if (l.module && l.module.fxm.length) await this.run(() => this.client.submitModule(l.module!.fxm));
+      }
+      this.modulesSent.noteSent(l);
+    }
+    const m = l.module;
+    const link: GroupLink = {
+      importHash,
+      used: [...new Set(imports.map((i) => i.group))],
+      imports: imports.map((i) => ({ slot: i.slot, fn: i.fn, group: i.group })),
+      missing: l.missing,
+      dropped: l.dropped,
+      moduleBytes: m?.fxm.length ?? 0,
+      moduleHash: m?.moduleHash ?? 0,
+      encodings: Object.fromEntries((m?.slots ?? []).filter((x) => x.state === "ok").map((x) => [x.sym.slice(x.sym.indexOf(":") + 1), x.encoding])),
+      noGroups: groups.groups === null,
+      warnings: groupWarnings(plan),
+    };
+    this.links.set(importHash, link);
+    return link;
+  }
+
+  /** The deploy result's `groups` block for an effect just loaded here (§5.3): the link
+   * state read back with list_effects. Null for a core without group queries. */
+  async groupsResult(effectId: string, fxb: Uint8Array): Promise<Record<string, unknown> | null> {
+    const { importHash } = coreImports(fxb);
+    const l = importHash ? this.links.get(importHash) : undefined;
+    if (!l) return null;
+    let link = l.noGroups ? "no_groups" : "ok";
+    if (this.has("list_effects")) {
+      const list = await this.run(() => this.client.listEffects()).catch(() => null);
+      const e = list?.effects.find((x) => x.effectId === effectId && (x.importHash ?? 0) >>> 0 === importHash);
+      if (e && e.link !== undefined) {
+        const name = linkStateName(e.link);
+        link = name === "no_module" && l.noGroups ? "no_groups" : name;
+      }
+    }
+    return {
+      link,
+      module_bytes: l.moduleBytes,
+      module_hash: hex8(l.moduleHash),
+      missing: l.missing,
+      dropped: l.dropped,
+    };
+  }
+
+  /** Modules this gateway session sent to its mesh members (by member id). */
+  private readonly memberModulesSent = new ModuleSendCache();
+
+  /** Send each targeted mesh member its group module through this gateway (§5.2): their
+   * groups come from the host's cache (D-707; a member this host never connected to runs
+   * with empty groups, warned), byte-identical modules go together, <= 8 nodes a send. A
+   * member whose groups changed answers stale_module (reported; it runs with empty
+   * groups). `nodes` absent: every member the last get_mesh listed. */
+  async linkMembers(fxb: Uint8Array, nodes?: number[]): Promise<void> {
+    const { importHash, imports } = coreImports(fxb);
+    if (imports.length === 0) return;
+    const state = this.client.meshState;
+    const own = state?.node;
+    const ids =
+      nodes && nodes.length
+        ? nodes
+        : (state?.members ?? []).filter((m) => (m.firmware ?? 0) >>> 0 !== BRIDGE_FIRMWARE).map((m) => m.node);
+    const targets: LinkTarget[] = [];
+    for (const node of ids) {
+      if (node === own) continue;
+      const hit = this.groupsCache?.byNode(node);
+      targets.push({
+        id: hit?.id ?? `node:${node}`,
+        name: hit?.entry.name || `mesh node ${node.toString(16).padStart(4, "0")}`,
+        node,
+        groups: hit
+          ? {
+              mapId: hit.entry.mapId,
+              ledCount: hit.entry.ledCount,
+              groupsHash: hit.entry.groupsHash,
+              groups: hit.entry.groups.groups.length ? hit.entry.groups : null,
+            }
+          : null,
+        maxModuleBytes: maxModuleBytesFor(this.features()),
+      });
+    }
+    if (targets.length === 0) return;
+    const plan = await planLinks(fxb, targets, groupModuleGenerator(await this.getToolchain()));
+    const fresh: LinkPlan = { ...plan, perTarget: plan.perTarget.filter((l) => this.memberModulesSent.needsSend(l)) };
+    const rep = await this.run(() => sendModulesViaMesh(this.client, fresh));
+    for (const l of fresh.perTarget) {
+      if (!rep.stale.includes(l.target.name) && !rep.failed.some((f) => f.member === l.target.name)) this.memberModulesSent.noteSent(l);
+    }
+    const prior = this.links.get(importHash);
+    const warnings = [...plan.warnings, ...rep.warnings];
+    if (prior) this.links.set(importHash, { ...prior, warnings: [...new Set([...prior.warnings, ...warnings])] });
+    this.memberLinks.set(importHash, { targets: plan.perTarget, warnings, sends: rep.sends });
+  }
+
+  /** The last member module send of each core (by import hash), for deploy results. */
+  private readonly memberLinks = new Map<number, { targets: TargetLink[]; warnings: string[]; sends: number }>();
+
+  /** What linking `fxb` here (and through this gateway, to its members) did: per-target
+   * missing groups and the warning lines; undefined when it wasn't linked here. */
+  groupLinkOf(fxb: Uint8Array): { self?: GroupLink; members?: { name: string; missing: string[] }[]; warnings: string[] } | undefined {
+    const { importHash } = coreImports(fxb);
+    if (!importHash) return undefined;
+    const self = this.links.get(importHash);
+    const mem = this.memberLinks.get(importHash);
+    if (!self && !mem) return undefined;
+    return {
+      ...(self ? { self } : {}),
+      ...(mem ? { members: mem.targets.map((t) => ({ name: t.target.name, missing: t.missing })) } : {}),
+      warnings: [...new Set([...(self?.warnings ?? []), ...(mem?.warnings ?? [])])],
+    };
+  }
+
+  /** compile_effect's per-player `groups` block (§5.3): what the core queries and how it
+   * would link here, without sending anything. Null for a core without group queries. */
+  async groupsCompileView(fxb: Uint8Array): Promise<Record<string, unknown> | null> {
+    const { imports } = coreImports(fxb);
+    if (imports.length === 0) return null;
+    const view: Record<string, unknown> = {
+      used: [...new Set(imports.map((i) => i.group))],
+      imports: imports.map((i) => ({ slot: i.slot, fn: i.fn, group: i.group })),
+    };
+    if (!this.has("fx_link")) return { ...view, missing: "unknown", refused: linkUnsupportedMessage(this.deviceName) };
+    let groups: DeviceGroupsInfo;
+    try {
+      groups = await this.groupsInfo();
+    } catch {
+      return { ...view, missing: "unknown" };
+    }
+    const target: LinkTarget = {
+      id: this.client.welcome?.mac || this.deviceName,
+      name: this.deviceName,
+      groups,
+      maxModuleBytes: maxModuleBytesFor(this.features()),
+    };
+    const plan = await planLinks(fxb, [target], groupModuleGenerator(await this.getToolchain()));
+    const l = plan.perTarget[0]!;
+    const m = l.module;
+    return {
+      ...view,
+      missing: l.missing,
+      ...(l.dropped.length ? { dropped: l.dropped } : {}),
+      module_bytes: m?.fxm.length ?? 0,
+      encodings: Object.fromEntries((m?.slots ?? []).filter((x) => x.state === "ok").map((x) => [x.sym.slice(x.sym.indexOf(":") + 1), x.encoding])),
+      ...(plan.warnings.length ? { warnings: plan.warnings } : {}),
+    };
+  }
+
+  /** This fixture's group module for `fxb` (preview linking, compare_with_preview): what
+   * linkGroups would send, without sending it. Null without group queries. */
+  async groupModuleFor(
+    fxb: Uint8Array,
+  ): Promise<{ fxm: Uint8Array; moduleHash: number; groupsHash: number; missing: string[]; notes: string[] } | null> {
+    if (coreImports(fxb).imports.length === 0) return null;
+    const groups = await this.groupsInfo();
+    const target: LinkTarget = { id: this.deviceName, name: this.deviceName, groups, maxModuleBytes: maxModuleBytesFor(this.features()) };
+    const plan = await planLinks(fxb, [target], groupModuleGenerator(await this.getToolchain()));
+    const l = plan.perTarget[0]!;
+    const m = l.module;
+    return {
+      fxm: m?.fxm ?? new Uint8Array(0),
+      moduleHash: m?.moduleHash ?? 0,
+      groupsHash: groups.groupsHash,
+      missing: l.missing,
+      notes: plan.warnings.filter((w) => !w.startsWith("group '")),
+    };
+  }
+
+  /** This fixture's groups for get_groups (§6). */
+  async getGroups(): Promise<Record<string, unknown>> {
+    const g = await this.groupsInfo();
+    return groupsView(g);
+  }
+
+  /** Write this fixture's groups (set_groups, §6): validated and normalized, then
+   * submit_groups (the device drops its old modules), the host cache updated, and the
+   * loaded group effects relinked at once (D-708). `null`: clear them. */
+  async setGroups(doc: LedGroupsDoc | null): Promise<Record<string, unknown>> {
+    this.assertUnlocked();
+    if (!this.has("led_groups")) {
+      throw new ToolError(`${this.deviceName}: update the firmware to store groups (this firmware has no LED groups)`);
+    }
+    const before = await this.groupsInfo();
+    const ledCount = before.ledCount;
+    if (!before.mapId) throw new ToolError(`${this.deviceName} has no stored map: map it in the app first`);
+    let sent: LedGroupsDoc | null = null;
+    if (doc && doc.groups.length > 0) {
+      const d = normalizeGroups({ mapId: before.mapId, groups: doc.groups });
+      const issues = validateGroups(d, ledCount);
+      if (issues.length) throw new ToolError(`the groups aren't valid:\n${issues.map((i) => `- ${i.msg}`).join("\n")}`);
+      await this.run(() => this.client.submitGroups(d));
+      sent = d;
+    } else {
+      await this.run(() => this.client.clearGroups());
+    }
+    this.modulesSent.forget(this.client.welcome?.mac || this.deviceName);
+    const after = await this.groupsInfo(true);
+    const gen = groupModuleGenerator(await this.getToolchain());
+    const relinked = await this.run(() =>
+      relinkAfterGroupsChange(this.client, sent ?? { mapId: before.mapId, groups: [] }, gen, ledCount),
+    ).catch((e: unknown) => ({ decks: [], skipped: `relink failed: ${(e as Error).message}` }) as RelinkReport);
+    return { ...groupsView(after), relinked };
+  }
+
+  /** Upload an effect (client.submitEffect), its group module first (linkGroups). */
+  private async submitFx(effectId: string, fxb: Uint8Array, activate = true, deck = 0, hold = false): Promise<void> {
+    await this.linkGroups(fxb);
+    await this.run(() => this.client.submitEffect(effectId, fxb, activate, deck, hold));
+  }
+
   /** Compile, then upload + (optionally) activate on deck A (the persisted deck).
    * Remembers what it replaced. When the crossfade was showing deck B, it snaps
    * back to A (the new effect) and the effect on B stays parked there — the
@@ -1894,7 +2204,7 @@ export class DeviceSession {
       throw new ToolError(`the effect doesn't compile:\n${d}`);
     }
     const wasLive = activate ? this.liveDeck() : 0;
-    await this.run(() => this.client.submitEffect(effectId, c.fxb, activate));
+    await this.submitFx(effectId, c.fxb, activate);
     if (activate) {
       this.activatedAt = performance.now();
       this.effectGen++;
@@ -1906,7 +2216,13 @@ export class DeviceSession {
       this.live = 0;
       await this.sendActivationValues(this.current);
     }
-    return { effect_id: effectId, bytecode_bytes: c.bytecodeBytes, uniforms: c.uniforms.map((u) => u.name) };
+    const groups = await this.groupsResult(effectId, c.fxb);
+    return {
+      effect_id: effectId,
+      bytecode_bytes: c.bytecodeBytes,
+      uniforms: c.uniforms.map((u) => u.name),
+      ...(groups ? { groups } : {}),
+    };
   }
 
   /**
@@ -1950,7 +2266,7 @@ export class DeviceSession {
     // takes the idle deck as before.
     if (this.has("fx_hold")) {
       try {
-        await this.run(() => this.client.submitEffect(effectId, compiled.fxb, true, 0, true));
+        await this.submitFx(effectId, compiled.fxb, true, 0, true);
         const incoming: Deployed = { effectId, fxb: compiled.fxb, deck: 0, source, uniforms: compiled.uniforms, values: new Map() };
         return { ...common, deck: 0, parked: false, held: true, incoming };
       } catch (e) {
@@ -1960,7 +2276,7 @@ export class DeviceSession {
     const deck: Deck = from === 1 ? 0 : 1;
     const parked = deck === 1;
     try {
-      await this.run(() => this.client.submitEffect(effectId, compiled.fxb, !parked, deck));
+      await this.submitFx(effectId, compiled.fxb, !parked, deck);
     } catch (e) {
       if (e instanceof ToolError && /too large|effect_too_large/.test(e.message)) throw new DeckRoomError(e.message);
       throw e;
@@ -2023,7 +2339,7 @@ export class DeviceSession {
       throw new ToolError(`${effectId} isn't the effect showing on deck B`);
     }
     const fxb = cur.fxb;
-    await this.run(() => this.client.submitEffect(effectId, fxb, true, 0));
+    await this.submitFx(effectId, fxb, true, 0);
     // Deck A no longer holds the effect that ran before.
     this.previous = this.previous ? { ...this.previous, onDevice: false } : null;
     const onA: Deployed = { ...cur, deck: 0, onDevice: false, values: new Map() };
@@ -2057,6 +2373,10 @@ export class DeviceSession {
    * the members' answer after it, off the queue.
    */
   async meshShare(effectId: string, fxb: Uint8Array, o: MeshShareOptions, timeoutMs = 20_000): Promise<MeshResultInfo> {
+    // Group modules first (§5.2): the gateway's own directly, each member's through the
+    // mesh, before the share loads the core anywhere.
+    await this.linkGroups(fxb);
+    await this.linkMembers(fxb, o.nodes);
     const opId = this.meshOpId();
     let off: () => void = () => undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2561,7 +2881,7 @@ export class DeviceSession {
     }
     if (prev?.fxb) {
       const fxb = prev.fxb;
-      await this.run(() => this.client.submitEffect(prev.effectId, fxb, true));
+      await this.submitFx(prev.effectId, fxb, true);
       if (this.decksUsable() && (this.liveDeck() === 1 || (this.xf ?? 0) > 0)) await this.snapCrossfade(0);
       const outgoing = this.current;
       this.current = { ...prev, deck: 0, onDevice: false };
@@ -2715,7 +3035,7 @@ export class DeviceSession {
     if (compiled) {
       if (!compiled.ok) throw new ToolError("the effect doesn't compile");
       try {
-        await this.run(() => this.client.submitEffect(effectId, compiled.fxb, true, to));
+        await this.submitFx(effectId, compiled.fxb, true, to);
       } catch (e) {
         if (e instanceof ToolError && /too large|effect_too_large/.test(e.message)) {
           throw new ToolError(
@@ -2809,7 +3129,7 @@ export class DeviceSession {
       const d = c.diagnostics.map((x) => `${x.line}:${x.col}: ${x.msg}`).join("\n");
       throw new ToolError(`the effect doesn't compile:\n${d}`);
     }
-    await this.run(() => this.client.submitEffect(effectId, c.fxb, true, deck));
+    await this.submitFx(effectId, c.fxb, true, deck);
     this.effectGen++;
     const incoming: Deployed = { effectId, fxb: c.fxb, deck, source, uniforms: c.uniforms, values: new Map() };
     const cur = this.current;
@@ -3432,6 +3752,61 @@ export function summarize(b: MappingBundle): Record<string, unknown> {
           associated_leds: b.topology.associations?.length ?? 0,
         }
       : null,
+    groups: groupsSummary(b),
+  };
+}
+
+const hex8 = (v: number) => (v >>> 0).toString(16).padStart(8, "0");
+
+/** One core's group link on this fixture (linkGroups). */
+export interface GroupLink {
+  importHash: number;
+  used: string[];
+  imports: { slot: number; fn: string; group: string }[];
+  missing: string[];
+  dropped: string[];
+  moduleBytes: number;
+  moduleHash: number;
+  encodings: Record<string, string>;
+  /** The fixture has no groups at all. */
+  noGroups: boolean;
+  warnings: string[];
+}
+
+/** The fixture summary's `groups` block (§6): count, hash and the top two levels of the
+ * tree (<= 64 entries); null without groups. */
+export function groupsSummary(b: MappingBundle & { groupsHash?: number }): Record<string, unknown> | null {
+  const g = b.groups;
+  if (!g || g.groups.length === 0) return null;
+  const leds = b.map?.ledCount ?? 0;
+  return {
+    count: g.groups.length,
+    hash: hex8(b.groupsHash ?? 0),
+    tree: groupTreeLines({ mapId: g.mapId, groups: g.groups }, leds, 64),
+  };
+}
+
+/** get_groups' per-player shape (§6). */
+export function groupsView(g: DeviceGroupsInfo): Record<string, unknown> {
+  const doc = g.groups;
+  const res = doc ? resolveGroups(doc, g.ledCount) : null;
+  return {
+    map_id: g.mapId,
+    groups_hash: hex8(g.groupsHash),
+    led_count: g.ledCount,
+    groups: (doc?.groups ?? []).map((x) => {
+      const r = res!.byPath.get(x.path);
+      const pairs: [number, number][] = [];
+      for (let i = 0; i + 1 < x.ranges.length; i += 2) pairs.push([x.ranges[i]!, x.ranges[i + 1]!]);
+      return {
+        path: x.path,
+        leds: r?.members.length ?? 0,
+        ranges: pairs,
+        color: x.color ? `#${(x.color >>> 0).toString(16).padStart(6, "0")}` : null,
+        children: (r?.children ?? []).map((c) => c.slice(c.lastIndexOf(".") + 1)),
+      };
+    }),
+    tree_text: groupTreeText(doc, g.ledCount),
   };
 }
 

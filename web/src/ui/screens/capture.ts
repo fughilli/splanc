@@ -128,6 +128,7 @@ import {
   type ProfiledRun,
 } from "../../capture/captureProfile";
 import { Button, IconButton, Slider, toast } from "../kit";
+import { carryGroupsToNewMap, readGroupsForRemap, type DeviceGroupsState } from "./groupDevice";
 import type { Router, Screen } from "../app/router";
 
 const qs = new URLSearchParams(location.search);
@@ -788,6 +789,8 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
   // must not navigate, toast a stale error or start a device session after
   // that (#442).
   let disposed = false;
+  // The device's LED groups from before this capture (D-704 carry-over).
+  let priorGroups: DeviceGroupsState | null = null;
   /** Leave the capture screen for `path` without leaving the session's entry
    * in history: Back from the result must never land on #/capture again,
    * which would mount a fresh screen and restart mapping on the device (#442).
@@ -1227,6 +1230,16 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
     // Per-channel capture (fresh maps only; supplements / IMU re-localisation
     // keep the per-device settings): the plan fixes the LED count to the whole
     // fixture's hardware layout.
+    // LED groups (D-704): a new map makes the device drop its groups, so read
+    // what it holds now; they are re-sent (same LED count) or offered for review.
+    priorGroups =
+      supplementId === null && calibrateId === null
+        ? await readGroupsForRemap(c).catch((e: unknown) => {
+            nativeLog(`[groups] couldn't read the device's groups: ${e instanceof Error ? e.message : String(e)}`);
+            return null;
+          })
+        : null;
+    if (disposed) return;
     const channelPlan = supplementId === null && calibrateId === null ? await resolveChannelPlan(c) : null;
     runChannelPlan = channelPlan;
     if (disposed) return;
@@ -2940,6 +2953,14 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         const id = await mapStore.create({ map, source: "capture", observations });
         appState.setSelectedMap(id);
         if (pushedTo !== null) void afterMapStored(pushedTo, id, map.mapId);
+        if (pushedTo !== null && priorGroups !== null) {
+          const to = pushedTo;
+          const prior = priorGroups;
+          priorGroups = null;
+          void carryGroupsToNewMap(to, prior, id, map, () => router.navigate(`/map/${id}/groups`)).catch((e: unknown) =>
+            nativeLog(`[groups] carry-over failed: ${e instanceof Error ? e.message : String(e)}`),
+          );
+        }
         toast(
           pushedTo !== null
             ? `Saved ${map.leds.length} LEDs`

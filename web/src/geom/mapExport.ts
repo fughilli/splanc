@@ -37,6 +37,7 @@
  */
 
 import type { OutputMap, Topology, Vec3 } from "@ledmapper/protocol";
+import { resolveGroups, type LedGroupsDoc } from "./ledGroups";
 
 export type UpAxis = "y" | "z";
 
@@ -52,6 +53,8 @@ export interface MapExportOptions {
   channels?: readonly number[] | null;
   /** CSV only: output up axis (default "y", Splanc's own). */
   up?: UpAxis;
+  /** The fixture's LED groups (docs/design/led-groups.md), for the `groups` column. */
+  groups?: LedGroupsDoc | null;
 }
 
 export interface ExportRow {
@@ -73,6 +76,9 @@ export interface ExportRow {
   arclength: number;
   /** Arclength of the LED's foot point along `segment`, metres (0 when none). */
   segmentArclength: number;
+  /** The most specific LED groups holding this LED, `;`-separated in list order (e.g.
+   * "core.face2;glow"); "" when none (or no groups given). */
+  groups: string;
 }
 
 /** CSV header — a TouchDesigner Points DAT (DAT to SOP) layout. */
@@ -88,6 +94,8 @@ export const CSV_COLUMNS = [
   "segment",
   "arclength",
   "segment_arclength",
+  // Appended last so the columns before it keep their indices.
+  "groups",
 ] as const;
 
 /** LED count the export covers: the map's count, widened to any larger id. */
@@ -153,6 +161,7 @@ export function exportRows(map: OutputMap, opts: MapExportOptions = {}): ExportR
     assoc.set(a.ledId, { segment: a.segmentId, arclength: a.footArclength });
   }
 
+  const groupsOf = ledGroupColumn(opts.groups ?? null, n);
   const layout = channelLayoutFor(n, opts.channels) ?? [n];
   const rows: ExportRow[] = [];
   let index = 0;
@@ -171,10 +180,29 @@ export function exportRows(map: OutputMap, opts: MapExportOptions = {}): ExportR
         segment: s?.segment ?? -1,
         arclength: along,
         segmentArclength: s?.arclength ?? 0,
+        groups: groupsOf[index] ?? "",
       });
     }
   });
   return rows;
+}
+
+/** Per LED id: the listed groups holding it that none of their children hold (the most
+ * specific memberships), `;`-joined in list order. */
+export function ledGroupColumn(doc: LedGroupsDoc | null, n: number): string[] {
+  const out = new Array<string>(n).fill("");
+  if (!doc || doc.groups.length === 0) return out;
+  const res = resolveGroups(doc, n);
+  const lists: string[][] = Array.from({ length: n }, () => []);
+  for (const p of res.order) {
+    const g = res.byPath.get(p);
+    if (!g) continue;
+    const inChild = new Uint8Array(n);
+    for (const c of g.children) for (const id of res.byPath.get(c)?.members ?? []) inChild[id] = 1;
+    for (const id of g.direct) if (!inChild[id] && !lists[id]!.includes(p)) lists[id]!.push(p);
+  }
+  lists.forEach((l, i) => (out[i] = l.join(";")));
+  return out;
 }
 
 /** Fixed-point with trailing zeros trimmed ("-0" → "0"). */
@@ -201,6 +229,7 @@ export function mapToCsv(map: OutputMap, opts: MapExportOptions = {}): string {
         r.segment,
         num(r.arclength, 5),
         num(r.segmentArclength, 5),
+        r.groups,
       ].join(","),
     );
   }

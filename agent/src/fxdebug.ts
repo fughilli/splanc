@@ -14,6 +14,7 @@ import { z } from "zod";
 import {
   bufferElement,
   compareWithPreview,
+  type ReplayLinks,
   decodeLedRecord,
   fxbHash,
   LED_CTX_BYTES,
@@ -25,6 +26,7 @@ import {
 } from "../../web/src/fx/fxDebug";
 import type { FxSymbol } from "../../web/src/fx/preview";
 import { replayVm } from "./fxhost";
+import { deckProgram, linkStateName } from "../../web/src/fx/groupLink";
 import type { Selector } from "./hub";
 import { progress } from "./progress";
 import { ToolError, type DeviceSession } from "./session";
@@ -409,7 +411,14 @@ export function registerFxDebugTools(server: McpServer, fan: Fan, knownSources: 
             const symbols = await symbolsFor(s, st, deck, knownSources, a.source, notes);
             progress("pausing, stepping and reading the frame…");
             const bundle = await s.mappingBundle().catch(() => null);
+            const groupCheck = await groupModuleCheck(s).catch((e: unknown) => ({
+              links: undefined,
+              notes: [`couldn't check the group module: ${(e as Error).message}`],
+              verdicts: [] as string[],
+            }));
+            notes.push(...groupCheck.notes);
             const r = await compareWithPreview(dbg, vm, {
+              ...(groupCheck.links ? { links: groupCheck.links } : {}),
               bundle,
               ...(a.first !== undefined ? { first: a.first } : {}),
               ...(a.count !== undefined ? { count: a.count } : {}),
@@ -421,9 +430,39 @@ export function registerFxDebugTools(server: McpServer, fan: Fan, knownSources: 
             });
             r.notes.push(...notes);
             if (!bundle) r.notes.push("couldn't read the player's stored map: the preview-input comparison was skipped");
-            return compareView(r);
+            const view = compareView(r);
+            return groupCheck.verdicts.length ? { group_module: groupCheck.verdicts, ...view } : view;
           }),
         ),
       ),
   );
+}
+
+/** LED group effects (docs/design/led-groups.md §5.3): regenerate each loaded group
+ * core's module from the fixture's groups, link it into the replay, and compare its hash
+ * with the module the device bound (StoredEffect.module_hash): a difference is an input
+ * difference ("inputs differ: group module (device h1, host h2)"). */
+async function groupModuleCheck(s: DeviceSession): Promise<{ links: ReplayLinks | undefined; notes: string[]; verdicts: string[] }> {
+  const notes: string[] = [];
+  const verdicts: string[] = [];
+  if (!s.has("fx_link") || !s.has("list_effects")) return { links: undefined, notes, verdicts };
+  const list = await s.run(() => s.client.listEffects());
+  const linked = list.effects.filter((e) => (e.importHash ?? 0) !== 0);
+  if (linked.length === 0) return { links: undefined, notes, verdicts };
+  const links: ReplayLinks = new Map();
+  const leds = (await s.groupsInfo()).ledCount;
+  const hex = (v: number) => (v >>> 0).toString(16).padStart(8, "0");
+  for (const e of linked) {
+    const core = await s.run(() => deckProgram(s.client, e.deck ?? 0));
+    const m = await s.groupModuleFor(core);
+    if (!m) continue;
+    links.set((e.importHash ?? 0) >>> 0, { fxm: m.fxm, ledCount: leds, groupsHash: m.groupsHash });
+    const dev = (e.moduleHash ?? 0) >>> 0;
+    if (dev !== (m.moduleHash >>> 0)) {
+      verdicts.push(`inputs differ: group module (device ${hex(dev)}, host ${hex(m.moduleHash)}) on deck ${e.deck === 1 ? "B" : "A"}`);
+    }
+    const state = linkStateName(e.link);
+    if (state !== "ok" && state !== "none") notes.push(`deck ${e.deck === 1 ? "B" : "A"} group link: ${state}`);
+  }
+  return { links, notes, verdicts };
 }

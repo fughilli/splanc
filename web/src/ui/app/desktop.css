@@ -860,8 +860,12 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     width: auto;
     min-inline-size: 0;
-    gap: var(--sp-1);
+    gap: var(--sp-2);
     padding: 0;
+  }
+  .desktop-details .detail-actionrow {
+    margin-top: var(--sp-2);
+    border-top: 0;
   }
   @container (width < 17.5rem) {
     .desktop-details .detail-tools {

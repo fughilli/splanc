@@ -76,10 +76,64 @@ export interface FxCompiled {
   warnings?: FxDiagnostic[] | undefined;
   /** Absent from compiler builds that predate the FX debugger. */
   symbols?: FxSymbol[];
+  /** The LED group queries the effect makes (docs/design/led-groups.md), one
+   * per import slot; absent from compiler builds that predate groups. */
+  imports?: FxImport[];
   /** Set (to the load error) when the compile failed because the compiler bundle
    * itself could not be downloaded — a network problem being retried
    * (src/fx/wasmLoad.ts), not an error in the source. */
   compilerUnavailable?: string;
+}
+
+/** One LED group query of a compiled effect (a `.fxb` format-6 import). */
+export interface FxImport {
+  slot: number;
+  /** "in_group" | "group_index" | "group_count" | "group_t" | "group_child_t". */
+  fn: string;
+  /** The group path, e.g. "tips.tip3". */
+  group: string;
+  /** 0 = per-LED, 1 = per-fixture constant. */
+  class: number;
+  /** 0 = bool, 1 = int, 2 = unit (0..1). */
+  ret: number;
+  /** `fn:group`. */
+  sym: string;
+}
+
+/** A fixture's group module for one compiled effect (fx_compiler `group_module`). */
+export interface FxGroupModule {
+  ok: boolean;
+  /** The `.fxm` bytes (empty when no query resolves: the effect runs its defaults). */
+  fxm: Uint8Array;
+  /** The generator report: per-slot encoding/state, missing paths, warnings; or
+   * `{error}` when the inputs are bad. */
+  report: {
+    error?: string;
+    module_hash?: number;
+    import_hash?: number;
+    fxm_bytes?: number;
+    slots?: Array<{ slot: number; sym: string; state: string; encoding: string; bytes: number; lane_bits: number }>;
+    missing?: string[];
+    warnings?: string[];
+  };
+}
+
+/** A fixture's LED groups in the shape the compiler reads (LedGroups). */
+export interface FxGroups {
+  map_id: string;
+  groups: Array<{ path: string; ranges: number[]; color?: number }>;
+}
+
+/** What linking a group module into the preview did (fx_vm `LinkReport`). */
+export interface FxLinkReport {
+  /** 0 none (no queries), 1 ok, 2 partial, 3 no module (defaults). */
+  state: number;
+  consts?: number;
+  lanes?: number;
+  live?: number;
+  empty?: number;
+  bytes?: number;
+  module_ok?: boolean;
 }
 
 interface CompilerResult {
@@ -90,6 +144,13 @@ interface CompilerResult {
   /** JSON warnings (absent in compiler bundles that predate them). */
   readonly warnings?: string;
   readonly symbols?: string;
+  /** JSON FxImport[] (absent in compiler bundles that predate LED groups). */
+  readonly imports?: string;
+}
+interface GroupModuleResultWasm {
+  readonly ok: boolean;
+  readonly fxm: Uint8Array;
+  readonly report: string;
 }
 interface CompilerModule {
   default(wasm: string): Promise<unknown>;
@@ -99,6 +160,9 @@ interface CompilerModule {
   fx_compile_no_memo?(src: string): CompilerResult;
   /** Compile for a target's slot arrays (absent from compilers before .fxb format 3). */
   fx_compile_for?(src: string, stateSlots: number, uniformSlots: number): CompilerResult;
+  /** LED groups (absent from compilers before .fxb format 6). */
+  fx_group_module?(coreFxb: Uint8Array, groupsJson: string, ledCount: number, groupsHash: number, maxBytes: number): GroupModuleResultWasm;
+  fx_imports?(fxb: Uint8Array): string;
 }
 interface FxPreviewWasm {
   set_uniform(slot: number, vals: Float32Array): void;
@@ -107,6 +171,9 @@ interface FxPreviewWasm {
   set_texture(texIndex: number, width: number, height: number, rgba: Uint8Array, ledCount: number): void;
   update(time: number, dt: number, frame: number, ledCount: number): void;
   shade_all(positions: Float32Array): Uint8Array;
+  /** LED groups (absent from VM builds before .fxb format 6). */
+  link_module?(fxm: Uint8Array, ledCount: number, groupsHash: number): string;
+  clear_link?(): void;
   free(): void;
 }
 interface VmModule {
@@ -236,7 +303,35 @@ export async function compileScript(src: string, opts: CompileScriptOptions = {}
     // host can tell "no lints" from "this compiler can't lint" (agent/src/fxhost.ts).
     warnings: r.warnings === undefined ? undefined : (JSON.parse(r.warnings) as FxDiagnostic[]),
     ...(typeof syms === "string" ? { symbols: JSON.parse(syms) as FxSymbol[] } : {}),
+    ...(r.ok && typeof r.imports === "string" ? { imports: JSON.parse(r.imports) as FxImport[] } : {}),
   };
+}
+
+/** The module's default size cap (docs/design/led-groups.md §4.3). */
+export const GROUP_MODULE_MAX_BYTES = 4096;
+
+/** The LED group queries in a compiled effect ([] for none, or a compiler that
+ * predates groups). */
+export async function fxbImports(fxb: Uint8Array): Promise<FxImport[]> {
+  const mod = await loadCompiler();
+  return mod.fx_imports ? (JSON.parse(mod.fx_imports(fxb)) as FxImport[]) : [];
+}
+
+/** Generate the group module of a compiled effect for a fixture's groups
+ * (`null`: the fixture has none, every query reads its default). */
+export async function generateGroupModule(
+  coreFxb: Uint8Array,
+  groups: FxGroups | null,
+  ledCount: number,
+  groupsHash = 0,
+  maxBytes = GROUP_MODULE_MAX_BYTES,
+): Promise<FxGroupModule> {
+  const mod = await loadCompiler();
+  if (!mod.fx_group_module) {
+    return { ok: false, fxm: new Uint8Array(0), report: { error: "this compiler build has no LED groups" } };
+  }
+  const r = mod.fx_group_module(coreFxb, groups ? JSON.stringify(groups) : "", ledCount, groupsHash >>> 0, maxBytes);
+  return { ok: r.ok, fxm: r.fxm, report: JSON.parse(r.report) as FxGroupModule["report"] };
 }
 
 /** Warnings as text for an AI's compile feedback ("" when there are none). */
@@ -337,6 +432,19 @@ export class FxPreview {
   /** Shade every LED. `positions` is flat xyz (3*N); returns flat RGB (3*N). */
   shadeAll(positions: Float32Array): Uint8Array {
     return this.inner.shade_all(positions);
+  }
+
+  /** Link a group module ({@link generateGroupModule}'s `fxm`; empty = none)
+   * so group queries preview as on the device. Null on a VM build without
+   * LED groups (the queries then read their defaults). */
+  linkModule(fxm: Uint8Array, ledCount: number, groupsHash = 0): FxLinkReport | null {
+    if (!this.inner.link_module) return null;
+    return JSON.parse(this.inner.link_module(fxm, ledCount, groupsHash >>> 0)) as FxLinkReport;
+  }
+
+  /** Unbind the group module: every group query reads its default. */
+  clearLink(): void {
+    this.inner.clear_link?.();
   }
 
   dispose(): void {

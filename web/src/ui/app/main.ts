@@ -209,6 +209,14 @@ async function main(): Promise<void> {
       });
       return screen;
     })
+    .add("/map/:id/groups", (m) => {
+      const screen = MapDetailScreen(router, m.params["id"]!, { groupsOpen: true });
+      shell.setChrome({
+        title: screen.title, view: "subpage", backTo: "/maps",
+        details: { title: "Map tools", el: screen.details },
+      });
+      return screen;
+    })
     .add("/effects", effectsHome)
     .addLazy("/devices", () => Promise.all([import("../screens/deviceSheet"), import("../screens/connectPicker")]),
       ([{ DeviceBrowserScreen }, { openConnectPicker }]) => {

@@ -56,6 +56,8 @@ import {
   type FixturePoseFlat,
   type HardwareConfigStateMessage,
   type MappingBundle,
+  type LedGroups,
+  type UploadKind,
   type OtaStatusMessage,
   type PerfMode,
   type PerfReportMessage,
@@ -107,14 +109,19 @@ import {
   meshLargeSender,
   meshRoute,
   MESH_DIRECT_FALLBACK,
+  MESH_INNER_MAX,
   type MeshAdminOp,
   type MeshAdminResultInfo,
   type MeshInfoMessage,
   type MeshResultInfo,
   type MeshStateInfo,
 } from "./mesh";
-import { meshEffectMessage, meshShareMessage, type MeshShareOptions } from "./meshEffect";
+import { meshEffectMessage, meshModuleMessage, meshShareMessage, type MeshModuleOptions, type MeshShareOptions } from "./meshEffect";
 export type { MeshShareOptions } from "./meshEffect";
+
+/** {@link LedMapperClient.pullStoredMap}'s result: the bundle plus the device's
+ * `groups_hash` of its stored LED groups (0 = none). */
+export type PulledMappingBundle = MappingBundle & { groupsHash: number };
 export { applyAt } from "./liveControl";
 import type { CaptureProfileFlat } from "../capture/captureProfile";
 import { normalizeWifiPolicy, wifiPolicyMessage, type WifiPolicy, type WifiPolicyRequest } from "./wifiPolicy";
@@ -918,6 +925,39 @@ export class LedMapperClient {
     return this.sendChunked("TOPOLOGY", { type: "submit_topology", topology });
   }
 
+  /** Store this fixture's LED groups (feature "led_groups"; docs/design/led-groups.md).
+   * `groups.mapId` must be the device's stored map (else error `map_mismatch`). The
+   * device persists the exact bytes, deletes every stored group module (they were
+   * built for the old groups) and echoes the groups in {@link pullStoredMap}.
+   * Sharded (kind GROUPS) like {@link submitMap}. Reply: result_ready{mapId}; errors
+   * `no_map`, `map_mismatch`, `bad_groups`, `groups_too_large`. */
+  async submitGroups(groups: LedGroups): Promise<ResultReadyMessage> {
+    return this.sendChunked("GROUPS", {
+      type: "submit_groups",
+      groups: {
+        mapId: groups.mapId,
+        groups: groups.groups.map((g) => ({ path: g.path, ranges: [...g.ranges], color: (g.color ?? 0) >>> 0 })),
+      },
+    } as unknown as ClientMessage);
+  }
+
+  /** Remove this fixture's stored LED groups (and every group module). Reply:
+   * result_ready. */
+  async clearGroups(): Promise<ResultReadyMessage> {
+    return (await this.request(
+      { type: "submit_groups", clear: true } as unknown as ClientMessage,
+      "result_ready",
+    )) as ResultReadyMessage;
+  }
+
+  /** Send a group module (FXM1, feature "fx_link") for the loaded/stored cores whose
+   * import table it was generated for. Sharded (kind MODULE). Reply:
+   * result_ready{mapId: "fxm:%08x"}; errors `bad_module`, `module_too_large`,
+   * `stale_module`. Firmware without "fx_link" answers `unsupported`. */
+  async submitModule(fxm: Uint8Array): Promise<ResultReadyMessage> {
+    return this.sendChunked("MODULE", { type: "submit_module", fxm } as unknown as ClientMessage);
+  }
+
   /** Start/stop a topology-aware playback effect (`"off"`, `"pulse"`, or
    * `"flood"`); the player runs it against the stored topology. Reply: the
    * effective state. */
@@ -981,6 +1021,54 @@ export class LedMapperClient {
     for (const fn of this.activitySubs) fn();
     const inner = encodeClient(meshEffectMessage(effectId, fxb, opts));
     return this.sendChunked("EFFECT", meshShareMessage(inner, opts));
+  }
+
+  /** Send an LED group module to mesh members (docs/design/led-groups.md §5.2; members
+   * with feature "fx_link"): one `mesh_send{inner: submit_module}` to `o.nodes` (at most
+   * 8), the gateway skipped by default (it takes its own module directly). A module that
+   * fits one mesh packet is relayed as one; a bigger one goes as a mesh blob (sharded like
+   * an effect share). Resolves with the members' answers (the pushed mesh.result: a member
+   * whose groups changed answers code 0xb020, meshEffect.ts MESH_MEMBER_STALE_MODULE). */
+  async meshShareModule(fxm: Uint8Array, o: MeshModuleOptions): Promise<MeshResultInfo> {
+    const innerMsg = meshModuleMessage(fxm);
+    const inner = encodeClient(innerMsg);
+    const skipGateway = o.skipGateway ?? true;
+    if (inner.length <= MESH_INNER_MAX) {
+      return this.meshSend(innerMsg, { nodes: o.nodes, skipGateway, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) });
+    }
+    const opId = o.opId || (((Date.now() & 0xffff) << 12) | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
+    const wait = (o.timeoutMs || 12_000) + 5000;
+    let off: () => void = () => undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = new Promise<MeshResultInfo>((resolve, reject) => {
+      timer = setTimeout(() => {
+        off();
+        reject(new Error(`no mesh result for module op ${opId} in ${wait} ms`));
+      }, wait);
+      off = this.onMeshResult((r) => {
+        if ((r.opId ?? 0) >>> 0 !== opId && meshResultError(r) === null) return;
+        clearTimeout(timer);
+        off();
+        resolve(r);
+      });
+    });
+    try {
+      await this.sendChunked(
+        "EFFECT",
+        meshShareMessage(inner, {
+          nodes: o.nodes,
+          skipGateway,
+          wantReply: true,
+          opId,
+          ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
+        }),
+      );
+    } catch (e) {
+      clearTimeout(timer);
+      off();
+      throw e;
+    }
+    return result;
   }
 
   /** Select the active effect by id ("" or "off" clears it). `deck` (FUG-110)
@@ -1966,21 +2054,25 @@ export class LedMapperClient {
     return () => this.activitySubs.delete(fn);
   }
 
-  /** Pull the player's stored map+topology back off the device — streamed in
-   * chunks and decoded as a MappingBundle. Rejects if the player has nothing
+  /** Pull the player's stored map+topology (and LED groups, firmware "led_groups")
+   * back off the device — streamed in chunks and decoded as a MappingBundle.
+   * `groupsHash` is the device's hash of its stored groups (0 = none): use it, never
+   * a hash recomputed from the decoded groups. Rejects if the player has nothing
    * stored (server error `no_map`). `onProgress(done, total)` tracks assembly. */
   async pullStoredMap(
     onProgress?: (done: number, total: number) => void,
     chunkLen = 1024,
-  ): Promise<MappingBundle> {
+  ): Promise<PulledMappingBundle> {
     let assembled = new Uint8Array(0);
     let total = 0;
+    let groupsHash: number | undefined;
     for (;;) {
       const reply = (await this.request(
         { type: "get_stored_map", offset: assembled.length, maxLen: chunkLen },
         "stored_map_chunk",
       )) as StoredMapChunkMessage;
       total = reply.totalLen;
+      groupsHash ??= reply.groupsHash ?? 0;
       const data = b64ToBytes(reply.data);
       if (data.length === 0) break;
       const next = new Uint8Array(assembled.length + data.length);
@@ -1991,7 +2083,7 @@ export class LedMapperClient {
       if (assembled.length >= total) break;
     }
     if (total === 0 || assembled.length === 0) throw new Error("device has no stored map");
-    return decodeMappingBundle(assembled);
+    return { ...decodeMappingBundle(assembled), groupsHash: groupsHash ?? 0 };
   }
 
   /** Read just the first `peekLen` bytes of the player's stored bundle: one small
@@ -2002,13 +2094,19 @@ export class LedMapperClient {
   async peekStoredMap(
     peekLen = 192,
     timeoutMs = 8000,
-  ): Promise<{ totalLen: number; hasTopology: boolean; prefix: Uint8Array }> {
+  ): Promise<{ totalLen: number; hasTopology: boolean; prefix: Uint8Array; hasGroups: boolean; groupsHash: number }> {
     const reply = (await this.request(
       { type: "get_stored_map", offset: 0, maxLen: peekLen },
       "stored_map_chunk",
       timeoutMs,
     )) as StoredMapChunkMessage;
-    return { totalLen: reply.totalLen, hasTopology: reply.hasTopology, prefix: b64ToBytes(reply.data) };
+    return {
+      totalLen: reply.totalLen,
+      hasTopology: reply.hasTopology,
+      prefix: b64ToBytes(reply.data),
+      hasGroups: reply.hasGroups ?? false,
+      groupsHash: reply.groupsHash ?? 0,
+    };
   }
 
   /** Host solver-benchmark score from welcome (ms); null while measuring. */
@@ -2252,7 +2350,7 @@ export class LedMapperClient {
    * Small frames (<= CHUNK_BYTES) still go as a single window — one send, one
    * result_ready — so the common case keeps its single round trip. */
   private async sendChunked(
-    kind: "MAP" | "TOPOLOGY" | "EFFECT",
+    kind: UploadKind,
     msg: ClientMessage,
   ): Promise<ResultReadyMessage> {
     // Shard anything past one window. On wss this dodges the big contiguous TLS

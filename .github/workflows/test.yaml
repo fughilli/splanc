@@ -34,9 +34,7 @@ jobs:
       # re-evaluates the pinned nixpkgs snapshot and re-realizes those tools from
       # scratch, which dominated this job's wall-clock.
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -96,9 +94,7 @@ jobs:
       # job realizes the ESP32-C6 toolchain + mbedtls + the Arduino core from
       # source — the dominant CI cost — so caching /nix across runs is the win.
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -256,9 +252,7 @@ jobs:
         uses: justinthelaw/maximize-github-runner-space@v0.10.0
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -387,9 +381,7 @@ jobs:
       # nixpkgs snapshot + build tools aren't re-realized every run. This job is
       # on the PR critical path (needs: test) and builds the wasm bundles.
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6

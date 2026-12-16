@@ -9,7 +9,7 @@ import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
 import { isImeComposing, wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
-import { WIDE_NAV_QUERY, mountDetails, sheetFocusTarget } from "./details";
+import { WIDE_NAV_QUERY, mountDetails, sheetFocusTarget, type DetailsMount } from "./details";
 
 export { icon, installIconSprite, type IconName } from "./icons";
 
@@ -391,17 +391,26 @@ export interface SheetHandle {
 
 let sheetTitleId = 0;
 
-/** Present a sheet, or place contextual content in the desktop details column. */
+/** Fired on document after a modal sheet layer is removed. */
+const SHEET_LAYERS_CHANGED = "k-sheet-layers-changed";
+
+/** The desktop details column, when a details-capable sheet can go there now:
+ * a wide layout with no modal sheet open (a stacked flow stays modal). */
+function detailsHost(ignore?: HTMLElement): HTMLElement | null {
+  if (!window.matchMedia(WIDE_NAV_QUERY).matches) return null;
+  const modal = Array.from(document.querySelectorAll<HTMLElement>(".k-sheet-layer:not(.k-sheet-layer--closing)"))
+    .some((layer) => layer !== ignore);
+  return modal ? null : document.querySelector<HTMLElement>(".shell--desktop-nav .desktop-details-selection");
+}
+
+/** Present a sheet, or place contextual content in the desktop details column.
+ * A details sheet follows the layout while it is open: crossing the wide-layout
+ * breakpoint (a resize, a foldable opening or closing) moves the same element
+ * between the details column and a bottom sheet, so its state (an in-progress
+ * rename, a scroll position, focus) survives. */
 export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "details" } = {}): SheetHandle {
-  const host = opts.desktop === "details" && window.matchMedia(WIDE_NAV_QUERY).matches &&
-    !document.querySelector(".k-sheet-layer:not(.k-sheet-layer--closing)")
-    ? document.querySelector<HTMLElement>(".shell--desktop-nav .desktop-details-selection")
-    : null;
   const sheet = document.createElement("div");
-  sheet.className = host ? "desktop-detail-panel" : "k-sheet";
   sheet.tabIndex = -1;
-  sheet.setAttribute("role", host ? "region" : "dialog");
-  if (!host) sheet.setAttribute("aria-modal", "true");
   const head = document.createElement("div");
   head.className = "k-sheet-head";
   const h = document.createElement("h2");
@@ -416,8 +425,7 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
   actions.className = "k-sheet-actions";
   const fields = document.createElement("div");
   fields.className = "k-sheet-fields";
-  let dismiss = () => close();
-  const x = IconButton("close", { title: "Close", onClick: () => dismiss() });
+  const x = IconButton("close", { title: "Close", onClick: () => close() });
   controls.append(actions, x);
   head.append(h, controls, subtitle, fields);
   const body = document.createElement("div");
@@ -431,21 +439,78 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
     button.classList.add("k-sheet-primary-action");
   };
 
-  if (host) {
-    dismiss = mountDetails(host, sheet, opts.onClose);
-    return { title: h, subtitle, actions, fields, body, footer, close: dismiss, setPrimaryAction };
-  }
   const layer = document.createElement("div");
   layer.className = "k-sheet-layer";
   const scrim = document.createElement("div");
   scrim.className = "k-sheet-scrim";
-  layer.append(scrim, sheet);
+  scrim.addEventListener("click", () => close());
+  // Where the focus goes back to on close (the opener, or its rebuilt card).
   const focusTarget = sheetFocusTarget();
-  document.body.append(layer);
-  sheet.focus({ preventScroll: true });
+  let mode: "panel" | "modal" | undefined;
+  let panel: DetailsMount | undefined;
+  let closed = false;
+
+  function asPanel(host: HTMLElement): void {
+    mode = "panel";
+    layer.remove();
+    sheet.className = "desktop-detail-panel";
+    sheet.setAttribute("role", "region");
+    sheet.removeAttribute("aria-modal");
+    panel = mountDetails(host, sheet, () => {
+      // Closed by the panel itself (Escape) or cleared by a route change.
+      if (closed) return;
+      closed = true;
+      stopFollowing();
+      opts.onClose?.();
+    }, focusTarget);
+  }
+
+  function asModal(immediate: boolean): void {
+    mode = "modal";
+    panel?.detach();
+    panel = undefined;
+    sheet.className = "k-sheet";
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    layer.append(scrim, sheet);
+    if (immediate) {
+      // A panel moved out of the details column goes beneath any sheet already
+      // stacked on it (e.g. a rename opened from the panel); a new sheet opens on top.
+      document.body.insertBefore(layer, document.querySelector(".k-sheet-layer"));
+    } else {
+      document.body.append(layer);
+    }
+    if (immediate) {
+      // Already on screen as a panel: show it in place, without sliding in.
+      scrim.classList.add("k-sheet--in");
+      sheet.classList.add("k-sheet--in");
+    } else {
+      requestAnimationFrame(() => {
+        if (closed || mode !== "modal") return;
+        scrim.classList.add("k-sheet--in");
+        sheet.classList.add("k-sheet--in");
+      });
+    }
+  }
+
+  // Re-host on a breakpoint crossing, keeping focus where it was.
+  const wide = opts.desktop === "details" ? window.matchMedia(WIDE_NAV_QUERY) : undefined;
+  function stopFollowing(): void {
+    wide?.removeEventListener("change", followLayout);
+    if (wide) document.removeEventListener(SHEET_LAYERS_CHANGED, followLayout);
+  }
+  function followLayout(): void {
+    if (closed) return;
+    const focused = document.activeElement;
+    const host = detailsHost(layer);
+    if (mode === "modal" && host) asPanel(host);
+    else if (mode === "panel" && !window.matchMedia(WIDE_NAV_QUERY).matches) asModal(true);
+    else return;
+    if (focused instanceof HTMLElement && sheet.contains(focused)) focused.focus({ preventScroll: true });
+  }
 
   sheet.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented || isImeComposing(event)) return;
+    if (mode !== "modal" || event.defaultPrevented || isImeComposing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();
@@ -468,8 +533,9 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
   // inside this sheet if that space actually clips it.
   const revealField = (): void => {
     const field = document.activeElement;
-    if (!layer.hasAttribute("data-ime-owner") || !field?.matches("input, textarea, [contenteditable]") ||
-        !body.contains(field)) return;
+    if (mode !== "modal" || !layer.hasAttribute("data-ime-owner") ||
+        !field?.matches("input, textarea, [contenteditable]") ||
+        !body.contains(field) || sheet.scrollHeight <= sheet.clientHeight) return;
     const fieldRect = field.getBoundingClientRect();
     const sheetRect = sheet.getBoundingClientRect();
     const gap = 8;
@@ -498,7 +564,7 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
     // The default handling still places the caret at the point the user tapped.
     sheet.addEventListener("mousedown", (event) => {
       const field = event.target;
-      if (event.button === 0 && field instanceof HTMLElement &&
+      if (mode === "modal" && event.button === 0 && field instanceof HTMLElement &&
           field !== document.activeElement && wantsKeyboard(field)) {
         field.focus({ preventScroll: true });
       }
@@ -508,15 +574,16 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
   observer?.observe(sheet);
   sheet.addEventListener("focusin", () => requestAnimationFrame(revealField));
 
-  requestAnimationFrame(() => {
-    if (closed) return;
-    scrim.classList.add("k-sheet--in");
-    sheet.classList.add("k-sheet--in");
-  });
-  let closed = false;
   function close(): void {
     if (closed) return;
+    if (mode === "panel") {
+      // mountDetails removes the panel, restores focus and runs onClose above.
+      panel?.close();
+      observer?.disconnect();
+      return;
+    }
     closed = true;
+    stopFollowing();
     const focused = document.activeElement;
     const hadFocus = focused instanceof HTMLElement && sheet.contains(focused);
     if (hadFocus) focused.blur();
@@ -527,6 +594,8 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
     sheet.classList.remove("k-sheet--in");
     setTimeout(() => {
       layer.remove();
+      // A details sheet kept modal under this one can return to the column now.
+      document.dispatchEvent(new Event(SHEET_LAYERS_CHANGED));
       if (hadFocus) {
         // The parent sheet becomes focusable again after the closing layer is gone.
         const deadline = performance.now() + 250;
@@ -542,7 +611,13 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
       }
     }, 320);
   }
-  scrim.addEventListener("click", () => close());
+
+  const host = wide ? detailsHost() : null;
+  if (host) asPanel(host);
+  else asModal(false);
+  wide?.addEventListener("change", followLayout);
+  if (wide) document.addEventListener(SHEET_LAYERS_CHANGED, followLayout);
+  sheet.focus({ preventScroll: true });
   return { title: h, subtitle, actions, fields, body, footer, close, setPrimaryAction };
 }
 
@@ -761,13 +836,30 @@ function ensureToastHost(): HTMLElement {
   return toastHost;
 }
 
-export function toast(message: string, opts: { error?: boolean; ms?: number } = {}): void {
+export function toast(
+  message: string,
+  opts: { error?: boolean; ms?: number; action?: { label: string; onClick: () => void } } = {},
+): void {
   logToast(message, opts.error === true); // diagnostics app log (never throws)
   const host = ensureToastHost();
   const t = document.createElement("div");
   t.className = "k-toast";
   if (opts.error) t.classList.add("k-toast--err");
   t.textContent = message;
+  if (opts.action) {
+    // One trailing action ("Details"), spaced off the text; the toast stays tappable.
+    const act = opts.action;
+    t.classList.add("k-toast--action");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "k-toast-action";
+    b.textContent = act.label;
+    b.addEventListener("click", () => {
+      t.remove();
+      act.onClick();
+    });
+    t.append(b);
+  }
   host.append(t);
   requestAnimationFrame(() => t.classList.add("k-toast--in"));
   setTimeout(() => {

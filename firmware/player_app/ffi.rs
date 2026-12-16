@@ -45,9 +45,10 @@ use ledmapper_player::{upload_malformed, upload_too_large, Player};
 use ledmapper_view::ledmapper::v1 as pv;
 use pv::client_message::Msg as CArm;
 use ledmapper_store::{
-    decode_submit_map_streamed, decode_submit_topology_streamed, dump, envelope_arm,
+    decode_submit_map_streamed, decode_submit_topology_streamed, dump, envelope_arm, groups,
     parse_upload_chunk, BlockReader, StoreError, StoredAssociation, StoredTopoGeom,
-    Str64, ARM_GET_STORED_MAP, ARM_SUBMIT_MAP, ARM_SUBMIT_TOPOLOGY,
+    Str64, ARM_GET_STORED_MAP, ARM_SUBMIT_GROUPS, ARM_SUBMIT_MAP, ARM_SUBMIT_MODULE,
+    ARM_SUBMIT_TOPOLOGY,
 };
 use micropb::PbRead;
 
@@ -87,6 +88,9 @@ pub mod sntp_ffi;
 pub mod rtc_ffi;
 // Wall-clock schedules (sched_ffi.rs, docs/design/schedule.md).
 pub mod sched_ffi;
+// LED groups: group modules, the module store and linking (gm.rs, docs/design/led-groups.md).
+pub mod gm;
+pub use gm::*;
 
 /// The frame's `ClientMessage` arm, read IN PLACE (pbview: no by-value
 /// envelope, no capacity profile). None when the frame isn't a valid encoding.
@@ -115,6 +119,14 @@ static mut MAP_META: Option<(Str64, u32)> = None;
 /// The resident topology geometry (branch points + segments); the per-LED
 /// associations are folded into FX_LED_TOPO, not kept here. Borrows ARENA.
 static mut GEOM: Option<StoredTopoGeom<'static>> = None;
+/// The stored LED groups (docs/design/led-groups.md §2.6). Never resident: the
+/// submit_groups frame is persisted verbatim (main.cpp kGroupsPath) and the
+/// `LedGroups` body is read back out of it on demand (lm_groups_read) for
+/// get_stored_map. HAS_GROUPS: groups are stored; GROUPS_HASH: FNV-1a 32 of the
+/// body; GROUPS_BODY: the body's (offset, length) inside the frame (= the file).
+static mut HAS_GROUPS: bool = false;
+static mut GROUPS_HASH: u32 = 0;
+static mut GROUPS_BODY: (u32, u32) = (0, 0);
 // BssOption, not Option, for this and the other big Option statics/deck fields: its
 // empty state is all-zero bytes, so they live in .bss instead of .data (which the image
 // would also carry in flash; see //firmware/bss).
@@ -197,6 +209,8 @@ struct DeckState {
     /// re-zero the struct per LED. Reset on load so no previous effect's values
     /// leak.
     shade_led: BssOption<FxLed>,
+    /// LED groups: the link region this deck's core is bound to (gm.rs).
+    link: gm::DeckLink,
 }
 
 impl DeckState {
@@ -218,6 +232,7 @@ impl DeckState {
         arena_len: 0,
         morph: Morph::new(),
         shade_led: BssOption::NONE,
+        link: gm::DeckLink::EMPTY,
     };
 
     fn loaded(&self) -> bool {
@@ -1471,6 +1486,8 @@ pub extern "C" fn lm_player_init(default_led_count: u32) {
         }
         *addr_of_mut!(MAP_META) = None;
         *addr_of_mut!(GEOM) = None;
+        groups_forget();
+        gm::reset();
         FX_TOPO_READY = false;
         FX_UV_READY = false;
         FX_ROOM_READY = false;
@@ -2050,6 +2067,11 @@ pub unsafe extern "C" fn lm_player_handle(
     let reply = match envelope_arm(frame) {
         Some(ARM_SUBMIT_MAP) => handle_map_upload(frame, frame.len()),
         Some(ARM_SUBMIT_TOPOLOGY) => handle_topology_upload(frame, |r: &mut &[u8]| *r = frame, frame.len()),
+        // LED groups: checked in place (never decoded into a struct), persisted by main.cpp.
+        Some(ARM_SUBMIT_GROUPS) => handle_submit_groups(frame),
+        // A group module (feature "fx_link"): checked, bound to the loaded decks whose core
+        // it was built for, kept (main.cpp persists it after the reply).
+        Some(ARM_SUBMIT_MODULE) => gm::handle_submit_module(frame),
         // Dump the stored map+topology (it lives in the arena, not the session
         // core) back out to the phone, one MappingBundle byte-window per call.
         // Encoded ZERO-COPY straight into `out` (never a fat by-value
@@ -3036,6 +3058,10 @@ unsafe fn handle_map_upload<R: PbRead<Error = Infallible>>(
     total: usize,
 ) -> pb::ServerMessage {
     *addr_of_mut!(MAP_META) = None;
+    // A new map drops the groups (D-704): they name LED ids of the old one. So do the
+    // group modules; the decks keep their lanes, STALE (gm.rs).
+    groups_forget();
+    gm::groups_changed();
     reset_topo_cache();
     FX_UV_READY = false; // positions changed → uv bounds stale
     FX_ROOM_READY = false; // ...and so are the room-frame positions
@@ -3109,6 +3135,126 @@ unsafe fn handle_topology_upload<R: PbRead<Error = Infallible>>(
             arena_mut().reset();
             upload_error(e)
         }
+    }
+}
+
+// -- LED groups (docs/design/led-groups.md §2.6) ------------------------------
+
+/// The C++ hook that reads the stored groups file (main.cpp kGroupsPath): `cap`
+/// bytes from byte `file_off` of it into `out`. Returns the bytes read (< 0 on an
+/// error). The host builds keep the file in RAM instead (`host_store`).
+#[cfg(not(feature = "host_store"))]
+extern "C" {
+    fn lm_groups_read(file_off: u32, out: *mut u8, cap: usize) -> i32;
+}
+
+/// The host builds' groups "file": the last accepted submit_groups frame.
+#[cfg(feature = "host_store")]
+const HOST_GROUPS_CAP: usize = groups::MAX_ENCODED + 32;
+#[cfg(feature = "host_store")]
+static mut HOST_GROUPS: [u8; HOST_GROUPS_CAP] = [0; HOST_GROUPS_CAP];
+#[cfg(feature = "host_store")]
+static mut HOST_GROUPS_LEN: usize = 0;
+
+#[cfg(feature = "host_store")]
+unsafe fn lm_groups_read(file_off: u32, out: *mut u8, cap: usize) -> i32 {
+    let file = &(*addr_of!(HOST_GROUPS))[..HOST_GROUPS_LEN];
+    let off = (file_off as usize).min(file.len());
+    let n = (file.len() - off).min(cap);
+    core::ptr::copy_nonoverlapping(file.as_ptr().add(off), out, n);
+    n as i32
+}
+
+/// Drop the stored groups (a new map, a clear, or a failed persist).
+unsafe fn groups_forget() {
+    HAS_GROUPS = false;
+    GROUPS_HASH = 0;
+    GROUPS_BODY = (0, 0);
+    #[cfg(feature = "host_store")]
+    {
+        HOST_GROUPS_LEN = 0;
+    }
+}
+
+/// Whether groups are stored (main.cpp: after a submit_groups that answered
+/// result_ready, false means it was a clear, so the file goes).
+///
+/// # Safety
+/// Loop task only, after `lm_player_handle`.
+#[no_mangle]
+pub unsafe extern "C" fn lm_groups_stored() -> bool {
+    HAS_GROUPS
+}
+
+/// main.cpp could not persist the groups it was just sent: forget them, so
+/// get_stored_map never echoes a file that is not there.
+///
+/// # Safety
+/// Loop task only.
+#[no_mangle]
+pub unsafe extern "C" fn lm_groups_forget() {
+    groups_forget();
+    gm::groups_changed();
+}
+
+/// The stored groups' hash (0 = none): what get_stored_map reports as groups_hash.
+///
+/// # Safety
+/// Loop task only.
+#[no_mangle]
+pub unsafe extern "C" fn lm_groups_hash() -> u32 {
+    if HAS_GROUPS {
+        GROUPS_HASH
+    } else {
+        0
+    }
+}
+
+/// submit_groups (feature "led_groups"): check the `LedGroups` body in place
+/// against the stored map ([`groups::check_groups`]) and remember where it sits in
+/// the frame; main.cpp persists the frame verbatim (it is the file the body is read
+/// back from) and deletes the stored group modules. `clear` drops the groups. Reply
+/// result_ready{map_id}, or error no_map / map_mismatch / bad_groups /
+/// groups_too_large (the stored groups are kept on an error).
+unsafe fn handle_submit_groups(frame: &[u8]) -> pb::ServerMessage {
+    let v = match groups::parse_submit_groups(frame) {
+        Ok(Some(v)) => v,
+        _ => return dump_error("bad_groups", "malformed submit_groups"),
+    };
+    let map = (*addr_of!(MAP_META)).as_ref().map(|(id, c)| (id.clone(), *c));
+    let mut r = pb::ResultReady::default();
+    if v.clear {
+        groups_forget();
+        gm::groups_changed();
+        if let Some((id, _)) = map {
+            let _ = r.r#map_id.push_str(id.as_str());
+        }
+        return pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::ResultReady(r)) };
+    }
+    let Some((map_id, led_count)) = map else {
+        return dump_error("no_map", "store a map before its groups");
+    };
+    let body = &frame[v.body_off..v.body_off + v.body_len];
+    match groups::check_groups(body, led_count, map_id.as_str()) {
+        Ok(info) => {
+            #[cfg(feature = "host_store")]
+            {
+                if frame.len() > HOST_GROUPS_CAP {
+                    return dump_error("groups_too_large", "the groups are over 4096 bytes");
+                }
+                (*addr_of_mut!(HOST_GROUPS))[..frame.len()].copy_from_slice(frame);
+                HOST_GROUPS_LEN = frame.len();
+            }
+            HAS_GROUPS = true;
+            GROUPS_HASH = info.hash;
+            GROUPS_BODY = (v.body_off as u32, v.body_len as u32);
+            // The modules go; loaded decks keep their lanes (STALE) until a module for
+            // these groups arrives (docs/design/led-groups.md §3.7).
+            gm::groups_changed();
+            let _ = r.r#map_id.push_str(map_id.as_str());
+            pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::ResultReady(r)) }
+        }
+        Err(e) => dump_error(e.code(), e.message()),
     }
 }
 
@@ -3194,7 +3340,15 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         segments: g.segments,
         assoc_each: &assoc_each,
     });
-    let total = dump::bundle_len_src(&msrc, tsrc.as_ref());
+    // The LED groups: read out of the stored frame (flash) only for the part of
+    // the window they cover.
+    let (g_off, g_len) = GROUPS_BODY;
+    let groups_read = |off: usize, buf: &mut [u8]| -> usize {
+        let n = lm_groups_read(g_off + off as u32, buf.as_mut_ptr(), buf.len());
+        n.max(0) as usize
+    };
+    let gsrc = HAS_GROUPS.then(|| dump::GroupsSrc { len: g_len as usize, read: &groups_read });
+    let total = dump::bundle_len_src(&msrc, tsrc.as_ref(), gsrc.as_ref());
     // Bound the chunk by the reply field capacity (StoredMapChunk.data).
     let cap = max_len.min(1024);
     let mut chunk = [0u8; 1024];
@@ -3202,6 +3356,7 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         dump::encode_bundle_window_src(
             &msrc,
             tsrc.as_ref(),
+            gsrc.as_ref(),
             offset,
             &mut chunk[..cap],
         )
@@ -3209,9 +3364,11 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         0
     };
     let has_topo = geom.is_some();
+    let groups_hash = if HAS_GROUPS { GROUPS_HASH } else { 0 };
 
     // ServerMessage{ stored_map_chunk=15 { total_len=1, offset=2, data=3,
-    // has_topology=4 } }. Proto3 implicit presence: omit fields at default.
+    // has_topology=4, has_groups=5, groups_hash=6 (fixed32) } }. Proto3 implicit
+    // presence: omit fields at default.
     let mut inner_len = 0usize;
     if total > 0 {
         inner_len += 1 + varint_len(total as u64);
@@ -3224,6 +3381,12 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
     }
     if has_topo {
         inner_len += 2;
+    }
+    if HAS_GROUPS {
+        inner_len += 2;
+    }
+    if groups_hash != 0 {
+        inner_len += 5;
     }
     let need = 1 + varint_len(inner_len as u64) + inner_len;
     if need > out_cap {
@@ -3256,6 +3419,18 @@ unsafe fn handle_get_stored_map(frame: &[u8], out: *mut u8, out_cap: usize) -> i
         p += 1;
         ob[p] = 1;
         p += 1;
+    }
+    if HAS_GROUPS {
+        ob[p] = 5 << 3;
+        p += 1;
+        ob[p] = 1;
+        p += 1;
+    }
+    if groups_hash != 0 {
+        ob[p] = (6 << 3) | 5;
+        p += 1;
+        ob[p..p + 4].copy_from_slice(&groups_hash.to_le_bytes());
+        p += 4;
     }
     p as i32
 }
@@ -3543,6 +3718,13 @@ macro_rules! features {
         // set_uniforms{effect_id}: values for that effect only; a scheduled one due with
         // a staged load (a mesh share's timed switch) lands right after it.
         "fx_values_for",
+        // LED groups (docs/design/led-groups.md): submit_groups stores a fixture's
+        // groups next to its map; get_stored_map echoes them (MappingBundle.groups,
+        // StoredMapChunk.has_groups / groups_hash).
+        "led_groups",
+        // ...and links effects that query them: submit_module stores a group module and
+        // binds it to the loaded decks; format-6 cores link on load (gm.rs).
+        "fx_link",
         $($extra),*
     ] };
 }
@@ -3606,6 +3788,10 @@ pub const FEATURES: &[&str] = &[
     "apply_at",
     "hue_stagger_pilot",
     "stride_rolling",
+    // LED groups: kept in RAM here (host_store), echoed in get_stored_map; group
+    // modules kept in RAM too and linked (gm.rs).
+    "led_groups",
+    "fx_link",
 ];
 
 /// Read a base-128 varint at `buf[*o..]`, advancing `*o`. None on truncation.
@@ -4493,6 +4679,11 @@ unsafe fn handle_list_effects() -> pb::ServerMessage {
         e.r#fxb_bytes = (*p).len as u32;
         e.r#active = (*p).active;
         e.r#deck = d as u32;
+        // LED groups: the core's import table, the bound module and the link state.
+        let l = (*p).link;
+        e.r#import_hash = l.import_hash;
+        e.r#module_hash = l.module_hash;
+        e.r#link = pb::FxLinkState(l.state() as i32);
         let _ = list.r#effects.push(e);
     }
     pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::EffectList(list)) }
@@ -5805,26 +5996,39 @@ fn arena_need(prog: &Program) -> usize {
     (prog.arena_bytes(unsafe { fx_arena_leds() }) + 3) & !3
 }
 
-/// Bind deck `p`'s VM to its slice of FX_ARENA (no zeroing). The per-LED memo
-/// cache takes the largest group prefix (for FX_MEMO_LEDS LEDs) that fits in
-/// what the buffers' need leaves free, carved from the END of the slice; the
-/// buffers keep everything in front of it (all of the slice when there is no
-/// cache, exactly as before). (Re)binding the cache empties it.
+/// Bind deck `p`'s VM to its slice of FX_ARENA (no zeroing), keeping its link region.
 unsafe fn bind_arena(p: *mut DeckState) {
+    bind_arena_src(p, None);
+}
+
+/// Bind deck `p`'s VM to its slice of FX_ARENA (no zeroing). The slice is
+/// `[buffers][link region][memo cache]`: the buffers' need first; then the LED-groups
+/// link region (gm.rs), baked from `src` when given, else kept (moved if the buffers'
+/// end moved); then the per-LED memo cache takes the largest group prefix (for
+/// FX_MEMO_LEDS LEDs) that fits in what is left, carved from the END of the slice. With
+/// no link region the buffers keep everything in front of the cache (all of the slice
+/// when there is no cache, exactly as before). (Re)binding the cache empties it.
+unsafe fn bind_arena_src(p: *mut DeckState, src: Option<gm::Src<'_>>) {
     let (o, n) = ((*p).arena_off, (*p).arena_len);
-    let arena = &mut *addr_of_mut!(FX_ARENA);
-    let bytes = &(*p).bytes[..(*p).len];
-    let (need, words) = match Program::parse(bytes) {
-        Ok(pr) => {
-            let need = arena_need(&pr).min(n);
-            (need, pr.led_cache_fit(FX_MEMO_LEDS, n - need))
+    let bytes = core::slice::from_raw_parts((*p).bytes.as_ptr(), (*p).len);
+    let pr = Program::parse(bytes).ok();
+    let need = pr.as_ref().map_or(n, |pr| arena_need(pr).min(n));
+    if pr.is_some() {
+        match src {
+            Some(s) => gm::bake(p, need, s),
+            None => gm::keep(p, need),
         }
-        Err(_) => (n, 0),
-    };
-    let m = ledmapper_fx_vm::led_cache_bytes(words, FX_MEMO_LEDS).min(n - need);
+    }
+    let l = (*p).link.len.min(n - need);
+    let free = n - need - l;
+    let words = pr.as_ref().map_or(0, |pr| pr.led_cache_fit(FX_MEMO_LEDS, free));
+    let m = ledmapper_fx_vm::led_cache_bytes(words, FX_MEMO_LEDS).min(free);
+    let arena = &mut *addr_of_mut!(FX_ARENA);
     if let Some(vm) = (*p).vm.as_mut() {
-        // Disjoint sub-slices: the VM never sees the cache as buffer memory.
-        let (bufs, tail) = arena[o..o + n].split_at_mut(n - m);
+        // Disjoint sub-slices: the VM never sees the link region or the cache as buffer
+        // memory.
+        let (front, tail) = arena[o..o + n].split_at_mut(n - m);
+        let bufs = if l > 0 { &mut front[..need] } else { front };
         vm.set_arena(bufs);
         vm.set_led_cache(tail, words, FX_MEMO_LEDS);
     }
@@ -5897,6 +6101,11 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
         if a_need + need > FX_ARENA_BYTES {
             return Err(FxLoadError::ArenaFull);
         }
+        // LED groups: room for every lane of its imports (worst case), when it fits
+        // beside deck A's buffers; else it reserves without it and its slots fall back
+        // (live / default, reported PARTIAL; docs/design/led-groups.md §3.7).
+        let lanes = (ledmapper_fx_vm::link_bytes_all_lanes(&prog, None, gm::link_leds()) + 3) & !3;
+        let need = if a_need + need + lanes <= FX_ARENA_BYTES { need + lanes } else { need };
         // Deck B also takes up to half the spare arena for its per-LED memo
         // cache (deck A keeps the rest of the spare for its own).
         let spare = FX_ARENA_BYTES - a_need - need;
@@ -5950,7 +6159,10 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
     (*p).arena_off = off;
     (*p).arena_len = alen;
     (&mut (*addr_of_mut!(FX_ARENA)))[off..off + alen].fill(0);
-    bind_arena(p);
+    // LED groups: a core with imports links here, from the stored module for its import
+    // hash (none: every slot at its default, NO_MODULE), before its first frame.
+    (*p).link = gm::DeckLink::EMPTY;
+    bind_arena_src(p, Some(gm::Src::Fetch));
     // D-500: state initial values + init() run here, at load (fresh state, uniforms
     // at their defaults), not lazily in the first update(): anything that writes the
     // state after the load (a mesh catch-up's `shared state` restore) then wins, and
@@ -6036,6 +6248,7 @@ unsafe fn fx_clear(d: usize) {
         DECK_A.prog = None;
         DECK_A.len = 0;
         DECK_A.active = false;
+        DECK_A.link = gm::DeckLink::EMPTY;
         (*addr_of_mut!(DECK_A.vm)).clear();
         DECK_A.hash = 0;
         DECK_A.id_len = 0;
@@ -6049,6 +6262,7 @@ unsafe fn fx_clear(d: usize) {
         (*p).vm.clear();
         (*p).prog = None;
         (*p).len = 0;
+        (*p).link = gm::DeckLink::EMPTY;
         FX_AUX_OWNER = AuxOwner::Free;
         DECK_A.arena_off = 0;
         DECK_A.arena_len = FX_ARENA_BYTES;

@@ -309,8 +309,12 @@ def run(args) -> int:
         # A chip reset over the native USB (what the rig can do; it cannot cut power).
         # No serial monitor here: opening the port would reset the board again, and the
         # Reservation's always-on capture already records the boot.
+        # --before comes from the unit's catalog identity (esptool_reset), never from
+        # esptool's sysfs auto-detection, which reads the wrong device in a container
+        # whose /dev/ttyACM0 is renamed (rig-5: a CH343 owns the host's ttyACM0).
         res.ssh_serialized(
-            "esptool --chip esp32c6 -p /dev/ttyACM0 --before default_reset --after hard_reset run",
+            f"esptool --chip esp32c6 -p /dev/ttyACM0 --before {res.esptool_before}"
+            " --after hard_reset run",
             capture=True,
             timeout=60,
         )

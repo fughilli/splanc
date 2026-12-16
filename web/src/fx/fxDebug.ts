@@ -36,6 +36,7 @@ import {
 } from "../net/proto";
 import { deriveLedTopology, type FxSymbol } from "./preview";
 import { fxbHeaderLen } from "../net/fxbTextures";
+import { coreImports } from "./groupLink";
 
 // -- the link -----------------------------------------------------------------
 
@@ -572,6 +573,8 @@ export interface FxReplayWasm {
   /** The device's debug_fx_led run: isolated, zeroed scratch; + instrs/stack. */
   shade_debug(rec: Uint8Array, idx: number): Uint8Array;
   locals(): Float32Array;
+  /** Link an LED group module (VM builds with LED groups; docs/design/led-groups.md). */
+  link_module?(fxm: Uint8Array, ledCount: number, groupsHash: number): string;
   free(): void;
 }
 
@@ -641,7 +644,11 @@ function shadingDecks(st: FxEngineState): { a: boolean; b: boolean } {
  * inputs), then diff per LED. `before` needs program/state/arena per deck;
  * `after` needs output, ledContext, uniforms, graph (+ state/arena to diff them).
  */
-export function replayFrame(vm: ReplayVm, before: FxSnapshot, after: FxSnapshot): ReplayResult {
+/** A deck's group module for the replay, by the core's import hash (the host regenerates
+ * it from the fixture's groups: what the device linked, when the two agree). */
+export type ReplayLinks = Map<number, { fxm: Uint8Array; ledCount: number; groupsHash: number }>;
+
+export function replayFrame(vm: ReplayVm, before: FxSnapshot, after: FxSnapshot, links?: ReplayLinks): ReplayResult {
   const st = after.state;
   const first = after.first;
   const count = after.count;
@@ -682,6 +689,8 @@ export function replayFrame(vm: ReplayVm, before: FxSnapshot, after: FxSnapshot)
     }
     const r = new vm.FxReplay(b.program);
     res.vms[d.deck] = r;
+    const link = links?.get(coreImports(b.program).importHash);
+    if (link && link.fxm.length > 0 && r.link_module) r.link_module(link.fxm, link.ledCount, link.groupsHash);
     r.set_budget(st.budget);
     r.set_uniforms(d.uniforms);
     r.set_state(b.state);
@@ -927,6 +936,8 @@ export async function compareWithPreview(
     resume?: boolean;
     /** The compiler's symbol table for the running effect (names the slots). */
     symbols?: FxSymbol[];
+    /** Group modules to link into the replay (LED group effects). */
+    links?: ReplayLinks;
   } = {},
 ): Promise<CompareReport> {
   let st = await dbg.status(opts.holdMs);
@@ -944,7 +955,7 @@ export async function compareWithPreview(
     const b = before.decks.find((x) => x.deck === d.deck);
     if (b?.program) d.program = b.program;
   }
-  const rep = replayFrame(vm, before, after);
+  const rep = replayFrame(vm, before, after, opts.links);
   try {
     return nameSlots(await explain(dbg, vm, before, after, rep, opts), opts.symbols);
   } finally {

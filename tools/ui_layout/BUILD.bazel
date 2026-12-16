@@ -22,6 +22,7 @@ py_binary(
         "credits_scenarios.py",
         "devmap_scenarios.py",
         "editor_scenarios.py",
+        "groups_scenarios.py",
         "mesh_scenarios.py",
         "newfixture_scenarios.py",
         "oobe_scenarios.py",

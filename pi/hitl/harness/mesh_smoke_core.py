@@ -24,15 +24,18 @@ _FT = re.compile(
     r"\[ft\] r(?P<rn>\d+):(?P<rmin>\d+)/(?P<rmean>\d+)/(?P<rmax>\d+) "
     r"w(?P<wn>\d+):(?P<wmin>\d+)/(?P<wmean>\d+)/(?P<wmax>\d+) dt(?P<dt>\d+) fps=(?P<fps>\d+)"
 )
+# The lease banner, the re-PROV answer, or the DHCPACK itself (type=5): the console drops
+# lines it can't buffer under load, and the ACK is printed just before the banner.
 _LEASE = re.compile(
     r"DHCP LEASE ACQUIRED .*?IP (\d+\.\d+\.\d+\.\d+)|PROV re-received at IP (\d+\.\d+\.\d+\.\d+)"
+    r"|DHCP reply: type=5 yiaddr=(\d+\.\d+\.\d+\.\d+)"
 )
 _RESET = re.compile(r"rst:0x|ESP-ROM:|=== boot ===")
 
 
 def lease_ip(line: str) -> str | None:
     m = _LEASE.search(line)
-    return (m.group(1) or m.group(2)) if m else None
+    return (m.group(1) or m.group(2) or m.group(3)) if m else None
 
 
 def is_reset(line: str) -> bool:

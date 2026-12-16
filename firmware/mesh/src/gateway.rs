@@ -56,12 +56,15 @@ pub mod arm {
     pub const SET_CLOCK_CONFIG: u32 = 113;
     pub const SET_SCHEDULE: u32 = 114;
     pub const DELETE_SCHEDULE: u32 = 115;
+    /// A fixture's LED-groups module (docs/design/led-groups.md §5.2): a gateway sends it
+    /// as a blob to the targeted members, applied on arrival; never to every member.
+    pub const SUBMIT_MODULE: u32 = 144;
 }
 
 /// The arms a member dispatches from the mesh (module docs). Not `set_wall_clock`: wall time
 /// reaches members as the `CLOCK` record on mesh time ([`crate::wallclock`]), which a relayed
 /// control's arrival time (hops, retries) can't match.
-pub const RELAYED: [u32; 10] = [
+pub const RELAYED: [u32; 11] = [
     arm::SUBMIT_EFFECT,
     arm::SET_EFFECT,
     arm::SET_UNIFORMS,
@@ -72,6 +75,7 @@ pub const RELAYED: [u32; 10] = [
     arm::SET_CLOCK_CONFIG,
     arm::SET_SCHEDULE,
     arm::DELETE_SCHEDULE,
+    arm::SUBMIT_MODULE,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -578,6 +582,11 @@ impl<const N: usize> Fanout<N> {
     pub fn pending(&self) -> usize {
         self.ops.iter().flatten().count()
     }
+
+    /// Is operation `op_id` still collecting answers?
+    pub fn has_op(&self, op_id: u32) -> bool {
+        self.ops.iter().flatten().any(|o| o.op_id == op_id)
+    }
 }
 
 #[cfg(test)]
@@ -604,6 +613,8 @@ mod tests {
         assert_eq!(relay_arm(&[0x9a, 0x07, 0]), Ok(arm::DELETE_SCHEDULE));
         assert_eq!(relay_arm(&[0x8a, 0x07, 0]), Ok(arm::SET_CLOCK_CONFIG));
         assert_eq!(relay_arm(&[0xfa, 0x06, 0]), Err(Refuse::NotAllowed(arm::SET_WALL_CLOCK)));
+        // A group module (field 144: key 0x82 0x09).
+        assert_eq!(relay_arm(&[0x82, 0x09, 0]), Ok(arm::SUBMIT_MODULE));
         // Trailing bytes, a varint arm, a short body, nothing.
         let mut b = brightness();
         b.push(0);

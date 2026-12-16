@@ -57,4 +57,21 @@ SCENARIOS = [
     # (The device drawer is #577's; its layout is checked there.)
     # The maps library (the old landing screen).
     Scenario("oobe-6-maps", "#/maps", search=KNOWN, steps=[LIST]),
+    # A map's editor: the tool row under the canvas on phones (the details column on
+    # desktop). Export and Push are on screen without scrolling the row.
+    Scenario(
+        "oobe-7-map-detail",
+        "#/maps",
+        search=KNOWN,
+        steps=[
+            LIST,
+            ("click", ".map-row"),
+            ("click", "button:has-text('Open map details'):visible"),
+            ("wait_for", ".detail-tools .k-actiontile", 15000),
+            ("in_view", ".detail-tools .k-actiontile:has-text('Export')"),
+            ("in_view", ".detail-tools .k-actiontile:has-text('Push')"),
+        ],
+        root=".shell-outlet, .desktop-details",
+        expect=".detail-tools .k-actiontile",
+    ),
 ]

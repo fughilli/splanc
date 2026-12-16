@@ -34,6 +34,7 @@ import asyncio
 import base64
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -135,31 +136,66 @@ async def _wss_setup(ws_url: str, fxb: bytes, leds: int) -> None:
             pass
 
 
+def _watch_bg(res, address: str, want: str, timeout: float, prefix: bool):
+    """Start ble_name_watch.py in the reservation (it takes the rig's BLE-adapter lock,
+    then scans) without waiting for it. Returns (proc, scanning): `scanning` is set once
+    the watcher reports its scan running, or exits without one (its JSON says why)."""
+    cmd = (
+        f"PYTHONPATH={res.tmp} python3 {res.tmp}/ble_name_watch.py --address {address} "
+        f"--want {base64.b64encode(want.encode()).decode()} --b64 --timeout {timeout:g}"
+        + (" --prefix" if prefix else "")
+    )
+    argv = res._ssh_base() + [f"{res.user}@{res.host}", "sh", "-c", shlex.quote(cmd)]
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+    scanning = threading.Event()
+
+    def pump() -> None:
+        for line in proc.stderr:
+            sys.stderr.write(line)
+            if line.startswith("[watch] scanning"):
+                scanning.set()
+        scanning.set()  # the watcher exited (an error before any scan): do not wait on it
+
+    threading.Thread(target=pump, daemon=True).start()
+    return proc, scanning
+
+
 def _name_phase(res, ws_url: str, address: str, name: str, args, prefix_len: int = 0) -> dict:
-    """Start the rig-side scanner FIRST (it needs the adapter lock + bleak start-up,
-    seconds under contention), give it --pre-scan seconds, then rename over wss — so
-    the scan is already running when the firmware applies the name and the serial
-    clock gives the latency itself, not just a bound (ble_rename_core.fw_latency)."""
+    """Start the rig-side scanner FIRST and rename over wss only once it reports its scan
+    running, so the scan is already on when the firmware applies the name and the serial
+    clock gives the latency itself, not just a bound (ble_rename_core.fw_latency). The
+    scanner first waits for the rig's BLE-adapter lock, which another container's
+    provisioning or scan can hold for a minute (seen: 47 s); a fixed head start of 12 s
+    then let the rename land 18-82 s before the scan began (adv INCONCLUSIVE -> FAIL)."""
     p: dict = {"want": name}
     want = name[:prefix_len] if prefix_len else name
-    got: dict = {}
+    scan_s = args.pre_scan + args.watch_timeout
     t_launch = time.monotonic()
-    th = threading.Thread(
-        target=lambda: got.update(
-            _watch(res, address, want, args.pre_scan + args.watch_timeout, bool(prefix_len))
-        ),
-        daemon=True,
-    )
-    th.start()
-    time.sleep(args.pre_scan)
+    proc, scanning = _watch_bg(res, address, want, scan_s, bool(prefix_len))
+    if scanning.wait(timeout=args.scan_ready_timeout):
+        time.sleep(args.scan_settle)
+    else:
+        p["scan_not_ready"] = f"no scan within {args.scan_ready_timeout:g}s; renaming anyway"
     try:
         w = asyncio.run(asyncio.wait_for(_wss_rename(ws_url, name), timeout=90))
         p["reply_name"] = w.get("deviceName")
     except (SystemExit, OSError, RuntimeError, asyncio.TimeoutError) as e:
         p["error"] = f"wss rename failed: {e!r}"
     t_reply = time.monotonic()
-    th.join(timeout=args.pre_scan + args.watch_timeout + 180)
-    w = got or {"ok": False, "names": [], "error": "ssh timeout (scanner thread hung)"}
+    try:
+        out, _ = proc.communicate(timeout=scan_s + args.scan_ready_timeout + 120)
+        w = _json_tail(out)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        w = {"ok": False, "names": [], "error": "ssh timeout (scanner hung)"}
     # Harness-clock fallback: elapsed from the rename's reply to the first sighting.
     lead = (t_launch - t_reply) + float(w.get("startup_s") or 0.0)
     p["watch"] = w
@@ -333,7 +369,19 @@ def main() -> None:
         "--pre-scan",
         type=float,
         default=12.0,
-        help="start the scanner this long before each wss rename (adapter lock + start-up)",
+        help="scan this much longer than --watch-timeout in the wss rename phases",
+    )
+    ap.add_argument(
+        "--scan-ready-timeout",
+        type=float,
+        default=240.0,
+        help="wait this long for the scanner (rig BLE-adapter lock + start-up) before renaming",
+    )
+    ap.add_argument(
+        "--scan-settle",
+        type=float,
+        default=1.0,
+        help="once the scan runs, wait this long before the wss rename",
     )
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--improv-budget", type=float, default=60.0)

@@ -32,6 +32,25 @@ def parse_line(line: str) -> tuple[str, dict[str, str]] | None:
     return kind, kv
 
 
+# `MESH DISCOVER [on|off]`'s answer (mesh_glue.h): `[mesh] discovery on (listening)`. Not the
+# boot line `[mesh] discovery: in no mesh (boot); ...` (a colon after the word).
+DISCOVERY_ANSWER = r"\[mesh\] discovery (?:on|off)(?: \(listening\))?\s*$"
+_DISCOVERY = re.compile(r"\[mesh\] discovery (on|off)( \(listening\))?\s*$")
+
+
+def discovery_state(line: str) -> dict[str, bool] | None:
+    """`[mesh] discovery on (listening)` -> {"on": True, "listening": True}; None otherwise.
+
+    Open-mesh discovery (#721, docs/design/mesh.md §7.3a): a fixture in no mesh turns its
+    mesh on at every boot only to listen for an open mesh (heap permitting), so a freshly
+    booted DUT answers `on (listening)` and its `MESH ON` is `ok on (already)`. `MESH
+    DISCOVER off` stops it (a listener's mesh goes off) until the next boot."""
+    m = _DISCOVERY.search(line)
+    if not m:
+        return None
+    return {"on": m.group(1) == "on", "listening": bool(m.group(2))}
+
+
 def triple(v: str) -> tuple[int, int, int]:
     """'a/b/c' -> (a, b, c)."""
     a, b, c = (int(x) for x in v.split("/"))
@@ -238,12 +257,16 @@ def retries_proven(ghost: Scenario) -> bool:
 
 
 def timestamp_found(
-    rx: RxStat | None, max_ia_err_us: int = 2000, max_lag_spread_us: int = 50_000
+    rx: RxStat | None, max_ia_err_us: int = 5000, max_lag_spread_us: int = 50_000
 ) -> bool:
     """The RX-vector timestamp is a µs clock stamped at reception: consecutive probes' Δts
     at the receiver match the sender's Δt (its software stamp before TX) within MAC
     contention jitter, and it sits a constant offset behind the receiver's esp_timer (the
-    reap lag only spreads by how long a frame waited in the ring)."""
+    reap lag only spreads by how long a frame waited in the ring).
+
+    The sender stamps before channel access, so the error is CSMA backoff: ~35 µs on a
+    quiet channel, 2.7-3.8 ms average on a rig whose AP and other meshes share it (CI).
+    A stamp that isn't the radio's is off by tens of ms; 5 ms keeps the two apart."""
     return bool(
         rx
         and rx.ia_n >= 10

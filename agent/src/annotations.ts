@@ -54,6 +54,10 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolAnnotations>> = {
   identify_player: write("Blink players to identify them", false, true),
   export_map: read("Export an LED map"),
   plot_fixture: read("Plot a fixture in 3D"),
+  // LED groups (docs/design/led-groups.md)
+  get_groups: read("Read a fixture's LED groups"),
+  set_groups: write("Write a fixture's LED groups", true, true),
+  suggest_groups: read("Propose LED groups"),
   set_room: write("Set a room's players", true, true),
   set_fixture_pose: write("Place a fixture in its room", true, true),
   align_time: write("Align effect clocks", false, true),
@@ -144,7 +148,8 @@ export const SERVER_INSTRUCTIONS =
   "else compile_effect, preview_effect, deploy_effect; rollback_effect undoes it.\n\n" +
   "Rules: ask the user before deleting or overwriting their keypoints, renaming a player " +
   "(set_device_name), re-trusting a certificate (trust_player), updating firmware (update_firmware), forgetting a player, " +
-  "or changing or deleting their schedule rules (set_schedule overwrite/replace, delete_schedule). Ask where fixtures " +
+  "changing or deleting their schedule rules (set_schedule overwrite/replace, delete_schedule), or replacing or " +
+  "deleting a fixture's LED groups (set_groups; suggest_groups only proposes). Ask where fixtures " +
   "are rather than guessing poses. Use commit=true sparingly (flash wear). If a player is unreachable, " +
   "say so; refresh_players looks again. Nothing here rewires or re-maps a fixture: that is done in the " +
   "Splanc app. set_power switches a lamp on or off (off: dark, still connected; a lid touch sensor set up with " +

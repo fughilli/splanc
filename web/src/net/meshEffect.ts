@@ -100,3 +100,31 @@ export function meshLargeShare(client: object, msg: ClientMessage): Promise<unkn
   if (m.type !== "submit_effect" || !m.fxb) return null;
   return (client as MeshShareClient).meshShareEffect(m.effectId ?? "", m.fxb, { activate: m.activate ?? true, deck: m.deck ?? 0, skipGateway: true });
 }
+
+// -- LED group modules over the mesh (docs/design/led-groups.md §5.2) ---------------------
+
+/** A member's answer to a module send: its stored groups are not the ones the module was
+ * built for (the host's copy of its groups is out of date). Its group slots stay at their
+ * defaults (empty groups); the deploy goes on. */
+export const MESH_MEMBER_STALE_MODULE = 0xb020;
+/** A member could not parse the module. */
+export const MESH_MEMBER_BAD_MODULE = 0xb021;
+/** The module is over the member's FX_MAX_BYTES. */
+export const MESH_MEMBER_MODULE_TOO_LARGE = 0xb022;
+
+/** The `submit_module` a module send carries (feature "fx_link"). */
+export function meshModuleMessage(fxm: Uint8Array): ClientMessage {
+  return { type: "submit_module", fxm } as unknown as ClientMessage;
+}
+
+/** Options of a module send ({@link LedMapperClient.meshShareModule}). */
+export interface MeshModuleOptions {
+  /** The member nodes that take this module (at most 8; byte-identical modules go together). */
+  nodes: number[];
+  /** The gateway got its own module directly: the members only (default true). */
+  skipGateway?: boolean;
+  /** The op id the pushed result carries (0: the client picks one). */
+  opId?: number;
+  /** How long members may take to answer (0 = the firmware's default). */
+  timeoutMs?: number;
+}
