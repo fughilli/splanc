@@ -211,7 +211,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   // the user can check it's the right one. On iPhone the picker rows have it too.
   const blinkBtn = Button({
     label: "Blink the fixture",
-    icon: "sparkles",
+    icon: "blink",
     variant: "quiet",
     block: true,
     onClick: () => {

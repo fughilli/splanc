@@ -49,6 +49,7 @@ import { pushPendingOnConnect } from "../../capture/imuCalReconnect";
 import { deviceHasMesh, meshFallbackNotice } from "../../net/mesh";
 import { meshMemberName, onMeshResults, unlockMeshOnConnect } from "../../store/meshSession";
 import { meshResultSummary, nodeLabel } from "../screens/meshModel";
+import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 
 export interface ConnStatus {
   state: PillState;
@@ -81,6 +82,45 @@ class AppState {
   theme: "dark" | "light" = "dark";
 
   private connTimer: number | null = null;
+
+  /** Multi-step flows that keep the lamp's session (flowHold.ts). */
+  readonly flows = new FlowHoldPolicy();
+  private flowTimer: number | null = null;
+  private flowInputHooked = false;
+
+  /** A multi-step flow with unsaved state is open (`what` names it): keep the lamp's
+   * session while the user works on it, and take it back if another client took it
+   * over meanwhile (flowHold.ts). Returns the release; call it when the flow ends. */
+  holdFlow(what: string): () => void {
+    if (!this.flowInputHooked && typeof document !== "undefined") {
+      this.flowInputHooked = true;
+      const mark = (): void => this.flows.input(Date.now());
+      for (const ev of ["pointerdown", "keydown", "input"]) {
+        document.addEventListener(ev, mark, { capture: true, passive: true });
+      }
+    }
+    const release = this.flows.hold(what, Date.now());
+    if (this.flowTimer === null && typeof window !== "undefined") {
+      this.flowTimer = window.setInterval(() => this.flowTick(), FLOW_KEEPALIVE_MS);
+    }
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      release();
+      if (!this.flows.held && this.flowTimer !== null) {
+        clearInterval(this.flowTimer);
+        this.flowTimer = null;
+      }
+    };
+  }
+
+  private flowTick(): void {
+    const c = this.client;
+    if (!c?.isConnected || !this.flows.shouldKeepAlive(Date.now(), pageVisible())) return;
+    // get_status counts as activity on the lamp (a time_sync_ping does not).
+    void c.getStatus().catch(() => undefined);
+  }
 
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
@@ -234,6 +274,16 @@ class AppState {
         this.clearReconnectWatch();
         connectionRegistry.unregister(client);
         this.client = null;
+        // …unless the user is part-way through a flow on this lamp (a schedule rule):
+        // they are using it, the session only looked idle. Take it back at once, so
+        // the flow and its unsaved state carry on (flowHold.ts; bounded, no fight).
+        if (this.flows.shouldReclaim(Date.now(), pageVisible())) {
+          logEvent("conn", `taken over during ${this.flows.flows().join(", ")}: reconnecting`, {
+            device: opaqueDeviceId(dev.id),
+          });
+          this.connect(wssUrl, label, { coldRetryLimit: 6, ...(opts?.socketFactory ? { socketFactory: opts.socketFactory } : {}) });
+          return;
+        }
         deviceStore.setActive(null);
         this.setStatus({ state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name()) });
       },
@@ -547,6 +597,10 @@ class AppState {
   welcome(): WelcomeMessage | null {
     return this.client?.welcome ?? null;
   }
+}
+
+function pageVisible(): boolean {
+  return typeof document === "undefined" || document.visibilityState !== "hidden";
 }
 
 function hostOf(url: string): string {

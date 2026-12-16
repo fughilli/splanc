@@ -8,13 +8,11 @@ from ios_journeys import ci_argv
 
 
 class CiArgvTests(unittest.TestCase):
-    def test_defaults_reserve_the_mac_and_run_smoke_virtually(self) -> None:
+    def test_defaults_pin_no_rig_and_run_smoke_virtually(self) -> None:
         argv = ci_argv({}, [])
         self.assertEqual(
             argv,
             [
-                "--server",
-                "http://mac-mini:8087",
                 "--owner",
                 "ios-ci",
                 "--journeys",
@@ -36,10 +34,16 @@ class CiArgvTests(unittest.TestCase):
             [],
         )
         self.assertEqual(argv[argv.index("--server") + 1], "http://mac:9")
+        self.assertNotIn("--unit", argv)
         self.assertEqual(argv[argv.index("--owner") + 1], "gh-123")
         self.assertEqual(argv[argv.index("--journeys") + 1], "smoke,connect")
         self.assertEqual(argv[argv.index("--ble-mode") + 1], "real")
         self.assertIn("--flash-c6", argv)
+
+    def test_unit_pin(self) -> None:
+        argv = ci_argv({"HITL_IOS_UNIT": "ios-16e"}, [])
+        self.assertEqual(argv[argv.index("--unit") + 1], "ios-16e")
+        self.assertNotIn("--server", argv)
 
     def test_cli_args_come_last_so_they_override(self) -> None:
         argv = ci_argv({}, ["--journeys", "connect"])

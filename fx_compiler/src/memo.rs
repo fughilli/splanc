@@ -86,6 +86,10 @@ pub struct MemoConfig {
     /// The target's state slots (`Limits::state_slots`): hoisted values take
     /// fresh state slots, never past this (nor past 255: they are narrow).
     pub state_cap: usize,
+    /// Each import slot's class (LED groups): a `CallImport` of a per-LED
+    /// constant is `Led` (memoizable like `atan2(led.pos.x, led.pos.z)`), of a
+    /// per-fixture constant `Const` (hoistable). Empty = every import Dynamic.
+    pub import_classes: Vec<u8>,
 }
 
 impl Default for MemoConfig {
@@ -96,6 +100,7 @@ impl Default for MemoConfig {
             max_led_cache_bytes: 16,
             min_memo_saving: 150,
             state_cap: 128,
+            import_classes: Vec::new(),
         }
     }
 }
@@ -246,6 +251,8 @@ pub fn op_cycles(ins: &Ins) -> u32 {
         op::HASH_FIX => 60,
         op::HASH3_FIX => 80,
         op::GRAPH_QUERY => 30,
+        // LED groups: dispatch + out-of-line helper + lane read, ~40 in all.
+        op::CALL_IMPORT => return 40,
         op::LOAD_STATE_IDX | op::LOAD_LOCAL_IDX => 20 + SLOT_CYCLES * b(3),
         op::LOAD_STATE_IDX_W => 20 + SLOT_CYCLES * b(4),
         _ => 4,
@@ -427,6 +434,8 @@ fn eff(ins: &Ins, bufs: &[BufShape]) -> Option<Eff> {
         op::HSV2RGB_FIX => pure(3, 3),
         op::PALETTE_FIX => pure(1, 3),
         op::LOAD_CTX_FIX => pure(0, 1),
+        // LED groups: pushes the import's value; variance from its class.
+        op::CALL_IMPORT => pure(0, 1),
         op::FILL_LOCAL | op::INC_LOCAL_I => store(0, 0),
         op::TEE_LOCAL => store(b(1), b(1)),
         // Pops speed and dt, writes the phase + its hidden slot (state).
@@ -439,7 +448,7 @@ fn eff(ins: &Ins, bufs: &[BufShape]) -> Option<Eff> {
 }
 
 /// Intrinsic variance an instruction contributes on top of its operands.
-fn intrinsic(ins: &Ins, locals: &HashMap<u8, Variance>) -> Vec<Variance> {
+fn intrinsic(ins: &Ins, locals: &HashMap<u8, Variance>, classes: &[u8]) -> Vec<Variance> {
     use Variance::*;
     let b = |k: usize| ins.ops.get(k).copied().unwrap_or(0);
     match ins.op {
@@ -454,6 +463,14 @@ fn intrinsic(ins: &Ins, locals: &HashMap<u8, Variance>) -> Vec<Variance> {
             })
             .collect(),
         op::LOAD_CTX | op::LOAD_CTX_FIX => vec![ctx_variance(b(0))],
+        // A linked import (fx_vm link): per-LED constants change only with the
+        // map / module (the host invalidates the LED cache on relink), per-
+        // fixture constants are re-read by the per-frame prep every frame.
+        op::CALL_IMPORT => vec![match classes.get(b(0) as usize) {
+            Some(&crate::IMPORT_LED_CONST) => Led,
+            Some(&crate::IMPORT_FIXTURE_CONST) => Const,
+            _ => Dynamic,
+        }],
         // Mutable / aliased storage.
         op::LOAD_LOCAL_IDX | op::LOAD_BUF | op::SAMPLE_TEX => vec![Dynamic],
         // Wide slots (past 255): the hoist/memo bookkeeping tracks u8 state
@@ -760,7 +777,7 @@ fn blocks(
             .iter()
             .try_fold(p, |m, v| v.start.map(|s| m.min(s)));
         let opv = ins_vals.iter().fold(Variance::Const, |a, v| join(a, v.var));
-        let mut intr = intrinsic(ii, locals);
+        let mut intr = intrinsic(ii, locals, &prog.import_classes);
         if state_written && matches!(ii.op, op::LOAD_STATE | op::LOAD_STATE_IDX | op::LOAD_STATE_W | op::LOAD_STATE_IDX_W) {
             intr = vec![Variance::Dynamic];
         }
@@ -943,6 +960,7 @@ pub(crate) fn run(prog: &mut Prog, bufs: &[BufShape], n_state: u16, cfg: &MemoCo
     {
         return report;
     }
+    prog.import_classes = cfg.import_classes.clone();
     let Some(an) = analyze(prog, bufs) else {
         return report;
     };

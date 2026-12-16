@@ -74,6 +74,13 @@ export function PowerTransitionsScreen(_router: Router): Screen {
   let unsub: (() => void) | null = null;
   let unsubApp: (() => void) | null = null;
   let bound: ReturnType<typeof client> = null;
+  /** The lamp this flow belongs to: a drop and reconnect to it keeps the flow. */
+  let lampUrl: string | null = null;
+  /** Save was pressed while the lamp was away (or the link dropped mid-save): run it
+   * once the lamp is back (a set_power_config upsert, so a repeat is harmless). */
+  let pendingSave = false;
+  /** A flow step is open (not the overview): keep the lamp's session (appState.holdFlow). */
+  let releaseHold: (() => void) | null = null;
 
   const client = () => {
     const c = appState.client;
@@ -399,7 +406,7 @@ export function PowerTransitionsScreen(_router: Router): Screen {
     card.append(what, slider.el);
     parts.push(card);
     parts.push(
-      footer(Button({ label: busy ? "Saving…" : "Save", variant: "primary", disabled: busy, onClick: () => void save() }), () =>
+      footer(Button({ label: busy || pendingSave ? "Saving…" : "Save", variant: "primary", disabled: busy || pendingSave, onClick: () => void save() }), () =>
         go(choice.style === POWER_STYLE_EFFECT ? "look" : "style"),
       ),
     );
@@ -409,9 +416,20 @@ export function PowerTransitionsScreen(_router: Router): Screen {
   // -- actions --------------------------------------------------------------
 
   function go(s: Step): void {
-    step = s;
+    setStep(s);
     render();
     el.scrollIntoView?.({ block: "start" });
+  }
+
+  function setStep(s: Step): void {
+    step = s;
+    if (s === "overview") {
+      pendingSave = false;
+      releaseHold?.();
+      releaseHold = null;
+    } else if (!releaseHold) {
+      releaseHold = appState.holdFlow("power transition");
+    }
   }
 
   function begin(d: Direction): void {
@@ -462,12 +480,19 @@ export function PowerTransitionsScreen(_router: Router): Screen {
     }
   }
 
-  async function save(): Promise<void> {
+  async function save(retry = false): Promise<void> {
     const c = client();
     if (!c) {
-      toast("Connect the lamp first", { error: true });
+      if (lampUrl === null) {
+        toast("Connect the lamp first", { error: true });
+        return;
+      }
+      pendingSave = true; // runs when the lamp is back (bind)
+      toast("The lamp is reconnecting: this will be saved as soon as it's back");
+      render();
       return;
     }
+    pendingSave = false;
     busy = true;
     render();
     try {
@@ -481,9 +506,10 @@ export function PowerTransitionsScreen(_router: Router): Screen {
       const t = transitionMessage(choice);
       state = await c.setPowerConfig(dir === "on" ? { onTransition: t } : { offTransition: t });
       toast(`Saved how the lamp turns ${dir}`);
-      step = "overview";
+      setStep("overview");
     } catch (e) {
-      toast(`Couldn't save: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      if (client() === null && !retry) pendingSave = true; // the link went: save when back
+      else toast(`Couldn't save: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       busy = false;
       render();
@@ -550,6 +576,11 @@ export function PowerTransitionsScreen(_router: Router): Screen {
           render();
           return;
         }
+        // Another lamp: its settings aren't this flow's. The same lamp back after a
+        // drop keeps the flow (and runs a Save pressed meanwhile).
+        if (lampUrl !== null && c.url !== lampUrl && step !== "overview") setStep("overview");
+        lampUrl = c.url;
+        if (pendingSave && step !== "overview") void save(true);
         unsub = c.onPowerState((s) => {
           if (state && s.seq < state.seq && s.seq !== 0) return;
           state = s;
@@ -567,6 +598,8 @@ export function PowerTransitionsScreen(_router: Router): Screen {
       bind();
     },
     onUnmount: () => {
+      releaseHold?.();
+      releaseHold = null;
       unsub?.();
       unsubApp?.();
       tiles.dispose();

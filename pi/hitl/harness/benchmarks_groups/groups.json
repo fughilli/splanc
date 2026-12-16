@@ -1,0 +1,4 @@
+{
+  "map_id": "__bench",
+  "groups": [{ "path": "tips", "ranges": [0, 30] }]
+}

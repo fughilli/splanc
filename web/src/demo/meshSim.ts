@@ -55,6 +55,8 @@ const FIXTURES: [string, string, number, number, [number, number, number]][] = [
 
 const sims: SimFixture[] = [];
 let keyEpoch = 1;
+/** The mesh's mode (MeshMode: 0 closed, 2 open = show mode). */
+let meshMode = 0;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 async function makeSim(name: string, node: number, rssi: number, at: [number, number, number]): Promise<SimFixture> {
@@ -85,6 +87,7 @@ function stateOf(f: SimFixture): MeshStateInfo {
     siteSecret: member,
     deviceKey: f.deviceKey,
     keyEpoch,
+    mode: meshMode,
     session: f.session,
     meshS: Math.floor(Date.now() / 1000),
     sync: member ? syncOf(f) : 0,
@@ -148,6 +151,10 @@ async function admin(f: SimFixture, op: MeshAdminOp): Promise<MeshAdminResultInf
   if ("eject" in op) {
     const o = byNode(op.eject.node);
     if (o) o.on = false;
+    return {};
+  }
+  if ("setMode" in op) {
+    meshMode = op.setMode.mode;
     return {};
   }
   if ("leave" in op) {

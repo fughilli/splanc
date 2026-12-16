@@ -123,6 +123,19 @@ pub const ARM_GET_STORED_MAP: u32 = 20;
 /// submit_topology (the transport reassembles the windows and decodes the
 /// concatenation through the normal arena path).
 pub const ARM_UPLOAD_CHUNK: u32 = 29;
+/// LED groups (docs/design/led-groups.md): the ffi intercepts both arms and
+/// reads them in place ([`groups::parse_submit_groups`]); a sharded upload of
+/// either reassembles as kind GROUPS (3) / MODULE (4).
+pub const ARM_SUBMIT_GROUPS: u32 = 143;
+pub const ARM_SUBMIT_MODULE: u32 = 144;
+/// `UploadChunk.Kind` values.
+pub const UPLOAD_KIND_MAP: u32 = 0;
+pub const UPLOAD_KIND_TOPOLOGY: u32 = 1;
+pub const UPLOAD_KIND_EFFECT: u32 = 2;
+pub const UPLOAD_KIND_GROUPS: u32 = 3;
+pub const UPLOAD_KIND_MODULE: u32 = 4;
+
+pub mod groups;
 
 /// A parsed `UploadChunk` window: header fields plus the payload byte slice
 /// (a sub-slice of the frame that was walked — the reassembler copies it into
@@ -132,7 +145,8 @@ pub struct UploadChunkView<'a> {
     pub upload_id: u32,
     pub seq: u32,
     pub last: bool,
-    /// 0 = MAP (reassembles a submit_map frame), 1 = TOPOLOGY.
+    /// 0 = MAP (reassembles a submit_map frame), 1 = TOPOLOGY, 2 = EFFECT,
+    /// 3 = GROUPS, 4 = MODULE (`UPLOAD_KIND_*`).
     pub kind: u32,
     pub payload: &'a [u8],
 }
@@ -1169,6 +1183,20 @@ pub mod dump {
             self.tag(field, 2);
             self.varint(content_len as u64);
         }
+        /// `len` bytes from `read` (a flash-backed source): only the part inside
+        /// the window is read, straight into it. A short read leaves zeros (the
+        /// host sees a hash mismatch, never a crash).
+        fn src_bytes(&mut self, len: usize, read: &dyn Fn(usize, &mut [u8]) -> usize) {
+            let lo = self.pos.max(self.start);
+            let hi = (self.pos + len).min(self.end);
+            if lo < hi {
+                let dst = &mut self.buf[self.w..self.w + (hi - lo)];
+                let got = read(lo - self.pos, dst).min(dst.len());
+                dst[got..].fill(0);
+                self.w += hi - lo;
+            }
+            self.pos += len;
+        }
     }
 
     fn enc_led(w: &mut Win, l: &StoredLed) {
@@ -1251,6 +1279,14 @@ pub mod dump {
         pub unmapped_each: &'a IdEach<'a>,
     }
     pub type AssocEach<'a> = dyn Fn(&mut dyn FnMut(u32, u32, f32, f32)) + 'a;
+    /// The stored LED groups (docs/design/led-groups.md): `len` bytes of an encoded
+    /// `LedGroups`, read on demand (`read(off, buf)` fills `buf` from byte `off` of
+    /// it and returns the bytes read). The device reads them out of flash, so they
+    /// are never resident.
+    pub struct GroupsSrc<'a> {
+        pub len: usize,
+        pub read: &'a dyn Fn(usize, &mut [u8]) -> usize,
+    }
     pub struct TopoSrc<'a> {
         pub map_id: &'a str,
         pub branch_points: &'a [StoredBranchPoint],
@@ -1339,10 +1375,13 @@ pub mod dump {
     }
 
     /// Total encoded MappingBundle length, from accessors (see module note).
-    pub fn bundle_len_src(map: &MapSrc, topo: Option<&TopoSrc>) -> usize {
+    pub fn bundle_len_src(map: &MapSrc, topo: Option<&TopoSrc>, groups: Option<&GroupsSrc>) -> usize {
         let mut n = sub_len(1, map_len_src(map));
         if let Some(t) = topo {
             n += sub_len(2, topo_len_src(t));
+        }
+        if let Some(g) = groups {
+            n += sub_len(3, g.len);
         }
         n
     }
@@ -1350,6 +1389,7 @@ pub mod dump {
     pub fn encode_bundle_window_src(
         map: &MapSrc,
         topo: Option<&TopoSrc>,
+        groups: Option<&GroupsSrc>,
         start: usize,
         buf: &mut [u8],
     ) -> usize {
@@ -1360,6 +1400,10 @@ pub mod dump {
         if let Some(t) = topo {
             w.sub(2, topo_len_src(t));
             enc_topo_src(&mut w, t);
+        }
+        if let Some(g) = groups {
+            w.sub(3, g.len);
+            w.src_bytes(g.len, g.read);
         }
         w.w
     }

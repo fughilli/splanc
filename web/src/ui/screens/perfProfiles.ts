@@ -98,13 +98,13 @@ export function PerfProfilesScreen(_router: Router): Screen {
   actions.append(
     Button({
       label: "Import profile",
-      icon: "upload",
+      icon: "file-import",
       variant: "quiet",
       onClick: () => fileInput.click(),
     }),
     Button({
       label: "Import device measurements",
-      icon: "device",
+      icon: "file-import",
       variant: "quiet",
       onClick: () => bundleInput.click(),
     }),

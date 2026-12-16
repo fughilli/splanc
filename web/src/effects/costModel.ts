@@ -30,7 +30,7 @@
  * node:test unit build and is exercised by tests/costModel.test.ts.
  */
 
-import { FXB_FORMAT_SYNC, fxbHeaderLen } from "../net/fxbTextures";
+import { FXB_FORMAT_LINK, fxbHeaderLen } from "../net/fxbTextures";
 
 // -- Opcode model -----------------------------------------------------------
 // Names mirror firmware/fx_vm/src/lib.rs `enum Op` (discriminant order is the
@@ -186,6 +186,8 @@ export const OPCODE_NAMES = [
   "PhaseStep", // 130
   // D-684 shared-clock phase (.fxb format 5).
   "PhaseSync", // 131
+  // LED group query (.fxb format 6, docs/design/led-groups.md).
+  "CallImport", // 132
 ] as const;
 
 export type OpcodeName = (typeof OPCODE_NAMES)[number];
@@ -395,6 +397,7 @@ const OP_META: Record<string, OpMeta> = {
   StoreStateIdxW: { operandBytes: 6, lanesAt: 4 },
   PhaseStep: { operandBytes: 5, lanesAt: -1 }, // frac, u16 slot, u16 hidden
   PhaseSync: { operandBytes: 7, lanesAt: -1 }, // frac, u16 slot, u16 hidden, u16 last
+  CallImport: { operandBytes: 1, lanesAt: -1 }, // import slot
 };
 
 const FUSED_SRC = ["PushConst", "LoadLocal", "LoadState", "LoadUniform"] as const;
@@ -525,8 +528,9 @@ function rdI16(b: Uint8Array, o: number): number {
 export function manifestDefaults(buf: Uint8Array): number[] {
   if (buf.length < 18) return [];
   const manifestLen = rdU16(buf, 8);
+  const hdr = fxbHeaderLen(buf);
   try {
-    const json = JSON.parse(new TextDecoder().decode(buf.subarray(18, 18 + manifestLen))) as Array<{
+    const json = JSON.parse(new TextDecoder().decode(buf.subarray(hdr, hdr + manifestLen))) as Array<{
       slot?: number;
       default?: number[];
     }>;
@@ -546,14 +550,15 @@ export function manifestDefaults(buf: Uint8Array): number[] {
 /** Parse the `.fxb` header and slice out the code segment. Throws on a bad or
  * truncated buffer. Layout: magic(4) ver(1) flags(1) n_state(1) n_uniform(1)
  * manifest_len(2) n_consts(2) code_len(2) update_entry(2) shade_entry(2), then
- * from format 3 on n_state(2) n_uniform_slots(2). Formats 1..=4, like the VM
- * (format 2 differs only in the manifest, format 4 adds PhaseStep, format 5
- * PhaseSync). */
+ * from format 3 on n_state(2) n_uniform_slots(2), from format 6 on ext_len(2)
+ * and the extension block. Formats 1..=6, like the VM (format 2 differs only
+ * in the manifest, format 4 adds PhaseStep, format 5 PhaseSync, format 6 the
+ * LED group imports and CallImport). */
 export function parseFxb(buf: Uint8Array): FxbHeader {
   if (buf.length < 18) throw new Error("fxb too short");
   if (buf[0] !== 0x46 || buf[1] !== 0x58 || buf[2] !== 0x42 || buf[3] !== 0x31)
     throw new Error("bad fxb magic");
-  if (!(buf[4]! >= 1 && buf[4]! <= FXB_FORMAT_SYNC)) throw new Error("bad fxb version");
+  if (!(buf[4]! >= 1 && buf[4]! <= FXB_FORMAT_LINK)) throw new Error("bad fxb version");
   const hdr = fxbHeaderLen(buf);
   if (buf.length < hdr) throw new Error("fxb too short");
   const manifestLen = rdU16(buf, 8);

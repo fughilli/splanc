@@ -159,7 +159,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
       },
       action: {
         label: "Set up AI",
-        icon: "sparkles",
+        icon: "ai",
         onClick: () => {
           void openModelSetup().then(() => renderAiHelp());
         },
@@ -177,7 +177,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
   // action. (The "Connect debug server" affordance moved to Settings ▸ Debugging.)
   const tabMenuItems = [
     {
-      icon: "effect-to-device" as const,
+      icon: "show-mode" as const,
       label: "Show mode (cue + crossfade)",
       onClick: () => router.navigate("/show"),
     },
@@ -399,7 +399,7 @@ export function EffectsBrowserScreen(router: Router): Screen {
         },
         {
           label: "Duplicate",
-          icon: "sparkles",
+          icon: "duplicate",
           onClick: act(() =>
             void effectStore.duplicate(e.id).then(() => {
               toast("Duplicated");

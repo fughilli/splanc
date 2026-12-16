@@ -384,6 +384,7 @@ describe("mcp", () => {
       "export_map",
       "get_clock",
       "get_effect",
+      "get_groups",
       "get_keypoint",
       "get_mesh",
       "get_power",
@@ -401,6 +402,7 @@ describe("mcp", () => {
       "scan_i2c",
       "search_effects",
       "snapshot_fx",
+      "suggest_groups",
       "time_sync_status",
     ]);
     const destructive = tools.filter((t) => t.annotations!.destructiveHint).map((t) => t.name);
@@ -531,7 +533,7 @@ describe("mcp", () => {
     const r = await client.callTool({ name: "export_map", arguments: {} });
     const csv = String(JSON.parse((r.content as { text: string }[])[0]!.text)["content"]).split("\n");
     const header = csv[0]!.split(",");
-    assert.deepEqual(header.slice(-3), ["segment", "arclength", "segment_arclength"]);
+    assert.deepEqual(header.slice(-4), ["segment", "arclength", "segment_arclength", "groups"]);
     const s = csv.slice(1).map((l) => Number(l.split(",")[header.indexOf("arclength")]));
     assert.equal(s[0], 0);
     for (let i = 1; i < s.length; i++) assert.ok(s[i]! > s[i - 1]!, `monotonic at ${i}: ${s[i - 1]} -> ${s[i]}`);

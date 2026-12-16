@@ -10,7 +10,10 @@ package(default_visibility = ["//visibility:public"])
 
 rust_library(
     name = "store",
-    srcs = ["src/lib.rs"],
+    srcs = [
+        "src/groups.rs",
+        "src/lib.rs",
+    ],
     crate_name = "ledmapper_store",
     edition = "2021",
     # Not on the render path: built for size on the ESP32 images (//firmware:rust_size.bzl).
@@ -38,6 +41,24 @@ rust_test(
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:base64",
         "@crates//:micropb",
+        "@crates//:serde_json",
+    ],
+)
+
+# LED groups (docs/design/led-groups.md §10.1): the device validator against the shared
+# conformance cases, the frame walk and the flash-backed bundle echo.
+rust_test(
+    name = "groups_test",
+    srcs = ["tests/groups.rs"],
+    data = [
+        "//shared/testdata/ledgroups",
+        "//shared/testdata/ledgroups:radiolarian.json",
+    ],
+    edition = "2021",
+    env = {"LEDGROUPS_CASE": "$(rootpath //shared/testdata/ledgroups:radiolarian.json)"},
+    deps = [
+        ":store",
+        "@crates//:base64",
         "@crates//:serde_json",
     ],
 )

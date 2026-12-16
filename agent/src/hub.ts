@@ -16,6 +16,7 @@
  */
 
 import { loadConfig, saveConfig, type HubConfig, type Pose } from "./config";
+import { GroupsCache } from "./groupsCache";
 import { checkSamePlayer, resolveTarget, type Manifest } from "./discovery";
 import { Liveness, type LivenessOptions } from "./liveness";
 import { neighbourHint } from "./netdiag";
@@ -100,6 +101,9 @@ export interface HubOptions {
   streamHz?: number;
   pin?: string;
   config?: HubConfig;
+  /** The host's copy of fixtures' LED groups (groupsCache.ts; default: groups-cache.json
+   * next to the hub config, in memory when the config isn't persisted). */
+  groupsCache?: GroupsCache;
   /** Persist config changes (default: the config file). */
   persist?: (cfg: HubConfig) => void;
   registryDeps?: RegistryDeps;
@@ -156,6 +160,8 @@ export class Hub {
   readonly config: HubConfig;
   readonly registry: Registry;
   readonly toolchains: Toolchains;
+  /** Each fixture's LED groups as this host last saw them (D-707): mesh members' modules. */
+  readonly groupsCache: GroupsCache;
   private readonly sessions = new Map<string, DeviceSession>();
   private readonly connecting = new Map<string, Promise<DeviceSession>>();
   /** Sessions opened by discovery (identifying a host), by host, until a tool adopts them. */
@@ -210,6 +216,7 @@ export class Hub {
       ...opts.registryDeps,
     });
     this.toolchains = opts.toolchains ?? new Toolchains(opts.root);
+    this.groupsCache = opts.groupsCache ?? new GroupsCache(opts.persist ? null : undefined);
     this.log = opts.log ?? (() => undefined);
     this.persistConfig = () => persist(this.config);
     this.timeSync = new TimeDiscipline(
@@ -257,6 +264,7 @@ export class Hub {
       lastSeen: Date.now(),
     });
     hub.sessions.set(id, session);
+    session.groupsCache = hub.groupsCache;
     hub.refreshed = Promise.resolve();
     return hub;
   }
@@ -851,6 +859,7 @@ export class Hub {
     // The manifest (for the player's bundle URL) is read only when this bundle
     // doesn't cover the player's firmware.
     const fw = w.fwVersion || rec.fw;
+    s.groupsCache = this.groupsCache;
     s.toolchainLoader = async () => {
       const choice = await this.toolchains.forPlayer(fw, rec.manifest, () => this.readManifest(rec));
       this.choice.set(rec.id, choice);

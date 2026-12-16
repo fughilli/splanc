@@ -61,6 +61,7 @@ CONV_TOUCH_RMS = 0.003  # m
 CONV_MIN_TOUCHES = 4
 SCALE_MIN_TOUCHES = 4
 SCALE_MIN_SPAN = 0.5  # touched span / map extent along every principal axis
+MULTISTART_MAX_TOUCHES = 3  # refits with more touches start from the previous fit only
 
 
 @dataclass
@@ -221,6 +222,12 @@ def should_estimate_scale(ledmap, touches, mode):
         len(touches) >= SCALE_MIN_TOUCHES
         and scale_span(ledmap, [t.row for t in touches]) >= SCALE_MIN_SPAN
     )
+
+
+def want_multistart(prev, n_touches):
+    """The wizard's policy for fit(multistart=): try every start until there is a fit and
+    a few touches to anchor it; after that the previous fit is the only start needed."""
+    return prev is None or n_touches <= MULTISTART_MAX_TOUCHES
 
 
 def initial_guesses(ledmap, rub_poses, touches, c, prev=None, n_yaw=8, s_fixed=1.0):

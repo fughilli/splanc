@@ -603,6 +603,8 @@ class StoredMapChunkMessage(_StrictModel):
     offset: int = Field(ge=0)
     data: str
     hasTopology: bool
+    hasGroups: Union[bool, None] = None
+    groupsHash: Union[int, None] = Field(default=None, ge=0)
 
 
 ServerMessageInner = Annotated[

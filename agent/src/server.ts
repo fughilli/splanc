@@ -28,6 +28,7 @@ import { exportFileName, mapToCsv, mapToLxf } from "../../web/src/geom/mapExport
 import { findingsToLines, perfFindings } from "../../web/src/effects/perfFindings";
 import { defaultCostTable } from "../../web/src/store/costTableStore";
 import { warningKind } from "../../web/src/fx/preview";
+import { coreImports, missingGroupWarnings } from "../../web/src/fx/groupLink";
 import type { Pose } from "./config";
 import { lintWarnings, renderPng, preview, type CompileOutcome } from "./fxhost";
 import { CONTROL_DEADLINE_MS, Hub, SCHEDULE_OPEN_MS, shape, type EachOptions, type PlayerResult, type Selector } from "./hub";
@@ -55,6 +56,8 @@ import type { UniformValueFlat } from "../../web/src/net/proto";
 import { ruleFromInput, type RuleInput } from "./wallSchedule";
 import type { ScheduleRule } from "../../web/src/net/schedule";
 import { buildScene, renderScene, type ColorBy, type SceneFixture } from "./fixtureplot";
+import { suggestGroups, suggestInput, SUGGEST_KINDS, type SuggestKind } from "../../web/src/geom/groupSuggest";
+import { comparePaths, idsToRanges, type LedGroupsDoc, type LedGroupDef } from "../../web/src/geom/ledGroups";
 import type { RGB } from "./plot";
 import { resolve as resolveUniforms, type UniformInput } from "./uniforms";
 import type { TransitionSpec } from "./power";
@@ -437,9 +440,9 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
     {
       description:
         "A fixture's LED map as a file for other show software: format csv (default) = TouchDesigner Points DAT " +
-        "(index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength; metres, " +
+        "(index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength,groups; metres, " +
         "+y up; arclength = distance along the strip from the channel's first LED, segment_arclength = along the " +
-        "topology segment; load in a " +
+        "topology segment, groups = the LED's most specific LED groups, ;-separated; load in a " +
         "Table DAT -> DAT to SOP), or lxf = a Chromatik/LX Studio fixture. One row/point per LED in output order; " +
         "unmapped LEDs are interpolated with mapped=0. up=z rewrites the CSV to +z up. Returns filename + content.",
       inputSchema: { format: z.enum(["csv", "lxf"]).optional(), up: z.enum(["y", "z"]).optional(), players },
@@ -1441,6 +1444,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
             bytecode_bytes: c.bytecodeBytes,
             textures: c.textures,
             compiler: s.toolchain?.version ?? "local",
+            ...(await compileGroups(s, c)),
           };
         });
         if (effect_id) knownSources.set(effect_id, source);
@@ -1472,7 +1476,7 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
           const d = estimateAcrossDevices(c.fxb, [
             { key: p.id, label: p.name, table: defaultCostTable(), ledCount: leds, calibrated: false },
           ]).devices[0]!;
-          const findings = costFindings(c, source, leds);
+          const findings = [...costFindings(c, source, leds), ...groupCostFindings(source)];
           return {
             leds,
             estimate_ms: +d.estimate.totalMs.toFixed(2),
@@ -1652,7 +1656,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         if (meshes) {
           const r = await deployInStep(hub, effect_id, source, compiled, sel, meshes);
           const note = estimateNote ? { estimate_note: estimateNote } : {};
-          return ok({ ...r.out, estimates, ...r.extra, ...note });
+          const groups = await deployGroups(hub, compileSel, compiled, effect_id, true);
+          return ok({ ...r.out, estimates, ...r.extra, ...note, ...groups });
         }
         // One player (or activate=false): upload and activate on arrival.
         const deployed = await hub.each(sel, async (s, p) => {
@@ -1663,7 +1668,10 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
           return r;
         });
         const out = shape(deployed, sel !== undefined) as Record<string, unknown>;
-        const note = estimateNote ? { estimate_note: estimateNote } : {};
+        const note = {
+          ...(estimateNote ? { estimate_note: estimateNote } : {}),
+          ...(await deployGroups(hub, compileSel, compiled, effect_id, false)),
+        };
         return ok(
           sel === undefined && deployed.length === 1
             ? out && typeof out === "object"
@@ -1786,12 +1794,15 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "(from +x), top (from +y) and isometric views in one image, metres, +y up, axes, bounding box, wiring " +
         "order, LED index hints and a scale bar; mapped LEDs are dots, interpolated (unmapped) LEDs rings. " +
         "color_by: index (default), confidence, segment, channel, fixture, or effect = one frame of an effect " +
-        "(source or effect_id, at `time` with `uniforms`, the device's own VM as in preview_effect). Several " +
+        "(source or effect_id, at `time` with `uniforms`, the device's own VM as in preview_effect), or group = the " +
+        "fixture's LED groups: each LED in the colour of the child of `group` it belongs to (default: the top-level " +
+        "groups; overlap goes to the first child, as group_index), grey = in none, legend `path: n LEDs`. Several " +
         "players or a room: every fixture placed by its pose in one scene, coloured by fixture. Also returns the " +
         "numbers: LED counts (mapped vs interpolated), channels, segments, bounding boxes. Touches nothing on the " +
         "device.",
       inputSchema: {
-        color_by: z.enum(["index", "confidence", "segment", "channel", "fixture", "effect"]).optional(),
+        color_by: z.enum(["index", "confidence", "segment", "channel", "fixture", "effect", "group"]).optional(),
+        group: z.string().optional().describe('color_by "group": the parent group whose children colour the LEDs (default: top level)'),
         source: z.string().optional(),
         effect_id: z.string().optional(),
         time: z.number().min(0).max(600).optional(),
@@ -1802,6 +1813,136 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       },
     },
     (a) => guard(async () => plotFixture(hub, a)),
+  );
+
+  // -- LED groups (docs/design/led-groups.md §6) -------------------------------------------
+  server.registerTool(
+    "get_groups",
+    {
+      description:
+        "A fixture's LED groups: named, nested sets of LED ids (dotted paths such as tips.tip3; LED id = wiring " +
+        "order) that effects query with in_group(\"p\"), group_index(\"p\"), group_count(\"p\"), group_t(\"p\") and " +
+        "group_child_t(\"p\"). Per player: map_id, groups_hash, led_count, each group's path, LED count, ranges " +
+        "[[start,count],...], colour and children, and tree_text (an indented outline with counts).",
+      inputSchema: { players },
+    },
+    ({ players: sel }) => guard(async () => ok(await fan(sel, (s) => s.getGroups()))),
+  );
+  server.registerTool(
+    "set_groups",
+    {
+      description:
+        "Write a fixture's LED groups. ASK THE USER before replacing or deleting groups it already has. mode " +
+        "replace (default) overwrites them, merge replaces or adds the given paths, delete removes the given paths " +
+        "and their descendants. Each group: path (1-4 dot-separated names of a-z, 0-9, _; a parent includes its " +
+        "children), the LEDs as ranges [[start,count],...] and/or leds [ids], optional color \"#rrggbb\". copy_from " +
+        "copies another player's groups instead (refused if they name LEDs past this fixture's count). The fixture " +
+        "stores them, and group effects running on it relink at once (relinked). Needs a direct connection to the " +
+        "fixture: a mesh member this host isn't connected to can't be changed through its gateway.",
+      inputSchema: {
+        groups: z
+          .array(
+            z.object({
+              path: z.string(),
+              ranges: z.array(z.tuple([z.number().int().min(0), z.number().int().min(1)])).optional(),
+              leds: z.array(z.number().int().min(0)).optional(),
+              color: z.string().regex(/^#?[0-9a-fA-F]{6}$/).optional(),
+            }),
+          )
+          .max(128)
+          .optional(),
+        mode: z.enum(["replace", "merge", "delete"]).optional(),
+        copy_from: z.string().optional().describe("Copy this player's groups (name or id) instead of `groups`"),
+        players,
+      },
+    },
+    (a) =>
+      guard(async () => {
+        let source: LedGroupDef[] | null = null;
+        if (a.copy_from) {
+          const [r] = await hub.each(a.copy_from, (s) => s.groupsInfo());
+          if (!r || !r.ok) throw new ToolError(`couldn't read the groups of ${a.copy_from}: ${r?.error ?? "not found"}`);
+          source = r.result!.groups?.groups ?? [];
+        }
+        const mode = a.mode ?? "replace";
+        const given: LedGroupDef[] = source ?? (a.groups ?? []).map(groupDefOf);
+        return ok(
+          await fan(a.players, async (s) => {
+            const cur = await s.groupsInfo();
+            if (a.copy_from) {
+              const past = given.find((g) => g.ranges.some((_, i) => i % 2 === 0 && g.ranges[i]! + g.ranges[i + 1]! > cur.ledCount));
+              if (past) {
+                throw new ToolError(
+                  `can't copy: group '${past.path}' names LEDs past this fixture's ${cur.ledCount} LEDs (it was made for another map)`,
+                );
+              }
+            }
+            const next = mergeGroups(cur.groups?.groups ?? [], given, a.copy_from ? "replace" : mode);
+            return s.setGroups(next.length ? { mapId: cur.mapId, groups: next } : null);
+          }),
+        );
+      }),
+  );
+  server.registerTool(
+    "suggest_groups",
+    {
+      description:
+        "PROPOSE LED groups from a fixture's shape and topology (writes nothing): tips = the branches that end away " +
+        "from the centre (tips.tipK), core = the rest, faces = clusters on the core shell (core.faceK), segments = " +
+        "one per topology segment, channels = one per output channel, bands = height quartiles. Returns the groups " +
+        "(path, ranges, LED count, why), the id-run count per group (fragmentation: many runs make a bigger group " +
+        "module), notes, and a plot of the proposal. Show it to the user; call set_groups only once they agree.",
+      inputSchema: {
+        kinds: z.array(z.enum(SUGGEST_KINDS as [SuggestKind, ...SuggestKind[]])).optional().describe("Default tips, core, faces"),
+        max_groups: z.number().int().min(1).max(128).optional().describe("Default 64"),
+        players,
+      },
+    },
+    (a) =>
+      guard(async () => {
+        const per = await hub.each(a.players, async (s, p) => {
+          const b = await s.mappingBundle();
+          if (!b.map || (b.map.ledCount ?? 0) === 0) throw new ToolError("this player has no stored map (map it in the app first)");
+          const dev = await s.device().catch(() => null);
+          const channels = ((dev?.["channels"] as { ledCount: number }[] | undefined) ?? []).map((c) => c.ledCount);
+          const r = suggestGroups(suggestInput(b.map, b.topology ?? null, channels), {
+            ...(a.kinds ? { kinds: a.kinds } : {}),
+            ...(a.max_groups ? { maxGroups: a.max_groups } : {}),
+          });
+          // The plot: every proposed group a colour of its own.
+          const flat: LedGroupsDoc = { mapId: b.map.mapId, groups: r.groups.map((g) => ({ path: g.path.replace(/\./g, "_"), ranges: g.ranges })) };
+          const scene = buildScene([{ name: p.name, bundle: b, groups: flat }], "group");
+          const img = renderScene(scene.points, {
+            size: 640,
+            labels: false,
+            title: `${p.name}: SUGGESTED GROUPS`,
+            subtitle: "PROPOSAL ONLY  METRES, +Y UP",
+            legend: scene.legend,
+            fixtures: [p.name],
+            outline: false,
+          });
+          return { name: p.name, r, png: img.png };
+        });
+        const good = per.filter((x) => x.ok).map((x) => x.result!);
+        if (good.length === 0) throw new ToolError(per.map((x) => `${x.player.name}: ${x.error}`).join("; "));
+        const view = (x: (typeof good)[number]) => ({
+          groups: x.r.groups.map((g) => ({ path: g.path, ranges: pairsOf(g.ranges), leds: g.leds, why: g.why })),
+          stats: x.r.stats,
+          ...(x.r.notes.length ? { notes: x.r.notes } : {}),
+          plot: "attached image",
+        });
+        const body =
+          good.length === 1 && a.players === undefined
+            ? view(good[0]!)
+            : {
+                players: Object.fromEntries(good.map((g) => [g.name, view(g)])),
+                ...(per.some((x) => !x.ok) ? { failed: per.filter((x) => !x.ok).map((x) => ({ ...x.player, error: x.error })) } : {}),
+              };
+        return ok(
+          body,
+          good.map((g) => ({ type: "image" as const, data: g.png.toString("base64"), mimeType: "image/png" })),
+        );
+      }),
   );
 
   // -- textures ---------------------------------------------------------------------------
@@ -1960,7 +2101,8 @@ async function exportMap(s: DeviceSession, format: "csv" | "lxf", up: "y" | "z")
   const dev = await s.device();
   const channels = (dev["channels"] as { ledCount: number }[]).map((c) => c.ledCount);
   const name = String(dev["name"] ?? "") || "fixture";
-  const opts = { name, topology: b.topology ?? null, channels, up };
+  const groups = b.groups && b.groups.groups.length ? { mapId: b.groups.mapId, groups: b.groups.groups } : null;
+  const opts = { name, topology: b.topology ?? null, channels, up, groups };
   return {
     format,
     filename: exportFileName(name, format),
@@ -1980,19 +2122,24 @@ async function previewOne(
     const c = await s.compile(source);
     if (!c.ok) throw new ToolError(`the effect doesn't compile: ${JSON.stringify(c.diagnostics)}`);
     const bundle = await s.mappingBundle();
-    return preview({
+    const link = await s.groupModuleFor(c.fxb).catch(() => null);
+    const frames = await preview({
       fxb: c.fxb,
       manifest: c.uniforms,
       bundle,
       times,
       ...(args.uniforms ? { uniforms: args.uniforms as never } : {}),
       ...(s.toolchain ? { toolchain: s.toolchain } : {}),
+      ...(link ? { link: { fxm: link.fxm, groupsHash: link.groupsHash } } : {}),
     });
+    return { frames, link };
   });
   if (!r!.ok) throw new ToolError(r!.error ?? "preview failed");
-  const frames = r!.result!;
+  const { frames, link } = r!.result!;
+  const gw = link ? [...missingGroupWarnings([{ name: r!.player.name, missing: link.missing }]), ...link.notes] : [];
   return ok(
     {
+      ...(gw.length ? { group_warnings: gw } : {}),
       leds: frames[0]?.colors.length ?? 0,
       frames: frames.map((f) => ({ ...frameStats(f.time, f.colors), ...(args.include_colors ? { colors: f.colors } : {}) })),
     },
@@ -2019,6 +2166,7 @@ async function previewRoom(
     const c = await s.compile(source);
     if (!c.ok) throw new ToolError(`the effect doesn't compile: ${JSON.stringify(c.diagnostics)}`);
     const bundle = await s.mappingBundle();
+    const link = await s.groupModuleFor(c.fxb).catch(() => null);
     const frames = await preview({
       fxb: c.fxb,
       manifest: c.uniforms,
@@ -2026,10 +2174,15 @@ async function previewRoom(
       times,
       ...(uniforms ? { uniforms: uniforms as never } : {}),
       ...(s.toolchain ? { toolchain: s.toolchain } : {}),
+      ...(link ? { link: { fxm: link.fxm, groupsHash: link.groupsHash } } : {}),
     });
-    return { id: p.id, name: p.name, bundle, frames };
+    return { id: p.id, name: p.name, bundle, frames, link };
   });
   const good = per.filter((x) => x.ok).map((x) => x.result!);
+  const gw = [
+    ...missingGroupWarnings(good.filter((g) => g.link).map((g) => ({ name: g.name, missing: g.link!.missing }))),
+    ...new Set(good.flatMap((g) => g.link?.notes ?? [])),
+  ];
   if (good.length === 0) throw new ToolError(per.map((x) => `${x.player.name}: ${x.error}`).join("; "));
   const room = typeof sel === "string" && sel !== "all" ? sel : (hub.roomOf(good[0]!.id) ?? "all");
   const placed = placeFixtures(
@@ -2049,6 +2202,7 @@ async function previewRoom(
   return ok(
     {
       room: summarizeRoom(room, placed),
+      ...(gw.length ? { group_warnings: gw } : {}),
       frames,
       ...(per.some((x) => !x.ok) ? { failed: per.filter((x) => !x.ok).map((x) => ({ ...x.player, error: x.error })) } : {}),
     },
@@ -2868,6 +3022,7 @@ function withSchedule(r: unknown, p: PreparedSchedule): unknown {
 
 interface PlotArgs {
   color_by?: ColorBy | undefined;
+  group?: string | undefined;
   source?: string | undefined;
   effect_id?: string | undefined;
   time?: number | undefined;
@@ -2894,6 +3049,8 @@ async function plotFixture(hub: Hub, a: PlotArgs) {
       const dev = await s.device().catch(() => null);
       channels = ((dev?.["channels"] as { ledCount: number }[] | undefined) ?? []).map((c) => c.ledCount);
     }
+    let groups: LedGroupsDoc | null = null;
+    if (colorBy === "group") groups = (await s.groupsInfo()).groups;
     let effect: Map<number, RGB> | undefined;
     if (colorBy === "effect") {
       const c = await s.compile(source!);
@@ -2909,7 +3066,7 @@ async function plotFixture(hub: Hub, a: PlotArgs) {
       });
       effect = new Map((bundle.map.leds ?? []).map((l, i) => [l.id, f!.colors[i]!]));
     }
-    return { id: p.id, name: p.name, bundle, channels, effect };
+    return { id: p.id, name: p.name, bundle, channels, effect, groups };
   });
   const good = per.filter((x) => x.ok).map((x) => x.result!);
   if (good.length === 0) throw new ToolError(per.map((x) => `${x.player.name}: ${x.error}`).join("; "));
@@ -2928,13 +3085,14 @@ async function plotFixture(hub: Hub, a: PlotArgs) {
     bundle: g.bundle,
     ...(g.channels?.length ? { channels: g.channels } : {}),
     ...(g.effect ? { effect: g.effect } : {}),
+    ...(g.groups ? { groups: g.groups } : {}),
     ...(poses.get(g.id) ? { pose: poses.get(g.id)!.pose, posed: poses.get(g.id)!.posed } : {}),
   }));
-  const scene = buildScene(fixtures, colorBy);
+  const scene = buildScene(fixtures, colorBy, a.group ? { group: a.group } : {});
   const total = scene.points.length;
   const title = room ? `ROOM ${roomName}: ${good.length} FIXTURES, ${total} LEDS` : `${good[0]!.name}: ${total} LEDS`;
   const subtitle =
-    `COLOUR: ${colorBy}${colorBy === "effect" ? ` AT T=${time} S` : ""}  METRES, +Y UP` +
+    `COLOUR: ${colorBy}${colorBy === "effect" ? ` AT T=${time} S` : ""}${colorBy === "group" ? ` ${a.group ?? "TOP LEVEL"}` : ""}  METRES, +Y UP` +
     (room ? "  POSED IN THE ROOM FRAME" : "  MAP FRAME");
   const img = renderScene(scene.points, {
     size: a.size ?? 768,
@@ -2965,6 +3123,119 @@ async function plotFixture(hub: Hub, a: PlotArgs) {
     },
     [{ type: "image", data: img.png.toString("base64"), mimeType: "image/png" }],
   );
+}
+
+// -- LED groups (docs/design/led-groups.md §5.3/§6) ------------------------------------------
+
+/** set_groups' input group as a definition (ranges and/or leds; "#rrggbb" colour). */
+function groupDefOf(g: { path: string; ranges?: [number, number][] | undefined; leds?: number[] | undefined; color?: string | undefined }): LedGroupDef {
+  const ids: number[] = [...(g.leds ?? [])];
+  for (const [start, count] of g.ranges ?? []) for (let k = 0; k < count; k++) ids.push(start + k);
+  const out: LedGroupDef = { path: g.path, ranges: idsToRanges(ids) };
+  if (g.color) out.color = parseInt(g.color.replace("#", ""), 16);
+  return out;
+}
+
+/** [start,count,...] as [[start,count],...]. */
+function pairsOf(r: number[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < r.length; i += 2) out.push([r[i]!, r[i + 1]!]);
+  return out;
+}
+
+/** set_groups' modes: replace (the given groups, natural-sorted), merge (each given path
+ * replaced in place or appended, new ones in natural order), delete (the given paths and
+ * their descendants removed). */
+export function mergeGroups(cur: LedGroupDef[], given: LedGroupDef[], mode: "replace" | "merge" | "delete"): LedGroupDef[] {
+  if (mode === "replace") return [...given].sort((x, y) => comparePaths(x.path, y.path));
+  if (mode === "delete") {
+    const gone = (p: string) => given.some((g) => p === g.path || p.startsWith(`${g.path}.`));
+    return cur.filter((g) => !gone(g.path));
+  }
+  const byPath = new Map(given.map((g) => [g.path, g]));
+  const out = cur.map((g) => byPath.get(g.path) ?? g);
+  const fresh = given.filter((g) => !cur.some((c) => c.path === g.path)).sort((x, y) => comparePaths(x.path, y.path));
+  return [...out, ...fresh];
+}
+
+/** compile_effect's `groups` block for one player (none for a core without queries). */
+async function compileGroups(s: DeviceSession, c: CompileOutcome): Promise<Record<string, unknown>> {
+  if (!c.ok) return {};
+  try {
+    const g = await s.groupsCompileView(c.fxb);
+    return g ? { groups: g } : {};
+  } catch (e) {
+    return { groups: { error: (e as Error).message } };
+  }
+}
+
+const GROUP_FNS = ["in_group", "group_index", "group_count", "group_t", "group_child_t"];
+
+/** The functions of `source` (name -> body) by brace matching; good enough for the
+ * effect language (no strings with braces, no nested functions). */
+function functionBodies(source: string): { name: string; body: string }[] {
+  const src = source.replace(/\/\/[^\n]*/g, "");
+  const out: { name: string; body: string }[] = [];
+  const re = /\b[A-Za-z_][A-Za-z0-9_]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*\{/g;
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    let depth = 1;
+    let i = re.lastIndex;
+    for (; i < src.length && depth > 0; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}") depth--;
+    }
+    out.push({ name: m[1]!, body: src.slice(re.lastIndex, i - 1) });
+    re.lastIndex = i;
+  }
+  return out;
+}
+
+/** estimate_effect's finding for group queries the memo pass can't cache (§5.3): a query
+ * in a helper or in update() runs every frame (~40 cycles a call per LED). */
+export function groupCostFindings(source: string): string[] {
+  const where = functionBodies(source)
+    .filter((f) => f.name !== "shade" && GROUP_FNS.some((g) => new RegExp(`\\b${g}\\s*\\(`).test(f.body)))
+    .map((f) => `${f.name}()`);
+  return where.length
+    ? [`group queries outside memoized code cost ~40 cycles per call per LED (in ${where.join(", ")}): call them in shade() itself`]
+    : [];
+}
+
+/** A deploy's group results (§5.3): the per-group `group_warnings` across every target
+ * (missing groups naming the fixtures, dropped / stale / unknown notes) and, for the
+ * in-step path, each directly reached player's `groups` link block. */
+async function deployGroups(
+  hub: Hub,
+  sel: Selector,
+  compiled: Map<string, CompileOutcome>,
+  effectId: string,
+  perPlayer: boolean,
+): Promise<Record<string, unknown>> {
+  const any = [...compiled.values()].some((c) => c.ok && coreImports(c.fxb).imports.length > 0);
+  if (!any) return {};
+  const per = await hub.each(sel, async (s, p) => {
+    const c = compiled.get(p.id);
+    if (!c) return null;
+    const l = s.groupLinkOf(c.fxb);
+    const result = perPlayer ? await s.groupsResult(effectId, c.fxb).catch(() => null) : null;
+    return { name: p.name, l, result };
+  });
+  const entries: { name: string; missing: string[] }[] = [];
+  const notes = new Set<string>();
+  const groups: Record<string, unknown> = {};
+  for (const x of per) {
+    const r = x.ok ? x.result : null;
+    if (!r) continue;
+    if (r.l?.self) entries.push({ name: r.name, missing: r.l.self.missing });
+    for (const m of r.l?.members ?? []) entries.push(m);
+    for (const w of r.l?.warnings ?? []) if (!w.startsWith("group '")) notes.add(w);
+    if (r.result) groups[r.name] = r.result;
+  }
+  const warnings = [...missingGroupWarnings(entries), ...notes];
+  return {
+    ...(Object.keys(groups).length ? { groups } : {}),
+    ...(warnings.length ? { group_warnings: warnings } : {}),
+  };
 }
 
 export { summarize };
