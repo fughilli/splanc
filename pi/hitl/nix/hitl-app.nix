@@ -112,18 +112,22 @@ let
   # 23–34% retries, which failed video_latency_netstack. A scan from rig-5 heard
   # rig-1 at -57 dBm on 1 vs rig-2 at -47 dBm on 11, and 3/9 sit inside the ch7
   # neighbour, so rig-5 shares 1 with the farther rig-1.
+  # rig-4 moved off 6 to 11 (2026-12-15, owner test D-766): on 6 it ran
+  # video_latency_netstack at ~23 fps, p50 ~800 ms; on 11 it went 10/10 PASS across
+  # both DUTs (30 fps, p50 15-17 ms). It shares 11 with rig-2.
   # amd-rig's provisioning AP is already pinned to ch1 in hitl-amd-ap.nix; it
   # doesn't run the netstack suite, so its overlap with rig-1 is benign.
   apChannel =
     if config.networking.hostName == "hitl-rig-1" then 1
     else if config.networking.hostName == "hitl-rig-2" then 11
+    else if config.networking.hostName == "hitl-rig-4" then 11
     else if config.networking.hostName == "hitl-rig-5" then 1
     else 6;
   # Per-rig fixed AP transmit power in mBm (100 mBm = 1 dBm); null = driver auto.
   # Only for the RTL8851BU dongle AP (rtw89), and only takes effect with the
   # BSS_CHANGED_TXPOWER fix in rtl8851bu.nix: unpatched, rtw89 ignores it. Set at
   # the PHY (`iw phy <phy> set txpower fixed`): on 6.12 `iw dev ap0 set txpower` is
-  # a no-op. Empty on purpose: lowering it didn't help rig-4 (see BUILD.bazel).
+  # a no-op. Empty on purpose: lowering it didn't help rig-4; channel 11 did (see BUILD.bazel).
   apTxpowerMbm = {
   }.${config.networking.hostName} or null;
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so

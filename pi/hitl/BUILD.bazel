@@ -153,14 +153,12 @@ sbc_application(
 # boot stays "starting" until it joins).
 # hitl-rig-4 and hitl-rig-5 (both commissioned 2026-12-13) run from eMMC, each with
 # one C6; both passed //pi/hitl/harness:e2e_netstack pinned via $HITL_SERVER.
-# Per-rig AP: channel by hostname in nix/hitl-app.nix (rig-4 on 6, rig-5 on 1; the
-# two sit side by side, and sharing 6 failed video_latency_netstack: 9/20 vs 22/22 on
-# 1). AP txpower: apTxpowerMbm in nix/hitl-app.nix, per hostname, deliberately empty.
-# It needs the rtw89 BSS_CHANGED_TXPOWER fix (#850): unpatched, rtw89 ignores txpower.
-# Lowering it does NOT fix rig-4: with #850, 20/10/5/0 dBm all left AP->DUT at
-# 1-5.5 Mbit/s, and lowering the DUT's own power 20 dB (#855) didn't help either.
-# Not proximity: every rig's DUTs sit equally close to their AP (one 12U rack), and the
-# AP hears rig-4's DUTs at -26 to -32 dBm. Cause still open. rig-5 is fine at auto.
+# Per-rig AP: channel by hostname in nix/hitl-app.nix (rig-4 on 11, rig-5 on 1). The
+# two sit side by side, and sharing 6 failed video_latency_netstack for rig-5: 9/20 vs
+# 22/22 on 1. rig-4 alone on 6 still ran at ~23 fps, p50 ~800 ms, and neither AP
+# txpower (apTxpowerMbm, deliberately empty; needs the rtw89 BSS_CHANGED_TXPOWER fix,
+# #850) nor 20 dB less DUT power (#855) helped. Moving it to 11 (owner test D-766) went
+# 10/10 PASS across both DUTs: 30 fps, p50 15-17 ms, p99 115-299 ms.
 sbc_application(
     name = "hitl_rockpi4",
     attic_cache = _attic_cache,
