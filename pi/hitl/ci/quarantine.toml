@@ -33,3 +33,12 @@ issue = "https://github.com/fughilli/splanc/issues/863"
 owner = "orchestrator"
 since = 2026-12-16
 review_by = 2026-12-19
+
+# A single late render frame on deck_b (one frame at ~21 ms), intermittent; root-cause pending.
+[[quarantine]]
+test = "//pi/hitl/harness:mesh_effect"
+reason = "intermittent single late frame on deck_b (21 ms, 2026-12-16 on #852); on the 2026-12-15 flake list"
+issue = "https://github.com/fughilli/splanc/issues/867"
+owner = "orchestrator"
+since = 2026-12-16
+review_by = 2026-12-23
