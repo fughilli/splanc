@@ -338,3 +338,14 @@ The "2 s grace window" is the P4's 3 s strap hold across a reset.
     C6 whose app never starts the slave hung the P4 there for good, and that included the
     player (`link_transport.cpp`) facing a hung front end. Both now wait, bounded, in
     `c6_sdio_fn1_ready` first.
+  - The player (`esp32p4_player_c6`) on board B:
+    - It learns "our flasher layout" from the first HELLO.
+    - It updates an older front end by command: from boot to the new front end up takes
+      19 s, of which 8.2 s is the flasher.
+    - It recovers a hung app on its own: no front end on SDIO, then the strap, then the
+      flasher. From boot to the front end up takes 27 s.
+    - Two player bugs came out of these runs. First, `LK_OP_DFU` was dropped because
+      `send_msg` sends nothing before the link is up. Second, a released D2 read low at the
+      C6, so the player's normal reset at boot sent the front end into the flasher. The
+      fix drives D2 high through the reset and the boot, then releases it with its
+      pull-up.
