@@ -836,6 +836,7 @@ cc_library(
     deps = [
         ":link_sim_fake_idf",
         ":player_ffi_hdr",
+        "//firmware/p4/c6flash:c6_sdio_ready",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
     ],
@@ -1910,6 +1911,7 @@ cc_binary(
         "//firmware/ota:ota_key",
         "//firmware/p4/c6flash:c6_bundle_frontend_res",
         "//firmware/p4/c6flash:c6_flasher",
+        "//firmware/p4/c6flash:c6_sdio_ready",
         "//firmware/p4/c6flash:c6dfu_client",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",

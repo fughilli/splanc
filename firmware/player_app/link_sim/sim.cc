@@ -180,6 +180,15 @@ esp_err_t sdmmc_host_init(void) { return ESP_OK; }
 esp_err_t sdmmc_host_init_slot(int, const sdmmc_slot_config_t *) { return ESP_OK; }
 esp_err_t sdmmc_host_deinit(void) { return ESP_OK; }
 esp_err_t sdmmc_card_init(const sdmmc_host_t *, sdmmc_card_t *) { return g_c6_started ? ESP_OK : ESP_FAIL; }
+// Function 1 reads ready once the C6 "runs" (its slave started).
+esp_err_t sdmmc_io_read_byte(sdmmc_card_t *, uint32_t, uint32_t reg, uint8_t *out) {
+  *out = reg == SD_IO_CCCR_FN_READY && g_c6_started ? 0x02 : 0x00;
+  return g_c6_started ? ESP_OK : ESP_FAIL;
+}
+esp_err_t sdmmc_io_write_byte(sdmmc_card_t *, uint32_t, uint32_t, uint8_t in, uint8_t *out) {
+  if (out) *out = in;
+  return g_c6_started ? ESP_OK : ESP_FAIL;
+}
 
 struct essl_dev_t {
   int unused;

@@ -15,11 +15,19 @@
 //               C6 must come back in the flasher
 //   C6 BRINGUP  boards WITH the IO9 bodge only: the ROM path writes the full bundle
 //   C6 RESET    EN pulse, no strap
+//   C6 PEEK     bench diagnostics on a running flasher (no reset): which 4 KB sectors of the
+//               factory slot hold the bundle's flasher, are erased, or hold something else;
+//               then one timed erase + write + MD5 on a scratch sector (0x6F000)
+//   C6 SCRATCH <hex>[,<hex>]  scratch erase/write/MD5 at each offset (a running flasher)
+//   C6 MD5 <off>,<len>[,...]  the flasher's MD5 of each range (a running flasher)
+//   C6 BLIND    recovery: replace a flasher that can't read (see blind())
 //   C6 PROBE    D2 held high through a reset, then report each second for 45 s whether the
 //               C6 answers SDIO card init
 #include <Arduino.h>
 #include <driver/gpio.h>
 #include <esp_log.h>
+#include <esp_rom_md5.h>
+#include <esp_timer.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -75,6 +83,138 @@ int dfu(const C6Bundle& bundle, bool strap_only) {
   return rc;
 }
 
+void md5_local(const uint8_t* p, size_t n, uint8_t out[16]) {
+  md5_context_t c;
+  esp_rom_md5_init(&c);
+  esp_rom_md5_update(&c, p, n);
+  esp_rom_md5_final(out, &c);
+}
+
+// Erase one sector at `kScratch`, check it is blank, write 4000 B of `img`, check them.
+void scratch(uint32_t kScratch, const uint8_t* img) {
+  static uint8_t ff[C6DFU_SECTOR];
+  memset(ff, 0xff, sizeof ff);
+  int rc;
+  printf("c6migrate: scratch sector 0x%x\n", (unsigned)kScratch);
+  // One scratch sector, inside the factory slot past the flasher image (ESP-Hosted's ota_0,
+  // already overwritten): erase, check blank, write 4000 B of the flasher, check.
+  uint8_t have[16], want[16], blank[16];
+  md5_local(ff, C6DFU_SECTOR, blank);
+  md5_local(img, C6DFU_WRITE_MAX, want);
+  int64_t t = esp_timer_get_time();
+  rc = c6dfu_erase(kScratch, C6DFU_SECTOR, printf);
+  printf("c6migrate: scratch erase rc %d in %u us\n", rc, (unsigned)(esp_timer_get_time() - t));
+  rc = c6dfu_md5(kScratch, C6DFU_SECTOR, have, printf);
+  printf("c6migrate: scratch after erase: %s\n", rc ? "no reply" : !memcmp(have, blank, 16) ? "BLANK" : "NOT blank");
+  t = esp_timer_get_time();
+  rc = c6dfu_write(kScratch, img, C6DFU_WRITE_MAX, printf);
+  printf("c6migrate: scratch write rc %d in %u us\n", rc, (unsigned)(esp_timer_get_time() - t));
+  rc = c6dfu_md5(kScratch, C6DFU_WRITE_MAX, have, printf);
+  printf("c6migrate: scratch after write: %s (", rc ? "no reply" : !memcmp(have, want, 16) ? "MATCHES" : "DIFFERS");
+  hex8(have);
+  printf(" vs ");
+  hex8(want);
+  printf(")\n");
+  // The same 4000 B read back in 500-byte pieces: where it differs.
+  for (uint32_t at = 0; at < C6DFU_WRITE_MAX; at += 500) {
+    uint8_t w[16];
+    md5_local(img + at, 500, w);
+    if (c6dfu_md5(kScratch + at, 500, have, printf) == 0 && memcmp(have, w, 16)) {
+      uint8_t b[16];
+      md5_local(ff, 500, b);
+      printf("c6migrate:   +%u..%u differs%s\n", (unsigned)at, (unsigned)(at + 500), memcmp(have, b, 16) ? "" : " (still erased)");
+    }
+  }
+}
+
+int peek() {
+  C6DfuInfo info = {};
+  int rc = c6dfu_open(kPins, 5000, &info, printf);
+  if (rc) return rc;
+  uint32_t size = 0;
+  const uint8_t* md5 = nullptr;
+  uint8_t* img = c6_bundle_inflate(kFull, C6_FLASHER_OFFSET, &size, &md5);
+  static uint8_t ff[C6DFU_SECTOR];
+  memset(ff, 0xff, sizeof ff);
+  if (!img) return C6DFU_R_BUNDLE;
+  // Sector map of the factory slot against the bundle's flasher: '=' its bytes, '.' erased,
+  // 'x' anything else, '?' no reply.
+  char map[128] = {};
+  const uint32_t secs = (size + C6DFU_SECTOR - 1) / C6DFU_SECTOR;
+  int same = 0, erased = 0, other = 0;
+  for (uint32_t i = 0; i < secs && i < sizeof map - 1; i++) {
+    const uint32_t n = size - i * C6DFU_SECTOR < C6DFU_SECTOR ? size - i * C6DFU_SECTOR : C6DFU_SECTOR;
+    uint8_t have[16], want[16], blank[16];
+    md5_local(img + i * C6DFU_SECTOR, n, want);
+    md5_local(ff, n, blank);
+    if (c6dfu_md5(C6_FLASHER_OFFSET + i * C6DFU_SECTOR, n, have, printf)) {
+      map[i] = '?';
+    } else if (!memcmp(have, want, 16)) {
+      map[i] = '=';
+      same++;
+    } else if (!memcmp(have, blank, 16)) {
+      map[i] = '.';
+      erased++;
+    } else {
+      map[i] = 'x';
+      other++;
+    }
+  }
+  printf("c6migrate: 0x%x map (%u sectors: %d flasher, %d erased, %d other)\nc6migrate: %s\n",
+         (unsigned)C6_FLASHER_OFFSET, (unsigned)secs, same, erased, other, map);
+  scratch(0x6F000, img);
+  free(img);
+  c6dfu_close();
+  return 0;
+}
+
+// Recovery for a flasher that can't read its flash (the QIO-read bug, c6dfu_flash_dio.cpp)
+// running on ESP-Hosted's layout from a slot clear of 0x10000: its writes and erases land,
+// only its reads (MD5, image checks) are garbage. Write the bundle's flasher at 0x10000
+// without verifying, blank 0x9000..0x10000 (ESP-Hosted's nvs/otadata/phy_init), restart: the
+// bootloader boots ota_0 = the new flasher (if that image were bad, it falls back to the old
+// one). Then check by MD5 that the new one reads. C6 MIGRATE carries on from there.
+int blind() {
+  C6DfuInfo info = {};
+  int rc = c6dfu_open(kPins, 5000, &info, printf);
+  if (rc) return rc;
+  uint32_t size = 0;
+  const uint8_t* md5 = nullptr;
+  uint8_t* img = c6_bundle_inflate(kFull, C6_FLASHER_OFFSET, &size, &md5);
+  if (!img) return C6DFU_R_BUNDLE;
+  if (info.layout != C6DFU_LAYOUT_FOREIGN || info.run_off < C6_FLASHER_OFFSET + size) {
+    printf("c6migrate: C6 BLIND is for a flasher on ESP-Hosted's layout above 0x%x\n", (unsigned)(C6_FLASHER_OFFSET + size));
+    free(img);
+    c6dfu_close();
+    return C6DFU_R_LAYOUT;
+  }
+  const int64_t t0 = esp_timer_get_time();
+  rc = c6dfu_erase(C6_FLASHER_OFFSET, size, printf);
+  for (uint32_t at = 0; rc == 0 && at < size; at += C6DFU_WRITE_MAX)
+    rc = c6dfu_write(C6_FLASHER_OFFSET + at, img + at, size - at < C6DFU_WRITE_MAX ? size - at : C6DFU_WRITE_MAX, printf);
+  printf("c6migrate: blind write of the flasher at 0x%x: rc %d in %u ms\n", (unsigned)C6_FLASHER_OFFSET, rc,
+         (unsigned)((esp_timer_get_time() - t0) / 1000));
+  if (rc == 0) rc = c6dfu_erase(0x9000, 0x7000, printf);
+  printf("c6migrate: 0x9000..0x10000 erased: rc %d; restarting the C6\n", rc);
+  if (rc) {
+    free(img);
+    c6dfu_close();
+    return rc;
+  }
+  if (c6dfu_boot(C6DFU_BOOT_RESTART, printf)) c6_reset_normal(kPins);
+  rc = c6dfu_open(kPins, 20000, &info, printf);
+  if (rc == 0) {
+    uint8_t have[16];
+    rc = c6dfu_md5(C6_FLASHER_OFFSET, size, have, printf);
+    const bool ok = rc == 0 && !memcmp(have, md5, 16);
+    printf("c6migrate: flasher at 0x%x reads back %s\n", (unsigned)C6_FLASHER_OFFSET, ok ? "RIGHT (MD5 matches)" : "WRONG");
+    if (rc == 0 && !ok) rc = C6DFU_R_VERIFY;
+  }
+  free(img);
+  c6dfu_close();
+  return rc;
+}
+
 int tear() {
   C6DfuInfo info = {};
   int rc = c6dfu_enter(kPins, &info, printf);
@@ -113,6 +253,55 @@ void command(const char* l) {
     rc = c6_flash(kWaveshareP4Wifi6Bodged, kFull, printf);
   } else if (is(l, "C6 RESET")) {
     c6_reset_normal(kPins);
+  } else if (is(l, "C6 SCRATCH")) {
+    // C6 SCRATCH <hex offset>[,<hex offset>...]: scratch() on each, on a running flasher.
+    C6DfuInfo info = {};
+    rc = c6dfu_open(kPins, 5000, &info, printf);
+    uint32_t size = 0;
+    const uint8_t* md5 = nullptr;
+    uint8_t* img = rc ? nullptr : c6_bundle_inflate(kFull, C6_FLASHER_OFFSET, &size, &md5);
+    for (const char* p = strstr(l, "SCRATCH") + 7; img && *p;) {
+      char* e;
+      const unsigned long off = strtoul(p, &e, 16);
+      if (e == p) break;
+      scratch((uint32_t)off & ~(C6DFU_SECTOR - 1), img);
+      p = *e ? e + 1 : e;
+    }
+    free(img);
+    c6dfu_close();
+  } else if (is(l, "C6 MD5")) {
+    // C6 MD5 <hex off>,<hex len>[,<hex off>,<hex len>...]: the flasher's MD5 of each range,
+    // next to the bundle flasher's MD5 over the same length (a running flasher).
+    C6DfuInfo info = {};
+    rc = c6dfu_open(kPins, 5000, &info, printf);
+    uint32_t size = 0;
+    const uint8_t* md5 = nullptr;
+    uint8_t* img = rc ? nullptr : c6_bundle_inflate(kFull, C6_FLASHER_OFFSET, &size, &md5);
+    for (const char* p = strstr(l, "MD5") + 3; img && *p;) {
+      char* e;
+      const unsigned long off = strtoul(p, &e, 16);
+      if (e == p || *e != ',') break;
+      const unsigned long len = strtoul(e + 1, &e, 16);
+      uint8_t have[16], want[16];
+      const int r1 = c6dfu_md5(off, len, have, printf);
+      md5_local(img, len < size ? len : size, want);
+      printf("c6migrate: md5 0x%lx+0x%lx: ", off, len);
+      if (r1) printf("rc %d", r1);
+      for (int i = 0; !r1 && i < 16; i++) printf("%02x", have[i]);
+      printf("  (bundle flasher[0..0x%lx]: ", len < size ? len : (unsigned long)size);
+      for (int i = 0; i < 16; i++) printf("%02x", want[i]);
+      printf(")\n");
+      p = *e ? e + 1 : e;
+    }
+    free(img);
+    c6dfu_close();
+  } else if (is(l, "C6 TRACE")) {
+    c6dfu_trace = !c6dfu_trace;
+    printf("c6migrate: SDIO trace %s\n", c6dfu_trace ? "on" : "off");
+  } else if (is(l, "C6 BLIND")) {
+    rc = blind();
+  } else if (is(l, "C6 PEEK")) {
+    rc = peek();
   } else if (is(l, "C6 PROBE")) {
     // D2 driven high through the reset: no strap can be seen.
     const gpio_num_t d2 = (gpio_num_t)kPins.d2;
@@ -129,7 +318,7 @@ void command(const char* l) {
     }
   } else {
     printf("c6migrate: commands: C6 STATUS | C6 MIGRATE | C6 DFU | C6 RECOVER | C6 STUCK | C6 TEAR | C6 BRINGUP |"
-           " C6 RESET | C6 PROBE\n");
+           " C6 RESET | C6 PEEK | C6 MD5 | C6 SCRATCH | C6 BLIND | C6 PROBE\n");
     return;
   }
   printf("c6migrate: %s -> RESULT %d\n", l, rc);

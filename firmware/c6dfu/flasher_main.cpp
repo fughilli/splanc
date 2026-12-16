@@ -153,6 +153,23 @@ uint8_t select_boot(uint8_t mode) {
   }
 }
 
+// esp_flash_write/erase on the default chip abort below the end of the partition table
+// (CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS): the migration writes our table at 0x8000, and the
+// P4 decides what goes where (c6dfu_check_range still keeps the flasher's own image). Run
+// `op` with the guard off for ranges that start below 0x9000.
+template <typename F>
+esp_err_t unguarded(uint32_t off, F op) {
+  if (off >= 0x9000) return op();
+  static esp_flash_os_functions_t open_funcs;
+  const esp_flash_os_functions_t *saved = esp_flash_default_chip->os_func;
+  open_funcs = *saved;
+  open_funcs.region_protected = nullptr;
+  esp_flash_default_chip->os_func = &open_funcs;
+  const esp_err_t e = op();
+  esp_flash_default_chip->os_func = saved;
+  return e;
+}
+
 void handle(const c6dfu_req &r) {
   if (!g_spoken_to) {
     // The P4 reaches this image over SDIO: only now is it safe to keep. Installed through
@@ -175,13 +192,17 @@ void handle(const c6dfu_req &r) {
     case C6DFU_WRITE:
     case C6DFU_MD5: {
       uint8_t st = c6dfu_check_range(r.cmd, r.off, r.len, g_flash_size, g_running->address, g_running->size);
+      // Never the second-stage bootloader (below the table): the factory one stays (§5.1).
+      if (st == C6DFU_OK && r.cmd != C6DFU_MD5 && r.off < 0x8000) st = C6DFU_BAD_ARGS;
       if (st != C6DFU_OK) return reply(r, st);
       if (r.cmd == C6DFU_ERASE) {
-        st = esp_flash_erase_region(nullptr, r.off, r.len) == ESP_OK ? C6DFU_OK : C6DFU_FLASH_ERR;
+        st = unguarded(r.off, [&] { return esp_flash_erase_region(nullptr, r.off, r.len); }) == ESP_OK ? C6DFU_OK
+                                                                                                 : C6DFU_FLASH_ERR;
         return reply(r, st);
       }
       if (r.cmd == C6DFU_WRITE) {
-        st = esp_flash_write(nullptr, r.data, r.off, r.len) == ESP_OK ? C6DFU_OK : C6DFU_FLASH_ERR;
+        st = unguarded(r.off, [&] { return esp_flash_write(nullptr, r.data, r.off, r.len); }) == ESP_OK ? C6DFU_OK
+                                                                                                   : C6DFU_FLASH_ERR;
         return reply(r, st);
       }
       md5_context_t ctx;

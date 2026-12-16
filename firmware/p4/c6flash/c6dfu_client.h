@@ -29,6 +29,9 @@ struct C6DfuInfo {
 
 // Hold SDIO D2 low, pulse EN, keep holding long enough for the front end's boot check (or
 // the stuck app's) to see it, then let go. The C6 restarts into the flasher, if it has one.
+// Step-by-step SDIO trace on the console (bench: c6migrate "C6 TRACE").
+extern bool c6dfu_trace;
+
 void c6dfu_strap_reset(const C6Pins& pins);
 
 // Open SDIO and wait for the flasher's HELLO, then ask its INFO. Up to `timeout_ms` (card
@@ -47,6 +50,10 @@ int c6dfu_ask_frontend(const C6Pins& pins, int timeout_ms, C6Log log);
 int c6dfu_enter(const C6Pins& pins, C6DfuInfo* info, C6Log log);
 
 int c6dfu_erase(uint32_t off, uint32_t len, C6Log log);
+// The C6 flash's MD5 over [off, off+len) / one WRITE request (<= C6DFU_WRITE_MAX bytes, erased
+// flash): the open session's raw requests, for bench diagnostics (c6migrate "C6 PEEK").
+int c6dfu_md5(uint32_t off, uint32_t len, uint8_t out[16], C6Log log);
+int c6dfu_write(uint32_t off, const uint8_t* data, uint32_t len, C6Log log);
 // Write `size` bytes at `off` unless the MD5 there already matches `md5`: erase, write,
 // read back. *skipped (may be null) says it was already in place.
 int c6dfu_write_image(uint32_t off, const uint8_t* data, uint32_t size, const uint8_t md5[16], bool* skipped,

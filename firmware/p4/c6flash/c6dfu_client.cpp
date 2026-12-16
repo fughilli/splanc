@@ -14,11 +14,18 @@
 #include <string.h>
 
 #include "firmware/c6dfu/c6dfu_proto.h"
+#include "firmware/p4/c6flash/c6_sdio_ready.h"
 #include "firmware/p4/link/link_codec.h"
 
 #define CLOG(...)                 \
   do {                            \
     if (log) log(__VA_ARGS__);    \
+  } while (0)
+
+bool c6dfu_trace = false;
+#define TRACE(...)                              \
+  do {                                          \
+    if (c6dfu_trace) printf("[c6dfu] " __VA_ARGS__); \
   } while (0)
 
 namespace {
@@ -72,9 +79,15 @@ bool host_open_once(const C6Pins& p) {
   }
   memset(&g_card, 0, sizeof g_card);
   essl_sdio_config_t cfg = {&g_card, kC6RxBuf};
-  if (sdmmc_card_init(&host, &g_card) == ESP_OK && essl_sdio_init_dev(&g_essl, &cfg) == ESP_OK &&
-      essl_init(g_essl, 300) == ESP_OK) {
-    return true;
+  TRACE("card init\n");
+  const esp_err_t ci = sdmmc_card_init(&host, &g_card);
+  TRACE("card init: 0x%x\n", ci);
+  const bool ready = ci == ESP_OK && c6_sdio_fn1_ready(&g_card, 300);
+  TRACE("function 1 ready: %d\n", ready);
+  if (ready && essl_sdio_init_dev(&g_essl, &cfg) == ESP_OK) {
+    const esp_err_t ei = essl_init(g_essl, 300);
+    TRACE("essl_init: 0x%x\n", ei);
+    if (ei == ESP_OK) return true;
   }
   host_close();
   return false;
@@ -113,13 +126,17 @@ bool read_link(int timeout_ms) {
     if (got) return true;
     if (esp_timer_get_time() >= end) return false;
     uint32_t avail = 0;
-    if (essl_get_rx_data_size(g_essl, &avail, 10) != ESP_OK || avail == 0) {
+    const esp_err_t ae = essl_get_rx_data_size(g_essl, &avail, 10);
+    if (avail) TRACE("rx avail %u (0x%x)\n", (unsigned)avail, ae);
+    if (ae != ESP_OK || avail == 0) {
       vTaskDelay(pdMS_TO_TICKS(2));
       continue;
     }
     if (g_stream_len == kStreamCap) g_stream_len = 0;  // garbage that never parsed
     size_t n = 0;
+    TRACE("get_packet\n");
     const esp_err_t e = essl_get_packet(g_essl, g_stream + g_stream_len, kStreamCap - g_stream_len, &n, 10);
+    TRACE("get_packet: 0x%x n=%u\n", e, (unsigned)n);
     if (e == ESP_OK || e == ESP_ERR_NOT_FINISHED) g_stream_len += n;
   }
 }
@@ -322,6 +339,17 @@ int c6dfu_erase(uint32_t off, uint32_t len, C6Log log) {
   r.off = off;
   r.len = (len + C6DFU_SECTOR - 1) / C6DFU_SECTOR * C6DFU_SECTOR;
   return request(r, kEraseTimeoutMs, nullptr, nullptr, nullptr, log);
+}
+
+int c6dfu_md5(uint32_t off, uint32_t len, uint8_t out[16], C6Log log) { return md5_at(off, len, out, log); }
+
+int c6dfu_write(uint32_t off, const uint8_t* data, uint32_t len, C6Log log) {
+  c6dfu_req r = {};
+  r.cmd = C6DFU_WRITE;
+  r.off = off;
+  r.len = len;
+  r.data = data;
+  return request(r, kReplyTimeoutMs, nullptr, nullptr, nullptr, log);
 }
 
 int c6dfu_write_image(uint32_t off, const uint8_t* data, uint32_t size, const uint8_t md5[16], bool* skipped,

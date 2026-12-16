@@ -61,12 +61,26 @@ cc_library(
     ],
 )
 
+# Every C6 app of ours: esp_flash reads in DIO, since a factory (DIO) bootloader leaves the
+# flash's QE bit clear and our QIO SDK's reads then return garbage. Nothing calls it: the
+# IDF linker script collects its ESP_SYSTEM_INIT_FN entry.
+cc_library(
+    name = "c6dfu_flash_dio",
+    srcs = ["c6dfu_flash_dio.cpp"],
+    target_compatible_with = _C6_ONLY,
+    deps = ["@embedded//libs/board:arduino_core"],
+    alwayslink = True,
+)
+
 # Nothing calls it: the IDF linker script collects its ESP_SYSTEM_INIT_FN entry.
 cc_library(
     name = "c6dfu_boot_hook",
     srcs = ["c6dfu_boot_hook.cpp"],
     target_compatible_with = _C6_ONLY,
-    deps = [":c6dfu"],
+    deps = [
+        ":c6dfu",
+        ":c6dfu_flash_dio",
+    ],
     alwayslink = True,
 )
 
@@ -75,6 +89,7 @@ cc_binary(
     srcs = ["flasher_main.cpp"],
     target_compatible_with = _C6_ONLY,
     deps = [
+        ":c6dfu_flash_dio",
         ":c6dfu_proto",
         "//firmware/p4/link:link_codec",
         "@embedded//libs/board:arduino_core",

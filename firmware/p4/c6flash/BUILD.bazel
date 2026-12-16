@@ -54,6 +54,13 @@ cc_library(
     deps = ["@embedded//libs/board:arduino_core"],
 )
 
+# A bounded wait for the C6's SDIO function 1 before essl_init (whose own wait has no limit).
+# Header only and platform-free past sdmmc_cmd.h, so the host link sim builds it too.
+cc_library(
+    name = "c6_sdio_ready",
+    hdrs = ["c6_sdio_ready.h"],
+)
+
 # The P4's side of the C6 flasher app (c6-sdio-dfu.md §3): what the player links.
 cc_library(
     name = "c6dfu_client",
@@ -62,6 +69,7 @@ cc_library(
     target_compatible_with = _P4_ONLY,
     deps = [
         ":c6_flasher",
+        ":c6_sdio_ready",
         "//firmware/c6dfu:c6dfu_proto",
         "//firmware/p4/link:link_codec",
         "@embedded//libs/board:arduino_core",

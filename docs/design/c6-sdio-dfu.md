@@ -163,14 +163,39 @@ c6migrate's `C6 MIGRATE` (`c6_migrate.cpp`) runs these steps:
      and stop.
 4. **The flasher writes itself into our factory slot (0x10000).**
    - It refuses if that overlaps the slot it runs from.
-   - On any failure: `BOOT_BACK` to ESP-Hosted. Nothing of ours is left.
-5. **Our partition table (0x8000).** This is the one bricking window (§8).
+   - On any failure: `BOOT_BACK` to ESP-Hosted. Once this write has started, ESP-Hosted's
+     ota_0 (at 0x10000 on rig-5's boards) is gone: `BOOT_BACK` then finds nothing valid, and
+     the flasher stays where the P4 can reach it.
+5. **Our partition table (0x8000).** This is the one bricking window (§8). IDF aborts any
+   write below the table's end (`CONFIG_SPI_FLASH_DANGEROUS_WRITE_ABORTS`): the flasher
+   writes and erases below 0x9000 with that guard off, and refuses anything below 0x8000
+   (the bootloader).
 6. **Erase otadata (0xE000) and nvs, then `BOOT_RESTART`.** The factory bootloader reads
    our table, finds otadata blank and boots the flasher from the factory slot.
 7. **On our layout:** erase spiffs (fresh littlefs), write the front end, `BOOT_OTA0`.
 
 The factory bootloader stays. Our table and images are stock IDF formats it reads. Writing
 our bootloader too would add a second bricking window, for nothing.
+
+**Flash reads under the factory bootloader.** Our C6 SDK is Arduino's `qio_qspi` build, so
+`esp_flash_read` uses quad I/O. That needs the flash's QE bit, which a QIO bootloader sets
+and the app never does. The factory bootloader runs the flash in DIO and leaves QE clear.
+Under it every SPI1 read returns garbage. Code still runs (the cache uses the bootloader's
+DIO setup), and erase and page program (single-line commands) still land. On board B the
+flasher's own image read as 0xFF, and 0x0 and 0x8000 read the same bytes. Every C6 app of
+ours (the flasher, the front end, the bench stand-in) links `c6dfu_flash_dio`, which
+switches esp_flash reads to DIO in the SECONDARY init stage, before anything reads the
+flash. Without it, after a migration the front end's NVS and littlefs would read garbage
+too.
+
+**A flasher that can't read** (one built before that fix, left running on ESP-Hosted's
+layout) still writes correctly. c6migrate's `C6 BLIND` replaces it without reading. It
+writes the bundle's flasher at 0x10000 without verifying, erases 0x9000–0x10000
+(ESP-Hosted's nvs, otadata and phy_init) and restarts. With otadata blank the bootloader
+boots ota_0, the new flasher; if that image were bad it would fall back to the old one in
+ota_1. Then it checks the image by MD5 (the new flasher reads correctly). The flasher now
+sits at 0x10000, which is also our factory slot, so `C6 MIGRATE` resumes there: the
+flasher copy is skipped by MD5, then come the table, the erases and the front end.
 
 ### 5.2 Board after migration
 
@@ -295,5 +320,21 @@ The "2 s grace window" is the P4's 3 s strap hold across a reset.
 
 - **2026-12-16, board A:** the ROM route failed as described in §7. Board A's C6 needs
   rescue (desk D-771).
-- **Board B:** untouched (factory P4, factory C6).
-- **The flasher route:** pending board A's recovery.
+- **2026-12-16, board B (factory P4 + factory ESP-Hosted C6, no bodge): migrated and
+  drilled, no bodge.**
+  - ESP-Hosted OTA of the flasher: 3.1 s (slave too old to report its version). The
+    flasher said HELLO 5.5 s later from ESP-Hosted's ota_1 (0x190000, +0x180000).
+  - The first run stopped at the flasher's copy into 0x10000: "MD5 differs". That was the
+    QIO read bug (§5.1). The writes had landed; the reads were garbage. `C6 BLIND` put the
+    fixed flasher at 0x10000 in 1.5 s, and it read back right.
+  - `C6 MIGRATE` resumed from it and finished in 8.8 s: table 28 ms, restart onto our layout
+    0.5 s, front end 1.58 MB written and verified in 7.0 s.
+  - Commanded DFU (`LK_OP_DFU`, MD5 skip): 1.4 s.
+  - A deliberately hung app (`C6 STUCK`), recovered by `C6 DFU`: the HELLO probe fails in
+    3 s, then the D2 strap across an EN pulse (3 s hold). The flasher answers 34 ms after
+    the hold; the front end is written and booted in 8.3 s. Total 14.7 s.
+  - Torn write (`C6 TEAR`): a plain EN reset lands in the flasher in 0.4 s.
+  - Found on the way: IDF's `essl_sdio_init` waits for SDIO function 1 with no timeout. A
+    C6 whose app never starts the slave hung the P4 there for good, and that included the
+    player (`link_transport.cpp`) facing a hung front end. Both now wait, bounded, in
+    `c6_sdio_fn1_ready` first.

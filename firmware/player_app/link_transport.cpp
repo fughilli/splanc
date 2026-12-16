@@ -21,6 +21,7 @@
 
 #include "firmware/p4/c6flash/c6_bundle_frontend_res.h"
 #include "firmware/p4/c6flash/c6_flasher.h"
+#include "firmware/p4/c6flash/c6_sdio_ready.h"
 #include "firmware/p4/c6flash/c6dfu_client.h"
 #include <nvs.h>
 #include <esp_expression_with_stack.h>  // a staged shared effect loads on a stack of its own
@@ -197,8 +198,10 @@ bool sdio_open_once() {
   }
   memset(&g_card, 0, sizeof g_card);
   essl_sdio_config_t cfg = {&g_card, (int)kC6RxBuf};
-  if (sdmmc_card_init(&host, &g_card) == ESP_OK && essl_sdio_init_dev(&g_essl, &cfg) == ESP_OK &&
-      essl_init(g_essl, 300) == ESP_OK) {
+  // c6_sdio_fn1_ready first: essl_init alone never returns on a C6 that doesn't start its
+  // SDIO slave (a hung front end), and the player could then never recover it (§2.2).
+  if (sdmmc_card_init(&host, &g_card) == ESP_OK && c6_sdio_fn1_ready(&g_card, 300) &&
+      essl_sdio_init_dev(&g_essl, &cfg) == ESP_OK && essl_init(g_essl, 300) == ESP_OK) {
     return true;
   }
   sdio_close();
