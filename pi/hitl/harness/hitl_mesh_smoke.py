@@ -87,9 +87,18 @@ class MeshDut(Dut):
         return self.since(i)
 
     def nb(self) -> dict:
-        m = self.mark()
-        self.send("MESH NB")
-        self.mesh("nbend", m, 5.0)
+        # The console drops what its CDC buffer can't hold, input included: a MESH NB the
+        # firmware never saw has no reply at all (CI: c's third NB of a formation poll got no
+        # `nbend`, and the TimeoutError failed a mesh that had formed). One resend, like stats().
+        for attempt in (1, 2):
+            m = self.mark()
+            self.send("MESH NB")
+            try:
+                self.mesh("nbend", m, 5.0)
+                break
+            except TimeoutError:
+                if attempt == 2:
+                    raise
         return neighbours(self.since(m))
 
     def stats(self) -> dict:  # type: ignore[override]
@@ -330,6 +339,10 @@ def run(args: argparse.Namespace) -> int:
             ids = {d.label: d.node_id for d in duts}
             _log(f"node ids: {ids}, mesh {mesh_id}")
 
+            # Set before the phases: a phase that raises (formation timing out) must not leave
+            # the later phases an UnboundLocalError that hides the original failure.
+            mk_on = {d.label: d.mark() for d in duts}
+            tag = 10
             with phase("formation"):
                 # ---- formation --------------------------------------------------------------
                 pending = {d.label for d in duts}
@@ -339,7 +352,11 @@ def run(args: argparse.Namespace) -> int:
                     for d in duts:
                         if d.label not in pending:
                             continue
-                        nb = d.nb()
+                        try:
+                            nb = d.nb()
+                        except TimeoutError as e:  # no reply twice: not formed yet, poll on
+                            _log(f"formation: {e}; polling again until the deadline")
+                            continue
                         others = [ids[o.label] for o in duts if o is not d]
                         if formed(nb, others):
                             R.formation_s[d.label] = round(time.monotonic() - key_t[d.label], 2)
@@ -356,7 +373,6 @@ def run(args: argparse.Namespace) -> int:
                 }
 
                 mk_on = {d.label: d.mark() for d in duts}
-                tag = 10
             with phase("delivery"):
                 # ---- delivery, policy ucast (ACKed unicast fan-out) --------------------------
                 for d in duts:
@@ -525,7 +541,7 @@ def run(args: argparse.Namespace) -> int:
                 # (A PROV for the network it is on keeps the link: kKeepJoined. So B is sent to
                 # a network that does not exist first: it drops the link and sweeps for it, as
                 # wifi_cadence's "missing" phase; then back: a fresh scan + join.)
-                b = duts[1]
+                a, b = duts[0], duts[1]  # (a was bound in replay: not if replay raised early)
                 peers = [o for o in duts if o is not b]
                 tag += 1
                 rej_tag = tag
