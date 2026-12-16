@@ -19,7 +19,7 @@
     "mitigations": 12,
     "mitigations_verified": 3,
     "test_cases": 59,
-    "gaps": 46
+    "gaps": 48
   },
   "levels": [
     {
@@ -1701,6 +1701,18 @@
       "kind": "untraced-failure",
       "entity": "//pi/hitl/harness:fpga_ws281x_led-mapper-pi",
       "message": "//pi/hitl/harness:fpga_ws281x_led-mapper-pi pi/hitl/harness/fpga_ws281x_led-mapper-pi error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:improv_wrong_password",
+      "message": "//pi/hitl/harness:improv_wrong_password pi/hitl/harness/improv_wrong_password error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_effect",
+      "message": "//pi/hitl/harness:mesh_effect pi/hitl/harness/mesh_effect error and traces to no requirement",
       "route": "autonomous"
     },
     {

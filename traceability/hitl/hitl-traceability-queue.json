@@ -301,6 +301,18 @@
       "route": "autonomous"
     },
     {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:improv_wrong_password",
+      "message": "//pi/hitl/harness:improv_wrong_password pi/hitl/harness/improv_wrong_password error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_effect",
+      "message": "//pi/hitl/harness:mesh_effect pi/hitl/harness/mesh_effect error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "high-risk-open",
       "entity": "RISK-2",
       "message": "high risk; mitigation is OPEN",
