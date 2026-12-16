@@ -18,6 +18,13 @@ So a gang:
    gang never holds part of a rig indefinitely, so two gangs can't deadlock: one of them
    lets go, and the jittered back-off makes the next round go to one of them.
 
+On a rig whose daemon serves shaped reservations (/status "features" has "shape",
+hitl-reserve #26), the gang is instead ONE shaped request: the daemon grants all n
+units together or none, inside one RF domain, so nothing is ever held idle and there
+is no gather/back-off loop. Where daemons run the planner ("quote"), the rig is
+picked by the earliest planned start (POST /quote) rather than by free room. Older
+daemons keep the gather/back-off protocol below, so mixed fleets work.
+
 The run's queue ceiling ($HITL_DEADLINE, set by CI) bounds the retries; past it the gang
 fails with "did not activate ... (rig <url>)", which the CI verdict reports as RIG_DOWN.
 A rig that can never host the gang fails at once (ReserveError): a FAIL, not a skip.
@@ -36,7 +43,17 @@ import threading
 import time
 from contextlib import ExitStack
 
-from hitl_client import HostSlot, Reservation, ReserveError, _get, _pool
+from hitl_client import (
+    HostSlot,
+    Reservation,
+    ReserveError,
+    _get,
+    _pool,
+    choose_quoted_host,
+    quote,
+    shape_body,
+    supports,
+)
 
 # Once the first unit of a gang is active, how long the others get to activate before the
 # gang lets go of everything and backs off (a held-but-idle DUT is a DUT nobody else gets).
@@ -77,32 +94,67 @@ def _deadline() -> float:
     return time.time() + DEFAULT_BUDGET_S
 
 
-def _pick(n: int, server: str | None, sku: str, units: list[str | None]) -> str:
+def _pick(n: int, server: str | None, sku: str, units: list[str | None]) -> tuple[str, bool]:
+    """(the rig to queue the gang on, whether its daemon serves shaped requests)."""
     probe = Reservation(server=server, sku=sku)
     if probe._pinned_server:
-        return probe.server  # type: ignore[return-value]
+        base = probe.server  # type: ignore[assignment]
+        try:
+            return base, supports(_get(base + "/status"), "shape")
+        except Exception:  # noqa: BLE001 (the reserve itself reports an unreachable rig)
+            return base, False
     named = {u for u in units if u}
     if named:
         # Named units (e.g. the ones a rig's logic analyzer taps) pick the rig themselves.
         seen = []
         for base in _pool():
             try:
-                names = {u.get("name") for u in (_get(base + "/status").get("units") or [])}
+                st = _get(base + "/status")
             except Exception as e:  # noqa: BLE001
                 seen.append(f"{base}: {e}")
                 continue
+            names = {u.get("name") for u in (st.get("units") or [])}
             if named <= names:
-                return base
+                return base, supports(st, "shape")
             seen.append(f"{base}: {sorted(names)}")
         raise ReserveError(f"no reachable rig holds all of {sorted(named)}; " + "; ".join(seen))
     slots, inventories, errs = probe._survey(_pool())
-    base = choose_gang_host(slots, n, random.Random())
+    # Planner quotes (only daemons that advertise "quote" are asked): the earliest
+    # planned start for the whole shaped request wins; a host that says it can never
+    # fit it drops out.
+    body = {"owner": probe.owner, "priority": probe.priority, "ssh_public_key": "quote"}
+    body.update(shape_body(units, sku, None, "rf"))
+    quotes: dict[str, float] = {}
+    for s in slots:
+        if s.capacity >= n and supports({"features": probe.features.get(s.base)}, "quote"):
+            t = quote(s.base, body)
+            if t is not None:
+                quotes[s.base] = t
+    base = choose_quoted_host(quotes, slots, n, random.Random())
+    if base is None:
+        base = choose_gang_host(slots, n, random.Random())
     if base is None:
         raise ReserveError(
             f"no reachable rig can run {n} {sku} DUTs at once (a mesh test needs them on "
             "one rig with a provisioning AP); " + "; ".join(inventories + errs)
         )
-    return base
+    return base, supports({"features": probe.features.get(base)}, "shape")
+
+
+def _acquire_shaped(
+    stack: ExitStack, base: str, units: list[str | None], owner: str | None, sku: str, log
+) -> list[Reservation]:
+    """The whole gang as one shaped reservation on `base` (all members or none)."""
+    r = Reservation(server=base, owner=owner, sku=sku, shape=units, colocate="rf")
+    r.acquire()  # waits under the usual WaitPolicy; raises ReserveError "(rig <url>)"
+    # Released last (it ends the lease for every member); release() fetches the
+    # other members' serial logs first.
+    stack.callback(r.release)
+    log(
+        f"[gang] {len(units)} DUTs on {base} (one shaped reservation {r.id}): "
+        + ", ".join(m._unit or "?" for m in r.members)
+    )
+    return r.members
 
 
 def acquire_gang(
@@ -124,7 +176,9 @@ def acquire_gang(
     attempt = 0
     while True:
         attempt += 1
-        base = _pick(n, server, sku, units)
+        base, shaped = _pick(n, server, sku, units)
+        if shaped and os.environ.get("HITL_GANG_SHAPED", "1") != "0":
+            return _acquire_shaped(stack, base, units, owner, sku, log)
         res = [Reservation(server=base, owner=owner, device=u, sku=sku) for u in units]
         errors: list[BaseException | None] = [None] * n
         done = [False] * n

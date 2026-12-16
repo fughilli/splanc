@@ -537,6 +537,8 @@ class Reservation:
         extra_servers: list[str] | None = None,
         exclude_servers: list[str] | None = None,
         needs_ap: bool | None = None,
+        shape: list[str | None] | None = None,
+        colocate: str | None = "rf",
     ) -> None:
         # $HITL_SERVER pins a specific rig for every script (the old CLI honored it on
         # every subcommand); an explicit arg still wins.
@@ -606,6 +608,18 @@ class Reservation:
         # slot and raises ReserveError). mesh_gang uses it to let go of a partial gang.
         self._abort = threading.Event()
         self._abort_reason = ""
+        # A SHAPED reservation (hitl-reserve "shape"): several units granted together
+        # in ONE reservation, all or none, inside one `colocate` domain (a domain kind;
+        # "rf" = boards sharing an RF environment / AP). `shape` lists the members:
+        # a unit name, or None for any unit of `sku`. Only for daemons whose /status
+        # lists the "shape" feature (see supports_shapes); mesh_gang decides. Once
+        # active, `members` holds one Reservation-like handle per unit in `shape`
+        # order (members[0] is this object), each with its own endpoint.
+        self.shape = list(shape) if shape else None
+        self.colocate = colocate
+        self.members: list[Reservation] = [self]
+        # Each surveyed daemon's /status "features" (see supports), by base URL.
+        self.features: dict[str, list[str]] = {}
 
     # --- lifecycle -------------------------------------------------------
     def acquire(self) -> None:
@@ -623,18 +637,30 @@ class Reservation:
             "priority": self.priority,
             "actor": self.actor,
         }
-        if self.device:
-            body["unit"] = self.device
-        if self.sku:
-            body["unit_type"] = self.sku
-        if self.require_caps:
-            body["require_caps"] = self.require_caps
+        if self.shape:
+            body.update(shape_body(self.shape, self.sku, self.require_caps, self.colocate))
+        else:
+            if self.device:
+                body["unit"] = self.device
+            if self.sku:
+                body["unit_type"] = self.sku
+            if self.require_caps:
+                body["require_caps"] = self.require_caps
         self._reserve_body = body
         res = _post(base + "/reserve", body)
         self.server = base
         self.id = res.get("id")
         if not self.id:
             raise ReserveError(f"reserve gave no id: {res}")
+        if self.shape and len(self.shape) > 1 and int(res.get("size") or 0) != len(self.shape):
+            # A daemon that predates shapes ignores the field and would hand us ONE
+            # unit: let it go at once rather than run a mesh test on one board.
+            try:
+                _post(f"{base}/reservation/{self.id}/release?outcome=cancelled")
+            except Exception:  # noqa: BLE001 (its lease will lapse)
+                pass
+            self.id = None
+            raise ReserveError(f"{base} does not support shaped reservations (got {res})")
         self._start_heartbeat()
         # $HITL_ACTIVATE_TIMEOUT, if set, is a hard cap on the wait (s); otherwise a
         # priority-aware daemon is waited on for as long as its queue makes progress
@@ -667,6 +693,7 @@ class Reservation:
                 errs.append(f"{base}: {e}")
                 continue
             units = st.get("units") or []
+            self.features[base] = list(st.get("features") or [])
             if self.needs_ap and not serves_ap(st):
                 # The netstack tests provision the DUT onto the rig's own AP. A rig
                 # with no AP (a phone bench's C6s) can only SKIP or fail them in
@@ -888,11 +915,14 @@ class Reservation:
                 self.host = _host_of(self.server) or ep.get("host")
                 self._unit = r.get("unit")
                 self.endpoint = f"{self.user}@{self.host}:{self.port}"
+                if self.shape:
+                    self._build_members(r)
                 # The daemon marks active as the container starts; give its sshd a
                 # moment to bind so the first scp/ssh doesn't race it (best-effort, as
                 # the old CLI's waitPort did — proceed regardless so a real failure
                 # surfaces on the actual scp/ssh with a clear error).
-                _wait_port(self.host, int(self.port), timeout=45)
+                for m in self.members:
+                    _wait_port(m.host, int(m.port), timeout=45)
                 return
             if state == "released":
                 raise ReserveError(
@@ -921,6 +951,19 @@ class Reservation:
             pass
         # "(rig <url>)" lets the CI verdict name the rig that is down.
         raise ReserveError(f"reservation {reservation_id} did not activate {reason} (rig {server})")
+
+    def _build_members(self, view: dict) -> None:
+        """One handle per unit of an active shaped reservation (see GangMember)."""
+        units = view.get("units") or [view.get("unit")]
+        eps = view.get("endpoints") or [view.get("endpoint") or {}]
+        if len(units) != len(self.shape or []) or len(eps) != len(units):
+            raise ReserveError(
+                f"shaped reservation {self.id} came back with {len(units)} units / "
+                f"{len(eps)} endpoints for {len(self.shape or [])} members (rig {self.server})"
+            )
+        self.members = [self]
+        for i in range(1, len(units)):
+            self.members.append(GangMember(self, i, units[i], eps[i] or {}))
 
     def abort(self, reason: str) -> None:
         """Make a queued acquire() (in another thread) give up within ~2 s: it releases
@@ -1079,6 +1122,13 @@ class Reservation:
         self._tmp_cleanup()
         if failing:
             _dump_serial_logs()
+        # A shaped reservation's other members are released with it (one lease);
+        # fetch their serial logs / clean their scratch dirs first.
+        for m in self.members[1:]:
+            try:
+                m.release(outcome)
+            except Exception as e:  # noqa: BLE001
+                print(f"release member {m._unit}: {e}", flush=True)
         if self._hb_stop:
             self._hb_stop.set()
         if self.id and self.server:
@@ -1652,6 +1702,113 @@ class Reservation:
 
 # Set once SIGTERM arrives (a Bazel test timeout, a cancelled CI job, or the
 # HITL_HOLD_MAX watchdog): release() then reports outcome=cancelled.
+class GangMember(Reservation):
+    """Member i (>= 1) of an active shaped reservation: its own unit, endpoint and
+    environment, sharing the parent's lease and ssh key. ssh/scp/tmp/forward work as
+    on a Reservation; release() only fetches its serial log and cleans its scratch
+    dir (the parent's release ends the lease for every member)."""
+
+    def __init__(self, parent: Reservation, index: int, unit: str, ep: dict) -> None:
+        super().__init__(server=parent.server, owner=parent.owner, sku=parent.sku, needs_ap=False)
+        self.parent = parent
+        # The daemon names member i's environment "<id>-<i>"; use it for the
+        # rig-side scratch/serial dirs so members never share one (a Mac rig shares /tmp).
+        self.id = f"{parent.id}-{index}"
+        self._keydir, self._keyfile = None, parent._keyfile
+        self.port, self.user = ep.get("port"), ep.get("user")
+        self.host = parent.host or ep.get("host")
+        self._unit = unit
+        self.endpoint = f"{self.user}@{self.host}:{self.port}"
+        self.serial_capture = parent.serial_capture
+        self.priority = parent.priority
+        self.members = [self]
+        self._serial_start()
+
+    def wifi_stations(self, dut_ip: str | None = None) -> dict:
+        # The daemon keys AP station ownership by the reservation, which is the
+        # parent's (the whole gang is one reservation).
+        return self.parent.wifi_stations(dut_ip)
+
+    def acquire(self) -> None:  # pragma: no cover — members come from the parent
+        raise ReserveError("a gang member is acquired through its parent reservation")
+
+    def release(self, outcome: str | None = None) -> None:
+        if self.id is None:
+            return
+        self._serial_fetch()
+        self._tmp_cleanup()
+        self.id = None
+
+
+def shape_body(
+    members: list[str | None], sku: str | None, caps: list[str] | None, colocate: str | None
+) -> dict:
+    """The reserve-body fields of a shaped request (pure): one member per entry, in
+    order (a unit name pins it; None = any unit of `sku` with `caps`), colocated
+    within `colocate`. The test target, when known, keys the daemon's hold estimate."""
+    out = []
+    for u in members:
+        if u:
+            out.append({"unit": u})
+        else:
+            m: dict = {}
+            if sku:
+                m["unit_type"] = sku
+            if caps:
+                m["require_caps"] = list(caps)
+            out.append(m)
+    shape: dict = {"members": out}
+    if colocate:
+        shape["colocation"] = {"within": colocate}
+    body: dict = {"shape": shape}
+    key = os.environ.get("HITL_ESTIMATE_KEY") or os.environ.get("TEST_TARGET")
+    if key:
+        body["estimate_key"] = key
+    return body
+
+
+def supports(status: dict, feature: str) -> bool:
+    """Whether a daemon's /status lists `feature` ("shape", "quote")."""
+    return feature in (status.get("features") or [])
+
+
+def choose_quoted_host(
+    quotes: dict[str, float], slots: list[HostSlot], n: int, rng: random.Random
+) -> str | None:
+    """Pick a host for a shaped request from planner quotes (pure).
+
+    `quotes` maps a host that answered POST /quote (feasible) to its planned start
+    in seconds from now; `slots` rates every candidate host for one unit (see
+    host_slot), so a host without a planner still competes by free room. A host that
+    can start the whole request now (quote 0, or room >= n on a non-quoting host
+    whose capacity >= n) wins, at random among such; else the earliest quote; None
+    when no host quoted (the caller falls back to choose_gang_host)."""
+    if not quotes:
+        return None
+    now = [b for b, t in quotes.items() if t <= 0]
+    now += [
+        s.base
+        for s in slots
+        if s.base not in quotes and not s.cordoned and s.capacity >= n and s.room >= n
+    ]
+    if now:
+        return rng.choice(sorted(now))
+    best = min(quotes.values())
+    return rng.choice(sorted(b for b, t in quotes.items() if t == best))
+
+
+def quote(base: str, body: dict, timeout: float = 10.0) -> float | None:
+    """POST /quote: the planned start (s from now) for `body`, or None when the
+    daemon has no planner (404), finds it infeasible, or doesn't answer."""
+    try:
+        q = _post(base + "/quote", body, timeout=timeout)
+    except Exception:  # noqa: BLE001 (404 = planner off; anything else: no quote)
+        return None
+    if not q.get("feasible") or q.get("start_seconds") is None:
+        return None
+    return float(q["start_seconds"])
+
+
 _TERMINATING = False
 
 # --- failure hooks: print the DUT serial tail when the test is failing ------------
