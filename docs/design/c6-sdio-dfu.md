@@ -144,6 +144,10 @@ Bundles (`c6_bundle.py`):
 
 c6migrate's `C6 MIGRATE` (`c6_migrate.cpp`) runs these steps:
 
+0. **Resume.** If a flasher already answers (an earlier run stopped part-way), carry on
+   from it on whichever layout it reports, with no reset and no second ESP-Hosted OTA. A
+   flasher that has been spoken to says HELLO again after 2 s without a request, so it is
+   found.
 1. **Probe.** EN pulse, then SDIO card init. A C6 that answers nothing is not ESP-Hosted:
    stop, nothing changed. (ESP-Hosted's host code corrupts its heap on a silent card.)
 2. **ESP-Hosted OTA of the flasher image.** The host stack is ESP-Hosted's own API, not
@@ -152,7 +156,11 @@ c6migrate's `C6 MIGRATE` (`c6_migrate.cpp`) runs these steps:
 3. **The flasher on the foreign layout.**
    - The P4 waits up to 20 s for its HELLO. If none, an EN pulse and 20 s more: the factory
      bootloader boots the new slot.
-   - The flasher marks itself valid, so a reset doesn't roll it back.
+   - The flasher marks itself valid on the P4's first request, not at boot. Until then a
+     factory bootloader with rollback still rolls a flasher that crashes or that the P4
+     can't reach back to ESP-Hosted; once the P4 talks to it, a reset doesn't.
+   - The P4 checks that the C6 has 4 MB of flash (our table needs it); if not, `BOOT_BACK`
+     and stop.
 4. **The flasher writes itself into our factory slot (0x10000).**
    - It refuses if that overlaps the slot it runs from.
    - On any failure: `BOOT_BACK` to ESP-Hosted. Nothing of ours is left.
@@ -214,7 +222,7 @@ if it fails:
 | B2 | `C6 MIGRATE` steps 1–2 (probe, ESP-Hosted OTA) | OTA error | none needed: ESP-Hosted keeps running (it writes only its inactive slot) |
 | B3 | step 3: flasher HELLO on the foreign layout | no HELLO after reset | ESP-Hosted's bootloader rolls back to ESP-Hosted, or the flasher's 60 s idle timeout hands back |
 | B4 | step 4: flasher into 0x10000 | refused or failed | `BOOT_BACK` to ESP-Hosted (automatic) |
-| B5 | step 5: partition table | write error (power is not cut on the bench) | rerun `C6 MIGRATE` before any reset: the flasher still runs. A cut inside the ~50 ms write needs the bodge |
+| B5 | step 5: partition table | write error (power is not cut on the bench) | rerun `C6 MIGRATE` before any reset: it resumes from the running flasher (step 0). A cut inside the ~50 ms write needs the bodge |
 | B6 | step 6: otadata erase, restart onto our layout | no HELLO | EN pulse: blank otadata, so the bootloader boots the flasher |
 | B7 | step 7: front end into ota_0, boot it | write or verify error | the C6 stays in the flasher; `C6 DFU` retries |
 | B8 | flash `esp32p4_player_c6`; the C6 comes up; a front end with another SHA is updated through `LK_OP_DFU` | no HELLO | `C6 RECOVER` from the bench image (D2 strap) |

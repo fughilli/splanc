@@ -45,6 +45,7 @@ constexpr uint32_t kTableOffset = 0x8000;
 constexpr uint32_t kNvsOff = 0x9000, kNvsLen = 0x5000;
 constexpr uint32_t kOtadataOff = 0xe000, kOtadataLen = 0x2000;
 constexpr uint32_t kSpiffsOff = 0x310000, kSpiffsLen = 0xE0000;
+constexpr uint32_t kFlashNeeded = 0x400000;  // the table ends with coredump at 0x3F0000
 
 // Install the flasher image through ESP-Hosted's OTA. 0, C6_MIGRATE_NOT_HOSTED, or failed.
 int hosted_install(const C6Pins& pins, const uint8_t* img, uint32_t size, C6Log log) {
@@ -134,24 +135,39 @@ int c6_migrate_hosted(const C6Pins& pins, const C6Bundle& bundle, int (*log)(con
     MLOG("c6migrate: the bundle has no flasher at 0x%x\n", (unsigned)C6_FLASHER_OFFSET);
     return C6DFU_R_BUNDLE;
   }
-  MLOG("c6migrate: looking for a factory ESP-Hosted C6 (flasher %u B)\n", (unsigned)size);
-  int rc = hosted_install(pins, img, size, log);
-  free(img);
-  if (rc) return rc;
-
-  // 1. The flasher, from ESP-Hosted's slot. An old slave boots it on OTA end by itself; one
-  //    that didn't is reset (the factory bootloader then boots the new slot).
+  // 0. A flasher already running (an earlier C6 MIGRATE that stopped part-way, on either
+  //    layout): carry on from it, no reset. ESP-Hosted can't install it twice, and a reset
+  //    could be the wrong move mid-migration (§5.1). It says HELLO within 2 s even when an
+  //    earlier session spoke to it.
   C6DfuInfo info = {};
-  rc = c6dfu_open(pins, 20000, &info, log);
-  if (rc == C6DFU_R_NO_FLASHER) {
-    MLOG("c6migrate: no flasher yet: resetting the C6 into the new slot\n");
-    c6_reset_normal(pins);
+  int rc = c6dfu_open(pins, 3000, &info, log);
+  if (rc == C6DFU_R_OK) {
+    MLOG("c6migrate: a flasher is running already: resuming the migration from it\n");
+    free(img);
+  } else {
+    MLOG("c6migrate: looking for a factory ESP-Hosted C6 (flasher %u B)\n", (unsigned)size);
+    rc = hosted_install(pins, img, size, log);
+    free(img);
+    if (rc) return rc;
+    // 1. The flasher, from ESP-Hosted's slot. An old slave boots it on OTA end by itself;
+    //    one that didn't is reset (the factory bootloader then boots the new slot).
     rc = c6dfu_open(pins, 20000, &info, log);
+    if (rc == C6DFU_R_NO_FLASHER) {
+      MLOG("c6migrate: no flasher yet: resetting the C6 into the new slot\n");
+      c6_reset_normal(pins);
+      rc = c6dfu_open(pins, 20000, &info, log);
+    }
   }
   if (rc) {
     MLOG("c6migrate: the flasher never answered (%d). Nothing of ours was written: the C6\n"
          "c6migrate: boots ESP-Hosted's slots (the flasher hands back to ESP-Hosted if it runs)\n", rc);
     return rc;
+  }
+  if (info.layout == C6DFU_LAYOUT_FOREIGN && info.flash_size < kFlashNeeded) {
+    MLOG("c6migrate: the C6 has %u KB of flash; our table needs %u KB: handing back to ESP-Hosted\n",
+         (unsigned)(info.flash_size / 1024), (unsigned)(kFlashNeeded / 1024));
+    c6dfu_boot(C6DFU_BOOT_BACK, log);
+    return C6DFU_R_LAYOUT;
   }
   if (info.layout == C6DFU_LAYOUT_FOREIGN) {
     // 2. Itself into our factory slot. It runs from ESP-Hosted's inactive slot, which our

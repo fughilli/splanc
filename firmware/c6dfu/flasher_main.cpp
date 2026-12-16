@@ -40,6 +40,10 @@ constexpr int64_t kHelloUs = 100 * 1000;
 // No request from the P4 this long after boot: it isn't coming (an old P4 image, a P4
 // that is busy elsewhere). Leave for an app that works rather than sit dark.
 constexpr int64_t kIdleUs = 60LL * 1000 * 1000;
+// Spoken to, then quiet this long: say HELLO again (once a second), so a P4 that lost its
+// session (a rebooted P4, a C6 MIGRATE run again to resume) finds this flasher without a
+// reset. The P4 skips HELLOs while it waits for a reply.
+constexpr int64_t kQuietHelloUs = 2LL * 1000 * 1000;
 
 uint8_t *g_rx_bufs[kRxBufs];
 uint8_t *g_tx_bufs[kTxBufs];
@@ -54,6 +58,7 @@ const esp_partition_t *g_running = nullptr;
 uint8_t g_layout = C6DFU_LAYOUT_FOREIGN;
 uint32_t g_flash_size = 0;
 bool g_spoken_to = false;  // a request came: from now on only the P4 decides
+int64_t g_last_req_us = 0;
 
 void reclaim() {
   void *arg;
@@ -149,7 +154,13 @@ uint8_t select_boot(uint8_t mode) {
 }
 
 void handle(const c6dfu_req &r) {
-  g_spoken_to = true;
+  if (!g_spoken_to) {
+    // The P4 reaches this image over SDIO: only now is it safe to keep. Installed through
+    // ESP-Hosted's OTA, a bootloader with rollback brings ESP-Hosted back if this image
+    // crashes or never hears from the P4 before a reset (verifyRollbackLater below).
+    esp_ota_mark_app_valid_cancel_rollback();
+    g_spoken_to = true;
+  }
   switch (r.cmd) {
     case C6DFU_INFO: {
       uint8_t d[C6DFU_INFO_LEN];
@@ -201,7 +212,10 @@ void handle(const c6dfu_req &r) {
 void on_frame(const lk_header &h, const uint8_t *p) {
   c6dfu_req r;
   if (h.type != LK_LINK || h.len == 0) return;
-  if (p[0] == LK_OP_FLASH && c6dfu_req_decode(p, h.len, &r)) handle(r);
+  if (p[0] == LK_OP_FLASH && c6dfu_req_decode(p, h.len, &r)) {
+    handle(r);
+    g_last_req_us = esp_timer_get_time();  // after it: an erase holds the loop for seconds
+  }
   // Anything else (the P4 player's HELLO and heartbeats): not for us.
 }
 
@@ -245,11 +259,13 @@ bool sdio_up() {
 
 }  // namespace
 
+// Arduino's init would mark this image valid before anything has reached it. It is marked
+// valid on the P4's first request instead (handle()): until then, a bootloader with rollback
+// (ESP-Hosted's, if it has it) still rolls a crashing or unreachable flasher back.
+extern "C" bool verifyRollbackLater() { return true; }
+
 void setup() {
   g_running = esp_ota_get_running_partition();
-  // Installed by ESP-Hosted's OTA: keep the bootloader from rolling this image back on the
-  // next reset. Here it is always safe: this app only ever leaves on purpose.
-  esp_ota_mark_app_valid_cancel_rollback();
   g_layout = g_running && g_running->subtype == ESP_PARTITION_SUBTYPE_APP_FACTORY &&
                      strcmp(g_running->label, C6DFU_FLASHER_LABEL) == 0
                  ? C6DFU_LAYOUT_OURS
@@ -268,9 +284,9 @@ void setup() {
 void loop() {
   static int64_t next_hello = 0;
   const int64_t now = esp_timer_get_time();
-  if (!g_spoken_to && now >= next_hello) {
+  if (now >= next_hello && (!g_spoken_to || now - g_last_req_us > kQuietHelloUs)) {
     send_hello();
-    next_hello = now + kHelloUs;
+    next_hello = now + (g_spoken_to ? 10 * kHelloUs : kHelloUs);
   }
   if (!g_spoken_to && now > kIdleUs) {
     const uint8_t mode = g_layout == C6DFU_LAYOUT_OURS ? C6DFU_BOOT_OTA0 : C6DFU_BOOT_BACK;
