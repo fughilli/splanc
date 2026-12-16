@@ -590,6 +590,7 @@ export function HardwareSetupScreen(_router: Router): Screen {
   function antennaGroup(): HTMLElement | null {
     if (configState !== "ok" || antenna === null) return null;
     const g = group("Antenna");
+    g.classList.add("hw-antenna");
     const hint = document.createElement("div");
     hint.className = "hw-hint";
     hint.textContent =
