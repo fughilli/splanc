@@ -1436,6 +1436,10 @@ cc_binary(
         ":netstack_transport_frontend",
         ":ota_app",
         ":relay_ffi",
+        # Bodge-free reflash from the P4 (docs/design/c6-sdio-dfu.md): LK_OP_DFU, and the
+        # SDIO D2 strap check at the earliest init.
+        "//firmware/c6dfu",
+        "//firmware/c6dfu:c6dfu_boot_hook",
         "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",

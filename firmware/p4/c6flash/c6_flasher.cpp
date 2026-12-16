@@ -103,21 +103,60 @@ esp_err_t win_write(Ctx& c, uint32_t reg, uint32_t v) {
   return wr(c, 1, kConfW5, b, sizeof b);
 }
 
-void set_pins(const C6Pins& p, bool download) {
+void drive_low(int pin) {
+  if (pin < 0) return;
+  gpio_reset_pin((gpio_num_t)pin);
+  gpio_set_direction((gpio_num_t)pin, GPIO_MODE_OUTPUT);
+  gpio_set_level((gpio_num_t)pin, 0);
+}
+
+void release(int pin) {
+  if (pin < 0) return;
+  gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT);
+}
+
+// The DFU strap (c6-sdio-dfu.md §1.2): SDIO D2 low (C6 GPIO22), and the IO9 bodge pin too
+// where there is one. The front end's boot check needs it low for 20 ms; the rescue app
+// polls for it.
+void strap(const C6Pins& p, bool on) {
+  if (on) {
+    drive_low(p.d2);
+    drive_low(p.boot);
+  } else {
+    release(p.d2);
+    release(p.boot);
+  }
+}
+
+void pulse_en(const C6Pins& p) {
   gpio_reset_pin((gpio_num_t)p.en);
-  gpio_reset_pin((gpio_num_t)p.boot);
   gpio_set_direction((gpio_num_t)p.en, GPIO_MODE_OUTPUT);
   gpio_set_level((gpio_num_t)p.en, 0);
-  if (download) {
-    gpio_set_direction((gpio_num_t)p.boot, GPIO_MODE_OUTPUT);
-    gpio_set_level((gpio_num_t)p.boot, 0);
-  } else {
-    gpio_set_direction((gpio_num_t)p.boot, GPIO_MODE_INPUT);
-  }
   vTaskDelay(pdMS_TO_TICKS(50));
   gpio_set_level((gpio_num_t)p.en, 1);
-  vTaskDelay(pdMS_TO_TICKS(100));  // the straps are latched at reset
-  gpio_set_direction((gpio_num_t)p.boot, GPIO_MODE_INPUT);
+}
+
+// Put the C6 on its way to the ROM downloader.
+void enter_download(const C6Pins& p, C6Enter how) {
+  switch (how) {
+    case C6_ENTER_STRAP:
+      strap(p, true);
+      pulse_en(p);
+      // ROM (IO9 latched here on a bodged board) + bootloader + the image check
+      // (power-on SHA of a 2 MB app) + the front end's CORE-stage strap read, with margin.
+      vTaskDelay(pdMS_TO_TICKS(1500));
+      strap(p, false);
+      break;
+    case C6_ENTER_STRAP_HOLD:
+      // The rescue app polls every ~20 ms and needs 20 ms of low.
+      drive_low(p.d2);
+      vTaskDelay(pdMS_TO_TICKS(1500));
+      release(p.d2);
+      break;
+    case C6_ENTER_COMMANDED:
+      break;
+  }
+  vTaskDelay(pdMS_TO_TICKS(300));  // the ROM brings its SDIO slave up
 }
 
 bool host_up(Ctx& c, const C6Pins& p) {
@@ -135,6 +174,7 @@ bool host_up(Ctx& c, const C6Pins& p) {
   slot.d4 = slot.d5 = slot.d6 = slot.d7 = GPIO_NUM_NC;
   slot.width = 4;
   slot.flags = SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+  sdmmc_host_deinit();  // whoever had it (the link, ESP-Hosted) let go of the slot, not the host
   if (sdmmc_host_init() != ESP_OK || sdmmc_host_init_slot(SDMMC_HOST_SLOT_1, &slot) != ESP_OK) return false;
   for (int i = 0; i < 5; i++) {
     memset(&c.card, 0, sizeof c.card);
@@ -296,7 +336,16 @@ struct Image {
   const uint8_t* z;
 };
 
+int flash_md5(Ctx& c, uint32_t offset, uint32_t size, uint8_t md5[16]) {
+  const uint32_t md5args[4] = {offset, size, 0, 0};
+  const int rc = stub_cmd(c, kSpiFlashMd5, md5args, sizeof md5args, nullptr, 0, md5, 16, 5000 + (int)(size >> 10) * 4);
+  return rc < 16 ? (rc < 0 ? rc : -18) : 0;
+}
+
+// 1 = the region already holds the image (not written), 0 = written and verified, < 0 failed.
 int write_image(Ctx& c, const Image& im) {
+  uint8_t md5[16];
+  if (flash_md5(c, im.offset, im.size, md5) == 0 && memcmp(md5, im.md5, 16) == 0) return 1;
   const uint32_t blocks = (im.zsize + c.block - 1) / c.block;
   const uint32_t begin[4] = {im.size, blocks, c.block, im.offset};
   // Erase happens in begin: allow ~3 s per MB.
@@ -312,10 +361,8 @@ int write_image(Ctx& c, const Image& im) {
       return rc;
     }
   }
-  const uint32_t md5args[4] = {im.offset, im.size, 0, 0};
-  uint8_t md5[16];
-  rc = stub_cmd(c, kSpiFlashMd5, md5args, sizeof md5args, nullptr, 0, md5, sizeof md5, 5000 + (int)(im.size >> 10) * 4);
-  if (rc < 16) return rc < 0 ? rc : -18;
+  rc = flash_md5(c, im.offset, im.size, md5);
+  if (rc) return rc;
   if (memcmp(md5, im.md5, 16) != 0) {
     LOG(c, "c6flash: MD5 mismatch at 0x%x\n", (unsigned)im.offset);
     return -19;
@@ -332,9 +379,32 @@ const uint8_t* c6_bundle_app_sha(const C6Bundle& b) {
   return b.data + 8;
 }
 
-void c6_reset_normal(const C6Pins& pins) { set_pins(pins, false); }
+bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** z, uint32_t* zsize) {
+  if (!c6_bundle_app_sha(b)) return false;
+  const uint32_t count = le32(b.data + 4);
+  if (40 + (uint64_t)count * 28 > b.len) return false;
+  const uint8_t* entry = b.data + 40;
+  const uint8_t* at = entry + count * 28;
+  for (uint32_t i = 0; i < count; i++, entry += 28) {
+    const uint32_t zs = le32(entry + 8);
+    if (at + zs > b.data + b.len) return false;
+    if (le32(entry) == offset) {
+      *size = le32(entry + 4);
+      *z = at;
+      *zsize = zs;
+      return true;
+    }
+    at += zs;
+  }
+  return false;
+}
 
-int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*, ...)) {
+void c6_reset_normal(const C6Pins& pins) {
+  strap(pins, false);
+  pulse_en(pins);
+}
+
+int c6_flash(const C6Pins& pins, const C6Bundle& bundle, C6Enter enter, int (*log)(const char*, ...)) {
   Ctx c = {};
   c.log = log;
   if (!c6_bundle_app_sha(bundle)) {
@@ -346,24 +416,26 @@ int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*,
   if (!c.dma) return -2;
   int rc = 0;
   const int64_t t0 = esp_timer_get_time();
-  set_pins(pins, true);
+  static const char* const kHow[] = {"strap + reset", "strap, no reset", "commanded"};
+  LOG(c, "c6flash: C6 to its ROM downloader (%s)\n", kHow[enter]);
+  enter_download(pins, enter);
   if (!host_up(c, pins)) {
     LOG(c, "c6flash: no SDIO answer from the C6 ROM\n");
-    rc = -3;
+    rc = C6_FLASH_NO_CARD;
   } else if (!link_up(c)) {
     LOG(c, "c6flash: SDIO link setup failed\n");
-    rc = -4;
+    rc = C6_FLASH_NO_LINK;
   } else if (!sip_write_memory(c, c6_stub_text_start, c6_stub_text, c6_stub_text_len) ||
              (c6_stub_data_len && !sip_write_memory(c, c6_stub_data_start, c6_stub_data, c6_stub_data_len)) ||
              !sip_bootup(c, c6_stub_entry)) {
     LOG(c, "c6flash: stub upload failed\n");
-    rc = -5;
+    rc = C6_FLASH_NO_SIP;
   } else {
     uint8_t ohai[8];
     const int n = stub_read(c, ohai, sizeof ohai, 1000);
     if (n != 4 || memcmp(ohai, "OHAI", 4) != 0) {
-      LOG(c, "c6flash: the stub didn't start (%d)\n", n);
-      rc = -6;
+      LOG(c, "c6flash: the stub didn't start (%d): not the ROM downloader\n", n);
+      rc = C6_FLASH_NO_STUB;
     } else {
       // Size the data blocks to the stub's receive buffers (512 B each), less the command
       // header and arguments, in whole KB.
@@ -382,14 +454,15 @@ int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*,
         const int64_t t = esp_timer_get_time();
         rc = write_image(c, im);
         LOG(c, "c6flash: 0x%06x %u B (%u compressed): %s, %u ms\n", (unsigned)im.offset, (unsigned)im.size,
-            (unsigned)im.zsize, rc == 0 ? "written, MD5 ok" : "FAILED", (unsigned)((esp_timer_get_time() - t) / 1000));
-        if (rc) rc = -100 + rc;
+            (unsigned)im.zsize, rc == 1 ? "already there (MD5), not written" : rc == 0 ? "written, MD5 ok" : "FAILED",
+            (unsigned)((esp_timer_get_time() - t) / 1000));
+        rc = rc == 1 ? 0 : rc ? -100 + rc : 0;
       }
     }
   }
   sdmmc_host_deinit();
   heap_caps_free(c.dma);
-  set_pins(pins, false);  // boot whatever is in flash now
+  c6_reset_normal(pins);  // boot whatever is in flash now (a chip reset: clears force-download)
   LOG(c, "c6flash: %s in %u ms\n", rc == 0 ? "done" : "failed", (unsigned)((esp_timer_get_time() - t0) / 1000));
   return rc;
 }

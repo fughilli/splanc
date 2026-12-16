@@ -4,7 +4,11 @@ The C6 ROM's SDIO downloader only loads RAM and jumps, so the P4 uploads Espress
 flasher stub (@esp_flasher_stub_esp32c6, pinned) and drives it with esptool commands.
 The C6 images travel inside the P4 image as a bundle (c6_bundle.py).
 
-    bazel run -c opt //firmware/p4/c6flash:flash_esp32p4_c6flash -- --port /dev/cu.usbmodem…
+No IO9 bodge is needed (docs/design/c6-sdio-dfu.md): our C6 images enter the ROM
+downloader on LK_OP_DFU or the SDIO D2 strap, and a factory (ESP-Hosted) C6 is migrated once
+through ESP-Hosted's own OTA.
+
+    bazel run -c opt //firmware/p4/c6flash:flash_esp32p4_c6migrate -- --port /dev/cu.usbmodem…
 """
 
 load("@embedded//rules:firmware.bzl", "firmware_binary")
@@ -12,7 +16,7 @@ load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@embedded//rules:resources.bzl", "c_resource_library")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -43,6 +47,7 @@ cc_library(
     name = "c6_flasher",
     srcs = [
         "c6_flasher.cpp",
+        "c6_migrate.cpp",
         ":c6_stub_c",
     ],
     hdrs = ["c6_flasher.h"],
@@ -50,43 +55,70 @@ cc_library(
     deps = ["@embedded//libs/board:arduino_core"],
 )
 
-# A C6 image set as the P4 carries it. `app` is a C6 firmware_binary (its own transition
-# builds it for the C6 whatever the P4 build's platform is).
-def_c6_images = [
-    "@embedded//libs/board:esp32c6_bootloader_bin",
-    "@embedded//libs/vendor:partitions_huge_app",
-    "@embedded//libs/vendor:boot_app0",
-]
+# -- the C6's flash layout on the P4 boards (docs/design/c6-sdio-dfu.md §4) -------------
 
 genrule(
-    name = "c6_bundle_netstack",
-    srcs = def_c6_images + ["//firmware/player_app:esp32c6_netstack"],
-    outs = ["c6_bundle_netstack/c6_bundle.bin"],
-    cmd = ("$(execpath :c6_bundle) $@ " +
-           "0x0=$(execpath @embedded//libs/board:esp32c6_bootloader_bin) " +
-           "0x8000=$(execpath @embedded//libs/vendor:partitions_huge_app) " +
-           "0xe000=$(execpath @embedded//libs/vendor:boot_app0) " +
-           "0x10000=$$(ls $(locations //firmware/player_app:esp32c6_netstack) | grep '\\.bin$$')"),
-    tools = [":c6_bundle"],
+    name = "partitions_c6_frontend",
+    srcs = ["partitions_c6_frontend.csv"],
+    outs = ["partitions_c6_frontend.bin"],
+    cmd = "$(execpath //firmware/loader:gen_partitions) --csv $< --bin $@",
+    tools = ["//firmware/loader:gen_partitions"],
 )
 
-# -> c6_bundle_bin[] / c6_bundle_bin_len.
-c_resource_library(
-    name = "c6_bundle_netstack_res",
-    srcs = [":c6_bundle_netstack"],
+py_test(
+    name = "layout_test",
+    srcs = ["layout_test.py"],
+    data = [
+        "partitions_c6_frontend.csv",
+        ":c6_bundle_frontend",
+        ":partitions_c6_frontend",
+        "//firmware/c6dfu:esp32c6_rescue",
+        "//firmware/player_app:esp32c6_frontend",
+        "@embedded//libs/vendor:partitions_huge_app",
+    ],
+    env = {
+        "APP_BINS": "$(rootpaths //firmware/player_app:esp32c6_frontend)",
+        "BUNDLE": "$(rootpath :c6_bundle_frontend)",
+        "CSV": "$(rootpath partitions_c6_frontend.csv)",
+        "HUGE_APP_BIN": "$(rootpath @embedded//libs/vendor:partitions_huge_app)",
+        "PT_BIN": "$(rootpath :partitions_c6_frontend)",
+        "RESCUE_BINS": "$(rootpaths //firmware/c6dfu:esp32c6_rescue)",
+    },
+    # Builds the C6 images (like //firmware/loader:layout_test).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        ":c6_bundle_lib",
+        "//firmware/loader:gen_partitions_lib",
+    ],
+)
+
+py_library(
+    name = "c6_bundle_lib",
+    srcs = ["c6_bundle.py"],
+    imports = ["."],
 )
 
 # The C6 front end (Wi-Fi, BLE, TLS for the P4 player): what //firmware/player_app:
-# esp32p4_player_c6 carries and keeps on the board's C6.
+# esp32p4_player_c6 carries and keeps on the board's C6. Written in this order (§2): the
+# rescue app (app/test) and the front end (ota_0) first, then otadata (boot_app0 selects
+# ota_0), the partition table, and the bootloader last. c6flash skips any image already in
+# place (by MD5), so after the first flash only the front end is ever rewritten.
 genrule(
     name = "c6_bundle_frontend",
-    srcs = def_c6_images + ["//firmware/player_app:esp32c6_frontend"],
+    srcs = [
+        ":partitions_c6_frontend",
+        "//firmware/c6dfu:esp32c6_rescue",
+        "//firmware/player_app:esp32c6_frontend",
+        "@embedded//libs/board:esp32c6_bootloader_bin",
+        "@embedded//libs/vendor:boot_app0",
+    ],
     outs = ["c6_bundle_frontend/c6_bundle.bin"],
-    cmd = ("$(execpath :c6_bundle) $@ " +
-           "0x0=$(execpath @embedded//libs/board:esp32c6_bootloader_bin) " +
-           "0x8000=$(execpath @embedded//libs/vendor:partitions_huge_app) " +
+    cmd = ("$(execpath :c6_bundle) --app 0x70000 $@ " +
+           "0x10000=$$(ls $(locations //firmware/c6dfu:esp32c6_rescue) | grep '\\.bin$$') " +
+           "0x70000=$$(ls $(locations //firmware/player_app:esp32c6_frontend) | grep '\\.bin$$') " +
            "0xe000=$(execpath @embedded//libs/vendor:boot_app0) " +
-           "0x10000=$$(ls $(locations //firmware/player_app:esp32c6_frontend) | grep '\\.bin$$')"),
+           "0x8000=$(execpath :partitions_c6_frontend) " +
+           "0x0=$(execpath @embedded//libs/board:esp32c6_bootloader_bin)"),
     tools = [":c6_bundle"],
 )
 
@@ -95,21 +127,55 @@ c_resource_library(
     srcs = [":c6_bundle_frontend"],
 )
 
-# Bring-up: flash the plain C6 netstack player onto the board's C6 at boot, then idle.
+# Bench bundles for c6migrate's recovery drills (docs/design/c6-sdio-dfu.md §8): a front
+# end that hangs ("C6 STUCK": the strap must get it back) and a torn front-end write
+# ("C6 TEAR": its first 4 KB erased, so the bootloader falls back to the rescue app).
+genrule(
+    name = "c6_bundle_stuck",
+    srcs = ["//firmware/c6dfu:esp32c6_stuck_test"],
+    outs = ["c6_bundle_stuck/c6_stuck.bin"],
+    cmd = ("$(execpath :c6_bundle) --app none $@ " +
+           "0x70000=$$(ls $(locations //firmware/c6dfu:esp32c6_stuck_test) | grep '\\.bin$$')"),
+    tools = [":c6_bundle"],
+)
+
+genrule(
+    name = "c6_bundle_tear",
+    outs = ["c6_bundle_tear/c6_tear.bin"],
+    cmd = ("head -c 4096 /dev/zero | tr '\\000' '\\377' > $(@D)/ff.bin && " +
+           "$(execpath :c6_bundle) --app none $@ 0x70000=$(@D)/ff.bin"),
+    tools = [":c6_bundle"],
+)
+
+c_resource_library(
+    name = "c6_bundle_stuck_res",
+    srcs = [":c6_bundle_stuck"],
+)
+
+c_resource_library(
+    name = "c6_bundle_tear_res",
+    srcs = [":c6_bundle_tear"],
+)
+
+# Bring-up: bring the board's C6 onto the front end the way the P4 player does at boot
+# (LK_OP_DFU, the SDIO D2 strap, else the one-time ESP-Hosted migration), report, then idle.
+# Its USB console takes "C6 DFU" (strap + reflash) and "C6 MIGRATE" to run a step again.
 cc_binary(
-    name = "c6flash",
-    srcs = ["c6flash_main.cpp"],
+    name = "c6migrate",
+    srcs = ["c6migrate_main.cpp"],
     target_compatible_with = _P4_ONLY,
     deps = [
-        ":c6_bundle_netstack_res",
+        ":c6_bundle_frontend_res",
+        ":c6_bundle_stuck_res",
+        ":c6_bundle_tear_res",
         ":c6_flasher",
         "@embedded//libs/board:arduino_core",
     ],
 )
 
 firmware_binary(
-    name = "esp32p4_c6flash",
-    binary = ":c6flash",
+    name = "esp32p4_c6migrate",
+    binary = ":c6migrate",
     board = "esp32p4",
     flash_size = "16MB",
     opt_mode = "opt",
@@ -117,8 +183,8 @@ firmware_binary(
 )
 
 esptool_flash(
-    name = "flash_esp32p4_c6flash",
-    app = ":esp32p4_c6flash",
+    name = "flash_esp32p4_c6migrate",
+    app = ":esp32p4_c6migrate",
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",

@@ -94,6 +94,10 @@ enum {
   // (the mesh runs on the front end: MESH LEAVE is the physical-access recovery) and
   // "WIFI …". Payload: op, then the line's bytes (no newline).
   LK_OP_CONSOLE = 9,  // 6-8 are taken by #645 (TIME, TIMEBASE, STAGED)
+  // P4 -> front end: go to the C6 ROM downloader now (docs/design/c6-sdio-dfu.md): the
+  // front end sets the force-download bit and resets, and the P4's c6flash writes the
+  // images over SDIO. No payload. Only sent to a front end whose HELLO has LK_FE_DFU.
+  LK_OP_DFU = 10,
 };
 enum { LK_TIME_PING_LEN = 9, LK_TIME_PONG_LEN = 17, LK_STAGED_LEN = 6 };
 
@@ -105,6 +109,7 @@ enum {
 };
 enum {
   LK_FE_MESH = 1 << 0,  // the front end runs the mesh layer (mesh_ffi): the P4's Welcome says "mesh"
+  LK_FE_DFU = 1 << 1,   // it obeys LK_OP_DFU, and checks the SDIO D2 strap at boot (c6-sdio-dfu.md)
 };
 
 // The P4's HEARTBEAT body (P4 -> front end; empty from older P4 images): the player status a

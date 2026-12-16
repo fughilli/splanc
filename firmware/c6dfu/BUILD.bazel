@@ -1,0 +1,91 @@
+"""Reflash the P4 board's ESP32-C6 without the IO9 bodge (docs/design/c6-sdio-dfu.md).
+
+- c6dfu: put the C6 into its ROM downloader from software (LP_AON force-download bit),
+  and read the SDIO D2 "virtual strap" the P4 holds across a reset.
+- c6dfu_boot_hook: the front end's earliest-init strap check (alwayslink).
+- esp32c6_rescue: the tiny app in the C6's app/test slot (and the ESP-Hosted migration's
+  first step) that hands the C6 to the ROM downloader.
+"""
+
+load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+_C6_ONLY = select({
+    "@embedded//platforms:is_esp32c6": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+cc_library(
+    name = "c6dfu_strap",
+    hdrs = ["c6dfu_strap.h"],
+)
+
+cc_test(
+    name = "c6dfu_strap_test",
+    srcs = ["c6dfu_strap_test.cc"],
+    deps = [
+        ":c6dfu_strap",
+        "@rules_requirements//cc:case",
+    ],
+)
+
+cc_library(
+    name = "c6dfu",
+    srcs = ["c6dfu.cpp"],
+    hdrs = ["c6dfu.h"],
+    target_compatible_with = _C6_ONLY,
+    deps = [
+        ":c6dfu_strap",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+# Nothing calls it: the IDF linker script collects its ESP_SYSTEM_INIT_FN entry.
+cc_library(
+    name = "c6dfu_boot_hook",
+    srcs = ["c6dfu_boot_hook.cpp"],
+    target_compatible_with = _C6_ONLY,
+    deps = [":c6dfu"],
+    alwayslink = True,
+)
+
+cc_binary(
+    name = "rescue",
+    srcs = ["rescue_main.cpp"],
+    target_compatible_with = _C6_ONLY,
+    deps = [
+        ":c6dfu",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+firmware_binary(
+    name = "esp32c6_rescue",
+    binary = ":rescue",
+    board = "esp32c6",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+# Bench only: a valid app that hangs (no SDIO, no link) but keeps the boot-time strap check.
+cc_binary(
+    name = "stuck_test",
+    srcs = ["stuck_test_main.cpp"],
+    target_compatible_with = _C6_ONLY,
+    deps = [
+        ":c6dfu_boot_hook",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+firmware_binary(
+    name = "esp32c6_stuck_test",
+    binary = ":stuck_test",
+    board = "esp32c6",
+    opt_mode = "opt",
+    tags = ["manual"],
+)

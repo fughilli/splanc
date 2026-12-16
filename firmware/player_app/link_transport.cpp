@@ -158,6 +158,7 @@ essl_handle_t g_essl = nullptr;
 size_t g_stream_len = 0;
 uint8_t g_c6_sha[32];
 bool g_c6_sha_valid = false;
+uint8_t g_c6_features = 0;  // LK_FE_* from its HELLO (LK_FE_DFU: it obeys LK_OP_DFU)
 int64_t g_polled_us = 0;
 
 void sdio_close() {
@@ -572,6 +573,7 @@ void on_frame(const lk_header &h, const uint8_t *p) {
         if (h.len >= LK_HELLO_FEATURES_AT) {
           memcpy(g_c6_sha, p + LK_HELLO_SHA_AT, 32);
           g_c6_sha_valid = true;
+          g_c6_features = h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0;
           // Its features (older front ends send none): the Welcome names them.
           lm_link_frontend_features(h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0);
         }
@@ -648,6 +650,38 @@ bool netstack_osc_send(const uint8_t *data, size_t len) {
   return true;
 }
 
+// Get the C6 onto the front end this P4 carries, without the IO9 bodge
+// (docs/design/c6-sdio-dfu.md §1.2, §5):
+// 1. a front end that obeys LK_OP_DFU (LK_FE_DFU in its HELLO) is told to go to its ROM
+//    downloader;
+// 2. otherwise, or if that didn't take: the SDIO D2 strap across an EN pulse (our front end's
+//    boot check and the rescue app answer it; so does the ROM of a board with the old IO9
+//    wire);
+// 3. no ROM downloader answering at all: a factory C6 (ESP-Hosted). Migrate it once.
+// The link must be up (step 1) or closed; it is closed on return.
+static int c6_bring_to_bundle(const C6Bundle &bundle) {
+  static bool migrate_tried = false;
+  int rc = -1;
+  if (g_essl && g_c6_sha_valid && (g_c6_features & LK_FE_DFU)) {
+    send_link(LK_OP_DFU, nullptr, 0);
+    vTaskDelay(pdMS_TO_TICKS(50));  // the front end logs it and resets
+    sdio_close();
+    rc = c6_flash(kWaveshareP4Wifi6, bundle, C6_ENTER_COMMANDED, printf);
+    if (rc == 0) return 0;
+  }
+  sdio_close();
+  rc = c6_flash(kWaveshareP4Wifi6, bundle, C6_ENTER_STRAP, printf);
+  if (c6_flash_no_downloader(rc) && !migrate_tried) {
+    // Once per boot: the migration resets the C6 a few times, and a C6 it can't migrate
+    // stays on its factory firmware (the rescue app hands it back).
+    migrate_tried = true;
+    printf("[link] no C6 ROM downloader on the strap: trying the one-time ESP-Hosted migration\n");
+    rc = c6_migrate_hosted(kWaveshareP4Wifi6, bundle, printf);
+    if (rc == C6_MIGRATE_NOT_HOSTED) printf("[link] not an ESP-Hosted C6 either: needs the IO9 wire (see c6-sdio-dfu.md)\n");
+  }
+  return rc;
+}
+
 void netstack_prepare_restart(void) {}
 
 void netstack_setup(void) {
@@ -685,7 +719,6 @@ void netstack_setup(void) {
       send_hello();
       return;
     }
-    sdio_close();
     if (attempt == 1) break;
     if (g_c6_sha_valid) {
       printf("[link] C6 runs image %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x: flashing the C6\n",
@@ -693,25 +726,34 @@ void netstack_setup(void) {
     } else {
       printf("[link] no front end answering on SDIO: flashing the C6\n");
     }
-    c6_flash(kWaveshareP4Wifi6, bundle, printf);
+    c6_bring_to_bundle(bundle);
   }
-  printf("[link] the C6 front end isn't answering yet: retrying every 5 s\n");
+  printf("[link] the C6 front end isn't answering yet: retrying with backoff\n");
 }
 
 // The front end can come up late (its first boot generates its TLS key), or come back
-// after the link was lost: keep looking. Every third miss resets the C6 first, so a front
-// end whose SDIO slave is wedged (or that hangs) is brought back too.
+// after the link was lost: keep looking. Misses back off (5 s, 10 s, 20 s ... 5 min); every
+// third one resets the C6 first, so a front end whose SDIO slave is wedged comes back, and
+// every sixth one reflashes it (the strap path: a front end that hangs in boot is caught by
+// its own strap check), never more often than the backoff allows. Never an endless 5 s EN
+// pulse train.
 static void sdio_retry() {
   static int64_t next = 0;
   static int misses = 0;
+  static int64_t backoff_us = 5 * 1000 * 1000;
   const int64_t now = esp_timer_get_time();
   if (now < next) return;
-  next = now + 5 * 1000 * 1000;
+  next = now + backoff_us;
   g_c6_sha_valid = false;
-  if (++misses % 3 == 0) {
+  ++misses;
+  if (misses % 6 == 0) {
+    printf("[link] front end still not answering: reflashing the C6\n");
+    c6_bring_to_bundle({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
+  } else if (misses % 3 == 0) {
     printf("[link] front end still not answering: resetting the C6\n");
     c6_reset_normal(kWaveshareP4Wifi6);
   }
+  if (misses % 3 == 0 && backoff_us < 300LL * 1000 * 1000) backoff_us *= 2;
   if (!sdio_open(500)) return;
   const int64_t end = esp_timer_get_time() + 1000 * 1000;
   while (!g_c6_sha_valid && esp_timer_get_time() < end) {
@@ -721,6 +763,7 @@ static void sdio_retry() {
   if (g_c6_sha_valid) {
     g_up = true;
     misses = 0;
+    backoff_us = 5 * 1000 * 1000;
     printf("[link] C6 front end up over SDIO (image %02x%02x%02x%02x)\n", g_c6_sha[0], g_c6_sha[1], g_c6_sha[2],
            g_c6_sha[3]);
     send_hello();

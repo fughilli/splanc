@@ -1,0 +1,14 @@
+# The P4 board's ESP32-C6 (docs/design/c6-sdio-dfu.md §4): huge_app with a rescue slot cut
+# from the front of the app slot. nvs, otadata, spiffs and coredump keep huge_app's offsets
+# (a C6 already on huge_app keeps its Wi-Fi credentials, name and TLS identity).
+#
+# rescue is app/TEST, not factory: the stock IDF bootloader boots it only when the front end
+# in ota_0 fails validation (a torn write), and the front end's OTA code (ota_app.cpp) never
+# mistakes it for a loader. The bundle's otadata (boot_app0) selects ota_0.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   0x5000
+otadata,  data, ota,      0xe000,   0x2000
+rescue,   app,  test,     0x10000,  0x60000
+app0,     app,  ota_0,    0x70000,  0x2A0000
+spiffs,   data, spiffs,   0x310000, 0xE0000
+coredump, data, coredump, 0x3F0000, 0x10000

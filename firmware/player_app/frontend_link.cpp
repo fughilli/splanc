@@ -253,6 +253,8 @@ void on_frame(const lk_header &h, const uint8_t *p) {
       }
       // A line typed on the P4's console (MESH …, WIFI …): run as if typed on this one.
       if (h.len >= 2 && p[0] == LK_OP_CONSOLE) netstack_console_inject(reinterpret_cast<const char *>(p + 1), h.len - 1);
+      // The P4 reflashes this C6: hand it to the ROM downloader (only with LK_FE_DFU set).
+      if (h.len >= 1 && p[0] == LK_OP_DFU && (g_features & LK_FE_DFU)) frontend_dfu_requested();
       return;
     case LK_OSC:
       netstack_osc_send(p, h.len);  // the P4's own OSC out (e.g. the tracker's poses)
