@@ -1959,6 +1959,57 @@ pub unsafe extern "C" fn lm_set_reserved_gpios(pins: *const i32, n: usize) {
     player().set_reserved_gpios(pins);
 }
 
+/// GPIOs the board itself wires to something (the Seeed XIAO ESP32-C6's RF switch:
+/// GPIO3 power, GPIO14 antenna select; docs/design/xiao-esp32c6.md). Never an LED
+/// pin (set_hardware_config refuses them), never a driver VM pin (gpio_read /
+/// gpio_mode refuse them; driver_state reports `gpio_reserved`), never a sensor
+/// bus pin. A copy lives here, outside the player, so the driver host and the C++
+/// sensor bus can ask without the player lock (set once at boot, before either runs).
+static BOARD_RESERVED: [core::sync::atomic::AtomicI8; ledmapper_player::MAX_BOARD_RESERVED_GPIOS] =
+    [const { core::sync::atomic::AtomicI8::new(-1) }; ledmapper_player::MAX_BOARD_RESERVED_GPIOS];
+
+/// Whether the board reserves `pin` (see [`lm_set_board_reserved_gpios`]).
+pub fn board_gpio_reserved(pin: i32) -> bool {
+    pin >= 0 && BOARD_RESERVED.iter().any(|p| p.load(core::sync::atomic::Ordering::Relaxed) as i32 == pin)
+}
+
+/// Install the GPIOs the board reserves for itself. Call once at boot, after
+/// [`lm_player_init`] and before the driver host or the sensor bus starts. Replaces
+/// the previous set; `n == 0` clears it.
+///
+/// # Safety
+/// `pins` points to `n` readable `i32`s (or is null).
+#[no_mangle]
+pub unsafe extern "C" fn lm_set_board_reserved_gpios(pins: *const i32, n: usize) {
+    let pins: &[i32] = if pins.is_null() || n == 0 { &[] } else { core::slice::from_raw_parts(pins, n) };
+    let mut it = pins.iter().filter(|p| (0..=127).contains(*p));
+    for slot in BOARD_RESERVED.iter() {
+        slot.store(it.next().map_or(-1, |p| *p as i8), core::sync::atomic::Ordering::Relaxed);
+    }
+    player().set_board_reserved_gpios(pins);
+}
+
+/// C++ side of [`board_gpio_reserved`] (sensor_bus.cpp's pin checks).
+#[no_mangle]
+pub extern "C" fn lm_board_gpio_reserved(pin: i32) -> bool {
+    board_gpio_reserved(pin)
+}
+
+/// Seed the board's RF antenna switch state at boot: 0 = the board has none, 1 =
+/// on-board antenna, 2 = external. Reported in hardware_config_state.rf_antenna;
+/// set_hardware_config.rf_antenna changes it (bumping [`lm_hw_config_gen`]), and the
+/// firmware applies + persists [`lm_rf_antenna`].
+#[no_mangle]
+pub unsafe extern "C" fn lm_set_rf_antenna(v: u8) {
+    player().set_rf_antenna(v);
+}
+
+/// The antenna the board's RF switch should use now (0 = no switch).
+#[no_mangle]
+pub unsafe extern "C" fn lm_rf_antenna() -> u8 {
+    player().rf_antenna()
+}
+
 /// Install this board's static capability descriptor: `data` is a serialized
 /// `BoardCapabilities` (the board textproto compiled to a binaryproto at build
 /// time and embedded in the image). Kept encoded and echoed in
