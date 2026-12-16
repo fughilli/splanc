@@ -1,0 +1,63 @@
+import{Fa as e,Ft as t,La as n,Pt as r,Ta as i,Va as a,br as o,mn as s,ut as c,wa as l,za as u}from"./app-startup-D0WdnC59.js";import{_ as ee,d,f,g as p,h as m,i as h,m as g,p as _,r as te,u as v,v as y}from"./hsvPicker-g-gDBipj.js";import{n as ne,t as re}from"./brightnessSetpoint-Csr1oZ6v.js";import{t as ie}from"./uniform-panel-DhXjdtJf.js";var b=!1;function ae(){if(b||typeof document>`u`)return;b=!0;let e=document.createElement(`style`);e.textContent=x,document.head.appendChild(e)}var x=`
+.screen--cc .cc-group { margin-bottom: var(--sp-4); }
+.cc-group + .cc-group { margin-top: var(--sp-4); }
+.cc-legend {
+  font-size: var(--f-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  margin: 0 0 var(--sp-2);
+}
+.cc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-2) 0;
+}
+.cc-row.cc-full { display: block; }
+.cc-row-name { font-weight: 600; }
+.cc-row-hint { color: var(--text-dim); font-size: var(--f-caption); }
+.cc-row-ctl { flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-2); }
+.cc-hint { color: var(--text-dim); font-size: var(--f-caption); margin: var(--sp-1) 0 var(--sp-2); }
+
+.cc-select {
+  background: var(--surface-2, rgba(255,255,255,0.06));
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2, 8px);
+  padding: var(--sp-1) var(--sp-2);
+  font: inherit;
+}
+
+.cc-plot {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2, 8px);
+  touch-action: none; /* let the pointer drag the curve, not scroll */
+  cursor: crosshair;
+}
+
+.cc-push { display: flex; flex-direction: column; gap: var(--sp-2); }
+
+/* Save (floppy) button: flips green on a successful commit, until the next edit. */
+.cc-save.cc-save--ok {
+  background: #1f7a3d;
+  border-color: #2e9d52;
+  color: #fff;
+}
+
+.cc-sim-row { margin: var(--sp-1) 0; }
+.cc-sim-cap { color: var(--text-dim); font-size: var(--f-caption); margin-bottom: 2px; }
+.cc-sim-bar {
+  display: block;
+  width: 100%;
+  height: 26px;
+  border-radius: var(--r-1, 4px);
+  border: 1px solid var(--border);
+  image-rendering: pixelated;
+}
+`,S=[`R`,`G`,`B`],C=[`#ff5d5d`,`#57d16a`,`#5d8bff`],w=200;function T(i){ae();let p=o.activeId(),_=te(p),y=g(_),b=re(p),x=!0,C=!1,T=!1,E=null,D=document.createElement(`div`);D.className=`screen screen--cc`;let O=document.createElement(`h1`);O.className=`screen-headline`,O.textContent=`Color correction`;let j=document.createElement(`p`);j.className=`screen-sub`;let M=p?o.get(p):null;j.textContent=M?`Gamma & white balance for ${M.label}. Saved on this device.`:`Gamma & white balance for the LED strip. Connect a device to push live.`,D.append(O,j);let P=document.createElement(`canvas`);P.className=`cc-plot`;let F=new N,z=document.createElement(`div`),B=!1,V=new ie(z,(e,t)=>{let n=s.client;n?.isConnected&&n.live.setUniform(e,t)});async function H(e){let n=s.client;if(!n?.isConnected){a(`Connect a device first`,{error:!0});return}e.disabled=!0;try{let e=await c(t);if(!e.ok){a(`Color test failed to compile`,{error:!0});return}await n.submitEffect(r,e.bytecode,!0),V.setManifest(e.uniforms),B=!0;let i=V.values();i.length&&n.setUniforms(i),Q(),a(`Color test loaded — tune the gradient below`)}catch{a(`Couldn't load the color test`,{error:!0})}finally{e.disabled=!1}}let U=0;function W(e){let t=s.client;t?.isConnected&&t.setColorCorrection({gamma:_.gamma,luminance:_.luminance,commit:e}).catch(()=>void 0)}function G(){x&&(window.clearTimeout(U),U=window.setTimeout(()=>W(!1),w))}function K(){C=!0,T=!1,E?.classList.remove(`cc-save--ok`)}function q(){C=!1,T=!0,y=g(_),E?.classList.add(`cc-save--ok`)}async function J(){let e=s.client;if(!e?.isConnected)return a(`No device connected`,{error:!0}),!1;try{await e.setColorCorrection({gamma:_.gamma,luminance:_.luminance,commit:!0})}catch{return a(`Save failed`,{error:!0}),!1}return q(),a(`Saved to device`),!0}function oe(){_=g(y),h(p,_);let e=s.client;e?.isConnected&&e.setColorCorrection({gamma:_.gamma,luminance:_.luminance,commit:!1}).catch(()=>void 0),C=!1,T=!1,k(P,_),F.draw(_),Q()}async function se(){if(!C||!(s.client?.isConnected??!1))return!0;let e=await u({title:`Unsaved changes`,message:`Save your color-correction changes to the device before leaving?`,choices:[{id:`save`,label:`Save`,variant:`primary`},{id:`discard`,label:`Discard`,variant:`danger`}]});return e===null?!1:e===`save`?await J():(oe(),!0)}let Y=0;function ce(){window.clearTimeout(Y),Y=window.setTimeout(()=>{let e=s.client;e?.isConnected&&e.setBrightness(b).catch(()=>void 0)},w)}function X(e){k(P,_),F.draw(_),h(p,_),K(),e&&Q(),G()}let Z=document.createElement(`div`);function Q(){Z.replaceChildren(ue(),le(),de(),fe(),$(),pe())}function le(){let t=I(`Brightness`),n=document.createElement(`div`);return n.className=`cc-hint`,n.textContent=`Master output dimmer for the whole strip, applied after the curves below. Runtime only — a device reboot returns to full brightness. The performance test also drops this to 0 while it measures, then restores your level.`,t.append(n),t.append(R(e({label:`Output level`,min:0,max:1,step:.01,value:b,format:e=>`${Math.round(e*100)}%`,onInput:e=>{b=e,ne(p,e),ce()}}).el)),t}function $(){let e=I(`Color test`),t=document.createElement(`div`);t.className=`cc-hint`,t.textContent=`Load a two-tone gradient onto the strip to check color reproduction under the current curves. Set the endpoint colors, the span length (e.g. 10 vs 100 LEDs), and where it starts — to probe voltage droop along the run.`,e.append(t);let n=l({label:B?`Reload color test`:`Load color test`,block:!0,onClick:()=>void H(n)});if(e.append(n,z),!B){let t=document.createElement(`div`);t.className=`cc-hint`,t.textContent=`The gradient controls appear here once loaded.`,e.append(t)}return e}function ue(){let e=I(`Profile`),t=document.createElement(`select`);t.className=`cc-select`;let n=ee(_);for(let e of d){let r=document.createElement(`option`);r.value=e.id,r.textContent=e.label,e.id===n&&(r.selected=!0),t.appendChild(r)}if(n===null){let e=document.createElement(`option`);e.value=`__custom`,e.textContent=`Custom`,e.selected=!0,t.appendChild(e)}return t.addEventListener(`change`,()=>{let e=d.find(e=>e.id===t.value);e&&(_=g(e.profile),X(!0))}),e.append(L(`Preset`,`Start from a built-in curve, then tune below.`,t)),e}function de(){let t=I(`Gamma`);t.append(P);let n=document.createElement(`div`);n.className=`cc-hint`,n.textContent=`Drag a curve to reshape that channel's gamma, or use the sliders. Higher gamma darkens the midtones (fixes washed-out output); 1.0 is linear.`,t.append(n);for(let n=0;n<3;n++)t.append(R(e({label:`${S[n]} gamma`,min:v,max:6,step:.05,value:_.gamma[n],format:e=>e.toFixed(2),onInput:e=>{_.gamma[n]=e,X(!1)}}).el));return t}function fe(){let t=I(`White balance`),n=document.createElement(`div`);n.className=`cc-hint`,n.textContent=`Attenuate each channel toward the dimmest so full white renders neutral. The brightest channel sits at 100%.`,t.append(n);let r=f(_);for(let n=0;n<3;n++)t.append(R(e({label:`${S[n]} level`,min:.1,max:1,step:.01,value:r[n],format:e=>`${Math.round(e*100)}%`,onInput:e=>{_.luminance[n]=1/Math.max(.01,e),X(!1)},onChange:()=>Q()}).el));return t}function pe(){let e=I(`Device`),t=s.client?.isConnected??!1,r=n({on:x,label:`Live update`,onChange:e=>{x=e,x&&W(!1)}});e.append(L(`Live update`,`Push curve edits to the strip as you make them.`,r.el));let i=l({label:t?`Save to device`:`Connect a device to save`,icon:`save`,block:!0,disabled:!t,onClick:()=>void J()});if(i.classList.add(`cc-save`),T&&!C&&i.classList.add(`cc-save--ok`),E=i,e.append(i),!t){let t=document.createElement(`div`);t.className=`cc-hint`,t.textContent=`You can still preview curves offline; they'll be saved and pushed on connect.`,e.append(t)}return e}A(P,()=>_,(e,t,n)=>{let r=f(_)[e];_.gamma[e]=m(t,n,r),X(!1)},()=>Q()),D.append(Z,F.el),Q(),k(P,_),F.draw(_);async function me(){let e=s.client;if(e?.isConnected)try{let t=await e.getColorCorrection();_={gamma:[t.gammaR,t.gammaG,t.gammaB],luminance:[t.lumR,t.lumG,t.lumB]},y=g(_),h(p,_),C=!1,T=!1,k(P,_),F.draw(_),Q()}catch{}}return s.client?.isConnected&&(s.client.setBrightness(b).catch(()=>void 0),me()),{el:D,beforeLeave:se,onUnmount:()=>{window.clearTimeout(U),window.clearTimeout(Y)}}}function E(e,t,n){let r=Math.min(3,Math.max(1,window.devicePixelRatio||1));e.width=Math.round(t*r),e.height=Math.round(n*r),e.style.aspectRatio=`${t} / ${n}`;let i=e.getContext(`2d`);return i?(i.setTransform(r,0,0,r,0,0),i):null}var D=320,O=220;function k(e,t){let n=E(e,D,O);if(!n)return;let r=D-20,i=O-20,a=e=>10+e*r,o=e=>10+(1-e)*i;n.clearRect(0,0,D,O),n.fillStyle=`rgba(255,255,255,0.03)`,n.fillRect(10,10,r,i),n.strokeStyle=`rgba(255,255,255,0.10)`,n.lineWidth=1,n.beginPath();for(let e=1;e<4;e++)n.moveTo(a(e/4),o(0)),n.lineTo(a(e/4),o(1)),n.moveTo(a(0),o(e/4)),n.lineTo(a(1),o(e/4));n.stroke(),n.strokeStyle=`rgba(255,255,255,0.25)`,n.setLineDash([4,4]),n.beginPath(),n.moveTo(a(0),o(0)),n.lineTo(a(1),o(1)),n.stroke(),n.setLineDash([]);for(let e=0;e<3;e++){n.strokeStyle=C[e],n.lineWidth=2,n.beginPath();for(let r=0;r<=64;r++){let i=r/64,s=y(t,e,i);r===0?n.moveTo(a(i),o(s)):n.lineTo(a(i),o(s))}n.stroke();let r=.5,i=y(t,e,r);n.fillStyle=C[e],n.beginPath(),n.arc(a(r),o(i),5,0,Math.PI*2),n.fill(),n.strokeStyle=`rgba(0,0,0,0.5)`,n.lineWidth=1,n.stroke()}}function A(e,t,n,r){let i=D-20,a=O-20,o=-1,s=t=>{let n=e.getBoundingClientRect(),r=(t.clientX-n.left)/n.width*D,o=(t.clientY-n.top)/n.height*O;return{x:Math.min(1,Math.max(0,(r-10)/i)),y:Math.min(1,Math.max(0,1-(o-10)/a))}};e.addEventListener(`pointerdown`,r=>{let{x:i,y:a}=s(r),c=t(),l=0,u=1/0;for(let e=0;e<3;e++){let t=Math.abs(y(c,e,i)-a);t<u&&(u=t,l=e)}o=l,e.setPointerCapture(r.pointerId),n(o,i,a),r.preventDefault()}),e.addEventListener(`pointermove`,e=>{if(o<0)return;let{x:t,y:r}=s(e);n(o,t,r)});let c=t=>{if(!(o<0)){o=-1;try{e.releasePointerCapture(t.pointerId)}catch{}r()}};e.addEventListener(`pointerup`,c),e.addEventListener(`pointercancel`,c)}var j=256,M=26,N=class{el;rampIn=document.createElement(`canvas`);rampFwd=document.createElement(`canvas`);rampRev=document.createElement(`canvas`);hueIn=document.createElement(`canvas`);hueFwd=document.createElement(`canvas`);constructor(){this.el=I(`Palette transfer simulator`);let e=document.createElement(`div`);e.className=`cc-hint`,e.textContent=`How the curves remap colors. Forward is what the strip shows for a given input; reverse is the correction undone (the input needed for a linear result).`,this.el.append(e,P(`Grayscale — input`,this.rampIn),P(`Grayscale — on device (forward)`,this.rampFwd),P(`Grayscale — reverse`,this.rampRev),P(`Hue sweep — input`,this.hueIn),P(`Hue sweep — on device (forward)`,this.hueFwd))}draw(e){let[t,n,r]=_(e),i=p(t),a=p(n),o=p(r),s=(e,t,n)=>[e,t,n];this.paint(this.rampIn,e=>s(e,e,e)),this.paint(this.rampFwd,e=>s(t[e],n[e],r[e])),this.paint(this.rampRev,e=>s(i[e],a[e],o[e])),this.paint(this.hueIn,e=>F(e/255)),this.paint(this.hueFwd,e=>{let[i,a,o]=F(e/255);return s(t[i],n[a],r[o])})}paint(e,t){let n=E(e,j,M);if(!n)return;let r=n.createImageData(j,1);for(let e=0;e<j;e++){let[n,i,a]=t(e);r.data[e*4]=n,r.data[e*4+1]=i,r.data[e*4+2]=a,r.data[e*4+3]=255}let i=document.createElement(`canvas`);i.width=j,i.height=1,i.getContext(`2d`)?.putImageData(r,0,0),n.imageSmoothingEnabled=!1,n.drawImage(i,0,0,j,1,0,0,j,M)}};function P(e,t){t.className=`cc-sim-bar`;let n=document.createElement(`div`);n.className=`cc-sim-row`;let r=document.createElement(`div`);return r.className=`cc-sim-cap`,r.textContent=e,n.append(r,t),n}function F(e){let t=Math.floor(e*6),n=e*6-t,r=1*(1-n*1),i=1*(1-(1-n)*1),a=0,o=0,s=0;switch(t%6){case 0:[a,o,s]=[1,i,0];break;case 1:[a,o,s]=[r,1,0];break;case 2:[a,o,s]=[0,1,i];break;case 3:[a,o,s]=[0,r,1];break;case 4:[a,o,s]=[i,0,1];break;default:[a,o,s]=[1,0,r];break}return[Math.round(a*255),Math.round(o*255),Math.round(s*255)]}function I(e){let t=i();t.classList.add(`cc-group`);let n=document.createElement(`div`);return n.className=`cc-legend`,n.textContent=e,t.appendChild(n),t}function L(e,t,n){let r=document.createElement(`div`);r.className=`cc-row`;let i=document.createElement(`div`);i.className=`cc-row-label`;let a=document.createElement(`div`);a.className=`cc-row-name`,a.textContent=e;let o=document.createElement(`div`);o.className=`cc-row-hint`,o.textContent=t,i.append(a,o);let s=document.createElement(`div`);return s.className=`cc-row-ctl`,s.appendChild(n),r.append(i,s),r}function R(e){let t=document.createElement(`div`);return t.className=`cc-row cc-full`,t.appendChild(e),t}export{T as ColorCorrectionScreen};
