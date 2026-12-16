@@ -129,6 +129,13 @@ let
   # the PHY (`iw phy <phy> set txpower fixed`): on 6.12 `iw dev ap0 set txpower` is
   # a no-op. Empty on purpose: lowering it didn't help rig-4; channel 11 did (see BUILD.bazel).
   apTxpowerMbm = { }.${config.networking.hostName} or null;
+  # Per-rig C6 DUT TX attenuation in dB below full power (firmware "WIFI TXATTEN",
+  # persisted on the DUT as /lfs/wifi_txatten); null = full power. For a rig whose
+  # DUTs sit so close to its AP that they overload the AP's receiver. The value lands
+  # in /run/hitl-dut/txatten-db, mounted into every reservation container, and
+  # hitl-flash re-applies it after each flash (an --erase-fs wipes the DUT's copy).
+  dutTxAttenDb = {
+  }.${config.networking.hostName} or null;
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so
   # a box is addressed identically everywhere (hostname = tailscale name = SSID).
   apSsid = config.networking.hostName;
@@ -899,7 +906,11 @@ in
   ]
   # The flash/USB-serial lock dir exists only on a serialize-flash rig; its mere
   # presence in the container is what arms hitl_client.ssh_serialized's flock.
-  ++ lib.optional serializeFlash "d /run/hitl-flash 0777 root root -";
+  ++ lib.optional serializeFlash "d /run/hitl-flash 0777 root root -"
+  ++ lib.optionals (dutTxAttenDb != null) [
+    "d /run/hitl-dut 0755 root root -"
+    "f+ /run/hitl-dut/txatten-db 0444 root root - ${toString dutTxAttenDb}"
+  ];
 
   # Hardware watchdog. A wedged rig (a Pi 3 locked up by a USB-bus stall under
   # concurrent DUT load — the very thing SBC_SERIALIZE_FLASH prevents — or any
@@ -1006,6 +1017,9 @@ in
           # stays concurrent. Always-on; --mount skips it if the dir is absent, so a rig
           # not yet redeployed simply runs unserialized (best-effort), as before.
           "--mount /run/hitl-ap-lock:/run/hitl/ap-lock"
+          # Per-rig DUT settings hitl-flash applies after a flash (dutTxAttenDb above).
+          # --mount skips it if the dir is absent: a rig with none set has no dir.
+          "--mount /run/hitl-dut:/run/hitl/dut"
         ]
         # Flash/USB-serial serialization lock, mounted ONLY on a serialize-flash rig
         # (SBC_SERIALIZE_FLASH=1, e.g. the Pi 3 whose single USB bus can't run two

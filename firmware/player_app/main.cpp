@@ -5462,6 +5462,27 @@ static void loop_priority_follow_data_plane() {
   }
 }
 
+// The radio's TX attenuation in dB below full power, as decimal text in littlefs, read at
+// boot and set by "WIFI TXATTEN <dB>": a HITL rig whose DUT sits too close to its AP sets it.
+static const char kTxAttenPath[] = "/lfs/wifi_txatten";
+extern "C" uint32_t ns_mac_set_tx_atten(uint32_t atten_db);  // netstack wifi_sta_ffi.rs
+static constexpr uint32_t kTxAttenMaxDb = 25;  // the power byte's floor (0x00)
+static uint8_t g_tx_atten_db = 0;
+static void tx_atten_begin() {
+  if (!fs_ok) return;
+  FILE *f = fs_open(kTxAttenPath, "rb");
+  if (f == nullptr) return;
+  char txt[8] = {0};
+  size_t n = fread(txt, 1, sizeof txt - 1, f);
+  fclose(f);
+  if (n == 0) return;
+  uint32_t db = strtoul(txt, nullptr, 10);
+  g_tx_atten_db = (uint8_t)(db > kTxAttenMaxDb ? kTxAttenMaxDb : db);
+  uint32_t pwr = ns_mac_set_tx_atten(g_tx_atten_db);
+  Serial.printf("[wifi] TXATTEN %u dB from %s (power byte 0x%02x)\n", (unsigned)g_tx_atten_db,
+                kTxAttenPath, (unsigned)pwr);
+}
+
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
 // own link diagnostics first and passes the rest here).
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
@@ -5541,6 +5562,22 @@ void netstack_console_hook(const char *line, size_t len) {
     Serial.printf("%s\n", k < 0 ? "[power] console: POWER ON|OFF|TOGGLE|STATUS [INSTANT]" : pr);
     return;
   }
+  // "WIFI TXATTEN [<dB>]": the TX power cap, persisted (kTxAttenPath), "0" = full power.
+  if (len >= 12 && strncasecmp(line, "WIFI TXATTEN", 12) == 0) {
+    if (len > 13) {
+      uint32_t db = strtoul(line + 13, nullptr, 10);
+      if (db > kTxAttenMaxDb) db = kTxAttenMaxDb;
+      g_tx_atten_db = (uint8_t)db;
+      char txt[8];
+      int k = snprintf(txt, sizeof txt, "%u\n", (unsigned)db);
+      bool ok = fs_ok && (db == 0 ? (remove(kTxAttenPath), true)
+                                  : fs_write_file(kTxAttenPath, reinterpret_cast<uint8_t *>(txt), (size_t)k));
+      if (!ok) Serial.printf("[wifi] TXATTEN: not persisted (littlefs)\n");
+    }
+    uint32_t pwr = ns_mac_set_tx_atten(g_tx_atten_db);
+    Serial.printf("[wifi] TXATTEN %u dB (power byte 0x%02x)\n", (unsigned)g_tx_atten_db, (unsigned)pwr);
+    return;
+  }
   if (len < 5) return;
   char reply[200];
   int32_t n = lm_wifi_console(reinterpret_cast<const uint8_t *>(line) + 5, len - 5,
@@ -5548,7 +5585,7 @@ void netstack_console_hook(const char *line, size_t len) {
   if (n < 0) {
     Serial.printf("[wifi] console: WIFI MODE <auto|fixed|manual|offline> [cap=S] [every=S] "
                   "[decay=H] [sparse=S] [force] | WIFI REJOIN | WIFI STATUS | WIFI SCAN | "
-                  "WIFI DHCP | WIFI GIVEUP | WIFI SCANMISS <n>\n");
+                  "WIFI DHCP | WIFI GIVEUP | WIFI SCANMISS <n> | WIFI TXATTEN [<dB>]\n");
     return;
   }
   Serial.printf("%s\n", reply);
@@ -5847,6 +5884,7 @@ void setup() {
   // offline-mode unit never starts its radio. Plus how long the network had already gone
   // unseen before this boot (the auto policy's decay clock survives power cycles).
   wifi_policy_begin();
+  tx_atten_begin();  // the TX power cap (a HITL rig's close-range DUT), before the radio starts
   // Heapless transport: our own MAC/WPA2/CCMP/DHCP/TCP + the per-device TLS server on :443.
   netstack_setup();
 #endif
