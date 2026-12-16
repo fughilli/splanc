@@ -254,6 +254,9 @@ fn effect(code: &[u8], pc: usize) -> Option<(usize, usize, Kind)> {
         Op::PhaseSync => (2, 0, Helper),
         // Unsupported — fall back to the VM.
         Op::GraphQuery
+        // LED groups (v1): a linked import stays on the VM. Follow-up: a helper
+        // lowering (0, 1, Helper) calling the VM's out-of-line import read.
+        | Op::CallImport
         // Wide slots (format 3): the AOT's slot arrays are the C6's.
         | Op::LoadUniformW
         | Op::LoadStateW

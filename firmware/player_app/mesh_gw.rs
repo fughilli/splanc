@@ -387,6 +387,7 @@ pub(crate) fn send_err(e: SendError) -> u32 {
         SendError::TooBig => err::TOO_BIG,
         SendError::QueueFull | SendError::Counter => err::BUSY,
         SendError::BadOrder => err::BAD_REQUEST,
+        SendError::AdminOnly => err::LOCKED,
     }
 }
 
@@ -531,7 +532,10 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
     let mut w = Pb::new(out);
     w.msg(SMSG_MESH, |i| {
         i.msg(2, |st| {
-            st.u(1, 1);
+            // A device in no mesh runs its mesh only to discover an open one (§7.3a): to the
+            // app it is not on (it offers "Create a mesh" / "Add to ..." as when off).
+            let listening = s.membership.state.is_none();
+            st.u(1, (!listening) as u64);
             st.u(2, s.membership.is_member() as u64);
             st.u(3, s.me().into());
             st.u(4, s.membership.mesh_id().unwrap_or(0).into());
@@ -615,6 +619,7 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
                 st.u(32, c.gen.into());
                 st.u(33, c.origin.into());
             }
+            st.u(34, s.membership.discovering() as u64);
             // The topology (GetMesh.topology): this fixture's own, and the next page.
             if topo.is_some() {
                 write_pose_known(st, 26, 29, &s.topo.pose);
@@ -694,19 +699,31 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                 m.gw.next_op
             };
             // An effect program (mesh M6): any size, shared as a blob and switched on one
-            // frame everywhere; the app's direct reply is what the load answers.
-            if client_arm(s.inner).is_some_and(|(a, _)| a == gateway::arm::SUBMIT_EFFECT) {
-                let r = gate(m, conn).and_then(|_| crate::mesh_blob::share(m, conn, op, &s, now_us, out));
+            // frame everywhere; the app's direct reply is what the load answers. A fixture's
+            // LED-groups module: a blob to the targeted members only, applied on arrival
+            // (mesh_blob.rs share_module).
+            let a = client_arm(s.inner).map(|(a, _)| a);
+            let module = a == Some(gateway::arm::SUBMIT_MODULE);
+            if module || a == Some(gateway::arm::SUBMIT_EFFECT) {
+                let r = gate(m, conn).and_then(|_| {
+                    if module {
+                        crate::mesh_blob::share_module(m, conn, op, &s, now_us, out)
+                    } else {
+                        crate::mesh_blob::share(m, conn, op, &s, now_us, out)
+                    }
+                });
                 return match r {
                     Ok(n) => {
                         m.gw.stats.sends += 1;
-                        m.gw.note_local(op, 0, None);
+                        if !module {
+                            m.gw.note_local(op, 0, None);
+                        }
                         n as i32
                     }
                     // Alone in the session: load it here, as the app asked (see gateway_send).
                     // Not a cue or a timed switch ("mesh_cue"): loading now would show it
                     // early; the refusal tells the caller to use this fixture directly.
-                    Err(err::NO_MEMBERS) if !s.skip_gateway && !s.hold && s.apply_at.is_none() => {
+                    Err(err::NO_MEMBERS) if !module && !s.skip_gateway && !s.hold && s.apply_at.is_none() => {
                         m.gw.stats.sends += 1;
                         m.gw.note_local(op, 0, None);
                         m.stack.scene_changed();
@@ -717,7 +734,7 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                     }
                     Err(e) => {
                         m.gw.stats.send_failed += 1;
-                        m.log(format_args!("[mesh] gw share op={op} refused err={e}"));
+                        m.log(format_args!("[mesh] gw share op={op} module={} refused err={e}", module as u8));
                         encode_result::<16>(out, op, e, None, None, 0) as i32
                     }
                 };
@@ -813,6 +830,8 @@ pub mod op {
     pub const LEAVE: u32 = 5;
     pub const GROUPS: u32 = 6;
     pub const EJECT: u32 = 7;
+    /// MeshSetMode: the whole mesh open or closed (admin only, mesh.md §7.3a).
+    pub const SET_MODE: u32 = 8;
 }
 
 /// `MeshAdminError` values.
@@ -828,6 +847,7 @@ pub mod aerr {
     pub const BAD_ORDER: u32 = 8;
     pub const UNSUPPORTED: u32 = 9;
     pub const NO_MEMORY: u32 = 10;
+    pub const ADMIN_ONLY: u32 = 11;
 }
 
 /// A parsed `MeshAdmin`: its op, and the op's fields by number (varints in `v`, bytes in
@@ -897,7 +917,7 @@ pub fn parse_admin(frame: &[u8]) -> Option<Admin<'_>> {
     while o < b.len() {
         let key = varint(b, &mut o)?;
         let (f, w) = ((key >> 3) as u32, key & 7);
-        if w == 2 && (op::PROVISION..=op::EJECT).contains(&f) {
+        if w == 2 && (op::PROVISION..=op::SET_MODE).contains(&f) {
             let n = varint(b, &mut o)? as usize;
             let end = o.checked_add(n).filter(|&e| e <= b.len())?;
             // A oneof: the last op wins.
@@ -939,6 +959,17 @@ fn admin_err(e: SendError) -> u32 {
         SendError::TooBig => aerr::BAD_REQUEST,
         SendError::QueueFull | SendError::Counter => aerr::BUSY,
         SendError::BadOrder => aerr::BAD_ORDER,
+        SendError::AdminOnly => aerr::ADMIN_ONLY,
+    }
+}
+
+/// A `MeshMode` value as the mesh's mode.
+fn mode_of_proto(v: u64) -> Option<Mode> {
+    match v {
+        0 => Some(Mode::Closed),
+        1 => Some(Mode::Locked),
+        2 => Some(Mode::Open),
+        _ => None,
     }
 }
 
@@ -979,12 +1010,7 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
                     _ => return (aerr::BAD_REQUEST, 0),
                 },
             };
-            let mode = match a.v[4] {
-                0 => Mode::Closed,
-                1 => Mode::Locked,
-                // Open mode (guests) is M7b.
-                _ => return (aerr::UNSUPPORTED, 0),
-            };
+            let Some(mode) = mode_of_proto(a.v[4]) else { return (aerr::BAD_REQUEST, 0) };
             if mesh_id == 0 || a.n_list > Groups::MAX {
                 return (aerr::BAD_REQUEST, 0);
             }
@@ -1078,6 +1104,20 @@ fn admin(m: &mut Mesh, conn: usize, a: &Admin<'_>, now_us: i64) -> (u32, u32) {
                 },
                 op::EJECT => match key8(a.by[2]) {
                     Some(key_hash) => m.stack.eject(now_us, conn, node, key_hash),
+                    None => return (aerr::BAD_REQUEST, 0),
+                },
+                op::SET_MODE => match mode_of_proto(a.v[1]) {
+                    // Locked needs the rotation to the allow-list (M7c): not from here yet.
+                    Some(Mode::Locked) => return (aerr::UNSUPPORTED, 0),
+                    Some(mode) => {
+                        let r = m.stack.set_mode(now_us, conn, mode);
+                        if r.is_ok() {
+                            // The gateway applied it to itself: persist its new mode.
+                            m.dirty = true;
+                            m.log(format_args!("[mesh] mode -> {} (conn={conn})", crate::mode_name(mode)));
+                        }
+                        r
+                    }
                     None => return (aerr::BAD_REQUEST, 0),
                 },
                 op::GROUPS => {

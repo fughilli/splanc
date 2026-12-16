@@ -522,15 +522,17 @@ test("Map Detail expands controls between the preview and the tool row [rr:PR-4]
   }
 });
 
-test("Map Detail puts its panel tabs and its actions in a row each and activates one editor panel at a time [rr:PR-4]", async () => {
+test("Map Detail puts its panel tabs (Groups among them) and its actions in a row each, has no Pull, and activates one editor panel at a time [rr:PR-4]", async () => {
   const { el, dispose } = await openMapDetail();
   try {
     const toolRow = el.querySelector(".detail-toolrow > .detail-tools")!;
     const labels = toolRow.querySelectorAll(".k-actiontile").map((t) => textOf(t));
-    assert.deepEqual(labels, ["Transform", "Topology", "Digital twin"]);
+    assert.deepEqual(labels, ["Transform", "Topology", "Groups", "Digital twin"]);
     // Export and Push lead their own row, so a phone shows them without scrolling.
     const actionRow = el.querySelector(".detail-actionrow > .detail-actions")!;
-    assert.deepEqual(actionRow.querySelectorAll(".k-actiontile").map((t) => textOf(t)), ["Export", "Push", "Supplement"]);
+    const actionLabels = actionRow.querySelectorAll(".k-actiontile").map((t) => textOf(t));
+    assert.deepEqual(actionLabels, ["Export", "Push", "Supplement"]);
+    assert.ok(![...labels, ...actionLabels].includes("Pull"), "copying the device's map lives on the Maps tab's device card");
 
     const tile = (label: string): FakeElement =>
       toolRow.querySelectorAll(".k-actiontile").find((t) => textOf(t) === label)!;

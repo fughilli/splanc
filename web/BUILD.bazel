@@ -121,6 +121,13 @@ copy_to_bin(
         "src/effects/editor/lang-table.gen.ts",
         "src/effects/editor/lang-types.ts",
         "src/fx/fxDebug.ts",  # the FX debugger (pause/step/snapshot/replay/compare)
+        # LED groups (docs/design/led-groups.md): the link planner the bridge deploys with,
+        # the group model, the suggestion heuristics and the outline (get/set/suggest_groups).
+        "src/fx/groupLink.ts",
+        "src/geom/groupSuggest.ts",
+        "src/geom/groupTree.ts",
+        "src/geom/ledGroups.ts",
+        "src/net/ledGroupsWire.ts",
         "src/fx/preview.ts",
         "src/fx/wasmLoad.ts",  # preview.ts's retrying wasm loader
         "src/gen/ledmapper_pb.ts",
@@ -161,6 +168,7 @@ copy_to_bin(
         "src/topology/extract.ts",
         "src/topology/relax.ts",
         "src/ui/mapview.ts",
+        "src/ui/screens/groupSelectModel.ts",  # mapview's lasso / box / tap picking
         "tsconfig.json",  # rolldown resolves these modules' tsconfig in the bin tree
     ],
 )
@@ -285,6 +293,18 @@ ts_project(
 # Source files a test reads as text (not compiled into dist-test): the
 # display-scaling suite scans the shell stylesheet and the video-texture panel's
 # inline CSS for fixed px font sizes (PR-1).
+_LEDGROUPS_CASES = [
+    "radiolarian",
+    "overlap",
+    "implicit_parents",
+    "empty_group",
+    "missing_path",
+    "single_led",
+    "fragmented_2048",
+    "deep4",
+    "invalid",
+]
+
 _TEST_SOURCE_DATA = {
     "tests/displayScaling.test.ts": [
         "src/effects/editor/videoTexture.ts",
@@ -311,7 +331,20 @@ _TEST_SOURCE_DATA = {
     "tests/diffuseRope.test.ts": glob(["tests/testdata/diffuse_rope/**"]),
     # The same frames as a brightness x exposure grid for the diffuse servo's closed loop.
     "tests/diffuseServo.test.ts": glob(["tests/testdata/diffuse_rope/**"]),
+    # The shared LED-groups conformance cases (docs/design/led-groups.md §10.1).
+    "tests/ledGroups.test.ts": [":ledgroups_" + c for c in _LEDGROUPS_CASES],
 }
+
+# The LED-groups conformance cases, copied in like the kernel goldens below:
+# tests/ledGroups.test.ts reads them from ledgroups_cases/.
+[
+    copy_file(
+        name = "ledgroups_" + c,
+        src = "//shared/testdata/ledgroups:{}.json".format(c),
+        out = "ledgroups_cases/{}.json".format(c),
+    )
+    for c in _LEDGROUPS_CASES
+]
 
 # The kernel's staggered-pilot goldens, copied into this package (a js_test's
 # data must live in the bin tree of its own package): tests/staggerCode.test.ts

@@ -38,6 +38,29 @@ const CSS = `
   border-radius: var(--r-card);
   background: var(--surface-2);
 }
+/* The lamp is away mid-flow: a quiet status line, never a blocking overlay. */
+.sc-stepline { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sc-reconnect {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--f-caption);
+  color: var(--text);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface-2);
+}
+.sc-reconnect-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn, var(--accent));
+  animation: sc-reconnect-pulse 1.4s ease-in-out infinite;
+}
+@keyframes sc-reconnect-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .sc-reconnect-dot { animation: none; } }
 .sc-status[data-warn="true"] { color: var(--text); border: 1px solid var(--warn, var(--accent)); }
 .sc-rule {
   display: flex;

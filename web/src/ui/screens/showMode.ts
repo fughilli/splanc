@@ -21,6 +21,7 @@
  * for this over SysEx (twisterSetup.ts).
  */
 
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { Button, IconButton, Sheet, EmptyState, toast, icon } from "../kit";
 import { effectStore, type StoredEffect } from "../../store/effectStore";
 import { deviceEffects } from "../../store/deviceEffects";
@@ -107,7 +108,9 @@ export function ShowModeScreen(_router: Router): Screen {
       return false;
     }
     try {
+      const groupWarns = await linkGroupsBeforeSend(c, r.bytecode);
       await c.submitEffect(e.id, r.bytecode, true, deck);
+      toastGroupWarnings(groupWarns);
       deviceEffects.markSent(deviceStore.activeId(), e.id);
       decks[deck] = { effectId: e.id, name: e.name, playing: true };
       toast(`Cued "${e.name}" → Deck ${deck === 0 ? "A" : "B"}`);

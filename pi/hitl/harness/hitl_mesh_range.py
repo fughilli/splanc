@@ -39,8 +39,8 @@ import threading
 import time
 from contextlib import ExitStack
 
-from hitl_client import Reservation
 from hitl_mesh_smoke import MeshDut, _flash, _load_effect, _runfile, _start_bridge, _wait_lease
+from mesh_gang import acquire_gang
 from mesh_range_core import (
     GateResult,
     Point,
@@ -80,9 +80,8 @@ def _bring_up(args: argparse.Namespace, stack: ExitStack, record: dict) -> list[
         fxb = fh.read()
     duts: list[RangeDut] = []
     units = args.units or [None, None]
-    for i, unit in enumerate(units):
-        r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-        stack.enter_context(r)
+    # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+    for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
         _log(f"reserved {r._unit} ({r.id})")
         d = RangeDut(r, "ab"[i], args.out)
         stack.callback(d.close)

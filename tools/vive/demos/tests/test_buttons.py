@@ -72,17 +72,24 @@ class Buttons(unittest.TestCase):
     def press(self, n=1):
         self.app._press(n, self.now)
 
+    # Wall-clock budget for one fit thread. A multistart fit takes seconds here but tens of
+    # seconds on a loaded CI runner (the whole test passes in 66-112 s on main), so the old
+    # 30 s budget failed "fit did not finish" while the fit was still running (#813's CI).
+    FIT_BUDGET_S = 240.0
+
     def settle(self):
-        for _ in range(600):
+        end = time.monotonic() + self.FIT_BUDGET_S
+        while time.monotonic() < end:
             if not self.app.fitting:
                 return
             time.sleep(0.05)
-        self.fail("fit did not finish")
+        self.fail("fit did not finish in %.0f s" % self.FIT_BUDGET_S)
 
     def await_pick(self):
         """After a fit: the next LED is picked, or the fit converged. The fit thread does
         either under the app's lock, but a loaded CI runner can get here first."""
-        for _ in range(600):
+        end = time.monotonic() + self.FIT_BUDGET_S
+        while time.monotonic() < end:
             with self.app.lock:
                 if self.app.pick_row is not None or self.app.converged:
                     return
