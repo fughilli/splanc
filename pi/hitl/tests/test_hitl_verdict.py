@@ -42,6 +42,12 @@ queued: position 4
 queued: position 3
 -- Test timed out at 2026-10-22 23:19:54 UTC --
 """
+GANG_DEADLINE = """\
+queued: position 43 class=pr-ci eta~46m21s
+released
+hitl_client.ReserveError: reservation gang of 3 did not activate (queue deadline passed; \
+last: the run's queue deadline passed) (rig http://hitl-rig-2:8087)
+"""
 WSS_NEVER_UP = """\
 reserved: id=7293a07def2bd666 on http://hitl-rig-1:8087 unit=c6-2ce684
 [flash] OK — booted the app and BLE is advertising
@@ -190,6 +196,8 @@ RESERVED_ON_MAC2 = "reserved: id=1 on http://hitl-rig-mac-2:8087 unit=c6-red cla
         (AMD_RIG_DOWN, "rig", "no_matching_unit on amd-rig"),
         (NO_UNIT_REPORTED_AS_FAIL, "rig", "no_matching_unit on tentacle-lamp-1"),
         (KILLED_WHILE_QUEUED, "rig", "killed_while_queued"),
+        # a mesh gang that never activated whole before the deadline: not "killed"
+        (GANG_DEADLINE, "rig", "gang_deadline on hitl-rig-2"),
         (RIG_SSH, "rig", "rig_ssh on hitl-rig-2"),
         # A DUT that never opens its socket can be the firmware: an ordinary failure
         # (and the attached serial log's text doesn't count as the test's output).

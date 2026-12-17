@@ -51,6 +51,9 @@ _RIG_DOWN = [
     ("queue_stalled", re.compile(r"did not activate \(queue stalled")),
     ("rig_unreachable", re.compile(r"did not activate \(rig unhealthy: daemon unreachable")),
     ("no_unit_can_serve", re.compile(r"did not activate \(rig unhealthy: no unit can serve")),
+    # mesh_gang's all-or-none gang gave up at the run's queue deadline (a multi-DUT test that
+    # never got all its units at once on a busy rig; it was not killed, it gave up).
+    ("gang_deadline", re.compile(r"reservation gang of \d+ did not activate")),
     ("reservation_timeout", re.compile(r"reservation \S+ did not activate\b")),
     ("released_before_activating", re.compile(r"reservation released before activating")),
     (
