@@ -992,20 +992,23 @@ export function MatSwatch(opts: MatSwatchOpts): MatSwatchHandle {
       if (t && (pop.contains(t) || el.contains(t))) return;
       close();
     };
+    // Capture phase + preventDefault: this Escape closes only the popover, not
+    // the sheet the picker sits in (Sheet ignores a defaultPrevented Escape).
     const onKey = (e: Event): void => {
       if ((e as KeyboardEvent).key === "Escape") {
+        e.preventDefault();
         close();
         el.focus();
       }
     };
     const onResize = (): void => place();
     document.addEventListener("pointerdown", onDown, true);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onResize, true);
     closeFn = () => {
       document.removeEventListener("pointerdown", onDown, true);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onResize, true);
       pop.remove();

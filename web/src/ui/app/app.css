@@ -1807,6 +1807,10 @@ body.is-locked {
   background: var(--surface);
   animation: none;
 }
+[data-ime]:not([data-ime-resized]) .screen--fxedit:focus-within {
+  top: var(--ime-top);
+  bottom: var(--ime-bottom);
+}
 .screen--fxedit .fxlayout {
   position: absolute;
   inset: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)

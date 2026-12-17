@@ -32,11 +32,9 @@ export function openLibraryTextEditor(
     }
   }
   input.addEventListener("keydown", (event) => {
-    if (isImeComposing(event)) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      button.click();
-    }
+    if (event.key !== "Enter" || isImeComposing(event)) return;
+    event.preventDefault();
+    button.click();
   });
   sheet.body.append(field, button);
   sheet.setPrimaryAction(button);

@@ -7,7 +7,7 @@
 
 import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
-import { isImeComposing, wantsKeyboard } from "./keyboard";
+import { escapeBelongsToControl, isImeComposing, wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
 import { WIDE_NAV_QUERY, mountDetails, sheetFocusTarget, type DetailsMount } from "./details";
 
@@ -512,6 +512,8 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
   sheet.addEventListener("keydown", (event) => {
     if (mode !== "modal" || event.defaultPrevented || isImeComposing(event)) return;
     if (event.key === "Escape") {
+      // A control that uses Escape itself gets it instead of the sheet.
+      if (escapeBelongsToControl(event.target, sheet)) return;
       event.preventDefault();
       close();
       return;

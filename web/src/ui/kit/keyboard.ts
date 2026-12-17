@@ -4,6 +4,25 @@ export function isImeComposing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
 }
 
+/**
+ * Whether an Escape keydown on `target` belongs to the control itself rather
+ * than to the surface around it (`root`, e.g. a sheet): a native select (closes
+ * its list), a non-empty search field (clears it), or anything inside an
+ * expanded disclosure/combobox (`aria-expanded="true"`, e.g. an open
+ * autocomplete). Composition and defaultPrevented events are the caller's
+ * check (see isImeComposing).
+ */
+export function escapeBelongsToControl(target: EventTarget | null, root: Element): boolean {
+  if (!(target instanceof Element) || !root.contains(target)) return false;
+  const tag = target.tagName;
+  if (tag === "SELECT") return true;
+  if (tag === "INPUT" && (target as HTMLInputElement).type === "search" && (target as HTMLInputElement).value !== "") {
+    return true;
+  }
+  const expanded = target.closest('[aria-expanded="true"]');
+  return expanded !== null && root.contains(expanded);
+}
+
 const textInputTypes = new Set(["text", "search", "url", "tel", "email", "password", "number"]);
 
 export function wantsKeyboard(element: Element | null): boolean {

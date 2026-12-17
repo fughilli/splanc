@@ -1,4 +1,4 @@
-import { isImeComposing } from "./keyboard";
+import { escapeBelongsToControl, isImeComposing } from "./keyboard";
 
 export const WIDE_NAV_QUERY = "(min-width: 600px)";
 
@@ -54,6 +54,9 @@ export function mountDetails(
   panel.addEventListener("keydown", (event) => {
     if (selections.get(host) !== close) return; // detached or replaced
     if (event.key !== "Escape" || event.defaultPrevented || isImeComposing(event)) return;
+    // A control that uses Escape itself (a select, a search field, an open
+    // autocomplete) gets it instead of the panel, as in a modal sheet.
+    if (escapeBelongsToControl(event.target, panel)) return;
     event.preventDefault();
     close(true);
   });
