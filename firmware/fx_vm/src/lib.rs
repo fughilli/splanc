@@ -19,6 +19,10 @@ pub mod link;
 /// off on the C6/C3 players). docs/design/p4-pie-simd.md.
 #[cfg(fx_lanes)]
 pub mod lanes;
+/// Shading one frame on several cores (the P4's two HP cores): which programs
+/// may, and the read-only lane entry they use. docs/design/p4-dual-core.md.
+#[cfg(fx_lanes)]
+pub mod smp;
 pub use link::{
     decode as import_decode, fnv1a32, link as link_module, link_bytes_all_lanes, Import, LinkReport, LinkState,
     ModErr, Module, MAX_IMPORTS,
@@ -1338,6 +1342,9 @@ pub const CTX_FIX_FRAC: u32 = 16;
 
 /// Persistent VM state across frames: uniform values + `state` vars + the
 /// topology graph tables (for graph-walking effects — see [`Vm::set_graph`]).
+/// `Clone` copies the VM by value (the bound arena / memo cache / link region
+/// stay shared): a second core's worker copy for one frame (`smp`).
+#[derive(Clone)]
 pub struct Vm {
     pub uniforms: [f32; MAX_UNIFORM_SLOTS],
     pub state: [f32; MAX_STATE],
@@ -1421,7 +1428,7 @@ fn prep_key(prog: &Program, f: &Frame) -> [u32; PREP_KEY_WORDS] {
 #[inline(never)]
 fn memo_load(idx: u32, slot: usize, n: usize, stack: &mut [f32; MAX_STACK], sp: usize) -> Option<usize> {
     // SAFETY: written only by run_shade_counted while it holds MEMO_LOCK.
-    let memo = unsafe { ACTIVE_MEMO }.filter(|m| m.owner == stack.as_ptr())?;
+    let memo = active_memo(stack.as_ptr())?;
     let o = memo.record(idx, slot, n)?;
     let mem = memo.mem();
     if mem[o + slot / 8] & (1 << (slot % 8)) == 0 || sp + n > MAX_STACK {
@@ -1439,7 +1446,7 @@ fn memo_load(idx: u32, slot: usize, n: usize, stack: &mut [f32; MAX_STACK], sp: 
 #[inline(never)]
 fn memo_store(idx: u32, slot: usize, n: usize, stack: &[f32; MAX_STACK], sp: usize) {
     // SAFETY: as in memo_load.
-    let Some(memo) = (unsafe { ACTIVE_MEMO }).filter(|m| m.owner == stack.as_ptr()) else { return };
+    let Some(memo) = active_memo(stack.as_ptr()) else { return };
     let Some(o) = memo.record(idx, slot, n) else { return };
     let mem = memo.mem();
     if sp < n {
@@ -1458,8 +1465,8 @@ fn memo_store(idx: u32, slot: usize, n: usize, stack: &[f32; MAX_STACK], sp: usi
 #[inline(never)]
 fn import_word(prog: &Program, slot: u8, idx: u32, owner: *const f32) -> f32 {
     // SAFETY: as in memo_load.
-    if let Some(m) = unsafe { &*core::ptr::addr_of!(ACTIVE_MEMO) } {
-        if m.owner == owner && !m.link_ptr.is_null() {
+    if let Some(m) = active_memo(owner) {
+        if !m.link_ptr.is_null() {
             // SAFETY: bound via set_link with `link_len` live bytes.
             let mem = unsafe { core::slice::from_raw_parts(m.link_ptr, m.link_len) };
             if let Some(w) = link::region_word(mem, slot, idx) {
@@ -1488,34 +1495,67 @@ struct Memo {
 }
 
 
-static mut ACTIVE_MEMO: Option<Memo> = None;
-/// Serializes cache-bound shade() invocations across threads (host tests run
-/// VMs concurrently; the device is single-threaded, so it is never contended).
-static MEMO_LOCK: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// One binding slot per thread that can be inside a cache-bound shade() at
+/// once. The C6/C3 players are single-threaded: one slot, exactly as before.
+/// With `fx_lanes` (the P4 and the host) there are two, so the P4's two cores
+/// each shade with their own binding instead of taking turns (`smp`).
+#[cfg(not(fx_lanes))]
+const MEMO_SLOTS: usize = 1;
+#[cfg(fx_lanes)]
+const MEMO_SLOTS: usize = 2;
 
-/// Holds MEMO_LOCK with ACTIVE_MEMO set; clears + releases on drop (incl. unwind).
-struct MemoGuard;
+static mut ACTIVE_MEMO: [Option<Memo>; MEMO_SLOTS] = [None; MEMO_SLOTS];
+/// Serializes cache-bound shade() invocations per slot across threads (host
+/// tests run VMs concurrently; a busy slot makes the next thread take another,
+/// and a thread waits only when every slot is taken).
+#[allow(clippy::declare_interior_mutable_const)]
+const UNLOCKED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static MEMO_LOCK: [core::sync::atomic::AtomicBool; MEMO_SLOTS] = [UNLOCKED; MEMO_SLOTS];
+
+/// The binding of the VM whose operand stack is `owner`, if it is mid-shade.
+/// Only that VM's own thread ever writes a slot holding its `owner`.
+#[inline(always)]
+fn active_memo(owner: *const f32) -> Option<Memo> {
+    for s in 0..MEMO_SLOTS {
+        // SAFETY: a slot whose owner is ours was written by this thread (see
+        // MemoGuard); another thread's slot never compares equal.
+        if let Some(m) = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(ACTIVE_MEMO[s])) } {
+            if m.owner == owner {
+                return Some(m);
+            }
+        }
+    }
+    None
+}
+
+/// Holds one MEMO_LOCK slot with its ACTIVE_MEMO set; clears + releases on drop
+/// (incl. unwind).
+struct MemoGuard(usize);
 
 impl MemoGuard {
     fn bind(memo: Memo) -> MemoGuard {
         use core::sync::atomic::Ordering;
-        while MEMO_LOCK
-            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
+        loop {
+            for s in 0..MEMO_SLOTS {
+                if MEMO_LOCK[s]
+                    .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+                    .is_ok()
+                {
+                    // SAFETY: we hold MEMO_LOCK[s].
+                    unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(ACTIVE_MEMO[s]), Some(memo)) };
+                    return MemoGuard(s);
+                }
+            }
             core::hint::spin_loop();
         }
-        // SAFETY: we hold MEMO_LOCK.
-        unsafe { ACTIVE_MEMO = Some(memo) };
-        MemoGuard
     }
 }
 
 impl Drop for MemoGuard {
     fn drop(&mut self) {
-        // SAFETY: we hold MEMO_LOCK.
-        unsafe { ACTIVE_MEMO = None };
-        MEMO_LOCK.store(false, core::sync::atomic::Ordering::Release);
+        // SAFETY: we hold MEMO_LOCK[self.0].
+        unsafe { core::ptr::write_volatile(core::ptr::addr_of_mut!(ACTIVE_MEMO[self.0]), None) };
+        MEMO_LOCK[self.0].store(false, core::sync::atomic::Ordering::Release);
     }
 }
 
