@@ -48,7 +48,9 @@ let
     work=/var/tmp/splanc-hitl-ota
     subs="https://cache.nixos.org https://fugstudio.cachix.org https://nixos-raspberrypi.cachix.org"
     keys="cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= fugstudio.cachix.org-1:aMsAK2MbgNI3DjPERtXcAP0SBu65/8PkzAXHRr/68pc= nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI="
-    rm -rf "$work"; mkdir -p "$work/site"
+    # The file cache is kept between runs: nix copy skips what it already holds, so
+    # only the first install pays for compressing the whole closure (~5 min on a Pi 3).
+    rm -rf "$work/site"; mkdir -p "$work/site"
     nix-store -r "$top" --option substituters "$subs" --option trusted-public-keys "$keys" >/dev/null
     nix --extra-experimental-features nix-command copy --to "file://$work/cache?compression=zstd" "$top"
     nix --extra-experimental-features nix-command store sign --store "file://$work/cache" --key-file "$key" --recursive "$top"
