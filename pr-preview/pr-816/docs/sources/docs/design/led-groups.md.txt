@@ -545,7 +545,7 @@ Empty module slots are DEFAULT, and that does **not** make the state Partial (a 
 
 **Load paths that must link** (all go through `fx_load`, so this happens automatically): submit_effect (deck A/B, hold), `load_stored_effect`, the boot replay of fx.pb, kiosk revert, power transitions, mesh blob loads.
 
-**Bake cost** on the C6 (an estimate; PR-3 measures and records it in `docs/design/led-groups.md`): about 150 to 400 cycles per LED per LED_CONST slot. That is about 5 to 30 ms for 2048 LEDs × 6 slots. It is cold work, done once per load, map change or module arrival, off the per-LED path. Effects keep running (lag beats a cut-out).
+**Bake cost** on the C6 (an estimate; PR-3 measures and records it in `docs/design/led-groups.md`): about 150 to 400 cycles per LED per LED_CONST slot. That is about 5 to 30 ms for 2048 LEDs × 6 slots (measured: 17.8 ms with the run-length bake, see §3.11). It is cold work, done once per load, map change or module arrival, off the per-LED path. Effects keep running (lag beats a cut-out).
 
 ### 3.8 Memo, prep, JIT/AOT, interpreter
 - **memo.rs:** `CallImport` has a valid range of one instruction.
@@ -586,6 +586,27 @@ Why this design and not the alternatives:
 - **Native range tables in the VM:** zero RAM, but O(log R) per call and group-specific. The owner asked for a general linker.
 
 The lane bake is the owner's suggestion, "evaluate once per map into a per-LED result". It keeps the linker general, because any LED_CONST import bakes the same way, and it bounds the worst case at one dispatch.
+
+
+### 3.11 PR-3 implementation notes (measured)
+
+**Where the code lives.** `firmware/player_app/gm.rs` (bake, keep, the module store's recency table, `handle_submit_module`), `ffi.rs` (`bind_arena_src`, deck B's reservation, list_effects), `fxdbg.rs` (`SECTION_LINK`), `main.cpp` (`/lfs/gm`, the read-ahead, `[gm]` log lines), `mesh_blob.rs` (the module share).
+
+**Bake time on the C6** (2048 LEDs × 6 LED_CONST slots over fragmented groups, `:led_groups_netstack` step 7, from the `[gm] bake` serial line): **17.8 ms** for the module upload and for the effect load (21 048 B of lanes; 13.4 ms in a build that kept a second, leaner evaluator for the id-dependent runs, dropped to fit the netstack app slot). That is under one frame, so it is not split across frames; the frame it lands in starts up to that much late (no cut-out).
+- The first build baked LED by LED (`Module::eval` per LED per slot): **70 ms**, about 900 cycles per evaluation, two frames late. `bake_lane` now bakes by runs: one traced evaluation finds the ids that take the same path through the module's compare tree; a constant result fills the run, and an id-dependent one (a `group_t` ramp, a table lookup) runs only the code after the path's last branch for the rest of the run. Same values bit for bit (`run_length_bake_matches_per_led_eval` checks every LED of random modules against the per-LED evaluation), about 4× faster here.
+- The estimate in §3.7 (150 to 400 cycles per LED per slot) was low for per-LED evaluation; by runs the cost is per run, plus a few instructions per LED for ramps and tables.
+
+**RAM.** Lanes come out of the deck's `FX_ARENA` slice, between the buffers and the memo cache; no new static RAM (`FX_ARENA` is unchanged; the lanes take the room the memo cache would otherwise use). The only heap is the module read-ahead (≤ 4 KiB, freed when the load takes it). On the C6 (`:led_groups_netstack`, rig 2) the minimum free heap was 26 992 B before the 2048-LED bake and 26 432 B after it.
+
+**Flash.** The C6 netstack app grows about 15 KB (the module interpreter and link about 7.6 KB, the store and bake about 4.5 KB, the mesh share about 1.5 KB). That left it 208 B inside `//firmware/loader:layout_test`'s 64 KiB slot headroom, after cuts in this PR (one interpreter for tracing and evaluation, one gateway branch for modules and effects, one flash reader). The next firmware feature needs room found first.
+
+**Departures from §3.7 / §5:**
+- The 12-entry recency table lives in Rust (`gm::GmLru`) and orders by a bind counter, not milliseconds; main.cpp seeds it from the `/lfs/gm` listing at boot and deletes the file it evicts.
+- Lanes cover the map's LED count (the strips' sum when there is no map), capped at `FX_TOPO_CAP`, not `FX_MEMO_LEDS`.
+- A new map clears the group definitions, so it marks linked decks STALE too (not only submit_groups); the lanes keep rendering until a module for the new groups arrives.
+- The module is read from flash ahead of the player mutex (the effect's own read-ahead pattern) into a transient heap buffer (≤ 4 KiB), so the flash read never holds the render task; a module that isn't stored is remembered too, so the load doesn't open the flash under the mutex to find nothing. The bake itself runs under the mutex, between frames.
+- The bake is by runs (above), a change inside `fx_vm::link`; the API and the region layout are PR-2's.
+- On a gateway, a `mesh_send{submit_module}` is checked and shared to the named members only; the gateway never links it itself.
 
 ---
 
