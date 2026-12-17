@@ -207,7 +207,14 @@ before(async () => {
   ({ KioskSetup } = await import("../src/ui/screens/kioskSetup"));
   ({ setKioskSecret } = await import("../src/halloween/kioskSecrets"));
 });
-after(() => dom.uninstall());
+after(async () => {
+  // A closed sheet removes its layer (and, since #718, restores focus via the global
+  // `document`) on a 320 ms timer: let those fire before the fake DOM goes away, or
+  // they throw "document is not defined" after the test ended.
+  clearOverlays();
+  await new Promise((r) => setTimeout(r, 400));
+  dom.uninstall();
+});
 beforeEach(() => {
   clearOverlays();
   localStorage.clear();
