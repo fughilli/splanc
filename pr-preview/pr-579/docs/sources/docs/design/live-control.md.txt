@@ -172,8 +172,8 @@ mid-frame would only shorten the wait for the next boundary, at the cost of tear
   oldest unapplied value had waited. Gates p50 <= 1 frame + 50 ms, p99 <= 3 frames +
   120 ms (frame = the effect's measured period; measured 71–75 / 150 ms at a 60 ms
   frame on rig-1/rig-2, ~151 / 320 ms on #354 firmware), no growth between the first
-  and last minute, no probe timeout, no dropped session; too few samples with nothing
-  over budget is SKIP. `--path tunnel` keeps the original harness-host path and its
+  and last minute, no probe timeout, no dropped session; too few samples to judge FAILS
+  too (D-648: never a SKIP). `--path tunnel` keeps the original harness-host path and its
   RTT-relative budgets; `--sender naive` replays the pre-fix app.
 - `//pi/hitl/harness:ctrl_budget_netstack` (manual): the per-stage budget above.
 - `pi/hitl/tests/test_ctrl_budget.py`: the bench's attribution on a synthetic trace.

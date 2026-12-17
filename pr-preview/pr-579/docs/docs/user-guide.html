@@ -233,9 +233,12 @@
 <li class="toctree-l1"><a class="reference internal" href="pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -255,6 +258,7 @@
 <li class="toctree-l2"><a class="reference internal" href="design/perf-monitoring.html">Performance monitoring</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/effect-store.html">On-device effect store</a></li>
 <li class="toctree-l2"><a class="reference internal" href="vio-exploration.html">VIO solver exploration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/strided-capture.html">Strided (diffuse) capture</a></li>
 <li class="toctree-l2"><a class="reference internal" href="blob-detection-playbook.html">Blob-detection playbook</a></li>
@@ -354,6 +358,8 @@ with an IMU which way its LED map is up, so tilt effects follow it.</p></li>
 running fixture to reconstruct its LEDs in 3D.</p></li>
 <li><p><a class="reference internal" href="#the-mapping-workspace">The mapping workspace</a> — Inspect the 3D solve, clean up topology, and
 push maps to a device.</p></li>
+<li><p><a class="reference internal" href="#led-groups">LED groups</a> — Name parts of a fixture (tips, faces, rings) so effects can light
+them on their own.</p></li>
 </ul>
 </li>
 <li><p><strong>Effects</strong></p>
@@ -372,6 +378,8 @@ crossfade live, and browse with a MIDI encoder.</p></li>
 or start offline.</p></li>
 <li><p><a class="reference internal" href="#managing-devices">Managing devices</a> — Connect, rename, re-discover, and forget the controllers
 you know.</p></li>
+<li><p><a class="reference internal" href="#meshing-fixtures">Meshing fixtures</a> — Link fixtures with mesh firmware so they change
+together, on the same frame.</p></li>
 <li><p><a class="reference internal" href="#flashing-firmware">Flashing firmware</a> — Commission a blank board over USB, right from the
 browser.</p></li>
 <li><p><a class="reference internal" href="#color-correction">Color correction</a> — Tune per-device gamma and white balance so colors read
@@ -515,7 +523,10 @@ refine and use the map.</p>
 <li><p><strong>Inspect the solve</strong> in 3D: orbit, zoom, and auto-scale/recenter the view.</p></li>
 <li><p><strong>Edit topology</strong> — the skeleton graph that says which LEDs are neighbors. A single Cleanup knob
 handles most fixtures; a Fine-tune disclosure exposes the full extraction options.</p></li>
-<li><p><strong>Send to / pull from a device</strong> so the fixture and the app agree on the map.</p></li>
+<li><p><strong>Push to a device</strong> so the fixture gets this map and its topology. To copy a device’s map into
+your library, use <strong>Save to this phone</strong> on the device card at the top of the Maps tab.</p></li>
+<li><p><strong>Digital twin</strong> imports an OBJ or STL mesh of the fixture so you can align it with the LEDs as a
+gray overlay. It never moves the LEDs.</p></li>
 <li><p><strong>Supplement</strong> re-scans part of the fixture and merges the new scan into the map, to fill gaps or
 improve weak LEDs. If the map kept its raw capture data, weak LEDs are re-solved from both
 captures. A map without that data (copied from a device, imported, or captured before it was kept)
@@ -535,10 +546,11 @@ is the LED at output index N. The file is named after the map plus today’s dat
 it opens the share sheet; choose <strong>Save to Files</strong>.</p>
 <ul class="simple">
 <li><p><strong>CSV (TouchDesigner, spreadsheets)</strong> — columns
-<code class="docutils literal notranslate"><span class="pre">index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength</span></code>.
-Positions are in <strong>metres</strong>. In TouchDesigner, point a Table DAT’s File at the CSV and wire it
-into a DAT to SOP’s Points DAT. You get one point per LED, numbered by <code class="docutils literal notranslate"><span class="pre">index</span></code>, and the other
-columns become point attributes.</p></li>
+<code class="docutils literal notranslate"><span class="pre">index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength,groups</span></code>.
+Positions are in <strong>metres</strong>. <code class="docutils literal notranslate"><span class="pre">groups</span></code> lists the LED’s most specific LED groups, separated by <code class="docutils literal notranslate"><span class="pre">;</span></code>
+(empty when it is in none). In TouchDesigner, point a Table DAT’s File at the CSV and wire it into
+a DAT to SOP’s Points DAT. You get one point per LED, numbered by <code class="docutils literal notranslate"><span class="pre">index</span></code>, and the other columns
+become point attributes.</p></li>
 <li><p><strong>Chromatik fixture (.lxf)</strong> — copy it into the Fixtures folder under your Chromatik home
 directory and add it from the Fixture Chooser. Its points follow output order (one component per
 channel). A <strong>Scale</strong> parameter sets units per metre: the default 100 means centimetres; set 1 for
@@ -559,6 +571,51 @@ nothing needs converting. For Z-up tools such as Blender, pick <strong>Z up</str
 grid, and axes triad).</p>
 </section>
 </section>
+<section id="led-groups">
+<h3>LED groups<a class="headerlink" href="#led-groups" title="Link to this heading">¶</a></h3>
+<p><em>Name parts of a fixture (tips, faces, rings) so effects can light them on their own.</em></p>
+<p>A group is a named set of LEDs on one map, such as <code class="docutils literal notranslate"><span class="pre">tips</span></code> or <code class="docutils literal notranslate"><span class="pre">core.face1</span></code>. Groups nest: <code class="docutils literal notranslate"><span class="pre">tips.tip3</span></code>
+is inside <code class="docutils literal notranslate"><span class="pre">tips</span></code>, and a parent includes every LED of its subgroups. Effects ask about them with
+<code class="docutils literal notranslate"><span class="pre">in_group(&quot;tips&quot;)</span></code>, <code class="docutils literal notranslate"><span class="pre">group_index(&quot;tips&quot;)</span></code>, <code class="docutils literal notranslate"><span class="pre">group_count(&quot;tips&quot;)</span></code> and <code class="docutils literal notranslate"><span class="pre">group_t(&quot;tips.tip3&quot;)</span></code>.</p>
+<p>Open a map and tap <strong>Groups</strong>. While the panel is open, the 3D view colours each LED by its deepest
+group; LEDs in no group are grey.</p>
+<section id="making-a-group">
+<h4>Making a group<a class="headerlink" href="#making-a-group" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>New group</strong> opens selection mode: the 3D view fills the screen. Pick LEDs with <strong>Tap</strong>,
+<strong>Lasso</strong>, <strong>Box</strong>, <strong>Segment</strong> (a whole topology segment) or <strong>Range</strong> (LED numbers in wiring
+order). Choose <strong>Add</strong> or <strong>Remove</strong>, and use <strong>Invert</strong> or <strong>Clear</strong> as needed. Two fingers (or
+the right mouse button) turn the view.</p></li>
+<li><p><strong>Nearest side only</strong> (on by default) keeps a lasso or box to the LEDs facing you, so selecting
+one face of a shell doesn’t take the face behind it.</p></li>
+<li><p><strong>Next</strong> asks for the name, where it goes (top level or inside another group) and a colour. Names
+become lowercase with underscores: “Tip 3” is saved as <code class="docutils literal notranslate"><span class="pre">tip_3</span></code>.</p></li>
+<li><p>On a computer: T tap, L lasso, B box, I invert, Esc cancel, Enter next.</p></li>
+</ul>
+</section>
+<section id="changing-groups">
+<h4>Changing groups<a class="headerlink" href="#changing-groups" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>Tap a group to light just its LEDs. Tap its colour dot to recolour it.</p></li>
+<li><p><strong>⋯</strong> has Edit LEDs, Rename, Add child, Move under…, Colour and Delete. Renaming or moving a group
+takes its subgroups with it.</p></li>
+<li><p>A group’s row shows how many separate runs of LEDs it has. Fewer, longer runs keep effects small
+on the device.</p></li>
+<li><p><strong>Save</strong> keeps the groups with the map on this phone. <strong>Send to device</strong> stores them on the
+fixture; an effect that uses groups switches to the new ones right away, without restarting.</p></li>
+<li><p>If the fixture holds different groups for this map, the panel asks which to keep: <strong>Use device’s</strong>
+or <strong>Send mine</strong>.</p></li>
+</ul>
+</section>
+<section id="re-mapping">
+<h4>Re-mapping<a class="headerlink" href="#re-mapping" title="Link to this heading">¶</a></h4>
+<p>A new capture replaces the fixture’s map, and the fixture drops its groups. When the new map has the
+same number of LEDs, the app sends the groups again by itself. Otherwise it keeps them on the new
+map and asks you to check them in the Groups editor.</p>
+<p>An effect that uses a group a fixture doesn’t have still runs there: the group is treated as empty,
+and the app warns which fixtures lack it.</p>
+</section>
+</section>
 </section>
 <section id="effects">
 <h2>Effects<a class="headerlink" href="#effects" title="Link to this heading">¶</a></h2>
@@ -566,9 +623,10 @@ grid, and axes triad).</p>
 <h3>The effects library<a class="headerlink" href="#the-effects-library" title="Link to this heading">¶</a></h3>
 <p><em>Browse, create, tag, and test the shader effects that drive your LEDs.</em></p>
 <p><img alt="The effects library — Splanc app screen" src="docs/user-guide/img/effects-library.png" /></p>
-<p>The Effects tab is a library of animations, mirroring the maps browser: a search box, tag chips,
-folders, and a row per saved effect. Tap one to open the editor; the + button creates a new effect
-from a starter template.</p>
+<p>The Effects tab is the app’s home: a card on top says which fixture is connected and what it’s
+playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
+fixture and adjust its sliders and colours; Open in editor changes its code. The + button creates a
+new effect.</p>
 <section id="in-the-library">
 <h4>In the library<a class="headerlink" href="#in-the-library" title="Link to this heading">¶</a></h4>
 <ul class="simple">
@@ -721,6 +779,40 @@ default) retries quickly, then once a minute for as long as it takes; <strong>Fi
 <strong>Offline</strong> for a unit that will never see its network again. To save airtime when an Auto board’s
 network may be gone for a long time, set <strong>Slow down after unseen for</strong> (hours) to opt in to one
 scan per <strong>Slowed scan interval</strong> (15 min by default). It is off (0) unless you set it.</p></li>
+</ul>
+</section>
+</section>
+<section id="meshing-fixtures">
+<h3>Meshing fixtures<a class="headerlink" href="#meshing-fixtures" title="Link to this heading">¶</a></h3>
+<p><em>Link fixtures with mesh firmware so they change together, on the same frame.</em></p>
+<p>Fixtures with the mesh firmware (their device settings show a <strong>Mesh</strong> section) can talk to each
+other directly, with no extra hardware. Control one, and every fixture in its mesh changes on the
+same frame.</p>
+<section id="create-a-mesh">
+<h4>Create a mesh<a class="headerlink" href="#create-a-mesh" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>Open a fixture’s ⋮ device settings and tap <strong>Create a mesh</strong>.</p></li>
+<li><p>Pick the fixtures to link (any you have added to the app), then name the mesh.</p></li>
+<li><p>The app makes the mesh’s admin key and keeps it on this phone or browser, sets each fixture up in
+turn over its Wi-Fi or Bluetooth connection, and shows them joining and syncing their clocks.</p></li>
+</ul>
+</section>
+<section id="managing-a-mesh">
+<h4>Managing a mesh<a class="headerlink" href="#managing-a-mesh" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>When the app connects to a fixture in a mesh it created, it unlocks it with the stored key by
+itself.</p></li>
+<li><p><strong>Control the whole mesh</strong> sends effects, sliders, brightness and crossfades through that fixture
+to all of them. Each change lands on every fixture on the same frame; a slider being dragged
+follows within a few milliseconds and settles on the same frame when you let go.</p></li>
+<li><p><strong>Add a fixture to this mesh</strong> runs the same set-up for more fixtures.</p></li>
+<li><p>A fixture asking to join shows up with <strong>Admit</strong>. Admit only your own.</p></li>
+<li><p>Tap a member to <strong>Remove</strong> it (it leaves and can be added again) or, for a lost or given-away
+fixture, <strong>Block it for good</strong> (the mesh changes its keys).</p></li>
+<li><p><strong>Back up this mesh</strong> gives you one text with the mesh’s admin key. Keep it like a password. On
+another phone, <strong>Use a mesh from another phone</strong> adds the mesh there, so both can manage it.</p></li>
+<li><p>Without that backup only the phone or browser that created a mesh can manage it. If its data is
+cleared, reset each fixture’s mesh from its USB console (<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">LEAVE</span></code>) and create a new one.</p></li>
 </ul>
 </section>
 </section>
@@ -946,6 +1038,12 @@ source, and lists the open-source components the app ships.</p>
 <li><a class="reference internal" href="#exporting-a-map-to-other-software">Exporting a map to other software</a></li>
 </ul>
 </li>
+<li><a class="reference internal" href="#led-groups">LED groups</a><ul>
+<li><a class="reference internal" href="#making-a-group">Making a group</a></li>
+<li><a class="reference internal" href="#changing-groups">Changing groups</a></li>
+<li><a class="reference internal" href="#re-mapping">Re-mapping</a></li>
+</ul>
+</li>
 </ul>
 </li>
 <li><a class="reference internal" href="#effects">Effects</a><ul>
@@ -973,6 +1071,11 @@ source, and lists the open-source components the app ships.</p>
 </li>
 <li><a class="reference internal" href="#managing-devices">Managing devices</a><ul>
 <li><a class="reference internal" href="#per-device-actions">Per-device actions</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#meshing-fixtures">Meshing fixtures</a><ul>
+<li><a class="reference internal" href="#create-a-mesh">Create a mesh</a></li>
+<li><a class="reference internal" href="#managing-a-mesh">Managing a mesh</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#flashing-firmware">Flashing firmware</a><ul>

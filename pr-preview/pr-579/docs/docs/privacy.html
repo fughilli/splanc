@@ -233,9 +233,12 @@
 <li class="toctree-l1"><a class="reference internal" href="pi-bridge.html">Raspberry Pi bridge</a></li>
 <li class="toctree-l1"><a class="reference internal" href="host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -255,6 +258,7 @@
 <li class="toctree-l2"><a class="reference internal" href="design/perf-monitoring.html">Performance monitoring</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/effect-store.html">On-device effect store</a></li>
 <li class="toctree-l2"><a class="reference internal" href="vio-exploration.html">VIO solver exploration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/strided-capture.html">Strided (diffuse) capture</a></li>
 <li class="toctree-l2"><a class="reference internal" href="blob-detection-playbook.html">Blob-detection playbook</a></li>
@@ -473,8 +477,7 @@ token for Splanc and erase it). Then the account is closed, your recovery
 email is erased, every Apple or Google sign-in is removed, and every device
 is signed out.</p></li>
 <li><p>The ledger and purchase records, which hold no name or contact details, are
-kept as long as tax and accounting law requires
-<strong>[OWNER: retention period, e.g. 7 years]</strong>.</p></li>
+kept for 7 years, as tax and accounting law requires.</p></li>
 <li><p>Apple’s and Stripe’s own refund processes stay available to you.</p></li>
 </ul>
 </section>
@@ -801,7 +804,7 @@ aggregate (counts without identifiers).</p></li>
 <td><p>Until you delete it</p></td>
 </tr>
 <tr class="row-odd"><td><p>Ledger and purchase records</p></td>
-<td><p>As long as tax and accounting law requires <strong>[OWNER: period]</strong>, also after deletion</p></td>
+<td><p>7 years (tax and accounting law), also after deletion</p></td>
 </tr>
 <tr class="row-even"><td><p>Recovery email (scrambled copy and hint)</p></td>
 <td><p>Until you remove it or delete the account</p></td>

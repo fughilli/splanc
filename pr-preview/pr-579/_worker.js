@@ -485,6 +485,12 @@ export const RELAY_PATHS = new Set([
   "/ai/v1/messages", "/billing/account", "/billing/age", "/billing/balance",
   "/billing/checkout", "/billing/consent", "/billing/pricing", "/billing/statement",
   "/billing/purchase/apple",
+  // Sign in with Apple / Google (billing/signin.ts). Apple's server
+  // notifications use the workers.dev address directly.
+  "/billing/signin", "/billing/signin/config", "/billing/signin/nonce",
+  "/billing/signin/switch", "/billing/signin/unlink",
+  "/billing/purchase/apple", "/billing/account/anonymous", "/billing/account/email",
+  "/billing/account/email/verify", "/billing/recover/start", "/billing/recover/verify",
 ]);
 
 export function relayRoute(request, url, env) {
