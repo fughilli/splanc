@@ -90,7 +90,7 @@ async function main(): Promise<void> {
   mount.appendChild(shell.root);
 
   // PWA: register the service worker + offer the install banner / ⋯-menu entry.
-  initPwa();
+  initPwa({ dev: import.meta.env.DEV });
 
   // Demo/capture mode (FUG-103 docs screenshots): a `?demo=<scenario>` flag lazy-
   // loads a seam that mocks hardware (connected device + RTT, camera, Bluetooth)

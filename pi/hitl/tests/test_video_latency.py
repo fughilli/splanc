@@ -9,6 +9,7 @@ import pytest
 from video_latency_core import (
     Policy,
     analyze,
+    find_clock_steps,
     fit_clock,
     parse,
     percentile,
@@ -152,3 +153,80 @@ def test_present_at_runs_report_shown_frame_latency_and_lateness():
     assert percentile(stats.shown_late_ms, 99) == pytest.approx(1.0)
     assert percentile(stats.disp_intervals_ms, 50) == pytest.approx(PERIOD, abs=1.0)
     assert "shown=60" in result_line(stats, run_status(stats))
+
+
+def _clock_back(text, from_host_ms, back_ms):
+    """The device clock (millis()) steps back by back_ms at host time from_host_ms: every
+    device time answered after it (P rows, CAL rows) reads back_ms lower."""
+    out = []
+    for line in text.splitlines():
+        p = line.split()
+        if p and p[0] == "P" and float(p[1]) >= from_host_ms:
+            p[2] = f"{float(p[2]) - back_ms:.3f}"
+        elif p and p[0] == "CAL" and float(p[2]) >= from_host_ms:
+            p[3] = f"{float(p[3]) - back_ms:.3f}"
+        out.append(" ".join(p))
+    return "\n".join(out)
+
+
+# A real c6 step (#815): systimer bits 28-30 lost = 7168 x 2^18 ticks at 16 MHz.
+STEP_MS = 7168 * 16.384
+
+
+def test_a_device_clock_step_back_fails_naming_the_step_not_fake_latencies():
+    t_step = 1_000_500.0 + 1999.5 * PERIOD  # between frames 1999 and 2000
+    text = _clock_back(_text(_stream(3600)), t_step, STEP_MS)
+    stats = analyze(parse(text), FPS)
+    # Unguarded, the clock fit spreads the step over the run as a ~-1e6 ppm "drift"
+    # and reports seconds of latency on a device that kept up with every frame.
+    assert stats.frames_applied == 3600
+    assert stats.drift_ppm < -100_000
+    assert [(c.at_seq, round(c.back_ms)) for c in stats.clock_steps] == [
+        (2000, round(STEP_MS - PERIOD))
+    ]
+    verdict, reason = run_status(stats)
+    assert verdict == "FAIL"
+    assert reason == (
+        f"device clock stepped back >= {STEP_MS - PERIOD:.0f} ms at frame 2000: "
+        "latencies invalid (millis() discontinuity)"
+    )
+    line = result_line(stats, (verdict, reason))
+    assert "lat_p50_ms=" not in line and "ivl_p50_ms=" not in line and "stalls=" not in line
+    assert f"clock_steps=1 clock_step_back_ms={STEP_MS - PERIOD:.0f} " in line
+    assert "applied=3600 " in line and line.startswith("RESULT verdict=FAIL ")
+
+
+def test_a_step_outside_the_stream_or_a_small_one_is_still_named():
+    # After the last frame, before the post burst: only the post burst sees it.
+    t_post = 1_000_500.0 + 3700 * PERIOD
+    stats = analyze(parse(_clock_back(_text(_stream(300)), t_post, 2736.0)), FPS)
+    assert [(c.at_seq, c.where) for c in stats.clock_steps] == [(None, "after the last frame")]
+    assert run_status(stats)[1].startswith("device clock stepped back >= 2")
+    # Two steps (a small one, then a big one) are both counted; the reason names the big one.
+    text = _clock_back(_text(_stream(600)), 1_000_500.0 + 99.5 * PERIOD, 1638.4)
+    text = _clock_back(text, 1_000_500.0 + 399.5 * PERIOD, STEP_MS)
+    stats = analyze(parse(text), FPS)
+    assert [c.at_seq for c in stats.clock_steps] == [100, 400]
+    assert run_status(stats)[1].endswith(
+        "at frame 400 (+1 more): latencies invalid (millis() discontinuity)"
+    )
+
+
+def test_queueing_never_reads_as_a_clock_step():
+    # A 250 ms stall then a back-to-back catch-up: device times stay in order.
+    assert find_clock_steps(parse(_text(_stream(300, lat=_burst_lat)))) == []
+    # A long backlog that drains (latency 5 s falling to 4 ms) is not a step either.
+    stats = analyze(parse(_text(_stream(600, lat=lambda i: max(4.0, 5000.0 - i * 40.0)))), FPS)
+    assert stats.clock_steps == [] and not stats.clock_invalid
+
+
+def test_an_impossible_fitted_drift_fails_as_an_inconsistent_clock():
+    # A step that only the calibration bursts straddle, too small to see between two
+    # frames but still a broken fit: the drift guard catches it.
+    stats = analyze(parse(_text(_stream(300), drift=-2000e-6)), FPS)
+    assert stats.clock_steps == []
+    verdict, reason = run_status(stats)
+    assert verdict == "FAIL" and reason.startswith(
+        "device clock inconsistent: fitted drift -2000 ppm"
+    )
+    assert "lat_p50_ms=" not in result_line(stats, (verdict, reason))

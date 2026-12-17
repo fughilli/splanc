@@ -375,7 +375,7 @@ export function EffectsBrowserScreen(
       info.appendChild(meta);
     }
     if (e.tags.length > 0 && !builtin) {
-      const tags = document.createElement("span");
+      tags = document.createElement("span");
       tags.className = "map-rowtags";
       tags.textContent = e.tags.map((t) => `#${t}`).join(" ");
       info.append(tags);
@@ -420,6 +420,7 @@ export function EffectsBrowserScreen(
       cards.clear();
       for (const u of unsubs) u();
       unsubs.length = 0;
+      playbackRows.clear();
     },
   };
 }
