@@ -12,9 +12,13 @@
 #     deploy is a one-shot tryboot trial with the health check and automatic rollback.
 #     (A plain `switch-to-configuration boot` would make the new system the default at
 #     once, with no rollback. Never deploy a HITL bridge that way.)
-#   * The health check also needs sshd up and the network reachable
-#     (splanc-hitl-reach): a system that boots and runs the bridge but can't be
-#     reached any more is rolled back before it is committed, not after.
+#   * The health check also needs sshd up and the management LAN reachable
+#     (splanc-hitl-reach: the LAN gateway answers a ping, sshd answers on the LAN
+#     address): a system that boots and runs the bridge but can't be reached any
+#     more is rolled back before it is committed, not after.
+#   * Ethernet stays a normal (default-route) link: it is the management path and,
+#     until a test gives the bridge the rig AP, its only one. A test that needs the
+#     field's Wi-Fi egress sets the wired profile never-default for its run.
 #   * No background update checks (they'd race the tests); tests drive the updaters.
 #   * The bridge agent may only touch the players listed in
 #     /var/lib/splanc-hitl/players (SPLANC_BRIDGE_PLAYERS, agent #918): the rig's AP is
@@ -65,23 +69,20 @@ let
 
   reach = pkgs.writeShellScript "splanc-hitl-reach" ''
     set -u
-    export PATH=${lib.makeBinPath [ pkgs.iproute2 pkgs.iputils pkgs.coreutils pkgs.gnugrep pkgs.gawk ]}
-    # One round: the default gateway answers a ping, every extra host answers, and
-    # sshd answers with its banner on this machine's own LAN address.
+    export PATH=${lib.makeBinPath [ pkgs.iproute2 pkgs.iputils pkgs.coreutils pkgs.gnugrep pkgs.gawk pkgs.bash ]}
+    # One round: every reach host answers a ping, and sshd answers with its banner on
+    # the address this machine uses towards the first one (its rig-LAN address).
     round() {
-      gw="$(ip -4 route show default | awk '/default/ {print $3; exit}')"
-      [ -n "$gw" ] || { echo "no default route"; return 1; }
-      ping -c1 -W2 "$gw" >/dev/null 2>&1 || { echo "gateway $gw does not answer"; return 1; }
       for h in ${lib.escapeShellArgs cfg.reachHosts}; do
         ping -c1 -W2 "$h" >/dev/null 2>&1 || { echo "$h does not answer"; return 1; }
       done
-      src="$(ip -4 route get "$gw" | grep -o 'src [0-9.]*' | awk '{print $2}')"
-      [ -n "$src" ] || { echo "no source address towards $gw"; return 1; }
+      src="$(ip -4 route get ${lib.escapeShellArg (lib.head cfg.reachHosts)} | grep -o 'src [0-9.]*' | awk '{print $2}')"
+      [ -n "$src" ] || { echo "no source address"; return 1; }
       banner="$(timeout 5 bash -c "exec 3<>/dev/tcp/$src/22 && head -c 4 <&3" 2>/dev/null || true)"
       [ "$banner" = "SSH-" ] || { echo "sshd does not answer on $src:22"; return 1; }
       return 0
     }
-    # Three failed rounds in a row (15 s) end the unit; systemd restarts it, so the
+    # Three failed rounds in a row (~15 s) end the unit; systemd restarts it, so the
     # health check (up and stable for 30 s) can't pass while the bridge is unreachable.
     fails=0
     while true; do
@@ -109,9 +110,13 @@ in
       '';
     };
     reachHosts = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
-      default = [ ];
-      description = "Hosts besides the default gateway that must answer a ping for the health check.";
+      type = lib.types.nonEmptyListOf lib.types.str;
+      default = [ "192.168.68.1" ]; # the rack LAN's gateway (hitl-rig-1's LAN)
+      description = ''
+        Hosts on the management LAN that must answer a ping for the health check. Keep
+        this to infrastructure that doesn't reboot with the rigs: a rig redeploy during
+        a trial would otherwise roll a good system back.
+      '';
     };
   };
 
@@ -138,8 +143,6 @@ in
         wantedBy = [ "multi-user.target" ];
         after = [ "network-online.target" "sshd.service" ];
         wants = [ "network-online.target" ];
-        path = [ pkgs.bash ];
-        # (pkgs.bash: the probe opens /dev/tcp from a child bash)
         unitConfig.StartLimitIntervalSec = 0;
         serviceConfig = {
           ExecStart = reach;

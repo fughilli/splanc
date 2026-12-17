@@ -97,6 +97,8 @@
           else [
             (import ./nix/hitl-app.nix { hitlSrc = hitl-reserve; })
             ./nix/attic-substituter.nix
+            # hitl-rig-1 only (inert elsewhere): recovery netboot for the bridge DUT.
+            ./nix/hitl-bridge-netboot.nix
             # The Pi rigs run one daemon on :8087 — the default (empty) extra list
             # yields the alloy.alloy config verbatim.
             (import ./observability/alloy.nix { })

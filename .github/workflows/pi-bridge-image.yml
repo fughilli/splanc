@@ -154,6 +154,8 @@ jobs:
           ls -l result-img/sd-image/
           # U-Boot cards (Pi 3 / Pi 4 / Zero 2 W) migrate to the kernel loader as a trial.
           if [ "$BOARD" = pi3 ]; then nix build ./pi/bridge/image#checks.aarch64-linux.migrate-pi3 -L --no-link; fi
+          # The HITL bridge DUT's recovery netboot payload (served by hitl-rig-1).
+          if [ "$BOARD" = pi3-hitl ]; then nix build ./pi/bridge/image#hitl-recovery-pi3 -L --print-out-paths --no-link | tee -a "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Size breakdown
         run: |
