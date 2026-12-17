@@ -70,8 +70,11 @@ peak memory in the tests and comparing it with 512 MB, not by running out.
   tailnet would be queried on `:8087`, show no daemon and fail CI as a rig that's down. With
   tailscaled gone, the node goes offline and discovery skips it. The bridge is reached over the
   rack LAN from rig-1: from a reservation container on rig-1, or with `ssh -J` through rig-1.
-- **No serial console.** None is needed for recovery, which uses SSH and network boot. Boot
-  failures are diagnosed from the previous boot's journal once the bridge is back.
+- **No serial console.** None is needed for recovery, which uses SSH and network boot. After a
+  rollback, the updater's `state.json` says why (`last_result`, for example "health check
+  failed: splanc-hitl-reach.service not up"). The failed trial's own journal is lost, because
+  the bridge keeps its journal in RAM to spare the card. A boot that fails before Linux leaves
+  no trace at all.
 - **No OLED HAT**, as before. The display's confirm flow goes through
   `/run/splanc-update-request/<action>` files, which the tests write directly.
 
@@ -271,6 +274,17 @@ and runs `splanc-system-update apply` against it. So every deploy is a one-shot 
 | A system that passes the health check and breaks later | committed, so it stays | **yes**, unless SSH still works |
 | `bootcode.bin` readable but corrupt, or a bad `start.elf`, `config.txt`, kernel or initrd | firmware hang before Linux; no power control | **yes** |
 | Card dead or write-protected | netboot rewrites it again and again | **yes** (new card) |
+
+**Checked on rig-3 (2026-12-17)**, each case deployed with `splanc-hitl-ota` from the committed
+`pi3-hitl` system:
+
+| Broken twin | Updater's verdict (`state.json`) | Back on the committed system |
+| --- | --- | --- |
+| `bad-bridge-unit` (`splanc-bridge` never starts) | "health check failed: splanc-bridge.service not up", `rolled_back` | about 7 min after the trial reboot (300 s health timeout, then a reboot) |
+| `bad-ssh-unreachable` (sshd on 2222) | "health check failed: splanc-hitl-reach.service not up", `rolled_back` | about 7 min |
+| `bad-kernel-panic` (stage-1 crash) | "the new system did not come up (tryboot fell back to the old one)", `rolled_back` | under 2 min |
+
+All three systems are now on the updater's `bad` list, so it won't offer them again.
 
 **Never** deploy with a plain `switch-to-configuration boot`: on a kernel-loader card that makes
 the new system the default at once, with no trial.
