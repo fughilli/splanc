@@ -43,6 +43,7 @@ import sys
 import time
 from contextlib import ExitStack, contextmanager
 
+import bridge_recovery
 from bridge_mesh_join_core import bridge_neighbour, verdict
 from hitl_client import Reservation
 from hitl_mesh_apply_at_skew import TimeDut, _hello
@@ -140,6 +141,10 @@ def run(args: argparse.Namespace) -> int:
         addr = rb.ssh(
             'printf %s "${HITL_ADDRESS:-$HITL_DUT_ADDR}"', capture=True, timeout=30
         ).stdout.strip()
+        # Every bridge test starts with the precheck: a sick or unreachable bridge goes
+        # through its recovery ladder (rollback, netboot, PoE) first; still down is a
+        # rig-down failure (bridge_recovery.BridgeDown), not this test's.
+        record["precheck"] = bridge_recovery.ensure_healthy(rb, addr, KEY, args.bridge_unit)
         br = Bridge(stack.enter_context(rb.forward(addr, 22)))
         if not br.wait_up(120):
             raise SystemExit(f"[bridge_mesh_join] can't reach the bridge at {addr} over SSH")
