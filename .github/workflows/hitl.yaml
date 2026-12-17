@@ -54,7 +54,12 @@
 # catalogs, the path-selected phone and web-OTA lanes). If anything is unsure — no
 # diff, Target Determinator fails, the map doesn't parse — every test runs. A diff
 # that can't reach any HITL test runs none, and the job passes without touching the
-# bench. The step summary lists every test with why it ran or didn't.
+# bench. The step summary lists every test with why it ran or didn't. The five long
+# soak tests ([soak] in pi/hitl/ci/overrides.toml) additionally run on a PR / merge
+# train only when its diff touches the DUT image they flash (firmware/ and what Bazel
+# builds into it) or the soak itself; push and workflow_dispatch keep the full suite.
+# A push to main whose tree a merge train's run already tested skips the suite (see
+# the train_gate job).
 name: HITL tests
 on:
   # Runs on `hitl`-labelled PRs (full flash + improv + ws against a real rig),
@@ -123,8 +128,16 @@ jobs:
     # secrets / tailnet) labelled `hitl`; on a `labeled` event only when the label
     # added is `hitl` (or the hitl-android/-ios lane opt-ins, which re-run the suite
     # with those lanes on), so tagging an unrelated label doesn't re-run the bench.
+    #
+    # A push to main first waits on train_gate (below): when the merge train that
+    # landed this commit already ran the suite on the identical tree, the post-merge
+    # suite is skipped (the job shows "skipped"; the run still concludes success).
+    # train_gate is skipped for every other event, and `!cancelled()` lets this job
+    # run past a skipped/failed gate (a broken gate runs the suite, never skips it).
+    needs: [train_gate]
     if: >-
-      github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'hitl') && (github.event.action != 'labeled' || contains(fromJSON('["hitl", "hitl-android", "hitl-ios"]'), github.event.label.name)))
+      !cancelled() && (needs.train_gate.result != 'success' || needs.train_gate.outputs.run != 'false') &&
+      (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'hitl') && (github.event.action != 'labeled' || contains(fromJSON('["hitl", "hitl-android", "hitl-ios"]'), github.event.label.name))))
     runs-on: ubuntu-latest
     # The repo default (read) plus issues: write, for the "File HITL flakes" step
     # (D-647). A job-level block replaces the default for every scope, hence
@@ -170,10 +183,12 @@ jobs:
       SERVER: ${{ github.event.inputs.server }}
       # Reservation scheduling class on the rigs (hitl-reserve priority classes;
       # reservations QUEUE and never preempt — a class only reorders the queue).
-      # merge-critical = the merge queue's merge_group runs and the post-merge run on
-      # main; everything else CI (labelled PRs, the Mac's periodic dispatch) = pr-ci.
-      # Humans/agents outside CI default to dev. Older rig daemons ignore it (FIFO).
-      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push') && 'merge-queue' || 'pr-ci' }}
+      # merge-critical = the merge queue's merge_group runs, the merge-train PRs
+      # (head branch mergetrain/*, opened by the queue runner mergetrain.py: their run
+      # gates the batch's merge) and the post-merge run on main; everything else CI
+      # (other labelled PRs, the Mac's periodic dispatch) = pr-ci. Humans/agents
+      # outside CI default to dev. Older rig daemons ignore it (FIFO).
+      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'mergetrain/'))) && 'merge-queue' || 'pr-ci' }}
       # Max time ONE test may HOLD a unit once active (the harness SIGTERMs itself and
       # releases). Replaces the old per-test 3600 s Bazel bound on the hold, now that
       # the Bazel timeout is raised to let tests wait in a progressing queue.
@@ -321,8 +336,28 @@ jobs:
           else
             echo "no base revision" > "$t/td.err"
           fi
+          # The DUT image the long soak tests flash: main-repo sources + BUILD/.bzl files
+          # of their //firmware/... data deps (owner decision 2026-12-17: the soaks gate
+          # only diffs that touch it; see [soak] in pi/hitl/ci/overrides.toml). Only
+          # needed when the selection can narrow (pull_request / merge_group). No list
+          # (query failed) => the soak stage keeps them.
+          image=""
+          if [ -z "$force" ] && [ -n "$BASE" ]; then
+            soaks=$(python3 pi/hitl/ci/hitl_select.py --print-soak-tests | paste -sd+ -)
+            if [ -n "$soaks" ] && timeout 900 bazel query --keep_going --output=label \
+                "let img = filter('^//firmware/', labels(data, $soaks)) in kind('source file', deps(\$img)) + buildfiles(deps(\$img))" \
+                > "$t/image-labels.txt" 2> "$t/image-query.log"; then
+              # //pkg:path/file -> pkg/path/file (//:file -> file); external repos dropped.
+              sed -n 's#^//\([^:]*\):\(.*\)$#\1/\2#p' "$t/image-labels.txt" | sed 's#^/##' > "$t/image-files.txt"
+              image="$t/image-files.txt"
+              echo "DUT image: $(wc -l < "$image") main-repo files"
+            else
+              echo "DUT image query failed (soak tests stay in):"; tail -n 5 "$t/image-query.log"
+            fi
+          fi
           python3 pi/hitl/ci/hitl_select.py \
             --pool "$t/hitl-pool.txt" \
+            ${image:+--image-files "$image"} \
             ${CHANGED:+--changed-files "$CHANGED"} \
             --impacted "$t/td.txt" --impact-error "$t/td.err" \
             --impact-universe "$t/hitl-universe.txt" \
@@ -838,6 +873,64 @@ jobs:
         with:
           path: ~/.cache/target-determinator/results
           key: td-results-${{ github.sha }}
+
+  # Post-merge gate for push to main (merge trains, 2026-12-17). The merge-train
+  # runner (mergetrain.py) squash-merges a green train's member PRs one by one and posts
+  # a `mergetrain/verified` commit status on each resulting main commit: `pending` while
+  # more members follow, then `success` on the last one once main's tree equals the
+  # tree the train's own HITL run tested (target_url = the train PR), or `failure` if it
+  # doesn't. The suite already ran on that exact tree, so a `success` skips main's
+  # post-merge suite (each used to take a top-class bench slot and was cancelled by the
+  # next merge 22 times in 23). So does main having moved past this commit: the newer
+  # push decides. `failure`, no status after a short grace (a merge made outside the
+  # train runner), or a timeout run the suite. workflow_dispatch (the Mac's periodic
+  # main runs) never comes here and always runs everything.
+  train_gate:
+    name: Merge-train gate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      statuses: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Did a merge train already test this tree?
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          decide() {
+            echo "run=$1" >> "$GITHUB_OUTPUT"
+            echo "$2"
+            { echo "### Merge-train gate"; echo "$2"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          start=$(date +%s)
+          while :; do
+            elapsed=$(( $(date +%s) - start ))
+            st=$(gh api "repos/$REPO/commits/$SHA/statuses?per_page=100" \
+                   --jq '[.[] | select(.context == "mergetrain/verified")][0] // {} | [.state // "", .description // "", .target_url // ""] | @tsv' 2>/dev/null || echo "")
+            IFS=$'\t' read -r state desc url <<< "$st"
+            case "$state" in
+              success) decide false "Skipped: ${desc:-train verified} ${url}. The train's HITL run tested this exact tree." ;;
+              failure|error) decide true "Running the suite: the merge train's tree check failed (${desc}) ${url}" ;;
+            esac
+            head=$(gh api "repos/$REPO/commits/main" --jq .sha 2>/dev/null || echo "")
+            if [ -n "$head" ] && [ "$head" != "$SHA" ] && gh api "repos/$REPO/compare/$SHA...$head" --jq .status 2>/dev/null | grep -qx ahead; then
+              decide false "Skipped: main has moved past $SHA (to $head); that push's run decides."
+            fi
+            if [ -z "$state" ] && [ "$elapsed" -ge 240 ]; then
+              decide true "Running the suite: no mergetrain/verified status on $SHA (not merged by a train)."
+            fi
+            if [ "$elapsed" -ge 900 ]; then
+              decide true "Running the suite: the train's status stayed '${state}' for 15 min."
+            fi
+            sleep 20
+          done
 
   # (Kept AFTER hitl_tests: test_ci_orchestration parses the first job's steps.)
   # An unlabelled PR's marker: a ~5 s job whose check is named "HITL not requested",
