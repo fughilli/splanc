@@ -439,11 +439,25 @@ extern "C" void lm_bg_work_end() {
 // JIT segments use no machine stack), so 5.25 KB is what the gate's x1.25 + ISR context
 // needs (5 KB until the lamp-power trigger/GPIO intrinsics put the bound at 3,856 B).
 // The measured high-water (~0.8 KB, `[stack]` status line) is NOT a sizing basis.
-static const uint32_t kRenderTaskStack = 5376;
+// The P4 (p4_stack_bound_test): static bound 4.4 KB, its worst path the scheduled
+// apply -> lamp power -> fx_clear chain (4.7 KB with #924's two-core shade), so the gate
+// needs ~6.1 KB; 7 KB leaves the lane executor room. RAM is plentiful there.
+static const uint32_t kRenderTaskStackC6 = 5376;
+static const uint32_t kRenderTaskStackP4 = 7168;
 // xmit: just stages/sends the LED frame; static bound ~0.9 KB (stack_bound_test; the gate
 // needs 1.4 KB), measured ~0.5 KB. It must never format a log line (ROM vsnprintf is
-// ~1.5 KB): its outcomes are handed to loop() to log (g_hw_reconfig_result).
-static const uint32_t kXmitTaskStack = 1536;
+// ~1.5 KB): its outcomes are handed to loop() to log (g_hw_reconfig_result). The P4's
+// PARLIO setup allocates a GDMA channel, whose esp_log tag lookup creates the log
+// mutex on first use: bound 1,040 B, so the gate needs 1.6 KB there.
+static const uint32_t kXmitTaskStackC6 = 1536;
+static const uint32_t kXmitTaskStackP4 = 2048;
+#if CONFIG_IDF_TARGET_ESP32P4
+static const uint32_t kRenderTaskStack = kRenderTaskStackP4;
+static const uint32_t kXmitTaskStack = kXmitTaskStackP4;
+#else
+static const uint32_t kRenderTaskStack = kRenderTaskStackC6;
+static const uint32_t kXmitTaskStack = kXmitTaskStackC6;
+#endif
 
 // Largest inbound protocol message: a full submit_map for kMaxLeds (~96 B/LED,
 // so 256 LEDs ≈ 25 KB; 32 KB leaves headroom). Sized to the LED cap rather than
