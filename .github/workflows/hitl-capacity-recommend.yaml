@@ -33,10 +33,9 @@ permissions:
   contents: read
 
 env:
-  # hitl-reserve tools/schedsim: the scheduler simulator (PR #24, approved design D-790).
-  # Move this to the merged commit once #24 lands.
+  # hitl-reserve tools/schedsim: the scheduler simulator (merged PR #24, approved design D-790).
   SCHEDSIM_REPO: https://github.com/fughilli/hitl-reserve.git
-  SCHEDSIM_REF: 2b4b2dd95171d8ecd805f696ce92849090031b65
+  SCHEDSIM_REF: 115c8506ea6390d661a2d0af680bdf2ca98b77e5
   HOSTS: hitl-rig-1,hitl-rig-2,hitl-rig-4,hitl-rig-5
 
 concurrency:

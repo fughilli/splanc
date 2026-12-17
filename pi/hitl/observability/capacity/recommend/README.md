@@ -27,9 +27,11 @@ candidate, and compares the same jobs.
 
 The simulator is **not copied**. It is the scheduler simulator in hitl-reserve
 (`tools/schedsim`, PR #24), imported from a checkout (`--schedsim` or `SCHEDSIM_DIR`; the
-workflow pins a commit). Interface used: `trace.build(resv)`, `sim.Sim(trace, fleet,
-policy, scarce_penalty, seed)` with `.live`, `.scarce_first`, `.reserve_after`, `.run()`,
-`job["start"]`, `.intervals`, `sim.Unit` and `sim.serves`.
+workflow pins the merged commit 115c850). Interface used: `trace.build(resv)`,
+`sim.Sim(trace, fleet, policy, scarce_penalty, seed)` with `.scarce_first`,
+`.reserve_after`, `.run()`, `job["start"]`, `.intervals`, `sim.Unit` and `sim.serves`. A job
+the fleet can never serve is dropped by the simulator at arrival (as the daemon rejects
+it) and counted as unserved.
 
 ## The model
 

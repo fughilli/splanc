@@ -7,8 +7,8 @@ buildable candidate (catalog.json), and compare per job. Stdlib only.
 
 The simulator is imported from a directory (SCHEDSIM_DIR or --schedsim), never copied:
 the interface used is trace.build(resv), sim.Sim(trace, fleet, policy, ...) with the
-.live / .scarce_first / .reserve_after attributes, .run(), job["start"], .intervals,
-sim.Unit and sim.serves.
+.scarce_first / .reserve_after attributes, .run(), job["start"], .intervals, sim.Unit and
+sim.serves (hitl-reserve 115c850 or later: it drops unservable jobs at arrival).
 """
 
 from __future__ import annotations
@@ -141,20 +141,6 @@ def apply_demand_rules(jobs: list[dict], catalog: dict) -> list[dict]:
             j["caps"] = sorted(set(j["caps"]) | set(r.get("caps_add", [])))
         out.append(j)
     return out
-
-
-def servable(simmod, job: dict, units) -> bool:
-    """Can some unit set of this fleet ever serve the job (count, caps, pins, colocation)?"""
-    c = [u for u in units if simmod.serves(u, job)]
-    if len(c) < job["n"]:
-        return False
-    if job["n"] == 1 or job.get("coloc", "any") == "any":
-        return True
-    by = defaultdict(int)
-    for u in c:
-        for d in u.domains:
-            by[d] += 1
-    return any(v >= job["n"] for v in by.values())
 
 
 def scale_jobs(jobs: list[dict], m: float, seed: int = 7) -> list[dict]:
@@ -533,26 +519,15 @@ def _init_worker(schedsim_dir, banks, policy):
 
 
 def replay_day(simmod, trace: dict, fleet: dict, policy: dict) -> dict:
-    """One day's jobs through the policy on this fleet. Jobs this fleet can never
-    serve are left out (they would queue forever) and reported as unserved."""
-    units = [simmod.Unit(i, d) for i, d in enumerate(fleet["units"])]
-    ok, unserved = [], []
-    for j in trace["jobs"]:
-        (ok if servable(simmod, j, units) else unserved).append(j)
-    out = {
-        "start": {},
-        "unserved": [j["id"] for j in unserved],
-        "busy": {},
-        "t0": trace["t0"],
-        "t_end": trace["t0"],
-    }
-    if not ok:
+    """One day's jobs through the policy on this fleet. A job this fleet can never serve
+    (the simulator drops it at arrival, as the daemon rejects it) is reported as unserved."""
+    out = {"start": {}, "unserved": [], "busy": {}, "t0": trace["t0"], "t_end": trace["t0"]}
+    if not trace["jobs"]:
         return out
-    tr = {"t0": trace["t0"], "t1": trace["t1"], "jobs": ok}
+    tr = {"t0": trace["t0"], "t1": trace["t1"], "jobs": trace["jobs"]}
     s = simmod.Sim(
         tr, fleet, policy["name"], scarce_penalty=policy.get("scarce_penalty_s", 300.0), seed=1
     )
-    s.live = {}
     s.scarce_first = bool(policy.get("scarce_first"))
     s.reserve_after = float(policy.get("reserve_after_s", 0.0))
     s.run()
