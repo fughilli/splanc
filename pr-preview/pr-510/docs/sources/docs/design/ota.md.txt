@@ -27,8 +27,8 @@ boot (`esp_flash_get_size`, `[loader] boot … flash=4096K`).
 
 | Image | Bytes | Notes |
 |---|---|---|
-| app (`esp32c6_netstack.bin`) | 2,157,392 | the player at main + #311 + the sensor core + OTA (2026-10-22) |
-| loader (`esp32c6_loader.bin`) | 1,278,896 | netstack + TLS 1.2 + littlefs + OTA, **no BLE** |
+| app (`esp32c6_netstack.bin`) | 2,120,240 | the player after the D-729 flash shrink (2026-12-13; 2,276,496 before it) |
+| loader (`esp32c6_loader.bin`) | 1,020,496 | netstack + TLS 1.2 + littlefs + OTA, **no BLE** (1,278,896 at 2026-10-22) |
 
 The loader is big because the Wi-Fi path needs the vendor Wi-Fi/PHY blobs
 (≈220 KB of `ieee80211`/`pm`/`wpa`/… text), mbedtls with TLS and x509 (≈290 KB),
@@ -50,7 +50,7 @@ the app is broken, **and** the stored Wi-Fi network is gone.
 
 **Two OTA slots don't fit:** 2 × 2.08 MB is more than the 3 MB the legacy table
 gives apps. **A Wi-Fi loader plus one app slot doesn't fit in that 3 MB either**
-(1.28 + 2.16 = 3.44 MB, and 1.55 + 2.16 with BLE). The only partition that can give room is littlefs, which
+(1.28 + 2.16 = 3.44 MB when the layout was chosen, and 1.55 + 2.16 with BLE; still 3.14 MB today). The only partition that can give room is littlefs, which
 the legacy table sizes at 896 KB and which holds well under 100 KB in practice: a
 512-LED map is about 20 KB, plus the topology, the effect (≤ 4 KB), the TLS
 identity (1 KB), the colour LUT (1 KB) and keypoints. The 64 KB coredump partition
@@ -64,9 +64,9 @@ is unused on the C6.
 | table | — | 0x8000 | 0x8000 | `firmware/loader/partitions_ota.csv` |
 | nvs | data/nvs | 0x9000, 20K | 0x9000, 20K | **unchanged**: Wi-Fi creds (#311), name, LED config |
 | otadata | data/ota | 0xe000, 8K | 0xe000, 8K | unchanged offset; bundles write it **erased** |
-| loader | app/factory | — | 0x10000, **1344K** | 1,278,896 B image: 95 KB spare |
+| loader | app/factory | — | 0x10000, **1344K** | 1,020,496 B image: 355,760 B (347 KiB) spare |
 | spiffs (littlefs) | data/spiffs | 0x310000, 896K | **0x160000, 384K** | moved and shrunk, migrated by the loader; holds a 2048-LED map + topology upload (~245 KB peak) |
-| app | app/ota_0 | 0x10000, 3072K | **0x1C0000, 2304K** | 2,157,392 B image: 197 KB spare (8.5 %) |
+| app | app/ota_0 | 0x10000, 3072K | **0x1C0000, 2304K** | 2,120,240 B image: 239,056 B (233 KiB) spare (10.1 %); 173,520 B under the layout_test cap |
 | coredump | data/coredump | 0x3F0000, 64K | — | dropped (unused) |
 
 The table binary comes from `firmware/loader/gen_partitions.py`, which is
@@ -424,12 +424,12 @@ Keyring changes, and any loader change, need a USB flash today. Here is why
 updating the loader over the air isn't safe in this layout:
 
 - **Only the app can write it.** The loader can't overwrite the factory slot
-  while running from it, so the app would erase and rewrite the 1.5 MB factory
+  while running from it, so the app would erase and rewrite the 1.3 MB factory
   partition (≈10–15 s of erase + program).
 - **A power cut in that window leaves no valid loader.** The app still boots
   (otadata selects it), but any later crash or rollback lands on an invalid
   factory image and the device needs USB. There is no second loader copy to fall
-  back to: flash is full, with 95 KB spare in the loader slot.
+  back to: an A/B pair doesn't fit (the loader slot has ≈347 KiB spare, not a second 1 MB copy).
 - **A bad loader has the same effect,** even when correctly signed.
 - **What a safe version would take:** an A/B loader pair. That doesn't fit in
   4 MB next to a 2.2 MB app slot. An alternative is a tiny immutable first stage

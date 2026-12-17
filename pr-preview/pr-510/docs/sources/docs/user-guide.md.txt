@@ -29,6 +29,8 @@ static site at `/user-guide/` on the deployed app.
     running fixture to reconstruct its LEDs in 3D.
   - [The mapping workspace](#the-mapping-workspace) — Inspect the 3D solve, clean up topology, and
     push maps to a device.
+  - [LED groups](#led-groups) — Name parts of a fixture (tips, faces, rings) so effects can light
+    them on their own.
 - **Effects**
   - [The effects library](#the-effects-library) — Browse, create, tag, and test the shader effects
     that drive your LEDs.
@@ -41,6 +43,8 @@ static site at `/user-guide/` on the deployed app.
     or start offline.
   - [Managing devices](#managing-devices) — Connect, rename, re-discover, and forget the controllers
     you know.
+  - [Meshing fixtures](#meshing-fixtures) — Link fixtures with mesh firmware so they change
+    together, on the same frame.
   - [Flashing firmware](#flashing-firmware) — Commission a blank board over USB, right from the
     browser.
   - [Color correction](#color-correction) — Tune per-device gamma and white balance so colors read
@@ -207,10 +211,11 @@ is the LED at output index N. The file is named after the map plus today's date.
 it opens the share sheet; choose **Save to Files**.
 
 - **CSV (TouchDesigner, spreadsheets)** — columns
-  `index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength`.
-  Positions are in **metres**. In TouchDesigner, point a Table DAT's File at the CSV and wire it
-  into a DAT to SOP's Points DAT. You get one point per LED, numbered by `index`, and the other
-  columns become point attributes.
+  `index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength,groups`.
+  Positions are in **metres**. `groups` lists the LED's most specific LED groups, separated by `;`
+  (empty when it is in none). In TouchDesigner, point a Table DAT's File at the CSV and wire it into
+  a DAT to SOP's Points DAT. You get one point per LED, numbered by `index`, and the other columns
+  become point attributes.
 - **Chromatik fixture (.lxf)** — copy it into the Fixtures folder under your Chromatik home
   directory and add it from the Fixture Chooser. Its points follow output order (one component per
   channel). A **Scale** parameter sets units per metre: the default 100 means centimetres; set 1 for
@@ -230,6 +235,50 @@ it opens the share sheet; choose **Save to Files**.
 The 3D view honors the render knobs in Settings ▸ Appearance (LED size, glow, background, ground
 grid, and axes triad).
 
+### LED groups
+
+_Name parts of a fixture (tips, faces, rings) so effects can light them on their own._
+
+A group is a named set of LEDs on one map, such as `tips` or `core.face1`. Groups nest: `tips.tip3`
+is inside `tips`, and a parent includes every LED of its subgroups. Effects ask about them with
+`in_group("tips")`, `group_index("tips")`, `group_count("tips")` and `group_t("tips.tip3")`.
+
+Open a map and tap **Groups**. While the panel is open, the 3D view colours each LED by its deepest
+group; LEDs in no group are grey.
+
+#### Making a group
+
+- **New group** opens selection mode: the 3D view fills the screen. Pick LEDs with **Tap**,
+  **Lasso**, **Box**, **Segment** (a whole topology segment) or **Range** (LED numbers in wiring
+  order). Choose **Add** or **Remove**, and use **Invert** or **Clear** as needed. Two fingers (or
+  the right mouse button) turn the view.
+- **Nearest side only** (on by default) keeps a lasso or box to the LEDs facing you, so selecting
+  one face of a shell doesn't take the face behind it.
+- **Next** asks for the name, where it goes (top level or inside another group) and a colour. Names
+  become lowercase with underscores: "Tip 3" is saved as `tip_3`.
+- On a computer: T tap, L lasso, B box, I invert, Esc cancel, Enter next.
+
+#### Changing groups
+
+- Tap a group to light just its LEDs. Tap its colour dot to recolour it.
+- **⋯** has Edit LEDs, Rename, Add child, Move under…, Colour and Delete. Renaming or moving a group
+  takes its subgroups with it.
+- A group's row shows how many separate runs of LEDs it has. Fewer, longer runs keep effects small
+  on the device.
+- **Save** keeps the groups with the map on this phone. **Send to device** stores them on the
+  fixture; an effect that uses groups switches to the new ones right away, without restarting.
+- If the fixture holds different groups for this map, the panel asks which to keep: **Use device's**
+  or **Send mine**.
+
+#### Re-mapping
+
+A new capture replaces the fixture's map, and the fixture drops its groups. When the new map has the
+same number of LEDs, the app sends the groups again by itself. Otherwise it keeps them on the new
+map and asks you to check them in the Groups editor.
+
+An effect that uses a group a fixture doesn't have still runs there: the group is treated as empty,
+and the app warns which fixtures lack it.
+
 ## Effects
 
 ### The effects library
@@ -238,9 +287,10 @@ _Browse, create, tag, and test the shader effects that drive your LEDs._
 
 ![The effects library — Splanc app screen](user-guide/img/effects-library.png)
 
-The Effects tab is a library of animations, mirroring the maps browser: a search box, tag chips,
-folders, and a row per saved effect. Tap one to open the editor; the + button creates a new effect
-from a starter template.
+The Effects tab is the app's home: a card on top says which fixture is connected and what it's
+playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
+fixture and adjust its sliders and colours; Open in editor changes its code. The + button creates a
+new effect.
 
 #### In the library
 
@@ -396,6 +446,37 @@ app uses.
   **Offline** for a unit that will never see its network again. To save airtime when an Auto board's
   network may be gone for a long time, set **Slow down after unseen for** (hours) to opt in to one
   scan per **Slowed scan interval** (15 min by default). It is off (0) unless you set it.
+
+### Meshing fixtures
+
+_Link fixtures with mesh firmware so they change together, on the same frame._
+
+Fixtures with the mesh firmware (their device settings show a **Mesh** section) can talk to each
+other directly, with no extra hardware. Control one, and every fixture in its mesh changes on the
+same frame.
+
+#### Create a mesh
+
+- Open a fixture's ⋮ device settings and tap **Create a mesh**.
+- Pick the fixtures to link (any you have added to the app), then name the mesh.
+- The app makes the mesh's admin key and keeps it on this phone or browser, sets each fixture up in
+  turn over its Wi-Fi or Bluetooth connection, and shows them joining and syncing their clocks.
+
+#### Managing a mesh
+
+- When the app connects to a fixture in a mesh it created, it unlocks it with the stored key by
+  itself.
+- **Control the whole mesh** sends effects, sliders, brightness and crossfades through that fixture
+  to all of them. Each change lands on every fixture on the same frame; a slider being dragged
+  follows within a few milliseconds and settles on the same frame when you let go.
+- **Add a fixture to this mesh** runs the same set-up for more fixtures.
+- A fixture asking to join shows up with **Admit**. Admit only your own.
+- Tap a member to **Remove** it (it leaves and can be added again) or, for a lost or given-away
+  fixture, **Block it for good** (the mesh changes its keys).
+- **Back up this mesh** gives you one text with the mesh's admin key. Keep it like a password. On
+  another phone, **Use a mesh from another phone** adds the mesh there, so both can manage it.
+- Without that backup only the phone or browser that created a mesh can manage it. If its data is
+  cleared, reset each fixture's mesh from its USB console (`MESH LEAVE`) and create a new one.
 
 ### Flashing firmware
 

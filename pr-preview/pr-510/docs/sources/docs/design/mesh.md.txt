@@ -553,7 +553,9 @@ Messages larger than the payload are fragmented at the port layer (like the swar
 | 21    | `TIME_BASE`  | broadcast                                               | the show epoch in mesh time (§6.3)                                  |
 | 22    | `FRESHNESS`  | unicast or broadcast                                    | session grants, acks, confirms, rekeys (§7.6, §7.9); own auth       |
 | 23    | `BULK`       | broadcast                                               | bulk transfers (blob catch-up, M6); lowest relay priority (§10.6)   |
-| 24–31 | reserved     |                                                         |                                                                     |
+| 24    | reserved     |                                                         | claimed by the live-update authenticator (mesh-tesla, #551)         |
+| 25    | `CLOCK`      | broadcast                                               | the wall clock on mesh time (`schedule.md` "On a mesh"); admin-class |
+| 26–31 | reserved     |                                                         |                                                                     |
 
 Link frame types beyond the swarm's (new `FrameType` values in the ported proto):
 
@@ -586,6 +588,18 @@ Phase 1. A member answers anything else with `error{unsupported_over_mesh}`.
 content id per deck, brightness, scene generation per group, free and min heap, fps, the
 parent it hears best (id + RSSI), time-sync error estimate, Wi-Fi state (associated / mesh-only),
 the hash of its certificate (8 B prefix; full pin on request).
+
+`MeshTopology` (`splanc_mesh::topo`, tag `0x24` on `STATUS`, its own packet so an older member
+ignores it and keeps the 27-byte status): the member's room pose (translation in cm as 3 × i16,
+the rotation as the quaternion's x, y, z × 32767 with w ≥ 0, the room name cut to 16 bytes) and
+its radio neighbours (at most 8: id, average RSSI, unicast delivery %). 36 B with no pose, 65 B
+at most. The neighbours go out every 10 s; the pose when it changes and at least once a minute
+(a generation byte tells a peer its copy is stale). It is flooded like the status, so every
+member keeps every live peer's latest pose and neighbours (`MeshStack::peer_topo`): effects can
+read peers' positions locally later. The app reads it from the gateway with
+`get_mesh{topology}` (paged: a 16-member mesh does not fit one 2 KB reply) for the mesh map.
+The pose comes from the player at the 1 Hz status point (`lm_mesh_pose_fill`, no render lock);
+a front end that runs the mesh for another processor (the P4's C6) fills the same hook.
 
 ### 5.5 Effect programs: content-addressed blobs
 
@@ -947,6 +961,10 @@ The mode is a per-mesh setting the owner changes from the app at any time.
 | **Closed** (authenticated join) | A device that proves it holds the **site secret** (given at provisioning) | **Member**: controllable from the gateway, holds the mesh key                              | AES-CCM under the mesh key (§7.5)                                       |
 | **Locked**                      | Only devices the owner approved, by device key                            | **Member**, on the allow-list                                                              | Mesh key; removal rotates it (§7.6)                                     |
 
+**As built (2026-12-02):** open mode is "open = full member" (§7.3a): any device in no mesh
+that hears an open mesh joins it as a **member** (not a guest), revoked keys excepted. The
+guest row above is the M7b design it replaces for now.
+
 Open mode runs **alongside** the closed traffic: the owner's members are still members under
 the mesh key, and the mesh additionally publishes a follow stream that guests can read. Turning
 open mode off stops the follow stream; guests fall away and members are untouched.
@@ -975,7 +993,51 @@ Persisted in littlefs (one small file, written only on membership changes):
 The site secret is a 32-byte value the app creates per installation and hands to every device
 it provisions. The C6 has an ECC accelerator; even in software one ECDH per join is a one-off.
 
+### 7.3a Open mode as built: "open = full member" (owner decision, 2026-12-02)
+
+For live shows and workshops the owner chose a simpler open mode than §7.4's guests. **This
+variant replaces the M7b guest / follow-stream design for now**; §7.4 stays as the record of
+that design (its code is still compiled out behind the `open_mode` feature).
+
+- **Who joins.** A member of a mesh in `MESH_MODE_OPEN` admits **any** device that asks, without
+  the site-secret proof and without the app's approval, exactly like the site-secret path of §7.3:
+  it wraps the mesh key, the epoch, the mode and the **admin public key** for the joiner under
+  ECDH of the two device keys (HKDF salted with the mesh id: trust on first use, as approval
+  joins). The joiner becomes a **full member** (controllable, relays, joins admin sessions:
+  it verifies grants and signed admin commands with the admin public key it learned). It never
+  gets the admin secret (fixtures never hold it) nor the site secret. Revoked device keys (§7.6)
+  are still refused. Each member admits at most one proof-less device per 250 ms (each admission
+  is an ECDH on its receive path); a throttled joiner gets in on its next request (every 2 s).
+- **Discovery.** A device in **no mesh** (never provisioned, or after a reboot following a leave)
+  turns its mesh on at boot only to listen (when the mesh block fits and 16 KB of heap stays free besides, as for a member;
+  console `MESH DISCOVER on|off`). The beacon flag is the advert's mode field: only `Open`
+  adverts (at a key epoch, 1..=254) attract it, so closed and locked meshes never do. The
+  **first** open mesh heard wins: the device takes its mesh id and channel from the advert and
+  asks to join, ignoring every other mesh from then on. Admitted, it holds what a provisioned
+  member holds (`ProvisionSource::Discovered` in its persisted state) and comes back at boot
+  like one. Not admitted within 30 s (the mesh closed, or refuses it), it lets that mesh go,
+  skips it for 30 s and listens again. A device with a mesh (provisioned, restored, joined)
+  never discovers. To the app a listening device is "not in a mesh" (`MeshState.on` false,
+  `discovering` true), so "Create a mesh" and "Add to …" still work on it.
+- **Switching.** `MeshAdmin.set_mode` (the existing `SetMode` membership command, now with a
+  mesh-time generation so a later switch from any gateway wins) applies mesh-wide to every
+  member of the admin session. It is **admin-only**: the gateway refuses it on a connection a
+  delegate's grant unlocked (`MESH_ADMIN_ADMIN_ONLY`), and members refuse a `SetMode` from a
+  delegate's session even if a modified gateway sends one. The app shows the mode to everyone in
+  the mesh and the "Open mesh (show mode)" switch only to the owner (`role === "admin"`), with a
+  confirmation that any Splanc device nearby that is not in a mesh will join.
+- **Closing again.** Switching back to closed stops new devices joining at once (adverts say
+  closed; members stop admitting). Devices that joined stay members until removed (eject, or
+  block for good with a rotation).
+- **Limits.** Discovery hears only the channel the device's radio is on (AP-anchored: be on the
+  same venue Wi-Fi as the mesh). An outsider can advertise a fake open mesh and capture
+  discovering devices (trust on first use; it gains nothing over a device in no mesh). A member
+  that was off while the mode changed keeps its old mode until the next switch reaches it.
+
 ### 7.4 Open mode: what guests can and cannot do
+
+> **Superseded for now** (owner decision, 2026-12-02): open mode is built as "open = full
+> member" (§7.3a). The guest design below (M7b) is not built; its code stays behind `open_mode`.
 
 The point of open mode: someone shows up with a fixture they built, it joins and starts doing
 the coordinated effects. A guest must be able to follow the show, and must never be able to run
@@ -1204,7 +1266,16 @@ The verify runs in the mesh task, once per session, never in the render task. It
 touch effects as long as the render task keeps its higher priority on the single C6 core.
 
 **Recovery.** USB console `mesh admin reset` clears the admin public key on that device; the
-app re-provisions it.
+app re-provisions it. (As built in M7: `MESH LEAVE` erases the whole membership.)
+
+**M7 on hardware** ([mesh-m7.md](mesh-m7.md)): the app's `mesh_admin` provisions, unlocks with
+a signed grant, admits, revokes and ejects; the device key is the per-device TLS key; the
+membership persists in littlefs and survives reboots. On three C6s: a closed mesh forms from
+the site secret in 5.8 s, an unapproved fixture waits until admitted (then joins in 1.5 s),
+an insider's envelope control and beacon epochs are refused, a revocation holds across a
+reboot, and effects stay at 80 fps. A member's grant costs 53–55 ms of C6 CPU (ECDSA verify +
+ECDH), the gateway's Ack 10 ms (ECDH), once per session. On a mesh with an admin key the show
+epoch now travels as the session's signed `TIME_BASE`; beacons only gossip it.
 
 **Threat model.**
 - An attacker with a board extracts its device key and the mesh key. It can then act as that
@@ -1534,6 +1605,14 @@ message MeshResult {
 - **Fan-out**: the gateway checks the inner arm against the allow-list, dispatches locally if
   targeted (`lm_ws_dispatch`), and floods one `MeshControl`. One broadcast reaches every target;
   per-member unicast is only for a short explicit node list.
+- **Alone**: with nobody else in the admin session (every other member is off, or none has
+  confirmed the grant yet) the gateway still dispatches the change itself and answers with its
+  own reply, effect programs included; members that come back catch up. Earlier firmware
+  refused instead (`NO_MESH` in 1.17.0, later `NO_MEMBERS`) and applied nothing: a lone fixture
+  ignored every effect, brightness and uniform while power, never relayed, still worked. The
+  app re-sends a change refused with `NO_MEMBERS`, `NO_MESH` or `LOCKED` to the connected
+  fixture alone, says so, and goes direct for 15 s before trying the mesh again; other
+  refusals are shown as errors.
 - **Replies**: each target sends `MeshReply` unicast to the gateway with the `op_id` and a
   status (ok, error code, or a small reply under 150 B). Large replies (`welcome`, effect
   uniforms of a big effect) are not relayed; the app uses `MeshStatus` and targeted `get_*`
@@ -1612,7 +1691,8 @@ The radiolarians may run live shows from the bridge, so the bridge path is **Pha
 - **Time base across the link.** The P4 owns the renderer clock and the time base; the C6 owns
   mesh time. The C6 keeps a C6↔P4 clock offset (a `time_sync_ping` round trip over SDIO every
   few seconds: sub-ms, symmetric) and converts `TIME_BASE` into the P4's clock before
-  forwarding `SetTimeBase`. `apply_at_ms` is in time-base ms and needs no conversion.
+  forwarding `SetTimeBase`. `apply_at_ms` is in time-base ms and needs no conversion. Built as
+  link frames of their own (`TIME`, `TIMEBASE`; `docs/design/p4-c6-split.md` §4.3.2).
 - **BLE → mesh is Phase 1** (sites without Wi-Fi), so `kModeMesh` (radio up, no AP) is Phase 1
   too, and the BLE coex rules of §4.3 apply to whichever fixture the phone is connected to.
 - **The WLEDs are on the P4's Ethernet** (owner). `p4-ethernet-ddp.md` drives WLED boards over
