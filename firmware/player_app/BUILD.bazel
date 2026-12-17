@@ -2591,6 +2591,42 @@ py_test(
     ],
 )
 
+filegroup(
+    name = "esp32p4_player_c6_elf",
+    srcs = [":esp32p4_player_c6"],
+    output_group = "elf",
+)
+
+# The P4 player's tasks over the same edges and allowances (stack_bound_p4.json: its
+# roots, the P4 mask ROM's frames, and the vendor code only it links).
+py_test(
+    name = "p4_stack_bound_test",
+    srcs = ["tests/test_stack_bound.py"],
+    data = [
+        "clock_watch.h",
+        "console_watch.h",
+        "main.cpp",
+        "net_output.cpp",
+        "serial_log.h",
+        "stack_bound.json",
+        "stack_bound_p4.json",
+        "wled_discovery.cpp",
+        ":esp32p4_player_c6_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+        "ROOTS": "$(rlocationpath stack_bound_p4.json)",
+    },
+    main = "tests/test_stack_bound.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//tools/stack_bound:stack_bound_lib",
+        "@rules_python//python/runfiles",
+    ],
+)
+
 py_test(
     name = "stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],

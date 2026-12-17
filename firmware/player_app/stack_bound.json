@@ -15,12 +15,12 @@
     {
       "name": "render",
       "symbol": "render_task(void*)",
-      "reserved_from": ["firmware/player_app/main.cpp", "kRenderTaskStack = (\\d+);", 1]
+      "reserved_from": ["firmware/player_app/main.cpp", "kRenderTaskStackC6 = (\\d+);", 1]
     },
     {
       "name": "xmit",
       "symbol": "xmit_task(void*)",
-      "reserved_from": ["firmware/player_app/main.cpp", "kXmitTaskStack = (\\d+);", 1]
+      "reserved_from": ["firmware/player_app/main.cpp", "kXmitTaskStackC6 = (\\d+);", 1]
     },
     {
       "name": "sensor",
@@ -122,7 +122,7 @@
     "pm_go_to_wake",
     "ppTxPkt"
   ],
-  "_rom_frames": "Mask-ROM callees' worst-case stack: name -> [ROM depth in B, newlib syscall stubs it reaches, whose firmware implementations are added on top]. The firmware ELF holds no ROM code, so without this every ROM call counted as 0 B; ROM newlib printf is ~1.5 KB (_svfprintf_r alone 1,072 B), which hid xmit's overflow on its reconfigure log line (#384). esp_log reaches ROM vprintf through esp_log_vprint_func (the indirect edge above). Regenerate with tools/stack_bound/rom_frames.py against the esp-rom-elfs 20240305 esp32c6_rev0_rom.elf (provenance in that script) when the firmware starts calling a new ROM function.",
+  "_rom_frames": "Mask-ROM callees' worst-case stack: name -> [ROM depth in B, newlib syscall stubs it reaches, whose firmware implementations are added on top]. The firmware ELF holds no ROM code, so without this every ROM call counted as 0 B; ROM newlib printf is ~1.5 KB (_svfprintf_r alone 1,072 B), which hid xmit's overflow on its reconfigure log line (#384). esp_log reaches ROM vprintf through esp_log_vprint_func (the indirect edge above). Regenerate with tools/stack_bound/rom_frames.py against the esp-rom-elfs 20240305 esp32c6_rev0_rom.elf (provenance in that script) when the firmware starts calling a new ROM function (sscanf, from setup() and the console hook, was missing until the P4 gate's regeneration).",
   "rom_frames": {
     "Cache_Disable_ICache": [16, []],
     "Cache_Enable_ICache": [16, []],
@@ -228,6 +228,7 @@
     "set_channel_rfpll_freq": [352, []],
     "set_rfpll_freq": [288, []],
     "set_rx_sense_rom": [16, []],
+    "sscanf": [2672, ["_calloc_r", "_free_r", "_malloc_r", "_realloc_r"]],
     "snprintf": [1552, ["_calloc_r", "_free_r", "_malloc_r", "_realloc_r"]],
     "sprintf": [1552, ["_calloc_r", "_free_r", "_malloc_r", "_realloc_r"]],
     "strdup": [48, ["_malloc_r"]],
