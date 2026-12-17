@@ -6,8 +6,8 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_fx_shade, lm_fx_stage, lm_fx_staged_apply, lm_fx_staged_take, lm_fx_update, lm_player_handle, lm_player_init,
-    lm_sched_apply, lm_sched_len, FEATURES,
+    lm_fx_shade, lm_fx_stage, lm_fx_staged_apply, lm_fx_staged_take, lm_fx_update, lm_fx_values_line, lm_player_handle,
+    lm_player_init, lm_sched_apply, lm_sched_len, lm_time_base_put, FEATURES,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -198,4 +198,33 @@ fn glides_and_start_values_for_a_staged_load() {
     raw_at(&values_for(0.5, "newer", Some(7_200)), 17_150);
     unsafe { lm_sched_apply(17_200) };
     assert!((shown() - 0.5).abs() < 0.01);
+    assert_eq!(values_line(), "[fx] start values for \"newer\" applied deck=0 n=1");
+    assert_eq!(values_line(), "", "logged once");
+
+    // The mesh slews the time base 1 ms between the staging and the switch (mesh_effect's
+    // cue, one member of three, on CI): the queued values and the staged load move
+    // together, so the values still wait for the load and land on the incoming effect.
+    let slew = submit("slew", "uniform float v : 0.0 .. 1.0 = 0.0;\nvoid update() {}\nvec3 shade(Led led) { return vec3(v); }\n");
+    assert_eq!(unsafe { lm_fx_stage(slew.as_ptr(), slew.len(), 8_000, 17_300, &mut replaced) }, 1);
+    raw_at(&values_for(0.8, "slew", Some(8_000)), 17_310);
+    assert_eq!(unsafe { lm_sched_len() }, 1);
+    unsafe { lm_time_base_put(9_999, true, -1) }; // epoch 10_000 -> 9_999, same generation
+    // One frame covering the switch (frames are 12.5 ms apart on a fixture).
+    let bits = unsafe { lm_sched_apply(18_005) };
+    assert_eq!(bits & 8, 8, "the staged load is due on this frame");
+    assert_eq!(unsafe { lm_sched_len() }, 1, "its start values wait for it");
+    unsafe { lm_fx_staged_apply() };
+    assert!((shown() - 0.8).abs() < 0.01, "the slewed switch starts with its values: {}", shown());
+    assert_eq!(values_line(), "[fx] start values for \"slew\" applied deck=0 n=1");
+    assert_eq!(unsafe { lm_fx_staged_take(&mut f, &mut n, &mut d) }, 1);
+
+    // Values whose effect never loads say why they were dropped.
+    raw_at(&values_for(0.3, "gone", None), 18_100);
+    assert_eq!(values_line(), "[fx] start values for \"gone\" dropped: deck 0 runs \"slew\"");
+}
+
+fn values_line() -> String {
+    let mut buf = [0u8; 160];
+    let n = unsafe { lm_fx_values_line(buf.as_mut_ptr(), buf.len()) };
+    String::from_utf8_lossy(&buf[..n]).into_owned()
 }
