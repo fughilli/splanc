@@ -1806,7 +1806,7 @@ mod tests {
         assert!(m.stack.membership.is_member());
         let base = golden_topo();
         for i in 0..15u16 {
-            let mb = m.stack.fanout.touch(t, 0x4000 + i);
+            let mb = m.stack.fanout.touch(t, 0x4000 + i).expect("never forgotten");
             mb.status = Some(StatusMsg { firmware: 0xdead_beef, uptime_s: 3600, heap_free: 52_000, heap_min: 31_000, fps: 80, brightness: 255, sync: 2, time_err_us: 40, last_error: 0, last_error_op: 0 });
             let mut tp = base;
             tp.n = topo::NEIGHBOURS as u8;
