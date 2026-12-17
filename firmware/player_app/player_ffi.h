@@ -466,6 +466,14 @@ bool lm_fx_update(float time_s, float dt_s, uint32_t frame, uint32_t led_count);
 // the crossfade (at an endpoint only that deck shades). False when no deck
 // produced a colour (nothing loaded, or a bounded-execution guard cancelled it).
 bool lm_fx_shade(uint32_t idx, float x, float y, float z, uint8_t rgb[3]);
+#if CONFIG_IDF_TARGET_ESP32P4
+// The P4's batched shade (docs/design/p4-pie-simd.md): LEDs idx0..idx0+n (n <= 16)
+// at xyz[3*j..], colours to rgb[3*j..]; returns the mask of LEDs that produced a
+// colour (bit j, same meaning as lm_fx_shade's return). Bit-exact with lm_fx_shade.
+uint32_t lm_fx_shade_batch(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
+// Lane executor switch: on = 1/0, < 0 report only; status line to out.
+size_t lm_fx_lanes(int32_t on, char *out, size_t cap);
+#endif
 // Copy deck A's uniform manifest into out (cap bytes). Returns the
 // length written, -1 when no effect is loaded, -2 when it doesn't fit cap.
 int32_t lm_fx_manifest(uint8_t *out, size_t cap);
