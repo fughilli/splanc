@@ -8,10 +8,10 @@
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <nvs.h>
 #if defined(LM_SENSOR_SIM)
-#include <freertos/semphr.h>
 #include <string.h>
 #endif
 
@@ -38,6 +38,19 @@ constexpr UBaseType_t kSensorTaskPrio = 5;
 static const uint32_t kSensorTaskStack = 3328;
 
 i2c_master_bus_handle_t g_bus = nullptr;
+// The bus lock: every transaction (native sensor task, driver task, RTC on the loop
+// task), a scan, and bringing the bus up / down. The driver VM polls on its own task
+// now, so the device table (g_devs) and g_bus itself have more than one user. Created
+// with the bus pins (sensor_begin); null = no bus can exist.
+SemaphoreHandle_t g_bus_mtx = nullptr;
+struct BusLock {
+  BusLock() {
+    if (g_bus_mtx) xSemaphoreTake(g_bus_mtx, portMAX_DELAY);
+  }
+  ~BusLock() {
+    if (g_bus_mtx) xSemaphoreGive(g_bus_mtx);
+  }
+};
 // Device handles per 7-bit address, created lazily: the IMU (0x68/0x69), the RTC
 // (0x51/0x52/0x68) and a driver VM part. Created on the task that first talks to the
 // address (setup for the IMU and the RTC), looked up read-only after that.
@@ -61,6 +74,10 @@ int to_ret(esp_err_t e) {
 }
 
 i2c_master_dev_handle_t dev_for(uint8_t addr, int *ret) {
+  if (!g_bus) {  // released (no RTC) or never up: a NACK-free failure
+    *ret = 2;
+    return nullptr;
+  }
   for (auto &s : g_devs) {
     if (s.dev && s.addr == addr) return s.dev;
   }
@@ -90,14 +107,14 @@ i2c_master_dev_handle_t dev_for(uint8_t addr, int *ret) {
   return nullptr;
 }
 
-int bus_write_read(void *, uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
+[[maybe_unused]] int hw_write_read(void *, uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
   int ret = 0;
   i2c_master_dev_handle_t d = dev_for(addr, &ret);
   if (!d) return ret;
   return to_ret(i2c_master_transmit_receive(d, wr, wn, rd, rn, kXferTimeoutMs));
 }
 
-int bus_write(void *, uint8_t addr, const uint8_t *wr, size_t wn) {
+[[maybe_unused]] int hw_write(void *, uint8_t addr, const uint8_t *wr, size_t wn) {
   int ret = 0;
   i2c_master_dev_handle_t d = dev_for(addr, &ret);
   if (!d) return ret;
@@ -105,8 +122,6 @@ int bus_write(void *, uint8_t addr, const uint8_t *wr, size_t wn) {
 }
 
 uint32_t cycles() { return (uint32_t)esp_cpu_get_cycle_count(); }
-
-const LmI2cOps kOps = {nullptr, bus_write_read, bus_write, cycles};
 
 #if defined(LM_SENSOR_SIM)
 // -- Simulated IMU (bench builds only: --per_file_copt=...sensor_bus.cpp@-DLM_SENSOR_SIM)
@@ -242,12 +257,27 @@ uint64_t poll_cpu_sum = 0, window_c0 = 0;
 }  // namespace sim
 #endif
 
+// The LmI2cOps every user gets: one transaction under the bus lock.
+int bus_write_read(void *c, uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
+  BusLock l;
 #if defined(LM_SENSOR_SIM)
-const LmI2cOps kSimOps = {nullptr, sim::write_read, sim::write, cycles};
-#define LM_SENSOR_OPS kSimOps
+  return sim::write_read(c, addr, wr, wn, rd, rn);
 #else
-#define LM_SENSOR_OPS kOps
+  return hw_write_read(c, addr, wr, wn, rd, rn);
 #endif
+}
+
+int bus_write(void *c, uint8_t addr, const uint8_t *wr, size_t wn) {
+  BusLock l;
+#if defined(LM_SENSOR_SIM)
+  return sim::write(c, addr, wr, wn);
+#else
+  return hw_write(c, addr, wr, wn);
+#endif
+}
+
+const LmI2cOps kOps = {nullptr, bus_write_read, bus_write, cycles};
+#define LM_SENSOR_OPS kOps
 
 // The IMU keeps power across an ESP32 reset; a reset mid-read can leave it
 // holding SDA low until it sees more clocks (indoor_localization hit this on
@@ -284,6 +314,7 @@ void recover_bus(int sda, int scl) {
 }
 
 void free_bus() {
+  BusLock l;
   for (auto &s : g_devs) {
     if (s.dev) i2c_master_bus_rm_device(s.dev);
     s.dev = nullptr;
@@ -346,6 +377,7 @@ void *drv_alloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_INTERNAL | MAL
 void drv_free(void *p) { heap_caps_free(p); }
 
 bool make_bus(int sda, int scl) {
+  BusLock l;
   recover_bus(sda, scl);
   i2c_master_bus_config_t bc = {};
   bc.i2c_port = -1;  // any free HP I2C controller
@@ -371,12 +403,20 @@ bool drv_bus_ensure() {
   if (g_bus) return true;
   if (!g_pins_ok || !make_bus(g_sda, g_scl)) return false;
   lm_sensor_set_ops(&kOps);
-  Log().printf("[sensor] i2c bus up for the driver VM (sda=%d scl=%d)\n", g_sda, g_scl);
+  // print, not printf: the stack bound counts every LmDrvHost callback under the
+  // driver VM's poll (stack_bound.json indirect edges), and ROM vsnprintf is ~1.5 KB.
+  Print &log = Log();
+  log.print("[sensor] i2c bus up for the driver VM (sda=");
+  log.print(g_sda);
+  log.print(" scl=");
+  log.print(g_scl);
+  log.print(")\n");
   return true;
 }
 
 size_t drv_scan(uint8_t *out, size_t cap) {
   size_t n = 0;
+  BusLock l;
   if (!g_bus) return 0;
   for (uint8_t a = 0x08; a < 0x78 && n < cap; a++) {
     if (i2c_master_probe(g_bus, a, 5) == ESP_OK) out[n++] = a;
@@ -419,8 +459,13 @@ bool drv_gpio_mode(uint8_t pin, uint8_t mode) {
   gpio_set_direction((gpio_num_t)pin, GPIO_MODE_INPUT);
   apply_pull(pin, mode);
   g_gpio_mode[pin] = (int8_t)mode;
-  Log().printf("[drv] gpio %u: input, pull %s\n", (unsigned)pin,
-               mode == 1 ? "up" : mode == 2 ? "down" : "none");
+  // No printf: this runs under the driver VM's poll (the driver task's stack; ROM
+  // vsnprintf alone is ~1.5 KB, //firmware/player_app:stack_bound_test).
+  Print &log = Log();
+  log.print("[drv] gpio ");
+  log.print((unsigned)pin);
+  log.print(": input, pull ");
+  log.print(mode == 1 ? "up\n" : mode == 2 ? "down\n" : "none\n");
   return true;
 }
 
@@ -430,7 +475,77 @@ int32_t drv_gpio_read(uint8_t pin) {
   return gpio_get_level((gpio_num_t)pin) ? 1 : 0;
 }
 
-const LmDrvHost kDrvHost = {drv_alloc, drv_free, drv_bus_ensure, drv_scan, cycles, drv_gpio_read, drv_gpio_mode};
+// -- the driver task ----------------------------------------------------------------
+// The driver VM's poll() runs here, not on the loop task: there it ran under a
+// try-lock of player_mutex, which a heavy render frame holds most of the time, so a
+// 100 Hz driver managed 33 Hz with 59 ms of jitter (docs/design/lp-core.md §4.3). This
+// task takes only the driver lock and (per transaction) the bus lock; the exports it
+// stages reach the uniform pool at the next render frame (lm_drv_publish).
+//
+// Priority: above render (10), next to xmit (11). A poll is mostly bus waits (the
+// i2c_master driver blocks on a semaphore), and a task below render would wake from
+// each transaction only when the frame yields — tens of ms per poll. CPU is bounded:
+// DRV_BUDGET opcodes per poll, and after every poll the task rests at least as long
+// as the poll took, so even a runaway driver leaves render half the core.
+constexpr UBaseType_t kDrvTaskPrio = 11;
+// Static-bound-checked (stack_bound.json "drv"); heap-allocated only while a driver
+// is loaded (exits with remove_driver).
+static const uint32_t kDrvTaskStack = 3328;
+SemaphoreHandle_t g_drv_mtx = nullptr;
+TaskHandle_t g_drv_task = nullptr;
+
+void drv_lock(bool take) {
+  // Created on first use: a submit/remove/state handler (loop task), before any
+  // driver task exists.
+  if (take && !g_drv_mtx) g_drv_mtx = xSemaphoreCreateMutex();
+  if (!g_drv_mtx) return;
+  if (take) {
+    xSemaphoreTake(g_drv_mtx, portMAX_DELAY);
+  } else {
+    xSemaphoreGive(g_drv_mtx);
+  }
+}
+
+void drv_task(void *) {
+  uint8_t rec[96];
+  const uint32_t tick_us = portTICK_PERIOD_MS * 1000u;
+  for (;;) {
+    const int64_t t0 = esp_timer_get_time();
+    xSemaphoreTake(g_drv_mtx, portMAX_DELAY);
+    const uint32_t due_us = lm_drv_poll((uint64_t)t0);
+    if (due_us == LM_DRV_NONE) {
+      // Cleared under the lock: a submit after this point starts a fresh task.
+      g_drv_task = nullptr;
+      xSemaphoreGive(g_drv_mtx);
+      Log().print("[drv] driver task stopped\n");
+      vTaskDelete(nullptr);
+    }
+    xSemaphoreGive(g_drv_mtx);
+    // With the driver VM feeding the IMU there is no sensor task: persist a
+    // calibration the fusion applied.
+    if (!g_task) {
+      int32_t n = lm_sensor_take_cal_record(rec, sizeof rec);
+      if (n > 0) persist_cal(rec, (size_t)n);
+    }
+    const uint32_t took = (uint32_t)(esp_timer_get_time() - t0);
+    uint32_t rest = due_us > took ? due_us - took : 0;
+    if (rest < took) rest = took;
+    // Whole ticks, never early (+1: vTaskDelay(n) sleeps n-1..n ticks): a wake is
+    // at most one tick late, which driver_state reports as jitter.
+    vTaskDelay((TickType_t)((rest + tick_us - 1) / tick_us + 1));
+  }
+}
+
+void drv_started() {
+  if (g_drv_task) return;
+  if (xTaskCreate(drv_task, "drv", kDrvTaskStack, nullptr, kDrvTaskPrio, &g_drv_task) != pdPASS) {
+    g_drv_task = nullptr;
+    Log().print("[drv] driver task create FAILED (heap): the driver will not poll\n");
+  }
+}
+
+const LmDrvHost kDrvHost = {drv_alloc,     drv_free,      drv_bus_ensure, drv_scan, cycles,
+                            drv_gpio_read, drv_gpio_mode, drv_lock,       drv_started};
 
 }  // namespace
 
@@ -467,14 +582,9 @@ void sensor_rtc_poll() {
 }
 
 void sensor_loop() {
-  lm_drv_poll((uint64_t)esp_timer_get_time());
-  // With the driver VM feeding the IMU there is no sensor task: persist a
-  // calibration the loop applied.
-  if (!g_task) {
-    uint8_t rec[96];
-    int32_t n = lm_sensor_take_cal_record(rec, sizeof rec);
-    if (n > 0) persist_cal(rec, (size_t)n);
-  }
+  // The driver task's latest exports into the uniform pool (render does the same at
+  // each frame start; this covers a lamp that isn't rendering).
+  lm_drv_publish();
 }
 
 void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, int led_gpio1,
@@ -496,6 +606,7 @@ void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, i
     int_gpio = -1;
   }
   g_pins_ok = true;
+  if (!g_bus_mtx) g_bus_mtx = xSemaphoreCreateMutex();
   uint32_t t0 = micros();
 #if defined(LM_SENSOR_SIM)
   sim::power_on();

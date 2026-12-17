@@ -131,7 +131,7 @@ static MAP_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Who owns the hub. NATIVE: the sensor task (if any). HANDOVER: the driver VM
 /// asked for it while the task exists — the task converts the hub itself at its
 /// next poll and exits (so the hub is never touched by two tasks). EXTERNAL:
-/// the driver VM feeds it via [`ingest_external`] on the loop task.
+/// the driver VM feeds it via [`ingest_external`] on the driver task (sensor_bus.cpp drv_task).
 static OWNER: AtomicU8 = AtomicU8::new(OWNER_NATIVE);
 const OWNER_NATIVE: u8 = 0;
 const OWNER_HANDOVER: u8 = 1;
@@ -380,7 +380,7 @@ pub(crate) unsafe fn start_external() {
 }
 
 /// One sample from the driver VM (raw counts, ±8 g / ±1000 °/s like the
-/// native config). Loop task.
+/// native config). Driver task, driver lock held.
 pub(crate) unsafe fn ingest_external(accel: [i16; 3], gyro: [i16; 3], now_us: u64) {
     if OWNER.load(Ordering::Acquire) != OWNER_EXTERNAL {
         return;

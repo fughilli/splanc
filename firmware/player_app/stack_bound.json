@@ -28,6 +28,12 @@
       "reserved_from": ["firmware/player_app/sensor_bus.cpp", "kSensorTaskStack = (\\d+);", 1]
     },
     {
+      "name": "drv",
+      "_doc": "The driver VM task (sensor_bus.cpp drv_task): lm_drv_poll -> fx_vm run() -> DrvBus -> the bus ops / GPIO intrinsics, and persist_cal's NVS write + log line. Heap-allocated only while a driver is loaded.",
+      "symbol": "(anonymous namespace)::drv_task(void*)",
+      "reserved_from": ["firmware/player_app/sensor_bus.cpp", "kDrvTaskStack = (\\d+);", 1]
+    },
+    {
       "name": "held_load",
       "_doc": "A direct upload held for its start (D-680, fx_hold): the render task loads it on the stack allocated in front of the held copy (main.cpp held_load_on_stack).",
       "symbol": "held_load_on_stack()",
@@ -91,7 +97,11 @@
         "(anonymous namespace)::drv_free(void*)",
         "(anonymous namespace)::drv_bus_ensure()",
         "(anonymous namespace)::drv_scan(unsigned char*, unsigned int)",
-        "(anonymous namespace)::cycles()"
+        "(anonymous namespace)::cycles()",
+        "(anonymous namespace)::drv_gpio_read(unsigned char)",
+        "(anonymous namespace)::drv_gpio_mode(unsigned char, unsigned char)",
+        "(anonymous namespace)::drv_lock(bool)",
+        "(anonymous namespace)::drv_started()"
       ]
     },
     {

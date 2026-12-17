@@ -3131,6 +3131,10 @@ static uint32_t render_once() {
 
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   g_render_in_frame = true;
+#if defined(LM_SENSORS)
+  // The driver task's latest exports into the uniform pool (seqlock; never blocks).
+  lm_drv_publish();
+#endif
   {
     // millis() was seen to step back ~230 s on a c6 mid-stream; keep the shared time
     // base and the queued video present times continuous across such a step.
@@ -5831,9 +5835,9 @@ void loop() {
   // Until its outcome is taken the next held load can't come due (staged_due).
   poll_held_load();
 #if defined(LM_SENSORS)
-  // Driver VM (FUG-107): a submitted I2C driver's poll(), when due. Try-lock: a
-  // busy render frame just defers it to a later loop pass (its own schedule
-  // records the lateness as jitter).
+  // Driver VM (FUG-107): its poll() runs on the driver task (sensor_bus.cpp); this only
+  // publishes what it staged, for a lamp that isn't rendering (render publishes at each
+  // frame start). Try-lock: a busy render frame publishes it itself.
   if (xSemaphoreTake(player_mutex, 0) == pdTRUE) {
     sensor_loop();
     xSemaphoreGive(player_mutex);
