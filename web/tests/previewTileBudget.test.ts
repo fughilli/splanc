@@ -87,32 +87,19 @@ class FakeVm {
 }
 stubModule(/\/fx_vm_wasm_pkg\.js$/, { __esModule: true, default: async () => undefined, FxPreview: FakeVm });
 
-import { EffectPreviewTiles } from "../src/ui/screens/effectPreviewTiles";
 import { EffectThumbnailLoops, MAX_RENDERING, thumbnailMemory } from "../src/ui/screens/effectThumbnailLoops";
 import { EffectFixturePreview } from "../src/ui/screens/effectFixturePreview";
 import { LiveEffectPreview } from "../src/fx/livePreview";
 import { generateFixture } from "../src/effects/fixtures";
-import { previewCache, thumbnailCache } from "../src/store/previewCache";
+import { thumbnailCache } from "../src/store/previewCache";
 import { renderThumbnail, type ThumbnailReply, type ThumbnailRequest } from "../src/fx/thumbnailFrames";
 
 const SRC = (n: number): string => `// effect ${n}\nvec3 shade(Led l) { return vec3(l.uv, 0.5); }`;
-
-// -- previewCache seam: lookups the test can hold open -----------------------------
-
-const realGet = previewCache.get.bind(previewCache);
-let lookups: { id: string; source: string; resolve: (b: Blob | null) => void }[] = [];
-let holdLookups = false;
-let cachedClips = new Map<string, Blob>();
 
 const realRevoke = URL.revokeObjectURL;
 let revoked: string[] = [];
 
 let controllers: Array<{ dispose(): void }> = [];
-function tilesController(): EffectPreviewTiles {
-  const t = new EffectPreviewTiles();
-  controllers.push(t);
-  return t;
-}
 
 class FakeWorker {
   onmessage?: (event: MessageEvent<ThumbnailReply>) => void;
@@ -158,14 +145,6 @@ beforeEach(() => {
   vm.instances = [];
   compiled.length = 0;
   shadeLevel = (ticks) => ticks;
-  lookups = [];
-  holdLookups = false;
-  cachedClips = new Map();
-  previewCache.get = (id: string, source: string) =>
-    new Promise<Blob | null>((resolve) => {
-      lookups.push({ id, source, resolve });
-      if (!holdLookups) resolve(cachedClips.get(id) ?? null);
-    });
   revoked = [];
   URL.revokeObjectURL = (u: string) => {
     revoked.push(u);
@@ -175,7 +154,6 @@ beforeEach(() => {
 afterEach(() => {
   for (const t of controllers) t.dispose();
   controllers = [];
-  previewCache.get = realGet;
   thumbnailCache.get = getThumbnail;
   thumbnailCache.put = putThumbnail;
   URL.revokeObjectURL = realRevoke;
@@ -189,7 +167,7 @@ async function settle(): Promise<void> {
 }
 
 /** An effects list: n thumbnail cells registered with the tiles controller. */
-function list(tiles: EffectPreviewTiles | EffectThumbnailLoops, n: number, src: (i: number) => string = SRC): FakeElement[] {
+function list(tiles: EffectThumbnailLoops, n: number, src: (i: number) => string = SRC): FakeElement[] {
   const thumbs: FakeElement[] = [];
   for (let i = 0; i < n; i++) {
     const thumb = asFake(document.createElement("div"));
@@ -202,88 +180,6 @@ function list(tiles: EffectPreviewTiles | EffectThumbnailLoops, n: number, src: 
   return thumbs;
 }
 const shows = (el: FakeElement): string => el.firstElementChild?.localName ?? "placeholder";
-
-test("effect preview tiles render lazily: nothing renders until a tile scrolls into view [rr:PR-33]", async () => {
-  const tiles = tilesController();
-  const thumbs = list(tiles, 8);
-  await settle();
-  assert.equal(lookups.length, 0, "no cache lookup before anything is visible");
-  assert.equal(compiled.length, 0, "no compile");
-  assert.equal(vm.created, 0, "no VM");
-  // Tiles start rendering slightly before they scroll in.
-  assert.deepEqual(dom.observers[0]!.options, { rootMargin: "150px" });
-
-  dom.intersect(thumbs[5]!, true);
-  await settle();
-  assert.deepEqual(lookups.map((l) => l.id), ["fx-5"]);
-  assert.equal(shows(thumbs[5]!), "canvas", "the visible tile animates");
-  assert.deepEqual(thumbs.filter((t) => shows(t) !== "placeholder").length, 1, "only the visible tile rendered");
-  // Scrolling it back into view later doesn't render it again.
-  dom.intersect(thumbs[5]!, false);
-  dom.intersect(thumbs[5]!, true);
-  await settle();
-  assert.equal(lookups.length, 1);
-  tiles.dispose();
-});
-
-test("at most three previews render at once; the rest queue and a broken effect frees its slot [rr:PR-33]", async () => {
-  holdLookups = true;
-  const tiles = tilesController();
-  const thumbs = list(tiles, 7, (i) => (i === 1 ? "BROKEN" : SRC(i)));
-  for (const t of thumbs) dom.intersect(t, true); // the whole list scrolls into view
-  await settle();
-  assert.deepEqual(lookups.map((l) => l.id), ["fx-0", "fx-1", "fx-2"], "three in flight, four queued");
-
-  let maxInFlight = 0;
-  while (lookups.some((l) => l.resolve !== noop)) {
-    const open = lookups.filter((l) => l.resolve !== noop);
-    maxInFlight = Math.max(maxInFlight, open.length);
-    const next = open[0]!;
-    next.resolve(null);
-    next.resolve = noop;
-    await settle();
-  }
-  assert.equal(maxInFlight, 3);
-  assert.equal(lookups.length, 7, "every visible tile eventually rendered");
-  assert.equal(shows(thumbs[1]!), "placeholder", "the broken effect keeps its placeholder");
-  assert.deepEqual(
-    thumbs.map(shows),
-    ["canvas", "placeholder", "canvas", "canvas", "canvas", "canvas", "canvas"],
-  );
-  // Only the 6 working effects hold a live VM (each render's encode VM was freed).
-  assert.equal(vm.created - vm.freed, 6);
-  tiles.dispose();
-});
-const noop = (): void => undefined;
-
-test("live preview tiles animate only while on screen [rr:PR-33]", async () => {
-  const tiles = tilesController();
-  const [a] = list(tiles, 1);
-  const idle = dom.pendingAnimationFrames;
-  dom.intersect(a!, true);
-  await settle();
-  assert.equal(shows(a!), "canvas");
-  const tile = vm.instances.at(-1)!; // the live tile's VM
-  assert.equal(dom.pendingAnimationFrames, idle + 1, "animating");
-  dom.flushAnimationFrames(1000);
-  dom.flushAnimationFrames(1100);
-  const ticking = tile.ticks;
-  assert.ok(ticking > 0);
-
-  // Scrolled out of view: the VM stops ticking entirely.
-  dom.intersect(a!, false);
-  assert.equal(dom.pendingAnimationFrames, idle);
-  dom.flushAnimationFrames(1200);
-  assert.equal(tile.ticks, ticking);
-
-  // Back in view: it resumes.
-  dom.intersect(a!, true);
-  assert.equal(dom.pendingAnimationFrames, idle + 1);
-  dom.flushAnimationFrames(1300);
-  dom.flushAnimationFrames(1400);
-  assert.ok(tile.ticks > ticking);
-  tiles.dispose();
-});
 
 test("reduced motion uses a still and schedules no frame clock", async () => {
   const { tiles, worker } = loopController(false);
@@ -408,7 +304,7 @@ test("sample and custom cards both reuse a cached loop until their source change
   assert.equal(worker.renders.length, 4, "new source replaces the old loop for either ID");
 });
 
-test("off-screen and hidden cards cancel recordings; off-screen drops native image playback", async () => {
+test("off-screen and hidden cards cancel recordings; off-screen drops native image playback [rr:PR-33]", async () => {
   const { tiles, worker } = loopController(true);
   const thumbs = list(tiles, MAX_RENDERING + 2);
   await settle();
@@ -535,56 +431,6 @@ test("effects can update persistent pixels even between samples", async () => {
   assert.ok(loop);
   assert.ok(vm.instances[0]!.ticks > 70);
   assert.equal(vm.instances[0]!.ticks, vm.instances[0]!.shades);
-});
-
-test("a cached clip is replayed without compiling or running the VM [rr:PR-33]", async () => {
-  cachedClips.set("fx-0", new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])], { type: "video/webm" }));
-  const tiles = tilesController();
-  const [a] = list(tiles, 1);
-  dom.intersect(a!, true);
-  await settle();
-  assert.deepEqual(lookups.map((l) => [l.id, l.source]), [["fx-0", SRC(0)]]);
-  const video = a!.firstElementChild!;
-  assert.equal(video.localName, "video");
-  assert.match(String(video.src), /^blob:/);
-  assert.equal(video["loop"], true);
-  assert.equal(video["muted"], true);
-  assert.equal(compiled.length, 0, "no compile");
-  assert.equal(vm.created, 0, "no VM");
-  // Off screen, the clip pauses too.
-  dom.intersect(a!, false);
-  assert.equal(video["pauses"], 1);
-  tiles.dispose();
-});
-
-test("rebuilding the list frees every preview VM and clip URL and drops queued renders [rr:PR-33]", async () => {
-  holdLookups = true;
-  cachedClips.set("fx-0", new Blob([new Uint8Array([1])], { type: "video/webm" }));
-  const tiles = tilesController();
-  const thumbs = list(tiles, 6);
-  for (const t of thumbs) dom.intersect(t, true);
-  await settle();
-  // Finish the first three (one cached clip, two live), leave three queued.
-  for (const l of lookups.slice(0, 3)) l.resolve(cachedClips.get(l.id) ?? null);
-  await settle();
-  // …which starts the next three; hold those open.
-  assert.equal(lookups.length, 6);
-  const clipUrl = String(thumbs[0]!.firstElementChild!.src);
-  const liveVms = vm.created - vm.freed;
-  assert.equal(liveVms, 2);
-
-  tiles.reset();
-  assert.equal(vm.created - vm.freed, 0, "every live VM freed");
-  assert.deepEqual(revoked, [clipUrl], "every clip URL revoked");
-  assert.equal(dom.observers[0]!.disconnected, true, "no longer observing the old rows");
-  assert.equal(dom.pendingAnimationFrames, 0, "nothing animating");
-  // Renders that were in flight for the old list don't land (no clip, no VM).
-  const [late, ...rest] = lookups.slice(3);
-  late!.resolve(new Blob([new Uint8Array([2])], { type: "video/webm" }));
-  for (const l of rest) l.resolve(null);
-  await settle();
-  assert.equal(vm.created - vm.freed, 0);
-  assert.deepEqual(thumbs.slice(3).map(shows), ["placeholder", "placeholder", "placeholder"]);
 });
 
 test("a live preview redraws at most 30 times a second and caps its catch-up after a stall [rr:PR-33]", async () => {

@@ -1,27 +1,23 @@
 /**
- * Render an effect to a looping 64×64 preview clip (FUG-80). Spatial effects run
+ * Run an effect frame by frame for its 64×64 previews (FUG-80). Spatial effects run
  * one-LED-per-pixel over a flat 64×64 XY grid; TOPOLOGY-AWARE effects
  * (flood/pulse/comet/agentic — see {@link isTopologyAware}) run on a virtual tree
  * with real topology so wavefronts travel the strands and fork at junctions, then
  * rasterize into the same 64×64 frame. Both use the EXACT firmware VM already in
  * the browser (FxPreview / compileScript), so a tile matches the hardware.
  *
- * The per-frame producer built here is shared by two consumers: the offline webm
- * encoder ({@link renderEffectPreview}) and the live-canvas driver (livePreview.ts,
- * the fallback that never touches WebCodecs).
+ * The per-frame producer built here feeds the worker-rendered thumbnail loops
+ * (thumbnailFrames.ts) and the live-canvas driver (livePreview.ts).
  */
 
 import type { OutputMap, Topology } from "@ledmapper/protocol";
 import { sceneUniformValues, type SceneUniforms } from "../effects/scene";
 import { compileScript, FxPreview, deriveLedTopology } from "./preview";
-import { encodeWebmVideo } from "./videoEncode";
 import { isStripEffect, isTopologyAware, usesPersistentPixels } from "./effectTopology";
 import { buildVirtualTree } from "./treeGeometry";
 import { makeGlowKernel, rasterizeLeds } from "./rasterize";
 import { PREVIEW_SIZE, PREVIEW_FPS, buildGridPositions, rgbToRgba } from "./previewGrid";
 
-export const PREVIEW_DURATION_S = 30;
-const PREVIEW_FRAMES = PREVIEW_FPS * PREVIEW_DURATION_S;
 
 /** A per-frame RGBA producer plus the LED count it ticks the VM with. */
 export interface FrameProducer {
@@ -159,33 +155,4 @@ function projectMap(map: OutputMap): { positions: Float32Array; coords2d: Float3
     coords2d[i + 1] = 0.5 + (coords2d[i + 1]! - centerY) * scale;
   }
   return { positions, coords2d };
-}
-
-/**
- * Compile + run an effect and encode a looping preview .webm. Returns null when
- * the source doesn't compile (nothing worth previewing). `onProgress` (0..1) is
- * called occasionally so callers can yield / show state.
- */
-export async function renderEffectPreview(
-  source: string,
-  onProgress?: (frac: number) => void,
-): Promise<Blob | null> {
-  const producer = await prepareEffectFrames(source);
-  if (!producer) return null;
-  try {
-    return await encodeWebmVideo({
-      width: PREVIEW_SIZE,
-      height: PREVIEW_SIZE,
-      fps: PREVIEW_FPS,
-      frameCount: PREVIEW_FRAMES,
-      frame: producer.frame,
-      onProgress: async (i) => {
-        onProgress?.(i / PREVIEW_FRAMES);
-        // Yield a macrotask so scrolling stays responsive during the render.
-        await new Promise((r) => setTimeout(r, 0));
-      },
-    });
-  } finally {
-    producer.preview.dispose();
-  }
 }
