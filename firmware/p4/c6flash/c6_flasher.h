@@ -63,6 +63,12 @@ inline bool c6_flash_no_downloader(int rc) { return rc <= C6_FLASH_NO_CARD && rc
 // (EN pulse). Progress goes to `log` (printf-like; may be null).
 int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
 
+// Bodged boards only (pins.boot): the ROM downloader and the stub as c6_flash, then erase
+// [offset, offset + len) (4 KB-aligned) and reset the C6 into its own firmware. len 0 only
+// reports the MD5 of the first 4 KB at `offset` (a probe that the wire works). For a C6 left
+// in an app that never serves SDIO: erasing its otadata boots the other app again.
+int c6_rom_erase(const C6Pins& pins, uint32_t offset, uint32_t len, int (*log)(const char* fmt, ...));
+
 // The one-time migration of a factory C6 (Espressif's ESP-Hosted slave, c6-sdio-dfu.md §5):
 // install the full bundle's flasher (the image at C6_FLASHER_OFFSET) through ESP-Hosted's
 // own OTA; from that foreign slot the flasher writes itself into our factory slot and our

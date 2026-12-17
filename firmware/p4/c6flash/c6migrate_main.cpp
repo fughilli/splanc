@@ -14,6 +14,8 @@
 //   C6 TEAR     start a front-end write and cut it (4 KB of 0xFF at ota_0), then reset: the
 //               C6 must come back in the flasher
 //   C6 BRINGUP  boards WITH the IO9 bodge only: the ROM path writes the full bundle
+//   C6 ROMERASE <off>,<len>  boards WITH the IO9 bodge only: the ROM path erases that range
+//               (hex, 4 KB-aligned; len 0 = only report its MD5, a probe of the wire), resets
 //   C6 RESET    EN pulse, no strap
 //   C6 PEEK     bench diagnostics on a running flasher (no reset): which 4 KB sectors of the
 //               factory slot hold the bundle's flasher, are erased, or hold something else;
@@ -251,6 +253,12 @@ void command(const char* l) {
     rc = tear();
   } else if (is(l, "C6 BRINGUP")) {
     rc = c6_flash(kWaveshareP4Wifi6Bodged, kFull, printf);
+  } else if (is(l, "C6 ROMERASE")) {
+    char* e;
+    const char* p = strstr(l, "ROMERASE") + 8;
+    const unsigned long off = strtoul(p, &e, 16);
+    const unsigned long len = *e == ',' ? strtoul(e + 1, &e, 16) : 0;
+    rc = c6_rom_erase(kWaveshareP4Wifi6Bodged, (uint32_t)off, (uint32_t)len, printf);
   } else if (is(l, "C6 RESET")) {
     c6_reset_normal(kPins);
   } else if (is(l, "C6 SCRATCH")) {
