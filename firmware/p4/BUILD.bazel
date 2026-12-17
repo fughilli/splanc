@@ -11,6 +11,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -48,6 +49,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_hello",
     app = ":esp32p4_hello",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",  # the P4 ROM loads the 2nd-stage bootloader from 0x2000
     chip = "esp32p4",
@@ -79,6 +81,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_c6probe",
     app = ":esp32p4_c6probe",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",
