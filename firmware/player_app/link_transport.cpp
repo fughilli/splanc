@@ -659,11 +659,15 @@ bool netstack_osc_send(const uint8_t *data, size_t len) {
 }
 
 // Whether this board's C6 is ours (it has said HELLO as the flasher, or as a front end
-// that takes LK_OP_DFU): only then may the P4 reset it, strap it or write it. Kept in NVS,
-// so a C6 that hangs after a P4 reboot is still recovered. A factory ESP-Hosted C6 or an
-// old front end never sets it: the P4 leaves those alone (c6migrate migrates them).
+// that takes LK_OP_DFU): only then may the P4 reset it again after boot, strap it or write
+// it (one plain reset at boot is for any C6). Kept in NVS, so a C6 that hangs after a P4
+// reboot is still recovered. A factory ESP-Hosted C6 or an old front end never sets it: the
+// P4 leaves those alone (c6migrate migrates them).
+// Read once from NVS; c6_mark_ours() updates it, so a C6 learned during this boot gets the
+// recovery below (resets, the strap) without waiting for the next one.
+static int g_c6_ours = -1;
 static bool c6_is_ours() {
-  static int cached = -1;
+  int &cached = g_c6_ours;
   if (cached >= 0) return cached != 0;
   nvs_handle_t h;
   uint8_t v = 0;
@@ -677,6 +681,7 @@ static bool c6_is_ours() {
 
 static void c6_mark_ours() {
   if (c6_is_ours()) return;
+  g_c6_ours = 1;
   nvs_handle_t h;
   if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
     nvs_set_u8(h, "ours", 1);
@@ -731,9 +736,12 @@ void netstack_setup(void) {
   const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
   const uint8_t *want = c6_bundle_app_sha(bundle);
   for (int attempt = 0; attempt < 2; attempt++) {
-    // Only once: a front end the flasher just booted is still proving itself (rollback
-    // pending), and a reset then would send it back to the flasher.
-    if (attempt == 0 && c6_is_ours()) c6_reset_normal(kWaveshareP4Wifi6);
+    // Every boot, any C6 (as main did): a front end that a previous P4 run (another image,
+    // a crash, a reflash) left mid-stream holds a full send queue and stale frames, and goes
+    // silent once read (rig-5 board A); a reset is harmless to ESP-Hosted. Only once: a
+    // front end the flasher just booted is still proving itself (rollback pending), and a
+    // reset then would send it back to the flasher.
+    if (attempt == 0) c6_reset_normal(kWaveshareP4Wifi6);
     g_c6_sha_valid = false;
     if (sdio_open()) {
       // Its HELLO starts with its loop(), after its whole setup (BLE, the TLS key, the

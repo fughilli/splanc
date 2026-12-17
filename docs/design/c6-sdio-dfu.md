@@ -1,7 +1,8 @@
 # Reflashing the P4 board's ESP32-C6 without the GPIO9 bodge
 
-Status: implemented on branch `c6-sdio-dfu`. The migration and the recovery drills are not
-yet verified on hardware (§6, §12).
+Status: implemented on branch `c6-sdio-dfu`. Verified on both rig-5 P4 boards (§12): board
+B migrated from factory without the bodge; board A was rescued once through a temporary
+IO9 jumper, then migrated and drilled the same way, and no longer needs the wire.
 
 Today the P4 reflashes its C6 (`//firmware/p4/c6flash`, `p4-c6-split.md` §5.1) by holding
 the C6's IO9 boot strap low while it pulses EN. That starts the C6 ROM's SDIO downloader;
@@ -80,9 +81,12 @@ stays low for 20 ms (`c6dfu_strap.h`), it calls `c6dfu_boot_flasher`.
 ### 2.4 What the player does (and never does)
 
 `link_transport.cpp` remembers in NVS (`c6dfu/ours`) that its C6 has said HELLO as the
-flasher, or as a front end with `LK_FE_DFU`. Only for such a C6 does the player:
+flasher, or as a front end with `LK_FE_DFU`. Every C6 gets one plain EN pulse (D2 held
+high) at P4 boot, as on main: a front end that an earlier P4 run left mid-stream (another
+image, a crash, a reflash) holds stale frames and a full send queue, and goes silent once
+read (rig-5 board A); ESP-Hosted doesn't mind. Only for a C6 of ours does the player:
 
-- pulse EN at boot;
+- reset it again when it stays silent;
 - update it (§2.1);
 - recover it when no front end answers (§2.2, at most every sixth backoff step:
   5 s … 5 min).
@@ -219,12 +223,17 @@ as it is.
 
 ### 6.1 Board A (rig-5, CH343 5CF7153559)
 
-Board A's C6 is in its USB-only ROM downloader after the failed ROM-route test (§12).
-Recovering it needs the IO9 wire or the C6's own UART/USB (desk D-771).
+Board A's C6 was left in an app that forced the USB-only ROM downloader at every boot (the
+failed ROM-route test, §12). Its ESP-Hosted ota_0 was intact; only otadata pointed at the
+bad app. Rescue, with a temporary C6 IO9 -> P4 GPIO4 jumper:
 
-Once recovered (on the bodge or the C6's UART), make it factory again: flash ESP-Hosted
-back, or run `C6 BRINGUP` and then run the migration from a fresh ESP-Hosted image if one
-can be had. Then, on the bench image `esp32p4_c6migrate`:
+1. `C6 ROMERASE D000,0`: the ROM path (IO9 strap + EN) answers and the stub runs; reports
+   an MD5 only (a probe of the wire).
+2. `C6 ROMERASE D000,2000`: erase ESP-Hosted's otadata; on the next boot ESP-Hosted runs
+   from ota_0 and answers SDIO again (`C6 PROBE`).
+
+From there it is a factory board, and the steps below need no wire. On the bench image
+`esp32p4_c6migrate`:
 
 1. `C6 MIGRATE`: the full migration (§5.1); `C6 STATUS` shows the front end.
 2. `C6 DFU`: the commanded path. The front end is already in place, so expect an MD5 skip,
@@ -320,6 +329,23 @@ The "2 s grace window" is the P4's 3 s strap hold across a reset.
 
 - **2026-12-16, board A:** the ROM route failed as described in §7. Board A's C6 needs
   rescue (desk D-771).
+- **2026-12-17, board A: rescued through a temporary IO9 jumper, then migrated and drilled
+  without it.**
+  - `C6 ROMERASE` (§6.1): the C6 ROM answered SDIO and the stub ran 1.9 s after the strap;
+    erasing otadata took 31 ms. ESP-Hosted answered SDIO within 1 s of the next boot.
+  - `C6 MIGRATE` in one pass, 28.4 s: ESP-Hosted OTA 3.7 s, flasher HELLO 5.5 s later
+    from ota_1, flasher into 0x10000 in 1.6 s (it reads right now, §5.1), table 27 ms, front
+    end 1.58 MB in 7.3 s. `C6 STATUS`: the front end matches, features 0x03.
+  - Drills, after the jumper was pulled (a ROM probe then reached our flasher, not the ROM):
+    commanded DFU with an MD5 skip 1.4 s; `C6 STUCK`, then `C6 RECOVER` (D2 strap) 12 s;
+    `C6 STUCK`, then `C6 DFU` falling back to the strap 15.1 s; `C6 TEAR` back in the
+    flasher after a plain reset in 1.4 s.
+  - The player on board A met a front end that an earlier P4 run had left mid-stream (the
+    first boot after c6migrate, with this P4's NVS not yet knowing the C6): a stale HELLO,
+    then silence, or only stale bytes. It had reset only a C6 it already knew. Two fixes:
+    one plain reset of any C6 at P4 boot (as main did), and a C6 learned during a boot gets
+    the recovery (resets, the strap) at once; before, the NVS read was cached until the next
+    boot.
 - **2026-12-16, board B (factory P4 + factory ESP-Hosted C6, no bodge): migrated and
   drilled, no bodge.**
   - ESP-Hosted OTA of the flasher: 3.1 s (slave too old to report its version). The
