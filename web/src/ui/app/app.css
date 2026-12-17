@@ -2585,6 +2585,11 @@ body:has(.shell[data-ime-owner] .library-toolbar) > .library-fab {
   max-height: none;
   min-height: 6rem;
 }
+/* With the voice row under the composer, a short docked chat pane (desktop's bottom
+   dock) gives up log height first rather than clipping the voice row off its foot. */
+.fxedit-chatbody:has(.fxvoice-bar:not([hidden])) .fxedit-chatlog {
+  min-height: 2.5rem;
+}
 [data-ime] .fxedit-chatbody:focus-within .fxedit-chatlog {
   min-height: 0;
 }
