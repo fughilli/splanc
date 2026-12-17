@@ -2221,6 +2221,40 @@ py_test(
     ],
 )
 
+# Device-clock soak: 1-3 DUTs on the rig AP, rendering with the mesh on and mesh traffic
+# flowing, for --soak-seconds; fails if any DUT's millis() stepped back ([mono] counters on
+# the console). Long by design, so a manual tool, not a CI gate.
+py_binary(
+    name = "clock_soak",
+    srcs = [
+        "hitl_clock_soak.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        ":plasma_hue_fixed_fxb",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/plasmaHueFixed.fxb",
+    },
+    imports = ["."],
+    main = "hitl_clock_soak.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # Mesh link ranging (docs/design/mesh-ftm.md): two DUTs of one rig on the meshdev image with
 # `MESH RANGE on`. --mode gate (default): both sides' estimate of the link (n, sigma, A->B vs
 # B->A, phase states flagged, never "calibrated") with render cadence unchanged (no blipping);

@@ -1255,6 +1255,8 @@ cc_library(
         # (The transport itself, BLE Improv included, is :netstack_transport, shared
         # with the OTA loader.)
         "led_config.h",
+        "clock_watch.h",
+        "systimer_guard.h",
         "main.cpp",
         "player_module.h",
         "player_ffi.h",
@@ -1525,8 +1527,10 @@ cc_library(
         "wifi_scan.h",
     ],
     hdrs = [
+        "clock_watch.h",
         "improv_ble.h",
         "netstack_transport.h",
+        "systimer_guard.h",
         "tls_region.h",
     ],
     copts = ["-fno-rtti"],
@@ -1843,6 +1847,7 @@ P4_PLAYER_MODULES = select({
 cc_binary(
     name = "player_app_link_sdio",
     srcs = [
+        "clock_watch.h",
         "console_watch.h",
         "device_cert.h",
         "eth_p4.cpp",
@@ -1862,6 +1867,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "systimer_guard.h",
         "tls_region.h",
         "wled_discovery.cpp",
         "wled_discovery.h",
@@ -1985,6 +1991,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_oscbench",
     srcs = [
+        "clock_watch.h",
         "console_watch.h",
         "improv_ble.cpp",
         "improv_ble.h",
@@ -1993,6 +2000,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "systimer_guard.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -2065,6 +2073,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_fxjitbench",
     srcs = [
+        "clock_watch.h",
         "console_watch.h",
         "improv_ble.cpp",
         "improv_ble.h",
@@ -2073,6 +2082,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "systimer_guard.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -2451,6 +2461,20 @@ cc_library(
     hdrs = ["icmp_echo.h"],
 )
 
+cc_library(
+    name = "systimer_guard",
+    hdrs = ["systimer_guard.h"],
+)
+
+cc_test(
+    name = "systimer_guard_test",
+    srcs = ["systimer_guard_test.cc"],
+    deps = [
+        ":systimer_guard",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 cc_test(
     name = "icmp_echo_test",
     srcs = ["icmp_echo_test.cc"],
@@ -2571,12 +2595,14 @@ py_test(
     name = "stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "clock_watch.h",
         "console_watch.h",
         "main.cpp",
         "player_module.h",
         "sensor_bus.cpp",
         "serial_log.h",
         "stack_bound.json",
+        "systimer_guard.h",
         ":esp32c6_netstack_elf",
         "@embedded//tools:riscv_objdump",
     ],
