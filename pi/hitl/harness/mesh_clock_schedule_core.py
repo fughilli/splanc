@@ -35,6 +35,9 @@ _TAKEN = re.compile(r"\[mt\] clock taken gen=(\d+) origin=([0-9a-f]+)")
 _SENT = re.compile(r"\[mt\] clock sent gen=(\d+)")
 
 MESH_SOURCES = ("CLOCK_SOURCE_MESH", "2", 2)
+# A member that keeps its own clock must hold it at least as well as the gateway's record
+# (both are reported in whole ms, read a couple of seconds apart).
+KEEP_OWN_SLACK_MS = 1.0
 
 
 def mesh_frames(lines: list[str]) -> dict[int, int]:
@@ -90,6 +93,7 @@ class Report:
     ap: dict[str, list[ApPair]] = field(default_factory=dict)
     gw_err_ms: float = 0.0
     member_source_before: str = ""
+    member_err_before_ms: float | None = None
     member_source: str = ""
     member_err_ms: float | None = None
     member_delta_ms: float | None = None  # its clock vs the harness's UTC at a get_clock
@@ -114,6 +118,32 @@ class Report:
         return max(ts) - min(ts) if len(ts) == 2 else None
 
 
+def kept_own_clock(rep: Report) -> bool:
+    """The member kept a clock of its own that is at least as good as the mesh's record.
+
+    By design (firmware/mesh/src/wallclock.rs: "a member with a better source of its own,
+    SNTP say, keeps that for its display clock"; firmware/clock/src/discipline.rs rejects a
+    fresh offer that is not better as NotBetter). The rig's members do have one: they reach
+    SNTP through the rig AP before the test starts. So whether the member shows MESH depends
+    on whether the gateway's push error (half the wss RTT plus the host's) beats the
+    member's own SNTP error, which varies run to run. It still maps schedules through the
+    mesh's record, which the fire checks gate."""
+    own = rep.member_source
+    return (
+        bool(own)
+        and own not in MESH_SOURCES
+        and own not in ("CLOCK_SOURCE_NONE", "0")
+        and own == rep.member_source_before
+        and rep.member_err_ms is not None
+        and rep.member_err_ms <= rep.gw_err_ms + KEEP_OWN_SLACK_MS
+    )
+
+
+def expected_member_source(rep: Report) -> str:
+    """What the member's clock and the gateway's listing of it should report."""
+    return rep.member_source if kept_own_clock(rep) else "CLOCK_SOURCE_MESH"
+
+
 def on_time(unix_ms: float, target_ms: float, err_ms: float) -> tuple[bool, str]:
     d = unix_ms - target_ms
     slack = err_ms + CLOCK_SLACK_MS
@@ -123,9 +153,10 @@ def on_time(unix_ms: float, target_ms: float, err_ms: float) -> tuple[bool, str]
 
 def verdict(rep: Report) -> tuple[str, list[str]]:
     """PASS:
-    - the member (no clock of its own) took the gateway's record: `[mt] clock taken`, its
-      get_clock reports source MESH, within its own error of the harness's UTC, and the
-      gateway lists it as MESH;
+    - the member took the gateway's record (`[mt] clock taken`). Its get_clock reports
+      source MESH, or its own earlier source if that is at least as good as the record
+      (kept_own_clock). Its clock is within its own error of the harness's UTC, and the
+      gateway lists the same source;
     - the group's set_schedule reached the member (the mesh_send result: OK);
     - every rule applied on both DUTs on time (vs the harness's UTC), on the grid frame the
       mapping chose, and on the SAME grid frame on both (skew on the AP's clock under 10 ms
@@ -134,15 +165,28 @@ def verdict(rep: Report) -> tuple[str, list[str]]:
     why: list[str] = []
     if not rep.taken:
         why.append("member: no `[mt] clock taken` (the mesh's record never arrived)")
-    if rep.member_source not in MESH_SOURCES:
-        why.append(f"member: clock source {rep.member_source or 'none'}, expected MESH")
+    expected = expected_member_source(rep)
+    if rep.member_source not in MESH_SOURCES and not kept_own_clock(rep):
+        err = "?" if rep.member_err_ms is None else f"{rep.member_err_ms:.0f}"
+        why.append(
+            f"member: clock source {rep.member_source or 'none'} ±{err} ms, expected MESH"
+            f" (the gateway's record is ±{rep.gw_err_ms:.0f} ms)"
+        )
     if rep.member_delta_ms is not None and rep.member_err_ms is not None:
         if abs(rep.member_delta_ms) > rep.member_err_ms + CLOCK_SLACK_MS:
             why.append(
                 f"member: clock {rep.member_delta_ms:+.0f} ms off UTC, outside its ±{rep.member_err_ms:.0f} ms"
             )
-    if rep.member_listed_source not in MESH_SOURCES:
-        why.append(f"gateway lists the member's clock as {rep.member_listed_source or 'nothing'}")
+    listed_ok = (
+        rep.member_listed_source in MESH_SOURCES
+        if expected in MESH_SOURCES
+        else rep.member_listed_source == expected
+    )
+    if not listed_ok:
+        why.append(
+            f"gateway lists the member's clock as {rep.member_listed_source or 'nothing'},"
+            f" expected {expected}"
+        )
     st = [m.get("status") for m in rep.fanout.get("members") or []]
     if not st or any(s not in ("MESH_MEMBER_OK", 0, "0", None) for s in st):
         why.append(f"set_schedule fan-out: {rep.fanout or 'no result'}")
