@@ -113,7 +113,14 @@ before(async () => {
   mock.method(meshStore, "list", async () => []);
 });
 
-after(() => dom.uninstall());
+after(async () => {
+  // A closed sheet removes its layer (and, since #718, restores focus via the global
+  // `document`) on a 320 ms timer: let those fire before the fake DOM goes away, or
+  // they throw "document is not defined" after the test ended.
+  clearOverlays();
+  await new Promise((r) => setTimeout(r, 400));
+  dom.uninstall();
+});
 beforeEach(() => clearOverlays());
 
 async function mountSchedule(lamp: Lamp): Promise<{ el: HTMLElement; unmount: () => void }> {
