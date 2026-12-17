@@ -17,7 +17,10 @@
  *     upgrade never blanks the library and never leaves a wrong frame for good.
  */
 
-import type { SceneUniforms } from "../effects/scene";
+/** A scene's saved uniform values by name (effects/scene.ts `SceneUniforms`;
+ * spelled out here so this module stays dependency-free: the agent bundle
+ * compiles it through fx/preview.ts). */
+type SceneUniforms = Record<string, number[]>;
 
 /**
  * Bump when the thumbnail frame pipeline changes in a way the content key can't
