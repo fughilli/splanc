@@ -195,6 +195,25 @@ export function planReconfigure(
   return null;
 }
 
+/** Start-rate correction threshold: until a capture first decodes, a bit
+ * period this much longer than MIN_FRAMES_PER_BIT frames is shortened. */
+export const START_RATE_SLACK = 1.4;
+
+/**
+ * Start-rate correction (D-815): the bit period to switch to, or null. The
+ * pre-capture probe measures the camera before the capture's exposure is set
+ * (hitl-rig-mac-2 moto-qr: ~68 ms frames under default AE, ~36 ms once the
+ * diffuse AE bias applies), so the code starts at ~6 frames/bit, under
+ * planReconfigure's 2x shorten threshold. At 205 ms bits a rolling decoder needs
+ * ~10 s per restart before it emits anything, so the slow start
+ * cost most of a minute. Only for the start: once the capture decodes, the
+ * rate planner's yield-driven ladder takes over.
+ */
+export function planStartRate(currentBitPeriodMs: number, frameIntervalMs: number): number | null {
+  const ideal = roundBitPeriod(MIN_FRAMES_PER_BIT * frameIntervalMs);
+  return currentBitPeriodMs >= START_RATE_SLACK * ideal ? ideal : null;
+}
+
 /** Frames-per-bit ladder the rate planner walks (fastest last). */
 export const FRAMES_PER_BIT_LADDER = [MIN_FRAMES_PER_BIT, 2.5, 2] as const;
 /** Step to a faster rung after this many sync-valid cycles at the current one
