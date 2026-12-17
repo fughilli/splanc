@@ -85,13 +85,12 @@ def _provision(monkeypatch, scripts, timeout=2.0):
         return link
 
     @contextlib.asynccontextmanager
-    async def no_ap_lock(_reason=""):
+    async def no_rig_locks(_deadline=None):
         yield
 
     monkeypatch.setattr(hitl_improv, "find", fake_find)
     monkeypatch.setattr(hitl_improv, "_connect", fake_connect)
-    monkeypatch.setattr(hitl_improv, "_adapter_lock", contextlib.nullcontext)
-    monkeypatch.setattr(hitl_improv, "_ap_lock", no_ap_lock)
+    monkeypatch.setattr(hitl_improv, "_provision_locks", no_rig_locks)
     out = asyncio.run(hitl_improv.provision("hitl-absent", "password1", ADDR, "", 1.0, timeout))
     return out, links
 
