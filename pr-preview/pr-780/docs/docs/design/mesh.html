@@ -1241,7 +1241,17 @@ Messages larger than the payload are fragmented at the port layer (like the swar
 <td><p>broadcast</p></td>
 <td><p>bulk transfers (blob catch-up, M6); lowest relay priority (§10.6)</p></td>
 </tr>
-<tr class="row-even"><td><p>24–31</p></td>
+<tr class="row-even"><td><p>24</p></td>
+<td><p>reserved</p></td>
+<td><p></p></td>
+<td><p>claimed by the live-update authenticator (mesh-tesla, #551)</p></td>
+</tr>
+<tr class="row-odd"><td><p>25</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">CLOCK</span></code></p></td>
+<td><p>broadcast</p></td>
+<td><p>the wall clock on mesh time (<code class="docutils literal notranslate"><span class="pre">schedule.md</span></code> “On a mesh”); admin-class</p></td>
+</tr>
+<tr class="row-even"><td><p>26–31</p></td>
 <td><p>reserved</p></td>
 <td><p></p></td>
 <td><p></p></td>
@@ -1863,6 +1873,9 @@ the limit. Above 24 members live moves use the broadcast authenticator (§7.9, Q
 </tbody>
 </table>
 </div>
+<p><strong>As built (2026-12-02):</strong> open mode is “open = full member” (§7.3a): any device in no mesh
+that hears an open mesh joins it as a <strong>member</strong> (not a guest), revoked keys excepted. The
+guest row above is the M7b design it replaces for now.</p>
 <p>Open mode runs <strong>alongside</strong> the closed traffic: the owner’s members are still members under
 the mesh key, and the mesh additionally publishes a follow stream that guests can read. Turning
 open mode off stops the follow stream; guests fall away and members are untouched.</p>
@@ -1913,8 +1926,54 @@ pairwise key from its join, and in locked mode the allow-list (≤ 64 device-key
 <p>The site secret is a 32-byte value the app creates per installation and hands to every device
 it provisions. The C6 has an ECC accelerator; even in software one ECDH per join is a one-off.</p>
 </section>
+<section id="a-open-mode-as-built-open-full-member-owner-decision-2026-12-02">
+<h3>7.3a Open mode as built: “open = full member” (owner decision, 2026-12-02)<a class="headerlink" href="#a-open-mode-as-built-open-full-member-owner-decision-2026-12-02" title="Link to this heading">¶</a></h3>
+<p>For live shows and workshops the owner chose a simpler open mode than §7.4’s guests. <strong>This
+variant replaces the M7b guest / follow-stream design for now</strong>; §7.4 stays as the record of
+that design (its code is still compiled out behind the <code class="docutils literal notranslate"><span class="pre">open_mode</span></code> feature).</p>
+<ul class="simple">
+<li><p><strong>Who joins.</strong> A member of a mesh in <code class="docutils literal notranslate"><span class="pre">MESH_MODE_OPEN</span></code> admits <strong>any</strong> device that asks, without
+the site-secret proof and without the app’s approval, exactly like the site-secret path of §7.3:
+it wraps the mesh key, the epoch, the mode and the <strong>admin public key</strong> for the joiner under
+ECDH of the two device keys (HKDF salted with the mesh id: trust on first use, as approval
+joins). The joiner becomes a <strong>full member</strong> (controllable, relays, joins admin sessions:
+it verifies grants and signed admin commands with the admin public key it learned). It never
+gets the admin secret (fixtures never hold it) nor the site secret. Revoked device keys (§7.6)
+are still refused. Each member admits at most one proof-less device per 250 ms (each admission
+is an ECDH on its receive path); a throttled joiner gets in on its next request (every 2 s).</p></li>
+<li><p><strong>Discovery.</strong> A device in <strong>no mesh</strong> (never provisioned, or after a reboot following a leave)
+turns its mesh on at boot only to listen (when the mesh block fits and 16 KB of heap stays free besides, as for a member;
+console <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">DISCOVER</span> <span class="pre">on|off</span></code>). The beacon flag is the advert’s mode field: only <code class="docutils literal notranslate"><span class="pre">Open</span></code>
+adverts (at a key epoch, 1..=254) attract it, so closed and locked meshes never do. The
+<strong>first</strong> open mesh heard wins: the device takes its mesh id and channel from the advert and
+asks to join, ignoring every other mesh from then on. Admitted, it holds what a provisioned
+member holds (<code class="docutils literal notranslate"><span class="pre">ProvisionSource::Discovered</span></code> in its persisted state) and comes back at boot
+like one. Not admitted within 30 s (the mesh closed, or refuses it), it lets that mesh go,
+skips it for 30 s and listens again. A device with a mesh (provisioned, restored, joined)
+never discovers. To the app a listening device is “not in a mesh” (<code class="docutils literal notranslate"><span class="pre">MeshState.on</span></code> false,
+<code class="docutils literal notranslate"><span class="pre">discovering</span></code> true), so “Create a mesh” and “Add to …” still work on it.</p></li>
+<li><p><strong>Switching.</strong> <code class="docutils literal notranslate"><span class="pre">MeshAdmin.set_mode</span></code> (the existing <code class="docutils literal notranslate"><span class="pre">SetMode</span></code> membership command, now with a
+mesh-time generation so a later switch from any gateway wins) applies mesh-wide to every
+member of the admin session. It is <strong>admin-only</strong>: the gateway refuses it on a connection a
+delegate’s grant unlocked (<code class="docutils literal notranslate"><span class="pre">MESH_ADMIN_ADMIN_ONLY</span></code>), and members refuse a <code class="docutils literal notranslate"><span class="pre">SetMode</span></code> from a
+delegate’s session even if a modified gateway sends one. The app shows the mode to everyone in
+the mesh and the “Open mesh (show mode)” switch only to the owner (<code class="docutils literal notranslate"><span class="pre">role</span> <span class="pre">===</span> <span class="pre">&quot;admin&quot;</span></code>), with a
+confirmation that any Splanc device nearby that is not in a mesh will join.</p></li>
+<li><p><strong>Closing again.</strong> Switching back to closed stops new devices joining at once (adverts say
+closed; members stop admitting). Devices that joined stay members until removed (eject, or
+block for good with a rotation).</p></li>
+<li><p><strong>Limits.</strong> Discovery hears only the channel the device’s radio is on (AP-anchored: be on the
+same venue Wi-Fi as the mesh). An outsider can advertise a fake open mesh and capture
+discovering devices (trust on first use; it gains nothing over a device in no mesh). A member
+that was off while the mode changed keeps its old mode until the next switch reaches it.</p></li>
+</ul>
+</section>
 <section id="open-mode-what-guests-can-and-cannot-do">
 <h3>7.4 Open mode: what guests can and cannot do<a class="headerlink" href="#open-mode-what-guests-can-and-cannot-do" title="Link to this heading">¶</a></h3>
+<blockquote>
+<div><p><strong>Superseded for now</strong> (owner decision, 2026-12-02): open mode is built as “open = full
+member” (§7.3a). The guest design below (M7b) is not built; its code stays behind <code class="docutils literal notranslate"><span class="pre">open_mode</span></code>.</p>
+</div></blockquote>
 <p>The point of open mode: someone shows up with a fixture they built, it joins and starts doing
 the coordinated effects. A guest must be able to follow the show, and must never be able to run
 it.</p>
@@ -4158,6 +4217,7 @@ Microcontrollers” (espdr-tx test-tone TX on the S3):
 <li><a class="reference internal" href="#three-membership-modes">7.1 Three membership modes</a></li>
 <li><a class="reference internal" href="#state-on-each-device">7.2 State on each device</a></li>
 <li><a class="reference internal" href="#joining">7.3 Joining</a></li>
+<li><a class="reference internal" href="#a-open-mode-as-built-open-full-member-owner-decision-2026-12-02">7.3a Open mode as built: “open = full member” (owner decision, 2026-12-02)</a></li>
 <li><a class="reference internal" href="#open-mode-what-guests-can-and-cannot-do">7.4 Open mode: what guests can and cannot do</a></li>
 <li><a class="reference internal" href="#frame-protection-counters-and-freshness-members">7.5 Frame protection, counters and freshness (members)</a></li>
 <li><a class="reference internal" href="#mode-transitions-and-key-rotation">7.6 Mode transitions and key rotation</a></li>

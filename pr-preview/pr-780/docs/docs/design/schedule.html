@@ -328,9 +328,10 @@
         <article role="main" id="furo-main-content">
           <section id="wall-clock-schedules">
 <h1>Wall-clock schedules<a class="headerlink" href="#wall-clock-schedules" title="Link to this heading">¶</a></h1>
-<p>Status: PR-6 and PR-7 of the real-time effects plan (desk D-559). PR-6: the firmware engine,
-the protocol and a HITL lane. PR-7: the app’s schedule screen, the MCP tools and the bridge’s
-live-show hold. Group schedules over the mesh come in PR-8.</p>
+<p>Status: PR-6, PR-7 and PR-8 of the real-time effects plan (desk D-559). PR-6: the firmware
+engine, the protocol and a HITL lane. PR-7: the app’s schedule screen, the MCP tools and the
+bridge’s live-show hold. PR-8: the mesh, wall time on mesh time and group schedules (“On a
+mesh” below).</p>
 <p>“At 07:00 on weekdays, fade up.” “Thirty minutes before sunset, crossfade to the evening
 effect.” Each lamp stores and fires its own rules on its own wall clock, in its own zone
 (D-564). The clock is the software RTC (<code class="docutils literal notranslate"><span class="pre">wall-clock.md</span></code>).</p>
@@ -532,11 +533,66 @@ boot reconcile brings it back.</p></li>
 them zero-copy.</p></li>
 </ul>
 </section>
+<section id="on-a-mesh-pr-8">
+<h2>On a mesh (PR-8)<a class="headerlink" href="#on-a-mesh-pr-8" title="Link to this heading">¶</a></h2>
+<p>Each lamp still stores and fires its own rules (D-564); what the mesh shares is the wall
+clock they fire on.</p>
+<ul class="simple">
+<li><p><strong>The record.</strong> The gateway’s admin session sends its wall clock as one record on the
+admin-class mesh port <code class="docutils literal notranslate"><span class="pre">CLOCK</span> <span class="pre">=</span> <span class="pre">25</span></code> (<code class="docutils literal notranslate"><span class="pre">splanc_mesh::wallclock</span></code>; port 24 is claimed by the
+open mesh-tesla stack, #551). It is signed per receiver like <code class="docutils literal notranslate"><span class="pre">TIME_BASE</span></code>, or carries
+envelope trust on a dev mesh with no admin key. The record holds:</p>
+<ul>
+<li><p><code class="docutils literal notranslate"><span class="pre">wall_minus_mesh_us</span></code>, UTC µs minus mesh µs;</p></li>
+<li><p>a generation and the sender;</p></li>
+<li><p>the sender’s clock source and error;</p></li>
+<li><p>the zone (the POSIX rule and the IANA name).</p></li>
+</ul>
+</li>
+<li><p><strong>Who sends it.</strong> Only a gateway whose own clock is set from somewhere other than the mesh
+(the app, the bridge, SNTP, an RTC, a soft-reset carry-over). A record never comes back
+around as its own source. It goes out:</p>
+<ul>
+<li><p>at once;</p></li>
+<li><p>when the gateway’s clock moves against mesh time by more than 0.5 ms (at most every
+2 s);</p></li>
+<li><p>when the source or the zone changes;</p></li>
+<li><p>every 30 s for members that joined or rebooted since.</p></li>
+</ul>
+</li>
+<li><p><strong>Members.</strong> A member maps the record through its own mesh-time fit
+(<code class="docutils literal notranslate"><span class="pre">MeshStack::wall_map</span></code>) and offers it to its software RTC as source <code class="docutils literal notranslate"><span class="pre">Mesh</span></code> every 10 s. A
+mesh-only member (no SNTP, no app) gets its time this way. A member with a better source of
+its own keeps that for its display clock. Members adopt the record’s zone: one site, one
+zone, so a rule written for 07:00 fires at the same local time on every lamp.</p></li>
+<li><p><strong>Same frame everywhere.</strong> <code class="docutils literal notranslate"><span class="pre">sched_ffi.rs</span></code> converts a fire instant through the record
+(<code class="docutils literal notranslate"><span class="pre">clock_ffi::mesh_due_ms</span></code>), on the gateway too. That gives one mesh instant <code class="docutils literal notranslate"><span class="pre">M</span></code> on every
+member, whatever each lamp’s own clock says. With frames on the show epoch’s grid (the
+mesh time base), the rule is queued half a frame before grid frame
+<code class="docutils literal notranslate"><span class="pre">k</span> <span class="pre">=</span> <span class="pre">ceil((M</span> <span class="pre">−</span> <span class="pre">epoch)</span> <span class="pre">/</span> <span class="pre">period)</span></code>, so each member’s apply queue releases it on frame <code class="docutils literal notranslate"><span class="pre">k</span></code>
+whatever its millisecond rounding. The log line is <code class="docutils literal notranslate"><span class="pre">[sched]</span> <span class="pre">mesh</span> <span class="pre">id=</span> <span class="pre">k=</span></code>.</p></li>
+<li><p><strong>Group schedules.</strong> <code class="docutils literal notranslate"><span class="pre">set_schedule</span></code>, <code class="docutils literal notranslate"><span class="pre">delete_schedule</span></code> and <code class="docutils literal notranslate"><span class="pre">set_clock_config</span></code> (the
+location sun rules need) are on the relay allow-list. The app writes a group’s rules with
+<code class="docutils literal notranslate"><span class="pre">mesh_send{targets:</span> <span class="pre">group,</span> <span class="pre">inner:</span> <span class="pre">set_schedule}</span></code>, one rule per frame (a mesh packet holds
+about 200 B), and gets each member’s answer in the <code class="docutils literal notranslate"><span class="pre">MeshResult</span></code>. <code class="docutils literal notranslate"><span class="pre">set_wall_clock</span></code> is not
+relayed: wall time reaches members as the record, which a relayed message’s arrival time
+can’t match.</p></li>
+<li><p><strong>Status.</strong> Each member broadcasts a small clock status (tag <code class="docutils literal notranslate"><span class="pre">0x25</span></code> on <code class="docutils literal notranslate"><span class="pre">STATUS</span></code>, its own
+packet, so an older gateway still decodes the 27-byte status) on change and every 60 s.
+<code class="docutils literal notranslate"><span class="pre">get_mesh</span></code> lists it per member (<code class="docutils literal notranslate"><span class="pre">MeshMember.clock_source</span></code>, <code class="docutils literal notranslate"><span class="pre">clock_err_ms</span></code>) and reports the
+gateway’s own (<code class="docutils literal notranslate"><span class="pre">MeshState.clock_source</span></code>, <code class="docutils literal notranslate"><span class="pre">clock_err_ms</span></code>, <code class="docutils literal notranslate"><span class="pre">clock_gen</span></code>, <code class="docutils literal notranslate"><span class="pre">clock_origin</span></code>).
+The console’s <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">TIME</span></code> adds an <code class="docutils literal notranslate"><span class="pre">[mt]</span> <span class="pre">wall</span></code> line. The log shows <code class="docutils literal notranslate"><span class="pre">[mt]</span> <span class="pre">clock</span> <span class="pre">sent</span></code> on the
+gateway and <code class="docutils literal notranslate"><span class="pre">[mt]</span> <span class="pre">clock</span> <span class="pre">taken</span></code> on a member, for the first record from a sender and for any
+record that changed the zone.</p></li>
+</ul>
+</section>
 <section id="log">
 <h2>Log<a class="headerlink" href="#log" title="Link to this heading">¶</a></h2>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">[sched]</span> <span class="pre">boot:</span> <span class="pre">N</span> <span class="pre">rules,</span> <span class="pre">location</span> <span class="pre">set|none</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">[sched]</span> <span class="pre">fire</span> <span class="pre">id=</span> <span class="pre">in_ms=</span></code>, when a rule is handed out</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">[sched]</span> <span class="pre">mesh</span> <span class="pre">id=</span> <span class="pre">k=</span></code>, when it was mapped through the mesh’s record (<code class="docutils literal notranslate"><span class="pre">k</span></code>: its grid frame,
+-1 off the grid)</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">[sched]</span> <span class="pre">applied</span> <span class="pre">id=</span> <span class="pre">at_ms=</span> <span class="pre">due_ms=</span> <span class="pre">late_ms=</span> <span class="pre">unix_ms=</span></code>, the frame it landed on and that
 frame’s wall time</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">[sched]</span> <span class="pre">skip</span> <span class="pre">id=</span> <span class="pre">why=</span></code> (1 LIVE, 2 NO_EFFECT, 3 BUSY)</p></li>
@@ -587,6 +643,24 @@ device clock, against the harness’s UTC;</p></li>
 <li><p>a held rule is skipped as LIVE;</p></li>
 <li><p>after a soft reset, the reconcile brings the scheduled effect back;</p></li>
 <li><p>render runs with no late frame throughout.</p></li>
+</ul>
+</li>
+<li><p><code class="docutils literal notranslate"><span class="pre">//firmware/mesh/meshsim:meshsim_test</span></code> <code class="docutils literal notranslate"><span class="pre">wall_clock_on_mesh_time</span></code> (PR-8): six simulated
+fixtures (clocks off by up to 0.2 s and ±20 ppm). Members agree on wall time within
+200 µs, a rule’s instant lands on the same grid frame, a late joiner gets the record within
+one refresh, members never re-originate, and their clock status reaches the gateway. The
+same runs on a dev mesh, with a group <code class="docutils literal notranslate"><span class="pre">set_schedule</span></code> fanned out.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">schedule_test</span></code> (PR-8 part): a member’s fires go through the record’s instant (7 ms off
+its own clock), half a frame ahead of the grid frame with an epoch, and it adopts the zone.</p></li>
+<li><p>HITL <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_clock_schedule</span></code> (PR-8, two DUTs on one rig, the dev mesh
+image):</p>
+<ul>
+<li><p>the gateway gets wall time from the harness; the member gets none;</p></li>
+<li><p>the member must report source MESH;</p></li>
+<li><p>a group rule written once through <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> fires on both;</p></li>
+<li><p>both apply it on the same grid frame (<code class="docutils literal notranslate"><span class="pre">[mt]</span> <span class="pre">apply</span> <span class="pre">k=</span></code>, as <code class="docutils literal notranslate"><span class="pre">mesh_apply_at_skew</span></code>), within
+one frame after the instant;</p></li>
+<li><p>render runs with no late frame, and the DUT serial logs are kept.</p></li>
 </ul>
 </li>
 </ul>
@@ -643,11 +717,10 @@ rules resume within 2 minutes.</p></li>
 <section id="not-here-yet">
 <h2>Not here yet<a class="headerlink" href="#not-here-yet" title="Link to this heading">¶</a></h2>
 <ul class="simple">
-<li><p><strong>PR-8:</strong> group rules fanned out over the mesh.</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">player_rs</span></code>:</strong> answering the arms by wiring the crate into <code class="docutils literal notranslate"><span class="pre">pi/player_rs/src/schedule.rs</span></code>.</p></li>
-<li><p><strong>The HITL lane</strong> uses one DUT. Two DUTs changing on the same frame (the plan’s
-two-analyzer check) waits for the mesh lane (PR-8). Until then the same-frame property
-rests on each lamp landing within one frame of the wall instant.</p></li>
+<li><p><strong>The app’s group editor.</strong> The firmware fans a group’s rules out (PR-8). The app’s
+schedule screen still writes one lamp; sending a group’s rules through <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> is an
+app change.</p></li>
 </ul>
 </section>
 </section>
@@ -694,6 +767,7 @@ rests on each lamp landing within one frame of the wall instant.</p></li>
 <li><a class="reference internal" href="#when-rules-fire">When rules fire</a></li>
 <li><a class="reference internal" href="#actions-on-the-device-no-blipping">Actions on the device (no blipping)</a></li>
 <li><a class="reference internal" href="#protocol">Protocol</a></li>
+<li><a class="reference internal" href="#on-a-mesh-pr-8">On a mesh (PR-8)</a></li>
 <li><a class="reference internal" href="#log">Log</a></li>
 <li><a class="reference internal" href="#ram-and-flash">RAM and flash</a></li>
 <li><a class="reference internal" href="#tests">Tests</a></li>

@@ -444,7 +444,7 @@ src/midi/   MIDI input (FUG-9): manager.ts is the Web MIDI hardware pump
             (physical control → semantic name) and per-effect uniform bindings
             live in src/store/midiStore.ts — a layer OUTSIDE the effect source.
             Configure hardware/names in Settings ▸ MIDI; bind uniforms (incl. a
-            ✨ AI &quot;Remap&quot; button) in the effect editor&#39;s MIDI pane.
+            AI &quot;Remap&quot; button) in the effect editor&#39;s MIDI pane.
 src/wall/   the virtual wall page
 tests/      node:test suites (compiled to CJS, run hermetically under Bazel)
 </pre></div>
@@ -452,6 +452,8 @@ tests/      node:test suites (compiled to CJS, run hermetically under Bazel)
 </section>
 <section id="build-test">
 <h3>Build / test<a class="headerlink" href="#build-test" title="Link to this heading">¶</a></h3>
+<p>See the <a class="reference internal" href="../docs/design/iconography.html"><span class="std std-doc">iconography guide</span></a> for the shared sprite, approved glyphs,
+and the local icon gallery and usage catalog.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>bazelisk<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//web:unit_tests<span class="w">            </span><span class="c1"># all node test suites</span>
 bazelisk<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//web:web_ts_typecheck_test<span class="w"> </span><span class="c1"># tsc over the app sources</span>
 bazelisk<span class="w"> </span>build<span class="w"> </span>//web:dist<span class="w">                 </span><span class="c1"># production bundle (vite)</span>

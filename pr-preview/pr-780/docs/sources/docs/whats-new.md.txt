@@ -14,7 +14,9 @@ it in depth. The full history is in the git log and [`WORKLOG.md`](../WORKLOG.md
   scheduled (older firmware starts on arrival) or failed; the others still start together.
   A single fixture deploys as before.
 - An effect with `state` runs on deck B after such a deploy (moving it would restart its
-  state). A copy on deck A is what a reboot brings back.
+  state). A copy on deck A is what a reboot brings back. With firmware that holds an
+  upload for its start (`fx_hold`), every such deploy loads onto deck A on the shared
+  frame instead: persisted and JIT-compiled, stateful effects included.
 - **Meshes go through their gateway.** Deploys, crossfades and rollbacks reach a mesh's
   fixtures through one of them, on the same frame as everything else. A crossfade is one
   glide every fixture advances on every frame (firmware `xf_ramp`), so it is smooth and

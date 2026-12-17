@@ -382,6 +382,10 @@ rule keeps DST right for years with no network.</p></li>
 <td><p><code class="docutils literal notranslate"><span class="pre">lm_clock_offer</span></code> (player_module.h): GNSS, a radio clock, …</p></td>
 <td><p>as the module says</p></td>
 </tr>
+<tr class="row-even"><td><p>Mesh (PR-8)</p></td>
+<td><p>the gateway’s <code class="docutils literal notranslate"><span class="pre">CLOCK</span></code> record on mesh time, mapped through this lamp’s mesh-time fit and offered every 10 s (<code class="docutils literal notranslate"><span class="pre">schedule.md</span></code> “On a mesh”); the lamp also adopts the record’s zone</p></td>
+<td><p>the gateway’s error + mesh-time error, +40 ppm of the record’s age</p></td>
+</tr>
 </tbody>
 </table>
 </div>

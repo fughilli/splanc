@@ -581,7 +581,7 @@ clock-sync round trips) plus at most one render frame.</p>
 <h3>Deploys (D-650)<a class="headerlink" href="#deploys-d-650" title="Link to this heading">¶</a></h3>
 <p><code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code> on several players (<code class="docutils literal notranslate"><span class="pre">deployInStep</span></code>, agent/src/server.ts) starts the
 effect on one frame everywhere instead of as each upload lands:</p>
-<ol class="arabic simple">
+<ol class="arabic">
 <li><p><strong>Load, don’t show.</strong> Each player gets the effect on its idle FX deck
 (<code class="docutils literal notranslate"><span class="pre">DeviceSession.cueDeploy</span></code>) while the running effect keeps playing. Deck B (idle
 while deck A shows, or when nothing runs) takes it parked, so its state starts at
@@ -593,7 +593,27 @@ still one frame.) A player that fails its upload is reported; the rest
 go on. A player that can’t hold it ready gets a plain deploy that starts on
 arrival, and the result says why: firmware without two decks, an effect that
 streams textures (deck B drops <code class="docutils literal notranslate"><span class="pre">set_texture</span></code>), or no room next to the running
-effect in the shared buffer arena.</p></li>
+effect in the shared buffer arena.</p>
+<p><strong>Held for deck A (D-680, firmware <code class="docutils literal notranslate"><span class="pre">fx_hold</span></code>).</strong> A player that advertises it gets
+<code class="docutils literal notranslate"><span class="pre">submit_effect{hold}</span></code> instead: it checks the effect as a load would and keeps the
+frame, and nothing changes. A <code class="docutils literal notranslate"><span class="pre">set_effect</span></code> naming it (same id and deck) is its
+start: the render task loads it onto deck A on the frame of its <code class="docutils literal notranslate"><span class="pre">apply_at_ms</span></code>
+(as a mesh share’s staged load, <code class="docutils literal notranslate"><span class="pre">lm_fx_staged_apply</span></code>), running and persisted,
+the JIT compiling it, and its state starting at the switch on every player. The
+running effect plays until that frame. Its start values go just before, as
+<code class="docutils literal notranslate"><span class="pre">set_uniforms{effect_id,</span> <span class="pre">apply_at_ms}</span></code> for the same instant (<code class="docutils literal notranslate"><span class="pre">fx_values_for</span></code>):
+they land right after the load, on the same frame. With deck B showing, the
+crossfade cut back to A rides the same instant (applied after the load). There is
+no deck-B run and no settle, and the arena needn’t hold two effects. Without a time
+(hub-timed), the player loads it as it takes the <code class="docutils literal notranslate"><span class="pre">set_effect</span></code>, before answering,
+and the values follow as after any upload. A player that can’t hold it (<code class="docutils literal notranslate"><span class="pre">busy</span></code>: a
+mesh share is staged; <code class="docutils literal notranslate"><span class="pre">no_memory</span></code>) takes the idle deck as before. One that never
+gets its start drops the held copy after 30 s. Firmware without <code class="docutils literal notranslate"><span class="pre">fx_hold</span></code> keeps the
+deck path below. On the C6, the held copy (the frame plus the 7 KB stack the load
+runs on: a load is deeper than the render task’s stack, and a lamp outside a mesh
+has no tick stack) is heap only while held, freed once loopTask has persisted the
+load (<code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">dispatch_hold</span></code> / <code class="docutils literal notranslate"><span class="pre">poll_held_load</span></code>).</p>
+</li>
 <li><p><strong>One instant.</strong> The loaded players share one room epoch (re-using the one they
 have; aligned only when they don’t share one). The start is
 <code class="docutils literal notranslate"><span class="pre">now</span> <span class="pre">+</span> <span class="pre">deployLeadMs(...)</span></code> ahead: twice the slowest player’s measured round trip
@@ -682,10 +702,11 @@ fresh epoch after activating (the new effect jumped back to <code class="docutil
 after it started). They now keep the room epoch, so nothing jumps, and <code class="docutils literal notranslate"><span class="pre">time</span></code>
 keeps growing across deploys (see the float32 note below); <code class="docutils literal notranslate"><span class="pre">align_time</span></code> resets it.</p></li>
 <li><p><strong>A stateful effect deployed to several players runs on deck B</strong> (no JIT) until the
-next deploy. Firmware that could stage a deck-A load for a scheduled frame from a
-direct upload (the mesh M6 path, <code class="docutils literal notranslate"><span class="pre">lm_fx_stage</span></code>, already does this for shared
-effects) would let every deploy land on deck A. Meshes behind a <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code>
-gateway already land on deck A (above).</p></li>
+next deploy, on firmware without <code class="docutils literal notranslate"><span class="pre">fx_hold</span></code>. With it (D-680) every deploy lands on
+deck A, as meshes behind a <code class="docutils literal notranslate"><span class="pre">mesh_cue</span></code> gateway do (above).</p></li>
+<li><p><strong>Texture effects still start on arrival.</strong> A held deck-A load could take them, but
+the fallback to the idle deck (<code class="docutils literal notranslate"><span class="pre">busy</span></code>) can’t (deck B drops <code class="docutils literal notranslate"><span class="pre">set_texture</span></code>), so they
+keep the plain path.</p></li>
 <li><p><strong>Mesh members run their gateway’s build.</strong> The bridge compiles once per mesh,
 for the gateway; the estimate is the gateway’s. The glide and start values are
 used only when every targeted member reports the gateway’s own firmware build; a
