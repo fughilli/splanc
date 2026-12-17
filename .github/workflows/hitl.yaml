@@ -43,8 +43,10 @@
 # fails the job even if a retry passed elsewhere; it is never re-queued or skipped.
 # A failed flash or provisioning of the DUT fails the test (never a SKIP). A test that
 # passes only on a retry is FLAKY: the job passes, but it warns and lists the flake.
-# A test in pi/hitl/ci/quarantine.toml runs and reports but doesn't gate, unless its
-# rig was down.
+# A test in pi/hitl/ci/quarantine.toml runs only in the workflow_dispatch runs (the
+# 6-hourly scheduled run on main, or a dispatch with the `quarantined` input on), where
+# it reports but doesn't gate unless its rig was down. PR, push and merge-queue runs
+# skip it, so a known-broken test costs no board time there.
 #
 # Which tests run. push to main and workflow_dispatch run the whole pool. A
 # pull_request or merge_group runs only the pool tests its diff can affect
@@ -83,6 +85,15 @@ on:
         description: 'Target a specific rig base URL (else pick a free one from HITL_SERVERS)'
         required: false
         default: ''
+      quarantined:
+        # Owner decision: PR, push and merge-queue runs skip the quarantined tests
+        # (pi/hitl/ci/quarantine.toml); the 6-hourly scheduled dispatch on main runs and
+        # reports them, non-gating. Dispatch a PR branch with this on to verify a fix
+        # before un-quarantining.
+        description: 'Run the quarantined HITL tests (pi/hitl/ci/quarantine.toml)'
+        type: boolean
+        required: false
+        default: true
   # NOTE: the periodic "warm the perf-drift dashboards + catch between-merge flakes"
   # run is NO LONGER a GitHub `schedule:` cron — GitHub drops/heavily delays
   # scheduled runs on this repo (last seen 2.7-5.6h late, then skipped entirely). It
@@ -278,6 +289,7 @@ jobs:
         id: select
         env:
           EVENT: ${{ github.event_name }}
+          SKIP_QUARANTINED: ${{ github.event_name != 'workflow_dispatch' || inputs.quarantined == false }}
           BASE: ${{ steps.changes.outputs.base }}
           CHANGED: ${{ steps.changes.outputs.files }}
           TD_VERSION: v0.34.0
@@ -321,12 +333,16 @@ jobs:
           else
             echo "no base revision" > "$t/td.err"
           fi
+          # Quarantined tests run only in the scheduled (workflow_dispatch) runs.
+          skipq=""
+          if [ "$SKIP_QUARANTINED" = "true" ]; then skipq="pi/hitl/ci/quarantine.toml"; fi
           python3 pi/hitl/ci/hitl_select.py \
             --pool "$t/hitl-pool.txt" \
             ${CHANGED:+--changed-files "$CHANGED"} \
             --impacted "$t/td.txt" --impact-error "$t/td.err" \
             --impact-universe "$t/hitl-universe.txt" \
             --force-all "$force" --base "$BASE" --head "$GITHUB_SHA" \
+            ${skipq:+--skip-quarantined "$skipq"} \
             --out-json "$t/hitl-selection.json" --out-pool "$t/hitl-selected.txt" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
