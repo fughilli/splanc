@@ -28,7 +28,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planReconfigure, planStartRate, recommendConfig } from "../src/cv/exposure";
+import {
+  BitRatePlanner,
+  bitPeriodFor,
+  FRAMES_PER_BIT_LADDER,
+  planReconfigure,
+  planStartRate,
+  recommendConfig,
+  ROLLING_START_RUNG,
+} from "../src/cv/exposure";
 import type { CvPipeline } from "../src/cv/pipeline";
 import { type LinkPolicy, runLinkSim, standardScenarios } from "./linkSim";
 
@@ -75,9 +83,8 @@ test("planStartRate: the probe's slow-camera rate is closed at the start, a matc
   assert.equal(planStartRate(110, 32), null);
 });
 
-test("rolling start: start-rate correction + latency carry reach 10 LEDs much sooner, with no wrong ids", () => {
+test("rolling start: measured start rate, one rung up, ladder held a rolling period, latency carry", () => {
   const start = recommendConfig({ frameIntervalMs: PROBE_FRAME_MS, meanLuma: 0.3, clipFrac: 0 }).bitPeriodMs;
-  const fast = planStartRate(start, CAPTURE_FRAME_MS)!;
   // Bench sequence before (moto-qr trace): settle brightness step, then the
   // ladder's first rate step once the slow code yields, brightness, stride.
   const before = run(
@@ -85,22 +92,40 @@ test("rolling start: start-rate correction + latency carry reach 10 LEDs much so
     start,
     false,
   );
-  // After: the start rate rides the settle step; the ladder then climbs from
-  // the matched rate (dwell RATE_MIN_DWELL_MS), each restart carrying the latency.
-  const afterSched = [{ atMs: SETTLE_MS, bitPeriodMs: fast }, { atMs: 18_000, bitPeriodMs: 90 }, { atMs: 28_000, bitPeriodMs: 70 }, { atMs: 43_000, spacing: 12 }];
-  const rateOnly = run(afterSched, start, false);
-  const after = run(afterSched, start, true);
-  const phased = run([], start, false, "phased");
+  // Intermediate: the start rate rides the settle step and the ladder then
+  // climbs every RATE_MIN_DWELL_MS (what the first fix did on the bench).
+  const fast = planStartRate(start, CAPTURE_FRAME_MS)!;
+  const ladderSched = [{ atMs: SETTLE_MS, bitPeriodMs: fast }, { atMs: 18_000, bitPeriodMs: 90 }, { atMs: 28_000, bitPeriodMs: 70 }, { atMs: 43_000, spacing: 12 }];
+  const ladder = run(ladderSched, start, true);
+  // After: the rate is measured at the diffuse bias and a rolling capture
+  // starts one rung up, so only the settle step restarts early; the climb to the
+  // top rung waits a rolling period (S x D x C frames) after it.
+  const startAfter = bitPeriodFor(CAPTURE_FRAME_MS, FRAMES_PER_BIT_LADDER[ROLLING_START_RUNG]);
+  assert.equal(startAfter, 90);
+  const period = 8 * 4 * 10 * startAfter;
+  const after = run([{ atMs: SETTLE_MS }, { atMs: SETTLE_MS + period + 2000, bitPeriodMs: 70 }, { atMs: 55_000, spacing: 12 }], startAfter, true);
+  const phased = run([], start, true, "phased");
+  const s = (x: number): string => (x / 1000).toFixed(1);
   console.log(
-    `t10: before ${(before.t10 / 1000).toFixed(1)} s, start rate ${(rateOnly.t10 / 1000).toFixed(1)} s, ` +
-      `+ carry ${(after.t10 / 1000).toFixed(1)} s (sim phased ${(phased.t10 / 1000).toFixed(1)} s); ` +
-      `LEDs at 60 s ${before.n60} -> ${after.n60}; wrong ${after.wrong}/${after.records}`,
+    `t10: before ${s(before.t10)} s, quick ladder ${s(ladder.t10)} s, after ${s(after.t10)} s (sim phased ${s(phased.t10)} s); ` +
+      `LEDs at 60 s ${before.n60} / ${ladder.n60} / ${after.n60}; wrong ${after.wrong}/${after.records}`,
   );
   assert.ok(before.t10 >= 18_000, `before: 10 LEDs at ${before.t10} ms`);
-  assert.ok(rateOnly.t10 <= 0.8 * before.t10, `start rate: ${rateOnly.t10} vs ${before.t10} ms`);
-  assert.ok(after.t10 <= rateOnly.t10, `carry: ${after.t10} vs ${rateOnly.t10} ms`);
+  assert.ok(after.t10 <= 0.6 * before.t10, `after: ${after.t10} vs ${before.t10} ms`);
+  assert.ok(after.t10 <= ladder.t10, `after ${after.t10} vs quick ladder ${ladder.t10} ms`);
   assert.ok(after.n60 > before.n60, `LEDs at 60 s: ${after.n60} vs ${before.n60}`);
   assert.ok(after.wrong <= Math.max(2, 0.01 * after.records), `wrong ids ${after.wrong}/${after.records}`);
+});
+
+test("BitRatePlanner: a rolling capture starts one rung up and holds its climb for the given dwell", () => {
+  const p = new BitRatePlanner(FRAMES_PER_BIT_LADDER, ROLLING_START_RUNG);
+  assert.equal(p.framesPerBit, 2.5);
+  const good = { attempts: 100, frac: 0.9 };
+  p.noteReconfigured(0);
+  assert.equal(p.plan(good, 10_000, 28_800), 2.5);
+  assert.equal(p.plan(good, 29_000, 28_800), 2);
+  // A poor yield still steps down at once.
+  assert.equal(p.plan({ attempts: 30, frac: 0.1 }, 29_500, 28_800), 2.5);
 });
 
 test("latency carry: after a mid-capture configure the new decoder emits sooner, and a wrong seed is voted out", () => {

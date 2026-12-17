@@ -28,8 +28,10 @@ import {
   EXPOSURE_FINE_STEP,
   type ExposureLever,
   heldBrightnessAlone,
-  MIN_FRAMES_PER_BIT,
   DIFFUSE_SETTLE_MS,
+  bitPeriodFor,
+  FRAMES_PER_BIT_LADDER,
+  ROLLING_START_RUNG,
   planStartRate,
   planLedBrightness,
   spotSignals,
@@ -1433,12 +1435,45 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         }
       }
       const probed = monitor.snapshot();
+      // A diffuse capture runs on biased auto exposure, and the camera is
+      // faster there (hitl-rig-mac-2 moto-qr: ~68 ms frames under default AE,
+      // ~36 ms at the diffuse bias). The rate is negotiated from the frame
+      // interval the capture will actually run at, so apply the bias now and
+      // re-measure; the symbol alphabet still reads the unbiased scene (D-815).
+      const rollingAsked = diffuse && requestedStrideMode(forcedStride, c.welcome?.features)?.strideMode === "rolling";
+      let startFrameMs = probed?.frameIntervalMs ?? null;
+      if (
+        probed !== null &&
+        diffuse &&
+        !skipProbe &&
+        forcedBitMs === null &&
+        profileRun?.bitPeriodMs === undefined &&
+        initialExposure === null &&
+        !manualMode &&
+        !servoExposure &&
+        qs.get("diffuseexp") !== "pin" &&
+        exposureTarget.setExposureBias !== undefined
+      ) {
+        await exposureTarget.setExposureBias(DIFFUSE_AE_BIAS_EV);
+        monitor.reset();
+        await probeOnce(1200);
+        const biased = monitor.snapshot();
+        if (biased !== null) {
+          nativeLog(`[capture] frame interval ${probed.frameIntervalMs.toFixed(1)} ms -> ${biased.frameIntervalMs.toFixed(1)} ms at the diffuse AE bias`);
+          startFrameMs = biased.frameIntervalMs;
+        }
+      }
       const recommended = probed
-        ? recommendConfig({
-            frameIntervalMs: probed.frameIntervalMs,
-            meanLuma: probed.scene.meanLuma,
-            clipFrac: probed.scene.clipFrac,
-          })
+        ? {
+            ...recommendConfig({
+              frameIntervalMs: startFrameMs ?? probed.frameIntervalMs,
+              meanLuma: probed.scene.meanLuma,
+              clipFrac: probed.scene.clipFrac,
+            }),
+            ...(rollingAsked
+              ? { bitPeriodMs: bitPeriodFor(startFrameMs ?? probed.frameIntervalMs, FRAMES_PER_BIT_LADDER[ROLLING_START_RUNG]) }
+              : {}),
+          }
         : null;
       const config = {
         ...(forcedSymbols !== null
@@ -1562,7 +1597,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       const channelQuality = new ChannelQuality();
       const alphabetPlanner = new AlphabetPlanner([2, 4]);
       // Frames per code window, earned from decode yield (cv/exposure.ts).
-      const ratePlanner = new BitRatePlanner();
+      const ratePlanner = new BitRatePlanner(FRAMES_PER_BIT_LADDER, rollingAsked ? ROLLING_START_RUNG : 0);
       // Stride negotiation (cv/stridePlanner.ts): climbs the diffuse stride on
       // distinct LEDs decoded per second. Off when a stride was pinned (URL,
       // the calibrate slider, a per-channel plan) or with ?strideplan=0.
@@ -2196,6 +2231,9 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
             const carriedLatency = pipeline.decoder.latencyMs ?? null;
             pipeline = makePipeline(params, epoch);
             if (carriedLatency !== null) pipeline.decoder.seedLatency?.(carriedLatency);
+            // A rolling restart replays the schedule: the rate ladder's next step
+            // up waits a rolling period from here (D-815).
+            if (isRollingStride(params)) ratePlanner.noteReconfigured(performance.now());
             lastRestartAt = performance.now();
             // The player now plays the new code book from the restamped epoch; the
             // synthetic scene must too, or it keeps rendering the old code (a symbol
@@ -2413,15 +2451,20 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         const wantSym = wantSym0;
         // One renegotiation lever at a time: the rate only moves on a tick the
         // alphabet doesn't (both read the same yield).
+        const rollingPeriodNowMs = isRollingStride(params)
+          ? Math.max(1, strideSpacing) * rollingDwell(params.dwellCycles ?? ROLLING_DWELL_CYCLES) * cycleMs(params)
+          : 0;
         const framesPerBit =
-          wantSym === null ? ratePlanner.plan(channelQuality.decodeYield(), performance.now()) : ratePlanner.framesPerBit;
+          wantSym === null
+            ? ratePlanner.plan(channelQuality.decodeYield(), performance.now(), rollingPeriodNowMs)
+            : ratePlanner.framesPerBit;
         // Start rate (D-815): the pre-capture probe can run while the camera is
         // still slow (default AE before the diffuse bias), which leaves the code
         // at ~6 frames/bit, under the 2x hysteresis of planReconfigure. Until
         // the first decode, close a gap of START_RATE_SLACK.
         const startBit =
-          forcedBitMs === null && decodedIds.size === 0 && framesPerBit === MIN_FRAMES_PER_BIT
-            ? planStartRate(params.bitPeriodMs, report.frameIntervalMs)
+          forcedBitMs === null && decodedIds.size === 0
+            ? planStartRate(params.bitPeriodMs, report.frameIntervalMs, framesPerBit)
             : null;
         const wantBit =
           forcedBitMs === null ? (planReconfigure(params.bitPeriodMs, report.frameIntervalMs, framesPerBit) ?? startBit) : null;
@@ -2576,10 +2619,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         // applies on its own, at most once per heldAloneGapMs of one
         // uninterrupted code (measured from the last decoder restart; D-815).
         if (servoNow && !renegotiating) {
-          const rollingPeriodMs = isRollingStride(params)
-            ? Math.max(1, strideSpacing) * rollingDwell(params.dwellCycles ?? ROLLING_DWELL_CYCLES) * cycleMs(params)
-            : 0;
-          const held = heldBrightnessAlone(diffuseServo, performance.now(), lastRestartAt, params, rollingPeriodMs);
+          const held = heldBrightnessAlone(diffuseServo, performance.now(), lastRestartAt, params, rollingPeriodNowMs);
           if (held !== null) applyReconfigure({ brightness: held });
         }
         // Stride negotiation: one window at a time, and only on a tick nothing
