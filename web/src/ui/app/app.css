@@ -81,7 +81,7 @@ body.is-locked {
   padding-bottom: var(--dock-clearance);
   scroll-padding-bottom: var(--dock-clearance);
 }
-[data-ime] .shell[data-ime-owner] {
+[data-ime]:not([data-ime-resized]) .shell[data-ime-owner] {
   top: var(--ime-top);
   height: var(--ime-height);
 }
