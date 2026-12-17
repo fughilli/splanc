@@ -10,6 +10,9 @@
   # udhcpc in stage 1 (the LAN's own DHCP server; rig-1 only adds the PXE option).
   boot.initrd.network.enable = true;
   boot.initrd.network.udhcpc.enable = true;
+  # The 3B+'s LAN7515 sits behind USB and takes a few seconds to link up: retry for
+  # about a minute instead of udhcpc's default ~9 s.
+  boot.initrd.network.udhcpc.extraArgs = [ "-t" "20" "-T" "3" ];
   boot.initrd.extraUtilsCommands = ''
     copy_bin_and_libs ${pkgs.zstd}/bin/zstd
   '';
@@ -20,6 +23,7 @@
     done
     if [ -n "$recovery_url" ]; then
       card=/dev/mmcblk0
+      for _ in $(seq 30); do [ -b $card ] && break; sleep 1; done
       echo "splanc recovery: writing $recovery_url to $card"
       for attempt in 1 2 3 4 5; do
         want="$(wget -q -O - "$recovery_url.sha256" | cut -d' ' -f1)"
