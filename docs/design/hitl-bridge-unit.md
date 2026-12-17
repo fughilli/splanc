@@ -130,11 +130,12 @@ rack LAN. `pi/hitl/harness/poe_switch.py` drives its web UI over HTTP: log in, r
 - **Reach:** through a forward from a reservation on rig-1 (`Reservation.forward(switch, 80)`).
 - **Credentials:** `TPLINK_USER`/`TPLINK_PASS`, or the env file in `/workspace/credentials`
   (`tplink_switch.env`). A refused login raises at once and is never retried: the web UI locks
-  out after repeated failures. CI has no credentials yet, so in CI the ladder stops before the
-  PoE step and fails as rig-down.
+  out after repeated failures. In CI they are the repo secrets `TPLINK_USER`/`TPLINK_PASS`, forwarded into the tests
+  by name (`--test_env`, never a value on the command line); unset, the PoE step records an
+  error and the ladder ends rig-down.
 - **Security follow-up (owner):** the switch ran on its factory-default admin login until
   2026-12-17, when it was rotated to a random password (with the one approved config save).
-  The new one is only in `/workspace/credentials/tplink_switch.env`. Its web UI is plain HTTP on
+  The new one is in `/workspace/credentials/tplink_switch.env` and the repo secrets. Its web UI is plain HTTP on
   the rack LAN; restrict who can reach it if the LAN ever carries untrusted devices.
 - **Checked on rig-3 (2026-12-17):** `bridge_recover --poe-now` turned port 1 off for 10 s
   (the port read back disabled) and on again. The bridge dropped off SSH, cold-booted (uptime
