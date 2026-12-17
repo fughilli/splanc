@@ -326,7 +326,7 @@ void command(const char* l) {
     }
   } else {
     printf("c6migrate: commands: C6 STATUS | C6 MIGRATE | C6 DFU | C6 RECOVER | C6 STUCK | C6 TEAR | C6 BRINGUP |"
-           " C6 RESET | C6 PEEK | C6 MD5 | C6 SCRATCH | C6 BLIND | C6 PROBE\n");
+           " C6 ROMERASE | C6 RESET | C6 PEEK | C6 MD5 | C6 SCRATCH | C6 BLIND | C6 PROBE\n");
     return;
   }
   printf("c6migrate: %s -> RESULT %d\n", l, rc);
