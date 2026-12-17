@@ -3,6 +3,74 @@
  "product": "firmware",
  "releases": [
   {
+   "version": "1.18.1",
+   "tag": "firmware-v1.18.1",
+   "name": "firmware-v1.18.1",
+   "date": "2026-12-12T08:25:20Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/firmware-v1.18.1",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "h2",
+     "c": [
+      "What's Changed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "HITL flakes: Improv link survives a wrong password; ble_rename waits for its scan by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/789"
+         },
+         "c": [
+          "#789"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/pi-v1.1.0...firmware-v1.18.1"
+       },
+       "c": [
+        "pi-v1.1.0...firmware-v1.18.1"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.18.0",
    "tag": "firmware-v1.18.0",
    "name": "firmware-v1.18.0",
