@@ -664,6 +664,9 @@ uint32_t lm_drv_poll(uint64_t now_us);
 void lm_drv_publish(void);
 // Feed the driver's queued feed_imu samples to the fusion (loop task, player mutex held).
 void lm_drv_ingest(void);
+// Bench (LM_SENSOR_SIM): the driver polls' cycle breakdown since the last call,
+// {lm_drv_poll, run_poll, bus calls incl. the wire, staging, polls}; resets it.
+void lm_drv_prof_take(uint32_t out[5]);
 
 // -- FX debugger (fxdbg.rs, docs/design/fx-debugger.md) --------------------------
 // Boot: the output stage snapshots read back (the `leds` frame buffer of `cap`

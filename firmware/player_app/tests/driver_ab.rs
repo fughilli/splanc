@@ -224,7 +224,7 @@ fn driver_vm_and_the_mpu6050_ab() {
     assert_eq!(ds.r#polls as usize, N);
     assert_eq!(ds.r#bus_errors, 0);
     assert_eq!(ds.r#last_poll.as_str(), "ok");
-    assert_eq!(ds.r#bus_ops, 6, "6 register reads per sample (native FIFO: ~1 transaction per sample)");
+    assert_eq!(ds.r#bus_ops, 1, "one block read per sample (D-864; native FIFO: ~1 transaction per sample)");
     let names: Vec<&str> = ds.r#exports.iter().map(|e| e.r#name.as_str()).collect();
     assert_eq!(names, ["imu_raw_accel", "imu_raw_gyro", "imu_ok"]);
     println!(

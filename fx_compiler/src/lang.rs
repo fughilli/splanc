@@ -1413,7 +1413,18 @@ pub static LANG: &[LangEntry] = &[
         summary: "read a big-endian signed 16-bit word (MEMS sensor data) from an I2C register in a driver",
         doc: "Reads two bytes starting at `reg` as a big-endian signed word (-32768..32767), the format of most MEMS accelerometers and gyroscopes.",
         example: "export vec3 accel;\nvoid poll() {\n  accel = vec3(float(i2c_read16s(104, 59)), float(i2c_read16s(104, 61)), float(i2c_read16s(104, 63))) / 16384.0;\n}",
-        related: &["i2c_read16", "export"],
+        related: &["i2c_read16", "i2c_prefetch", "export"],
+        ..E
+    },
+    LangEntry {
+        name: "i2c_prefetch",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["i2c_prefetch(addr, reg, n)"],
+        summary: "read n consecutive I2C registers in ONE bus transaction; this poll's i2c_read8/16/16s of them come from it",
+        doc: "Reads registers `reg` .. `reg + n - 1` of device `addr` (n at most 32) as one I2C transaction. For the rest of this poll(), `i2c_read8`, `i2c_read16` and `i2c_read16s` of registers inside that window return those bytes without touching the bus (an `i2c_write` to the device discards the window). Returns 1 on success, 0 on failure (the reads then go to the bus one by one). One transaction costs the core far less than one per register: prefetch whenever a poll reads adjacent registers.",
+        example: "export vec3 accel;\nvoid poll() {\n  if (i2c_prefetch(104, 59, 6) == 1) {\n    accel = vec3(float(i2c_read16s(104, 59)), float(i2c_read16s(104, 61)), float(i2c_read16s(104, 63))) / 4096.0;\n  }\n}",
+        related: &["i2c_read16s", "i2c_read8", "poll"],
         ..E
     },
     // -- uniform / storage annotations ---------------------------------------------

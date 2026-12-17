@@ -189,14 +189,101 @@ pub fn slot_bytes() -> usize {
     core::mem::size_of::<Driver>()
 }
 
-/// The VM-facing bus: the sensor core's LmI2cOps, counting ops and failures.
+/// The pseudo devices above [`GPIO_DEV`]: `i2c_prefetch(addr, reg, n)` writes
+/// `[reg, n]` to `PREFETCH_DEV + addr` (fx_compiler I2C_PREFETCH_DEV).
+pub const PREFETCH_DEV: u8 = 0x80;
+/// The most bytes one prefetch reads (the C6 I2C FIFO).
+pub const PREFETCH_MAX: usize = 32;
+
+/// The VM-facing bus: the sensor core's LmI2cOps, counting transactions and
+/// failures (and the cycles spent in them, for [`lm_drv_prof_take`]).
+///
+/// `i2c_prefetch` (D-864): one transaction reads a register window, and the
+/// poll's reads inside it are answered from `win` without touching the bus, so
+/// an MPU-6050 sample is 1 transaction instead of 6. Each poll gets a fresh bus,
+/// so a window never outlives its poll; a write to the device drops it.
 struct DrvBus {
     ops: u32,
     errors: u32,
+    cyc: u32,
+    win_dev: u8, // 0 = no window (0 is never a device: the general call address)
+    win_reg: u8,
+    win_len: u8,
+    win: [u8; PREFETCH_MAX],
+}
+
+impl DrvBus {
+    fn new() -> Self {
+        DrvBus { ops: 0, errors: 0, cyc: 0, win_dev: 0, win_reg: 0, win_len: 0, win: [0; PREFETCH_MAX] }
+    }
+
+    /// One `write_read` transaction, counted and timed.
+    fn xfer(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        self.ops += 1;
+        let c0 = now_cyc();
+        let ok = unsafe { sensor_ffi::bus_write_read(addr, &[reg], out) };
+        self.cyc = self.cyc.wrapping_add(now_cyc().wrapping_sub(c0));
+        self.errors += !ok as u32;
+        ok
+    }
+
+    /// `i2c_prefetch(dev, reg, n)`: read the window in one transaction.
+    fn prefetch(&mut self, dev: u8, bytes: &[u8]) -> bool {
+        self.win_dev = 0;
+        let &[reg, n] = bytes else { return false };
+        if n == 0 || n as usize > PREFETCH_MAX {
+            return false;
+        }
+        let mut win = [0u8; PREFETCH_MAX];
+        if !self.xfer(dev, reg, &mut win[..n as usize]) {
+            return false;
+        }
+        self.win = win;
+        (self.win_dev, self.win_reg, self.win_len) = (dev, reg, n);
+        true
+    }
+
+    /// A read inside the prefetched window, answered from it.
+    fn from_window(&self, dev: u8, reg: u8, out: &mut [u8]) -> bool {
+        let off = reg.wrapping_sub(self.win_reg) as usize;
+        if self.win_dev != dev || dev == 0 || reg < self.win_reg || off + out.len() > self.win_len as usize {
+            return false;
+        }
+        out.copy_from_slice(&self.win[off..off + out.len()]);
+        true
+    }
+}
+
+/// The current cycle count (0 without the host callback).
+fn now_cyc() -> u32 {
+    // SAFETY: HOST is set once at boot, before any driver exists.
+    unsafe { (*addr_of!(HOST)).cycles }.map(|f| unsafe { f() }).unwrap_or(0)
+}
+
+/// Where the driver task's poll cycles go, summed since the last
+/// [`lm_drv_prof_take`]: `[lm_drv_poll, run_poll, bus calls, staging, polls]`.
+/// Bus calls include the wire wait. Read by the LM_SENSOR_SIM bench only.
+static mut DRV_PROF: [u32; 5] = [0; 5];
+
+/// Copy out and reset the poll-cycle breakdown (5 words, see `DRV_PROF`).
+///
+/// # Safety
+/// `out` valid for 5 words; under the driver lock.
+#[no_mangle]
+pub unsafe extern "C" fn lm_drv_prof_take(out: *mut u32) {
+    let p = &mut *addr_of_mut!(DRV_PROF);
+    core::ptr::copy_nonoverlapping(p.as_ptr(), out, p.len());
+    *p = [0; 5];
 }
 
 impl ledmapper_fx_vm::I2cBus for DrvBus {
     fn write(&mut self, addr: u8, bytes: &[u8]) -> bool {
+        if addr > PREFETCH_DEV {
+            return self.prefetch(addr - PREFETCH_DEV, bytes);
+        }
+        if addr == self.win_dev {
+            self.win_dev = 0; // the write may change what the window holds
+        }
         self.ops += 1;
         if addr == GPIO_DEV {
             // gpio_mode(pin, mode): [reg = pin, val = mode]. A refusal is the
@@ -206,13 +293,18 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
                 _ => false,
             };
         }
+        let c0 = now_cyc();
         let ok = unsafe { sensor_ffi::bus_write(addr, bytes) };
+        self.cyc = self.cyc.wrapping_add(now_cyc().wrapping_sub(c0));
         self.errors += !ok as u32;
         ok
     }
     fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
-        self.ops += 1;
+        if self.from_window(addr, reg, out) {
+            return true;
+        }
         if addr == GPIO_DEV {
+            self.ops += 1;
             // gpio_read(pin): one byte, 0 / 1; unavailable -> the VM's -1.
             let v = match unsafe { (*addr_of!(HOST)).gpio_read } {
                 Some(f) => unsafe { f(reg) },
@@ -227,9 +319,7 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
             }
             return true;
         }
-        let ok = unsafe { sensor_ffi::bus_write_read(addr, &[reg], out) };
-        self.errors += !ok as u32;
-        ok
+        self.xfer(addr, reg, out)
     }
 }
 
@@ -265,6 +355,7 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) -> u32 {
     if now_us < d.next_us {
         return us32((d.next_us - now_us).min(iv));
     }
+    let p0 = now_cyc();
     // Lateness vs the schedule = the driver task's wake-up jitter.
     let late = now_us - d.next_us;
     let late32 = late.min(u32::MAX as u64) as u32;
@@ -273,10 +364,9 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) -> u32 {
     }
     d.next_us = if d.next_us == 0 || late >= iv { now_us + iv } else { d.next_us + iv };
     let Ok(prog) = Program::parse(&d.bytes[..d.len]) else { return us32(iv) };
-    let mut bus = DrvBus { ops: 0, errors: 0 };
+    let mut bus = DrvBus::new();
     let budget = Budget { instructions: DRV_BUDGET, deadline: None };
-    let cycles = (*addr_of!(HOST)).cycles;
-    let c0 = cycles.map(|f| f()).unwrap_or(0);
+    let c0 = now_cyc();
     // `time` (s) wraps every 1024 s so f32 keeps ~0.1 ms resolution for a
     // driver's debounce timers on any uptime; `dt` is the real gap since the
     // last poll (timers that accumulate dt never see the wrap).
@@ -289,7 +379,7 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) -> u32 {
         ..Default::default()
     };
     let (outcome, counters) = d.vm.run_poll(&prog, &frame, &mut bus, &budget);
-    let c1 = cycles.map(|f| f()).unwrap_or(0);
+    let c1 = now_cyc();
     d.polls = d.polls.wrapping_add(1);
     d.bus_ops_last = bus.ops;
     d.bus_errors = d.bus_errors.wrapping_add(bus.errors);
@@ -314,6 +404,11 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) -> u32 {
     // A poll with a bus error stages nothing (a -1 read is a valid i16).
     if d.last_outcome == 0 {
         stage_exports(d, now_us);
+    }
+    let p1 = now_cyc();
+    let prof = &mut *addr_of_mut!(DRV_PROF);
+    for (w, v) in prof.iter_mut().zip([p1.wrapping_sub(p0), c, bus.cyc, p1.wrapping_sub(c1), 1]) {
+        *w = w.wrapping_add(v);
     }
     us32(d.next_us.saturating_sub(now_us).min(iv))
 }
