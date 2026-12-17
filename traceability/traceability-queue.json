@@ -285,6 +285,18 @@
       "route": "autonomous"
     },
     {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_app_e2e",
+      "message": "//pi/hitl/harness:mesh_app_e2e pi/hitl/harness/mesh_app_e2e error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_gateway",
+      "message": "//pi/hitl/harness:mesh_gateway pi/hitl/harness/mesh_gateway error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
       "kind": "high-risk-open",
       "entity": "RISK-1",
       "message": "high risk; mitigation is PARTIAL",
