@@ -271,7 +271,7 @@ let
   };
 in
 {
-  imports = [ concurrencyOptions ];
+  imports = [ concurrencyOptions ./hitl-planner.nix ];
 
   # Headless rig: drop the NixOS manual + man-page closure (groff/texinfo/aspell/…),
   # which otherwise dominates the image and deploy download.
@@ -924,6 +924,8 @@ in
           # options at the top of this module for the why). Surplus reservations
           # queue (FIFO) and start as active ones release.
           "--max-concurrent ${toString cfgConc.maxConcurrent}"
+          # Planner mode, per rig (nix/hitl-planner.nix; default off).
+          "--planner ${config.hitl.planner}"
         ] ++ classCapArgs ++ [
           # Per-station AP link stats (`iw station dump`) for a reservation's own DUT
           # stations: GET/POST /reservation/{id}/wifi (hitl_client.wifi_stations). The
