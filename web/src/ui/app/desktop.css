@@ -557,7 +557,7 @@
     opacity: 0;
     transition: transform var(--motion-sheet) var(--ease), opacity var(--motion-sheet) var(--ease);
   }
-  .k-sheet-layer > .k-sheet--in {
+  .k-sheet-layer > .k-sheet.k-sheet--in {
     transform: translate(-50%, -50%);
     opacity: 1;
   }
