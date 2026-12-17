@@ -32,6 +32,7 @@ from hitl_client import Reservation, ReserveError, _free_local_port
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SIM_DIR = os.path.join(_HERE, "..", "sim")
+_SHIMS = os.path.join(_SIM_DIR, "shims", "python")
 
 SSID, PSK = "splanclab", "splanc-pass-123"  # the in-engine AP and the scripted phone share these
 _FLASH_SIZE = 4 << 20
@@ -155,6 +156,9 @@ class PyriteReservation(Reservation):
         self._ports = {p: _free_local_port() for p in (443, 80, 81)}
         self._ble_port, self._mdns_port, self._usj_port = _free_local_port(), _free_local_port(), _free_local_port()
         os.makedirs(os.path.join(self._dir, "lock"))
+        for f in ("bleak", "sitecustomize.py"):  # a raw _ssh_base() command sets PYTHONPATH to tmp alone
+            os.symlink(os.path.abspath(os.path.join(_SHIMS, f)), os.path.join(self._dir, f))
+        self.user = "pyrite"
         atexit.register(self._stop)
         print(f"reserved: pyrite sim in {self._dir}", flush=True)
         if os.environ.get("HITL_PYRITE_IMAGE"):
@@ -313,9 +317,17 @@ class PyriteReservation(Reservation):
     def _serial_start(self) -> None:  # no tty to tap: the serial IS the sim's stdout
         pass
 
-    def scp_to(self, locals_: list[str], remote_dir: str) -> None:
-        for p in locals_:
-            shutil.copy(p, self._dir)
+    @property
+    def tmp(self) -> str:  # this machine is the "rig": the scratch dir is the reservation's own temp dir
+        return self._dir
+
+    def put(self, local: str, name: str | None = None) -> str:
+        name = name or os.path.basename(local)
+        shutil.copyfile(local, os.path.join(self._dir, name))  # not the mode: a bazel-out file is 0555 and could not be shipped twice
+        return f"{self.tmp}/{name}"
+
+    def scp_to(self, locals_: list[str], remote_dir: str | None = None) -> list[str]:
+        return [self.put(p) for p in locals_]
 
     def ssh(self, remote_cmd, capture: bool = False, timeout: float | None = None, _raw: bool = False):
         argv = shlex.split(remote_cmd) if isinstance(remote_cmd, str) else list(remote_cmd)
@@ -488,25 +500,36 @@ class PyriteReservation(Reservation):
         return subprocess.CompletedProcess(["tty"], 0, out, "")
 
     def _local(self, path: str) -> str:
-        """A rig path (/tmp/x) is the reservation's temp dir here: scp_to put the shipped files there."""
-        return os.path.join(self._dir, os.path.relpath(path, "/tmp")) if path.startswith("/tmp/") else path
+        """A rig path (/tmp/x) is the reservation's temp dir here: scp_to put the shipped files there. (On Linux that dir is itself in /tmp.)"""
+        if path.startswith("/tmp/") and not path.startswith(self._dir):
+            return os.path.join(self._dir, os.path.relpath(path, "/tmp"))
+        return path
 
-    def _python(self, args: list[str], timeout: float | None) -> subprocess.CompletedProcess:
-        """`python3 <script> ...` / `python3 -c <code> ...` as the rig container would run it, but here: the shipped scripts' bleak
-        is the shim over the sim's host-driven BLE central, and connections to the DUT's LAN ports go to the sim gateway."""
-        if not self._proc:
-            raise ReserveError("no sim running: flash first")
-        args = [self._local(a) if a.startswith("/tmp/") else a for a in args]
-        shims = os.path.join(_SIM_DIR, "shims", "python")
-        env = dict(
-            os.environ,
-            PYTHONPATH=os.pathsep.join(p for p in (shims, self._dir, os.environ.get("PYTHONPATH", "")) if p),
+    def _rig_env(self) -> dict[str, str]:
+        return dict(
             HITL_PYRITE_RIGSIDE="1",
             HOST_CENTRAL_PORT=str(self._ble_port),
             HITL_BLE_ADAPTER_LOCK=os.path.join(self._dir, "lock", "adapter.lock"),
             HITL_PYRITE_NETMAP=",".join(
                 [f"tcp:{d}={p}" for d, p in self._ports.items()] + [f"udp:5353={self._mdns_port}"]
             ),
+        )
+
+    def _ssh_base(self) -> list[str]:
+        """For a test that Popens `_ssh_base() + [user@host, *cmd]` itself: run cmd here, joined and given to a shell as ssh does."""
+        env = self._rig_env() | {"PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")}
+        return ["env", *(f"{k}={v}" for k, v in env.items()), "sh", "-c", 'shift; eval "$*"', "ssh"]
+
+    def _python(self, args: list[str], timeout: float | None) -> subprocess.CompletedProcess:
+        """`python3 <script> ...` / `python3 -c <code> ...` as the rig container would run it, but here: the shipped scripts' bleak
+        is the shim over the sim's host-driven BLE central, and connections to the DUT's LAN ports go to the sim gateway."""
+        if not self._proc:
+            raise ReserveError("no sim running: flash first")
+        args = [self._local(a) for a in args]
+        env = dict(
+            os.environ,
+            PYTHONPATH=os.pathsep.join(p for p in (_SHIMS, self._dir, os.environ.get("PYTHONPATH", "")) if p),
+            **self._rig_env(),
         )
         # the script's own asyncio timeouts are silicon numbers: sitecustomize stretches them by HITL_PYRITE_TIME_SCALE (in env)
         scale = float(os.environ.get("HITL_PYRITE_TIME_SCALE", "1"))

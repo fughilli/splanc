@@ -1,5 +1,35 @@
 # HITL on pyrite: results
 
+## Latest run: 2026-12-16, released `sim` 0.11.6, firmware 1.18.1
+
+Run on a Mac mini with `HITL_PYRITE_TIME_SCALE=10`, this branch's harness (upstream main merged in) and the released firmware bundle.
+16 of 18 pass.
+
+| test | result | wall |
+| --- | --- | --- |
+| improv_e2e | PASS | 34 s |
+| e2e_netstack | PASS | 40 s |
+| tls_churn_netstack (`--skip-nvs-reboot`) | PASS | 45 s |
+| led_capture_netstack (`--ws-scheme wss`) | PASS | 39 s |
+| ble_player_e2e_netstack | PASS | 36 s |
+| ble_capture_e2e_netstack | PASS | 58 s |
+| map_upload_netstack | PASS | 57 s |
+| preconnect_netstack | PASS | 59 s |
+| serial_probe | exit 0 (prints no verdict) | 45 s |
+| identify_blink | PASS | 124 s |
+| effect_store_netstack | PASS | 72 s |
+| loaded_tls_netstack | PASS | 101 s |
+| improv_wrong_password | PASS | 250 s |
+| improv_fresh_join (`--join-budget 90 --absent-budget 200`) | PASS | 214 s |
+| rejoin_loop (`--boots 5`; the gate's default is 30) | PASS | 244 s |
+| upgrade_keeps_wifi (1.18.0 -> 1.18.1) | PASS | 129 s |
+| ble_rename | FAIL: the second and later scans see no device name (pyrite#6616). PASS in 86 s on a development build with the fix | 1042 s |
+| stable_identity | FAIL, one problem: the gateway answers mDNS with A = 127.0.0.1, not the lease (pyrite#6617) | 85 s |
+
+The other tests were not rerun. The rest of this file is the 2026-12-04 run.
+
+## Run of 2026-12-04
+
 Fork `simantic-dev/splanc`, branch `pyrite-sim`; tests are fughilli/splanc's own, unchanged (`HITL_BACKEND=pyrite`, see `README.md`).
 Run 2026-12-04 on a Mac mini (load 4-30), sim = a local merge of the open pyrite branches c6-wifi-join, wifi-ap-spec, wifi-chan, ble-host-mdns
 (never pushed), sim-fixtures `ble-host-mdns-sf` (PR #1923) + `wifi-ap-spec-sf`, `HITL_PYRITE_TIME_SCALE=10`.

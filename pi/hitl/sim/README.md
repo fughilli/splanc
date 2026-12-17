@@ -21,7 +21,7 @@ ESP32-C6. The on-hardware tests are not edited: `hitl_client.Reservation` become
 
 ## Setup
 
-1. pyrite `sim` 0.11.6 or later (Simantic sends the download link and licence); `PYRITE_SIM=<path to sim>`. The ESP32-C6 mask ROM
+1. pyrite `sim` 0.11.6 or later: `curl -fsSL https://simantic.com/install | sh`, with a free Simantic account; `PYRITE_SIM=<path to sim>`. The ESP32-C6 mask ROM
    is built into `sim`.
 2. `git clone https://github.com/simantic-dev/examples` for three Python peers (`peers/ble/host_central.py`,
    `peers/ble/host_central_client.py`, `peers/led/ws2812.py`): `PYRITE_PEERS=<path>` (`PYRITE_WS2812` overrides the decoder path).
@@ -46,6 +46,14 @@ python hitl_tls_churn.py --skip-nvs-reboot --bundle $BUNDLE.tar  # tls_churn_net
 python hitl_led_capture.py --ws-scheme wss --bundle $BUNDLE.tar  # led_capture_netstack
 ```
 
+Tests that take `--fx-compile` or `--fxb` need the effect compiler, which plain `rustc` builds:
+
+```sh
+rustc --edition 2021 -O --crate-type rlib --crate-name ledmapper_fx_compiler fx_compiler/src/lib.rs -o libledmapper_fx_compiler.rlib
+rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_compiler=libledmapper_fx_compiler.rlib -o fx_compile
+./fx_compile pi/hitl/harness/ab_demo/plasmaHueFixed.fx plasma.fxb
+```
+
 `shims/python/runfiles` stands in for rules_python's runfiles (so `--bundle` is always explicit).
 
 ## Differences from the rig, on purpose
@@ -60,8 +68,6 @@ python hitl_led_capture.py --ws-scheme wss --bundle $BUNDLE.tar  # led_capture_n
   widening on the command line (the firmware's own serial clock is what the gates grade where they can).
 * Serial "seconds" are sim seconds: `hitl-monitor --seconds N` returns when the sim has run N seconds (bounded by 8N wall) and the BLE marker is up.
 * The Improv central is no longer scripted at boot: provisioning happens when the test asks, like on the rig.
-* The BLE address a scan reports has its top two bits forced set (the firmware's static random address); the sim's air PDU carries the public
-  one (pyrite#6110). The shim connects with what the air carried.
 
 ## Status
 
@@ -71,7 +77,7 @@ See `RESULTS.md`.
 
 * AP station stats (`wifi_stations`), analyzer channel maps and the second analyzer channel (`--two-channel`), a second DUT in one reservation.
 * Rig shell commands other than the ones above (iperf, tc, mount, `lan_relay.py`, the mesh RF controller).
-* Scan-response data (the device name in a BLE scan; pyrite#6111), BLE pairing, multicast mDNS groups (the gateway answers queries; it does not
+* BLE pairing, multicast mDNS groups (the gateway answers queries; it does not
   show the device's goodbyes or announcements), an mDNS A record other than 127.0.0.1.
 
 See `RESULTS.md` for what passes.
