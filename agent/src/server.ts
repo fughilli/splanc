@@ -1876,6 +1876,14 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         seconds: z.number().min(0).max(600).optional().describe("Fade length, s (default 5)"),
         curve: z.enum(["linear", "ease", "ease_in", "ease_out"]).optional().describe("Default ease (smoothstep)"),
         color_mode: z.enum(["rgb", "hsv"]).optional().describe("Blend colour space (default rgb)"),
+        ppa_blend: z
+          .boolean()
+          .optional()
+          .describe(
+            "EXPERIMENTAL, ESP32-P4 lamps only (default off): blend an rgb fade on the P4's 2-D accelerator, cheaper " +
+              "than the CPU but NOT bit-exact (mid-fade colours differ by up to 2/255 from the preview and other lamps). " +
+              "Other lamps ignore it.",
+          ),
         uniforms: z.record(z.string(), uniformValue).optional().describe("Start values for the incoming effect"),
         force: z.boolean().optional(),
         lead_ms: leadMs,
@@ -2398,6 +2406,7 @@ interface CrossfadeArgs {
   seconds?: number | undefined;
   curve?: Curve | undefined;
   color_mode?: "rgb" | "hsv" | undefined;
+  ppa_blend?: boolean | undefined;
   uniforms?: Record<string, unknown> | undefined;
   force?: boolean | undefined;
   lead_ms?: number | undefined;
@@ -2500,7 +2509,14 @@ async function crossfadeTo(hub: Hub, a: CrossfadeArgs, mesh: BridgeMesh | null =
         const cue = cueOf.get(p.id)!;
         const at = sched?.bySession.get(s);
         const g = groupOf.get(p.id);
-        const fo = { curve: a.curve ?? "ease", t0, ...(at ? { at } : {}), from: cue.from, ...(mode !== undefined ? { mode } : {}) };
+        const fo = {
+          curve: a.curve ?? "ease",
+          t0,
+          ...(at ? { at } : {}),
+          from: cue.from,
+          ...(mode !== undefined ? { mode } : {}),
+          ...(a.ppa_blend ? { ppaBlend: true } : {}),
+        };
         const f = g
           ? await s.meshFadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, g.targets, { ...fo, glide: g.glide })
           : await s.fadeCrossfade(cue.to, cue.from === cue.to ? 0 : seconds, fo);
