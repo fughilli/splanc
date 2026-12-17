@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
@@ -362,6 +363,13 @@ single symbols are the FX arena/texture buffers (<code class="docutils literal n
 <code class="docutils literal notranslate"><span class="pre">FX_BYTES</span></code>), the map/topology decode arena (<code class="docutils literal notranslate"><span class="pre">ARENA_MEM</span></code>), the WS reassembly
 buffer (<code class="docutils literal notranslate"><span class="pre">rx</span></code>), and the WiFi connection-manager state. Run <code class="docutils literal notranslate"><span class="pre">.ram_chart</span></code> against
 the current <code class="docutils literal notranslate"><span class="pre">-c</span> <span class="pre">opt</span></code> image for the live numbers.</p>
+<p>LED groups add no static RAM (docs/design/led-groups.md §3.7, §3.11). A group effect’s
+per-LED lanes (1 bit per LED for <code class="docutils literal notranslate"><span class="pre">in_group</span></code>, 8 or 16 for <code class="docutils literal notranslate"><span class="pre">group_index</span></code>, 32 for <code class="docutils literal notranslate"><span class="pre">group_t</span></code>)
+are baked into the effect’s own <code class="docutils literal notranslate"><span class="pre">FX_ARENA</span></code> slice, between its buffers and its memo cache, and
+a module that has to run live is copied there too. The group modules themselves live on flash
+(<code class="docutils literal notranslate"><span class="pre">/lfs/gm</span></code>); the one a load is about to link is read ahead into a transient heap buffer
+(at most the 4 KiB effect cap, freed by that load). The module store’s recency table is 12
+entries (100 B in <code class="docutils literal notranslate"><span class="pre">.bss</span></code>).</p>
 </section>
 <section id="what-the-chart-can-t-see-runtime-heap">
 <h2>What the chart can’t see (runtime heap)<a class="headerlink" href="#what-the-chart-can-t-see-runtime-heap" title="Link to this heading">¶</a></h2>

@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../docs/host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../docs/guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../docs/runbook.html">Runbook</a></li>
@@ -375,7 +376,7 @@ src/midi/   MIDI input (FUG-9): manager.ts is the Web MIDI hardware pump
             (physical control → semantic name) and per-effect uniform bindings
             live in src/store/midiStore.ts — a layer OUTSIDE the effect source.
             Configure hardware/names in Settings ▸ MIDI; bind uniforms (incl. a
-            ✨ AI &quot;Remap&quot; button) in the effect editor&#39;s MIDI pane.
+            AI &quot;Remap&quot; button) in the effect editor&#39;s MIDI pane.
 src/wall/   the virtual wall page
 tests/      node:test suites (compiled to CJS, run hermetically under Bazel)
 </pre></div>
@@ -383,6 +384,8 @@ tests/      node:test suites (compiled to CJS, run hermetically under Bazel)
 </section>
 <section id="build-test">
 <h2>Build / test<a class="headerlink" href="#build-test" title="Link to this heading">¶</a></h2>
+<p>See the <a class="reference internal" href="../docs/design/iconography.html"><span class="std std-doc">iconography guide</span></a> for the shared sprite, approved glyphs,
+and the local icon gallery and usage catalog.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>bazelisk<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//web:unit_tests<span class="w">            </span><span class="c1"># all node test suites</span>
 bazelisk<span class="w"> </span><span class="nb">test</span><span class="w"> </span>//web:web_ts_typecheck_test<span class="w"> </span><span class="c1"># tsc over the app sources</span>
 bazelisk<span class="w"> </span>build<span class="w"> </span>//web:dist<span class="w">                 </span><span class="c1"># production bundle (vite)</span>
