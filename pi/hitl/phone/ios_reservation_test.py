@@ -144,6 +144,63 @@ class RemoteCmdTests(unittest.TestCase):
         )
         self.assertNotIn("--improv-name", nopin)
 
+    def _run_txatten(self, value, reply: bytes):
+        """Run txatten_cmd against a fake pyserial whose port answers `reply`."""
+        import subprocess
+
+        d = tempfile.mkdtemp()
+        f = os.path.join(d, "txatten-db")
+        if value is not None:
+            with open(f, "w") as fh:
+                fh.write(value)
+        with open(os.path.join(d, "serial.py"), "w") as fh:
+            fh.write(
+                "import os\n"
+                "class Serial:\n"
+                "    def __init__(self, port, baud, timeout=0): self.sent = b''\n"
+                "    def write(self, b):\n"
+                "        self.sent += b\n"
+                "        open(os.environ['SENT_LOG'], 'ab').write(b)\n"
+                "    def read(self, n): return %r if self.sent else b''\n"
+                "    def close(self): pass\n" % reply
+            )
+        sent = os.path.join(d, "sent")
+        env = dict(os.environ, PYTHONPATH=d, SENT_LOG=sent)
+        p = subprocess.run(
+            ["sh", "-c", ir.txatten_cmd("/dev/cu.usbmodem1", file=f)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+        if not os.path.exists(sent):
+            return p, b""
+        with open(sent, "rb") as fh:
+            return p, fh.read()
+
+    def test_txatten_applies_the_host_value(self) -> None:
+        p, sent = self._run_txatten("20\n", b"[wifi] TXATTEN 20 dB\r\n")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(b"WIFI TXATTEN 20\n", sent)
+        self.assertIn("applied", p.stdout)
+
+    def test_txatten_clamps_to_25(self) -> None:
+        p, sent = self._run_txatten("40", b"[wifi] TXATTEN 25 dB\r\n")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(b"WIFI TXATTEN 25\n", sent)
+
+    def test_txatten_unset_or_zero_is_a_noop(self) -> None:
+        for v in (None, "", "0"):
+            p, sent = self._run_txatten(v, b"")
+            self.assertEqual(p.returncode, 0)
+            self.assertEqual(sent, b"")
+            self.assertIn("no DUT TX attenuation", p.stdout)
+
+    def test_txatten_old_firmware_is_reported(self) -> None:
+        p, _ = self._run_txatten("20", b"  WIFI SCANMISS <n>\r\n")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("no WIFI TXATTEN", p.stdout)
+
     def test_flash_c6_cmd(self) -> None:
         cmd = ir.flash_c6_cmd("/dev/cu.usbmodem21101")
         self.assertIn("esptool.py --chip esp32c6", cmd)

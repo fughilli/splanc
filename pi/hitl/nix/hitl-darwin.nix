@@ -100,6 +100,12 @@
   #                                      then routes away from this rig, as before
   # See "Managed bench AP" below for what it runs and why not Internet Sharing.
 , benchAp ? null
+  # The bench C6s' TX attenuation in dB below full power (firmware "WIFI TXATTEN",
+  # 0..25), applied after every flash the iOS lane does (ios_reservation.txatten_cmd
+  # reads /etc/hitl/dut-txatten-db). Every HITL DUT runs reduced (owner, 2026-12-17:
+  # SAR + 2.4 GHz congestion); 20 dB matches the Linux rigs' dutTxAttenDb. null =
+  # full power.
+, dutTxAttenDb ? 20
 }:
 { config, pkgs, lib, ... }:
 
@@ -534,6 +540,10 @@ in
   # global loosening is acceptable — it's exactly what lets the runner inject each
   # reservation's env (authorized_keys `environment=`) and the hitl user's signing
   # vars (~/.ssh/environment). Everything that CAN be scoped stays in the Match.
+  environment.etc."hitl/dut-txatten-db" = lib.mkIf (dutTxAttenDb != null) {
+    text = toString dutTxAttenDb;
+  };
+
   environment.etc."ssh/sshd_config.d/60-hitl.conf".text = ''
     PermitUserEnvironment yes
     Match User ${daemonUser}
