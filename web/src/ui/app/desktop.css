@@ -18,9 +18,11 @@
   display: contents;
 }
 
+/* 0 open .. 1 collapsed. Inherited so the rail's own spacing follows the same
+   animated value as the column width (railSwipe.ts drives it during a swipe). */
 @property --rail-collapse {
   syntax: "<number>";
-  inherits: false;
+  inherits: true;
   initial-value: 0;
 }
 
@@ -33,6 +35,10 @@
 @media (min-width: 600px) {
   .shell.shell--desktop-nav {
     --rail-width: clamp(11rem, 28vw, 14rem);
+    /* Collapsed rail: as narrow as the 44 px (touch: 48 px) hit area allows. */
+    --rail-icon-slot: 2.5rem;
+    --rail-item-size: 2.75rem;
+    --rail-collapsed-width: calc(var(--rail-item-size) + 0.5rem);
     --details-width: clamp(12rem, min(30vw, max(18.5rem, 25vw)), 25rem);
     --library-gutter: 1.25rem;
     --desktop-control-height: 2.5rem;
@@ -44,7 +50,7 @@
     --details-open: 0;
     display: grid;
     grid-template-columns:
-      calc(var(--rail-width) + (4.25rem - var(--rail-width)) * var(--rail-collapse))
+      calc(var(--rail-width) + (var(--rail-collapsed-width) - var(--rail-width)) * var(--rail-collapse))
       minmax(0, 1fr)
       calc(var(--details-width) * var(--details-open));
   }
@@ -67,21 +73,37 @@
   }
 
   .shell--desktop-nav .desktop-rail {
-    --rail-icon-slot: 2.5rem;
-    --rail-item-size: 2.75rem;
+    /* The open rail's inset narrows toward the collapsed one as it closes, so an
+       icon stays put while the rail is swiped or animates between the two. */
+    --rail-pad-open: 0.75rem;
+    --rail-pad-min: calc((var(--rail-collapsed-width) - var(--rail-icon-slot)) / 2);
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    padding: 0 0.75rem var(--sp-3);
+    overflow-x: clip;
+    padding: 0 calc(var(--rail-pad-open) - (var(--rail-pad-open) - var(--rail-pad-min)) * var(--rail-collapse))
+      var(--sp-3);
     background: var(--surface);
     border-inline-end: 1px solid var(--border);
+  }
+  /* Horizontal swipes open and close it (railSwipe.ts); vertical ones scroll. On
+     every descendant too: touch-action only counts up to the nearest scroller
+     (the nav), so the rail's own value alone would not reach a touch on a link. */
+  .shell--desktop-nav .desktop-rail,
+  .shell--desktop-nav .desktop-rail * {
+    touch-action: pan-y;
+  }
+  .shell--rail-dragging > .shell-page {
+    transition: none !important;
+  }
+  .shell--rail-dragging .desktop-rail {
+    user-select: none;
+    -webkit-user-select: none;
   }
   @media (pointer: coarse) {
     .shell.shell--desktop-nav {
       --desktop-control-height: max(48px, 3rem);
-    }
-    .shell--desktop-nav .desktop-rail {
       --rail-item-size: max(48px, 3rem);
     }
   }
@@ -138,6 +160,9 @@
   .shell--rail-collapsed .desktop-rail-toggle.k-iconbtn {
     width: var(--rail-item-size);
     height: var(--rail-item-size);
+    /* The full size is the hit area; the visible chip is 4 px smaller. */
+    border: 2px solid transparent;
+    background-clip: padding-box;
     border-radius: var(--r-card);
   }
   .shell--rail-collapsed .desktop-rail .appbar-menu-brand > span {
@@ -268,7 +293,7 @@
     white-space: nowrap;
   }
   .shell--rail-collapsed .desktop-rail {
-    padding-inline: 0.625rem;
+    padding-inline: calc((var(--rail-collapsed-width) - var(--rail-item-size)) / 2);
   }
   .shell--rail-collapsed .desktop-rail nav {
     scrollbar-width: none;
@@ -282,6 +307,9 @@
     width: var(--rail-item-size);
     min-height: var(--rail-item-size);
     margin-inline: auto;
+    /* The full size is the hit area; the visible chip is 4 px smaller. */
+    border: 2px solid transparent;
+    background-clip: padding-box;
     border-radius: var(--r-card);
   }
   .shell--rail-collapsed .desktop-rail :is(.desktop-nav-link, .desktop-connection) > span:last-child {

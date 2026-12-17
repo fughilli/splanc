@@ -5,6 +5,7 @@
  */
 
 import { Button, IconButton, StatusPill, TabHighlight, icon, type IconName, type PillHandle } from "../kit";
+import { attachRailSwipe } from "./railSwipe";
 import { isAiConfigured } from "../../effects/ai/provider";
 import { clearDetails, WIDE_NAV_QUERY } from "../kit/details";
 import { AI_SETUP_ROUTE, AI_SETUP_TITLE } from "../screens/aiTierSheet";
@@ -297,6 +298,50 @@ export class Shell {
       if (stored === "true" || stored === "false") this.railCollapsedPreference = stored === "true";
     } catch { /* Use the default when storage is unavailable. */ }
     this.syncRailCollapsed();
+    this.attachRailSwipe();
+  }
+
+  /** Swipe right on the collapsed rail to open it, left on the open rail to close
+   * it (touch and pen; railSwipe.ts holds the rules and the thresholds). */
+  private attachRailSwipe(): void {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const measure = (value: string): number => {
+      const probe = document.createElement("div");
+      probe.style.cssText = `position:absolute;visibility:hidden;pointer-events:none;width:${value}`;
+      this.root.appendChild(probe);
+      const w = probe.getBoundingClientRect().width;
+      probe.remove();
+      return w;
+    };
+    let startCollapsed = false;
+    attachRailSwipe({
+      rail: this.rail,
+      enabled: () => this.wideNav.matches && this.root.classList.contains("shell--desktop-nav"),
+      collapsed: () => this.root.classList.contains("shell--rail-collapsed"),
+      travel: () => measure("var(--rail-width)") - measure("var(--rail-collapsed-width)"),
+      begin: (collapsed) => {
+        startCollapsed = collapsed;
+        if (reduced.matches) return; // no live follow: it just settles on release
+        // Hold the current width, show the open layout and let the finger move it.
+        this.page.style.setProperty("--rail-collapse", collapsed ? "1" : "0");
+        this.root.classList.add("shell--rail-dragging");
+        this.root.classList.remove("shell--rail-collapsed");
+      },
+      follow: (progress) => this.page.style.setProperty("--rail-collapse", String(1 - progress)),
+      end: (collapsed) => {
+        // One style change: the column animates from where the finger left it.
+        this.page.style.removeProperty("--rail-collapse");
+        this.root.classList.remove("shell--rail-dragging");
+        if (collapsed !== startCollapsed) {
+          this.railCollapsedPreference = collapsed;
+          try {
+            localStorage.setItem(RAIL_KEY, String(collapsed));
+          } catch { /* Storage can be unavailable in a private context. */ }
+        }
+        this.syncRailCollapsed();
+      },
+      reducedMotion: () => reduced.matches,
+    });
   }
 
   private syncRailCollapsed(): void {
