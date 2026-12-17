@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4344,
+    "test_cases": 4357,
     "gaps": 41
   },
   "levels": [
@@ -2771,6 +2771,12 @@
           "target": "//firmware/player_app:device_identity_test"
         },
         {
+          "name": "device_identity_test::a_rename_withdraws_the_announced_name_from_mdns_and_announces_the_new_one",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//firmware/player_app:device_identity_test"
+        },
+        {
           "name": "device_identity_test::the_last_of_several_renames_wins_in_the_reply_the_poll_and_the_next_welcome",
           "status": "passed",
           "level": "simulation",
@@ -2823,7 +2829,7 @@
           ],
           "relation": "verifies",
           "path": "firmware/player_app/tests/device_identity.rs",
-          "line": 88,
+          "line": 91,
           "symbol": "fn welcome_reports_the_identity_the_firmware_configured_at_boot"
         },
         {
@@ -2832,7 +2838,7 @@
           ],
           "relation": "verifies",
           "path": "firmware/player_app/tests/device_identity.rs",
-          "line": 100,
+          "line": 103,
           "symbol": "fn a_rename_reaches_the_reply_the_next_session_and_the_firmware_poll"
         },
         {
@@ -2841,7 +2847,7 @@
           ],
           "relation": "verifies",
           "path": "firmware/player_app/tests/device_identity.rs",
-          "line": 115,
+          "line": 118,
           "symbol": "fn the_last_of_several_renames_wins_in_the_reply_the_poll_and_the_next_welcome"
         },
         {
@@ -2850,8 +2856,17 @@
           ],
           "relation": "verifies",
           "path": "firmware/player_app/tests/device_identity.rs",
-          "line": 127,
+          "line": 130,
           "symbol": "fn a_non_ascii_name_round_trips_byte_exact_through_the_rename_poll_and_set_identity"
+        },
+        {
+          "ids": [
+            "PR-14"
+          ],
+          "relation": "verifies",
+          "path": "firmware/player_app/tests/device_identity.rs",
+          "line": 225,
+          "symbol": "fn a_rename_withdraws_the_announced_name_from_mdns_and_announces_the_new_one"
         }
       ]
     },
