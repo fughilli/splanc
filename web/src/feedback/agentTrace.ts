@@ -28,12 +28,15 @@ export const FEEDBACK_REASONS = [
   { id: "stuck", label: "Stuck / error" },
   { id: "other", label: "Other" },
 ] as const;
-export type FeedbackReason = (typeof FEEDBACK_REASONS)[number]["id"];
-const REASON_IDS = new Set<string>(FEEDBACK_REASONS.map((r) => r.id));
+/** The reason a device report (a lamp's own fault, device events) carries: the user
+ * picks no chips there, the event says what went wrong. Not shown in the AI sheet. */
+export const DEVICE_REASONS = [{ id: "device_fault", label: "The lamp went wrong" }] as const;
+export type FeedbackReason = (typeof FEEDBACK_REASONS)[number]["id"] | (typeof DEVICE_REASONS)[number]["id"];
+const REASON_IDS = new Set<string>([...FEEDBACK_REASONS, ...DEVICE_REASONS].map((r) => r.id));
 
 /** Where the report came from. */
-export type FeedbackSurface = "web-editor" | "web-acid" | "mcp" | "bridge";
-const SURFACES = new Set<string>(["web-editor", "web-acid", "mcp", "bridge"]);
+export type FeedbackSurface = "web-editor" | "web-acid" | "mcp" | "bridge" | "web-device";
+const SURFACES = new Set<string>(["web-editor", "web-acid", "mcp", "bridge", "web-device"]);
 
 /** The sections a user can leave out (everything else is always sent). */
 export const FEEDBACK_SECTIONS = [
@@ -43,7 +46,15 @@ export const FEEDBACK_SECTIONS = [
   { id: "device", label: "Fixture board, firmware and features" },
   { id: "applog", label: "Recent app events (errors, connection changes)" },
 ] as const;
-export type FeedbackSectionId = (typeof FEEDBACK_SECTIONS)[number]["id"];
+/** The sections of a device report (web/src/feedback/deviceReport.ts): each one the user
+ * can leave out. "device" and "applog" are the AI report's own. */
+export const DEVICE_SECTIONS = [
+  { id: "event", label: "What happened (restart reason, when, how long it had run)" },
+  { id: "device", label: "Lamp board, firmware version and build, features" },
+  { id: "heap", label: "Lamp memory since this boot (free, lowest)" },
+  { id: "applog", label: "Recent app events (connections, drops, errors)" },
+] as const;
+export type FeedbackSectionId = (typeof FEEDBACK_SECTIONS)[number]["id"] | (typeof DEVICE_SECTIONS)[number]["id"];
 
 /** Sections the report sheet starts with switched OFF (owner decision, #539):
  * they hold the user's own words and code, so the user opts in to each. */
@@ -308,6 +319,9 @@ export interface FeedbackReport {
     source?: { before: string; after: string };
     device?: FeedbackDevice[];
     applog?: AppLogEntry[];
+    /** Device reports: the event reported and the lamp's memory (deviceReport.ts). */
+    event?: Record<string, unknown>;
+    heap?: Record<string, unknown>;
   };
   /** Sections the user left out. */
   omitted: FeedbackSectionId[];
@@ -390,7 +404,7 @@ export function feedbackSignature(signal: FeedbackSignal, reasons: readonly stri
 
 /** Redact one string: the app log's masks (known names, ws URLs, IPs, MACs, key
  * runs), then the bug reporter's scrubber (passwords, SSIDs, tokens, e-mail…). */
-function redactor(known: Readonly<Record<string, string>>): { text: (s: string) => string; value: (v: unknown) => unknown; count: () => number } {
+export function redactor(known: Readonly<Record<string, string>>): { text: (s: string) => string; value: (v: unknown) => unknown; count: () => number } {
   let n = 0;
   const text = (s: string): string => {
     const masked = maskText(s, known);
@@ -595,6 +609,10 @@ export function sectionSummary(r: FeedbackReport, id: FeedbackSectionId): string
       return s.device ? (s.device.length ? s.device.map((d) => `${d.board ?? "board?"} fw ${d.firmware ?? "?"}`).join(", ") : "no fixture connected") : "left out";
     case "applog":
       return s.applog ? `${s.applog.length} events` : "left out";
+    case "event":
+      return s.event ? String(s.event["summary"] ?? "the event") : "left out";
+    case "heap":
+      return s.heap ? (s.heap["available"] === false ? "not available (lamp not connected)" : "free and lowest free memory") : "left out";
   }
 }
 
@@ -624,7 +642,7 @@ export function validateFeedbackReport(text: string): ValidationResult {
   if (reasons.length === 0) return { ok: false, status: 400, message: "pick at least one reason" };
   const sections = j["sections"] && typeof j["sections"] === "object" ? (j["sections"] as Record<string, unknown>) : {};
   for (const k of Object.keys(sections)) {
-    if (!FEEDBACK_SECTIONS.some((s) => s.id === k)) return { ok: false, status: 400, message: `unknown section ${k}` };
+    if (![...FEEDBACK_SECTIONS, ...DEVICE_SECTIONS].some((s) => s.id === k)) return { ok: false, status: 400, message: `unknown section ${k}` };
   }
   const scrubbed = scrubValue(j).value as FeedbackReport;
   const app = (scrubbed.app && typeof scrubbed.app === "object" ? scrubbed.app : {}) as Partial<FeedbackReport["app"]>;

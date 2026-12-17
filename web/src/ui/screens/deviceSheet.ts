@@ -51,6 +51,7 @@ import { isBleUrl } from "../../net/bleTransport";
 import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
+import { uptimeRows } from "../../net/lastReset";
 import { librarySearchBar } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
 import { openLibraryTextEditor } from "./libraryTextEditor";
@@ -642,6 +643,7 @@ function deviceHeader(sheet: SheetHandle, onForget?: () => void): (dev: KnownDev
     onForget?.();
     if (deviceStore.activeId() === dev.id) appState.disconnect();
     deviceStore.forget(dev.id);
+    void import("../../store/deviceEvents").then((m) => m.deviceEvents.clear(dev.id));
   }
   return (dev) => {
     const previous = record;
@@ -824,7 +826,23 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
   const facts = document.createElement("div");
   facts.className = "sheet-stack";
   info.append(infoTitle, facts);
-  sheet.body.append(live, settings, extras, info);
+  // What happened to this lamp (restarts and why), with Report on anything
+  // abnormal (deviceEventsSheet.ts). Kept on the phone, so offline lamps have it too.
+  const history = document.createElement("div");
+  history.className = "sheet-stack sheet-section";
+  history.append(SheetRow({
+    label: "Events",
+    icon: "info",
+    onClick: () => {
+      const cur = current();
+      void import("./deviceEventsSheet").then((m) =>
+        m.openDeviceEventsSheet(cur.id, cur.label, {
+          client: () => (deviceStore.activeId() === cur.id && appState.client?.isConnected ? appState.client : null),
+        }),
+      );
+    },
+  }));
+  sheet.body.append(live, settings, extras, history, info);
 
   function renderRecord(): void {
     const cur = current();
@@ -837,6 +855,12 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       deviceFact("Firmware version", fw.version),
       deviceFact("Firmware build", fw.build, fw),
     );
+    // How long the lamp has been up and why it last restarted (welcome.uptime_s/last_reset).
+    const boot = deviceStore.activeId() === cur.id && appState.client?.isConnected ? appState.boot : null;
+    if (boot) {
+      const up = { ...boot, uptimeS: (Date.now() - boot.bootedAtMs) / 1000 };
+      facts.append(...uptimeRows(up).map(([k, v]) => deviceFact(k, v)));
+    }
   }
 
   let shownClient: typeof appState.client = null;
@@ -851,6 +875,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
 
     if (shownClient === client) return;
     shownClient = client;
+    renderRecord(); // the boot facts follow the connection
     live.replaceChildren();
     settings.replaceChildren();
     extras.replaceChildren();
