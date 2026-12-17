@@ -431,6 +431,15 @@ class Wda:
                 raise WdaError(f"{method} {path}: HTTP {e.code}") from e
         val = payload.get("value")
         if isinstance(val, dict) and val.get("error"):
+            if (
+                val.get("error") == "invalid session id"
+                and self._sid
+                and path.startswith(f"/session/{self._sid}")
+            ):
+                # The runner restarted (new session ids): open a new one, retry once.
+                rest = path[len(f"/session/{self._sid}") :]
+                self._sid = None
+                return self._req(method, self.s(rest), body, timeout)
             raise WdaError(f"{method} {path}: {val.get('error')}: {val.get('message', '')[:200]}")
         return val
 
@@ -540,7 +549,7 @@ class Wda:
         if text is None:
             return None
         try:
-            buttons = self._req("GET", "/wda/alert/buttons", timeout=15) or []
+            buttons = self._req("GET", self.s("/wda/alert/buttons"), timeout=15) or []
         except WdaError as e:
             if "no such alert" in str(e).lower():
                 return None
