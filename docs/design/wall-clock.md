@@ -43,7 +43,7 @@ good as the sync. A later, worse push does not move the clock (`NOT_BETTER`).
 - **Power loss (D-568).** Without a hardware RTC the clock is invalid after a cold
   boot until a source returns. A soft reset keeps it.
 - **esp_timer step-backs.** The C6's esp_timer has been seen stepping back by whole
-  multiples of 2^24 systimer ticks. The clock reads esp_timer through its own
+  multiples of 2^18 systimer ticks, a hardware fault (`c6-systimer-step.md`). The clock reads esp_timer through its own
   `StepGuard` on every read and on every loop pass, so the wall clock stays
   continuous (reported as `mono_jumps`).
 - **Off the render path.** Every clock entry point runs on the loop task (the

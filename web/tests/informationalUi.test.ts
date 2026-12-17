@@ -25,7 +25,7 @@ import { defaultConfig, updateAiConfig } from "../src/effects/ai/provider";
 import { HelpTip, toast } from "../src/ui/kit";
 import type { Router } from "../src/ui/app/router";
 import { Shell } from "../src/ui/app/shell";
-import { maybeShowSplash } from "../src/ui/app/splash";
+import { markColour, maybeShowSplash } from "../src/ui/app/splash";
 import { maybeShowFirstRunHint, startTour } from "../src/ui/guide/tour";
 import { loadTourState, resetTour } from "../src/ui/guide/tourStore";
 
@@ -248,54 +248,103 @@ test("skipping the tutorial removes its whole overlay and remembers the choice [
 
 // -- startup splash --------------------------------------------------------------------
 
-// Short vector fixtures. The app entry supplies the approved shared samples.
+// Short vector fixtures. The app entry supplies the approved shared samples and
+// the logo's wordmark (splashMotion.test.ts pins those and the bridge timeline).
 const splashSamples = Array.from({ length: 19 }, (_, i) => ({
   time: (i * 1001) / 60_000,
   markup: `<path d="M0 0 H${i} V1 Z"/>`,
 }));
+const splashAssets = {
+  titleFrames: splashSamples,
+  wordmark: { d: "M1 1 H2 V2 Z", transforms: ["translate(-52.309011,-126.31726)"] },
+};
+const visible = (el: FakeElement): FakeElement[] => el.querySelectorAll('[visibility="visible"]');
 
-test("the startup splash hands off to the app automatically and respects startup preferences [rr:PR-5]", (t) => {
+test("the startup splash plays the samples at their own timing, then hands off [rr:PR-5]", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.mock.method(performance, "now", () => 0);
   resetAppearance();
   const splash = () => body().querySelector(".splash");
-
+  let finish!: (a: typeof splashAssets) => void;
+  const loadAssets = t.mock.fn(() => new Promise<typeof splashAssets>((resolve) => { finish = resolve; }));
   try {
-    maybeShowSplash(splashSamples);
+    const pending = maybeShowSplash(loadAssets);
     const overlay = splash()!;
-    assert.ok(overlay, "shown at launch");
+    assert.ok(overlay, "the backdrop covers the app before the artwork chunk resolves");
     assert.equal(overlay.getAttribute("aria-hidden"), "true");
-    const art = overlay.querySelector(".splash-art")!;
-    assert.equal(art.querySelector(".splash-wordmark")!.textContent, "SPLANC");
-    const badge = art.querySelector(".splash-badge")!;
-    const drop = art.querySelector(".splash-drop")!;
-    const startX = Number(drop.getAttribute("cx"));
-    const startY = Number(drop.getAttribute("cy"));
-    assert.equal(badge.getAttribute("width"), null, "only the outlined drop is visible during entry");
-    dom.flushAnimationFrames(100);
-    assert.ok(Number(drop.getAttribute("cx")) < startX && Number(drop.getAttribute("cy")) > startY, "falls down and left");
+    assert.equal(overlay.querySelector(".splash-stage"), null);
+    finish(splashAssets);
+    await pending;
+    const stage = overlay.querySelector(".splash-stage")!;
+    assert.ok(stage, "the stage is built on the same backdrop");
+    const mark = stage.querySelector(".splash-mark")!;
+    const groups = mark.querySelectorAll("[visibility]");
+    assert.deepEqual(groups.map((g) => g.innerHTML), splashSamples.map((s) => s.markup), "samples as saved");
+    assert.deepEqual(visible(stage), [], "the initial hold is the bare backdrop");
 
-    dom.flushAnimationFrames(215);
-    assert.ok(Number(badge.getAttribute("width")) > 0, "the filled badge forms on impact");
-    assert.equal(art.querySelector(".splash-ink")!.innerHTML, splashSamples[8]!.markup, "the splash forms with the badge");
-    dom.flushAnimationFrames(400);
-    assert.equal(badge.getAttribute("width"), "62");
-    assert.equal(art.querySelector(".splash-ink")!.innerHTML, splashSamples[18]!.markup);
-
-    t.mock.timers.tick(1300);
-    assert.ok(overlay.classList.contains("splash--out"), "starts the exit without user action");
-    fire(art, "animationend");
-    assert.equal(splash(), overlay, "the artwork ending leaves the backdrop in place");
+    const at = (ms: number) => dom.flushAnimationFrames(1000 + ms);
+    at(0); // the clock starts on the first frame
+    assert.deepEqual(visible(mark), [], "still in the 1/30 s hold");
+    // Each 60000/1001 fps sample shows at its own time after the hold.
+    for (const i of [0, 5, 8, 18]) {
+      at(1000 / 30 + splashSamples[i]!.time * 1000);
+      assert.deepEqual(visible(mark).map((g) => g.innerHTML), [splashSamples[i]!.markup], `sample ${i}`);
+    }
+    at(600);
+    assert.match(mark.getAttribute("transform")!, /^translate\(-\d/, "gliding from the centre");
+    at(1000);
+    assert.equal(stage.querySelector(".splash-word")!.getAttribute("visibility"), "visible", "wordmark wiping in");
+    assert.equal(stage.querySelector(".splash-bar")!.getAttribute("visibility"), "visible", "behind its scan line");
+    at(1500);
+    assert.equal(stage.querySelectorAll('[data-led][visibility="visible"]').length, 13, "the LED chase");
+    assert.equal(stage.querySelector(".splash-glint")!.getAttribute("visibility"), "visible");
+    assert.equal(overlay.classList.contains("splash--out"), false);
+    at(2000);
+    assert.equal(mark.getAttribute("transform"), "translate(0 0)", "the mark rests in the logo");
+    assert.deepEqual(visible(mark).map((g) => g.innerHTML), [splashSamples.at(-1)!.markup], "final vectors");
+    assert.equal(stage.querySelectorAll('[data-led][visibility="visible"]').length, 15);
+    assert.ok(overlay.classList.contains("splash--out"), "hands off after the 2 s intro, no user action");
+    assert.equal(dom.pendingAnimationFrames, 0, "stops ticking");
     fire(overlay, "animationend");
-    assert.equal(splash(), null, "the overlay is removed after the backdrop fades");
+    assert.equal(splash(), null, "removed after the backdrop fades");
 
     updateAppearance({ splash: false });
-    maybeShowSplash(splashSamples);
+    await maybeShowSplash(loadAssets);
     assert.equal(splash(), null, "switched off");
-    updateAppearance({ splash: true });
-    dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
-    maybeShowSplash(splashSamples);
-    assert.equal(splash(), null, "skipped for reduced motion");
+    assert.equal(loadAssets.mock.callCount(), 1, "skipped launches never load the artwork");
+  } finally {
+    splash()?.remove();
+    resetAppearance();
+  }
+});
+
+test("the splash mark takes the samples' own fill on dark, the logo's blue on light", () => {
+  const sample = '<circle cx="1" cy="2" r="3" fill="#c7eea4"/>';
+  assert.equal(markColour(sample, "dark"), "#c7eea4");
+  assert.equal(markColour(sample, "light"), "#084de7");
+});
+
+test("reduced motion shows the finished frame instead of playing it [rr:PR-5]", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  resetAppearance();
+  dom.window.mediaMatcher = (query) => query === "(prefers-reduced-motion: reduce)";
+  const splash = () => body().querySelector(".splash");
+  try {
+    await maybeShowSplash(async () => splashAssets);
+    const overlay = splash()!;
+    const stage = overlay.querySelector(".splash-stage")!;
+    assert.deepEqual(visible(stage.querySelector(".splash-mark")!).map((g) => g.innerHTML), [splashSamples.at(-1)!.markup]);
+    assert.equal(stage.querySelector(".splash-mark")!.getAttribute("transform"), "translate(0 0)");
+    assert.equal(stage.querySelector(".splash-word")!.getAttribute("visibility"), "visible");
+    assert.equal(stage.querySelector(".splash-bar")!.getAttribute("visibility"), "hidden");
+    assert.equal(stage.querySelector(".splash-glint")!.getAttribute("visibility"), "hidden");
+    assert.equal(stage.querySelectorAll('[data-led][visibility="visible"]').length, 15);
+    assert.equal(dom.pendingAnimationFrames, 0, "nothing animates");
+    t.mock.timers.tick(899);
+    assert.equal(overlay.classList.contains("splash--out"), false);
+    t.mock.timers.tick(1);
+    assert.ok(overlay.classList.contains("splash--out"));
+    fire(overlay, "animationend");
+    assert.equal(splash(), null);
   } finally {
     splash()?.remove();
     dom.window.mediaMatcher = () => false;
@@ -303,33 +352,69 @@ test("the startup splash hands off to the app automatically and respects startup
   }
 });
 
-test("installed launches skip the web splash even when the saved setting is on [rr:PR-5]", () => {
+test("a missing or stalled splash chunk releases the startup backdrop", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  resetAppearance();
+  const splash = () => body().querySelector(".splash");
+
+  // Either way the backdrop fades out (no hard cut back to the app).
+  const missing = maybeShowSplash(async () => { throw new Error("missing chunk"); });
+  const first = splash()!;
+  assert.ok(first);
+  await missing;
+  assert.equal(splash(), first, "fades instead of vanishing");
+  assert.ok(first.classList.contains("splash--out"));
+  fire(first, "animationend");
+  assert.equal(splash(), null);
+
+  let finishLoading!: (a: typeof splashAssets) => void;
+  const stalled = maybeShowSplash(() => new Promise((resolve) => { finishLoading = resolve; }));
+  const second = splash()!;
+  assert.ok(second);
+  t.mock.timers.tick(1499);
+  assert.equal(second.classList.contains("splash--out"), false);
+  t.mock.timers.tick(1);
+  assert.ok(second.classList.contains("splash--out"), "the timeout starts the fade");
+  assert.equal(splash(), second);
+  finishLoading(splashAssets);
+  await stalled;
+  assert.equal(second.querySelector(".splash-stage"), null, "late artwork never starts playing");
+  t.mock.timers.tick(325 + 100);
+  assert.equal(splash(), null, "removed after the fade even without animationend");
+  assert.equal(body().querySelectorAll(".splash").length, 0, "late artwork never re-covers the app");
+});
+
+test("installed launches skip the web splash even when the saved setting is on [rr:PR-5]", async (t) => {
   resetAppearance();
   const savedSearch = location.search;
   const env = globalThis as { Capacitor?: { isNativePlatform(): boolean; getPlatform(): string } };
   const savedCapacitor = env.Capacitor;
-  const checkSkipped = (label: string): void => {
-    maybeShowSplash(splashSamples);
+  const createElement = t.mock.method(dom.document, "createElement");
+  const loadAssets = t.mock.fn(async () => splashAssets);
+  const checkSkipped = async (label: string): Promise<void> => {
+    await maybeShowSplash(loadAssets);
     assert.equal(body().querySelector(".splash"), null, label);
+    assert.equal(createElement.mock.callCount(), 0, label);
+    assert.equal(loadAssets.mock.callCount(), 0, label);
   };
 
   try {
     for (const platform of ["ios", "android"]) {
       env.Capacitor = { isNativePlatform: () => true, getPlatform: () => platform };
-      checkSkipped(`Capacitor on ${platform}`);
+      await checkSkipped(`Capacitor on ${platform}`);
     }
     delete env.Capacitor;
 
     for (const mode of ["standalone", "minimal-ui", "fullscreen"]) {
       dom.window.mediaMatcher = (query) => query === `(display-mode: ${mode})`;
-      checkSkipped(`installed in ${mode} mode`);
+      await checkSkipped(`installed in ${mode} mode`);
     }
     dom.window.mediaMatcher = () => false;
 
     location.search = "?source=pwa";
-    checkSkipped("PWA launch URL even when the browser falls back to a tab");
+    await checkSkipped("PWA launch URL even when the browser falls back to a tab");
     location.search = "?source=twa";
-    checkSkipped("Play wrapper explicitly supplied its launch source");
+    await checkSkipped("Play wrapper explicitly supplied its launch source");
   } finally {
     body().querySelector(".splash")?.remove();
     if (savedCapacitor) env.Capacitor = savedCapacitor;
