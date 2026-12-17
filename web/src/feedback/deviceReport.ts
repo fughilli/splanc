@@ -1,0 +1,167 @@
+/**
+ * "Report" on an abnormal device event (owner request on #801): a feedback report
+ * about what went wrong with a lamp, sent through the same relay intake and outbox
+ * as the AI reports (appFeedback.ts sendOrQueue; the relay validates it with
+ * agentTrace.validateFeedbackReport, surface "web-device").
+ *
+ * By default it carries what helps find the cause: the event (the reset reason,
+ * when, how long the lamp had run, the firmware it ran), the lamp (board,
+ * firmware version + build, features, LED count), its memory since this boot
+ * (free, lowest; when the lamp is connected), the app's recent connection log
+ * around the event, and the app version + browser. Every section can be left
+ * out. Names, addresses, MACs, Wi-Fi names, passwords, keys and tokens are
+ * masked or scrubbed (the AI report's redactor); API keys and Wi-Fi
+ * credentials are never read here at all.
+ *
+ * The lamp's firmware keeps no crash record it can send (no core dump over the
+ * protocol), so the report says so instead of guessing.
+ */
+
+import {
+  DEVICE_SECTIONS,
+  FEEDBACK_LIMITS,
+  TRACE_SCHEMA,
+  feedbackSignature,
+  fitReport,
+  redactor,
+  type FeedbackDevice,
+  type FeedbackReport,
+  type FeedbackSectionId,
+  type FeedbackSignal,
+} from "./agentTrace";
+import { agoLabel, resetCause } from "../net/lastReset";
+import type { AppLogEntry } from "../store/appLog";
+import type { DeviceEvent } from "../store/deviceEvents";
+
+export type DeviceSectionId = (typeof DEVICE_SECTIONS)[number]["id"];
+
+/** The lamp's memory since this boot (perf_report), when it could be read. */
+export interface HeapInfo {
+  freeBytes: number;
+  minFreeBytes: number;
+  largestFreeBytes: number;
+}
+
+export interface DeviceReportInput {
+  id: string;
+  createdAt?: string;
+  event: DeviceEvent;
+  note?: string;
+  app: { version: string; commit: string | null; browser: string };
+  /** The lamp as connected now (null: not connected; the event's firmware is used). */
+  device: FeedbackDevice | null;
+  /** The firmware build (commit) of the connected lamp. */
+  firmwareBuild?: string | null;
+  heap: HeapInfo | null;
+  /** The app log (all of it; the window around the event is kept). */
+  applog: AppLogEntry[];
+  /** Strings to mask (device names / hosts → opaque ids). */
+  known?: Readonly<Record<string, string>>;
+  omit?: readonly DeviceSectionId[];
+}
+
+/** The app log kept: from this long before the event to this long after it was seen. */
+export const LOG_BEFORE_MS = 15 * 60_000;
+export const LOG_AFTER_MS = 5 * 60_000;
+
+/** The event in words: "Restarted because its firmware crashed". */
+export function eventSummary(e: DeviceEvent): string {
+  switch (e.kind) {
+    case "restart":
+      return `Restarted because ${resetCause(e.reason)}`;
+  }
+}
+
+export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
+  const red = redactor(input.known ?? {});
+  const omit = new Set<FeedbackSectionId>(input.omit ?? []);
+  const e = input.event;
+  const truncated: string[] = [];
+  const firmware = input.device?.firmware ?? e.firmware?.version ?? null;
+  const signal: FeedbackSignal = {
+    tool: `device:${e.kind}`,
+    error: e.kind === "restart" ? e.reason : e.kind,
+    flags: "",
+    firmware: firmware ?? "none",
+  };
+  const sections: FeedbackReport["sections"] = {};
+
+  if (!omit.has("event")) {
+    sections.event = {
+      kind: e.kind,
+      summary: eventSummary(e),
+      at: new Date(e.at).toISOString(),
+      seen_at: new Date(e.seenAt).toISOString(),
+      ...(e.kind === "restart"
+        ? {
+            reset_reason: e.reason,
+            uptime_when_seen_s: e.uptimeS,
+            ...(e.ranForS !== undefined ? { previous_boot_ran_s: e.ranForS } : {}),
+          }
+        : {}),
+      firmware_then: e.firmware ?? null,
+      // The firmware has no crash record to send (no core dump over the protocol).
+      crash_record: "not available from this firmware",
+    };
+  }
+  if (!omit.has("device")) {
+    // Not connected now: the firmware it ran at the event (the board needs the lamp).
+    const d: FeedbackDevice = input.device ?? {
+      board: null,
+      firmware: e.firmware?.version ?? null,
+      features: [],
+      channels: null,
+      led_count: null,
+    };
+    const build = input.device ? input.firmwareBuild : (e.firmware?.build ?? null);
+    sections.device = [{ ...d, ...(build ? { build } : {}), ...(input.device ? {} : { connected: false }) } as FeedbackDevice];
+  }
+  if (!omit.has("heap")) {
+    sections.heap = input.heap
+      ? {
+          available: true,
+          since: "this boot",
+          free_bytes: input.heap.freeBytes,
+          min_free_bytes: input.heap.minFreeBytes,
+          largest_free_block_bytes: input.heap.largestFreeBytes,
+        }
+      : { available: false, why: "the lamp is not connected, or its memory monitor is off" };
+  }
+  if (!omit.has("applog")) {
+    const from = e.at - LOG_BEFORE_MS;
+    const to = Math.max(e.seenAt, e.at) + LOG_AFTER_MS;
+    const near = input.applog.filter((x) => {
+      const t = Date.parse(x.t);
+      return Number.isFinite(t) && t >= from && t <= to;
+    });
+    const log = near.slice(-FEEDBACK_LIMITS.applogEntries);
+    if (near.length > log.length) truncated.push(`applog: kept the last ${log.length} of ${near.length} events`);
+    sections.applog = log.map((x) => ({ ...x, msg: red.text(x.msg) }));
+  }
+
+  const reasons = ["device_fault"] as FeedbackReport["reasons"];
+  const report: FeedbackReport = {
+    schema: TRACE_SCHEMA,
+    id: input.id,
+    createdAt: input.createdAt ?? new Date().toISOString(),
+    surface: "web-device",
+    reasons,
+    note: red.text((input.note ?? "").slice(0, FEEDBACK_LIMITS.note)),
+    turn: 0,
+    app: input.app,
+    ai: {},
+    signature: feedbackSignature(signal, reasons, input.app.version),
+    signal,
+    flags: [],
+    sections: red.value(sections) as FeedbackReport["sections"],
+    omitted: DEVICE_SECTIONS.map((s) => s.id).filter((id) => omit.has(id)),
+    truncated,
+    redactions: 0,
+  };
+  report.redactions = red.count();
+  fitReport(report);
+  return report;
+}
+
+/** "2 min" / "3 h" ago label for the sheet (re-export for the screens). */
+export { agoLabel };

@@ -37,6 +37,10 @@
 #include <esp_memory_utils.h>  // esp_ptr_executable — validate scanned stack words are code
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <esp_freertos_hooks.h>
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+#include "firmware/player_app/clock_watch.h"  // systimer step repair + [mono]
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -4034,6 +4038,25 @@ static void clock_log_status() {
   if (lm_clock_status_line(reinterpret_cast<uint8_t *>(line), sizeof line) > 0) Log().printf("%s\n", line);
 }
 
+// Why this boot happened, as proto LastReset (welcome.last_reset): the app tells the owner
+// "this lamp restarted N min ago because it crashed" when it reconnects.
+static uint32_t last_reset_reason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return 1;
+    case ESP_RST_SW: return 2;
+    case ESP_RST_PANIC: return 3;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return 4;
+    case ESP_RST_BROWNOUT: return 5;
+    case ESP_RST_EXT:
+    case ESP_RST_USB:
+    case ESP_RST_JTAG: return 6;
+    case ESP_RST_DEEPSLEEP: return 7;
+    default: return 0;
+  }
+}
+
 static void clock_begin() {
   esp_reset_reason_t rr = esp_reset_reason();
   const bool soft = rr == ESP_RST_SW || rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT ||
@@ -5086,6 +5109,13 @@ static void loop_priority_follow_data_plane() {
 
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
 // own link diagnostics first and passes the rest here).
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+// The systimer guard's tick hook (clock_watch.h): the IRAM shim around the flash check.
+void IRAM_ATTR cw::tick_hook() {
+  if (spi_flash_cache_enabled()) tick();
+}
+#endif
+
 void netstack_console_hook(const char *line, size_t len) {
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
@@ -5112,6 +5142,24 @@ void netstack_console_hook(const char *line, size_t len) {
     Serial.printf("%s\n", k > 0 ? sl : "[sntp] console: CLOCK SNTP | CLOCK SNTP NOW");
     return;
   }
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  // "CLOCK DAMAGE <unit 0|1> <bit>": the HITL fault injector for the systimer guard
+  // (clock_watch.h). Clears every bit from <bit> up in one counter, as the field fault
+  // did (bit 26: `millis() stepped -88081 ms`); the next tick must undo it.
+  if (len >= 12 && strncasecmp(line, "CLOCK DAMAGE", 12) == 0) {
+    unsigned unit = 0, bit = 26;
+    sscanf(line + 12, "%u %u", &unit, &bit);
+    if (unit > 1 || bit < 1 || bit > 51) {
+      Serial.printf("[mono] console: CLOCK DAMAGE <0|1> <1..51>\n");
+      return;
+    }
+    const uint64_t before = cw::read_unit((int)unit);
+    cw::load_unit((int)unit, before & ((1ull << bit) - 1));
+    Serial.printf("[mono] damage unit=%u bit=%u %llx->%llx\n", unit, bit,
+                  (unsigned long long)before, (unsigned long long)(before & ((1ull << bit) - 1)));
+    return;
+  }
+#endif
   if (len >= 6 && strncasecmp(line, "CLOCK ", 6) == 0) {
     if (len >= 13 && strncasecmp(line + 6, "RESTART", 7) == 0) {
       xSemaphoreTake(player_mutex, portMAX_DELAY);
@@ -5170,6 +5218,10 @@ void setup() {
   // serial is disconnected.
   Serial.setTxTimeoutMs(100);
   log_drain_start();
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  // Keep esp_timer monotonic: a 1 kHz check that undoes a systimer step (clock_watch.h).
+  esp_register_freertos_tick_hook(cw::tick_hook);
+#endif
 #if defined(LM_FLASH_SUSPEND)
   // Flash auto-suspend (PR-41, desk D-459): before anything writes the flash, so a littlefs
   // erase or program never stalls the render task (code keeps running from flash while the
@@ -5354,6 +5406,7 @@ void setup() {
   lm_player_set_build_info(reinterpret_cast<const uint8_t *>(LM_GIT_COMMIT), strlen(LM_GIT_COMMIT),
                            LM_GIT_DIRTY, reinterpret_cast<const uint8_t *>(kFwVersion),
                            strlen(kFwVersion));
+  lm_player_set_last_reset(last_reset_reason());
 #if defined(LM_FLASH_SUSPEND)
   {
     // The app and agent read the flash and its auto-suspend from welcome.features (PR-41).
@@ -5870,6 +5923,25 @@ void loop() {
                  net, (unsigned)g_mtx_wait_max_us, (unsigned)g_handle_max_us);
     g_mtx_wait_max_us = 0;
     g_handle_max_us = 0;
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+    {
+      // [mono]: the systimer guard (clock_watch.h): checks run, counter repairs per unit
+      // (u0 = esp_timer/millis(), u1 = the FreeRTOS tick), the largest step undone (us).
+      cw::State &c = cw::s;
+      Log().printf("[mono] checks=%u fixed0=%u fixed1=%u fixed_both=%u worst_us=%lld\n",
+                   (unsigned)c.g.checks, (unsigned)c.g.fixed0, (unsigned)c.g.fixed1,
+                   (unsigned)c.g.fixed_both, (long long)(c.g.worst_step / 16));
+      while (c.printed < c.nev) {
+        const cw::Event &e = c.ev[c.printed++];
+        Log().printf("[mono] REPAIR check=%u fix=%u step_us=%lld task=%s u0 %llx->%llx->%llx "
+                     "u1 %llx->%llx->%llx mac=%u\n",
+                     (unsigned)e.check, (unsigned)e.fix, (long long)(e.step / 16), e.task,
+                     (unsigned long long)e.l0, (unsigned long long)e.a0,
+                     (unsigned long long)e.f0, (unsigned long long)e.l1,
+                     (unsigned long long)e.a1, (unsigned long long)e.f1, (unsigned)e.mac);
+      }
+    }
+#endif
     // Each task's stack high-water: the fewest bytes ever left free (FreeRTOS fills
     // stacks with 0xa5). The static bound (stack_bound_test) can't see ROM printf
     // frames or other indirect calls, so this is the field check behind it.
