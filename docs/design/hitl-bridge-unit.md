@@ -326,6 +326,13 @@ the new system the default at once, with no trial.
 Agent-bundle updates have no health check. The tests check the bridge after one and reinstall the
 baked bundle if it fails.
 
+**Every bridge test starts with a precheck** (`bridge_recovery.ensure_healthy`): SSH, and
+`sshd`, `NetworkManager`, `splanc-hitl-reach`, `splanc-mesh` and `splanc-bridge` active. A
+healthy bridge goes straight to the test. An unreachable one gets the ladder below; a
+reachable but unhealthy one gets a reboot, then the ladder. Then it is checked again: still not
+healthy is a rig-down failure (CI verdict `bridge_down`, RIG_DOWN). The log names the rung that
+recovered it (rollback, netboot, poe, reboot or transient).
+
 When SSH doesn't come back, `pi/hitl/harness/bridge_recovery.py` walks the ladder, cheapest first
 (`recover()`; `bazel run //pi/hitl/harness:bridge_recover`):
 
