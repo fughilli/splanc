@@ -727,8 +727,23 @@ The intrinsics all take and return `int`:
 
 **Host** (`firmware/player_app/driver_ffi.rs`):
 
-- One driver at a time, run on the loop task under a try-lock of the player
-  mutex at its own `poll_interval_ms` (default 10 ms, minimum 5).
+- One driver at a time, polled at its own `poll_interval_ms` (default 10 ms,
+  minimum 5) on **its own task** (`drv_task`, priority 11, 3,328 B stack, alive
+  only while a driver is loaded). It used to run on the loop task under a
+  try-lock of the player mutex, which a heavy render frame held most of the time
+  (33 of 100 Hz, docs/design/lp-core.md §4.3).
+  - The task takes the **driver lock** (the slot) and, per transaction, the
+    **bus lock** (shared with the native sensor task, the RTC and scans). It
+    never takes the player mutex.
+  - The schedule is fixed-rate: lateness is jitter, never lost rate. After each
+    poll the task rests at least as long as the poll took, so even a runaway
+    driver leaves render half the core.
+  - Exports are **staged** in the slot (a seqlock) and published into the
+    uniform pool under the player mutex by render at each frame start and by
+    the loop (`lm_drv_publish`, never blocks). A `feed_imu` driver feeds the
+    fusion directly from the task.
+  - `fx_vm`'s poll bus is owned by the polling VM (its stack address): a render
+    VM preempted mid-poll, or preempting it, can never reach the bus.
 - It uses the same `LmI2cOps` bus as the native core. If no native sensor
   brought the bus up at boot, it starts on the configured pins
   (`LmDrvHost.bus_ensure`).

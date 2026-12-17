@@ -12,7 +12,7 @@ use core::ffi::c_void;
 use fake_mpu::{FakeBus, FakeMpu};
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_drv_poll, lm_drv_set_host, lm_fx_load, lm_fx_set_active, lm_fx_shade, lm_fx_update, lm_player_handle,
+    lm_drv_poll, lm_drv_publish, lm_drv_set_host, lm_fx_load, lm_fx_set_active, lm_fx_shade, lm_fx_update, lm_player_handle,
     lm_player_init, lm_sensor_set_ops, LmDrvHost, LmI2cOps, FEATURES,
 };
 use ledmapper_sensor::mpu6050::{Config, Raw};
@@ -21,6 +21,7 @@ use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
 use pb::ServerMessage_::Msg as SMsg;
 use std::alloc::{alloc_zeroed, dealloc, Layout};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Mutex;
 
 static BUS: Mutex<Option<usize>> = Mutex::new(None);
@@ -75,8 +76,44 @@ unsafe extern "C" fn h_scan(out: *mut u8, cap: usize) -> usize {
     }
     n
 }
-static HOST: LmDrvHost =
-    LmDrvHost { alloc: Some(h_alloc), free: Some(h_free), bus_ensure: Some(h_bus_ensure), scan: Some(h_scan), cycles: None, gpio_read: None, gpio_mode: None };
+/// The driver lock's depth (the driver task's FreeRTOS mutex on the device) and
+/// the driver-task starts (`started`, which must run with the lock held).
+static LOCK_DEPTH: AtomicI32 = AtomicI32::new(0);
+static LOCK_TAKES: AtomicI32 = AtomicI32::new(0);
+static STARTS: AtomicI32 = AtomicI32::new(0);
+unsafe extern "C" fn h_lock(take: bool) {
+    if take {
+        assert_eq!(LOCK_DEPTH.fetch_add(1, Ordering::SeqCst), 0, "the driver lock is not recursive");
+        LOCK_TAKES.fetch_add(1, Ordering::SeqCst);
+    } else {
+        assert_eq!(LOCK_DEPTH.fetch_sub(1, Ordering::SeqCst), 1, "give without take");
+    }
+}
+unsafe extern "C" fn h_started() {
+    assert_eq!(LOCK_DEPTH.load(Ordering::SeqCst), 1, "started() runs under the driver lock");
+    STARTS.fetch_add(1, Ordering::SeqCst);
+}
+static HOST: LmDrvHost = LmDrvHost {
+    alloc: Some(h_alloc),
+    free: Some(h_free),
+    bus_ensure: Some(h_bus_ensure),
+    scan: Some(h_scan),
+    cycles: None,
+    gpio_read: None,
+    gpio_mode: None,
+    lock: Some(h_lock),
+    started: Some(h_started),
+};
+
+/// The driver task's step on the device: lm_drv_poll under the driver lock.
+fn poll(t: u64) -> u32 {
+    unsafe {
+        h_lock(true);
+        let r = lm_drv_poll(t);
+        h_lock(false);
+        r
+    }
+}
 
 fn handle(msg: CMsg) -> Option<SMsg> {
     let env = pb::ClientMessage { r#msg: Some(msg) };
@@ -165,7 +202,7 @@ fn driver_vm_and_the_mpu6050_ab() {
     for i in 0..N {
         let (a, g) = motion(i);
         bus().dev().produce(a, g, 0);
-        unsafe { lm_drv_poll(t) };
+        poll(t);
         native.ingest(&Raw { accel: a, gyro: g, temp: None }, 0.01);
         t += 10_000;
     }
@@ -195,7 +232,7 @@ fn driver_vm_and_the_mpu6050_ab() {
     );
 
     // -- a plain driver: exports reach an effect uniform through the pool -----
-    unsafe { lm_drv_poll(t) };
+    poll(t);
     let st = submit(
         "export float lamp_temp \"°C\";\nvoid poll() { lamp_temp = float(i2c_read8(64, 117)) + 21.5; }",
         20,
@@ -207,15 +244,42 @@ fn driver_vm_and_the_mpu6050_ab() {
     assert!(unsafe { lm_fx_load(fxb.as_ptr(), fxb.len()) });
     unsafe { lm_fx_set_active(true) };
     t += 100_000;
-    unsafe { lm_drv_poll(t) }; // reads 0x00 -> 21.5 °C, published as lamp_temp
-    assert!(unsafe { lm_fx_update(0.0, 0.033, 0, 1) });
-    let mut rgb = [0u8; 3];
-    assert!(unsafe { lm_fx_shade(0, 0.0, 0.0, 0.0, rgb.as_mut_ptr()) });
-    assert!((rgb[0] as i32 - 55).abs() <= 1, "lamp_temp 21.5 -> {rgb:?}");
+    poll(t); // reads 0x00 -> 21.5 °C, STAGED (the driver task never takes the player mutex)
+    let shade0 = || {
+        assert!(unsafe { lm_fx_update(0.0, 0.033, 0, 1) });
+        let mut rgb = [0u8; 3];
+        assert!(unsafe { lm_fx_shade(0, 0.0, 0.0, 0.0, rgb.as_mut_ptr()) });
+        rgb[0]
+    };
+    assert_eq!(shade0(), 0, "not in the pool until published");
+    unsafe { lm_drv_publish() }; // render's frame start (player mutex held)
+    let r = shade0();
+    assert!((r as i32 - 55).abs() <= 1, "lamp_temp 21.5 -> {r}");
+    unsafe { lm_drv_publish() }; // nothing new staged: a no-op
+    assert_eq!(shade0(), r);
 
-    // remove_driver frees it.
+    // The poll schedule is fixed-rate: a late wake (jitter) doesn't push the
+    // next due time back, and the return value is the wait until it.
+    let t0 = t + 20_000; // due (interval 20 ms)
+    assert_eq!(poll(t0 - 1_000), 1_000, "not due yet: the wait");
+    let polls = driver_state().r#polls;
+    assert_eq!(poll(t0 + 3_000), 17_000, "3 ms late -> next due at t0 + 20 ms");
+    assert_eq!(poll(t0 + 20_000), 20_000, "on time");
+    assert_eq!(driver_state().r#polls, polls + 2);
+    assert!(driver_state().r#jitter_us_max >= 3_000);
+    // A whole period missed re-anchors (no burst of catch-up polls).
+    assert_eq!(poll(t0 + 95_000), 20_000);
+    assert_eq!(poll(t0 + 96_000), 19_000, "not due: no catch-up burst");
+
+    // remove_driver frees it; the driver task's next step sees no driver and exits.
     match handle(CMsg::RemoveDriver(pb::RemoveDriver::default())) {
         Some(SMsg::DriverState(s)) => assert!(!s.r#running),
         o => panic!("{o:?}"),
     }
+    assert_eq!(poll(t0 + 200_000), u32::MAX, "no driver: LM_DRV_NONE");
+    unsafe { lm_drv_publish() }; // no driver: a no-op
+    // Every submit started the driver task under the lock; every take was given back.
+    assert_eq!(STARTS.load(Ordering::SeqCst), 2, "one start per successful submit");
+    assert_eq!(LOCK_DEPTH.load(Ordering::SeqCst), 0);
+    assert!(LOCK_TAKES.load(Ordering::SeqCst) > 0);
 }
