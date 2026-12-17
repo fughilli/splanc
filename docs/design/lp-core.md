@@ -191,7 +191,37 @@ anyway (66.6 KB). The HP-side fix would be:
   can never reach the bus;
 - the player mutex taken only to publish the exports.
 
-That is not done here.
+**Fixed in #929** (stacked on this study): the driver polls on its own task
+(priority 11, 3,328 B stack, alive only while a driver is loaded) under a driver
+lock and a bus lock. Exports are staged and published under the player mutex at
+render's frame start; `feed_imu` samples queue for the loop task, which fuses
+them in idle time. Same bench; the native phase of the same run (unit c6-ca3a70)
+is the baseline, and the "before" column is this study's run (c6-70dba8):
+
+| | Native IMU | Driver VM, loop-task try-lock (before) | Driver VM, own task (#929) |
+|---|---|---|---|
+| IMU samples delivered | 100.0 Hz | 32.9 Hz | **100.0 Hz** |
+| Schedule lateness (`jitter_us_max`) | | 59 ms | **1.7 ms** |
+| Render fps / overruns (5 windows) | 35 / 1 | 35 / 1 | **35 / 0** |
+| Render frame min (5 windows) | 3.20 to 3.22 M | 3.20 to 3.21 M | 3.30 to 3.35 M (**+3.8%**) |
+| Render frame mean | 3.29 to 3.36 M | 3.27 to 3.32 M | 3.43 to 3.47 M (**+3.9%**) |
+| Driver task CPU per poll (bus waits excluded) | | | 32 k cycles (2.0% of the core) |
+| Free heap / min free | 29,688 / 25,056 | 27,060 / 23,300 | 22,556 / 18,808 |
+
+- **The frame cost** is the price of sampling on time: render's frames are
+  ~21 ms bursts and a 100 Hz register-polling driver must interrupt them. That is
+  6 short wakes per poll, one per transaction. The task's own 2.0% plus the
+  switches come to +4% of render's frame time. The simulated bus adds an esp_timer
+  task hop per transaction that the real `i2c_master` ISR doesn't, so hardware
+  should cost somewhat less. A slow QWIIC driver (1 to 2 transactions at 10 to
+  20 Hz) costs a small fraction of this.
+- A first version also ran the fusion on the driver task: 100 Hz, but +7 to 10%
+  frame cycles and the autoscaler dropped to 30 fps. Deferring `Hub::ingest` to
+  the loop task removed about half of the cost.
+- **Heap** while the driver runs: −4.5 KB against the loop-task version (the task
+  stack + TCB, the locks, a 528 B larger slot for the stage and the sample ring).
+  With no driver loaded: about −150 B (the bus lock).
+- Native stays the recommendation for IMUs: FIFO, exact dt, no frame cost.
 
 ## 5. FX on the LP core
 
