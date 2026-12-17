@@ -1810,7 +1810,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let n = self.command(now_us, conn, &MemberCommand::Eject { node, key_hash })?;
         // It leaves on receipt: the app's member list drops it now (the e2e saw it listed
         // for the 30 s MEMBER_STALE_US), and the session's commands stop MAC'ing for it.
-        self.fanout.forget(node);
+        self.fanout.forget(now_us, node);
         if let Some(gs) = self.gateway.as_mut() {
             gs.remove(node);
         }
@@ -1842,7 +1842,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         for &n in exclude {
-            self.fanout.forget(n);
+            self.fanout.forget(now_us, n);
         }
         let keys = NewKeys { epoch: order.epoch, mesh_key: *mesh_key, site_secret: *site_secret, rev_version: order.rev_version, revoked: order.revoked, n_revoked: order.n_revoked };
         self.install(now_us, &keys, on);
