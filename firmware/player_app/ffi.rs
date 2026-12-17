@@ -6931,7 +6931,24 @@ mod fx_lanes {
     static mut SC: LaneScratch = LaneScratch::new();
     /// Per deck: the lane LEDs (like DeckState::shade_led, reset at load), the
     /// policy and the frame it last started.
-    static mut LEDS: [BssOption<[FxLed; L]>; 2] = [BssOption::NONE, BssOption::NONE];
+    // Built in place (all zero: .bss). A `get_or_insert_with(|| [..; L])` built
+    // the 1.5 KB array on the stack first, on the render task's deepest path.
+    const LED0: FxLed = FxLed {
+        pos: [0.0; 3],
+        idx: 0,
+        seg: 0,
+        s: 0.0,
+        branch: false,
+        dist: 0.0,
+        uv: [0.0; 2],
+        pos_fix: [0; 3],
+        uv_fix: [0; 2],
+        s_fix: 0,
+        dist_fix: 0,
+        room: [0.0; 3],
+        room_fix: [0; 3],
+    };
+    static mut LEDS: [[FxLed; L]; 2] = [[LED0; L]; 2];
     static mut POL: [LanePolicy; 2] = [LanePolicy::new(), LanePolicy::new()];
     static mut LAST_FRAME: [u32; 2] = [u32::MAX; 2];
     /// Counters for lm_fx_lanes: batches run in lanes / on scalar.
@@ -6941,7 +6958,7 @@ mod fx_lanes {
     /// A new program on deck `d` (fx_load).
     pub unsafe fn reset(d: usize) {
         if d < 2 {
-            (*addr_of_mut!(LEDS))[d].clear();
+            (*addr_of_mut!(LEDS))[d] = [LED0; L];
             (*addr_of_mut!(POL))[d] = LanePolicy::new();
             LAST_FRAME[d] = u32::MAX;
         }
@@ -6969,7 +6986,7 @@ mod fx_lanes {
             let u = fx_uses(p);
             if let (Some(vm), Some(prog)) = ((*p).vm.as_mut(), (*p).prog.as_ref()) {
                 let _ = pie_mask();
-                let leds = (*addr_of_mut!(LEDS))[d].get_or_insert_with(|| [FxLed::default(); L]);
+                let leds = &mut (*addr_of_mut!(LEDS))[d];
                 // A short batch pads with its last LED (shaded twice, discarded).
                 for (lane, led) in leds.iter_mut().enumerate() {
                     let j = lane.min(n - 1);
