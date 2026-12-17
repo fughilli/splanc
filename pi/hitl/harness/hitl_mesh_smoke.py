@@ -46,6 +46,7 @@ from contextlib import ExitStack, contextmanager
 from hitl_mesh_spike import Dut, _flash, _runfile
 from mesh_gang import acquire_gang
 from mesh_smoke_core import (
+    STATS_ATTEMPTS,
     Delivery,
     Results,
     formed,
@@ -57,6 +58,7 @@ from mesh_smoke_core import (
     neighbours,
     render,
     rx_counters,
+    stats_complete,
     verdict,
 )
 from provision import ble_advertising
@@ -93,21 +95,23 @@ class MeshDut(Dut):
         return neighbours(self.since(m))
 
     def stats(self) -> dict:  # type: ignore[override]
-        # The console drops what its CDC buffer can't hold (input and output): a reply whose
-        # end marker was lost still counts if its counter lines arrived; else one retry.
-        for attempt in (1, 2):
+        # The console drops what its CDC buffer can't hold (input and output), end marker or
+        # counter lines alike. A reply counts only with all three counter lines in it: one
+        # missing (e.g. `env` lost while `statsend` arrived) used to read as all zeros, and the
+        # replay check's dup delta came out at minus the whole count (#842). Else retry.
+        for attempt in range(1, STATS_ATTEMPTS + 1):
             m = self.mark()
             self.send("MESH STATS")
             try:
                 self.mesh("statsend", m, 12.0)
-                break
             except TimeoutError:
-                got = self.since(m)
-                if kv_line(got, "link") and kv_line(got, "env"):
-                    break
-                if attempt == 2:
-                    raise
-        lines = self.since(m)
+                pass
+            lines = self.since(m)
+            if stats_complete(lines):
+                break
+            _log(f"{self.label}: MESH STATS reply {attempt} missing a counter line; again")
+        else:
+            raise TimeoutError(f"{self.label}: no complete MESH STATS reply in {STATS_ATTEMPTS}")
         return {
             "link": ints(kv_line(lines, "link")),
             "env": ints(kv_line(lines, "env")),
