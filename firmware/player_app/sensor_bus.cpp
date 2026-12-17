@@ -207,7 +207,32 @@ uint8_t fifo_byte() {
 
 void timer_cb(void *) { xSemaphoreGive(sem); }
 
-void block(size_t bytes) {
+#if defined(LM_SENSOR_SIM_HWBUS)
+// Real-bus variant (also -DLM_SENSOR_SIM_HWBUS): the register file still answers, but
+// each transaction's wait is a REAL i2c_master transfer of the same length on the
+// configured pins (no device needed: ACK check off, the pull-ups read 0xFF), so the
+// driver path's CPU, interrupts and context switches are the hardware's, not the
+// esp_timer stand-in's.
+i2c_master_dev_handle_t hw_dev = nullptr;
+uint8_t hw_rx[32];
+#endif
+
+// Wait out one transaction: `wn` bytes written then `rn` read (0 = a plain write).
+void block(const uint8_t *wr, size_t wn, size_t rn) {
+#if defined(LM_SENSOR_SIM_HWBUS)
+  if (hw_dev) {
+    const uint32_t c0 = (uint32_t)esp_cpu_get_cycle_count();
+    if (rn) {
+      i2c_master_transmit_receive(hw_dev, wr, wn, hw_rx, rn < sizeof hw_rx ? rn : sizeof hw_rx, 10);
+    } else {
+      i2c_master_transmit(hw_dev, wr, wn, 10);
+    }
+    block_cyc += (uint32_t)esp_cpu_get_cycle_count() - c0;
+    xfers++;
+    return;
+  }
+#endif
+  const size_t bytes = wn + rn;
   if (!sem) {
     sem = xSemaphoreCreateBinary();
     esp_timer_create_args_t a = {};
@@ -225,7 +250,7 @@ void block(size_t bytes) {
 
 int write_read(void *, uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
   if (addr != kAddr || wn < 1) return 1;
-  block(wn + rn);
+  block(wr, wn, rn);
   const uint8_t r = wr[0];
   if (r == 0x74) {
     for (size_t i = 0; i < rn; i++) rd[i] = fifo_byte();
@@ -253,7 +278,7 @@ int write_read(void *, uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, 
 
 int write(void *, uint8_t addr, const uint8_t *wr, size_t wn) {
   if (addr != kAddr || wn < 1) return 1;
-  block(wn);
+  block(wr, wn, 0);
   for (size_t i = 1; i < wn; i++) {
     const uint8_t r = (uint8_t)(wr[0] + i - 1), v = wr[i];
     if (r == 0x6B && (v & 0x80)) {
@@ -654,6 +679,68 @@ void sensor_loop() {
   lm_drv_publish();
 }
 
+#if defined(LM_SENSOR_SIM_HWBUS)
+// Does a blocking i2c_master transfer free the core? A priority-3 spinner counts while
+// a priority-5 task runs back-to-back 16-byte register reads (MPU-6050 burst size) on
+// the real controller; its rate against an idle window is the CPU left to other tasks
+// during transfers. Busy-waiting would starve it to ~0%.
+static volatile uint32_t s_spin = 0;
+static volatile bool s_spin_run = true, s_xfer_run = false;
+static volatile uint32_t s_xfer_n = 0, s_xfer_cyc = 0;
+// Results, re-logged with every status line (the boot log isn't captured).
+static char s_yield_lines[3][160];
+static void yield_spinner(void *) {
+  while (s_spin_run) s_spin++;
+  vTaskDelete(nullptr);
+}
+static void yield_xfer(void *) {
+  const uint8_t reg = 0x3B;
+  for (;;) {
+    if (s_xfer_run) {
+      const uint32_t c0 = cycles();
+      i2c_master_transmit_receive(sim::hw_dev, &reg, 1, sim::hw_rx, 14, 10);
+      s_xfer_cyc += cycles() - c0;
+      s_xfer_n++;
+    } else {
+      vTaskDelay(1);
+    }
+  }
+}
+static void yield_bench() {
+  // Run the windows from above both tasks (setup() is priority 1: the spinner would
+  // starve it).
+  const UBaseType_t prio = uxTaskPriorityGet(nullptr);
+  vTaskPrioritySet(nullptr, 6);
+  TaskHandle_t sp = nullptr, xf = nullptr;
+  xTaskCreate(yield_spinner, "spin", 1536, nullptr, 3, &sp);
+  xTaskCreate(yield_xfer, "i2cx", 2048, nullptr, 5, &xf);
+  for (int round = 0; round < 3; round++) {
+    uint32_t a = s_spin;
+    vTaskDelay(pdMS_TO_TICKS(300));
+    const uint32_t idle = s_spin - a;
+    s_xfer_n = 0;
+    s_xfer_cyc = 0;
+    s_xfer_run = true;
+    a = s_spin;
+    vTaskDelay(pdMS_TO_TICKS(300));
+    const uint32_t busy = s_spin - a;
+    s_xfer_run = false;
+    const unsigned n = s_xfer_n ? (unsigned)s_xfer_n : 1;
+    snprintf(s_yield_lines[round], sizeof s_yield_lines[round],
+             "[i2c-yield] round=%d idle_spins=%u busy_spins=%u cpu_free=%.1f%% xfers=%u "
+             "wall/xfer=%u cyc (%.0f us)",
+             round, (unsigned)idle, (unsigned)busy, idle ? 100.0 * busy / idle : 0.0,
+             (unsigned)s_xfer_n, (unsigned)(s_xfer_cyc / n), s_xfer_cyc / n / 160.0);
+    Log().printf("%s\n", s_yield_lines[round]);
+  }
+  vTaskDelay(pdMS_TO_TICKS(5));
+  if (xf) vTaskDelete(xf);
+  s_spin_run = false;
+  vTaskDelay(pdMS_TO_TICKS(5));
+  vTaskPrioritySet(nullptr, prio);
+}
+#endif
+
 void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, int led_gpio1,
                   const uint8_t *cal, size_t cal_len) {
   g_sda = sda;
@@ -678,6 +765,19 @@ void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, i
 #if defined(LM_SENSOR_SIM)
   sim::power_on();
   Log().printf("[sensor] SIMULATED IMU (bench build): fake MPU-6050 at 0x68, no bus\n");
+#if defined(LM_SENSOR_SIM_HWBUS)
+  if (make_bus(sda, scl)) {
+    i2c_device_config_t dc = {};
+    dc.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dc.device_address = sim::kAddr;
+    dc.scl_speed_hz = kI2cHz;
+    dc.flags.disable_ack_check = 1;
+    if (i2c_master_bus_add_device(g_bus, &dc, &sim::hw_dev) != ESP_OK) sim::hw_dev = nullptr;
+  }
+  Log().printf("[sensor] sim waits on the REAL bus (sda=%d scl=%d): %s\n", sda, scl,
+               sim::hw_dev ? "ok" : "FAILED, esp_timer stand-in");
+  if (sim::hw_dev) yield_bench();
+#endif
   if (false) {
 #else
   if (!make_bus(sda, scl)) {
@@ -729,6 +829,11 @@ void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, i
 }
 
 void sensor_log_status() {
+#if defined(LM_SENSOR_SIM_HWBUS)
+  for (auto &l : s_yield_lines) {
+    if (l[0]) Log().printf("%s\n", l);
+  }
+#endif
 #if defined(LM_SENSOR_SIM)
   {
     const int64_t t = esp_timer_get_time();

@@ -223,6 +223,63 @@ is the baseline, and the "before" column is this study's run (c6-70dba8):
   With no driver loaded: about −150 B (the bus lock).
 - Native stays the recommendation for IMUs: FIFO, exact dt, no frame cost.
 
+### 4.4 Does the bus block the core? (owner question on #929)
+
+**No: the transfer is interrupt-driven and the calling task sleeps.**
+
+- **Source (IDF release/v5.5, the Arduino libs' IDF):** `esp_driver_i2c/i2c_master.c`.
+  - A synchronous transfer loads the whole transaction into the controller: the 8
+    command registers and the 32-byte FIFO, which hold an MPU-6050 burst.
+  - It starts the hardware, then blocks in
+    `xQueueReceive(event_queue, ...)` in `s_i2c_send_commands` until the
+    end-of-transfer ISR posts `I2C_EVENT_DONE`. The scheduler runs other tasks
+    meanwhile.
+  - The only spin is after a NACK: it waits for the STOP to finish
+    (`while (i2c_ll_is_bus_busy)`), a few bit times.
+- **DMA isn't available.** The C6's GDMA serves SPI2, UHCI, I2S, AES, SHA, ADC and
+  PARLIO (`soc/esp32c6/include/soc/gdma_channel.h`); no I2C. The I2C controller
+  works from its FIFO and command list.
+- **The async mode wouldn't help.** `i2c_master`'s async (`trans_queue_depth`)
+  mode queues transactions and completes them from the ISR, but:
+  - it busy-waits for the bus to go idle before each queued transaction
+    (`s_i2c_send_command_async`, partly in ISR context);
+  - a VM driver needs each read's value before its next op, so there is nothing
+    to overlap.
+- **Measured on HITL (c6-107950, real controller at 400 kHz, ACK check off, no
+  device needed):**
+  - A priority-5 task did back-to-back 16-byte register reads (446 µs each).
+  - A priority-3 spinner kept **86.3%** of its idle rate in all 3 rounds of
+    300 ms.
+  - So the core is free during transfers. The 13.7% it loses is the driver's
+    per-transaction CPU: ~61 µs, **~10 k cycles** of setup, ISR and two
+    context switches.
+
+**The frame cost on the real bus.** `sensor_cost_bench` with the simulated
+register file answering over real `i2c_master` transfers
+(`-DLM_SENSOR_SIM -DLM_SENSOR_SIM_HWBUS`):
+
+| Run | Render frame mean / min | fps |
+|---|---|---|
+| esp_timer stand-in (§4.3) | +4.0% / +3.8% | 35 |
+| real bus, c6-711f48 (5 windows) | **+8.4% / +6.8%** | 35 → 30 in 3 of 5 windows |
+| real bus, c6-107950 (3 windows) | +7.5% / +7.6% | 30 |
+
+- In all runs: 100 Hz, ≤ 1.9 ms lateness, 0 overruns.
+- **Where it goes.** The driver task's own CPU is 36 to 37 k cycles per poll.
+  On top of that, each of the 6 transactions costs ~10 k cycles inside
+  `i2c_master`. That makes ~95 k cycles per poll, 6% of the core at 100 Hz,
+  plus cache refills in render after each preemption.
+- **The core never waits on the bus.** What costs is the number of
+  transactions: a 100 Hz driver that reads 6 registers one at a time.
+- **The lever is fewer transactions.**
+  - A burst-read intrinsic (one 14-byte read per MPU-6050 sample, 6 → 1)
+    removes ~5 × 10 k cycles per poll and 5 of the 6 preemptions.
+  - Alternatively, a lean register-level ISR driver in place of `i2c_master`.
+    That replaces the bus driver under the RTC and the native IMU too, and no
+    rig has an I2C device to validate it on.
+  - Slow QWIIC drivers (1 to 2 transactions at 10 to 20 Hz) cost ~0.1 to 0.3%
+    either way.
+
 ## 5. FX on the LP core
 
 - **A real effect can't run there.** Effects run through the VM (66.6 KB, mostly
