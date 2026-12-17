@@ -1,0 +1,53 @@
+{
+  "name": "mapping_real_ab",
+  "description": "capmac2 A/B: real-camera diffuse decode on the COIL for a fixed window. Step A: time to 10 ids (pass/fail). Step B: keep decoding up to all LEDs for 90 s with 5 s progress samples (expected to end on its timeout; the probe lines are the data). The COIL cert exception for the forwarded origin is accepted once by hand (Chrome's interstitial isn't in the accessibility tree on these phones).",
+  "inputs": {
+    "diffuse": true
+  },
+  "steps": [
+    {
+      "do": "connect",
+      "with": {
+        "wssUrl": "${device_ws}",
+        "label": "device"
+      }
+    },
+    {
+      "await": "connected",
+      "timeout": 60
+    },
+    {
+      "query": "welcome",
+      "expect": {
+        "mac": "present"
+      }
+    },
+    {
+      "do": "openCapture",
+      "with": {
+        "camera": "real",
+        "diffuse": "${diffuse}"
+      }
+    },
+    {
+      "description": "A: first 10 ids",
+      "do": "awaitDecode",
+      "with": {
+        "minIds": 10,
+        "timeoutMs": 120000,
+        "sampleEveryMs": 5000
+      },
+      "timeout": 150
+    },
+    {
+      "description": "B: 90 s decode curve",
+      "do": "awaitDecode",
+      "with": {
+        "minIds": 250,
+        "timeoutMs": 90000,
+        "sampleEveryMs": 5000
+      },
+      "timeout": 120
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "name": "mapping_real_fixed",
+  "description": "capmac2 A/B, fixed window: real-camera diffuse decode on the COIL for 180 s from capture open with 5 s progress samples (ends on its timeout; the probe lines are the data).",
+  "inputs": {
+    "diffuse": true
+  },
+  "steps": [
+    {
+      "do": "connect",
+      "with": {
+        "wssUrl": "${device_ws}",
+        "label": "device"
+      }
+    },
+    {
+      "await": "connected",
+      "timeout": 60
+    },
+    {
+      "query": "welcome",
+      "expect": {
+        "mac": "present"
+      }
+    },
+    {
+      "do": "openCapture",
+      "with": {
+        "camera": "real",
+        "diffuse": "${diffuse}"
+      }
+    },
+    {
+      "description": "180 s decode curve",
+      "do": "awaitDecode",
+      "with": {
+        "minIds": 250,
+        "timeoutMs": 180000,
+        "sampleEveryMs": 5000
+      },
+      "timeout": 210
+    }
+  ]
+}
