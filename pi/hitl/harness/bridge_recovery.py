@@ -150,6 +150,7 @@ REQUIRED_UNITS = (
     "splanc-bridge.service",
 )
 REBOOT_SETTLE_S = 20.0
+REBOOT_S = 240.0  # a Pi 3 is back on SSH in about 45 s; a cold PoE boot took 55 s
 
 
 class BridgeDown(SystemExit):
@@ -175,18 +176,16 @@ def precheck_plan(state: str) -> list[str]:
     return {"healthy": [], "unreachable": ["ladder"], "unhealthy": ["reboot", "ladder"]}[state]
 
 
-def recovered_by(plan: list[str], steps: list[dict]) -> str | None:
-    """The rung that brought SSH back: the first ladder step that ended with SSH; else the
-    reboot, when the ladder found SSH up at once after it; 'transient' when it was back
-    before the ladder waited at all; None when nothing was needed."""
+def recovered_by(after: str, steps: list[dict]) -> str:
+    """The rung that made the bridge healthy: 'reboot' when the reboot did; after the
+    ladder, its first step that ended with SSH up, or 'transient' when SSH was back
+    before the ladder waited at all."""
+    if after == "reboot":
+        return "reboot"
     for s in steps:
         if s.get("ssh"):
             return s["step"]
-    if "reboot" in plan:
-        return "reboot"
-    if plan:
-        return "transient"  # down at the check, back before the ladder's first wait
-    return None
+    return "transient"
 
 
 def _units_cmd() -> str:
@@ -253,16 +252,23 @@ def ensure_healthy(
         rec.update({"final": state, "recovered_by": None})
         return rec
     steps: list[dict] = []
+    final, fwhy, rung = state, why, None
     for action in plan:
+        # Each action, then check again: the first that leaves the bridge healthy is the
+        # rung that recovered it, and nothing after it runs.
         if action == "reboot":
             bridge_ssh(res, addr, "systemctl reboot", key, timeout=30)
             time.sleep(REBOOT_SETTLE_S)
+            wait_ssh(res, addr, REBOOT_S)
         else:
             out = recover(res, addr, rollback_s, netboot_s, env_file)
             steps = out["steps"]
             rec["ladder"] = out
-    final, fwhy = check(res, addr, key)
-    rung = recovered_by(plan, steps) if final == "healthy" else None
+        final, fwhy = check(res, addr, key)
+        _log(f"precheck {unit}: after {action}: {final} {fwhy}")
+        if final == "healthy":
+            rung = recovered_by(action, steps)
+            break
     rec.update({"final": final, "final_reasons": fwhy, "recovered_by": rung})
     if final != "healthy":
         _log(json.dumps(rec, default=str))

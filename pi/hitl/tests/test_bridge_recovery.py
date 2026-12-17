@@ -36,14 +36,13 @@ def test_parse_units() -> None:
 
 
 def test_recovered_by() -> None:
-    assert br.recovered_by([], []) is None
     up = lambda s: {"step": s, "ssh": True}  # noqa: E731
     down = lambda s: {"step": s, "ssh": False}  # noqa: E731
-    assert br.recovered_by(["ladder"], [up("rollback")]) == "rollback"
-    assert br.recovered_by(["ladder"], [down("rollback"), up("netboot")]) == "netboot"
-    assert br.recovered_by(["ladder"], [down("rollback"), down("netboot"), up("poe")]) == "poe"
-    assert br.recovered_by(["reboot", "ladder"], []) == "reboot"
-    assert br.recovered_by(["ladder"], []) == "transient"
+    assert br.recovered_by("reboot", []) == "reboot"
+    assert br.recovered_by("ladder", [up("rollback")]) == "rollback"
+    assert br.recovered_by("ladder", [down("rollback"), up("netboot")]) == "netboot"
+    assert br.recovered_by("ladder", [down("rollback"), down("netboot"), up("poe")]) == "poe"
+    assert br.recovered_by("ladder", []) == "transient"
 
 
 class FakeRes:
@@ -81,6 +80,7 @@ def fake(monkeypatch):
         monkeypatch.setattr(br, "probe", probe)
         monkeypatch.setattr(br, "bridge_ssh", bridge_ssh)
         monkeypatch.setattr(br, "recover", recover)
+        monkeypatch.setattr(br, "wait_ssh", lambda *a, **k: None)
         monkeypatch.setattr(br, "REBOOT_SETTLE_S", 0.0)
         return res
 
@@ -106,10 +106,19 @@ def test_unreachable_bridge_runs_the_ladder_and_logs_the_rung(fake) -> None:
 
 def test_unhealthy_bridge_is_rebooted_then_laddered(fake) -> None:
     sick = {**ALL_UP, "splanc-mesh.service": "failed"}
+    # Healthy after the reboot: the ladder never runs, and the reboot gets the credit.
     res = fake([(True, sick), (True, ALL_UP)])
     rec = br.ensure_healthy(res, "a", "k")
-    assert res.cmds.index("systemctl reboot") < res.cmds.index("LADDER")
+    assert "systemctl reboot" in res.cmds and "LADDER" not in res.cmds
     assert (rec["initial"], rec["recovered_by"]) == ("unhealthy", "reboot")
+
+
+def test_unhealthy_after_the_reboot_goes_on_to_the_ladder(fake) -> None:
+    sick = {**ALL_UP, "splanc-mesh.service": "failed"}
+    res = fake([(True, sick), (True, sick), (True, ALL_UP)], [{"step": "netboot", "ssh": True}])
+    rec = br.ensure_healthy(res, "a", "k")
+    assert res.cmds.index("systemctl reboot") < res.cmds.index("LADDER")
+    assert rec["recovered_by"] == "netboot"
 
 
 def test_still_down_after_the_ladder_is_rig_down(fake) -> None:
