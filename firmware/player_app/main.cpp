@@ -54,6 +54,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <atomic>  // the dual-core frame's chunk counter (P4)
 #include <strings.h>  // strncasecmp (the console "kiosk" command)
 #include <unistd.h>  // fsync — flush a persisted file to flash before rename
 #include <dirent.h>  // the LED-groups module directory (/lfs/gm)
@@ -3921,6 +3922,130 @@ static __attribute__((noinline)) void identify_blink_frame() {
 static void fx_cache_lock_begin();
 static void fx_cache_lock_end(uint32_t frame_c);
 #endif
+
+#if CONFIG_IDF_TARGET_ESP32P4
+// A shaded LED's colour to the output: LM_PDM: the 16-bit frame (g_hp) through the 16-bit
+// gamma LUT, dithered to leds[] once the frame is shaded; else leds[], colour-corrected.
+static inline void p4_put_led(uint32_t i, const uint8_t *rgb) {
+#if defined(LM_PDM)
+  uint16_t *h = &g_hp[i * 3];
+  h[0] = g_lut16[0][rgb[0]];
+  h[1] = g_lut16[1][rgb[1]];
+  h[2] = g_lut16[2][rgb[2]];
+#else
+  leds[i] = cc_apply(rgb);
+#endif
+}
+// An LED the stored map has no entry for goes black.
+static inline void p4_dark_led(uint32_t i) {
+#if defined(LM_PDM)
+  g_hp[i * 3] = g_hp[i * 3 + 1] = g_hp[i * 3 + 2] = 0;
+#else
+  leds[i] = Rgb::Black;
+#endif
+}
+
+// -- dual-core frames (docs/design/p4-dual-core.md) ---------------------------------
+// The render task (core 0) and this worker (core 1) split a frame's shade: each takes
+// 16-LED chunks of [0, n) from s_smp_next and shades them as the single-core batch
+// loop does, through lm_fx_smp_batch with its core number. The worker only ever runs
+// between the render task's kick and its join, inside the render task's player_mutex
+// section, so it never races the message handler or the rest of the frame.
+static TaskHandle_t s_smp_worker = nullptr;
+static SemaphoreHandle_t s_smp_done = nullptr;
+static std::atomic<uint32_t> s_smp_next{0};
+static uint32_t s_smp_n = 0;
+static bool s_smp_unmapped = false;  // no map stored: the straight-line default layout
+#ifdef LM_FXDG
+// The digest is over the frame in LED order, so a split frame's colours are kept until
+// both cores are done: {shaded, r, g, b} per LED (shaded: 0 no map entry, 1 yes, 2 cancelled).
+static uint8_t s_smp_dg[kMaxLeds][4];
+#endif
+static uint32_t s_smp_bad[2] = {0, 0};
+static constexpr uint32_t kSmpChunk = 16;
+// The render task's batch path bound (~4.0 KB, tools/stack_bound) plus margin.
+static constexpr uint32_t kSmpTaskStack = 6144;
+
+// One core's share of the frame: chunks until none are left. Returns the LEDs the
+// bounded-exec guard cancelled (they keep their previous colour).
+static uint32_t smp_share(uint32_t core) {
+  uint32_t bad = 0;
+  const uint32_t n = s_smp_n;
+  for (;;) {
+    const uint32_t c0 = s_smp_next.fetch_add(kSmpChunk, std::memory_order_relaxed);
+    if (c0 >= n) break;
+    const uint32_t c1 = c0 + kSmpChunk < n ? c0 + kSmpChunk : n;
+    uint32_t i0 = c0;
+    while (i0 < c1) {
+      float bxyz[16 * 3];
+      uint8_t brgb[16 * 3];
+      uint32_t id;
+      // unmapped_gather_batch's `n` places the straight line over the whole frame, so
+      // the chunk's end is the batch cap.
+      const uint32_t m = unmapped_gather_batch(
+          i0, n, c1 - i0, s_smp_unmapped,
+          [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
+      if (m == 0) {
+#ifdef LM_FXDG
+        s_smp_dg[i0][0] = 0;
+#endif
+        p4_dark_led(i0++);  // no map entry
+        continue;
+      }
+      const uint32_t ok = lm_fx_smp_batch(core, i0, m, bxyz, brgb);
+      for (uint32_t j = 0; j < m; j++) {
+#ifdef LM_FXDG
+        s_smp_dg[i0 + j][0] = (ok & (1u << j)) ? 1 : 2;
+        memcpy(&s_smp_dg[i0 + j][1], &brgb[3 * j], 3);
+#endif
+        if (ok & (1u << j)) {
+          p4_put_led(i0 + j, &brgb[3 * j]);
+        } else {
+          bad++;
+        }
+      }
+      i0 += m;
+    }
+  }
+  return bad;
+}
+
+static void smp_worker_task(void *) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    s_smp_bad[1] = smp_share(1);
+    xSemaphoreGive(s_smp_done);
+  }
+}
+
+// Shade LEDs [0, n) on both cores (lm_fx_smp_begin said yes). Returns the cancelled count.
+static uint32_t smp_shade_frame(uint32_t n, bool unmapped) {
+  s_smp_n = n;
+  s_smp_unmapped = unmapped;
+  s_smp_next.store(0, std::memory_order_relaxed);
+  xTaskNotifyGive(s_smp_worker);  // a full barrier: the worker sees the frame's state
+  const uint32_t bad0 = smp_share(0);
+  xSemaphoreTake(s_smp_done, portMAX_DELAY);
+#ifdef LM_FXDG
+  for (uint32_t i = 0; i < n; i++) {
+    if (s_smp_dg[i][0] == 1) fxdg_hash(&s_smp_dg[i][1], 3);
+    else if (s_smp_dg[i][0] == 2) fxdg_hash((const uint8_t *)"\xee", 1);
+  }
+#endif
+  return bad0 + s_smp_bad[1];
+}
+
+static void smp_start() {
+  static StackType_t stack[kSmpTaskStack / sizeof(StackType_t)];
+  static StaticTask_t tcb;
+  static StaticSemaphore_t done_buf;
+  s_smp_done = xSemaphoreCreateBinaryStatic(&done_buf);
+  // Core 1, the render task's priority (the render task itself is on core 0).
+  s_smp_worker = xTaskCreateStaticPinnedToCore(smp_worker_task, "fxsmp", kSmpTaskStack, nullptr,
+                                               kRenderTaskPrio, stack, &tcb, 1);
+}
+#endif
+
 static uint32_t render_once() {
   static uint32_t last_shown_frame = 0xffffffff;
   static bool was_active = false;
@@ -4325,6 +4450,13 @@ static uint32_t render_once() {
       bool pdm_direct = false;  // leds[] already final this frame (the P4's PPA crossfade)
 #endif
 #if CONFIG_IDF_TARGET_ESP32P4
+      // Both HP cores when the effect allows it (docs/design/p4-dual-core.md):
+      // the worker on core 1 and this task take 16-LED chunks of [0, n) and shade
+      // them exactly as the single-core loop below does. An EXPERIMENTAL PPA
+      // crossfade frame (below) stays on this core.
+      if (s_smp_worker != nullptr && lm_fx_xfade_ppa_alpha() < 0 && lm_fx_smp_begin() != 0) {
+        shade_bad += smp_shade_frame(n, unmapped);
+      } else {
       // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
       // lm_fx_shade): batches of consecutive placed LEDs; with a map stored, an LED it
       // has no entry for ends the batch and goes black, exactly as the per-LED loop below.
@@ -4345,14 +4477,10 @@ static uint32_t render_once() {
             i0, n, 16, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
         if (m == 0) {
           if (ppa_xf) xf.flags[i0] = P4Xfade::kUnmapped;
-#if defined(LM_PDM)
-          if (!ppa_xf) {
-            g_hp[i0 * 3] = g_hp[i0 * 3 + 1] = g_hp[i0 * 3 + 2] = 0;  // no map entry
-            i0++;
-            continue;
-          }
-#endif
-          leds[i0++] = Rgb::Black;  // no map entry
+          // No map entry. The PPA crossfade writes leds[] itself, not the 16-bit frame.
+          if (ppa_xf) leds[i0] = Rgb::Black;
+          else p4_dark_led(i0);
+          i0++;
           continue;
         }
         if (ppa_xf) {
@@ -4368,14 +4496,7 @@ static uint32_t render_once() {
           else fxdg_hash((const uint8_t *)"\xee", 1);
 #endif
           if (ok & (1u << j)) {
-#if defined(LM_PDM)
-            uint16_t *h = &g_hp[(i0 + j) * 3];
-            h[0] = g_lut16[0][brgb[3 * j]];
-            h[1] = g_lut16[1][brgb[3 * j + 1]];
-            h[2] = g_lut16[2][brgb[3 * j + 2]];
-#else
-            leds[i0 + j] = cc_apply(&brgb[3 * j]);
-#endif
+            p4_put_led(i0 + j, &brgb[3 * j]);
           } else {
             shade_bad++;  // cancelled: keep the LED's previous colour
           }
@@ -4399,6 +4520,7 @@ static uint32_t render_once() {
                      (unsigned)g_fxdg_ppa_max);
       }
 #endif
+      }
       (void)rgb;
       (void)xyz;
 #else
@@ -4459,6 +4581,16 @@ static uint32_t render_once() {
         uint32_t oc = lm_fx_last_update_outcome();
         Log().printf("[fx] t=%.2f frame=%u update=%s shade_cancelled=%u/%u\n",
                      fx_time_s, this_seq, kOc[oc <= 3 ? oc : 0], shade_bad, n);
+#if CONFIG_IDF_TARGET_ESP32P4
+        // Every 10 s: how many frames used both cores (docs/design/p4-dual-core.md).
+        static uint32_t smp_log_n = 0;
+        if (++smp_log_n % 10 == 0) {
+          char sl[160];
+          size_t k = lm_fx_smp(-1, sl, sizeof sl - 1);
+          sl[k] = 0;
+          Log().printf("[smp] %s\n", sl);
+        }
+#endif
         ft_due = true;  // the cadence line goes out after the timed span (below)
       }
     } else {
@@ -7246,8 +7378,16 @@ void setup() {
 #if CONFIG_IDF_TARGET_ESP32P4
   task_wdt_setup();
 #endif
+#if CONFIG_IDF_TARGET_ESP32P4
+  // Render on core 0 and the dual-core worker on core 1 (fx_smp.rs): unpinned, the
+  // two could land on the same core and take turns instead.
+  smp_start();
+  xTaskCreateStaticPinnedToCore(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
+                                render_stack, &render_tcb, 0);
+#else
   xTaskCreateStatic(render_task, "render", kRenderTaskStack, nullptr, kRenderTaskPrio,
                     render_stack, &render_tcb);
+#endif
 #endif
 #if !defined(LM_NETSTACK)
   // Native OSC input: a low-priority UDP listener that drives live uniforms

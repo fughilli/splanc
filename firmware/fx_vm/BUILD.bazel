@@ -21,6 +21,7 @@ rust_library(
         "src/lanes.rs",
         "src/lib.rs",
         "src/link.rs",
+        "src/smp.rs",
     ],
     crate_name = "ledmapper_fx_vm",
     edition = "2021",
@@ -53,6 +54,7 @@ rust_library(
         "src/lanes.rs",
         "src/lib.rs",
         "src/link.rs",
+        "src/smp.rs",
     ],
     crate_features = ["profile"],
     crate_name = "ledmapper_fx_vm",
@@ -111,6 +113,26 @@ rust_test(
     rustc_flags = FX_VM_FLAGS,
     deps = [
         ":fx_vm",
+        "//fx_compiler",
+    ],
+)
+
+# Dual-core shading (src/smp.rs, docs/design/p4-dual-core.md): the purity scan and
+# a two-thread render of the corpus, bit-identical with one thread.
+rust_test(
+    name = "fx_vm_smp_test",
+    srcs = ["tests/smp.rs"],
+    args = ["--nocapture"],
+    data = [
+        "//firmware/fx_perf_bench:effect_sources",
+        "//pi/hitl/harness:fx_benchmarks",
+        "//pi/hitl/harness:fx_benchmarks_groups",
+    ],
+    edition = "2021",
+    rustc_flags = FX_VM_FLAGS,
+    deps = [
+        ":fx_vm",
+        "//firmware/fx_jit",
         "//fx_compiler",
     ],
 )

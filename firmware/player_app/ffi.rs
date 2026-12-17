@@ -70,6 +70,11 @@ pub use wifi_ffi::*;
 // The FX debugger (docs/design/fx-debugger.md): pause / step / snapshot.
 mod fxdbg;
 pub use fxdbg::*;
+// The P4 shades a frame on both HP cores (docs/design/p4-dual-core.md).
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+mod fx_smp;
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+pub use fx_smp::{lm_fx_smp, lm_fx_smp_batch, lm_fx_smp_begin};
 // Lamp power (docs/design/lamp-power.md): on/off, ON/OFF transitions, the
 // toggle trigger, power_state pushes.
 mod power_ffi;
@@ -6456,6 +6461,8 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
     (*p).shade_led.clear();
     #[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
     fx_lanes::reset(d);
+    #[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+    fx_smp::reset(d);
     (*addr_of_mut!(FX_SHADE_FRAME)).clear();
     (*p).prog = None;
     (*p).bytes[..src.len()].copy_from_slice(src);
