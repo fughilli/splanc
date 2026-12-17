@@ -199,6 +199,12 @@ def run(args: argparse.Namespace) -> int:
             )
         )
         br.sh("systemctl stop splanc-bridge.service", timeout=60)
+        # A fresh pimesh, as at boot (wlan0 not on the rig AP yet). It also drops the replay
+        # windows an earlier run left: the C6s are flashed with their storage erased, so a
+        # C6 the bridge met before restarts its frame counter and would read as a replay
+        # ("too_old") until it caught up. A field lamp never rewinds its counter.
+        br.sh("systemctl restart splanc-mesh.service", timeout=60)
+        time.sleep(5.0)
         # A run that died mid-way leaves the bridge in its mesh, locked by the provisioner
         # token (it holds the admin key once synced): the token is kept on the bridge.
         st0 = br.mesh()
@@ -279,6 +285,7 @@ def run(args: argparse.Namespace) -> int:
                     "nmcli con delete hitl-ap >/dev/null 2>&1; "
                     f"nmcli con add type wifi ifname wlan0 con-name hitl-ap ssid {q(ssid)} "
                     f"wifi-sec.key-mgmt wpa-psk wifi-sec.psk {q(psk)} connection.autoconnect no "
+                    "802-11-wireless.powersave 2 "
                     "ipv4.never-default yes ipv6.method disabled >/dev/null && "
                     "nmcli --wait 60 con up hitl-ap >/dev/null",
                     timeout=90,
@@ -289,6 +296,14 @@ def run(args: argparse.Namespace) -> int:
                 p["ip"] = br.sh(
                     "ip -4 -o addr show dev wlan0 | awk '{print $4}'", timeout=30
                 ).stdout.strip()
+                if args.restart_mesh:
+                    # Diagnostic: pimesh started before wlan0 associated (as at every boot);
+                    # a restart registers its frames on the associated interface.
+                    br.sh("systemctl restart splanc-mesh.service", timeout=60)
+                    time.sleep(5.0)
+                    p["mesh_restarted"] = True
+                s0 = br.mesh()
+                p["mesh"] = {k: s0.get(k) for k in ("via", "channel", "heard_channel", "phase")}
 
             with phase("found") as p:
                 rep = br.mesh(f"provision {tool.mesh_id:08x} - 0")
@@ -354,7 +369,34 @@ def run(args: argparse.Namespace) -> int:
 
             async def control(p: dict) -> None:
                 gw: Gw = st["gw"]
-                hb = br.mesh().get("stats", {})
+                hid = f"{st['host_id'] or 0:04x}"
+
+                def c6_link() -> list[str]:
+                    # The gateway's view of the bridge's link: its neighbour row (rx, tx_ok,
+                    # tx_fail, retries; MESH NB) and the link and envelope totals (MESH
+                    # STATS).
+                    out: list[str] = []
+                    for cmd, end in (("MESH NB", "nbend"), ("MESH STATS", "statsend")):
+                        m = d.mark()
+                        d.send(cmd)
+                        try:
+                            d.wait_raw(rf"\[mesh\] {end}", 8.0, m)
+                        except TimeoutError:
+                            out.append(f"{cmd}: no {end}")
+                            continue
+                        out += [
+                            t.strip()
+                            for t in d.since(m)
+                            if f"[mesh] nb id={hid}" in t
+                            or "[mesh] link " in t
+                            or "[mesh] env " in t
+                        ]
+                    return out
+
+                p["c6_link_before"] = c6_link()
+                b0 = br.mesh()
+                p["bridge_link_before"] = {k: b0.get(k) for k in ("link", "env", "mac", "id_mac")}
+                hb = b0.get("stats", {})
                 sends = []
                 for i in range(args.rounds):
                     op = 400 + i
@@ -362,21 +404,29 @@ def run(args: argparse.Namespace) -> int:
                     _, rep = await gw.request(mesh_send(BRIGHT[i % 2], op, timeout_ms=3000))
                     res = await gw.result(op, 6.0)
                     ms = member_status(res[1] if res else None)
+                    # The bridge's own count of controls received, after each round: tells
+                    # a request lost on the way to the bridge from a reply lost on the way
+                    # back.
+                    seen = br.mesh().get("stats", {}).get("controls")
                     sends.append(
                         {
                             "op": op,
                             "error": send_error(rep),
                             "bridge": ms.get(st["host_id"]),
                             "result_ms": round((res[0] - t0) * 1000, 1) if res else None,
+                            "bridge_controls": seen,
                         }
                     )
                     await asyncio.sleep(max(0.0, args.round_gap - (time.monotonic() - t0)))
                 p["sends"] = sends
                 ok = sum(1 for s in sends if s["bridge"] == "MESH_MEMBER_OK")
                 p["rounds"] = {"sent": len(sends), "ok": ok}
-                ha = br.mesh().get("stats", {})
+                b1 = br.mesh()
+                p["bridge_link_after"] = {k: b1.get(k) for k in ("link", "env", "mac", "id_mac")}
+                ha = b1.get("stats", {})
                 p["applied"] = ha.get("controls", 0) - hb.get("controls", 0)
                 p["refused"] = ha.get("refused", 0) - hb.get("refused", 0)
+                p["c6_link_after"] = c6_link()
 
             async def flow() -> None:
                 with phase("admit") as p:
@@ -437,6 +487,11 @@ def main() -> int:
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "bridge_mesh_join"))
     ap.add_argument("--unit", default=None, help="the C6 unit (any free one by default)")
     ap.add_argument("--bridge-unit", default="pi-bridge-1")
+    ap.add_argument(
+        "--restart-mesh",
+        action="store_true",
+        help="restart splanc-mesh after the bridge joins the AP (diagnostic)",
+    )
     ap.add_argument(
         "--bundle",
         default=os.environ.get(
