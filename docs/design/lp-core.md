@@ -280,6 +280,62 @@ register file answering over real `i2c_master` transfers
   - Slow QWIIC drivers (1 to 2 transactions at 10 to 20 Hz) cost ~0.1 to 0.3%
     either way.
 
+### 4.5 One transaction per sample: `i2c_prefetch` (D-864)
+
+- **What.** `i2c_prefetch(addr, reg, n)` reads registers `reg..reg+n` (n ≤ 32,
+  the FIFO) in one transaction. The poll's `i2c_read*` of those registers are
+  answered from that window. The MPU-6050 driver prefetches 0x3B..0x48 (14
+  bytes), so a sample is **1 transaction instead of 6**.
+- **No VM opcode.** The compiler emits an `I2cWrite` of `[reg, n]` to the
+  pseudo device `0x80 + addr`; the driver host (`DrvBus`) does the read and
+  keeps the window for the rest of the poll.
+- **Why not an opcode.** A burst opcode (`I2cReadBurst`, one transaction into a
+  state array) was built first. Every variant of its arm in `fx_vm::run`
+  slowed render with **no driver loaded**, because `run` (34 KB) is pinned
+  first in flash and its internal layout decides the frame's cache refills
+  (`ld/esp32c6_iram_to_flash.txt`). Native-phase frame on c6-107950, same
+  effect:
+
+  | fx_vm | Native frame mean | fps |
+  |---|---|---|
+  | unchanged (this PR's other changes) | 3.30 M | 35 |
+  | burst arm + helper | 3.61 M (+9%) | 30 |
+  | arm only, helper unused | 3.56 M (+8%) | 35 |
+  | arm, helper decoding its own operands | 3.75 M (+14%) | 30 |
+  | arm, helper outside the pinned glob | 3.74 M (+13%) | 30 |
+
+  With the prefetch, `run` keeps its address and size byte for byte.
+- **Measured (real bus, same unit c6-70dba8, same firmware, 5 windows each;
+  only the driver source differs):**
+
+  | Driver | Transactions / poll | Render frame mean / min | fps (5 windows) |
+  |---|---|---|---|
+  | 6 × `i2c_read16s` | 6 | +8.9% / +8.0% | 30 ×5 |
+  | `i2c_prefetch` + 6 × `i2c_read16s` | 1 | **+6.0% / +4.9%** | 35 ×4, 30 ×1 |
+  | same, an earlier run on that unit | 1 | +8.1% / +5.4% | 35 ×4, 30 ×1 |
+
+  Native-phase frames 3.28 to 3.32 M (35 fps) in all three: render without a
+  driver is unchanged. 100 Hz, ≤ 1.8 ms lateness, 0 bus errors.
+- **The ≤ 2% target is not met.** The prefetch removes 5 transactions (~50 k
+  cycles of `i2c_master` CPU and 5 of 6 wakes per poll) but only 2 to 3 points
+  of frame cost.
+- **Where a poll's cycles go now** (`[drv-prof]`, real bus, per poll): the
+  14-byte transfer is ~88 k cycles of wall time, during which the task sleeps.
+  The task's own CPU is ~32 k: the VM ~20 k, staging ~6 k, the bus layer ~5 k.
+  Polled again at once (warm cache), the VM takes 8 k and staging 1.4 k: most
+  of the remaining cost is flash-cache refills after render evicted the driver
+  path, not instructions. Render then refills its own lines after each poll.
+- **What would get to ≤ 2%** (not built; decision for the owner):
+  - Poll half as often with the same samples: read the MPU-6050 FIFO at 50 Hz
+    (2 samples per 26-byte prefetch) and feed both to the fusion. That halves
+    the per-poll refills, the dominant cost. It needs a multi-sample export
+    for `feed_imu`.
+  - Keep the driver path's host code in IRAM (~5 KB of `lm_drv_poll`, the bus
+    layer and the task loop). IRAM comes out of the heap, and the interpreter
+    itself (34 KB) would still run from flash.
+  - Or accept it: the native IMU driver stays the default for the MPU-6050 at
+    no frame cost, and slow QWIIC drivers cost ~0.1 to 0.3%.
+
 ## 5. FX on the LP core
 
 - **A real effect can't run there.** Effects run through the VM (66.6 KB, mostly
