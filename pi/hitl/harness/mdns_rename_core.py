@@ -157,20 +157,23 @@ def serial_goodbyes(serial: str | None) -> int | None:
     return len(GOODBYE_RE.findall(serial))
 
 
-def verdict(renames: list[dict], skip: str | None = None, goodbyes: int | None = None) -> dict:
-    """SKIP for infra (no lease, no unicast answers at all); FAIL lists every problem.
+def verdict(renames: list[dict], ungraded: str | None = None, goodbyes: int | None = None) -> dict:
+    """PASS or FAIL. A run that couldn't grade the DUT (provisioning failed, no unicast
+    answer at all, no rename attempted) is a FAIL too (owner decision D-648: a DUT,
+    firmware or rig problem fails CI), named in `ungraded`; FAIL lists every problem.
 
     When the group isn't visible from the rig container, the firmware's own serial line
     for each goodbye (`goodbyes`, from serial_goodbyes) stands in: fewer than one per
     rename is a FAIL. No serial log at all leaves that half unchecked."""
-    if skip:
-        return {"verdict": "SKIP", "skip": skip, "problems": []}
-    problems = [f"{r['old']} -> {r['new']}: {p}" for r in renames for p in r["problems"]]
+    if ungraded:
+        return {"verdict": "FAIL", "ungraded": ungraded, "problems": [f"ungraded: {ungraded}"]}
     if not renames:
-        return {"verdict": "SKIP", "skip": "no rename was attempted", "problems": []}
+        why = "no rename was attempted"
+        return {"verdict": "FAIL", "ungraded": why, "problems": [f"ungraded: {why}"]}
+    problems = [f"{r['old']} -> {r['new']}: {p}" for r in renames for p in r["problems"]]
     if goodbyes is not None and not any(r["multicast_observable"] for r in renames):
         if goodbyes < len(renames):
             problems.append(
                 f"the DUT logged {goodbyes} mDNS goodbye(s) for {len(renames)} rename(s)"
             )
-    return {"verdict": "FAIL" if problems else "PASS", "skip": None, "problems": problems}
+    return {"verdict": "FAIL" if problems else "PASS", "ungraded": None, "problems": problems}

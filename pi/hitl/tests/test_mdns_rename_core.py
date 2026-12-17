@@ -106,9 +106,11 @@ def test_baseline_must_show_old_name():
     assert any("before the rename" in p for p in g["problems"])
 
 
-def test_skip_and_empty():
-    assert core.verdict([], "provisioning failed")["verdict"] == "SKIP"
-    assert core.verdict([])["verdict"] == "SKIP"
+def test_ungraded_and_empty_fail():
+    # D-648: a run that couldn't grade the DUT fails, never skips.
+    v = core.verdict([], "provisioning failed")
+    assert v["verdict"] == "FAIL" and v["ungraded"] == "provisioning failed"
+    assert core.verdict([])["verdict"] == "FAIL"
 
 
 def test_serial_goodbyes_stand_in_when_multicast_is_invisible():

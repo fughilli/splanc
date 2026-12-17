@@ -13,8 +13,9 @@ One DUT, one reservation:
      announcement on the group, and unicast answers naming only the new name, each within
      mdns_rename_core.DEADLINE_S of the session closing.
 
-Prints `RESULT ... verdict=PASS|FAIL|SKIP` (exit 1 only on FAIL). The DUT serial log is
-captured by the Reservation and printed on failure.
+Prints `RESULT ... verdict=PASS|FAIL` (exit 1 on FAIL; a run that cannot grade the DUT
+is a FAIL too, D-648). The DUT serial log is captured by the Reservation and printed on
+failure.
 
     bazel run //pi/hitl/harness:mdns_rename -- --server http://hitl-rig-3:8087
 """
@@ -191,18 +192,18 @@ def run(args) -> int:
     names = [f"mdnsA-{tag}", f"mdnsB-{tag}"]
     renames: list[tuple[str, str, float, float]] = []
     lst: dict = {}
-    skip = None
+    ungraded = None
     try:
         creds = (args.wifi_ssid, args.wifi_pass) if args.wifi_ssid else res.wifi()
         if not creds:
             raise SystemExit("rig serves no AP (pass --wifi-ssid/--wifi-pass)")
-        res.scp_to([args.bundle], "/tmp/")
+        (bundle,) = res.scp_to([args.bundle])
         _log(f"[1/4] flash {os.path.basename(args.bundle)} --erase-fs + wired PROV")
-        _flash(res, f"/tmp/{os.path.basename(args.bundle)}")
+        _flash(res, bundle)
         try:
             redirect = wire_provision_dut(res, creds[0], creds[1], args.lease_timeout)
         except HarnessError as e:
-            skip = f"provisioning failed (infra): {e}"
+            ungraded = f"provisioning failed: {e}"
             redirect = None
         if redirect:
             ip = urlparse(redirect).hostname
@@ -250,8 +251,8 @@ def run(args) -> int:
         + f" ({len(events)} packets: {sum(e['src'] == 'mcast' for e in events)} multicast)"
         + (f" error={lst['err']}" if lst.get("err") else "")
     )
-    if not skip and renames and not any(e["src"] == "ucast" for e in events):
-        skip = "no unicast mDNS answer at all (DUT unreachable from the rig: infra)"
+    if not ungraded and renames and not any(e["src"] == "ucast" for e in events):
+        ungraded = "no unicast mDNS answer at all (DUT unreachable from the rig)"
     graded = []
     for i, (old, new, sent, closed) in enumerate(renames):
         until = renames[i + 1][2] if i + 1 < len(renames) else float("inf")
@@ -259,7 +260,7 @@ def run(args) -> int:
         graded.append(core.grade_rename(window, old, new, sent, closed))
     serial = "\n".join(res.serial_logs.values())
     goodbyes = core.serial_goodbyes(serial)
-    v = core.verdict(graded, skip, goodbyes)
+    v = core.verdict(graded, ungraded, goodbyes)
     _log(
         "MDNS_RENAME_JSON "
         + json.dumps(
@@ -290,11 +291,11 @@ def run(args) -> int:
         )
     _log(
         f"RESULT unit={res._unit} verdict={v['verdict']}"
-        + (f" skip={v['skip']!r}" if v["skip"] else "")
+        + (f" ungraded={v['ungraded']!r}" if v["ungraded"] else "")
     )
     for p in v["problems"]:
         _log(f"  PROBLEM: {p}")
-    return 1 if v["verdict"] == "FAIL" else 0
+    return 0 if v["verdict"] == "PASS" else 1
 
 
 def main() -> None:
