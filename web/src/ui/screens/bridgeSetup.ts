@@ -12,6 +12,7 @@
  */
 
 import { Button, PasswordReveal, icon, type IconName } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import { installCreditsFlowStyles } from "./creditsFlow.css";
@@ -361,7 +362,7 @@ export function BridgeSetupScreen(router: Router): Screen {
       go.disabled = s.pairBusy || !pairingCodeComplete(code);
     });
     codeIn.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !go.disabled) go.click();
+      if (e.key === "Enter" && !isImeComposing(e) && !go.disabled) go.click();
     });
     const codeField = h("label", "cf-field");
     codeField.append(h("span", "", "Pairing code (on the bridge's screen)"), codeIn);

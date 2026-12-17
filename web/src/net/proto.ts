@@ -122,6 +122,13 @@ const CLIENT_ARMS: Record<string, string> = {
   set_schedule: "setSchedule",
   delete_schedule: "deleteSchedule",
   get_schedule: "getSchedule",
+  // Loop mode (docs/design/loop-mode.md; the "loop" feature) and the kiosk guest pass
+  // ("kiosk_pass", docs/design/kiosk-mode.md).
+  set_loop: "setLoop",
+  delete_loop: "deleteLoop",
+  get_loops: "getLoops",
+  loop_control: "loopControl",
+  kiosk_visitor_hello: "kioskVisitorHello",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -166,6 +173,7 @@ const SERVER_ARMS: Record<string, string> = {
   power_state: "powerState",
   clock_state: "clockState",
   schedule_state: "scheduleState",
+  loop_state: "loopState",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),

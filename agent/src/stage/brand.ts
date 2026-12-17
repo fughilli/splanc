@@ -1,7 +1,7 @@
 /**
  * The splanc.io brand assets the stage page uses, inlined so the page needs no
  * network: the canonical splash mark (style kit: yellow badge, black glyph; the
- * same mark as splanc.io/favicon.svg and web/src/ui/app/iconMark.ts, unmodified)
+ * same mark as splanc.io/favicon.svg and web/public/icons/splanc.svg, unmodified)
  * and the kit's fonts, served at /brand/<name>.
  *
  * Bangers: Copyright 2010 The Bangers Project Authors

@@ -12,6 +12,7 @@
  */
 
 import { Button, PasswordReveal, Sheet, confirmDialog, toast } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import { savedNetworks, type SavedNetwork } from "../../store/savedNetworks";
 import type { Router, Screen } from "../app/router";
 import { installConnectStyles } from "./connectPicker.css";
@@ -102,21 +103,23 @@ function ago(ms: number): string {
 export function openNetworkEditor(n: SavedNetwork | null): void {
   installConnectStyles();
   const sheet = Sheet(n ? "Edit network" : "Add a network");
-  sheet.body.className = "wifi-sheet";
+  sheet.body.className = "wifi-sheet saved-network-form";
 
   const ssidInput = document.createElement("input");
   ssidInput.className = "sheet-input";
-  ssidInput.placeholder = "Wi-Fi network (SSID)";
+  ssidInput.id = "saved-network-ssid";
   ssidInput.setAttribute("aria-label", "Wi-Fi network (SSID)");
   ssidInput.setAttribute("autocomplete", "off");
   ssidInput.setAttribute("autocapitalize", "off");
   ssidInput.setAttribute("autocorrect", "off");
   ssidInput.setAttribute("spellcheck", "false");
+  ssidInput.enterKeyHint = "next";
   ssidInput.value = n?.ssid ?? "";
   const passInput = document.createElement("input");
   passInput.className = "sheet-input";
-  passInput.placeholder = "Wi-Fi password";
+  passInput.id = "saved-network-password";
   passInput.setAttribute("aria-label", "Wi-Fi password");
+  passInput.enterKeyHint = "done";
   passInput.value = n?.password ?? "";
   const pass = PasswordReveal(passInput, { autocomplete: "new-password", className: "sheet-pw" });
 
@@ -137,7 +140,8 @@ export function openNetworkEditor(n: SavedNetwork | null): void {
       if (!creds.ssid) {
         status.textContent = "Enter the network name.";
         status.classList.add("wifi-status--error");
-        ssidInput.focus();
+        ssidInput.setAttribute("aria-invalid", "true");
+        ssidInput.focus({ preventScroll: true });
         return;
       }
       if (n) savedNetworks.edit(n.ssid, creds);
@@ -146,7 +150,30 @@ export function openNetworkEditor(n: SavedNetwork | null): void {
       toast(n ? "Network saved" : `Saved ${creds.ssid}`);
     },
   });
-  sheet.body.append(ssidInput, pass.el, status, save);
+  ssidInput.addEventListener("input", () => {
+    if (!ssidInput.hasAttribute("aria-invalid")) return;
+    ssidInput.removeAttribute("aria-invalid");
+    status.textContent = "";
+  });
+  ssidInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || isImeComposing(event)) return;
+    event.preventDefault();
+    passInput.focus({ preventScroll: true });
+  });
+  passInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || isImeComposing(event)) return;
+    event.preventDefault();
+    save.click();
+  });
+
+  const ssidLabel = document.createElement("label");
+  ssidLabel.htmlFor = ssidInput.id;
+  ssidLabel.textContent = "Wi-Fi network (SSID)";
+  const passwordLabel = document.createElement("label");
+  passwordLabel.htmlFor = passInput.id;
+  passwordLabel.textContent = "Wi-Fi password";
+  sheet.body.append(ssidLabel, ssidInput, passwordLabel, pass.el, status, save);
+  sheet.setPrimaryAction(save);
 
   if (n) {
     const isDefault = savedNetworks.list()[0]?.ssid === n.ssid;
@@ -185,5 +212,4 @@ export function openNetworkEditor(n: SavedNetwork | null): void {
     del.classList.add("wifi-secondary");
     sheet.body.append(del);
   }
-  (n ? passInput : ssidInput).focus();
 }
