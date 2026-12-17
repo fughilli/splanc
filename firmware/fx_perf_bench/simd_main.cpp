@@ -355,8 +355,12 @@ int fxsb_ppa_scale(uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh, uint32_t 
 namespace {
 void bench_task(void *) {
   vTaskDelay(pdMS_TO_TICKS(1500));
+#ifdef FXSB_PPA_PROBE
+  // The PPA blend probes (docs/design/p4-pie-simd.md §5). Opt-in: afterwards the
+  // internal DMA heap can't give the bench's own ppa_* lines their buffers.
   ppa_probe2();
   ppa_probe();
+#endif
   fxsb_run();
   for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }

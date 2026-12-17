@@ -176,7 +176,8 @@ The PPA blend is 7× cheaper than the CPU crossfade, but it is not bit-exact wit
 
 **Why it is off.** `blend_rgb8` computes `a + (b - a) * t` in f32 and rounds, so its
 result is always the nearest integer to the exact blend. The PPA does not: the
-`ppa_probe` and `ppa_probe2` blocks in `fx_perf_bench/simd_main.cpp` swept every
+`ppa_probe` and `ppa_probe2` blocks in `fx_perf_bench/simd_main.cpp` (built with
+`--copt=-DFXSB_PPA_PROBE`) swept every
 (fg, bg) byte pair and found:
 
 - **There is no rounding control.** The blender has no rounding, dither or precision
