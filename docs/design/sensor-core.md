@@ -697,9 +697,17 @@ The intrinsics all take and return `int`:
 | `i2c_read8(addr, reg)` | the byte |
 | `i2c_read16(addr, reg)` | big-endian u16 |
 | `i2c_read16s(addr, reg)` | sign-extended i16 (new: MEMS sensor words). |
+| `i2c_prefetch(addr, reg, n)` | 1/0. ONE transaction reads registers `reg..reg+n` (n ≤ 32); this poll's `i2c_read*` of those registers are answered from it (D-864). |
 
 - A failed read returns −1. The host also counts the failure and drops that
   poll's exports, because −1 is a valid i16.
+- `i2c_prefetch` needs no VM opcode: the compiler emits an `I2cWrite` of
+  `[reg, n]` to the pseudo device `0x80 + addr` (no 7-bit address reaches it;
+  `0x80` itself is the GPIO device). The driver host reads the window in one
+  transaction and keeps it for the rest of that poll; a write to the device
+  drops it. Keeping the VM untouched matters: `fx_vm::run` sits first in flash
+  for the render path's cache layout, and a new opcode arm shifted render
+  frames by +8 to +14% on the HITL plasma (D-864 notes in `lp-core.md` §4.4).
 - The compiler enforces the boundaries: a program is a driver or an effect,
   never both; a driver has no `update()` and no uniforms; `export` requires
   `poll()`.
@@ -784,8 +792,9 @@ The intrinsics all take and return `int`:
 
 - On the first poll it checks WHO_AM_I and programs the part exactly like the
   native driver: PLL, 100 Hz, DLPF 42, ±1000 °/s, ±8 g.
-- After that, each poll reads the six data registers with `i2c_read16s` and
-  exports `imu_raw_accel` / `imu_raw_gyro` (counts).
+- After that, each poll prefetches 0x3B..0x48 (accel, temperature, gyro: 14
+  bytes) in one transaction, reads the six words from it with `i2c_read16s`
+  and exports `imu_raw_accel` / `imu_raw_gyro` (counts).
 - With `submit_driver{feed_imu}`, the host hands those counts to the **same
   native** `Hub::ingest`: scaling, calibration, rest learning, Mahony, gestures,
   the snapshot and the `imu_*` pool.
@@ -795,8 +804,8 @@ The intrinsics all take and return `int`:
 | | Native driver | VM driver |
 |---|---|---|
 | Correctness | reference | **Same fused attitude** on the same 400-sample register stream: quat and calibrated accel/gyro agree to < 1e-4 (`driver_ab_test`; dt differs only by float rounding: 1/ODR vs the 10 ms poll clock) |
-| Sample timing | IMU clock (FIFO), dt exact; tolerates 0.4–0.8 s of starvation | Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (`jitter_us_max`). A FIFO-reading VM driver is possible but needs a burst-read intrinsic (`i2c_read16s` reads 2 bytes) |
-| Bus operations per sample | ~1 (2 samples per 20 ms drain: count + 24 B burst) | **6** (one 2-byte read per register) |
+| Sample timing | IMU clock (FIFO), dt exact; tolerates 0.4–0.8 s of starvation | Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (`jitter_us_max`). A FIFO-reading VM driver is possible with `i2c_prefetch` (up to 32 bytes) |
+| Bus operations per sample | ~1 (2 samples per 20 ms drain: count + 24 B burst) | **1** (a 14-byte `i2c_prefetch`; 6 before D-864) |
 | Driver CPU per sample | Rust driver: a few hundred cycles plus bus waits | **47 VM ops** per poll; with the 6 transactions' driver/RTOS overhead, **32 k cycles** per poll on HITL (bus waits excluded), 2.0% of the core at 100 Hz. The bus waits (≈0.7–1 ms at 400 kHz) hold only the driver and bus locks |
 | Fusion CPU | identical (`Hub::ingest`, ~25–35 k cycles) | identical |
 | RAM | 720 B static (PR #315) + ~3.3 KB heap (task) | +~400 B static; while loaded +7,008 B heap slot and the driver task (3,328 B stack + TCB); no sensor task |

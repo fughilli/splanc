@@ -852,6 +852,20 @@ void sensor_log_status() {
                    (unsigned)((blk - blk_last) / sim::xfers), (unsigned)sim::drv_n,
                    (unsigned)(sim::drv_cpu_sum / dn), 100.0 * (double)sim::drv_cpu_sum / el_cyc);
     }
+    {
+      // Where a driver poll's cycles go (per poll; bus = the LmI2cOps calls,
+      // their wire wait included, so bus - wait = the lock + FFI + sim).
+      uint32_t pr[5] = {0, 0, 0, 0, 0};
+      if (g_drv_mtx && xSemaphoreTake(g_drv_mtx, pdMS_TO_TICKS(20)) == pdTRUE) {
+        lm_drv_prof_take(pr);
+        xSemaphoreGive(g_drv_mtx);
+      }
+      if (pr[4]) {
+        Log().printf("[drv-prof] polls=%u per poll: total=%u run=%u bus=%u stage=%u cyc\n", (unsigned)pr[4],
+                     (unsigned)(pr[0] / pr[4]), (unsigned)(pr[1] / pr[4]), (unsigned)(pr[2] / pr[4]),
+                     (unsigned)(pr[3] / pr[4]));
+      }
+    }
     t_last = t;
     blk_last = blk;
     sim::poll_n = 0;
