@@ -43,6 +43,7 @@ _CATALOG_NAMES = (
     "catalog-sdr.json",
     "catalog-phone.json",
     "catalog-mac.json",
+    "catalog-mac-2.json",
     "catalog-meshbench.json",
 )
 
@@ -96,6 +97,7 @@ _CO_DEPLOYED = (
     ("amd-rig", ("catalog-sdr.json", "catalog-phone.json")),
     ("hitl-rig", ("catalog.json",)),
     ("mac", ("catalog-mac.json",)),
+    ("hitl-rig-mac-2", ("catalog-mac-2.json",)),
     ("mesh-rig", ("catalog-meshbench.json",)),
 )
 
