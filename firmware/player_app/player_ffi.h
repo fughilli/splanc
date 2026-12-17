@@ -490,6 +490,9 @@ int32_t lm_fx_xfade_ppa_alpha(void);
 uint32_t lm_fx_shade_batch_decks(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb_a, uint8_t *rgb_b);
 // The CPU crossfade of one LED (the PPA path's fallback).
 void lm_fx_xfade_cpu(const uint8_t *a, const uint8_t *b, uint8_t *out);
+// TEST IMAGES ONLY (LM_FXDG): a synthetic n-LED map; deck B + crossfade setup.
+uint32_t lm_fxdg_map(uint32_t n);
+bool lm_fxdg_deck_b(const uint8_t *fxb, size_t len, float pos, bool ppa);
 #endif
 // Copy deck A's uniform manifest into out (cap bytes). Returns the
 // length written, -1 when no effect is loaded, -2 when it doesn't fit cap.

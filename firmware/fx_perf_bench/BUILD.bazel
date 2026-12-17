@@ -39,6 +39,9 @@ rust_binary(
 
 STUDY = glob(["effects/*.fx"])
 
+# The optimized rewrites, for the P4 player's LM_FXDG test image (//firmware/player_app).
+exports_files(glob(["optimized/*.fx"]))
+
 # The committed effect sources (study, agent, optimized) as data, for the fx_vm
 # lane executor's differential test.
 filegroup(
