@@ -619,7 +619,9 @@ account. Splanc never sees it.</p>
 <p>This PR does not import the credits provider. It assumes only these four
 things, matching <code class="docutils literal notranslate"><span class="pre">providers/credits.ts</span></code> on agent/ai-billing:</p>
 <ul class="simple">
-<li><p>The flag is <code class="docutils literal notranslate"><span class="pre">localStorage[&quot;splanc.flags.aiCredits&quot;]</span> <span class="pre">===</span> <span class="pre">&quot;1&quot;</span></code>.</p></li>
+<li><p>The tier is on when <code class="docutils literal notranslate"><span class="pre">aiCreditsEnabled()</span></code> (<code class="docutils literal notranslate"><span class="pre">creditsAvailability.ts</span></code>) says
+so: the relay sells credits in production on this platform, or the
+<code class="docutils literal notranslate"><span class="pre">localStorage[&quot;splanc.flags.aiCredits&quot;]</span></code> override is <code class="docutils literal notranslate"><span class="pre">&quot;1&quot;</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;0&quot;</span></code> = off).</p></li>
 <li><p>Selecting the tier means <code class="docutils literal notranslate"><span class="pre">updateAiConfig({kind:</span> <span class="pre">&quot;credits&quot;})</span></code>.</p></li>
 <li><p>Before the billing PR merges, <code class="docutils literal notranslate"><span class="pre">normalizeConfig</span></code> drops the unknown kind. The
 card checks this with the pure function <code class="docutils literal notranslate"><span class="pre">paidTierSupported()</span></code> and stays
