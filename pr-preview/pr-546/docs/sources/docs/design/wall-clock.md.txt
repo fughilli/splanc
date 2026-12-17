@@ -28,6 +28,7 @@ settings: fields 1-15 network time, 16 on the RTC chip.
 | Soft-reset carry-over | the `CarryRecord` in RTC no-init RAM, rewritten at 20 Hz, restored after SW / panic / watchdog resets | the carried error + 1 s |
 | Hardware RTC (PR-5) | a DS3231 / PCF8563 / RV-3028 on the sensor I2C bus, read at boot and hourly | ±0.5 s + the chip's spec × time since this lamp last wrote it |
 | A player module (PR-5) | `lm_clock_offer` (player_module.h): GNSS, a radio clock, ... | as the module says |
+| Mesh (PR-8) | the gateway's `CLOCK` record on mesh time, mapped through this lamp's mesh-time fit and offered every 10 s (`schedule.md` "On a mesh"); the lamp also adopts the record's zone | the gateway's error + mesh-time error, +40 ppm of the record's age |
 
 `set_wall_clock` carries `unix_ms` that was true at `at_device_ms` (the
 `TimeSyncPong` device-ms domain), exactly like `set_time_base`, so the push is as
@@ -42,7 +43,7 @@ good as the sync. A later, worse push does not move the clock (`NOT_BETTER`).
 - **Power loss (D-568).** Without a hardware RTC the clock is invalid after a cold
   boot until a source returns. A soft reset keeps it.
 - **esp_timer step-backs.** The C6's esp_timer has been seen stepping back by whole
-  multiples of 2^24 systimer ticks. The clock reads esp_timer through its own
+  multiples of 2^18 systimer ticks, a hardware fault (`c6-systimer-step.md`). The clock reads esp_timer through its own
   `StepGuard` on every read and on every loop pass, so the wall clock stays
   continuous (reported as `mono_jumps`).
 - **Off the render path.** Every clock entry point runs on the loop task (the

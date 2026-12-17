@@ -567,6 +567,83 @@ gateway with BlueZ; nothing here depends on it.</p>
 the learned peer address for unicast, MTU 1400. Needs UDP 47811 open in the NixOS firewall
 (closed today) and LAN multicast (use <code class="docutils literal notranslate"><span class="pre">udp::Fanout::Peers</span></code> across routed networks).</p>
 </section>
+<section id="a-host-with-no-radio-a-member-through-a-gateway-fixture-s-ip-leg">
+<h3>2.6 A host with no radio: a member through a gateway fixture’s IP leg<a class="headerlink" href="#a-host-with-no-radio-a-member-through-a-gateway-fixture-s-ip-leg" title="Link to this heading">¶</a></h3>
+<p>A Mac (the host player, <code class="docutils literal notranslate"><span class="pre">docs/host-player.md</span></code> “Mesh”) cannot send or receive 802.11 action
+frames. It joins through one meshed fixture on its LAN (a C6 netstack lamp, or a P4 + C6
+lamp: its C6 runs the same firmware), and is then an ordinary member: admitted by the admin,
+its own device key and node id, relayed control and shared scenes from any gateway, the
+show epoch.</p>
+<p><strong>Mechanism: §2.5’s datagram, carried by the fixture (an IP leg).</strong> The gateway fixture’s
+backhaul is <code class="docutils literal notranslate"><span class="pre">WithIp</span> <span class="pre">{</span> <span class="pre">air:</span> <span class="pre">WifiP2p,</span> <span class="pre">ip:</span> <span class="pre">IpLeg</span> <span class="pre">}</span></code> (<code class="docutils literal notranslate"><span class="pre">firmware/mesh/src/ip_leg.rs</span></code>). UDP 47811 on
+the fixture carries the exact 802.11 Public Action frame the air carries (the M10 datagram,
+<code class="docutils literal notranslate"><span class="pre">pi/mesh_radio/src/udp.rs</span></code>). The host runs the full <code class="docutils literal notranslate"><span class="pre">MeshStack</span></code> (the Pi bridge’s member,
+<code class="docutils literal notranslate"><span class="pre">bridge::IpMember</span></code>) over <code class="docutils literal notranslate"><span class="pre">UdpRadio</span></code> in gateway mode: every frame goes to the gateway, and
+it hears only the gateway. On the fixture:</p>
+<ul class="simple">
+<li><p>RX: a datagram of this mesh’s id becomes an RX frame of the air’s queue
+(<code class="docutils literal notranslate"><span class="pre">WifiP2p::inject</span></code>, <code class="docutils literal notranslate"><span class="pre">IP_RSSI</span></code>), so the stack sees one more neighbour. It never takes the
+last 2 RX slots (the air keeps them), so it needs no RX RAM of its own.</p></li>
+<li><p>TX: a frame for that neighbour goes over IP only. Anything else that is not radio-only
+(ranging, an air neighbour’s unicast) goes on the air <em>and</em> is copied to a 4-slot IP ring
+(about 1.1 KB, in the mesh block). The transport sends the ring after the tick, on its own
+stack (the 14 KB tick stack has no room for a CCMP send) and under <code class="docutils literal notranslate"><span class="pre">BelowRender</span></code>.</p></li>
+<li><p>The envelope is sealed per hop, so the host’s frames reach the rest of the mesh the way
+any member’s do. Nothing else changes: the gateway forwards, fans out and answers the
+host like a radio neighbour.</p></li>
+</ul>
+<p><strong>Discovery.</strong> An unprovisioned host knows no mesh id, and the leg takes only its mesh’s
+frames. So it sends a hello (<code class="docutils literal notranslate"><span class="pre">KIND_IP_HELLO</span></code>, the same 30-byte link header) to the gateway
+(<code class="docutils literal notranslate"><span class="pre">--mesh-gateway</span> <span class="pre">HOST</span></code>) or to the LAN broadcast (<code class="docutils literal notranslate"><span class="pre">auto</span></code>). The fixture answers with its mesh
+id and channel, at most every 200 ms, to the sender only (an answer is no larger than the
+hello: no amplification). For 5 s after a hello the sender also hears discovery frames
+(adverts, beacons, plain membership) and nothing else. The host provisions with the id and
+no site secret, so it asks to join by approval. It is a pending join in the app like a new
+lamp, and the admin admits it (its device key is in the join). The admin key comes with the
+admit.</p>
+<p><strong>Why not a TLS/wss relay session.</strong> The other way in is a wss connection to a fixture (the
+app’s way), with the fixture relaying for the host. That costs a TLS session (about 30 KB of
+heap on a C6 that has about 33 KB free in the mesh image) and one of its 2 TLS slots,
+which the app needs. It would also need a second member protocol on top of <code class="docutils literal notranslate"><span class="pre">mesh_admin</span></code>.
+The IP leg costs about 1.2 KB in the mesh block, carries what the air carries, and reuses
+the whole member (membership, envelope, sessions, scenes, time) unchanged.</p>
+<p><strong>Security: the leg admits no more than the air.</strong> Anyone on the LAN can send UDP to 47811,
+as anyone in radio range can send action frames:</p>
+<ul class="simple">
+<li><p>Only frames with this mesh’s id get in. The envelope (AES-CCM, per-sender counters,
+replay windows) decides the rest, as for air frames. Plain frames are membership traffic
+only: a join request is a pending entry that only the admin can admit.</p></li>
+<li><p>At most 2 IP peers (<code class="docutils literal notranslate"><span class="pre">PEERS</span></code>). Each is bound to one (address, link MAC, node id), and a
+second peer cannot speak for a node id that a live peer holds. A new address with the same
+MAC and id is a DHCP renewal (it keeps the slot). Per-peer token bucket: 200 frames/s,
+burst 32.</p></li>
+<li><p>Frames go out only as unicast datagrams to peers heard in the last 10 s (5 s for a
+hello-only peer, discovery only). Nothing is broadcast on the LAN, so the app’s wss
+session never shares airtime with a group flood.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">IP</span> <span class="pre">off</span></code> (console) or <code class="docutils literal notranslate"><span class="pre">ns_mesh_set(13,</span> <span class="pre">0)</span></code> turns the leg off.</p></li>
+</ul>
+<p><strong>Time.</strong> The host never stamps its TX (no <code class="docutils literal notranslate"><span class="pre">take_tx_stamp</span></code>), so it can never pull mesh
+time. It follows the gateway’s beacons with IP latency (a few ms; HITL below). The show epoch
+is mapped onto the player’s clock every 50 ms (<code class="docutils literal notranslate"><span class="pre">Fixture::time_base</span></code>), so effects run on the
+fixtures’ effect clock to within that.</p>
+<p><strong>Tests.</strong> <code class="docutils literal notranslate"><span class="pre">pi/mesh_radio/src/host_gateway_tests.rs</span></code> covers the whole path. Two C6-like
+fixtures (the firmware’s <code class="docutils literal notranslate"><span class="pre">WithIp</span></code> over <code class="docutils literal notranslate"><span class="pre">WifiP2p</span></code> on a simulated air) and the host member
+over real localhost UDP. The host finds the mesh, is listed pending and is admitted. It
+then gets control through either fixture (from <code class="docutils literal notranslate"><span class="pre">b</span></code> it goes over the air to <code class="docutils literal notranslate"><span class="pre">a</span></code>, then over
+IP), a 1.5 KB shared effect at its show-clock time, and the show epoch. A stranger’s frames
+get nothing in. <code class="docutils literal notranslate"><span class="pre">//pi/player_rs:host_mesh_firmware_test</span></code> runs the same path with the
+host’s fixture being <code class="docutils literal notranslate"><span class="pre">--engine</span> <span class="pre">firmware</span></code>’s effects layer: the effect lights at its frame and
+not before, and relayed brightness changes the output. On hardware,
+<code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_host_member</span></code> runs one C6 gateway on a rig, with a static aarch64
+<code class="docutils literal notranslate"><span class="pre">player_host</span> <span class="pre">--engine</span> <span class="pre">firmware</span> <span class="pre">--mesh-gateway</span> <span class="pre">&lt;DUT&gt;</span></code> in the reservation container as the
+Mac. The engine’s state is checked over the player’s own wss. <code class="docutils literal notranslate"><span class="pre">--host</span> <span class="pre">pimesh</span></code> runs
+<code class="docutils literal notranslate"><span class="pre">pimesh</span> <span class="pre">serve</span> <span class="pre">--gateway</span></code> instead (the same member, with a logging fixture).</p>
+<p>Either engine is the member’s fixture through the wss socket’s own seam
+(<code class="docutils literal notranslate"><span class="pre">server::FrameHandler</span></code>). Control goes through <code class="docutils literal notranslate"><span class="pre">handle</span></code>, and the show epoch goes in as a
+<code class="docutils literal notranslate"><span class="pre">set_time_base</span></code> frame. A shared effect is queued on <code class="docutils literal notranslate"><span class="pre">server::SCHEDULE</span></code>, and the render loop
+drains it at the frame boundary: <code class="docutils literal notranslate"><span class="pre">apply_due</span></code> for the session core, <code class="docutils literal notranslate"><span class="pre">apply_due_on</span></code> for the
+firmware engine.</p>
+</section>
 </section>
 <section id="category-4-public-action-checked-in-source">
 <h2>3. Category 4 (Public Action), checked in source<a class="headerlink" href="#category-4-public-action-checked-in-source" title="Link to this heading">¶</a></h2>
@@ -995,6 +1072,7 @@ for non-P2P action frames (not tested on hardware).</p></li>
 <li><a class="reference internal" href="#a-usb-attached-esp32-c6-as-the-radio-coprocessor-secondary">2.3 A USB-attached ESP32-C6 as the radio coprocessor: secondary</a></li>
 <li><a class="reference internal" href="#ble">2.4 BLE</a></li>
 <li><a class="reference internal" href="#the-ip-backhaul-m10">2.5 The IP backhaul (M10)</a></li>
+<li><a class="reference internal" href="#a-host-with-no-radio-a-member-through-a-gateway-fixture-s-ip-leg">2.6 A host with no radio: a member through a gateway fixture’s IP leg</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#category-4-public-action-checked-in-source">3. Category 4 (Public Action), checked in source</a></li>

@@ -155,7 +155,8 @@ attach, grades nothing in the first 2 s of a capture, and issues each phase's co
 The gate (`wifi_cadence`, `--gate`) fails on any wire frame interval in a scan / join
 phase that deviates from the steady median by more than max(3 ms, 2 % of the period,
 1.5 × the steady phase's p99.9 deviation), on a damaged frame, or (without an analyzer) on a render /
-wire-out interval beyond the steady maximum by 4 ms. Infra problems are SKIP.
+wire-out interval beyond the steady maximum by 4 ms. A run with no timing at all FAILS too
+(D-648: never a SKIP).
 
 ## 2. Rejoin policy
 

@@ -1770,11 +1770,12 @@ their own time by design (mesh.md §6.2), so the <code class="docutils literal n
 </div>
 <p><strong>Verdict:</strong></p>
 <ul class="simple">
-<li><p><strong>SKIP</strong> (infra, never FAIL) when there is no controller, when there is neither camera nor
-analyser, or when no window is trusted (no flips at all: mesh down or LEDs dark).</p></li>
+<li><p><strong>FAIL</strong> when there is no controller, when there is neither camera nor analyser, or when no
+window is trusted (no flips at all: mesh down or LEDs dark). A broken bench is an outage to fix,
+never a SKIP (owner rule, 2026-12-04; <code class="docutils literal notranslate"><span class="pre">pi/hitl/ci/README.md</span></code>).</p></li>
 <li><p><strong>FAIL</strong> when a gated p99 exceeds its limit, a recovery doesn’t converge, a controller step is
 late, or a DUT resets.</p></li>
-<li><p><strong>PASS</strong> otherwise.</p></li>
+<li><p><strong>PASS</strong> otherwise. There is no SKIP.</p></li>
 </ul>
 <p>A <code class="docutils literal notranslate"><span class="pre">RESULT</span> <span class="pre">gate=mesh_bench</span> <span class="pre">…</span> <span class="pre">verdict=…</span></code> line closes the log.</p>
 </section>
@@ -1783,7 +1784,7 @@ late, or a DUT resets.</p></li>
 <p><code class="docutils literal notranslate"><span class="pre">hitl_mesh_bench.py</span></code> runs these steps in order:</p>
 <ol class="arabic simple">
 <li><p>Reserve <code class="docutils literal notranslate"><span class="pre">mesh-bench</span></code> (atomic, pin-only).</p></li>
-<li><p>Probe the instruments: SKIP if they are missing.</p></li>
+<li><p>Probe the instruments: FAIL if they are missing.</p></li>
 <li><p>Read the device table from the controller and compile the scenario.</p></li>
 <li><p>Optional <code class="docutils literal notranslate"><span class="pre">--gate-cmd</span></code>: start the DUT workload and wait for <code class="docutils literal notranslate"><span class="pre">MESHBENCH</span> <span class="pre">READY</span></code>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">meshbench_rig.py</span> <span class="pre">run</span></code> in the container:</p>
