@@ -89,6 +89,7 @@ py_test(
         "test_no_reboot_no_park_core.py",
         "test_osc_deck_follow_core.py",
         "test_ota_core.py",
+        "test_poe_switch.py",
         "test_pool.py",
         "test_power_core.py",
         "test_provision.py",
