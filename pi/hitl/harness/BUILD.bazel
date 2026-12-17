@@ -150,6 +150,7 @@ py_library(
         "ble_lock_core.py",
         "ble_rename_core.py",
         "board_caps.py",
+        "bridge_mesh_join_core.py",
         "bridge_recovery.py",
         "clock_app_core.py",
         "clock_rtc_absent_core.py",
@@ -2647,6 +2648,51 @@ py_test(
     },
     imports = ["."],
     main = "hitl_mesh_join_admin.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# The Splanc bridge DUT (pi-bridge-1, seeded on rig-1) joins a C6's mesh over the radio and
+# is admitted (D-629; docs/design/hitl-bridge-unit.md §5.1): form, the bridge on the rig AP,
+# join by approval, admit, relayed control, radio neighbour, leave. Pure logic in
+# bridge_mesh_join_core.
+#   bazel run //pi/hitl/harness:bridge_mesh_join -- --server http://hitl-rig-1:8087
+py_test(
+    name = "bridge_mesh_join",
+    timeout = "eternal",
+    srcs = [
+        "hitl_bridge_mesh_join.py",
+        "hitl_led_capture.py",
+        "hitl_led_timing.py",
+        "hitl_mesh_apply_at_skew.py",
+        "hitl_mesh_gateway.py",
+        "hitl_mesh_join_admin.py",
+        "hitl_mesh_smoke.py",
+        "hitl_mesh_spike.py",
+    ],
+    data = [
+        "mesh_serial_bridge.py",
+        ":mesh_gateway_fxbs",
+        "//firmware/mesh:mesh_admin_tool",
+        "//firmware/player_app:esp32c6_netstack_meshdev_flashbundle",
+    ],
+    env = {
+        "HITL_CHUNK_BYTES": "1024",
+        "HITL_SKU": "esp32c6",
+        "MESH_ADMIN_TOOL_RUNFILE": "_main/firmware/mesh/mesh_admin_tool",
+        "MESH_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        "MESH_FXB_RUNFILE": "_main/pi/hitl/harness/meshTint.fxb",
+    },
+    imports = ["."],
+    main = "hitl_bridge_mesh_join.py",
     tags = [
         "hitl",
         "manual",
