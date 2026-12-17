@@ -617,12 +617,13 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     if (!el.isConnected && lastKey !== "") return unsub();
     if (c === client && !busy) void refresh().catch(() => undefined);
   });
-  try {
-    void refresh()
-      .then(() => setTimeout(tick, POLL_MS))
-      .catch(hide);
-  } catch {
-    hide();
-  }
+  // Poll whether or not the first read worked. It fails whenever another get_mesh is still in
+  // flight on this connection (the client refuses a second request for the same reply type,
+  // "request already pending for mesh"). That happens right after a reconnect, while the
+  // connection's own unlock (meshSession.unlockMeshOnConnect) is reading the mesh. Stopping
+  // there left the section hidden for as long as the sheet stayed open.
+  void refresh()
+    .catch(() => (lastKey === "" ? hide() : undefined))
+    .finally(() => setTimeout(tick, POLL_MS));
   return el;
 }
