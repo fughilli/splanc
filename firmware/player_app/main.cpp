@@ -4239,7 +4239,11 @@ static void poll_clock() {
   size_t ln = (bits & LM_CLOCK_TICK_STATUS)
                   ? lm_clock_status_line(reinterpret_cast<uint8_t *>(line), sizeof line)
                   : 0;
+  // Start values for a staged load (set_uniforms{effect_id}) applied or dropped on a frame.
+  char vline[120];
+  size_t vn = lm_fx_values_line(reinterpret_cast<uint8_t *>(vline), sizeof vline);
   xSemaphoreGive(player_mutex);
+  if (vn > 0) Log().printf("%s\n", vline);
   if (n > 0) prefs.putBytes("clk_tz", rec, n);  // only on a zone change (NVS wear levels it)
   if (nn > 0) prefs.putBytes("clk_ntp", nrec, nn);  // only on an owner change
   if (ln > 0) Log().printf("%s\n", line);

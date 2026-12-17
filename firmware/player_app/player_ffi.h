@@ -107,6 +107,9 @@ const uint8_t *lm_fx_stage_cancel(void);
 // lm_sched_apply bit 8: the staged frame is due; load it with lm_fx_staged_apply (bits back)
 // on a deep stack (mesh_glue's tick stack: a load does not fit the render task's).
 uint32_t lm_fx_staged_apply(void);
+// The last start-values outcome (set_uniforms{effect_id}) as one "[fx] start values ..." line
+// (NUL-terminated) into out, once; 0 when none. Loop task, under the player mutex.
+size_t lm_fx_values_line(uint8_t *out, size_t cap);
 // A direct upload held for its start ("fx_hold", D-680): submit_effect{hold} is copied by
 // the transport (lm_fx_is_hold) and held (lm_fx_hold: reply into out; *kept = 1 keep the
 // copy, *replaced = an earlier held copy to free); a set_effect naming it makes it due and

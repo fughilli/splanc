@@ -4406,8 +4406,13 @@ unsafe fn apply_set_uniforms(frame: &[u8]) {
         // For one effect only ("fx_values_for"): never onto another (a late member's
         // outgoing effect, before the incoming one loaded).
         let only = m.effect_id();
-        if !only.is_empty() && !deck(d).is_some_and(|p| (*p).id.get(..(*p).id_len) == Some(only.as_bytes())) {
-            return;
+        if !only.is_empty() {
+            let running = deck(d).and_then(|p| (*p).id.get(..(*p).id_len));
+            let ok = running == Some(only.as_bytes());
+            note_values_for(ok, d, only.as_bytes(), running.unwrap_or(&[]), m.values().count());
+            if !ok {
+                return;
+            }
         }
         if let Some(p) = deck(d) {
             (*p).morph.cancel();
@@ -4426,6 +4431,70 @@ unsafe fn apply_set_uniforms(frame: &[u8]) {
             }
         }
     }
+}
+
+/// The last start-values outcome (set_uniforms{effect_id}, "fx_values_for"), noted on the
+/// render task and logged by the loop task ([`lm_fx_values_line`]).
+struct ValuesNote {
+    /// 0 none waiting, 1 applied, 2 dropped (the deck runs another effect).
+    what: u8,
+    deck: u8,
+    n: u8,
+    /// A staged load was still pending when they were dropped (they came before it).
+    staged_pending: bool,
+    want: [u8; 24],
+    want_len: u8,
+    running: [u8; 24],
+    running_len: u8,
+}
+
+static mut VALUES_NOTE: ValuesNote =
+    ValuesNote { what: 0, deck: 0, n: 0, staged_pending: false, want: [0; 24], want_len: 0, running: [0; 24], running_len: 0 };
+
+unsafe fn note_values_for(ok: bool, deck: usize, want: &[u8], running: &[u8], n: usize) {
+    let v = &mut *addr_of_mut!(VALUES_NOTE);
+    v.what = if ok { 1 } else { 2 };
+    v.deck = deck as u8;
+    v.n = n.min(255) as u8;
+    v.staged_pending = (*addr_of!(STAGED)).is_some_and(|s| !s.direct);
+    let w = want.len().min(v.want.len());
+    v.want[..w].copy_from_slice(&want[..w]);
+    v.want_len = w as u8;
+    let r = running.len().min(v.running.len());
+    v.running[..r].copy_from_slice(&running[..r]);
+    v.running_len = r as u8;
+}
+
+/// The last start-values outcome as one `[fx]` line (NUL-terminated) into `out`, once;
+/// 0 when there is none. `[fx] start values for "cue1" applied deck=0 n=1`, or
+/// `[fx] start values for "cue1" dropped: deck 0 runs "storm7" (staged load pending)`.
+///
+/// # Safety
+/// `out` writable for `cap` bytes. Loop task, under the player mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_values_line(out: *mut u8, cap: usize) -> usize {
+    use core::fmt::Write;
+    let v = &mut *addr_of_mut!(VALUES_NOTE);
+    if v.what == 0 || out.is_null() || cap == 0 {
+        return 0;
+    }
+    let mut l = crate::clock_ffi::Line { buf: core::slice::from_raw_parts_mut(out, cap), n: 0 };
+    let want = core::str::from_utf8(&v.want[..v.want_len as usize]).unwrap_or("?");
+    let running = core::str::from_utf8(&v.running[..v.running_len as usize]).unwrap_or("?");
+    let _ = if v.what == 1 {
+        write!(l, "[fx] start values for \"{want}\" applied deck={} n={}", v.deck, v.n)
+    } else {
+        write!(
+            l,
+            "[fx] start values for \"{want}\" dropped: deck {} runs \"{running}\"{}",
+            v.deck,
+            if v.staged_pending { " (staged load pending)" } else { "" }
+        )
+    };
+    v.what = 0;
+    let n = l.n;
+    l.buf[n] = 0;
+    n
 }
 
 /// A protobuf writer over the reply buffer that can also just count (for the
@@ -5571,6 +5640,15 @@ pub unsafe extern "C" fn lm_time_base_put(epoch_ms: i64, set: bool, shift_ms: i6
     if shift_ms != 0 {
         (*addr_of_mut!(SCHED)).shift(shift_ms);
         xf_glide_shift(shift_ms);
+        // The staged effect load moves with them: its start values (set_uniforms{effect_id})
+        // wait in SCHED for the load's frame by due time, so a load left on the old base
+        // let a 1 ms slew pop them a frame boundary BEFORE the load, onto the outgoing
+        // effect, which drops them (mesh_effect's cue: one member kept its defaults).
+        if let Some(s) = (*addr_of_mut!(STAGED)).as_mut() {
+            if s.due != HELD {
+                s.due = s.due.saturating_add(shift_ms);
+            }
+        }
     }
 }
 
