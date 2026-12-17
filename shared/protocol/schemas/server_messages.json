@@ -74,6 +74,25 @@
           "type": "integer",
           "minimum": 0,
           "description": "The .fxb bytecode format version (the .fxb header's version byte) the device's effects VM accepts. 0 from older firmware (which accepts 1)."
+        },
+        "uptimeS": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds since the device last booted, at this reply. With lastReset, lets the app record the lamp's restarts (its Events). 0 from older firmware."
+        },
+        "lastReset": {
+          "type": "string",
+          "enum": [
+            "LAST_RESET_UNKNOWN",
+            "LAST_RESET_POWER_ON",
+            "LAST_RESET_SOFTWARE",
+            "LAST_RESET_CRASH",
+            "LAST_RESET_WATCHDOG",
+            "LAST_RESET_BROWNOUT",
+            "LAST_RESET_EXTERNAL",
+            "LAST_RESET_DEEP_SLEEP"
+          ],
+          "description": "Why the device last restarted (the chip's reset reason at boot). LAST_RESET_UNKNOWN from older firmware."
         }
       }
     },
