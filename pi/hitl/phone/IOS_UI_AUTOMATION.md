@@ -60,6 +60,10 @@ quits. The watcher:
 - leaves any other alert alone, saves a screenshot of it (fetched back to the
   container), and fails the run.
 
+The bench's `ios-build-server` must be new enough to have the `ui-runner` task. An
+older one answers `unknown task`, and the watcher then says to update its checkout
+and restart it (launchd `org.nixos.ios-build-server`).
+
 `HITL_IOS_UI_WATCH=auto` (the default) runs the watcher when the bench can start a
 runner, and logs a warning when it can't. `require` fails the run instead, and
 `off` turns the watcher off. Switch the default to `require` once every iOS bench

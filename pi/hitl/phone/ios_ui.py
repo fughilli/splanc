@@ -372,7 +372,17 @@ def runner_url_via_server(server: str, udid: str, timeout: float = 900.0) -> str
     q = urllib.parse.urlencode({"task": "ui-runner", "target": udid})
     req = urllib.request.Request(f"{server}/run?{q}", method="POST")
     out = []
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    try:
+        r = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace").strip()
+        if e.code == 400 and "unknown task" in body:
+            raise RuntimeError(
+                "this bench's ios-build-server predates the ui-runner task; update its "
+                "checkout and restart it (launchd org.nixos.ios-build-server)"
+            ) from e
+        raise RuntimeError(f"ios-build-server: HTTP {e.code}: {body[-300:]}") from e
+    with r:
         for raw in r:
             line = raw.decode("utf-8", "replace")
             out.append(line)
@@ -965,6 +975,8 @@ def main(argv=None) -> int:
         w = AlertWatcher(wda, args.shots).start()
         try:
             time.sleep(args.seconds)
+        except KeyboardInterrupt:
+            pass  # Ctrl-C / SIGINT ends the watch early; still report what it saw
         finally:
             w.stop()
         log(w.summary())

@@ -134,5 +134,43 @@ class UrlTest(unittest.TestCase):
         self.assertFalse(ios_ui.UDID_RE.match("iPhone 17; rm -rf /"))
 
 
+class RunnerViaServerTest(unittest.TestCase):
+    """runner_url_via_server against a stub ios-build-server."""
+
+    def _serve(self, code, body):
+        import http.server
+        import threading
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                data = body.encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def test_url_parsed(self):
+        url = self._serve(200, "[ui-runner] url=http://[fde6::1]:8100\n")
+        self.assertEqual(ios_ui.runner_url_via_server(url, "U"), "http://[fde6::1]:8100")
+
+    def test_old_server_without_task_says_update(self):
+        url = self._serve(400, "error: unknown task 'ui-runner' (see /tasks)\n")
+        with self.assertRaisesRegex(RuntimeError, "predates the ui-runner task"):
+            ios_ui.runner_url_via_server(url, "U")
+
+    def test_other_http_error_keeps_body(self):
+        url = self._serve(500, "boom")
+        with self.assertRaisesRegex(RuntimeError, "HTTP 500: boom"):
+            ios_ui.runner_url_via_server(url, "U")
+
+
 if __name__ == "__main__":
     unittest.main()
