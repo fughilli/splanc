@@ -46,6 +46,8 @@ Start with the durable design and reference docs before changing subsystems:
   `docs/user-guide/img/`); `bazel run //docs:build_user_guide` is the one-target rebuild
   (regenerate text + manifest, then recapture). Both are `bazel run` tools — never part
   of `bazel test //...`, so CI needs no browser; the PNGs are checked-in, not gated.
+- **[Snapshot](tools/snapshot/README.md)** — local Playwright screen gallery and
+  [UI audit](tools/snapshot/AUDIT.md), organized by flow, page, and state.
 - **`docs/design/`** — subsystem design notes:
   - [`effects-runtime.md`](./docs/design/effects-runtime.md) — the on-device VM and
     render loop.
@@ -72,6 +74,7 @@ Start with the durable design and reference docs before changing subsystems:
     multi-fixture agent hub: discovery, rooms, poses, shared time base, the
     splanc.io entry point.
   - [`app-ux-overhaul.md`](./docs/design/app-ux-overhaul.md) — the PWA UX design.
+  - [`iconography.md`](./docs/design/iconography.md) — app icon meanings, artwork, and the review gallery.
 - **`docs/`** — operational and exploratory notes:
   - [`decisions.md`](./docs/decisions.md) — build-system pins, protocol defaults,
     and other durable decisions with rationale.
