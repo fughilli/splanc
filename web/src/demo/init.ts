@@ -67,6 +67,9 @@
  *                stored map; `play-revert` fires an idle revert after 5 s;
  *                `play-nomap` has no stored map; `play-off` is not connected.
  *
+ *   showdecks  — (with `device`) show mode with both decks loaded on a simulated
+ *                player (demo/showDecksDemo.ts), for the deck previews.
+ *
  * These are genuine seams into the real stores/clients — no production path
  * calls them. Each scenario is independent so a shot can combine them
  * (`?demo=device,bluetooth`).
@@ -109,6 +112,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("effect")) setupEffectEditor();
   if (scenarios.has("flash")) setupFlashDemo();
   if (scenarios.has("imu")) setupImuDemo();
+  if (scenarios.has("showdecks")) void import("./showDecksDemo").then((m) => m.setupShowDecksDemo());
   if (scenarios.has("mesh") || scenarios.has("meshtopo") || scenarios.has("meshbridge")) setupMeshDemo(scenarios.has("meshtopo"), scenarios.has("meshbridge"));
   if (scenarios.has("discovered")) void setupDiscovered();
   if (scenarios.has("stale")) void setupStale();

@@ -1509,6 +1509,9 @@ body.is-locked {
 }
 .show-deck {
   flex: 1;
+  /* Shrink with a phone's half-width column instead of pushing the Cue button
+   * past the card's edge. */
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -1543,6 +1546,7 @@ body.is-locked {
 }
 .show-deck-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   margin-top: auto;
@@ -1634,6 +1638,112 @@ body.is-locked {
 .show-list[data-browse="1"] .show-row--focus {
   border-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+/* Deck previews (showDecks.ts). Phone: one deck per view, swiped sideways,
+ * the live deck first. Desktop: A | B side by side. */
+/* `hidden` must win over the panes' display rules (and the Button's flex). */
+.show-previews [hidden] {
+  display: none !important;
+}
+.show-previews {
+  display: grid;
+  grid-auto-flow: column;
+  /* The other deck peeks in from the side: a swipe away on a phone. */
+  grid-auto-columns: 88%;
+  align-items: start;
+  gap: var(--sp-3);
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  flex: none;
+}
+.show-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  scroll-snap-align: start;
+}
+.show-preview[data-role="live"] {
+  order: -1;
+}
+.show-preview-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.show-preview-deck {
+  flex: none;
+  font-weight: 700;
+  color: var(--accent);
+}
+.show-preview[data-deck="1"] .show-preview-deck {
+  color: var(--ok);
+}
+.show-preview-role {
+  flex: none;
+  font-size: var(--f-caption);
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.show-preview[data-role="live"] .show-preview-role {
+  color: var(--text);
+}
+.show-preview-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: end;
+}
+.show-preview-name--empty {
+  color: var(--text-dim);
+}
+.show-preview .show-preview-stage {
+  aspect-ratio: auto;
+  height: 132px;
+}
+.show-preview-empty {
+  display: grid;
+  place-items: center;
+  height: 132px;
+  border-radius: var(--r-ctrl);
+  background: #08080b;
+  color: #b6b8c3;
+  font-size: var(--f-caption);
+}
+.show-preview-note {
+  margin: 0;
+  font-size: var(--f-caption);
+  color: var(--text-dim);
+}
+.show-preview-panel {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border);
+}
+@media (min-width: 760px) {
+  .show-previews {
+    grid-auto-flow: row;
+    grid-template-columns: 1fr 1fr;
+    overflow: visible;
+  }
+  .show-preview[data-role="live"] {
+    order: 0;
+  }
+  .show-preview .show-preview-stage,
+  .show-preview-empty {
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
 }
 /* Effect preview (EffectThumbnailLoops): a dotted placeholder until it paints. */
 .show-thumb {
