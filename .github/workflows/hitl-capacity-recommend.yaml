@@ -114,6 +114,13 @@ jobs:
         with:
           name: observe
           path: observe
+      # Finished replays are keyed by (fleet, policy, day's jobs): an unchanged bank and
+      # fleet re-use yesterday's replays and the run takes minutes instead of ~45.
+      - uses: actions/cache@v4
+        with:
+          path: replay-cache
+          key: caprec-replays-${{ github.run_id }}
+          restore-keys: caprec-replays-
       - name: Replay candidates and refresh the release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -131,7 +138,8 @@ jobs:
           fi
           python3 "$R" publish --repo "${{ github.repository }}" "${BANK_ARGS[@]}" \
             --status-hosts "$HOSTS" --status-dir observe/status \
-            --procs "$(nproc)" --out-dir out --upload-release | tee out/summary.txt
+            --procs "$(nproc)" --cache replay-cache --out-dir out --upload-release | tee out/summary.txt
+          find replay-cache -name '*.json' -mtime +14 -delete
           {
             echo '### HITL capacity recommendations'
             sed 's/^/    /' out/summary.txt

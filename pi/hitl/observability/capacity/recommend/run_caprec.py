@@ -39,6 +39,8 @@ import caprec as cr  # noqa: E402
 CATALOG = os.path.join(HERE, "catalog.json")
 SNAPSHOT = os.path.join(HERE, "fleet_status_snapshot.json")
 RELEASE_TAG = "hitl-capacity-data"
+VALUE_SLACK = 0.15  # see pick_recommendations
+GROWTH_TOP = 1  # recommendations also replayed at higher demand (the costly part of a run)
 DEFAULT_HOSTS = ["hitl-rig-1", "hitl-rig-2", "hitl-rig-4", "hitl-rig-5"]
 
 
@@ -431,12 +433,13 @@ def evaluate(a) -> dict:
     log(
         f"replaying {len(configs)} fleets x {len(days)} days ({len(no_demand)} candidates have no measured demand)"
     )
-    res = cr.run_many(a.schedsim, banks_raw, policy, configs, a.procs)
+    res = cr.run_many(a.schedsim, banks_raw, policy, configs, a.procs, cache=a.cache)
     base = res["baseline"]
     base_sum = cr.summarize(b1, base, fleet)
     nboot = int(search.get("bootstrap", 400))
     rows = []
     by_id = {c["id"]: c for c in cands}
+    requested = {cap for tr in days.values() for j in tr["jobs"] for cap in j["caps"]}
     for c in cands:
         f = cr.apply_candidates(fleet, [c])
         if c["id"] in no_demand:
@@ -454,7 +457,7 @@ def evaluate(a) -> dict:
         else:
             cmp = cr.compare(b1, base, res[c["id"]], nboot)
             summ = cr.summarize(b1, res[c["id"]], f)
-        rows.append(candidate_row(c, cmp, summ, base_sum, c["id"] in no_demand))
+        rows.append(candidate_row(c, cmp, summ, base_sum, c["id"] in no_demand, requested))
 
     # greedy bundle on reduction per dollar, a few steps deep
     min_red = float(search.get("min_reduction_pct", 1.0))
@@ -478,7 +481,7 @@ def evaluate(a) -> dict:
             cfgs = [
                 (r["id"], "x1", cr.apply_candidates(fleet, chosen + [by_id[r["id"]]])) for r in pool
             ]
-            cand_res = cr.run_many(a.schedsim, banks_raw, policy, cfgs, a.procs)
+            cand_res = cr.run_many(a.schedsim, banks_raw, policy, cfgs, a.procs, cache=a.cache)
         best = None
         for r in pool:
             gain = cr.compare(b1, cur_res, cand_res[r["id"]], 0)["mean_pct"]
@@ -509,7 +512,7 @@ def evaluate(a) -> dict:
             f"bundle step {step + 1}: {c['id']} (+{best[2]:.1f}%, cumulative {cmp['mean_pct']:.1f}%)"
         )
 
-    # demand growth: baseline, the top singles and the bundle at x1.5 / x2
+    # demand growth: baseline, the top recommendation and the bundle at x1.5 / x2
     rank_by = search.get("rank_by", "value")
     recs = pick_recommendations(rows, rank_by, min_red, int(search.get("recommendations", 5)))
     growth_rows = []
@@ -519,11 +522,16 @@ def evaluate(a) -> dict:
             continue
         k = f"x{g:g}"
         gconf.append((f"baseline@{k}", k, fleet))
-        for r in recs[:3]:
+        for r in recs[:GROWTH_TOP]:
             gconf.append((f"{r['id']}@{k}", k, cr.apply_candidates(fleet, [by_id[r["id"]]])))
         if steps:
             gconf.append((f"bundle@{k}", k, cr.apply_candidates(fleet, chosen)))
-    gres = cr.run_many(a.schedsim, banks_raw, policy, gconf, a.procs) if gconf else {}
+    gbudget = float(search.get("growth_budget_s", 600))
+    gres = (
+        cr.run_many(a.schedsim, banks_raw, policy, gconf, a.procs, budget_s=gbudget, cache=a.cache)
+        if gconf
+        else {}
+    )
     for g in growths:
         k = f"x{g:g}"
         bk = banks[k]
@@ -531,20 +539,26 @@ def evaluate(a) -> dict:
             gb = base
             entries = (
                 [("baseline", base, fleet)]
-                + [(r["id"], res[r["id"]], None) for r in recs[:3]]
+                + [(r["id"], res[r["id"]], None) for r in recs[:GROWTH_TOP]]
                 + ([("bundle", steps[-1]["res"], None)] if steps else [])
             )
         else:
             gb = gres[f"baseline@{k}"]
             entries = (
                 [("baseline", gb, fleet)]
-                + [(r["id"], gres[f"{r['id']}@{k}"], None) for r in recs[:3]]
+                + [(r["id"], gres[f"{r['id']}@{k}"], None) for r in recs[:GROWTH_TOP]]
                 + ([("bundle", gres[f"bundle@{k}"], None)] if steps else [])
             )
+        # Compare on the days every fleet at this demand finished; a day whose replay hit
+        # the time budget is an overloaded queue that never drains (unstable).
+        ok_days = cr.stable_days(*[rr for _, rr, _ in entries])
         for name, rr, _ in entries:
+            unstable = sorted(d for d, x in rr.items() if x.get("timeout"))
+            rr = cr.only_days(rr, ok_days)
+            gb_ok = cr.only_days(gb, ok_days)
             s = cr.summarize(bk, rr, fleet)
             cmpg = (
-                cr.compare(bk, gb, rr, 0)
+                cr.compare(bk, gb_ok, rr, 0)
                 if name != "baseline"
                 else {"mean_pct": 0.0, "p90_pct": 0.0}
             )
@@ -558,6 +572,8 @@ def evaluate(a) -> dict:
                     "unserved": s["unserved"],
                     "mean_pct_vs_baseline": cmpg["mean_pct"],
                     "ci_wall_mean_min": s["ci"].get("mean_min"),
+                    "days_compared": len(ok_days),
+                    "unstable_days": ", ".join(unstable),
                 }
             )
 
@@ -717,9 +733,31 @@ def conflicts(
     return False
 
 
-def candidate_row(c: dict, cmp: dict, summ: dict, base_sum: dict, no_demand: bool) -> dict:
+FEATURE_WORDS = {
+    "rf-atten": "the attenuator",
+    "logic-analyzer-led-strip": "the analyzer",
+    "p4": "the P4",
+}
+
+
+def unused_features(c: dict, requested: set) -> list[str]:
+    """Features this candidate adds that no measured test asks for."""
+    caps = {cap for u in c["add_units"] for cap in u["caps"]} | {
+        cap for v in c["modify"].values() for cap in v
+    }
+    return [w for cap, w in FEATURE_WORDS.items() if cap in caps and cap not in requested]
+
+
+def candidate_row(
+    c: dict, cmp: dict, summ: dict, base_sum: dict, no_demand: bool, requested: set | None = None
+) -> dict:
     ci_b, ci_v = base_sum["ci"].get("mean_min"), summ["ci"].get("mean_min")
-    extra = ""
+    unused = unused_features(c, requested or set())
+    note = (
+        f" No measured test uses {' or '.join(unused)} yet: the gain comes from the extra boards."
+        if unused and not no_demand and cmp["mean_pct"] >= 1.0
+        else ""
+    )
     return {
         "id": c["id"],
         "kind": c["key"],
@@ -752,7 +790,7 @@ def candidate_row(c: dict, cmp: dict, summ: dict, base_sum: dict, no_demand: boo
         "tests": cr.tests_phrase(cmp["benefits"]) if cmp["benefits"] else "",
         "no_demand": no_demand,
         "recommendation": (
-            cr.sentence(c["describe"], c["cost_usd"], c["lead_days"], cmp, extra)
+            cr.sentence(c["describe"], c["cost_usd"], c["lead_days"], cmp) + note
             if not no_demand
             else f"Adding {c['describe']} would not change queue time: no measured test can use it "
             f"(est. cost {cr.money(c['cost_usd'])})."
@@ -767,16 +805,18 @@ def pick_recommendations(rows: list[dict], rank_by: str, min_red: float, k: int)
     the greedy bundle is the complementary buying order."""
     ok = [r for r in rows if r["mean_pct"] >= min_red and r["ci_lo"] > 0]
     key = (lambda r: -r["per_100usd"]) if rank_by == "value" else (lambda r: -r["mean_pct"])
-    out, seen = [], set()
-    for r in sorted(ok, key=key):
-        tag = r["kind"]
-        if tag in seen:
-            continue
-        seen.add(tag)
-        out.append(r)
-        if len(out) >= k:
-            break
-    return out
+    best: dict[str, dict] = {}
+    for kind in {r["kind"] for r in ok}:
+        rs = [r for r in ok if r["kind"] == kind]
+        if rank_by == "value":
+            # Within a kind, the biggest build whose value is within VALUE_SLACK of the best:
+            # two boards that make a rig fit 3-board mesh gangs beat one at nearly the same $.
+            top = max(r["per_100usd"] for r in rs)
+            rs = [r for r in rs if r["per_100usd"] >= (1 - VALUE_SLACK) * top]
+            best[kind] = max(rs, key=lambda r: (r["mean_pct"], -r.get("cost_usd", 0)))
+        else:
+            best[kind] = max(rs, key=lambda r: r["mean_pct"])
+    return sorted(best.values(), key=key)[:k]
 
 
 # --------------------------------------------------------------------- publish
@@ -882,6 +922,7 @@ def main(argv=None) -> int:
         )
         e.add_argument("--procs", type=int, default=os.cpu_count() or 2)
         e.add_argument("--max-days", type=int, default=0)
+        e.add_argument("--cache", default="", help="directory keeping finished replays (resume)")
         e.add_argument("--demand-scale", type=float, default=1.0)
         e.add_argument(
             "--status-dir",

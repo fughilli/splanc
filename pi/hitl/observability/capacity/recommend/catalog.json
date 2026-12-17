@@ -120,6 +120,7 @@
   },
   "search": {
     "growth": [1.0, 1.5, 2.0],
+    "growth_budget_s": 600,
     "bundle_steps": 4,
     "bundle_width": 6,
     "min_reduction_pct": 1.0,

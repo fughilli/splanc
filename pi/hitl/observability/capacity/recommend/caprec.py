@@ -14,11 +14,14 @@ sim.Unit and sim.serves.
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib.util
+import json
 import math
 import multiprocessing
 import os
 import random
+import signal
 import statistics
 from collections import defaultdict
 
@@ -337,11 +340,7 @@ def expand_candidates(catalog: dict, fleet: dict) -> list[dict]:
         placements = (
             [NEW_HOST]
             if t.get("new_host")
-            else (
-                c6_hosts
-                if pl == "existing"
-                else [h for h in pl if h in hosts or t.get("phone") is None]
-            )
+            else (c6_hosts if pl == "existing" else [h for h in pl if h in hosts or t.get("phone")])
         )
         for host in placements:
             ap = f"ap:{short(host)}"
@@ -570,10 +569,61 @@ def replay_day(simmod, trace: dict, fleet: dict, policy: dict) -> dict:
     return out
 
 
+class _Budget(Exception):
+    pass
+
+
+def _alarm(*_):
+    raise _Budget()
+
+
 def _task(args):
-    bank_key, day, fleet = args
+    bank_key, day, fleet, budget, cache = args
     tr = _G["banks"][bank_key][day]
-    return replay_day(_G["sim"], tr, fleet, _G["policy"])
+    key = None
+    if cache:
+        h = hashlib.sha1(
+            json.dumps(
+                [
+                    fleet,
+                    _G["policy"],
+                    [
+                        (j["id"], j["arrival"], j["work"], j["caps"], j["pins"], j["n"])
+                        for j in tr["jobs"]
+                    ],
+                ],
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+        key = os.path.join(cache, f"{day}-{h[:20]}.json")
+        if os.path.exists(key):
+            with open(key) as f:
+                return json.load(f)
+    if budget:
+        signal.signal(signal.SIGALRM, _alarm)
+        signal.alarm(int(budget))
+    try:
+        res = replay_day(_G["sim"], tr, fleet, _G["policy"])
+    except _Budget:
+        # An overloaded day whose queue never drains: the planner's cost grows with the
+        # queue. Reported as unstable instead of replayed to the end.
+        res = {
+            "timeout": True,
+            "start": {},
+            "unserved": [],
+            "busy": {},
+            "t0": tr["t0"],
+            "t_end": tr["t0"],
+        }
+    finally:
+        if budget:
+            signal.alarm(0)
+    if key:
+        tmp = key + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(res, f)
+        os.replace(tmp, key)
+    return res
 
 
 def run_many(
@@ -582,13 +632,19 @@ def run_many(
     policy: dict,
     configs: list[tuple[str, str, dict]],
     procs: int,
+    budget_s: float = 0,
+    cache: str = "",
 ) -> dict:
-    """configs: [(name, bank_key, fleet)] -> {name: {day: replay}} (parallel over config x day)."""
+    """configs: [(name, bank_key, fleet)] -> {name: {day: replay}} (parallel over config x
+    day). budget_s > 0 abandons a replay that runs longer (reported as {"timeout": True});
+    cache, a directory, keeps finished replays so an interrupted run resumes."""
     tasks, keys = [], []
     for name, bk, fleet in configs:
         for day in sorted(banks[bk]):
-            tasks.append((bk, day, fleet))
+            tasks.append((bk, day, fleet, budget_s, cache))
             keys.append((name, day))
+    if cache:
+        os.makedirs(cache, exist_ok=True)
     # Biggest days first so the pool does not end on one long straggler.
     order = sorted(range(len(tasks)), key=lambda i: -len(banks[tasks[i][0]][tasks[i][1]]["jobs"]))
     out: dict = defaultdict(dict)
@@ -602,6 +658,19 @@ def run_many(
         for i, res in zip(order, pool.imap(_task, [tasks[i] for i in order])):
             out[keys[i][0]][keys[i][1]] = res
     return dict(out)
+
+
+def stable_days(*results: dict) -> set[str]:
+    """Days every one of these replays finished (no budget timeout)."""
+    days = None
+    for r in results:
+        ok = {d for d, x in r.items() if not x.get("timeout")}
+        days = ok if days is None else days & ok
+    return days or set()
+
+
+def only_days(res: dict, days: set[str]) -> dict:
+    return {d: x for d, x in res.items() if d in days}
 
 
 # ------------------------------------------------------------------ metrics

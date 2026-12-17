@@ -229,6 +229,24 @@ class Compare(unittest.TestCase):
         ]
         got = [r["id"] for r in rc.pick_recommendations(rows, "value", 1.0, 5)]
         self.assertEqual(got, ["c6:x1@rig-1", "c6-la:x1@rig-1"])
+        rows.append(
+            {
+                "id": "c6:x2@rig-5",
+                "kind": "c6",
+                "host": "hitl-rig-5",
+                "mean_pct": 19,
+                "ci_lo": 17,
+                "per_100usd": 46,
+                "cost_usd": 36,
+            }
+        )
+        got = [r["id"] for r in rc.pick_recommendations(rows, "value", 1.0, 5)]
+        self.assertEqual(got[0], "c6:x2@rig-5")  # within 15% of the best value, twice the impact
+
+    def test_unused_feature_note(self):
+        c = {"add_units": [{"caps": ["flash", "rf-atten"]}], "modify": {}}
+        self.assertEqual(rc.unused_features(c, {"flash"}), ["the attenuator"])
+        self.assertEqual(rc.unused_features(c, {"rf-atten"}), [])
 
     def test_ci_wall(self):
         b = self.bank()
@@ -244,6 +262,14 @@ class Compare(unittest.TestCase):
         base = cr.ci_wall(b, self.res(lambda i: 600))
         var = cr.ci_wall(b, self.res(lambda i: 0))
         self.assertAlmostEqual(base["mean_min"] - var["mean_min"], 10.0)
+
+
+class StableDays(unittest.TestCase):
+    def test_days_every_replay_finished(self):
+        a = {"d1": {"start": {}}, "d2": {"timeout": True}, "d3": {"start": {}}}
+        b = {"d1": {"start": {}}, "d2": {"start": {}}, "d3": {"timeout": True}}
+        self.assertEqual(cr.stable_days(a, b), {"d1"})
+        self.assertEqual(set(cr.only_days(a, {"d1"})), {"d1"})
 
 
 class Labels(unittest.TestCase):

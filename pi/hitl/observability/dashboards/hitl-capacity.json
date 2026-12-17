@@ -1981,7 +1981,7 @@
     {
       "type": "table",
       "title": "Demand growth: mean wait at ×1 / ×1.5 / ×2 demand",
-      "description": "",
+      "description": "Each growth level is compared on the days every fleet finished. A day listed as never drained is an overloaded queue at that demand (its replay hit the time budget).",
       "targets": [
         {
           "refId": "A",
@@ -2034,6 +2034,16 @@
               "selector": "ci_wall_mean_min",
               "text": "CI run (min)",
               "type": "number"
+            },
+            {
+              "selector": "days_compared",
+              "text": "days compared",
+              "type": "number"
+            },
+            {
+              "selector": "unstable_days",
+              "text": "days its queue never drained",
+              "type": "string"
             }
           ],
           "filters": []

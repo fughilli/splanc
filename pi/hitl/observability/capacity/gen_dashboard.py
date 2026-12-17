@@ -474,9 +474,13 @@ def recommend_panels(L):
                         col("over_1h_per_day", "waits > 1 h per day", "number"),
                         col("mean_pct_vs_baseline", "−% vs today's fleet", "number"),
                         col("ci_wall_mean_min", "CI run (min)", "number"),
+                        col("days_compared", "days compared", "number"),
+                        col("unstable_days", "days its queue never drained"),
                     ],
                 )
             ],
+            description="Each growth level is compared on the days every fleet finished. A day listed as never "
+            "drained is an overloaded queue at that demand (its replay hit the time budget).",
             overrides=[pct_override("−% vs today's fleet")],
         ),
         12,
