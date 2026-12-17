@@ -489,7 +489,7 @@ by name (<code class="docutils literal notranslate"><span class="pre">--test_env
 error and the ladder ends rig-down.</p></li>
 <li><p><strong>Security follow-up (owner):</strong> the switch ran on its factory-default admin login until
 2026-12-17, when it was rotated to a random password (with the one approved config save).
-The new one is in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials/tplink_switch.env</span></code> and the repo secrets. Its web UI is plain HTTP on
+The new one is only in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials/tplink_switch.env</span></code>. Its web UI is plain HTTP on
 the rack LAN; restrict who can reach it if the LAN ever carries untrusted devices.</p></li>
 <li><p><strong>Checked on rig-3 (2026-12-17):</strong> <code class="docutils literal notranslate"><span class="pre">bridge_recover</span> <span class="pre">--poe-now</span></code> turned port 1 off for 10 s
 (the port read back disabled) and on again. The bridge dropped off SSH, cold-booted (uptime
