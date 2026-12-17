@@ -1,0 +1,130 @@
+"""bridge_recovery's precheck: the decision every bridge HITL test starts with (healthy ->
+go; unreachable -> the ladder; unhealthy -> reboot, then the ladder; still down -> a
+rig-down failure), which rung recovered it, and the CI verdict naming it RIG_DOWN."""
+
+from __future__ import annotations
+
+import bridge_recovery as br
+import pytest
+import verdict_core
+
+ALL_UP = {u: "active" for u in br.REQUIRED_UNITS}
+
+
+def test_health() -> None:
+    assert br.health(True, ALL_UP) == ("healthy", [])
+    assert br.health(False, None)[0] == "unreachable"
+    assert br.health(False, ALL_UP)[0] == "unreachable", "no SSH wins over unit states"
+    assert br.health(True, None)[0] == "unhealthy", "SSH but no unit states"
+    state, why = br.health(True, {**ALL_UP, "splanc-mesh.service": "failed"})
+    assert state == "unhealthy" and why == ["splanc-mesh.service failed"]
+    state, why = br.health(True, {"sshd.service": "active"})
+    assert state == "unhealthy" and len(why) == len(br.REQUIRED_UNITS) - 1
+
+
+def test_precheck_plan() -> None:
+    assert br.precheck_plan("healthy") == []
+    assert br.precheck_plan("unreachable") == ["ladder"]
+    assert br.precheck_plan("unhealthy") == ["reboot", "ladder"]
+
+
+def test_parse_units() -> None:
+    out = "\n".join(["active"] * len(br.REQUIRED_UNITS)) + "\n"
+    assert br.parse_units(out) == ALL_UP
+    assert br.parse_units("active\n") is None, "a short answer is not a healthy one"
+    assert br.parse_units("") is None
+
+
+def test_recovered_by() -> None:
+    assert br.recovered_by([], []) is None
+    up = lambda s: {"step": s, "ssh": True}  # noqa: E731
+    down = lambda s: {"step": s, "ssh": False}  # noqa: E731
+    assert br.recovered_by(["ladder"], [up("rollback")]) == "rollback"
+    assert br.recovered_by(["ladder"], [down("rollback"), up("netboot")]) == "netboot"
+    assert br.recovered_by(["ladder"], [down("rollback"), down("netboot"), up("poe")]) == "poe"
+    assert br.recovered_by(["reboot", "ladder"], []) == "reboot"
+    assert br.recovered_by(["ladder"], []) == "transient"
+
+
+class FakeRes:
+    """A reservation whose bridge answers per a script of (ssh banner, units) states."""
+
+    def __init__(self, states):
+        self.states = list(states)
+        self.cmds: list[str] = []
+
+    def now(self):
+        return self.states[0] if len(self.states) == 1 else self.states.pop(0)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    def install(states, ladder_steps=()):
+        res = FakeRes(states)
+        cur = {}
+
+        def probe(_res, _addr):
+            cur["s"] = res.now()
+            return br.Probe(ping=False, ssh=cur["s"][0])
+
+        def bridge_ssh(_res, _addr, cmd, _key, timeout=60.0):
+            res.cmds.append(cmd)
+            units = cur["s"][1]
+            if cmd.startswith("systemctl is-active"):
+                return None if units is None else "\n".join(units[u] for u in br.REQUIRED_UNITS)
+            return ""
+
+        def recover(_res, _addr, *a, **k):
+            res.cmds.append("LADDER")
+            return {"up": True, "steps": list(ladder_steps)}
+
+        monkeypatch.setattr(br, "probe", probe)
+        monkeypatch.setattr(br, "bridge_ssh", bridge_ssh)
+        monkeypatch.setattr(br, "recover", recover)
+        monkeypatch.setattr(br, "REBOOT_SETTLE_S", 0.0)
+        return res
+
+    return install
+
+
+def test_healthy_bridge_goes_straight_to_the_test(fake) -> None:
+    res = fake([(True, ALL_UP)])
+    rec = br.ensure_healthy(res, "a", "k")
+    assert rec["initial"] == "healthy" and rec["recovered_by"] is None
+    assert "LADDER" not in res.cmds and "systemctl reboot" not in res.cmds
+
+
+def test_unreachable_bridge_runs_the_ladder_and_logs_the_rung(fake) -> None:
+    res = fake(
+        [(False, None), (True, ALL_UP)],
+        [{"step": "rollback", "ssh": False}, {"step": "poe", "ssh": True}],
+    )
+    rec = br.ensure_healthy(res, "a", "k")
+    assert res.cmds.count("LADDER") == 1 and "systemctl reboot" not in res.cmds
+    assert (rec["initial"], rec["final"], rec["recovered_by"]) == ("unreachable", "healthy", "poe")
+
+
+def test_unhealthy_bridge_is_rebooted_then_laddered(fake) -> None:
+    sick = {**ALL_UP, "splanc-mesh.service": "failed"}
+    res = fake([(True, sick), (True, ALL_UP)])
+    rec = br.ensure_healthy(res, "a", "k")
+    assert res.cmds.index("systemctl reboot") < res.cmds.index("LADDER")
+    assert (rec["initial"], rec["recovered_by"]) == ("unhealthy", "reboot")
+
+
+def test_still_down_after_the_ladder_is_rig_down(fake) -> None:
+    res = fake([(False, None)], [{"step": "rollback", "ssh": False}, {"step": "poe", "ssh": False}])
+    with pytest.raises(br.BridgeDown) as e:
+        br.ensure_healthy(res, "a", "k", unit="pi-bridge-1")
+    msg = str(e.value.code)
+    assert "bridge DUT pi-bridge-1 is down after its recovery ladder" in msg
+    # The CI verdict reads it as a rig-availability failure, not a test failure.
+    log = "reserved: id=abc on http://hitl-rig-1:8087 unit=pi-bridge-1 class=ci\n" + msg + "\n"
+    assert verdict_core.classify_attempt(log)[0] == "rig"
+
+
+def test_still_unhealthy_after_the_ladder_is_rig_down(fake) -> None:
+    sick = {**ALL_UP, "splanc-bridge.service": "failed"}
+    res = fake([(True, sick)])
+    with pytest.raises(br.BridgeDown):
+        br.ensure_healthy(res, "a", "k")

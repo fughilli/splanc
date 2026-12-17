@@ -31,6 +31,7 @@ py_test(
         "test_ble_player.py",
         "test_ble_rename_core.py",
         "test_board_caps.py",
+        "test_bridge_recovery.py",
         "test_catalog_multidut_isolation.py",
         "test_catalog_stable_identity.py",
         "test_ci_orchestration.py",

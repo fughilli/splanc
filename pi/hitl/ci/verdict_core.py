@@ -73,6 +73,9 @@ _RIG_DOWN = [
     # The rig's BLE side never reached the DUT: its adapter/AP locks stayed busy past the
     # budget, or its Improv provisioner went silent (hitl_improv / the drivers).
     ("rig_ble", re.compile(r"\brig BLE stalled\b")),
+    # The bridge DUT (pi-bridge-1) stayed down through its whole recovery ladder (rollback,
+    # netboot, PoE cycle; harness/bridge_recovery.ensure_healthy): it needs hands.
+    ("bridge_down", re.compile(r"\bbridge DUT \S+ is down after its recovery ladder\b")),
 ]
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M

@@ -139,6 +139,141 @@ def recover(
     return out
 
 
+# ---- precheck: every bridge HITL test starts here ------------------------------------------
+
+# What a usable bridge DUT runs (the HITL image's health units and the mesh and agent).
+REQUIRED_UNITS = (
+    "sshd.service",
+    "NetworkManager.service",
+    "splanc-hitl-reach.service",
+    "splanc-mesh.service",
+    "splanc-bridge.service",
+)
+REBOOT_SETTLE_S = 20.0
+
+
+class BridgeDown(SystemExit):
+    """The bridge DUT is down after its whole recovery ladder: a rig-down failure (owner
+    rule), named so the CI verdict reports RIG_DOWN (verdict_core `bridge_down`)."""
+
+
+def health(ssh_up: bool, units: dict[str, str] | None) -> tuple[str, list[str]]:
+    """'healthy' | 'unhealthy' (SSH answers, a required unit isn't active, or its state
+    couldn't be read) | 'unreachable' (no SSH), with the reasons."""
+    if not ssh_up:
+        return "unreachable", ["no SSH banner on port 22"]
+    if units is None:
+        return "unhealthy", ["SSH answers but the unit states couldn't be read"]
+    bad = [f"{u} {units.get(u, 'unknown')}" for u in REQUIRED_UNITS if units.get(u) != "active"]
+    return ("unhealthy", bad) if bad else ("healthy", [])
+
+
+def precheck_plan(state: str) -> list[str]:
+    """What the precheck does before the test: nothing for a healthy bridge; the ladder for
+    an unreachable one; a reboot first for a reachable but unhealthy one (it re-enters the
+    boot path: a pending trial resolves, failed units start again), then the ladder."""
+    return {"healthy": [], "unreachable": ["ladder"], "unhealthy": ["reboot", "ladder"]}[state]
+
+
+def recovered_by(plan: list[str], steps: list[dict]) -> str | None:
+    """The rung that brought SSH back: the first ladder step that ended with SSH; else the
+    reboot, when the ladder found SSH up at once after it; 'transient' when it was back
+    before the ladder waited at all; None when nothing was needed."""
+    for s in steps:
+        if s.get("ssh"):
+            return s["step"]
+    if "reboot" in plan:
+        return "reboot"
+    if plan:
+        return "transient"  # down at the check, back before the ladder's first wait
+    return None
+
+
+def _units_cmd() -> str:
+    return "systemctl is-active " + " ".join(REQUIRED_UNITS) + "; true"
+
+
+def parse_units(out: str) -> dict[str, str] | None:
+    """`systemctl is-active A B ...` (one state per line, in order) as {unit: state}."""
+    lines = [x.strip() for x in (out or "").splitlines() if x.strip()]
+    if len(lines) != len(REQUIRED_UNITS):
+        return None
+    return dict(zip(REQUIRED_UNITS, lines))
+
+
+def bridge_ssh(res, addr: str, cmd: str, key: str, timeout: float = 60.0) -> str | None:
+    """Run cmd on the bridge as root (deploy key), through a forward from the reservation;
+    None when it can't."""
+    import subprocess
+
+    try:
+        with res.forward(addr, 22) as port:
+            argv = ["ssh", "-i", key, "-p", str(port)]
+            for o in (
+                "IdentitiesOnly=yes",
+                "StrictHostKeyChecking=no",
+                "UserKnownHostsFile=/dev/null",
+                "LogLevel=ERROR",
+                "ConnectTimeout=10",
+                "BatchMode=yes",
+            ):
+                argv += ["-o", o]
+            p = subprocess.run(
+                argv + ["root@127.0.0.1", cmd], capture_output=True, text=True, timeout=timeout
+            )
+            return p.stdout if p.returncode == 0 else None
+    except Exception:  # noqa: BLE001 — unreachable or the rig: judged by the caller
+        return None
+
+
+def check(res, addr: str, key: str) -> tuple[str, list[str]]:
+    """The bridge's health now."""
+    if not probe(res, addr).ssh:
+        return health(False, None)
+    return health(True, parse_units(bridge_ssh(res, addr, _units_cmd(), key) or ""))
+
+
+def ensure_healthy(
+    res,
+    addr: str,
+    key: str,
+    unit: str = "pi-bridge-1",
+    rollback_s: float = ROLLBACK_S,
+    netboot_s: float = NETBOOT_S,
+    env_file: str | None = None,
+) -> dict:
+    """The precheck every bridge HITL test starts with: healthy, go on; else recover it
+    (precheck_plan) and check again. Still not healthy: BridgeDown, a rig-down failure.
+    Logs which rung recovered it."""
+    state, why = check(res, addr, key)
+    plan = precheck_plan(state)
+    rec: dict = {"initial": state, "reasons": why, "plan": plan}
+    _log(f"precheck {unit} at {addr}: {state} {why}")
+    if not plan:
+        rec.update({"final": state, "recovered_by": None})
+        return rec
+    steps: list[dict] = []
+    for action in plan:
+        if action == "reboot":
+            bridge_ssh(res, addr, "systemctl reboot", key, timeout=30)
+            time.sleep(REBOOT_SETTLE_S)
+        else:
+            out = recover(res, addr, rollback_s, netboot_s, env_file)
+            steps = out["steps"]
+            rec["ladder"] = out
+    final, fwhy = check(res, addr, key)
+    rung = recovered_by(plan, steps) if final == "healthy" else None
+    rec.update({"final": final, "final_reasons": fwhy, "recovered_by": rung})
+    if final != "healthy":
+        _log(json.dumps(rec, default=str))
+        raise BridgeDown(
+            f"[bridge_recovery] RIG DOWN: bridge DUT {unit} is down after its recovery ladder "
+            f"({final}: {'; '.join(fwhy)}; steps {[s['step'] for s in steps]}). Needs hands."
+        )
+    _log(f"precheck {unit}: recovered by {rung} ({state} -> healthy)")
+    return rec
+
+
 def main() -> int:
     from hitl_client import Reservation
 
@@ -152,6 +287,18 @@ def main() -> int:
         action="store_true",
         help="skip the waits: one PoE cycle, then wait for SSH (the hardware check of the cycle)",
     )
+    ap.add_argument(
+        "--precheck",
+        action="store_true",
+        help="what every bridge HITL test starts with: check, recover if needed, log the rung",
+    )
+    ap.add_argument(
+        "--key",
+        default=os.environ.get("BRIDGE_DEPLOY_KEY")
+        or os.path.join(
+            os.environ.get("BUILD_WORKSPACE_DIRECTORY", "."), "pi/provisioning/secrets/deploy_key"
+        ),
+    )
     ap.add_argument("--rollback-s", type=float, default=ROLLBACK_S)
     ap.add_argument("--netboot-s", type=float, default=NETBOOT_S)
     a = ap.parse_args()
@@ -159,6 +306,10 @@ def main() -> int:
         addr = res.ssh(
             'printf %s "${HITL_ADDRESS:-$HITL_DUT_ADDR}"', capture=True, timeout=30
         ).stdout.strip()
+        if a.precheck:
+            rec = ensure_healthy(res, addr, a.key, a.unit, a.rollback_s, a.netboot_s, a.env_file)
+            print(json.dumps(rec, default=str))
+            return 0
         if a.poe_now:
             before = probe(res, addr)
             _log(f"{addr} before: ping={before.ping} ssh={before.ssh}")
