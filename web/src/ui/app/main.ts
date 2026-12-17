@@ -16,6 +16,7 @@ import "./desktop.css";
 
 import { codeKernelReady } from "../../code/kernel";
 import { installIconSprite } from "../kit";
+import { initKeyboardViewport } from "../kit/keyboard";
 import { Router } from "./router";
 import { Shell } from "./shell";
 import { initPwa } from "./pwa";
@@ -72,7 +73,6 @@ import { installShakeToEnter } from "../acid/shake";
 import { shakeConfirmLine, SHAKE_CONFIRM_LINES } from "../acid/narrate";
 import { confirmDialog, toast } from "../kit";
 import { initAppearance } from "../../store/appearance";
-import { initKeyboardViewport } from "../kit/keyboard";
 import { maybeShowSplash } from "./splash";
 import { maybeShowFirstRunHint } from "../guide/tour";
 import { initWhatsNew } from "../whatsnew/whatsNew";

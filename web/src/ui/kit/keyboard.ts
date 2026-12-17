@@ -4,6 +4,25 @@ export function isImeComposing(event: KeyboardEvent): boolean {
   return event.isComposing || event.keyCode === 229;
 }
 
+/**
+ * Whether an Escape keydown on `target` belongs to the control itself rather
+ * than to the surface around it (`root`, e.g. a sheet): a native select (closes
+ * its list), a non-empty search field (clears it), or anything inside an
+ * expanded disclosure/combobox (`aria-expanded="true"`, e.g. an open
+ * autocomplete). Composition and defaultPrevented events are the caller's
+ * check (see isImeComposing).
+ */
+export function escapeBelongsToControl(target: EventTarget | null, root: Element): boolean {
+  if (!(target instanceof Element) || !root.contains(target)) return false;
+  const tag = target.tagName;
+  if (tag === "SELECT") return true;
+  if (tag === "INPUT" && (target as HTMLInputElement).type === "search" && (target as HTMLInputElement).value !== "") {
+    return true;
+  }
+  const expanded = target.closest('[aria-expanded="true"]');
+  return expanded !== null && root.contains(expanded);
+}
+
 const textInputTypes = new Set(["text", "search", "url", "tel", "email", "password", "number"]);
 
 export function wantsKeyboard(element: Element | null): boolean {
@@ -21,9 +40,15 @@ export function initKeyboardViewport(): void {
   const viewport = window.visualViewport;
   if (!viewport) return;
   const root = document.documentElement;
+  const resizesContent = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
+    ?.content.split(",").some((entry) => entry.trim() === "interactive-widget=resizes-content");
   let frame = 0;
   let open = false;
   let owner: Element | null = null;
+  let restingWidth = root.clientWidth;
+  let restingHeight = root.clientHeight;
+  let imeTop: number | undefined;
+  let imeHeight: number | undefined;
 
   const update = (): void => {
     frame = 0;
@@ -31,13 +56,27 @@ export function initKeyboardViewport(): void {
     // viewport to finish recovering after focus leaves or a sheet closes.
     const focused = document.activeElement;
     const editable = wantsKeyboard(focused);
-    const focusOwner = focused?.closest(".k-sheet-layer, .shell") ?? null;
-    // Safari can report an innerHeight already reduced by the keyboard after
-    // panning. Fixed sheets are still laid out against the root client height.
+    const focusOwner = focused?.closest(".k-sheet-layer, .shell, [data-keyboard-surface]") ?? null;
+    // Detect keyboard occlusion in a sheet against the root client height.
+    // Safari can report a smaller innerHeight after panning.
     const sheet = (editable ? focusOwner : owner)?.classList.contains("k-sheet-layer");
-    const height = sheet ? root.clientHeight : window.innerHeight;
+    const layoutHeight = root.clientHeight;
+    const layoutWidth = root.clientWidth;
+    const height = sheet ? layoutHeight : window.innerHeight;
     const covered = height - viewport.height;
-    const next = viewport.scale === 1 && covered >= 48 && (open || editable);
+    // When the browser resizes the layout itself, the visual and layout
+    // viewports shrink together. Use the last unoccluded layout size to keep
+    // track of keyboard state while the browser positions the surfaces.
+    if (layoutWidth !== restingWidth || (!open && !editable)) {
+      restingWidth = layoutWidth;
+      restingHeight = layoutHeight;
+    } else {
+      restingHeight = Math.max(restingHeight, layoutHeight);
+    }
+    const editing = viewport.scale === 1 && (open || editable);
+    const resized = editing && resizesContent === true && restingHeight - layoutHeight >= 100;
+    const inset = editing && !resized && covered >= 48;
+    const next = resized || inset;
     // Keep the same surface docked until the keyboard has finished closing.
     const nextOwner = next ? (editable ? focusOwner : owner) : null;
     if (nextOwner !== owner) {
@@ -45,16 +84,23 @@ export function initKeyboardViewport(): void {
       owner = nextOwner;
       owner?.setAttribute("data-ime-owner", "");
     }
-    if (next) {
-      const top = Math.max(0, viewport.offsetTop);
-      root.style.setProperty("--ime-top", `${top}px`);
-      root.style.setProperty("--ime-height", `${viewport.height}px`);
-      root.style.setProperty("--ime-bottom", `${Math.max(0, covered - top)}px`);
-    } else if (open) {
+    if (inset) {
+      const top = Math.round(Math.max(0, viewport.offsetTop));
+      const height = Math.round(viewport.height);
+      if (top !== imeTop) {
+        imeTop = top;
+        root.style.setProperty("--ime-top", `${top}px`);
+      }
+      if (height !== imeHeight) {
+        imeHeight = height;
+        root.style.setProperty("--ime-height", `${height}px`);
+      }
+    } else if (imeHeight !== undefined) {
+      imeTop = imeHeight = undefined;
       root.style.removeProperty("--ime-top");
       root.style.removeProperty("--ime-height");
-      root.style.removeProperty("--ime-bottom");
     }
+    root.toggleAttribute("data-ime-resized", resized);
     if (next !== open) root.toggleAttribute("data-ime", next);
     open = next;
   };

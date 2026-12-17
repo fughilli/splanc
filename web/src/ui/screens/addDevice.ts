@@ -128,7 +128,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
   passInput.value = first.password;
   // This is the Wi-Fi network's existing password. Let the user type or
   // reveal it without asking the browser to generate a new account password.
-  const pass = PasswordReveal(passInput, { className: "sheet-pw" });
+  const pass = PasswordReveal(passInput, { autocomplete: "new-password", className: "sheet-pw" });
 
   const current = (): WifiCreds => ({ ssid: ssidInput.value.trim(), password: passInput.value });
   // Every edit updates the session draft, so reopening the sheet shows it again.
@@ -320,6 +320,7 @@ export function openAddDevice(method: AddMethod, onDone?: () => void, opts: AddD
     sheet.body.append(cap, picks);
   }
   sheet.body.append(ssidInput, pass.el, nameInput, status, go, stopBtn, blinkBtn, otherBtn);
+  sheet.setPrimaryAction(go);
   if (opts.error !== undefined) showFailure(opts.error);
 }
 
@@ -558,6 +559,7 @@ export function openAddressSheet(onDone?: () => void): void {
     input.removeAttribute("aria-invalid");
   });
   sheet.body.append(lead, field, status, go);
+  sheet.setPrimaryAction(go);
 }
 
 function msg(e: unknown): string {

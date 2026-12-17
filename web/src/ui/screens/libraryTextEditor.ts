@@ -32,13 +32,12 @@ export function openLibraryTextEditor(
     }
   }
   input.addEventListener("keydown", (event) => {
-    if (isImeComposing(event)) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      button.click();
-    }
+    if (event.key !== "Enter" || isImeComposing(event)) return;
+    event.preventDefault();
+    button.click();
   });
   sheet.body.append(field, button);
+  sheet.setPrimaryAction(button);
   // Choosing Rename, Description, or Tags is already an explicit edit action.
   input.focus({ preventScroll: true });
 }

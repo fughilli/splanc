@@ -7,7 +7,7 @@
 
 import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
-import { isImeComposing, wantsKeyboard } from "./keyboard";
+import { escapeBelongsToControl, isImeComposing, wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
 import { WIDE_NAV_QUERY, mountDetails, sheetFocusTarget, type DetailsMount } from "./details";
 
@@ -385,6 +385,8 @@ export interface SheetHandle {
   body: HTMLElement;
   footer: HTMLElement;
   close: () => void;
+  /** Keep this button reachable while the keyboard leaves little room. */
+  setPrimaryAction: (button: HTMLButtonElement) => void;
 }
 
 let sheetTitleId = 0;
@@ -430,6 +432,12 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
   const footer = document.createElement("div");
   footer.className = "k-sheet-footer";
   sheet.append(head, body, footer);
+  let primaryAction: HTMLButtonElement | undefined;
+  const setPrimaryAction = (button: HTMLButtonElement): void => {
+    primaryAction?.classList.remove("k-sheet-primary-action");
+    primaryAction = button;
+    button.classList.add("k-sheet-primary-action");
+  };
 
   const layer = document.createElement("div");
   layer.className = "k-sheet-layer";
@@ -504,6 +512,8 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
   sheet.addEventListener("keydown", (event) => {
     if (mode !== "modal" || event.defaultPrevented || isImeComposing(event)) return;
     if (event.key === "Escape") {
+      // A control that uses Escape itself gets it instead of the sheet.
+      if (escapeBelongsToControl(event.target, sheet)) return;
       event.preventDefault();
       close();
       return;
@@ -529,10 +539,27 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
         !field?.matches("input, textarea, [contenteditable]") ||
         !body.contains(field) || sheet.scrollHeight <= sheet.clientHeight) return;
     const fieldRect = field.getBoundingClientRect();
-    const top = head.getBoundingClientRect().bottom + 8;
-    const bottom = sheet.getBoundingClientRect().bottom - 8;
-    if (fieldRect.top < top) sheet.scrollTop += fieldRect.top - top;
-    else if (fieldRect.bottom > bottom) sheet.scrollTop += Math.min(fieldRect.bottom - bottom, fieldRect.top - top);
+    const sheetRect = sheet.getBoundingClientRect();
+    const gap = 8;
+    const bottomInset = parseFloat(getComputedStyle(sheet).paddingBottom);
+    const actionHeight = primaryAction?.getBoundingClientRect().height ?? 0;
+    const fieldAndActionHeight = fieldRect.height + actionHeight + gap * 2 + bottomInset;
+    const compact = sheet.clientHeight < head.getBoundingClientRect().height + fieldAndActionHeight;
+    const pinAction = compact && actionHeight > 0 && sheet.clientHeight >= fieldAndActionHeight;
+    sheet.classList.toggle("k-sheet--compact", compact);
+    sheet.classList.toggle("k-sheet--pin-action", pinAction);
+    if (sheet.scrollHeight <= sheet.clientHeight) return;
+    const actionTop = pinAction && primaryAction ? primaryAction.getBoundingClientRect().top : sheetRect.bottom;
+    const top = (compact ? sheetRect.top : head.getBoundingClientRect().bottom) + gap;
+    const bottom = Math.min(sheetRect.bottom - bottomInset, actionTop - gap);
+    // Keep a focus label in view when the compact sheet has room for both.
+    const label = compact && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)
+      ? field.labels?.[0]
+      : undefined;
+    const labelTop = label?.getBoundingClientRect().top ?? fieldRect.top;
+    const fieldTop = fieldRect.bottom - labelTop <= bottom - top ? Math.min(labelTop, fieldRect.top) : fieldRect.top;
+    if (fieldTop < top) sheet.scrollTop += fieldTop - top;
+    else if (fieldRect.bottom > bottom) sheet.scrollTop += Math.min(fieldRect.bottom - bottom, fieldTop - top);
   };
   if (typeof CSS !== "undefined" && CSS.supports("-webkit-touch-callout", "none")) {
     // Focus without scrolling before Safari's default pointer handling.
@@ -593,7 +620,7 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
   wide?.addEventListener("change", followLayout);
   if (wide) document.addEventListener(SHEET_LAYERS_CHANGED, followLayout);
   sheet.focus({ preventScroll: true });
-  return { title: h, subtitle, actions, fields, body, footer, close };
+  return { title: h, subtitle, actions, fields, body, footer, close, setPrimaryAction };
 }
 
 /** An editable metadata value in a sheet header. */
