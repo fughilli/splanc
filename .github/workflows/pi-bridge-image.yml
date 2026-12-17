@@ -50,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       boards:
-        description: 'Boards to build (comma-separated: pi5,pi4,pi3,zero2w)'
+        description: 'Boards to build (comma-separated: pi5,pi4,pi3,zero2w; HITL DUT only: pi3-hitl, pi3-hitl-bad-{bridge-unit,kernel-panic,ssh-unreachable})'
         default: 'pi5,pi4,pi3,zero2w'
       flasher:
         description: 'Also build the desktop flasher installers'
@@ -93,7 +93,7 @@ jobs:
         run: |
           set -euo pipefail
           boards="${IN_BOARDS:-pi5,pi4,pi3,zero2w}"
-          json="$(printf '%s' "$boards" | python3 -c 'import json,sys; b=[x.strip() for x in sys.stdin.read().split(",") if x.strip()]; ok={"pi5","pi4","pi3","zero2w"}; bad=set(b)-ok; assert not bad, bad; print(json.dumps(b))')"
+          json="$(printf '%s' "$boards" | python3 -c 'import json,sys; b=[x.strip() for x in sys.stdin.read().split(",") if x.strip()]; ok={"pi5","pi4","pi3","zero2w","pi3-hitl","pi3-hitl-bad-bridge-unit","pi3-hitl-bad-kernel-panic","pi3-hitl-bad-ssh-unreachable"}; bad=set(b)-ok; assert not bad, bad; print(json.dumps(b))')"
           tag=""
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "${GITHUB_REF_TYPE}" = tag ]; then tag="$GITHUB_REF_NAME"; fi
           if [ -n "${IN_TAG:-}" ]; then tag="$IN_TAG"; fi

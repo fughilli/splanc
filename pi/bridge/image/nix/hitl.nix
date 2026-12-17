@@ -1,0 +1,170 @@
+# The HITL bridge DUT (docs/design/hitl-bridge-unit.md): the field image plus this
+# one module, only in the `-hitl` flake outputs (toplevel-pi3-hitl, image-pi3-hitl).
+# Never in an image users get.
+#
+# What differs from the field image, and why:
+#   * SSH always on, for the rig's deploy key (hitl/deploy_key.pub): tests and the
+#     recovery path reach the bridge over its Ethernet. The field image runs sshd only
+#     when the flasher left an authorized_keys file on the card.
+#   * System updates also trust the checked-in TEST key (hitl/test-signing-key.pub)
+#     and may come over http: a test serves a TEST-signed channel from the reservation
+#     container through an SSH tunnel and installs it with the real updater, so every
+#     deploy is a one-shot tryboot trial with the health check and automatic rollback.
+#     (A plain `switch-to-configuration boot` would make the new system the default at
+#     once, with no rollback. Never deploy a HITL bridge that way.)
+#   * The health check also needs sshd up and the network reachable
+#     (splanc-hitl-reach): a system that boots and runs the bridge but can't be
+#     reached any more is rolled back before it is committed, not after.
+#   * No background update checks (they'd race the tests); tests drive the updaters.
+#   * The bridge agent may only touch the players listed in
+#     /var/lib/splanc-hitl/players (SPLANC_BRIDGE_PLAYERS, agent #918): the rig's AP is
+#     shared with other reservations' C6s. A missing file allows none.
+#
+# No Tailscale: the rig auth key tags a node tag:splanc-hitl, and the HITL client
+# takes every online node with that tag for a reservation rig (it would query :8087,
+# find no daemon and fail CI). The bridge is reached over the rig LAN instead, from a
+# reservation on the rig it's registered with.
+{ config, lib, pkgs, ... }:
+let
+  cfg = config.splancBridge.hitl;
+  bp = pkgs.callPackage ./packages.nix { };
+
+  # splanc-hitl-ota <toplevel> [version]: install a system through the REAL updater
+  # (trial boot, health check, commit or roll back), from a TEST-signed channel this
+  # bridge builds for itself: fetch the closure (Cachix), copy it into a file:// cache,
+  # sign it with the TEST key, flatten it with sysrelease, serve it on 127.0.0.1 and
+  # run `splanc-system-update apply --channel`. Everything runs on the DUT.
+  ota = pkgs.writeShellScriptBin "splanc-hitl-ota" ''
+    set -euo pipefail
+    export PATH=${lib.makeBinPath [ config.nix.package pkgs.coreutils bp.pyEnv ]}:/run/current-system/sw/bin
+    top="''${1:?usage: splanc-hitl-ota <toplevel store path> [version]}"
+    ver="''${2:-0.0.$(date +%s)}"
+    key="''${SPLANC_HITL_OTA_KEY:-${../hitl/test-signing-key.sec}}"
+    port="''${SPLANC_HITL_OTA_PORT:-8099}"
+    work=/var/tmp/splanc-hitl-ota
+    subs="https://cache.nixos.org https://fugstudio.cachix.org https://nixos-raspberrypi.cachix.org"
+    keys="cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY= fugstudio.cachix.org-1:aMsAK2MbgNI3DjPERtXcAP0SBu65/8PkzAXHRr/68pc= nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI="
+    rm -rf "$work"; mkdir -p "$work/site"
+    nix-store -r "$top" --option substituters "$subs" --option trusted-public-keys "$keys" >/dev/null
+    nix --extra-experimental-features nix-command copy --to "file://$work/cache?compression=zstd" "$top"
+    nix --extra-experimental-features nix-command store sign --store "file://$work/cache" --key-file "$key" --recursive "$top"
+    export PYTHONPATH=${bp.splancPy}
+    base="http://127.0.0.1:$port"
+    board=${config.splancBridge.board}
+    python3 -m splanc_image.sysrelease manifest --cache "$work/cache" --toplevel "$top" --board "$board" \
+      --version "$ver" --nar-base-url "$base/rel" --require-key splanc-bridge-hitl-test-1 --out "$work/site/rel"
+    python3 -m splanc_image.sysrelease pointer --manifest "$work/site/rel/bridge-system-$board-$ver.json" \
+      --manifest-url "$base/rel/bridge-system-$board-$ver.json" --out "$work/site/hitl.json" --allow-http
+    python3 -m http.server -b 127.0.0.1 -d "$work/site" "$port" >/dev/null 2>&1 &
+    srv=$!
+    trap 'kill $srv 2>/dev/null || true' EXIT
+    sleep 1
+    # apply = install even if an app is connected; it reboots into the trial on success.
+    splanc-system-update apply --channel "$base/hitl.json"
+  '';
+
+  reach = pkgs.writeShellScript "splanc-hitl-reach" ''
+    set -u
+    export PATH=${lib.makeBinPath [ pkgs.iproute2 pkgs.iputils pkgs.coreutils pkgs.gnugrep pkgs.gawk ]}
+    # One round: the default gateway answers a ping, every extra host answers, and
+    # sshd answers with its banner on this machine's own LAN address.
+    round() {
+      gw="$(ip -4 route show default | awk '/default/ {print $3; exit}')"
+      [ -n "$gw" ] || { echo "no default route"; return 1; }
+      ping -c1 -W2 "$gw" >/dev/null 2>&1 || { echo "gateway $gw does not answer"; return 1; }
+      for h in ${lib.escapeShellArgs cfg.reachHosts}; do
+        ping -c1 -W2 "$h" >/dev/null 2>&1 || { echo "$h does not answer"; return 1; }
+      done
+      src="$(ip -4 route get "$gw" | grep -o 'src [0-9.]*' | awk '{print $2}')"
+      [ -n "$src" ] || { echo "no source address towards $gw"; return 1; }
+      banner="$(timeout 5 bash -c "exec 3<>/dev/tcp/$src/22 && head -c 4 <&3" 2>/dev/null || true)"
+      [ "$banner" = "SSH-" ] || { echo "sshd does not answer on $src:22"; return 1; }
+      return 0
+    }
+    # Three failed rounds in a row (15 s) end the unit; systemd restarts it, so the
+    # health check (up and stable for 30 s) can't pass while the bridge is unreachable.
+    fails=0
+    while true; do
+      if why="$(round)"; then
+        fails=0
+      else
+        fails=$((fails + 1))
+        echo "unreachable ($fails/3): $why"
+        [ "$fails" -lt 3 ] || exit 1
+      fi
+      sleep 5
+    done
+  '';
+in
+{
+  options.splancBridge.hitl = {
+    enable = lib.mkEnableOption "the HITL bridge DUT settings (docs/design/hitl-bridge-unit.md)";
+    breakage = lib.mkOption {
+      type = lib.types.enum [ "none" "bridge-unit" "kernel-panic" "ssh-unreachable" ];
+      default = "none";
+      description = ''
+        Deliberately broken systems for the rollback checks (flake outputs
+        toplevel-pi3-hitl-bad-*): the bridge service never starts; the kernel panics
+        in stage 1; sshd moves off port 22 (up, but unreachable where tests look).
+      '';
+    };
+    reachHosts = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Hosts besides the default gateway that must answer a ping for the health check.";
+    };
+  };
+
+  config = lib.mkMerge [
+    (lib.mkIf cfg.enable {
+      # SSH: always, for the rig deploy key.
+      users.users.root.openssh.authorizedKeys.keyFiles = [ ../hitl/deploy_key.pub ];
+      systemd.services.sshd.unitConfig.ConditionPathExists = lib.mkForce [ ];
+
+      # Updates: TEST-signed channels over http, driven by the tests; no timers.
+      # (Setting the option replaces its default, so the release keys are listed again.)
+      splancBridge.systemUpdate.publicKeys =
+        lib.filter (l: l != "" && !(lib.hasPrefix "#" l))
+          (map lib.trim (lib.splitString "\n" (builtins.readFile ../ota-public-keys.txt)))
+        ++ [ (lib.trim (builtins.readFile ../hitl/test-signing-key.pub)) ];
+      splancBridge.systemUpdate.allowHttp = true;
+      systemd.timers.splanc-system-update.enable = lib.mkForce false;
+      systemd.timers.splanc-agent-update.enable = lib.mkForce false;
+
+      # Health: reachable, not only running.
+      splancBridge.systemUpdate.healthUnits = [ "sshd.service" "splanc-hitl-reach.service" ];
+      systemd.services.splanc-hitl-reach = {
+        description = "HITL bridge: the rig LAN and sshd are reachable (system update health check)";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network-online.target" "sshd.service" ];
+        wants = [ "network-online.target" ];
+        path = [ pkgs.bash ];
+        # (pkgs.bash: the probe opens /dev/tcp from a child bash)
+        unitConfig.StartLimitIntervalSec = 0;
+        serviceConfig = {
+          ExecStart = reach;
+          Restart = "always";
+          RestartSec = 5;
+        };
+      };
+
+      environment.systemPackages = [ ota ];
+
+      # Only the reservation's players (agent #918; ignored by bundles that predate it).
+      systemd.services.splanc-bridge.environment.SPLANC_BRIDGE_PLAYERS = "@/var/lib/splanc-hitl/players";
+      systemd.tmpfiles.rules = [ "d /var/lib/splanc-hitl 0755 root root -" ];
+    })
+
+    # The deliberately broken systems (rollback checks only).
+    (lib.mkIf (cfg.breakage == "bridge-unit") {
+      systemd.services.splanc-bridge.serviceConfig.ExecStartPre = lib.mkBefore [ "${pkgs.coreutils}/bin/false" ];
+    })
+    (lib.mkIf (cfg.breakage == "kernel-panic") {
+      # Crash the kernel in stage 1 (panic=10 resets; tryboot falls back to the default).
+      boot.initrd.preDeviceCommands = "echo c > /proc/sysrq-trigger";
+    })
+    (lib.mkIf (cfg.breakage == "ssh-unreachable") {
+      services.openssh.ports = lib.mkForce [ 2222 ];
+    })
+  ];
+}
