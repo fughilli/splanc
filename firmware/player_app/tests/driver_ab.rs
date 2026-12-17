@@ -12,7 +12,7 @@ use core::ffi::c_void;
 use fake_mpu::{FakeBus, FakeMpu};
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_drv_poll, lm_drv_publish, lm_drv_set_host, lm_fx_load, lm_fx_set_active, lm_fx_shade, lm_fx_update, lm_player_handle,
+    lm_drv_ingest, lm_drv_poll, lm_drv_publish, lm_drv_set_host, lm_fx_load, lm_fx_set_active, lm_fx_shade, lm_fx_update, lm_player_handle,
     lm_player_init, lm_sensor_set_ops, LmDrvHost, LmI2cOps, FEATURES,
 };
 use ledmapper_sensor::mpu6050::{Config, Raw};
@@ -202,7 +202,8 @@ fn driver_vm_and_the_mpu6050_ab() {
     for i in 0..N {
         let (a, g) = motion(i);
         bus().dev().produce(a, g, 0);
-        poll(t);
+        poll(t); // driver task: bus I/O, the sample queued
+        unsafe { lm_drv_ingest() }; // loop task: the fusion
         native.ingest(&Raw { accel: a, gyro: g, temp: None }, 0.01);
         t += 10_000;
     }
@@ -230,6 +231,21 @@ fn driver_vm_and_the_mpu6050_ab() {
         "A/B: VM driver poll = {} VM instrs, {} bus ops/sample, driver slot {} B heap",
         ds.r#poll_instrs_mean, ds.r#bus_ops, ds.r#heap_bytes
     );
+
+    // The fusion runs on the loop task, not in the poll: samples queue (up to
+    // IMU_RING, then the newest drop) and land in order with their own times.
+    let before = sensors().r#samples;
+    for i in 0..20 {
+        let (a, g) = motion(N + i);
+        bus().dev().produce(a, g, 0);
+        poll(t);
+        t += 10_000;
+    }
+    assert_eq!(sensors().r#samples, before, "nothing fused until the loop ingests");
+    unsafe { lm_drv_ingest() };
+    assert_eq!(sensors().r#samples, before + 16, "IMU_RING samples queued, the rest dropped");
+    unsafe { lm_drv_ingest() };
+    assert_eq!(sensors().r#samples, before + 16, "drained");
 
     // -- a plain driver: exports reach an effect uniform through the pool -----
     poll(t);

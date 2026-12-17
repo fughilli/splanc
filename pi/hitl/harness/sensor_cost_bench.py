@@ -85,7 +85,7 @@ def perf_summary(r: dict) -> dict:
 
 SIM_RE = re.compile(
     r"\[sensor-sim\] task polls=(\d+) cpu/poll mean=(\d+) min=(\d+) busy=([\d.]+)% \| xfers=(\d+) "
-    r"bus-wait/xfer=(\d+)"
+    r"bus-wait/xfer=(\d+)(?: cyc \| drv polls=(\d+) cpu/poll=(\d+) busy=([\d.]+)%)?"
 )
 
 
@@ -100,6 +100,10 @@ def parse_sim(serial: str) -> list[dict]:
                 "busy_pct": float(m[4]),
                 "xfers": int(m[5]),
                 "wait_per_xfer": int(m[6]),
+                # The driver task's polls (driver phase), fake bus waits excluded.
+                "drv_polls": int(m[7] or 0),
+                "drv_cpu_mean": int(m[8] or 0),
+                "drv_busy_pct": float(m[9] or 0.0),
             }
         )
     return out

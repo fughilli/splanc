@@ -662,6 +662,8 @@ void lm_drv_set_host(const LmDrvHost *host);
 uint32_t lm_drv_poll(uint64_t now_us);
 // Publish the staged exports into the uniform pool (player mutex held; never blocks).
 void lm_drv_publish(void);
+// Feed the driver's queued feed_imu samples to the fusion (loop task, player mutex held).
+void lm_drv_ingest(void);
 
 // -- FX debugger (fxdbg.rs, docs/design/fx-debugger.md) --------------------------
 // Boot: the output stage snapshots read back (the `leds` frame buffer of `cap`
