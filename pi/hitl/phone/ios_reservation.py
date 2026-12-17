@@ -379,6 +379,16 @@ def _run(args: argparse.Namespace) -> int:
                 print((fc.stderr or "")[-1500:], flush=True)
                 raise SystemExit(f"C6 flash failed (rc {fc.returncode})")
 
+        # 3'. A fixture unit (the `+coil` units on hitl-rig-mac-2 carry
+        #     HITL_FIXTURE_IMAGE): the fixture board is also a plain pool unit, so any C6
+        #     test may have reflashed it. Write its full-flash image back and wait for
+        #     its player socket before the journeys dial it. A no-op for other units.
+        import fixture_restore  # noqa: E402
+
+        fixture_restore.restore_fixture(
+            res, args.device_ws, log=lambda s: print(f"[ios-res] {s}", flush=True)
+        )
+
         # 3a. Resolve the reserved C6's advertised Improv name so the phone pins its BLE
         #     pick to OUR board (not a stray C6 on the shared bench). Real-BLE only —
         #     including smoke, which provisions the REAL C6 in real mode.

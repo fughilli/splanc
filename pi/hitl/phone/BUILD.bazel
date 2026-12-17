@@ -17,6 +17,7 @@ py_library(
         "android_ble_provision.py",
         "driver_server.py",
         "ensure_phone_on_ap.py",
+        "fixture_restore.py",
         "ios_ui.py",
         "journey_runner.py",
         "launcher.py",
@@ -192,6 +193,15 @@ py_test(
         ":phone",  # phone_e2e's modules + journeys + //pi/hitl/harness (hitl_client/provision)
         "@rules_python//python/runfiles",
     ],
+)
+
+# fixture_restore: the restore/reachability commands and the restore flow (no-op for
+# ordinary units, fail-loud when a due restore fails), on a fake reservation.
+py_test(
+    name = "fixture_restore_test",
+    srcs = ["fixture_restore_test.py"],
+    imports = ["."],
+    deps = [":phone"],
 )
 
 # ensure_phone_on_ap: parsing, join plans and the join flow, on a fake adb.
