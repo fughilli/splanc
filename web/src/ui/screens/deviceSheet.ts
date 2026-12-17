@@ -68,6 +68,7 @@ import { isBleUrl } from "../../net/bleTransport";
 import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
+import { uptimeRows } from "../../net/lastReset";
 
 let openHandle: { close: () => void } | null = null;
 
@@ -732,11 +733,25 @@ function openDeviceDetail(dev: KnownDevice): void {
         },
       },
       {
+        // What happened to this lamp (restarts and why), with Report on anything
+        // abnormal (deviceEventsSheet.ts). Opens over this sheet.
+        label: "Events",
+        icon: "info",
+        onClick: () => {
+          void import("./deviceEventsSheet").then((m) =>
+            m.openDeviceEventsSheet(dev.id, currentLabel || cur.label, {
+              client: () => (deviceStore.activeId() === dev.id && appState.client?.isConnected ? appState.client : null),
+            }),
+          );
+        },
+      },
+      {
         label: "Forget",
         icon: "trash",
         variant: "danger",
         onClick: () => {
           deviceStore.forget(dev.id);
+          void import("../../store/deviceEvents").then((m) => m.deviceEvents.clear(dev.id));
           sheet.close();
         },
       },
@@ -827,6 +842,9 @@ function openDeviceDetail(dev: KnownDevice): void {
         })
       : null;
 
+  // How long the lamp has been up and why it last restarted (welcome.uptime_s/last_reset).
+  const boot = isActive && appState.boot ? { ...appState.boot, uptimeS: (Date.now() - appState.boot.bootedAtMs) / 1000 } : null;
+
   sheet.body.append(
     nameField,
     ...(powerCard ? [powerCard] : []),
@@ -838,6 +856,7 @@ function openDeviceDetail(dev: KnownDevice): void {
     rowFor("MAC address", cur.bleMac || "unknown (connect once)"),
     rowFor("Firmware version", fwFields.version),
     buildRowFor("Firmware build", fwFields),
+    ...(boot ? uptimeRows(boot).map(([k, v]) => rowFor(k, v)) : []),
     rowFor("Folder", cur.folder || "Ungrouped"),
   );
 

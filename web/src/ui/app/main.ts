@@ -69,7 +69,7 @@ import { installShakeToEnter } from "../acid/shake";
 import { shakeConfirmLine, SHAKE_CONFIRM_LINES } from "../acid/narrate";
 import { confirmDialog, toast } from "../kit";
 import { initAppearance } from "../../store/appearance";
-import { maybeShowSplash } from "./splash";
+import { maybeShowSplash, parseWordmark } from "./splash";
 import { maybeShowFirstRunHint } from "../guide/tour";
 import { initWhatsNew } from "../whatsnew/whatsNew";
 import { chatLogStore, chatLogDumpOnBootEnabled } from "../../store/chatLogStore";
@@ -92,9 +92,17 @@ async function main(): Promise<void> {
   // the effects — no splash, no onboarding, no tour hint.
   const startedInPlay = isPlayHash(location.hash);
 
-  // First-run welcome splash (no-op after the first launch). Shown over the
-  // shell as it boots behind it, then fades itself out.
-  if (!startedInPlay) maybeShowSplash();
+  if (!startedInPlay) {
+    // Both through the build: the canonical motion (hash-pinned) and the logo
+    // whose wordmark follows it, in one lazy chunk loaded only when it plays.
+    void maybeShowSplash(async () => {
+      const [{ titleFrames }, logo] = await Promise.all([
+        import("../../../../shared/brand/splash/frames.json"),
+        import("../../../public/icons/splanc.svg?raw"),
+      ]);
+      return { titleFrames, wordmark: parseWordmark(logo.default) };
+    });
+  }
 
   installIconSprite();
 
@@ -374,10 +382,15 @@ async function main(): Promise<void> {
   // while flashing / setting it up is applied when it connects (D-259).
   if (!demoParam && !driverParam && !startedInPlay) installNewFixtureWatch(router);
 
-  // iOS: App Store purchases still waiting for their credit (a crash or no
-  // network between paying and crediting) and Ask to Buy approvals, from
-  // launch on. A no-op elsewhere, or with credits off (effects/ai/iap.ts).
-  void import("../../effects/ai/iap")
+  // Splanc AI credits are on where the relay sells them for real on this
+  // platform (D-149): ask it once per launch (cached; offline keeps the last
+  // answer). Then, on iOS, App Store purchases still waiting for their credit
+  // (a crash or no network between paying and crediting) and Ask to Buy
+  // approvals. A no-op elsewhere, or with credits off (effects/ai/iap.ts).
+  void import("../../effects/ai/creditsAvailability")
+    .then(({ refreshCreditsAvailability }) => refreshCreditsAvailability())
+    .catch(() => false)
+    .then(() => import("../../effects/ai/iap"))
     .then(({ startIapDelivery }) =>
       startIapDelivery((r) => toast(`Splanc AI credits: ${Math.floor(r.credited)} credits added.`)),
     )

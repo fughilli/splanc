@@ -23,6 +23,8 @@ import {
 } from "./agentTrace";
 import { fetchFeedbackStatus, submitFeedback } from "./feedbackClient";
 import { FeedbackQueue, type KeyValue } from "./feedbackQueue";
+import { buildDeviceReport, type DeviceSectionId, type HeapInfo } from "./deviceReport";
+import type { DeviceEvent } from "../store/deviceEvents";
 
 /** What a chat screen hands the report sheet. */
 export interface FeedbackScreenContext {
@@ -103,6 +105,48 @@ export async function buildAppFeedback(
     },
     ai: aiSummary(),
     devices: await feedbackDevices(ctx.client()),
+    applog: await recentAppLog(),
+    known: appLogMasks(),
+    omit: opts.omit,
+  });
+}
+
+const within = <T>(p: Promise<T>, ms: number): Promise<T | null> =>
+  Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]).catch(() => null);
+
+/** The lamp's memory since this boot, when its memory monitor is on (perf_report's heap
+ * is 0 otherwise). */
+async function lampHeap(client: LedMapperClient | null): Promise<HeapInfo | null> {
+  if (!client?.isConnected) return null;
+  const r = (await within(client.getPerfReport(), 3000)) as {
+    heapFree?: number;
+    heapMinFree?: number;
+    heapLargestFree?: number;
+  } | null;
+  if (!r || !r.heapFree || !r.heapMinFree) return null;
+  return { freeBytes: r.heapFree, minFreeBytes: r.heapMinFree, largestFreeBytes: r.heapLargestFree ?? 0 };
+}
+
+/** The report for a device event (the Events sheet's Report). `client` is the
+ * connected lamp when it is the event's lamp, else null. */
+export async function buildAppDeviceReport(
+  event: DeviceEvent,
+  client: LedMapperClient | null,
+  opts: { note: string; omit: readonly DeviceSectionId[]; id?: string },
+): Promise<ReturnType<typeof buildDeviceReport>> {
+  const devices = client ? await feedbackDevices(client) : [];
+  return buildDeviceReport({
+    id: opts.id ?? newFeedbackId(),
+    event,
+    note: opts.note,
+    app: {
+      version: appBuildInfo.version ?? "dev",
+      commit: appBuildInfo.gitCommitShort || null,
+      browser: coarseUserAgent(globalThis.navigator?.userAgent ?? ""),
+    },
+    device: devices[0] ?? null,
+    firmwareBuild: client?.welcome?.fwGitCommit ? client.welcome.fwGitCommit.slice(0, 12) : null,
+    heap: await lampHeap(client),
     applog: await recentAppLog(),
     known: appLogMasks(),
     omit: opts.omit,

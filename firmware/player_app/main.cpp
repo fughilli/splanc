@@ -4034,6 +4034,25 @@ static void clock_log_status() {
   if (lm_clock_status_line(reinterpret_cast<uint8_t *>(line), sizeof line) > 0) Log().printf("%s\n", line);
 }
 
+// Why this boot happened, as proto LastReset (welcome.last_reset): the app tells the owner
+// "this lamp restarted N min ago because it crashed" when it reconnects.
+static uint32_t last_reset_reason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return 1;
+    case ESP_RST_SW: return 2;
+    case ESP_RST_PANIC: return 3;
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return 4;
+    case ESP_RST_BROWNOUT: return 5;
+    case ESP_RST_EXT:
+    case ESP_RST_USB:
+    case ESP_RST_JTAG: return 6;
+    case ESP_RST_DEEPSLEEP: return 7;
+    default: return 0;
+  }
+}
+
 static void clock_begin() {
   esp_reset_reason_t rr = esp_reset_reason();
   const bool soft = rr == ESP_RST_SW || rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT ||
@@ -5354,6 +5373,7 @@ void setup() {
   lm_player_set_build_info(reinterpret_cast<const uint8_t *>(LM_GIT_COMMIT), strlen(LM_GIT_COMMIT),
                            LM_GIT_DIRTY, reinterpret_cast<const uint8_t *>(kFwVersion),
                            strlen(kFwVersion));
+  lm_player_set_last_reset(last_reset_reason());
 #if defined(LM_FLASH_SUSPEND)
   {
     // The app and agent read the flash and its auto-suspend from welcome.features (PR-41).

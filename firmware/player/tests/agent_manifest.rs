@@ -50,6 +50,36 @@ fn welcome_carries_features_and_fxb_format() {
     assert_eq!(w.r#fw_version.as_str(), "1.2.0");
 }
 
+/// The uptime at the reply and why the device last restarted: the app tells the owner
+/// "this lamp restarted N min ago because it crashed" after a dropped connection.
+#[test]
+fn welcome_carries_uptime_and_last_reset() {
+    let mut p = player();
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(pb::Hello::default())) else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#uptime_s, 0);
+    assert_eq!(w.r#last_reset, pb::LastReset(0), "unknown until the firmware says");
+    p.set_last_reset(3);
+    let req = pb::ClientMessage {
+        r#msg: Some(CMsg::Hello(pb::Hello::default())),
+    };
+    let mut enc = PbEncoder::new(micropb::heapless::Vec::<u8, 1024>::new());
+    req.encode(&mut enc).expect("request encodes");
+    let Some(reply) = p.handle_frame(&enc.into_writer(), 125_400, 125_401) else {
+        panic!("reply");
+    };
+    let mut buf = vec![0u8; 16 * 1024];
+    let n = p.encode_reply(&reply, &mut buf).expect("reply fits");
+    let mut back = pb::ServerMessage::default();
+    back.decode(&mut PbDecoder::new(&buf[..n]), n).expect("reply decodes");
+    let Some(SMsg::Welcome(w)) = back.r#msg else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#uptime_s, 125);
+    assert_eq!(w.r#last_reset, pb::LastReset(3));
+}
+
 /// The firmware's run-time feature (its flash, PR-41) follows the static ones, in the
 /// welcome and the manifest.
 #[test]

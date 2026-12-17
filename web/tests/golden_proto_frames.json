@@ -395,7 +395,9 @@
         "fwGitDirty": false,
         "fwVersion": "",
         "features": [],
-        "fxbFormat": 0
+        "fxbFormat": 0,
+        "uptimeS": 0,
+        "lastReset": "LAST_RESET_UNKNOWN"
       }
     },
     {
@@ -421,7 +423,9 @@
         "fwGitDirty": true,
         "fwVersion": "",
         "features": [],
-        "fxbFormat": 0
+        "fxbFormat": 0,
+        "uptimeS": 0,
+        "lastReset": "LAST_RESET_UNKNOWN"
       }
     },
     {
