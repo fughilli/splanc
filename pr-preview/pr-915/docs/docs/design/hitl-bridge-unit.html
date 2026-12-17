@@ -328,7 +328,9 @@
         <article role="main" id="furo-main-content">
           <section id="a-splanc-bridge-on-the-hitl-rig">
 <h1>A Splanc bridge on the HITL rig<a class="headerlink" href="#a-splanc-bridge-on-the-hitl-rig" title="Link to this heading">¶</a></h1>
-<p>Status: proposal (desk D-629). Nothing is bought, deployed or changed on a rig yet.</p>
+<p>Status: being built (desk D-629, D-839). Revised for hitl-rig-3 as the bridge DUT, which the
+owner chose when the SD card mux went out of stock. Recovery is automatic rollback plus a
+network boot from rig-1; there is no relay or mux.</p>
 <section id="summary">
 <h2>1. Summary<a class="headerlink" href="#summary" title="Link to this heading">¶</a></h2>
 <p>The bridge-as-mesh-node work (#704 pimesh service, #705 agent mesh, #706 map, #709 app flow) has
@@ -337,11 +339,13 @@ home Pi 3A+ bridge, <code class="docutils literal notranslate"><span class="pre"
 This spec puts a dedicated bridge on a HITL rig as a reservable DUT, so agents can run those
 steps, and the other bridge checks, themselves.</p>
 <ul class="simple">
-<li><p><strong>Hardware:</strong> a Raspberry Pi 3A+ (the field board), its own power supply switched by a USB
-relay, a USB Ethernet adapter for management, a 3.3 V USB-UART on the GPIO console, and an SD
-card mux so a known-good image can be rewritten without hands. About $160 (§2.4).</p></li>
-<li><p><strong>Placement:</strong> hitl-rig-1, in the shared rack next to rig-1’s C6 hub, on rig-1’s provisioning
-AP (§2.5). rig-1 already hosts the two LED-Mapper DUT Pis, so the network-DUT path is proven there.</p></li>
+<li><p><strong>Hardware:</strong> hitl-rig-3, a Pi 3B+ (the field board’s SoC and Wi-Fi chip, 1 GB, PoE Ethernet),
+recommissioned from rig host to bridge DUT. No relay, mux or serial console (§2).</p></li>
+<li><p><strong>Recovery without hands:</strong> every system change is a tryboot trial with a health check that
+includes SSH and LAN reachability, so a bad system rolls back by itself. A card that no longer
+boots network-boots from rig-1, which rewrites it with the known-good image (§2.4, §4.4).</p></li>
+<li><p><strong>Placement:</strong> already in the shared rack near rig-1’s C6 hub, on rig-1’s provisioning AP for
+Wi-Fi and the rack LAN for management (§2.3).</p></li>
 <li><p><strong>Registry:</strong> a seeded, pin-only network unit <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> of a new resource type <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code>.
 It gets rig-1’s <code class="docutils literal notranslate"><span class="pre">ap:hitl-rig-1</span></code> colocation domain by default. Mesh tests reserve it with C6s
 as one shaped request (<code class="docutils literal notranslate"><span class="pre">within:</span> <span class="pre">&quot;rf&quot;</span></code>) (§3).</p></li>
@@ -351,218 +355,110 @@ when the bridge can’t be recovered otherwise (§4).</p></li>
 <li><p><strong>Tests:</strong> D-629 end to end (§5.1), the system OTA from 1.3.x and its rollback and power-cut
 cases, the agent bundle update, Improv, and the cloud relay link against a relay in the
 reservation container (§5).</p></li>
-<li><p><strong>Prerequisite, not covered by this spec:</strong> every released bridge image still bakes agent
-bundle 1.8.2 (<code class="docutils literal notranslate"><span class="pre">pi/bridge/image/agent-pin.json</span></code>, unchanged since #309). <code class="docutils literal notranslate"><span class="pre">splanc-mesh.service</span></code>
-runs pimesh from the baked bundle and its <code class="docutils literal notranslate"><span class="pre">ConditionPathExists</span></code> skips it when the bundle
-has none. So no released image runs the mesh member yet, the owner’s bridge included. The
-1.18.1 bundle on splanc.io does ship <code class="docutils literal notranslate"><span class="pre">pi-bridge/mesh/pimesh</span></code>. A pin bump plus a
-<code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code> tag is needed before D-629 can pass on any bridge, HITL or home.</p></li>
+<li><p><strong>Prerequisite:</strong> every released bridge image still bakes agent bundle 1.8.2
+(<code class="docutils literal notranslate"><span class="pre">pi/bridge/image/agent-pin.json</span></code>), which has no pimesh, so <code class="docutils literal notranslate"><span class="pre">splanc-mesh.service</span></code> is skipped
+on every released image, the owner’s bridge included. #917 bakes 1.18.1; <code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code>
+then ships it once the owner approves the release.</p></li>
 </ul>
 </section>
-<section id="hardware">
-<h2>2. Hardware<a class="headerlink" href="#hardware" title="Link to this heading">¶</a></h2>
-<section id="board-pi-3a">
-<h3>2.1 Board: Pi 3A+<a class="headerlink" href="#board-pi-3a" title="Link to this heading">¶</a></h3>
+<section id="hardware-hitl-rig-3-becomes-the-bridge">
+<h2>2. Hardware: hitl-rig-3 becomes the bridge<a class="headerlink" href="#hardware-hitl-rig-3-becomes-the-bridge" title="Link to this heading">¶</a></h2>
+<p>The SD card mux is out of stock, and the owner has a spare board: <strong>hitl-rig-3</strong>, a Pi 3B+ that is
+too slow to be a rig host. It is recommissioned as the bridge DUT. It is cordoned out of the
+reservation pool, its rig state is backed up, and it runs the bridge image. There is no relay
+and no mux. Hands-free recovery comes from two things that already exist or are cheap: the
+bridge’s automatic rollback (§4.4), and network boot from rig-1 when the card no longer boots
+at all (§2.4).</p>
+<section id="board-pi-3b-hitl-rig-3">
+<h3>2.1 Board: Pi 3B+ (hitl-rig-3)<a class="headerlink" href="#board-pi-3b-hitl-rig-3" title="Link to this heading">¶</a></h3>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
 <tr class="row-odd"><th class="head"><p></p></th>
-<th class="head"><p>Pi 3A+ (recommended)</p></th>
-<th class="head"><p>Pi Zero 2 W</p></th>
-<th class="head"><p>Pi 3B+</p></th>
+<th class="head"><p>Pi 3B+ (hitl-rig-3)</p></th>
+<th class="head"><p>Field bridge (Pi 3A+)</p></th>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p>Matches the field bridge</p></td>
-<td><p><strong>yes</strong> (D-611 bench board)</p></td>
-<td><p>no</p></td>
-<td><p>no</p></td>
+<tr class="row-even"><td><p>SoC, Wi-Fi/BT chip</p></td>
+<td><p>BCM2837B0, CYW43455</p></td>
+<td><p>same</p></td>
 </tr>
-<tr class="row-odd"><td><p>Wi-Fi chip</p></td>
-<td><p>CYW43455, the chip the mesh transport was measured on (mesh-pi-transport.md §4.1)</p></td>
-<td><p>CYW43436, never measured for the mesh (§6 item 2)</p></td>
-<td><p>CYW43455</p></td>
-</tr>
-<tr class="row-even"><td><p>RAM</p></td>
-<td><p>512 MB + zram (the field’s tight case for OTA and Node)</p></td>
-<td><p>512 MB + zram</p></td>
+<tr class="row-odd"><td><p>RAM</p></td>
 <td><p>1 GB</p></td>
-</tr>
-<tr class="row-odd"><td><p>USB</p></td>
-<td><p>1 × USB-A on mainline dwc2 (rpi.nix)</p></td>
-<td><p>1 × micro-USB OTG</p></td>
-<td><p>4 × USB-A + Ethernet behind dwc_otg</p></td>
+<td><p>512 MB</p></td>
 </tr>
 <tr class="row-even"><td><p>Ethernet</p></td>
-<td><p>none: needs a USB adapter</p></td>
-<td><p>none: needs an OTG adapter</p></td>
-<td><p>built in</p></td>
+<td><p>built in (LAN7515 on USB), powered over PoE</p></td>
+<td><p>none</p></td>
 </tr>
 <tr class="row-odd"><td><p>Image</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">image-pi3</span></code> (shared with 3B/3B+)</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">image-zero2w</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">image-pi3</span></code> / <code class="docutils literal notranslate"><span class="pre">toplevel-pi3-hitl</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">image-pi3</span></code></p></td>
 </tr>
-<tr class="row-even"><td><p>Price</p></td>
-<td><p>~$25</p></td>
-<td><p>~$15</p></td>
-<td><p>~$35</p></td>
+<tr class="row-even"><td><p>Boot ROM</p></td>
+<td><p>SD, then USB, then network (OTP 17 = <code class="docutils literal notranslate"><span class="pre">3020000a</span></code>: enabled)</p></td>
+<td><p>SD, then USB</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>The 3A+ exercises what the owner’s bridge runs: 512 MB, the dwc2 USB path, the CYW43455 driver
-and firmware, and the patched brcmfmac. A Zero 2 W would test a radio no user bridge has been
-checked on. A 3B+ hides the memory limit.</p>
+<p>The radio, its firmware, the patched brcmfmac and the image are the field’s. What it doesn’t
+exercise is the 3A+’s 512 MB. The memory-tight cases (OTA download, Node) are checked by reading
+peak memory in the tests and comparing it with 512 MB, not by running out.</p>
 </section>
-<section id="what-else-the-bridge-needs">
-<h3>2.2 What else the bridge needs<a class="headerlink" href="#what-else-the-bridge-needs" title="Link to this heading">¶</a></h3>
+<section id="what-it-has-and-what-it-lacks">
+<h3>2.2 What it has, and what it lacks<a class="headerlink" href="#what-it-has-and-what-it-lacks" title="Link to this heading">¶</a></h3>
 <ul class="simple">
-<li><p><strong>Power:</strong> its own 5.1 V / 2.5 A micro-USB supply on a rack outlet, not rig USB. The rig Pi 5s
-run on PoE HATs with a 1.6 A USB budget that 4 C6s already use (hitl-rig-usb-power-budget).</p></li>
-<li><p><strong>Power control:</strong> a 1-channel USB relay on the supply’s 5 V line, wired through the
-<strong>normally-closed</strong> contact. With no USB or a rebooting rig, the bridge stays powered. The
-relay’s USB side is a CH340 serial port on rig-1’s USB, passed into the reservation as a unit
-component. Only the holder of <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> can switch it. Needed for power-cut tests (§5.2),
-hard hangs and the re-image path. The LED-Mapper Pis have no switchable power, so
-<code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code> fakes power cuts with <code class="docutils literal notranslate"><span class="pre">sysrq</span></code>, which can’t cut power during the boot firmware.</p></li>
-<li><p><strong>Management link:</strong> a USB 2.0 Ethernet adapter (RTL8152 or AX88772) on the 3A+’s only USB
-port, cabled to the rack switch like every other DUT Pi (pi/hitl/README.md: “every rig and DUT
-Pi is on Ethernet”). Improv, AP joins and mesh tests all cycle <code class="docutils literal notranslate"><span class="pre">wlan0</span></code>. Ethernet keeps SSH up
-while they do. In the HITL image <code class="docutils literal notranslate"><span class="pre">eth0</span></code> is <code class="docutils literal notranslate"><span class="pre">ipv4.never-default</span></code>, so the bridge’s own traffic
-(relay, OTA downloads, fixtures) goes over Wi-Fi as in the field (§6).</p></li>
-<li><p><strong>Console:</strong> a 3.3 V USB-UART with a unique serial number (FT232R or CP2102N), on GPIO 14/15
-(header pins 8 and 10, ground on 6), into rig-1’s USB. <code class="docutils literal notranslate"><span class="pre">rpi.nix</span></code> already puts the kernel
-console on <code class="docutils literal notranslate"><span class="pre">serial0</span></code> at 115200. This is the out-of-band view: boot, the stage-1 watchdog, the
-OTA trial boot, kernel panics. The DUT serial log rule (hitl-firmware-logs-standard) is met
-the way it is for C6s: the harness captures the console for the whole reservation and attaches
-it to any failure.</p></li>
-<li><p><strong>SD card mux:</strong> an SDWire-class mux (SDWireC or compatible: a microSD adapter in the Pi’s slot,
-USB mass storage on the rig side, a USB control interface to switch). With the Pi off, the
-reservation writes a known-good image to the card, switches the card back and powers on. This
-is the only way to recover a card that no longer boots without the owner. It is also the only
-way to test the U-Boot to tryboot card migration (§5.2, T7), which changes a card for good.</p></li>
-<li><p><strong>Cards:</strong> two 32 GB high-endurance microSD cards. One goes in the mux. The spare is flashed
-with the known-good image and kept on the rack.</p></li>
-<li><p><strong>No OLED HAT</strong> at first. The display’s confirm flow goes through
-<code class="docutils literal notranslate"><span class="pre">/run/splanc-update-request/&lt;action&gt;</span></code> files, which the tests write directly (§5.3). A HAT
-would cover the UART pins unless it’s on a stacking header. It can be added later for display
-tests.</p></li>
+<li><p><strong>Power:</strong> PoE from the rack switch. It always has Ethernet. Nothing can switch its power, so a
+hard hang that the watchdogs don’t catch needs hands (§4.4).</p></li>
+<li><p><strong>Management link:</strong> its own Ethernet (<code class="docutils literal notranslate"><span class="pre">enu1u1u1</span></code>, 192.168.68.0/22, the rack LAN that rig-1’s
+<code class="docutils literal notranslate"><span class="pre">end0</span></code> is on). SSH, the health check and recovery all use it. In the field the bridge has no
+Ethernet; here it stays a normal link, because until a test gives the bridge the rig AP it is
+the only one. A test that needs the field’s Wi-Fi egress sets the wired profile
+<code class="docutils literal notranslate"><span class="pre">never-default</span></code> for its run (§6).</p></li>
+<li><p><strong>No Tailscale.</strong> Its tailnet node was tagged <code class="docutils literal notranslate"><span class="pre">tag:splanc-hitl</span></code> with the rig auth key. The
+<code class="docutils literal notranslate"><span class="pre">hitl</span></code> client takes every online node with that tag for a reservation rig, so a bridge on the
+tailnet would be queried on <code class="docutils literal notranslate"><span class="pre">:8087</span></code>, show no daemon and fail CI as a rig that’s down. With
+tailscaled gone, the node goes offline and discovery skips it. The bridge is reached over the
+rack LAN from rig-1: from a reservation container on rig-1, or with <code class="docutils literal notranslate"><span class="pre">ssh</span> <span class="pre">-J</span></code> through rig-1.</p></li>
+<li><p><strong>No serial console.</strong> None is needed for recovery, which uses SSH and network boot. Boot
+failures are diagnosed from the previous boot’s journal once the bridge is back.</p></li>
+<li><p><strong>No OLED HAT</strong>, as before. The display’s confirm flow goes through
+<code class="docutils literal notranslate"><span class="pre">/run/splanc-update-request/&lt;action&gt;</span></code> files, which the tests write directly.</p></li>
 </ul>
 </section>
-<section id="wiring">
-<h3>2.3 Wiring<a class="headerlink" href="#wiring" title="Link to this heading">¶</a></h3>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>rack outlet ── 5.1 V PSU ── relay (NC) ── micro-USB PWR ─┐
-                                                         │  Pi 3A+  (SD slot: SDWire card adapter)
-rig-1 USB ── USB-UART ─── GPIO 8/10/6 (console) ─────────┤
-rig-1 USB ── relay control (CH340)                       │
-rig-1 USB ── SDWire (mass storage + control) ── card ────┤
-rack switch ── USB Ethernet adapter ── USB-A ────────────┘
-          wlan0 ~~~ rig-1 provisioning AP ~~~ rig-1 C6 DUTs (same rack, &lt; 1 m)
-</pre></div>
-</div>
-<p>Put the SDWire and the UART on the rig-1 Pi 5’s other USB controller from the C6 hub. A card
-write is a few hundred MB of bulk traffic, and the C6s’ flashing shares the bus with the hub
-(hitl-rig-hardware-constraints). The relay and the UART each draw well under 50 mA.</p>
+<section id="where-it-sits-on-the-radio">
+<h3>2.3 Where it sits on the radio<a class="headerlink" href="#where-it-sits-on-the-radio" title="Link to this heading">¶</a></h3>
+<p>All rigs share one 12U rack. rig-3 sits in it a short distance from rig-1’s C6 hub, which is the
+same geometry the C6 mesh tests already use. The bridge meshes on its AP’s channel
+(AP-anchored, mesh.md §4.2). rig-1’s C6s join the same AP, rig-1’s provisioning AP, so they share
+one channel by construction. C6s on other rigs are on other APs and other mesh ids, and a mesh
+member ignores other meshes’ frames. rig-3’s onboard Wi-Fi was unused as a rig (its rig AP was
+never brought up), so nothing else on the rack depended on it.</p>
 </section>
-<section id="cost-approximate-december-2026">
-<h3>2.4 Cost (approximate, December 2026)<a class="headerlink" href="#cost-approximate-december-2026" title="Link to this heading">¶</a></h3>
-<div class="table-wrapper colwidths-auto docutils container">
-<table class="docutils align-default">
-<thead>
-<tr class="row-odd"><th class="head"><p>Item</p></th>
-<th class="head"><p>Qty</p></th>
-<th class="head"><p>~USD</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>Raspberry Pi 3A+</p></td>
-<td><p>1</p></td>
-<td><p>25</p></td>
-</tr>
-<tr class="row-odd"><td><p>5.1 V 2.5 A micro-USB supply (official)</p></td>
-<td><p>1</p></td>
-<td><p>10</p></td>
-</tr>
-<tr class="row-even"><td><p>32 GB high-endurance microSD</p></td>
-<td><p>2</p></td>
-<td><p>24</p></td>
-</tr>
-<tr class="row-odd"><td><p>USB 2.0 Ethernet adapter (RTL8152/AX88772) + patch cable</p></td>
-<td><p>1</p></td>
-<td><p>15</p></td>
-</tr>
-<tr class="row-even"><td><p>3.3 V USB-UART, FT232R or CP2102N, with jumper wires</p></td>
-<td><p>1</p></td>
-<td><p>12</p></td>
-</tr>
-<tr class="row-odd"><td><p>1-channel USB relay (CH340) + micro-USB power pigtail</p></td>
-<td><p>1</p></td>
-<td><p>12</p></td>
-</tr>
-<tr class="row-even"><td><p>SD card mux (SDWireC or compatible)</p></td>
-<td><p>1</p></td>
-<td><p>60</p></td>
-</tr>
-<tr class="row-odd"><td><p><strong>Total</strong></p></td>
-<td><p></p></td>
-<td><p><strong>~160</strong></p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>Without the SD mux it’s about $100. You then lose the unattended re-image (a dead card waits
-for the owner) and the card-migration test. Prices vary by seller; the mux is the uncertain one.</p>
-</section>
-<section id="which-rig">
-<h3>2.5 Which rig<a class="headerlink" href="#which-rig" title="Link to this heading">¶</a></h3>
-<div class="table-wrapper colwidths-auto docutils container">
-<table class="docutils align-default">
-<thead>
-<tr class="row-odd"><th class="head"><p></p></th>
-<th class="head"><p>rig-1 (recommended)</p></th>
-<th class="head"><p>rig-5</p></th>
-<th class="head"><p>rig-2</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>C6s on its AP</p></td>
-<td><p>4</p></td>
-<td><p>2 (XIAO)</p></td>
-<td><p>5</p></td>
-</tr>
-<tr class="row-odd"><td><p>Precedent</p></td>
-<td><p>hosts both DUT Pis (seeded network units, Ethernet, the <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code> pattern)</p></td>
-<td><p>none</p></td>
-<td><p>none</p></td>
-</tr>
-<tr class="row-even"><td><p>Load</p></td>
-<td><p>moderate</p></td>
-<td><p>light</p></td>
-<td><p>busiest, has the analyzer (scarce)</p></td>
-</tr>
-<tr class="row-odd"><td><p>AP</p></td>
-<td><p>onboard Pi 5</p></td>
-<td><p>RTL8851BU dongle; rig-4’s twin has throughput trouble (D-766)</p></td>
-<td><p>onboard Pi 5</p></td>
-</tr>
-<tr class="row-even"><td><p>Mesh tests already run there</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">mesh_app_e2e</span></code>, <code class="docutils literal notranslate"><span class="pre">mesh_join_admin</span></code></p></td>
-<td><p>2-board gangs only</p></td>
-<td><p>yes</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>rig-1 is the natural home. A bridge + 2 C6 gang leaves 2 of its C6s for other work, and
-bridge + 3 C6 is possible when a test needs a hop. rig-5 is the fallback: bridge + its 2 XIAO
-C6s makes a 3-node mesh without taking capacity from rig-1. Its dongle AP adds a variable that
-has nothing to do with the bridge.</p>
-<p><strong>Radio range.</strong> All rigs share one 12U rack, so any spot within a metre of rig-1’s C6 hub has
-the same geometry the C6 mesh tests already use. The bridge meshes on its AP’s channel
-(AP-anchored, mesh.md §4.2), and rig-1’s C6s join the same AP, so they share one channel by
-construction. C6s on other rigs are on other APs and other mesh ids. A mesh member ignores other
-meshes’ frames.</p>
+<section id="recovery-netboot-from-rig-1">
+<h3>2.4 Recovery netboot from rig-1<a class="headerlink" href="#recovery-netboot-from-rig-1" title="Link to this heading">¶</a></h3>
+<p>The Pi 3B+ boot ROM reads <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> from the card. When it can’t (no card, no FAT, no
+<code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>), it tries USB and then network boot. rig-3’s OTP has network boot enabled, as
+every 3B+ ships, so no OTP change is needed. rig-1 serves a recovery boot to rig-3’s MAC only
+(<code class="docutils literal notranslate"><span class="pre">pi/hitl/nix/hitl-bridge-netboot.nix</span></code>, active on <code class="docutils literal notranslate"><span class="pre">hitl-rig-1</span></code> only):</p>
+<ul class="simple">
+<li><p><strong>Proxy DHCP and TFTP:</strong> dnsmasq on rig-1’s <code class="docutils literal notranslate"><span class="pre">end0</span></code> in proxy mode. It answers only rig-3’s
+PXE request, hands out no addresses (the LAN’s DHCP server still does that) and serves no DNS.
+It binds <code class="docutils literal notranslate"><span class="pre">end0</span></code> only; NetworkManager’s dnsmasq for the provisioning AP on <code class="docutils literal notranslate"><span class="pre">wlan0</span></code> is untouched.</p></li>
+<li><p><strong>Payload</strong> (<code class="docutils literal notranslate"><span class="pre">pi/bridge/image#hitl-recovery-pi3</span></code>): the Pi firmware, the bridge’s own pi3
+kernel and its stage 1 with a hook. The hook takes the image URL from the kernel command
+line, streams the known-good image from rig-1 over HTTP onto the card, checks it against its
+sha256 and reboots. It never mounts a root. The card then boots by itself, as <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code>.</p></li>
+<li><p><strong>Known-good image:</strong> the <code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> CI artifact, served by a small HTTP server on rig-1’s
+<code class="docutils literal notranslate"><span class="pre">end0</span></code>. Both are seeded as data, not baked into rig-1’s system
+(<code class="docutils literal notranslate"><span class="pre">pi/hitl/scripts/seed-bridge-recovery.sh</span></code>), so moving to a newer golden image needs no rig
+redeploy.</p></li>
+<li><p><strong>Limit:</strong> the ROM only falls back when it can’t read <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>. If <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> is
+readable but corrupt, or a later file is bad (<code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, the kernel, the
+initrd), the Pi hangs, and with no power control that needs hands.</p></li>
+</ul>
 </section>
 </section>
 <section id="registry">
@@ -570,56 +466,42 @@ meshes’ frames.</p>
 <section id="the-unit">
 <h3>3.1 The unit<a class="headerlink" href="#the-unit" title="Link to this heading">¶</a></h3>
 <p>The bridge is a network DUT like the LED-Mapper Pis: seeded at runtime into
-<code class="docutils literal notranslate"><span class="pre">/var/lib/hitl/seeded-units.json</span></code>, with no image rebuild. It is a <strong>composite</strong> seeded unit
-(<code class="docutils literal notranslate"><span class="pre">discovery.SeededUnit.Components</span></code>, already in hitl-reserve), so the console, relay and mux go to
-whoever holds the bridge:</p>
+<code class="docutils literal notranslate"><span class="pre">/var/lib/hitl/seeded-units.json</span></code> on <strong>rig-1</strong>, with no image rebuild. rig-1’s reservations reach
+it over the rack LAN, and its C6s share rig-1’s AP with it. With no relay, mux or console there
+are no USB components, so it’s a plain single-component unit like <code class="docutils literal notranslate"><span class="pre">pi-ledmapper-*</span></code>:</p>
 <div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
 <span class="w">  </span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1&quot;</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">&quot;type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge&quot;</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;network&quot;</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">&quot;address&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1.local&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;address&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;192.168.68.52&quot;</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">&quot;env&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<span class="w">    </span><span class="nt">&quot;HITL_DUT_ADDR&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1.local&quot;</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">&quot;HITL_DUT_ADDR&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;192.168.68.52&quot;</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">&quot;HITL_DUT_SSH_USER&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;root&quot;</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">&quot;HITL_DUT_SSH_PORT&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;22&quot;</span><span class="p">,</span>
-<span class="w">    </span><span class="nt">&quot;HITL_DUT_BLE_MAC&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;&lt;the 3A+&#39;s onboard BT MAC&gt;&quot;</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">&quot;HITL_DUT_BLE_MAC&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;&lt;rig-3&#39;s onboard BT MAC&gt;&quot;</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">&quot;HITL_DUT_ETH_MAC&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;b8:27:eb:ee:d8:ad&quot;</span><span class="p">,</span>
 <span class="w">    </span><span class="nt">&quot;HITL_BRIDGE_BOARD&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi3&quot;</span>
-<span class="w">  </span><span class="p">},</span>
-<span class="w">  </span><span class="nt">&quot;components&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<span class="w">    </span><span class="p">{</span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;network&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;address&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1.local&quot;</span><span class="p">},</span>
-<span class="w">    </span><span class="p">{</span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1-console&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;uart-console&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;usb&quot;</span><span class="p">,</span>
-<span class="w">     </span><span class="nt">&quot;devices&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_&lt;serial&gt;-if00-port0&quot;</span><span class="p">],</span>
-<span class="w">     </span><span class="nt">&quot;env&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;HITL_BRIDGE_CONSOLE&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_&lt;serial&gt;-if00-port0&quot;</span><span class="p">}},</span>
-<span class="w">    </span><span class="p">{</span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1-power&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;usb-relay&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;usb&quot;</span><span class="p">,</span>
-<span class="w">     </span><span class="nt">&quot;devices&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;/dev/serial/by-path/&lt;rig-1 port&gt;&quot;</span><span class="p">],</span>
-<span class="w">     </span><span class="nt">&quot;env&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;HITL_BRIDGE_RELAY&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;/dev/serial/by-path/&lt;rig-1 port&gt;&quot;</span><span class="p">}},</span>
-<span class="w">    </span><span class="p">{</span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1-sd&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;sd-mux&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;usb&quot;</span><span class="p">,</span>
-<span class="w">     </span><span class="nt">&quot;devices&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;/dev/disk/by-id/&lt;sdwire disk&gt;&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;/dev/bus/usb/&lt;sdwire ctl&gt;&quot;</span><span class="p">],</span>
-<span class="w">     </span><span class="nt">&quot;env&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;HITL_BRIDGE_SDMUX&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;&lt;sdwire serial&gt;&quot;</span><span class="p">}}</span>
-<span class="w">  </span><span class="p">]</span>
+<span class="w">  </span><span class="p">}</span>
 <span class="p">}</span>
 </pre></div>
 </div>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">seed-network-dut.sh</span></code> writes only single-component units today. It gains <code class="docutils literal notranslate"><span class="pre">--component</span> <span class="pre">NAME:TYPE:DEVICE</span></code> (repeatable), or this entry is written with the same atomic copy. Either way
-it’s a splanc change, not a hitl-reserve one.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">seed-network-dut.sh</span> <span class="pre">--name</span> <span class="pre">pi-bridge-1</span> <span class="pre">--addr</span> <span class="pre">192.168.68.52</span> <span class="pre">--sku</span> <span class="pre">pi-bridge</span></code> writes it.
+The address is its Ethernet address. If DHCP moves it, as after a card rewrite, it is found
+again by its MAC and re-seeded.</p></li>
 <li><p>Seeded units default to <strong>pin-only</strong>: only a request for type <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code> or unit
 <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> lands on it, never a caps-only C6 job.</p></li>
-<li><p>The relay is a CH340 with no serial number, so it’s addressed by USB path. Only one sits on
-the rig, and the path is fixed by the port it’s plugged into.</p></li>
 </ul>
 </section>
 <section id="catalog">
 <h3>3.2 Catalog<a class="headerlink" href="#catalog" title="Link to this heading">¶</a></h3>
 <p><code class="docutils literal notranslate"><span class="pre">pi/hitl/reserve/catalog.json</span></code> (fleet-identical, baked into every rig image) gains:</p>
-<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="nt">&quot;pi-bridge&quot;</span><span class="p">:</span><span class="w">    </span><span class="p">{</span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;network&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;capabilities&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;pi-bridge&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;mesh-radio&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;improv&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;board:pi3a&quot;</span><span class="p">]},</span>
-<span class="nt">&quot;uart-console&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;usb&quot;</span><span class="p">,</span><span class="w">     </span><span class="nt">&quot;capabilities&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;console&quot;</span><span class="p">]},</span>
-<span class="nt">&quot;usb-relay&quot;</span><span class="p">:</span><span class="w">    </span><span class="p">{</span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;usb&quot;</span><span class="p">,</span><span class="w">     </span><span class="nt">&quot;capabilities&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;power-switch&quot;</span><span class="p">]},</span>
-<span class="nt">&quot;sd-mux&quot;</span><span class="p">:</span><span class="w">       </span><span class="p">{</span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;usb&quot;</span><span class="p">,</span><span class="w">     </span><span class="nt">&quot;capabilities&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;sd-mux&quot;</span><span class="p">]}</span>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="nt">&quot;pi-bridge&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;network&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;capabilities&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;pi-bridge&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;mesh-radio&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;improv&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;board:pi3&quot;</span><span class="p">]}</span>
 </pre></div>
 </div>
 <p>and rig-1’s host cap rises by one (6 to 7) with a <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code> class cap of 1. This ships with the
-next idle-gated rig-1 redeploy, which the hitl-reserve pin bump (#889) also needs.</p>
+idle-gated rig-1 redeploy that also brings the recovery netboot (§2.4) and the hitl-reserve pin
+bump (#889).</p>
 </section>
 <section id="colocation-and-the-scheduler">
 <h3>3.3 Colocation and the scheduler<a class="headerlink" href="#colocation-and-the-scheduler" title="Link to this heading">¶</a></h3>
@@ -669,7 +551,7 @@ use today.</p></li>
 <tr class="row-even"><td><p><strong>golden</strong></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> at the newest <code class="docutils literal notranslate"><span class="pre">pi-bridge-v*</span></code> tag</p></td>
 <td><p>release key + TEST key</p></td>
-<td><p>GC root <code class="docutils literal notranslate"><span class="pre">/nix/var/nix/gcroots/hitl/golden</span></code>; also the <code class="docutils literal notranslate"><span class="pre">.img.zst</span></code> the mux writes</p></td>
+<td><p>the committed system; also the <code class="docutils literal notranslate"><span class="pre">.img.zst</span></code> rig-1’s recovery netboot writes (§2.4)</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>old</strong></p></td>
 <td><p>the stock <code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.3.2</span></code> pi3 system (released, release key only)</p></td>
@@ -684,18 +566,26 @@ use today.</p></li>
 </tbody>
 </table>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> is the field <code class="docutils literal notranslate"><span class="pre">image-pi3</span></code> plus a small, listed delta (a module <code class="docutils literal notranslate"><span class="pre">nix/hitl.nix</span></code>,
-only in the <code class="docutils literal notranslate"><span class="pre">-hitl</span></code> outputs):</p>
+<p><code class="docutils literal notranslate"><span class="pre">toplevel-pi3-hitl</span></code> / <code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> is the field pi3 system plus one module
+(<code class="docutils literal notranslate"><span class="pre">pi/bridge/image/nix/hitl.nix</span></code>, only in the <code class="docutils literal notranslate"><span class="pre">-hitl</span></code> flake outputs):</p>
 <ul class="simple">
-<li><p>the rig’s deploy key in <code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-ssh/authorized_keys</span></code>, so sshd runs;</p></li>
-<li><p>the checked-in TEST OTA key next to the release key in <code class="docutils literal notranslate"><span class="pre">ota-public-keys.txt</span></code>. This mirrors
-<code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code>, which signs with the TEST key for a TEST-trust updater, never the release key;</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">SPLANC_AUTO_UPDATE=0</span></code>, so background checks never race a test;</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">eth0</span></code> as <code class="docutils literal notranslate"><span class="pre">never-default</span></code> (§2.2);</p></li>
-<li><p>the agent bundle from the build tree (<code class="docutils literal notranslate"><span class="pre">//agent:bundle</span></code>) instead of <code class="docutils literal notranslate"><span class="pre">agent-pin.json</span></code>, so
-pimesh and agent changes in the change under test are what runs;</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">enable_uart=1</span></code>, if <code class="docutils literal notranslate"><span class="pre">nixos-raspberrypi</span></code> doesn’t already set it for the pi3 console.</p></li>
+<li><p><strong>SSH always on</strong> for the rig’s deploy key (<code class="docutils literal notranslate"><span class="pre">hitl/deploy_key.pub</span></code>). The field image runs sshd
+only when the flasher left an <code class="docutils literal notranslate"><span class="pre">authorized_keys</span></code> file on the card.</p></li>
+<li><p><strong>Updates trust the checked-in TEST key too</strong> (<code class="docutils literal notranslate"><span class="pre">hitl/test-signing-key.pub</span></code>) and may come over
+http. This mirrors <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code>, which signs with a TEST key for a TEST-trust updater, never
+the release key. The update timers are off, so background checks never race a test.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">splanc-hitl-ota</span> <span class="pre">&lt;toplevel&gt;</span></code></strong> installs a system through the real updater (§4.4).</p></li>
+<li><p><strong>A stricter health check:</strong> <code class="docutils literal notranslate"><span class="pre">sshd</span></code> and <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code> join the health units, so the
+trial also has to be reachable: the rack LAN gateway answers a ping, and sshd answers on the
+LAN address.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">SPLANC_BRIDGE_PLAYERS=&#64;/var/lib/splanc-hitl/players</span></code></strong> (agent #918): the bridge only touches
+the reservation’s C6s (§6).</p></li>
+<li><p><strong>No Tailscale</strong> (§2.2).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">pi3-hitl-bad-{bridge-unit,kernel-panic,ssh-unreachable}</span></code>: deliberately broken twins for the
+rollback checks.</p></li>
 </ul>
+<p>Later, for the per-change lane: the agent bundle built from the tree (<code class="docutils literal notranslate"><span class="pre">//agent:bundle</span></code>) instead of
+<code class="docutils literal notranslate"><span class="pre">agent-pin.json</span></code>, so pimesh and agent changes under test are what runs.</p>
 <p>Nothing else differs. The field image never trusts the TEST key.</p>
 </section>
 <section id="start-of-a-reservation-bridge-dut-prepare">
@@ -705,10 +595,10 @@ golden.</p>
 <ol class="arabic simple">
 <li><p><strong>Reach it.</strong> If SSH doesn’t answer in 60 s, run the recovery ladder (§4.4).</p></li>
 <li><p><strong>Pick the system.</strong> If the running system isn’t the one the test asks for (golden by
-default), boot it: <code class="docutils literal notranslate"><span class="pre">nix-env</span> <span class="pre">-p</span> <span class="pre">/nix/var/nix/profiles/system</span> <span class="pre">--set</span> <span class="pre">&lt;path&gt;</span></code>, then
-<code class="docutils literal notranslate"><span class="pre">switch-to-configuration</span> <span class="pre">boot</span></code>, then reboot. <code class="docutils literal notranslate"><span class="pre">deploy_live</span></code> and <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code> do the same.
-A candidate comes from Cachix: the bridge has internet through the rig AP’s NAT, and <code class="docutils literal notranslate"><span class="pre">nix</span> <span class="pre">copy</span> <span class="pre">--from</span> <span class="pre">https://fugstudio.cachix.org</span></code> runs with the cache’s public key passed on the command
-line. Its closure differs from golden by a few MB unless nixpkgs moved.</p></li>
+default), install it with <code class="docutils literal notranslate"><span class="pre">splanc-hitl-ota</span> <span class="pre">&lt;toplevel&gt;</span></code>: it fetches the closure from Cachix,
+TEST-signs it into a local channel and applies it through the updater, so the switch is a
+trial with rollback (§4.4). Never <code class="docutils literal notranslate"><span class="pre">switch-to-configuration</span> <span class="pre">boot</span></code> directly. The closure differs
+from golden by a few MB unless nixpkgs moved.</p></li>
 <li><p><strong>Reset state</strong> (services stopped, then started again):</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-bridge</span></code>: bridge identity and hub config. Deleted, so pairing starts fresh.
@@ -727,31 +617,84 @@ written by <code class="docutils literal notranslate"><span class="pre">prepare<
 answers with no mesh.</p></li>
 </ol>
 <p><code class="docutils literal notranslate"><span class="pre">prepare</span></code> never writes the SD card. Generations plus deleting state cover every test in §5
-except T7.</p>
+except T7, which uses the recovery netboot to put an old card image in place.</p>
 </section>
 <section id="end-of-a-reservation">
 <h3>4.3 End of a reservation<a class="headerlink" href="#end-of-a-reservation" title="Link to this heading">¶</a></h3>
 <p>The bridge leaves any mesh (<code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">mesh</span> <span class="pre">leave</span></code>), and the C6s leave theirs (as
 <code class="docutils literal notranslate"><span class="pre">mesh_join_admin</span></code> does). The bridge then goes back to golden if a test changed the system. The
-console log and journals (<code class="docutils literal notranslate"><span class="pre">journalctl</span> <span class="pre">-b</span> <span class="pre">-1</span></code> too, after a reboot) go to <code class="docutils literal notranslate"><span class="pre">$HITL_SERIAL_LOG_DIR</span></code>
+journals (<code class="docutils literal notranslate"><span class="pre">journalctl</span> <span class="pre">-b</span> <span class="pre">-1</span></code> too, after a reboot) go to <code class="docutils literal notranslate"><span class="pre">$HITL_SERIAL_LOG_DIR</span></code>
 whatever the verdict. The next reservation’s <code class="docutils literal notranslate"><span class="pre">prepare</span></code> doesn’t trust any of this; it checks
 again.</p>
 </section>
 <section id="recovery-ladder">
 <h3>4.4 Recovery ladder<a class="headerlink" href="#recovery-ladder" title="Link to this heading">¶</a></h3>
-<p>When SSH doesn’t come back:</p>
+<p>D-405 (no boot experiments on HITL Pis) protects rig hosts. rig-3 is no longer a rig host: it is a
+DUT. Deliberately broken systems, trial boots and card rewrites are what this DUT is for, so
+D-405 doesn’t apply to it.</p>
+<p><strong>Every system change goes through the updater</strong> (<code class="docutils literal notranslate"><span class="pre">splanc-hitl-ota</span> <span class="pre">&lt;toplevel&gt;</span></code> on the bridge).
+The tool builds a TEST-signed channel on the bridge from the closure, serves it on <code class="docutils literal notranslate"><span class="pre">127.0.0.1</span></code>
+and runs <code class="docutils literal notranslate"><span class="pre">splanc-system-update</span> <span class="pre">apply</span></code> against it. So every deploy is a one-shot tryboot trial:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Failure in the new system</p></th>
+<th class="head"><p>What happens</p></th>
+<th class="head"><p>Hands?</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Kernel, initrd or cmdline won’t boot; stage-1 panic or hang</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">panic=10</span></code>, the stage-1 watchdog (180 s); tryboot falls back to the committed system</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-odd"><td><p>Userspace hang</p></td>
+<td><p>systemd’s 15 s hardware watchdog resets; same fallback</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-display</span></code>, NetworkManager, <code class="docutils literal notranslate"><span class="pre">sshd</span></code> or <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code> not up and stable for 30 s within 300 s; default route lost</p></td>
+<td><p>health check fails; rollback</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-odd"><td><p>Reachable from nowhere (sshd up but the LAN or port 22 gone)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code> fails (LAN gateway ping plus the sshd banner on the LAN address); rollback</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-even"><td><p>Power cut during the trial</p></td>
+<td><p>the next boot is the committed system</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-odd"><td><p>The card no longer boots (no FAT, no <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>)</p></td>
+<td><p>recovery netboot from rig-1 rewrites the card (§2.4)</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-even"><td><p>A system that passes the health check and breaks later</p></td>
+<td><p>committed, so it stays</p></td>
+<td><p><strong>yes</strong>, unless SSH still works</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> readable but corrupt, or a bad <code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, kernel or initrd</p></td>
+<td><p>firmware hang before Linux; no power control</p></td>
+<td><p><strong>yes</strong></p></td>
+</tr>
+<tr class="row-even"><td><p>Card dead or write-protected</p></td>
+<td><p>netboot rewrites it again and again</p></td>
+<td><p><strong>yes</strong> (new card)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Never</strong> deploy with a plain <code class="docutils literal notranslate"><span class="pre">switch-to-configuration</span> <span class="pre">boot</span></code>: on a kernel-loader card that makes
+the new system the default at once, with no trial.</p>
+<p>Agent-bundle updates have no health check. The tests check the bridge after one and reinstall the
+baked bundle if it fails.</p>
+<p>When SSH doesn’t come back within 6 minutes (a full trial and rollback):</p>
 <ol class="arabic simple">
-<li><p>Read the console. If there’s a login prompt but no network, restart NetworkManager over the
-console.</p></li>
-<li><p>Power-cycle with the relay (5 s off). Wait 3 min; the first boot after a re-image takes
-longer (<code class="docutils literal notranslate"><span class="pre">splanc.boot_deadline</span></code>).</p></li>
-<li><p>Re-image: power off, switch the mux to the rig, write <code class="docutils literal notranslate"><span class="pre">golden.img.zst</span></code> with a read-back check,
-switch the mux to the Pi, power on. Then re-seed <code class="docutils literal notranslate"><span class="pre">authorized_keys</span></code> and <code class="docutils literal notranslate"><span class="pre">hitl-ap</span></code> from the
-console or the boot partition (<code class="docutils literal notranslate"><span class="pre">splanc-flash-config</span></code> imports them from FAT on first boot,
-the flasher’s path).</p></li>
+<li><p>Look for it at its MAC on the LAN from rig-1. DHCP can hand it a new address after a rewrite.</p></li>
+<li><p>If the card is the problem, force the recovery path: from a working system,
+<code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">/boot/firmware/bootcode.bin</span> <span class="pre">&amp;&amp;</span> <span class="pre">reboot</span></code> netboots and rewrites the card.</p></li>
 <li><p>If it’s still down, the test <strong>fails</strong> and names the unit (owner rule: a broken rig is a CI
 failure, never a skip). The harness cordons <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> and files one desk TODO asking the
-owner to swap in the spare card.</p></li>
+owner to power-cycle it at the PoE switch.</p></li>
 </ol>
 </section>
 </section>
@@ -807,7 +750,7 @@ counters advance every second). Admitting a member must not cut an effect.</p></
 </thead>
 <tbody>
 <tr class="row-even"><td><p>T2 <code class="docutils literal notranslate"><span class="pre">upgrade</span></code></p></td>
-<td><p>Boot <strong>old</strong> (1.3.2), plant a sentinel in <code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-bridge</span></code>, pair once with a sandbox relay (T5) so <code class="docutils literal notranslate"><span class="pre">bridge.json</span></code> is real, then OTA to the target with <code class="docutils literal notranslate"><span class="pre">splanc-system-update</span> <span class="pre">install</span> <span class="pre">--channel</span> <span class="pre">&lt;pointer&gt;</span></code>. Checks: boots the new system through tryboot, health check commits, identity, pairing, Wi-Fi profiles, SSH host key and sentinel unchanged by hash, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> now active.</p></td>
+<td><p>Boot <strong>old</strong> (1.3.2), plant a sentinel in <code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-bridge</span></code>, pair once with a sandbox relay (§5.4) so <code class="docutils literal notranslate"><span class="pre">bridge.json</span></code> is real, then OTA to the target with <code class="docutils literal notranslate"><span class="pre">splanc-system-update</span> <span class="pre">install</span> <span class="pre">--channel</span> <span class="pre">&lt;pointer&gt;</span></code>. Checks: boots the new system through tryboot, health check commits, identity, pairing, Wi-Fi profiles, SSH host key and sentinel unchanged by hash, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> now active.</p></td>
 </tr>
 <tr class="row-odd"><td><p>T3 <code class="docutils literal notranslate"><span class="pre">badsig</span></code></p></td>
 <td><p>A pointer whose manifest has one flipped signature bit: refused before any NAR is fetched.</p></td>
@@ -815,14 +758,17 @@ counters advance every second). Admitting a member must not cut an effect.</p></
 <tr class="row-even"><td><p>T4 <code class="docutils literal notranslate"><span class="pre">unhealthy</span></code></p></td>
 <td><p>A candidate whose <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> never stays up: tryboot trial, health check fails, old system back by itself.</p></td>
 </tr>
-<tr class="row-odd"><td><p>T5 <code class="docutils literal notranslate"><span class="pre">powercut</span></code></p></td>
-<td><p>Relay off half way through the NAR download, and again during the trial boot: comes back on the old system, resumes or rolls back. Real power cuts, which <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code> can only fake.</p></td>
+<tr class="row-odd"><td><p>T5 <code class="docutils literal notranslate"><span class="pre">crash</span></code></p></td>
+<td><p>A forced reset (<code class="docutils literal notranslate"><span class="pre">sysrq</span></code> <code class="docutils literal notranslate"><span class="pre">b</span></code>, as <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code>) half way through the NAR download, and again during the trial boot: comes back on the old system, resumes or rolls back. No real power cuts: nothing switches rig-3’s PoE.</p></td>
 </tr>
 <tr class="row-even"><td><p>T6 <code class="docutils literal notranslate"><span class="pre">boot</span></code></p></td>
-<td><p>Power-on to splash and to <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> active, timed from the console. Catches boot-time regressions on the 3A+ that rpi.nix’s measurements assume.</p></td>
+<td><p>Reboot to splash and to <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> active, timed from the journal. Catches boot-time regressions that rpi.nix’s measurements assume (the 3B+ boots slightly faster than the 3A+: more RAM, same SD path).</p></td>
 </tr>
 <tr class="row-odd"><td><p>T7 <code class="docutils literal notranslate"><span class="pre">card-migration</span></code></p></td>
-<td><p>Mux-write the 1.2.0 card (U-Boot), boot it, OTA to the target: the one-way U-Boot to tryboot migration (<code class="docutils literal notranslate"><span class="pre">system-update-rpi.nix</span></code>). Then re-image golden. Nightly or at release only: it writes the card twice.</p></td>
+<td><p>Seed rig-1’s recovery server with the 1.2.0 card image (U-Boot), force a netboot rewrite (<code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">bootcode.bin</span></code>, reboot), boot it, OTA to the target: the one-way U-Boot to tryboot migration (<code class="docutils literal notranslate"><span class="pre">system-update-rpi.nix</span></code>). Then put golden back the same way. Nightly or at release only: it writes the card twice.</p></td>
+</tr>
+<tr class="row-even"><td><p>T8 <code class="docutils literal notranslate"><span class="pre">recovery</span></code></p></td>
+<td><p>Force the netboot path (<code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">bootcode.bin</span></code>, reboot): rig-1 rewrites the card and <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> comes back on golden. Nightly.</p></td>
 </tr>
 </tbody>
 </table>
@@ -895,19 +841,23 @@ every rig). The tests never need mDNS from the container:</p>
 </li>
 <li><p><strong>The bridge’s own discovery</strong> runs on <code class="docutils literal notranslate"><span class="pre">wlan0</span></code>, at layer 2 on the AP with the C6s, so it’s the
 field’s mDNS path. The AP must forward multicast between stations; NetworkManager’s AP mode
-does by default. Rollout step 4 verifies it once. If it doesn’t, the fallback is
+does by default. Rollout step 5 verifies it once. If it doesn’t, the fallback is
 <code class="docutils literal notranslate"><span class="pre">add-player</span> <span class="pre">&lt;ip&gt;</span></code> per C6, and that becomes a finding to report.</p></li>
 <li><p><strong>Isolation: the main open risk.</strong> rig-1’s AP is shared by every reservation on rig-1. The
 bridge agent opens a session to every fixture it discovers (#705), and that would include
 other reservations’ C6s. On a heap-starved C6, an unexpected TLS session can fail someone
-else’s test. Before the bridge joins the lane, the agent needs a fixture allow-list
-(<code class="docutils literal notranslate"><span class="pre">SPLANC_BRIDGE_PLAYERS=&lt;addr,...&gt;</span></code>, empty = discover all as today), and the HITL image sets it
-from the reservation’s C6 addresses. A small agent change with a unit test; it ships in the
-agent, but only the HITL image sets it. Mesh frames need no such fix: a member ignores other
+else’s test. The agent’s players allow-list (#918, <code class="docutils literal notranslate"><span class="pre">SPLANC_BRIDGE_PLAYERS</span></code>; unset = discover
+all as today) closes this: the HITL image points it at <code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-hitl/players</span></code>, which
+<code class="docutils literal notranslate"><span class="pre">prepare</span></code> fills with the reservation’s C6 addresses. A missing file allows none. It ships in
+the agent, but only the HITL image sets it. Mesh frames need no such fix: a member ignores other
 mesh ids.</p></li>
-<li><p><strong>Egress.</strong> The bridge’s default route is <code class="docutils literal notranslate"><span class="pre">wlan0</span></code>, through the AP’s NAT. That’s how relay,
-Cachix and GitHub release downloads leave, as in the field. Ethernet is only for management and
-is never the default route.</p></li>
+<li><p><strong>Egress.</strong> In the field the default route is <code class="docutils literal notranslate"><span class="pre">wlan0</span></code>, through the AP’s NAT. On rig-3, Ethernet
+stays a normal link (§2.2), so by default its traffic leaves over the rack LAN. Tests that check
+the field’s path (relay, OTA download, fixtures) set the wired profile <code class="docutils literal notranslate"><span class="pre">never-default</span></code> for
+their run. Management and the health check’s reachability probe keep working over the LAN
+subnet route either way.</p></li>
+<li><p><strong>Recovery netboot.</strong> rig-1’s proxy DHCP and TFTP answer only rig-3’s MAC on the rack LAN
+(§2.4). Nothing on the AP side changes.</p></li>
 </ul>
 </section>
 <section id="rollout">
@@ -918,68 +868,82 @@ is never the default route.</p></li>
 <tr class="row-odd"><th class="head"><p>#</p></th>
 <th class="head"><p>Step</p></th>
 <th class="head"><p>Who</p></th>
-<th class="head"><p>Effort</p></th>
+<th class="head"><p>Status</p></th>
 </tr>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>0</p></td>
-<td><p>Bump <code class="docutils literal notranslate"><span class="pre">agent-pin.json</span></code> to the current bundle (at least 1.18.1, has pimesh) and cut <code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code>. Unblocks D-629 for the home bridge too.</p></td>
+<td><p>Bake agent bundle 1.18.1 (it ships pimesh) into the image (#917); <code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code> after owner preview approval</p></td>
+<td><p>agent, <strong>owner approves the release</strong></p></td>
+<td><p>PR open</p></td>
+</tr>
+<tr class="row-odd"><td><p>0b</p></td>
+<td><p>Agent players allow-list, <code class="docutils literal notranslate"><span class="pre">SPLANC_BRIDGE_PLAYERS</span></code> (#918)</p></td>
 <td><p>agent</p></td>
-<td><p>0.5 day</p></td>
+<td><p>PR open</p></td>
 </tr>
-<tr class="row-odd"><td><p>1</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">nix/hitl.nix</span></code> + <code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> (+ golden <code class="docutils literal notranslate"><span class="pre">.img.zst</span></code> on tags), the agent fixture allow-list, the PR-time closure build</p></td>
+<tr class="row-even"><td><p>1</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nix/hitl.nix</span></code> + <code class="docutils literal notranslate"><span class="pre">toplevel-pi3-hitl</span></code> and the broken twins; recovery payload; rig-1 netboot module</p></td>
 <td><p>agent</p></td>
-<td><p>1.5 days</p></td>
+<td><p>PR open</p></td>
 </tr>
-<tr class="row-even"><td><p>2</p></td>
-<td><p>Buy the parts (§2.4); flash the golden image to both cards; wire it per §2.3 beside rig-1’s hub; plug the Ethernet into the rack switch; tell the agent it’s powered</p></td>
-<td><p><strong>owner</strong></p></td>
-<td><p>~1 h hands-on</p></td>
-</tr>
-<tr class="row-odd"><td><p>3</p></td>
-<td><p>Find the by-id/by-path devices, write the seeded entry (§3.1), catalog types, domains and rig-1 caps, toolbox additions (an SDWire control tool, a relay CLI, <code class="docutils literal notranslate"><span class="pre">zstd</span></code>) in <code class="docutils literal notranslate"><span class="pre">container.nix</span></code>; idle-gated rig-1 redeploy, with #889 if not done</p></td>
-<td><p>agent, <strong>owner approves the redeploy</strong></p></td>
-<td><p>1 day</p></td>
-</tr>
-<tr class="row-even"><td><p>4</p></td>
-<td><p>Smoke: reserve <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code>; console, relay power-cycle, mux write and boot, <code class="docutils literal notranslate"><span class="pre">prepare</span></code> from cold; check multicast between AP stations (§6)</p></td>
+<tr class="row-odd"><td><p>2</p></td>
+<td><p>rig-3: cordon (0 active, 0 queued, no DUTs), back up its rig state, install the bridge system as a one-shot trial and commit it by hand once it’s up (its card is U-Boot; the migration’s trial falls back to the rig system on any failure)</p></td>
 <td><p>agent</p></td>
-<td><p>0.5 day</p></td>
+<td><p>in progress</p></td>
 </tr>
-<tr class="row-odd"><td><p>5</p></td>
+<tr class="row-even"><td><p>3</p></td>
+<td><p>Rollback checks on rig-3: broken bridge unit, kernel panic, unreachable sshd. Each must come back on the committed system by itself</p></td>
+<td><p>agent</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>4</p></td>
+<td><p>Idle-gated rig-1 redeploy: recovery netboot, <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code> catalog type and caps, with #889 if it has merged. Seed the payload and golden image; prove the netboot once by removing <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> on rig-3</p></td>
+<td><p>agent (owner approved the host change)</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>5</p></td>
+<td><p>Seed <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> on rig-1 (§3.1). Smoke: reserve it, <code class="docutils literal notranslate"><span class="pre">prepare</span></code> from cold, check multicast between AP stations (§6)</p></td>
+<td><p>agent</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>6</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">bridge_dut.py</span></code> (prepare / restore / recovery, with pure, unit-tested verdicts), then T1</p></td>
 <td><p>agent</p></td>
-<td><p>2–3 days</p></td>
+<td><p></p></td>
 </tr>
-<tr class="row-even"><td><p>6</p></td>
-<td><p>T2–T7 + the staging-pointer release gate in <code class="docutils literal notranslate"><span class="pre">pi-bridge-image.yml</span></code></p></td>
+<tr class="row-even"><td><p>7</p></td>
+<td><p>T2–T8 + the staging-pointer release gate in <code class="docutils literal notranslate"><span class="pre">pi-bridge-image.yml</span></code></p></td>
 <td><p>agent</p></td>
-<td><p>2–3 days</p></td>
+<td><p></p></td>
 </tr>
-<tr class="row-odd"><td><p>7</p></td>
+<tr class="row-odd"><td><p>8</p></td>
 <td><p>5.3, Improv, relay; the bridge lane rule; nightly schedule</p></td>
 <td><p>agent</p></td>
-<td><p>2 days</p></td>
+<td><p></p></td>
 </tr>
-<tr class="row-even"><td><p>8</p></td>
-<td><p>Reply on D-629 with T1’s results and map screenshot; close it</p></td>
+<tr class="row-even"><td><p>9</p></td>
+<td><p>Reply on D-629 with T1’s results and the map screenshot; close it</p></td>
 <td><p>agent</p></td>
-<td><p>—</p></td>
+<td><p></p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>About 10 agent-days in all; steps 5–7 can run in parallel once step 4 passes. The owner’s part
-is buying, one hour at the rack, and approving one rig-1 redeploy.</p>
+<p>About 8 agent-days in all. The owner’s part is approving the release and the rig-1 redeploy, both
+already asked on the desk. Nothing needs buying.</p>
 <section id="host-changes-and-why-they-re-allowed">
 <h3>7.1 Host changes, and why they’re allowed<a class="headerlink" href="#host-changes-and-why-they-re-allowed" title="Link to this heading">¶</a></h3>
-<p>Everything the tests change is on the DUT: the bridge Pi, its card, and its relay, console and
-mux, which are its components. On rig-1 the changes are the seeded-unit entry, the catalog’s new
-resource types and caps, and container toolbox packages. Those are missing HITL features (the
-pi/hitl README’s rule) and go in through <code class="docutils literal notranslate"><span class="pre">pi/hitl</span></code> and its deploy, never by hand. No
-hitl-reserve change is needed: composite seeded units, device passthrough, default domains,
-shapes and the planner all exist.</p>
+<p>Everything the tests change is on the DUT: rig-3 and its card. rig-3 stopped being a rig host
+when it was cordoned and recommissioned. D-405 (no boot experiments on HITL Pis) protects rig
+hosts, so it doesn’t apply to rig-3 any more: broken systems, trial boots and card rewrites are
+what this DUT is for.</p>
+<p>On rig-1 the changes are the seeded-unit entry, the catalog’s new resource type and caps, and
+the recovery netboot module. The owner approved the netboot as a host change. It goes in through
+<code class="docutils literal notranslate"><span class="pre">pi/hitl</span></code> and the idle-gated deploy, never by hand. It’s inert on every other rig
+(<code class="docutils literal notranslate"><span class="pre">hostName</span> <span class="pre">==</span> <span class="pre">&quot;hitl-rig-1&quot;</span></code>) and until it’s seeded. It touches neither <code class="docutils literal notranslate"><span class="pre">hitl-reserved</span></code> nor the
+provisioning AP. No hitl-reserve change is needed: seeded units, default domains, shapes and the
+planner all exist.</p>
 </section>
 </section>
 <section id="risks">
@@ -993,31 +957,34 @@ shapes and the planner all exist.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p>The bridge agent opens sessions to other reservations’ C6s on the shared AP</p></td>
-<td><p>Fixture allow-list (§6) before the lane goes live; until then bridge tests run as a full-rig shape (all of rig-1’s C6s)</p></td>
+<td><p>Players allow-list (#918, §6) before the lane goes live; until then bridge tests run as a full-rig shape (all of rig-1’s C6s)</p></td>
 </tr>
-<tr class="row-odd"><td><p>One scarce unit becomes a queue bottleneck</p></td>
-<td><p>Path-selected lane, scarce-first planner, nightly for the slow tests; a second bridge on rig-5 later if the queue says so (the capacity recommender, #890, can price it)</p></td>
+<tr class="row-odd"><td><p>A committed system that breaks later, or a firmware-stage hang</p></td>
+<td><p>Out of reach of rollback and netboot (§4.4); the test fails as rig-down and the owner power-cycles at the PoE switch. A USB relay or PoE port control would close it</p></td>
 </tr>
-<tr class="row-even"><td><p>SD card wear and corruption</p></td>
-<td><p>Generations instead of image writes, high-endurance cards, journal in RAM (already), the mux and a spare card</p></td>
+<tr class="row-even"><td><p>rig-3 still shows up as a rig</p></td>
+<td><p>Tailscale is off in the HITL image, so its tagged node goes offline; its rig daemon is gone</p></td>
 </tr>
-<tr class="row-odd"><td><p>The HITL image differs from the field image</p></td>
-<td><p>The delta is one module (§4.1); T2 at release runs from the <strong>stock</strong> 1.3.2 system against the release-signed OTA, so the release path is tested with no HITL delta</p></td>
+<tr class="row-odd"><td><p>The proxy DHCP disturbs the LAN</p></td>
+<td><p>Proxy mode hands out no addresses, answers only rig-3’s MAC and only PXE requests, binds <code class="docutils literal notranslate"><span class="pre">end0</span></code> only</p></td>
+</tr>
+<tr class="row-even"><td><p>One scarce unit becomes a queue bottleneck</p></td>
+<td><p>Path-selected lane, scarce-first planner, nightly for the slow tests; a second bridge later if the queue says so (the capacity model, #890, can price it)</p></td>
+</tr>
+<tr class="row-odd"><td><p>SD card wear</p></td>
+<td><p>Generations instead of image writes; the journal in RAM (already); the netboot rewrites a dead card</p></td>
+</tr>
+<tr class="row-even"><td><p>The HITL image differs from the field image</p></td>
+<td><p>The delta is one module (§4.1); T2 at release runs from the <strong>stock</strong> 1.3.2 system against the release-signed OTA</p></td>
+</tr>
+<tr class="row-odd"><td><p>1 GB hides the field’s 512 MB limits</p></td>
+<td><p>The tests record peak memory and compare it with 512 MB</p></td>
 </tr>
 <tr class="row-even"><td><p>A rig-1 redeploy drops queued reservations</p></td>
-<td><p>Idle-gated switch (hitl-idle-gated-deploy), with owner approval</p></td>
+<td><p>Idle-gated switch (hitl-idle-gated-deploy)</p></td>
 </tr>
-<tr class="row-odd"><td><p>Ethernet hides Wi-Fi-only behaviour</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">never-default</span></code> on <code class="docutils literal notranslate"><span class="pre">eth0</span></code>; the relay, OTA and fixture traffic all go over <code class="docutils literal notranslate"><span class="pre">wlan0</span></code></p></td>
-</tr>
-<tr class="row-even"><td><p>The 3A+’s one USB port has the Ethernet adapter</p></td>
-<td><p>Nothing else needs it: console on GPIO, power and SD from outside</p></td>
-</tr>
-<tr class="row-odd"><td><p>rig-1 down = bridge tests down</p></td>
-<td><p>They fail as RIG_DOWN (owner rule); rig-5 is the documented second home</p></td>
-</tr>
-<tr class="row-even"><td><p>1.3.2 pointer or NARs pruned from releases</p></td>
-<td><p>The <strong>old</strong> system is GC-rooted on the card; T2’s start doesn’t depend on GitHub</p></td>
+<tr class="row-odd"><td><p>rig-1 down = bridge tests and netboot down</p></td>
+<td><p>They fail as RIG_DOWN (owner rule)</p></td>
 </tr>
 </tbody>
 </table>
@@ -1025,24 +992,12 @@ shapes and the planner all exist.</p>
 </section>
 <section id="what-the-owner-does">
 <h2>9. What the owner does<a class="headerlink" href="#what-the-owner-does" title="Link to this heading">¶</a></h2>
+<p>Nothing at the rack. The owner approves:</p>
 <ol class="arabic simple">
-<li><p>Decide the hardware and placement (desk decision filed with this spec).</p></li>
-<li><p>Buy the parts in §2.4.</p></li>
-<li><p>When the agent has published the golden image, write it to both cards with the Bridge Flasher
-or <code class="docutils literal notranslate"><span class="pre">dd</span></code>. The agent supplies a <code class="docutils literal notranslate"><span class="pre">splanc-bridge.conf</span></code> and <code class="docutils literal notranslate"><span class="pre">authorized_keys</span></code> for the boot
-partition, so no Wi-Fi details need typing.</p></li>
-<li><p>At the rack, next to rig-1’s C6 hub:</p>
-<ul class="simple">
-<li><p>card in the SDWire, SDWire in the Pi;</p></li>
-<li><p>UART on header pins 6, 8 and 10;</p></li>
-<li><p>USB Ethernet in the Pi’s USB-A, cabled to the switch;</p></li>
-<li><p>relay inline on the supply, NC contact;</p></li>
-<li><p>UART, relay and SDWire USB into rig-1, on the controller that isn’t the C6 hub’s;</p></li>
-<li><p>supply into the PDU.</p></li>
-</ul>
-</li>
-<li><p>Approve the one idle-gated rig-1 redeploy that adds the catalog types and toolbox.</p></li>
+<li><p>the rig-1 redeploy that brings the recovery netboot (approved);</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code> once its preview is ready (desk item).</p></li>
 </ol>
+<p>A power-cycle of rig-3 at the PoE switch is needed only in the cases §4.4 marks as needing hands.</p>
 <p>After that, D-629’s four steps are a reservation an agent runs.</p>
 </section>
 </section>
@@ -1086,12 +1041,11 @@ partition, so no Wi-Fi details need typing.</p></li>
             <ul>
 <li><a class="reference internal" href="#">A Splanc bridge on the HITL rig</a><ul>
 <li><a class="reference internal" href="#summary">1. Summary</a></li>
-<li><a class="reference internal" href="#hardware">2. Hardware</a><ul>
-<li><a class="reference internal" href="#board-pi-3a">2.1 Board: Pi 3A+</a></li>
-<li><a class="reference internal" href="#what-else-the-bridge-needs">2.2 What else the bridge needs</a></li>
-<li><a class="reference internal" href="#wiring">2.3 Wiring</a></li>
-<li><a class="reference internal" href="#cost-approximate-december-2026">2.4 Cost (approximate, December 2026)</a></li>
-<li><a class="reference internal" href="#which-rig">2.5 Which rig</a></li>
+<li><a class="reference internal" href="#hardware-hitl-rig-3-becomes-the-bridge">2. Hardware: hitl-rig-3 becomes the bridge</a><ul>
+<li><a class="reference internal" href="#board-pi-3b-hitl-rig-3">2.1 Board: Pi 3B+ (hitl-rig-3)</a></li>
+<li><a class="reference internal" href="#what-it-has-and-what-it-lacks">2.2 What it has, and what it lacks</a></li>
+<li><a class="reference internal" href="#where-it-sits-on-the-radio">2.3 Where it sits on the radio</a></li>
+<li><a class="reference internal" href="#recovery-netboot-from-rig-1">2.4 Recovery netboot from rig-1</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#registry">3. Registry</a><ul>
