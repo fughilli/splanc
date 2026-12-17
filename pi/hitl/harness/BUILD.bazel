@@ -147,6 +147,7 @@ py_library(
     name = "harness",
     srcs = [
         "ble_link_core.py",
+        "ble_lock_core.py",
         "ble_rename_core.py",
         "board_caps.py",
         "clock_app_core.py",
@@ -2452,6 +2453,7 @@ py_test(
         "hitl_mesh_spike.py",
     ],
     data = [
+        "ble_lock_core.py",
         "hitl_ble_player.py",
         "hitl_improv.py",
         "improv.py",
@@ -2594,6 +2596,7 @@ py_test(
         "hitl_mesh_spike.py",
     ],
     data = [
+        "ble_lock_core.py",
         "hitl_ble_player.py",
         "hitl_improv.py",
         "improv.py",
