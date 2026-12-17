@@ -214,3 +214,24 @@ def test_poe_switch_login_reaches_the_tests_by_name_only():
     assert "--test_env=TPLINK_PASS \\" in t
     assert not re.search(r"--test_env=TPLINK_\w+=", t), "never --test_env=NAME=value"
     assert not re.search(r"echo[^\n]*TPLINK_", t), "never echo the switch login"
+
+def test_merge_train_prs_reserve_in_the_merge_queue_class():
+    m = re.search(r"(?m)^\s*HITL_PRIORITY:\s*(.+?)\s*$", _text())
+    expr = m.group(1)
+    # The train PR's run is the one that gates the batch's merge (mergetrain.py).
+    assert "startsWith(github.head_ref, 'mergetrain/')" in expr, expr
+
+
+def test_post_merge_suite_is_gated_on_the_merge_train_status_and_fails_safe():
+    text = _text()
+    job = re.search(r"(?ms)^  train_gate:\n(.*?)(?=^  [a-z_]+:\n)", text)
+    assert job, "no train_gate job"
+    body = job.group(1)
+    assert "if: github.event_name == 'push'" in body, "the gate must only run for push to main"
+    assert "mergetrain/verified" in body and "timeout-minutes:" in body
+    hitl = re.search(r"(?ms)^  hitl_tests:\n(.*?)\n    runs-on:", text).group(1)
+    assert "needs: [train_gate]" in hitl
+    # !cancelled(), not always(): a cancelled run must not start the suite; and a
+    # skipped (non-push) or broken gate must run it.
+    assert "!cancelled()" in hitl and "always()" not in hitl
+    assert "needs.train_gate.result != 'success' || needs.train_gate.outputs.run != 'false'" in hitl
