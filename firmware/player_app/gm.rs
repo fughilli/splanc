@@ -437,6 +437,13 @@ pub(crate) unsafe fn handle_submit_module(frame: &[u8]) -> pb::ServerMessage {
             bind_arena_src(p, Some(Src::Bytes(fxm)));
         }
     }
+    // A kiosk visitor's module (a locked connection, D-832: visitors use the lamp's groups
+    // read-only): it relinked the decks above and goes no further. Nothing is persisted or
+    // evicted and the store's table is untouched, so a visit never pushes out the owner's
+    // modules or leaves anything on the lamp (D-717).
+    if crate::kiosk_ffi::lm_kiosk_msg_locked() {
+        return module_ok(ih);
+    }
     let (slot, evicted) = (*addr_of_mut!(GM_LRU)).store(ih);
     // Bound already (a deck took it above): that was its last bind.
     let _ = slot;
@@ -451,13 +458,19 @@ pub(crate) unsafe fn handle_submit_module(frame: &[u8]) -> pb::ServerMessage {
     }
     let off = fxm.as_ptr() as usize - frame.as_ptr() as usize;
     PERSIST = Some((ih, off as u32, fxm.len() as u32, evicted.unwrap_or(0)));
+    module_ok(ih)
+}
+
+/// submit_module's result_ready{map_id: "fxm:%08x"}.
+fn module_ok(ih: u32) -> pb::ServerMessage {
     let mut r = pb::ResultReady::default();
     // "fxm:%08x", without core::fmt (code size).
     let mut id = *b"fxm:00000000";
     for (k, c) in id[4..].iter_mut().enumerate() {
         *c = b"0123456789abcdef"[((ih >> (28 - 4 * k)) & 0xf) as usize];
     }
-    let _ = r.r#map_id.push_str(core::str::from_utf8_unchecked(&id)); // ASCII
+    // SAFETY: ASCII.
+    let _ = r.r#map_id.push_str(unsafe { core::str::from_utf8_unchecked(&id) });
     pb::ServerMessage { r#msg: Some(pb::ServerMessage_::Msg::ResultReady(r)) }
 }
 

@@ -41,6 +41,7 @@ import {
   type KioskTarget,
   type VisitorInput,
   type VisitorStatus,
+  playVisitorEffect,
 } from "../src/net/kioskVisitor";
 import { bleRequestOptions, PLAYER_SERVICE_UUID } from "../src/net/bleTransport";
 import { IMPROV_SERVICE } from "../src/net/improv";
@@ -348,4 +349,44 @@ test("D-720 routing: a visitor's load and 'Back to the show' relay, other loop a
   assert.equal(kind({ type: "loop_control", action: "LOOP_ACTION_STOP" }, MESH_VISITOR_EXTRA_TYPES), "direct");
   assert.equal(kind({ type: "set_crossfade", position: 1, mode: 0, durationMs: 1500, curve: 1 }, MESH_VISITOR_EXTRA_TYPES), "wrap");
   assert.equal(kind({ type: "get_kiosk_status" }, MESH_VISITOR_EXTRA_TYPES), "direct");
+});
+
+test("a visitor's effect loads first, then links to the lamp's groups (D-832)", async () => {
+  const calls: string[] = [];
+  const c = {
+    async submitEffect(id: string, _fxb: Uint8Array, activate: boolean, deck: number) {
+      calls.push(`submit ${id} activate=${activate} deck=${deck}`);
+    },
+  };
+  const fxb = new Uint8Array([1, 2, 3]);
+  const warns = await playVisitorEffect(c, "visitor-x", fxb, 1, async (b) => {
+    calls.push(`link ${b.length}`);
+    return ["missing group: wings"];
+  });
+  // The lamp never keeps a visitor's module, so the module goes after the effect is loaded.
+  assert.deepEqual(calls, ["submit visitor-x activate=true deck=1", "link 3"]);
+  assert.deepEqual(warns, ["missing group: wings"]);
+
+  // Older firmware refuses the module: the effect still plays, the refusal is a warning.
+  const w2 = await playVisitorEffect(c, "visitor-y", fxb, 0, async () => {
+    throw new Error("kiosk_locked");
+  });
+  assert.equal(w2.length, 1);
+  assert.match(w2[0]!, /LED groups.*kiosk_locked/);
+
+  // A refused effect throws before any link.
+  const bad = {
+    async submitEffect() {
+      throw new Error("effect_too_large");
+    },
+  };
+  let linked = false;
+  await assert.rejects(
+    playVisitorEffect(bad, "visitor-z", fxb, 0, async () => {
+      linked = true;
+      return [];
+    }),
+    /effect_too_large/,
+  );
+  assert.equal(linked, false);
 });

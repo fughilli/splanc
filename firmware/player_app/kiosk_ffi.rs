@@ -71,6 +71,8 @@ pub(crate) const ARM_SET_KIOSK_CONFIG: u32 = 93;
 pub(crate) const ARM_KIOSK_UNLOCK: u32 = 94;
 /// A visitor's guest pass (feature "kiosk_pass"): the visitor's unlock, so a read.
 pub(crate) const ARM_KIOSK_VISITOR_HELLO: u32 = 154;
+/// submit_module (LED groups, feature "fx_link").
+pub(crate) const ARM_SUBMIT_MODULE: u32 = 144;
 /// Loop mode (docs/design/loop-mode.md): get_loops is a read; set_loop / delete_loop /
 /// loop_control (150, 151, 153) stay refused until the loop engine classifies them.
 pub(crate) const ARM_GET_LOOPS: u32 = 152;
@@ -175,6 +177,10 @@ pub fn classify(arm: u32, frame: &[u8]) -> Class {
         // loop_control{resume}: the visitor's "Back to the show". Play / stop / skip /
         // pause, set_loop and delete_loop are the owner's.
         ARM_LOOP_CONTROL if is_resume(frame) => Class::Play,
+        // submit_module (144): a visitor's effect may use the lamp's LED groups as they are
+        // (D-832, read-only). The module only links what is loaded and is never kept for a
+        // locked connection (gm.rs). submit_groups (143) stays the owner's: it falls through.
+        ARM_SUBMIT_MODULE => Class::Play,
         // upload_chunk: only a sharded effect upload (the BLE path for a big .fxb).
         29 => match parse_upload_chunk(frame) {
             Ok(Some(c)) if c.kind == UPLOAD_KIND_EFFECT => Class::Play,

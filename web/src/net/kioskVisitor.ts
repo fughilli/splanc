@@ -465,6 +465,34 @@ export function saveScratch(session: KV | null, d: ScratchDraft): void {
   write(session, KIOSK_SCRATCH_KEY, d);
 }
 
+/** What putting a visitor's own effect on the light needs from the client. */
+export interface VisitorEffectClient {
+  submitEffect(effectId: string, fxb: Uint8Array, activate: boolean, deck: number): Promise<unknown>;
+}
+
+/** Load a visitor's own effect onto `deck` (the hidden one; the caller crossfades to it), then
+ * link it to the lamp's LED groups (D-832: visitors use the groups read-only). The lamp never
+ * keeps a visitor's group module, so it can't be in its store when the effect loads: it goes
+ * AFTER the effect and relinks the loaded deck. `link` is the app's group link
+ * (fx/groupSend.ts linkGroupsBeforeSend: nothing at all for an effect without groups). A
+ * failed link (firmware before D-832 refuses the module) leaves the effect running with
+ * empty groups: it is reported, never thrown. Returns the warnings to show. */
+export async function playVisitorEffect(
+  c: VisitorEffectClient,
+  effectId: string,
+  fxb: Uint8Array,
+  deck: number,
+  link: (fxb: Uint8Array) => Promise<string[]>,
+): Promise<string[]> {
+  // Never `store`: a visitor's effect is wiped from the lamp after the visit (D-717).
+  await c.submitEffect(effectId, fxb, true, deck);
+  try {
+    return await link(fxb);
+  } catch (e) {
+    return [`This light couldn't use its LED groups for your effect (${e instanceof Error ? e.message : String(e)})`];
+  }
+}
+
 /** The device effect id for a visitor's own effect (never stored; the lamp wipes it). */
 export function scratchEffectId(now = Date.now()): string {
   return `visitor-${(now >>> 0).toString(36)}`;

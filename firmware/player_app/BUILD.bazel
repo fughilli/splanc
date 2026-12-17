@@ -533,6 +533,21 @@ rust_test(
     ],
 )
 
+# A kiosk visitor's effect uses the lamp's groups read-only (D-832): submit_module on a
+# locked connection links the loaded deck and is never kept; submit_groups stays refused.
+rust_test(
+    name = "led_link_kiosk_test",
+    srcs = ["tests/led_link_kiosk.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # FX decks + crossfade + uniform keypoints (store hooks, blend, morph, stale
 # recall by name, the shared-arena split) through the C ABI. Own binary.
 rust_test(
