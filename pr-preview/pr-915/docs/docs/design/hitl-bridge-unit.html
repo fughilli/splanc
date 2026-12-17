@@ -422,8 +422,11 @@ the only one. A test that needs the field’s Wi-Fi egress sets the wired profil
 tailnet would be queried on <code class="docutils literal notranslate"><span class="pre">:8087</span></code>, show no daemon and fail CI as a rig that’s down. With
 tailscaled gone, the node goes offline and discovery skips it. The bridge is reached over the
 rack LAN from rig-1: from a reservation container on rig-1, or with <code class="docutils literal notranslate"><span class="pre">ssh</span> <span class="pre">-J</span></code> through rig-1.</p></li>
-<li><p><strong>No serial console.</strong> None is needed for recovery, which uses SSH and network boot. Boot
-failures are diagnosed from the previous boot’s journal once the bridge is back.</p></li>
+<li><p><strong>No serial console.</strong> None is needed for recovery, which uses SSH and network boot. After a
+rollback, the updater’s <code class="docutils literal notranslate"><span class="pre">state.json</span></code> says why (<code class="docutils literal notranslate"><span class="pre">last_result</span></code>, for example “health check
+failed: splanc-hitl-reach.service not up”). The failed trial’s own journal is lost, because
+the bridge keeps its journal in RAM to spare the card. A boot that fails before Linux leaves
+no trace at all.</p></li>
 <li><p><strong>No OLED HAT</strong>, as before. The display’s confirm flow goes through
 <code class="docutils literal notranslate"><span class="pre">/run/splanc-update-request/&lt;action&gt;</span></code> files, which the tests write directly.</p></li>
 </ul>
@@ -683,6 +686,33 @@ and runs <code class="docutils literal notranslate"><span class="pre">splanc-sys
 </tbody>
 </table>
 </div>
+<p><strong>Checked on rig-3 (2026-12-17)</strong>, each case deployed with <code class="docutils literal notranslate"><span class="pre">splanc-hitl-ota</span></code> from the committed
+<code class="docutils literal notranslate"><span class="pre">pi3-hitl</span></code> system:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Broken twin</p></th>
+<th class="head"><p>Updater’s verdict (<code class="docutils literal notranslate"><span class="pre">state.json</span></code>)</p></th>
+<th class="head"><p>Back on the committed system</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bad-bridge-unit</span></code> (<code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> never starts)</p></td>
+<td><p>“health check failed: splanc-bridge.service not up”, <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code></p></td>
+<td><p>about 7 min after the trial reboot (300 s health timeout, then a reboot)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">bad-ssh-unreachable</span></code> (sshd on 2222)</p></td>
+<td><p>“health check failed: splanc-hitl-reach.service not up”, <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code></p></td>
+<td><p>about 7 min</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bad-kernel-panic</span></code> (stage-1 crash)</p></td>
+<td><p>“the new system did not come up (tryboot fell back to the old one)”, <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code></p></td>
+<td><p>under 2 min</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>All three systems are now on the updater’s <code class="docutils literal notranslate"><span class="pre">bad</span></code> list, so it won’t offer them again.</p>
 <p><strong>Never</strong> deploy with a plain <code class="docutils literal notranslate"><span class="pre">switch-to-configuration</span> <span class="pre">boot</span></code>: on a kernel-loader card that makes
 the new system the default at once, with no trial.</p>
 <p>Agent-bundle updates have no health check. The tests check the bridge after one and reinstall the
