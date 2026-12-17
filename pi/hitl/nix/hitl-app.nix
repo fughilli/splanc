@@ -124,17 +124,34 @@ let
     else if config.networking.hostName == "hitl-rig-5" then 1
     else 6;
   # Per-rig fixed AP transmit power in mBm (100 mBm = 1 dBm); null = driver auto.
-  # Only for the RTL8851BU dongle AP (rtw89), and only takes effect with the
-  # BSS_CHANGED_TXPOWER fix in rtl8851bu.nix: unpatched, rtw89 ignores it. Set at
-  # the PHY (`iw phy <phy> set txpower fixed`): on 6.12 `iw dev ap0 set txpower` is
-  # a no-op. Empty on purpose: lowering it didn't help rig-4; channel 11 did (see BUILD.bazel).
-  apTxpowerMbm = { }.${config.networking.hostName} or null;
+  # Lowered fleet-wide (owner, 2026-12-17) to cut SAR and 2.4 GHz congestion in the
+  # house; a rig keeps its value only while its pinned video_latency_netstack and
+  # mesh_range pass (otherwise back it off a step). Set at the PHY
+  # (`iw phy <phy> set txpower fixed`; on 6.12 `iw dev ap0 set txpower` is a no-op):
+  #  * RTL8851BU dongle AP (rtw89, rig-4/5): takes effect with the BSS_CHANGED_TXPOWER
+  #    fix in rtl8851bu.nix (#850); unpatched, rtw89 ignores it.
+  #  * Pi 5 onboard AP (brcmfmac, rig-1/2): `iw` reads back whatever was set (and 31 dBm
+  #    on auto), so the read-back proves nothing. Measured over the air from amd-rig on
+  #    rig-1 (flushed scans): fixed 0 dBm drops its beacons only ~6 dB (median about -33
+  #    -> -39 dBm); the firmware clamps it. Still worth having, just weaker.
+  apTxpowerMbm = {
+    "hitl-rig-1" = 0;
+    "hitl-rig-2" = 0;
+    "hitl-rig-4" = 500;
+    "hitl-rig-5" = 500;
+  }.${config.networking.hostName} or null;
   # Per-rig C6 DUT TX attenuation in dB below full power (firmware "WIFI TXATTEN",
-  # persisted on the DUT as /lfs/wifi_txatten); null = full power. For a rig whose
-  # DUTs sit so close to its AP that they overload the AP's receiver. The value lands
+  # persisted on the DUT as /lfs/wifi_txatten); null = full power. The value lands
   # in /run/hitl-dut/txatten-db, mounted into every reservation container, and
   # hitl-flash re-applies it after each flash (an --erase-fs wipes the DUT's copy).
+  # Lowered fleet-wide with the AP (above, same keep/back-off rule). rig-4 measured
+  # 0/10/20/25 dB -> AP hears -32/-44/-53/-58 dBm with no tx failures: 20 dB keeps
+  # ~25 dB of margin over the C6's sensitivity at the bench's distances.
   dutTxAttenDb = {
+    "hitl-rig-1" = 20;
+    "hitl-rig-2" = 20;
+    "hitl-rig-4" = 20;
+    "hitl-rig-5" = 20;
   }.${config.networking.hostName} or null;
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so
   # a box is addressed identically everywhere (hostname = tailscale name = SSID).
@@ -647,7 +664,7 @@ in
         || ${pkgs.nftables}/bin/nft insert rule ip "$tbl" filter_forward \
              iifname "podman0" oifname "${apIface}" accept 2>/dev/null || true
     '';
-  }] ++ lib.optional (useApDongle && apTxpowerMbm != null) {
+  }] ++ lib.optional (apTxpowerMbm != null) {
     # Fixed AP txpower (apTxpowerMbm above), re-applied on every AP `up`: NM
     # (re)activation and a module reload both reset it. Resolve the phy from the
     # netdev each time, since the phy index changes when the module reloads.
