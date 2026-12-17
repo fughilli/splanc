@@ -156,6 +156,16 @@ fn budget() -> Budget {
 
 /// Render `frames` frames both ways; panic on the first differing LED.
 fn check(name: &str, fxb: &[u8], uniforms: &[(u16, Vec<f32>)], fx: &Fixture) -> Stats {
+    check_w(name, fxb, uniforms, fx).0
+}
+
+fn check_simt(name: &str, fxb: &[u8], fx: &Fixture) -> (Stats, bool) {
+    check_w(name, fxb, &[], fx)
+}
+
+/// Lanes vs scalar over FRAMES frames; also whether the program ended on the
+/// SIMT executor.
+fn check_w(name: &str, fxb: &[u8], uniforms: &[(u16, Vec<f32>)], fx: &Fixture) -> (Stats, bool) {
     let prog = Program::parse(fxb).unwrap();
     let mut a = deck(&prog, uniforms, fx);
     let mut b = deck(&prog, uniforms, fx);
@@ -214,7 +224,8 @@ fn check(name: &str, fxb: &[u8], uniforms: &[(u16, Vec<f32>)], fx: &Fixture) -> 
             );
         }
     }
-    st
+    let simt = b.vm.lane_w().simt();
+    (st, simt)
 }
 
 #[test]
@@ -333,4 +344,112 @@ fn lane_policy_backs_off_and_probes() {
     }
     p.begin_frame(8);
     assert!(p.want());
+}
+
+/// Hand-written programs for the masked-divergence and owned-write paths: each
+/// must stay bit-exact (lanes or fallback), and the ones the lanes can run must
+/// run in lanes.
+#[test]
+fn divergence_and_owned_writes() {
+    let fx = fixture();
+    let cases: [(&str, &str, bool); 7] = [
+        (
+            "early return + nested ifs",
+            r#"vec3 shade(Led led) {
+  int i = led.idx;
+  if (mod(i, 3) == 0) { return vec3(0.1, 0.2, 0.3); }
+  float v = led.pos.x;
+  if (led.pos.y > 0.1) {
+    if (mod(i, 2) == 0) { v = v * 2.0; } else { v = sin(v + time); }
+  } else {
+    v = v + 0.25;
+  }
+  return vec3(fract(v), v * 0.5, 0.2);
+}"#,
+            true,
+        ),
+        (
+            "per-LED loop trip count",
+            r#"vec3 shade(Led led) {
+  float acc = 0.0;
+  int n = mod(led.idx, 5);
+  for (int k = 0; k < n; k = k + 1) { acc = acc + sin(float(k) + time); }
+  return vec3(fract(acc), 0.3, 0.1);
+}"#,
+            false,
+        ),
+        (
+            "owned buffer cache filled under a branch",
+            r#"buffer float c;
+vec3 shade(Led led) {
+  float a = c[led.idx];
+  if (a == 0.0) { a = atan2(led.pos.z, led.pos.x) + 8.0; c[led.idx] = a; }
+  return vec3(fract(a + time), 0.5, 0.0);
+}"#,
+            true,
+        ),
+        (
+            "owned state array, clamped tail falls back",
+            r#"state float tr[100];
+vec3 shade(Led led) {
+  float v = tr[led.idx] * 0.9;
+  if (hash(float(led.idx) + floor(time * 30.0)) > 0.8) { v = 1.0; tr[led.idx] = v; }
+  return vec3(v, v * 0.5, 0.1);
+}"#,
+            false,
+        ),
+        (
+            "neighbour read of a written buffer (falls back)",
+            r#"buffer float b;
+vec3 shade(Led led) {
+  float v = b[led.idx + 1];
+  b[led.idx] = v * 0.5 + led.pos.x;
+  return vec3(fract(v), 0.1, 0.2);
+}"#,
+            false,
+        ),
+        (
+            "scalar state accumulator (unsupported)",
+            r#"state float acc;
+vec3 shade(Led led) {
+  acc = fract(acc + led.pos.x * 0.01 + 0.003);
+  return vec3(acc, 0.5, 0.1);
+}"#,
+            false,
+        ),
+        (
+            "write then read back own element",
+            r#"buffer vec2 p;
+vec3 shade(Led led) {
+  vec2 q = p[led.idx];
+  p[led.idx] = vec2(q.x + 0.01, led.pos.y);
+  vec2 r = p[led.idx];
+  if (r.x > 0.03) { return vec3(r.x, r.y, 0.0); }
+  return vec3(0.0, r.y, r.x);
+}"#,
+            true,
+        ),
+    ];
+    for (name, src, must_lane) in cases {
+        let c = ledmapper_fx_compiler::compile_opts(src, true)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let (st, simt) = check_simt(name, &c.fxb, &fx);
+        println!("{name:50} simt={simt} {st:?}");
+        // Uniform programs keep the fast (non-SIMT) executor.
+        if name.starts_with("write then read") {
+            assert!(!simt, "{name}: switched to SIMT without diverging");
+        }
+        if name.starts_with("early return") || name.starts_with("per-LED loop") {
+            assert!(
+                simt,
+                "{name}: diverging program never got the SIMT executor"
+            );
+        }
+        if must_lane {
+            assert!(
+                st.lane_ok + FRAMES * 2 >= st.batches,
+                "{name}: expected lanes: {st:?}"
+            );
+        }
+    }
 }
