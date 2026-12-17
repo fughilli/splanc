@@ -489,7 +489,7 @@ by name (<code class="docutils literal notranslate"><span class="pre">--test_env
 error and the ladder ends rig-down.</p></li>
 <li><p><strong>Security follow-up (owner):</strong> the switch ran on its factory-default admin login until
 2026-12-17, when it was rotated to a random password (with the one approved config save).
-The new one is only in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials/tplink_switch.env</span></code>. Its web UI is plain HTTP on
+The new one is in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials/tplink_switch.env</span></code> and the repo secrets. Its web UI is plain HTTP on
 the rack LAN; restrict who can reach it if the LAN ever carries untrusted devices.</p></li>
 <li><p><strong>Checked on rig-3 (2026-12-17):</strong> <code class="docutils literal notranslate"><span class="pre">bridge_recover</span> <span class="pre">--poe-now</span></code> turned port 1 off for 10 s
 (the port read back disabled) and on again. The bridge dropped off SSH, cold-booted (uptime
@@ -755,6 +755,12 @@ and runs <code class="docutils literal notranslate"><span class="pre">splanc-sys
 the new system the default at once, with no trial.</p>
 <p>Agent-bundle updates have no health check. The tests check the bridge after one and reinstall the
 baked bundle if it fails.</p>
+<p><strong>Every bridge test starts with a precheck</strong> (<code class="docutils literal notranslate"><span class="pre">bridge_recovery.ensure_healthy</span></code>): SSH, and
+<code class="docutils literal notranslate"><span class="pre">sshd</span></code>, <code class="docutils literal notranslate"><span class="pre">NetworkManager</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> and <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> active. A
+healthy bridge goes straight to the test. An unreachable one gets the ladder below; a
+reachable but unhealthy one gets a reboot, then the ladder. Then it is checked again: still not
+healthy is a rig-down failure (CI verdict <code class="docutils literal notranslate"><span class="pre">bridge_down</span></code>, RIG_DOWN). The log names the rung that
+recovered it (rollback, netboot, poe, reboot or transient).</p>
 <p>When SSH doesn’t come back, <code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/bridge_recovery.py</span></code> walks the ladder, cheapest first
 (<code class="docutils literal notranslate"><span class="pre">recover()</span></code>; <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span> <span class="pre">//pi/hitl/harness:bridge_recover</span></code>):</p>
 <ol class="arabic simple">
