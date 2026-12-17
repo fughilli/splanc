@@ -288,6 +288,89 @@ rejected it as a dependency:
 Repeated runs compared side by side only suit our replay step, and we do that
 ourselves.
 
+## Compile failures after agent edits
+
+Agents assume the effect language is "GLSL-like" and reach for constructs it
+doesn't have: ternaries, `else if`, `#define`, `i++`, GLSL builtins and
+Shadertoy names. Every compile that fails after an agent's edit is logged and
+sent to the same private store, so real failures tell us which footgun to
+remove next. Code: `web/src/feedback/compileFailure.ts` (shared),
+`web/src/feedback/appCompileTelemetry.ts` (the app),
+`agent/src/compileTelemetry.ts` (the hub).
+
+**Where it hooks in** (only agent edits, never a person typing):
+
+| Path | Hook | What counts as one attempt |
+| --- | --- | --- |
+| Effect editor AI chat (`web-editor`) | `compileNow` while the AI's `set_script` runs | one `set_script` compile; compiles of the user's typing are marked human |
+| Acid Mode (`web-acid`) | its `set_script` | one `set_script` compile (not play mode: a visitor's phone never chose this) |
+| The on-device models (wllama, WebLLM) and every other provider | the same two `set_script` hooks (the provider seam is below them) | the same |
+| MCP over stdio (`mcp`), the LAN bridge behind the cloud relay (`bridge`), the `splanc-agent` CLI (`cli`) | every compile in `fxhost.compile`, scoped to the tool call | one tool call (`compile_effect`, `deploy_effect`, `estimate_effect`, `preview_effect`, `crossfade_to`, `set_schedule`, `deploy_driver`, …): a failure if any of its compiles failed |
+
+`save_effect` and `update_effect` don't compile (the library lives in the
+relay, which has no compiler), so there is nothing to hook there; a broken
+library entry shows up when it is deployed.
+
+**The event.** For each failure: the first diagnostic (message, line and
+column), the number of errors, a normalized **signature**, the offending
+construct, the compiler version, the path, the tool, the provider or MCP
+client, the model when the app knows it, and what the agent's **next attempt**
+did (`fixed`, `failed_same`, `failed_other`, `human_edit`, `none`) with the
+number of attempts until a clean compile. An episode is the run of failures
+until a clean compile; a human edit ends it as `human_edit`, and 15 idle
+minutes end it as `abandoned`.
+
+**Signatures** are `kind[:detail]`: `unsupported:ternary`,
+`unsupported:else_if`, `unsupported:preprocessor`, `unknown_fn:fract2`,
+`unknown_ident:iTime`, `unknown_type:ivec2`, `type:mismatch`,
+`parse:expected_semicolon`, `limit:too_many_locals`… Parse errors are named by
+the construct at the error span in the source; the other messages by a table.
+An unknown identifier or type keeps its name only when it is a GLSL or
+Shadertoy name, so a user's own names never reach a signature.
+
+**Batching and dedupe.** Failures are grouped by signature. A report goes out
+at most every 30 minutes (or once 200 failures wait), with up to 12 groups,
+each with counts, next-attempt outcomes, attempts to fix, and at most 2
+examples; at most 6 examples per signature per day. A looping agent therefore
+makes one report with a big count, not a flood. The tracker state is saved
+(localStorage, or `compile-telemetry.json` in the bridge state dir), so a
+closed app or a one-shot CLI call loses nothing. Reports go through the same
+outbox, backoff and receipts as the other reports, with reason
+`fx_compile_failure` and section `compile`; `signal.tool` is `fx_compile` and
+`signal.error` the top signature.
+
+**Privacy.** Three modes:
+
+- **minimal** (the shipped default, `COMPILE_TELEMETRY_DEFAULT`): signatures and
+  metadata, plus per example a snippet of at most three lines around the
+  error, with comments and string contents removed, long lines cut around the
+  column, and every line through the redactor above. Never the program, never
+  the conversation.
+- **full**: also the failing program (up to 4,000 characters) and, in the
+  app, the conversation. This matches the AI report's default-off
+  conversation and code switches: the user turns it on.
+- **off**: nothing is recorded, and what was waiting is dropped.
+
+In the app the switches are in **Settings ▸ AI ▸ AI compile-error reports**
+("Send compile-error reports", and when on, "Include the effect code and
+conversation", off by default). On the hub: `splanc-agent telemetry
+off|minimal|full` (saved in `$SPLANC_CONFIG_DIR/telemetry.json`) or
+`SPLANC_COMPILE_TELEMETRY`. A server created without the option (tests,
+embeddings) never reports. The MCP side never sees the conversation, so it
+never sends one. Whether even the minimal form should need an explicit opt-in
+is an owner decision on the review desk; the default is that one constant.
+
+**Triage.** `splanc-agent feedback compile [--file f…] [--limit 200]
+[--examples 2] [--json]` ranks signatures by **agent-retry cost**: the
+attempts it took to fix each failure, plus 5 for each failure the agent never
+fixed. It shows counts, the share fixed on the next attempt, the mean attempts
+to fix, paths, models, compilers, and example snippets. This list is the "remove
+next" queue. `feedback show <id>` renders a compile report too.
+
+**Deploying.** The relay validates the new reason and section, so deploy the
+relay before an app or agent that sends these reports; an older relay rejects
+them (400) and the outbox keeps them as rejected, exportable.
+
 ## Feedback to the reporter
 
 The phone keeps one receipt per sent report (up to 50). "Check status", and

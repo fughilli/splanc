@@ -21,7 +21,9 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { BridgeIdentity, defaultStateDir } from "./bridge/identity";
 import { allowFromEnv, describeAllow, type PlayerAllow } from "./playersAllow";
-import { bridgeSigner } from "./bugs";
+import { bridgeSigner, localBugOptions } from "./bugs";
+import { localCompileTelemetry, saveTelemetryMode, telemetryConfigPath, telemetryMode, type CompileTelemetry } from "./compileTelemetry";
+import { COMPILE_TELEMETRY_MODES, parseTelemetryMode } from "../../web/src/feedback/compileFailure";
 import { DEFAULT_CONTROL_PATH, LanBridge, controlSocketCandidates } from "./bridge/lanBridge";
 import { BridgeMesh } from "./bridge/mesh";
 import { RelayLink, relayUrl } from "./bridge/relayLink";
@@ -40,6 +42,49 @@ import { runStage } from "./stage/server";
 import { readBundleInfo } from "./toolchain";
 
 const log = (...a: unknown[]) => console.error("[splanc-agent]", ...a);
+
+/** Compile failures after agent edits → the feedback ingest (compileTelemetry.ts),
+ * through file_bug's relay and signer. */
+function hubTelemetry(root: string): CompileTelemetry {
+  const b = localBugOptions();
+  return localCompileTelemetry({
+    version: (readBundleInfo(root) as { version?: string } | null)?.version ?? "dev",
+    relay: b.relay,
+    ...(b.signer ? { signer: b.signer } : {}),
+    log: (m) => log(m),
+  });
+}
+
+/** `splanc-agent telemetry [off|minimal|full]`: show or set compile-failure reporting. */
+function telemetryCmd(p: Parsed): number {
+  const want = p.positional[1];
+  if (want !== undefined) {
+    const mode = parseTelemetryMode(want);
+    if (!mode) throw new Error(`telemetry ${COMPILE_TELEMETRY_MODES.join(" | ")}`);
+    const path = saveTelemetryMode(mode);
+    console.log(JSON.stringify({ compile_failures: mode, saved: path }));
+    return 0;
+  }
+  const t = telemetryMode();
+  console.log(
+    JSON.stringify(
+      {
+        compile_failures: t.mode,
+        from: t.from === "env" ? "SPLANC_COMPILE_TELEMETRY" : t.from === "config" ? telemetryConfigPath() : "default",
+        means:
+          t.mode === "off"
+            ? "nothing is recorded or sent"
+            : t.mode === "minimal"
+              ? "when an agent's effect edit doesn't compile: the error kind, a normalized signature, whether the next attempt fixed it, versions, and a three-line masked snippet (no comments or strings) go to the Splanc team's private feedback store"
+              : "as minimal, plus the failing program",
+        change: "splanc-agent telemetry off | minimal | full (or SPLANC_COMPILE_TELEMETRY=…)",
+      },
+      null,
+      2,
+    ),
+  );
+  return 0;
+}
 
 function bundleRoot(p: Parsed): string {
   // This file lives at <bundle>/mcp/splanc-agent.mjs; compiler/ + simulator/ are siblings of mcp/.
@@ -108,7 +153,8 @@ async function oneShot(p: Parsed, root: string): Promise<number> {
   const t0 = performance.now();
   const hub = makeHub(p, root);
   setFxHostRoot(root); // the wasm loads on the first compile/preview, not here
-  const server = createServer(hub, { library: localLibrary() });
+  const telemetry = hubTelemetry(root);
+  const server = createServer(hub, { library: localLibrary(), compileTelemetry: telemetry });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
   const client = new Client({ name: "splanc-cli", version: VERSION });
@@ -164,6 +210,7 @@ async function oneShot(p: Parsed, root: string): Promise<number> {
   } finally {
     await client.close().catch(() => undefined);
     hub.close();
+    await telemetry.settle();
   }
 }
 
@@ -216,6 +263,13 @@ async function runBridge(p: Parsed, root: string): Promise<void> {
     live: { stateDir, ...(livePort !== undefined ? { port: Number(livePort) } : {}) },
     // file_bug files directly through this bridge's relay, signed as this bridge.
     bugs: { surface: "bridge", relay, signer: bridgeSigner(identity, relay) },
+    compileTelemetry: localCompileTelemetry({
+      version: (readBundleInfo(root) as { version?: string } | null)?.version ?? "dev",
+      relay,
+      signer: bridgeSigner(identity, relay),
+      stateDir,
+      log: (m) => log(m),
+    }).start(),
     ...(matter ? { matter } : {}),
   });
   bridgeRef = bridge;
@@ -302,7 +356,7 @@ async function runStageCmd(p: Parsed, root: string): Promise<void> {
   const hub = makeHub(p, root);
   setFxHostRoot(root);
   setProgressSink(log);
-  const server = createServer(hub, { library: localLibrary() });
+  const server = createServer(hub, { library: localLibrary(), compileTelemetry: hubTelemetry(root).start() });
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
   const client = new Client({ name: "splanc-stage", version: VERSION });
@@ -388,6 +442,10 @@ async function main(): Promise<void> {
     process.exitCode = await runFeedback(p, () => makeHub(p, root));
     return;
   }
+  if (p.positional[0] === "telemetry") {
+    process.exitCode = telemetryCmd(p);
+    return;
+  }
   if (p.positional[0] === "bridge-ctl") {
     process.exitCode = await bridgeCtl(p);
     return;
@@ -418,7 +476,7 @@ async function main(): Promise<void> {
     },
     (e: Error) => log(`discovery: ${e.message}`),
   );
-  const server = createServer(hub, { echo: log, library: localLibrary() });
+  const server = createServer(hub, { echo: log, library: localLibrary(), compileTelemetry: hubTelemetry(root).start() });
   await server.connect(new StdioServerTransport());
 }
 

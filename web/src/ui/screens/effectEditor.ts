@@ -146,6 +146,7 @@ import { isImeComposing } from "../kit/keyboard";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
+import { recordEditorCompile } from "../../feedback/appCompileTelemetry";
 import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { mountEffectsTour } from "../guide/effectsTour";
 import { captureDemoPreview, makeDemoProvider } from "../../effects/ai/providers/demo";
@@ -271,6 +272,10 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // Agent feedback (docs/design/agent-feedback.md): the last few turns' traces,
   // in memory only, so a thumbs-down can report exactly what the AI did.
   const turnHistory = new TurnHistory();
+  // Compile failures after AI edits (feedback/compileFailure.ts): set while the
+  // AI's set_script compiles, so only its edits are ever recorded.
+  let agentCompile = false;
+  let agentProvider: string | null = null;
   const feedbackCtx: FeedbackScreenContext = {
     surface: "web-editor",
     history: turnHistory,
@@ -1679,8 +1684,18 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const src = codeEl.value;
     const seq = ++compileSeq;
     lastPushOutcome = null;
+    const byAgent = agentCompile;
     const r = await worker.compile(src);
     if (seq !== compileSeq || disposed) return; // a newer compile supersedes us
+    recordEditorCompile("web-editor", {
+      source: src,
+      ok: r.ok,
+      diagnostics: r.diagnostics,
+      origin: byAgent ? "agent" : "human",
+      ...(r.compilerUnavailable !== undefined ? { unavailable: true } : {}),
+      provider: agentProvider,
+      conversation: () => transcript,
+    });
 
     const warnings = r.warnings ?? [];
     renderDiagnostics([...r.diagnostics, ...warnings]);
@@ -2104,7 +2119,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
           paintHighlight();
           syncScroll();
           scheduleSave();
-          await compileNow();
+          agentCompile = true;
+          try {
+            await compileNow();
+          } finally {
+            agentCompile = false;
+          }
           // Feed disassembly back only to capable models (see cpuMode above) — the
           // CPU path keeps every tool round lean.
           // Kept live values that now differ from the new defaults (#452): the
@@ -2177,7 +2197,10 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
             }
           : {}),
         onToolUse: () => undefined,
-        onPrompt: (info) => recorder.onPrompt(info),
+        onPrompt: (info) => {
+          agentProvider = info.provider;
+          recorder.onPrompt(info);
+        },
         onTrace: (ev) => {
           recorder.onTrace(ev);
           onChatTrace(ev);

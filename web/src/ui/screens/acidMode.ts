@@ -76,6 +76,7 @@ import { shouldPushOnConnect } from "../../effects/editor/autoPush";
 import { StatusPill, confirmDialog, icon, toast, type PillState } from "../kit";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
+import { recordEditorCompile } from "../../feedback/appCompileTelemetry";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
 import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { installAcidStyles } from "./acidMode.css";
@@ -447,6 +448,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   // is for visitors on their own phones, who don't report on the owner's setup.
   const turnHistory = new TurnHistory();
   const feedLog: { role: "user" | "assistant"; text: string }[] = [];
+  let agentProvider: string | null = null;
   const feedbackCtx: FeedbackScreenContext = {
     surface: "web-acid",
     history: turnHistory,
@@ -556,7 +558,10 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
             appendMsg("think", narrateTool(name));
           },
           onSetScript: (source) => onSetScript(source),
-          onPrompt: (info) => recorder.onPrompt(info),
+          onPrompt: (info) => {
+            agentProvider = info.provider;
+            recorder.onPrompt(info);
+          },
           onTrace: (ev) => recorder.onTrace(ev),
           onCapturePreview: async () => capturePreviewPng(provider !== undefined),
           // Tool groups. The free relay allows only set_script, capture_preview,
@@ -660,6 +665,19 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   async function onSetScript(source: string): Promise<string> {
     currentSource = source;
     const r = await worker.compile(source);
+    // Compile failures after AI edits (feedback/compileFailure.ts). Every compile
+    // here is the AI's; play mode is a visitor's phone, which never chose this.
+    if (!play) {
+      recordEditorCompile("web-acid", {
+        source,
+        ok: r.ok,
+        diagnostics: r.diagnostics,
+        origin: "agent",
+        ...(r.compilerUnavailable !== undefined ? { unavailable: true } : {}),
+        provider: agentProvider,
+        conversation: () => feedLog,
+      });
+    }
     if (!r.ok && r.compilerUnavailable !== undefined) {
       // The compiler bundle couldn't be downloaded (a network problem, retried
       // in the background): not the script's fault. Keep the last good effect,
