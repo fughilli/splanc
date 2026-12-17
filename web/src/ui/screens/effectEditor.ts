@@ -22,7 +22,7 @@
  *  5. Key config moved into a ⋯ overflow menu in the
  *     editor header (out of the main body).
  *  6. A MIDI pane (FUG-9): bind hardware controls to this effect's uniforms via
- *     the mapping layer (never the source), with a ✨ AI "Remap" button. The
+ *     the mapping layer (never the source), with an AI "Remap" button. The
  *     shared MidiRouter moves the uniform controls live as knobs turn.
  */
 
@@ -141,6 +141,7 @@ import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
 import { Button, IconButton, Sheet, confirmDialog, icon, toast, type IconName } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
@@ -321,7 +322,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     nameInput.value = effectName;
     nameLabel.style.display = "none";
     nameInput.style.display = "";
-    nameInput.focus();
+    nameInput.focus({ preventScroll: true });
     nameInput.select();
   }
   function commitNameEdit(): void {
@@ -340,6 +341,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   }
   nameLabel.addEventListener("click", beginNameEdit);
   nameInput.addEventListener("keydown", (ev) => {
+    if (isImeComposing(ev)) return;
     if (ev.key === "Enter") {
       ev.preventDefault();
       commitNameEdit();
@@ -576,6 +578,23 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     popup.style.left = `${Math.max(0, left)}px`;
     popup.style.top = `${top + lineH + 2}px`;
   }
+
+  // When the keyboard shrinks the code pane, the browser can leave the
+  // selected line below the textarea's new edge. Scroll only the textarea.
+  let previousCodeHeight = 0;
+  const codeSizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+    const height = codeEl.clientHeight;
+    const shrank = height > 0 && height < previousCodeHeight;
+    previousCodeHeight = height;
+    if (!shrank || document.activeElement !== codeEl ||
+        !document.documentElement.hasAttribute("data-ime")) return;
+    const { top } = caretPixel();
+    const lineHeight = parseFloat(getComputedStyle(codeEl).lineHeight) || 18;
+    if (top < 0) codeEl.scrollTop += top;
+    else if (top + lineHeight > height) codeEl.scrollTop += top + lineHeight - height;
+    syncScroll();
+    if (popupOpen) positionPopup();
+  });
 
   function renderPopup(): void {
     popupList.replaceChildren();
@@ -907,7 +926,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   chatInputWrap.className = "fxedit-askwrap";
   chatInputWrap.append(chatInput, chatSend);
   chatInput.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+    if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && !isImeComposing(ev)) {
       ev.preventDefault();
       void runChat();
     }
@@ -1766,7 +1785,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     if (chatBusy) return;
     // Surface the AI-chat pane so the user sees what the remap is doing.
     if (!layout.isVisible("chat")) layout.setVisible("chat", true);
-    await submitChat(REMAP_PROMPT, { label: "✨ Remap MIDI controls" });
+    await submitChat(REMAP_PROMPT, { label: "Remap MIDI controls" });
   }
 
   /** Build the always-included MIDI context for the AI: the effect's drivable
@@ -2128,7 +2147,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       if (left !== null) {
         const low = appendChat("assistant", `Heads-up: ${formatCredits(Math.max(0, left))} left on your Splanc AI account.`);
         low.classList.add("fxedit-msg--warn");
-        low.append(Button({ label: "Buy more", icon: "sparkles", variant: "quiet", onClick: () => openCreditsFlow("buy") }));
+        low.append(Button({ label: "Buy more", icon: "ai", variant: "quiet", onClick: () => openCreditsFlow("buy") }));
       }
     } catch (e) {
       clearChatStatus();
@@ -2139,13 +2158,13 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       // Free-tier limit / revoked key: offer the tier picker right there.
       if (isFreeTierLimit(e) || (e instanceof OpenRouterError && e.kind === "auth")) {
         replyRow.append(
-          Button({ label: "Model setup…", icon: "sparkles", variant: "quiet", onClick: () => void openModelSetup() }),
+          Button({ label: "Model setup…", icon: "ai", variant: "quiet", onClick: () => void openModelSetup() }),
         );
       }
       // Splanc AI credits ran out (402): straight into the buy flow.
       if (isOutOfCredits(e)) {
         replyRow.append(
-          Button({ label: "Buy credits", icon: "sparkles", variant: "quiet", onClick: () => openCreditsFlow("buy") }),
+          Button({ label: "Buy credits", icon: "ai", variant: "quiet", onClick: () => openCreditsFlow("buy") }),
         );
       }
       // Signed out (restored on another device, or deleted): restore here.
@@ -2376,6 +2395,30 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     chatBody.appendChild(note);
   }
   chatBody.append(chatLog, chatInputWrap);
+  // Keep the existing focused input usable when its dock is too short.
+  const fitKeyboardInputs = (): void => {
+    const active = document.activeElement;
+    const keyboard = document.documentElement.hasAttribute("data-ime");
+    const dockComposer = keyboard && active === chatInput &&
+      chatBody.getBoundingClientRect().bottom - chatLog.getBoundingClientRect().top < chatInputWrap.offsetHeight;
+    chatBody.toggleAttribute("data-ime-dock-composer", dockComposer);
+    let dockCode = false;
+    if (keyboard && active === codeEl) {
+      const viewport = el.getBoundingClientRect();
+      const pane = editorWrap.getBoundingClientRect();
+      const available = Math.min(viewport.bottom, pane.bottom) - Math.max(viewport.top, pane.top);
+      const style = getComputedStyle(codeEl);
+      const line = parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      dockCode = available < line;
+    }
+    editorWrap.toggleAttribute("data-ime-dock-code", dockCode);
+  };
+  const keyboardResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitKeyboardInputs);
+  keyboardResize?.observe(el);
+  keyboardResize?.observe(chatBody);
+  keyboardResize?.observe(editorWrap);
+  el.addEventListener("focusin", fitKeyboardInputs);
+  el.addEventListener("focusout", () => requestAnimationFrame(fitKeyboardInputs));
 
   // "Device" pane content: the upload/download (send/hydrate) controls are the
   // primary surface; the compiler diagnostics list lives below under its own
@@ -2552,7 +2595,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
         sep,
         Button({
           label: "Duplicate",
-          icon: "sparkles",
+          icon: "duplicate",
           onClick: async () => {
             const nid = await effectStore.duplicate(effectId);
             if (nid) router.navigate(`/effects/edit/${nid}`);
@@ -2615,12 +2658,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // users still have a way out — the convention code editors use).
   let tabLeaves = false;
   codeEl.addEventListener("keydown", (ev) => {
+    if (isImeComposing(ev)) return;
     if (popupKeydown(ev)) {
       ev.preventDefault();
       ev.stopPropagation();
       return;
     }
-    if (ev.isComposing) return;
     hideDiagTip();
     // F1: the docs for the word under the caret (or the index).
     if (ev.key === "F1") {
@@ -2674,18 +2717,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   return {
     el,
     onMount: () => {
-      // Lock document scroll while the editor is mounted. The editor root is
-      // pinned to the layout viewport (position: fixed) so the soft keyboard
-      // OVERLAYS instead of reflowing the layout — but the <html>/<body> can
-      // still scroll behind it, so we freeze them too. Removed on unmount.
+      // Keep document scroll outside the workspace locked while panes resize.
       document.documentElement.classList.add("is-locked");
       document.body.classList.add("is-locked");
+      codeSizeObserver?.observe(codeEl);
       void load();
       // Remote chat drive (repro-on-device): feed queued prompts into this turn.
       unregisterChatDriver = registerChatDriver((text) => submitChat(text));
     },
     onUnmount: () => {
       disposed = true;
+      keyboardResize?.disconnect();
       chatAbort.abort();
       disposeTour?.();
       unregisterChatDriver?.();
@@ -2693,6 +2735,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       document.body.classList.remove("is-locked");
       closeMenu();
       closePopup();
+      codeSizeObserver?.disconnect();
       document.removeEventListener("selectionchange", onSelectionChange);
       if (raf) cancelAnimationFrame(raf);
       if (compileTimer !== null) clearTimeout(compileTimer);

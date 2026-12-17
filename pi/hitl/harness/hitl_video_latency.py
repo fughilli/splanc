@@ -133,7 +133,7 @@ def judge(text: str, fps: float, args) -> tuple[str, str]:
         ),
     )
     line = core.result_line(stats, status)
-    if stats:
+    if stats and not stats.clock_invalid:
         for st in sorted(stats.stalls, key=lambda s: -s.gap_ms)[:10]:
             _log(
                 f"  stall @seq {st.at_seq}: gap {st.gap_ms:.0f} ms, catch-up {st.catchup} "

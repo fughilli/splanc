@@ -233,7 +233,7 @@ unit **type** (`android-phone` / `ios-phone`, plus the caps `adb` / `ios-device`
 (`phone_pool.py`):
 
 - the rigs tailnet discovery finds (tag `tag:splanc-hitl`, each probed on `:8087`):
-  mac-mini (`ios-phone`), hitl-rig-mac-2 (`ios-16e`, `ios-15`, `android-qr`,
+  mac-mini (`ios-phone`, `ios-phone-2`), hitl-rig-mac-2 (`ios-16e`, `ios-15`, `android-qr`,
   `android-2m`), and any bench that joins later;
 - plus the daemons discovery can't see, from `$HITL_EXTRA_SERVERS` (comma list;
   default `http://amd-rig:8088`, amd-rig's phone daemon; `none` for none).
@@ -257,6 +257,10 @@ releases it at once and tries the next rig:
   darwin runner.
 - **iOS, any mode**: the unit's iPhone must be on USB (`idevice_id -l`); an unplugged
   or powered-off iPhone is routed away from (a pin to it FAILS).
+
+A problem with the unit's own phone (no UDID/serial in its env, iPhone off USB) first
+tries a sibling unit of the same type on the same rig, since a rig can serve several
+phones; a rig problem (no network, not a Linux container) leaves the rig at once.
 
 #### A bench's own AP, and putting its phones on it
 
