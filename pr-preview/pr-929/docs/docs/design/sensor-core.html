@@ -1217,12 +1217,22 @@ declarations. Exports are state slots.</p>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">i2c_read16s(addr,</span> <span class="pre">reg)</span></code></p></td>
 <td><p>sign-extended i16 (new: MEMS sensor words).</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">i2c_prefetch(addr,</span> <span class="pre">reg,</span> <span class="pre">n)</span></code></p></td>
+<td><p>1/0. ONE transaction reads registers <code class="docutils literal notranslate"><span class="pre">reg..reg+n</span></code> (n ≤ 32); this poll’s <code class="docutils literal notranslate"><span class="pre">i2c_read*</span></code> of those registers are answered from it (D-864).</p></td>
+</tr>
 </tbody>
 </table>
 </div>
 <ul class="simple">
 <li><p>A failed read returns −1. The host also counts the failure and drops that
 poll’s exports, because −1 is a valid i16.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> needs no VM opcode: the compiler emits an <code class="docutils literal notranslate"><span class="pre">I2cWrite</span></code> of
+<code class="docutils literal notranslate"><span class="pre">[reg,</span> <span class="pre">n]</span></code> to the pseudo device <code class="docutils literal notranslate"><span class="pre">0x80</span> <span class="pre">+</span> <span class="pre">addr</span></code> (no 7-bit address reaches it;
+<code class="docutils literal notranslate"><span class="pre">0x80</span></code> itself is the GPIO device). The driver host reads the window in one
+transaction and keeps it for the rest of that poll; a write to the device
+drops it. Keeping the VM untouched matters: <code class="docutils literal notranslate"><span class="pre">fx_vm::run</span></code> sits first in flash
+for the render path’s cache layout, and a new opcode arm shifted render
+frames by +8 to +14% on the HITL plasma (D-864 notes in <code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.4).</p></li>
 <li><p>The compiler enforces the boundaries: a program is a driver or an effect,
 never both; a driver has no <code class="docutils literal notranslate"><span class="pre">update()</span></code> and no uniforms; <code class="docutils literal notranslate"><span class="pre">export</span></code> requires
 <code class="docutils literal notranslate"><span class="pre">poll()</span></code>.</p></li>
@@ -1311,8 +1321,9 @@ today.</p></li>
 <ul class="simple">
 <li><p>On the first poll it checks WHO_AM_I and programs the part exactly like the
 native driver: PLL, 100 Hz, DLPF 42, ±1000 °/s, ±8 g.</p></li>
-<li><p>After that, each poll reads the six data registers with <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code> and
-exports <code class="docutils literal notranslate"><span class="pre">imu_raw_accel</span></code> / <code class="docutils literal notranslate"><span class="pre">imu_raw_gyro</span></code> (counts).</p></li>
+<li><p>After that, each poll prefetches 0x3B..0x48 (accel, temperature, gyro: 14
+bytes) in one transaction, reads the six words from it with <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code>
+and exports <code class="docutils literal notranslate"><span class="pre">imu_raw_accel</span></code> / <code class="docutils literal notranslate"><span class="pre">imu_raw_gyro</span></code> (counts).</p></li>
 <li><p>With <code class="docutils literal notranslate"><span class="pre">submit_driver{feed_imu}</span></code>, the host hands those counts to the <strong>same
 native</strong> <code class="docutils literal notranslate"><span class="pre">Hub::ingest</span></code>: scaling, calibration, rest learning, Mahony, gestures,
 the snapshot and the <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> pool.</p></li>
@@ -1334,11 +1345,11 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-odd"><td><p>Sample timing</p></td>
 <td><p>IMU clock (FIFO), dt exact; tolerates 0.4–0.8 s of starvation</p></td>
-<td><p>Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (<code class="docutils literal notranslate"><span class="pre">jitter_us_max</span></code>). A FIFO-reading VM driver is possible but needs a burst-read intrinsic (<code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code> reads 2 bytes)</p></td>
+<td><p>Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (<code class="docutils literal notranslate"><span class="pre">jitter_us_max</span></code>). A FIFO-reading VM driver is possible with <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> (up to 32 bytes)</p></td>
 </tr>
 <tr class="row-even"><td><p>Bus operations per sample</p></td>
 <td><p>~1 (2 samples per 20 ms drain: count + 24 B burst)</p></td>
-<td><p><strong>6</strong> (one 2-byte read per register)</p></td>
+<td><p><strong>1</strong> (a 14-byte <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code>; 6 before D-864)</p></td>
 </tr>
 <tr class="row-odd"><td><p>Driver CPU per sample</p></td>
 <td><p>Rust driver: a few hundred cycles plus bus waits</p></td>
