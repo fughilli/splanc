@@ -58,6 +58,7 @@ import threading
 import time
 from contextlib import ExitStack, contextmanager
 
+from ble_lock_core import ssh_limit_s
 from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _BLE_MAC_RE, _flash, _runfile
@@ -187,6 +188,7 @@ def run(args: argparse.Namespace) -> int:
         for f in (
             "mesh_serial_bridge.py",
             "mesh_ble_gateway.py",
+            "ble_lock_core.py",
             "hitl_ble_player.py",
             "hitl_improv.py",
             "improv.py",
@@ -701,13 +703,17 @@ def run(args: argparse.Namespace) -> int:
                         )
                     b64 = ",".join(base64.b64encode(f).decode() for f in frames)
                     t0 = time.monotonic()
+                    # The run's own budget starts once the rig's BLE-adapter lock is held;
+                    # the wait for it is bounded and reported separately (ble_lock_core).
+                    budget = args.ble_rounds * args.round_gap + 180
                     cmd = (
                         f"cd {a.res.tmp} && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
                         f"--gap-ms {args.round_gap * 1000:.0f} --tail-s 5 --reconnects 2 --preamble 3 "
+                        f"--run-timeout-s {budget:.0f} --lock-timeout-s {args.ble_lock_timeout:.0f} "
                         f"--frames-b64 {b64}"
                     )
                     pr = a.res.ssh(
-                        cmd, capture=True, timeout=args.ble_rounds * args.round_gap + 180
+                        cmd, capture=True, timeout=ssh_limit_s(budget, args.ble_lock_timeout)
                     )
                     out = (pr.stdout or "").strip().splitlines()
                     p["stderr_tail"] = (pr.stderr or "")[-800:]
@@ -717,6 +723,7 @@ def run(args: argparse.Namespace) -> int:
                         else {"ok": False, "error": (pr.stdout or "")[-400:]}
                     )
                     p["ble_ok"] = res.get("ok")
+                    p["lock_wait_s"] = res.get("lock_wait_s")
                     p["ble_error"] = res.get("error")
                     p["ble_reconnects"] = res.get("reconnects") or []
                     sent_t = {i: t for i, t in res.get("sent", [])}
@@ -843,6 +850,12 @@ def main() -> int:
     ap.add_argument("--round-gap", type=float, default=1.5)
     ap.add_argument("--lead-ms", type=int, default=300)
     ap.add_argument("--skip-ble", action="store_true")
+    ap.add_argument(
+        "--ble-lock-timeout",
+        type=float,
+        default=900.0,
+        help="longest wait for the rig's BLE-adapter lock before the ble phase fails",
+    )
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--settle", type=float, default=4.0)
     ap.add_argument("--bridge-seconds", type=float, default=2400.0)
