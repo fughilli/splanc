@@ -312,11 +312,37 @@ test("kiosk arms round-trip (get_kiosk_status / set_kiosk_config / kiosk_unlock 
     idleTimeoutS: 120,
     captureAttractFromCurrent: true,
     ownerSecret: "boo",
+    rotateGuestPass: false,
   } as const;
   assert.deepEqual(decodeClient(encodeClient(cfg as unknown as CMsg)), cfg);
   // An explicit enabled=false survives (explicit presence).
-  const off = { type: "set_kiosk_config", enabled: false, captureAttractFromCurrent: false } as const;
+  const off = {
+    type: "set_kiosk_config",
+    enabled: false,
+    captureAttractFromCurrent: false,
+    rotateGuestPass: false,
+  } as const;
   assert.deepEqual(decodeClient(encodeClient(off as unknown as CMsg)), off);
+  // The guest pass and the kiosk effect set (loop/kiosk v2): the set is a message, so an
+  // empty one ("every stored effect") is distinct from unset ("unchanged").
+  const pass = {
+    type: "set_kiosk_config",
+    captureAttractFromCurrent: false,
+    rotateGuestPass: true,
+    guestPassRequired: true,
+    guestPassNotAfterS: 1_800_000_000,
+    kioskEffects: { effectIds: ["fx_a", "fx_b"] },
+    loopOnIdle: true,
+    guestPass: "AAECAwQFBgcICQoLDA0ODw==",
+    visitorMesh: true,
+    visitorMeshGroup: 0,
+    visitorAi: false,
+  } as const;
+  assert.deepEqual(decodeClient(encodeClient(pass as unknown as CMsg)), pass);
+  const every = { type: "set_kiosk_config", captureAttractFromCurrent: false, rotateGuestPass: false, kioskEffects: { effectIds: [] } };
+  assert.deepEqual(decodeClient(encodeClient(every as unknown as CMsg)), every);
+  const hello = { type: "kiosk_visitor_hello", pass: "AAECAwQFBgcICQoLDA0ODw==", gen: 3 } as const;
+  assert.deepEqual(decodeClient(encodeClient(hello as unknown as CMsg)), hello);
   assert.deepEqual(decodeClient(encodeClient({ type: "get_kiosk_status" } as unknown as CMsg)), {
     type: "get_kiosk_status",
   });
@@ -334,6 +360,74 @@ test("kiosk arms round-trip (get_kiosk_status / set_kiosk_config / kiosk_unlock 
     ownerUnlocked: false,
     hasSecret: true,
     event: "KIOSK_EVENT_ACTIVITY",
+    guestPassRequired: true,
+    guestPassGen: 2,
+    visitorOk: true,
+    kioskEffectMask: 5,
+    scratchActive: false,
+    guestPass: "",
+    loopOnIdle: true,
+    guestPassNotAfterS: 0,
+    visitorMesh: true,
+    visitorMeshGroup: 0,
+    visitorAi: true,
+  } as const;
+  assert.deepEqual(decodeServer(encodeServer(st as unknown as SMsg)), st);
+});
+
+test("loop arms round-trip (set_loop / delete_loop / get_loops / loop_control / loop_state)", () => {
+  type CMsg = Parameters<typeof encodeClient>[0];
+  type SMsg = Parameters<typeof encodeServer>[0];
+  const rt = (m: object) => assert.deepEqual(decodeClient(encodeClient(m as unknown as CMsg)), m);
+  rt({
+    type: "set_loop",
+    loop: {
+      id: 3,
+      name: "Evening",
+      entries: [
+        { effectId: "fx_embers", durationS: 240, crossfadeMs: 0, keypoint: "warm", uniforms: [], brightness: 0 },
+        { effectId: "fx_rain", durationS: 300, crossfadeMs: 8000, keypoint: "", uniforms: [{ slot: 2, value: [0.5] }], brightness: 0.75 },
+      ],
+      crossfadeMs: 5000,
+      curve: 1,
+      colorMode: 1,
+      shuffle: false,
+      seed: 0,
+    },
+    replaceAll: false,
+    more: true,
+    entryOffset: 0,
+  });
+  rt({ type: "delete_loop", id: 3, all: false });
+  rt({ type: "get_loops", loopId: 3, entryOffset: 8 });
+  rt({ type: "loop_control", action: "LOOP_ACTION_PLAY", loopId: 3, anchorUnixMs: "1797000000000", crossfadeMs: 0 });
+  rt({ type: "loop_control", action: "LOOP_ACTION_RESUME", loopId: 0, applyAtMs: 123456, crossfadeMs: 2000 });
+  const st = {
+    type: "loop_state",
+    loops: [{ id: 3, name: "Evening", nEntries: 5, cycleS: 1200, missing: 1 }],
+    entryOffset: 0,
+    now: {
+      loopId: 3,
+      entryIndex: 2,
+      nEntries: 5,
+      effectId: "fx_rain",
+      showingDeck: 1,
+      endsInMs: 161000,
+      paused: "LOOP_PAUSE_MANUAL",
+      resumeInS: 840,
+      anchorUnixMs: "1797000000000",
+      source: "LOOP_SOURCE_SCHEDULE",
+      onUptime: false,
+      cycle: 4,
+    },
+    missing: ["fx_gone"],
+    fired: 12,
+    skipped: 1,
+    lastSkip: "SCHEDULE_SKIP_NO_EFFECT",
+    result: "LOOP_RESULT_OK",
+    event: "LOOP_EVENT_ENTRY",
+    capacity: 4,
+    maxEntries: 16,
   } as const;
   assert.deepEqual(decodeServer(encodeServer(st as unknown as SMsg)), st);
 });

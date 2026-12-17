@@ -159,14 +159,16 @@ fn arm_table() {
     }
     // Read-only queries (incl. the kiosk's own status + unlock, the OTA status, the
     // wall clock: a visitor's set_wall_clock only fills in an unset clock).
-    for arm in [1, 2, 18, 19, 20, 24, 26, 34, 35, 36, 42, 43, 45, 74, 91, 92, 94, 111, 112] {
+    // get_loops (152) and the visitor's guest pass (154) are reads too.
+    for arm in [1, 2, 18, 19, 20, 24, 26, 34, 35, 36, 42, 43, 45, 74, 91, 92, 94, 111, 112, 152, 154] {
         assert_eq!(classify(arm, &[]), Class::Read, "arm {arm}");
     }
     // Refused: mapping, map/topology/led count, rename, colour, hw config, set_jit,
     // pose, keypoint writes, set_fps, sensors/drivers, OTA writes, fx debugger,
     // Wi-Fi policy, kiosk config, set_clock_config (113: network time and the RTC chip,
-    // the owner's), and anything unknown.
-    for arm in [3, 4, 5, 13, 14, 15, 16, 27, 30, 32, 33, 37, 40, 41, 46, 49, 51, 52, 54, 55, 70, 71, 72, 73, 75, 80, 81, 82, 90, 93, 113, 200] {
+    // the owner's), set_loop / delete_loop / loop_control (until the loop engine lands),
+    // and anything unknown.
+    for arm in [3, 4, 5, 13, 14, 15, 16, 27, 30, 32, 33, 37, 40, 41, 46, 49, 51, 52, 54, 55, 70, 71, 72, 73, 75, 80, 81, 82, 90, 93, 113, 150, 151, 153, 200] {
         assert_eq!(classify(arm, &[]), Class::Refuse, "arm {arm}");
     }
     // upload_chunk: an effect window plays, a map window is refused.

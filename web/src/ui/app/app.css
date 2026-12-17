@@ -460,61 +460,50 @@ body.is-locked {
   margin: 0 0 var(--sp-4);
 }
 
-/* --- first-run splash (src/ui/app/splash.ts) --- */
+/* --- startup splash (src/ui/app/splash.ts) --- */
+/* The bridge's boot animation on the app's backdrop: the mark in
+   --splash-mark (set by splash.ts from the theme), the wordmark in the text
+   colour. */
 .splash {
   position: fixed;
   inset: 0;
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-6);
-  background: var(--bg);
-  opacity: 1;
-  transition: opacity 420ms var(--ease);
-}
-.splash--out {
-  opacity: 0;
+  z-index: 1100;
+  display: grid;
+  place-items: center;
   pointer-events: none;
+  background: var(--bg);
 }
-.splash-logo {
-  width: 128px;
-  height: 128px;
-  border-radius: 28px;
-  animation: splash-pop 520ms var(--ease) both;
+.splash-stage {
+  width: min(80vw, 640px, 150vh);
+  aspect-ratio: 2 / 1;
+  overflow: visible;
 }
-.splash-word {
-  font-size: 2rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: var(--text);
-  animation: splash-rise 520ms var(--ease) both;
+.splash-mark [fill] {
+  fill: var(--splash-mark);
 }
-@keyframes splash-pop {
-  from {
-    opacity: 0;
-    transform: scale(0.86);
-  }
+.splash-word,
+.splash-bar {
+  fill: var(--text);
+}
+.splash-stage mask [fill] {
+  fill: #fff;
+}
+.splash-stage [data-led] {
+  fill: var(--led);
+}
+.splash-stage .splash-led--head {
+  fill: var(--text);
+}
+.splash-glint {
+  fill: #fff;
+}
+/* After the intro (or when the artwork can't play): the backdrop fades. */
+.splash--out {
+  animation: splash-backdrop-out var(--splash-fade-ms) cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+@keyframes splash-backdrop-out {
   to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-@keyframes splash-rise {
-  from {
     opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .splash-logo,
-  .splash-word {
-    animation: none;
   }
 }
 

@@ -1,6 +1,15 @@
 """Approved, reusable Splanc impact/splash motion (see README.md)."""
 
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+
 exports_files(
     ["frames.json"],
     visibility = ["//visibility:public"],
+)
+
+# Sync the approved samples into the web app's Bazel build and dev trees.
+js_library(
+    name = "app_frames",
+    srcs = ["frames.json"],
+    visibility = ["//web:__pkg__"],
 )
