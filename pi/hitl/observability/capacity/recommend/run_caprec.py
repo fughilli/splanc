@@ -459,6 +459,21 @@ def evaluate(a) -> dict:
             summ = cr.summarize(b1, res[c["id"]], f)
         rows.append(candidate_row(c, cmp, summ, base_sum, c["id"] in no_demand, requested))
 
+    # What the analyzers themselves buy: each analyzer variant vs the same build without.
+    by_row = {r["id"]: r for r in rows}
+    for r in rows:
+        plain = r["id"].replace("c6-la:", "c6:").replace("+la:", ":")
+        if plain != r["id"] and plain in by_row and r["mean_pct"] >= min_red_pct(search):
+            extra = round(r["mean_pct"] - by_row[plain]["mean_pct"], 1)
+            r["analyzer_extra_pct"] = extra
+            dollars = cr.money(r["cost_usd"] - by_cost(by_id, plain))
+            pts = round(extra)
+            r["recommendation"] += (
+                f" The analyzers themselves add ~{pts} point{'' if pts == 1 else 's'} over plain boards (+{dollars})."
+                if pts >= 1
+                else f" The analyzers themselves add nothing measurable over plain boards (+{dollars})."
+            )
+
     # greedy bundle on reduction per dollar, a few steps deep
     min_red = float(search.get("min_reduction_pct", 1.0))
     width = int(search.get("bundle_width", 6))
@@ -713,6 +728,14 @@ ASSUMPTIONS = [
     ),
     "Prices and lead times are placeholders in catalog.json (owner-tunable).",
 ]
+
+
+def min_red_pct(search: dict) -> float:
+    return float(search.get("min_reduction_pct", 1.0))
+
+
+def by_cost(by_id: dict, cid: str) -> float:
+    return by_id[cid]["cost_usd"] if cid in by_id else 0.0
 
 
 def conflicts(

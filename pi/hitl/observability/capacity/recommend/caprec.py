@@ -842,7 +842,8 @@ def money(x: float) -> str:
 
 
 def tests_phrase(benefits: list[dict], k: int = 3) -> str:
-    top = [b["test"] for b in benefits if b["share"] >= 0.08][:k] or [
+    """The k tests that save the most queue time (benefits come sorted)."""
+    top = [b["test"] for b in benefits if b["share"] >= 0.02][:k] or [
         b["test"] for b in benefits[:1]
     ]
     return "/".join(top) if top else "no test in particular"

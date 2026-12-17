@@ -286,7 +286,40 @@ def wide(name, width):
     }
 
 
+def organize_rec_tables(panels):
+    """Infinity returns the columns sorted by name: put them back in the declared order,
+    and wrap the long text columns."""
+    for p in panels:
+        if p.get("type") != "table" or not p["targets"] or p["targets"][0].get("url") != REC_URL:
+            continue
+        names = [c["text"] for c in p["targets"][0]["columns"]]
+        p["transformations"] = [
+            {
+                "id": "organize",
+                "options": {
+                    "indexByName": {n: i for i, n in enumerate(names)},
+                    "excludeByName": {},
+                    "renameByName": {},
+                },
+            }
+        ]
+        for n in names:
+            if n in ("recommendation", "add", "addition", "mostly helps"):
+                p["fieldConfig"]["overrides"].append(
+                    {
+                        "matcher": {"id": "byName", "options": n},
+                        "properties": [
+                            {
+                                "id": "custom.cellOptions",
+                                "value": {"type": "auto", "wrapText": True},
+                            }
+                        ],
+                    }
+                )
+
+
 def recommend_panels(L):
+    first = len(L.panels)
     L.row(
         "What to add to the pool? (what-if replay of measured demand through the approved scheduler)"
     )
@@ -302,21 +335,22 @@ def recommend_panels(L):
         newline=False,
     )
     L.add(
-        stat(
+        table(
             "Replayed demand",
             [
                 rec_target(
                     "window",
                     [
+                        col("start", "first day"),
                         col("end", "last day"),
-                        col("jobs", "jobs replayed", "number"),
+                        col("jobs", "jobs", "number"),
                         col("bank_built_at", "journals read"),
                     ],
                 )
             ],
-            decimals=0,
-            thresholds=[{"color": "blue", "value": None}],
-            description="The days of reservations replayed and when the journals were last read.",
+            description="The days of reservations replayed and when the journals were last read. A stale "
+            "'journals read' means the daily workflow could not read the rigs' journals; the bank is then "
+            "scaled by the live demand drift (README).",
         ),
         8,
         4,
@@ -339,7 +373,10 @@ def recommend_panels(L):
         8,
         3,
         16,
+        newline=False,
     )
+    L.panels[-1]["gridPos"]["y"] += 4  # under "Replayed demand", beside the text
+    L.y += 7
     L.add(
         table(
             "Recommended additions (best value per kind of build)",
@@ -353,7 +390,7 @@ def recommend_panels(L):
                         col("ci_lo", "90% CI low", "number"),
                         col("ci_hi", "90% CI high", "number"),
                         col("p90_pct", "p90 wait −%", "number"),
-                        col("per_100usd", "−% per $100", "number"),
+                        col("per_100usd", "−% per 100 USD", "number"),
                         col("ci_wall_delta_min", "CI run Δ (min)", "number"),
                         col("lead_days", "lead (days)", "number"),
                     ],
@@ -503,7 +540,7 @@ def recommend_panels(L):
                         col("ci_lo", "CI low", "number"),
                         col("ci_hi", "CI high", "number"),
                         col("p90_pct", "p90 −%", "number"),
-                        col("per_100usd", "−% per $100", "number"),
+                        col("per_100usd", "−% per 100 USD", "number"),
                         col("over_1h_per_day", "waits > 1 h/day", "number"),
                         col("tests", "mostly helps"),
                         col("no_demand", "no measured demand", "boolean"),
@@ -570,6 +607,7 @@ def recommend_panels(L):
         9,
         16,
     )
+    organize_rec_tables(L.panels[first:])
 
 
 def build() -> dict:

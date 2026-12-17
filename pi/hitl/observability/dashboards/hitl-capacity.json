@@ -1208,9 +1208,9 @@
       }
     },
     {
-      "type": "stat",
+      "type": "table",
       "title": "Replayed demand",
-      "description": "The days of reservations replayed and when the journals were last read.",
+      "description": "The days of reservations replayed and when the journals were last read. A stale 'journals read' means the daily workflow could not read the rigs' journals; the bank is then scaled by the live demand drift (README).",
       "targets": [
         {
           "refId": "A",
@@ -1230,13 +1230,18 @@
           "root_selector": "window",
           "columns": [
             {
+              "selector": "start",
+              "text": "first day",
+              "type": "string"
+            },
+            {
               "selector": "end",
               "text": "last day",
               "type": "string"
             },
             {
               "selector": "jobs",
-              "text": "jobs replayed",
+              "text": "jobs",
               "type": "number"
             },
             {
@@ -1248,31 +1253,29 @@
           "filters": []
         }
       ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "first day": 0,
+              "last day": 1,
+              "jobs": 2,
+              "journals read": 3
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
       "options": {
-        "reduceOptions": {
-          "calcs": ["lastNotNull"],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "none",
-        "textMode": "value_and_name",
-        "justifyMode": "center",
-        "orientation": "auto"
+        "showHeader": true,
+        "cellHeight": "sm"
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
-          "decimals": 0,
-          "mappings": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              }
-            ]
+          "custom": {
+            "align": "auto"
           }
         },
         "overrides": []
@@ -1359,7 +1362,7 @@
         "h": 3,
         "w": 8,
         "x": 16,
-        "y": 28
+        "y": 32
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1420,7 +1423,7 @@
             },
             {
               "selector": "per_100usd",
-              "text": "−% per $100",
+              "text": "−% per 100 USD",
               "type": "number"
             },
             {
@@ -1437,7 +1440,26 @@
           "filters": []
         }
       ],
-      "transformations": [],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "recommendation": 0,
+              "est. cost": 1,
+              "mean wait −%": 2,
+              "90% CI low": 3,
+              "90% CI high": 4,
+              "p90 wait −%": 5,
+              "−% per 100 USD": 6,
+              "CI run Δ (min)": 7,
+              "lead (days)": 8
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
       "options": {
         "showHeader": true,
         "cellHeight": "sm"
@@ -1568,6 +1590,21 @@
                 "value": 760
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "recommendation"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
           }
         ]
       },
@@ -1576,7 +1613,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 35
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1654,7 +1691,26 @@
           "filters": []
         }
       ],
-      "transformations": [],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "step": 0,
+              "add": 1,
+              "cost": 2,
+              "this step −%": 3,
+              "cumulative −%": 4,
+              "90% CI low": 5,
+              "90% CI high": 6,
+              "mean wait (min)": 7,
+              "p90 wait (min)": 8
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
       "options": {
         "showHeader": true,
         "cellHeight": "sm"
@@ -1785,6 +1841,21 @@
                 "value": 520
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "add"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
           }
         ]
       },
@@ -1793,7 +1864,7 @@
         "h": 7,
         "w": 14,
         "x": 0,
-        "y": 39
+        "y": 43
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1872,7 +1943,7 @@
         "h": 7,
         "w": 10,
         "x": 14,
-        "y": 39
+        "y": 43
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -1940,7 +2011,24 @@
           "filters": []
         }
       ],
-      "transformations": [],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "rec #": 0,
+              "addition": 1,
+              "test": 2,
+              "saved min/day": 3,
+              "share of saving": 4,
+              "its wait Δ%": 5,
+              "jobs/day": 6
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
       "options": {
         "showHeader": true,
         "cellHeight": "sm"
@@ -1963,6 +2051,21 @@
                 "value": "percentunit"
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "addition"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
           }
         ]
       },
@@ -1971,7 +2074,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 46
+        "y": 50
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2049,7 +2152,26 @@
           "filters": []
         }
       ],
-      "transformations": [],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "demand ×": 0,
+              "fleet": 1,
+              "mean wait (min)": 2,
+              "p90 (min)": 3,
+              "waits > 1 h per day": 4,
+              "−% vs today's fleet": 5,
+              "CI run (min)": 6,
+              "days compared": 7,
+              "days its queue never drained": 8
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
       "options": {
         "showHeader": true,
         "cellHeight": "sm"
@@ -2114,7 +2236,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 46
+        "y": 50
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2190,7 +2312,7 @@
             },
             {
               "selector": "per_100usd",
-              "text": "−% per $100",
+              "text": "−% per 100 USD",
               "type": "number"
             },
             {
@@ -2212,7 +2334,30 @@
           "filters": []
         }
       ],
-      "transformations": [],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "impact rank": 0,
+              "value rank": 1,
+              "id": 2,
+              "addition": 3,
+              "cost": 4,
+              "mean −%": 5,
+              "CI low": 6,
+              "CI high": 7,
+              "p90 −%": 8,
+              "−% per 100 USD": 9,
+              "waits > 1 h/day": 10,
+              "mostly helps": 11,
+              "no measured demand": 12
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
       "options": {
         "showHeader": true,
         "cellHeight": "sm"
@@ -2343,6 +2488,36 @@
                 "value": 420
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "addition"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mostly helps"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto",
+                  "wrapText": true
+                }
+              }
+            ]
           }
         ]
       },
@@ -2351,7 +2526,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 58
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2439,7 +2614,28 @@
           "filters": []
         }
       ],
-      "transformations": [],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "test": 0,
+              "boards": 1,
+              "capabilities": 2,
+              "colocation": 3,
+              "pinned": 4,
+              "per day": 5,
+              "hold mean (min)": 6,
+              "hold p90": 7,
+              "merge-queue": 8,
+              "PR CI": 9,
+              "dev": 10
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
       "options": {
         "showHeader": true,
         "cellHeight": "sm"
@@ -2457,7 +2653,7 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 63
+        "y": 67
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2530,7 +2726,25 @@
           "filters": []
         }
       ],
-      "transformations": [],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "day": 0,
+              "jobs": 1,
+              "merge-queue": 2,
+              "PR CI": 3,
+              "dev": 4,
+              "MQ runs": 5,
+              "PR runs": 6,
+              "board-h": 7
+            },
+            "excludeByName": {},
+            "renameByName": {}
+          }
+        }
+      ],
       "options": {
         "showHeader": true,
         "cellHeight": "sm"
@@ -2548,7 +2762,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 63
+        "y": 67
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2564,7 +2778,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 72
+        "y": 76
       }
     },
     {
@@ -2730,7 +2944,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 73
+        "y": 77
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -2885,7 +3099,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 73
+        "y": 77
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3055,7 +3269,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 81
+        "y": 85
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3176,7 +3390,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 81
+        "y": 85
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3192,7 +3406,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 89
+        "y": 93
       }
     },
     {
@@ -3281,7 +3495,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 90
+        "y": 94
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3369,7 +3583,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 90
+        "y": 94
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3482,7 +3696,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 98
+        "y": 102
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3686,7 +3900,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 98
+        "y": 102
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3702,7 +3916,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 106
+        "y": 110
       }
     },
     {
@@ -3779,7 +3993,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 107
+        "y": 111
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -3890,7 +4104,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 107
+        "y": 111
       },
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
