@@ -472,8 +472,11 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # 317841d (main): colocation-aware scheduling, hitl-reserve PRs #25-#27
-    # (docs/design/colocated-scheduling.md). #25: the catalog records colocation
+    # 53d9fca (main): colocation-aware scheduling, hitl-reserve PRs #24-#29
+    # (docs/design/colocated-scheduling.md). #28: planner=on starts with a real
+    # clock (it never started anything before) and unfittable shapes report
+    # Blocked=no-unit. #29: GET /metrics/schedule, the plan as Prometheus series
+    # for the live schedule view (scraped every 5 s by alloy.alloy, D-804). #25: the catalog records colocation
     # domains (which boards share an RF environment / AP) and /status reports them
     # plus the scarce capabilities. #26: shaped reservations (several units granted
     # together or not at all, within one domain; /status "features": ["shape"]) and
@@ -515,7 +518,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "317841da685e4407dcf8a5a16c12a0a676bd9b8c",
+    commit = "53d9fca4c25aa3170141fe2a312464e0c3a85a3a",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
