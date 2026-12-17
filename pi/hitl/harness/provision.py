@@ -198,7 +198,10 @@ def _run_provisioner(
     # hitl_improv import the shipped improv codec.
     cmd = (
         f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_improv.py provision "
-        f"--ssid {json.dumps(ssid)} --pass {json.dumps(password)} --timeout {timeout:g}"
+        f"--ssid {json.dumps(ssid)} --pass {json.dumps(password)} --timeout {timeout:g} "
+        # Under the ssh limit below, so the provisioner answers with JSON (naming a rig
+        # stall as "rig BLE stalled", a RIG_DOWN) instead of being killed mid-wait.
+        f"--deadline {timeout + 170:g}"
     )
     if address:
         cmd += f" --address {address}"

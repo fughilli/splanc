@@ -423,7 +423,10 @@ async def phase_main(
             if improv is not None:
                 ir = await asyncio.to_thread(improv)
                 err = str(ir.get("error") or "")
-                if "no " in err and "found" in err or "transport" in err:
+                if ir.get("rig_side"):
+                    # The rig's BLE never reached the DUT: not a refusal, and not a pass.
+                    run.check(P, "improv_graded", False, err[:300])
+                elif "no " in err and "found" in err or "transport" in err:
                     run.skip(P, f"improv transport ({err[:80]})")
                 else:
                     run.check(P, "improv_refused", not ir.get("ok"), str(ir)[:300])
@@ -576,11 +579,30 @@ def run(args) -> int:
             return _rig_json(f"PYTHONPATH={rt} python3 -c " + shlex.quote(ADV_SCAN), 120)
 
         def improv() -> dict:
-            return _rig_json(
-                f"PYTHONPATH={rt} python3 {rt}/hitl_improv.py provision --ssid {shlex.quote(ssid)} "
-                f"--pass {shlex.quote(pw or '')} --timeout 30",
-                200,
-            )
+            # --deadline under the ssh limit: the provisioner answers (a rig-side stall
+            # included) instead of being killed with its rig locks still held.
+            try:
+                ir = _rig_json(
+                    f"PYTHONPATH={rt} python3 {rt}/hitl_improv.py provision "
+                    f"--ssid {shlex.quote(ssid)} --pass {shlex.quote(pw or '')} --timeout 30 "
+                    "--deadline 170",
+                    200,
+                )
+            except subprocess.TimeoutExpired as e:
+                tail = (
+                    e.stderr.decode(errors="replace") if isinstance(e.stderr, bytes) else e.stderr
+                )
+                ir = {
+                    "ok": False,
+                    "rig_side": True,
+                    "error": f"rig BLE stalled: the rig's Improv provisioner gave no answer in "
+                    f"{e.timeout:.0f}s ({(tail or '')[-300:]!r})",
+                }
+            if ir.get("rig_side"):
+                # Said BEFORE the check fails, so the CI verdict reads it as the rig's
+                # failure (RIG_DOWN naming the rig), not the DUT's.
+                _log(f"[kiosk] {ir.get('error')} (rig {r.server})")
+            return ir
 
         def console(line: str) -> str:
             cmd = (

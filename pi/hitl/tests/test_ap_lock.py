@@ -24,7 +24,10 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 import types
+
+import pytest
 
 
 def _install_bleak_stub() -> None:
@@ -233,3 +236,112 @@ def test_reservation_ap_lock_holds_and_releases(monkeypatch, tmp_path):
     with r.ap_lock("bench", heartbeat=1.0, lock_dir=str(d)):
         assert _held_elsewhere(lock)  # airtime held across the body
     assert not _held_elsewhere(lock)  # released on context exit
+
+
+# --- bounded waits and no hold-and-wait (kiosk_netstack's 200 s rig-1 stall) --------
+
+
+def _locks(monkeypatch, tmp_path):
+    for sub in ("provision-lock", "ap-lock"):
+        (tmp_path / sub).mkdir()
+    adapter = str(tmp_path / "provision-lock" / "adapter.lock")
+    ap = str(tmp_path / "ap-lock" / "ap.lock")
+    monkeypatch.setattr(hitl_improv, "_ADAPTER_LOCK_PATH", adapter)
+    monkeypatch.setattr(hitl_improv, "_AP_LOCK_PATH", ap)
+    monkeypatch.setattr(hitl_improv, "_LOCK_POLL_S", 0.02)
+    monkeypatch.setattr(hitl_improv, "_BACKOFF_S", (0.02, 0.05))
+    return adapter, ap
+
+
+def _hold(path: str) -> int:
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o666)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    return fd
+
+
+def test_adapter_lock_wait_is_bounded_and_leaves_nothing_held(monkeypatch, tmp_path):
+    adapter, _ = _locks(monkeypatch, tmp_path)
+    other = _hold(adapter)
+    try:
+        with pytest.raises(hitl_improv.RigBusy, match="adapter lock busy"):
+            with hitl_improv._adapter_lock(timeout=0.1):
+                pass
+    finally:
+        os.close(other)
+    assert not _held_elsewhere(adapter)
+
+
+def test_ap_lock_wait_is_bounded_and_never_takes_the_lock_late(monkeypatch, tmp_path):
+    # A blocking flock in an executor thread would take the lock after its waiter gave
+    # up and hold it until the process exited. The polled wait leaves nothing behind.
+    _, ap = _locks(monkeypatch, tmp_path)
+    other = _hold(ap)
+
+    async def go():
+        async with hitl_improv._ap_lock("join", timeout=0.1):
+            pass
+
+    with pytest.raises(hitl_improv.RigBusy, match="AP lock busy"):
+        asyncio.run(go())
+    os.close(other)
+    time.sleep(0.1)
+    assert not _held_elsewhere(ap)
+
+
+def test_provision_locks_let_the_adapter_go_while_the_air_is_taken(monkeypatch, tmp_path):
+    # A bench / mesh test holds the AP lock (and may next want the adapter, as the mesh
+    # BLE phases do): the provisioner must not sit on the adapter while it waits.
+    adapter, ap = _locks(monkeypatch, tmp_path)
+    bench = _hold(ap)
+    seen_free = []
+
+    async def watch():
+        for _ in range(40):
+            seen_free.append(not _held_elsewhere(adapter))
+            await asyncio.sleep(0.01)
+
+    async def go():
+        w = asyncio.create_task(watch())
+        with pytest.raises(hitl_improv.RigBusy, match="AP lock busy"):
+            async with hitl_improv._provision_locks(time.monotonic() + 0.4):
+                pass
+        await w
+
+    try:
+        asyncio.run(go())
+    finally:
+        os.close(bench)
+    assert any(seen_free), "the adapter lock was never released while waiting for the AP"
+    assert not _held_elsewhere(adapter) and not _held_elsewhere(ap)
+
+
+def test_provision_locks_take_both_once_the_air_frees(monkeypatch, tmp_path):
+    adapter, ap = _locks(monkeypatch, tmp_path)
+    bench = _hold(ap)
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        loop.call_later(0.15, os.close, bench)  # the bench lets go
+        async with hitl_improv._provision_locks(time.monotonic() + 5.0):
+            assert _held_elsewhere(adapter) and _held_elsewhere(ap)
+
+    asyncio.run(go())
+    assert not _held_elsewhere(adapter) and not _held_elsewhere(ap)
+
+
+def test_provision_locks_best_effort_without_lock_dirs(monkeypatch, tmp_path):
+    monkeypatch.setattr(hitl_improv, "_ADAPTER_LOCK_PATH", str(tmp_path / "x" / "a.lock"))
+    monkeypatch.setattr(hitl_improv, "_AP_LOCK_PATH", str(tmp_path / "y" / "ap.lock"))
+
+    async def go():
+        async with hitl_improv._provision_locks(time.monotonic() + 0.1):
+            return "ran"
+
+    assert asyncio.run(go()) == "ran"
+
+
+def test_a_deadline_hit_while_waiting_for_the_rig_locks_is_rig_side():
+    r = hitl_improv.deadline_result({"phase": "locks"}, 170)
+    assert r["rig_side"] and "rig BLE stalled" in r["error"] and not r["ok"]
+    r = hitl_improv.deadline_result({"phase": "provision"}, 170)
+    assert not r.get("rig_side") and "overran" in r["error"]
