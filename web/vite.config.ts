@@ -71,6 +71,15 @@ const buildInfo = resolveBuildInfo();
 
 export default defineConfig({
   plugins: [{
+    // The stamped build info as a file beside the bundle, so a deploy can check
+    // what it is about to serve (splanc.io refuses non-release builds; CI refuses
+    // an unstamped 0.0.0-dev). Same object as __BUILD_INFO__ below.
+    name: "build-info-file",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "build-info.json", source: JSON.stringify(buildInfo) + "\n" });
+    },
+  }, {
     // esptool-js >= 0.7 loads its flasher stubs with
     // `import("./targets/stub_flasher/<chip>.json", { with: { type: "json" } })`.
     // The build leaves an import that carries an attribute unbundled, so the
