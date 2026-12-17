@@ -133,7 +133,7 @@ second phase with anything but OK gets a catch-up too.
 - **Into every store** (`mesh_store`, loop mode: docs/design/loop-mode.md "On a mesh"): a
   share whose `submit_effect` has `store` is dispatched on loopTask like a state frame, which
   writes the member's effect store; it is never staged, cued or timed, and the gateway stores
-  its own copy when it starts the share. A refusing store answers 0xb021..0xb023.
+  its own copy when it starts the share. A refusing store answers 0xb030..0xb032.
 
 ### Cue, then switch at a given time (`mesh_cue`, synced-show.md "Deploys")
 
