@@ -234,6 +234,7 @@
 <li class="toctree-l1"><a class="reference internal" href="docs/host-player.html">Host player: WLED / DDP / Art-Net</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="docs/guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="docs/runbook.html">Runbook</a></li>
@@ -368,6 +369,8 @@ headless Chromium (<code class="docutils literal notranslate"><span class="pre">
 <code class="docutils literal notranslate"><span class="pre">docs/user-guide/img/</span></code>); <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span> <span class="pre">//docs:build_user_guide</span></code> is the one-target rebuild
 (regenerate text + manifest, then recapture). Both are <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span></code> tools — never part
 of <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">test</span> <span class="pre">//...</span></code>, so CI needs no browser; the PNGs are checked-in, not gated.</p></li>
+<li><p><strong><a class="reference internal" href="#tools/snapshot/README.md"><span class="xref myst">Snapshot</span></a></strong> — local Playwright screen gallery and
+<a class="reference internal" href="#tools/snapshot/AUDIT.md"><span class="xref myst">UI audit</span></a>, organized by flow, page, and state.</p></li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">docs/design/</span></code></strong> — subsystem design notes:</p>
 <ul>
 <li><p><a class="reference internal" href="docs/design/effects-runtime.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">effects-runtime.md</span></code></span></a> — the on-device VM and
@@ -395,6 +398,7 @@ tests (<code class="docutils literal notranslate"><span class="pre">rust_kani_te
 multi-fixture agent hub: discovery, rooms, poses, shared time base, the
 splanc.io entry point.</p></li>
 <li><p><a class="reference internal" href="docs/design/app-ux-overhaul.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">app-ux-overhaul.md</span></code></span></a> — the PWA UX design.</p></li>
+<li><p><a class="reference internal" href="docs/design/iconography.html"><span class="std std-doc"><code class="docutils literal notranslate"><span class="pre">iconography.md</span></code></span></a> — app icon meanings, artwork, and the review gallery.</p></li>
 </ul>
 </li>
 <li><p><strong><code class="docutils literal notranslate"><span class="pre">docs/</span></code></strong> — operational and exploratory notes:</p>

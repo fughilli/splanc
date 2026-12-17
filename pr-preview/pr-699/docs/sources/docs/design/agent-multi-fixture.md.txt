@@ -35,13 +35,27 @@ The bridge becomes a hub. It is launched once (`npx -y <latest bundle url>`, or
   every session has a heartbeat (`agent/src/liveness.ts`). After 20 s of
   silence idle, or 4 s while a call waits on the player, the hub sends a
   `time_sync_ping`. Two unanswered pings, with no other traffic, mean dead.
-  A socket that closes and doesn't reconnect within 10 s is also dead. A dead
+  A socket that closes and doesn't reconnect within 10 s is also dead, unless
+  its reconnects were refused: then another client has the player and the
+  session is released until the next call, like a takeover. A dead
   session fails its in-flight calls with the reason, is dropped, and its player
   is marked unreachable. A background search then runs (mDNS for its TXT id,
   then a LAN sweep for its manifest), backing off from 2 s to 5 min while any
   remembered player is missing. A session that has been silent for 10 s is
   pinged before a tool uses it, so a call made right after a reboot re-finds
   the player instead of hanging on the dead socket.
+- **Refused means busy** (Dec 5 show postmortem). A player refuses a connection
+  (ECONNREFUSED) only while its Wi-Fi session is in use by another client. The
+  hub retries the same address for ~5 s, then reports the player busy. It never
+  marks a refusing player unreachable, sweeps for it or hunts for it; only mDNS
+  may say it moved. The LAN sweep skips every known player's address (a probe's
+  SYN alone hands an idle C6 session to "the newcomer") and never moves a known
+  player that still answers. A lost player's own last address gets one check.
+- **Per-player deadlines.** set_uniforms, set_brightness and set_effect give each
+  player its own 12 s deadline, and a scheduled change gives each player 4 s to
+  open its session; a player that misses it is reported `missed` and never holds
+  up the others. set_uniforms waits for the player's answer (one resend), so
+  `ok` means the player has the values.
 - **Version matching.** Each player's manifest names its bundle. The hub carries
   its own compiler and simulator. For a player whose fw falls outside its
   `bundle.json` range, it fetches that player's bundle (url + sha256 from the
