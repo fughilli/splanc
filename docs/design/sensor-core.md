@@ -740,8 +740,11 @@ The intrinsics all take and return `int`:
     driver leaves render half the core.
   - Exports are **staged** in the slot (a seqlock) and published into the
     uniform pool under the player mutex by render at each frame start and by
-    the loop (`lm_drv_publish`, never blocks). A `feed_imu` driver feeds the
-    fusion directly from the task.
+    the loop (`lm_drv_publish`, never blocks).
+  - A `feed_imu` driver queues each raw sample with its poll time (a ring of
+    16 in the slot); the loop task fuses them under the player mutex, in
+    render's idle time (`lm_drv_ingest`). The task preempts render at every
+    poll, so it carries only the bus I/O, not the ~30–45 k-cycle fusion.
   - `fx_vm`'s poll bus is owned by the polling VM (its stack address): a render
     VM preempted mid-poll, or preempting it, can never reach the bus.
 - It uses the same `LmI2cOps` bus as the native core. If no native sensor
@@ -789,12 +792,12 @@ The intrinsics all take and return `int`:
 | | Native driver | VM driver |
 |---|---|---|
 | Correctness | reference | **Same fused attitude** on the same 400-sample register stream: quat and calibrated accel/gyro agree to < 1e-4 (`driver_ab_test`; dt differs only by float rounding: 1/ODR vs the 10 ms poll clock) |
-| Sample timing | IMU clock (FIFO), dt exact; tolerates 0.4–0.8 s of starvation | Loop-task schedule; dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (`jitter_us_max`). A FIFO-reading VM driver is possible but needs a burst-read intrinsic (`i2c_read16s` reads 2 bytes) |
+| Sample timing | IMU clock (FIFO), dt exact; tolerates 0.4–0.8 s of starvation | Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (`jitter_us_max`). A FIFO-reading VM driver is possible but needs a burst-read intrinsic (`i2c_read16s` reads 2 bytes) |
 | Bus operations per sample | ~1 (2 samples per 20 ms drain: count + 24 B burst) | **6** (one 2-byte read per register) |
-| Driver CPU per sample | Rust driver: a few hundred cycles plus bus waits | **47 VM ops** per poll, about 47 × ~100–150 cycles ≈ 5–7 k cycles. The bus waits (6 transactions, ≈0.7–1 ms at 400 kHz) are spent **holding the player mutex on the loop task** |
+| Driver CPU per sample | Rust driver: a few hundred cycles plus bus waits | **47 VM ops** per poll; with the 6 transactions' driver/RTOS overhead, **32 k cycles** per poll on HITL (bus waits excluded), 2.0% of the core at 100 Hz. The bus waits (≈0.7–1 ms at 400 kHz) hold only the driver and bus locks |
 | Fusion CPU | identical (`Hub::ingest`, ~25–35 k cycles) | identical |
-| RAM | 720 B static (PR #315) + ~3.3 KB heap (task) | +~400 B static, +6,536 B heap while loaded; no sensor task |
-| Effect frame time / TLS | none: separate priority-5 task, no mutex | The loop task holds the player mutex for each poll's bus time (~1 ms every 10 ms), so a render frame can wait up to that long for the mutex. The poll is a try-lock that skips when render is busy (that lateness is the jitter above). The netstack runs on the same loop task, so the poll's ~1 ms comes out of its RX/ACK servicing at 100 Hz |
+| RAM | 720 B static (PR #315) + ~3.3 KB heap (task) | +~400 B static; while loaded +7,008 B heap slot and the driver task (3,328 B stack + TCB); no sensor task |
+| Effect frame time / TLS | none: separate priority-5 task, no mutex | The driver task preempts render at each poll (6 short wakes for the transactions): **+4% render frame cycles** at 100 Hz under a 300-LED plasma (HITL, simulated IMU; fps held at 35, 0 overruns). Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack's task |
 
 **On-device numbers.** The firmware measures both paths: `fusion_cycles`
 (native, `get_sensors`) and `poll_cycles_mean/max` with `jitter_us_max`
@@ -814,8 +817,9 @@ The intrinsics all take and return `int`:
 
 - **IMUs and anything sampled at ≥ ~20 Hz stay native.**
   Measured on HITL with a simulated IMU (docs/design/lp-core.md §4.3): under a
-  heavy effect the driver-VM IMU delivers 33 of its 100 Hz (the loop-task try-lock
-  loses to render), while the native FIFO path holds 99.9 Hz.
+  heavy effect the driver-VM IMU now holds 100 Hz too (on its own task; it
+  delivered 33 Hz on the loop task's try-lock), but it costs render ~4% of its
+  frame time, while the native FIFO path costs none.
   - The FIFO gives exact dt and keeps the sampler off the player mutex and off
     the netstack's task.
   - It does 6× fewer bus transactions.
