@@ -92,14 +92,21 @@ the Pi's system partition, which Windows can't read.
 ## 3. Boot the Pi
 
 With the Pi unplugged, fit the OLED HAT onto its header if you have one, and plug in the HDMI
-screen if you use one. Insert the card and connect power. In about a minute the screens show
-**Ready to pair** with a code like `ABCD-EFGH`. (The first boot takes a little longer: the Pi
-grows its file system to fill the card.)
+screen if you use one. Insert the card and connect power. Within a few seconds the screens show
+the Splanc logo with a moving "loading" row of lights and what the Pi is doing (Starting…,
+Connecting…, Starting bridge…). In about a minute they show **Ready to pair** with a code like
+`ABCD-EFGH`. (The first boot takes a little longer: the Pi grows its file system to fill the
+card.)
 
 The bridge starts by itself every time the Pi powers on. It finds your fixtures on the network by
 itself.
 
 ## 4. Pair
+
+To use the bridge from the Splanc app, open **Live via bridge** and type the code from the Pi's
+screen. A bridge that isn't on your Wi-Fi yet is set up and paired in one go with **Set up a
+Splanc bridge** (the same flow moves it to another network, see
+[Changing settings later](#changing-settings-later)).
 
 To use the bridge from a cloud AI agent (Claude, ChatGPT, …), follow
 [Use Splanc from a cloud agent](guides/cloud-agent.md): you give the agent the relay address and,
@@ -126,13 +133,18 @@ After pairing, it shows how many clients are connected. Along the bottom are:
 
 ![HDMI after pairing](img/pi-bridge/hdmi-paired.png)
 
-**OLED HAT**: when the screen service starts it plays a short Splanc logo animation (about two
-seconds, while the bridge itself starts up), then slides to five pages, which rotate every 8
+**OLED HAT**: from power-on it shows the Splanc logo animation and the loading progress
+(on the SD image; on Raspberry Pi OS a two-second logo when the screen service starts), then
+slides to five pages, which rotate every 8
 seconds:
 
 1. **Home**: the state, the pairing code in large letters, the short pairing link, the time left
    and the number of clients.
 2. **Scan to pair**: a QR code of the pairing link.
+   After it, while the Matter bridge runs, the **Matter** page: the bridge's Matter QR code and
+   11-digit code for Apple Home, Home Assistant and other Matter apps, or which app it was added
+   to. Press the joystick there to add it to another app
+   ([Splanc lamps in Apple Home and other Matter apps](guides/matter.md)).
 3. **Fixtures**: every player the bridge knows, in a list that scrolls. Each row shows ● for
    connected, ○ for found but idle, ◐ for reconnecting, or × for unreachable, and on the right
    the frame rate (or, for an unreachable one, how long ago it was last heard from).
@@ -253,8 +265,9 @@ itself; installing one always takes a press on the OLED HAT.
   - A new system (**System**) restarts the Pi (about a minute without the bridge; your fixtures
     keep playing). If an app is connected through the bridge, the Pi waits until it disconnects;
     press again on **Restart now** to restart anyway. Your pairings and Wi-Fi are kept. If the new
-    system doesn't come up healthy within five minutes, the Pi goes back to the previous one by
-    itself. Only updates signed by Splanc are accepted.
+    system doesn't start, or doesn't come up healthy within five minutes, the Pi goes back to the
+    previous one by itself, and the screens say so as it starts again (**Recovering…**, then
+    **Rolled back to** and the version you're on). Only updates signed by Splanc are accepted.
 - **Without the OLED HAT**, install over SSH: `sudo splanc-system-update install` (system) or
   `sudo splanc-bridge update` (Splanc software).
 - Writing the card again with the flasher also works, but starts fresh: you pair your agents again
@@ -268,24 +281,33 @@ Put the card in your computer: its boot partition (it may be called `FIRMWARE` o
 file **`splanc-bridge.conf`** you can edit with any text editor. The Pi reads it every time it
 boots.
 
-| Setting                    | What it does                                                            |
-| -------------------------- | ----------------------------------------------------------------------- |
-| `HOSTNAME=splanc-bridge`   | The Pi's name on your network (`<name>.local`).                         |
-| `WIFI_COUNTRY=US`          | Two-letter country code for Wi-Fi channels.                             |
-| `SPLANC_RELAY=`            | The relay to use (empty: Splanc's).                                     |
-| `OLED=auto`                | The OLED HAT: `auto`, `spi`, `i2c` or `off`.                            |
-| `OLED_ROTATE=2`            | `0`–`3`, in steps of 90°. Use `0` if the OLED picture is upside down.   |
-| `SPLANC_DISPLAY_HDMI=auto` | The HDMI status page: `auto` or `off`.                                  |
-| `SPLANC_AUTO_UPDATE=1`     | `0` stops the bridge looking for updates by itself (software + system). |
+| Setting                    | What it does                                                                                            |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `HOSTNAME=splanc-bridge`   | The Pi's name on your network (`<name>.local`).                                                         |
+| `WIFI_COUNTRY=US`          | Two-letter country code for Wi-Fi channels.                                                             |
+| `SPLANC_RELAY=`            | The relay to use (empty: Splanc's).                                                                     |
+| `OLED=auto`                | The OLED HAT: `auto`, `spi`, `i2c` or `off`.                                                            |
+| `OLED_ROTATE=2`            | `0`–`3`, in steps of 90°. Use `0` if the OLED picture is upside down.                                   |
+| `SPLANC_DISPLAY_HDMI=auto` | The HDMI status page: `auto` or `off`.                                                                  |
+| `SPLANC_AUTO_UPDATE=1`     | `0` stops the bridge looking for updates by itself (software + system).                                 |
+| `SPLANC_MATTER=1`          | `0` turns the Matter bridge off ([Splanc lamps in Apple Home and other Matter apps](guides/matter.md)). |
 
-To put the bridge on another Wi-Fi network (a venue, a new router), use the Splanc app on your
-phone, the same way you add a fixture: **Add device over Bluetooth**, choose the network, then
-pick the bridge (it shows up under its name, `splanc-bridge` unless you renamed it) in the
-Bluetooth list. The bridge saves the network next to the ones it already knows and joins it; it
-then joins whichever known network is in range by itself. Sending a network it already knows
-updates that network's password. If the bridge can't join, the app says so and the bridge keeps
-its saved networks as they were. A paired bridge stays paired. You can also write the card again
-with the flasher (that resets the bridge, so you pair again).
+To put the bridge on another Wi-Fi network (a venue, a new router), use **Set up a Splanc
+bridge** in the Splanc app on your phone (Connect a fixture ▸ Set up a Splanc bridge, or Live via
+bridge ▸ Set up a new bridge). Choose the network, then pick the bridge (it shows up under its
+name, `splanc-bridge` unless you renamed it) in the Bluetooth list. The bridge saves the network
+next to the ones it already knows and joins it; it then joins whichever known network is in range
+by itself. Sending a network it already knows updates that network's password. If the bridge
+can't join, the app says so and the bridge keeps its saved networks as they were.
+
+The app then checks the bridge comes online, step by step: **Joined Wi-Fi**, **Bridge running**
+(it answers on the new network), **Relay reachable** (it reconnected to the Splanc relay) and
+**Ready to pair**. A bridge this app is already paired with ends at **Back online, still
+paired**; a new one goes straight on to pairing, where you type the code from its screen. When a
+step fails, the app says why and what to try (for example, a guest network that blocks the
+relay). In a browser, the app can't check the second and third steps directly until the browser
+trusts the bridge's certificate, so it confirms them through the relay when you pair. You can
+also write the card again with the flasher (that resets the bridge, so you pair again).
 
 ## Troubleshooting
 
