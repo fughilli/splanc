@@ -14,12 +14,17 @@
 //! - [`lm_drv_poll`] runs on the driver task holding the host's driver lock
 //!   (`LmDrvHost::lock`), never the player mutex: a render frame can't starve it
 //!   (on the loop task's try-lock it managed 33 of 100 Hz under a heavy effect,
-//!   docs/design/lp-core.md §4.3). It runs the VM and the bus I/O, feeds the
-//!   native fusion directly (`feed_imu`: the hub is the driver's, seqlocked
-//!   snapshot) and STAGES the other exports in the slot (a seqlock, one writer).
+//!   docs/design/lp-core.md §4.3). It runs the VM and the bus I/O, STAGES the
+//!   exports in the slot (a seqlock, one writer) and, for `feed_imu`, queues
+//!   the raw sample with its poll time (an SPSC ring of [`IMU_RING`]).
 //! - [`lm_drv_publish`] copies the staged exports into the uniform pool; it is
 //!   called under the player mutex (render at each frame start, and the loop),
 //!   never blocks and never takes the driver lock.
+//! - [`lm_drv_ingest`] feeds the queued IMU samples to the native fusion on the
+//!   loop task (player mutex held, so in render's idle time): the driver task
+//!   preempts render at its poll times, so it carries only the bus I/O, not
+//!   the ~30–45 k-cycle `Hub::ingest` per sample (the native path's split too:
+//!   sample on time, fuse when the core is free).
 //! - submit/remove/state (loop task, player mutex held) take the driver lock
 //!   around the slot (order: player mutex -> driver lock; the driver task never
 //!   takes the player mutex, so there is no cycle).
@@ -147,6 +152,23 @@ struct Driver {
     stage_seq: AtomicU32,
     /// The stage_seq last published (player mutex holders only).
     published_seq: u32,
+    // feed_imu samples queued for the fusion (driver task -> loop task).
+    imu_ring: [ImuSample; IMU_RING],
+    imu_head: AtomicU32,
+    imu_tail: AtomicU32,
+}
+
+/// `feed_imu` samples the driver task may queue ahead of the fusion: 160 ms at
+/// 100 Hz (render frames are ~20–30 ms). A full ring drops the NEWEST sample;
+/// the fusion's dt comes from each sample's own poll time, so a drop costs a
+/// sample, never accuracy.
+pub const IMU_RING: usize = 16;
+
+#[derive(Clone, Copy)]
+struct ImuSample {
+    accel: [i16; 3],
+    gyro: [i16; 3],
+    t_us: u64,
 }
 
 static mut DRV: *mut Driver = core::ptr::null_mut();
@@ -322,7 +344,34 @@ unsafe fn stage_exports(d: &mut Driver, now_us: u64) {
     d.stage_seq.store((seq | 1).wrapping_add(1), Ordering::Release);
     if let (Some(a), Some(g)) = (accel, gyro) {
         let raw = |x: [f32; 3]| [x[0] as i16, x[1] as i16, x[2] as i16];
-        sensor_ffi::ingest_external(raw(a), raw(g), now_us);
+        let head = d.imu_head.load(Ordering::Relaxed);
+        if head.wrapping_sub(d.imu_tail.load(Ordering::Acquire)) < IMU_RING as u32 {
+            let slot = addr_of_mut!(d.imu_ring[head as usize % IMU_RING]);
+            core::ptr::write_volatile(slot, ImuSample { accel: raw(a), gyro: raw(g), t_us: now_us });
+            d.imu_head.store(head.wrapping_add(1), Ordering::Release);
+        }
+    }
+}
+
+/// Feed the queued `feed_imu` samples to the native fusion, oldest first.
+///
+/// # Safety
+/// Loop task, under the player mutex (the slot can't be freed meanwhile); the
+/// only consumer of the ring and, while the driver VM owns the IMU, the only
+/// context that touches the hub.
+#[no_mangle]
+pub unsafe extern "C" fn lm_drv_ingest() {
+    let d = DRV;
+    if d.is_null() {
+        return;
+    }
+    let head = (*d).imu_head.load(Ordering::Acquire);
+    let mut tail = (*d).imu_tail.load(Ordering::Relaxed);
+    while tail != head {
+        let s = core::ptr::read_volatile(addr_of!((*d).imu_ring[tail as usize % IMU_RING]));
+        tail = tail.wrapping_add(1);
+        (*d).imu_tail.store(tail, Ordering::Release);
+        sensor_ffi::ingest_external(s.accel, s.gyro, s.t_us);
     }
 }
 
@@ -433,6 +482,9 @@ unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), pb::S
     addr_of_mut!((*p).stage).write([[0.0; 4]; DRV_MAX_EXPORTS]);
     addr_of_mut!((*p).stage_seq).write(AtomicU32::new(0));
     addr_of_mut!((*p).published_seq).write(0);
+    addr_of_mut!((*p).imu_ring).write([ImuSample { accel: [0; 3], gyro: [0; 3], t_us: 0 }; IMU_RING]);
+    addr_of_mut!((*p).imu_head).write(AtomicU32::new(0));
+    addr_of_mut!((*p).imu_tail).write(AtomicU32::new(0));
     DRV = p;
     if feed_imu {
         // The VM driver now owns the IMU: stop the native sampler (if any) and

@@ -279,6 +279,9 @@ int write(void *, uint8_t addr, const uint8_t *wr, size_t wn) {
 // bus waits, over the 5 s status window.
 uint32_t poll_n = 0, poll_cpu_min = UINT32_MAX;
 uint64_t poll_cpu_sum = 0, window_c0 = 0;
+// The same for the driver task's polls (driver VM phase).
+uint32_t drv_n = 0;
+uint64_t drv_cpu_sum = 0;
 }  // namespace sim
 #endif
 
@@ -562,7 +565,18 @@ void drv_task(void *) {
   for (;;) {
     const int64_t t0 = esp_timer_get_time();
     xSemaphoreTake(g_drv_mtx, portMAX_DELAY);
+#if defined(LM_SENSOR_SIM)
+    const uint32_t b0 = sim::block_cyc, c0 = cycles();
+#endif
     const uint32_t due_us = lm_drv_poll((uint64_t)t0);
+#if defined(LM_SENSOR_SIM)
+    // The poll's CPU at the driver task's priority, fake bus waits excluded (only
+    // passes that polled: a not-yet-due pass touches no bus).
+    if (sim::block_cyc != b0) {
+      sim::drv_n++;
+      sim::drv_cpu_sum += (cycles() - c0) - (sim::block_cyc - b0);
+    }
+#endif
     if (due_us == LM_DRV_NONE) {
       // Cleared under the lock: a submit after this point starts a fresh task.
       g_drv_task = nullptr;
@@ -632,6 +646,9 @@ void sensor_rtc_poll() {
 }
 
 void sensor_loop() {
+  // A feed_imu driver's queued samples into the fusion: here, in render's idle time,
+  // not on the driver task (which preempts render at each poll).
+  lm_drv_ingest();
   // The driver task's latest exports into the uniform pool (render does the same at
   // each frame start; this covers a lamp that isn't rendering).
   lm_drv_publish();
@@ -721,12 +738,14 @@ void sensor_log_status() {
     if (t_last && sim::xfers) {
       const double el_cyc = (double)(t - t_last) * 160.0;
       const unsigned n = sim::poll_n ? (unsigned)sim::poll_n : 1;
+      const unsigned dn = sim::drv_n ? (unsigned)sim::drv_n : 1;
       Log().printf("[sensor-sim] task polls=%u cpu/poll mean=%u min=%u busy=%.3f%% | xfers=%u "
-                   "bus-wait/xfer=%u cyc\n",
+                   "bus-wait/xfer=%u cyc | drv polls=%u cpu/poll=%u busy=%.3f%%\n",
                    (unsigned)sim::poll_n, (unsigned)(sim::poll_cpu_sum / n),
                    (unsigned)(sim::poll_n ? sim::poll_cpu_min : 0),
                    100.0 * (double)sim::poll_cpu_sum / el_cyc, (unsigned)sim::xfers,
-                   (unsigned)((blk - blk_last) / sim::xfers));
+                   (unsigned)((blk - blk_last) / sim::xfers), (unsigned)sim::drv_n,
+                   (unsigned)(sim::drv_cpu_sum / dn), 100.0 * (double)sim::drv_cpu_sum / el_cyc);
     }
     t_last = t;
     blk_last = blk;
@@ -734,6 +753,8 @@ void sensor_log_status() {
     sim::poll_cpu_sum = 0;
     sim::poll_cpu_min = UINT32_MAX;
     sim::xfers = 0;
+    sim::drv_n = 0;
+    sim::drv_cpu_sum = 0;
   }
 #endif
   if (!g_task) return;
