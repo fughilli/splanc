@@ -126,10 +126,23 @@ export function ShowModeScreen(_router: Router): Screen {
     }
   }
 
+  // While the fader moves (a drag, a fade) the previews start no new work; each
+  // reason is released on its own, so an interrupted fade can't leave them held.
+  const holds = new Set<"drag" | "fade">();
+  function hold(reason: "drag" | "fade", on: boolean): void {
+    if (on) holds.add(reason);
+    else holds.delete(reason);
+    tiles.hold(holds.size > 0);
+  }
+
   // Crossfade animation for "take" (load + fade to the deck).
   let fadeRaf = 0;
-  function fadeTo(target: number, seconds: number): void {
+  function stopFade(): void {
     cancelAnimationFrame(fadeRaf);
+    hold("fade", false);
+  }
+  function fadeTo(target: number, seconds: number): void {
+    stopFade();
     const from = crossfade;
     if (seconds <= 0 || from === target) {
       setCrossfade(target);
@@ -142,9 +155,9 @@ export function ShowModeScreen(_router: Router): Screen {
       const k = t * t * (3 - 2 * t);
       setCrossfade(from + (target - from) * k);
       if (t < 1) fadeRaf = requestAnimationFrame(tick);
-      else tiles.hold(false);
+      else hold("fade", false);
     };
-    tiles.hold(true);
+    hold("fade", true);
     fadeRaf = requestAnimationFrame(tick);
   }
 
@@ -172,7 +185,7 @@ export function ShowModeScreen(_router: Router): Screen {
   }
 
   function setCrossfade(v: number, fromUser = false): void {
-    if (fromUser) cancelAnimationFrame(fadeRaf);
+    if (fromUser) stopFade();
     crossfade = Math.min(1, Math.max(0, v));
     fader.value = String(crossfade);
     xfReadout.textContent = crossfadeLabel();
@@ -371,9 +384,9 @@ export function ShowModeScreen(_router: Router): Screen {
   fader.setAttribute("aria-label", "Crossfade A to B");
   fader.addEventListener("input", () => setCrossfade(Number(fader.value), true));
   // No new preview render starts while a hand is on the crossfader.
-  fader.addEventListener("pointerdown", () => tiles.hold(true));
+  fader.addEventListener("pointerdown", () => hold("drag", true));
   for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    fader.addEventListener(ev, () => tiles.hold(false));
+    fader.addEventListener(ev, () => hold("drag", false));
   }
   const modeBtn = Button({ label: "RGB", variant: "quiet", onClick: toggleMode });
   modeBtn.classList.add("show-mode-btn");
