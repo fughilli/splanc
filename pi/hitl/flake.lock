@@ -134,18 +134,18 @@
       },
       "locked": {
         "dir": "nix",
-        "lastModified": 1797187256,
-        "narHash": "sha256-VNezRwiwcmF79ndXDlI2ZiKFtb0e/3Zd0XtzUj+Rx+c=",
+        "lastModified": 1797546030,
+        "narHash": "sha256-MkB51PMaTgJt6DNBTnfvCKlwOabab9T0mceE1hVbcCY=",
         "owner": "fughilli",
         "repo": "sbc-deploy",
-        "rev": "0a93811293bdbceab5210b525c175c6d73888b59",
+        "rev": "df8736396ab727b32d32c3c37f7fe8895d1b9605",
         "type": "github"
       },
       "original": {
         "dir": "nix",
         "owner": "fughilli",
         "repo": "sbc-deploy",
-        "rev": "0a93811293bdbceab5210b525c175c6d73888b59",
+        "rev": "df8736396ab727b32d32c3c37f7fe8895d1b9605",
         "type": "github"
       }
     }

@@ -30,9 +30,9 @@
     # #7/#8 (persistent hostname identity, `update` autodetect). Kept in lockstep with
     # the @sbc_deploy git_override in //MODULE.bazel. (#22–#26 also touch nix/, so
     # this ?dir=nix input's narHash moves in step with the deploy scripts.)
-    # TEMP: sbc-deploy PR #33 (stacked on #29: rockchip family + ROCK Pi 4 boards);
-    # repin to main once both merge. Lockstep with //MODULE.bazel.
-    sbc-deploy.url = "github:fughilli/sbc-deploy/0a93811293bdbceab5210b525c175c6d73888b59?dir=nix";
+    # main @ df87363: #29/#33 add the rockchip family + ROCK Pi 4 boards. Lockstep
+    # with //MODULE.bazel.
+    sbc-deploy.url = "github:fughilli/sbc-deploy/df8736396ab727b32d32c3c37f7fe8895d1b9605?dir=nix";
     nixpkgs.follows = "sbc-deploy/nixpkgs";
 
     # The generalized reservation system. Not a flake (plain Go module source);
