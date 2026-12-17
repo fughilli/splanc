@@ -12,12 +12,16 @@ namespace {
 constexpr uint32_t kFlash = 4u << 20;
 constexpr uint32_t kRunOff = 0x10000, kRunLen = 0x60000;  // the flasher's factory slot
 
-c6dfu_req roundtrip(const c6dfu_req &in, size_t *wire_len = nullptr) {
-  uint8_t buf[C6DFU_REQ_HDR + 4 + C6DFU_WRITE_MAX];
-  const size_t n = c6dfu_req_encode(&in, buf, sizeof buf);
+// The wire bytes live in the caller's `wire` (a WRITE's decoded data points into them), else
+// in a buffer of this function's that outlives the call.
+c6dfu_req roundtrip(const c6dfu_req &in, size_t *wire_len = nullptr, std::vector<uint8_t> *wire = nullptr) {
+  static std::vector<uint8_t> scratch;
+  std::vector<uint8_t> &buf = wire ? *wire : scratch;
+  buf.assign(C6DFU_REQ_HDR + 4 + C6DFU_WRITE_MAX, 0);
+  const size_t n = c6dfu_req_encode(&in, buf.data(), buf.size());
   if (wire_len) *wire_len = n;
   c6dfu_req out = {};
-  if (n == 0 || !c6dfu_req_decode(buf, n, &out)) out.cmd = 0xff;
+  if (n == 0 || !c6dfu_req_decode(buf.data(), n, &out)) out.cmd = 0xff;
   return out;
 }
 
@@ -37,7 +41,8 @@ RR_CASE(write_carries_its_data) {
   std::vector<uint8_t> data(C6DFU_WRITE_MAX);
   for (size_t i = 0; i < data.size(); i++) data[i] = (uint8_t)(i * 7);
   size_t wire = 0;
-  const c6dfu_req r = roundtrip({C6DFU_WRITE, 1, 0x71000, (uint32_t)data.size(), data.data(), 0}, &wire);
+  std::vector<uint8_t> bytes;  // r.data points into these
+  const c6dfu_req r = roundtrip({C6DFU_WRITE, 1, 0x71000, (uint32_t)data.size(), data.data(), 0}, &wire, &bytes);
   RR_CHECK(wire <= (size_t)LK_MTU);  // one link frame
   RR_CHECK(r.cmd == C6DFU_WRITE);
   RR_CHECK(r.off == 0x71000u);
