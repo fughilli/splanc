@@ -20,7 +20,8 @@ import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import { effectStore, type StoredEffect } from "../../store/effectStore";
 import { FxCompilerWorker } from "../../effects/editor/compiler";
-import { EffectPreviewTiles } from "./effectPreviewTiles";
+import { EffectThumbnailLoops } from "./effectThumbnailLoops";
+import { createThumbnailWorker } from "../../fx/thumbnailStartup";
 import {
   POWER_STYLE_CUT,
   POWER_STYLE_EFFECT,
@@ -61,7 +62,11 @@ export function PowerTransitionsScreen(_router: Router): Screen {
   const el = document.createElement("div");
   el.className = "screen screen--pw";
   const compiler = new FxCompilerWorker();
-  const tiles = new EffectPreviewTiles();
+  // The Effects library's previews: shared worker renderer, queue and cache.
+  const tiles = new EffectThumbnailLoops(
+    !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+    createThumbnailWorker,
+  );
 
   let state: PowerState | null = null;
   let step: Step = "overview";

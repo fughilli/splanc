@@ -53,6 +53,9 @@ import {
 import { FxCompilerWorker } from "../../effects/editor/compiler";
 import { KeypointStrip } from "./keypointStrip";
 import { appState } from "../app/state";
+import { EffectThumbnailLoops } from "./effectThumbnailLoops";
+import { createThumbnailWorker } from "../../fx/thumbnailStartup";
+import { getAppearance, subscribeAppearance } from "../../store/appearance";
 import type { Router, Screen } from "../app/router";
 
 interface DeckState {
@@ -139,7 +142,9 @@ export function ShowModeScreen(_router: Router): Screen {
       const k = t * t * (3 - 2 * t);
       setCrossfade(from + (target - from) * k);
       if (t < 1) fadeRaf = requestAnimationFrame(tick);
+      else tiles.hold(false);
     };
+    tiles.hold(true);
     fadeRaf = requestAnimationFrame(tick);
   }
 
@@ -365,10 +370,24 @@ export function ShowModeScreen(_router: Router): Screen {
   fader.className = "show-xfader-input";
   fader.setAttribute("aria-label", "Crossfade A to B");
   fader.addEventListener("input", () => setCrossfade(Number(fader.value), true));
+  // No new preview render starts while a hand is on the crossfader.
+  fader.addEventListener("pointerdown", () => tiles.hold(true));
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    fader.addEventListener(ev, () => tiles.hold(false));
+  }
   const modeBtn = Button({ label: "RGB", variant: "quiet", onClick: toggleMode });
   modeBtn.classList.add("show-mode-btn");
   modeBtn.title = "Blend colour space: linear RGB vs linear HSV";
   xfWrap.append(xfLabels, fader, modeBtn);
+
+  // Effect previews: animated while on screen (a still under reduced motion
+  // or with thumbnail animation off). One render at a time, and none while
+  // the crossfader moves: the fixtures' live session comes first.
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const animateThumbnails = (): boolean => getAppearance().animateEffectThumbnails && !reduceMotion?.matches;
+  const tiles = new EffectThumbnailLoops(animateThumbnails(), createThumbnailWorker, { maxRendering: 1 });
+  const syncThumbnailMotion = (): void => tiles.setAnimate(animateThumbnails());
+  let appearanceUnsub: (() => void) | null = null;
 
   // Effect picker list
   const listWrap = document.createElement("div");
@@ -401,6 +420,7 @@ export function ShowModeScreen(_router: Router): Screen {
   let rowEls: HTMLElement[] = [];
 
   function renderList(): void {
+    tiles.reset();
     listEl.replaceChildren();
     rowEls = [];
     listCount.textContent = library.length ? String(library.length) : "";
@@ -415,6 +435,11 @@ export function ShowModeScreen(_router: Router): Screen {
       r.setAttribute("role", "option");
       r.setAttribute("aria-selected", String(i === focusIndex));
       if (i === focusIndex) r.classList.add("show-row--focus");
+      // The same preview as the Effects library: shared worker, queue and cache.
+      const thumb = document.createElement("span");
+      thumb.className = "show-thumb";
+      thumb.setAttribute("aria-hidden", "true");
+      tiles.observe(thumb, e.id, e.source, e.scene);
       const nm = document.createElement("span");
       nm.className = "show-row-name";
       nm.textContent = e.name;
@@ -435,7 +460,7 @@ export function ShowModeScreen(_router: Router): Screen {
       cueA.tabIndex = -1;
       cueB.tabIndex = -1;
       r.addEventListener("click", () => setFocus(i));
-      r.append(nm, cueA, cueB);
+      r.append(thumb, nm, cueA, cueB);
       listEl.append(r);
       rowEls.push(r);
     });
@@ -681,6 +706,8 @@ export function ShowModeScreen(_router: Router): Screen {
     onMount: () => {
       render();
       void loadLibrary();
+      reduceMotion?.addEventListener("change", syncThumbnailMotion);
+      appearanceUnsub = subscribeAppearance(syncThumbnailMotion);
       // Route hardware MIDI into the show transport (no permission prompt here —
       // it only receives if MIDI was already enabled from the MIDI settings).
       if (midiManager.enabled) midiUnsub = midiManager.onControl(dispatchMidi);
@@ -711,6 +738,10 @@ export function ShowModeScreen(_router: Router): Screen {
       stateUnsub = null;
       cancelAnimationFrame(fadeRaf);
       compiler.dispose();
+      reduceMotion?.removeEventListener("change", syncThumbnailMotion);
+      appearanceUnsub?.();
+      appearanceUnsub = null;
+      tiles.dispose();
     },
   };
 }

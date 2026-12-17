@@ -13,6 +13,7 @@
 import { assetUrl } from "../assetBase";
 import type { ReplayVm } from "./fxDebug";
 import { createRetryingLoader, retryUrl } from "./wasmLoad";
+import { digestBytes, fxEngineIdFrom } from "./thumbnailKey";
 
 export type FxUiKind =
   // A scalar, or a RANGED vector (vec2..vec4 with a declared range: one slider
@@ -244,6 +245,40 @@ function loadCompiler(): Promise<CompilerModule> {
 
 function loadVm(): Promise<VmModule> {
   return vmMod ?? vmLoader.get();
+}
+
+/** The wasm files whose bytes define the effects engine (compiler + VM). */
+const ENGINE_FILES = ["fx-compiler/fx_compiler_wasm_pkg_bg.wasm", "fx-vm/fx_vm_wasm_pkg_bg.wasm"];
+let engineId: Promise<string | undefined> | null = null;
+
+/**
+ * An id for the compiler + VM this page runs: a digest of their wasm bytes
+ * (fx/thumbnailKey.ts fxEngineIdFrom). Those files keep fixed names across
+ * deploys, so the bytes are the only reliable version. Fetched without
+ * instantiating anything (the HTTP / service-worker cache usually answers),
+ * once per page. Undefined when it can't be read (offline with no cached copy);
+ * callers then treat cached work as current.
+ */
+export function fxEngineId(): Promise<string | undefined> {
+  if (engineId === null) {
+    const probe = (async () => {
+      try {
+        const digests = await Promise.all(
+          ENGINE_FILES.map(async (path) => {
+            const res = await fetch(fxAssetUrl(path));
+            if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+            return digestBytes(await res.arrayBuffer());
+          }),
+        );
+        return fxEngineIdFrom(digests);
+      } catch {
+        engineId = null; // try again next time
+        return undefined;
+      }
+    })();
+    engineId = probe;
+  }
+  return engineId;
 }
 
 /** Start both downloads without waiting for one to instantiate first. */

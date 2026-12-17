@@ -88,7 +88,7 @@ class FakeVm {
 stubModule(/\/fx_vm_wasm_pkg\.js$/, { __esModule: true, default: async () => undefined, FxPreview: FakeVm });
 
 import { EffectPreviewTiles } from "../src/ui/screens/effectPreviewTiles";
-import { EffectThumbnailLoops, MAX_RENDERING } from "../src/ui/screens/effectThumbnailLoops";
+import { EffectThumbnailLoops, MAX_RENDERING, thumbnailMemory } from "../src/ui/screens/effectThumbnailLoops";
 import { EffectFixturePreview } from "../src/ui/screens/effectFixturePreview";
 import { LiveEffectPreview } from "../src/fx/livePreview";
 import { generateFixture } from "../src/effects/fixtures";
@@ -152,7 +152,8 @@ function loopController(animate: boolean) {
 beforeEach(() => {
   thumbnails.clear();
   thumbnailCache.get = async (id, key) => thumbnails.get(JSON.stringify([id, key]));
-  thumbnailCache.put = async (id, key, poster, loop) => void thumbnails.set(JSON.stringify([id, key]), { poster, loop });
+  thumbnailCache.put = async (id, key, poster, loop, engine) => void thumbnails.set(JSON.stringify([id, key]), { poster, loop, engine });
+  thumbnailMemory.clear();
   vm.created = vm.freed = 0;
   vm.instances = [];
   compiled.length = 0;

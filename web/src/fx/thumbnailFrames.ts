@@ -26,6 +26,8 @@ export type ThumbnailRequest = { warm: string } | { render: ThumbnailRender } | 
 interface ThumbnailResult {
   loop: Blob | null;
   still?: Blob;
+  /** The engine that rendered it (fx/preview.ts fxEngineId), set by the worker. */
+  engine?: string;
 }
 
 export type ThumbnailReply =
