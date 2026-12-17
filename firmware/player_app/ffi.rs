@@ -1591,6 +1591,16 @@ pub unsafe extern "C" fn lm_player_set_build_info(
     player().set_build_info(commit_s, dirty, version_s);
 }
 
+/// Why the device last restarted (proto LastReset), echoed in every welcome with the
+/// uptime. Call once after `lm_player_init` (main.cpp maps esp_reset_reason()).
+///
+/// # Safety
+/// Call from the firmware's single player context, like the other setters.
+#[no_mangle]
+pub unsafe extern "C" fn lm_player_set_last_reset(reason: u32) {
+    player().set_last_reset(reason);
+}
+
 /// A feature only the firmware knows at run time, served after the static ones in
 /// welcome.features and the agent manifest (the flash: "flash_<jedec>_suspend_on|off", PR-41).
 ///

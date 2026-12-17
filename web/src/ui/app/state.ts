@@ -50,6 +50,8 @@ import { deviceHasMesh, meshFallbackNotice } from "../../net/mesh";
 import { meshMemberName, onMeshResults, unlockMeshOnConnect } from "../../store/meshSession";
 import { meshResultSummary, nodeLabel } from "../screens/meshModel";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
+import { bootInfo, type BootInfo } from "../../net/lastReset";
+import { deviceEvents, restartEvent } from "../../store/deviceEvents";
 
 export interface ConnStatus {
   state: PillState;
@@ -80,6 +82,9 @@ class AppState {
   /** id of the map selected in the workspace (drives Effects, deep links). */
   selectedMapId: string | null = null;
   theme: "dark" | "light" = "dark";
+  /** The connected lamp's boot (when + why it last restarted), from its latest welcome;
+   * null from firmware that doesn't report it. */
+  boot: BootInfo | null = null;
 
   private connTimer: number | null = null;
 
@@ -287,8 +292,17 @@ class AppState {
         deviceStore.setActive(null);
         this.setStatus({ state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name()) });
       },
-      onConnected: () => {
+      onConnected: (w) => {
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
+        // The lamp's boot (when + why it last restarted, welcome.uptime_s + last_reset):
+        // the device sheet shows it, and every boot seen goes into the lamp's events
+        // (the device card's Events; deduped by boot, so a reconnect adds nothing).
+        const boot = bootInfo(w as never, Date.now());
+        if (this.client === client) this.boot = boot;
+        if (boot) {
+          const fw = { version: w.fwVersion || null, build: w.fwGitCommit ? w.fwGitCommit.slice(0, 12) : null };
+          void deviceEvents.record(restartEvent(dev.id, boot, Date.now(), fw));
+        }
         // A Calibrate IMU solve that never reached this device (it dropped
         // mid-write): push it now, on every (re)connection, until confirmed.
         void pushPendingOnConnect(client, {
@@ -524,6 +538,7 @@ class AppState {
   private detach(): string | null {
     this.clearReconnectWatch();
     const old = this.client;
+    this.boot = null;
     // Detach first: closing fires onDisconnected, which must not treat this
     // deliberate close as a drop to watch for a reconnect.
     this.client = null;

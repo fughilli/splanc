@@ -461,6 +461,8 @@ class WelcomeMessage(_StrictModel):
     fwVersion: str = ""
     features: List[str] = Field(default_factory=list)
     fxbFormat: int = 0
+    uptimeS: int = Field(default=0, ge=0)
+    lastReset: str = "LAST_RESET_UNKNOWN"
 
 
 class MappingStoppedMessage(_StrictModel):
