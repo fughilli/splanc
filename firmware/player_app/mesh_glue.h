@@ -232,6 +232,14 @@ struct BelowRender {
 constexpr uint32_t kTickStack = 14 * 1024;
 
 uint32_t block_len() { return (ns_mesh_size() + 15u) & ~15u; }
+// The block (mesh + tick stack) a MESH OFF kept, zeroed, for the next MESH ON. A freed block
+// can't be had back: the heap (TLSF) searches from a request's size rounded up to its next
+// size class (1 KB steps at 50 KB), so once the rest of the hole the block was cut from is in
+// use, its own ~50.3 KB hole serves 50164 B at most and MESH ON failed with 80 KB free
+// (mesh_effect late_joiner; split in two it is 156 B short too: the stack's 14336 B against a
+// 14068 B remainder and a 14324 B next-largest hole). Kept until the next MESH ON or a reboot:
+// off holds what on held, never more.
+uint8_t *g_spare = nullptr;
 uint8_t *tick_stack() { return ns_mesh_block(g_mesh) + block_len(); }
 SemaphoreHandle_t tick_lock() { return reinterpret_cast<SemaphoreHandle_t>(ns_mesh_aux(g_mesh)[0]); }
 void tick_on_stack() { ns_mesh_tick_staged(g_mesh); }
@@ -321,10 +329,17 @@ bool on() {
   }
   print_heap("before_on");
   uint32_t len = block_len() + kTickStack;
-  uint8_t *block = static_cast<uint8_t *>(heap_caps_malloc(len, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+  uint8_t *block = g_spare;
+  const bool kept = block != nullptr;
+  g_spare = nullptr;
+  if (!block) block = static_cast<uint8_t *>(heap_caps_malloc(len, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
   SemaphoreHandle_t lock = block ? xSemaphoreCreateMutex() : nullptr;
   if (block && !lock) {
-    free(block);
+    if (kept) {
+      g_spare = block;  // still kept for the next try
+    } else {
+      free(block);
+    }
     block = nullptr;
   }
   if (!block) {
@@ -351,7 +366,8 @@ bool on() {
   const uint32_t create_used = painted_used(stack, kTickStack);
   if (!j.result) {
     vSemaphoreDelete(lock);
-    free(block);
+    memset(block, 0, len);
+    g_spare = block;  // kept: a fresh malloc of it could fail the same way
     Serial.printf("[mesh] fail on: create refused\n");
     return false;
   }
@@ -376,8 +392,9 @@ bool on() {
   }
   {
     char line[140];
-    snprintf(line, sizeof line, "[mesh] ok on block=%lu counter_mark=%llu create_stack_used=%lu/%lu ch=%u\n",
-             (unsigned long)len, (unsigned long long)mark, (unsigned long)create_used, (unsigned long)kTickStack, g_chan);
+    snprintf(line, sizeof line, "[mesh] ok on block=%lu%s counter_mark=%llu create_stack_used=%lu/%lu ch=%u\n",
+             (unsigned long)len, kept ? " (kept)" : "", (unsigned long long)mark, (unsigned long)create_used,
+             (unsigned long)kTickStack, g_chan);
     Serial.print(line);
     tee(line);
   }
@@ -396,7 +413,11 @@ void off() {
   SemaphoreHandle_t lock = tick_lock();
   if (lm_mesh_staged_cancel) lm_mesh_staged_cancel();  // the render task drops our frame first (M6)
   g_mesh = nullptr;
-  free(ns_mesh_destroy(m));
+  uint8_t *block = static_cast<uint8_t *>(ns_mesh_destroy(m));
+  if (block) {
+    memset(block, 0, block_len() + kTickStack);  // it held the mesh key and sessions
+    g_spare = block;                            // for the next MESH ON (see g_spare)
+  }
   vSemaphoreDelete(lock);
   Serial.printf("[mesh] ok off\n");
   print_heap("after_off");
@@ -596,7 +617,7 @@ void discover(const char *why) {
   const uint32_t block = block_len() + kTickStack;
   const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
-  if (largest < block || free_now < block + kDiscoverHeadroom) {
+  if (!g_spare && (largest < block || free_now < block + kDiscoverHeadroom)) {
     Serial.printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu)\n", why,
                   (unsigned long)largest, (unsigned long)free_now, (unsigned long)block,
                   (unsigned long)(block + kDiscoverHeadroom));
