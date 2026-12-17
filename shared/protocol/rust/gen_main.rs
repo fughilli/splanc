@@ -303,6 +303,46 @@ fn main() -> std::io::Result<()> {
         }
     }
 
+    // Loop mode (docs/design/loop-mode.md) and the kiosk guest pass (kiosk-mode.md): the
+    // firmware reads set_loop / set_kiosk_config IN PLACE (pbview) and writes loop_state /
+    // kiosk_status zero-copy (loop_ffi.rs, kiosk_ffi.rs), so its profile drops the loops,
+    // entries and id lists from the by-value envelopes; the host profile holds a whole loop
+    // (16 entries) and a full listing (4 loops).
+    g.configure(".ledmapper.v1.Loop.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.LoopSummary.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.LoopEntry.keypoint", Config::new().max_bytes(32));
+    g.configure(".ledmapper.v1.KioskVisitorHello.pass", Config::new().max_bytes(16));
+    g.configure(".ledmapper.v1.SetKioskConfig.guest_pass", Config::new().max_bytes(16));
+    g.configure(".ledmapper.v1.KioskStatus.guest_pass", Config::new().max_bytes(16));
+    for (field, host_len) in [
+        (".ledmapper.v1.Loop.entries", 16),
+        (".ledmapper.v1.LoopEntry.uniforms", 6),
+        (".ledmapper.v1.LoopState.loops", 4),
+        (".ledmapper.v1.LoopState.missing", 8),
+        (".ledmapper.v1.KioskEffectSet.effect_ids", 8),
+    ] {
+        if firmware {
+            g.configure(field, Config::new().skip(true));
+        } else {
+            g.configure(field, Config::new().max_len(host_len));
+        }
+    }
+    if firmware {
+        // Never built by value on a player (loop_ffi.rs / kiosk_ffi.rs write them
+        // zero-copy): no generated encoder for them in the by-value ServerMessage.
+        g.configure(".ledmapper.v1.ServerMessage.loop_state", Config::new().skip(true));
+        g.configure(".ledmapper.v1.ServerMessage.kiosk_status", Config::new().skip(true));
+        for field in [
+            ".ledmapper.v1.SetLoop.loop",
+            ".ledmapper.v1.LoopState.loop",
+            ".ledmapper.v1.LoopNow.effect_id",
+            ".ledmapper.v1.KioskStatus.loop",
+            ".ledmapper.v1.SetKioskConfig.kiosk_effects",
+        ] {
+            g.configure(field, Config::new().skip(true));
+        }
+    }
+
     // Firmware update (docs/design/ota.md). Neither firmware image decodes or encodes
     // these through the generated bindings: the app and the loader intercept the OTA
     // arms and use the hand-coded codec in //firmware/ota (wire.rs, cross-checked
