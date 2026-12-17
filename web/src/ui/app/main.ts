@@ -448,16 +448,19 @@ async function main(): Promise<void> {
   // while flashing / setting it up is applied when it connects (D-259).
   if (!demoParam && !driverParam && !startedInPlay) installNewFixtureWatch(router);
 
-  // iOS: App Store purchases still waiting for their credit (a crash or no
-  // network between paying and crediting) and Ask to Buy approvals, from
-  // launch on. A no-op elsewhere, or with credits off (effects/ai/iap.ts).
-  if (isIosNative()) {
-    void import("../../effects/ai/iap")
-      .then(({ startIapDelivery }) =>
-        startIapDelivery((r) => toast(`Splanc AI credits: ${Math.floor(r.credited)} credits added.`)),
-      )
-      .catch(() => {});
-  }
+  // Splanc AI credits are on where the relay sells them for real on this
+  // platform (D-149): ask it once per launch (cached; offline keeps the last
+  // answer). Then, on iOS, App Store purchases still waiting for their credit
+  // (a crash or no network between paying and crediting) and Ask to Buy
+  // approvals; elsewhere the purchase module is never loaded (effects/ai/iap.ts).
+  void import("../../effects/ai/creditsAvailability")
+    .then(({ refreshCreditsAvailability }) => refreshCreditsAvailability())
+    .catch(() => false)
+    .then(() => (isIosNative() ? import("../../effects/ai/iap") : undefined))
+    .then((iap) =>
+      iap?.startIapDelivery((r) => toast(`Splanc AI credits: ${Math.floor(r.credited)} credits added.`)),
+    )
+    .catch(() => {});
 
   // Warm the offline firmware cache with the latest release in the background, so a
   // released image is flashable over USB even with no network later. Dynamic-imported

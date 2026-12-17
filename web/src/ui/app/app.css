@@ -3640,7 +3640,8 @@ body.is-locked {
 }
 .device-detail-val {
   color: var(--text);
-  word-break: break-all;
+  /* Break at spaces first; split only a word that can't fit (a hash, a URL). */
+  overflow-wrap: anywhere;
   text-align: right;
 }
 .wifi-policy-status--warning {
