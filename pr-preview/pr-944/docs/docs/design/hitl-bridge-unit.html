@@ -484,11 +484,12 @@ always turns the port back on, even when the off step fails.</p></li>
 <li><p><strong>Reach:</strong> through a forward from a reservation on rig-1 (<code class="docutils literal notranslate"><span class="pre">Reservation.forward(switch,</span> <span class="pre">80)</span></code>).</p></li>
 <li><p><strong>Credentials:</strong> <code class="docutils literal notranslate"><span class="pre">TPLINK_USER</span></code>/<code class="docutils literal notranslate"><span class="pre">TPLINK_PASS</span></code>, or the env file in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials</span></code>
 (<code class="docutils literal notranslate"><span class="pre">tplink_switch.env</span></code>). A refused login raises at once and is never retried: the web UI locks
-out after repeated failures. CI has no credentials yet, so in CI the ladder stops before the
-PoE step and fails as rig-down.</p></li>
+out after repeated failures. In CI they are the repo secrets <code class="docutils literal notranslate"><span class="pre">TPLINK_USER</span></code>/<code class="docutils literal notranslate"><span class="pre">TPLINK_PASS</span></code>, forwarded into the tests
+by name (<code class="docutils literal notranslate"><span class="pre">--test_env</span></code>, never a value on the command line); unset, the PoE step records an
+error and the ladder ends rig-down.</p></li>
 <li><p><strong>Security follow-up (owner):</strong> the switch ran on its factory-default admin login until
 2026-12-17, when it was rotated to a random password (with the one approved config save).
-The new one is only in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials/tplink_switch.env</span></code>. Its web UI is plain HTTP on
+The new one is in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials/tplink_switch.env</span></code> and the repo secrets. Its web UI is plain HTTP on
 the rack LAN; restrict who can reach it if the LAN ever carries untrusted devices.</p></li>
 <li><p><strong>Checked on rig-3 (2026-12-17):</strong> <code class="docutils literal notranslate"><span class="pre">bridge_recover</span> <span class="pre">--poe-now</span></code> turned port 1 off for 10 s
 (the port read back disabled) and on again. The bridge dropped off SSH, cold-booted (uptime
