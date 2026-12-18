@@ -585,6 +585,36 @@ and drops all unlocks. <code class="docutils literal notranslate"><span class="p
 </ol>
 </section>
 </section>
+<section id="opening-the-ios-app-from-the-qr">
+<h2>Opening the iOS app from the QR<a class="headerlink" href="#opening-the-ios-app-from-the-qr" title="Link to this heading">¶</a></h2>
+<p>A kiosk QR is <code class="docutils literal notranslate"><span class="pre">https://splanc.io/app/#/kiosk?v=1&amp;f=…&amp;p=…</span></code> (loop/kiosk spec §3.2). Safari
+on iOS has no Web Bluetooth, so an iPhone visitor needs the native app, which reaches the
+fixture over CoreBluetooth.</p>
+<ul class="simple">
+<li><p><strong>App installed.</strong> The camera scan is a universal link: iOS opens the app and
+<code class="docutils literal notranslate"><span class="pre">web/src/net/appLinks.ts</span></code> routes it to <code class="docutils literal notranslate"><span class="pre">#/kiosk?…</span></code>. This needs splanc.io’s
+<code class="docutils literal notranslate"><span class="pre">/.well-known/apple-app-site-association</span></code> to name the <code class="docutils literal notranslate"><span class="pre">/kiosk?*</span></code> fragment next to
+<code class="docutils literal notranslate"><span class="pre">/share?*</span></code> (the site repo, below). The app opens only these two routes from a link
+(<code class="docutils literal notranslate"><span class="pre">APP_LINK_ROUTES</span></code>).</p></li>
+<li><p><strong>App not installed.</strong> The web page says “Get the Splanc app”. iOS passes no link through
+an App Store or TestFlight install, so the visitor scans the QR again after installing,
+or uses the visitor screen’s “Find the installation near me” (D-716).</p></li>
+<li><p><strong>Same-domain caveat.</strong> iOS does not open a universal link tapped on a splanc.io page, so
+an “Open in the app” button on <code class="docutils literal notranslate"><span class="pre">splanc.io/app</span></code> can’t switch to the app. A camera scan, or
+a link from another app, does.</p></li>
+</ul>
+<p>The site change (the <code class="docutils literal notranslate"><span class="pre">components</span></code> list of the one <code class="docutils literal notranslate"><span class="pre">details</span></code> entry):</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
+<span class="w">  </span><span class="nt">&quot;/&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;/app/*&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;#&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;/kiosk?*&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;comment&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;Splanc kiosk QR codes (play an installation as a visitor) open the iOS app&quot;</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<p>Merging it deploys the site, so the owner reviews it there. Phones read the file through
+Apple’s CDN, which caches it, and mostly when the app is installed or updated: check a new
+entry with a fresh install a day after the deploy.</p>
+</section>
 <section id="notes">
 <h2>Notes<a class="headerlink" href="#notes" title="Link to this heading">¶</a></h2>
 <ul class="simple">
@@ -646,6 +676,7 @@ connects.</p></li>
 <li><a class="reference internal" href="#enabling-on-a-fixture">Enabling on a fixture</a></li>
 </ul>
 </li>
+<li><a class="reference internal" href="#opening-the-ios-app-from-the-qr">Opening the iOS app from the QR</a></li>
 <li><a class="reference internal" href="#notes">Notes</a></li>
 </ul>
 </li>

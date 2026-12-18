@@ -155,7 +155,7 @@ stay on the same frame because they agree on the anchor and on time:
   blob as for any share (mesh M6) and store it on their loop task; nothing changes on a deck.
   The gateway stores its own copy when it starts the share, so the app's direct reply is its
   own (`result_ready`, or the store's error). A member whose store refuses it answers FAILED
-  with 0xb021 (`store_full`), 0xb022 (`store_no_space`) or 0xb023 (`no_store`) in the
+  with 0xb030 (`store_full`), 0xb031 (`store_no_space`) or 0xb032 (`no_store`) in the
   `mesh.result`. A store share is never cued or timed.
 - **The loop and its control** go through the relay allow-list (`gateway.rs RELAYED`):
   `set_loop`, `delete_loop`, `loop_control` and `load_stored_effect`, never `get_loops`.
