@@ -1182,6 +1182,26 @@ static uint8_t *g_pdm_err = nullptr;  // 3 per LED: the carried remainders
 static uint32_t g_hp_len = 0;         // LEDs g_hp holds a frame for (0 = none)
 static uint32_t g_fx_cpu_us = 0;      // the last effect frame's update + shade (us)
 static uint32_t g_pdm_longest = 0;    // the longest channel's LEDs at the last show
+
+// The dither limit for this frame (pdm::min_dither_fraction): from the measured interval
+// between dithered frames (smoothed, never shorter than the strip's wire period), so a
+// channel whose sub-code pulses would come slower than pdm::kMinPulseHz is rounded
+// instead of blinking (a long strip, or a heavy effect's low frame rate).
+static uint32_t pdm_frame_min_frac() {
+  static int64_t s_last_us = 0;
+  static uint32_t s_period_us = 0;
+  const int64_t now = esp_timer_get_time();
+  const uint32_t wire = pdm::frame_period_us(g_pdm_longest);
+  uint32_t iv = wire;
+  if (s_last_us != 0 && now > s_last_us) {
+    const int64_t d = now - s_last_us;
+    iv = d > 100000 ? 100000u : (uint32_t)d;  // >= 100 ms: nothing dithers anyway
+    if (iv < wire) iv = wire;
+  }
+  s_last_us = now;
+  s_period_us = s_period_us == 0 ? iv : (s_period_us * 3u + iv) / 4u;
+  return pdm::min_dither_fraction(s_period_us);
+}
 #endif
 
 // Hardware output config (set_hardware_config: GPIO + wire color order per RMT
@@ -3507,7 +3527,7 @@ static uint32_t render_once() {
     if (g_hp_len > g_led_cap) g_hp_len = g_led_cap;
     xmit_len = g_hp_len;
     pdm::quantize(g_hp, g_pdm_err, reinterpret_cast<uint8_t *>(leds), (size_t)g_hp_len * 3,
-                  g_scale_q16);
+                  g_scale_q16, pdm_frame_min_frac());
     s_fx_last_ms = millis() == 0 ? 1 : millis();  // effect time is frozen, not restarted
     pdm_frame = true;
     show = true;
@@ -3709,7 +3729,8 @@ static uint32_t render_once() {
 #if defined(LM_PDM)
       // The 16-bit frame to the 8-bit output, dithered (pdm.h); kept for the still,
       // dim frames that only re-dither it.
-      pdm::quantize(g_hp, g_pdm_err, reinterpret_cast<uint8_t *>(leds), (size_t)n * 3, g_scale_q16);
+      pdm::quantize(g_hp, g_pdm_err, reinterpret_cast<uint8_t *>(leds), (size_t)n * 3, g_scale_q16,
+                    pdm_frame_min_frac());
       g_hp_len = n;
 #endif
       // Blank only the TRANSMITTED tail [n, xmit_len); LEDs past xmit_len are
