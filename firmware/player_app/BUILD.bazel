@@ -876,6 +876,19 @@ cc_library(
     hdrs = ["heap_census_core.h"],
 )
 
+# The default layout for a strip with no map (a straight line), used by main.cpp's
+# shade loop.
+cc_library(
+    name = "unmapped_layout",
+    hdrs = ["unmapped_layout.h"],
+)
+
+cc_test(
+    name = "unmapped_layout_test",
+    srcs = ["unmapped_layout_test.cc"],
+    deps = [":unmapped_layout"],
+)
+
 cc_test(
     name = "heap_census_core_test",
     srcs = ["heap_census_core_test.cc"],
@@ -1258,6 +1271,7 @@ cc_library(
         "clock_watch.h",
         "systimer_guard.h",
         "main.cpp",
+        "unmapped_layout.h",
         "player_module.h",
         "player_ffi.h",
         "sensor_bus.cpp",
@@ -1857,6 +1871,7 @@ cc_binary(
         "link_stubs.cpp",
         "link_transport.cpp",
         "main.cpp",
+        "unmapped_layout.h",
         "net_output.cpp",
         "net_output.h",
         "netout_app.cpp",
@@ -1997,6 +2012,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "unmapped_layout.h",
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
@@ -2079,6 +2095,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "unmapped_layout.h",
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
@@ -2606,6 +2623,7 @@ py_test(
         "clock_watch.h",
         "console_watch.h",
         "main.cpp",
+        "unmapped_layout.h",
         "net_output.cpp",
         "serial_log.h",
         "stack_bound.json",
@@ -2634,6 +2652,7 @@ py_test(
         "clock_watch.h",
         "console_watch.h",
         "main.cpp",
+        "unmapped_layout.h",
         "player_module.h",
         "sensor_bus.cpp",
         "serial_log.h",

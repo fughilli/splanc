@@ -91,6 +91,7 @@
 #if defined(LM_SENSORS)
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
 #endif
+#include "firmware/player_app/unmapped_layout.h"  // a strip with no map yet: a straight line
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
@@ -3385,9 +3386,13 @@ static uint32_t render_once() {
     // guard and is fully effective without the timer.
     // A debugger step (paused engine) renders at the step's exact time / dt.
     fx_dbg_step = lm_fxdbg_step(&fx_time_s, &dt_s);
-    uint32_t n = lm_map_len();
-    if (n > g_led_cap) n = g_led_cap;
-    if (n > 0) xmit_len = n;  // drive exactly the mapped LEDs
+    // Shade the mapped LEDs; with no map stored, the LEDs Hardware Setup configured, laid
+    // out as a straight line (unmapped_layout.h): a freshly wired strip runs effects
+    // before it is mapped instead of staying dark.
+    const uint32_t map_n = lm_map_len();
+    uint32_t n = unmapped_shade_count(map_n, total_cfg, g_led_cap);
+    const bool unmapped = map_n == 0;
+    if (n > 0) xmit_len = n;  // drive exactly the shaded LEDs
     uint32_t this_seq = fx_frame++;
     // Video frames scheduled for a present time (SetTexture.present_at_ms) land
     // in the texture now, at a frame boundary, before update()/shade() read it.
@@ -3421,8 +3426,14 @@ static uint32_t render_once() {
       // The whole per-LED shade loop is timed as one span (never per LED — that
       // would add a counter read to the hottest inner loop 256x/frame).
       for (uint32_t i = 0; i < n; i++) {
-        // Shade over the stored fixture position (map order == LED order here).
-        if (lm_map_led(i, &id, xyz)) {
+        // Shade over the stored fixture position (map order == LED order here), or the
+        // straight-line default when nothing is mapped.
+        bool placed = lm_map_led(i, &id, xyz);
+        if (!placed && unmapped) {
+          unmapped_line_pos(i, n, xyz);
+          placed = true;
+        }
+        if (placed) {
           if (lm_fx_shade(i, xyz[0], xyz[1], xyz[2], rgb)) {
             leds[i] = cc_apply(rgb);
           } else {
