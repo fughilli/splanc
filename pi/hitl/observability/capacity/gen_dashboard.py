@@ -47,7 +47,8 @@ p95** (and, under priority scheduling, PR CI stays under its 40 min client timeo
 * **Usable** boards are what the daemons' concurrency caps let run at once; healthy − usable is
   capacity lost to caps (fix the config, not by buying).
 
-Model, data and caveats: `pi/hitl/observability/capacity/README.md`."""
+Model, data and caveats: `pi/hitl/observability/capacity/README.md`. **What exactly to buy** (a what-if
+replay of real demand per candidate build) is the "What to add to the pool?" section below."""
 
 
 def col(selector, text, typ="string"):
@@ -228,6 +229,387 @@ def deficit_override(name):
     }
 
 
+REC_URL = "https://github.com/${repo}/releases/download/hitl-capacity-data/recommendations.json"
+
+REC_INTRO = """\
+**What to add, ranked by queue time saved.** A what-if replay: the last week's measured HITL
+reservations (per test: boards, capabilities, same-RF-domain constraint, hold time) are replayed through
+the **approved scheduler** (hitl-reserve PR #24: per-rig plans, scarce boards first) on today's fleet, then
+on today's fleet plus each buildable addition from `recommend/catalog.json`. Percentages are the drop in
+**mean queue wait** over the same jobs; the 90% interval is a bootstrap over (day, hour) blocks. **Value** is
+% per $100. Prices are owner-editable placeholders. The **buying order** adds one item at a time, best value
+first, re-replaying with everything bought so far. Agents: read `recommendations.json` on the same release
+(`recommendations[].recommendation`, `bundle.sentence`). Model and limits: `recommend/README.md`."""
+
+
+def rec_target(root, columns, refid="A"):
+    t = target(root, columns, refid)
+    t["url"] = REC_URL
+    return t
+
+
+def pct_override(name, steps=None):
+    return {
+        "matcher": {"id": "byName", "options": name},
+        "properties": [
+            {"id": "unit", "value": "percent"},
+            {"id": "decimals", "value": 1},
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {
+                "id": "thresholds",
+                "value": {
+                    "mode": "absolute",
+                    "steps": steps
+                    or [
+                        {"color": "transparent", "value": None},
+                        {"color": "#B7DBAB", "value": 3},
+                        {"color": "#73BF69", "value": 10},
+                        {"color": "#37872D", "value": 25},
+                    ],
+                },
+            },
+        ],
+    }
+
+
+def usd_override(name):
+    return {
+        "matcher": {"id": "byName", "options": name},
+        "properties": [{"id": "unit", "value": "currencyUSD"}, {"id": "decimals", "value": 0}],
+    }
+
+
+def wide(name, width):
+    return {
+        "matcher": {"id": "byName", "options": name},
+        "properties": [{"id": "custom.width", "value": width}],
+    }
+
+
+def organize_rec_tables(panels):
+    """Infinity returns the columns sorted by name: put them back in the declared order,
+    and wrap the long text columns."""
+    for p in panels:
+        if p.get("type") != "table" or not p["targets"] or p["targets"][0].get("url") != REC_URL:
+            continue
+        names = [c["text"] for c in p["targets"][0]["columns"]]
+        p["transformations"] = [
+            {
+                "id": "organize",
+                "options": {
+                    "indexByName": {n: i for i, n in enumerate(names)},
+                    "excludeByName": {},
+                    "renameByName": {},
+                },
+            }
+        ]
+        for n in names:
+            if n in ("recommendation", "add", "addition", "mostly helps"):
+                p["fieldConfig"]["overrides"].append(
+                    {
+                        "matcher": {"id": "byName", "options": n},
+                        "properties": [
+                            {
+                                "id": "custom.cellOptions",
+                                "value": {"type": "auto", "wrapText": True},
+                            }
+                        ],
+                    }
+                )
+
+
+def recommend_panels(L):
+    first = len(L.panels)
+    L.row(
+        "What to add to the pool? (what-if replay of measured demand through the approved scheduler)"
+    )
+    L.add(
+        {
+            "type": "text",
+            "title": "How to read the recommendations",
+            "options": {"mode": "markdown", "content": REC_INTRO},
+        },
+        16,
+        7,
+        0,
+        newline=False,
+    )
+    L.add(
+        table(
+            "Replayed demand",
+            [
+                rec_target(
+                    "window",
+                    [
+                        col("start", "first day"),
+                        col("end", "last day"),
+                        col("jobs", "jobs", "number"),
+                        col("bank_built_at", "journals read"),
+                    ],
+                )
+            ],
+            description="The days of reservations replayed and when the journals were last read. A stale "
+            "'journals read' means the daily workflow could not read the rigs' journals; the bank is then "
+            "scaled by the live demand drift (README).",
+        ),
+        8,
+        4,
+        16,
+        newline=False,
+    )
+    L.add(
+        stat(
+            "Today (replay): mean / p90 wait",
+            [
+                rec_target(
+                    "baseline",
+                    [col("mean_min", "mean wait", "number"), col("p90_min", "p90 wait", "number")],
+                )
+            ],
+            unit="m",
+            decimals=1,
+            thresholds=[{"color": "blue", "value": None}],
+        ),
+        8,
+        3,
+        16,
+        newline=False,
+    )
+    L.panels[-1]["gridPos"]["y"] += 4  # under "Replayed demand", beside the text
+    L.y += 7
+    L.add(
+        table(
+            "Recommended additions (best value per kind of build)",
+            [
+                rec_target(
+                    "recommendations",
+                    [
+                        col("recommendation", "recommendation"),
+                        col("cost_usd", "est. cost", "number"),
+                        col("mean_pct", "mean wait −%", "number"),
+                        col("ci_lo", "90% CI low", "number"),
+                        col("ci_hi", "90% CI high", "number"),
+                        col("p90_pct", "p90 wait −%", "number"),
+                        col("per_100usd", "−% per 100 USD", "number"),
+                        col("ci_wall_delta_min", "CI run Δ (min)", "number"),
+                        col("lead_days", "lead (days)", "number"),
+                    ],
+                )
+            ],
+            description="Each row alone, against today's fleet. The tests it helps most are named in the sentence.",
+            overrides=[
+                pct_override("mean wait −%"),
+                pct_override("p90 wait −%"),
+                usd_override("est. cost"),
+                wide("recommendation", 760),
+            ],
+        ),
+        24,
+        8,
+    )
+    L.add(
+        table(
+            "Buying order (greedy: best value first, cumulative)",
+            [
+                rec_target(
+                    "bundle.steps",
+                    [
+                        col("step", "step", "number"),
+                        col("describe", "add"),
+                        col("cost_usd", "cost", "number"),
+                        col("marginal_pct", "this step −%", "number"),
+                        col("cumulative_pct", "cumulative −%", "number"),
+                        col("ci_lo", "90% CI low", "number"),
+                        col("ci_hi", "90% CI high", "number"),
+                        col("mean_min", "mean wait (min)", "number"),
+                        col("p90_min", "p90 wait (min)", "number"),
+                    ],
+                )
+            ],
+            overrides=[
+                pct_override("this step −%"),
+                pct_override("cumulative −%"),
+                usd_override("cost"),
+                wide("add", 520),
+            ],
+        ),
+        14,
+        7,
+        0,
+        newline=False,
+    )
+    L.add(
+        {
+            "type": "barchart",
+            "title": "Mean wait by request shape: today vs top recommendation vs buying order",
+            "targets": [
+                rec_target(
+                    "bars",
+                    [
+                        col("shape", "shape"),
+                        col("baseline_mean_min", "today", "number"),
+                        col("top_mean_min", "top recommendation", "number"),
+                        col("bundle_mean_min", "buying order", "number"),
+                    ],
+                )
+            ],
+            "options": {
+                "xField": "shape",
+                "orientation": "horizontal",
+                "groupWidth": 0.7,
+                "barWidth": 0.9,
+                "showValue": "auto",
+                "legend": {"displayMode": "list", "placement": "bottom", "showLegend": True},
+                "tooltip": {"mode": "multi"},
+            },
+            "fieldConfig": {"defaults": {"unit": "m", "decimals": 1}, "overrides": []},
+        },
+        10,
+        7,
+        14,
+    )
+    L.add(
+        table(
+            "Which tests benefit (minutes of queue wait saved per day)",
+            [
+                rec_target(
+                    "benefits",
+                    [
+                        col("rank", "rec #", "number"),
+                        col("candidate", "addition"),
+                        col("test", "test"),
+                        col("saved_min_per_day", "saved min/day", "number"),
+                        col("share", "share of saving", "number"),
+                        col("wait_change_pct", "its wait Δ%", "number"),
+                        col("jobs_per_day", "jobs/day", "number"),
+                    ],
+                )
+            ],
+            overrides=[
+                {
+                    "matcher": {"id": "byName", "options": "share of saving"},
+                    "properties": [{"id": "unit", "value": "percentunit"}],
+                }
+            ],
+        ),
+        12,
+        8,
+        0,
+        newline=False,
+    )
+    L.add(
+        table(
+            "Demand growth: mean wait at ×1 / ×1.5 / ×2 demand",
+            [
+                rec_target(
+                    "growth",
+                    [
+                        col("growth", "demand ×", "number"),
+                        col("config", "fleet"),
+                        col("mean_min", "mean wait (min)", "number"),
+                        col("p90_min", "p90 (min)", "number"),
+                        col("over_1h_per_day", "waits > 1 h per day", "number"),
+                        col("mean_pct_vs_baseline", "−% vs today's fleet", "number"),
+                        col("ci_wall_mean_min", "CI run (min)", "number"),
+                        col("days_compared", "days compared", "number"),
+                        col("unstable_days", "days its queue never drained"),
+                    ],
+                )
+            ],
+            description="Each growth level is compared on the days every fleet finished. A day listed as never "
+            "drained is an overloaded queue at that demand (its replay hit the time budget).",
+            overrides=[pct_override("−% vs today's fleet")],
+        ),
+        12,
+        8,
+        12,
+    )
+    L.add(
+        table(
+            "Every candidate (sortable)",
+            [
+                rec_target(
+                    "candidates",
+                    [
+                        col("rank_impact", "impact rank", "number"),
+                        col("rank_value", "value rank", "number"),
+                        col("id", "id"),
+                        col("describe", "addition"),
+                        col("cost_usd", "cost", "number"),
+                        col("mean_pct", "mean −%", "number"),
+                        col("ci_lo", "CI low", "number"),
+                        col("ci_hi", "CI high", "number"),
+                        col("p90_pct", "p90 −%", "number"),
+                        col("per_100usd", "−% per 100 USD", "number"),
+                        col("over_1h_per_day", "waits > 1 h/day", "number"),
+                        col("tests", "mostly helps"),
+                        col("no_demand", "no measured demand", "boolean"),
+                    ],
+                )
+            ],
+            overrides=[
+                pct_override("mean −%"),
+                pct_override("p90 −%"),
+                usd_override("cost"),
+                wide("addition", 420),
+            ],
+        ),
+        24,
+        9,
+    )
+    L.add(
+        table(
+            "Measured demand per test (shape and hold time)",
+            [
+                rec_target(
+                    "demand.tests",
+                    [
+                        col("test", "test"),
+                        col("boards", "boards", "number"),
+                        col("caps", "capabilities"),
+                        col("colocation", "colocation"),
+                        col("pinned", "pinned", "boolean"),
+                        col("per_day", "per day", "number"),
+                        col("hold_mean_min", "hold mean (min)", "number"),
+                        col("hold_p90_min", "hold p90", "number"),
+                        col("merge_queue", "merge-queue", "number"),
+                        col("pr_ci", "PR CI", "number"),
+                        col("dev", "dev", "number"),
+                    ],
+                )
+            ],
+        ),
+        16,
+        9,
+        0,
+        newline=False,
+    )
+    L.add(
+        table(
+            "Arrivals per day",
+            [
+                rec_target(
+                    "demand.arrivals",
+                    [
+                        col("day", "day"),
+                        col("jobs", "jobs", "number"),
+                        col("merge_queue", "merge-queue", "number"),
+                        col("pr_ci", "PR CI", "number"),
+                        col("dev", "dev", "number"),
+                        col("ci_runs_mq", "MQ runs", "number"),
+                        col("ci_runs_pr", "PR runs", "number"),
+                        col("board_hours", "board-h", "number"),
+                    ],
+                )
+            ],
+        ),
+        8,
+        9,
+        16,
+    )
+    organize_rec_tables(L.panels[first:])
+
+
 def build() -> dict:
     L = Layout()
     L.add(
@@ -393,6 +775,7 @@ def build() -> dict:
         14,
     )
 
+    recommend_panels(L)
     L.row("Offered load (demand board-hours ÷ healthy board-hours)")
     L.add(
         timeseries(
