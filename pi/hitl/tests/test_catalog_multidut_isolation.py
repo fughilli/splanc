@@ -39,6 +39,7 @@ _CATALOG_NAMES = (
     "catalog-sdr.json",
     "catalog-phone.json",
     "catalog-mac.json",
+    "catalog-mac-2.json",
     "catalog-meshbench.json",
 )
 
@@ -84,6 +85,7 @@ _CO_DEPLOYED = (
     ("amd-rig", ("catalog-sdr.json", "catalog-phone.json")),
     ("hitl-rig", ("catalog.json",)),
     ("mac", ("catalog-mac.json",)),
+    ("hitl-rig-mac-2", ("catalog-mac-2.json",)),
     ("mesh-rig", ("catalog-meshbench.json",)),  # docs/design/mesh-hitl-rig.md, own host
 )
 
@@ -155,28 +157,43 @@ def _all_units():
 def test_no_physical_device_is_shared_between_two_units_on_one_host():
     """Across every catalog served from one host, no two units reach the same
     physical device (by serial / UDID / host device node, not component name), so
-    concurrent reservations of different units never drive the same hardware."""
+    concurrent reservations of different units never drive the same hardware.
+
+    The ONE allowed overlap: two units of the SAME catalog naming the SAME component
+    (e.g. a C6 that is both its own pool unit and half of a phone unit). One daemon
+    serves that catalog and its engine locks a component held by any unit (hitl-reserve
+    #20), so those units are never granted at once. Different daemons (catalogs) on
+    one host share no lock, and two DIFFERENT components claiming one board defeat
+    the lock, so both stay forbidden."""
     cats = _load_catalogs()
     checked = False
     for host, names in _CO_DEPLOYED:
-        units = []  # (label, physical ids)
+        units = []  # (catalog, label, {component name: its ids})
         for cat_name in names:
             cat = cats.get(cat_name)
             if cat is None:
                 continue
             comps = {c["name"]: c for c in cat.get("components", [])}
             for unit in cat.get("units", []):
-                ids = set()
+                by_comp = {}
                 for comp_name in unit.get("components", []):
-                    ids.add(f"component:{cat_name}:{comp_name}")  # same name, same catalog
-                    ids |= _physical_ids(comps.get(comp_name, {}))
-                units.append((f"{cat_name}:{unit['name']}", ids))
+                    by_comp[comp_name] = {f"component:{cat_name}:{comp_name}"} | _physical_ids(
+                        comps.get(comp_name, {})
+                    )
+                units.append((cat_name, f"{cat_name}:{unit['name']}", by_comp))
         for i in range(len(units)):
             for j in range(i + 1, len(units)):
                 checked = True
-                shared = units[i][1] & units[j][1]
+                (cat_i, label_i, comps_i), (cat_j, label_j, comps_j) = units[i], units[j]
+                ids_i = set().union(*comps_i.values()) if comps_i else set()
+                ids_j = set().union(*comps_j.values()) if comps_j else set()
+                shared = ids_i & ids_j
+                if cat_i == cat_j:
+                    # Same component in both units: engine-locked, so allowed.
+                    for name in comps_i.keys() & comps_j.keys():
+                        shared -= comps_i[name]
                 assert not shared, (
-                    f"{host}: units {units[i][0]} and {units[j][0]} share "
+                    f"{host}: units {label_i} and {label_j} share "
                     f"{sorted(shared)} — concurrent reservations collide"
                 )
     if not checked:

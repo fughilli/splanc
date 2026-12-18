@@ -9,6 +9,10 @@
       "kind": "usb",
       "capabilities": ["flash", "monitor", "jtag", "gdb", "improv", "wss-app", "led-strip"]
     },
+    "esp32c6-rf-coupled": {
+      "kind": "usb",
+      "capabilities": ["flash", "monitor", "jtag", "gdb", "chip:esp32c6", "rf:sdr-coupled"]
+    },
     "hackrf-one": {
       "kind": "usb",
       "capabilities": ["sdr", "rx", "tx", "wideband"]
@@ -19,7 +23,7 @@
     {
       "comment": "Primary ESP32-C6 DUT (DUT 0), addressed by its built-in USB-JTAG by-id symlink (stable across re-enumeration) and pinned to /dev/ttyACM0. HITL_TTY + HITL_ADAPTER_SERIAL name DUT 0 for the in-container toolbox; the default (no --dut) resolves here, so single-DUT usage is unchanged.",
       "name": "c6-0",
-      "type": "esp32c6",
+      "type": "esp32c6-rf-coupled",
       "devices": [
         "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_58:E6:C5:11:FC:B0-if00:/dev/ttyACM0"
       ],
@@ -28,7 +32,7 @@
     {
       "comment": "Second ESP32-C6 DUT (DUT 1), pinned to /dev/ttyACM1. The bench is exactly two C6s on one RF tee (C6 <- tee -> C6, the tee's third port through an attenuator to the HackRF), so this catalog lists exactly these two boards, and no other catalog on amd-rig may name them (catalog-phone.json's c6-a is the spare 8C:FD:49:11:32:18). Uses the suffixed env keys HITL_TTY_1 / HITL_ADAPTER_SERIAL_1 (distinct from DUT 0, so the daemon injects both without collision). Address it from the toolbox with `--dut 1` (hitl-monitor/flash/jtag/gdb) or `hitl-devices` to list the mapping.",
       "name": "c6-1",
-      "type": "esp32c6",
+      "type": "esp32c6-rf-coupled",
       "devices": [
         "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_58:E6:C5:11:FC:D8-if00:/dev/ttyACM1"
       ],
@@ -47,7 +51,23 @@
       "name": "c6-sdr",
       "type": "esp32c6+hackrf",
       "pin_only": true,
-      "components": ["c6-0", "c6-1", "sdr-0"]
+      "components": ["c6-0", "c6-1", "sdr-0"],
+      "capabilities": ["improv", "wss-app", "led-strip"]
+    },
+    {
+      "comment": "c6-0 on its own, for WIRED/serial-only work (flash, monitor, JTAG/GDB, serial-console tests). Its RF is ganged to the SDR tee (no free-air antenna), so its resource type esp32c6-rf-coupled carries no radio caps (no improv/wss-app/led-strip) and the rf:sdr-coupled cap marks it. pin_only + its own type: it is reachable ONLY by `--unit c6-sdr-0` or `--type esp32c6-rf-coupled`, never by a caps-only request or an esp32c6-typed one (HITL_SKU=esp32c6, OTA, cert, mesh, BLE, Wi-Fi tests), so no radio test can land here. Shares c6-0 with c6-sdr: the engine grants either, never both.",
+      "name": "c6-sdr-0",
+      "type": "esp32c6-rf-coupled",
+      "pin_only": true,
+      "components": ["c6-0"]
+    },
+    {
+      "comment": "c6-1 on its own, same rules as c6-sdr-0. The component's env uses the DUT-1 keys (HITL_TTY_1) for the composite; this unit also sets the DUT-0 keys so the toolbox's default (no --dut) resolves to this board.",
+      "name": "c6-sdr-1",
+      "type": "esp32c6-rf-coupled",
+      "pin_only": true,
+      "components": ["c6-1"],
+      "env": { "HITL_ADAPTER_SERIAL": "58:E6:C5:11:FC:D8", "HITL_TTY": "/dev/ttyACM1" }
     }
   ]
 }
