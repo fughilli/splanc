@@ -1,0 +1,41 @@
+{
+ "schema": 2,
+ "repo": "fughilli/splanc",
+ "generated_at": "2026-12-18T16:51:57Z",
+ "digest": "sha256:283e57d5a96eb049ad7e567ada7f3aec0036c2070a73673cb319bc3130f2cedb",
+ "products": [
+  {
+   "id": "app",
+   "name": "Splanc app",
+   "label": "Splanc",
+   "file": "app.json",
+   "count": 34,
+   "latest": {
+    "version": "1.20.0",
+    "date": "2026-12-17T08:41:32Z"
+   }
+  },
+  {
+   "id": "firmware",
+   "name": "Firmware",
+   "label": "Firmware",
+   "file": "firmware.json",
+   "count": 35,
+   "latest": {
+    "version": "1.19.0",
+    "date": "2026-12-18T16:08:21Z"
+   }
+  },
+  {
+   "id": "bridge",
+   "name": "Bridge",
+   "label": "Bridge",
+   "file": "bridge.json",
+   "count": 8,
+   "latest": {
+    "version": "1.4.0",
+    "date": "2026-12-12T03:02:49Z"
+   }
+  }
+ ]
+}
