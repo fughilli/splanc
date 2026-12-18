@@ -2,7 +2,7 @@
  * Discovering remembered players on the LAN (FUG-66 / #114 / #125): the device
  * list shows which known devices answer on this network right now — probed over
  * the same wss the app uses, by reading each device's `welcome` — and offers the
- * matching next step per row: Connect (open the LAN connection) for a device that
+ * matching next step in its sheet: Connect (open the LAN connection) for a device that
  * answers; for one that does not, what to do about it (D-219: a network move
  * needs its Wi-Fi set up again over Bluetooth, never a reflash). A
  * device that comes online later is picked up by the background prober, and a
@@ -27,12 +27,13 @@ import { discovery, type FoundFixture } from "../src/net/discovery";
 import { IMPROV_SERVICE } from "../src/net/improv";
 import { deviceStore } from "../src/store/deviceStore";
 import { appState } from "../src/ui/app/state";
-import { meshGroups, openDeviceSheet } from "../src/ui/screens/deviceSheet";
+import { meshGroups, openConnectionSheet, openDeviceSheet } from "../src/ui/screens/deviceSheet";
 import type { MeshRecord } from "../src/store/meshStore";
 import {
   FakeLan,
   advance,
   all,
+  button,
   buttonTitled,
   clearOverlays,
   installBluetooth,
@@ -89,6 +90,13 @@ function rowState(name: string): { dot: string | undefined; meta: string } {
   };
 }
 
+function openSummary(name: string): FakeElement {
+  row(name).click();
+  const summary = all(".device-summary").at(-1);
+  assert.ok(summary, "the saved device opens its sheet");
+  return summary;
+}
+
 test("the device list marks which known devices answer on this network [rr:PR-13]", async () => {
   known("10.0.0.41", "58:E6:C5:00:00:41", "Kitchen");
   known("10.0.0.42", "58:E6:C5:00:00:42", "Porch");
@@ -102,7 +110,7 @@ test("the device list marks which known devices answer on this network [rr:PR-13
   assert.deepEqual(rowState("Kitchen"), { dot: "reachable", meta: "on this network" });
   assert.equal(row("Kitchen").querySelector(".device-url")!.getAttribute("title"), "10.0.0.41", "the address is a tooltip");
   assert.deepEqual(rowState("Porch"), { dot: "offline", meta: "Can't reach it" });
-  buttonTitled("Connect", row("Kitchen")); // a reachable device offers a LAN connect…
+  button("Connect", openSummary("Kitchen")); // a reachable device offers a LAN connect…
   // …an unreachable one moves to the collapsed Inactive section, which says once what to
   // do and offers Wi-Fi set-up over Bluetooth (no note per row).
   const inactive = all(".device-inactive")[0]!;
@@ -122,34 +130,53 @@ test("Connect on a discovered device opens the LAN connection to its address [rr
   openDeviceSheet();
   await deviceProber.probeAllNow();
 
-  buttonTitled("Connect", row("Studio")).click();
+  const summary = openSummary("Studio");
+  const connect = button("Connect", summary);
+  assert.ok(connect.classList.contains("k-btn--quiet"));
+  connect.click();
   await settle();
 
   assert.equal(appState.status.state, "connected");
   assert.equal(appState.client?.url, "wss://10.0.0.45/ws");
   assert.equal(deviceStore.activeId(), id);
-  buttonTitled("Disconnect", row("Studio")); // the row now offers to disconnect
+  button("Disconnect", summary); // the same sheet now offers to disconnect
 });
 
-test("the connected fixture's row leads on to the effects: one primary Choose an effect (D-219)", async () => {
+test("the connected fixture's sheet opens device details and offers a shortcut to Effects (D-219)", async () => {
   lan.add("10.0.0.47", { mac: "58:E6:C5:00:00:47", deviceName: "Den" });
   appState.connect("wss://10.0.0.47/ws");
   await settle();
   location.hash = "";
   openDeviceSheet();
 
-  const next = all(".device-next");
-  assert.equal(next.length, 1, "under the connected row only");
-  assert.equal(next[0]!.textContent.trim(), "Choose an effect");
-  assert.ok(next[0]!.closest(".device-row") === row("Den"));
-  assert.ok(
-    all(".connect-actions .k-btn").every((b) => b.classList.contains("k-btn--quiet")),
-    "Connect / Flash step down: one primary action in the sheet",
-  );
-  next[0]!.click();
+  const summary = openSummary("Den");
+  const details = button("Open device details", summary.closest(".k-sheet")!.querySelector(".k-sheet-footer"));
+  assert.ok(!details.classList.contains("k-btn--quiet"));
+  details.click();
+  const detail = all(".device-detail").at(-1)!;
+  button("Hardware", detail);
+  buttonTitled("Close", detail.closest(".k-sheet")).click();
+  await advance(400);
+  const next = button("Choose an effect", summary);
+  assert.ok(next.classList.contains("k-btn--quiet"));
+  assert.ok(button("Disconnect", summary).classList.contains("k-btn--quiet"));
+  next.click();
   assert.equal(location.hash, "#/effects");
   await advance(400); // the sheet's close transition
   assert.equal(all(".k-sheet").length, 0, "the sheet closed");
+});
+
+test("refreshing the device list restores focus to the same saved fixture", () => {
+  const id = known("10.0.0.47", "58:E6:C5:00:00:47", "Den");
+  openDeviceSheet();
+  const original = row("Den");
+  original.focus();
+
+  deviceStore.rename(id, "Reading room");
+
+  const refreshed = row("Reading room");
+  assert.notEqual(refreshed, original);
+  assert.equal(dom.document.activeElement, refreshed);
 });
 
 test("before a known device was looked for, its row says so instead of Can't reach it (D-219)", () => {
@@ -194,12 +221,13 @@ test("a device the app disconnects from is re-probed at once and shown still on 
   const id = deviceStore.activeId()!;
   openDeviceSheet();
 
-  buttonTitled("Disconnect", row("Hall")).click();
+  const detail = openSummary("Hall");
+  button("Disconnect", detail).click();
   await settle();
 
   assert.equal(deviceProber.isReachable(id), true);
   assert.deepEqual(rowState("Hall"), { dot: "reachable", meta: "on this network" });
-  buttonTitled("Connect", row("Hall"));
+  button("Connect", detail);
   assert.equal(lan.liveTo("10.0.0.44"), 0, "the probe closed its socket");
 });
 
@@ -210,7 +238,7 @@ test("Find over Bluetooth on a Bluetooth-only device opens the Improv chooser [r
   });
   try {
     openDeviceSheet();
-    buttonTitled("Find over Bluetooth", row("Attic")).click();
+    button("Find over Bluetooth", openSummary("Attic")).click();
     await settle();
 
     assert.deepEqual(bt.requests, [{ filters: [{ services: [IMPROV_SERVICE] }] }]);
@@ -235,7 +263,7 @@ test("fixtures heard on the network appear by themselves, and Connect opens them
   assert.equal(appState.client?.url, "wss://10.0.0.60/ws");
   assert.equal(deviceStore.list().length, 1, "now a known device");
   assert.equal(all(".device-row").length, 1, "listed once: the heard fixture folded into the known one");
-  buttonTitled("Disconnect", row("Porch Arch"));
+  button("Disconnect", openSummary("Porch Arch"));
 });
 
 test("a known device heard at a new address is shown there and connects there (D-72) [rr:PR-13]", async () => {
@@ -246,16 +274,34 @@ test("a known device heard at a new address is shown there and connects there (D
 
   assert.deepEqual(rowState("Kitchen"), { dot: "reachable", meta: "on this network" });
   assert.equal(all(".device-row").length, 1, "matched by MAC, not listed as new");
-  buttonTitled("Connect", row("Kitchen")).click();
+  const detail = openSummary("Kitchen");
+  button("Connect", detail).click();
   await settle();
   assert.equal(appState.client?.url, "wss://10.0.0.99/ws");
+  button("Disconnect", detail);
 });
 
-test("the device sheet has one labelled Connect and a separate Flash button, no icon row (D-72)", () => {
-  openDeviceSheet();
+test("the Connection sheet shows live status and labelled setup shortcuts (D-72)", async () => {
+  lan.add("10.0.0.41", { mac: "58:E6:C5:00:00:41", deviceName: "Kitchen" });
+  known("10.0.0.41", "58:E6:C5:00:00:41", "Kitchen");
+  openConnectionSheet();
+  assert.equal(all(".k-sheet-head h2")[0]!.textContent, "Connection");
+  assert.equal(all(".k-sheet-subtitle")[0]!.textContent, "Offline");
+  assert.equal(all(".device-row").length, 0);
   const actions = all(".connect-actions .k-btn").map((b) => b.textContent.trim());
   assert.deepEqual(actions, ["Connect a fixture", "Flash a new device"]);
-  assert.equal(all(".device-add .k-iconbtn").length, 0, "no unlabeled icon buttons");
+  appState.connect("wss://10.0.0.41/ws");
+  await settle();
+  assert.equal(all(".k-sheet-head h2")[0]!.textContent, "Kitchen");
+  assert.match(all(".k-sheet-subtitle")[0]!.textContent, /^Connected/);
+  button("Open device details").click();
+  const detail = all(".device-detail")[0]!;
+  assert.equal(detail.closest(".k-sheet")!.querySelector("h2")!.textContent, "Kitchen");
+  buttonTitled("Close", detail.closest(".k-sheet")).click();
+  await advance(400);
+  buttonTitled("Connect a fixture").click();
+  await advance(400);
+  assert.deepEqual(all(".k-sheet-head h2").map((h) => h.textContent), ["Connect a fixture"]);
 });
 
 test("mesh members are grouped under their gateway: the connected one, else one on the network", () => {

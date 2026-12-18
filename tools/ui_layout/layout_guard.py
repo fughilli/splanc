@@ -188,6 +188,8 @@ class Scenario:
              | ("check", selector) | ("wait", ms) | ("wait_for", selector)
              | ("press", selector, key) | ("hover", selector) (forced: the pointer
              lands on the element's box even under an overlay, e.g. a textarea)
+             | ("in_view", selector) (fails unless it is wholly on screen: not
+             scrolled out of a strip or clipped)
              | ("drag", selector, [(fx, fy), ...], release) (a mouse drag through
              points given as fractions of the element's box; release=False leaves
              the button down, e.g. a lasso in progress)
@@ -251,6 +253,28 @@ def serve(root: Path) -> tuple[socketserver.TCPServer, int]:
     return httpd, httpd.server_address[1]
 
 
+# "" when `el` is wholly visible: inside the viewport and inside every ancestor that
+# clips or scrolls (a tool scrolled out of a strip is clipped); else what clips it.
+IN_VIEW_JS = """
+(el) => {
+  const b = el.getBoundingClientRect();
+  if (b.width === 0 || b.height === 0) return 'not rendered';
+  const tol = 1;
+  if (b.left < -tol || b.top < -tol || b.right > innerWidth + tol || b.bottom > innerHeight + tol)
+    return `outside the ${innerWidth}x${innerHeight} viewport`;
+  for (let a = el.parentElement; a; a = a.parentElement) {
+    const s = getComputedStyle(a);
+    if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+    const r = a.getBoundingClientRect();
+    if (b.left < r.left - tol || b.right > r.right + tol || b.top < r.top - tol || b.bottom > r.bottom + tol)
+      return `clipped by .${[...a.classList].join('.')} (x=${Math.round(b.left)}..${Math.round(b.right)}`
+        + ` of ${Math.round(r.left)}..${Math.round(r.right)})`;
+  }
+  return '';
+}
+"""
+
+
 def run_steps(page, steps: list[tuple]) -> None:
     for i, st in enumerate(steps):
         try:
@@ -287,6 +311,10 @@ def run_step(page, st: tuple) -> None:
             page.mouse.up()
     elif op == "css":  # inject a stylesheet (the guard's self-test crams a row)
         page.add_style_tag(content=st[1])
+    elif op == "in_view":  # on screen without scrolling: not clipped by a scroller
+        clipped = page.locator(st[1]).first.evaluate(IN_VIEW_JS)
+        if clipped:
+            raise AssertionError(f"{st[1]} is not fully on screen: {clipped}")
     elif op == "wait":
         page.wait_for_timeout(st[1])
     elif op == "wait_for":

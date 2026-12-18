@@ -191,15 +191,22 @@ test("the uniform panel emits every slider step to its change sink at once, with
   try {
     const range = asFake(host).querySelector("input[type=range]")!;
     const num = asFake(host).querySelector("input.upanel-num")!;
+    const progress = (): number => Number(range.style.getPropertyValue("--upanel-progress"));
+    assert.equal(progress(), 0.5);
     const steps = ["0.52", "0.61", "0.7", "0.734"];
     steps.forEach((v, i) => {
       typeInto(range, v);
       assert.equal(changes.length, i + 1, "each step reaches the change sink at once");
       assert.deepEqual(changes[i], [3, [parseFloat(v)]]);
       assert.equal(num.value, v, "the value field tracks the thumb");
+      assert.equal(progress(), parseFloat(v), "the filled track follows each step");
       assert.ok(range.isConnected, "the panel is not re-rendered under the drag");
     });
     assert.deepEqual(panel.values(), [{ slot: 3, value: [0.734] }]);
+    typeInto(num, "0.25", true);
+    assert.equal(progress(), 0.25, "typing a value updates the track");
+    assert.ok(panel.setLive(3, [0.9]));
+    assert.equal(progress(), 0.9, "an external update moves the same track");
   } finally {
     host.remove();
   }

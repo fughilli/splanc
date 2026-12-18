@@ -116,8 +116,8 @@ def _chromium(p):
 
 
 # The effect editor's regions, each checked on its own (editor_scenarios.py): the pane
-# strips, and the floating toolbar.
-EDITOR_REGIONS = (".fxlayout-edgetabs, .fxlayout-tabs, .fxpane-head", ".fxedit-drawer")
+# strips and the shared workspace header.
+EDITOR_REGIONS = (".fxlayout-edgetabs, .fxlayout-tabs, .fxpane-head", ".shell--workspace .app-bar")
 
 
 # Room poses for the mesh map (the topology step): b and c on one bench, a without one.
@@ -193,10 +193,19 @@ class App:
         self.console.write(f"{time.strftime('%H:%M:%S')} {s}\n")
         self.console.flush()
 
+    # The desktop details panel (a card's details on desktop). The app re-hosts it
+    # as a bottom sheet below 600 px and back, so a viewport flip keeps it open.
+    _PANEL_OPEN_JS = (
+        "() => !!document.querySelector('.desktop-details-selection > .desktop-detail-panel')"
+    )
+
     def shot(self, name: str) -> None:
-        """`NN-name-{desktop,phone}.png`, each checked by the layout guard."""
+        """`NN-name-{desktop,phone}.png`, each checked by the layout guard. The
+        viewport flip must leave an open details panel open, so the journey's
+        next click still finds its target."""
         self.n += 1
         base = f"{self.n:02d}-{name}"
+        panel_before = self.page.evaluate(self._PANEL_OPEN_JS)
         for vname, vp in (("desktop", DESKTOP), ("phone", PHONE)):
             self.page.set_viewport_size(vp)
             self.page.wait_for_timeout(500)
@@ -205,6 +214,11 @@ class App:
                     "() => { document.querySelectorAll('[data-e2e-top]').forEach(e =>"
                     " e.removeAttribute('data-e2e-top'));"
                     " const c = document.querySelectorAll('.k-confirm, .k-sheet');"
+                    # On desktop a card's details sit in the details column, not a sheet.
+                    " const p = document.querySelector("
+                    "'.desktop-details-selection > .desktop-detail-panel');"
+                    " if (!c.length && p) { p.setAttribute('data-e2e-top', '1');"
+                    " return '[data-e2e-top]'; }"
                     # The effect editor is checked per region, as its layout-guard scenarios
                     # do (tools/ui_layout/editor_scenarios.py): its dense docks sit on their
                     # panes' content by design; the strips and the toolbar are what can cram.
@@ -222,6 +236,11 @@ class App:
             self.lg.shoot(self.page, self.shots / f"{base}-{vname}.png", vp)
         self.page.set_viewport_size(DESKTOP)
         self.page.wait_for_timeout(300)
+        if panel_before and not self.page.evaluate(self._PANEL_OPEN_JS):
+            # Fail here, naming the cause, rather than as a later click timeout.
+            raise RuntimeError(
+                f"shot {base}: the desktop/phone viewport flip closed the open details panel"
+            )
         _log(f"shot {base}")
 
     def click(self, sel: str, timeout: float = 10_000) -> None:
@@ -254,7 +273,9 @@ class App:
 
     def close_sheets(self) -> None:
         for _ in range(4):
-            close = self.page.locator(".k-sheet .k-sheet-head button[title='Close']")
+            close = self.page.locator(
+                ":is(.k-sheet, .desktop-detail-panel) .k-sheet-head button[title='Close']"
+            )
             if close.count() == 0:
                 return
             try:
@@ -265,13 +286,11 @@ class App:
 
     def open_device_sheet(self) -> None:
         self.close_sheets()
-        if not self.visible(".tab:has-text('Device')"):
-            self.go("#/maps")  # full-screen screens (the editor) hide the tab bar
-        self.click(".tab:has-text('Device')")
-        # Devices ▸ the connected fixture's ⋮ (Options): its detail sheet, Mesh section.
-        row = ".device-row:has(.device-dot[data-state='connected'])"
+        self.go("#/devices")
+        row = ".screen--devices-lib button.device-row:has(.device-dot[data-state='connected'])"
         self.wait(row, 20_000)
-        self.click(f"{row} button[title='Options'], {row} button[aria-label='Options']")
+        self.click(row)
+        self.page.get_by_role("button", name="Open device details", exact=True).click()
         self.wait(".mesh-section:not([hidden])", 20_000)
         self.page.locator(".mesh-section").first.scroll_into_view_if_needed(timeout=3000)
         self.page.wait_for_timeout(800)
@@ -588,7 +607,7 @@ def run(args: argparse.Namespace) -> int:
                 seen = []
                 while time.monotonic() < end:
                     st_ = page.evaluate(
-                        "() => { const p = document.querySelector('.k-pill');"
+                        "() => { const p = document.querySelector('.desktop-connection.k-pill');"
                         " return p ? p.dataset.state + ' ' + p.textContent : ''; }"
                     )
                     if not seen or seen[-1] != st_:
@@ -597,10 +616,10 @@ def run(args: argparse.Namespace) -> int:
                         break
                     page.wait_for_timeout(500)
                 s["pill_states"] = seen
-                s["pill"] = app.text(".k-pill")
+                s["pill"] = app.text(".desktop-connection.k-pill")
                 app.shot("connected")
-                app.click(".tab:has-text('Device')")
-                app.wait(".device-row", 20_000)
+                app.go("#/devices")
+                app.wait(".screen--devices-lib button.device-row", 20_000)
                 page.wait_for_timeout(1500)
                 app.shot("devices")
                 app.open_device_sheet()
@@ -742,7 +761,7 @@ def run(args: argparse.Namespace) -> int:
             def push_effect(s: dict, name: str) -> None:
                 app.close_sheets()
                 app.go("#/effects")
-                app.click("[aria-label='New effect']")
+                app.click("[aria-label='New effect']:visible")
                 app.wait("textarea.fxedit-code", 20_000)
                 page.locator("textarea.fxedit-code").first.fill(effect_src)
                 # Compiled: the uniforms pane lists the effect's sliders (scoped: the editor's clock
@@ -1006,7 +1025,7 @@ def run(args: argparse.Namespace) -> int:
                 app2.layout = app.layout  # one layout report for both phones
                 ui[0] = app2
                 page2.goto(f"{origin}/index.html#/maps", wait_until="load", timeout=30_000)
-                page2.locator(".k-pill[data-state='connected']").first.wait_for(
+                page2.locator(".desktop-connection.k-pill[data-state='connected']").wait_for(
                     state="visible", timeout=args.connect_timeout * 1000
                 )
                 app2.open_device_sheet()
