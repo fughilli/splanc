@@ -1672,7 +1672,7 @@ constexpr bool TLS_SERVER = true;
 // mbedTLS ABI: these are declared with the from-source mbedtls's own headers and config
 // (@embedded's mbedtls_src propagates MBEDTLS_CONFIG_FILE to every consumer, and the
 // prebuilt SDK's mbedtls headers are off the include path:
-// patches/embedded-mbedtls-propagate-config.patch). Before that this file silently got
+// @embedded nix/mbedtls_src.BUILD + nix/arduino_esp32.BUILD). Before that this file silently got
 // upstream's default config: a 344 B mbedtls_ssl_context against the library's 552 B, so
 // every init / setup / session reset overran g_ssl by 208 B into the next global (#444,
 // found by #440; root cause #468). //firmware/player_app:tls_abi_test reads each type's
