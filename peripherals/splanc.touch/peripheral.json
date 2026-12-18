@@ -7,24 +7,7 @@
   "connector": "qwiic",
   "supply_v": 3.3,
   "i2c": {
-    "addresses": [
-      48,
-      49,
-      50,
-      51,
-      52,
-      53,
-      54,
-      55,
-      56,
-      57,
-      58,
-      59,
-      60,
-      61,
-      62,
-      63
-    ],
+    "addresses": [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63],
     "default_address": 48,
     "address_note": "0x30 | A3..A0 (solder the A0-A3 jumpers; a soldered jumper is a 1), or set by command without soldering (set_peripheral_address, firmware 1.1+).",
     "max_hz": 400000,
@@ -39,24 +22,7 @@
       "command_reg": 31,
       "set_command": 58,
       "clear_command": 59,
-      "addresses": [
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        57,
-        58,
-        59,
-        60,
-        61,
-        62,
-        63
-      ],
+      "addresses": [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63],
       "min_firmware": "1.1",
       "version_reg": 1,
       "version_min": 17
@@ -132,7 +98,5 @@
     "files": "hardware/"
   },
   "status": "bench-tested",
-  "maintainers": [
-    "splanc"
-  ]
+  "maintainers": ["splanc"]
 }

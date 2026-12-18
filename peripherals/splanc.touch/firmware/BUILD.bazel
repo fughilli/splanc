@@ -7,6 +7,8 @@
 #   bazel build //peripherals/splanc.touch/firmware:splanc_touch --output_groups=elf
 #     -> splanc_touch.elf (avr-size / avr-objdump)
 load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 

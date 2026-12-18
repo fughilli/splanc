@@ -42,8 +42,13 @@ class RegistryTest(unittest.TestCase):
         d.mkdir()
         (d / "driver.fx").write_text("int cfg_addr() { return 48; }\nvoid poll() {}\n")
         good = {
-            "id": "acme.thing", "name": "thing", "vendor": "acme", "summary": "s", "bus": "i2c",
-            "status": "untested", "i2c": {"addresses": [48], "default_address": 48},
+            "id": "acme.thing",
+            "name": "thing",
+            "vendor": "acme",
+            "summary": "s",
+            "bus": "i2c",
+            "status": "untested",
+            "i2c": {"addresses": [48], "default_address": 48},
             "driver": {"source": "driver.fx", "config": {"cfg_addr": {"from": "address"}}},
         }
         gen_registry.validate(d, good, (d / "driver.fx").read_text())
