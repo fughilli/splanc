@@ -290,9 +290,19 @@ def journey(res, owner_url: str, setup: dict) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--server", default=aj.DEFAULT_SERVER)
+    ap.add_argument(
+        "--server",
+        default="",
+        help="pin one daemon (else $HITL_ANDROID_SERVER / $HITL_SERVER; unset = any rig "
+        "with a free android-phone unit)",
+    )
     ap.add_argument("--owner", default=os.environ.get("HITL_OWNER") or "android-kiosk")
-    ap.add_argument("--unit", default="android-phone")
+    ap.add_argument(
+        "--unit",
+        default="",
+        help="pin a unit by name (else $HITL_ANDROID_UNIT / $HITL_DEVICE; unset = any "
+        "android-phone unit)",
+    )
     ap.add_argument("--wifi-ssid", default=aj.DEFAULT_SSID)
     ap.add_argument("--wifi-pass", default=aj.DEFAULT_PSK)
     ap.add_argument("--no-flash", action="store_true", help="keep c6-a's firmware")
@@ -303,14 +313,30 @@ def main() -> int:
     args = ap.parse_args()
     fxb = {"__calm": compile_fx(CALM), "__warm": compile_fx(WARM), "attract": compile_fx(ATTRACT)}
 
-    from hitl_client import Reservation
+    import phone_pool
+    from hitl_client import _host_of
     from provision import dut_target, wire_provision_dut
 
-    _log(f"[reserve] {args.unit!r} on {args.server}")
-    res = Reservation(server=args.server, owner=args.owner, device=args.unit)
-    res.acquire()
+    kwargs = phone_pool.reservation_kwargs(
+        phone_pool.ANDROID, dict(os.environ), server=args.server, unit=args.unit, owner=args.owner
+    )
+    _log(
+        "[reserve] "
+        + (f"{kwargs['device']!r}" if kwargs.get("device") else "an android-phone unit")
+        + f" on {kwargs['server'] or 'any rig'}"
+    )
+    res, facts = phone_pool.acquire(
+        phone_pool.ANDROID, kwargs, needs_wifi=True, ssid=args.wifi_ssid
+    )
     fails: list[str] = []
     try:
+        args.wifi_ssid, args.wifi_pass = phone_pool.resolve_wifi(
+            _host_of(res.server or ""),
+            facts,
+            args.wifi_ssid,
+            args.wifi_pass,
+            lambda: res.ssh('printf %s "$HITL_WIFI_PASS"', capture=True, timeout=30).stdout or "",
+        )
         aj._ship(res, include_flash=not args.no_flash)
         if not args.no_flash:
             aj._flash(res, args.monitor_seconds)
