@@ -76,6 +76,9 @@ _RIG_DOWN = [
     # The bridge DUT (pi-bridge-1) stayed down through its whole recovery ladder (rollback,
     # netboot, PoE cycle; harness/bridge_recovery.ensure_healthy): it needs hands.
     ("bridge_down", re.compile(r"\bbridge DUT \S+ is down after its recovery ladder\b")),
+    # The rig could not resolve a network DUT's mDNS name (hitl_client.assert_reachable):
+    # the rig's avahi is down.
+    ("rig_mdns", re.compile(r"\brig could not resolve DUT name\b")),
 ]
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M
