@@ -22,7 +22,39 @@ export const MESH_RELAY_TYPES: ReadonlySet<string> = new Set([
   "set_crossfade",
   "blend_keypoints",
   "submit_effect",
+  // Loop mode (docs/design/loop-mode.md): a group's loops, written once through the gateway.
+  "load_stored_effect",
+  "set_loop",
+  "delete_loop",
+  "loop_control",
 ]);
+
+/** A kiosk visitor's plays the gateway relays to the kiosk's group (D-720; firmware
+ * kiosk_ffi.rs visitor_mesh_inner, splanc_mesh::gateway::visitor_arm): on top of the relay
+ * list, a stored effect load and "Back to the show" (loop_control resume; the gateway
+ * refuses any other loop action). Only for a visitor connection (net/client.ts
+ * setMeshVisitor): an owner's gateway keeps to MESH_RELAY_TYPES. */
+export const MESH_VISITOR_EXTRA_TYPES: ReadonlySet<string> = new Set(["load_stored_effect", "loop_control"]);
+
+/** A visitor's play the gateway refused and applied nowhere: on top of
+ * MESH_DIRECT_FALLBACK, NOT_ALLOWED (outside the visitor scope, or the lamp's kiosk is not
+ * sharing with its group) goes to the connected lamp alone, as before D-720. */
+export const MESH_VISITOR_FALLBACK: ReadonlySet<string> = new Set([
+  "MESH_SEND_NO_MEMBERS",
+  "MESH_SEND_NO_MESH",
+  "MESH_SEND_LOCKED",
+  "MESH_SEND_NOT_ALLOWED",
+]);
+
+/** Whether `msg` is relayable on a connection with these extra relay types: the relay
+ * list, or (a visitor) a stored effect load or loop_control RESUME. */
+function relayable(msg: { type: string; action?: unknown }, extra?: ReadonlySet<string>): boolean {
+  // A visitor's loop_control is "Back to the show" (RESUME) only, also now that the
+  // relay list carries every loop action for the owner.
+  if (extra && msg.type === "loop_control") return msg.action === "LOOP_ACTION_RESUME" || msg.action === 5;
+  if (MESH_RELAY_TYPES.has(msg.type)) return true;
+  return !!extra?.has(msg.type);
+}
 
 /** What a Splanc bridge (a Pi running pimesh, pi/mesh_radio/src/bridge.rs) sends as its
  * status and join `firmware`: the FNV-1a of "splanc-bridge". Fixtures send the FNV-1a of
@@ -296,9 +328,13 @@ export function meshWantsReply(msg: { type: string; seq?: unknown; commit?: unkn
 
 /** `msg` wrapped for the whole mesh, or null when it is not relayable (it then goes to the
  * connected fixture alone): off the allow-list, or too big for one mesh packet. */
-export function wrapForMesh(msg: ClientMessage, encode: (m: ClientMessage) => Uint8Array): ClientMessage | null {
-  const flat = msg as unknown as { type: string; seq?: unknown; applyAtMs?: unknown; commit?: unknown };
-  if (!MESH_RELAY_TYPES.has(flat.type)) return null;
+export function wrapForMesh(
+  msg: ClientMessage,
+  encode: (m: ClientMessage) => Uint8Array,
+  extra?: ReadonlySet<string>,
+): ClientMessage | null {
+  const flat = msg as unknown as { type: string; seq?: unknown; applyAtMs?: unknown; commit?: unknown; action?: unknown };
+  if (!relayable(flat, extra)) return null;
   const inner = encode(msg);
   if (inner.length > MESH_INNER_MAX) return null;
   const lead = flat.applyAtMs === undefined ? meshLeadMs(flat) : 0;
@@ -317,11 +353,14 @@ export function wrapForMesh(msg: ClientMessage, encode: (m: ClientMessage) => Ui
  * fixture alone (not relayable). */
 export type MeshRoute = { kind: "wrap"; wire: ClientMessage } | { kind: "large"; inner: Uint8Array } | { kind: "direct" };
 
-export function meshRoute(msg: ClientMessage, encode: (m: ClientMessage) => Uint8Array): MeshRoute {
-  const flat = msg as unknown as { type: string };
-  if (!MESH_RELAY_TYPES.has(flat.type)) return { kind: "direct" };
-  const wire = wrapForMesh(msg, encode);
-  return wire ? { kind: "wrap", wire } : { kind: "large", inner: encode(msg) };
+export function meshRoute(msg: ClientMessage, encode: (m: ClientMessage) => Uint8Array, extra?: ReadonlySet<string>): MeshRoute {
+  const flat = msg as unknown as { type: string; action?: unknown };
+  if (!relayable(flat, extra)) return { kind: "direct" };
+  const wire = wrapForMesh(msg, encode, extra);
+  if (wire) return { kind: "wrap", wire };
+  // Only an effect program is shared as a large payload (M6); anything else too big for
+  // one packet (a long set_loop page, a visitor-only type) goes to the connected fixture alone.
+  return flat.type === "submit_effect" ? { kind: "large", inner: encode(msg) } : { kind: "direct" };
 }
 
 /** Delivers a relayable message too big for one mesh packet (an effect program) to every

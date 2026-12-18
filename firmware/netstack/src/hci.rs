@@ -375,13 +375,38 @@ pub const NAME_AD_MAX: usize = 29;
 /// [`NAME_AD_MAX`] bytes at a UTF-8 character boundary and marked Shortened
 /// (0x08), so it never overflows the 31-byte payload nor ends in half a character.
 pub fn name_ad(name: &[u8], out: &mut [u8; 31]) -> usize {
+    name_ad_max(name, NAME_AD_MAX, out)
+}
+
+/// The kiosk marker in the scan response (docs/design/kiosk-mode.md "Finding a kiosk"): a
+/// Manufacturer Specific Data AD with the reserved test company id 0xFFFF, then 'K' and the
+/// flags byte (bit0 kiosk on, bit1 the QR's pass is required, bit2 busy: a visitor is
+/// connected, bit3 visitors control the mesh group). 6 bytes.
+pub const KIOSK_AD: [u8; 5] = [0x05, 0xFF, 0xFF, 0xFF, b'K'];
+
+/// The scan response: the kiosk marker when `kiosk` is non-zero, then the name (shortened
+/// to what is left of the 31 bytes). Returns its length.
+pub fn scan_rsp(name: &[u8], kiosk: u8, out: &mut [u8; 31]) -> usize {
+    let mut o = 0;
+    if kiosk != 0 {
+        out[..KIOSK_AD.len()].copy_from_slice(&KIOSK_AD);
+        out[KIOSK_AD.len()] = kiosk;
+        o = KIOSK_AD.len() + 1;
+    }
+    let mut n = [0u8; 31];
+    let k = name_ad_max(name, 31 - o - 2, &mut n);
+    out[o..o + k].copy_from_slice(&n[..k]);
+    o + k
+}
+
+fn name_ad_max(name: &[u8], max: usize, out: &mut [u8; 31]) -> usize {
     if name.is_empty() {
         return 0;
     }
-    let (n, ty) = if name.len() <= NAME_AD_MAX {
+    let (n, ty) = if name.len() <= max {
         (name.len(), 0x09)
     } else {
-        let mut n = NAME_AD_MAX;
+        let mut n = max;
         // Back off continuation bytes (10xxxxxx) so the cut lands on a char start.
         while n > 0 && name[n] & 0xC0 == 0x80 {
             n -= 1;
@@ -518,6 +543,22 @@ mod tests {
         assert_eq!((n, ad[0], ad[1]), (31, 30, 0x08));
         assert!(ad[2..31].iter().all(|&c| c == b'b'));
         assert_eq!(name_rsp(b"").1, 0);
+    }
+
+    #[test]
+    fn scan_rsp_carries_the_kiosk_marker() {
+        let mut out = [0u8; 31];
+        // No kiosk: just the name.
+        let n = scan_rsp(b"Coil lamp", 0, &mut out);
+        assert_eq!(&out[..n], b"\x0a\x09Coil lamp");
+        // A kiosk: the marker first, then the name.
+        let n = scan_rsp(b"Coil lamp", 0b1011, &mut out);
+        assert_eq!(&out[..6], &[0x05, 0xFF, 0xFF, 0xFF, b'K', 0b1011]);
+        assert_eq!(&out[6..n], b"\x0a\x09Coil lamp");
+        // A long name is shortened to fit beside it.
+        let n = scan_rsp(&[b'a'; 32], 1, &mut out);
+        assert_eq!(n, 31);
+        assert_eq!((out[6], out[7]), (24, 0x08));
     }
 
     #[test]
