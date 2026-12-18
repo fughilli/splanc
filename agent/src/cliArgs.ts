@@ -67,6 +67,9 @@ Cloud agents (docs/guides/cloud-agent.md; docs/design/cloud-relay.md):
                                        docs/guides/matter.md); SPLANC_MATTER=0 turns it off
          [--live-port 8443]            the app's direct LAN endpoint for live VJ (0 = relay only;
                                        docs/design/live-vj-relay.md)
+                                       SPLANC_BRIDGE_PLAYERS="<ip|host[:port]|mac>,..." (or @file):
+                                       the only players it may touch (a network shared with
+                                       other people's players); unset = every player it finds
   bridge-ctl new-code|revoke-all|identify|status|matter-pair|matter-reset   control a running bridge (its unix socket)
   relay [--port 8787] [--listen 127.0.0.1] [--public-url https://...] [--data-dir d] [--trust-proxy]
                                        host the relay yourself (e.g. behind tailscale funnel)
