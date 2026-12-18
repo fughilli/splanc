@@ -868,7 +868,24 @@ static void tx_send_acked(uint8_t *frame, uint32_t flen) {
   if (took > g_txr_max_us) g_txr_max_us = took;
 }
 
+extern "C" uint32_t lm_prio_below_render() __attribute__((weak));
+extern "C" void lm_prio_restore(uint32_t prio) __attribute__((weak));
+static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label);
+// Below the render task: a frame's CCMP encryption and, on the ACKed path, the attempts'
+// polls for the MAC's completion and the spin through the retry backoff (~0.3-12 ms a frame,
+// most of it waiting on the radio). At render's priority (loopTask's while a client is on a
+// settled link, #371) that took turns with frames: the mesh gateway, serving the app's wss,
+// lost 20-41 ms frames under a heavy effect (mesh_effect, #867), and a 2 kHz PC sampler over
+// 9 of them found loopTask in this path (tx_send_acked's polls: esp_timer reads,
+// ns_mac_tx_done; ccmp's HW-AES) for ~60 % of each late interval. Render now preempts it the
+// moment a frame is due; a poll only notices the completion later (the frame is on the air).
 uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
+  const uint32_t prio = lm_prio_below_render ? lm_prio_below_render() : 0;
+  const uint32_t n = tx_l2_(hdr, payload, plen, label);
+  if (lm_prio_restore) lm_prio_restore(prio);
+  return n;
+}
+static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
   if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2)) return 0;
   if (payload != g_txf + kTxL2) memmove(g_txf + kTxL2, payload, plen);
   payload = g_txf + kTxL2;
