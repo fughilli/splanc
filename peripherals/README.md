@@ -27,24 +27,24 @@ also compiles every entry's driver.
 
 ## `peripheral.json`
 
-| field | meaning |
-| --- | --- |
-| `id` | `<vendor>.<name>`, the directory name |
-| `name`, `vendor`, `summary` | for people and for search |
-| `bus` | `i2c` (Qwiic) or `usb` |
-| `connector` | `qwiic`, `stemma-qt`, `header`, `usb-c` … |
-| `supply_v` | the supply the module expects |
-| `i2c.addresses` | every 7-bit address it can answer on |
-| `i2c.default_address` | the address as shipped |
-| `i2c.identify` | how to tell it apart from other parts at those addresses: `{reg, width, value}` = read `width` bytes (1 or 2, big-endian) at `reg` and expect `value`. Omit when the part has no ID register; then the agent asks the user |
-| `usb.vid`, `usb.pid` | (USB entries) the descriptor IDs |
-| `driver.source` | the reference driver, relative to the entry |
-| `driver.poll_interval_ms` | the interval to deploy it with |
-| `driver.config` | the driver's settings: each key is a `cfg_<name>()` function in the source (below); `from: "address"` means the module's I2C address |
-| `driver.exports` | what the driver publishes (name, `float`/`vecN`/`trigger`, doc) |
-| `firmware` | for modules with their own MCU that splanc programs: `mcu`, `version`, `source`, `bazel_target`, `image`, and `flash` (`method`: `updi`; the flasher `driver`; the chip `signature`; `page_bytes`; where the pads are; warnings) |
-| `hardware` | `revision`, `source` (where the design lives), `files` |
-| `status` | `untested` → `bench-tested` → `verified` (tested on a lamp by a maintainer) |
+| field                       | meaning                                                                                                                                                                                                                          |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                        | `<vendor>.<name>`, the directory name                                                                                                                                                                                            |
+| `name`, `vendor`, `summary` | for people and for search                                                                                                                                                                                                        |
+| `bus`                       | `i2c` (Qwiic) or `usb`                                                                                                                                                                                                           |
+| `connector`                 | `qwiic`, `stemma-qt`, `header`, `usb-c` …                                                                                                                                                                                        |
+| `supply_v`                  | the supply the module expects                                                                                                                                                                                                    |
+| `i2c.addresses`             | every 7-bit address it can answer on                                                                                                                                                                                             |
+| `i2c.default_address`       | the address as shipped                                                                                                                                                                                                           |
+| `i2c.identify`              | how to tell it apart from other parts at those addresses: `{reg, width, value}` = read `width` bytes (1 or 2, big-endian) at `reg` and expect `value`. Omit when the part has no ID register; then the agent asks the user       |
+| `usb.vid`, `usb.pid`        | (USB entries) the descriptor IDs                                                                                                                                                                                                 |
+| `driver.source`             | the reference driver, relative to the entry                                                                                                                                                                                      |
+| `driver.poll_interval_ms`   | the interval to deploy it with                                                                                                                                                                                                   |
+| `driver.config`             | the driver's settings: each key is a `cfg_<name>()` function in the source (below); `from: "address"` means the module's I2C address                                                                                             |
+| `driver.exports`            | what the driver publishes (name, `float`/`vecN`/`trigger`, doc)                                                                                                                                                                  |
+| `firmware`                  | for modules with their own MCU that splanc programs: `mcu`, `version`, `source`, `bazel_target`, `image`, and `flash` (`method`: `updi`; the flasher `driver`; the chip `signature`; `page_bytes`; where the pads are; warnings) |
+| `hardware`                  | `revision`, `source` (where the design lives), `files`                                                                                                                                                                           |
+| `status`                    | `untested` → `bench-tested` → `verified` (tested on a lamp by a maintainer)                                                                                                                                                      |
 
 ## Driver settings: `cfg_*` functions
 

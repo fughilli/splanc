@@ -53,16 +53,20 @@ def validate(entry_dir: Path, m: dict, driver_src: str) -> None:
         if i2c.get("default_address") not in addrs:
             raise Invalid(f"{where}: i2c.default_address must be one of i2c.addresses")
         ident = i2c.get("identify")
-        if ident is not None and (ident.get("width") not in (1, 2) or not 0 <= ident.get("reg", -1) <= 255):
+        if ident is not None and (
+            ident.get("width") not in (1, 2) or not 0 <= ident.get("reg", -1) <= 255
+        ):
             raise Invalid(f"{where}: i2c.identify needs reg 0..255 and width 1 or 2")
     if m["bus"] == "usb":
         usb = m.get("usb") or {}
         if not (isinstance(usb.get("vid"), int) and isinstance(usb.get("pid"), int)):
             raise Invalid(f"{where}: usb.vid and usb.pid must be numbers")
     cfgs = dict(CFG_RE.findall(driver_src))
-    for name in (m["driver"].get("config") or {}):
+    for name in m["driver"].get("config") or {}:
         if name not in cfgs:
-            raise Invalid(f"{where}: driver.config '{name}' has no `int {name}() {{ return N; }}` in the driver")
+            raise Invalid(
+                f"{where}: driver.config '{name}' has no `int {name}() {{ return N; }}` in the driver"
+            )
     for rel in [m["driver"]["source"], m.get("registers")]:
         if rel and not (entry_dir / rel).is_file():
             raise Invalid(f"{where}: {rel} does not exist")
@@ -103,7 +107,9 @@ def main(argv: list[str]) -> int:
         root, gen = Path(argv[1]), Path(argv[2])
         want = render(load(root), load_flashers(root))
         if gen.read_text() != want:
-            print(f"{GENERATED} is stale: run `bazel run //peripherals:gen_registry`", file=sys.stderr)
+            print(
+                f"{GENERATED} is stale: run `bazel run //peripherals:gen_registry`", file=sys.stderr
+            )
             return 1
         print(f"ok: {len(load(root))} entries")
         return 0

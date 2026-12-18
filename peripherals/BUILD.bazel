@@ -28,9 +28,9 @@ py_test(
         "registry_test.py",
     ],
     data = ENTRY_FILES + [
-        "//fx_compiler:fx_compile",
         "//firmware/sensor:drivers/i2c_dfu.fx",
         "//firmware/sensor:drivers/updi_flash.fx",
+        "//fx_compiler:fx_compile",
         "//web:src/hardware/peripheralRegistry.gen.ts",
     ],
     env = {"FX_COMPILE": "$(rootpath //fx_compiler:fx_compile)"},

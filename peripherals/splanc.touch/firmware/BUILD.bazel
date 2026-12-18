@@ -1,5 +1,5 @@
 # splanc.touch firmware: an ATtiny1616 at 10 MHz on avr-libc, built with @embedded's
-# attiny1616 board (cc_toolchain on the Nix avr-gcc; patches/embedded-avr-attiny1616.patch).
+# attiny1616 board (cc_toolchain on the Nix avr-gcc; fughilli/embedded#16).
 #
 #   bazel build -c opt //peripherals/splanc.touch/firmware:splanc_touch
 #     -> splanc_touch.bin: the raw flash image from address 0, i.e. the driver blob that
@@ -7,6 +7,8 @@
 #   bazel build //peripherals/splanc.touch/firmware:splanc_touch --output_groups=elf
 #     -> splanc_touch.elf (avr-size / avr-objdump)
 load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 
