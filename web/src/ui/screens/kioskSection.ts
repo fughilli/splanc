@@ -11,16 +11,16 @@
 import { Button, Field, Switch, confirmDialog, toast } from "../kit";
 import {
   KIOSK_DEFAULT_IDLE_S,
+  attractDisplayName,
   formatCountdown,
   kioskConfigFields,
   normalizeKioskStatus,
   type KioskStatus,
 } from "../../net/kiosk";
 import type { KioskStatusMessage, SetKioskConfigMessage } from "../../net/proto";
-import { attractDisplayName } from "../../halloween/playLogic";
 import { ensureKioskSecret, kioskSecretFor, setKioskSecret } from "../../halloween/kioskSecrets";
 import { kioskStore } from "../../halloween/kioskStore";
-import { installPlayStyles } from "./playMode.css";
+import { installKioskStyles } from "./kioskVisitor.css";
 import { openKioskSetupSheet, type KioskSetupClient } from "./kioskSetup";
 
 export interface KioskSectionClient {
@@ -51,7 +51,7 @@ export function kioskStatusLine(s: KioskStatus | null): string {
 }
 
 export function KioskSection(client: KioskSectionClient): HTMLElement {
-  installPlayStyles();
+  installKioskStyles();
   const el = document.createElement("div");
   el.className = "kiosk-section";
   const mac = client.welcome?.mac ?? "";

@@ -918,6 +918,17 @@ export interface KioskStatusMessage {
   guestPassGen?: number;
   visitorOk?: boolean;
   kioskEffectMask?: number;
+  /** The loop run, for the visitor's "now playing" (loopId 0 = none; net/loop.ts flatLoopNow). */
+  loop?: {
+    loopId?: number;
+    entryIndex?: number;
+    nEntries?: number;
+    effectId?: string;
+    showingDeck?: number;
+    endsInMs?: number;
+    paused?: string | number;
+    resumeInS?: number;
+  };
   scratchActive?: boolean;
   /** The pass (base64), only in an owner-unlocked reply. */
   guestPass?: string;

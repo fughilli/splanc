@@ -16,6 +16,7 @@
  */
 
 import { Button, IconButton, Sheet, icon, toast } from "../kit";
+import { isKioskHash } from "../../net/kioskVisitor";
 import { isNativePlatform } from "../../net/native";
 
 /** The non-standard (but widely shipped) Chromium install-prompt event. */
@@ -289,6 +290,9 @@ function staleSnoozed(): boolean {
  * the first paint; exported for tests). */
 export function maybeShowBanner(): void {
   if (bannerEl || isInstalled()) return;
+  // A kiosk visitor: the screen offers the install itself, after the session (and on
+  // iPhone a home-screen web app can't reach the lights at all).
+  if (typeof location !== "undefined" && isKioskHash(location.hash)) return;
   const mode = launchMode();
   // Each mode has its own gate: an old icon (or the tab opened to replace it) is
   // worth raising even after the plain install banner was dismissed for good.
