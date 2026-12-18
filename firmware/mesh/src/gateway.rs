@@ -6,7 +6,10 @@
 //!   brightness, crossfade, keypoint blends, and an effect upload small enough for one mesh
 //!   packet; and the group's wall-clock schedule (RTC PR-8, D-564: the app writes the same
 //!   rules to every member of a group through the gateway, and each lamp fires its own):
-//!   `set_schedule`, `delete_schedule` and `set_clock_config` (the location sun rules need).
+//!   `set_schedule`, `delete_schedule` and `set_clock_config` (the location sun rules need);
+//!   and loop mode (docs/design/loop-mode.md): `set_loop`, `delete_loop`, `loop_control`
+//!   and `load_stored_effect` (the effects a loop plays are shared into every member's store
+//!   with an effect share whose `submit_effect` has `store`).
 //!   Never firmware updates, renames, Wi-Fi credentials or policy, trust, kiosk, or
 //!   anything that reads bulk state. The gateway checks it before sending; every member checks
 //!   it again before dispatching (a member never trusts the sender's check).
@@ -59,12 +62,18 @@ pub mod arm {
     /// A fixture's LED-groups module (docs/design/led-groups.md §5.2): a gateway sends it
     /// as a blob to the targeted members, applied on arrival; never to every member.
     pub const SUBMIT_MODULE: u32 = 144;
+    /// The effect store (docs/design/effect-store.md): a stored effect onto a deck.
+    pub const LOAD_STORED_EFFECT: u32 = 141;
+    /// Loop mode (docs/design/loop-mode.md).
+    pub const SET_LOOP: u32 = 150;
+    pub const DELETE_LOOP: u32 = 151;
+    pub const LOOP_CONTROL: u32 = 153;
 }
 
 /// The arms a member dispatches from the mesh (module docs). Not `set_wall_clock`: wall time
 /// reaches members as the `CLOCK` record on mesh time ([`crate::wallclock`]), which a relayed
 /// control's arrival time (hops, retries) can't match.
-pub const RELAYED: [u32; 11] = [
+pub const RELAYED: [u32; 15] = [
     arm::SUBMIT_EFFECT,
     arm::SET_EFFECT,
     arm::SET_UNIFORMS,
@@ -76,6 +85,10 @@ pub const RELAYED: [u32; 11] = [
     arm::SET_SCHEDULE,
     arm::DELETE_SCHEDULE,
     arm::SUBMIT_MODULE,
+    arm::LOAD_STORED_EFFECT,
+    arm::SET_LOOP,
+    arm::DELETE_LOOP,
+    arm::LOOP_CONTROL,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +166,7 @@ pub fn apply_at_field(arm: u32) -> Option<u32> {
         arm::SET_UNIFORMS => Some(5),
         arm::SET_BRIGHTNESS => Some(2),
         arm::SET_CROSSFADE => Some(4),
+        arm::LOOP_CONTROL => Some(4),
         _ => None,
     }
 }
@@ -641,6 +655,12 @@ mod tests {
         assert_eq!(relay_arm(&[0xfa, 0x06, 0]), Err(Refuse::NotAllowed(arm::SET_WALL_CLOCK)));
         // A group module (field 144: key 0x82 0x09).
         assert_eq!(relay_arm(&[0x82, 0x09, 0]), Ok(arm::SUBMIT_MODULE));
+        // A group's loops and the stored effects they play; reading them back does not.
+        assert_eq!(relay_arm(&[0xb2, 0x09, 0]), Ok(arm::SET_LOOP));
+        assert_eq!(relay_arm(&[0xba, 0x09, 0]), Ok(arm::DELETE_LOOP));
+        assert_eq!(relay_arm(&[0xca, 0x09, 0]), Ok(arm::LOOP_CONTROL));
+        assert_eq!(relay_arm(&[0xea, 0x08, 0]), Ok(arm::LOAD_STORED_EFFECT));
+        assert_eq!(relay_arm(&[0xc2, 0x09, 0]), Err(Refuse::NotAllowed(152)));
         // Trailing bytes, a varint arm, a short body, nothing.
         let mut b = brightness();
         b.push(0);

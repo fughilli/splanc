@@ -713,6 +713,17 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                     }
                 });
                 return match r {
+                    // Into every target's store ("mesh_store"): this fixture stores it now,
+                    // and the app's direct reply is its own (stored_effect_list, or the
+                    // store's error), exactly as if the app had sent it here alone.
+                    Ok(_) if !s.skip_gateway && crate::mesh_blob::is_store(s.inner) => {
+                        m.gw.stats.sends += 1;
+                        m.gw.note_local(op, 0, None);
+                        *inner = s.inner.as_ptr();
+                        *inner_len = s.inner.len() as u32;
+                        m.gw_local_op = op;
+                        -3
+                    }
                     Ok(n) => {
                         m.gw.stats.sends += 1;
                         if !module {
