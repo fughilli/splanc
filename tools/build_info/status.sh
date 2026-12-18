@@ -39,8 +39,9 @@ echo "STABLE_GIT_DIRTY_JSON ${dirty_json}"
 # its own tag stream (app-v* / firmware-v*), so a build stamps the version of ITS
 # component. On the exact release tag `git describe` yields "1.2.0"; ahead of it,
 # "1.2.0-<n>-g<sha>"; with no such tag reachable (a dev checkout, or CI without
-# tags fetched), "0.0.0-dev". release.yaml checks out with fetch-depth:0 so these
-# resolve on a release build.
+# tags fetched), "0.0.0-dev". Every CI job that builds the site checks out with
+# fetch-depth: 0 so these resolve, and check_app_version.py fails the job if the
+# staged app still says 0.0.0-dev (it reached splanc.io once, 2026-12-17).
 component_version() {
   local prefix="$1" v
   v=$(git describe --tags --match "${prefix}-v*" 2>/dev/null || true)
