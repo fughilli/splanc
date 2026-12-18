@@ -1057,6 +1057,18 @@ cc_test(
     copts = ["-UNDEBUG"],
 )
 
+# The render task's flash-cache lock (#920): the C6 EXTMEM lock register sequence (our copy
+# of the ROM's Cache_Lock_Addr) and the per-generation probe policy. Header-only;
+# main.cpp's netstack C6 build includes it.
+cc_test(
+    name = "cache_lock_test",
+    srcs = [
+        "cache_lock.h",
+        "cache_lock_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 # Session takeover policy (#444): when a new client may take over the netstack player's
 # one wss session (an idle one), host-tested. Header-only; netstack_transport includes it.
 cc_test(
@@ -1445,6 +1457,7 @@ cc_library(
         "led_config.h",
         "clock_watch.h",
         "systimer_guard.h",
+        "cache_lock.h",
         "main.cpp",
         "boot_mark.h",
         "pdm.h",
