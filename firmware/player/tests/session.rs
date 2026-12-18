@@ -1268,6 +1268,78 @@ fn reserved_gpios_are_refused() {
     };
 }
 
+/// A board's own pins (the XIAO ESP32-C6's RF switch, GPIO3 + GPIO14) are refused
+/// as LED data pins on every channel with a reason that names them, even when the
+/// descriptor (or no descriptor) would allow them; other boards keep them.
+#[test]
+fn board_reserved_gpios_are_refused_with_a_clear_error() {
+    let mut player = Player::new("esp32c6-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_hw_defaults(1, 21, ledmapper_player::DEFAULT_COLOR_ORDER);
+    let gpio = |ch: i32, g: i32| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_channel(ch);
+        cfg.set_gpio(g);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    // Generic board: GPIO3 / GPIO14 are ordinary pins.
+    assert!(!player.board_reserves_gpio(3));
+    let Some(SMsg::HardwareConfigState(_)) = send(&mut player, gpio(1, 14), 1.0) else {
+        panic!("generic: 14 is free");
+    };
+    player.set_hw_defaults(1, 21, ledmapper_player::DEFAULT_COLOR_ORDER);
+    player.set_board_reserved_gpios(&[3, 14]);
+    assert!(player.board_reserves_gpio(3) && player.board_reserves_gpio(14));
+    assert!(!player.board_reserves_gpio(2) && !player.board_reserves_gpio(-1));
+    for (t, (ch, g)) in [(0, 3), (0, 14), (1, 3), (1, 14)].into_iter().enumerate() {
+        match send(&mut player, gpio(ch, g), 2.0 + t as f64) {
+            Some(SMsg::Error(e)) => {
+                assert_eq!(e.r#code.as_str(), "bad_message");
+                assert!(e.r#message.contains("reserved by the board"), "{}", e.r#message);
+            }
+            other => panic!("ch{ch} gpio {g}: expected an error, got {other:?}"),
+        }
+    }
+    // Nothing changed; a free pin is still accepted.
+    assert_eq!(player.hw_gpio(0), Some(20));
+    assert_eq!(player.hw_gpio(1), Some(21));
+    let Some(SMsg::HardwareConfigState(_)) = send(&mut player, gpio(1, 2), 9.0) else {
+        panic!("a free pin");
+    };
+    assert_eq!(player.hw_gpio(1), Some(2));
+}
+
+/// The board's RF antenna switch: reported in hardware_config_state, set with
+/// set_hardware_config.rf_antenna (a config change: the gen moves), refused on a
+/// board without one.
+#[test]
+fn rf_antenna_is_reported_and_settable_only_with_a_switch() {
+    let mut player = Player::new("esp32c6-0001", 64);
+    player.set_hw_defaults(0, 20, ledmapper_player::DEFAULT_COLOR_ORDER);
+    let ant = |a: pb::RfAntenna| {
+        let mut cfg = pb::SetHardwareConfig::default();
+        cfg.set_rf_antenna(a);
+        CMsg::SetHardwareConfig(cfg)
+    };
+    // No switch: unspecified, and a set is refused without touching anything.
+    assert_eq!(get_hw(&mut player).r#rf_antenna, pb::RfAntenna::Unspecified);
+    let gen0 = player.hw_config_gen();
+    expect_error(send(&mut player, ant(pb::RfAntenna::External), 1.0), "bad_message");
+    assert_eq!(player.hw_config_gen(), gen0);
+    // A XIAO: seeded on-board, switched to external.
+    player.set_rf_antenna(1);
+    assert_eq!(get_hw(&mut player).r#rf_antenna, pb::RfAntenna::Onboard);
+    let Some(SMsg::HardwareConfigState(st)) = send(&mut player, ant(pb::RfAntenna::External), 2.0) else {
+        panic!("hardware_config_state");
+    };
+    assert_eq!(st.r#rf_antenna, pb::RfAntenna::External);
+    assert_eq!(player.rf_antenna(), 2);
+    assert_ne!(player.hw_config_gen(), gen0);
+    // UNSPECIFIED is not an antenna.
+    expect_error(send(&mut player, ant(pb::RfAntenna::Unspecified), 3.0), "bad_message");
+    assert_eq!(player.rf_antenna(), 2);
+}
+
 /// Rolling stride (docs/design/rolling-stride.md): start_mapping strideMode
 /// "rolling" masks with the kernel's stride_lit_rolling at the ABSOLUTE
 /// pattern frame — only on a player advertising FEATURE_STRIDE_ROLLING. Others

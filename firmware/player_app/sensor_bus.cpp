@@ -229,8 +229,9 @@ size_t drv_scan(uint8_t *out, size_t cap) {
 // -- GPIO driver intrinsics (gpio_read / gpio_mode; docs/design/lamp-power.md) --
 // A driver may read a GPIO input (a touch module's OUT) and set its pull. Pins
 // with another duty are refused: the LED outputs, the I2C bus pins in use,
-// USB-Serial-JTAG (12/13) and the flash pins (18/19 on the SuperMini, 24..30
-// in-package). The mode is applied once per change (gpio_config is not free),
+// USB-Serial-JTAG (12/13), the flash pins (18/19 on the SuperMini, 24..30
+// in-package) and the pins the board wires to something itself (the XIAO ESP32-C6's
+// RF switch, GPIO3 + GPIO14: board_profile.h). The mode is applied once per change (gpio_config is not free),
 // and a HITL pull simulation (sensor_gpio_sim) outranks the driver's pull.
 constexpr int kGpioMax = 31;
 int8_t g_gpio_mode[kGpioMax] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -238,8 +239,18 @@ int8_t g_gpio_mode[kGpioMax] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 
 int g_sim_pin = -1;
 int g_sim_pull = 0;
 
+// Board-reserved pins a driver asked for, logged once each (bit per GPIO).
+uint32_t g_reserved_logged = 0;
+
 bool gpio_allowed(int pin) {
   if (pin < 0 || pin >= kGpioMax) return false;
+  if (lm_board_gpio_reserved(pin)) {
+    if (!(g_reserved_logged & (1u << pin))) {
+      g_reserved_logged |= 1u << pin;
+      Log().printf("[drv] gpio %d refused: reserved by the board (RF antenna switch)\n", pin);
+    }
+    return false;
+  }
   if (pin == 12 || pin == 13 || pin == 18 || pin == 19 || pin >= 24) return false;
   if (pin == lm_hw_gpio(0) || pin == lm_hw_gpio(1)) return false;
   if ((g_bus || g_pins_ok) && (pin == g_sda || pin == g_scl)) return false;
@@ -325,15 +336,20 @@ void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, i
   g_scl = scl;
   lm_drv_set_host(&kDrvHost);
   auto led = [&](int g) { return g >= 0 && (g == led_gpio0 || g == led_gpio1); };
-  if (!enabled || sda < 0 || scl < 0 || sda == scl || led(sda) || led(scl)) {
+  // A pin the board wires to something itself (the XIAO's RF switch) is never a bus pin.
+  const bool board = lm_board_gpio_reserved(sda) || lm_board_gpio_reserved(scl);
+  if (!enabled || sda < 0 || scl < 0 || sda == scl || led(sda) || led(scl) || board) {
     lm_sensor_set_disabled(sda, scl, int_gpio);
     Log().printf("[sensor] disabled (en=%d sda=%d scl=%d led=%d/%d): %s\n", enabled, sda, scl,
-                 led_gpio0, led_gpio1, enabled ? "pin conflict with an LED output" : "off");
+                 led_gpio0, led_gpio1,
+                 !enabled ? "off"
+                 : board  ? "pin reserved by the board (RF antenna switch)"
+                          : "pin conflict with an LED output");
     return;
   }
-  // An INT pin that collides with the bus or an LED output is dropped (the
-  // core polls anyway), not fatal.
-  if (int_gpio == sda || int_gpio == scl || led(int_gpio)) {
+  // An INT pin that collides with the bus, an LED output or a board-reserved pin is
+  // dropped (the core polls anyway), not fatal.
+  if (int_gpio == sda || int_gpio == scl || led(int_gpio) || lm_board_gpio_reserved(int_gpio)) {
     Log().printf("[sensor] INT gpio %d conflicts; ignoring it (polling)\n", int_gpio);
     int_gpio = -1;
   }

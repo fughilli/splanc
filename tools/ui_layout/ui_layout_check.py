@@ -30,6 +30,7 @@ import layout_guard  # noqa: E402
 import mesh_scenarios  # noqa: E402
 import newfixture_scenarios  # noqa: E402
 import oobe_scenarios  # noqa: E402
+import xiao_scenarios  # noqa: E402
 
 SCENARIO_MODULES = [
     bridge_scenarios,
@@ -41,6 +42,7 @@ SCENARIO_MODULES = [
     mesh_scenarios,
     newfixture_scenarios,
     oobe_scenarios,
+    xiao_scenarios,
 ]
 
 

@@ -97,6 +97,7 @@ py_test(
         "test_reservation_queue_priority.py",
         "test_reservation_readiness.py",
         "test_reservation_scratch.py",
+        "test_rf_antenna_core.py",
         "test_rig_ap_routing.py",
         "test_rig_isolation_core.py",
         "test_rig_routing.py",
@@ -122,6 +123,7 @@ py_test(
         "testdata/hitl_select_prs.json",
         "//:.github/workflows/hitl.yaml",
         "//firmware/player_app:board_caps.textproto",
+        "//firmware/player_app:board_caps_xiao.textproto",
         "//pi/hitl/ci:quarantine.toml",
         "//pi/hitl/ci:overrides.toml",
         "//pi/hitl:nix/container.nix",  # test_esptool_reset: toolbox/harness parity

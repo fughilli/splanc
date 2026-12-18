@@ -96,6 +96,7 @@ agent_bundle_info(
 exports_files([
     "board_caps.textproto",
     "board_caps_p4.textproto",
+    "board_caps_xiao.textproto",
 ])
 
 # The C ABI over the player stack, as the firmware links it. Bare-metal
@@ -1046,6 +1047,30 @@ c_resource_library(
     srcs = [":board_caps_binaryproto"],
 )
 
+# The Seeed XIAO ESP32-C6's descriptor (board_profile.h): embedded in every image next
+# to the generic one; a C6 that boots as a XIAO installs it instead. Its RF switch pins
+# (GPIO3, GPIO14) are not in it, so the app never offers them.
+genrule(
+    name = "board_caps_xiao_binaryproto",
+    srcs = [
+        "board_caps_xiao.textproto",
+        "//shared/protocol/proto:ledmapper.proto",
+    ],
+    outs = ["board_caps_xiao.binaryproto"],
+    cmd = "$(execpath //tools/toolchains:protoc) " +
+          "-I $$(dirname $(location //shared/protocol/proto:ledmapper.proto)) " +
+          "--encode=ledmapper.v1.BoardCapabilities " +
+          "$(location //shared/protocol/proto:ledmapper.proto) " +
+          "< $(location board_caps_xiao.textproto) > $@",
+    tools = ["//tools/toolchains:protoc"],
+)
+
+# -> board_caps_xiao_binaryproto[] / board_caps_xiao_binaryproto_len.
+c_resource_library(
+    name = "board_caps_xiao_res",
+    srcs = [":board_caps_xiao_binaryproto"],
+)
+
 # -- Vendor player firmware REMOVED -------------------------------------------
 # The vendor-WiFi/BT player build (:player_app cc_binary + :esp32c6 firmware_binary
 # + :flash_esp32c6 + :esp32c6_flashbundle) is deprecated and deleted: the heapless
@@ -1309,6 +1334,8 @@ cc_library(
     }),
     deps = [
         ":board_caps_res",
+        ":board_caps_xiao_res",
+        ":board_profile",
         ":color_correction",
         ":identify_blink",
         ":mesh_grid",
@@ -1891,6 +1918,8 @@ cc_binary(
     }),
     deps = [
         ":board_caps_res",
+        ":board_caps_xiao_res",
+        ":board_profile",
         ":color_correction",
         ":device_cert_core",
         ":identify_blink",
@@ -2386,6 +2415,22 @@ cc_test(
 cc_library(
     name = "sta_mac",
     hdrs = ["sta_mac.h"],
+)
+
+# The board profile (docs/design/xiao-esp32c6.md): which C6 board, its reserved pins
+# (the Seeed XIAO ESP32-C6's RF switch, GPIO3 + GPIO14) and the antenna choice.
+cc_library(
+    name = "board_profile",
+    hdrs = ["board_profile.h"],
+)
+
+cc_test(
+    name = "board_profile_test",
+    srcs = ["board_profile_test.cc"],
+    deps = [
+        ":board_profile",
+        "@rules_requirements//cc:case",
+    ],
 )
 
 cc_test(

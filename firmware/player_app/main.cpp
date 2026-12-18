@@ -24,6 +24,7 @@
 #endif
 #include <Arduino.h>
 #include <Preferences.h>
+#include <driver/gpio.h>
 #if !defined(LM_LINK)
 #include <WiFi.h>
 #endif
@@ -81,6 +82,8 @@
 #include "firmware/player_app/mesh_grid.h"
 #include "firmware/player_app/improv_codec.h"
 #include "firmware/player_app/board_caps_res.h"  // board_caps_binaryproto[] / _len
+#include "firmware/player_app/board_caps_xiao_res.h"  // the XIAO ESP32-C6 descriptor
+#include "firmware/player_app/board_profile.h"  // which C6 board: XIAO RF switch pins
 #include "firmware/player_app/led_config.h"
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"
@@ -1165,6 +1168,21 @@ static uint8_t g_frame_scale = 255;
 // channel). g_hw_gen tracks the last-applied lm_hw_config_gen. The GPIOs
 // currently driving the two channels (seeded from NVS / led_config.h at boot).
 static uint32_t g_hw_gen = 0;
+// The board this image runs on (board_profile.h, set by board_begin() first thing in
+// setup()) and its RF antenna switch state (XIAO ESP32-C6 only).
+static board_profile::Board g_board = board_profile::kGeneric;
+static bool g_board_detected = false;  // auto-detected (vs set with "BOARD ...")
+static board_profile::Antenna g_antenna = board_profile::kAntNone;
+static bool g_rf_power = false;  // the XIAO RF switch is powered (GPIO3 LOW)
+static void rf_switch_set_antenna(board_profile::Antenna a, bool persist, bool tell_player);
+// An antenna change from the app is on probation (the U.FL may have nothing on it, and
+// then the change takes the lamp off Wi-Fi with no way back from the app): unless a
+// client message arrives within kAntProbationMs of it, the previous antenna returns.
+static constexpr uint32_t kAntProbationMs = 30000;
+static uint32_t g_ant_probe_ms = 0;  // 0 = no change on probation
+static board_profile::Antenna g_ant_prev = board_profile::kAntNone;
+static uint32_t g_rx_msgs = 0, g_ant_probe_msgs = 0;  // messages handled (all / at the change)
+[[maybe_unused]] static void board_console(const char *args, size_t len);
 static int g_hw_gpio0 = LED_DATA_PIN;
 static int g_hw_gpio1 = LED_DATA_PIN_2;
 // A GPIO change can't touch the RMT channels from the message task without
@@ -1323,6 +1341,16 @@ static void poll_hardware_config() {
   uint32_t gen = lm_hw_config_gen();
   if (gen == g_hw_gen) return;
   g_hw_gen = gen;
+  // An antenna change (set_hardware_config.rf_antenna): applied at once and persisted.
+  const uint8_t ant = lm_rf_antenna();
+  if (g_board == board_profile::kXiaoC6 && ant != board_profile::kAntNone && ant != g_antenna) {
+    g_ant_prev = g_antenna;
+    g_ant_probe_ms = millis() | 1;
+    g_ant_probe_msgs = g_rx_msgs;
+    rf_switch_set_antenna((board_profile::Antenna)ant, true, false);  // the player set it
+    Log().printf("[board] antenna change on probation: a client message within %u s keeps it\n",
+                 (unsigned)(kAntProbationMs / 1000));
+  }
   bool commit = lm_hw_config_commit() != 0;
   // Color order: apply to both channels immediately.
   for (int ch = 0; ch < 2; ch++) {
@@ -1407,6 +1435,20 @@ static void poll_capture_profile() {
 static void hardware_config_begin() {
   int g0 = prefs.getInt("hw_gpio0", LED_DATA_PIN);
   int g1 = prefs.getInt("hw_gpio1", LED_DATA_PIN_2);
+  // A pin the board wires to something itself (the XIAO's RF switch: GPIO14 is the
+  // generic channel-1 default, so many lamps have it persisted) moves to the board's
+  // default for the channel.
+  {
+    const int b0 = board_profile::led_gpio(g_board, 0, g0, LED_DATA_PIN);
+    const int b1 = board_profile::led_gpio(g_board, 1, g1, LED_DATA_PIN_2);
+    if (b0 != g0 || b1 != g1) {
+      Log().printf("[board] LED gpio %d/%d -> %d/%d (gpio %d/%d reserved on %s)\n", g0, g1,
+                   b0, b1, board_profile::kXiaoRfPowerGpio, board_profile::kXiaoAntennaGpio,
+                   board_profile::name(g_board));
+      g0 = b0 >= 0 ? b0 : g_hw_gpio0;
+      g1 = b1 >= 0 ? b1 : g_hw_gpio1;
+    }
+  }
   String o0 = prefs.getString("hw_ord0", "GRB");
   String o1 = prefs.getString("hw_ord1", "GRB");
   int n0 = prefs.getInt("hw_len0", 0);
@@ -1939,6 +1981,7 @@ static void poll_kiosk_config() {
 }
 
 static void poll_after_message() {
+  g_rx_msgs++;
   fs_usage_refresh();
   poll_kiosk_config();
   poll_device_rename();
@@ -5144,6 +5187,11 @@ void IRAM_ATTR cw::tick_hook() {
 #endif
 
 void netstack_console_hook(const char *line, size_t len) {
+  // "BOARD ..." (board_profile.h): the board choice + the XIAO's antenna switch.
+  if (len >= 5 && strncasecmp(line, "BOARD", 5) == 0 && (len == 5 || line[5] == ' ')) {
+    board_console(line + 5, len - 5);
+    return;
+  }
   // "kiosk off" / "kiosk status" (kiosk_ffi.rs): the USB recovery path.
   if (len >= 5 && strncasecmp(line, "kiosk", 5) == 0) {
     char kr[160];
@@ -5233,6 +5281,145 @@ static uint32_t g_flash_jedec = 0;
 static bool g_flash_suspend = false;
 #endif
 
+// -- Board profile (board_profile.h, docs/design/xiao-esp32c6.md) ----------------
+// Drive the XIAO's RF switch: GPIO14 to the antenna's level first, then GPIO3 (the
+// switch's power P-FET gate) LOW = on / HIGH = off. Both push-pull outputs, the
+// level written before the output is enabled so neither pin glitches.
+[[maybe_unused]] static void rf_switch_drive(bool power) {
+  const gpio_num_t ant = (gpio_num_t)board_profile::kXiaoAntennaGpio;
+  const gpio_num_t pwr = (gpio_num_t)board_profile::kXiaoRfPowerGpio;
+  gpio_set_level(ant, board_profile::antenna_level(g_antenna));
+  gpio_set_level(pwr, power ? 0 : 1);
+  gpio_config_t c = {};
+  c.pin_bit_mask = (1ULL << board_profile::kXiaoAntennaGpio) | (1ULL << board_profile::kXiaoRfPowerGpio);
+  c.mode = GPIO_MODE_INPUT_OUTPUT;  // output, read back by "BOARD STATUS"
+  c.pull_up_en = GPIO_PULLUP_DISABLE;
+  c.pull_down_en = GPIO_PULLDOWN_DISABLE;
+  c.intr_type = GPIO_INTR_DISABLE;
+  gpio_config(&c);
+  gpio_set_level(ant, board_profile::antenna_level(g_antenna));
+  gpio_set_level(pwr, power ? 0 : 1);
+  g_rf_power = power;
+}
+
+// Switch the XIAO's antenna live (the console, the app); `persist` writes NVS "rf_ant";
+// `tell_player` updates the player's copy (caller holds player_mutex).
+static void rf_switch_set_antenna(board_profile::Antenna a, bool persist, bool tell_player) {
+  if (g_board != board_profile::kXiaoC6 || a == board_profile::kAntNone) return;
+  g_antenna = a;
+  gpio_set_level((gpio_num_t)board_profile::kXiaoAntennaGpio, board_profile::antenna_level(a));
+  if (tell_player) lm_set_rf_antenna((uint8_t)a);
+  if (persist) prefs.putInt("rf_ant", (int)a);
+  Log().printf("[board] antenna %s%s\n", board_profile::antenna_name(a), persist ? " (saved)" : "");
+}
+
+#if CONFIG_IDF_TARGET_ESP32C6
+// The XIAO's two board pulls (board_profile.h): GPIO3 read with the internal
+// pull-down, GPIO14 with the internal pull-up, three samples each. Not a XIAO: both
+// pins go back to their reset state (gpio_reset_pin) for whatever uses them later.
+static bool board_probe_xiao() {
+  gpio_config_t c = {};
+  c.mode = GPIO_MODE_INPUT;
+  c.intr_type = GPIO_INTR_DISABLE;
+  c.pin_bit_mask = 1ULL << board_profile::kXiaoRfPowerGpio;
+  c.pull_up_en = GPIO_PULLUP_DISABLE;
+  c.pull_down_en = GPIO_PULLDOWN_ENABLE;
+  gpio_config(&c);
+  c.pin_bit_mask = 1ULL << board_profile::kXiaoAntennaGpio;
+  c.pull_up_en = GPIO_PULLUP_ENABLE;
+  c.pull_down_en = GPIO_PULLDOWN_DISABLE;
+  gpio_config(&c);
+  int p3[3], p14[3];
+  for (int i = 0; i < 3; i++) {
+    delayMicroseconds(200);  // >> the pin's RC settle (45k internal x tens of pF)
+    p3[i] = gpio_get_level((gpio_num_t)board_profile::kXiaoRfPowerGpio);
+    p14[i] = gpio_get_level((gpio_num_t)board_profile::kXiaoAntennaGpio);
+  }
+  const bool xiao = board_profile::detect_xiao(p3, p14, 3);
+  if (!xiao) {
+    gpio_reset_pin((gpio_num_t)board_profile::kXiaoRfPowerGpio);
+    gpio_reset_pin((gpio_num_t)board_profile::kXiaoAntennaGpio);
+  }
+  return xiao;
+}
+#endif
+
+// First thing in setup(): which board, and on a XIAO ESP32-C6 power its RF switch
+// and select the antenna before anything else (the radio starts much later).
+static void board_begin() {
+#if CONFIG_IDF_TARGET_ESP32C6
+  int choice = -1, ant = -1;
+  {
+    Preferences bp;
+    if (bp.begin("ledmapper", true)) {  // read-only; absent namespace = defaults
+      choice = bp.getInt("board", -1);
+      ant = bp.getInt("rf_ant", -1);
+      bp.end();
+    }
+  }
+  const board_profile::Board c = board_profile::from_nvs(choice);
+  g_board_detected = c == board_profile::kAuto && board_probe_xiao();
+  g_board = board_profile::resolve(c, g_board_detected);
+  g_antenna = board_profile::antenna(g_board, ant);
+  if (g_board == board_profile::kXiaoC6) {
+    rf_switch_drive(true);
+    g_hw_gpio0 = board_profile::led_gpio(g_board, 0, LED_DATA_PIN, LED_DATA_PIN);
+    g_hw_gpio1 = board_profile::led_gpio(g_board, 1, LED_DATA_PIN_2, LED_DATA_PIN_2);
+    g_hw_req_gpio0 = g_hw_gpio0;
+    g_hw_req_gpio1 = g_hw_gpio1;
+  }
+  Log().printf("[board] %s (%s) rf_switch=%s antenna=%s\n", board_profile::name(g_board),
+               c == board_profile::kAuto ? "auto-detected" : "set", g_rf_power ? "on" : "n/a",
+               board_profile::antenna_name(g_antenna));
+#endif
+}
+
+// Console "BOARD [STATUS | XIAO | GENERIC | AUTO | ANTENNA ONBOARD|EXTERNAL | RFSW ON|OFF]".
+// The board choice takes effect at the next boot; the antenna at once (and persists);
+// RFSW is a bench A/B knob (unpowers the switch, not persisted).
+[[maybe_unused]] static void board_console(const char *args, size_t len) {
+  const board_profile::Parsed p = board_profile::parse(args, len);
+  switch (p.cmd) {
+    case board_profile::kCmdSetBoard:
+      if (p.arg == board_profile::kAuto) {
+        prefs.remove("board");
+      } else {
+        prefs.putInt("board", p.arg);
+      }
+      Serial.printf("[board] set %s (reboot to apply)\n", board_profile::name((board_profile::Board)p.arg));
+      return;
+    case board_profile::kCmdSetAntenna:
+      if (g_board != board_profile::kXiaoC6) {
+        Serial.printf("[board] no antenna switch on %s\n", board_profile::name(g_board));
+        return;
+      }
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      rf_switch_set_antenna((board_profile::Antenna)p.arg, true, true);
+      xSemaphoreGive(player_mutex);
+      g_ant_probe_ms = 0;  // a console choice is deliberate: no probation
+      break;
+    case board_profile::kCmdRfPower:
+      if (g_board != board_profile::kXiaoC6) {
+        Serial.printf("[board] no antenna switch on %s\n", board_profile::name(g_board));
+        return;
+      }
+      rf_switch_drive(p.arg != 0);
+      break;
+    case board_profile::kCmdStatus:
+      break;
+    default:
+      Serial.printf("[board] console: BOARD [STATUS | XIAO | GENERIC | AUTO | "
+                    "ANTENNA ONBOARD|EXTERNAL | RFSW ON|OFF]\n");
+      return;
+  }
+  Serial.printf("[board] %s (%s) rf_switch=%s antenna=%s gpio3=%d gpio14=%d\n",
+                board_profile::name(g_board), g_board_detected ? "auto-detected" : "set",
+                g_board != board_profile::kXiaoC6 ? "n/a" : g_rf_power ? "on" : "off",
+                board_profile::antenna_name(g_antenna),
+                gpio_get_level((gpio_num_t)board_profile::kXiaoRfPowerGpio),
+                gpio_get_level((gpio_num_t)board_profile::kXiaoAntennaGpio));
+}
+
 void setup() {
   Serial.begin(115200);
   // Logging is async (serial_log.h): Log() only appends to an in-RAM ring, and
@@ -5249,6 +5436,10 @@ void setup() {
   // Keep esp_timer monotonic: a 1 kHz check that undoes a systimer step (clock_watch.h).
   esp_register_freertos_tick_hook(cw::tick_hook);
 #endif
+  // Which board (board_profile.h): on a XIAO ESP32-C6 this powers the RF switch and
+  // selects the antenna NOW, long before the radio starts, and moves the LED pins
+  // off the switch's GPIOs before the strip driver claims them.
+  board_begin();
 #if defined(LM_FLASH_SUSPEND)
   // Flash auto-suspend (PR-41, desk D-459): before anything writes the flash, so a littlefs
   // erase or program never stalls the render task (code keeps running from flash while the
@@ -5305,7 +5496,7 @@ void setup() {
   // FX debugger (fxdbg.rs): the output stage its snapshots read back.
   lm_fxdbg_bind_output(reinterpret_cast<const uint8_t *>(leds), g_led_cap,
                        reinterpret_cast<const uint8_t *const *>(&g_lut), &g_brightness);
-  if (!ws2812_init(LED_DATA_PIN, LED_DATA_PIN_2, g_led_dma)) {
+  if (!ws2812_init(g_hw_gpio0, g_hw_gpio1, g_led_dma)) {
     Log().printf("[led] ws2812 RMT init FAILED (backend=%s)\n", ws2812_backend());
   }
   // No global hardware dimming. Output brightness is owned by the software
@@ -5347,7 +5538,19 @@ void setup() {
   // modes), compiled from board_caps.textproto and embedded in the image, so the
   // app's Hardware Setup pin picker reflects THIS board. Ignored if it can't
   // decode — the app falls back to a built-in catalog.
-  lm_set_board_caps((const uint8_t *)board_caps_binaryproto, board_caps_binaryproto_len);
+  // A XIAO ESP32-C6 gets its own descriptor (no RF switch pins in the picker), the
+  // pins it reserves and its antenna switch state.
+  if (g_board == board_profile::kXiaoC6) {
+    lm_set_board_caps((const uint8_t *)board_caps_xiao_binaryproto, board_caps_xiao_binaryproto_len);
+  } else {
+    lm_set_board_caps((const uint8_t *)board_caps_binaryproto, board_caps_binaryproto_len);
+  }
+  {
+    int32_t rsv[4];
+    const size_t n = board_profile::reserved_gpios(g_board, rsv, 4);
+    lm_set_board_reserved_gpios(rsv, n);
+    lm_set_rf_antenna((uint8_t)g_antenna);
+  }
 #ifdef LM_OSC_BENCH
   // Bench image: measure on-device, log, and halt — never brings up the radios.
   run_osc_bench();
@@ -5772,6 +5975,21 @@ void loop() {
     Log().printf(r > 0 ? "[hw] RMT reconfigured to gpio=%d/%d\n"
                        : "[hw] RMT reconfigure to gpio=%d/%d FAILED\n",
                  g_hw_reconfig_done_gpio0, g_hw_reconfig_done_gpio1);
+  }
+  // An app antenna change no client message followed (board_profile.h): the link died on
+  // the new antenna, so the previous one comes back (persisted).
+  if (g_ant_probe_ms && (uint32_t)(millis() - g_ant_probe_ms) >= kAntProbationMs) {
+    g_ant_probe_ms = 0;
+    if (g_rx_msgs != g_ant_probe_msgs) {
+      Log().printf("[board] antenna %s kept\n", board_profile::antenna_name(g_antenna));
+    } else {
+      Log().printf("[board] no client message for %u s on the %s antenna: back to %s\n",
+                   (unsigned)(kAntProbationMs / 1000), board_profile::antenna_name(g_antenna),
+                   board_profile::antenna_name(g_ant_prev));
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      rf_switch_set_antenna(g_ant_prev, true, true);
+      xSemaphoreGive(player_mutex);
+    }
   }
   if (g_reboot_at_ms && (int32_t)(millis() - g_reboot_at_ms) >= 0) {
     Log().printf("[led] restarting to resize the LED buffers\n");

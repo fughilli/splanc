@@ -27,7 +27,8 @@
  * page on open.
  */
 
-import { Button, Card, confirmDialog, toast } from "../kit";
+import { Button, Card, Chip, confirmDialog, toast } from "../kit";
+import { ANTENNA_CHOICES, antennaOf, antennaSwitchWarning, type RfAntenna } from "../../net/antenna";
 import type { Router, Screen } from "../app/router";
 import { appState } from "../app/state";
 import {
@@ -248,6 +249,9 @@ export function HardwareSetupScreen(_router: Router): Screen {
   // The board's reported capabilities (pin catalog + LED modes), captured from
   // hardware_config_state; null until hydrated or on firmware that reports none.
   let boardCaps: BoardCapabilitiesFlat | null = null;
+  // The board's RF antenna switch (a XIAO ESP32-C6), null when it has none.
+  let antenna: RfAntenna | null = null;
+  let antennaBusy = false;
   // Outcome of the last get_hardware_config round-trip, so the empty-state note
   // can tell apart (a) not connected, (b) the firmware answered but reports no
   // channels, and (c) the firmware never answered — the tell-tale of firmware too
@@ -328,6 +332,7 @@ export function HardwareSetupScreen(_router: Router): Screen {
       const st = await c.getHardwareConfig();
       channels = st.channels.map((x) => ({ ...x }));
       boardCaps = st.board ?? null;
+      antenna = antennaOf(st);
       configState = channels.length > 0 ? "ok" : "empty";
       render();
       if (ethCaps()) {
@@ -531,6 +536,8 @@ export function HardwareSetupScreen(_router: Router): Screen {
         if (eth) parts.push(eth);
       }
     }
+    const ag = antennaGroup();
+    if (ag) parts.push(ag);
     const ts = touchGroup();
     if (ts) parts.push(ts);
     // The per-device stride is local (persisted with the device), so surface it
@@ -538,6 +545,67 @@ export function HardwareSetupScreen(_router: Router): Screen {
     const sg = strideGroup();
     if (sg) parts.push(sg);
     body.replaceChildren(...parts);
+  }
+
+  /** Switch the radio between the on-board antenna and the U.FL (a XIAO ESP32-C6).
+   * The firmware reverts the change unless another message reaches it within 30 s,
+   * so after switching the app asks for the config again: that both confirms the new
+   * antenna and shows the link survived. */
+  async function setAntenna(to: RfAntenna): Promise<void> {
+    if (antennaBusy || to === antenna) return;
+    if (!(await confirmDialog({ title: "Change antenna", message: antennaSwitchWarning(to), confirmLabel: "Switch" }))) {
+      return;
+    }
+    const c = connectedClient();
+    if (!c) return;
+    antennaBusy = true;
+    render();
+    try {
+      await c.setHardwareConfig({ rfAntenna: to });
+      let confirmed = false;
+      for (let i = 0; i < 4 && !confirmed; i++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        try {
+          const st = await c.getHardwareConfig();
+          antenna = antennaOf(st);
+          confirmed = antenna === to;
+        } catch {
+          /* the link may be re-settling on the new antenna: try again */
+        }
+      }
+      toast(
+        confirmed
+          ? `Antenna: ${ANTENNA_CHOICES.find((a) => a.id === to)?.label ?? to}`
+          : "The lamp didn't answer on that antenna; it switches back by itself within 30 seconds.",
+        { error: !confirmed },
+      );
+    } catch (err) {
+      toast(`Antenna change failed: ${err instanceof Error ? err.message : String(err)}`, { error: true });
+    } finally {
+      antennaBusy = false;
+      render();
+    }
+  }
+
+  function antennaGroup(): HTMLElement | null {
+    if (configState !== "ok" || antenna === null) return null;
+    const g = group("Antenna");
+    g.classList.add("hw-antenna");
+    const hint = document.createElement("div");
+    hint.className = "hw-hint";
+    hint.textContent =
+      "This board has an antenna switch: its own ceramic antenna, or the U.FL connector for an " +
+      "external antenna or cable. Saved on the device.";
+    const actions = document.createElement("div");
+    actions.className = "hw-test-actions";
+    for (const a of ANTENNA_CHOICES) {
+      const chip = Chip({ label: a.label, on: antenna === a.id, onClick: () => void setAntenna(a.id) });
+      chip.title = a.hint;
+      chip.disabled = antennaBusy;
+      actions.append(chip);
+    }
+    g.append(hint, actions);
+    return g;
   }
 
   /** A way to the Sensors page (lamp power: a touch sensor toggles the lamp). */

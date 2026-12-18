@@ -167,8 +167,10 @@ analyser and the frame-start inputs tap the **3.3 V side**, through 1 kΩ.
 | c6-0 … c6-3 | s0 | GPIO20 (firmware default ch0) | D0, D2, D4, D6 | 0, 2, 4, 6 |
 | c6-0 … c6-3 | s1 | GPIO14 (firmware default ch1) | D1, D3, D5, D7 | 1, 3, 5, 7 |
 
-That is every strip-drive output the C6 firmware has. Check that the TinyC6 brings GPIO20 and
-GPIO14 to its pads (Q4). If not, pick two `PIN_SAFETY_RECOMMENDED` pins from
+That is every strip-drive output the C6 firmware has. **On a Seeed XIAO ESP32-C6 GPIO14 is the
+antenna select** of its RF switch (docs/design/xiao-esp32c6.md): the firmware reserves it and moves
+channel 1 to **GPIO21 (D3)**, so a XIAO's s1 strip goes on D3 and s0 stays on GPIO20 (D9). Check that
+the TinyC6 brings GPIO20 and GPIO14 to its pads (Q4). If not, pick two `PIN_SAFETY_RECOMMENDED` pins from
 `board_caps.textproto` (0–3, 10, 11, 21–23) and set them with `set_hardware_config`.
 
 **P4+C6 (Waveshare ESP32-P4-WIFI6 class, `board_caps_p4.textproto`).** The firmware drives 2
@@ -830,6 +832,9 @@ DUTs are meshed by an operator, or by any command passed as `--gate-cmd`.
 
 - **Name and type.** `mesh-bench-1`, type `mesh-bench`, **pin_only** (the `c6-sdr` pattern): caps-only
   netstack jobs can never land on conducted DUTs.
+- **Antenna.** Each conducted DUT carries `HITL_DUT_ANTENNA[_N]=external`: a board with an antenna
+  switch (the XIAO ESP32-C6) is put on its U.FL (the matrix port) before provisioning; a board
+  without one ignores it.
 - **Components.** `c6-0…3` (esp32c6, env `HITL_TTY[_N]` / `HITL_ADAPTER_SERIAL[_N]`), `p4-0/1`
   (`_4`, `_5`), `rfctl-0` (`HITL_RFCTL_TTY`, `HITL_MESHBENCH_FIXED_DB`), `cam-0` (`HITL_CAMERA_DEV`,
   `HITL_CAMERA_LINE_TIME`, `HITL_MESHBENCH_LAYOUT_JSON`), and `la-0` (`HITL_LA_DRIVER`,

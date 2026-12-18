@@ -79,7 +79,7 @@ struct Driver {
     // stats
     polls: u32,
     bus_errors: u32,
-    last_outcome: u8, // 0 ok, 1 budget, 2 timeout, 3 bus_error
+    last_outcome: u8, // 0 ok, 1 budget, 2 timeout, 3 bus_error, 4 gpio_reserved
     cyc_sum: u64,
     cyc_n: u32,
     cyc_mean: u32,
@@ -112,6 +112,9 @@ pub fn slot_bytes() -> usize {
 struct DrvBus {
     ops: u32,
     errors: u32,
+    /// The poll touched a GPIO the board reserves (the XIAO's RF switch pins):
+    /// refused, and driver_state says `gpio_reserved` instead of `ok`.
+    reserved: bool,
 }
 
 impl ledmapper_fx_vm::I2cBus for DrvBus {
@@ -119,7 +122,11 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
         self.ops += 1;
         if addr == GPIO_DEV {
             // gpio_mode(pin, mode): [reg = pin, val = mode]. A refusal is the
-            // driver's answer (0), never a bus error.
+            // driver's answer (0), never a bus error. A board-reserved pin is
+            // flagged (the host refuses it too, and logs it once).
+            if let Some(&pin) = bytes.first() {
+                self.reserved |= super::board_gpio_reserved(pin as i32);
+            }
             return match unsafe { (*addr_of!(HOST)).gpio_mode } {
                 Some(f) if bytes.len() == 2 => unsafe { f(bytes[0], bytes[1]) },
                 _ => false,
@@ -133,6 +140,7 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
         self.ops += 1;
         if addr == GPIO_DEV {
             // gpio_read(pin): one byte, 0 / 1; unavailable -> the VM's -1.
+            self.reserved |= super::board_gpio_reserved(reg as i32);
             let v = match unsafe { (*addr_of!(HOST)).gpio_read } {
                 Some(f) => unsafe { f(reg) },
                 None => -1,
@@ -183,7 +191,7 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) {
     }
     d.next_us = now_us + d.interval_ms as u64 * 1000;
     let Ok(prog) = Program::parse(&d.bytes[..d.len]) else { return };
-    let mut bus = DrvBus { ops: 0, errors: 0 };
+    let mut bus = DrvBus { ops: 0, errors: 0, reserved: false };
     let budget = Budget { instructions: DRV_BUDGET, deadline: None };
     let cycles = (*addr_of!(HOST)).cycles;
     let c0 = cycles.map(|f| f()).unwrap_or(0);
@@ -204,6 +212,7 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) {
     d.bus_ops_last = bus.ops;
     d.bus_errors = d.bus_errors.wrapping_add(bus.errors);
     d.last_outcome = match outcome {
+        Outcome::Ok if bus.reserved => 4,
         Outcome::Ok if bus.errors > 0 => 3,
         Outcome::Ok => 0,
         Outcome::Budget => 1,
@@ -376,6 +385,7 @@ pub(crate) unsafe fn handle_get_driver_state(out: *mut u8, out_cap: usize) -> i3
             0 => b"ok",
             1 => b"budget",
             2 => b"timeout",
+            4 => b"gpio_reserved",
             _ => b"bus_error",
         };
         if d.polls > 0 {

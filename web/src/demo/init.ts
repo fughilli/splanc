@@ -113,6 +113,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("stale")) void setupStale();
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
+  if (scenarios.has("xiao")) setupXiao();
   if (scenarios.has("bridgelive")) setupBridgeLiveDemo();
   if (scenarios.has("groups") || scenarios.has("groups-device")) {
     const withDevice = scenarios.has("groups-device");
@@ -604,4 +605,40 @@ function setupNewFixture(): void {
   };
   c["setCountingPattern"] = async () => ({ type: "counting_state" });
   c["setDeviceName"] = async (name: string) => ({ type: "welcome", deviceName: name, mac: "AA:BB:CC:12:34:56" });
+}
+
+/** A Seeed XIAO ESP32-C6 (docs/design/xiao-esp32c6.md): its own pin catalog (no GPIO
+ * 3 / 14: they drive the RF switch) and the antenna setting. */
+function setupXiao(): void {
+  const client = appState.client;
+  if (!client) return;
+  const c = client as unknown as Record<string, unknown>;
+  const pin = (gpio: number, safety: string) => ({ gpio, safety, note: "" });
+  const board = {
+    board: "Seeed XIAO ESP32-C6",
+    gpioPins: [
+      ...[0, 1, 2, 18, 19, 20, 21, 22, 23].map((g) => pin(g, "PIN_SAFETY_RECOMMENDED")),
+      ...[4, 5, 6, 7, 16, 17].map((g) => pin(g, "PIN_SAFETY_CAUTION")),
+    ],
+    ledModes: [{ id: "ws281x", label: "WS281x" }],
+    ledChannels: 2,
+    maxLeds: 2048,
+    maxLedsPerChannel: 1024,
+  };
+  const channels = [
+    { channel: 0, gpio: 20, ledType: "ws2812", colorOrder: "GRB", ledCount: 60 },
+    { channel: 1, gpio: 21, ledType: "ws2812", colorOrder: "GRB", ledCount: 0 },
+  ];
+  let rfAntenna = "RF_ANTENNA_ONBOARD";
+  const state = () => ({
+    type: "hardware_config_state",
+    channels: channels.map((x) => ({ ...x })),
+    board,
+    rfAntenna,
+  });
+  c["getHardwareConfig"] = async () => state();
+  c["setHardwareConfig"] = async (cfg: { rfAntenna?: string }) => {
+    if (cfg.rfAntenna) rfAntenna = cfg.rfAntenna;
+    return state();
+  };
 }

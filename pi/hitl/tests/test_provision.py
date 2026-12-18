@@ -271,3 +271,51 @@ def test_ble_advertising_accepts_either_boot_marker():
     assert not ble_advertising("[t=1] [ble] link state=5 connected=0 leased=0")
     assert not ble_advertising("[t=1] [ble] link state=12 connected=0 leased=0")
     assert not ble_advertising("")
+
+
+# --- the XIAO antenna catalog marker (HITL_DUT_ANTENNA) -------------------------
+
+from provision import antenna_console_line, apply_antenna_marker  # noqa: E402
+
+
+def test_antenna_console_line():
+    assert antenna_console_line("external") == "BOARD ANTENNA EXTERNAL"
+    assert antenna_console_line(" Onboard\n") == "BOARD ANTENNA ONBOARD"
+    assert antenna_console_line("") is None
+    assert antenna_console_line(None) is None
+    assert antenna_console_line("ufl") is None
+
+
+class MarkerRes:
+    def __init__(self, env):
+        self.env, self.serial = env, []
+
+    def ssh(self, cmd, capture=False, timeout=None):
+        assert cmd.startswith("printenv HITL_DUT_ANTENNA")
+        self.cmd = cmd
+        return FakeProc(stdout=self.env)
+
+    def ssh_serialized(self, cmd, capture=False, timeout=None, lock_dir=None):
+        self.serial.append(cmd)
+        return FakeProc()
+
+
+def test_apply_antenna_marker_writes_the_console_line_only_when_set():
+    r = MarkerRes("external\n")
+    assert apply_antenna_marker(r) == "BOARD ANTENNA EXTERNAL"
+    assert len(r.serial) == 1 and "BOARD ANTENNA EXTERNAL" in r.serial[0]
+    assert "/dev/ttyACM0" in r.serial[0]
+    for env in ("", "sideways\n"):
+        r = MarkerRes(env)
+        assert apply_antenna_marker(r) is None
+        assert r.serial == []
+
+
+def test_apply_antenna_marker_multi_dut_uses_the_suffixed_env_and_tty():
+    r = MarkerRes("external\n/dev/ttyACM2\n")
+    assert apply_antenna_marker(r, dut=2) == "BOARD ANTENNA EXTERNAL"
+    assert "HITL_DUT_ANTENNA_2" in r.cmd and "HITL_TTY_2" in r.cmd
+    assert "/dev/ttyACM2" in r.serial[0]
+    # Only the tty printed (no marker): nothing sent.
+    r = MarkerRes("/dev/ttyACM1\n")
+    assert apply_antenna_marker(r, dut=1) is None and r.serial == []

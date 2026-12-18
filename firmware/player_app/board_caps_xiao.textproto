@@ -1,0 +1,36 @@
+# Seeed Studio XIAO ESP32-C6 board capabilities, a ledmapper.v1.BoardCapabilities
+# message. The C6 image embeds it next to board_caps.textproto and installs it
+# instead when the board profile says XIAO (board_profile.h; detected from the
+# board's RF-switch pulls or set with the console "BOARD XIAO").
+# Pins follow Seeed's pinout (wiki.seeedstudio.com/xiao_esp32c6_getting_started,
+# schematic XIAO_ESP32_C6_v1.0): header D0..D10 = GPIO 0, 1, 2, 21, 22, 23, 16, 17,
+# 19, 20, 18. NOT listed (never an LED pin): GPIO3 (RF switch power) and GPIO14
+# (antenna select): the firmware drives them and reserves them; 12/13 (USB),
+# 9 (BOOT button), 15 (user LED), 24..30 (in-package flash).
+#
+# NOTE: every string must fit the firmware decode capacity (max_bytes 64; see
+# shared/protocol/rust/gen_main.rs); keep notes short and ASCII.
+board: "Seeed XIAO ESP32-C6"
+
+# Recommended: header pins with no boot / flash / USB / JTAG duty.
+gpio_pins { gpio: 0 safety: PIN_SAFETY_RECOMMENDED }
+gpio_pins { gpio: 1 safety: PIN_SAFETY_RECOMMENDED }
+gpio_pins { gpio: 2 safety: PIN_SAFETY_RECOMMENDED }
+gpio_pins { gpio: 18 safety: PIN_SAFETY_RECOMMENDED }
+gpio_pins { gpio: 19 safety: PIN_SAFETY_RECOMMENDED }
+gpio_pins { gpio: 20 safety: PIN_SAFETY_RECOMMENDED }
+gpio_pins { gpio: 21 safety: PIN_SAFETY_RECOMMENDED }
+gpio_pins { gpio: 22 safety: PIN_SAFETY_RECOMMENDED }
+gpio_pins { gpio: 23 safety: PIN_SAFETY_RECOMMENDED }
+
+# UART0 (D6 TX / D7 RX): the boot ROM prints on TX at reset.
+gpio_pins { gpio: 16 safety: PIN_SAFETY_CAUTION note: "UART0 TX (D6): boot ROM log glitches LEDs at reset." }
+gpio_pins { gpio: 17 safety: PIN_SAFETY_CAUTION note: "UART0 RX (D7)." }
+
+# JTAG pads on the back of the board (MTMS/MTDI/MTCK/MTDO).
+gpio_pins { gpio: 4 safety: PIN_SAFETY_CAUTION note: "MTMS JTAG pad on the back of the board." }
+gpio_pins { gpio: 5 safety: PIN_SAFETY_CAUTION note: "MTDI JTAG pad on the back of the board." }
+gpio_pins { gpio: 6 safety: PIN_SAFETY_CAUTION note: "MTCK JTAG pad on the back of the board." }
+gpio_pins { gpio: 7 safety: PIN_SAFETY_CAUTION note: "MTDO JTAG pad on the back of the board." }
+
+led_modes { id: "ws281x" label: "WS281x (WS2811/2812/2812B/SK6812)" }

@@ -1000,7 +1000,10 @@ message DriverState {
   bool running = 1;
   uint32 poll_interval_ms = 2;
   repeated DriverExport exports = 3;  // current values
-  string last_poll = 4;               // "ok" | "budget" | "timeout" | "bus_error"
+  // "ok" | "budget" | "timeout" | "bus_error" | "gpio_reserved" (the driver
+  // touched a pin the board wires to something itself, e.g. the XIAO ESP32-C6's
+  // RF switch GPIO3 / GPIO14: refused, nothing published).
+  string last_poll = 4;
   uint32 polls = 5;
   uint32 bus_errors = 6;
   uint32 poll_cycles_mean = 7;        // CPU cycles per poll() incl. bus waits
@@ -2488,6 +2491,21 @@ message SetHardwareConfig {
   // boundaries. The sum across channels must not exceed
   // BoardCapabilities.max_leds. Unset -> leave unchanged.
   optional int32 led_count = 6;
+  // Which antenna the board's RF switch routes the radio to, on a board that
+  // has one (the Seeed XIAO ESP32-C6: on-board ceramic or the U.FL connector).
+  // Board-wide (the channel is ignored), persisted, applied at once. Refused on
+  // a board without an antenna switch. Unset -> leave unchanged.
+  optional RfAntenna rf_antenna = 7;
+}
+
+// The antenna an RF switch routes the radio to (docs/design/xiao-esp32c6.md).
+enum RfAntenna {
+  // The board has no antenna switch (or older firmware).
+  RF_ANTENNA_UNSPECIFIED = 0;
+  // The on-board antenna (the XIAO's ceramic chip antenna).
+  RF_ANTENNA_ONBOARD = 1;
+  // The external antenna connector (the XIAO's U.FL).
+  RF_ANTENNA_EXTERNAL = 2;
 }
 
 // Reply to set_hardware_config / get_hardware_config: the per-channel hardware
@@ -2505,6 +2523,9 @@ message HardwareConfigState {
   // persisted configured counts (512 when none is set), sized once at boot.
   // 0 = not reported (older firmware: the whole board.max_leds).
   uint32 led_capacity = 4;
+  // The antenna the board's RF switch uses; UNSPECIFIED when the board has no
+  // antenna switch (the app then hides the antenna setting).
+  RfAntenna rf_antenna = 5;
 }
 
 // How safe a GPIO is to repurpose for LED data on a given board. Drives how the

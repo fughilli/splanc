@@ -17,7 +17,7 @@ textproto through the identical json_format options.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from google.protobuf import json_format, text_format
 from ledmapper_pb2 import BoardCapabilities
@@ -48,6 +48,22 @@ def _canon(caps: Dict[str, Any]) -> Dict[str, Any]:
         }
     modes = [(m.get("id", ""), m.get("label", "")) for m in caps.get("ledModes", [])]
     return {"board": caps.get("board", ""), "pins": pins, "modes": modes}
+
+
+def pick_expected(
+    expected: Union[Dict[str, Any], List[Dict[str, Any]]], reported: Optional[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """The expected descriptor for the board the device says it is. One C6 image
+    carries several (board_caps.textproto, and board_caps_xiao.textproto that a
+    Seeed XIAO ESP32-C6 installs instead; firmware/player_app/board_profile.h), so
+    the device's reported board name picks the one to diff against; an unknown
+    name diffs against the first (the generic descriptor) and fails on the name."""
+    cands = expected if isinstance(expected, list) else [expected]
+    name = (reported or {}).get("board", "")
+    for c in cands:
+        if c.get("board", "") == name:
+            return c
+    return cands[0]
 
 
 def diff_board_caps(expected: Dict[str, Any], reported: Optional[Dict[str, Any]]) -> List[str]:

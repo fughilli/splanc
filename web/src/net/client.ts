@@ -1266,8 +1266,11 @@ export class LedMapperClient {
     colorOrder?: ColorOrder;
     ledCount?: number;
     commit?: boolean;
+    /** Board-wide (a XIAO ESP32-C6's antenna switch; net/antenna.ts). */
+    rfAntenna?: "RF_ANTENNA_ONBOARD" | "RF_ANTENNA_EXTERNAL";
   }): Promise<HardwareConfigStateMessage> {
     const msg: Record<string, unknown> = { type: "set_hardware_config" };
+    if (cfg.rfAntenna !== undefined) msg.rfAntenna = cfg.rfAntenna;
     if (cfg.channel !== undefined) msg.channel = cfg.channel;
     if (cfg.gpio !== undefined) msg.gpio = cfg.gpio;
     if (cfg.ledType !== undefined) msg.ledType = cfg.ledType;

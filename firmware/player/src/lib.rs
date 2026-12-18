@@ -404,6 +404,9 @@ pub const HW_CHANNELS: usize = 2;
 /// MDIO, PHY reset and a clock-out pin are 11).
 pub const MAX_RESERVED_GPIOS: usize = 12;
 
+/// Most GPIOs [`Player::set_board_reserved_gpios`] keeps.
+pub const MAX_BOARD_RESERVED_GPIOS: usize = 4;
+
 /// The six wire color orders, each a permutation of "RGB". The `[u8; 3]` is the
 /// SOURCE-INDEX permutation the driver applies: wire byte `i` carries logical
 /// channel `perm[i]` of the R,G,B input (R=0, G=1, B=2). So "GRB" -> [1, 0, 2]
@@ -571,6 +574,13 @@ pub struct Player {
     /// GPIOs another output owns (the enabled Ethernet's RMII / MDIO pins),
     /// refused as LED data pins; -1 = unused slot. Set by the firmware.
     reserved_gpios: [i32; MAX_RESERVED_GPIOS],
+    /// GPIOs the board itself wires to something (the Seeed XIAO ESP32-C6's RF
+    /// switch power + antenna select): never an LED pin, whatever the descriptor.
+    board_reserved_gpios: [i32; MAX_BOARD_RESERVED_GPIOS],
+    /// The board's RF antenna switch: 0 = the board has none, 1 = on-board
+    /// antenna, 2 = external (the `RfAntenna` values). The firmware seeds it at
+    /// boot and applies + persists a change set_hardware_config makes.
+    rf_antenna: u8,
     /// LEDs (summed) this boot's per-LED buffers hold (0 = unbounded / not
     /// reported): a count change past it is accepted, persisted, and asks the
     /// firmware to reboot into the bigger size ([`Player::take_reboot_request`]).
@@ -624,6 +634,8 @@ impl Player {
             out_max_per_channel: 0,
             net_channels: 0,
             reserved_gpios: [-1; MAX_RESERVED_GPIOS],
+            board_reserved_gpios: [-1; MAX_BOARD_RESERVED_GPIOS],
+            rf_antenna: 0,
             led_capacity: 0,
             reboot_request: false,
         }
@@ -1232,6 +1244,9 @@ impl Player {
             if !ok {
                 return error("bad_message", "gpio out of range");
             }
+            if self.board_reserved_gpios.contains(&gpio) {
+                return error("bad_message", "gpio reserved by the board (antenna switch)");
+            }
             if self.reserved_gpios.contains(&gpio) {
                 return error("bad_message", "gpio in use by Ethernet");
             }
@@ -1247,6 +1262,15 @@ impl Player {
                 None => return error("bad_message", "unknown color_order"),
             },
             None => None,
+        };
+        let antenna = match m.rf_antenna() {
+            None => None,
+            Some(_) if self.rf_antenna == 0 => {
+                return error("bad_message", "this board has no antenna switch");
+            }
+            Some(a) if a == pb::RfAntenna::Onboard.0 => Some(1u8),
+            Some(a) if a == pb::RfAntenna::External.0 => Some(2u8),
+            Some(_) => return error("bad_message", "unknown rf_antenna"),
         };
         if let Some(n) = m.led_count() {
             if n < 0 {
@@ -1265,6 +1289,9 @@ impl Player {
         }
         if let Some(n) = m.led_count() {
             self.apply_led_count(ch, n as u32);
+        }
+        if let Some(a) = antenna {
+            self.rf_antenna = a;
         }
         self.hw_config_commit = m.commit().unwrap_or(true);
         // Outgrowing this boot's LED buffers persists (even a preview) so the
@@ -1497,6 +1524,11 @@ impl Player {
             let _ = state.r#channels.push(hc);
         }
         state.r#led_capacity = self.led_capacity;
+        state.r#rf_antenna = match self.rf_antenna {
+            1 => pb::RfAntenna::Onboard,
+            2 => pb::RfAntenna::External,
+            _ => pb::RfAntenna::Unspecified,
+        };
         // `board` is NOT set here: encode_reply splices it in from the encoded
         // descriptor, so the struct never holds the catalog.
         reply(SMsg::HardwareConfigState(state))
@@ -1826,6 +1858,33 @@ impl Player {
         for (d, s) in self.reserved_gpios.iter_mut().zip(pins.iter().filter(|p| **p >= 0)) {
             *d = *s;
         }
+    }
+
+    /// Set the GPIOs the board itself wires to something (the Seeed XIAO
+    /// ESP32-C6's RF switch power GPIO3 + antenna select GPIO14), which
+    /// set_hardware_config refuses as LED data pins whatever the descriptor
+    /// lists. Replaces the previous set; at most [`MAX_BOARD_RESERVED_GPIOS`].
+    pub fn set_board_reserved_gpios(&mut self, pins: &[i32]) {
+        self.board_reserved_gpios = [-1; MAX_BOARD_RESERVED_GPIOS];
+        for (d, s) in self.board_reserved_gpios.iter_mut().zip(pins.iter().filter(|p| **p >= 0)) {
+            *d = *s;
+        }
+    }
+
+    /// Whether the board reserves `gpio` (see [`Player::set_board_reserved_gpios`]).
+    pub fn board_reserves_gpio(&self, gpio: i32) -> bool {
+        gpio >= 0 && self.board_reserved_gpios.contains(&gpio)
+    }
+
+    /// Seed the board's RF antenna switch state (boot): 0 = no switch, 1 =
+    /// on-board, 2 = external. Not a config change (no gen bump).
+    pub fn set_rf_antenna(&mut self, v: u8) {
+        self.rf_antenna = if v <= 2 { v } else { 0 };
+    }
+
+    /// The antenna the board's RF switch should use (0 = the board has none).
+    pub fn rf_antenna(&self) -> u8 {
+        self.rf_antenna
     }
 
     /// LED channels that carry LEDs: the GPIO channels, then the network ones.

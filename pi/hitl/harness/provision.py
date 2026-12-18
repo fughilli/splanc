@@ -279,6 +279,53 @@ def provision_backoff(attempt: int) -> float:
     return min(2.0 ** (attempt - 1), _PROVISION_BACKOFF_CAP_S)
 
 
+# A HITL catalog marker for a Seeed XIAO ESP32-C6 DUT's antenna (docs/design/xiao-esp32c6.md):
+# the unit's env HITL_DUT_ANTENNA=onboard|external (the mesh bench's conducted DUTs boot on
+# their U.FL). Applied over the DUT console before provisioning; the firmware persists it
+# and ignores it on a board without an antenna switch.
+ANTENNA_ENV = "HITL_DUT_ANTENNA"
+
+
+def antenna_console_line(value: str | None) -> str | None:
+    """The DUT console line for a HITL_DUT_ANTENNA value, or None (unset / unknown)."""
+    v = (value or "").strip().lower()
+    if v in ("onboard", "external"):
+        return f"BOARD ANTENNA {v.upper()}"
+    return None
+
+
+def apply_antenna_marker(res, dut: int = 0) -> str | None:
+    """Apply the unit's HITL_DUT_ANTENNA marker (if any) to DUT `dut` (the catalog's
+    `_N` suffix convention: HITL_DUT_ANTENNA_1 + HITL_TTY_1 for DUT 1); returns the
+    console line sent, or None."""
+    sfx = f"_{dut}" if dut else ""
+    try:
+        p = res.ssh(
+            f"printenv {ANTENNA_ENV}{sfx} || true; printenv HITL_TTY{sfx} || true",
+            capture=True,
+            timeout=30,
+        )
+    except Exception as e:  # noqa: BLE001 - no marker readable: leave the board as it is
+        print(f"[board] could not read {ANTENNA_ENV}{sfx}: {e}", flush=True)
+        return None
+    lines = [x.strip() for x in (p.stdout or "").splitlines() if x.strip()]
+    raw = lines[0] if lines else ""
+    tty = next((x for x in lines[1:] if x.startswith("/dev/")), "/dev/ttyACM0")
+    if raw.startswith("/dev/"):  # no marker, only the tty
+        raw = ""
+    line = antenna_console_line(raw)
+    if raw and not line:
+        print(f"[board] ignoring {ANTENNA_ENV}{sfx}={raw!r} (onboard|external)", flush=True)
+    if line:
+        print(f"[board] catalog marker {ANTENNA_ENV}{sfx}={raw} -> {line!r} on {tty}", flush=True)
+        res.ssh_serialized(
+            f"stty -F {tty} raw -echo 115200 2>/dev/null; printf '%s\\n' '{line}' > {tty}",
+            capture=True,
+            timeout=30,
+        )
+    return line
+
+
 def provision_dut(
     res,
     ssid: str,
@@ -308,6 +355,7 @@ def provision_dut(
     flash one board and then talk to a different, drifting one). Pass `address`
     to override; None auto-derives it, and a failed read falls back to name scan.
     """
+    apply_antenna_marker(res)
     print("[improv] shipping provisioner + provisioning DUT over BLE…", flush=True)
     res.scp_to([_PROVISIONER, _CODEC])
     if address is None:

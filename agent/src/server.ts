@@ -1193,7 +1193,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "better to open it again and use momentary) - or meter I/O: 0 V idle and 3.3 V while touched = " +
         "active-high momentary. Wiring: VCC to 3V3 (never 5 V: I/O would swing to 5 V), GND to GND, I/O to a free " +
         "GPIO - ask which; on an ESP32-C6 SuperMini pick 0-3, 10, 11, 22 or 23 (20 and 14 drive LEDs, 6/7/21 an " +
-        "IMU). Tell the user not to touch the lid for about a second after the lamp powers up. ONE sensor driver " +
+        "IMU); on a Seeed XIAO ESP32-C6 pick 2 (D2), 0, 1, 18, 19, 22 or 23 (GPIO 3 and 14 drive its antenna switch " +
+        "and are refused; 20 and 21 drive LEDs). Tell the user not to touch the lid for about a second after the lamp powers up. ONE sensor driver " +
         "runs at a time: this REPLACES any loaded driver (e.g. an IMU driver; check driver_state first and ask; " +
         "the native IMU is unaffected) and the result warns when it did. Effects can react to the same trigger " +
         "(uniform trigger touch_tap; fired(touch_tap)).",

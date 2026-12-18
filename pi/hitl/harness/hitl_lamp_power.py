@@ -43,9 +43,10 @@ import power_core as core
 
 # The simulated touch pin: the internal pull is all that drives it, so it must have
 # nothing wired to it on ANY rig DUT. Not GPIO 3, the product's touch pin (the
-# canonical driver): rig-4's DUTs are real lamps with hardware wired to GPIO 3.
-# There one lamp's pin is held (the internal pulls never move it: no tap
-# toggles) and the other cold-boots (USB drops) as soon as the pin is reconfigured.
+# canonical driver): rig-4's DUTs are Seeed XIAO ESP32-C6 boards, where GPIO 3 powers
+# the RF switch (10k pull-up on the board, so the internal pulls never move it; on
+# older firmware reconfiguring it dropped one board's link). The firmware now reserves
+# it on a XIAO (firmware/player_app/board_profile.h). GPIO 2 is free on every board.
 TOUCH_GPIO = 2
 TRANSITION_MS = 1500
 
