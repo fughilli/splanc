@@ -77,6 +77,8 @@ import { StatusPill, confirmDialog, icon, toast, type PillState } from "../kit";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
 import { recordEditorCompile } from "../../feedback/appCompileTelemetry";
+import type { CompileDiagnostic } from "../../feedback/compileFailure";
+import { compileFailureNote, maybeCompileFailureBubble } from "./compileFailureBubble";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
 import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { installAcidStyles } from "./acidMode.css";
@@ -449,6 +451,8 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   const turnHistory = new TurnHistory();
   const feedLog: { role: "user" | "assistant"; text: string }[] = [];
   let agentProvider: string | null = null;
+  /** This turn's first AI compile failure: the one-time bubble's subject. */
+  let turnCompileFailure: CompileDiagnostic | null = null;
   const feedbackCtx: FeedbackScreenContext = {
     surface: "web-acid",
     history: turnHistory,
@@ -645,6 +649,19 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       const trace = recorder.finish({ reply, outcome: turnOutcome ?? "complete", error: turnError, sourceAfter: currentSource });
       turnHistory.push(trace);
       if (replyEl && !play && provider === undefined) attachReport(replyEl, trace.turn);
+      // Automatic compile-error reports are opt-in (D-867): the first AI compile
+      // failure on this install offers them, once.
+      const cf = turnCompileFailure;
+      turnCompileFailure = null;
+      if (cf && !play) {
+        const bubble = maybeCompileFailureBubble({
+          diagnostic: cf,
+          ...(provider === undefined
+            ? { onSend: () => void openAgentFeedbackSheet(feedbackCtx, trace.turn, { initialReasons: ["stuck"], initialNote: compileFailureNote(cf) }) }
+            : {}),
+        });
+        if (bubble) feed.appendChild(bubble);
+      }
       scrollFeed();
       // Snapshot the transcript for off-device debugging. Best-effort.
       void chatLogStore.record({
@@ -668,7 +685,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     // Compile failures after AI edits (feedback/compileFailure.ts). Every compile
     // here is the AI's; play mode is a visitor's phone, which never chose this.
     if (!play) {
-      recordEditorCompile("web-acid", {
+      turnCompileFailure ??= recordEditorCompile("web-acid", {
         source,
         ok: r.ok,
         diagnostics: r.diagnostics,

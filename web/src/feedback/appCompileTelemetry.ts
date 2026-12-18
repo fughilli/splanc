@@ -8,6 +8,11 @@
  * effect with its origin: "agent" when the compile came from the AI's
  * set_script, "human" otherwise. Human compiles are never recorded; they only
  * end an AI episode (the user fixed it themselves).
+ *
+ * Reports are opt-in (owner decision D-867). Until the user turns them on,
+ * nothing is sent: the counts stay on the phone, and the first AI compile
+ * failure offers a one-time bubble (compileFailureBubble.ts) to send feedback
+ * for that error or to turn automatic reports on.
  */
 
 import { aiSummary, coarseUserAgent } from "../bugs/appBugReport";
@@ -52,8 +57,62 @@ export function setCompileTelemetryMode(mode: CompileTelemetryMode, kv: KeyValue
   } catch {
     /* private mode: this session only */
   }
-  // Off means off: drop whatever is waiting too.
-  if (mode === "off") for (const t of trackers.values()) t.clear();
+}
+
+// -- the first-failure bubble -------------------------------------------------------
+
+const BUBBLE_KEY = "splanc.compileBubble.v1";
+const FOCUS_KEY = "splanc.settingsFocus";
+export type BubbleState = "shown" | "dismissed" | "sent" | "optin";
+
+/** What happened to the one-time bubble on this install (null: never shown). */
+export function compileBubbleState(kv: KeyValue | undefined = storage()): BubbleState | null {
+  try {
+    const v = kv?.getItem(BUBBLE_KEY);
+    return v === "shown" || v === "dismissed" || v === "sent" || v === "optin" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function markCompileBubble(state: BubbleState, kv: KeyValue | undefined = storage()): void {
+  try {
+    kv?.setItem(BUBBLE_KEY, state);
+  } catch {
+    /* private mode */
+  }
+}
+
+/**
+ * Claim the bubble for an AI compile failure: true once per install, while
+ * automatic reports are off (already opted in: nothing to offer). Marks it
+ * shown, so it never comes back, whatever the user does with it.
+ */
+export function claimCompileBubble(kv: KeyValue | undefined = storage()): boolean {
+  if (!kv || compileTelemetryMode(kv) !== "off" || compileBubbleState(kv) !== null) return false;
+  markCompileBubble("shown", kv);
+  return true;
+}
+
+/** Take the user to Settings ▸ AI with the compile-error reports switch in view. */
+export function openCompileReportsSetting(kv: KeyValue | undefined = storage()): void {
+  try {
+    kv?.setItem(FOCUS_KEY, "compile-telemetry");
+  } catch {
+    /* ignore */
+  }
+  if (typeof location !== "undefined") location.hash = "#/settings/ai";
+}
+
+/** Settings: the setting to scroll to and highlight once (then forgotten). */
+export function takeSettingsFocus(kv: KeyValue | undefined = storage()): string | null {
+  try {
+    const v = kv?.getItem(FOCUS_KEY) ?? null;
+    if (v) kv?.removeItem(FOCUS_KEY);
+    return v;
+  } catch {
+    return null;
+  }
 }
 
 type Surface = "web-editor" | "web-acid";
@@ -101,7 +160,9 @@ function prefixed(kv: KeyValue, p: string): KeyValue {
   };
 }
 
-/** One compile on an AI chat screen. Never throws. */
+/** One compile on an AI chat screen. Never throws. Returns the failure's first
+ * diagnostic when it was an AI edit that didn't compile (the screen may offer
+ * the first-failure bubble), else null. */
 export function recordEditorCompile(
   surface: Surface,
   c: {
@@ -114,14 +175,13 @@ export function recordEditorCompile(
     /** The visible conversation (sent only in mode "full"). */
     conversation?: () => { role: "user" | "assistant" | "tool"; text: string }[];
   },
-): void {
+): CompileDiagnostic | null {
   try {
-    if (compileTelemetryMode() === "off") return;
     if (c.conversation) conversations.set(surface, c.conversation);
     const ai = aiSummary();
     const model = typeof ai["model"] === "string" ? (ai["model"] as string) : null;
     const vendor = typeof ai["vendor"] === "string" ? (ai["vendor"] as string) : null;
-    trackerFor(surface).attempt({
+    const failed = trackerFor(surface).attempt({
       source: c.source,
       ok: c.ok,
       diagnostics: c.diagnostics,
@@ -133,8 +193,10 @@ export function recordEditorCompile(
       model,
       ...(c.unavailable ? { unavailable: true } : {}),
     });
+    return failed ? (c.diagnostics[0] ?? { line: 1, col: 1, msg: "compile failed" }) : null;
   } catch {
     /* telemetry never breaks the editor */
+    return null;
   }
 }
 

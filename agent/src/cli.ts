@@ -73,11 +73,11 @@ function telemetryCmd(p: Parsed): number {
         from: t.from === "env" ? "SPLANC_COMPILE_TELEMETRY" : t.from === "config" ? telemetryConfigPath() : "default",
         means:
           t.mode === "off"
-            ? "nothing is recorded or sent"
+            ? "nothing is sent (failure counts stay on this machine); opt in with `splanc-agent telemetry minimal` or `full`"
             : t.mode === "minimal"
               ? "when an agent's effect edit doesn't compile: the error kind, a normalized signature, whether the next attempt fixed it, versions, and a three-line masked snippet (no comments or strings) go to the Splanc team's private feedback store"
               : "as minimal, plus the failing program",
-        change: "splanc-agent telemetry off | minimal | full (or SPLANC_COMPILE_TELEMETRY=…)",
+        change: "splanc-agent telemetry minimal | full to opt in, off to stop (or SPLANC_COMPILE_TELEMETRY=…)",
       },
       null,
       2,

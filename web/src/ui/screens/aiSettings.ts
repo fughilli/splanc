@@ -14,7 +14,7 @@
  * {@link set}.
  */
 
-import { compileTelemetryMode, setCompileTelemetryMode } from "../../feedback/appCompileTelemetry";
+import { compileTelemetryMode, setCompileTelemetryMode, takeSettingsFocus } from "../../feedback/appCompileTelemetry";
 import { Button, Card, PasswordReveal, icon, toast, type IconName } from "../kit";
 import type { Router } from "../app/router";
 import { installSettingsStyles } from "./settings.css";
@@ -976,14 +976,14 @@ export function compileReportsGroup(): HTMLElement {
     const mode = compileTelemetryMode();
     const rows: HTMLElement[] = [
       note(
-        "When the AI writes effect code that doesn't compile, Splanc sends the Splanc team a short private report: " +
+        "When the AI writes effect code that doesn't compile, Splanc can send the Splanc team a short private report: " +
           "the kind of error, whether the AI's next try fixed it, app and compiler versions, and the three lines " +
           "around the error with comments and text removed. It shows us which language features AIs trip over. " +
-          "Code you type yourself is never reported. Reports are stored privately and kept for 90 days.",
+          "Code you type yourself is never reported. Off unless you turn it on; reports are stored privately and kept for 90 days.",
       ),
       settingsRow(
         "Send compile-error reports",
-        mode === "off" ? "Off: nothing is recorded or sent." : "For the effect editor's AI chat and Acid Mode.",
+        mode === "off" ? "Off: nothing is sent." : "For the effect editor's AI chat and Acid Mode.",
         onOff(mode !== "off", (on) => {
           setCompileTelemetryMode(on ? "minimal" : "off");
           paint();
@@ -1006,6 +1006,13 @@ export function compileReportsGroup(): HTMLElement {
   };
   paint();
   g.appendChild(holder);
+  // Arrived from the first-failure bubble's "Turn on automatic reports".
+  if (takeSettingsFocus() === "compile-telemetry") {
+    g.classList.add("settings-group--focus");
+    g.style.outline = "2px solid var(--accent)";
+    g.style.outlineOffset = "2px";
+    setTimeout(() => g.scrollIntoView?.({ block: "center", behavior: "smooth" }), 300);
+  }
   return g;
 }
 

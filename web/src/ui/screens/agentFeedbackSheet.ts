@@ -101,7 +101,7 @@ function sectionPreview(r: FeedbackReport, id: FeedbackSectionId): string {
 export function openAgentFeedbackSheet(
   ctx: FeedbackScreenContext,
   turn: number,
-  opts: { initialReasons?: FeedbackReason[] } = {},
+  opts: { initialReasons?: FeedbackReason[]; initialNote?: string } = {},
 ): Promise<"sent" | "queued" | null> {
   installAgentFeedbackStyles();
   return new Promise((resolve) => {
@@ -142,6 +142,7 @@ export function openAgentFeedbackSheet(
     note.className = "afb-note";
     note.placeholder = "Anything else we should know? (optional)";
     note.maxLength = 2000;
+    if (opts.initialNote) note.value = opts.initialNote.slice(0, 2000);
     let noteTimer: ReturnType<typeof setTimeout> | null = null;
     note.addEventListener("input", () => {
       if (noteTimer) clearTimeout(noteTimer);

@@ -147,6 +147,8 @@ import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugR
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
 import { recordEditorCompile } from "../../feedback/appCompileTelemetry";
+import type { CompileDiagnostic } from "../../feedback/compileFailure";
+import { compileFailureNote, maybeCompileFailureBubble } from "./compileFailureBubble";
 import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { mountEffectsTour } from "../guide/effectsTour";
 import { captureDemoPreview, makeDemoProvider } from "../../effects/ai/providers/demo";
@@ -276,6 +278,8 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // AI's set_script compiles, so only its edits are ever recorded.
   let agentCompile = false;
   let agentProvider: string | null = null;
+  /** This turn's first AI compile failure: the one-time bubble's subject. */
+  let turnCompileFailure: CompileDiagnostic | null = null;
   const feedbackCtx: FeedbackScreenContext = {
     surface: "web-editor",
     history: turnHistory,
@@ -1687,7 +1691,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const byAgent = agentCompile;
     const r = await worker.compile(src);
     if (seq !== compileSeq || disposed) return; // a newer compile supersedes us
-    recordEditorCompile("web-editor", {
+    const failed = recordEditorCompile("web-editor", {
       source: src,
       ok: r.ok,
       diagnostics: r.diagnostics,
@@ -1696,6 +1700,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       provider: agentProvider,
       conversation: () => transcript,
     });
+    if (byAgent && failed) turnCompileFailure ??= failed;
 
     const warnings = r.warnings ?? [];
     renderDiagnostics([...r.diagnostics, ...warnings]);
@@ -2262,6 +2267,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       const trace = recorder.finish({ reply: replyText, outcome: turnEnd, error: turnError, sourceAfter: codeEl.value });
       turnHistory.push(trace);
       if (replyRow && !screenOpts.demo) attachReport(replyRow, trace.turn);
+      // Automatic compile-error reports are opt-in (D-867): the first AI compile
+      // failure on this install offers them, once.
+      const cf = turnCompileFailure;
+      turnCompileFailure = null;
+      if (cf && !screenOpts.demo) {
+        const bubble = maybeCompileFailureBubble({
+          diagnostic: cf,
+          onSend: () => void openAgentFeedbackSheet(feedbackCtx, trace.turn, { initialReasons: ["stuck"], initialNote: compileFailureNote(cf) }),
+        });
+        if (bubble) chatLog.appendChild(bubble);
+      }
       chatBusy = false;
       chatSend.disabled = false;
       chatLog.scrollTop = chatLog.scrollHeight;

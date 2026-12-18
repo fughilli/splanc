@@ -31,9 +31,10 @@ import {
   type CompileTelemetryMode,
   type TrackerOptions,
 } from "../src/feedback/compileFailure";
-import { compileTelemetryMode, recordEditorCompile, setCompileTelemetryMode } from "../src/feedback/appCompileTelemetry";
+import { compileBubbleState, compileTelemetryMode, recordEditorCompile, setCompileTelemetryMode } from "../src/feedback/appCompileTelemetry";
 import type { KeyValue } from "../src/feedback/feedbackQueue";
 import { compileReportsGroup } from "../src/ui/screens/aiSettings";
+import { compileFailureNote, maybeCompileFailureBubble } from "../src/ui/screens/compileFailureBubble";
 
 const sig = (msg: string, src: string, line = 1, col = 1) => classifyCompileError({ line, col, msg }, src).signature;
 
@@ -305,22 +306,46 @@ describe("dedupe and batching", () => {
 });
 
 describe("opt-out and modes", () => {
-  test("off: nothing is recorded, and switching off drops what was waiting", () => {
+  test("default off: nothing is sent, but the counts stay on the device (no message, snippet or program)", () => {
+    assert.equal(COMPILE_TELEMETRY_DEFAULT, "off");
+    const h = harness("off");
+    const secret = `// my secret plan\n${TERNARY}`;
+    assert.equal(h.tracker.attempt(fail(secret, "unexpected Sym('?') in expression", 3, 27))?.signature, "unsupported:ternary");
+    h.tracker.attempt(ternary());
+    h.tracker.attempt(ok());
+    h.advance(COMPILE_BATCH.minIntervalMs * 3);
+    assert.equal(h.tracker.tick(true), false);
+    assert.equal(h.batches.length, 0);
+    assert.deepEqual(h.tracker.localCounts(), { "unsupported:ternary": 2 });
+    const stored = [...h.kv.m.values()].join("");
+    assert.ok(!stored.includes("secret") && !stored.includes("? 1.0"), "no source or snippet kept while off");
+    assert.ok(!stored.includes("unexpected Sym"), "no message kept while off");
+  });
+
+  test("a later opt-in sends the counts and retry outcomes, but no example from before it", () => {
     const h = harness("off");
     h.tracker.attempt(ternary());
     h.tracker.attempt(ok());
+    h.state.mode = "minimal";
+    h.tracker.attempt(elseIf());
+    h.tracker.attempt(ok());
+    h.advance(COMPILE_BATCH.minIntervalMs * 2);
+    h.tracker.tick(true);
+    const groups = h.batches.flatMap((b) => b.groups);
+    const by = Object.fromEntries(groups.map((g) => [g.signature, g]));
+    assert.equal(by["unsupported:ternary"]!.count, 1);
+    assert.deepEqual(by["unsupported:ternary"]!.next, { fixed: 1 });
+    assert.deepEqual(by["unsupported:ternary"]!.examples, [], "recorded before the opt-in: no example");
+    assert.equal(by["unsupported:else_if"]!.examples.length, 1);
+  });
+
+  test("switching back off stops sending at once", () => {
+    const h = harness("minimal");
+    h.tracker.attempt(ternary());
+    h.state.mode = "off";
+    h.tracker.attempt(ok());
     h.tracker.tick(true);
     assert.equal(h.batches.length, 0);
-    assert.equal(h.kv.m.size, 0);
-
-    const h2 = harness("minimal");
-    h2.tracker.attempt(ternary());
-    assert.equal(h2.tracker.pending().open.length, 1);
-    h2.state.mode = "off";
-    h2.tracker.attempt(ok());
-    h2.tracker.tick(true);
-    assert.equal(h2.batches.length, 0);
-    assert.deepEqual(h2.tracker.pending(), { open: [], done: [] });
   });
 
   test("minimal never carries the program or the conversation; full does", () => {
@@ -361,12 +386,17 @@ describe("opt-out and modes", () => {
     assert.equal(compileTelemetryMode(kv), "off");
   });
 
-  test("the app records nothing once the user switched it off", () => {
+  test("off in the app: the failure is reported to the screen (for the bubble) and only counted", () => {
     const kv = globalThis.localStorage;
     kv.clear();
     setCompileTelemetryMode("off");
-    recordEditorCompile("web-acid", { source: TERNARY, ok: false, diagnostics: [{ line: 2, col: 27, msg: "unexpected Sym('?') in expression" }], origin: "agent" });
-    assert.equal(kv.getItem("splanc.compileFailures.v1.web-acid"), null);
+    const d = recordEditorCompile("web-acid", { source: TERNARY, ok: false, diagnostics: [{ line: 2, col: 27, msg: "unexpected Sym('?') in expression" }], origin: "agent" });
+    assert.deepEqual(d, { line: 2, col: 27, msg: "unexpected Sym('?') in expression" });
+    const st = kv.getItem("splanc.compileFailures.v1.web-acid")!;
+    assert.ok(st.includes("unsupported:ternary"));
+    assert.ok(!st.includes("? 1.0"));
+    // A human's failing compile is never one the bubble offers.
+    assert.equal(recordEditorCompile("web-acid", { source: TERNARY, ok: false, diagnostics: [{ line: 2, col: 27, msg: "x" }], origin: "human" }), null);
     kv.clear();
   });
 });
@@ -448,31 +478,96 @@ describe("triage ranking", () => {
   });
 });
 
+const segButtons = (g: FakeElement) => g.querySelectorAll(".settings-seg button");
+
 describe("Settings ▸ AI ▸ AI compile-error reports", () => {
-  const segButtons = (g: FakeElement) => g.querySelectorAll(".settings-seg button");
   const click = (b: FakeElement) => void fire(b, "click");
 
-  test("on by default with the code+conversation switch off; turning it off hides the second switch", () => {
+  test("off by default; turning it on shows the code+conversation switch (off); off hides it again", () => {
     globalThis.localStorage.clear();
     const g = asFake(compileReportsGroup());
     assert.match(textOf(g), /AI compile-error reports/);
     assert.match(textOf(g), /never reported/);
+    assert.match(textOf(g), /Off: nothing is sent/);
     let segs = segButtons(g);
-    assert.equal(segs.length, COMPILE_TELEMETRY_DEFAULT === "off" ? 2 : 4);
-    if (COMPILE_TELEMETRY_DEFAULT !== "off") {
-      // Send reports: On; include code: Off.
-      assert.ok(segs[1]!.classList.contains("on"));
-      assert.ok(segs[2]!.classList.contains("on"));
-      click(segs[3]!);
-      assert.equal(compileTelemetryMode(), "full");
-      segs = segButtons(g);
-      click(segs[0]!);
-    }
+    assert.equal(segs.length, 2);
+    assert.ok(segs[0]!.classList.contains("on"), "Off selected");
+    click(segs[1]!);
+    assert.equal(compileTelemetryMode(), "minimal");
+    segs = segButtons(g);
+    assert.equal(segs.length, 4);
+    assert.ok(segs[2]!.classList.contains("on"), "include code: Off");
+    click(segs[3]!);
+    assert.equal(compileTelemetryMode(), "full");
+    click(segButtons(g)[0]!);
     assert.equal(compileTelemetryMode(), "off");
     assert.equal(segButtons(g).length, 2, "the include switch goes away with reports off");
-    assert.match(textOf(g), /nothing is recorded or sent/);
-    click(segButtons(g)[1]!);
+    globalThis.localStorage.clear();
+  });
+
+  test("arriving from the bubble highlights the group once", () => {
+    globalThis.localStorage.clear();
+    globalThis.localStorage.setItem("splanc.settingsFocus", "compile-telemetry");
+    assert.ok(asFake(compileReportsGroup()).classList.contains("settings-group--focus"));
+    assert.ok(!asFake(compileReportsGroup()).classList.contains("settings-group--focus"));
+    globalThis.localStorage.clear();
+  });
+});
+
+describe("the first-failure bubble", () => {
+  const D = { line: 2, col: 27, msg: "unknown function 'fract2'" };
+  const buttons = (b: FakeElement) => b.querySelectorAll("button");
+  const byLabel = (b: FakeElement, re: RegExp) => buttons(b).find((x) => re.test(textOf(x)) || re.test(x.getAttribute("aria-label") ?? ""))!;
+
+  test("shows once per install, only while reports are off", () => {
+    globalThis.localStorage.clear();
+    assert.equal(compileBubbleState(), null);
+    const first = maybeCompileFailureBubble({ diagnostic: D, onSend: () => undefined });
+    assert.ok(first, "the first AI compile failure offers it");
+    assert.match(textOf(asFake(first)), /line 2: unknown function 'fract2'/);
+    assert.equal(compileBubbleState(), "shown");
+    assert.equal(maybeCompileFailureBubble({ diagnostic: D }), null, "never twice, even if ignored");
+    globalThis.localStorage.clear();
+    setCompileTelemetryMode("minimal");
+    assert.equal(maybeCompileFailureBubble({ diagnostic: D }), null, "already opted in: nothing to offer");
+    globalThis.localStorage.clear();
+  });
+
+  test("two separate actions plus a dismiss; each one removes it for good", () => {
+    globalThis.localStorage.clear();
+    const parent = asFake(document.createElement("div"));
+    let sent = 0;
+    const b = asFake(maybeCompileFailureBubble({ diagnostic: D, onSend: () => void sent++ })!);
+    parent.appendChild(b);
+    assert.equal(b.querySelectorAll(".cfb-actions button").length, 2);
+    fire(byLabel(b, /Send feedback for this error/), "click");
+    assert.equal(sent, 1);
+    assert.equal(compileBubbleState(), "sent");
+    assert.equal(parent.children.length, 0);
+
+    globalThis.localStorage.clear();
+    const d = asFake(maybeCompileFailureBubble({ diagnostic: D })!);
+    parent.appendChild(d);
+    assert.equal(d.querySelectorAll(".cfb-actions button").length, 1, "no sheet here: only the opt-in");
+    fire(byLabel(d, /Dismiss/), "click");
+    assert.equal(compileBubbleState(), "dismissed");
+    assert.equal(parent.children.length, 0);
+    globalThis.localStorage.clear();
+  });
+
+  test("opt-in from the bubble: to Settings ▸ AI with the switch in focus, and turning it on there sends", () => {
+    globalThis.localStorage.clear();
+    location.hash = "#/effects";
+    const b = asFake(maybeCompileFailureBubble({ diagnostic: D, onSend: () => undefined })!);
+    fire(byLabel(b, /Turn on automatic reports/), "click");
+    assert.equal(compileBubbleState(), "optin");
+    assert.equal(location.hash, "#/settings/ai");
+    const g = asFake(compileReportsGroup());
+    assert.ok(g.classList.contains("settings-group--focus"));
+    fire(segButtons(g)[1]!, "click");
     assert.equal(compileTelemetryMode(), "minimal");
+    // The pre-filled note for the report sheet names the error.
+    assert.equal(compileFailureNote(D), "The AI's edit didn't compile: line 2: unknown function 'fract2'");
     globalThis.localStorage.clear();
   });
 });

@@ -25,9 +25,13 @@
  * - {@link rankCompileFailures} is the triage view: signatures ranked by the
  *   agent-retry cost they caused.
  *
- * Privacy: mode "minimal" (the default) sends only signatures, metadata and the
- * masked snippet; "full" (the user opted in) adds the failing program and, in
- * the app, the conversation; "off" records nothing at all.
+ * Privacy (owner decision D-867: opt-in): "off" is the default. Off sends
+ * nothing; it only keeps per-signature counts and the retry outcomes on the
+ * device (no snippet, no program), so the app can offer the first-failure
+ * bubble and a later opt-in sends counts. "minimal" (the user opted in) sends
+ * signatures, metadata and the masked snippet; "full" adds the failing program
+ * and, in the app, the conversation. Snippets are only ever taken from
+ * failures recorded while the user had opted in.
  */
 
 import {
@@ -43,17 +47,18 @@ import {
 } from "./agentTrace";
 import type { KeyValue } from "./feedbackQueue";
 
-/** off: nothing is recorded. minimal: signatures, metadata, a masked snippet.
- * full: also the failing program and (app) the conversation. */
+/** off: nothing is sent (counts stay on the device). minimal: signatures,
+ * metadata, a masked snippet. full: also the failing program and (app) the
+ * conversation. */
 export type CompileTelemetryMode = "off" | "minimal" | "full";
 export const COMPILE_TELEMETRY_MODES: readonly CompileTelemetryMode[] = ["off", "minimal", "full"];
 
 /**
- * The shipped default, used until the user picks one. Whether automatic sending
- * of even the minimal form should be opt-in instead is an owner decision
- * (review desk); flipping it is this one constant.
+ * The shipped default, used until the user picks one: off. Automatic reports
+ * are opt-in (owner decision D-867), in the app (Settings ▸ AI) and on the
+ * agent (`splanc-agent telemetry minimal|full`).
  */
-export const COMPILE_TELEMETRY_DEFAULT: CompileTelemetryMode = "minimal";
+export const COMPILE_TELEMETRY_DEFAULT: CompileTelemetryMode = "off";
 
 export function parseTelemetryMode(v: unknown): CompileTelemetryMode | null {
   const s = String(v ?? "").trim().toLowerCase();
@@ -343,6 +348,8 @@ export interface RecordedFailure {
   construct: string | null;
   /** The first diagnostic, redacted and clipped. */
   message: string;
+  /** Recorded while the user had opted in. Only these can become examples. */
+  consented?: boolean;
   errors: number;
   snippet: CompileSnippet;
   /** Only kept in mode "full": the program that failed. */
@@ -415,11 +422,15 @@ export const COMPILE_BATCH = {
   attemptsKept: 50,
   /** Failures kept unresolved / waiting (the oldest are dropped). */
   keep: 400,
+  /** Signatures counted on the device (localCounts). */
+  signaturesKept: 300,
   /** The program kept per example (mode full). */
   sourceChars: 4000,
 } as const;
 
 interface TrackerState {
+  /** Failures per signature since install, kept on the device in every mode. */
+  counts: Record<string, number>;
   attempt: number;
   lastAgentAt: number;
   lastFlush: number;
@@ -456,7 +467,7 @@ export class CompileFailureTracker {
   }
 
   private fresh(): TrackerState {
-    return { attempt: 0, lastAgentAt: 0, lastFlush: 0, open: [], done: [], day: "", examplesToday: {} };
+    return { counts: {}, attempt: 0, lastAgentAt: 0, lastFlush: 0, open: [], done: [], day: "", examplesToday: {} };
   }
 
   private load(): TrackerState {
@@ -464,7 +475,13 @@ export class CompileFailureTracker {
       const raw = this.opts.kv?.getItem(STATE_KEY);
       if (!raw) return this.fresh();
       const v = JSON.parse(raw) as Partial<TrackerState>;
-      return { ...this.fresh(), ...v, open: Array.isArray(v.open) ? v.open : [], done: Array.isArray(v.done) ? v.done : [] };
+      return {
+        ...this.fresh(),
+        ...v,
+        counts: v.counts && typeof v.counts === "object" ? v.counts : {},
+        open: Array.isArray(v.open) ? v.open : [],
+        done: Array.isArray(v.done) ? v.done : [],
+      };
     } catch {
       return this.fresh();
     }
@@ -483,7 +500,12 @@ export class CompileFailureTracker {
     return { open: this.st.open, done: this.st.done };
   }
 
-  /** Forget everything (telemetry was switched off). */
+  /** Failures per signature recorded on this device (every mode, never sent as such). */
+  localCounts(): Readonly<Record<string, number>> {
+    return this.st.counts;
+  }
+
+  /** Forget everything. */
   clear(): void {
     this.st = this.fresh();
     try {
@@ -493,26 +515,30 @@ export class CompileFailureTracker {
     }
   }
 
-  /** Record one compile. Human edits are never recorded: they only end an episode. */
-  attempt(a: CompileAttempt): void {
+  /**
+   * Record one compile. Human edits are never recorded: they only end an
+   * episode. Returns the failure's class when it was an agent's failure.
+   */
+  attempt(a: CompileAttempt): CompileFailureClass | null {
     try {
       const mode = this.opts.mode();
-      if (mode === "off") {
-        if (this.st.open.length || this.st.done.length || this.st.attempt) this.clear();
-        return;
-      }
-      if (a.unavailable) return;
+      if (a.unavailable) return null;
       if (a.origin === "human") {
         this.endEpisode("human_edit", "human_edit");
         this.save();
-        return;
+        return null;
       }
       this.st.attempt += 1;
       this.st.lastAgentAt = this.now();
+      let cls: CompileFailureClass | null = null;
       if (a.ok) {
         this.endEpisode("fixed", "fixed");
       } else {
         const f = this.record(a, mode);
+        cls = { kind: f.kind, construct: f.construct, signature: f.signature };
+        if (this.st.counts[f.signature] !== undefined || Object.keys(this.st.counts).length < COMPILE_BATCH.signaturesKept) {
+          this.st.counts[f.signature] = (this.st.counts[f.signature] ?? 0) + 1;
+        }
         const last = this.st.open[this.st.open.length - 1];
         if (last && last.next === undefined) last.next = last.signature === f.signature ? "failed_same" : "failed_other";
         this.st.open.push(f);
@@ -523,22 +549,27 @@ export class CompileFailureTracker {
       }
       this.tick();
       this.save();
+      return cls;
     } catch {
       /* never breaks a compile */
+      return null;
     }
   }
 
-  private record(a: CompileAttempt, mode: Exclude<CompileTelemetryMode, "off">): RecordedFailure {
+  private record(a: CompileAttempt, mode: CompileTelemetryMode): RecordedFailure {
     const red = redactor(this.opts.known?.() ?? {});
     const d = a.diagnostics[0] ?? { line: 1, col: 1, msg: "compile failed" };
     const c = classifyCompileError(d, a.source);
+    const consented = mode !== "off";
     return {
       signature: c.signature,
       kind: c.kind,
       construct: c.construct,
-      message: red.text(d.msg).slice(0, 200),
+      // Not opted in: no message or snippet is kept, only the classification.
+      message: consented ? red.text(d.msg).slice(0, 200) : "",
+      consented,
       errors: a.diagnostics.length,
-      snippet: snippetWindow(a.source, d.line, d.col, red.text),
+      snippet: consented ? snippetWindow(a.source, d.line, d.col, red.text) : { start: d.line, lines: [], line: d.line, col: d.col },
       ...(mode === "full" ? { source: red.text(a.source).slice(0, COMPILE_BATCH.sourceChars) } : {}),
       path: a.path,
       tool: a.tool ?? null,
@@ -570,12 +601,13 @@ export class CompileFailureTracker {
   tick(force = false): boolean {
     try {
       const mode = this.opts.mode();
-      if (mode === "off") {
-        this.clear();
-        return false;
-      }
       const t = this.now();
       if (this.st.open.length && (force || t - this.st.lastAgentAt >= COMPILE_BATCH.idleMs)) this.endEpisode("none", "abandoned");
+      // Off: nothing is sent; the resolved failures wait (bounded) for an opt-in.
+      if (mode === "off") {
+        this.save();
+        return false;
+      }
       if (!this.st.done.length) return false;
       const due = force || t - this.st.lastFlush >= COMPILE_BATCH.minIntervalMs || this.st.done.length >= COMPILE_BATCH.maxFailures;
       if (!due) {
@@ -649,7 +681,7 @@ export class CompileFailureTracker {
       let capped = 0;
       for (const f of [...fs].reverse()) {
         const key = f.snippet.lines.join("\n");
-        if (seen.has(key)) continue;
+        if (f.consented === false || !f.snippet.lines.length || seen.has(key)) continue;
         seen.add(key);
         if (g.examples.length >= COMPILE_BATCH.examplesPerGroup) break;
         if ((this.st.examplesToday[sig] ?? 0) >= COMPILE_BATCH.examplesPerDay) {

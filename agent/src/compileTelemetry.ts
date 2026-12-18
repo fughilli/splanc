@@ -14,9 +14,11 @@
  * the state dir and are sent to the relay's private store, signed as this
  * host's bridge when it runs one (like file_bug submit=private).
  *
- * Off switch: SPLANC_COMPILE_TELEMETRY=off, or `splanc-agent telemetry off`
- * (saved in $SPLANC_CONFIG_DIR/telemetry.json). "full" adds the failing program.
- * The MCP side never sees the conversation, so it never sends one.
+ * Opt-in (owner decision D-867): off by default, sending nothing (failure
+ * counts stay in the state file). Agents opt in with `splanc-agent telemetry
+ * minimal|full` (saved in $SPLANC_CONFIG_DIR/telemetry.json) or
+ * SPLANC_COMPILE_TELEMETRY. "full" adds the failing program. The MCP side never
+ * sees the conversation, so it never sends one.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";

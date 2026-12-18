@@ -5,8 +5,8 @@
  * diagnostics; the next attempt's outcome is tracked; resolved failures become
  * one private report through the outbox to the relay's feedback store; the
  * triage view (`splanc-agent feedback compile`) ranks the signatures. Mode
- * "off" records and sends nothing, and a server without telemetry (tests,
- * embeddings) never reports.
+ * "off" (the default: opt-in) sends nothing and keeps only counts, and a server
+ * without telemetry (tests, embeddings) never reports.
  */
 
 import assert from "node:assert/strict";
@@ -159,7 +159,7 @@ describe("compile failures after agent edits (MCP hub)", () => {
     await c.close();
   });
 
-  test("off: nothing is recorded or sent", async () => {
+  test("off (the default): nothing is sent; only counts stay on this machine", async () => {
     const kv = memKv();
     const { t, posts } = telemetry("off", kv);
     const c = await client(t);
@@ -167,9 +167,10 @@ describe("compile failures after agent edits (MCP hub)", () => {
     await call(c, "compile_effect", { source: GOOD });
     t.tracker.tick(true);
     await t.send();
-    assert.deepEqual(t.tracker.pending(), { open: [], done: [] });
-    assert.equal(kv.m.size, 0);
     assert.deepEqual(posts, []);
+    assert.equal(t.queue.outbox().length, 0);
+    assert.deepEqual(t.tracker.localCounts(), { "unknown_fn:fract2": 1 });
+    assert.ok(![...kv.m.values()].join("").includes("led.uv"), "no snippet or program kept");
     await c.close();
   });
 
@@ -190,7 +191,7 @@ describe("compile failures after agent edits (MCP hub)", () => {
 
   test("the setting: env beats the saved choice, which beats the default; state persists in a file", () => {
     const env = { SPLANC_CONFIG_DIR: join(SCRATCH, "cfg2") } as NodeJS.ProcessEnv;
-    assert.equal(telemetryMode(env).from, "default");
+    assert.deepEqual(telemetryMode(env), { mode: "off", from: "default" }, "opt-in: off until the user says otherwise");
     saveTelemetryMode("off", env);
     assert.deepEqual(telemetryMode(env), { mode: "off", from: "config" });
     assert.deepEqual(telemetryMode({ ...env, SPLANC_COMPILE_TELEMETRY: "full" }), { mode: "full", from: "env" });
