@@ -26,9 +26,7 @@
  *     shared MidiRouter moves the uniform controls live as knobs turn.
  */
 
-import { deviceGroupsFor, linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
-import { groupTreeLines } from "../../geom/groupTree";
-import type { LedGroupsDoc } from "../../geom/ledGroups";
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { forgetCreditsSession, formatCredits, isOutOfCredits, isSignedOut, takeLowBalanceWarning } from "../../effects/ai/providers/credits";
 import { openCreditsFlow } from "./creditsFlow";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
@@ -139,6 +137,7 @@ import { mapStore } from "../../store/mapStore";
 import { DEVICE_MAP, initialPreviewMap, learnDeviceMap, pickMap, pickedMap } from "../../store/previewMap";
 import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
 import { openConnectionSheet } from "./deviceSheet";
+import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
 import { Button, IconButton, Sheet, confirmDialog, icon, toast, type IconName } from "../kit";
@@ -1498,6 +1497,10 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // in the library yet (previewed from memory, not saved).
   let selectedMapId = "";
   let deviceBundle: { label: string; map: OutputMap; topology?: Topology } | null = null;
+  // The map the preview shows, as the AI turn's target fixture (aiFixture.ts), and the
+  // connected fixture's own map (library id or DEVICE_MAP) once followDeviceMap learns it.
+  let aiView: AiFixtureView | null = null;
+  let deviceOwnMapId: string | null = null;
 
   /** Fill the map menu; returns the remembered choice (null: none) and the old
    * default (the app's selected map, else the newest). */
@@ -1551,6 +1554,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     } else {
       return;
     }
+    deviceOwnMapId = own;
     await populateMapPicker();
     const pick = pickedMap(dev);
     if (pick && pick !== own) return; // the user's pick stands
@@ -1569,18 +1573,30 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     markSelectedMap(id);
     if (id === DEVICE_MAP && deviceBundle) {
       loadMap(deviceBundle.map, deviceBundle.topology);
+      aiView = { map: deviceBundle.map, topology: deviceBundle.topology ?? null, source: { kind: "device", name: deviceBundle.label } };
       return;
     }
     if (id === "__fixture__") {
-      loadMap(generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 }));
+      const sample = generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
+      loadMap(sample);
+      aiView = { map: sample, source: { kind: "sample" } };
       return;
     }
     const rec = await mapStore.get(id);
     if (rec) {
       loadMap(rec.map, rec.topology);
       mapView?.setMesh(rec.mesh ?? null);
+      aiView = {
+        map: rec.map,
+        topology: rec.topology ?? null,
+        groups: rec.groups ?? null,
+        source: id === deviceOwnMapId ? { kind: "device", name: rec.name } : { kind: "library", name: rec.name, deviceConnected: deviceConnected() },
+      };
+    } else {
+      const sample = generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
+      loadMap(sample);
+      aiView = { map: sample, source: { kind: "sample" } };
     }
-    else loadMap(generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 }));
   }
 
   function loadMap(map: OutputMap, topology?: Topology): void {
@@ -2158,10 +2174,16 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
               }),
             }
           : {}),
-        onSetLiveUniforms: async (call) => {
-          setChatStatus("Setting live values…");
-          return applyLiveUniforms(call);
-        },
+        // Not on the free demo relay: it accepts only its five DEMO_TOOLS
+        // (web/_worker.js validPayload) and rejects a request offering more.
+        ...(!demoProvider
+          ? {
+              onSetLiveUniforms: async (call: LiveUniformCall) => {
+                setChatStatus("Setting live values…");
+                return applyLiveUniforms(call);
+              },
+            }
+          : {}),
         // Code walkthroughs (D-541): every tool-capable provider except the
         // in-browser models (generate.ts checks) and the free demo relay,
         // whose shared allowance caps the tools a request may carry.
@@ -2186,7 +2208,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
         deviceCosts,
         undefined,
         demoProvider,
-        await fixtureTurnOpts(),
+        await aiFixtureTurnOpts(aiView),
       );
       clearChatStatus();
       turnEnd = result.outcome;
@@ -2822,29 +2844,4 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       mapView = null;
     },
   };
-}
-
-/** The AI turn's target fixture (docs/design/led-groups.md §6): its LED groups become the
- * prompt's FIXTURE GROUPS block. The connected device's groups when it stores groups (a
- * header peek, then the host cache), else the selected map's saved groups; none = no
- * block. Never fails the turn. */
-async function fixtureTurnOpts(): Promise<{ fixture?: { groups: ReturnType<typeof groupTreeLines> } }> {
-  try {
-    let doc: LedGroupsDoc | null = null;
-    let leds = 0;
-    const c = appState.client;
-    if (c?.isConnected && (c.welcome?.features ?? []).includes("led_groups")) {
-      const info = await deviceGroupsFor(c);
-      doc = info.groups;
-      leds = info.ledCount;
-    } else if (appState.selectedMapId) {
-      const rec = await mapStore.get(appState.selectedMapId);
-      doc = rec?.groups ?? null;
-      leds = rec?.map.ledCount ?? 0;
-    }
-    const lines = groupTreeLines(doc, leds);
-    return lines.length ? { fixture: { groups: lines } } : {};
-  } catch {
-    return {};
-  }
 }
