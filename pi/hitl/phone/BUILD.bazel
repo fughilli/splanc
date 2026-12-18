@@ -17,6 +17,7 @@ py_library(
         "android_ble_provision.py",
         "driver_server.py",
         "ensure_phone_on_ap.py",
+        "ios_ui.py",
         "journey_runner.py",
         "launcher.py",
         "mock_device.py",
@@ -237,6 +238,31 @@ py_test(
 # Dry-run tests for the reservation-driven iOS runner: payload manifest + the remote
 # phone_e2e command construction, WITHOUT a reservation or hardware (hitl_client is
 # imported lazily inside _run, so the pure planning surface tests offline).
+# iPhone UI automation (WebDriverAgent client + the permission-prompt allowlist).
+py_test(
+    name = "ios_ui_test",
+    srcs = [
+        "ios_ui.py",
+        "ios_ui_test.py",
+    ],
+    imports = ["."],
+    main = "ios_ui_test.py",
+)
+
+# Drive a bench iPhone's UI from the container (reserves the unit; see ios_ui_remote.py).
+py_binary(
+    name = "ios_ui_remote",
+    srcs = ["ios_ui_remote.py"],
+    data = ["ios_ui.py"],
+    imports = ["."],
+    main = "ios_ui_remote.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = ["//pi/hitl/harness"],
+)
+
 py_test(
     name = "ios_reservation_test",
     srcs = [
