@@ -339,26 +339,40 @@ outbox, backoff and receipts as the other reports, with reason
 `fx_compile_failure` and section `compile`; `signal.tool` is `fx_compile` and
 `signal.error` the top signature.
 
-**Privacy.** Three modes:
+**Privacy.** Reports are **opt-in** (owner decision D-867). Three modes:
 
-- **minimal** (the shipped default, `COMPILE_TELEMETRY_DEFAULT`): signatures and
-  metadata, plus per example a snippet of at most three lines around the
-  error, with comments and string contents removed, long lines cut around the
-  column, and every line through the redactor above. Never the program, never
-  the conversation.
+- **off** (the shipped default, `COMPILE_TELEMETRY_DEFAULT`): nothing is sent.
+  The device keeps only per-signature counts and the retry outcomes, with no
+  message, snippet or program. That is enough for the first-failure bubble and
+  for a later opt-in to send counts.
+- **minimal** (the user opted in): signatures and metadata, plus per example a
+  snippet of at most three lines around the error, with comments and string
+  contents removed, long lines cut around the column, and every line through
+  the redactor above. Never the program, never the conversation. Examples only
+  come from failures recorded after the opt-in.
 - **full**: also the failing program (up to 4,000 characters) and, in the
   app, the conversation. This matches the AI report's default-off
-  conversation and code switches: the user turns it on.
-- **off**: nothing is recorded, and what was waiting is dropped.
+  conversation and code switches.
 
 In the app the switches are in **Settings ▸ AI ▸ AI compile-error reports**
 ("Send compile-error reports", and when on, "Include the effect code and
-conversation", off by default). On the hub: `splanc-agent telemetry
-off|minimal|full` (saved in `$SPLANC_CONFIG_DIR/telemetry.json`) or
-`SPLANC_COMPILE_TELEMETRY`. A server created without the option (tests,
-embeddings) never reports. The MCP side never sees the conversation, so it
-never sends one. Whether even the minimal form should need an explicit opt-in
-is an owner decision on the review desk; the default is that one constant.
+conversation", off by default). On the hub, agents opt in with
+`splanc-agent telemetry minimal|full` (saved in
+`$SPLANC_CONFIG_DIR/telemetry.json`) or `SPLANC_COMPILE_TELEMETRY`. A server
+created without the option (tests, embeddings) never reports. The MCP side
+never sees the conversation, so it never sends one.
+
+**The first-failure bubble** (`web/src/ui/screens/compileFailureBubble.ts`).
+While reports are off, the first AI compile failure on an install shows an info
+bubble in the chat (effect editor, Acid Mode; not play mode) when the turn
+ends. It quotes the error and has two buttons:
+
+- **Send feedback for this error** opens the AI report sheet for that turn, with
+  "Stuck / error" picked and the error as the note.
+- **Turn on automatic reports** opens Settings ▸ AI with the switch highlighted.
+
+A ✕ dismisses it. It shows once per install (`splanc.compileBubble.v1`) and
+never again, whatever the user does with it.
 
 **Triage.** `splanc-agent feedback compile [--file f…] [--limit 200]
 [--examples 2] [--json]` ranks signatures by **agent-retry cost**: the

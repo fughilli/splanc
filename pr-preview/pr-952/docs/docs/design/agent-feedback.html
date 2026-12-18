@@ -774,25 +774,39 @@ closed app or a one-shot CLI call loses nothing. Reports go through the same
 outbox, backoff and receipts as the other reports, with reason
 <code class="docutils literal notranslate"><span class="pre">fx_compile_failure</span></code> and section <code class="docutils literal notranslate"><span class="pre">compile</span></code>; <code class="docutils literal notranslate"><span class="pre">signal.tool</span></code> is <code class="docutils literal notranslate"><span class="pre">fx_compile</span></code> and
 <code class="docutils literal notranslate"><span class="pre">signal.error</span></code> the top signature.</p>
-<p><strong>Privacy.</strong> Three modes:</p>
+<p><strong>Privacy.</strong> Reports are <strong>opt-in</strong> (owner decision D-867). Three modes:</p>
 <ul class="simple">
-<li><p><strong>minimal</strong> (the shipped default, <code class="docutils literal notranslate"><span class="pre">COMPILE_TELEMETRY_DEFAULT</span></code>): signatures and
-metadata, plus per example a snippet of at most three lines around the
-error, with comments and string contents removed, long lines cut around the
-column, and every line through the redactor above. Never the program, never
-the conversation.</p></li>
+<li><p><strong>off</strong> (the shipped default, <code class="docutils literal notranslate"><span class="pre">COMPILE_TELEMETRY_DEFAULT</span></code>): nothing is sent.
+The device keeps only per-signature counts and the retry outcomes, with no
+message, snippet or program. That is enough for the first-failure bubble and
+for a later opt-in to send counts.</p></li>
+<li><p><strong>minimal</strong> (the user opted in): signatures and metadata, plus per example a
+snippet of at most three lines around the error, with comments and string
+contents removed, long lines cut around the column, and every line through
+the redactor above. Never the program, never the conversation. Examples only
+come from failures recorded after the opt-in.</p></li>
 <li><p><strong>full</strong>: also the failing program (up to 4,000 characters) and, in the
 app, the conversation. This matches the AI report’s default-off
-conversation and code switches: the user turns it on.</p></li>
-<li><p><strong>off</strong>: nothing is recorded, and what was waiting is dropped.</p></li>
+conversation and code switches.</p></li>
 </ul>
 <p>In the app the switches are in <strong>Settings ▸ AI ▸ AI compile-error reports</strong>
 (“Send compile-error reports”, and when on, “Include the effect code and
-conversation”, off by default). On the hub: <code class="docutils literal notranslate"><span class="pre">splanc-agent</span> <span class="pre">telemetry</span> <span class="pre">off|minimal|full</span></code> (saved in <code class="docutils literal notranslate"><span class="pre">$SPLANC_CONFIG_DIR/telemetry.json</span></code>) or
-<code class="docutils literal notranslate"><span class="pre">SPLANC_COMPILE_TELEMETRY</span></code>. A server created without the option (tests,
-embeddings) never reports. The MCP side never sees the conversation, so it
-never sends one. Whether even the minimal form should need an explicit opt-in
-is an owner decision on the review desk; the default is that one constant.</p>
+conversation”, off by default). On the hub, agents opt in with
+<code class="docutils literal notranslate"><span class="pre">splanc-agent</span> <span class="pre">telemetry</span> <span class="pre">minimal|full</span></code> (saved in
+<code class="docutils literal notranslate"><span class="pre">$SPLANC_CONFIG_DIR/telemetry.json</span></code>) or <code class="docutils literal notranslate"><span class="pre">SPLANC_COMPILE_TELEMETRY</span></code>. A server
+created without the option (tests, embeddings) never reports. The MCP side
+never sees the conversation, so it never sends one.</p>
+<p><strong>The first-failure bubble</strong> (<code class="docutils literal notranslate"><span class="pre">web/src/ui/screens/compileFailureBubble.ts</span></code>).
+While reports are off, the first AI compile failure on an install shows an info
+bubble in the chat (effect editor, Acid Mode; not play mode) when the turn
+ends. It quotes the error and has two buttons:</p>
+<ul class="simple">
+<li><p><strong>Send feedback for this error</strong> opens the AI report sheet for that turn, with
+“Stuck / error” picked and the error as the note.</p></li>
+<li><p><strong>Turn on automatic reports</strong> opens Settings ▸ AI with the switch highlighted.</p></li>
+</ul>
+<p>A ✕ dismisses it. It shows once per install (<code class="docutils literal notranslate"><span class="pre">splanc.compileBubble.v1</span></code>) and
+never again, whatever the user does with it.</p>
 <p><strong>Triage.</strong> <code class="docutils literal notranslate"><span class="pre">splanc-agent</span> <span class="pre">feedback</span> <span class="pre">compile</span> <span class="pre">[--file</span> <span class="pre">f…]</span> <span class="pre">[--limit</span> <span class="pre">200]</span> <span class="pre">[--examples</span> <span class="pre">2]</span> <span class="pre">[--json]</span></code> ranks signatures by <strong>agent-retry cost</strong>: the
 attempts it took to fix each failure, plus 5 for each failure the agent never
 fixed. It shows counts, the share fixed on the next attempt, the mean attempts
