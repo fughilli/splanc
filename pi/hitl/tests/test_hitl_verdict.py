@@ -730,3 +730,14 @@ def test_flake_report_splits_a_job_log_into_attempts():
     s = flake_report.tally([("pull_request", t, x) for t, x in out.items()])
     assert s[REJOIN]["rig_down"] == 1 and s[REJOIN]["fail"] == 1 and s[REJOIN]["attempts"] == 2
     assert s[REJOIN]["flaky_runs"] == 1 and not s[REJOIN]["candidate"]
+
+
+def test_an_unresolved_dut_name_is_rig_down():
+    # fpga_ws281x on hitl-rig-1 while its avahi was down (2026-12-15..17).
+    log = (
+        "reserved: id=e2a18fcc62fab0e9 on http://hitl-rig-1:8087 unit=pi-ledmapper-1 class=pr-ci\n"
+        "released\n"
+        "hitl_client.ReserveError: rig could not resolve DUT name splanc-max-2.local (the rig's "
+        "mDNS is down: check `systemctl status avahi-daemon` on the rig)\n"
+    )
+    assert vc.classify_attempt(log) == ("rig", "rig_mdns on hitl-rig-1")
