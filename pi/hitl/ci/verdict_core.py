@@ -73,6 +73,9 @@ _RIG_DOWN = [
     # The rig's BLE side never reached the DUT: its adapter/AP locks stayed busy past the
     # budget, or its Improv provisioner went silent (hitl_improv / the drivers).
     ("rig_ble", re.compile(r"\brig BLE stalled\b")),
+    # The rig could not resolve a network DUT's mDNS name (hitl_client.assert_reachable):
+    # the rig's avahi is down.
+    ("rig_mdns", re.compile(r"\brig could not resolve DUT name\b")),
 ]
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M
