@@ -585,6 +585,10 @@ archive_override(
         # encrypted alert overran it by 2 B -> CORRUPT HEAP at the next close_notify.
         # Sizes the idle buffer for one protected alert record. Upstream to embedded next.
         "//patches:embedded-mbedtls-dynamic-idle-alert.patch",
+        # esptool-flash-baud: an optional `baud` attr on esptool_flash, passed before the
+        # caller's args. The P4 flash targets set it (//firmware/p4:flash_baud.bzl):
+        # esptool's default 115200 made a P4 player flash take ~3 minutes. Upstream next.
+        "//patches:embedded-esptool-flash-baud.patch",
     ],
     strip_prefix = "embedded-0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d",
     urls = ["https://github.com/fughilli/embedded/archive/0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d.tar.gz"],

@@ -21,6 +21,7 @@ load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
@@ -1975,6 +1976,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_player_c6",
     app = ":esp32p4_player_c6",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",
