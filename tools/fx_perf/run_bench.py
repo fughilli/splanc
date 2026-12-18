@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "pi", "hitl", "harness"))
@@ -71,8 +70,10 @@ def main() -> int:
         # esptool's "chip stopped responding" / serial-noise flash flake is common on
         # the shared rigs (memory: hitl-flash doesn't retry) — retry the whole flash.
         for attempt in range(3):
-            remote = f"/tmp/fxpb-{uuid.uuid4().hex}.tar"
-            res.scp_to([args.bundle], remote)
+            # scp_to copies INTO the reservation's tmp dir (a file path as the
+            # target fails: scp: dest open ".../x.tar/").
+            res.scp_to([args.bundle])
+            remote = f"{res.tmp}/{os.path.basename(args.bundle)}"
             p = res.ssh(
                 f"hitl-flash {remote} --monitor --monitor-seconds {args.seconds:g}",
                 capture=True,

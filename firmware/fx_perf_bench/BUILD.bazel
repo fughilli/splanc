@@ -22,6 +22,9 @@ load("//tools:flash_bundle.bzl", "flash_bundle")
 
 package(default_visibility = ["//visibility:public"])
 
+# plasma.fx is also the trig-heavy load of //pi/hitl/harness:sensor_cost_bench.
+exports_files(["effects/plasma.fx"])
+
 rust_binary(
     name = "gen_effects",
     srcs = ["gen_effects.rs"],

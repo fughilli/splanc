@@ -10,6 +10,10 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <nvs.h>
+#if defined(LM_SENSOR_SIM)
+#include <freertos/semphr.h>
+#include <string.h>
+#endif
 
 #include "player_ffi.h"
 #include "serial_log.h"
@@ -104,6 +108,147 @@ uint32_t cycles() { return (uint32_t)esp_cpu_get_cycle_count(); }
 
 const LmI2cOps kOps = {nullptr, bus_write_read, bus_write, cycles};
 
+#if defined(LM_SENSOR_SIM)
+// -- Simulated IMU (bench builds only: --per_file_copt=...sensor_bus.cpp@-DLM_SENSOR_SIM)
+// No HITL DUT has an IMU, so a bench build measures the sensor core's HP-core cost
+// (docs/design/lp-core.md §4) against a register-file MPU-6050 at 0x68 on a fake
+// bus: WHO_AM_I, DEVICE_RESET, config read-back, a 100 Hz FIFO (12-byte frames,
+// 1 KB, overwrite-oldest) and the data registers, fed a deterministic slow tilt +
+// noise. Each transaction BLOCKS (semaphore + esp_timer, the CPU stays free) for a
+// 400 kHz bus's time — address + register + payload bytes at 9 bits/byte plus 30 us
+// of driver overhead — so the driver VM's mutex hold is the real one. The task's
+// poll CPU excludes those waits (`[sensor-sim]` status line).
+namespace sim {
+constexpr uint8_t kAddr = 0x68;
+constexpr uint32_t kOdrHz = 100;
+uint8_t regs[128];
+uint64_t fifo_t0_us = 0;  // FIFO reset time: frames produced since = elapsed * ODR
+uint64_t rd_byte = 0;     // absolute stream index of the next FIFO byte
+SemaphoreHandle_t sem = nullptr;
+esp_timer_handle_t timer = nullptr;
+volatile uint32_t block_cyc = 0;  // cycles spent blocked in fake bus time (all tasks)
+uint32_t xfers = 0;
+
+void power_on() {
+  memset(regs, 0, sizeof regs);
+  regs[0x6B] = 0x40;  // PWR_MGMT_1: SLEEP
+  regs[0x75] = 0x68;  // WHO_AM_I
+  fifo_t0_us = esp_timer_get_time();
+  rd_byte = 0;
+}
+
+int16_t sample(uint32_t i, int ch) {
+  uint32_t s = (i * 2654435761u + (uint32_t)ch * 0x9E3779B9u) | 1u;
+  s ^= s << 13;
+  s ^= s >> 17;
+  s ^= s << 5;
+  const int16_t n = (int16_t)((s >> 26) & 63) - 32;
+  const int16_t ph = (int16_t)(i % 400);
+  const int16_t tri = (ph < 200 ? ph : 400 - ph) - 100;
+  static const int16_t base[6] = {0, 0, 4096, 0, 0, 40};  // +-8 g: 4096 LSB/g
+  const int16_t k[6] = {12, 0, 0, 0, 2, 0};
+  return (int16_t)(base[ch] + tri * k[ch] + n);
+}
+
+uint64_t produced_bytes() {
+  if (!(regs[0x6A] & 0x40) || regs[0x23] != 0x78) return rd_byte;  // FIFO off
+  return (uint64_t)(esp_timer_get_time() - fifo_t0_us) * kOdrHz / 1000000u * 12u;
+}
+
+uint8_t fifo_byte() {
+  uint64_t prod = produced_bytes();
+  if (prod - rd_byte > 1020) rd_byte = prod - 1020;  // overwrite-oldest (frame-aligned)
+  if (rd_byte >= prod) return 0;
+  const uint32_t frame = (uint32_t)(rd_byte / 12), off = (uint32_t)(rd_byte % 12);
+  rd_byte++;
+  const int16_t v = sample(frame, off / 2);
+  return (off & 1) ? (uint8_t)(v & 0xFF) : (uint8_t)((uint16_t)v >> 8);
+}
+
+void timer_cb(void *) { xSemaphoreGive(sem); }
+
+void block(size_t bytes) {
+  if (!sem) {
+    sem = xSemaphoreCreateBinary();
+    esp_timer_create_args_t a = {};
+    a.callback = timer_cb;
+    a.name = "i2csim";
+    esp_timer_create(&a, &timer);
+  }
+  const uint32_t us = 30 + (uint32_t)(bytes + 2) * 9 * 1000000u / 400000u;
+  const uint32_t c0 = (uint32_t)esp_cpu_get_cycle_count();
+  esp_timer_start_once(timer, us);
+  xSemaphoreTake(sem, pdMS_TO_TICKS(10));
+  block_cyc += (uint32_t)esp_cpu_get_cycle_count() - c0;
+  xfers++;
+}
+
+int write_read(void *, uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
+  if (addr != kAddr || wn < 1) return 1;
+  block(wn + rn);
+  const uint8_t r = wr[0];
+  if (r == 0x74) {
+    for (size_t i = 0; i < rn; i++) rd[i] = fifo_byte();
+  } else if (r == 0x72) {
+    uint64_t c = produced_bytes() - rd_byte;
+    if (c > 1020) c = 1020;
+    rd[0] = (uint8_t)(c >> 8);
+    if (rn > 1) rd[1] = (uint8_t)c;
+  } else {
+    if (r == 0x3B) {  // data registers: the newest sample (+ a 25 C temperature)
+      const uint32_t i = (uint32_t)((esp_timer_get_time() - fifo_t0_us) * kOdrHz / 1000000u);
+      for (int ch = 0; ch < 6; ch++) {
+        const int16_t v = sample(i, ch);
+        const int o = ch < 3 ? 0x3B + 2 * ch : 0x43 + 2 * (ch - 3);
+        regs[o] = (uint8_t)((uint16_t)v >> 8);
+        regs[o + 1] = (uint8_t)v;
+      }
+      regs[0x41] = 0x0E;  // ~25 C on the 6050 scale
+      regs[0x42] = 0x00;
+    }
+    for (size_t i = 0; i < rn; i++) rd[i] = regs[(r + i) & 0x7F];
+  }
+  return 0;
+}
+
+int write(void *, uint8_t addr, const uint8_t *wr, size_t wn) {
+  if (addr != kAddr || wn < 1) return 1;
+  block(wn);
+  for (size_t i = 1; i < wn; i++) {
+    const uint8_t r = (uint8_t)(wr[0] + i - 1), v = wr[i];
+    if (r == 0x6B && (v & 0x80)) {
+      power_on();
+    } else if (r == 0x6A) {
+      if (v & 0x04) {  // FIFO_RESET
+        fifo_t0_us = esp_timer_get_time();
+        rd_byte = 0;
+      }
+      regs[r] = v & ~0x04;
+    } else if (r != 0x75) {
+      if (r == 0x23 && v == 0x78 && regs[r] != 0x78) {
+        fifo_t0_us = esp_timer_get_time();
+        rd_byte = 0;
+      }
+      regs[r & 0x7F] = v;
+    }
+  }
+  return 0;
+}
+
+// Poll CPU accounting (sensor task): cycles inside lm_sensor_poll minus the fake
+// bus waits, over the 5 s status window.
+uint32_t poll_n = 0, poll_cpu_min = UINT32_MAX;
+uint64_t poll_cpu_sum = 0, window_c0 = 0;
+}  // namespace sim
+#endif
+
+#if defined(LM_SENSOR_SIM)
+const LmI2cOps kSimOps = {nullptr, sim::write_read, sim::write, cycles};
+#define LM_SENSOR_OPS kSimOps
+#else
+#define LM_SENSOR_OPS kOps
+#endif
+
 // The IMU keeps power across an ESP32 reset; a reset mid-read can leave it
 // holding SDA low until it sees more clocks (indoor_localization hit this on
 // its MPU-6050 nodes). Standard bus clear: clock SCL until SDA releases, then
@@ -161,7 +306,16 @@ void persist_cal(const uint8_t *rec, size_t len) {
 void sensor_task(void *) {
   uint8_t rec[96];
   for (;;) {
+#if defined(LM_SENSOR_SIM)
+    const uint32_t b0 = sim::block_cyc, c0 = cycles();
+#endif
     uint32_t ms = lm_sensor_poll((uint64_t)esp_timer_get_time());
+#if defined(LM_SENSOR_SIM)
+    const uint32_t cpu = (cycles() - c0) - (sim::block_cyc - b0);
+    sim::poll_n++;
+    sim::poll_cpu_sum += cpu;
+    if (cpu < sim::poll_cpu_min) sim::poll_cpu_min = cpu;
+#endif
     if (ms == 0xFFFFFFFFu) {
       // The driver VM took the IMU (submit_driver feed_imu): the bus stays up
       // (shared), this task goes away.
@@ -210,6 +364,10 @@ bool make_bus(int sda, int scl) {
 }
 
 bool drv_bus_ensure() {
+#if defined(LM_SENSOR_SIM)
+  lm_sensor_set_ops(&LM_SENSOR_OPS);
+  return g_pins_ok;
+#endif
   if (g_bus) return true;
   if (!g_pins_ok || !make_bus(g_sda, g_scl)) return false;
   lm_sensor_set_ops(&kOps);
@@ -339,16 +497,26 @@ void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, i
   }
   g_pins_ok = true;
   uint32_t t0 = micros();
+#if defined(LM_SENSOR_SIM)
+  sim::power_on();
+  Log().printf("[sensor] SIMULATED IMU (bench build): fake MPU-6050 at 0x68, no bus\n");
+  if (false) {
+#else
   if (!make_bus(sda, scl)) {
+#endif
     lm_sensor_set_disabled(sda, scl, int_gpio);
     Log().printf("[sensor] i2c bus init FAILED on sda=%d scl=%d\n", sda, scl);
     return;
   }
-  uint8_t st = lm_sensor_begin(&kOps, sda, scl, int_gpio, (uint64_t)esp_timer_get_time(), cal,
-                               cal_len);
+  uint8_t st = lm_sensor_begin(&LM_SENSOR_OPS, sda, scl, int_gpio, (uint64_t)esp_timer_get_time(),
+                               cal, cal_len);
   // The hardware RTC on the same bus (rtc_ffi.rs): detect + one read, nothing written.
   // An absent RTC costs three address NACKs.
+#if defined(LM_SENSOR_SIM)
+  const uint8_t rtc = 0;  // the fake answers at 0x68, where an RTC probe would look too
+#else
   const uint8_t rtc = lm_rtc_begin((int64_t)esp_timer_get_time());
+#endif
   uint32_t probe_us = micros() - t0;
   log_rtc_line();
   if (st == 3) {
@@ -383,6 +551,30 @@ void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, i
 }
 
 void sensor_log_status() {
+#if defined(LM_SENSOR_SIM)
+  {
+    const int64_t t = esp_timer_get_time();
+    static int64_t t_last = 0;
+    static uint32_t blk_last = 0;
+    const uint32_t blk = sim::block_cyc;
+    if (t_last && sim::xfers) {
+      const double el_cyc = (double)(t - t_last) * 160.0;
+      const unsigned n = sim::poll_n ? (unsigned)sim::poll_n : 1;
+      Log().printf("[sensor-sim] task polls=%u cpu/poll mean=%u min=%u busy=%.3f%% | xfers=%u "
+                   "bus-wait/xfer=%u cyc\n",
+                   (unsigned)sim::poll_n, (unsigned)(sim::poll_cpu_sum / n),
+                   (unsigned)(sim::poll_n ? sim::poll_cpu_min : 0),
+                   100.0 * (double)sim::poll_cpu_sum / el_cyc, (unsigned)sim::xfers,
+                   (unsigned)((blk - blk_last) / sim::xfers));
+    }
+    t_last = t;
+    blk_last = blk;
+    sim::poll_n = 0;
+    sim::poll_cpu_sum = 0;
+    sim::poll_cpu_min = UINT32_MAX;
+    sim::xfers = 0;
+  }
+#endif
   if (!g_task) return;
   uint32_t u[6];
   float f[5];
