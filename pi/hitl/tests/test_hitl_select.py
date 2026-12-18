@@ -258,3 +258,89 @@ def test_push_runs_the_whole_pool_but_phone_lanes_still_follow_paths(rules):
     assert s.web == [WEB_OTA]
     quiet = _sel(["docs/x.md"], None, rules, force_all="push to main")
     assert quiet.lanes == {"android": False, "ios": False} and quiet.web == []
+
+
+# --- soak gating (owner decision 2026-12-17) ---------------------------------
+
+SOAK = "//pi/hitl/harness:rejoin_loop"
+SOAK_POOL = POOL + [SOAK, "//pi/hitl/harness:ota_gate"]
+IMAGE = ["firmware/player_app/main.cpp", "shared/protocol/proto/ledmapper.proto"]
+
+
+@pytest.fixture(scope="module")
+def soak():
+    s = sc.load_soak(_repo_file("pi/hitl/ci/overrides.toml").read_text())
+    assert s is not None
+    return s
+
+
+def _soak_sel(files, rules, soak, image=IMAGE, **kw):
+    return sc.select(
+        SOAK_POOL, files, SOAK_POOL, rules=rules, stages=[sc.soak_stage(soak, image)], **kw
+    )
+
+
+def test_the_override_map_names_the_five_soaks(soak):
+    assert sorted(soak.tests) == sorted(
+        "//pi/hitl/harness:" + n
+        for n in (
+            "rejoin_loop",
+            "schedule_fire_netstack",
+            "fx_bench_groups_netstack",
+            "ble_player_e2e_netstack",
+            "ota_gate",
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "path", ["web/src/main.ts", "docs/x.md", "agent/server.ts", "pi/server/x.py"]
+)
+def test_a_diff_outside_the_dut_image_drops_the_soaks(rules, soak, path):
+    s = _soak_sel([path], rules, soak)
+    assert SOAK not in s.pool and POOL[0] in s.pool
+    why = s.tests[SOAK]["why"][0]
+    assert why["stage"] == "soak" and "DUT image" in why["why"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "firmware/player_app/main.cpp",  # in the queried image
+        "firmware/deleted_file.c",  # gone at head: still firmware/
+        "shared/protocol/proto/ledmapper.proto",
+        "MODULE.bazel",
+        "patches/embedded-firmware-os.patch",
+    ],
+)
+def test_a_diff_touching_the_dut_image_keeps_the_soaks(rules, soak, path):
+    s = _soak_sel([path, "web/src/main.ts"], rules, soak)
+    assert SOAK in s.pool and "//pi/hitl/harness:ota_gate" in s.pool
+
+
+def test_a_soaks_own_code_keeps_only_that_soak(rules, soak):
+    s = _soak_sel(["pi/hitl/harness/hitl_ota.py"], rules, soak)
+    assert "//pi/hitl/harness:ota_gate" in s.pool and SOAK not in s.pool
+
+
+def test_no_image_list_keeps_the_soaks(rules, soak):
+    s = _soak_sel(["web/src/main.ts"], rules, soak, image=None)
+    assert SOAK in s.pool
+    assert s.stages[-1]["result"] == "unknown"
+
+
+def test_push_and_dispatch_keep_the_soaks(rules, soak):
+    s = _soak_sel(["web/src/main.ts"], rules, soak, force_all="push to main: the full suite")
+    assert s.mode == sc.ALL and SOAK in s.pool
+
+
+def test_the_workflow_or_selector_change_runs_everything_incl_soaks(rules, soak):
+    s = _soak_sel([".github/workflows/hitl.yaml"], rules, soak)
+    assert s.mode == sc.ALL
+
+
+def test_malformed_soak_table_is_rejected():
+    with pytest.raises(sc.RulesError):
+        sc.load_soak('[soak]\nwhy = "x"\nimage = ["a"]\ntests = {"rel:x" = []}\n')
+    with pytest.raises(sc.RulesError):
+        sc.load_soak('[soak]\nwhy = "x"\nimage = ["a"]\ntests = {"//a:b" = []}\nbogus = 1\n')
