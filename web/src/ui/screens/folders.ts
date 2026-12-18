@@ -119,7 +119,7 @@ export function appendGrouped<T>(
     const header = document.createElement("button");
     header.type = "button";
     header.className = "folder-header" + (muted ? " folder-header--muted" : "");
-    const chev = icon("chevron");
+    const chev = icon("chevron-down");
     chev.classList.add("folder-chevron");
     header.append(chev);
     if (!muted) header.append(icon("folder"));
@@ -143,6 +143,7 @@ export function appendGrouped<T>(
     // own `display`, which would override [hidden]'s `display:none`.
     const apply = (): void => {
       header.classList.toggle("folder-header--collapsed", isCollapsed);
+      header.setAttribute("aria-expanded", String(!isCollapsed));
       for (const n of nodes) n.classList.toggle("folder-hidden", isCollapsed);
     };
     apply();

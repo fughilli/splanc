@@ -1,8 +1,6 @@
 /**
  * Stored-effects styles (device settings list + the per-effect sheet), injected
- * once like colorCorrection.css.ts. Rows are full-width tap targets; the sheet's
- * primary and its destructive action are full-width and sit on their own rows
- * with the design system's spacing (never jammed together).
+ * once like colorCorrection.css.ts. Rows are full-width tap targets.
  */
 
 let installed = false;
@@ -35,7 +33,7 @@ const CSS = `
   text-align: left;
   cursor: pointer;
 }
-.stored-effects-open svg { flex-shrink: 0; width: 18px; height: 18px; color: var(--text-dim); }
+.stored-effects-open:hover { color: var(--accent); }
 .stored-effects-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
 .stored-effects-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stored-effects-detail { font-size: var(--f-caption); }
@@ -48,8 +46,5 @@ const CSS = `
   padding: 2px var(--sp-2);
 }
 .stored-effect-sheet { display: flex; flex-direction: column; gap: var(--sp-3); }
-.stored-effect-detail { margin: 0; }
 .stored-effect-controls-cap { margin-top: var(--sp-2); }
-/* The destructive action is secondary: its own row, well below the primary. */
-.stored-effect-delete { margin-top: var(--sp-4); color: var(--err); }
 `;

@@ -13,7 +13,7 @@
  */
 
 export const COLOR_TEST_ID = "builtin-color-test";
-export const COLOR_TEST_NAME = "Color test (gradient)";
+export const COLOR_TEST_NAME = "Color test";
 
 export const COLOR_TEST_SOURCE = `// Two-tone linear gradient across a configurable span of the strip, everything
 // outside the span off. Dial the span length (e.g. 10 vs 100 LEDs) and where it
