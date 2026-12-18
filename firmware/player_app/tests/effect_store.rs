@@ -377,6 +377,28 @@ fn store_list_load_delete() {
     assert!(matches!(reply, Some(SMsg::ResultReady(_))));
     assert!(boot.is_none());
     assert!(effect_list().contains(&("fx2".to_string(), 0, false)));
+
+    // -- the kiosk's effect mask follows list_stored_effects' order -----------------------
+    // A hole in the store (a deleted slot) doesn't shift the bits: bit i = list entry i.
+    let mut d = pb::DeleteStoredEffect::default();
+    d.r#effect_id = "fx3".parse().unwrap();
+    handle(CMsg::DeleteStoredEffect(d));
+    // The reply's own order (ids() sorts).
+    let order: Vec<String> = list().r#effects.iter().map(|e| e.r#effect_id.as_str().to_string()).collect();
+    assert_eq!(order.len(), MAX_STORED - 1);
+    let picks = [order[2].clone(), order[order.len() - 1].clone()];
+    let mut set = pb::KioskEffectSet::default();
+    for p in &picks {
+        set.r#effect_ids.push(p.parse().unwrap()).unwrap();
+    }
+    let mut cfg = pb::SetKioskConfig::default();
+    cfg.set_kiosk_effects(set);
+    let mask = match handle(CMsg::SetKioskConfig(cfg)) {
+        Some(SMsg::KioskStatus(st)) => st.r#kiosk_effect_mask,
+        other => panic!("set_kiosk_config replies kiosk_status, got {other:?}"),
+    };
+    let want = (1u32 << 2) | (1u32 << (order.len() - 1));
+    assert_eq!(mask, want, "mask {mask:#b} over {order:?}");
 }
 
 #[test]

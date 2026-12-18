@@ -172,6 +172,12 @@ pub(crate) unsafe fn start_xf_ramp(to: f64, mode: u32, ms: u32, curve: u32, star
         curve: if curve <= u32::from(CURVE_EASE_OUT) { curve as u8 } else { CURVE_LINEAR },
     });
 }
+/// Start a brightness glide to `to` over `ms` from where it is now, at device ms `start`
+/// (the kiosk's return to the show). A client's brightness change ends it.
+pub(crate) unsafe fn start_bright_ramp(to: f32, ms: u32, start: i64) {
+    let from = player().output_brightness();
+    RAMP_BRIGHT = Some(Ramp { from, to: to.clamp(0.0, 1.0), start, ms: ms.max(1), last: from, curve: CURVE_LINEAR });
+}
 static mut RAMP_BRIGHT: Option<Ramp> = None;
 static mut RAMP_XF: Option<Ramp> = None;
 

@@ -2106,6 +2106,7 @@ pub unsafe extern "C" fn lm_player_handle(
     let frame = core::slice::from_raw_parts(data, len);
     note_live_control(frame, recv_ms);
     loop_ffi::note_frame(frame);
+    kiosk_ffi::note_frame(frame, recv_ms);
     // A control change scheduled on the shared time base (apply_at_ms) waits in
     // SCHED for its frame boundary; the reply goes now.
     if let Some(n) = sched_intercept(frame, recv_ms, out, out_cap) {
@@ -2113,6 +2114,7 @@ pub unsafe extern "C" fn lm_player_handle(
         if core::mem::take(&mut *addr_of_mut!(HELD_LOAD_NOW)) {
             if let Some(s) = (*addr_of_mut!(STAGED)).take() {
                 let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
+                kiosk_ffi::set_loading_scratch(s.scratch);
                 let ok = matches!(
                     handle_submit_effect(core::slice::from_raw_parts(s.frame, s.len)).r#msg,
                     Some(pb::ServerMessage_::Msg::ResultReady(_))
@@ -2185,6 +2187,9 @@ pub unsafe extern "C" fn lm_player_handle(
             return kiosk_ffi::handle_set_config(frame, recv_ms as u32, out, out_cap)
         }
         Some(kiosk_ffi::ARM_KIOSK_UNLOCK) => return kiosk_ffi::handle_unlock(frame, recv_ms as u32, out, out_cap),
+        Some(kiosk_ffi::ARM_KIOSK_VISITOR_HELLO) => {
+            return kiosk_ffi::handle_visitor_hello(frame, recv_ms as u32, out, out_cap)
+        }
         // The wall clock (clock_ffi.rs): zero-copy clock_state replies into `out`.
         Some(clock_ffi::ARM_SET_WALL_CLOCK) => {
             return clock_ffi::handle_set_wall_clock(frame, recv_ms, out, out_cap)
@@ -2553,6 +2558,8 @@ struct StagedLoad {
     /// A direct upload held for its set_effect ("fx_hold"), not the mesh's: its outcome
     /// goes to DIRECT_DONE, and the mesh's stage / take / cancel never touch it.
     direct: bool,
+    /// A kiosk visitor's own effect (kiosk_ffi: unloaded on the return to the show).
+    scratch: bool,
 }
 
 static mut STAGED: Option<StagedLoad> = None;
@@ -2611,6 +2618,7 @@ unsafe fn held_done(s: StagedLoad, ok: bool) {
 unsafe fn apply_staged(s: StagedLoad) -> u32 {
     // The loopTask's persist step reads these after its own dispatches: keep them.
     let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
+    kiosk_ffi::set_loading_scratch(s.scratch);
     let r = handle_submit_effect(core::slice::from_raw_parts(s.frame, s.len));
     FX_LAST_DECK = deck_was;
     effect_store::LAST_WAS_STORE = store_was;
@@ -2652,7 +2660,7 @@ pub unsafe extern "C" fn lm_fx_stage(frame: *const u8, len: usize, apply_at_ms: 
     if !replaced.is_null() {
         *replaced = (*addr_of!(STAGED)).map_or(core::ptr::null(), |s| s.frame);
     }
-    STAGED = Some(StagedLoad { due, frame, len, direct: false });
+    STAGED = Some(StagedLoad { due, frame, len, direct: false, scratch: kiosk_ffi::visitor_load() });
     1
 }
 
@@ -2764,7 +2772,7 @@ unsafe fn hold_frame(
         Some(s) => *replaced = s.frame,
         None => {}
     }
-    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true });
+    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true, scratch: kiosk_ffi::visitor_load() });
     DIRECT_HELD_AT = now_ms;
     let id = if pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_EFFECT_ID) { m.effect_id() } else { "" };
     // The id borrows the held frame, which outlives the reply's encoding.
@@ -3742,6 +3750,12 @@ macro_rules! features {
         // Kiosk mode (get_kiosk_status / set_kiosk_config / kiosk_unlock, the
         // kiosk_status push, Error "kiosk_locked"): docs/design/kiosk-mode.md.
         "kiosk",
+        // Kiosk v2 (docs/design/kiosk-mode.md "Visitors"): the guest pass
+        // (kiosk_visitor_hello, Error "kiosk_pass_required" / "kiosk_bad_pass"), the
+        // kiosk effects ("kiosk_not_allowed"), the visitor's scratch effect wiped after the
+        // crossfade back to the show, loop_control{resume} from a visitor, the advertisement's
+        // kiosk marker, and (mesh players) a visitor's mesh_send to the kiosk's group.
+        "kiosk_pass",
         // Scheduled changes: set_uniforms / set_effect / set_crossfade /
         // set_brightness apply_at_ms on the shared time base (lm_sched_apply).
         "apply_at",
@@ -6215,6 +6229,8 @@ pub unsafe extern "C" fn lm_fx_led_cache_words(d: u32) -> u32 {
 /// FX_ARENA from the front (everything deck B doesn't reserve); deck B reserves
 /// exactly its own need from the back, refused when the two don't fit together.
 unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
+    // A kiosk visitor's own effect (kiosk_ffi: unloaded on the return to the show).
+    let scratch = kiosk_ffi::take_loading_scratch();
     if src.is_empty() || src.len() > FX_MAX_BYTES {
         return Err(FxLoadError::TooLarge);
     }
@@ -6364,6 +6380,7 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
     FX_ROOM_READY = false;
     FX_DEADLINE.store(false, core::sync::atomic::Ordering::Relaxed);
     fps_invalidate();
+    kiosk_ffi::note_load(d, scratch);
     Ok(())
 }
 
@@ -6384,6 +6401,7 @@ pub unsafe extern "C" fn lm_fx_load(fxb: *const u8, len: usize) -> bool {
 /// back (a video stream can claim it) and deck A the whole arena.
 unsafe fn fx_clear(d: usize) {
     fps_invalidate();
+    kiosk_ffi::note_load(d, false);
     if d == OSC_TABLE_DECK {
         // OSC loses its deck: drop the table and waiting datagrams; the
         // next OSC rebinds to whichever deck is visible then.

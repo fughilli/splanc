@@ -51,7 +51,7 @@ use core::fmt::Write;
 
 use splanc_mesh::crypto::{DeviceKey, Entropy, PublicKey};
 use splanc_mesh::membership::{Credentials, MeshState, Mode, Phase, ProvisionSource, STATE_LEN};
-use splanc_mesh::ports::Port;
+use splanc_mesh::ports::{ControlHeader, Port};
 use splanc_mesh::meshtime::{ShowEpoch, SyncState};
 use splanc_mesh::stack::{EpochSource, Event, MeshStack, StackConfig};
 use splanc_mesh::timesync::Adjust;
@@ -1052,7 +1052,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let (mut ctl, mut pkt) = (0u32, 0u32);
     let mut rx_log: [Option<(NodeId, u8, u8, u32)>; 4] = [None; 4];
     // Relayed control for this member (M5): copied out of the tick, judged after it.
-    let mut ctl_in: [Option<(NodeId, u32, bool, u8, [u8; P])>; mesh_gw::INBOX] = [None; mesh_gw::INBOX];
+    let mut ctl_in: [Option<(NodeId, u32, u8, u8, [u8; P])>; mesh_gw::INBOX] = [None; mesh_gw::INBOX];
     // Membership (M7): what changed, logged and persisted after the tick.
     let mut changed = false;
     let mut ejected = false;
@@ -1075,7 +1075,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
                     let mut b = [0u8; P];
                     let n = inner.len().min(P);
                     b[..n].copy_from_slice(&inner[..n]);
-                    *slot = Some((origin, header.op_id, header.want_reply(), n as u8, b));
+                    *slot = Some((origin, header.op_id, header.flags, n as u8, b));
                 }
             }
             Event::Packet { origin, port, body, .. } => {
@@ -1157,8 +1157,9 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     }
     m.controls += ctl;
     m.packets += pkt;
-    for (origin, op, want, n, b) in ctl_in.into_iter().flatten() {
-        mesh_gw::on_control(m, origin, op, want, &b[..n as usize]);
+    for (origin, op, flags, n, b) in ctl_in.into_iter().flatten() {
+        let (want, visitor) = (flags & ControlHeader::WANT_REPLY != 0, flags & ControlHeader::VISITOR != 0);
+        mesh_gw::on_control(m, origin, op, want, visitor, &b[..n as usize]);
     }
     for (origin, tag, port, seq) in rx_log.into_iter().flatten() {
         m.log(format_args!("[mesh] testrx first from={origin:04x} tag={tag} port={port} seq={seq}"));
@@ -1679,6 +1680,18 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
 }
 
 // Host tests link the whole crate: stand-ins for the C side.
+/// The kiosk's answers on the host (tests set them; per test thread).
+#[cfg(test)]
+pub(crate) mod test_kiosk {
+    extern crate std;
+    use core::cell::Cell;
+    std::thread_local! {
+        pub static GROUP: Cell<i32> = const { Cell::new(-1) };
+        pub static MEMBER_OK: Cell<bool> = const { Cell::new(true) };
+        pub static DISPATCH_VISITOR: Cell<bool> = const { Cell::new(false) };
+    }
+}
+
 #[cfg(test)]
 mod stubs {
     // Effect sharing (M6): main.cpp's side, absent on the host.
@@ -1710,6 +1723,19 @@ mod stubs {
     #[no_mangle]
     extern "C" fn lm_loop_owns(_: *const u8, _: usize) -> bool {
         false
+    }
+    // Kiosk (D-720): kiosk_ffi.rs's side. A member takes a visitor's play; a gateway relays.
+    #[no_mangle]
+    extern "C" fn lm_kiosk_visitor_group() -> i32 {
+        crate::test_kiosk::GROUP.with(|c| c.get())
+    }
+    #[no_mangle]
+    extern "C" fn lm_kiosk_mesh_visitor_ok() -> bool {
+        crate::test_kiosk::MEMBER_OK.with(|c| c.get())
+    }
+    #[no_mangle]
+    extern "C" fn lm_kiosk_set_mesh_visitor(v: bool) {
+        crate::test_kiosk::DISPATCH_VISITOR.with(|c| c.set(v));
     }
     #[no_mangle]
     extern "C" fn lm_fx_check_effect(_: *const u8, _: usize, _: bool) -> u32 {
@@ -2362,6 +2388,118 @@ mod tests {
                 mesh_gw::ns_mesh_gw_local_done(m, 0);
                 ns_mesh_destroy(m);
             }
+        }
+    }
+
+    /// Kiosk visitors play the whole group (D-720): the gateway relays a visitor's mesh_send
+    /// on the VISITOR port without any gateway session (the kiosk checked the guest pass),
+    /// only the visitor scope, to the kiosk's group; and dispatches it here too. A member
+    /// takes a visitor's control only into a kiosk that allows it, flagged for the gate.
+    #[test]
+    fn a_kiosk_visitor_plays_the_group() {
+        use crate::test_kiosk::{DISPATCH_VISITOR, GROUP, MEMBER_OK};
+        use splanc_mesh::gateway::{arm, client_arm};
+        use splanc_mesh::host_keys::AdminSigner;
+        fn pb(arm: u32, body: impl FnOnce(&mut mesh_gw::Pb<'_>)) -> std::vec::Vec<u8> {
+            let mut b = [0u8; 1200];
+            let n = {
+                let mut w = mesh_gw::Pb::new(&mut b);
+                w.msg(arm, body);
+                assert!(w.ok);
+                w.n
+            };
+            b[..n].to_vec()
+        }
+        fn app(m: *mut Mesh, conn: u32, f: &[u8]) -> (i32, std::vec::Vec<u8>, std::vec::Vec<u8>) {
+            let mut out = [0u8; 1024];
+            let (mut ip, mut il) = (core::ptr::null(), 0u32);
+            let n = unsafe { mesh_gw::ns_mesh_app(m, conn, f.as_ptr(), f.len() as u32, 0, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il) };
+            let inner = if n == -3 { unsafe { core::slice::from_raw_parts(ip, il as usize) }.to_vec() } else { vec![] };
+            (n, out[..n.max(0) as usize].to_vec(), inner)
+        }
+        const MESH: u32 = 0x5350_4c3a;
+        let owner = AdminSigner::from_secret(b"kiosk-visitor-ad", MESH);
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x71];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0) };
+        let pk = owner.public();
+        let prov = pb(101, |a| {
+            a.msg(mesh_gw::op::PROVISION, |p| {
+                p.u(1, MESH.into());
+                p.bytes(2, &[0x54; 32]);
+                p.bytes(3, &pk);
+            })
+        });
+        // Provisioned over the owner's connection (1); the visitor is on BLE (2), no grant.
+        assert!(app(m, 1, &prov).0 > 0);
+        unsafe {
+            let mut t = 0;
+            while t < 6_000_000 {
+                t += 5_000;
+                ns_mesh_tick(m, t, 1, 1);
+            }
+            assert!((*m).stack.membership.is_member());
+        }
+        let send = |inner: &[u8]| pb(99, |s| s.bytes(3, inner));
+        let brightness = pb(arm::SET_BRIGHTNESS, |b| b.u(3, 1));
+        let rename = pb(arm::SET_DEVICE_NAME, |n| n.bytes(1, b"x"));
+        let effect = pb(arm::SUBMIT_EFFECT, |e| {
+            e.bytes(1, b"mine");
+            e.bytes(2, &[0x46u8; 300]);
+            e.u(3, 1);
+        });
+        let stored = pb(arm::SUBMIT_EFFECT, |e| {
+            e.bytes(1, b"mine");
+            e.bytes(2, &[0x46u8; 300]);
+            e.u(5, 1);
+        });
+        // Not a visitor's (the kiosk says -1): the admin path, which needs a grant here.
+        let (n, r, _) = app(m, 2, &send(&brightness));
+        assert!(n > 0 && r.windows(2).any(|w| w == [0x10, mesh_gw::err::LOCKED as u8]), "locked: {r:02x?}");
+        GROUP.with(|g| g.set(3));
+        let out0 = unsafe { (*m).stack.visitor_out };
+        // In scope: relayed on the VISITOR port and dispatched here; no session opened.
+        for (what, inner) in [("set_brightness", &brightness), ("submit_effect", &effect)] {
+            let (n, r, dispatched) = app(m, 2, &send(inner));
+            assert_eq!(n, -3, "{what}: {r:02x?}");
+            assert_eq!(client_arm(&dispatched).map(|a| a.0), client_arm(inner).map(|a| a.0), "{what}");
+            unsafe { mesh_gw::ns_mesh_gw_local_done(m, 0) };
+        }
+        unsafe {
+            assert_eq!((*m).stack.visitor_out, out0 + 2);
+            assert!(!(*m).stack.gate.is_unlocked(2), "a visitor never holds a gateway session");
+        }
+        // Out of scope: refused, nothing relayed or dispatched.
+        for (what, inner) in [("set_device_name", &rename), ("submit_effect{store}", &stored)] {
+            let (n, r, _) = app(m, 2, &send(inner));
+            assert!(n > 0 && r.windows(2).any(|w| w == [0x10, mesh_gw::err::NOT_ALLOWED as u8]), "{what}: {r:02x?}");
+        }
+        unsafe { assert_eq!((*m).stack.visitor_out, out0 + 2) };
+        GROUP.with(|g| g.set(-1));
+
+        // A member: a visitor's control is queued only into a kiosk that takes it, and its
+        // dispatch is flagged for the gate; an admin relay's is not.
+        let mut x = [0u8; 600];
+        let mut op = 0u32;
+        unsafe {
+            let m = &mut *m;
+            MEMBER_OK.with(|c| c.set(false));
+            let refused = m.gw.stats.ctl_refused;
+            mesh_gw::on_control(m, 0x0042, 7, false, true, &brightness);
+            assert_eq!(m.gw.stats.ctl_refused, refused + 1);
+            MEMBER_OK.with(|c| c.set(true));
+            mesh_gw::on_control(m, 0x0042, 8, false, true, &rename);
+            assert_eq!(m.gw.stats.ctl_refused, refused + 2, "the visitor scope on the member too");
+            mesh_gw::on_control(m, 0x0042, 9, false, true, &brightness);
+            let n = mesh_gw::ns_mesh_take_control(m, x.as_mut_ptr(), x.len() as u32, &mut op);
+            assert_eq!((op, &x[..n as usize]), (9, &brightness[..]));
+            assert!(DISPATCH_VISITOR.with(|c| c.get()));
+            mesh_gw::ns_mesh_control_done(m, 0, 0);
+            mesh_gw::on_control(m, 0x0042, 10, false, false, &brightness);
+            mesh_gw::ns_mesh_take_control(m, x.as_mut_ptr(), x.len() as u32, &mut op);
+            assert!(!DISPATCH_VISITOR.with(|c| c.get()));
+            mesh_gw::ns_mesh_control_done(m, 0, 0);
+            ns_mesh_destroy(m);
         }
     }
 

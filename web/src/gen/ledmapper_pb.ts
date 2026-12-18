@@ -2508,8 +2508,8 @@ export type KioskStatus = Message<"ledmapper.v1.KioskStatus"> & {
   visitorOk: boolean;
 
   /**
-   * The kiosk effects, a bit per effect-store slot (map it through
-   * list_stored_effects; 0 = every stored effect).
+   * The kiosk effects: bit i = the i-th entry of list_stored_effects, in its reply's
+   * order (0 = every stored effect).
    *
    * @generated from field: uint32 kiosk_effect_mask = 14;
    */
