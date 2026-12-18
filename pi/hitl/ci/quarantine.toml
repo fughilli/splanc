@@ -31,3 +31,14 @@ issue = "https://github.com/fughilli/splanc/issues/867"
 owner = "orchestrator"
 since = 2026-12-16
 review_by = 2026-12-23
+
+# New test (#951): C6 unicasts to the Pi bridge sometimes go unACKed, so an 8-round run
+# fails about 1 in 4 (58/60 rounds over long runs). It runs and reports here until #955
+# is root-caused; the PR that fixes it removes this entry.
+[[quarantine]]
+test = "//pi/hitl/harness:bridge_mesh_join"
+reason = "C6->bridge unicasts unACKed: ~2/60 control rounds lost (~1 in 4 runs); root-cause in progress"
+issue = "https://github.com/fughilli/splanc/issues/955"
+owner = "orchestrator"
+since = 2026-12-18
+review_by = 2026-12-25
