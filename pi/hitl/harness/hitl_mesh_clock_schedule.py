@@ -4,8 +4,10 @@ effect. Two DUTs, the `:esp32c6_netstack_meshdev` image (the dev site key on the
 `[mt] apply k=` lines), every console through the non-resetting `--abs` bridge (the full
 DUT serial logs are saved under --out and named on FAIL).
 
-  setup     flash, wire-provision onto the rig AP, a map + an effect over wss, MESH ON +
-            the run's dev site key on both; mesh time synced
+  setup     flash, wire-provision onto the rig AP, a map + an effect over wss, SNTP off on
+            the member (owner D-777: it must follow mesh time, not keep its own better
+            internet time; restored at the end), MESH ON + the run's dev site key on
+            both; mesh time synced
   clock     the harness (as the app) opens the gateway session on DUT a (get_mesh), sets its
             show epoch (frames on the grid) and its wall clock (time_sync + set_wall_clock);
             DUT b gets NOTHING from the harness. Gate: b logs `[mt] clock taken` from a, its
@@ -180,6 +182,35 @@ def member_clock(state: dict, node: int) -> str:
         if int(mb.get("node") or 0) == node:
             return str(mb.get("clockSource") or "")
     return ""
+
+
+async def member_ntp(url: str, on: bool, pings: int) -> dict:
+    """Owner D-777: the member must follow mesh time, so its internet time is off for the
+    test. Off: set_clock_config{ntp_enabled: false}, then a MANUAL set with an unknown
+    error (err_ms 0 = 1 s) drops the SNTP sample it already took at its lease, so the
+    mesh's clock (tens of ms) is always the better source. A lamp that keeps its own
+    better SNTP time is right in the field; with SNTP off, `clock taken` + source MESH
+    is the only correct outcome. On: restores the setting (persisted in NVS, which a
+    re-flash keeps). Returns the clock_state."""
+    c = await Conn.open(url)
+    try:
+        st = await c.call({"type": "set_clock_config", "ntp_enabled": on}, "clock_state")
+        if on:
+            return st
+        off, _ = await sync(c, pings)
+        return await c.call(
+            {
+                "type": "set_wall_clock",
+                "unix_ms": int(round(time.time() * 1000.0)),
+                "at_device_ms": int(round(time.monotonic() * 1000.0 + off)),
+                "err_ms": 0,
+                "pushed_by": "WALL_CLOCK_PUSHER_MANUAL",
+                "tz": "UTC0",
+            },
+            "clock_state",
+        )
+    finally:
+        await c.close()
 
 
 async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> None:
@@ -386,6 +417,18 @@ def run(args: argparse.Namespace) -> int:
                     d.start(args.bridge_seconds)
                     d.send(f"PROV {ssid} {psk}", secret=True)
                     lease(d, m0)
+            # D-777: internet time off on the member (b) for the run, restored at the end.
+            st = asyncio.run(member_ntp(b.url, False, args.pings))
+            _log(f"member SNTP off: clock {st.get('source')} ±{st.get('errMs')} ms")
+            record["member_ntp_off"] = {"source": st.get("source"), "err_ms": st.get("errMs")}
+
+            def ntp_back_on() -> None:
+                try:
+                    asyncio.run(member_ntp(b.url, True, args.pings))
+                except Exception as e:  # noqa: BLE001 — best effort, logged
+                    _log(f"member: could not turn SNTP back on: {type(e).__name__}: {e}")
+
+            stack.callback(ntp_back_on)  # before the wss forward closes (LIFO)
             time.sleep(4.0)
             record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
             start = {d.label: d.mark() for d in duts}
