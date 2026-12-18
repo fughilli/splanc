@@ -24,6 +24,7 @@ const paths = {
   gamma: `<path d="M5 3v16h16"/><path d="M5 19c6 0 10-3 14-14"/>`,
   play: tablerIcons["player-play"],
   pause: tablerIcons["player-pause"],
+  step: tablerIcons["player-skip-forward"],
   upload: tablerIcons["upload"],
   download: tablerIcons["download"],
   "file-import": tablerIcons["file-import"],
