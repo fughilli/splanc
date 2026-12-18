@@ -40,6 +40,9 @@ let
   unitPorts = lib.genList (i: sshPort + i) maxUnits;
 in
 {
+  # hitl.planner (the daemon's --planner mode, per rig; default off).
+  imports = [ ./hitl-planner.nix ];
+
   # Headless bench: drop the NixOS manual + man-page closure.
   documentation.enable = false;
   documentation.nixos.enable = false;
@@ -256,6 +259,8 @@ in
         # down. (Same mechanism the Pi rigs use for in-container BLE.)
         "--mount /run/dbus/system_bus_socket:/run/dbus/system_bus_socket"
         "--state-dir /var/lib/hitl"
+        # Planner mode, per rig (nix/hitl-planner.nix; default off).
+        "--planner ${config.hitl.planner}"
         "--broker-url http://host.containers.internal:${toString apiPort}"
       ];
       StateDirectory = "hitl";
