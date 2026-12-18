@@ -1,0 +1,174 @@
+"""LP-core study (docs/design/lp-core.md): can the ESP32-C6's low-power RISC-V
+core take the sensor core's fusion, or a slice of FX shading, off the HP core?
+
+A radio-less bench image: lp_main.rs is linked for the LP core at the base of
+LP SRAM (lp.ld), embedded in an HP app (bench_main.cpp) that loads it, starts
+it and runs the same Rust kernels (kernels.rs) on both cores. The HP app's
+memory.ld moves the HP's own LP SRAM use (RTC data + the RTC heap) above the
+LP image, so build the image with this package's linker dir:
+
+  bazel build -c opt --@embedded//ld:esp32c6_sections_override=//firmware/lpcore:bench_ld \\
+      //firmware/lpcore:lp_bench_flashbundle
+  python3 tools/fx_perf/run_bench.py --bundle bazel-bin/firmware/lpcore/lp_bench_flashbundle.tar \\
+      --out /tmp/lp.log --seconds 60
+"""
+
+load("@embedded//rules:firmware.bzl", "firmware_binary")
+load("@embedded//rules:flash.bzl", "esptool_flash")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
+load("//tools:flash_bundle.bzl", "flash_bundle")
+
+package(default_visibility = ["//visibility:public"])
+
+# Bytes of LP SRAM the LP image owns (lp.ld LP_RESERVE; memory.ld below).
+LP_RESERVE = 0x3E00
+
+rust_library(
+    name = "lp_kernels",
+    srcs = ["kernels.rs"],
+    crate_name = "lp_kernels",
+    crate_root = "kernels.rs",
+    edition = "2021",
+    deps = [
+        "//firmware/fx_vm",
+        "//firmware/sensor",
+    ],
+)
+
+# Host check: the kernels are deterministic and the synthetic stream exercises
+# the hub (the device run compares HP vs LP hashes; this pins they're stable).
+rust_test(
+    name = "lp_kernels_test",
+    srcs = ["kernels_test.rs"],
+    edition = "2021",
+    deps = [":lp_kernels"],
+)
+
+# One LP image per workload (each alone is what would ship; together they
+# would not leave the LP core a stack).
+[
+    rust_binary(
+        name = "lp_" + kind,
+        srcs = ["lp_main.rs"],
+        compile_data = ["lp.ld"],
+        crate_root = "lp_main.rs",
+        edition = "2021",
+        rustc_flags = [
+            "-Copt-level=s",
+            "-Cpanic=abort",
+            "--cfg=lp_" + kind,
+            "--check-cfg=cfg(lp_fusion,lp_plasma)",
+            "-Clink-arg=-nostartfiles",
+            "-Clink-arg=-nostdlib",
+            "-Clink-arg=-Wl,--gc-sections",
+            "-Clink-arg=-T$(location lp.ld)",
+        ],
+        tags = ["manual"],
+        target_compatible_with = select({
+            "@embedded//platforms:is_esp32c6": [],
+            "//conditions:default": ["@platforms//:incompatible"],
+        }),
+        deps = [":lp_kernels"],
+    )
+    for kind in ("fusion", "plasma")
+]
+
+# The LP images as C arrays (their PT_LOAD segments, flattened at the LP SRAM base).
+py_binary(
+    name = "lp_image_gen",
+    srcs = ["lp_image_gen.py"],
+)
+
+[
+    genrule(
+        name = "lp_image_%s_c" % kind,
+        srcs = [":lp_" + kind],
+        outs = ["lp_image_%s.c" % kind],
+        cmd = "$(execpath :lp_image_gen) $(location :lp_%s) $@ 0x50000000 %d lp_image_%s" % (kind, LP_RESERVE, kind),
+        tags = ["manual"],
+        target_compatible_with = select({
+            "@embedded//platforms:is_esp32c6": [],
+            "//conditions:default": ["@platforms//:incompatible"],
+        }),
+        tools = [":lp_image_gen"],
+    )
+    for kind in ("fusion", "plasma")
+]
+
+# The HP app's linker dir: the SDK's sections.ld + a memory.ld whose LP SRAM
+# segment starts above the LP image (the RTC heap shrinks by LP_RESERVE).
+genrule(
+    name = "bench_ld",
+    srcs = [
+        "ld/esp32c6_memory.ld.in",
+        "@embedded//ld:esp32c6_sections_ld",
+    ],
+    outs = [
+        "bench_ld/sections.ld",
+        "bench_ld/memory.ld",
+    ],
+    cmd = """
+cp $(location @embedded//ld:esp32c6_sections_ld) $(@D)/bench_ld/sections.ld
+grep -q 'lp_ram_seg(RW) : org = 0x50000000, len = 0x4000 - ' $(location ld/esp32c6_memory.ld.in)
+sed -E 's/lp_ram_seg\\(RW\\) : org = 0x50000000, len = 0x4000 - /lp_ram_seg(RW) : org = 0x50000000 + {res}, len = 0x4000 - {res} - /' \
+    $(location ld/esp32c6_memory.ld.in) > $(@D)/bench_ld/memory.ld
+""".format(res = LP_RESERVE),
+)
+
+rust_static_library(
+    name = "hp_ffi",
+    srcs = ["hp_ffi.rs"],
+    crate_root = "hp_ffi.rs",
+    edition = "2021",
+    tags = ["manual"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [":lp_kernels"],
+)
+
+cc_binary(
+    name = "lp_bench",
+    srcs = [
+        "bench_main.cpp",
+        ":lp_image_fusion_c",
+        ":lp_image_plasma_c",
+    ],
+    copts = [
+        "-fno-rtti",
+        "-DLP_RESERVE=%d" % LP_RESERVE,
+    ],
+    tags = ["manual"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32c6": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":hp_ffi",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+firmware_binary(
+    name = "lp_bench_esp32c6",
+    binary = ":lp_bench",
+    board = "esp32c6",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "lp_bench_flash",
+    app = ":lp_bench_esp32c6",
+    partitions = "@embedded//libs/vendor:partitions_huge_app",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "lp_bench_flashbundle",
+    flash = ":lp_bench_flash",
+    tags = ["manual"],
+)
