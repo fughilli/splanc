@@ -5,7 +5,7 @@ BAD_RECORD_MAC alert from INSIDE mbedtls_ssl_read. That call never passes throug
 the dynamic-buffer port's --wrap shims, so the alert used to be encrypted into the
 37-byte idle TX buffer and overran it by 2 bytes; the next close_notify freed the
 buffer and the C6 panicked with "CORRUPT HEAP: Bad tail". Fixed by
-patches/embedded-mbedtls-dynamic-idle-alert.patch.
+@embedded nix/mbedtls_src.nix (fughilli/embedded#15).
 
 The driver forces that path on purpose: a TLS handshake, then one application-data
 record with a ciphertext byte flipped. Each attempt ends in one of the outcomes

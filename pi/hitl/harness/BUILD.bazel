@@ -717,7 +717,7 @@ py_test(
 # A client TLS record that fails its MAC must not crash the C6: mbedTLS sends its
 # BAD_RECORD_MAC alert from inside mbedtls_ssl_read, past the dynamic-buffer --wrap
 # shims, and that alert used to overrun the 37-byte idle TX buffer (CORRUPT HEAP at
-# the next close_notify; patches/embedded-mbedtls-dynamic-idle-alert.patch). Each
+# the next close_notify; fixed in @embedded nix/mbedtls_src.nix, embedded#15). Each
 # attempt sends one tampered record, then requires a clean handshake; the DUT serial
 # log must show no crash. Verdict in tls_badmac_core (//pi/hitl/tests:test_tls_badmac).
 py_test(
