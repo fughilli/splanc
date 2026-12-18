@@ -141,12 +141,13 @@ let compiler: CompileFn | null = null;
 export function setLoopCompiler(fn: CompileFn): void {
   compiler = fn;
 }
-async function defaultCompile(source: string): Promise<{ ok: boolean; bytecode?: Uint8Array }> {
+export async function loopCompile(source: string): Promise<{ ok: boolean; bytecode?: Uint8Array }> {
   if (!compiler) return { ok: false };
   return compiler(source);
 }
 
-async function defaultLibrary(): Promise<LibraryEffect[]> {
+/** This phone's effect library (kiosk setup reuses it). */
+export async function loopLibrary(): Promise<LibraryEffect[]> {
   const { effectStore } = await import("../../store/effectStore");
   return (await effectStore.list({ sort: "name" })).map((e) => ({ id: e.id, name: e.name, source: e.source }));
 }
@@ -732,7 +733,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
 
   async function storeMissing(o: GroupOutcome | null): Promise<void> {
     const ids = plan().ids;
-    const compile = opts.compile ?? defaultCompile;
+    const compile = opts.compile ?? loopCompile;
     for (const [n, id] of ids.entries()) {
       const fx = library.get(id)!;
       status = `Storing ${fx.name} on the lamp${isGroup() ? "s" : ""} (${n + 1} of ${ids.length})…`;
@@ -887,7 +888,7 @@ export function LoopBuilder(opts: LoopBuilderOpts): { el: HTMLElement; destroy: 
   void (async () => {
     const [st, lib, run] = await Promise.all([
       c.listStoredEffects().then(normalizeStoredEffects).catch(() => normalizeStoredEffects({ effects: [], capacity: STORE_CAPACITY })),
-      (opts.library ?? defaultLibrary)().catch(() => [] as LibraryEffect[]),
+      (opts.library ?? loopLibrary)().catch(() => [] as LibraryEffect[]),
       c.getLoops(0).catch(() => null),
     ]);
     stored = st;

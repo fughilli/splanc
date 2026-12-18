@@ -123,6 +123,43 @@ const CSS = `
   font-size: var(--f-caption);
 }
 .sc-head-actions { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+
+/* Kiosk setup (kioskSetup.ts) */
+.ks-switch-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.ks-summary {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+.ks-summary dt { font-weight: 600; margin-top: var(--sp-2); }
+.ks-summary dt:first-child { margin-top: 0; }
+.ks-summary dd { margin: 0; color: var(--text-dim); }
+.ks-group { border-color: var(--accent); background: var(--accent-quiet); }
+.ks-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: #fff;
+  color: #111;
+  text-align: center;
+}
+.ks-qr-card .pw-tile-hint { color: #555; }
+.ks-qr-head { font-size: var(--f-title); font-weight: 700; }
+.ks-qr { width: min(72vw, 300px); aspect-ratio: 1; }
+.ks-qr .qr-svg, .ks-qr svg { display: block; width: 100%; height: 100%; }
+.ks-qr-label { font-weight: 600; }
+.ks-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--sp-3); }
+.ks-actions .k-btn { justify-content: center; }
+.ks-rotate { display: flex; flex-direction: column; gap: var(--sp-3); margin-top: var(--sp-4); }
 @media (max-width: 520px) {
   .lp-loop-row { flex-direction: column; align-items: stretch; }
   .lp-loop-row .k-btn, .sc-head-actions .k-btn { width: 100%; justify-content: center; }
