@@ -1353,7 +1353,7 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-odd"><td><p>Driver CPU per sample</p></td>
 <td><p>Rust driver: a few hundred cycles plus bus waits</p></td>
-<td><p><strong>47 VM ops</strong> per poll; with the 6 transactions’ driver/RTOS overhead, <strong>32 k cycles</strong> per poll on HITL (bus waits excluded), 2.0% of the core at 100 Hz. The bus waits (≈0.7–1 ms at 400 kHz) hold only the driver and bus locks</p></td>
+<td><p><strong>52 VM ops</strong> per poll and 1 transaction; <strong>~42 k cycles</strong> of driver-task CPU per poll on HITL (bus wait excluded), 2.6% of the core at 100 Hz, mostly flash-cache refills (polled again at once, warm, it is about half). The 14-byte transfer (≈0.55 ms at 400 kHz) holds only the driver and bus locks</p></td>
 </tr>
 <tr class="row-even"><td><p>Fusion CPU</p></td>
 <td><p>identical (<code class="docutils literal notranslate"><span class="pre">Hub::ingest</span></code>, ~25–35 k cycles)</p></td>
@@ -1365,7 +1365,7 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-even"><td><p>Effect frame time / TLS</p></td>
 <td><p>none: separate priority-5 task, no mutex</p></td>
-<td><p>The driver task preempts render at each poll (6 short wakes for the transactions): <strong>+4% render frame cycles</strong> at 100 Hz under a 300-LED plasma (HITL, simulated IMU; fps held at 35, 0 overruns). Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack’s task</p></td>
+<td><p>The driver task preempts render at each poll (2 wakes: the poll and the transfer’s end): <strong>+5 to +8% render frame cycles</strong> at 100 Hz under a 300-LED plasma (HITL, real bus, simulated IMU; +8 to +9% with 6 transactions per poll). fps 35 in 4 of 5 windows. Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack’s task (<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.5)</p></td>
 </tr>
 </tbody>
 </table>

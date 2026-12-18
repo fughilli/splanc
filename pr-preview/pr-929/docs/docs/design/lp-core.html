@@ -797,6 +797,113 @@ either way.</p></li>
 </li>
 </ul>
 </section>
+<section id="one-transaction-per-sample-i2c-prefetch-d-864">
+<h3>4.5 One transaction per sample: <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> (D-864)<a class="headerlink" href="#one-transaction-per-sample-i2c-prefetch-d-864" title="Link to this heading">¶</a></h3>
+<ul>
+<li><p><strong>What.</strong> <code class="docutils literal notranslate"><span class="pre">i2c_prefetch(addr,</span> <span class="pre">reg,</span> <span class="pre">n)</span></code> reads registers <code class="docutils literal notranslate"><span class="pre">reg..reg+n</span></code> (n ≤ 32,
+the FIFO) in one transaction. The poll’s <code class="docutils literal notranslate"><span class="pre">i2c_read*</span></code> of those registers are
+answered from that window. The MPU-6050 driver prefetches 0x3B..0x48 (14
+bytes), so a sample is <strong>1 transaction instead of 6</strong>.</p></li>
+<li><p><strong>No VM opcode.</strong> The compiler emits an <code class="docutils literal notranslate"><span class="pre">I2cWrite</span></code> of <code class="docutils literal notranslate"><span class="pre">[reg,</span> <span class="pre">n]</span></code> to the
+pseudo device <code class="docutils literal notranslate"><span class="pre">0x80</span> <span class="pre">+</span> <span class="pre">addr</span></code>; the driver host (<code class="docutils literal notranslate"><span class="pre">DrvBus</span></code>) does the read and
+keeps the window for the rest of the poll.</p></li>
+<li><p><strong>Why not an opcode.</strong> A burst opcode (<code class="docutils literal notranslate"><span class="pre">I2cReadBurst</span></code>, one transaction into a
+state array) was built first. Every variant of its arm in <code class="docutils literal notranslate"><span class="pre">fx_vm::run</span></code>
+slowed render with <strong>no driver loaded</strong>, because <code class="docutils literal notranslate"><span class="pre">run</span></code> (34 KB) is pinned
+first in flash and its internal layout decides the frame’s cache refills
+(<code class="docutils literal notranslate"><span class="pre">ld/esp32c6_iram_to_flash.txt</span></code>). Native-phase frame on c6-107950, same
+effect:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>fx_vm</p></th>
+<th class="head"><p>Native frame mean</p></th>
+<th class="head"><p>fps</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>unchanged (this PR’s other changes)</p></td>
+<td><p>3.30 M</p></td>
+<td><p>35</p></td>
+</tr>
+<tr class="row-odd"><td><p>burst arm + helper</p></td>
+<td><p>3.61 M (+9%)</p></td>
+<td><p>30</p></td>
+</tr>
+<tr class="row-even"><td><p>arm only, helper unused</p></td>
+<td><p>3.56 M (+8%)</p></td>
+<td><p>35</p></td>
+</tr>
+<tr class="row-odd"><td><p>arm, helper decoding its own operands</p></td>
+<td><p>3.75 M (+14%)</p></td>
+<td><p>30</p></td>
+</tr>
+<tr class="row-even"><td><p>arm, helper outside the pinned glob</p></td>
+<td><p>3.74 M (+13%)</p></td>
+<td><p>30</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>With the prefetch, <code class="docutils literal notranslate"><span class="pre">run</span></code> keeps its address and size byte for byte.</p>
+</li>
+<li><p><strong>Measured (real bus, same unit c6-70dba8, same firmware, 5 windows each;
+only the driver source differs):</strong></p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Driver</p></th>
+<th class="head"><p>Transactions / poll</p></th>
+<th class="head"><p>Render frame mean / min</p></th>
+<th class="head"><p>fps (5 windows)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>6 × <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code></p></td>
+<td><p>6</p></td>
+<td><p>+8.9% / +8.0%</p></td>
+<td><p>30 ×5</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> + 6 × <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code></p></td>
+<td><p>1</p></td>
+<td><p><strong>+6.0% / +4.9%</strong></p></td>
+<td><p>35 ×4, 30 ×1</p></td>
+</tr>
+<tr class="row-even"><td><p>same, an earlier run on that unit</p></td>
+<td><p>1</p></td>
+<td><p>+8.1% / +5.4%</p></td>
+<td><p>35 ×4, 30 ×1</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Native-phase frames 3.28 to 3.32 M (35 fps) in all three: render without a
+driver is unchanged. 100 Hz, ≤ 1.8 ms lateness, 0 bus errors.</p>
+</li>
+<li><p><strong>The ≤ 2% target is not met.</strong> The prefetch removes 5 transactions (~50 k
+cycles of <code class="docutils literal notranslate"><span class="pre">i2c_master</span></code> CPU and 5 of 6 wakes per poll) but only 2 to 3 points
+of frame cost.</p></li>
+<li><p><strong>Where a poll’s cycles go now</strong> (<code class="docutils literal notranslate"><span class="pre">[drv-prof]</span></code>, real bus, per poll): the
+14-byte transfer is ~88 k cycles of wall time, during which the task sleeps.
+The task’s own CPU is ~32 k: the VM ~20 k, staging ~6 k, the bus layer ~5 k.
+Polled again at once (warm cache), the VM takes 8 k and staging 1.4 k: most
+of the remaining cost is flash-cache refills after render evicted the driver
+path, not instructions. Render then refills its own lines after each poll.</p></li>
+<li><p><strong>What would get to ≤ 2%</strong> (not built; decision for the owner):</p>
+<ul class="simple">
+<li><p>Poll half as often with the same samples: read the MPU-6050 FIFO at 50 Hz
+(2 samples per 26-byte prefetch) and feed both to the fusion. That halves
+the per-poll refills, the dominant cost. It needs a multi-sample export
+for <code class="docutils literal notranslate"><span class="pre">feed_imu</span></code>.</p></li>
+<li><p>Keep the driver path’s host code in IRAM (~5 KB of <code class="docutils literal notranslate"><span class="pre">lm_drv_poll</span></code>, the bus
+layer and the task loop). IRAM comes out of the heap, and the interpreter
+itself (34 KB) would still run from flash.</p></li>
+<li><p>Or accept it: the native IMU driver stays the default for the MPU-6050 at
+no frame cost, and slow QWIIC drivers cost ~0.1 to 0.3%.</p></li>
+</ul>
+</li>
+</ul>
+</section>
 </section>
 <section id="fx-on-the-lp-core">
 <h2>5. FX on the LP core<a class="headerlink" href="#fx-on-the-lp-core" title="Link to this heading">¶</a></h2>
@@ -883,6 +990,7 @@ bazel<span class="w"> </span>run<span class="w"> </span>//pi/hitl/harness:sensor
 <li><a class="reference internal" href="#what-lp-core-fusion-would-trade">4.2 What LP-core fusion would trade</a></li>
 <li><a class="reference internal" href="#driver-vm-imu-path-mpu6050-fx-feed-imu-10-ms-interval">4.3 Driver-VM IMU path (<code class="docutils literal notranslate"><span class="pre">mpu6050.fx</span></code>, <code class="docutils literal notranslate"><span class="pre">feed_imu</span></code>, 10 ms interval)</a></li>
 <li><a class="reference internal" href="#does-the-bus-block-the-core-owner-question-on-929">4.4 Does the bus block the core? (owner question on #929)</a></li>
+<li><a class="reference internal" href="#one-transaction-per-sample-i2c-prefetch-d-864">4.5 One transaction per sample: <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> (D-864)</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#fx-on-the-lp-core">5. FX on the LP core</a></li>
