@@ -196,6 +196,13 @@ class RemoteCmdTests(unittest.TestCase):
             self.assertEqual(sent, b"")
             self.assertIn("no DUT TX attenuation", p.stdout)
 
+    def test_txatten_link_build_is_reported(self) -> None:
+        p, _ = self._run_txatten(
+            "20", b"[wifi] TXATTEN unsupported (the radio is the link's C6)\r\n"
+        )
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("unsupported", p.stdout)
+
     def test_txatten_old_firmware_is_reported(self) -> None:
         p, _ = self._run_txatten("20", b"  WIFI SCANMISS <n>\r\n")
         self.assertEqual(p.returncode, 2)

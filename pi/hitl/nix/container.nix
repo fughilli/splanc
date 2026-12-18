@@ -254,6 +254,9 @@ let
                       if want in buf:
                           sys.stderr.write("hitl-flash: DUT TX attenuation %d dB applied\n" % att)
                           return True
+                      if b"[wifi] TXATTEN unsupported" in buf:  # an LM_LINK build: no own radio
+                          sys.stderr.write("hitl-flash: this build has no radio of its own; TXATTEN unsupported\n")
+                          return False
                       if re.search(rb"WIFI SCANMISS <n>\r?\n", buf):  # older firmware's help line
                           sys.stderr.write("hitl-flash: this firmware has no WIFI TXATTEN; full power\n")
                           return False

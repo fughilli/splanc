@@ -348,6 +348,8 @@ while time.time() < end:
         ser = None; time.sleep(0.2); continue
     if want in buf:
         print("DUT TX attenuation %d dB applied" % att); sys.exit(0)
+    if b"[wifi] TXATTEN unsupported" in buf:
+        print("this build has no radio of its own; TXATTEN unsupported"); sys.exit(2)
     if re.search(rb"WIFI SCANMISS <n>\r?\n", buf):
         print("this firmware has no WIFI TXATTEN; full power"); sys.exit(2)
 print("WARNING: DUT did not confirm TX attenuation %d dB" % att); sys.exit(1)
