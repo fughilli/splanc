@@ -336,12 +336,14 @@ test("decks, the MAC check and the AI route", () => {
   assert.equal(visitorAiRoute(false, false), "none", "the owner turned the free AI off");
 });
 
-test("D-720 routing: a visitor's load and 'Back to the show' relay; other loop actions and owner routing don't", () => {
+test("D-720 routing: a visitor's load and 'Back to the show' relay, other loop actions don't; an owner relays every loop arm", () => {
   const m = (o: Record<string, unknown>): ClientMessage => o as unknown as ClientMessage;
   const kind = (o: Record<string, unknown>, extra?: ReadonlySet<string>): string => meshRoute(m(o), encodeClient, extra).kind;
   const load = { type: "load_stored_effect", effectId: "embers", deck: 1, activate: true };
   assert.equal(kind(load, MESH_VISITOR_EXTRA_TYPES), "wrap");
-  assert.equal(kind(load), "direct", "an owner's gateway keeps to the relay list");
+  // An owner's gateway relays the whole relay list, which carries every loop arm (#812).
+  assert.equal(kind(load), "wrap");
+  assert.equal(kind({ type: "loop_control", action: "LOOP_ACTION_STOP" }), "wrap");
   assert.equal(kind({ type: "loop_control", action: "LOOP_ACTION_RESUME" }, MESH_VISITOR_EXTRA_TYPES), "wrap");
   assert.equal(kind({ type: "loop_control", action: "LOOP_ACTION_STOP" }, MESH_VISITOR_EXTRA_TYPES), "direct");
   assert.equal(kind({ type: "set_crossfade", position: 1, mode: 0, durationMs: 1500, curve: 1 }, MESH_VISITOR_EXTRA_TYPES), "wrap");
