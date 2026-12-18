@@ -132,6 +132,11 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::SetSchedule(_)
         | CMsg::DeleteSchedule(_)
         | CMsg::GetSchedule(_)
+        | CMsg::SetLoop(_)
+        | CMsg::DeleteLoop(_)
+        | CMsg::GetLoops(_)
+        | CMsg::LoopControl(_)
+        | CMsg::KioskVisitorHello(_)
         | CMsg::OtaBegin(_)
         | CMsg::OtaChunk(_)
         | CMsg::OtaFinish(_)
@@ -246,6 +251,11 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::SetSchedule(_) => "set_schedule",
         CMsg::DeleteSchedule(_) => "delete_schedule",
         CMsg::GetSchedule(_) => "get_schedule",
+        CMsg::SetLoop(_) => "set_loop",
+        CMsg::DeleteLoop(_) => "delete_loop",
+        CMsg::GetLoops(_) => "get_loops",
+        CMsg::LoopControl(_) => "loop_control",
+        CMsg::KioskVisitorHello(_) => "kiosk_visitor_hello",
         CMsg::OtaBegin(_) => "ota_begin",
         CMsg::OtaChunk(_) => "ota_chunk",
         CMsg::OtaFinish(_) => "ota_finish",

@@ -810,6 +810,39 @@ message SetKioskConfig {
   bool capture_attract_from_current = 3;
   // Set / replace the owner secret (1..32 bytes; the app stores it locally).
   optional string owner_secret = 4;
+  // -- Visitor guest pass (feature "kiosk_pass", docs/design/kiosk-mode.md) --
+  // Make a new random 16-byte guest pass and bump its generation: QR codes with the
+  // old pass stop working.
+  bool rotate_guest_pass = 5;
+  // Play ops need a connection that sent kiosk_visitor_hello with the current pass
+  // (default true once a pass exists). Reads stay open either way.
+  optional bool guest_pass_required = 6;
+  // The pass stops working at this wall-clock UTC second (0 = never). With no valid
+  // clock an expiring pass is accepted (and logged): rotation is the real revocation.
+  optional uint32 guest_pass_not_after_s = 7;
+  // The effects visitors may switch between (unset = unchanged).
+  KioskEffectSet kiosk_effects = 8;
+  // On the idle revert, return to the running loop's current entry when a loop run is
+  // active (default true), else to the attract snapshot.
+  optional bool loop_on_idle = 9;
+  // Set this exact guest pass (16 bytes) instead of rotating: the owner's app gives
+  // every member of a mesh kiosk the same pass, so one QR works for the whole site.
+  // Bumps the generation like rotate_guest_pass.
+  optional bytes guest_pass = 10;
+  // D-720: visitors control the whole mesh group (feature "kiosk_mesh"; default true
+  // when the lamp is in a mesh). A visitor's play ops reach the members through
+  // mesh_send under the visitor scope (see MeshSend); false keeps them on this lamp.
+  optional bool visitor_mesh = 11;
+  // The mesh group visitors control (1..255); 0 = every member of the mesh.
+  optional uint32 visitor_mesh_group = 12;
+  // D-718: visitors may use AI authoring (the shared free relay) in the app (default
+  // true). The device only stores and reports it; the visitor's app enforces it.
+  optional bool visitor_ai = 13;
+}
+
+// The kiosk effects: stored effect ids, at most 8 (none = every stored effect).
+message KioskEffectSet {
+  repeated string effect_ids = 1;
 }
 
 // Unlock this connection (the BLE link or the wss session that sends it) for
@@ -817,6 +850,20 @@ message SetKioskConfig {
 // or Error "kiosk_bad_secret" (wrong secret; attempts are rate limited).
 message KioskUnlock {
   string secret = 1;
+}
+
+// A visitor presents the kiosk's guest pass (from the QR code, D-715). Valid: this
+// connection is a visitor with a valid pass until it disconnects (KioskStatus.visitor_ok).
+// Never relayed into the mesh. Reply: kiosk_status, or Error "kiosk_bad_pass" (wrong
+// pass or generation; attempts are rate limited as kiosk_unlock's) or
+// "kiosk_pass_expired" (past guest_pass_not_after_s on a valid clock).
+// While guest_pass_required, a Play op from a connection without a valid hello is
+// refused with Error "kiosk_pass_required".
+message KioskVisitorHello {
+  // The 16-byte pass (the QR carries it base64url, 22 characters).
+  bytes pass = 1;
+  // Its generation (the QR's `g`).
+  uint32 gen = 2;
 }
 
 // Why a kiosk_status was sent.
@@ -852,6 +899,32 @@ message KioskStatus {
   // An owner secret is stored.
   bool has_secret = 9;
   KioskEvent event = 10;
+  // -- feature "kiosk_pass" --
+  bool guest_pass_required = 11;
+  // The pass generation (0 = no pass yet).
+  uint32 guest_pass_gen = 12;
+  // This connection presented the current pass (kiosk_visitor_hello).
+  bool visitor_ok = 13;
+  // The kiosk effects, a bit per effect-store slot (map it through
+  // list_stored_effects; 0 = every stored effect).
+  uint32 kiosk_effect_mask = 14;
+  // The loop run (loop_id 0 = none), for the visitor's "now playing".
+  LoopNow loop = 15;
+  // A visitor's own effect (not in the store) is on a deck: it is unloaded on the
+  // revert, and never written to flash.
+  bool scratch_active = 16;
+  // The 16-byte pass: only in the reply to an owner-unlocked connection's request,
+  // never pushed and never sent to visitors (the owner's app builds the QR from it).
+  bytes guest_pass = 17;
+  bool loop_on_idle = 18;
+  // The pass expiry (UTC seconds, 0 = never).
+  uint32 guest_pass_not_after_s = 19;
+  // D-720 (feature "kiosk_mesh"): visitors' play reaches this mesh group (see
+  // SetKioskConfig.visitor_mesh; group 0 = every member).
+  bool visitor_mesh = 20;
+  uint32 visitor_mesh_group = 21;
+  // D-718: the owner allows visitors AI authoring.
+  bool visitor_ai = 22;
 }
 
 message SetFps {
@@ -1393,6 +1466,13 @@ message ClientMessage {
     SetSchedule set_schedule = 114;
     DeleteSchedule delete_schedule = 115;
     GetSchedule get_schedule = 116;
+    // Loop mode (docs/design/loop-mode.md; feature "loop"). Reply: loop_state.
+    SetLoop set_loop = 150;
+    DeleteLoop delete_loop = 151;
+    GetLoops get_loops = 152;
+    LoopControl loop_control = 153;
+    // A kiosk visitor's guest pass (feature "kiosk_pass"). Reply: kiosk_status.
+    KioskVisitorHello kiosk_visitor_hello = 154;
   }
 }
 
@@ -1418,6 +1498,25 @@ message MeshTargets {
 // to `inner` (as if sent alone: playback_state, welcome, control_ack, ...), or a
 // mesh.result when the gateway skips it or refuses the message. With want_reply, a
 // mesh.result with every member's answer is pushed when all answered or timeout_ms passed.
+//
+// Effect store share (gateway feature "mesh_store"): an effect share whose submit_effect
+// has `store` stores the effect in every target's effect store (written on each member's
+// loop task) instead of loading it; nothing changes on any deck. A member whose store is
+// full answers FAILED with code 0xb021 (store_full), 0xb022 (store_no_space: the map
+// flash guard) or 0xb023 (no_store).
+//
+// Kiosk visitors (D-720, gateway feature "kiosk_mesh"): a connection that sent a valid
+// kiosk_visitor_hello on a lamp whose kiosk has visitor_mesh may send mesh_send without a
+// gateway session, for the visitor scope only: set_effect, set_uniforms, set_brightness,
+// set_crossfade, blend_keypoints, load_stored_effect, loop_control{resume}, and a
+// submit_effect without `store` (the visitor's own effect, shared M6-style). The gateway
+// forces the targets to the kiosk's visitor group (SetKioskConfig.visitor_mesh_group) and
+// relays it marked as visitor play; each member applies it under its own kiosk scope
+// (never persisted, restarts its idle timer, a submitted effect is flagged scratch and
+// wiped on the return to the show). Anything else is NOT_ALLOWED; with visitor_mesh off,
+// or without a valid pass, it is LOCKED. The gateway's return to the show (idle timeout,
+// or the visitor's "Back to the show") is relayed as loop_control{resume, apply_at_ms}
+// so every member fades back on the same frame and wipes its scratch decks.
 message MeshSend {
   // The app's id for this message (echoed in mesh.result); 0 = the gateway picks one.
   uint32 op_id = 1;
@@ -2063,6 +2162,11 @@ message OtaChunk {
   uint32 offset = 1;
   // At most ota_status.max_chunk (4096) bytes.
   bytes data = 2;
+  // Non-zero: `data` is a raw deflate stream of the image's next `inflated_len` bytes
+  // (at most 16384), which the device inflates before writing. Only to a device whose
+  // welcome lists "ota_deflate" (the P4: its ROM's tinfl). Offsets, resume and the
+  // signed digest are all on the inflated image.
+  uint32 inflated_len = 3;
 }
 
 // Every byte sent: verify the image against the signed digest and boot it.
@@ -2200,6 +2304,12 @@ message Welcome {
   // loader (ota.mode == MODE_LOADER), not the player — offer recovery/update, not the
   // player UI. Absent on the player (ask it with get_ota_status).
   OtaStatus ota = 16;
+  // Seconds since the device last booted, at this reply. With last_reset, lets a client
+  // say "this lamp restarted 2 min ago because it crashed" after a dropped connection.
+  // 0 on older firmware (and in the first second after boot).
+  uint32 uptime_s = 17;
+  // Why the device last restarted (esp_reset_reason at boot). UNKNOWN on older firmware.
+  LastReset last_reset = 18;
 }
 
 // One LED output channel's hardware config, carried in hardware_config_state.
@@ -3243,6 +3353,23 @@ message ScheduleTrigger {
   string name = 1;
 }
 
+// Start or stop a loop run (feature "loop"; docs/design/loop-mode.md). "Play loop L from
+// X to Y" is two rules sharing a `block`: X starts it, Y stops it. A start and a stop are
+// state rules: the boot reconcile replays the latest one, so a lamp that was off at X still
+// starts the loop at its time position when it comes back. A schedule-started run's anchor
+// is the rule's fire instant (on a mesh: on mesh time), so every lamp computes the same
+// position.
+message ScheduleLoop {
+  // The loop to start (1..255); 0 with `stop` = whatever loop runs.
+  uint32 loop_id = 1;
+  bool stop = 2;
+  // On start: turn the lamp on (through its power transition) if it is off. On stop:
+  // turn it off. Saves a separate power rule per block.
+  bool power = 3;
+  // On stop without power: crossfade to this stored effect ("" = stay on the last entry).
+  string then_effect_id = 4;
+}
+
 message ScheduleRule {
   // 1..255, unique per lamp: set_schedule upserts by id.
   uint32 id = 1;
@@ -3257,11 +3384,17 @@ message ScheduleRule {
   sint32 offset_min = 6;
   // Bit 0 = Sunday .. bit 6 = Saturday (of the local date); 0 = every day.
   uint32 days_mask = 7;
+  // App metadata: rules sharing a non-zero block are one "time block" in the app (a
+  // loop's start and stop). The device stores it and otherwise ignores it.
+  uint32 block = 8;
   oneof action {
     SchedulePower power = 10;
     ScheduleBrightness brightness = 11;
     ScheduleEffect effect = 12;
     ScheduleTrigger trigger = 13;
+    // Feature "loop". Older firmware stores such a rule with no action (it never runs),
+    // and drops `block`: check the feature first.
+    ScheduleLoop loop = 14;
   }
 }
 
@@ -3341,6 +3474,233 @@ message ScheduleState {
   ScheduleResult result = 17;
 }
 
+// -- Loop mode (feature "loop"; docs/design/loop-mode.md) ---------------------------
+// A loop is a named playlist of stored effects (the effect store) kept on the lamp: at
+// most 4 loops of at most 16 entries. A running loop cues and crossfades through its
+// entries by itself, with no phone or bridge connected. Its position is a pure function
+// of time since its anchor on the shared time base (D-712): after a reboot, or on a mesh
+// member that joined late, it lands on the entry it would have been on. Each entry change
+// loads the next entry onto the hidden deck ahead of time and glides the crossfade on the
+// boundary frame (as a schedule effect rule does); nothing is written to flash per entry.
+// A manual effect change pauses the loop; after 15 min with no further change it fades back
+// to the loop's current entry (D-713).
+
+// One entry of a loop.
+message LoopEntry {
+  // A stored effect (<= 64 bytes). One not in the store is accepted, reported in
+  // LoopState.missing, and skipped at run time (the previous entry keeps showing).
+  string effect_id = 1;
+  // Time on screen in seconds, from the start of its incoming fade to the next entry's:
+  // 10..86400.
+  uint32 duration_s = 2;
+  // Its incoming fade in ms, 0..600000, at most half of duration; 0 = Loop.crossfade_ms.
+  uint32 crossfade_ms = 3;
+  // Recall this saved keypoint of the effect when it loads ("" = none; <= 32 bytes).
+  string keypoint = 4;
+  // Inline uniform overrides, applied after the keypoint (at most 6 values).
+  repeated UniformValue uniforms = 5;
+  // Output brightness for this entry, 0..1; 0 = leave the brightness alone.
+  float brightness = 6;
+}
+
+message Loop {
+  // 1..255, unique per lamp: set_loop upserts by id.
+  uint32 id = 1;
+  // A name for the app (<= 24 bytes).
+  string name = 2;
+  // 1..16 entries, in play order (a page of them in LoopState / SetLoop: see
+  // entry_offset there).
+  repeated LoopEntry entries = 3;
+  // The fade for entries that don't set one, in ms (0 = 3000).
+  uint32 crossfade_ms = 4;
+  // The fade's curve, as SetCrossfade.curve: 0 linear, 1 ease (the app's default),
+  // 2 ease in, 3 ease out.
+  uint32 curve = 5;
+  // The blend's colour space, as SetCrossfade.mode (0 RGB, 1 HSV).
+  uint32 color_mode = 6;
+  // Play the entries in a shuffled order, a new one each cycle: a permutation of
+  // (seed ^ id, cycle index), identical on every lamp, that never starts a cycle with
+  // the previous cycle's last entry.
+  bool shuffle = 7;
+  // The shuffle seed (the app picks it when it creates the loop).
+  uint32 seed = 8;
+}
+
+// Add or replace a loop (by id). A loop too big for one frame (a BLE frame, or one
+// ~170-byte mesh packet through mesh_send) is sent in pages: the first page has
+// entry_offset 0 and `more`, and carries the header fields and the first entries; each
+// later page repeats the id and carries the next entries at entry_offset (its other header
+// fields are ignored); the last page has no `more`. The device keeps the old definition
+// until the last page arrives and the whole loop validates; any other set_loop in between
+// drops the unfinished one. A bad entry refuses the whole loop (BAD_LOOP). Owner only
+// (kiosk: refused). Reply: loop_state.
+message SetLoop {
+  Loop loop = 1;
+  // Drop every loop first (alone, with no loop: delete them all). A running loop that is
+  // gone stops (the lamp stays on what is showing).
+  bool replace_all = 2;
+  // More pages of this loop follow.
+  bool more = 3;
+  // Where this page's entries go in the loop (a multiple of the earlier pages' sizes).
+  uint32 entry_offset = 4;
+}
+
+// Delete one loop, or all. A running loop that is deleted stops (the lamp stays on what
+// is showing). Owner only (kiosk: refused). Reply: loop_state.
+message DeleteLoop {
+  uint32 id = 1;
+  bool all = 2;
+}
+
+// Read the loops. loop_id 0: the list (LoopState.loops) and the run; otherwise also that
+// loop with its entries from entry_offset, at most 8 per reply. Kiosk: a read.
+// Reply: loop_state.
+message GetLoops {
+  uint32 loop_id = 1;
+  uint32 entry_offset = 2;
+}
+
+enum LoopAction {
+  LOOP_ACTION_NONE = 0;
+  // Start loop_id (replacing any run), anchored at anchor_unix_ms (unset = now). Writes
+  // the run record (one small file) so the run survives a reboot.
+  LOOP_ACTION_PLAY = 1;
+  // End the run (the lamp stays on what is showing). Removes the run record.
+  LOOP_ACTION_STOP = 2;
+  // Fade to the next entry now; the run re-anchors so the time position follows on.
+  LOOP_ACTION_SKIP = 3;
+  // Hold the current entry until resume (a reboot resumes at the time position).
+  LOOP_ACTION_PAUSE = 4;
+  // Fade back to the loop's CURRENT entry (by time) now, or at apply_at_ms. On a kiosk this
+  // is "Back to the show" (a visitor may send it): the return target is the loop when a run
+  // is active and loop_on_idle, else the attract snapshot, and the visitor's scratch
+  // effects are unloaded once the fade completes.
+  LOOP_ACTION_RESUME = 5;
+}
+
+// Drive the loop run. Kiosk: resume is a visitor play op; the rest are refused.
+// Reply: loop_state.
+message LoopControl {
+  LoopAction action = 1;
+  // PLAY: the loop (1..255).
+  uint32 loop_id = 2;
+  // PLAY: the run's anchor (UTC ms on the wall clock); unset = now. To start several
+  // lamps in step (a mesh, or LAN players) the sender picks one anchor ~1 s ahead and
+  // sends it to all; each lamp uses it, not its arrival time. Lamps with no valid clock
+  // run from their uptime instead, and re-anchor at an entry boundary once a clock comes.
+  optional int64 anchor_unix_ms = 3;
+  // SKIP / STOP / RESUME: apply on this frame of the show clock (ms on the time base, as
+  // SetCrossfade.apply_at_ms), so mesh members act on the same frame. Unset = on arrival.
+  optional uint32 apply_at_ms = 4;
+  // RESUME / SKIP: the fade in ms (0 = the entry's own).
+  uint32 crossfade_ms = 5;
+}
+
+// Why the loop is not stepping.
+enum LoopPause {
+  LOOP_PAUSE_NONE = 0;
+  // An owner / agent changed the effect: it fades back after 15 min with no further
+  // change (D-713), or on resume.
+  LOOP_PAUSE_MANUAL = 1;
+  // A kiosk visitor is playing: back after they leave and the kiosk timeout runs out.
+  LOOP_PAUSE_VISITOR = 2;
+  // A live show holds the lamp (set_schedule hold_s): back at the next entry boundary
+  // after the hold ends.
+  LOOP_PAUSE_LIVE = 3;
+  // loop_control{pause}: until resume.
+  LOOP_PAUSE_HELD = 4;
+}
+
+// What started the run.
+enum LoopSource {
+  LOOP_SOURCE_NONE = 0;
+  LOOP_SOURCE_SCHEDULE = 1;
+  LOOP_SOURCE_CONTROL = 2;
+}
+
+// The running loop right now.
+message LoopNow {
+  // 0 = no loop runs.
+  uint32 loop_id = 1;
+  // The showing entry's index in Loop.entries (after any shuffle).
+  uint32 entry_index = 2;
+  uint32 n_entries = 3;
+  // The showing entry's effect.
+  string effect_id = 4;
+  // The deck it shows on (0 = A, 1 = B).
+  uint32 showing_deck = 5;
+  // Until the next entry's fade starts.
+  uint32 ends_in_ms = 6;
+  LoopPause paused = 7;
+  // MANUAL: seconds until it fades back by itself.
+  uint32 resume_in_s = 8;
+  // The run's anchor (UTC ms; 0 while running on uptime).
+  int64 anchor_unix_ms = 9;
+  LoopSource source = 10;
+  // No valid wall clock: running from boot until a clock comes (it then re-anchors).
+  bool on_uptime = 11;
+  // How many whole cycles since the anchor.
+  uint32 cycle = 12;
+}
+
+// One stored loop, without its entries.
+message LoopSummary {
+  uint32 id = 1;
+  string name = 2;
+  uint32 n_entries = 3;
+  // One cycle, in seconds.
+  uint32 cycle_s = 4;
+  // Entries whose effect is not in the store.
+  uint32 missing = 5;
+}
+
+enum LoopResult {
+  LOOP_RESULT_OK = 0;
+  // More than 4 loops.
+  LOOP_RESULT_FULL = 1;
+  // A malformed or out-of-range loop or entry (17 entries, a fade longer than half its
+  // entry, a page out of order, ...), or an action that needs a loop that is not there.
+  LOOP_RESULT_BAD_LOOP = 2;
+  // The loops could not be stored (no filesystem, or a write failed).
+  LOOP_RESULT_STORAGE = 3;
+  // No such loop.
+  LOOP_RESULT_NOT_FOUND = 4;
+}
+
+// Why a loop_state was sent.
+enum LoopEvent {
+  // A reply.
+  LOOP_EVENT_NONE = 0;
+  // Pushed (at most once a second): an entry change, a run starting or ending, a pause
+  // or a resume.
+  LOOP_EVENT_ENTRY = 1;
+  LOOP_EVENT_STARTED = 2;
+  LOOP_EVENT_STOPPED = 3;
+  LOOP_EVENT_PAUSED = 4;
+  LOOP_EVENT_RESUMED = 5;
+}
+
+message LoopState {
+  // Every stored loop.
+  repeated LoopSummary loops = 1;
+  // get_loops{loop_id}: that loop, its entries from entry_offset (at most 8).
+  Loop loop = 2;
+  uint32 entry_offset = 3;
+  LoopNow now = 4;
+  // Stored effect ids the loops use that are not in the store (at most 8 listed).
+  repeated string missing = 5;
+  // Since boot: entry changes made, and boundaries skipped (a live hold, a missing effect).
+  uint32 fired = 6;
+  uint32 skipped = 7;
+  ScheduleSkip last_skip = 8;
+  // The outcome of the set / delete / control this replies to.
+  LoopResult result = 9;
+  LoopEvent event = 10;
+  // At most this many loops, of at most max_entries entries.
+  uint32 capacity = 11;
+  uint32 max_entries = 12;
+}
+
 message ServerMessage {
   oneof msg {
     Welcome welcome = 1;
@@ -3408,5 +3768,21 @@ message ServerMessage {
     ClockState clock_state = 61;
     // Reply to set_schedule / delete_schedule / get_schedule.
     ScheduleState schedule_state = 62;
+    // Reply to set_loop / delete_loop / get_loops / loop_control, and pushed on an entry
+    // change, a run starting or stopping, a pause or a resume (at most once a second).
+    LoopState loop_state = 75;
+    // 76: reserved (a kiosk visitor-queue push).
   }
+}
+
+// Why a device last restarted (Welcome.last_reset), from the chip's reset reason.
+enum LastReset {
+  LAST_RESET_UNKNOWN = 0;
+  LAST_RESET_POWER_ON = 1;   // power was applied (plugged in, a power cut)
+  LAST_RESET_SOFTWARE = 2;   // a deliberate restart: a firmware update, a settings change
+  LAST_RESET_CRASH = 3;      // a firmware fault (panic / abort / exception)
+  LAST_RESET_WATCHDOG = 4;   // a watchdog: the firmware hung
+  LAST_RESET_BROWNOUT = 5;   // the supply voltage sagged (weak power supply or cable)
+  LAST_RESET_EXTERNAL = 6;   // the reset button / pin, or the USB serial's reset
+  LAST_RESET_DEEP_SLEEP = 7; // woke from deep sleep
 }

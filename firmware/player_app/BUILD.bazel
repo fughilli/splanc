@@ -111,6 +111,7 @@ rust_static_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -182,6 +183,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -240,6 +242,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -419,6 +422,22 @@ rust_test(
 rust_test(
     name = "schedule_test",
     srcs = ["tests/schedule.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Loop mode (loop_ffi.rs) through the C ABI with main.cpp's file handling: set /
+# page / list, play, boundaries staged ahead and glided on their frame, the manual
+# pause + resume, a live hold, a reboot back in sync, flash writes only on start / stop.
+rust_test(
+    name = "loop_test",
+    srcs = ["tests/loop.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
@@ -1255,6 +1274,8 @@ cc_library(
         # (The transport itself, BLE Improv included, is :netstack_transport, shared
         # with the OTA loader.)
         "led_config.h",
+        "clock_watch.h",
+        "systimer_guard.h",
         "main.cpp",
         "player_module.h",
         "player_ffi.h",
@@ -1345,11 +1366,6 @@ cc_library(
 # link frames over the SDIO slave (frontend_link.cpp). No player core, no effects engine,
 # no rendering and no LED or sensor pins: GPIO20-23 are the SDIO link on the P4 boards. The
 # P4 image carries this one and flashes it onto the board's C6 (//firmware/p4/c6flash).
-# Concurrent wss sessions the front end serves (LM_WSS_SESSIONS; the players keep 1). The
-# cap the reachability model proves fits (//firmware/sysmode, Profile::FrontEnd) and the
-# bench confirmed: docs/design/p4-c6-split.md §4.3.1.
-_FRONTEND_SESSIONS = 2
-
 rust_static_library(
     name = "relay_ffi",
     srcs = [
@@ -1436,7 +1452,7 @@ cc_binary(
         # The mesh node (docs/design/mesh.md §8.2): the C6 front end runs the mesh layer
         # and forwards control for its own P4 over the link (relay_main.cpp).
         ":mesh_ffi",
-        ":netstack_transport_sessions%d" % _FRONTEND_SESSIONS,
+        ":netstack_transport_frontend",
         ":ota_app",
         ":relay_ffi",
         "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
@@ -1530,8 +1546,10 @@ cc_library(
         "wifi_scan.h",
     ],
     hdrs = [
+        "clock_watch.h",
         "improv_ble.h",
         "netstack_transport.h",
+        "systimer_guard.h",
         "tls_region.h",
     ],
     copts = ["-fno-rtti"],
@@ -1571,12 +1589,16 @@ cc_library(
         ["LM_MESH_DEVKEY=1"],
         "//firmware/netstack:wifi_sta_ffi",
     ),
-    # Two concurrent wss sessions (the two-slot netstack FFI): the P4's C6 front end, which
-    # has the RAM (docs/design/p4-c6-split.md §4.3.1). The players keep one.
+    # The P4's C6 front end, which has the RAM (docs/design/p4-c6-split.md §4.3.1): two
+    # concurrent wss sessions (the two-slot netstack FFI; the players keep one) and the
+    # bigger TCP windows (12 KB / 4 KB) and WS buffer bulk transfers (OTA) need.
     (
-        "_sessions2",
-        ["LM_WSS_SESSIONS=2"],
-        "//firmware/netstack:wifi_sta_ffi_sessions2",
+        "_frontend",
+        [
+            "LM_WSS_SESSIONS=2",
+            "LM_NS_BIG_WINDOWS=1",
+        ],
+        "//firmware/netstack:wifi_sta_ffi_frontend",
     ),
 ]]
 
@@ -1844,6 +1866,7 @@ P4_PLAYER_MODULES = select({
 cc_binary(
     name = "player_app_link_sdio",
     srcs = [
+        "clock_watch.h",
         "console_watch.h",
         "device_cert.h",
         "eth_p4.cpp",
@@ -1863,6 +1886,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "systimer_guard.h",
         "tls_region.h",
         "wled_discovery.cpp",
         "wled_discovery.h",
@@ -1986,6 +2010,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_oscbench",
     srcs = [
+        "clock_watch.h",
         "console_watch.h",
         "improv_ble.cpp",
         "improv_ble.h",
@@ -1994,6 +2019,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "systimer_guard.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -2066,6 +2092,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_fxjitbench",
     srcs = [
+        "clock_watch.h",
         "console_watch.h",
         "improv_ble.cpp",
         "improv_ble.h",
@@ -2074,6 +2101,7 @@ cc_binary(
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
+        "systimer_guard.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -2452,6 +2480,20 @@ cc_library(
     hdrs = ["icmp_echo.h"],
 )
 
+cc_library(
+    name = "systimer_guard",
+    hdrs = ["systimer_guard.h"],
+)
+
+cc_test(
+    name = "systimer_guard_test",
+    srcs = ["systimer_guard_test.cc"],
+    deps = [
+        ":systimer_guard",
+        "@rules_requirements//cc:case",
+    ],
+)
+
 cc_test(
     name = "icmp_echo_test",
     srcs = ["icmp_echo_test.cc"],
@@ -2568,16 +2610,54 @@ py_test(
     ],
 )
 
+filegroup(
+    name = "esp32p4_player_c6_elf",
+    srcs = [":esp32p4_player_c6"],
+    output_group = "elf",
+)
+
+# The P4 player's tasks over the same edges and allowances (stack_bound_p4.json: its
+# roots, the P4 mask ROM's frames, and the vendor code only it links).
+py_test(
+    name = "p4_stack_bound_test",
+    srcs = ["tests/test_stack_bound.py"],
+    data = [
+        "clock_watch.h",
+        "console_watch.h",
+        "main.cpp",
+        "net_output.cpp",
+        "serial_log.h",
+        "stack_bound.json",
+        "stack_bound_p4.json",
+        "wled_discovery.cpp",
+        ":esp32p4_player_c6_elf",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32p4_player_c6_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+        "ROOTS": "$(rlocationpath stack_bound_p4.json)",
+    },
+    main = "tests/test_stack_bound.py",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "//tools/stack_bound:stack_bound_lib",
+        "@rules_python//python/runfiles",
+    ],
+)
+
 py_test(
     name = "stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "clock_watch.h",
         "console_watch.h",
         "main.cpp",
         "player_module.h",
         "sensor_bus.cpp",
         "serial_log.h",
         "stack_bound.json",
+        "systimer_guard.h",
         ":esp32c6_netstack_elf",
         "@embedded//tools:riscv_objdump",
     ],

@@ -41,6 +41,9 @@ void lm_player_set_identity(const uint8_t *mac, size_t mac_len,
 // LM_GIT_DIRTY / LM_VERSION).
 void lm_player_set_build_info(const uint8_t *commit, size_t commit_len, bool dirty,
                               const uint8_t *version, size_t version_len);
+// Why the device last restarted (proto LastReset: 1 power-on, 2 software, 3 crash,
+// 4 watchdog, 5 brownout, 6 external, 7 deep sleep), echoed in welcome.last_reset.
+void lm_player_set_last_reset(uint32_t reason);
 // A run-time feature appended to welcome.features and the agent manifest (the flash:
 // "flash_<jedec>_suspend_on|off").
 void lm_player_set_extra_feature(const uint8_t *f, size_t len);
@@ -66,6 +69,9 @@ int32_t lm_mdns_respond(const uint8_t *query, size_t qlen, uint16_t src_port,
 // An unsolicited mDNS announcement of every record (send to 224.0.0.251:5353);
 // returns its length or <0.
 int32_t lm_mdns_announce(const uint8_t *ip, uint8_t *out, size_t cap);
+// After a rename: a goodbye (TTL 0) for the name the last announcement carried (send to
+// 224.0.0.251:5353, then announce); 0 when there is nothing to withdraw, <0 on error.
+int32_t lm_mdns_goodbye(const uint8_t *ip, uint8_t *out, size_t cap);
 // Room pose (set_fixture_pose): change generation (poll after each message) and
 // whether the last change asked to be persisted (commit, unset = true).
 uint32_t lm_fixture_pose_gen(void);
@@ -107,6 +113,9 @@ const uint8_t *lm_fx_stage_cancel(void);
 // lm_sched_apply bit 8: the staged frame is due; load it with lm_fx_staged_apply (bits back)
 // on a deep stack (mesh_glue's tick stack: a load does not fit the render task's).
 uint32_t lm_fx_staged_apply(void);
+// The last start-values outcome (set_uniforms{effect_id}) as one "[fx] start values ..." line
+// (NUL-terminated) into out, once; 0 when none. Loop task, under the player mutex.
+size_t lm_fx_values_line(uint8_t *out, size_t cap);
 // A direct upload held for its start ("fx_hold", D-680): submit_effect{hold} is copied by
 // the transport (lm_fx_is_hold) and held (lm_fx_hold: reply into out; *kept = 1 keep the
 // copy, *replaced = an earlier held copy to free); a set_effect naming it makes it due and
@@ -776,6 +785,51 @@ size_t lm_sched_status_line(int64_t now_ms, uint8_t *out, size_t cap);
 size_t lm_sched_loc_record(uint8_t *out);
 // A schedule brightness ramp is running (no per-step log / push).
 bool lm_sched_ramping(void);
+
+// -- Loop mode (loop_ffi.rs, docs/design/loop-mode.md) ----------------------------
+// Each loop is a file /lfs/loop.<slot> (<= LM_LOOP_FILE_CAP); set_loop pages assemble in
+// /lfs/loop.tmp (slot LM_LOOP_SLOT_TMP); the run record is /lfs/loop_run.pb. Loop task,
+// under the player mutex; main.cpp does every file read / write with the mutex released.
+#define LM_LOOP_FILE_CAP 4096
+#define LM_LOOP_MAX 4
+#define LM_LOOP_SLOT_TMP 4
+#define LM_LOOP_RECORD_LEN 16
+#define LM_LOOP_TICK_NEED_FILE 1u
+#define LM_LOOP_TICK_LOG 2u
+#define LM_LOOP_TICK_RECORD 4u
+#define LM_LOOP_TICK_PUSH 8u
+// Boot: index the loop file of slot (null = none); then the run record (null = none).
+void lm_loop_boot_slot(uint32_t slot, const uint8_t *body, size_t len);
+bool lm_loop_boot_run(const uint8_t *rec, size_t len);
+// Every loop pass (plans at 4 Hz). Returns LM_LOOP_TICK_* bits.
+uint32_t lm_loop_tick(int64_t now_ms, bool wss_open, bool ble_connected);
+// TICK_NEED_FILE: the loop file to read (-1 = none), then lm_loop_start (a pending start)
+// and lm_loop_resolve: > 0 = a stored effect id to read (lm_sched_effect_slot) and hand to
+// lm_loop_load; that returns a keypoint recall frame length (> 0: prefetch its keypoint,
+// then lm_loop_finish with it) or -1 (skipped). lm_loop_finish queues the boundary.
+int32_t lm_loop_file_slot(void);
+void lm_loop_start(const uint8_t *file, size_t len, int64_t now_ms);
+int32_t lm_loop_resolve(const uint8_t *file, size_t len, uint8_t *id_out, size_t id_cap);
+int32_t lm_loop_load(const uint8_t *rec, size_t len, const uint8_t *file, size_t flen, uint8_t *kp_out,
+                     size_t kp_cap);
+void lm_loop_finish(const uint8_t *file, size_t flen, const uint8_t *kp, size_t kp_len);
+// TICK_RECORD: the run record (0 = remove the file).
+size_t lm_loop_run_record(uint8_t *out);
+// The loop arms (150-153): the file to read for it (-1 none), then the handler. The reply
+// goes to out; *new_len != SIZE_MAX = write new_file to *write_slot; *remove_mask bit n =
+// remove loop.<n> (bit LM_LOOP_SLOT_TMP = loop.tmp). Returns the reply length.
+int32_t lm_loop_file_for(const uint8_t *frame, size_t len);
+int32_t lm_loop_handle(const uint8_t *frame, size_t len, const uint8_t *file, size_t flen, uint8_t *new_file,
+                       size_t new_cap, size_t *new_len, int32_t *write_slot, uint32_t *remove_mask,
+                       int64_t now_ms, uint8_t *out, size_t cap);
+// TICK_PUSH: the loop_state push (0 = none) for the subscribed connections.
+int32_t lm_loop_build_push(int64_t now_ms, uint8_t *out, size_t cap);
+bool lm_loop_subscribed(uint32_t src);
+// One waiting "[loop] ..." line, NUL-terminated (0 = none).
+size_t lm_loop_status_line(uint8_t *out, size_t cap);
+// The kiosk's idle revert: true = a loop run took the lamp back (skip the attract replay).
+bool lm_loop_kiosk_revert(void);
+bool lm_loop_active(void);
 
 // -- Kiosk mode (kiosk_ffi.rs, docs/design/kiosk-mode.md) ----------------------
 // Loop task only (the gate + handler run under the player mutex, the pollers after).

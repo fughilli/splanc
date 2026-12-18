@@ -66,7 +66,7 @@ class TestInventory(unittest.TestCase):
         # isn't wired yet (the catalog is static, so it shows regardless).
         self.assertEqual(
             set(self.by_host),
-            {"hitl-rig-1", "hitl-rig-2", "hitl-rig-3", "amd-rig", "mac-mini"},
+            {"hitl-rig-1", "hitl-rig-2", "amd-rig", "mac-mini"},
         )
 
     def test_row_schema_stable(self):
@@ -120,15 +120,26 @@ class TestInventory(unittest.TestCase):
         self.assertFalse(ios["discovered"])
 
     def test_pi_rigs_are_discovery_rows(self):
-        for host in ("hitl-rig-1", "hitl-rig-2", "hitl-rig-3"):
+        for host in ("hitl-rig-1", "hitl-rig-2"):
             c6 = self._find(host, "c6-* (auto)")
             self.assertIsNotNone(c6, host)
             self.assertTrue(c6["discovered"])
             self.assertEqual(c6["type"], "esp32c6")
-        # Only rig-3 has the ESP32-C3 (its chip_overrides board).
-        self.assertIsNotNone(self._find("hitl-rig-3", "c3-* (auto)"))
-        self.assertIsNone(self._find("hitl-rig-1", "c3-* (auto)"))
-        self.assertIsNone(self._find("hitl-rig-2", "c3-* (auto)"))
+        # rig-3 (the only ESP32-C3 host) is now the bridge DUT: no C3 rows anywhere.
+        self.assertFalse([r for r in self.rows if r["type"] == "esp32c3"])
+
+    def test_bridge_dut_is_a_seeded_unit_on_rig1(self):
+        # hitl-rig-3 became the bridge DUT pi-bridge-1, seeded on rig-1.
+        b = self._find("hitl-rig-1", "pi-bridge-1")
+        self.assertIsNotNone(b)
+        self.assertEqual(b["type"], "pi-bridge")
+        self.assertEqual(b["kind"], "network")
+        self.assertEqual(b["source"], "seeded-units.json")
+        self.assertTrue(b["pin_only"])
+        self.assertFalse(b["discovered"])
+        self.assertEqual(b["identifier"], "b8:27:eb:ee:d8:ad")
+        self.assertIn("Pi 3B+", b["board"])
+        self.assertIn("mesh-radio", b["capabilities"])
 
     def test_pi_rigs_carry_shared_logic_analyzer(self):
         la = self._find("hitl-rig-1", "logic-analyzer")

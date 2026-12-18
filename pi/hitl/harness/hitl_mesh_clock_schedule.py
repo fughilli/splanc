@@ -9,8 +9,9 @@ DUT serial logs are saved under --out and named on FAIL).
   clock     the harness (as the app) opens the gateway session on DUT a (get_mesh), sets its
             show epoch (frames on the grid) and its wall clock (time_sync + set_wall_clock);
             DUT b gets NOTHING from the harness. Gate: b logs `[mt] clock taken` from a, its
-            get_clock reports source MESH within its own error of the harness's UTC, and a's
-            get_mesh lists b's clock as MESH
+            get_clock reports source MESH (or keeps its own SNTP clock when that is at least
+            as good as a's record, by design) within its own error of the harness's UTC, and
+            a's get_mesh lists b's clock with that source
   schedule  ONE mesh_send{set_schedule} through the gateway (the group's rules: brightness
             at the next whole minute T and at T + 1 min), answered OK by b
   fire      both rules on both DUTs: on time against the harness's UTC (one frame after the
@@ -189,6 +190,7 @@ async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> 
         t0 = time.monotonic()
         st, _ = await get_clock(mb)
         rep.member_source_before = str(st.get("source") or "")
+        rep.member_err_before_ms = float(st.get("errMs") or 0) if st.get("source") else None
         ma, mbk = a.mark(), b.mark()
         await gw.call({"type": "get_mesh"}, "mesh")  # opens the gateway session (dev mesh)
         off, rtt = await sync(gw, args.pings)
@@ -235,7 +237,10 @@ async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> 
             rep.member_listed_source = member_clock(
                 await gw.call({"type": "get_mesh"}, "mesh"), int(str(b.node_id), 16)
             )
-            if rep.member_listed_source in core.MESH_SOURCES:
+            want = core.expected_member_source(rep)
+            if rep.member_listed_source == want or (
+                want in core.MESH_SOURCES and rep.member_listed_source in core.MESH_SOURCES
+            ):
                 break
             await asyncio.sleep(2.0)
         spans["clock"] = (t0, time.monotonic())
@@ -435,6 +440,8 @@ def run(args: argparse.Namespace) -> int:
         "gw_err_ms": rep.gw_err_ms,
         "member": {
             "source_before": rep.member_source_before,
+            "err_before_ms": rep.member_err_before_ms,
+            "kept_own_clock": core.kept_own_clock(rep),
             "source": rep.member_source,
             "err_ms": rep.member_err_ms,
             "delta_ms": rep.member_delta_ms,

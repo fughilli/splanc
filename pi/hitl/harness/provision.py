@@ -23,6 +23,7 @@ import time
 from urllib.parse import urlparse
 
 import hitl_metrics
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 
 
 class HarnessError(RuntimeError):
@@ -198,7 +199,10 @@ def _run_provisioner(
     # hitl_improv import the shipped improv codec.
     cmd = (
         f"PYTHONPATH={res.tmp} python3 {res.tmp}/hitl_improv.py provision "
-        f"--ssid {json.dumps(ssid)} --pass {json.dumps(password)} --timeout {timeout:g}"
+        f"--ssid {json.dumps(ssid)} --pass {json.dumps(password)} --timeout {timeout:g} "
+        # Under the ssh limit below, so the provisioner answers with JSON (naming a rig
+        # stall as "rig BLE stalled", a RIG_DOWN) instead of being killed mid-wait.
+        f"--deadline {timeout + 170:g} --lock-wait {PROVISION_LOCK_WAIT_S:g}"
     )
     if address:
         cmd += f" --address {address}"
@@ -207,7 +211,8 @@ def _run_provisioner(
     # the time with a per-attempt connect timeout; see FUG-94), so a single call
     # can spend ~scan + N*connect_timeout + join before it reports. Give the ssh a
     # budget that comfortably covers that worst case rather than the old timeout+60.
-    proc = res.ssh(cmd, capture=True, timeout=timeout + 180)
+    # The lock wait (another test holding the rig's AP lock) comes on top of that.
+    proc = res.ssh(cmd, capture=True, timeout=timeout + 180 + PROVISION_LOCK_WAIT_S)
     out = (proc.stdout or "").strip()
     if proc.stderr:
         sys.stderr.write(proc.stderr)

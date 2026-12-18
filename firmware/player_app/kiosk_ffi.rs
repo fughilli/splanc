@@ -41,6 +41,11 @@ use super::{
 pub(crate) const ARM_GET_KIOSK_STATUS: u32 = 92;
 pub(crate) const ARM_SET_KIOSK_CONFIG: u32 = 93;
 pub(crate) const ARM_KIOSK_UNLOCK: u32 = 94;
+/// A visitor's guest pass (feature "kiosk_pass"): the visitor's unlock, so a read.
+pub(crate) const ARM_KIOSK_VISITOR_HELLO: u32 = 154;
+/// Loop mode (docs/design/loop-mode.md): get_loops is a read; set_loop / delete_loop /
+/// loop_control (150, 151, 153) stay refused until the loop engine classifies them.
+pub(crate) const ARM_GET_LOOPS: u32 = 152;
 /// ServerMessage.kiosk_status / ServerMessage.error.
 const SRV_KIOSK_STATUS: u32 = 52;
 const SRV_ERROR: u32 = 9;
@@ -105,6 +110,8 @@ pub fn classify(arm: u32, frame: &[u8]) -> Class {
         super::sched_ffi::ARM_GET_SCHEDULE => Class::Read,
         // list_stored_effects (the effect store).
         super::effect_store::ARM_LIST_STORED_EFFECTS => Class::Read,
+        // get_loops, and the visitor's guest pass.
+        ARM_GET_LOOPS | ARM_KIOSK_VISITOR_HELLO => Class::Read,
         // submit_effect{store} writes the effect store: the owner's.
         21 if submit_stores(frame) => Class::Refuse,
         // set_playback, submit_effect, set_effect, set_uniforms (live too),
@@ -314,6 +321,7 @@ unsafe fn write_status(src: u8, now_ms: u32, event: u8, out: *mut u8, cap: usize
         if event != EVENT_NONE {
             w.uint(10, event as u64);
         }
+        super::loop_ffi::write_now_field(w, 15);
     })
 }
 
@@ -686,7 +694,10 @@ unsafe fn tick(now_ms: u32) -> u32 {
     if c.enabled {
         if any_unlocked() {
             LAST_ACTIVITY_MS = now_ms;
-        } else if DIRTY && c.has_attract && now_ms.wrapping_sub(LAST_ACTIVITY_MS) >= c.timeout_s.saturating_mul(1000) {
+        } else if DIRTY
+            && (c.has_attract || super::loop_ffi::lm_loop_active())
+            && now_ms.wrapping_sub(LAST_ACTIVITY_MS) >= c.timeout_s.saturating_mul(1000)
+        {
             bits |= TICK_REVERT;
         }
     }

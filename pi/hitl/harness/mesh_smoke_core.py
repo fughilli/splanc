@@ -128,6 +128,15 @@ def kv_line(lines: list[str], kind: str) -> dict[str, str]:
     return out
 
 
+STATS_ATTEMPTS = 3  # MESH STATS replies to try before giving up
+STATS_LINES = ("link", "env", "meshst")  # the counter lines one MESH STATS reply carries
+
+
+def stats_complete(lines: list[str]) -> bool:
+    """A MESH STATS reply has every counter line (the console can drop any one of them)."""
+    return all(kv_line(lines, k) for k in STATS_LINES)
+
+
 def ints(kv: dict[str, str]) -> dict[str, int]:
     out = {}
     for k, v in kv.items():

@@ -26,6 +26,14 @@ py_binary(
 )
 
 py_library(
+    name = "hitl_select_lib",
+    srcs = ["hitl_select.py"],
+    data = ["overrides.toml"],
+    imports = ["."],
+    deps = [":select_core"],
+)
+
+py_library(
     name = "verdict_core",
     srcs = ["verdict_core.py"],
     imports = ["."],

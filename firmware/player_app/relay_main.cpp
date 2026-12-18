@@ -832,6 +832,10 @@ int lm_mdns_reply(const uint8_t *query, size_t qlen, uint16_t src_port, const ui
                : (int)lm_mdns_announce(ip, out, cap);
 }
 
+// The front end's mDNS name follows the P4's identity (lm_relay_set_identity); nothing on
+// this side calls netstack_mdns_renamed, so there is never an old name to withdraw here.
+int lm_mdns_goodbye_reply(const uint8_t *, uint8_t *, size_t) { return 0; }
+
 // Credentials a provisioned network leased on (wifi_creds.h): the player's NVS keys, so a
 // reboot rejoins on its own.
 bool lm_store_wifi_credentials(const char *ssid, const char *pass) {

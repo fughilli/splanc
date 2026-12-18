@@ -13,6 +13,7 @@ rust_library(
     srcs = [
         "src/engine.rs",
         "src/lib.rs",
+        "src/loops.rs",
         "src/next.rs",
         "src/rule.rs",
         "src/sun.rs",
@@ -57,6 +58,16 @@ rust_test(
 rust_test(
     name = "engine_test",
     srcs = ["tests/engine.rs"],
+    edition = "2021",
+    deps = [
+        ":schedule",
+        "//firmware/clock",
+    ],
+)
+
+rust_test(
+    name = "loops_test",
+    srcs = ["tests/loops.rs"],
     edition = "2021",
     deps = [
         ":schedule",
