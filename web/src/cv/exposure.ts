@@ -723,6 +723,46 @@ export class DiffuseServo {
   }
 }
 
+/**
+ * How long a capture must run on one code (no decoder restart) before a held
+ * brightness change may apply ON ITS OWN, i.e. without a stride-phase boundary
+ * or a rate/alphabet reconfigure to ride: three dwells of four code cycles,
+ * at least 3 s each. 24.6 s at the 205 ms start rate, 8.4 s at 70 ms.
+ */
+export function heldAloneGapMs(cycleFrames: number, bitPeriodMs: number): number {
+  return 3 * Math.max(3000, 4 * cycleFrames * bitPeriodMs);
+}
+
+/**
+ * The held brightness change to apply alone now, or null. `lastRestartMs` is
+ * when the decoder last restarted for ANY reason (a phase step, a rate or
+ * alphabet change, an earlier brightness step), not when the capture or the
+ * last phase began.
+ *
+ * Measuring from the last phase step was the D-815 bug. A rolling stride never
+ * steps phase, so once the first gap had passed the guard stayed open. The
+ * servo then applied a brightness step every HELD_ALONE_TICKS (~10 s), and each
+ * step restarted the decoder. At the 205 ms start rate a rolling decoder needs a
+ * little over 10 s to emit its first record, so on a bright fixture
+ * (hitl-rig-mac-2 COIL, moto-qr) it decoded nothing for ~60 s. Its yield stayed
+ * at zero, so the rate planner also stayed at 205 ms until ~85 s.
+ *
+ * Under a rolling stride, pass `rollingPeriodMs` (stride x dwell x cycle): a
+ * restart replays the block schedule from its start, so restarting more often
+ * than once per period keeps the later blocks from ever getting a whole dwell.
+ */
+export function heldBrightnessAlone(
+  servo: DiffuseServo,
+  nowMs: number,
+  lastRestartMs: number,
+  code: { cycleFrames: number; bitPeriodMs: number },
+  rollingPeriodMs = 0,
+): number | null {
+  const gap = Math.max(heldAloneGapMs(code.cycleFrames, code.bitPeriodMs), rollingPeriodMs);
+  if (nowMs - lastRestartMs <= gap) return null;
+  return servo.takeHeld(HELD_ALONE_TICKS);
+}
+
 /** Camera-exposure servo target step, in the [0,1] exposureTime range
  * (planExposure lerps this over the camera's exposureTime capability). DOWN
  * (shorten) escapes bloom a hair faster than UP creeps. */
