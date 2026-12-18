@@ -308,6 +308,20 @@ in
     nssmdns4 = true;
   };
 
+  # Keep avahi up across a crash-at-boot (hitl-rig-1, 2026-12-15 21:24 boot): openresolv's
+  # avahi hook signalled the daemon while it was still starting, systemd logged that as a
+  # clean exit ("Deactivated successfully", so on-failure would not restart it), and the
+  # PID file it left made every later start fail "Failed to create PID file: File exists".
+  # The rig then resolved no *.local name for two days, and fpga_ws281x (seeded with
+  # splanc-max-2.local) failed every attempt. Same fix as the Pi DUT image
+  # (pi/provisioning/nix/ota.nix): clear a stale PID file before each start, and restart
+  # on any exit.
+  systemd.services.avahi-daemon.serviceConfig = {
+    Restart = lib.mkForce "always";
+    RestartSec = "2";
+    ExecStartPre = [ "-${pkgs.coreutils}/bin/rm -f /run/avahi-daemon/pid" ];
+  };
+
   # `tailscale up` (above) only sets --hostname on a fresh login, so an already-
   # registered rig keeps its old tailnet name across a redeploy. Enforce the
   # canonical hostname on every boot with `tailscale set` (a no-op once correct),
