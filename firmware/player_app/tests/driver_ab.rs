@@ -189,30 +189,35 @@ fn driver_vm_and_the_mpu6050_ab() {
     assert!(!unsafe { lm_fx_load(drv.as_ptr(), drv.len()) }, "a driver is refused as an effect");
 
     // -- (B) the VM backend feeding the native fusion -------------------------
-    let st = submit(MPU_DRIVER, 10, true);
+    // Polled at 20 ms, draining 2 FIFO frames per poll (D-869).
+    let st = submit(MPU_DRIVER, 20, true);
     assert!(st.r#running && st.r#feed_imu);
-    assert_eq!(st.r#poll_interval_ms, 10);
+    assert_eq!(st.r#poll_interval_ms, 20);
     assert!(st.r#heap_bytes > 0);
     // (A) the native path, as a reference hub fed the identical samples at the
     // IMU clock (exactly what the native FIFO drain does).
     let mut native = Hub::new(Config::default());
     native.start_external(0x68, 0x68, 0); // no bus: drive ingest directly
     let mut t = 1_000_000u64;
+    poll(t - 10_000); // the first poll configures the part and resets its FIFO
     const N: usize = 400;
     for i in 0..N {
         let (a, g) = motion(i);
-        bus().dev().produce(a, g, 0);
-        poll(t); // driver task: bus I/O, the sample queued
-        unsafe { lm_drv_ingest() }; // loop task: the fusion
+        bus().dev().produce(a, g, 0); // the IMU clock: 100 Hz into the FIFO
         native.ingest(&Raw { accel: a, gyro: g, temp: None }, 0.01);
+        if i % 2 == 1 {
+            poll(t); // driver task: 2 frames, one count read + one prefetch
+            unsafe { lm_drv_ingest() }; // loop task: the fusion
+        }
         t += 10_000;
     }
     let vm = sensors();
     assert_eq!(vm.r#status, pb::SensorStatus::Running);
     assert_eq!(vm.r#samples as usize, N);
     let nat = native.snapshot();
-    // Same samples, dt 10 ms on both sides (the VM side's dt comes from the poll
-    // clock): the fused attitude agrees to float rounding.
+    // Same samples, dt 10 ms on both sides (the VM side spaces each poll's
+    // frames by the exported sample period): the fused attitude agrees to
+    // float rounding.
     for k in 0..4 {
         assert!((vm.r#quat[k] - nat.quat[k]).abs() < 1e-4, "quat {:?} vs {:?}", vm.r#quat, nat.quat);
     }
@@ -221,16 +226,51 @@ fn driver_vm_and_the_mpu6050_ab() {
         assert!((vm.r#gyro[k] - nat.gyro[k]).abs() < 1e-4);
     }
     let ds = driver_state();
-    assert_eq!(ds.r#polls as usize, N);
+    assert_eq!(ds.r#polls as usize, N / 2 + 1);
     assert_eq!(ds.r#bus_errors, 0);
     assert_eq!(ds.r#last_poll.as_str(), "ok");
-    assert_eq!(ds.r#bus_ops, 1, "one block read per sample (D-864; native FIFO: ~1 transaction per sample)");
+    assert_eq!(ds.r#bus_ops, 2, "count + one prefetch per 2 samples (native FIFO: the same)");
     let names: Vec<&str> = ds.r#exports.iter().map(|e| e.r#name.as_str()).collect();
-    assert_eq!(names, ["imu_raw_accel", "imu_raw_gyro", "imu_ok"]);
+    assert_eq!(
+        names,
+        [
+            "imu_raw_accel",
+            "imu_raw_gyro",
+            "imu_raw_accel_1",
+            "imu_raw_gyro_1",
+            "imu_raw_accel_2",
+            "imu_raw_gyro_2",
+            "imu_fifo",
+            "imu_ok"
+        ]
+    );
     println!(
         "A/B: VM driver poll = {} VM instrs, {} bus ops/sample, driver slot {} B heap",
         ds.r#poll_instrs_mean, ds.r#bus_ops, ds.r#heap_bytes
     );
+
+    // A late poll catches up: a poll takes up to 3 frames, so a backlog drains
+    // by one frame per poll and nothing is lost.
+    let s0 = sensors().r#samples;
+    for i in 0..4 {
+        let (a, g) = motion(N + i);
+        bus().dev().produce(a, g, 0);
+        t += 10_000;
+    }
+    poll(t); // 20 ms late: 4 frames waiting, 3 taken
+    unsafe { lm_drv_ingest() };
+    assert_eq!(sensors().r#samples, s0 + 3);
+    assert_eq!(bus().dev().fifo.len(), 12, "one frame left for the next poll");
+    for i in 4..6 {
+        let (a, g) = motion(N + i);
+        bus().dev().produce(a, g, 0);
+        t += 10_000;
+    }
+    poll(t); // 3 waiting: all taken
+    unsafe { lm_drv_ingest() };
+    assert_eq!(sensors().r#samples, s0 + 6);
+    assert!(bus().dev().fifo.is_empty());
+    assert_eq!(driver_state().r#bus_errors, 0);
 
     // The fusion runs on the loop task, not in the poll: samples queue (up to
     // IMU_RING, then the newest drop) and land in order with their own times.
@@ -238,7 +278,9 @@ fn driver_vm_and_the_mpu6050_ab() {
     for i in 0..20 {
         let (a, g) = motion(N + i);
         bus().dev().produce(a, g, 0);
-        poll(t);
+        if i % 2 == 1 {
+            poll(t);
+        }
         t += 10_000;
     }
     assert_eq!(sensors().r#samples, before, "nothing fused until the loop ingests");
