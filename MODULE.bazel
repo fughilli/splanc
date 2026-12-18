@@ -570,6 +570,11 @@ archive_override(
         # encrypted alert overran it by 2 B -> CORRUPT HEAP at the next close_notify.
         # Sizes the idle buffer for one protected alert record. Upstream to embedded next.
         "//patches:embedded-mbedtls-dynamic-idle-alert.patch",
+        # avr-attiny1616: an ATtiny1616 board (platform, cc_toolchain on a Nix avr-gcc whose
+        # wrapper finds avr-libc's multilib dir, firmware_binary board "attiny1616" -> raw
+        # .bin). Builds the splanc.touch module's firmware (//peripherals/splanc.touch).
+        # Upstream to embedded next.
+        "//patches:embedded-avr-attiny1616.patch",
     ],
     strip_prefix = "embedded-0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d",
     urls = ["https://github.com/fughilli/embedded/archive/0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d.tar.gz"],

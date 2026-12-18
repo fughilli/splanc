@@ -1,0 +1,259 @@
+diff --git a/MODULE.bazel b/MODULE.bazel
+index 1ad7444..17b848d 100644
+--- a/MODULE.bazel
++++ b/MODULE.bazel
+@@ -208,9 +208,20 @@ nix_pkg.file(
+     build_file = "//nix:arduino_esp32.BUILD",
+ )
+ 
++# AVR GCC + binutils + avr-libc (tinyAVR, e.g. the ATtiny1616), with a gcc wrapper that
++# finds avr-libc's per-core multilib directory. See nix/avr_gcc.nix.
++nix_pkg.file(
++    name = "avr_gcc",
++    file = "//nix:avr_gcc.nix",
++    attr = "avr-gcc",
++    repo = "@nixpkgs",
++    build_file = "//nix:avr_gcc.BUILD",
++)
++
+ use_repo(
+     nix_pkg,
+     "arm_gcc",
++    "avr_gcc",
+     "picotool",
+     "arduino_pico",
+     "cbindgen",
+@@ -325,4 +336,6 @@ register_toolchains(
+     "//toolchains/cc/stm32h7:cc_toolchain",
+     # Unicorn simulation target (Cortex-M33 / ARMv8-M) — bare-metal, reuses @arm_gcc.
+     "//toolchains/cc/sim_armv8m:cc_toolchain",
++    # ATtiny1616 (tinyAVR 1-series): bare metal on avr-libc, Nix avr-gcc (@avr_gcc).
++    "//toolchains/cc/attiny1616:cc_toolchain",
+ )
+diff --git a/nix/avr_gcc.BUILD b/nix/avr_gcc.BUILD
+new file mode 100644
+index 0000000..f9b6563
+--- /dev/null
++++ b/nix/avr_gcc.BUILD
+@@ -0,0 +1,26 @@
++# BUILD for the @avr_gcc external repo (nix/avr_gcc.nix: avr-gcc 14 + binutils + avr-libc,
++# with the multilib-aware gcc wrapper). Tool binaries as labels for cc_toolchain_config,
++# plus `all` for the sandbox.
++package(default_visibility = ["//visibility:public"])
++
++filegroup(
++    name = "all",
++    srcs = glob(["**"], allow_empty = False),
++)
++
++[
++    filegroup(
++        name = tool,
++        srcs = ["bin/avr-%s" % tool],
++    )
++    for tool in [
++        "gcc",
++        "g++",
++        "ar",
++        "objcopy",
++        "objdump",
++        "strip",
++        "nm",
++        "size",
++    ]
++]
+diff --git a/nix/avr_gcc.nix b/nix/avr_gcc.nix
+new file mode 100644
+index 0000000..6dd7b33
+--- /dev/null
++++ b/nix/avr_gcc.nix
+@@ -0,0 +1,45 @@
++# AVR GCC + binutils + avr-libc (tinyAVR / megaAVR targets, e.g. the ATtiny1616), as one
++# tree. nixpkgs' avr-gcc wrapper doesn't add avr-libc's per-core multilib directory
++# (avr/lib/<multilib>: crt<mcu>.o, lib<mcu>.a, libc.a, libm.a) to the search path, so a
++# link for an -mmcu in a non-default multilib fails with "cannot find crt<mcu>.o". The
++# wrapper below asks gcc for that directory (-print-multi-directory) and passes it as -B
++# and -L, so every AVR part links without per-chip paths in the Bazel toolchain. It finds
++# -mmcu on the command line or in an @response file (Bazel's link params).
++let
++  pkgs = import <nixpkgs> { };
++  avr = pkgs.pkgsCross.avr;
++  gcc = avr.buildPackages.gcc;
++  binutils = avr.buildPackages.binutils;
++  libc = gcc.libc;  # avr-libc (the wrapped compiler's libc)
++  wrap = name: pkgs.writeShellScriptBin name ''
++    mmcu=""
++    for a in "$@"; do
++      case "$a" in
++        -mmcu=*) mmcu="$a" ;;
++        # A response file (Bazel links with `@<params>`): look for -mmcu inside it.
++        @*)
++          f="''${a#@}"
++          if [ -f "$f" ]; then
++            m="$(grep -o -- '-mmcu=[A-Za-z0-9_]*' "$f" | tail -n 1 || true)"
++            if [ -n "$m" ]; then mmcu="$m"; fi
++          fi
++          ;;
++      esac
++    done
++    extra=""
++    if [ -n "$mmcu" ]; then
++      d="$(${gcc}/bin/${name} "$mmcu" -print-multi-directory)"
++      if [ -d "${libc}/avr/lib/$d" ]; then
++        extra="-B${libc}/avr/lib/$d -L${libc}/avr/lib/$d"
++      fi
++    fi
++    exec ${gcc}/bin/${name} $extra "$@"
++  '';
++in
++{
++  avr-gcc = pkgs.symlinkJoin {
++    name = "avr-gcc";
++    # The wrappers first: symlinkJoin keeps the first bin/avr-gcc it sees.
++    paths = [ (wrap "avr-gcc") (wrap "avr-g++") gcc binutils libc ];
++  };
++}
+diff --git a/platforms/BUILD.bazel b/platforms/BUILD.bazel
+index de19e21..cd017bb 100644
+--- a/platforms/BUILD.bazel
++++ b/platforms/BUILD.bazel
+@@ -59,6 +59,11 @@ constraint_value(
+     constraint_setting = ":board",
+ )
+ 
++constraint_value(
++    name = "attiny1616_board",
++    constraint_setting = ":board",
++)
++
+ # RP2350 in Arm Cortex-M33 mode. cpu:armv8-m is exactly the Cortex-M33 profile
+ # and is what rules_rust maps thumbv8m.main-none-eabihf to, so this single set
+ # resolves BOTH the cc_toolchain and the Rust toolchain.
+@@ -208,3 +213,15 @@ config_setting(
+     name = "is_sim",
+     constraint_values = [":sim_unicorn"],
+ )
++
++# ATtiny1616 (Microchip tinyAVR 1-series: AVRxt core, 16 KB flash, 2 KB SRAM, 256 B
++# EEPROM; programmed over UPDI). Bare metal on avr-libc with the Nix avr-gcc. @platforms
++# has no AVR cpu value, so os:none + the board constraint select the toolchain. No Rust
++# triple.
++platform(
++    name = "attiny1616",
++    constraint_values = [
++        "@platforms//os:none",
++        ":attiny1616_board",
++    ],
++)
+diff --git a/rules/firmware.bzl b/rules/firmware.bzl
+index 7a702cf..1d7dc85 100644
+--- a/rules/firmware.bzl
++++ b/rules/firmware.bzl
+@@ -84,6 +84,7 @@ _BOARD_PLATFORM = {
+     "esp32": Label("//platforms:esp32"),
+     "stm32g0": Label("//platforms:stm32g0"),
+     "stm32h7": Label("//platforms:stm32h7"),
++    "attiny1616": Label("//platforms:attiny1616"),
+ }
+ 
+ def _board_transition_impl(settings, attr):
+@@ -132,6 +133,18 @@ def _firmware_binary_impl(ctx):
+         args.add("-O", "binary")
+         args.add(elf)
+         args.add(out)
++    elif board == "attiny1616":
++        # tinyAVR: the raw flash image from address 0 (what a UPDI programmer writes:
++        # pymcuprog, avrdude -c serialupdi, or a lamp's updi_flash driver). EEPROM, fuses,
++        # lock bits and signatures are separate memories, never part of it.
++        out = ctx.actions.declare_file(ctx.label.name + ".bin")
++        tool = ctx.file._avr_objcopy
++        tool_files = ctx.attr._avr_gcc_files[DefaultInfo].files
++        args.add("-O", "binary")
++        for section in [".eeprom", ".fuse", ".lock", ".signature", ".user_signatures"]:
++            args.add("-R", section)
++        args.add(elf)
++        args.add(out)
+     else:  # esp32 family — the board name IS the esptool chip name
+         out = ctx.actions.declare_file(ctx.label.name + ".bin")
+         tool = ctx.file._esptool
+@@ -170,7 +183,7 @@ firmware_binary = rule(
+         ),
+         "board": attr.string(
+             mandatory = True,
+-            values = ["rp2350", "esp32c6", "esp32c3", "esp32p4", "esp32", "stm32g0", "stm32h7"],
++            values = ["rp2350", "esp32c6", "esp32c3", "esp32p4", "esp32", "stm32g0", "stm32h7", "attiny1616"],
+             doc = "Which board to build for (drives the transition + packager).",
+         ),
+         "opt_mode": attr.string(
+@@ -201,5 +214,11 @@ firmware_binary = rule(
+             cfg = "exec",
+         ),
+         "_arm_gcc_files": attr.label(default = "@arm_gcc//:all", cfg = "exec"),
++        "_avr_objcopy": attr.label(
++            default = "@avr_gcc//:objcopy",
++            allow_single_file = True,
++            cfg = "exec",
++        ),
++        "_avr_gcc_files": attr.label(default = "@avr_gcc//:all", cfg = "exec"),
+     },
+ )
+diff --git a/toolchains/cc/attiny1616/BUILD.bazel b/toolchains/cc/attiny1616/BUILD.bazel
+new file mode 100644
+index 0000000..de4322b
+--- /dev/null
++++ b/toolchains/cc/attiny1616/BUILD.bazel
+@@ -0,0 +1,54 @@
++# ATtiny1616 (tinyAVR 1-series, AVRxt core, 16 KB flash / 2 KB SRAM) cc_toolchain: our
++# config rule + the Nix avr-gcc (@avr_gcc), gated to //platforms:attiny1616. Bare metal on
++# avr-libc: its crt and vector table, no Arduino core. The toolchain adds no -O (like the
++# others): targets pick theirs, normally -Os.
++load("//toolchains/cc:cc_toolchain_config.bzl", "cc_toolchain_config")
++
++package(default_visibility = ["//visibility:public"])
++
++_MCU = ["-mmcu=attiny1616"]
++
++cc_toolchain_config(
++    name = "config",
++    toolchain_identifier = "attiny1616-avr-gcc",
++    target_cpu = "avrxmega3",
++    target_system_name = "avr",
++    gcc = "@avr_gcc//:gcc",
++    gpp = "@avr_gcc//:g++",
++    ar = "@avr_gcc//:ar",
++    strip = "@avr_gcc//:strip",
++    compile_flags = _MCU + [
++        "-ffunction-sections",
++        "-fdata-sections",
++        "-fno-exceptions",
++        "-no-canonical-prefixes",
++    ],
++    # The link goes through avr-g++ (the shared config links with gpp); C-only programs
++    # pull nothing from libstdc++ (avr-gcc ships none).
++    link_flags = _MCU + [
++        "-Wl,--gc-sections",
++    ],
++)
++
++cc_toolchain(
++    name = "attiny1616_cc",
++    all_files = "@avr_gcc//:all",
++    ar_files = "@avr_gcc//:all",
++    compiler_files = "@avr_gcc//:all",
++    dwp_files = "@avr_gcc//:all",
++    linker_files = "@avr_gcc//:all",
++    objcopy_files = "@avr_gcc//:all",
++    strip_files = "@avr_gcc//:all",
++    toolchain_config = ":config",
++)
++
++# Registered in MODULE.bazel; resolves when the target platform is attiny1616.
++toolchain(
++    name = "cc_toolchain",
++    target_compatible_with = [
++        "@platforms//os:none",
++        "//platforms:attiny1616_board",
++    ],
++    toolchain = ":attiny1616_cc",
++    toolchain_type = "@bazel_tools//tools/cpp:toolchain_type",
++)
