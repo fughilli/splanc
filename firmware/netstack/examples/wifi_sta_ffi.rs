@@ -291,7 +291,34 @@ pub extern "C" fn ns_tcp_seq_diag(out: *mut u32) -> u32 {
 pub extern "C" fn ns_tcp_listen(src: *const u8, sport: u16, iss: u32) {
     unsafe {
         let s = core::slice::from_raw_parts(src, 4);
-        cur().set(TcpConn::listen([s[0], s[1], s[2], s[3]], sport, iss));
+        let mut c = TcpConn::listen([s[0], s[1], s[2], s[3]], sport, iss);
+        c.delay_ack = DELAY_ACK;
+        cur().set(c);
+    }
+}
+
+/// Delayed ACKs (`TcpConn::delay_ack`) for connections listened from now on, and the
+/// ones that exist. The app must call `ns_tcp_ack_flush` for each slot every pass.
+static mut DELAY_ACK: bool = false;
+#[no_mangle]
+pub extern "C" fn ns_tcp_set_delay_ack(on: u32) {
+    unsafe {
+        DELAY_ACK = on != 0;
+        for c in (*core::ptr::addr_of_mut!(TCPS)).slots.iter_mut() {
+            if let Some(c) = c.as_mut() {
+                c.delay_ack = on != 0;
+            }
+        }
+    }
+}
+
+/// Send the selected slot's deferred ACK, if no segment carried it (`TcpConn::ack_flush`).
+#[no_mangle]
+pub extern "C" fn ns_tcp_ack_flush(out: *mut u8, cap: u32) -> u32 {
+    unsafe {
+        let Some(c) = cur().as_mut() else { return 0 };
+        let o = core::slice::from_raw_parts_mut(out, cap as usize);
+        c.ack_flush(o) as u32
     }
 }
 
@@ -443,14 +470,15 @@ pub extern "C" fn ns_tcp_take_takeover_request() -> u32 {
     unsafe { cur().as_mut().map(|c| c.take_takeover_request() as u32).unwrap_or(0) }
 }
 
-/// Copy the diagnostics counters, summed over the slots, into `out[0..8]`: rx data
+/// Copy the diagnostics counters, summed over the slots, into `out[0..10]`: rx data
 /// segments, out-of-order (discarded), duplicate, truncated, zero-window ACKs, RTOs, fast
-/// retransmits, segments dropped for a bad IP/TCP checksum. Zeros when there is no
+/// retransmits, segments dropped for a bad IP/TCP checksum, then `out[8..10]`: ACKs
+/// deferred and bare deferred ACKs flushed (delayed ACK). Zeros when there is no
 /// connection.
 #[no_mangle]
 pub extern "C" fn ns_tcp_stats(out: *mut u32) {
     unsafe {
-        let mut v = [0u32; 8];
+        let mut v = [0u32; 10];
         for s in (*core::ptr::addr_of!(TCPS)).slots.iter().filter_map(|c| c.as_ref()).map(|c| c.stats) {
             let f = [
                 s.rx_segs,
@@ -461,6 +489,8 @@ pub extern "C" fn ns_tcp_stats(out: *mut u32) {
                 s.rto,
                 s.fast_rexmit,
                 s.rx_bad_csum,
+                s.ack_deferred,
+                s.ack_flushed,
             ];
             for (a, b) in v.iter_mut().zip(f) {
                 *a = a.wrapping_add(b);
