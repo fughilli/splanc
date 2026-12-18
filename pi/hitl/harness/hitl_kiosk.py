@@ -45,6 +45,7 @@ from typing import Callable
 
 import hitl_ws
 import kiosk_core as core
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 
 SECRET = "hitl-boo"
 TIMEOUT_S = 15
@@ -585,8 +586,8 @@ def run(args) -> int:
                 ir = _rig_json(
                     f"PYTHONPATH={rt} python3 {rt}/hitl_improv.py provision "
                     f"--ssid {shlex.quote(ssid)} --pass {shlex.quote(pw or '')} --timeout 30 "
-                    "--deadline 170",
-                    200,
+                    f"--deadline 170 --lock-wait {PROVISION_LOCK_WAIT_S:g}",
+                    200 + PROVISION_LOCK_WAIT_S,
                 )
             except subprocess.TimeoutExpired as e:
                 tail = (
