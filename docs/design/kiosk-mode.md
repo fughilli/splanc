@@ -121,6 +121,38 @@ unlock does not re-enable it; disable the kiosk first.
    2. deploy and tune;
    3. `set_kiosk_config{capture_attract_from_current: true}`.
 
+## Opening the iOS app from the QR
+
+A kiosk QR is `https://splanc.io/app/#/kiosk?v=1&f=…&p=…` (loop/kiosk spec §3.2). Safari
+on iOS has no Web Bluetooth, so an iPhone visitor needs the native app, which reaches the
+fixture over CoreBluetooth.
+
+- **App installed.** The camera scan is a universal link: iOS opens the app and
+  `web/src/net/appLinks.ts` routes it to `#/kiosk?…`. This needs splanc.io's
+  `/.well-known/apple-app-site-association` to name the `/kiosk?*` fragment next to
+  `/share?*` (the site repo, below). The app opens only these two routes from a link
+  (`APP_LINK_ROUTES`).
+- **App not installed.** The web page says "Get the Splanc app". iOS passes no link through
+  an App Store or TestFlight install, so the visitor scans the QR again after installing,
+  or uses the visitor screen's "Find the installation near me" (D-716).
+- **Same-domain caveat.** iOS does not open a universal link tapped on a splanc.io page, so
+  an "Open in the app" button on `splanc.io/app` can't switch to the app. A camera scan, or
+  a link from another app, does.
+
+The site change (the `components` list of the one `details` entry):
+
+```json
+{
+  "/": "/app/*",
+  "#": "/kiosk?*",
+  "comment": "Splanc kiosk QR codes (play an installation as a visitor) open the iOS app"
+}
+```
+
+Merging it deploys the site, so the owner reviews it there. Phones read the file through
+Apple's CDN, which caches it, and mostly when the app is installed or updated: check a new
+entry with a fresh install a day after the deploy.
+
 ## Notes
 
 - **BLE and Wi-Fi.** On the netstack build, a wss client connecting kicks the BLE

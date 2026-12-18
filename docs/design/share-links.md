@@ -90,7 +90,9 @@ means nothing on another phone).
 3. **Opening the native app. Decided (2026-11-24): yes.** splanc.io serves
    `/.well-known/apple-app-site-association` naming `D9JWD94AGX.dev.splanc.app` for
    `/app/` with fragment `/share?*` only (Studio-Fug/splanc.io#15), so other `/app` links
-   still open the web app. The app gets `applinks:splanc.io` from `web/ios-config/apply.sh`
+   still open the web app. A kiosk QR (`#/kiosk?…`, docs/design/kiosk-mode.md) needs a
+   second component with fragment `/kiosk?*`; the app opens only these two routes from a
+   link (`APP_LINK_ROUTES`). The app gets `applinks:splanc.io` from `web/ios-config/apply.sh`
    behind `SPLANC_IOS_ASSOCIATED_DOMAINS=1`: like Sign in with Apple, the distribution
    profile must include Associated Domains first, or a signed build fails. `@capacitor/app`
    reports the opened link (`web/src/net/appLinks.ts`), and the app applies its fragment
