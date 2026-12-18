@@ -111,6 +111,7 @@ rust_static_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -182,6 +183,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -240,6 +242,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -419,6 +422,22 @@ rust_test(
 rust_test(
     name = "schedule_test",
     srcs = ["tests/schedule.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Loop mode (loop_ffi.rs) through the C ABI with main.cpp's file handling: set /
+# page / list, play, boundaries staged ahead and glided on their frame, the manual
+# pause + resume, a live hold, a reboot back in sync, flash writes only on start / stop.
+rust_test(
+    name = "loop_test",
+    srcs = ["tests/loop.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [

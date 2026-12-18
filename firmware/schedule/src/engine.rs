@@ -15,6 +15,10 @@
 //!   over (late, at once). A backward step never fires a rule twice: each rule
 //!   remembers the instant it last fired.
 //! - Edits keep a rule's last fire (by id), so re-sending a rule doesn't fire it again.
+//! - **Loops.** A loop start / stop is a state rule of the same kind as an effect rule
+//!   (what the lamp shows: the latest of them wins), and one with `power` also competes
+//!   with the power rules: the reconcile hands each rule out with the [`Fire::parts`]
+//!   it won.
 
 use ledmapper_clock::local::LocalOffset;
 
@@ -34,8 +38,11 @@ pub struct Slot {
     pub enabled: bool,
     pub when: When,
     pub kind: ActionKind,
-    /// Power: on. Unused otherwise.
+    /// Power: on. Loop: `power`. Unused otherwise.
     pub on: bool,
+    /// Loop: the loop (0 = any, on a stop) and start / stop.
+    pub loop_id: u8,
+    pub stop: bool,
     /// Brightness: the level (0..1).
     pub level: f32,
     /// Power: duration; brightness: ramp; effect: crossfade (ms).
@@ -55,7 +62,12 @@ impl Slot {
             Action::Power { on, duration_ms } => (on, 0.0, duration_ms),
             Action::Brightness { level, ramp_ms } => (false, level, ramp_ms),
             Action::Effect { crossfade_ms, .. } => (false, 0.0, crossfade_ms),
+            Action::Loop { power, .. } => (power, 0.0, 0),
             Action::Trigger { .. } | Action::None => (false, 0.0, 0),
+        };
+        let (loop_id, stop) = match rule.action {
+            Action::Loop { loop_id, stop, .. } => (loop_id, stop),
+            _ => (0, false),
         };
         Slot {
             id: rule.id,
@@ -63,6 +75,8 @@ impl Slot {
             when: rule.when,
             kind: rule.action.kind(),
             on,
+            loop_id,
+            stop,
             level,
             ms,
             last_fired_s: 0,
@@ -91,7 +105,19 @@ pub struct Fire {
     pub at_s: i64,
     /// A reconciliation (the state in force), not a scheduled fire.
     pub catch_up: bool,
+    /// Which of its effects to apply ([`PART_POWER`], [`PART_BRIGHTNESS`], [`PART_SHOW`]):
+    /// a scheduled fire applies all of them; a catch-up only the state it is the latest
+    /// for (a loop start whose power a later power rule overrides starts the loop only).
+    pub parts: u8,
 }
+
+/// [`Fire::parts`]: lamp power (power rules, a loop rule's `power`).
+pub const PART_POWER: u8 = 1;
+/// [`Fire::parts`]: the output brightness.
+pub const PART_BRIGHTNESS: u8 = 2;
+/// [`Fire::parts`]: what the lamp shows (an effect rule, a loop start / stop).
+pub const PART_SHOW: u8 = 4;
+pub const PART_ALL: u8 = PART_POWER | PART_BRIGHTNESS | PART_SHOW;
 
 /// The table is full (or the id is 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +148,8 @@ impl Engine {
             when: When::local(0, 0),
             kind: ActionKind::None,
             on: false,
+            loop_id: 0,
+            stop: false,
             level: 0.0,
             ms: 0,
             last_fired_s: 0,
@@ -252,6 +280,7 @@ impl Engine {
                     slot: *s,
                     at_s: t,
                     catch_up: false,
+                    parts: PART_ALL,
                 });
                 k += 1;
                 s.last_fired_s = to_u32(t);
@@ -299,22 +328,36 @@ impl Engine {
                 continue;
             }
             s.last_fired_s = to_u32(t);
-            let cat = match s.kind {
-                ActionKind::Power => 0,
-                ActionKind::Brightness => 1,
-                ActionKind::Effect => 2,
+            // The states this rule sets: power, brightness, what shows (bits 0..2).
+            let cats: u8 = match s.kind {
+                ActionKind::Power => PART_POWER,
+                ActionKind::Brightness => PART_BRIGHTNESS,
+                ActionKind::Effect => PART_SHOW,
+                ActionKind::Loop if s.on => PART_SHOW | PART_POWER,
+                ActionKind::Loop => PART_SHOW,
                 _ => continue,
             };
-            if best[cat].is_none_or(|(bt, _)| t > bt) {
-                best[cat] = Some((t, i));
+            for (cat, b) in best.iter_mut().enumerate() {
+                if cats & (1 << cat) != 0 && b.is_none_or(|(bt, _)| t > bt) {
+                    *b = Some((t, i));
+                }
             }
         }
+        // One fire per winning rule, with the parts it won.
         let mut k = 0;
-        for (t, i) in best.into_iter().flatten() {
+        for cat in 0..best.len() {
+            let Some((t, i)) = best[cat] else { continue };
+            let parts = (0..best.len())
+                .filter(|&c| best[c].is_some_and(|(_, j)| j == i))
+                .fold(0u8, |m, c| m | (1 << c));
+            if (0..cat).any(|c| best[c].is_some_and(|(_, j)| j == i)) {
+                continue; // already handed out with an earlier category
+            }
             out[k] = Some(Fire {
                 slot: self.slots[i],
                 at_s: t,
                 catch_up: true,
+                parts,
             });
             k += 1;
         }
