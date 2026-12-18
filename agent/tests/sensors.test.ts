@@ -142,7 +142,7 @@ test("the MPU-6050 driver source compiles in the agent's toolchain", { skip: ski
     return; // not in this test's runfiles
   }
   const s = await connect(["drivers"]);
-  const r = await s.deployDriver(src, 10, true);
+  const r = await s.deployDriver(src, 20, true);
   assert.equal(r["running"], true);
   s.close();
 });

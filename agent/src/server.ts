@@ -1379,7 +1379,8 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         "(all int; reads return -1 on a bus error) and publishes `export float|vecN name;` values. Every export " +
         "drives any effect uniform of the same name, live. One driver at a time (replaces the previous). feed_imu " +
         "routes an MPU-6050 driver's imu_raw_accel / imu_raw_gyro into the on-device fusion (A/B vs the native " +
-        "driver; needs a reboot to go back).",
+        "driver; needs a reboot to go back); a FIFO driver adds imu_raw_*_1/_2 (older samples) and imu_fifo = " +
+        "(count, period s) to feed up to 3 per poll (the stock MPU-6050 driver: interval_ms 20).",
       inputSchema: {
         source: z.string().min(1),
         interval_ms: z.number().int().min(5).max(10000).optional(),

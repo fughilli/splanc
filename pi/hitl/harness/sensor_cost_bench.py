@@ -12,7 +12,7 @@ that image and once on the plain image (the no-sensor baseline):
   2. a 300-LED plasma (the fx_perf_bench trig-heavy effect) renders,
   3. `native`: 8 s, then --windows FULL perf windows (frame cycles min/mean/max, overruns,
      dropped frames, fps, heap) + get_sensors (fusion cycles, samples, rate),
-  4. `driver`: submit_driver(mpu6050.fx, feed_imu, 10 ms) -> the driver task polls
+  4. `driver`: submit_driver(mpu6050.fx, feed_imu, 20 ms) -> the driver task polls
      the IMU (its own task + bus lock); 8 s, perf windows + get_driver_state,
   5. release; the DUT serial log's `[sensor-sim]` lines give the sensor task's
      own CPU per poll (bus waits excluded) and its share of the core.
