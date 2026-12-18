@@ -23,6 +23,7 @@ import time
 from urllib.parse import urlparse
 
 import hitl_metrics
+import phase_timer
 from ble_lock_core import PROVISION_LOCK_WAIT_S
 
 
@@ -279,7 +280,7 @@ def provision_backoff(attempt: int) -> float:
     return min(2.0 ** (attempt - 1), _PROVISION_BACKOFF_CAP_S)
 
 
-def provision_dut(
+def _provision_dut(
     res,
     ssid: str,
     password: str,
@@ -377,7 +378,21 @@ _LEASE_RE = re.compile(
 _WIRE_ACK = "[wire] PROV received"
 
 
+def provision_dut(res, ssid: str, password: str, timeout: float, *args, **kwargs) -> str:
+    """Provision the DUT onto WiFi over ImprovBLE; return its redirect URL (timed as
+    the `improv-provision` phase; see _provision_dut)."""
+    with phase_timer.phase("improv-provision"):
+        return _provision_dut(res, ssid, password, timeout, *args, **kwargs)
+
+
 def wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
+    """Provision the DUT over its wired serial console (timed as the `wire-provision`
+    phase; see _wire_provision_dut)."""
+    with phase_timer.phase("wire-provision"):
+        return _wire_provision_dut(res, ssid, password, timeout)
+
+
+def _wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
     """Provision the DUT onto WiFi over its WIRED serial console; return the redirect URL.
 
     The firmware bakes no WiFi credentials: with no BLE central it just idles until it

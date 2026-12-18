@@ -43,6 +43,7 @@ from typing import NamedTuple
 
 import esptool_reset
 import hitl_metrics
+import phase_timer
 import serial_capture
 
 
@@ -610,6 +611,7 @@ class Reservation:
     # --- lifecycle -------------------------------------------------------
     def acquire(self) -> None:
         """Reserve a matching free rig and hold it with a heartbeat thread."""
+        t_req = time.monotonic()
         self._gen_key()
         if self.priority == "dev":
             self._dev_backoff()
@@ -641,8 +643,11 @@ class Reservation:
         # (see WaitPolicy), and an old daemon for the legacy fixed 2400 s.
         env = os.environ.get("HITL_ACTIVATE_TIMEOUT")
         self._await_active(float(env) if env else None)
+        self._t_active = time.monotonic()
+        phase_timer.record("reserve-wait", t_req, self._t_active)
         print(
-            f"reserved: id={self.id} on {self.server} unit={self._unit} class={self.priority}",
+            f"reserved: id={self.id} on {self.server} unit={self._unit} class={self.priority}"
+            f" waited={self._t_active - t_req:.0f}s",
             flush=True,
         )
         # Default the gate's HITL_METRIC records to this rig + DUT.
@@ -1087,7 +1092,11 @@ class Reservation:
             q = "?outcome=cancelled" if outcome == "cancelled" else ""
             try:
                 _post(f"{self.server}/reservation/{self.id}/release{q}")
-                print("released", flush=True)
+                held = getattr(self, "_t_active", None)
+                print(
+                    "released" + (f" held={time.monotonic() - held:.0f}s" if held else ""),
+                    flush=True,
+                )
             except Exception as e:  # noqa: BLE001
                 print(f"release: {e}", flush=True)
         self.id = None
@@ -1286,6 +1295,15 @@ class Reservation:
         lock_dir = lock_dir or self.SERIALIZE_LOCK_DIR
         if isinstance(remote_cmd, list):
             remote_cmd = shlex.join(remote_cmd)
+        kind = phase_timer.classify_remote(remote_cmd)
+        if kind:
+            with phase_timer.phase(kind):
+                return self._ssh_serialized(remote_cmd, capture, timeout, lock_dir)
+        return self._ssh_serialized(remote_cmd, capture, timeout, lock_dir)
+
+    def _ssh_serialized(
+        self, remote_cmd: str, capture: bool, timeout: float | None, lock_dir: str
+    ) -> subprocess.CompletedProcess:
         # Pause the serial capture INSIDE the base64'd command (ssh() can't see it).
         if self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
