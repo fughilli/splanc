@@ -266,6 +266,10 @@ fn store_list_load_delete() {
         assert!(matches!(store(&format!("fx{i}"), "", GREEN), Some(SMsg::ResultReady(_))));
     }
     assert_eq!(list().r#effects.len(), MAX_STORED);
+    // One file per slot, named as main.cpp opens them (`fxs.<n>`, decimal).
+    let mut names: Vec<String> = FS.lock().unwrap().as_ref().unwrap().keys().filter(|k| k.starts_with("fxs.")).cloned().collect();
+    names.sort_by_key(|k| k[4..].parse::<usize>().unwrap_or(usize::MAX));
+    assert_eq!(names, (0..MAX_STORED).map(|n| format!("fxs.{n}")).collect::<Vec<_>>());
     assert_eq!(err_code(store("one-too-many", "", GREEN)), "store_full");
     // Replacing still works when full.
     assert!(matches!(store("fx1", "renamed", GREEN), Some(SMsg::ResultReady(_))));

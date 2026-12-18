@@ -321,6 +321,7 @@ unsafe fn write_status(src: u8, now_ms: u32, event: u8, out: *mut u8, cap: usize
         if event != EVENT_NONE {
             w.uint(10, event as u64);
         }
+        super::loop_ffi::write_now_field(w, 15);
     })
 }
 
@@ -693,7 +694,10 @@ unsafe fn tick(now_ms: u32) -> u32 {
     if c.enabled {
         if any_unlocked() {
             LAST_ACTIVITY_MS = now_ms;
-        } else if DIRTY && c.has_attract && now_ms.wrapping_sub(LAST_ACTIVITY_MS) >= c.timeout_s.saturating_mul(1000) {
+        } else if DIRTY
+            && (c.has_attract || super::loop_ffi::lm_loop_active())
+            && now_ms.wrapping_sub(LAST_ACTIVITY_MS) >= c.timeout_s.saturating_mul(1000)
+        {
             bits |= TICK_REVERT;
         }
     }
