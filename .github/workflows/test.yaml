@@ -364,6 +364,13 @@ jobs:
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
+        with:
+          # Full history + tags so status.sh `git describe` stamps a real version
+          # ("1.20.0-3-g688d7932" between releases). The default shallow checkout
+          # has no tags, so the site said "0.0.0-dev" (shipped to splanc.io on
+          # 2026-12-17). blob:none keeps it cheap: commits and tags, blobs on demand.
+          fetch-depth: 0
+          filter: blob:none
 
       # Free runner disk before the heavy Nix/Bazel build — see the `test` job
       # above (FUG-76). This job also builds the wasm bundles.
@@ -439,6 +446,9 @@ jobs:
           LEDMAPPER_DOCS_SITE: ${{ github.workspace }}/docs/site/html
           LEDMAPPER_WHATSNEW_DIR: ${{ github.workspace }}/_whatsnew
         run: bazel run //web:stage_site --disk_cache="$HOME/.cache/bazel-disk" -- "$GITHUB_WORKSPACE/_site"
+
+      - name: Check the app's version stamp
+        run: python3 tools/build_info/check_app_version.py "$GITHUB_WORKSPACE/_site/build-info.json"
 
       - name: Upload site artifact
         uses: actions/upload-artifact@v4
