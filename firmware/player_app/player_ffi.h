@@ -556,6 +556,7 @@ uint32_t lm_fx_xf_frame(uint32_t cpu_us, uint32_t lookahead_ms);
 bool lm_fps_held(void);
 // The rate the effect runs at now (the rung, or what it achieves while lagging).
 uint32_t lm_fps_current_fps(void);
+uint32_t lm_fx_render_gen(void);
 // Per-frame overrun budget in CPU cycles for the current rung (cpu_hz / fps).
 uint32_t lm_fps_budget_cycles(void);
 // Whether the lag state changed since last reported (read + update); *lagging
