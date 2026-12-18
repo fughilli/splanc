@@ -21,6 +21,7 @@ load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
@@ -111,6 +112,7 @@ rust_static_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -182,6 +184,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -240,6 +243,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -429,11 +433,43 @@ rust_test(
     ],
 )
 
+# Loop mode (loop_ffi.rs) through the C ABI with main.cpp's file handling: set /
+# page / list, play, boundaries staged ahead and glided on their frame, the manual
+# pause + resume, a live hold, a reboot back in sync, flash writes only on start / stop.
+rust_test(
+    name = "loop_test",
+    srcs = ["tests/loop.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Kiosk mode (kiosk_ffi.rs): the lock gate's arm table, the persisted record, the
 # owner config / unlock / idle revert / pushes through the C ABI. Own binary.
 rust_test(
     name = "kiosk_test",
     srcs = ["tests/kiosk.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Kiosk v2 (kiosk_ffi.rs): the guest pass, the visitor's scratch effect and its wipe after
+# the crossfade back to the show, "Back to the show", the D-719 takeover, the D-720 mesh
+# visitor scope. Own binary (process-global FFI state).
+rust_test(
+    name = "kiosk_visitor_test",
+    srcs = ["tests/kiosk_visitor.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
@@ -488,6 +524,21 @@ rust_test(
 rust_test(
     name = "led_link_test",
     srcs = ["tests/led_link.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# A kiosk visitor's effect uses the lamp's groups read-only (D-832): submit_module on a
+# locked connection links the loaded deck and is never kept; submit_groups stays refused.
+rust_test(
+    name = "led_link_kiosk_test",
+    srcs = ["tests/led_link_kiosk.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
@@ -1174,6 +1225,8 @@ _MESH_FFI_SYMS = [
     "ns_mesh_xfer",
     "ns_mesh_status_due",
     "ns_mesh_conns",
+    # Kiosk visitors play the group (D-720): the gateway relays the return to the show.
+    "ns_mesh_visitor_return",
     # Membership and administration (mesh M7).
     "ns_mesh_restore",
     "ns_mesh_persist",
@@ -1967,6 +2020,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_player_c6",
     app = ":esp32p4_player_c6",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",

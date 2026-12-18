@@ -155,6 +155,8 @@ SCENARIOS = [
             ("click", ".bridge-issues"),
             ("wait_for", ".bridge-issue"),
         ],
+        # The sheet only: the live controls behind its scrim aren't pressable.
+        root=".k-sheet",
         expect=".bridge-issue-list",
     ),
 ]

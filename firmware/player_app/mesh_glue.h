@@ -146,6 +146,8 @@ void ns_mesh_dispatch_done(void *m, uint32_t status, uint32_t code) __attribute_
 void lm_mesh_staged_cancel() __attribute__((weak));
 uint32_t ns_mesh_status_due(void *m, int64_t now_us) __attribute__((weak));
 void ns_mesh_conns(void *m, uint32_t ws, uint32_t ble) __attribute__((weak));
+// The kiosk's return to the show for the group a visitor played (D-720, mesh_gw.rs).
+int64_t ns_mesh_visitor_return(void *m, uint32_t group, uint32_t lead_ms, int64_t now_us) __attribute__((weak));
 // main.cpp (the player; absent from the OTA loader): dispatch a relayed control as if the
 // app sent it (0 ok, else *code), push a server frame to a connection, and the status inputs.
 int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) __attribute__((weak));

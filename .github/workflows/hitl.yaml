@@ -43,8 +43,10 @@
 # fails the job even if a retry passed elsewhere; it is never re-queued or skipped.
 # A failed flash or provisioning of the DUT fails the test (never a SKIP). A test that
 # passes only on a retry is FLAKY: the job passes, but it warns and lists the flake.
-# A test in pi/hitl/ci/quarantine.toml runs and reports but doesn't gate, unless its
-# rig was down.
+# A test in pi/hitl/ci/quarantine.toml runs only in the workflow_dispatch runs (the
+# 6-hourly scheduled run on main, or a dispatch with the `quarantined` input on), where
+# it reports but doesn't gate unless its rig was down. PR, push and merge-queue runs
+# skip it, so a known-broken test costs no board time there.
 #
 # Which tests run. push to main and workflow_dispatch run the whole pool. A
 # pull_request or merge_group runs only the pool tests its diff can affect
@@ -83,6 +85,15 @@ on:
         description: 'Target a specific rig base URL (else pick a free one from HITL_SERVERS)'
         required: false
         default: ''
+      quarantined:
+        # Owner decision: PR, push and merge-queue runs skip the quarantined tests
+        # (pi/hitl/ci/quarantine.toml); the 6-hourly scheduled dispatch on main runs and
+        # reports them, non-gating. Dispatch a PR branch with this on to verify a fix
+        # before un-quarantining.
+        description: 'Run the quarantined HITL tests (pi/hitl/ci/quarantine.toml)'
+        type: boolean
+        required: false
+        default: true
   # NOTE: the periodic "warm the perf-drift dashboards + catch between-merge flakes"
   # run is NO LONGER a GitHub `schedule:` cron — GitHub drops/heavily delays
   # scheduled runs on this repo (last seen 2.7-5.6h late, then skipped entirely). It
@@ -278,6 +289,7 @@ jobs:
         id: select
         env:
           EVENT: ${{ github.event_name }}
+          SKIP_QUARANTINED: ${{ github.event_name != 'workflow_dispatch' || inputs.quarantined == false }}
           BASE: ${{ steps.changes.outputs.base }}
           CHANGED: ${{ steps.changes.outputs.files }}
           TD_VERSION: v0.34.0
@@ -321,12 +333,16 @@ jobs:
           else
             echo "no base revision" > "$t/td.err"
           fi
+          # Quarantined tests run only in the scheduled (workflow_dispatch) runs.
+          skipq=""
+          if [ "$SKIP_QUARANTINED" = "true" ]; then skipq="pi/hitl/ci/quarantine.toml"; fi
           python3 pi/hitl/ci/hitl_select.py \
             --pool "$t/hitl-pool.txt" \
             ${CHANGED:+--changed-files "$CHANGED"} \
             --impacted "$t/td.txt" --impact-error "$t/td.err" \
             --impact-universe "$t/hitl-universe.txt" \
             --force-all "$force" --base "$BASE" --head "$GITHUB_SHA" \
+            ${skipq:+--skip-quarantined "$skipq"} \
             --out-json "$t/hitl-selection.json" --out-pool "$t/hitl-selected.txt" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
@@ -560,6 +576,111 @@ jobs:
           # each holds 2-3 DUTs of ONE rig (mesh_gang.py: all or none, so concurrent
           # mesh tests can't deadlock). mesh_app_e2e drives the real app in Chromium.
           if echo "$all" | grep -q ':mesh_app_e2e$'; then install_chromium_libs mesh_app_e2e; fi
+          # The phone lanes (Android/iOS journeys) use their own phones and benches, not
+          # the C6 pool, so they run ALONGSIDE the pool instead of after it (D-786: they
+          # added 6-15 min to most runs). Their test env differs from the pool's
+          # (HITL_SERVERS must not reach them), so they can't share one bazel test; they
+          # run in a second output base, started only after this base has realized every
+          # Nix toolchain and built their targets, so two bazels never fetch through Nix
+          # at once (FUG-84) and the second one builds from the disk cache. Their output
+          # is printed after the pool's; their testlogs are copied into this base's
+          # bazel-testlogs for the evidence/outputs steps below. With no pool test they
+          # run here in the main base, as before.
+          android=""; ios=""
+          if [ "${{ steps.android_gate.outputs.run_android }}" = "true" ]; then
+            android=$(bazel query 'attr(tags, "hitl_android", tests(//...))')
+            if [ -z "$android" ]; then echo "no hitl_android-tagged tests found"; exit 1; fi
+          fi
+          if [ "${{ steps.ios_gate.outputs.run_ios }}" = "true" ]; then
+            ios=$(bazel query 'attr(tags, "hitl_ios", tests(//...))')
+            if [ -z "$ios" ]; then echo "no hitl_ios-tagged tests found"; exit 1; fi
+          fi
+          run_phone_lanes() {
+            local prc=0
+            # The Android phone-HITL journeys (any free `android-phone` unit: the tagged
+            # rigs + amd-rig's :8088 phone daemon, see phone_pool.py). Separate from the
+            # pool run: NOT the $HITL_SERVERS list and NOT the `--server` dispatch
+            # input, so we do NOT forward server_arg here.
+            # Gated by the android_gate step (scheduled → always; PR/push → opt-in). The
+            # `hitl_android` tag (underscore) is deliberately NOT matched by the `\bhitl\b`
+            # pool query, so this never rides along on an ordinary PR.
+            if [ "${{ steps.android_gate.outputs.run_android }}" = "true" ]; then
+              echo "::group::Android phone-HITL journeys (any android-phone unit, GATING when run)"
+              echo "collected Android tests:"; echo "$android"
+              na=$(echo "$android" | wc -w)
+              # --flaky_test_attempts=2: one re-flash/re-provision retry absorbs a per-boot
+              #   wedge or a transient BLE-chooser / WiFi-join hiccup; a real regression
+              #   still fails both attempts and gates.
+              bazel ${phone_ob:+--output_base=$phone_ob} test $android \
+                -c opt \
+                ${phone_ob:+--experimental_convenience_symlinks=ignore} \
+                --experimental_worker_for_repo_fetching=off \
+                --loading_phase_threads=1 \
+                --disk_cache="$HOME/.cache/bazel-disk" \
+                --test_output=all \
+                --jobs="$na" \
+                --local_test_jobs="$na" \
+                --flaky_test_attempts=2 \
+                --test_env=HITL_EXTRA_SERVERS \
+                --test_env=HITL_ANDROID_PIN \
+                --test_env=HITL_PRIORITY \
+                --test_env=HITL_OWNER \
+                --test_env=HITL_SERIAL_LOG_DIR \
+                --test_env=GITHUB_SHA || prc=1
+              echo "::endgroup::"
+            else
+              echo "Android phone-HITL journeys skipped this run (see the android_gate step)."
+            fi
+
+            # The iOS phone-HITL journeys (any free `ios-phone` unit). Like Android: chosen
+            # by type across the tagged rigs (phone_pool.py), gated by ios_gate, and
+            # tagged `hitl_ios` so the `\bhitl\b` pool query never collects it.
+            if [ "${{ steps.ios_gate.outputs.run_ios }}" = "true" ]; then
+              echo "::group::iOS phone-HITL journeys (any ios-phone unit, GATING when run)"
+              echo "collected iOS tests:"; echo "$ios"
+              ni=$(echo "$ios" | wc -w)
+              # --flaky_test_attempts=2: one retry absorbs a transient sign/install/launch
+              #   or reservation hiccup; a real regression fails both attempts and gates.
+              bazel ${phone_ob:+--output_base=$phone_ob} test $ios \
+                -c opt \
+                ${phone_ob:+--experimental_convenience_symlinks=ignore} \
+                --experimental_worker_for_repo_fetching=off \
+                --loading_phase_threads=1 \
+                --disk_cache="$HOME/.cache/bazel-disk" \
+                --test_output=all \
+                --jobs="$ni" \
+                --local_test_jobs="$ni" \
+                --flaky_test_attempts=2 \
+                --test_env=HITL_EXTRA_SERVERS \
+                --test_env=HITL_IOS_JOURNEYS \
+                --test_env=HITL_IOS_BLE_MODE \
+                --test_env=HITL_IOS_FLASH_C6 \
+                --test_env=HITL_PRIORITY \
+                --test_env=HITL_OWNER \
+                --test_env=HITL_SERIAL_LOG_DIR \
+                --test_env=GITHUB_SHA || prc=1
+              echo "::endgroup::"
+            else
+              echo "iOS phone-HITL journeys skipped this run (see the ios_gate step)."
+            fi
+            return $prc
+          }
+          phone_ob=""
+          phone_pid=""
+          if [ -n "$all" ] && [ -n "$android$ios" ]; then
+            phone_ob="$HOME/.cache/bazel-phone-ob"
+            echo "::group::Build the pool and phone targets (before the lanes run side by side)"
+            bazel build $all $android $ios \
+              -c opt \
+              --experimental_worker_for_repo_fetching=off \
+              --loading_phase_threads=1 \
+              --disk_cache="$HOME/.cache/bazel-disk" \
+              || echo "::warning::pre-build failed; the test runs below report it"
+            echo "::endgroup::"
+            run_phone_lanes > "$RUNNER_TEMP/hitl-phone-lanes.log" 2>&1 &
+            phone_pid=$!
+            echo "phone lanes running alongside the pool (pid $phone_pid, output base $phone_ob)"
+          fi
           echo "::group::HITL tests (GATING)"
           t="$RUNNER_TEMP"
           if [ -n "$all" ]; then
@@ -589,73 +710,21 @@ jobs:
             echo "::endgroup::"
           fi
 
-          # The Android phone-HITL journeys (any free `android-phone` unit: the tagged
-          # rigs + amd-rig's :8088 phone daemon, see phone_pool.py). Separate from the
-          # pool run above: NOT the $HITL_SERVERS list and NOT the `--server` dispatch
-          # input, so we do NOT forward server_arg here.
-          # Gated by the android_gate step (scheduled → always; PR/push → opt-in). The
-          # `hitl_android` tag (underscore) is deliberately NOT matched by the `\bhitl\b`
-          # query above, so this never rides along on an ordinary PR.
-          if [ "${{ steps.android_gate.outputs.run_android }}" = "true" ]; then
-            echo "::group::Android phone-HITL journeys (any android-phone unit, GATING when run)"
-            android=$(bazel query 'attr(tags, "hitl_android", tests(//...))')
-            echo "collected Android tests:"; echo "$android"
-            if [ -z "$android" ]; then echo "no hitl_android-tagged tests found"; exit 1; fi
-            na=$(echo "$android" | wc -w)
-            # --flaky_test_attempts=2: one re-flash/re-provision retry absorbs a per-boot
-            #   wedge or a transient BLE-chooser / WiFi-join hiccup; a real regression
-            #   still fails both attempts and gates.
-            bazel test $android \
-              -c opt \
-              --experimental_worker_for_repo_fetching=off \
-              --loading_phase_threads=1 \
-              --disk_cache="$HOME/.cache/bazel-disk" \
-              --test_output=all \
-              --jobs="$na" \
-              --local_test_jobs="$na" \
-              --flaky_test_attempts=2 \
-              --test_env=HITL_EXTRA_SERVERS \
-              --test_env=HITL_ANDROID_PIN \
-              --test_env=HITL_PRIORITY \
-              --test_env=HITL_OWNER \
-              --test_env=HITL_SERIAL_LOG_DIR \
-              --test_env=GITHUB_SHA || rc=1
+          if [ -n "$phone_pid" ]; then
+            wait "$phone_pid" || rc=1
+            echo "::group::Phone lanes (ran alongside the pool)"
+            cat "$RUNNER_TEMP/hitl-phone-lanes.log"
             echo "::endgroup::"
-          else
-            echo "Android phone-HITL journeys skipped this run (see the android_gate step)."
-          fi
-
-          # The iOS phone-HITL journeys (any free `ios-phone` unit). Like Android: chosen
-          # by type across the tagged rigs (phone_pool.py), gated by ios_gate, and
-          # tagged `hitl_ios` so the `\bhitl\b` pool query above never collects it.
-          if [ "${{ steps.ios_gate.outputs.run_ios }}" = "true" ]; then
-            echo "::group::iOS phone-HITL journeys (any ios-phone unit, GATING when run)"
-            ios=$(bazel query 'attr(tags, "hitl_ios", tests(//...))')
-            echo "collected iOS tests:"; echo "$ios"
-            if [ -z "$ios" ]; then echo "no hitl_ios-tagged tests found"; exit 1; fi
-            ni=$(echo "$ios" | wc -w)
-            # --flaky_test_attempts=2: one retry absorbs a transient sign/install/launch
-            #   or reservation hiccup; a real regression fails both attempts and gates.
-            bazel test $ios \
-              -c opt \
-              --experimental_worker_for_repo_fetching=off \
-              --loading_phase_threads=1 \
-              --disk_cache="$HOME/.cache/bazel-disk" \
-              --test_output=all \
-              --jobs="$ni" \
-              --local_test_jobs="$ni" \
-              --flaky_test_attempts=2 \
-              --test_env=HITL_EXTRA_SERVERS \
-              --test_env=HITL_IOS_JOURNEYS \
-              --test_env=HITL_IOS_BLE_MODE \
-              --test_env=HITL_IOS_FLASH_C6 \
-              --test_env=HITL_PRIORITY \
-              --test_env=HITL_OWNER \
-              --test_env=HITL_SERIAL_LOG_DIR \
-              --test_env=GITHUB_SHA || rc=1
-            echo "::endgroup::"
-          else
-            echo "iOS phone-HITL journeys skipped this run (see the ios_gate step)."
+            # Their testlogs (test.xml, outputs.zip, attempts) into this base's, where the
+            # evidence and test-outputs steps look.
+            ptl=$(bazel --output_base="$phone_ob" info -c opt bazel-testlogs 2>/dev/null || true)
+            mtl=$(readlink -f bazel-testlogs || true)
+            if [ -n "$ptl" ] && [ -d "$ptl" ] && [ -n "$mtl" ] && [ -d "$mtl" ]; then
+              cp -a "$ptl/." "$mtl/" || echo "::warning::could not copy the phone lanes' testlogs"
+            fi
+            bazel --output_base="$phone_ob" shutdown || true
+          elif [ -n "$android$ios" ]; then
+            run_phone_lanes || rc=1
           fi
           exit $rc
 

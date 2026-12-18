@@ -12,6 +12,7 @@ load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_static_library", "rust_test")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -143,6 +144,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_tracker_dump",
     app = ":esp32p4_tracker_dump",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",
@@ -161,6 +163,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_tracker",
     app = ":esp32p4_tracker",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",

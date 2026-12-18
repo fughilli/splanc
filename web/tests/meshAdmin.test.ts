@@ -440,6 +440,14 @@ test("whole-mesh control: small changes wrap, effect programs go to the effect s
   const big = meshRoute(m({ type: "submit_effect", effectId: "fx", fxb: new Uint8Array(400).fill(1), activate: true }), encodeClient);
   assert.equal(big.kind, "large");
   assert.ok(big.kind === "large" && big.inner.length > 400);
+  // A group's loops: a resume / a one-entry page wraps; a page too big for a packet is never
+  // shared as an effect program.
+  assert.equal(meshRoute(m({ type: "loop_control", action: 4, loopId: 1 }), encodeClient).kind, "wrap");
+  const entry = (i: number) => ({ effectId: `effect-number-${i}-with-a-long-id`, durationS: 60 });
+  const one = m({ type: "set_loop", loop: { id: 1, name: "evening", entries: [entry(0)] }, more: true });
+  assert.equal(meshRoute(one, encodeClient).kind, "wrap");
+  const page = m({ type: "set_loop", loop: { id: 1, name: "evening", entries: [0, 1, 2, 3, 4, 5, 6, 7].map(entry) } });
+  assert.equal(meshRoute(page, encodeClient).kind, "direct");
 });
 
 test("per-member results: which fixtures got a whole-mesh change", async () => {
