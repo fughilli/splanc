@@ -1323,16 +1323,68 @@ today.</p></li>
 <li><p>On the first poll it checks WHO_AM_I and programs the part exactly like the
 native driver: PLL, 100 Hz, DLPF 42, ±1000 °/s, ±8 g, and the FIFO for
 accel + gyro (12-byte frames).</p></li>
-<li><p>It runs at 20 ms (D-869). Each poll reads FIFO_COUNT, then prefetches the 2
-waiting frames (24 bytes of FIFO_R_W) in one transaction and reads the words
-from it with <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code>. It exports <code class="docutils literal notranslate"><span class="pre">imu_raw_accel</span></code> / <code class="docutils literal notranslate"><span class="pre">imu_raw_gyro</span></code>
-(the newest, counts), <code class="docutils literal notranslate"><span class="pre">imu_raw_*_1</span></code> (the frame before) and <code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> =
-(frames, 0.01 s).</p></li>
-<li><p>A late poll takes up to 3 frames (<code class="docutils literal notranslate"><span class="pre">imu_raw_*_2</span></code>), so a backlog drains. An
+<li><p>The default runs at 10 ms. Each poll prefetches 0x3B..0x48 (accel,
+temperature, gyro: 14 bytes) in one transaction, reads the six words from it
+with <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code> and exports <code class="docutils literal notranslate"><span class="pre">imu_raw_accel</span></code> / <code class="docutils literal notranslate"><span class="pre">imu_raw_gyro</span></code> (counts).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">mpu6050_fifo.fx</span></code> is the <strong>fused-poll variant</strong> (D-869), run at 20 ms. Each
+poll reads FIFO_COUNT, then prefetches the 2 waiting frames (24 bytes of
+FIFO_R_W) in one transaction. It exports the newest frame as <code class="docutils literal notranslate"><span class="pre">imu_raw_*</span></code>,
+the one before as <code class="docutils literal notranslate"><span class="pre">imu_raw_*_1</span></code>, and <code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> = (frames, 0.01 s). A late
+poll takes up to 3 frames (<code class="docutils literal notranslate"><span class="pre">imu_raw_*_2</span></code>), so a backlog drains, and an
 overflowed or misaligned FIFO is reset.</p></li>
-<li><p>10 ms polls of the data registers (one 14-byte prefetch per sample, the
-#929 driver) cost about the same driver CPU with +5 ms less latency, but
-dropped to 30 fps more often (<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.6).</p></li>
+</ul>
+<p><strong>Batching a FIFO is the driver author’s choice</strong> (the owner’s D-869 call:
+agents pick it per driver, trading latency for frame time). The primitives:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> on a FIFO register reads several queued samples in one
+transaction (up to 32 bytes).</p></li>
+<li><p>The poll interval is the submitter’s (<code class="docutils literal notranslate"><span class="pre">interval_ms</span></code>, 5 ms to 10 s).</p></li>
+<li><p>For <code class="docutils literal notranslate"><span class="pre">feed_imu</span></code>, export <code class="docutils literal notranslate"><span class="pre">imu_raw_*_1</span></code> / <code class="docutils literal notranslate"><span class="pre">_2</span></code> and <code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> = (count,
+period s).</p></li>
+<li><p>Limits: 20,000 instructions per poll (the FIFO variant uses 136), 8
+exports (it uses all 8) and a 1.5 KiB program (it is 1.1 KB).</p></li>
+</ul>
+<p>Measured on HITL (real bus, simulated MPU-6050, 300-LED plasma, one session;
+<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.6):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>Default, 10 ms</p></th>
+<th class="head"><p>Fused FIFO, 20 ms</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Render fps</p></td>
+<td><p>35 in 5 of 10 windows, else 30</p></td>
+<td><p><strong>35 in 10 of 10</strong></p></td>
+</tr>
+<tr class="row-odd"><td><p>Render frame cost (mean)</p></td>
+<td><p>+6.0 to +6.8%</p></td>
+<td><p><strong>+5.5 to +6.3%</strong> (~1 point less)</p></td>
+</tr>
+<tr class="row-even"><td><p>Driver CPU</p></td>
+<td><p>2.7% of the core (43 k per poll)</p></td>
+<td><p>2.7% (87 k per poll)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Latency to the fusion</p></td>
+<td><p><strong>next poll: 5 ms average, 10 ms worst</strong></p></td>
+<td><p>+5 ms average, +10 ms worst</p></td>
+</tr>
+<tr class="row-even"><td><p>Fusion updates</p></td>
+<td><p><strong>100 Hz</strong></p></td>
+<td><p>50 Hz (still 100 samples/s)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Heap</p></td>
+<td><p>7,520 B slot</p></td>
+<td><p>same</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Pick the FIFO variant when steady render fps matters more than the freshest
+motion (ambient effects); keep 10 ms for fast gestures and taps.</p>
+<ul class="simple">
 <li><p>With <code class="docutils literal notranslate"><span class="pre">submit_driver{feed_imu}</span></code>, the host hands those counts to the <strong>same
 native</strong> <code class="docutils literal notranslate"><span class="pre">Hub::ingest</span></code>: scaling, calibration, rest learning, Mahony, gestures,
 the snapshot and the <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> pool.</p></li>
@@ -1354,15 +1406,15 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-odd"><td><p>Sample timing</p></td>
 <td><p>IMU clock (FIFO), dt exact; tolerates 0.4–0.8 s of starvation</p></td>
-<td><p>Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (<code class="docutils literal notranslate"><span class="pre">jitter_us_max</span></code>). The stock VM driver reads the FIFO: 20 ms polls, 2 samples each, stamped 10 ms apart (D-869)</p></td>
+<td><p>Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (<code class="docutils literal notranslate"><span class="pre">jitter_us_max</span></code>). The fused-poll variant (<code class="docutils literal notranslate"><span class="pre">mpu6050_fifo.fx</span></code>) reads the FIFO instead: 20 ms polls, 2 samples each, stamped 10 ms apart (D-869)</p></td>
 </tr>
 <tr class="row-even"><td><p>Bus operations per sample</p></td>
 <td><p>~1 (2 samples per 20 ms drain: count + 24 B burst)</p></td>
-<td><p><strong>1</strong>: the same drain, a count read + a 24-byte <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> per 2 samples (D-869; 6 per sample before D-864)</p></td>
+<td><p><strong>1</strong> (a 14-byte <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code>; 6 before D-864). The FIFO variant: the native drain, a count read + a 24-byte prefetch per 2 samples</p></td>
 </tr>
 <tr class="row-odd"><td><p>Driver CPU per sample</p></td>
 <td><p>Rust driver: a few hundred cycles plus bus waits</p></td>
-<td><p><strong>136 VM ops</strong> per 20 ms poll (2 samples) and 2 transactions; <strong>~87 k cycles</strong> of driver-task CPU per poll on HITL (bus wait excluded), 2.7% of the core, mostly flash-cache refills. The same 2.7% as the 10 ms register driver (52 ops, ~43 k per poll): halving the polls doubled the cost of each. The transfers hold only the driver and bus locks</p></td>
+<td><p><strong>52 VM ops</strong> per 10 ms poll and 1 transaction; <strong>~43 k cycles</strong> of driver-task CPU per poll on HITL (bus wait excluded), 2.7% of the core, mostly flash-cache refills. The FIFO variant: 136 ops and ~87 k per 20 ms poll, the same 2.7%</p></td>
 </tr>
 <tr class="row-even"><td><p>Fusion CPU</p></td>
 <td><p>identical (<code class="docutils literal notranslate"><span class="pre">Hub::ingest</span></code>, ~25–35 k cycles)</p></td>
@@ -1374,7 +1426,7 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-even"><td><p>Effect frame time / TLS</p></td>
 <td><p>none: separate priority-5 task, no mutex</p></td>
-<td><p>The driver task preempts render at each 20 ms poll: <strong>+5.5 to +6.3% mean (+3.6 to +4.9% min) render frame cycles</strong> under a 300-LED plasma, fps 35 in 10 of 10 windows (HITL, real bus, simulated IMU). Polling the registers at 10 ms instead: +6.0 to +6.8%, fps 35 in 5 of 10 (+8 to +9% with 6 transactions per poll). Each IMU sample reaches the fusion +5 ms later on average (+10 ms worst) than at 10 ms polls. Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack’s task (<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.5, §4.6)</p></td>
+<td><p>The driver task preempts render at each poll: <strong>+6.0 to +6.8% mean render frame cycles</strong> at 10 ms under a 300-LED plasma, fps 35 in 5 of 10 windows (HITL, real bus, simulated IMU; +8 to +9% with 6 transactions per poll). The FIFO variant at 20 ms: +5.5 to +6.3%, fps 35 in 10 of 10, for +5 ms average (+10 ms worst) latency. Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack’s task (<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.5, §4.6)</p></td>
 </tr>
 </tbody>
 </table>
