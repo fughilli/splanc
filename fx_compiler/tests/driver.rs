@@ -412,3 +412,86 @@ fn uart_and_blob_intrinsics_target_their_pseudo_devices() {
     assert!(compile("export float r; void poll() { r = float(uart_tx(1.0)); }").is_err(), "int args");
     assert!(compile("export float r; void poll() { r = float(blob_len(1)); }").is_err(), "arity");
 }
+
+/// A simulated splanc.touch for its reference driver, with hot-plug: `present` answers
+/// i2c_present (pseudo device 0x83) and gates every register access.
+struct TouchBus {
+    present: bool,
+    taps: u8,
+    uptime: u8,
+    events: u8,
+}
+
+impl I2cBus for TouchBus {
+    fn write(&mut self, _addr: u8, _bytes: &[u8]) -> bool {
+        self.present
+    }
+    fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        if addr == 0x83 {
+            out[0] = (self.present && reg == 0x30) as u8;
+            return true;
+        }
+        if addr != 0x30 || !self.present {
+            return false;
+        }
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = match reg + i as u8 {
+                0x00 => 0x7C,
+                0x02 => 0x02,
+                0x03 => std::mem::take(&mut self.events),
+                0x04 => self.taps,
+                0x0D => self.uptime,
+                _ => 0,
+            };
+        }
+        true
+    }
+}
+
+/// peripherals/splanc.touch/driver.fx survives hot-plug: unplugged -> touch_ok 0 and its
+/// exports still publish (no bus error); replugged after a restart (counter back at 0) ->
+/// no phantom taps, and taps after that count normally.
+#[test]
+fn splanc_touch_driver_survives_hotplug() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner());
+    let src = include_str!("../../peripherals/splanc.touch/driver.fx");
+    let c = compile(src).expect("the splanc.touch driver compiles");
+    let get = |vm: &Vm, n: &str| {
+        let e = c.exports.iter().find(|e| e.name == n).unwrap();
+        let mut v = [0.0f32];
+        vm.export(e.slot as usize, &mut v);
+        v[0]
+    };
+    let mut vm = Vm::new();
+    let prog = Program::parse(&c.fxb).unwrap();
+    let mut bus = TouchBus { present: true, taps: 40, uptime: 100, events: 0 };
+    let mut step = |vm: &mut Vm, bus: &mut TouchBus| vm.run_poll(&prog, &Frame::default(), bus, &Budget::default()).0;
+    assert_eq!(step(&mut vm, &mut bus), Outcome::Ok);
+    assert_eq!(get(&vm, "touch_ok"), 1.0);
+    let taps0 = get(&vm, "touch_tap");
+    bus.taps = 42; // two taps
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_tap") - taps0, 2.0);
+    // Unplugged: touch_ok drops (published: i2c_present is no bus error).
+    bus.present = false;
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_ok"), 0.0);
+    // Replugged: the module restarted, its counter is 0 again (one tap since power-up).
+    bus.present = true;
+    bus.taps = 1;
+    bus.uptime = 0;
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_ok"), 1.0);
+    let after = get(&vm, "touch_tap");
+    assert_eq!(after - taps0, 2.0, "no phantom taps from the counter going 42 -> 1");
+    bus.taps = 2;
+    bus.uptime = 1;
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_tap") - after, 1.0, "a real tap after the replug counts");
+    // A restart without an unplug (UPTIME_S went backwards): re-baselined too.
+    bus.taps = 0;
+    bus.uptime = 0;
+    let before = get(&vm, "touch_tap");
+    step(&mut vm, &mut bus);
+    assert_eq!(get(&vm, "touch_tap"), before);
+}

@@ -1,0 +1,38 @@
+# The splanc peripheral registry (README.md).
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(glob(["*/driver.fx"]))
+
+ENTRY_FILES = glob([
+    "*/peripheral.json",
+    "*/driver.fx",
+    "*/REGISTERS.md",
+])
+
+# Rewrites web/src/hardware/peripheralRegistry.gen.ts in the workspace.
+py_binary(
+    name = "gen_registry",
+    srcs = ["gen_registry.py"],
+    data = ENTRY_FILES + [
+        "//firmware/sensor:drivers/i2c_dfu.fx",
+        "//firmware/sensor:drivers/updi_flash.fx",
+    ],
+)
+
+py_test(
+    name = "registry_test",
+    srcs = [
+        "gen_registry.py",
+        "registry_test.py",
+    ],
+    data = ENTRY_FILES + [
+        "//fx_compiler:fx_compile",
+        "//firmware/sensor:drivers/i2c_dfu.fx",
+        "//firmware/sensor:drivers/updi_flash.fx",
+        "//web:src/hardware/peripheralRegistry.gen.ts",
+    ],
+    env = {"FX_COMPILE": "$(rootpath //fx_compiler:fx_compile)"},
+    main = "registry_test.py",
+)
