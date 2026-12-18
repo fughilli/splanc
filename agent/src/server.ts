@@ -36,6 +36,17 @@ import { localBugOptions, registerFileBug, type BugFilingOptions } from "./bugs"
 import { meshRelay, meshView, type BridgeMesh } from "./bridge/mesh";
 import { DEPLOY_LIBRARY_SHAPE, registerLibraryTools } from "./libraryLocal";
 import { progress, withCancel, withProgress, type ProgressSink } from "./progress";
+import { readFileSync } from "node:fs";
+import {
+  flashImage,
+  flasherSource,
+  peripheralById,
+  peripheralsAtAddress,
+  peripheralsForUsb,
+  searchPeripherals,
+  PERIPHERALS,
+  type PeripheralRegistryEntry,
+} from "../../web/src/hardware/peripheralRegistry";
 import { IDENTITY, bbox, normQuat, placeFixtures, summarizeRoom, yaw, type Quat, type Vec3 } from "./room";
 import {
   DeckRoomError,
@@ -132,15 +143,30 @@ interface CallExtra {
  * them (a progressToken), a log message (hosts that show server logs), and the
  * optional echo (the stdio server's stderr).
  */
+/** A text progress bar for progress messages: `[########............]`. */
+function progressBar(fraction: number, width = 20): string {
+  const n = Math.round(Math.min(1, Math.max(0, fraction)) * width);
+  return `[${"#".repeat(n)}${".".repeat(width - n)}]`;
+}
+
 function callSink(server: McpServer, extra: CallExtra | undefined, echo?: ProgressSink): ProgressSink {
   const token = extra?._meta?.progressToken;
-  let n = 0;
-  return (message) => {
+  // MCP progress must increase with every notification. A message without a fraction
+  // steps it by one; one with a fraction maps 0..1 onto 0..PROGRESS_TOTAL (with a total,
+  // so a client can draw a bar) and is only sent as progress when that moved forward.
+  const PROGRESS_TOTAL = 1000;
+  let last = 0;
+  return (message, fraction) => {
     echo?.(message);
     if (token !== undefined && extra?.sendNotification) {
-      extra
-        .sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++n, message } })
-        .catch(() => undefined);
+      let params: { progressToken: string | number; progress: number; total?: number; message: string } | null;
+      if (fraction === undefined) {
+        params = { progressToken: token, progress: ++last, message };
+      } else {
+        const p = Math.round(Math.min(1, Math.max(0, fraction)) * PROGRESS_TOTAL);
+        params = p > last ? { progressToken: token, progress: (last = p), total: PROGRESS_TOTAL, message } : null;
+      }
+      if (params) extra.sendNotification({ method: "notifications/progress", params }).catch(() => undefined);
     }
     if (server.isConnected()) {
       server.server.sendLoggingMessage({ level: "info", logger: "splanc", data: message }).catch(() => undefined);
@@ -1405,6 +1431,227 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
       inputSchema: { players },
     },
     ({ players: sel }) => guard(async () => ok(await fan(sel, (s) => s.removeDriver()))),
+  );
+
+  // -- the peripheral registry (peripherals/README.md) ---------------------------------
+  const entryView = (e: PeripheralRegistryEntry, withSource: boolean) => {
+    const m = e.manifest;
+    return {
+      id: m.id,
+      name: m.name,
+      vendor: m.vendor,
+      summary: m.summary,
+      bus: m.bus,
+      connector: m.connector,
+      status: m.status,
+      ...(m.i2c
+        ? {
+            i2c: {
+              addresses: m.i2c.addresses.map((a) => `0x${a.toString(16)}`),
+              default_address: `0x${m.i2c.default_address.toString(16)}`,
+              address_note: m.i2c.address_note,
+              pullups: m.i2c.pullups,
+              identify: m.i2c.identify,
+            },
+          }
+        : {}),
+      ...(m.usb ? { usb: m.usb } : {}),
+      driver: {
+        poll_interval_ms: m.driver.poll_interval_ms,
+        settings: m.driver.config,
+        exports: m.driver.exports,
+        ...(withSource ? { source: e.driverSource } : {}),
+      },
+      ...(m.firmware
+        ? {
+            firmware: {
+              mcu: m.firmware.mcu,
+              version: m.firmware.version,
+              build: m.firmware.bazel_target,
+              flash: m.firmware.flash,
+            },
+          }
+        : {}),
+      repo_path: e.path,
+    };
+  };
+  server.registerTool(
+    "find_peripheral",
+    {
+      description:
+        "Look up the splanc peripheral registry (known Qwiic/I2C and USB modules, each with a reference driver) " +
+        "BEFORE writing a driver for someone's module. Search by I2C address (from scan_i2c), USB vid/pid, id, or " +
+        "free text; with `players` and no other filter, scan those players' buses and check each candidate's ID " +
+        "register. A hit is deployed with deploy_peripheral_driver. No hit: write a driver (deploy_driver) and, once " +
+        "it works, offer the user to propose it as a registry entry (peripherals/CONTRIBUTING.md in the splanc repo).",
+      inputSchema: {
+        i2c_address: z.number().int().min(0).max(127).optional(),
+        usb_vid: z.number().int().optional(),
+        usb_pid: z.number().int().optional(),
+        id: z.string().optional(),
+        query: z.string().optional(),
+        include_source: z.boolean().optional(),
+        players: players.optional(),
+      },
+    },
+    ({ i2c_address, usb_vid, usb_pid, id, query, include_source, players: sel }) =>
+      guard(async () => {
+        const src = include_source === true;
+        if (id !== undefined) {
+          const e = peripheralById(id);
+          if (!e) throw new ToolError(`no registry entry ${id} (known: ${PERIPHERALS.map((p) => p.manifest.id).join(", ")})`);
+          return ok(entryView(e, src));
+        }
+        if (i2c_address !== undefined) return ok(peripheralsAtAddress(i2c_address).map((e) => entryView(e, src)));
+        if (usb_vid !== undefined && usb_pid !== undefined) {
+          return ok(peripheralsForUsb(usb_vid, usb_pid).map((e) => entryView(e, src)));
+        }
+        if (query !== undefined) return ok(searchPeripherals(query).map((e) => entryView(e, src)));
+        if (sel !== undefined) return ok(await fan(sel, (s) => s.identifyPeripherals()));
+        return ok(PERIPHERALS.map((e) => entryView(e, false)));
+      }),
+  );
+  server.registerTool(
+    "deploy_peripheral_driver",
+    {
+      description:
+        "Deploy a registry module's reference driver (find_peripheral) on the player, at the module's I2C address " +
+        "(its default when omitted; e.g. a splanc.touch with jumpers soldered sits at 0x31-0x3F). `settings` " +
+        "overrides the driver's other cfg_* values by name. Replaces any running driver.",
+      inputSchema: {
+        id: z.string().min(1),
+        i2c_address: z.number().int().min(8).max(119).optional(),
+        settings: z.record(z.string(), z.number().int()).optional(),
+        interval_ms: z.number().int().min(5).max(10000).optional(),
+        players,
+      },
+    },
+    ({ id, i2c_address, settings, interval_ms, players: sel }) =>
+      guard(async () => {
+        const e = peripheralById(id);
+        if (!e) throw new ToolError(`no registry entry ${id}`);
+        return ok(await fan(sel, (s) => s.deployPeripheralDriver(e, i2c_address, settings ?? {}, interval_ms)));
+      }),
+  );
+  server.registerTool(
+    "update_peripheral",
+    {
+      description:
+        "Update a registry module's firmware over its own I2C/Qwiic connection, no probe (entries with " +
+        "firmware.dfu, e.g. splanc.touch with its bootloader, installed once at end-of-line by flash_peripheral). " +
+        "`image_path` is the APP image (firmware.dfu's build target: raw .bin linked at app_start, or Intel HEX). " +
+        "`i2c_address` is the module's address (default: the entry's default). Chained modules update one at a " +
+        "time, in place. Replaces any running driver (redeploy it afterwards). A failed or cut update leaves the " +
+        "module in its bootloader at the same address: just run it again.",
+      inputSchema: {
+        id: z.string().min(1),
+        image_path: z.string().min(1),
+        i2c_address: z.number().int().min(8).max(119).optional(),
+        players,
+      },
+    },
+    ({ id, image_path, i2c_address, players: sel }) =>
+      guard(async () => {
+        const e = peripheralById(id);
+        if (!e) throw new ToolError(`no registry entry ${id}`);
+        const dfu = e.manifest.firmware?.dfu;
+        const updater = dfu ? flasherSource(dfu.method) : undefined;
+        if (!dfu || !updater) throw new ToolError(`${id} has no firmware update over I2C`);
+        const addr = i2c_address ?? e.manifest.i2c?.default_address;
+        if (addr === undefined) throw new ToolError(`${id}: give i2c_address`);
+        let file: Uint8Array;
+        try {
+          file = new Uint8Array(readFileSync(image_path));
+        } catch (err) {
+          throw new ToolError(`can't read ${image_path}: ${(err as Error).message}`);
+        }
+        let image: Uint8Array;
+        try {
+          // HEX carries addresses: take the app section. A .bin is the app as linked.
+          const isHex = new TextDecoder().decode(file.subarray(0, 16)).trimStart().startsWith(":");
+          image = isHex ? flashImage(file, 16 * 1024).subarray(dfu.app_start) : file;
+          if (image.length === 0 || image.length > 16 * 1024 - dfu.app_start) throw new Error("not an app image for this module");
+        } catch (err) {
+          throw new ToolError(`${image_path}: ${(err as Error).message}`);
+        }
+        return ok(
+          await fan(sel, (s) =>
+            s.updatePeripheral(e, updater, image, addr, (f, phase) =>
+              progress(`${id}: ${progressBar(f)} ${Math.round(f * 100)}% ${phase}`, f),
+            ),
+          ),
+        );
+      }),
+  );
+  server.registerTool(
+    "set_peripheral_address",
+    {
+      description:
+        "Give a registry module a new I2C address without soldering (modules whose entry has i2c.commissioning, " +
+        "e.g. splanc.touch firmware 1.1+), so several can share one Qwiic chain. Commission ONE AT A TIME: with " +
+        "only the new module at `from` (e.g. 0x30, where a fresh splanc.touch sits), move it to a free `to`, then " +
+        "plug in the next. Two modules at the same address answer as one and would both move. The address is " +
+        "saved in the module. Omit `to` to send it back to its jumper-selected address. Checks `to` is free and the " +
+        "part's ID before, and the new address after; replaces any running driver (redeploy it afterwards).",
+      inputSchema: {
+        id: z.string().min(1),
+        from: z.number().int().min(8).max(119),
+        to: z.number().int().min(8).max(119).optional(),
+        players,
+      },
+    },
+    ({ id, from, to, players: sel }) =>
+      guard(async () => {
+        const e = peripheralById(id);
+        if (!e) throw new ToolError(`no registry entry ${id}`);
+        return ok(await fan(sel, (s) => s.setPeripheralAddress(e, from, to)));
+      }),
+  );
+  server.registerTool(
+    "flash_peripheral",
+    {
+      description:
+        "Program a registry module's own MCU (e.g. splanc.touch's ATtiny1616) FROM THE LAMP over UPDI, with no " +
+        "programmer: the lamp runs a UPDI flasher driver that writes `image_path` (Intel HEX or raw .bin, built by " +
+        "the entry's firmware.build Bazel target) and verifies it. Before calling, have the user wire the module's " +
+        "UPDI pad to `tx_pin` (a free header GPIO; on the ESP32-P4 dev kit e.g. 22) and its 3V3 and GND to the " +
+        "lamp's, with the module NOT also on the I2C bus. One player at a time. Replaces any running driver; takes " +
+        "seconds. Needs firmware with feature `driver_blob`.",
+      inputSchema: {
+        id: z.string().min(1),
+        image_path: z.string().min(1),
+        tx_pin: z.number().int().min(0).max(63),
+        rx_pin: z.number().int().min(0).max(63).optional(),
+        players,
+      },
+    },
+    ({ id, image_path, tx_pin, rx_pin, players: sel }) =>
+      guard(async () => {
+        const e = peripheralById(id);
+        if (!e) throw new ToolError(`no registry entry ${id}`);
+        const method = e.manifest.firmware?.flash?.method;
+        const flasher = method ? flasherSource(method) : undefined;
+        if (!flasher) throw new ToolError(`${id} has no firmware this agent can flash`);
+        let file: Uint8Array;
+        try {
+          file = new Uint8Array(readFileSync(image_path));
+        } catch (err) {
+          throw new ToolError(`can't read ${image_path}: ${(err as Error).message}`);
+        }
+        let image: Uint8Array;
+        try {
+          image = flashImage(file, 16 * 1024);
+        } catch (err) {
+          throw new ToolError(`${image_path}: ${(err as Error).message}`);
+        }
+        return ok(
+          await fan(sel, (s) =>
+            s.flashPeripheral(e, flasher, image, tx_pin, rx_pin, (f, phase) =>
+              progress(`${id}: ${progressBar(f)} ${Math.round(f * 100)}% ${phase}`, f),
+            ),
+          ),
+        );
+      }),
   );
 
   /** The source's lints as a tool-result note ("" when clean): deploy_effect

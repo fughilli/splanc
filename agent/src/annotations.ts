@@ -93,6 +93,16 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolAnnotations>> = {
   deploy_driver: write("Load a sensor driver", true, true),
   driver_state: read("Read the sensor driver"),
   remove_driver: write("Remove the sensor driver", true, true),
+  // the peripheral registry (peripherals/README.md). find_peripheral with players
+  // may load a short ID-probe driver (never over a running one).
+  find_peripheral: write("Find a known peripheral module", false, true),
+  deploy_peripheral_driver: write("Load a peripheral's driver", true, true),
+  // Saved in the module (undone by moving it back, or `to` omitted: the jumpers).
+  set_peripheral_address: write("Re-address a peripheral module", false, true),
+  // Overwrites the module's app (a failed run leaves it in its bootloader; run it again).
+  update_peripheral: write("Update a peripheral's firmware over I2C", true, true),
+  // Overwrites the module's flash (no undo but flashing another image).
+  flash_peripheral: write("Flash a peripheral's firmware over UPDI", true, true),
   // Wi-Fi rejoin policy: offline/manual can take the player off the network
   // (recoverable only over BLE / the console), so it counts as destructive.
   get_wifi_policy: read("Read the Wi-Fi rejoin policy"),
