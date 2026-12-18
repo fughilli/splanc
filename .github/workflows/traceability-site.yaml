@@ -124,6 +124,12 @@ jobs:
         if: steps.runs.outputs.sw_id != ''
         uses: JamesIves/github-pages-deploy-action@v4
         with:
+          # Never force-push gh-pages: PR previews (tools/ci/gh_pages_preview.py) write it in
+          # parallel. On a rejected push the action fetches, rebases this deploy onto the
+          # new tip (paths are disjoint, so no conflicts) and retries, immediately, up to
+          # attempt-limit times: 10, not 3, so a burst of previews can't exhaust it.
+          force: false
+          attempt-limit: 10
           folder: _site
           branch: gh-pages
           target-folder: traceability
