@@ -1,0 +1,404 @@
+{
+  "comment": "hitl-reserved /status snapshots (units only), 2026-12-16 22:10Z; fallback when the rigs are not reachable",
+  "taken": "2026-12-16T22:10:00Z",
+  "hosts": [
+    {
+      "host": "amd-rig",
+      "units": [
+        {
+          "name": "c6-sdr",
+          "type": "esp32c6+hackrf",
+          "kind": "composite",
+          "capabilities": [
+            "flash",
+            "gdb",
+            "improv",
+            "jtag",
+            "led-strip",
+            "monitor",
+            "rx",
+            "sdr",
+            "tx",
+            "wideband",
+            "wss-app"
+          ],
+          "pin_only": true
+        }
+      ]
+    },
+    {
+      "host": "hitl-rig-1",
+      "units": [
+        {
+          "name": "c6-107950",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "c6-123170",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "c6-711130",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "c6-711f48",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "pi-ledmapper-1",
+          "type": "led-mapper-pi",
+          "kind": "network",
+          "capabilities": [
+            "improv",
+            "led-strip",
+            "logic-analyzer",
+            "logic-analyzer-led-strip",
+            "spi-fpga",
+            "wss-app"
+          ],
+          "pin_only": true
+        },
+        {
+          "name": "pi-ledmapper-2",
+          "type": "led-mapper-pi",
+          "kind": "network",
+          "capabilities": ["improv", "led-strip", "spi-fpga", "wss-app"],
+          "pin_only": true
+        }
+      ]
+    },
+    {
+      "host": "hitl-rig-2",
+      "units": [
+        {
+          "name": "c6-003f08",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": [
+            "chip:esp32c6",
+            "flash",
+            "improv",
+            "jtag",
+            "led-strip",
+            "logic-analyzer",
+            "logic-analyzer-led-strip",
+            "wss-app"
+          ]
+        },
+        {
+          "name": "c6-10ffcc",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "c6-11f914",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "c6-71226c",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "c6-fa0324",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": [
+            "chip:esp32c6",
+            "flash",
+            "improv",
+            "jtag",
+            "led-strip",
+            "logic-analyzer",
+            "logic-analyzer-led-strip",
+            "wss-app"
+          ]
+        }
+      ]
+    },
+    {
+      "host": "hitl-rig-4",
+      "units": [
+        {
+          "name": "c6-86ff9c",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "c6-877188",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        }
+      ]
+    },
+    {
+      "host": "hitl-rig-5",
+      "units": [
+        {
+          "name": "c6-70dba8",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        },
+        {
+          "name": "c6-ca3a70",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["chip:esp32c6", "flash", "improv", "jtag", "led-strip", "wss-app"]
+        }
+      ]
+    },
+    {
+      "host": "hitl-rig-mac-2",
+      "units": [
+        {
+          "name": "ios-16e",
+          "type": "ios-phone",
+          "kind": "composite",
+          "capabilities": [
+            "camera",
+            "flash",
+            "improv",
+            "ios-device",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ]
+        },
+        {
+          "name": "ios-15",
+          "type": "ios-phone",
+          "kind": "composite",
+          "capabilities": [
+            "camera",
+            "flash",
+            "improv",
+            "ios-device",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ]
+        },
+        {
+          "name": "android-qr",
+          "type": "android-phone",
+          "kind": "composite",
+          "capabilities": [
+            "adb",
+            "camera",
+            "flash",
+            "improv",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ]
+        },
+        {
+          "name": "android-2m",
+          "type": "android-phone",
+          "kind": "composite",
+          "capabilities": [
+            "adb",
+            "camera",
+            "flash",
+            "improv",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ]
+        },
+        {
+          "name": "ios-16e+coil",
+          "type": "ios-phone-coil",
+          "kind": "composite",
+          "capabilities": [
+            "camera",
+            "coil",
+            "flash",
+            "improv",
+            "ios-device",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ],
+          "pin_only": true
+        },
+        {
+          "name": "ios-15+coil",
+          "type": "ios-phone-coil",
+          "kind": "composite",
+          "capabilities": [
+            "camera",
+            "coil",
+            "flash",
+            "improv",
+            "ios-device",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ],
+          "pin_only": true
+        },
+        {
+          "name": "android-qr+coil",
+          "type": "android-phone-coil",
+          "kind": "composite",
+          "capabilities": [
+            "adb",
+            "camera",
+            "coil",
+            "flash",
+            "improv",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ],
+          "pin_only": true
+        },
+        {
+          "name": "android-2m+coil",
+          "type": "android-phone-coil",
+          "kind": "composite",
+          "capabilities": [
+            "adb",
+            "camera",
+            "coil",
+            "flash",
+            "improv",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ],
+          "pin_only": true
+        },
+        {
+          "name": "iphone-16e",
+          "type": "ios-dev",
+          "kind": "usb",
+          "capabilities": ["camera", "ios-device", "real-ble", "web-bluetooth"],
+          "pin_only": true
+        },
+        {
+          "name": "iphone-15",
+          "type": "ios-dev",
+          "kind": "usb",
+          "capabilities": ["camera", "ios-device", "real-ble", "web-bluetooth"],
+          "pin_only": true
+        },
+        {
+          "name": "moto-qr",
+          "type": "android-dev",
+          "kind": "usb",
+          "capabilities": ["adb", "camera", "real-ble", "web-bluetooth"],
+          "pin_only": true
+        },
+        {
+          "name": "moto-2m",
+          "type": "android-dev",
+          "kind": "usb",
+          "capabilities": ["adb", "camera", "real-ble", "web-bluetooth"],
+          "pin_only": true
+        },
+        {
+          "name": "c6-red",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["flash", "improv", "led-strip", "monitor", "wss-app"]
+        },
+        {
+          "name": "c6-green",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["flash", "improv", "led-strip", "monitor", "wss-app"]
+        },
+        {
+          "name": "c6-blue",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["flash", "improv", "led-strip", "monitor", "wss-app"]
+        },
+        {
+          "name": "c6-yellow",
+          "type": "esp32c6",
+          "kind": "usb",
+          "capabilities": ["flash", "improv", "led-strip", "monitor", "wss-app"]
+        },
+        {
+          "name": "coil",
+          "type": "coil",
+          "kind": "usb",
+          "capabilities": ["coil", "flash", "improv", "led-strip", "monitor", "wss-app"],
+          "pin_only": true
+        }
+      ]
+    },
+    {
+      "host": "mac-mini",
+      "units": [
+        {
+          "name": "ios-phone",
+          "type": "ios-phone",
+          "kind": "composite",
+          "capabilities": [
+            "camera",
+            "flash",
+            "improv",
+            "ios-device",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ]
+        },
+        {
+          "name": "ios-phone-2",
+          "type": "ios-phone",
+          "kind": "composite",
+          "capabilities": [
+            "camera",
+            "flash",
+            "improv",
+            "ios-device",
+            "led-strip",
+            "monitor",
+            "real-ble",
+            "web-bluetooth",
+            "wss-app"
+          ]
+        }
+      ]
+    }
+  ]
+}
