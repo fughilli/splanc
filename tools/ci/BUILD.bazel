@@ -14,3 +14,19 @@ py_test(
     srcs = ["nix_tmp_sweep_test.py"],
     deps = [":nix_tmp_sweep"],
 )
+
+# PR preview publisher for gh-pages (test.yaml deploy-preview / cleanup-preview):
+# safe under parallel PR deploys. Stdlib only; the test drives real git against a
+# scratch bare repository.
+py_library(
+    name = "gh_pages_preview",
+    srcs = ["gh_pages_preview.py"],
+    imports = ["."],
+)
+
+py_test(
+    name = "gh_pages_preview_test",
+    size = "small",
+    srcs = ["gh_pages_preview_test.py"],
+    deps = [":gh_pages_preview"],
+)
