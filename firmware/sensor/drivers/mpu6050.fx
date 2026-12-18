@@ -1,36 +1,23 @@
 // MPU-6050 as a driver-VM program (FUG-107): the A/B twin of the native
-// driver in //firmware/sensor. poll() runs on the driver task at the submit's
-// poll interval; it drains the IMU's FIFO and exports the samples as counts.
-// The firmware feeds imu_raw_* into the SAME native fusion as the native
-// driver (scaling, calibration, Mahony, gestures, uniform pool), so only the
-// bus/driver layer differs between the two backends.
+// driver in //firmware/sensor. poll() runs on the driver task at the
+// submit's poll interval; it reads the raw accel + gyro registers and exports
+// them as counts. The firmware feeds imu_raw_* into the SAME native fusion as
+// the native driver (scaling, calibration, Mahony, gestures, uniform pool), so
+// only the bus/driver layer differs between the two backends.
 //
 // Configuration matches the native driver: PLL clock, DLPF 42 Hz, 100 Hz,
-// ±1000 °/s, ±8 g (so the native scale factors apply unchanged), FIFO of
-// accel + gyro frames.
+// ±1000 °/s, ±8 g (so the native scale factors apply unchanged).
 //
-// Poll it at 20 ms (D-869): the IMU still samples at 100 Hz, and each poll
-// reads the 2 frames the FIFO gathered (up to 3, to catch up after a late
-// poll) with one count read and one prefetch: half the polls of reading the
-// data registers at 10 ms, for the same 100 Hz of data. `imu_fifo` tells the
-// host how many samples this poll exported (newest in imu_raw_*, older in
-// imu_raw_*_1 / _2) and their spacing; it feeds them oldest first.
-export vec3 imu_raw_accel;   // newest sample: counts, ±8 g range (4096 LSB/g)
+// The default: poll at 10 ms, one sample per poll (one 14-byte prefetch), the
+// lowest latency. mpu6050_fifo.fx is the fused variant: 20 ms polls, 2 FIFO
+// samples each. It holds render fps steadier and costs ~1 point less frame
+// time, for +5 ms average (+10 ms worst) latency and 50 Hz fusion updates
+// (docs/design/sensor-core.md §8.2, lp-core.md §4.6).
+export vec3 imu_raw_accel;   // counts, ±8 g range (4096 LSB/g)
 export vec3 imu_raw_gyro;    // counts, ±1000 °/s range (32.8 LSB/°/s)
-export vec3 imu_raw_accel_1; // the sample before it
-export vec3 imu_raw_gyro_1;
-export vec3 imu_raw_accel_2; // and the one before that
-export vec3 imu_raw_gyro_2;
-export vec2 imu_fifo;        // (samples this poll 0..3, sample period s)
 export float imu_ok;         // 1 once configured and reading
 
 state float configured;
-
-// Three big-endian words from the prefetched FIFO window (FIFO_R_W streams, so
-// the window's register offsets index the stream).
-vec3 words(int a, int r) {
-  return vec3(float(i2c_read16s(a, r)), float(i2c_read16s(a, r + 2)), float(i2c_read16s(a, r + 4)));
-}
 
 void poll() {
   int a = 104;                         // 0x68 (AD0 low)
@@ -45,51 +32,22 @@ void poll() {
     acks = acks + i2c_write(a, 26, 3); // CONFIG: DLPF ~42 Hz
     acks = acks + i2c_write(a, 27, 16); // GYRO_CONFIG: ±1000 °/s
     acks = acks + i2c_write(a, 28, 16); // ACCEL_CONFIG: ±8 g
-    acks = acks + i2c_write(a, 35, 120); // FIFO_EN: accel + gyro xyz (12 B/sample)
-    acks = acks + i2c_write(a, 106, 68); // USER_CTRL: FIFO on + FIFO reset
-    if (acks == 7) {
+    if (acks == 5) {
       configured = 1.0;
     }
   }
-  imu_fifo = vec2(0.0, 0.01);          // nothing this poll until the reads succeed
-  int cnt = i2c_read16(a, 114);       // FIFO_COUNT_H/L (bytes)
-  if (cnt < 0) {
-    return;                            // bus error: the host keeps the last sample
+  // ACCEL_XOUT_H..GYRO_ZOUT_L (0x3B..0x48: accel xyz, temperature, gyro
+  // xyz) in ONE transaction (D-864); the six reads below come from it.
+  if (i2c_prefetch(a, 59, 14) != 1) {
+    return;                            // bus error: keep the last sample
   }
-  if (cnt >= 1008 || cnt - (cnt / 12) * 12 != 0) {
-    imu_ok = float(i2c_write(a, 106, 68)); // overflowed or misaligned: restart the FIFO
-    return;
-  }
-  int n = cnt / 12;
-  if (n > 3) {
-    n = 3;                             // the rest waits: one extra per poll drains a backlog
-  }
-  if (n == 3) {
-    // A late poll (or a fast IMU clock): the oldest frame first, on its own.
-    if (i2c_prefetch(a, 116, 12) != 1) {
-      return;
-    }
-    imu_raw_accel_2 = words(a, 116);
-    imu_raw_gyro_2 = words(a, 122);
-  }
-  int m = n;
-  if (m > 2) {
-    m = 2;                             // a prefetch holds 32 B: 2 frames
-  }
-  if (m == 0) {
-    return;                            // (separate ifs: || evaluates both sides)
-  }
-  if (i2c_prefetch(a, 116, m * 12) != 1) {
-    return;
-  }
-  int r = 116;
-  if (m == 2) {
-    imu_raw_accel_1 = words(a, 116);   // the older frame: accel, then gyro
-    imu_raw_gyro_1 = words(a, 122);
-    r = 128;
-  }
-  imu_raw_accel = words(a, r);         // the newest
-  imu_raw_gyro = words(a, r + 6);
-  imu_fifo = vec2(float(n), 0.01);
+  int ax = i2c_read16s(a, 59);         // ACCEL_XOUT_H (signed big-endian)
+  int ay = i2c_read16s(a, 61);
+  int az = i2c_read16s(a, 63);
+  int gx = i2c_read16s(a, 67);         // GYRO_XOUT_H
+  int gy = i2c_read16s(a, 69);
+  int gz = i2c_read16s(a, 71);
+  imu_raw_accel = vec3(float(ax), float(ay), float(az));
+  imu_raw_gyro = vec3(float(gx), float(gy), float(gz));
   imu_ok = 1.0;
 }

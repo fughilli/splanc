@@ -134,15 +134,20 @@ test("drivers: scan, deploy (compiled here), state, remove", { skip: skipDrivers
 });
 
 test("the MPU-6050 driver source compiles in the agent's toolchain", { skip: skipDrivers }, async () => {
-  const p = join(process.cwd(), "../firmware/sensor/drivers/mpu6050.fx");
-  let src: string;
-  try {
-    src = readFileSync(p, "utf8");
-  } catch {
-    return; // not in this test's runfiles
+  // The default (10 ms, a sample per poll) and the fused FIFO variant (20 ms).
+  for (const [file, ms] of [
+    ["mpu6050.fx", 10],
+    ["mpu6050_fifo.fx", 20],
+  ] as const) {
+    let src: string;
+    try {
+      src = readFileSync(join(process.cwd(), "../firmware/sensor/drivers", file), "utf8");
+    } catch {
+      return; // not in this test's runfiles
+    }
+    const s = await connect(["drivers"]);
+    const r = await s.deployDriver(src, ms, true);
+    assert.equal(r["running"], true);
+    s.close();
   }
-  const s = await connect(["drivers"]);
-  const r = await s.deployDriver(src, 20, true);
-  assert.equal(r["running"], true);
-  s.close();
 });

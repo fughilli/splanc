@@ -339,8 +339,11 @@ register file answering over real `i2c_master` transfers
 ### 4.6 Two samples per poll: the MPU-6050 FIFO at 50 Hz (D-869)
 
 The cost in §4.5 is per poll, not per byte: a poll's wakes and the flash-cache
-refills on both sides of it. So the VM MPU-6050 driver now polls at 20 ms and
-drains the IMU's FIFO, which keeps sampling at 100 Hz:
+refills on both sides of it. So a fused-poll variant of the VM MPU-6050 driver
+(`mpu6050_fifo.fx`) polls at 20 ms and drains the IMU's FIFO, which keeps
+sampling at 100 Hz. The owner made it the driver author's choice (D-869): the
+10 ms driver stays the default example, and the primitives (FIFO prefetch,
+batched `feed_imu`, the poll interval) are open to any driver.
 
 - Each poll reads FIFO_COUNT (2 bytes), then one 24-byte `i2c_prefetch` of
   FIFO_R_W: 2 frames of accel + gyro. That is 2 transactions per 2 samples,
