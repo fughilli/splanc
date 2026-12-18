@@ -50,7 +50,7 @@ on:
   workflow_dispatch:
     inputs:
       boards:
-        description: 'Boards to build (comma-separated: pi5,pi4,pi3,zero2w)'
+        description: 'Boards to build (comma-separated: pi5,pi4,pi3,zero2w; HITL DUT only: pi3-hitl, pi3-hitl-bad-{bridge-unit,kernel-panic,ssh-unreachable})'
         default: 'pi5,pi4,pi3,zero2w'
       flasher:
         description: 'Also build the desktop flasher installers'
@@ -93,7 +93,7 @@ jobs:
         run: |
           set -euo pipefail
           boards="${IN_BOARDS:-pi5,pi4,pi3,zero2w}"
-          json="$(printf '%s' "$boards" | python3 -c 'import json,sys; b=[x.strip() for x in sys.stdin.read().split(",") if x.strip()]; ok={"pi5","pi4","pi3","zero2w"}; bad=set(b)-ok; assert not bad, bad; print(json.dumps(b))')"
+          json="$(printf '%s' "$boards" | python3 -c 'import json,sys; b=[x.strip() for x in sys.stdin.read().split(",") if x.strip()]; ok={"pi5","pi4","pi3","zero2w","pi3-hitl","pi3-hitl-bad-bridge-unit","pi3-hitl-bad-kernel-panic","pi3-hitl-bad-ssh-unreachable"}; bad=set(b)-ok; assert not bad, bad; print(json.dumps(b))')"
           tag=""
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "${GITHUB_REF_TYPE}" = tag ]; then tag="$GITHUB_REF_NAME"; fi
           if [ -n "${IN_TAG:-}" ]; then tag="$IN_TAG"; fi
@@ -154,6 +154,8 @@ jobs:
           ls -l result-img/sd-image/
           # U-Boot cards (Pi 3 / Pi 4 / Zero 2 W) migrate to the kernel loader as a trial.
           if [ "$BOARD" = pi3 ]; then nix build ./pi/bridge/image#checks.aarch64-linux.migrate-pi3 -L --no-link; fi
+          # The HITL bridge DUT's recovery netboot payload (served by hitl-rig-1).
+          if [ "$BOARD" = pi3-hitl ]; then nix build ./pi/bridge/image#hitl-recovery-pi3 -L --print-out-paths --no-link | tee -a "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Size breakdown
         run: |
