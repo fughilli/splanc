@@ -93,6 +93,9 @@
 #include "firmware/player_app/sensor_bus.h"  // sensor core: I2C IMU probe + task
 #endif
 #include "firmware/player_app/unmapped_layout.h"  // a strip with no map yet: a straight line
+#if defined(LM_PDM)
+#include "firmware/player_app/pdm.h"  // low-brightness temporal dithering
+#endif
 #include "firmware/player_app/ws2812.h"
 #include "firmware/player_app/ws_codec.h"
 #include "firmware/player_app/player_module.h"  // optional hardware modules (e.g. the P4 tracker)
@@ -1166,6 +1169,20 @@ static uint8_t g_brightness = 255;     // global output scale (255 = unattenuate
 // This frame's content scale: g_brightness times the lamp power level (a power
 // transition fading; lamp-power.md). Set by render_once at each frame start.
 static uint8_t g_frame_scale = 255;
+#if defined(LM_PDM)
+// Low-brightness temporal dithering (pdm.h). Effect frames keep each LED's
+// colour-corrected content at 16 bits (g_hp, before brightness) and reach the 8-bit
+// output through a sigma-delta per channel (g_pdm_err), with brightness x power level
+// applied in Q16 (g_scale_q16): a fade toward black keeps its hue and levels below one
+// code instead of stepping through the last few codes.
+static uint16_t g_lut16[3][256];   // the gamma LUT at 16 bits (color_correction.h)
+static uint32_t g_scale_q16 = 65536;  // this frame's brightness x power level, Q16
+static uint16_t *g_hp = nullptr;      // 3 per LED: the 16-bit content of the last shade
+static uint8_t *g_pdm_err = nullptr;  // 3 per LED: the carried remainders
+static uint32_t g_hp_len = 0;         // LEDs g_hp holds a frame for (0 = none)
+static uint32_t g_fx_cpu_us = 0;      // the last effect frame's update + shade (us)
+static uint32_t g_pdm_longest = 0;    // the longest channel's LEDs at the last show
+#endif
 
 // Hardware output config (set_hardware_config: GPIO + wire color order per RMT
 // channel). g_hw_gen tracks the last-applied lm_hw_config_gen. The GPIOs
@@ -1249,6 +1266,9 @@ static bool lut_point_at_flash() {
 // copy. Falls back to the RAM copy if there's no filesystem / mapping.
 static void lut_generate_and_store(const cc::GammaProfile &profile) {
   cc::build_lut(profile, g_lut_ram);
+#if defined(LM_PDM)
+  cc::build_lut16(profile, g_lut16);
+#endif
   if (g_lut != nullptr && g_lut != g_lut_ram &&
       memcmp(g_lut, g_lut_ram, sizeof g_lut_ram) == 0) {
     return;  // flash already holds exactly this table
@@ -1271,6 +1291,9 @@ static void lut_generate_and_store(const cc::GammaProfile &profile) {
 // doesn't hammer littlefs. The next commit (or a reboot) reconciles flash.
 static void lut_apply_ram(const cc::GammaProfile &profile) {
   cc::build_lut(profile, g_lut_ram);
+#if defined(LM_PDM)
+  cc::build_lut16(profile, g_lut16);
+#endif
   g_lut = g_lut_ram;
 }
 
@@ -1282,6 +1305,26 @@ static void color_correction_begin() {
   if (!lut_point_at_flash()) {
     lut_generate_and_store(cc::kWs2812b);
   }
+#if defined(LM_PDM)
+  else {
+    // The flash keeps only the 8-bit table. Rebuild the 16-bit one from the profile
+    // the core holds, else from the default when the flash table is the default's,
+    // else widen the 8-bit codes (dithering still works, without the extra low end).
+    float p[6];
+    cc::Lut def8;
+    cc::build_lut(cc::kWs2812b, def8);
+    if (lm_color_correction_params(p) == 0) {
+      cc::GammaProfile prof = {{p[0], p[1], p[2]}, {p[3], p[4], p[5]}};
+      cc::build_lut16(prof, g_lut16);
+    } else if (g_lut != nullptr && memcmp(g_lut, def8, sizeof def8) == 0) {
+      cc::build_lut16(cc::kWs2812b, g_lut16);
+    } else if (g_lut != nullptr) {
+      cc::lut16_from_lut8(g_lut, g_lut16);
+    } else {
+      cc::build_lut16(cc::kWs2812b, g_lut16);
+    }
+  }
+#endif
   Log().printf("[cc] LUT ready (seq=%u, %s)\n", g_lut_seq,
                g_lut == g_lut_ram ? "RAM" : "flash");
 }
@@ -3302,6 +3345,20 @@ static uint32_t render_once() {
   if (power_render) g_power_dark = false;
   g_frame_scale = power_q8 >= 256 ? g_brightness
                                   : (uint8_t)(((uint32_t)g_brightness * power_q8) >> 8);
+#if defined(LM_PDM)
+  g_scale_q16 = (uint32_t)(((uint64_t)(g_brightness == 255 ? 65536u : g_brightness * 257u) *
+                            lm_power_level_q16()) >> 16);
+  // Still and only dithered (pdm.h): dim enough, a 16-bit frame to hold, an effect too
+  // heavy for the dither rate, and no shared time base (slowing a synced show would
+  // break its sync with the other fixtures).
+  bool pdm_hold = false;
+  bool pdm_frame = false;  // this pass re-dithered the held frame (no update / shade)
+  {
+    int64_t tb_epoch;
+    pdm_hold = g_hp_len > 0 && pdm::brightness(g_scale_q16) <= pdm::kLo &&
+               !pdm::effect_fits(g_fx_cpu_us, g_pdm_longest) && !lm_time_base(&tb_epoch);
+  }
+#endif
   // An active mapping capture (the gray-code flashing) and the counting probe
   // are deliberate, transient device takeovers for the phone's camera, so they
   // MUST preempt whatever show is playing. A persisted effect resumed on boot
@@ -3437,8 +3494,27 @@ static uint32_t render_once() {
       show = true;
       g_power_dark = true;
       was_active = false;
+#if defined(LM_PDM)
+      g_hp_len = 0;  // dark: nothing to hold still on the way back up
+#endif
     }
     next_delay_ms = kPowerOffPollMs;
+#if defined(LM_PDM)
+  } else if (lm_fx_active() && pdm_hold && !lm_fxdbg_hold(millis())) {
+    // Dim and still (pdm.h): the effect's animation has slowed to a stop; no update() or
+    // shade(), only the last 16-bit frame re-dithered at this frame's brightness (a fade
+    // keeps tapering it toward black) and retransmitted at the strip's maximum rate.
+    if (g_hp_len > g_led_cap) g_hp_len = g_led_cap;
+    xmit_len = g_hp_len;
+    pdm::quantize(g_hp, g_pdm_err, reinterpret_cast<uint8_t *>(leds), (size_t)g_hp_len * 3,
+                  g_scale_q16);
+    s_fx_last_ms = millis() == 0 ? 1 : millis();  // effect time is frozen, not restarted
+    pdm_frame = true;
+    show = true;
+    was_active = true;
+    last_shown_frame = 0xffffffff;
+    next_delay_ms = (pdm::frame_period_us(g_pdm_longest) + 999) / 1000;
+#endif
   } else if (lm_fx_active() && lm_fxdbg_hold(millis())) {
     // FX debugger pause (fx_debug_control): the frame clock is frozen and nothing
     // renders or transmits — the strip latches the last frame. Re-check soon for
@@ -3481,6 +3557,24 @@ static uint32_t render_once() {
     s_fx_last_ms = now == 0 ? 1 : now;
     fx_last_us = now_us;
     s_fx_frame_start_us = now_us;
+#if defined(LM_PDM)
+    {
+      // Slow the animation as the brightness falls (pdm.h anim_rate), so it is still by
+      // the time only dithering runs; the fractional ms carry so a slow rate isn't lost.
+      // Full speed when the effect fits the dither period, or on a shared time base.
+      static float s_dt_carry = 0.0f;
+      int64_t tb_epoch;
+      float rate = pdm::anim_rate(pdm::brightness(g_scale_q16));
+      if (pdm::effect_fits(g_fx_cpu_us, g_pdm_longest) || lm_time_base(&tb_epoch)) rate = 1.0f;
+      if (rate < 1.0f) {
+        const float d = (float)dt_ms * rate + s_dt_carry;
+        dt_ms = (uint32_t)d;
+        s_dt_carry = d - (float)dt_ms;
+      } else {
+        s_dt_carry = 0.0f;
+      }
+    }
+#endif
     if (dt_ms > g_fx_dt_max_ms) g_fx_dt_max_ms = dt_ms;
     float dt_s = (float)dt_ms / 1000.0f;
     fx_time_s += dt_s;
@@ -3541,6 +3635,8 @@ static uint32_t render_once() {
       // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
       // lm_fx_shade): batches of consecutive placed LEDs; with a map stored, an LED it
       // has no entry for ends the batch and goes black, exactly as the per-LED loop below.
+      // LM_PDM: the shaded colour goes to the 16-bit frame (g_hp) through the 16-bit gamma
+      // LUT, dithered to leds[] below, as in the per-LED loop.
       uint32_t i0 = 0;
       while (i0 < n) {
         float bxyz[16 * 3];
@@ -3550,13 +3646,25 @@ static uint32_t render_once() {
         uint32_t m = unmapped_gather_batch(
             i0, n, 16, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
         if (m == 0) {
+#if defined(LM_PDM)
+          g_hp[i0 * 3] = g_hp[i0 * 3 + 1] = g_hp[i0 * 3 + 2] = 0;  // no map entry
+          i0++;
+#else
           leds[i0++] = Rgb::Black;  // no map entry
+#endif
           continue;
         }
         uint32_t ok = lm_fx_shade_batch(i0, m, bxyz, brgb);
         for (uint32_t j = 0; j < m; j++) {
           if (ok & (1u << j)) {
+#if defined(LM_PDM)
+            uint16_t *h = &g_hp[(i0 + j) * 3];
+            h[0] = g_lut16[0][brgb[3 * j]];
+            h[1] = g_lut16[1][brgb[3 * j + 1]];
+            h[2] = g_lut16[2][brgb[3 * j + 2]];
+#else
             leds[i0 + j] = cc_apply(&brgb[3 * j]);
+#endif
           } else {
             shade_bad++;  // cancelled: keep the LED's previous colour
           }
@@ -3576,16 +3684,33 @@ static uint32_t render_once() {
         }
         if (placed) {
           if (lm_fx_shade(i, xyz[0], xyz[1], xyz[2], rgb)) {
+#if defined(LM_PDM)
+            uint16_t *h = &g_hp[i * 3];
+            h[0] = g_lut16[0][rgb[0]];
+            h[1] = g_lut16[1][rgb[1]];
+            h[2] = g_lut16[2][rgb[2]];
+#else
             leds[i] = cc_apply(rgb);
+#endif
           } else {
             // A cancelled/timed-out shade (the bounded-exec guard cut a runaway
             // invocation short): keep the LED's previous colour rather than blanking it.
             shade_bad++;
           }
         } else {
+#if defined(LM_PDM)
+          g_hp[i * 3] = g_hp[i * 3 + 1] = g_hp[i * 3 + 2] = 0;  // no map entry
+#else
           leds[i] = Rgb::Black;  // no map entry
+#endif
         }
       }
+#endif  // CONFIG_IDF_TARGET_ESP32P4
+#if defined(LM_PDM)
+      // The 16-bit frame to the 8-bit output, dithered (pdm.h); kept for the still,
+      // dim frames that only re-dither it.
+      pdm::quantize(g_hp, g_pdm_err, reinterpret_cast<uint8_t *>(leds), (size_t)n * 3, g_scale_q16);
+      g_hp_len = n;
 #endif
       // Blank only the TRANSMITTED tail [n, xmit_len); LEDs past xmit_len are
       // never pushed (exact-count transmit), so blanking to kMaxLeds is dead
@@ -3665,6 +3790,9 @@ static uint32_t render_once() {
     // the transmit span is known, so the frame INTERVAL tracks the target FPS.
   } else {
     // Idle: blank once after activity, then a dim heartbeat on LED 0.
+#if defined(LM_PDM)
+    g_hp_len = 0;
+#endif
     if (was_active) {
       fill_rgb(leds, g_led_cap, Rgb::Black);
       show = true;
@@ -3704,7 +3832,11 @@ static uint32_t render_once() {
       last_shown_frame = 0xffffffff;  // a static pattern repaints
     }
   }
+#if defined(LM_PDM)
+  if (!fx_frame_rendered && !pdm_frame) s_fx_last_ms = 0;  // the next effect frame starts fresh
+#else
   if (!fx_frame_rendered) s_fx_last_ms = 0;  // the next effect frame starts fresh
+#endif
   g_render_in_frame = false;
   xSemaphoreGive(player_mutex);
 
@@ -3735,6 +3867,9 @@ static uint32_t render_once() {
     // channel, so an effect frame always goes out as one parallel frame: the
     // longer channel is the wire time — see led_store_begin.)
     wire_leds = count0 > count1 ? count0 : count1;
+#if defined(LM_PDM)
+    g_pdm_longest = wire_leds;
+#endif
     led_show_async(fx_frame_rendered, count0, count1, use_frame_order ? frame_order : nullptr);
 #if defined(LM_NETOUT)
     // The same frame to the network channels. The counting probe (direct_split)
@@ -3751,6 +3886,11 @@ static uint32_t render_once() {
       const uint32_t nch = lm_counting_channel() - 2;
       if (nch < NET_OUTPUT_CHANNELS) memcpy(net_perms[nch], net_probe_perm, 3);
     }
+#if defined(LM_PDM)
+    // Network outputs take real frames, not every re-dither of a still one (that
+    // would flood the receivers at the strip's maximum rate).
+    if (!pdm_frame)
+#endif
     net_output_submit(reinterpret_cast<const uint8_t *>(leds), ch0_len + ch1_len, net_counts,
                       net_perms, direct_split ? 0 : xmit_len);
 #endif
@@ -3855,6 +3995,15 @@ static uint32_t render_once() {
         if (next_delay_ms < share_ms) next_delay_ms = share_ms;
       }
     }
+#if defined(LM_PDM)
+    g_fx_cpu_us = cpu_us;
+    // Dim, and the effect fits the dither period: keep animating, at the strip's
+    // maximum rate, so the dithering is fast enough to read as a steady level.
+    if (pdm::brightness(g_scale_q16) < pdm::kHi && pdm::effect_fits(cpu_us, wire_leds)) {
+      const uint32_t pdm_ms = (pdm::frame_period_us(wire_leds) + 999) / 1000;
+      if (next_delay_ms > pdm_ms) next_delay_ms = pdm_ms;
+    }
+#endif
     if (next_delay_ms < g_fx_delay_min) g_fx_delay_min = next_delay_ms;
     if (next_delay_ms > g_fx_delay_max) g_fx_delay_max = next_delay_ms;
     if (perf_on) {
@@ -5405,6 +5554,15 @@ static void led_store_begin() {
   }
   g_led_cap = cap;
   g_led_dma = dma;
+#if defined(LM_PDM)
+  // The dithering buffers (pdm.h): 16-bit content + the remainders, 9 B per LED.
+  g_hp = static_cast<uint16_t *>(heap_caps_calloc((size_t)cap * 3, sizeof(uint16_t), MALLOC_CAP_INTERNAL));
+  g_pdm_err = static_cast<uint8_t *>(heap_caps_calloc((size_t)cap * 3, 1, MALLOC_CAP_INTERNAL));
+  if (!g_hp || !g_pdm_err) {
+    Log().printf("[led] dithering buffers FAILED (%u LEDs)\n", (unsigned)cap);
+    abort();  // the effect path writes g_hp unconditionally
+  }
+#endif
   Log().printf("[led] capacity %u LEDs (configured %u+%u, tx buffer %u) = %u B; heap %u before, "
                "max %u LEDs\n",
                (unsigned)cap, (unsigned)c0, (unsigned)c1, (unsigned)dma,
