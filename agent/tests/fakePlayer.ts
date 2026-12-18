@@ -280,19 +280,54 @@ export class FakePlayer {
   private hole: net.Server | null = null;
 
   /** Refuse new connections (TCP reset), as a netstack player does while another client
-   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it. */
+   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it.
+   *
+   * Refusing means nothing listens on 127.0.0.1:port, and an ephemeral port nobody holds
+   * can be taken by any loopback connect on the machine as its source port; {@link free}
+   * then fails with EADDRINUSE. So the port stays held while busy: a listener on the
+   * same port at another loopback address (::1, IPv6-only). Connects to 127.0.0.1:port
+   * are still refused, but the kernel never hands the port out as a source port while a
+   * socket is bound to it. */
   busy(): void {
+    this.holdPort();
     this.server.close();
   }
 
   /** Accept connections again (the other client let the session go). */
   async free(): Promise<void> {
     await new Promise<void>((r) => this.server.listen(this.port, "127.0.0.1", r));
+    this.releasePort();
+  }
+
+  private holder: net.Server | null = null;
+
+  /** Keep `port` bound while nothing listens on 127.0.0.1:port (see {@link busy}): on
+   * ::1, else 127.0.0.2 (no IPv6 loopback), else not at all (as before this existed). */
+  private holdPort(): void {
+    this.releasePort();
+    const tryOn = (hosts: { host: string; ipv6Only?: boolean }[]): void => {
+      const [at, ...rest] = hosts;
+      if (!at) return;
+      const h = net.createServer((sock) => sock.destroy());
+      h.once("error", () => {
+        if (this.holder === h) this.holder = null;
+        tryOn(rest);
+      });
+      h.listen({ port: this.port, ...at });
+      this.holder = h;
+    };
+    tryOn([{ host: "::1", ipv6Only: true }, { host: "127.0.0.2" }]);
+  }
+
+  private releasePort(): void {
+    this.holder?.close();
+    this.holder = null;
   }
 
   async stop(): Promise<void> {
     this.hole?.close();
     this.hole = null;
+    this.releasePort();
     for (const c of this.wss.clients) c.terminate();
     await new Promise<void>((r) => this.wss.close(() => r()));
     await new Promise<void>((r) => this.server.close(() => r()));
