@@ -12,6 +12,7 @@ from mesh_smoke_core import (
     neighbours,
     render,
     rx_counters,
+    stats_complete,
     verdict,
 )
 
@@ -111,3 +112,20 @@ def test_verdict_passes_and_names_each_failure():
         "reset",
     ):
         assert word in text, (word, text)
+
+
+def test_stats_reply_needs_every_counter_line():
+    # rig-2 c6-71226c, #895's mesh_smoke attempt 2: the console dropped the `env` line while
+    # `statsend` arrived; read as zeros, the replay check's dup delta came out at -4125.
+    link = (
+        "307174 [mesh] link queued=3088 full=23 bcast=1295 ucast_ok=3391 ucast_fail=195 "
+        "attempts=7453 retries=2572"
+    )
+    env = "307174 [mesh] env sealed=2612 opened=5662 bad_mic=0 dup=4083 too_old=0"
+    meshst = "307174 [mesh] meshst originated=670 delivered=1328 relayed=1100 duplicates=1413"
+    end = "307174 [mesh] statsend"
+    assert stats_complete([link, env, meshst, end])
+    assert stats_complete([link, env, meshst])  # end marker lost: the counters still count
+    assert not stats_complete([link, meshst, end])
+    assert not stats_complete([env, meshst, end])
+    assert not stats_complete([link, env, end])

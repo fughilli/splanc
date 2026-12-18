@@ -30,6 +30,9 @@ const CSS = `
   gap: var(--sp-2);
   min-height: 52px;
   border-bottom: 1px solid var(--border);
+  /* Rows' buttons stay >= 8 px apart even when a narrow panel wraps the count. */
+  padding-block: 4px;
+  box-sizing: border-box;
   padding-left: calc(var(--grp-depth, 0) * 18px);
 }
 .grp-row:last-child { border-bottom: 0; }
@@ -106,30 +109,9 @@ const CSS = `
   .grp-banner-btns .k-btn { flex: 1 1 0; }
 }
 
-/* Phone: the 3D view keeps the top 55 vh while the Groups drawer is open. */
-.screen--detail.detail--groups-open .detail-stage { height: min(55vh, 480px) !important; }
-/* Wide: dock the Groups panel on the right of the 3D view (360 px). */
-@media (min-width: 960px) {
-  .screen--detail.detail--groups-open {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 360px;
-    grid-template-rows: auto 1fr;
-    column-gap: var(--sp-4);
-    align-items: start;
-  }
-  .screen--detail.detail--groups-open .detail-main { grid-column: 1; grid-row: 1; }
-  .screen--detail.detail--groups-open .detail-stage { height: min(70vh, 640px) !important; }
-  .screen--detail.detail--groups-open .detail-actions { grid-column: 1; grid-row: 2; }
-  .screen--detail.detail--groups-open .detail-panelregion {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    border-top: 0;
-    border-bottom: 0;
-    border-left: 1px solid var(--border);
-    padding-left: var(--sp-4);
-    transition: none;
-  }
-}
+/* The Groups panel opens in the map editor's panel region like the other
+   tools: on a phone it grows up from the tool row (capped so the 3D view keeps
+   part of the screen), on wider screens it sits in the shell's details column. */
 
 /* -- Selection mode (full-screen viewport + toolbar) ------------------------ */
 .screen--detail.detail--selecting .detail-stage {
@@ -137,6 +119,8 @@ const CSS = `
   inset: 0;
   z-index: 200;
   height: auto !important;
+  /* The shell pads the stage on desktop; full screen has no gutter. */
+  padding: 0;
   background: #000;
 }
 .screen--detail.detail--selecting .detail-canvas { border-radius: 0; flex: 1 1 0; height: 100%; }

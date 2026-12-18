@@ -141,7 +141,7 @@ export function AboutScreen(_router: Router, initialTab: AboutTab = "about"): Sc
   wordmark.textContent = "Splanc";
   const tagline = document.createElement("p");
   tagline.className = "about-tagline";
-  tagline.textContent = "Map, drive, and animate LED installations from your phone.";
+  tagline.textContent = "Map, control, and animate LED installations.";
 
   // Tabs: "About" (project/license/credits) and "Documentation" (links out to
   // the published docs sites). The ⋯ menu's "Docs" entry deep-links to the
@@ -184,21 +184,22 @@ export function AboutScreen(_router: Router, initialTab: AboutTab = "about"): Sc
 /** The "Documentation" tab: links to the published docs sites. */
 function docsBody(): HTMLElement {
   const frag = document.createElement("div");
-  frag.append(
-    para("Guides and reference for splanc, published alongside the app:"),
-    Card(
-      docLink(
-        "Developer documentation",
-        "Architecture, subsystems, the effects engine, and the design notes " +
-          "(the Sphinx site).",
-        assetUrl(DEV_DOCS_PATH),
-      ),
-      docLink(
-        "User guide",
-        "An interactive, step-by-step guide to mapping and lighting a fixture.",
-        assetUrl(USER_GUIDE_PATH),
-      ),
+  const links = Card(
+    docLink(
+      "Developer documentation",
+      "Architecture, subsystems, the effects engine, and the design notes (the Sphinx site).",
+      assetUrl(DEV_DOCS_PATH),
     ),
+    docLink(
+      "User guide",
+      "An interactive, step-by-step guide to mapping and lighting a fixture.",
+      assetUrl(USER_GUIDE_PATH),
+    ),
+  );
+  links.classList.add("about-docs-links");
+  frag.append(
+    para("Guides and reference published alongside Splanc."),
+    links,
   );
   return frag;
 }
@@ -206,10 +207,11 @@ function docsBody(): HTMLElement {
 /** The "About" tab: project description, links, contributors, and licensing. */
 function aboutBody(): HTMLElement {
   const el = document.createElement("div");
+  el.className = "about-overview";
 
   const about = para(
-    "Splanc turns a phone into the control surface for addressable-LED art: " +
-      "reconstruct a fixture's real-world layout with your camera, then design, " +
+    "Splanc is a control surface for addressable-LED art. " +
+      "Reconstruct a fixture's real-world layout with your camera, then design, " +
       "preview, and stream lighting effects to it in real time.",
   );
 
@@ -294,16 +296,19 @@ function aboutBody(): HTMLElement {
 
   el.append(
     Card(about),
-    heading("Links"),
-    Card(links),
-    heading("Contributors"),
-    Card(contribList),
-    heading("License"),
-    Card(license),
-    heading("Open-source acknowledgements"),
-    Card(disclosures),
+    aboutSection("Links", links),
+    aboutSection("Contributors", contribList),
+    aboutSection("License", license),
+    aboutSection("Open-source acknowledgements", disclosures),
   );
   return el;
+}
+
+function aboutSection(title: string, content: HTMLElement): HTMLElement {
+  const section = document.createElement("section");
+  section.className = "about-section";
+  section.append(heading(title), Card(content));
+  return section;
 }
 
 /**

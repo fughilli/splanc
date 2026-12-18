@@ -53,6 +53,14 @@ pub enum Port {
     /// The wall clock on mesh time ([`crate::wallclock::WallRecord`], RTC PR-8). Admin-class.
     /// (24 is taken by the live-update authenticator in the mesh-tesla stack, #551.)
     Clock = 25,
+    /// Kiosk visitor play (D-720, docs/design/kiosk-mode.md): `kind ‖` a `CONTROL` body or a
+    /// scene, from the gateway lamp a visitor with a valid guest pass is connected to. NOT
+    /// admin-class: the mesh envelope vouches for the sender being a member, and the scope is
+    /// what anyone holding the kiosk's public QR code may do anyway (play effects, uniforms,
+    /// brightness, crossfade, back to the show; never settings, schedules or firmware). Each
+    /// receiver checks it again against its OWN kiosk config (on, visitor mesh allowed) and
+    /// the visitor arm list ([`crate::gateway::visitor_arm`]) before acting on it.
+    Visitor = 26,
 }
 
 /// Ports reserved for Splanc (dropped until assigned; the assigned ones above match first).
@@ -70,6 +78,7 @@ impl Port {
             22 => Port::Freshness,
             23 => Port::Bulk,
             25 => Port::Clock,
+            26 => Port::Visitor,
             _ => return None,
         })
     }
@@ -86,7 +95,7 @@ impl Port {
 
     /// `swarm_net`'s relay priority bitmap for these ports: control, membership, time and
     /// freshness are never starved by bulk (the drop policy evicts bulk first).
-    pub const HIGH_PRIORITY: u32 = (1 << 16) | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 25);
+    pub const HIGH_PRIORITY: u32 = (1 << 16) | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 25) | (1 << 26);
 }
 
 /// Who a `CONTROL` packet is for (§3.3, §7.7): everyone, a group, or up to 8 nodes.
@@ -168,6 +177,8 @@ impl Targets {
 pub struct ControlHeader {
     pub op_id: u32,
     /// [`ControlHeader::WANT_REPLY`]: each target answers on `REPLY` (M5 aggregation).
+    /// [`ControlHeader::VISITOR`]: kiosk visitor play (set by the receiver for a `VISITOR`
+    /// port packet, never trusted from the wire on `CONTROL`).
     pub flags: u8,
     pub targets: Targets,
 }
@@ -175,6 +186,13 @@ pub struct ControlHeader {
 impl ControlHeader {
     /// Targets answer with a [`crate::gateway::ReplyMsg`] (ACKed unicast to the origin).
     pub const WANT_REPLY: u8 = 1;
+    /// Kiosk visitor play (D-720): the member applies it under its own kiosk's visitor scope.
+    pub const VISITOR: u8 = 2;
+
+    /// Kiosk visitor play ([`ControlHeader::VISITOR`]).
+    pub fn visitor(&self) -> bool {
+        self.flags & Self::VISITOR != 0
+    }
 
     pub fn new(op_id: u32, targets: Targets) -> ControlHeader {
         ControlHeader { op_id, flags: 0, targets }
@@ -485,8 +503,13 @@ mod tests {
         let c = ctx(5, &[]);
         assert_eq!(r.route(&c, &mut s, 1, 17, b"reply").unwrap(), Inbound { origin: 1, port: Port::Reply, body: b"reply", admin: false });
         assert!(r.route(&c, &mut s, 1, 22, b"fresh").is_ok());
-        assert_eq!(r.route(&c, &mut s, 1, 26, b"x"), Err(RouteReject::Reserved));
+        assert_eq!(r.route(&c, &mut s, 1, 27, b"x"), Err(RouteReject::Reserved));
         assert_eq!(r.route(&c, &mut s, 1, 40, b"x"), Err(RouteReject::UnknownPort));
+        // Kiosk visitor play (D-720): a member's envelope is enough (each receiver checks its
+        // own kiosk); never for a guest.
+        assert!(!Port::Visitor.admin_class() && !Port::Visitor.guest_follows());
+        assert_eq!(r.route(&c, &mut s, 1, 26, b"v").unwrap(), Inbound { origin: 1, port: Port::Visitor, body: b"v", admin: false });
+        assert_eq!(Port::HIGH_PRIORITY & (1 << 26), 1 << 26);
         // The wall clock (RTC PR-8) is admin-class: a bare body is not a command.
         assert!(Port::Clock.admin_class() && !Port::Clock.guest_follows());
         assert_eq!(Port::from_u8(25), Some(Port::Clock));
@@ -499,6 +522,7 @@ mod tests {
         let mut s = Sessions::new();
         let c = RouteCtx { role: Role::Guest, ..ctx(5, &[]) };
         assert_eq!(r.route(&c, &mut s, 1, 16, b"x"), Err(RouteReject::GuestForbidden));
+        assert_eq!(r.route(&c, &mut s, 1, 26, b"x"), Err(RouteReject::GuestForbidden));
         assert_eq!(r.route(&c, &mut s, 1, 20, b"scene"), Err(RouteReject::Unsigned));
     }
 }

@@ -36,14 +36,15 @@ test("demo assistant carries tool history, images and abort signal without clien
   } finally { globalThis.fetch = old; }
 });
 
-test("quota and unconfigured relay errors remain actionable and do not auto-retry", async () => {
+test("quota and unconfigured relay errors say busy, try again in a minute, and do not auto-retry", async () => {
   const old = globalThis.fetch;
   try {
-    for (const [status, pattern] of [[429,/shared allowance/], [503,/temporarily unavailable/]] as const) {
+    for (const [status, pattern] of [[429,/busy\. Try again in a minute/], [503,/busy\. Try again in a minute/]] as const) {
       let calls = 0;
       globalThis.fetch = async () => { calls++; return new Response("", {status}); };
       await assert.rejects(makeDemoProvider().send([], {system:"",tools:[]}), pattern);
       assert.equal(calls, 1);
+      await assert.rejects(makeDemoProvider().send([], {system:"",tools:[]}), (e: Error) => !/provider|Settings/.test(e.message));
     }
   } finally { globalThis.fetch = old; }
 });

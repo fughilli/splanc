@@ -1,0 +1,48 @@
+diff --git a/rules/flash.bzl b/rules/flash.bzl
+--- a/rules/flash.bzl
++++ b/rules/flash.bzl
+@@ -34,7 +34,7 @@
+         return sp[len("../"):]
+     return ctx.workspace_name + "/" + sp
+ 
+-def _launcher(ctx, tool_file, parts, runfiles_extra, pass_args_last = False):
++def _launcher(ctx, tool_file, parts, runfiles_extra, pass_args_last = False, pre = []):
+     """parts: ordered list of ('lit', str) or ('file', File) forming the argv
+     after the tool. runfiles_extra: extra depset/list of files to stage.
+ 
+@@ -43,8 +43,11 @@
+     tools whose global options precede the subcommand, e.g. esptool
+     (`esptool --port X write-flash ...`). True places it after `parts` — correct
+     for tools whose extra flags trail the subcommand/filename, e.g. picotool
+-    device selection (`picotool load -x <uf2> -f`)."""
+-    argv = ['"$(rlocation %s)"' % _rloc(ctx, tool_file)]
++    device selection (`picotool load -x <uf2> -f`).
++
++    pre: literal args placed right after the tool, BEFORE the caller's "$@", so the
++    caller can override them (e.g. a later `-b 115200` wins over a default --baud)."""
++    argv = ['"$(rlocation %s)"' % _rloc(ctx, tool_file)] + ["'%s'" % p for p in pre]
+     if not pass_args_last:
+         argv.append('"$@"')
+     files = [tool_file]
+@@ -77,7 +80,8 @@
+         ("lit", "0xe000"), ("file", ctx.file.boot_app0),
+         ("lit", "0x10000"), ("file", ctx.file.app),
+     ]
+-    return _launcher(ctx, ctx.file.tool, parts, ctx.files.tool_data)
++    pre = ["--baud", ctx.attr.baud] if ctx.attr.baud else []
++    return _launcher(ctx, ctx.file.tool, parts, ctx.files.tool_data, pre = pre)
+ 
+ esptool_flash = rule(
+     implementation = _esptool_flash_impl,
+@@ -108,6 +112,11 @@
+         "flash_mode": attr.string(default = "keep"),
+         "flash_freq": attr.string(default = "keep"),
+         "flash_size": attr.string(default = "keep"),
++        # Default --baud for the flash ("" = esptool's own default, 115200). Passed
++        # before the caller's args, so `bazel run ... -- -b 460800` still overrides it.
++        # Only a UART bridge (CP210x/CH34x) gains from it: a native USB-Serial-JTAG
++        # moves at USB speed whatever the nominal baud.
++        "baud": attr.string(default = ""),
+         "tool": attr.label(default = "@esptool//:bin", allow_single_file = True, cfg = "exec"),
+         "tool_data": attr.label(default = "@esptool//:all", allow_files = True, cfg = "exec"),
+         "_bash_runfiles": attr.label(default = "@bazel_tools//tools/bash/runfiles"),
