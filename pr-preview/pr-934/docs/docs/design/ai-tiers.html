@@ -337,11 +337,11 @@ mock only), and the iOS one-tap sign-in in a real app build (needs the App
 Store build below; the Swift can’t be compiled in the container).</p>
 <section id="what-the-user-sees">
 <h2>What the user sees<a class="headerlink" href="#what-the-user-sees" title="Link to this heading">¶</a></h2>
-<p>The first time someone sends an AI prompt with nothing set up (in the effect
-editor, or via “Set up AI” in the effects library), a <strong>Set up AI</strong> sheet
-opens. It holds on to the prompt and sends it once setup is done. The same
-sheet opens from <strong>Settings ▸ AI ▸ Model setup…</strong> at any time. Users who
-already have a key, endpoint or on-device model configured never see it.</p>
+<p>The <strong>Set up AI</strong> shortcut opens a page from the Effects drawer on phones
+and from the sidebar on wider screens. The shortcut is shown while the active
+provider needs setup. <strong>Settings ▸ AI ▸ Model setup…</strong> opens the page at any
+time. If someone sends a prompt in the effect editor before configuring AI,
+the editor opens a sheet that keeps the prompt and sends it once setup is done.</p>
 <div class="table-wrapper colwidths-auto docutils container">
 <table class="docutils align-default">
 <thead>
@@ -380,7 +380,7 @@ OpenRouter’s OAuth PKCE flow, which gives the user their own key. Fallback:
 “I have an OpenRouter key” (paste a key; it is checked with <code class="docutils literal notranslate"><span class="pre">GET</span> <span class="pre">/api/v1/key</span></code>).</p></li>
 <li><p><strong>Paid:</strong> the card shows “Coming soon” until both conditions below hold, then
 selects the credits provider (see the seam section).</p></li>
-<li><p><strong>Bring your own:</strong> paste an Anthropic key directly in the sheet, or go to
+<li><p><strong>Bring your own:</strong> paste an Anthropic key directly in the setup picker, or go to
 Settings ▸ AI for an OpenAI-compatible endpoint, an on-device model (CPU or
 WebGPU) or another cloud vendor. These options already existed; nothing new
 was added there. The OpenAI-compatible endpoint covers paid OpenRouter,
@@ -407,7 +407,7 @@ starts, <code class="docutils literal notranslate"><span class="pre">finishOpenR
 URL and restores the route. When the editor mounts, it takes the pending prompt
 for that route and sends it.</p>
 <p>localStorage is used rather than sessionStorage because an installed Android
-PWA can come back in a browser tab. If the sheet is open in another tab, a
+PWA can come back in a browser tab. If setup is open in another tab, a
 <code class="docutils literal notranslate"><span class="pre">storage</span></code> event lets it pick up the new config.</p>
 <p><strong>iOS app (one tap).</strong> The Capacitor WKWebView opens off-origin pages in
 Safari, and nothing brings a redirect back into the app by itself. So the app
