@@ -12,7 +12,7 @@ use core::mem::MaybeUninit;
 use ledmapper_netstack::ble::att::AttPdu;
 use ledmapper_netstack::gatt::{GATT_RSP_MAX, GATT_VAL_MAX};
 use ledmapper_netstack::ble::{AclPacket, L2capReassembler};
-use ledmapper_netstack::hci::{acl, name_ad, BleHost, HostState, H4_ACL, H4_EVT};
+use ledmapper_netstack::hci::{self, acl, BleHost, HostState, H4_ACL, H4_EVT};
 use ledmapper_netstack::improv::{Action, ImprovService, IMPROV_SVC_UUID, MAX_PASS, MAX_SSID};
 use ledmapper_netstack::rx::Buf;
 
@@ -688,7 +688,7 @@ pub extern "C" fn ns_ble_set_name(name: *const u8, len: u32) {
     }
     let s = unsafe { core::slice::from_raw_parts(name, (len as usize).min(32)) };
     let mut sr = [0u8; 31];
-    let n = name_ad(s, &mut sr);
+    let n = hci::scan_rsp(s, unsafe { KIOSK_FLAGS }, &mut sr);
     unsafe {
         HOST.set_scan_rsp(&sr[..n]);
         // Remember the name and expose it over GATT (GAP Device Name 0x2A00) so a
@@ -700,6 +700,26 @@ pub extern "C" fn ns_ble_set_name(name: *const u8, len: u32) {
         if let Some(svc) = IMPROV.as_mut() {
             svc.set_device_name(s);
         }
+    }
+}
+
+/// The kiosk marker's flags in the scan response (0 = none; hci::scan_rsp).
+static mut KIOSK_FLAGS: u8 = 0;
+
+/// The kiosk marker (docs/design/kiosk-mode.md "Finding a kiosk"): `flags` 0 = none, else
+/// bit0 kiosk on, bit1 the QR's pass is required, bit2 busy, bit3 visitors control the mesh
+/// group. Refreshed like a rename (`ns_ble_poll_cmd` while advertising; never on a live link).
+/// The name stays as set ([`ns_ble_set_name`]), shortened if the marker needs the room.
+#[no_mangle]
+pub extern "C" fn ns_ble_set_kiosk(flags: u8) {
+    unsafe {
+        if KIOSK_FLAGS == flags {
+            return;
+        }
+        KIOSK_FLAGS = flags;
+        let mut sr = [0u8; 31];
+        let n = hci::scan_rsp(DEVICE_NAME.as_slice(), flags, &mut sr);
+        HOST.set_scan_rsp(&sr[..n]);
     }
 }
 

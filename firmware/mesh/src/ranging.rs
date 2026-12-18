@@ -143,14 +143,21 @@ impl PhaseVote {
         *c = c.saturating_add(1);
     }
 
-    /// The boot's state: at least 3 votes, and the runner-up under a tenth of the winner.
+    /// The boot's state: at least 3 votes, the other state under a tenth of the winner, and
+    /// stray stamps (a phase value that is neither state) under a quarter of it.
+    ///
+    /// A stray is a glitched stamp, not a vote for another state: it says nothing about
+    /// which state this boot is in. Counted against the winner like the other state (a tenth),
+    /// 2 strays among 14 or so stamps after a forced change flagged a cleanly forced device
+    /// Mixed (mesh_range: 5 of 15 runs on rig-5, both main and #808 firmware, e.g. votes
+    /// 0/18/2 and 0/17/3). Only a stamp stream that is mostly glitches is unreliable.
     pub fn state(&self) -> Phase {
-        let n = self.low as u32 + self.high as u32 + self.other as u32;
-        if n < 3 {
+        let (low, high, other) = (self.low as u32, self.high as u32, self.other as u32);
+        if low + high + other < 3 {
             return Phase::Unknown;
         }
-        let (win, w) = if self.low >= self.high { (Phase::Low, self.low as u32) } else { (Phase::High, self.high as u32) };
-        if (n - w) * 10 > w {
+        let (win, w, lose) = if low >= high { (Phase::Low, low, high) } else { (Phase::High, high, low) };
+        if lose * 10 > w || other * 4 > w {
             Phase::Mixed
         } else {
             win
@@ -1057,6 +1064,45 @@ mod tests {
             v.add(39);
         }
         assert_eq!(v.state(), Phase::Low);
+    }
+
+    /// The vote counts (low/high/stray) mesh_range's rig-5 runs logged after the forced change
+    /// (state 41), each a device that forced cleanly: the state is High, not Mixed. Stray
+    /// stamps are fed in the order the logs' periodic snapshots allow (the first one with
+    /// the first few votes, the rest spread out).
+    #[test]
+    fn stray_stamps_do_not_make_a_forced_device_mixed() {
+        const STRAY: u8 = 7; // neither PHASE_LOW nor PHASE_HIGH
+        // Snapshot series [(low, high, stray)] from the failing runs (serial "range self").
+        let runs: &[&[(u16, u16, u16)]] = &[
+            &[(0, 8, 1), (0, 9, 1), (0, 10, 2), (0, 13, 2), (0, 15, 2), (0, 16, 2), (0, 18, 2)], // base-4 A
+            &[(0, 9, 1), (0, 11, 1), (0, 13, 1), (0, 17, 1), (0, 18, 2)],                       // pr808-2 B
+            &[(0, 17, 3)],                                                                      // pr808-5 B
+            &[(1, 18, 1)],                                                                      // base-14 B
+            &[(0, 14, 2)],                                                                      // base-12 B
+            &[(0, 43, 4)],                                                                      // base-13 B
+            &[(0, 33, 3)],                                                                      // pr808-1 B
+        ];
+        for (k, run) in runs.iter().enumerate() {
+            let mut v = PhaseVote::default();
+            for &(low, high, stray) in run.iter() {
+                while v.low < low {
+                    v.add(ftm::PHASE_LOW);
+                }
+                while v.other < stray {
+                    v.add(STRAY);
+                }
+                while v.high < high {
+                    v.add(ftm::PHASE_HIGH);
+                }
+                assert_eq!(v.state(), Phase::High, "run {k} at {low}/{high}/{stray}");
+            }
+        }
+        // A stream that is mostly glitches is still not trusted, and both states seen is Mixed.
+        let mut v = PhaseVote { low: 0, high: 8, other: 3 };
+        assert_eq!(v.state(), Phase::Mixed);
+        v = PhaseVote { low: 2, high: 18, other: 0 };
+        assert_eq!(v.state(), Phase::Mixed);
     }
 
     /// The whole loop on a simulated pair: 49 ppm apart, a true RTT of K + 20 raw (4.7 m).

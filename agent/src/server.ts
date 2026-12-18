@@ -65,6 +65,7 @@ import { MESH_DIRECT_FALLBACK, type MeshResultInfo } from "../../web/src/net/mes
 import { MeshSendRefused } from "../../web/src/net/client";
 import type { UniformValueFlat } from "../../web/src/net/proto";
 import { ruleFromInput, type RuleInput } from "./wallSchedule";
+import { loopRules, sharedAnchor, type LoopInput, type LoopRuleInput } from "./loops";
 import type { ScheduleRule } from "../../web/src/net/schedule";
 import { buildScene, renderScene, type ColorBy, type SceneFixture } from "./fixtureplot";
 import { suggestGroups, suggestInput, SUGGEST_KINDS, type SuggestKind } from "../../web/src/geom/groupSuggest";
@@ -697,6 +698,15 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         type: z.literal("trigger"),
         name: z.string().min(1).max(64).describe("fires the running effect's `uniform trigger <name>`"),
       }),
+      z.object({
+        type: z.literal("loop"),
+        loop_id: z.number().int().min(1).max(255).describe("a loop stored on the lamp (list_loops)"),
+        until: z
+          .string()
+          .optional()
+          .describe('"HH:MM": also stop the loop then (a second rule in the same time block); omit to keep playing'),
+        power: z.boolean().optional().describe("turn the lamp on at the start (and off at until)"),
+      }),
     ])
     .describe("What the rule does");
   const scheduleRule = z.object({
@@ -758,8 +768,13 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         // Effect rules may bring their effect (library_id / source): stored on each lamp first.
         const stores: { effectId: string; name: string; source: string }[] = [];
         const inputs: RuleInput[] = [];
+        const loops: LoopRuleInput[] = [];
         for (const r of rules) {
           const a = r.action;
+          if (a.type === "loop") {
+            loops.push(r as LoopRuleInput);
+            continue;
+          }
           if (a.type !== "effect") {
             inputs.push(r as RuleInput);
             continue;
@@ -783,6 +798,9 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
         let parsed: ScheduleRule[];
         try {
           parsed = inputs.map((r) => ruleFromInput(r));
+          // A loop rule with `until` is two rules in one time block; each lamp picks a free
+          // block id (-1 until then).
+          for (const l of loops) parsed.push(...loopRules(l, -1));
         } catch (e) {
           throw new ToolError(e instanceof Error ? e.message : String(e));
         }
@@ -826,6 +844,140 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
           ),
         ),
       ),
+  );
+
+  // -- the effect store and loops (docs/design/loop-mode.md) ------------------------------
+  server.registerTool(
+    "list_stored_effects",
+    {
+      description:
+        "List the effects stored on lamps (the effect store: what schedules and loops can play, kept across " +
+        "reboots): id, name, size, uniform names, and how many of the lamp's slots are free.",
+      inputSchema: { players },
+    },
+    ({ players: sel }) => guard(async () => ok(await fan(sel, (s) => s.listStoredEffectsView()))),
+  );
+  server.registerTool(
+    "list_loops",
+    {
+      description:
+        "List lamps' loops: playlists of stored effects the lamp plays by itself, each effect for a set time with a " +
+        "crossfade between them. Shows each loop's entries, the loop playing now and where in it, and entries whose " +
+        "effect is missing from the lamp's store.",
+      inputSchema: { players },
+    },
+    ({ players: sel }) => guard(async () => ok(await fan(sel, (s) => s.listLoops()))),
+  );
+  const loopEntry = z.object({
+    effect_id: z.string().min(1).max(64).optional().describe("an effect stored on the lamp (list_stored_effects)"),
+    library_id: z.string().optional().describe("or: store this library effect on the lamp first (search_effects)"),
+    source: z.string().optional().describe("or: effect source to compile and store on the lamp first"),
+    duration_s: z.number().int().min(10).max(86_400).describe("how long it plays, seconds (10 s .. 24 h)"),
+    crossfade_s: z.number().min(0).max(600).optional().describe("its incoming fade (default: the loop's)"),
+    keypoint: z.string().max(32).optional().describe("a saved look of the effect to recall when it starts"),
+    brightness: z.number().min(0).max(1).optional().describe("0..1 while it plays (default: leave it)"),
+  });
+  server.registerTool(
+    "set_loop",
+    {
+      description:
+        "Add or change a loop on lamps: up to 16 stored effects played in turn (or shuffled), each for duration_s, " +
+        "crossfading between them; up to 4 loops per lamp. Entries name a stored effect (effect_id) or bring one " +
+        "(library_id / source: stored first). A loop without id is added. Changing an existing loop (its id) changes " +
+        "the user's playlist: ask the user first, then pass overwrite: true. Play it with play_loop or a schedule " +
+        "(set_schedule, action loop).",
+      inputSchema: {
+        id: z.number().int().min(1).max(255).optional().describe("an existing loop's id to change it; omit to add"),
+        name: z.string().max(24).optional(),
+        entries: z.array(loopEntry).min(1).max(16),
+        crossfade_s: z.number().min(0).max(600).optional().describe("the fade between entries (default 5)"),
+        shuffle: z.boolean().optional(),
+        overwrite: z.boolean().optional().describe("the user agreed to change the existing loop"),
+        players,
+      },
+    },
+    ({ id, name, entries, crossfade_s, shuffle, overwrite, players: sel }) =>
+      guard(async () => {
+        const stores: { effectId: string; name: string; source: string }[] = [];
+        const ids: string[] = [];
+        for (const e of entries) {
+          let { effect_id, source } = e;
+          let label = effect_id ?? "";
+          if (e.library_id) {
+            if (!library) throw new ToolError("library_id needs the effects library (search_effects); pass source");
+            const d = await library.forDeploy(e.library_id, effect_id);
+            source ??= d.entry.source;
+            effect_id = d.effectId;
+            label = d.entry.name || d.effectId;
+          }
+          if (source !== undefined) {
+            effect_id ??= slugEffectId("", "loop");
+            if (!stores.some((x) => x.effectId === effect_id)) {
+              stores.push({ effectId: effect_id, name: label || effect_id, source });
+            }
+          }
+          if (!effect_id) throw new ToolError("each entry needs effect_id (stored on the lamp), library_id or source");
+          ids.push(effect_id);
+        }
+        const input: LoopInput = {
+          id,
+          name,
+          entries: entries.map((e, i) => ({ ...e, effect_id: ids[i] })),
+          crossfade_s,
+          shuffle,
+        };
+        return ok(
+          await fan(sel, (s) => s.setLoop(input, { ids, stores, ...(overwrite !== undefined ? { overwrite } : {}) })),
+        );
+      }),
+  );
+  server.registerTool(
+    "delete_loop",
+    {
+      description:
+        "Delete a loop (id from list_loops) on lamps; a schedule rule naming it then does nothing. This removes the " +
+        "user's playlist: ask the user first, then call with confirmed: true (without it, the tool only says what " +
+        "would be deleted). The stored effects stay.",
+      inputSchema: {
+        id: z.number().int().min(1).max(255),
+        confirmed: z.boolean().optional().describe("the user agreed to the deletion"),
+        players,
+      },
+    },
+    ({ id, confirmed, players: sel }) =>
+      guard(async () =>
+        ok(await fan(sel, (s) => s.deleteLoop({ id, ...(confirmed !== undefined ? { confirmed } : {}) }))),
+      ),
+  );
+  server.registerTool(
+    "play_loop",
+    {
+      description:
+        "Start a loop on lamps now (action play, loop_id from list_loops), or stop / skip to the next entry / pause " +
+        "/ resume the running one. Played on several lamps, they all start from one shared moment, so they show " +
+        "the same entry together. Changing the effect by hand pauses a loop for 15 min; resume ends that.",
+      inputSchema: {
+        action: z.enum(["play", "stop", "skip", "pause", "resume"]).optional().describe("default play"),
+        loop_id: z.number().int().min(1).max(255).optional(),
+        crossfade_s: z.number().min(0).max(600).optional().describe("the fade into the loop (default: the loop's)"),
+        players,
+      },
+    },
+    ({ action, loop_id, crossfade_s, players: sel }) =>
+      guard(async () => {
+        const act = action ?? "play";
+        // One anchor for every lamp (D-712: a loop's position is a function of time since it).
+        const anchorUnixMs = act === "play" ? sharedAnchor() : undefined;
+        return ok(
+          await fan(sel, (s) =>
+            s.playLoop(act, {
+              ...(loop_id !== undefined ? { loopId: loop_id } : {}),
+              ...(anchorUnixMs !== undefined ? { anchorUnixMs } : {}),
+              ...(crossfade_s !== undefined ? { crossfadeMs: Math.round(crossfade_s * 1000) } : {}),
+            }),
+          ),
+        );
+      }),
   );
 
   // -- device control ------------------------------------------------------------------

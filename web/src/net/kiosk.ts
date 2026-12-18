@@ -128,6 +128,11 @@ export function kioskConfigFields(req: KioskConfigRequest): KioskConfigRequest {
   };
 }
 
+/** What to call the attract show's effect id ("" stays ""). */
+export function attractDisplayName(effectId: string): string {
+  return effectId.trim();
+}
+
 /** "1:42", "0:07", "12:00". */
 export function formatCountdown(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));

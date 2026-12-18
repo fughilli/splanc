@@ -118,6 +118,24 @@ import {
 } from "../../web/src/net/schedule";
 import { assignIds, overwrites, ruleView, scheduleView } from "./wallSchedule";
 import {
+  freeBlock,
+  loopFromInput,
+  loopOverwrites,
+  loopsView,
+  nowView,
+  pickLoopId,
+  type LoopInput,
+} from "./loops";
+import {
+  loopControlMessage,
+  loopResultError,
+  readLoop,
+  saveLoop,
+  type Loop,
+  type LoopAction,
+  type LoopState,
+} from "../../web/src/net/loop";
+import {
   currentByName,
   describe,
   lerpValues,
@@ -1152,6 +1170,12 @@ export class DeviceSession {
           ". Ask the user, then call again with overwrite: true (or leave id out to add a new rule).",
       );
     }
+    // A loop's start + stop ("until") share a block no rule on the lamp uses (-1 = pick).
+    if (rules.some((r) => r.block === -1)) {
+      const block = freeBlock(opts.replace ? [] : before.rules);
+      rules = rules.map((r) => (r.block === -1 ? { ...r, block } : r));
+    }
+    if (rules.some((r) => r.action?.kind === "loop")) this.requireLoops();
     const all = assignIds(opts.replace ? [] : before.rules, rules);
     if (!opts.replace && before.capacity > 0) {
       const kept = before.rules.filter((r) => !all.some((n) => n.id === r.id)).length;
@@ -1215,6 +1239,149 @@ export class DeviceSession {
     if (why) throw new ToolError(why);
     const { st, clock } = await this.readRules();
     return scheduleView(st, clock);
+  }
+
+  // -- the effect store and loops (docs/design/loop-mode.md; "effect_store", "loop") ----
+
+  private requireStore(): void {
+    if (!this.has("effect_store")) {
+      throw new ToolError(`the player's firmware (${this.fwVersion}) has no effect store; update it (update_firmware)`);
+    }
+  }
+
+  private requireLoops(): void {
+    if (!this.has("loop")) {
+      throw new ToolError(`the player's firmware (${this.fwVersion}) has no loops; update it (update_firmware)`);
+    }
+  }
+
+  /** The lamp's stored effects: ids, names, sizes, uniforms and capacity (list_stored_effects). */
+  async listStoredEffectsView(): Promise<Record<string, unknown>> {
+    this.requireStore();
+    const l = await this.run(() => this.client.listStoredEffects());
+    const raw = l as unknown as {
+      effects?: { effectId?: string; name?: string; size?: number; uniforms?: string[]; uniformNames?: string[] }[];
+      capacity?: number;
+    };
+    const effects = (raw.effects ?? []).map((e) => ({
+      effect_id: e.effectId ?? "",
+      name: e.name ?? "",
+      ...(e.size !== undefined ? { size_bytes: e.size } : {}),
+      uniforms: e.uniforms ?? e.uniformNames ?? [],
+    }));
+    const capacity = raw.capacity ?? 16;
+    return { effects, used: effects.length, capacity, free: Math.max(0, capacity - effects.length) };
+  }
+
+  /** Store effects (compiled here) on the lamp first: a loop entry's library_id / source. */
+  private async storeSources(stores: readonly { effectId: string; name: string; source: string }[]): Promise<void> {
+    for (const e of stores) {
+      this.requireStore();
+      const c = await this.compile(e.source);
+      if (!c.ok) {
+        throw new ToolError(
+          `${e.effectId} doesn't compile:\n${c.diagnostics.map((x) => `${x.line}:${x.col}: ${x.msg}`).join("\n")}`,
+        );
+      }
+      await this.run(() => this.client.storeEffect(e.effectId, e.name, c.fxb));
+    }
+  }
+
+  private async readLoops(): Promise<{ st: LoopState; loops: Loop[] }> {
+    const st = await this.run(() => this.client.getLoops(0, 0));
+    const loops: Loop[] = [];
+    for (const s of st.loops) {
+      const l = await this.run(() => readLoop(this.client, s.id));
+      if (l) loops.push(l);
+    }
+    return { st, loops };
+  }
+
+  /** The lamp's loops with their entries, the run and missing effects (list_loops). */
+  async listLoops(): Promise<Record<string, unknown>> {
+    this.requireLoops();
+    const { st, loops } = await this.readLoops();
+    return loopsView(st, loops);
+  }
+
+  /**
+   * Add or change a loop (set_loop). Changing a loop the lamp already has is the user's
+   * playlist: refused unless `overwrite` (the agent asks first). Effects given as
+   * library_id / source are stored first.
+   */
+  async setLoop(
+    input: LoopInput,
+    opts: { overwrite?: boolean; ids: string[]; stores?: { effectId: string; name: string; source: string }[] },
+  ): Promise<Record<string, unknown>> {
+    this.assertUnlocked();
+    this.requireLoops();
+    const st = await this.run(() => this.client.getLoops(0, 0));
+    const id = pickLoopId(input.id, st.loops.map((l) => l.id));
+    if (id === 0) throw new ToolError(`the lamp already holds ${st.capacity} loops; delete one first`);
+    const hit = loopOverwrites(st.loops, id);
+    if (hit.length > 0 && !opts.overwrite) {
+      throw new ToolError(
+        `this would change loop #${id} "${hit[0]!.name}" on the lamp. Ask the user, then call again with ` +
+          "overwrite: true (or leave id out to add a new loop).",
+      );
+    }
+    let loop: Loop;
+    try {
+      loop = loopFromInput(input, id, opts.ids);
+    } catch (e) {
+      throw new ToolError(e instanceof Error ? e.message : String(e));
+    }
+    await this.storeSources(opts.stores ?? []);
+    try {
+      await this.run(() => saveLoop(this.client, loop));
+    } catch (e) {
+      throw new ToolError(e instanceof Error ? e.message : String(e));
+    }
+    const after = await this.readLoops();
+    const view = loopsView(after.st, after.loops);
+    view["saved"] = id;
+    return view;
+  }
+
+  /** Delete a loop (delete_loop); refused unless `confirmed` (ask the user first). */
+  async deleteLoop(opts: { id: number; confirmed?: boolean }): Promise<Record<string, unknown>> {
+    this.assertUnlocked();
+    this.requireLoops();
+    const st = await this.run(() => this.client.getLoops(0, 0));
+    const hit = st.loops.find((l) => l.id === opts.id);
+    if (!hit) throw new ToolError(`no loop #${opts.id} on the lamp`);
+    if (!opts.confirmed) {
+      throw new ToolError(
+        `this deletes loop #${hit.id} "${hit.name}"${st.now.loopId === hit.id ? " (it is playing now)" : ""}. ` +
+          "Ask the user, then call again with confirmed: true.",
+      );
+    }
+    const r = await this.run(() => this.client.deleteLoop({ id: opts.id }));
+    const why = loopResultError(r.result);
+    if (why) throw new ToolError(why);
+    const after = await this.readLoops();
+    return loopsView(after.st, after.loops);
+  }
+
+  /** Play / stop / skip / pause / resume a loop (play_loop). `anchorUnixMs`: the shared
+   * start (one value for every lamp, so they show the same entry together). */
+  async playLoop(action: LoopAction, opts: { loopId?: number; anchorUnixMs?: number; crossfadeMs?: number }): Promise<Record<string, unknown>> {
+    this.assertUnlocked();
+    this.requireLoops();
+    if (action === "play" && !opts.loopId) throw new ToolError("play needs loop_id (list_loops)");
+    const r = await this.run(() =>
+      this.client.loopControl(
+        loopControlMessage(action, {
+          ...(opts.loopId ? { loopId: opts.loopId } : {}),
+          ...(action === "play" && opts.anchorUnixMs !== undefined ? { anchorUnixMs: opts.anchorUnixMs } : {}),
+          ...(opts.crossfadeMs ? { crossfadeMs: opts.crossfadeMs } : {}),
+        }),
+      ),
+    );
+    const why = loopResultError(r.result);
+    if (why) throw new ToolError(why);
+    const name = r.loops.find((l) => l.id === r.now.loopId)?.name;
+    return nowView(r.now, name);
   }
 
   /** When the last schedule hold was sent (performance.now), or null when none is held. */

@@ -35,6 +35,7 @@ let
   unitPorts = lib.genList (i: sshPortBase + i) maxUnits;
 in
 {
+  imports = [ ./hitl-planner.nix ];
   # The bench's stable adb signing key. Generated once (world-read: a lab-bench key, not a
   # production secret); the phone authorizes it a SINGLE time. Also stages it into the adb
   # server's HOME so the server signs with it. NOTE: an already-authorized key placed at
@@ -139,6 +140,8 @@ in
         "--net-host"
         "--mount /run/dbus/system_bus_socket:/run/dbus/system_bus_socket"
         "--state-dir /var/lib/hitl-phone"
+        # Planner mode, per rig (nix/hitl-planner.nix; shared with the SDR daemon).
+        "--planner ${config.hitl.planner}"
         "--broker-url http://127.0.0.1:${toString apiPort}"
       ];
       StateDirectory = "hitl-phone";

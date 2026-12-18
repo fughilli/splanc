@@ -14,6 +14,7 @@ from layout_guard import Scenario
 KNOWN = "?demo=device,fxstub"
 # The library renders after the first-run seeding; wait for it.
 LIST = ("wait_for", ".map-row", 15000)
+TUNE = ":is(.k-sheet, .desktop-detail-panel):has(.fxtune)"
 
 SCENARIOS = [
     # Fresh install: the welcome screen.
@@ -31,15 +32,16 @@ SCENARIOS = [
         search=KNOWN,
         steps=[LIST, ("click", ".map-row"), ("wait", 1500)],
         settle_ms=1200,
-        root=".k-sheet",
-        expect=".fxtune-adjust",
+        root=TUNE,
+        expect=f"{TUNE} .fxtune-adjust",
     ),
     # Tap a starter with nothing connected: the sheet says so + Connect.
     Scenario(
         "oobe-3b-tune-offline",
         "#/effects",
         steps=[LIST, ("click", ".map-row"), ("wait", 800)],
-        root=".k-sheet",
+        root=TUNE,
+        expect=f"{TUNE} .fxtune-action",
     ),
     # A returning user opens the app (no hash, like the installed start_url):
     # home, not "Set up your device".
@@ -47,4 +49,21 @@ SCENARIOS = [
     # (The device drawer is #577's; its layout is checked there.)
     # The maps library (the old landing screen).
     Scenario("oobe-6-maps", "#/maps", search=KNOWN, steps=[LIST]),
+    # A map's editor: the tool row under the canvas on phones (the details column on
+    # desktop). Export and Push are on screen without scrolling the row.
+    Scenario(
+        "oobe-7-map-detail",
+        "#/maps",
+        search=KNOWN,
+        steps=[
+            LIST,
+            ("click", ".map-row"),
+            ("click", "button:has-text('Open map details'):visible"),
+            ("wait_for", ".detail-tools .k-actiontile", 15000),
+            ("in_view", ".detail-tools .k-actiontile:has-text('Export')"),
+            ("in_view", ".detail-tools .k-actiontile:has-text('Push')"),
+        ],
+        root=".shell-outlet, .desktop-details",
+        expect=".detail-tools .k-actiontile",
+    ),
 ]

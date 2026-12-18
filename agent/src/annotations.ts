@@ -72,6 +72,12 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolAnnotations>> = {
   list_schedules: read("List lamp schedules"),
   set_schedule: write("Set lamp schedule rules", true, false),
   delete_schedule: write("Delete lamp schedule rules", true, true),
+  // the effect store and loops: set_loop may overwrite (asks first), delete_loop removes.
+  list_stored_effects: read("List effects stored on lamps"),
+  list_loops: read("List lamp loops"),
+  set_loop: write("Set a lamp loop", true, false),
+  delete_loop: write("Delete a lamp loop", true, true),
+  play_loop: write("Play or stop a lamp loop", false, false),
   // device control
   set_brightness: write("Set brightness", false, true),
   update_firmware: write("Update firmware over Wi-Fi", true, true),
@@ -158,7 +164,8 @@ export const SERVER_INSTRUCTIONS =
   "else compile_effect, preview_effect, deploy_effect; rollback_effect undoes it.\n\n" +
   "Rules: ask the user before deleting or overwriting their keypoints, renaming a player " +
   "(set_device_name), re-trusting a certificate (trust_player), updating firmware (update_firmware), forgetting a player, " +
-  "changing or deleting their schedule rules (set_schedule overwrite/replace, delete_schedule), or replacing or " +
+  "changing or deleting their schedule rules (set_schedule overwrite/replace, delete_schedule) or loops " +
+  "(set_loop overwrite, delete_loop; loops are playlists stored on the lamp), or replacing or " +
   "deleting a fixture's LED groups (set_groups; suggest_groups only proposes). Ask where fixtures " +
   "are rather than guessing poses. Use commit=true sparingly (flash wear). If a player is unreachable, " +
   "say so; refresh_players looks again. Nothing here rewires or re-maps a fixture: that is done in the " +

@@ -1,9 +1,9 @@
 /** Website entry: make an editable copy without changing the original scene. */
 import { effectStore, isBuiltinEffect } from "../../store/effectStore";
 import type { Router, Screen } from "../app/router";
-import { EffectEditorScreen } from "./effectEditor";
+import { EffectEditorScreen, type EffectEditorPage } from "./effectEditor";
 
-export function EffectDemoScreen(router: Router, effectId: string): Screen {
+export function EffectDemoScreen(router: Router, effectId: string): Screen & Partial<Pick<EffectEditorPage, "header">> {
   if (!isBuiltinEffect(effectId)) return EffectEditorScreen(router, effectId, { demo: true });
   const el = document.createElement("div");
   el.className = "screen";
