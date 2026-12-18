@@ -2414,7 +2414,10 @@ void netstack_setup() {
     // Offline mode (a forward-deployed unit with no AP): the Wi-Fi radio is never started
     // — no scans, no RF, no TLS server heap. BLE + the console stay up; switching the mode
     // back (or provisioning) brings the radio up in place (radio_bringup from the loop).
-    Serial.printf("[wifi] offline mode: radio off (BLE + console stay up for reconfiguration)\n");
+    // Through the Console() ring, not a direct Serial.printf (like the MAC identity line
+    // below): the wifi_cadence policy gate keys on this line, and a direct write at the
+    // 0 ms TX timeout set above is dropped whole while the boot log burst is draining.
+    Console().printf("[wifi] offline mode: radio off (BLE + console stay up for reconfiguration)\n");
     return;
   }
   radio_bringup(true);
@@ -2745,8 +2748,9 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
     bgscan_cancel();
     g_silent = true;
     pm_go_to_sleep();
-    Serial.printf("[wifi] offline mode: Wi-Fi silent now (no scans, no TX), radio off from the "
-                  "next boot; credentials kept\n");
+    // Console() ring (the policy gate keys on this line too; see netstack_setup).
+    Console().printf("[wifi] offline mode: Wi-Fi silent now (no scans, no TX), radio off from the "
+                     "next boot; credentials kept\n");
   } else if (from_offline && g_radio_up && g_silent) {
     g_silent = false;
     pm_go_to_wake();
