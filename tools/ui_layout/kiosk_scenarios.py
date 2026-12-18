@@ -29,11 +29,13 @@ def head(text: str) -> str:
     return f'{SHEET} .screen-headline:has-text("{text}")'
 
 
+# The shell's device details (#877): Devices -> the fixture -> Open device details
+# (a sheet on phones, the details panel on desktop).
 OPEN = [
-    ("wait_for", ".tab[data-tab=device]", 15000),
-    ("click", ".tab[data-tab=device]"),
-    ("wait_for", ".k-sheet button[title=Options]", 15000),
-    ("click", ".k-sheet button[title=Options]"),
+    ("wait_for", ".screen--devices-lib button.device-row", 15000),
+    ("click", ".screen--devices-lib button.device-row"),
+    ("click", 'button:has-text("Open device details")'),
+    ("wait_for", ".device-detail", 15000),
     ("wait_for", btn("Set up kiosk mode"), 15000),
     ("click", btn("Set up kiosk mode")),
     ("wait_for", head("Kiosk mode"), 15000),
@@ -56,7 +58,7 @@ TO_QR = TO_REVIEW + [
 
 
 def sc(id_: str, steps: list, expect: str, search: str = GROUP) -> Scenario:
-    return Scenario(id_, "#/maps", search=search, steps=steps, root=SHEET, expect=expect)
+    return Scenario(id_, "#/devices", search=search, steps=steps, root=SHEET, expect=expect)
 
 
 SCENARIOS = [
