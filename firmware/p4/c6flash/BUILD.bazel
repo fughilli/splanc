@@ -13,6 +13,7 @@ load("@embedded//rules:resources.bzl", "c_resource_library")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_python//python:defs.bzl", "py_binary")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -119,6 +120,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_c6flash",
     app = ":esp32p4_c6flash",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",
