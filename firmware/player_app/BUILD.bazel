@@ -741,6 +741,41 @@ rust_test(
     ],
 )
 
+# The UPDI flasher driver (firmware/sensor/drivers/updi_flash.fx) against a simulated
+# tinyAVR UPDI target behind the driver UART hooks, with the image in the driver blob
+# (docs/design/sensor-core.md §8.3). Own binary: fresh process-global FFI state.
+rust_test(
+    name = "updi_flash_test",
+    srcs = ["tests/updi_flash.rs"],
+    compile_data = ["//firmware/sensor:drivers/updi_flash.fx"],
+    crate_root = "tests/updi_flash.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The I2C firmware updater (firmware/sensor/drivers/i2c_dfu.fx) against a simulated
+# splanc.touch app + bootloader on the sensor bus (docs/design/sensor-core.md §8.3).
+rust_test(
+    name = "i2c_dfu_test",
+    srcs = ["tests/i2c_dfu.rs"],
+    compile_data = ["//firmware/sensor:drivers/i2c_dfu.fx"],
+    crate_root = "tests/i2c_dfu.rs",
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Regression guard on the firmware-profile envelope struct sizes (they sit on
 # the heap-allocated task stacks; FUG-71). Host-profile crate, but the sizes it
 # asserts are the firmware ones.

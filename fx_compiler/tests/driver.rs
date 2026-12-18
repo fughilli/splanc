@@ -395,3 +395,20 @@ fn ternary_runs_only_the_chosen_arm() {
     assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
     assert_eq!(bus.writes, vec![(16, 2, 9)], "only the else arm wrote");
 }
+
+/// The UART / blob intrinsics lower to I2C ops on the pseudo devices 0x81 / 0x82, with
+/// the fixed register first (the driver host routes them; firmware/player_app/driver_ffi.rs).
+#[test]
+fn uart_and_blob_intrinsics_target_their_pseudo_devices() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner()); // the VM's poll bus is process-global
+    let src = "export float r;\nvoid poll() {\n  int a = uart_cfg(4, 22);\n  int b = uart_tx(85);\n  int c = blob_seek(3);\n  r = float(uart_rx() + blob_next() + blob_len());\n}\n";
+    let c = compile(src).expect("compiles");
+    let mut bus = RegBus { present: vec![0x81, 0x82], ..Default::default() };
+    bus.regs.insert((0x81, 1), 5);
+    bus.regs.insert((0x82, 1), 6);
+    let mut vm = Vm::new();
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    assert_eq!(bus.writes, vec![(0x81, 4, 22), (0x81, 1, 85), (0x82, 1, 3)]);
+    assert!(compile("export float r; void poll() { r = float(uart_tx(1.0)); }").is_err(), "int args");
+    assert!(compile("export float r; void poll() { r = float(blob_len(1)); }").is_err(), "arity");
+}

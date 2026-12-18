@@ -732,8 +732,8 @@ The intrinsics all take and return `int`:
 - It uses the same `LmI2cOps` bus as the native core. If no native sensor
   brought the bus up at boot, it starts on the configured pins
   (`LmDrvHost.bus_ensure`).
-- **Memory** is a heap slot of **6,536 B** (`.fxb` buffer 1 KiB, VM ~5 KiB,
-  export table). It is allocated on `submit_driver` and freed on
+- **Memory** is a heap slot of **9,608 B** (`.fxb` buffer 4 KiB since the UPDI flasher
+  driver, §8.3; it was 1 KiB, 6,536 B in all; VM ~5 KiB, export table). It is allocated on `submit_driver` and freed on
   `remove_driver`, so the driver VM costs nothing until it is used.
 - Statics: about 400 B. That is the dynamic pool's 8 entries (352 B), plus the
   host callbacks, the slot pointer and the VM's bus slot.
@@ -813,6 +813,54 @@ The intrinsics all take and return `int`:
   intrinsic (`i2c_read_block(addr, reg, n)` into a state array) so a poll can
   drain a FIFO in one transaction. Run VM polls without the player mutex by
   double-buffering the exports, as the native core does.
+
+### 8.3 Pseudo-device intrinsics: UART, blob, presence
+
+Some drivers need more than register reads: a flasher that programs a module's MCU from
+the lamp (no programmer), or a driver that must notice its module being unplugged. These
+intrinsics ride the same `I2cWrite` / `I2cRead` ops as the GPIO ones, aimed at pseudo
+addresses outside the 7-bit range that the host routes elsewhere, so the VM didn't change
+(`fx_compiler` `PSEUDO_DEV_INTRINSICS`; host: `driver_ffi.rs`, `sensor_bus.cpp`):
+
+| intrinsic | pseudo device | does |
+| --- | --- | --- |
+| `uart_cfg(reg, val)` | `UART_DEV` 0x81 | reg 3: open at `val` × 1200 baud, 8E2 (0 closes); 4: TX pin; 5: RX pin (default = TX: single-wire); 6: RX timeout ms |
+| `uart_tx(b)` | 0x81 | send a byte and check its echo (1 = matched) |
+| `uart_rx()` | 0x81 | the next received byte, or −1 after the timeout |
+| `uart_avail()` | 0x81 | bytes waiting |
+| `uart_break(n)` | 0x81 | `n` UPDI BREAKs (a 0x00 at 300 baud each) |
+| `blob_len()` | `BLOB_DEV` 0x82 | the uploaded blob's size |
+| `blob_seek(p)` | 0x82 | move the cursor to byte `p` × 64 |
+| `blob_next()` | 0x82 | the byte at the cursor (then advance), −1 past the end |
+| `blob_pos()` | 0x82 | the cursor |
+| `i2c_present(addr)` | `PRESENT_DEV` 0x83 | 1 if `addr` ACKs an address-only probe, else 0; never a bus error |
+
+- **The driver UART** is a half-duplex 8E2 port on one GPIO (open-drain, TX = RX, the
+  peripheral's pull-up idles it) or two. The host opens it only on pins with no other
+  duty (the same allowlist as `gpio_*`; on the P4 dev kit the 40-pin header's
+  RECOMMENDED GPIOs) and reads back each sent byte as its echo.
+- **The driver blob** is a payload for the driver: up to 16 KB in RAM, uploaded with
+  `driver_blob {offset, data ≤ 4 KB, total}` (client 160, stop-and-wait, in order;
+  reply `driver_state`, which carries `blob_bytes` / `blob_received`). It is freed with
+  the driver. Feature `driver_blob`.
+- **`i2c_present`** lets a driver survive hot-plug: it gates its register reads on it,
+  so an unplugged module reads as "absent" while its exports keep publishing, rather
+  than as a poll full of bus errors.
+- **The `.fxb` cap** is 4 KiB (was 1 KiB): the UPDI flasher is ~2.5 KB.
+
+**Flashing a module's MCU from the lamp.** Two drivers in `firmware/sensor/drivers/`:
+
+- `updi_flash.fx` programs a tinyAVR over UPDI through the driver UART: link, enter
+  programming mode (key, reset, wait out the transient LOCKSTATUS), check the signature,
+  chip erase, write the blob page by page, verify, optionally set BOOTEND, release. Its
+  `cfg_*` functions take the pin, baud, signature, flash base and page size; its
+  `updi_phase` / `updi_progress` / `updi_error` exports report progress.
+- `i2c_dfu.fx` updates a module that has an I2C bootloader: it asks the app to reboot
+  into it, writes the blob a page at a time (waiting out each page write's busy time),
+  verifies, and boots the new app.
+
+Both are host-tested against simulated targets (`firmware/player_app/tests/updi_flash.rs`,
+`i2c_dfu.rs`: a UPDI tinyAVR behind the UART hooks, an I2C app + bootloader on the bus).
 
 ## 9. Protocol and agent
 

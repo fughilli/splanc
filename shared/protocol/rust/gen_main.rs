@@ -444,6 +444,7 @@ fn main() -> std::io::Result<()> {
             ".ledmapper.v1.DriverState.exports",
             ".ledmapper.v1.DriverState.last_poll",
             ".ledmapper.v1.SubmitDriver.fxb",
+            ".ledmapper.v1.DriverBlob.data",
             ".ledmapper.v1.SensorState.rest_up_imu",
             ".ledmapper.v1.SensorState.mount_quat",
             ".ledmapper.v1.CaptureProfile.map_id",
@@ -457,7 +458,8 @@ fn main() -> std::io::Result<()> {
         g.configure(".ledmapper.v1.DriverState.exports", Config::new().max_len(8));
         g.configure(".ledmapper.v1.DriverExport.name", Config::new().max_bytes(24));
         g.configure(".ledmapper.v1.DriverState.last_poll", Config::new().max_bytes(16));
-        g.configure(".ledmapper.v1.SubmitDriver.fxb", Config::new().max_bytes(1024));
+        g.configure(".ledmapper.v1.SubmitDriver.fxb", Config::new().max_bytes(4096));
+        g.configure(".ledmapper.v1.DriverBlob.data", Config::new().max_bytes(4096));
         g.configure(".ledmapper.v1.CaptureProfile.map_id", Config::new().max_bytes(64));
     }
     // FX debugger (docs/design/fx-debugger.md): the firmware writes all three

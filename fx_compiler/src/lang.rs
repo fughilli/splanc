@@ -1373,6 +1373,116 @@ pub static LANG: &[LangEntry] = &[
         ..E
     },
     LangEntry {
+        name: "i2c_present",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["i2c_present(addr)"],
+        summary: "1 when a device answers at the 7-bit I2C address, else 0 (never a bus error)",
+        doc: "Probes an address on the driver's I2C bus without reading a register: 1 when a device ACKs it, 0 when none does. Unlike a failed i2c_read8, a 0 here is not a bus error, so the poll's exports still publish: use it to notice a module unplugged and plugged back (hot-plug) and re-initialize it.",
+        example: "export float present;\nvoid poll() { present = float(i2c_present(48)); }",
+        related: &["i2c_read8", "i2c_write", "poll"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_cfg",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_cfg(reg, val)"],
+        summary: "configure the driver UART (8E2, half-duplex): reg 3 open at val x 1200 baud (0 closes), 4 TX pin, 5 RX pin, 6 RX timeout ms; returns 1 when applied",
+        doc: "Sets up the driver's serial port, for talking to a module's single-wire bootloader (UPDI). Set the TX pin (4) and optionally a separate RX pin (5; by default RX is the TX pin, driven open-drain: single-wire), the receive timeout in ms (6, default 20), then open it (3) at val x 1200 baud; 3 with 0 closes it. Only pins with no other duty are allowed. Every byte sent comes back as an echo, which uart_tx checks.",
+        example: "export float ok;\nvoid poll() {\n  ok = float(uart_cfg(4, 22) * uart_cfg(3, 96));\n}",
+        related: &["uart_tx", "uart_rx", "uart_break"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_tx",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_tx(byte)"],
+        summary: "send one byte on the driver UART; returns 1 when its echo matched",
+        doc: "Sends a byte and reads back its echo (the line is half-duplex, so the sender hears itself). Returns 1 when the echo matched, 0 when the UART is closed or the echo was wrong or missing. The argument is an int 0..255.",
+        example: "export float sent;\nvoid poll() { sent = float(uart_tx(85)); }",
+        related: &["uart_rx", "uart_cfg"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_rx",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_rx()"],
+        summary: "the next byte received on the driver UART, or -1 after the timeout",
+        doc: "Returns the next received byte (0..255), waiting up to the RX timeout (uart_cfg reg 6), or -1 when none came or the UART is closed.",
+        example: "export float b;\nvoid poll() { b = float(uart_rx()); }",
+        related: &["uart_tx", "uart_avail"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_avail",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_avail()"],
+        summary: "bytes waiting on the driver UART (capped at 255)",
+        doc: "The number of received bytes not yet read with uart_rx, or -1 when the UART is closed.",
+        example: "export float n;\nvoid poll() { n = float(uart_avail()); }",
+        related: &["uart_rx"],
+        ..E
+    },
+    LangEntry {
+        name: "uart_break",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["uart_break(n)"],
+        summary: "send n UPDI BREAKs on the driver UART; returns 1 when sent",
+        doc: "Sends n BREAK conditions (each a 0x00 at 300 baud, about 40 ms low), the way a UPDI programmer resets a target's UPDI link, then restores the baud rate and drops what was received.",
+        example: "export float ok;\nvoid poll() { ok = float(uart_break(2)); }",
+        related: &["uart_cfg", "uart_tx"],
+        ..E
+    },
+    LangEntry {
+        name: "blob_len",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["blob_len()"],
+        summary: "size of the driver blob in bytes (0 when none was uploaded)",
+        doc: "The driver blob is a payload (up to 16 KB, e.g. a module's firmware image) uploaded to the lamp separately from the driver (driver_blob). blob_len returns its total size; 0 when there is none.",
+        example: "export float size;\nvoid poll() { size = float(blob_len()); }",
+        related: &["blob_next", "blob_seek", "blob_pos"],
+        ..E
+    },
+    LangEntry {
+        name: "blob_next",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["blob_next()"],
+        summary: "the driver blob's byte at the cursor (then the cursor advances); -1 past the end",
+        doc: "Reads the byte at the blob cursor and moves the cursor on by one. Returns -1 past the uploaded part.",
+        example: "export float first;\nvoid poll() {\n  int s = blob_seek(0);\n  first = float(blob_next());\n}",
+        related: &["blob_seek", "blob_len"],
+        ..E
+    },
+    LangEntry {
+        name: "blob_seek",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["blob_seek(page)"],
+        summary: "move the driver blob cursor to byte page x 64; returns 1 when inside the blob",
+        doc: "Moves the cursor to a 64-byte page boundary (page 0..255, so up to 16 KB). Returns 0, leaving the cursor, when that is past the uploaded part.",
+        example: "export float b;\nvoid poll() {\n  int s = blob_seek(1);\n  b = float(blob_next());\n}",
+        related: &["blob_next", "blob_pos"],
+        ..E
+    },
+    LangEntry {
+        name: "blob_pos",
+        category: "driver",
+        scope: Scope::Driver,
+        sigs: &["blob_pos()"],
+        summary: "the driver blob cursor, in bytes",
+        doc: "The cursor's position in the blob: the offset blob_next reads next.",
+        example: "export float at;\nvoid poll() { at = float(blob_pos()); }",
+        related: &["blob_seek", "blob_next"],
+        ..E
+    },
+    LangEntry {
         name: "i2c_write",
         category: "driver",
         scope: Scope::Driver,
