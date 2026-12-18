@@ -327,12 +327,12 @@ async function main(): Promise<void> {
     })
     .add("/device/loops", () => {
       // Loop mode: the lamp's playlists (docs/design/loop-mode.md).
-      shell.setChrome({ title: "Loops", back: true, tabs: true });
+      shell.setChrome({ title: "Loops", view: "subpage", desktopParent: devicesParent });
       return LoopsScreen(router);
     })
     .add("/device/loops/:id", (m) => {
       // The loop builder (ui/screens/loopBuilder.ts): "new" or a loop id.
-      shell.setChrome({ title: m.params["id"] === "new" ? "New loop" : "Edit loop", back: true, tabs: true });
+      shell.setChrome({ title: m.params["id"] === "new" ? "New loop" : "Edit loop", view: "subpage", backTo: "/device/loops", desktopParent: { to: "/device/loops", label: "Loops" } });
       return LoopEditScreen(router, m.params["id"]);
     })
     .add("/sensors", () => {

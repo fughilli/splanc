@@ -183,16 +183,16 @@ SCENARIOS = [
     # The device sheet: the running loop with Skip / Pause.
     Scenario(
         "loop-20-device-card",
-        "#/maps",
+        "#/devices",
         search=DEMO,
         steps=[
-            ("wait_for", ".tab[data-tab=device]", 15000),
-            ("click", ".tab[data-tab=device]"),
-            ("wait_for", ".k-sheet button[title=Options]", 15000),
-            ("click", ".k-sheet button[title=Options]"),
+            # The shell's device details (#877): a sheet on phones, the panel on desktop.
+            ("wait_for", ".screen--devices-lib button.device-row", 15000),
+            ("click", ".screen--devices-lib button.device-row"),
+            ("click", 'button:has-text("Open device details")'),
             ("wait_for", ".lp-card:not([hidden])", 15000),
         ],
-        root=".k-sheet:has(.lp-card)",
+        root=":is(.k-sheet, .desktop-detail-panel):has(.lp-card)",
         expect=".lp-card",
     ),
     # The group schedule: the banner, then a block saved to every fixture.
