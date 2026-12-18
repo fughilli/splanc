@@ -507,12 +507,66 @@ fn parse_num(j: &[u8], i: usize) -> Option<f32> {
 // Blend
 // ---------------------------------------------------------------------------
 
+/// `floor` for the blends, bit-identical to the original `x as i64 as f32` form
+/// (NaN → 0, saturating at ±2^63; checked over all 2^32 inputs in
+/// `tests::floorf_matches_i64_form`). The i64 conversions are a soft-float libcall
+/// each way on RV32 and the HSV crossfade floors ~5 times per LED; `|x| < 2^23` (the
+/// only range with a fraction) converts through i32 in one instruction, and larger
+/// finite values are already integers.
 fn floorf(x: f32) -> f32 {
-    let i = x as i64 as f32;
+    let a = x.abs();
+    let i = if a < 8_388_608.0 {
+        x as i32 as f32
+    } else if a < 9_223_372_036_854_775_808.0 {
+        x
+    } else if x.is_nan() {
+        0.0
+    } else if x > 0.0 {
+        9_223_372_036_854_775_808.0
+    } else {
+        -9_223_372_036_854_775_808.0
+    };
     if i > x {
         i - 1.0
     } else {
         i
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use std::vec::Vec;
+
+    /// The previous floorf: the reference.
+    fn floorf_i64(x: f32) -> f32 {
+        let i = x as i64 as f32;
+        if i > x {
+            i - 1.0
+        } else {
+            i
+        }
+    }
+
+    #[test]
+    fn floorf_matches_i64_form() {
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16) as u64;
+        let span = (1u64 << 32) / n;
+        let hs: Vec<_> = (0..n)
+            .map(|k| {
+                std::thread::spawn(move || {
+                    let end = if k + 1 == n { 1u64 << 32 } else { (k + 1) * span };
+                    for b in k * span..end {
+                        let x = f32::from_bits(b as u32);
+                        let (got, want) = (super::floorf(x), floorf_i64(x));
+                        assert_eq!(got.to_bits(), want.to_bits(), "x = {x:e} ({b:#010x})");
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
     }
 }
 
