@@ -238,7 +238,15 @@ bool drv_bus_ensure() {
   if (g_bus) return true;
   if (!g_pins_ok || !make_bus(g_sda, g_scl)) return false;
   lm_sensor_set_ops(&kOps);
-  Log().printf("[sensor] i2c bus up for the driver VM (sda=%d scl=%d)\n", g_sda, g_scl);
+  // No printf: this runs under the driver VM's first I2C read (DrvBus::read_reg on the
+  // held_load / render / loopTask stacks), and the P4 links newlib's vsnprintf (~2 KB of
+  // stack with _dtoa_r), not the C6's ROM one (//firmware/player_app:p4_stack_bound_test).
+  Print &log = Log();
+  log.print("[sensor] i2c bus up for the driver VM (sda=");
+  log.print(g_sda);
+  log.print(" scl=");
+  log.print(g_scl);
+  log.print(")\n");
   return true;
 }
 
