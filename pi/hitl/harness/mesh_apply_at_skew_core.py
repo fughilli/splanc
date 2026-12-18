@@ -300,9 +300,16 @@ def synced_at(lines: list[Line], since_host_us: int) -> int | None:
 def verdict(phases: dict[str, dict]) -> tuple[bool, list[str]]:
     """Gate: in every phase that measured rounds, the worst apply skew < 10 ms and every
     round measured on every member; render fps with mesh time on not below off - 2; no
-    resets."""
+    resets; a phase that recorded a rejoined device (reboot) needs its MESH TIME state
+    `synced` (missing: its report printed no `[mt] time` line, as before #999)."""
     why = []
     for name, p in phases.items():
+        if "rejoined" in p:
+            st = (p["rejoined"] or {}).get("state")
+            if st != "synced":
+                why.append(
+                    f"{name}: the rejoined device's mesh time is {st or 'not reported'}, not synced"
+                )
         s = p.get("skew") or {}
         if s.get("rounds"):
             if s.get("measured", 0) == 0:
