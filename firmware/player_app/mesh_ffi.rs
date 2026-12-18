@@ -1708,7 +1708,11 @@ mod stubs {
         core::ptr::null()
     }
     #[no_mangle]
-    extern "C" fn lm_fx_check_effect(_: *const u8, _: usize) -> u32 {
+    extern "C" fn lm_loop_owns(_: *const u8, _: usize) -> bool {
+        false
+    }
+    #[no_mangle]
+    extern "C" fn lm_fx_check_effect(_: *const u8, _: usize, _: bool) -> u32 {
         // Every program loads (a_lone_gateway_applies_mesh_control_itself shares one).
         0
     }

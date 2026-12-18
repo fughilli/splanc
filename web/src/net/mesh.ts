@@ -22,6 +22,11 @@ export const MESH_RELAY_TYPES: ReadonlySet<string> = new Set([
   "set_crossfade",
   "blend_keypoints",
   "submit_effect",
+  // Loop mode (docs/design/loop-mode.md): a group's loops, written once through the gateway.
+  "load_stored_effect",
+  "set_loop",
+  "delete_loop",
+  "loop_control",
 ]);
 
 /** What a Splanc bridge (a Pi running pimesh, pi/mesh_radio/src/bridge.rs) sends as its
@@ -321,7 +326,10 @@ export function meshRoute(msg: ClientMessage, encode: (m: ClientMessage) => Uint
   const flat = msg as unknown as { type: string };
   if (!MESH_RELAY_TYPES.has(flat.type)) return { kind: "direct" };
   const wire = wrapForMesh(msg, encode);
-  return wire ? { kind: "wrap", wire } : { kind: "large", inner: encode(msg) };
+  if (wire) return { kind: "wrap", wire };
+  // Only an effect program is shared as a large payload (M6); anything else too big for
+  // one packet (a long set_loop page) goes to the connected fixture alone.
+  return flat.type === "submit_effect" ? { kind: "large", inner: encode(msg) } : { kind: "direct" };
 }
 
 /** Delivers a relayable message too big for one mesh packet (an effect program) to every

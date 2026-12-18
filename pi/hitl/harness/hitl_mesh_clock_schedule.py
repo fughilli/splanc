@@ -303,116 +303,159 @@ async def drive(a: TimeDut, b: TimeDut, args, rep: core.Report, spans: dict) -> 
         await mb.close()
 
 
-def run(args: argparse.Namespace) -> int:
-    os.makedirs(args.out, exist_ok=True)
-    os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
+async def _provision(url: str, tool) -> str | None:
+    """mesh_admin provision (the app's): this run's mesh id, site secret and admin key."""
+    from hitl_mesh_join_admin import _b64 as b64
+    from hitl_mesh_join_admin import admin_msg
+    from mesh_join_admin_core import admin_error
+
+    c = await Conn.open(url)
+    try:
+        body = {
+            "mesh_id": tool.mesh_id,
+            "site_secret": b64(tool.new["site_secret"]),
+            "admin_key": b64(tool.new["admin_key"]),
+        }
+        return admin_error(await c.call(admin_msg("provision", **body), "mesh", timeout=15.0))
+    finally:
+        await c.close()
+
+
+def setup_pair(
+    args: argparse.Namespace, stack: ExitStack, record: dict, duts: list, tool=None
+) -> dict:
+    """Two DUTs on one rig, flashed with the dev mesh image, wire-provisioned onto the rig's
+    AP, a map + an effect over wss, MESH ON with one run's dev site key, formed and mesh time
+    synced. With `tool` (hitl_mesh_join_admin.Tool) the mesh is a closed one with this run's
+    admin key instead (mesh_admin provision over wss, as the app does), both members: M6
+    effect shares need it (a dev mesh's envelope trust carries no scene). `duts` gets
+    [gateway, member] as they are reserved (their logs are named on a FAIL); returns each
+    one's log mark at the start. Bench failures: Skip."""
     bundle = _runfile(args.bundle)
     with open(_runfile(args.fxb), "rb") as fh:
         fxb = fh.read()
     shipped = [
         os.path.join(_HERE, f) for f in ("mesh_serial_bridge.py", "hitl_improv.py", "improv.py")
     ]
+    from hitl_client import ReserveError
+    from mesh_gang import acquire_gang
+
+    units = args.units or [None, None]
+    # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+    try:
+        gang = acquire_gang(stack, units, args.server, args.owner)
+    except ReserveError as e:
+        raise Skip(f"no DUT pair: {e}") from e
+    for i, r in enumerate(gang):
+        _log(f"reserved {r._unit} ({r.id})")
+        d = TimeDut(r, "ab"[i], args.out)
+        d.url = ""
+        stack.callback(d.close)
+        duts.append(d)
+    a, b = duts
+    wifi = a.res.wifi()
+    if not wifi:
+        raise Skip("the rig serves no AP")
+    ssid, psk = wifi
+    boot: dict[str, str] = {}
+
+    def flash(d: TimeDut) -> None:
+        try:
+            boot[d.label] = _flash(d.res, bundle, d.label)
+        except SystemExit as e:
+            _log(str(e))
+
+    ts = [threading.Thread(target=flash, args=(d,)) for d in duts]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    for d in duts:
+        if d.label not in boot:
+            raise Skip(f"{d.label}: flash did not complete")
+        if not ble_advertising(boot[d.label]):
+            p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
+            boot[d.label] = (p.stdout or "") + (p.stderr or "")
+            if not ble_advertising(boot[d.label]):
+                raise Skip(f"{d.label}: app never came up after flash")
+        d.res.scp_to(shipped)
+        d.proc = None
+        d.start(args.bridge_seconds)
+
+    def lease(d: TimeDut, since: int) -> None:
+        d.ip = _wait_lease(d, since, args.lease_timeout)
+        port = stack.enter_context(d.res.forward(d.ip, 443))
+        d.url = f"wss://localhost:{port}/ws"
+        _log(f"{d.label} ({d.res._unit}) leased {d.ip}")
+
+    for d in duts:
+        m = d.mark()
+        d.send(f"PROV {ssid} {psk}", secret=True)
+        try:
+            lease(d, m)
+        except TimeoutError as e:
+            raise Skip(str(e)) from e
+    for d in duts:
+        asyncio.run(_load_effect(d.url, fxb, args.leds))
+        if not d.alive():  # resized its LED buffers: a reboot before any mesh state
+            m0 = d.mark()
+            d.proc = None
+            d.start(args.bridge_seconds)
+            d.send(f"PROV {ssid} {psk}", secret=True)
+            lease(d, m0)
+    time.sleep(4.0)
+    record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+    start = {d.label: d.mark() for d in duts}
+
+    if tool is None:
+        mesh_id = f"{secrets.randbits(31) | 1:08x}"
+        site = secrets.token_hex(32)
+        for d in duts:
+            m = d.mark()
+            d.send("MESH ON")
+            d.mesh("ok", m, 10.0)
+            d.send(f"MESH KEY {mesh_id} {site}", secret=True)
+            d.mesh("ok", m, 5.0, mesh_id=mesh_id)
+    else:
+        for d in duts:
+            err = asyncio.run(_provision(d.url, tool))
+            if err != "MESH_ADMIN_OK":
+                raise Skip(f"{d.label}: mesh_admin provision: {err}")
+        end = time.monotonic() + args.form_timeout
+        while time.monotonic() < end and not all(d.info3().get("phase") == "member" for d in duts):
+            time.sleep(1.0)
+    ids = {}
+    for d in duts:
+        d.info3()
+        ids[d.label] = d.node_id
+    end = time.monotonic() + args.form_timeout
+    while time.monotonic() < end and not all(
+        formed(d.nb(), [ids[o.label] for o in duts if o is not d]) for d in duts
+    ):
+        time.sleep(0.5)
+    for d in duts:
+        try:
+            d.wait_raw(r"\[mt\] state (forming|synced)", args.sync_timeout, start[d.label])
+        except TimeoutError as e:
+            raise Skip(f"{d.label}: mesh time never synced") from e
+    time.sleep(args.settle)
+    return start
+
+
+def run(args: argparse.Namespace) -> int:
+    os.makedirs(args.out, exist_ok=True)
+    os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
     rep = core.Report()
     spans: dict = {}
     record: dict = {"args": dict(vars(args)), "units": {}}
     duts: list[TimeDut] = []
     # D-648: a run that never reaches a verdict (setup, bench, driver) is a FAIL.
     verdict, why = "FAIL", ["no verdict"]
-    from hitl_client import ReserveError
-    from mesh_gang import acquire_gang
 
     try:
         with ExitStack() as stack:
-            units = args.units or [None, None]
-            # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
-            try:
-                gang = acquire_gang(stack, units, args.server, args.owner)
-            except ReserveError as e:
-                raise Skip(f"no DUT pair: {e}") from e
-            for i, r in enumerate(gang):
-                _log(f"reserved {r._unit} ({r.id})")
-                d = TimeDut(r, "ab"[i], args.out)
-                d.url = ""
-                stack.callback(d.close)
-                duts.append(d)
+            start = setup_pair(args, stack, record, duts)
             a, b = duts
-            wifi = a.res.wifi()
-            if not wifi:
-                raise Skip("the rig serves no AP")
-            ssid, psk = wifi
-            boot: dict[str, str] = {}
-
-            def flash(d: TimeDut) -> None:
-                try:
-                    boot[d.label] = _flash(d.res, bundle, d.label)
-                except SystemExit as e:
-                    _log(str(e))
-
-            ts = [threading.Thread(target=flash, args=(d,)) for d in duts]
-            for t in ts:
-                t.start()
-            for t in ts:
-                t.join()
-            for d in duts:
-                if d.label not in boot:
-                    raise Skip(f"{d.label}: flash did not complete")
-                if not ble_advertising(boot[d.label]):
-                    p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
-                    boot[d.label] = (p.stdout or "") + (p.stderr or "")
-                    if not ble_advertising(boot[d.label]):
-                        raise Skip(f"{d.label}: app never came up after flash")
-                d.res.scp_to(shipped)
-                d.proc = None
-                d.start(args.bridge_seconds)
-
-            def lease(d: TimeDut, since: int) -> None:
-                d.ip = _wait_lease(d, since, args.lease_timeout)
-                port = stack.enter_context(d.res.forward(d.ip, 443))
-                d.url = f"wss://localhost:{port}/ws"
-                _log(f"{d.label} ({d.res._unit}) leased {d.ip}")
-
-            for d in duts:
-                m = d.mark()
-                d.send(f"PROV {ssid} {psk}", secret=True)
-                try:
-                    lease(d, m)
-                except TimeoutError as e:
-                    raise Skip(str(e)) from e
-            for d in duts:
-                asyncio.run(_load_effect(d.url, fxb, args.leds))
-                if not d.alive():  # resized its LED buffers: a reboot before any mesh state
-                    m0 = d.mark()
-                    d.proc = None
-                    d.start(args.bridge_seconds)
-                    d.send(f"PROV {ssid} {psk}", secret=True)
-                    lease(d, m0)
-            time.sleep(4.0)
-            record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
-            start = {d.label: d.mark() for d in duts}
-
-            mesh_id = f"{secrets.randbits(31) | 1:08x}"
-            site = secrets.token_hex(32)
-            for d in duts:
-                m = d.mark()
-                d.send("MESH ON")
-                d.mesh("ok", m, 10.0)
-                d.send(f"MESH KEY {mesh_id} {site}", secret=True)
-                d.mesh("ok", m, 5.0, mesh_id=mesh_id)
-            ids = {}
-            for d in duts:
-                d.info3()
-                ids[d.label] = d.node_id
-            end = time.monotonic() + args.form_timeout
-            while time.monotonic() < end and not all(
-                formed(d.nb(), [ids[o.label] for o in duts if o is not d]) for d in duts
-            ):
-                time.sleep(0.5)
-            for d in duts:
-                try:
-                    d.wait_raw(r"\[mt\] state (forming|synced)", args.sync_timeout, start[d.label])
-                except TimeoutError as e:
-                    raise Skip(f"{d.label}: mesh time never synced") from e
-            time.sleep(args.settle)
 
             with ExitStack() as ap:
                 if not args.no_ap_lock:

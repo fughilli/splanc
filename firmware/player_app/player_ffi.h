@@ -172,6 +172,9 @@ int32_t lm_kp_commit_frame(uint8_t *out, size_t cap);
 // those files before it takes the mutex (PR-41).
 uint32_t lm_kp_key(const uint8_t *frame, size_t len);
 uint32_t lm_fxs_header_cap(void);
+// The mesh code for an error reply to a relayed store ("mesh_store"): 0xb021 store_full,
+// 0xb022 store_no_space, 0xb023 no_store, else 1.
+uint32_t lm_fxs_mesh_code(const uint8_t *reply, uint32_t len);
 // The effect store (effect_store.rs, docs/design/effect-store.md): one record per
 // stored effect, file "fxs.<n>" under the FS base. read / remove as the keypoint
 // hooks; write stores a ++ b as one atomic (power-loss-safe) file and returns 0, -2 when

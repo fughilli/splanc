@@ -1,7 +1,7 @@
 # Loop mode
 
-Status: PR 1 of loop mode and kiosk v2 (desk D-712 to D-720): the firmware engine. PR 0 was
-the protocol. PR 2 adds mesh loops: the effect-store share and the relayed loop arms.
+Status: loop mode and kiosk v2 (desk D-712 to D-720). PR 0 was the protocol, PR 1 the
+firmware engine, PR 2 mesh loops (the effect-store share and the relayed loop arms).
 
 A loop is a named playlist of stored effects that the lamp cues and crossfades through by
 itself, for example "red for 10 min, then the aurora for 10 min with a 5 s crossfade". It
@@ -145,6 +145,40 @@ stop, a pause or a resume, to the connections that asked about loops. `kiosk_sta
 carries the run too. Behind the kiosk lock, `get_loops` is a read; the other three are
 refused.
 
+## On a mesh
+
+Every member runs its own copy of the group's loop; nothing coordinates a boundary. They
+stay on the same frame because they agree on the anchor and on time:
+
+- **The effects** go into every member's store with one effect share each:
+  `mesh_send{inner: submit_effect{store}}` (gateway feature `mesh_store`). Members fetch the
+  blob as for any share (mesh M6) and store it on their loop task; nothing changes on a deck.
+  The gateway stores its own copy when it starts the share, so the app's direct reply is its
+  own (`result_ready`, or the store's error). A member whose store refuses it answers FAILED
+  with 0xb021 (`store_full`), 0xb022 (`store_no_space`) or 0xb023 (`no_store`) in the
+  `mesh.result`. A store share is never cued or timed.
+- **The loop and its control** go through the relay allow-list (`gateway.rs RELAYED`):
+  `set_loop`, `delete_loop`, `loop_control` and `load_stored_effect`, never `get_loops`.
+  - A mesh packet holds about 170 bytes of inner message, so the app pages a loop one entry
+    at a time (`entry_offset`, `more`). The app's whole-mesh route sends a page too big for a
+    packet to the connected fixture alone; only an effect program is ever shared as a large
+    payload.
+  - `loop_control{play}` carries an explicit `anchor_unix_ms` (the app's now + 1 s), which
+    every member uses rather than its arrival time. A resume or a skip can carry
+    `apply_at_ms`, which the gateway stamps on the show clock like a `set_crossfade`.
+- **One instant everywhere.** Each member maps a boundary from its wall clock (the mesh's
+  `CLOCK` record on mesh time) through `mesh_due_ms` onto the show epoch's grid, so every
+  member's `K_LOOP` frame is the same grid frame (`[mt] apply k=` on the dev mesh image). A
+  member rebooted mid-run resumes from its record: on uptime until the mesh clock reaches it
+  again, then on the shared time line from the next boundary.
+- **A member back on the mesh** gets the group's look as an M6 catch-up. While its own run
+  is resumed, that catch-up leaves out the frames that would change what shows
+  (`lm_loop_owns`): the run is the group's, already in force, and the group's look applied
+  over it would replace the entry and pause the run as a manual change on that member only.
+- **The rung across a stage.** Staging an entry on the hidden deck keeps the frame-rate
+  autoscaler's rung. A fresh search starts at 30 fps, which is off the 12.5 ms grid, so the
+  boundary would apply on plain time and members could land a frame apart.
+
 ## Tests
 
 - `//firmware/schedule:loops_test`: the wire form, the bounds, the position, the shuffle and
@@ -156,6 +190,17 @@ refused.
   - the manual pause and its resume, and a live hold;
   - a reboot back in sync;
   - flash writes only on a start or a stop.
+- `//firmware/mesh/meshsim:meshsim_test` `loop_on_mesh_time`: 6 fixtures at ±20 ppm plan
+  the group's loop from one anchor on their mesh wall clocks; every boundary lands on one
+  grid frame on all of them; a member rebooted mid-run rejoins on the entry in force and the
+  next boundary is on the shared frame; a member missing one entry's effect is on the shared
+  frame for the next. Then `set_loop` and `loop_control` fanned out through the allow-list.
+- HITL `//pi/hitl/harness:mesh_loop_sync` (two DUTs, dev mesh image, a closed mesh with the
+  run's admin key and a grant on the gateway connection, as `mesh_effect`: a dev mesh's
+  envelope trust carries no M6 scene; pure verdict in `mesh_loop_sync_core.py`): the effects
+  shared into both stores, the loop paged and played
+  through the gateway, every boundary on the same grid frame on both DUTs over four cycles,
+  and the member reset mid-run back on the shared frame.
 - HITL `//pi/hitl/harness:loop_fire_netstack`, with its pure verdict in `loop_core.py`:
   - the boundaries start on time and on their frame, with each entry's crossfade;
   - a soft reset resumes the run on the entry the time says;
