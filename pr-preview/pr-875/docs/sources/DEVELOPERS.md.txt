@@ -46,6 +46,8 @@ Start with the durable design and reference docs before changing subsystems:
   `docs/user-guide/img/`); `bazel run //docs:build_user_guide` is the one-target rebuild
   (regenerate text + manifest, then recapture). Both are `bazel run` tools — never part
   of `bazel test //...`, so CI needs no browser; the PNGs are checked-in, not gated.
+- **[Snapshot](tools/snapshot/README.md)** — local Playwright screen gallery and
+  [UI audit](tools/snapshot/AUDIT.md), organized by flow, page, and state.
 - **`docs/design/`** — subsystem design notes:
   - [`effects-runtime.md`](./docs/design/effects-runtime.md) — the on-device VM and
     render loop.
