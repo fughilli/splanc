@@ -50,6 +50,8 @@ import { MidiScreen } from "../screens/midi";
 import { ColorCorrectionScreen } from "../screens/colorCorrection";
 import { PowerTransitionsScreen } from "../screens/powerTransitions";
 import { ScheduleScreen } from "../screens/scheduleScreen";
+import { LoopEditScreen, LoopsScreen } from "../screens/loopsScreen";
+import { setLoopCompiler } from "../screens/loopBuilder";
 import { SensorsScreen } from "../screens/sensors";
 import { KitOnboardingScreen } from "../screens/kitOnboarding";
 import { ShareScreen } from "../screens/shareScreen";
@@ -137,6 +139,7 @@ async function main(): Promise<void> {
   // app's lifetime (the compiler download is the slow part).
   let tuneWorker: FxCompilerWorker | null = null;
   setTuneCompiler((src) => (tuneWorker ??= new FxCompilerWorker()).compile(src));
+  setLoopCompiler((src) => (tuneWorker ??= new FxCompilerWorker()).compile(src));
   shell.attach(router);
 
   // Ask for persistent storage so the library isn't evicted (design doc §9.6).
@@ -321,6 +324,16 @@ async function main(): Promise<void> {
       // Wall-clock schedules: the rule list + stepped editor (docs/design/schedule.md).
       shell.setChrome({ title: "Schedule", view: "subpage", desktopParent: devicesParent });
       return ScheduleScreen(router);
+    })
+    .add("/device/loops", () => {
+      // Loop mode: the lamp's playlists (docs/design/loop-mode.md).
+      shell.setChrome({ title: "Loops", view: "subpage", desktopParent: devicesParent });
+      return LoopsScreen(router);
+    })
+    .add("/device/loops/:id", (m) => {
+      // The loop builder (ui/screens/loopBuilder.ts): "new" or a loop id.
+      shell.setChrome({ title: m.params["id"] === "new" ? "New loop" : "Edit loop", view: "subpage", backTo: "/device/loops", desktopParent: { to: "/device/loops", label: "Loops" } });
+      return LoopEditScreen(router, m.params["id"]);
     })
     .add("/sensors", () => {
       // Sensor modules (a touch lid toggling power): agent chat + form + live test.

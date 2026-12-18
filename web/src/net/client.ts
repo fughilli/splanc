@@ -98,6 +98,14 @@ import {
   type ScheduleStateMessage,
   type SetScheduleMessage,
 } from "./schedule";
+import {
+  flatLoopState,
+  type DeleteLoopMessage,
+  type LoopControlMessage,
+  type LoopState,
+  type LoopStateMessage,
+  type SetLoopMessage,
+} from "./loop";
 import { LiveControl, applyAt } from "./liveControl";
 import { fxbFormatProblem } from "./fxbFormat";
 import {
@@ -1743,6 +1751,70 @@ export class LedMapperClient {
   async getSchedule(page = 0, timeoutMs = 5000): Promise<ScheduleState> {
     const msg = { type: "get_schedule", page } as unknown as ClientMessage;
     return flatScheduleState((await this.request(msg, "schedule_state", timeoutMs)) as unknown as ScheduleStateMessage);
+  }
+
+  /** Loops (feature "loop", docs/design/loop-mode.md; net/loop.ts): the list and the run,
+   * or with `loopId` that loop and up to 8 of its entries from `entryOffset`. */
+  async getLoops(loopId = 0, entryOffset = 0, timeoutMs = 5000): Promise<LoopState> {
+    const msg = { type: "get_loops", ...(loopId ? { loopId } : {}), ...(entryOffset ? { entryOffset } : {}) } as unknown as ClientMessage;
+    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Add or replace a loop, one page of entries at a time (net/loop.ts saveLoop pages it). */
+  async setLoop(req: Omit<SetLoopMessage, "type">, timeoutMs = 5000): Promise<LoopState> {
+    const msg = { type: "set_loop", ...req } as unknown as ClientMessage;
+    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Delete one loop (`id`) or `all`. A running loop that is deleted stops. */
+  async deleteLoop(req: Omit<DeleteLoopMessage, "type">, timeoutMs = 5000): Promise<LoopState> {
+    const msg = { type: "delete_loop", ...req } as unknown as ClientMessage;
+    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Play / stop / skip / pause / resume the loop run (net/loop.ts loopControlMessage). */
+  async loopControl(req: Omit<LoopControlMessage, "type">, timeoutMs = 5000): Promise<LoopState> {
+    const msg = { type: "loop_control", ...req } as unknown as ClientMessage;
+    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Keep a compiled effect in the store of every fixture of this one's mesh (gateway
+   * feature "mesh_store"): an effect share whose submit_effect has `store`. This fixture
+   * answers as a store would (result_ready, or its error); the members' answers come back
+   * as the mesh result (a full store: FAILED with code 0xb021). Needs this connection
+   * unlocked on the mesh, as {@link meshSend}. */
+  async meshStoreEffect(
+    effectId: string,
+    name: string,
+    fxb: Uint8Array,
+    opts: { timeoutMs?: number } = {},
+  ): Promise<{ reply: ResultReadyMessage; mesh: MeshResultInfo | null }> {
+    this.checkFxbFormat(fxb);
+    for (const fn of this.activitySubs) fn();
+    const opId = ((Date.now() & 0xffff) << 12 | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
+    const inner = encodeClient({ type: "submit_effect", effectId, fxb, store: true, name } as unknown as ClientMessage);
+    const wait = (opts.timeoutMs ?? 12_000) + 3000;
+    let off: () => void = () => {};
+    const result = new Promise<MeshResultInfo | null>((resolve) => {
+      const t = setTimeout(() => {
+        off();
+        resolve(null);
+      }, wait);
+      off = this.onMeshResult((r) => {
+        if ((r.opId ?? 0) >>> 0 !== opId) return;
+        clearTimeout(t);
+        off();
+        resolve(r);
+      });
+    });
+    let reply: ResultReadyMessage;
+    try {
+      reply = await this.sendChunked("EFFECT", meshShareMessage(inner, { opId, wantReply: true, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) }));
+    } catch (e) {
+      off();
+      throw e;
+    }
+    return { reply, mesh: await result };
   }
 
   /** The lamp's power state + config. */

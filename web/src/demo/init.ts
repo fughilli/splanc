@@ -62,6 +62,10 @@
  *   groups-device — `groups` (with `device`): the controller stores LED groups and
  *                holds this map with different ones (the "Device has different
  *                groups" banner).
+ *   loops / loops-group — (with `device`) the controller keeps schedules, loops and
+ *                an effect store (demo/loopDemo.ts): a 19:00–23:30 "Evening" loop block,
+ *                the loop playing, 11 of 16 effects stored. `loops-group`: also a mesh
+ *                gateway with whole-mesh control on (writes go through mesh_send).
  *   play / play-revert / play-nomap / play-off — Halloween play mode: a
  *                connected "SpookySplanc1" in kiosk mode (countdown 1:42) with a
  *                stored map; `play-revert` fires an idle revert after 5 s;
@@ -81,6 +85,7 @@ import { mapStore } from "../store/mapStore";
 import type { CompileRequest } from "../effects/editor/compilerMessages";
 import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
 import { setupBridgeLiveDemo } from "./bridgeLiveDemo";
+import { setupLoopDemo } from "./loopDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
 type CaptureCanvas = HTMLCanvasElement & { captureStream(fps?: number): MediaStream };
@@ -104,6 +109,7 @@ export function initDemoMode(scenarios: Set<string>): void {
     const c = appState.client as unknown as Record<string, unknown>;
     c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
   }
+  if (scenarios.has("loops") || scenarios.has("loops-group")) setupLoopDemo(scenarios.has("loops-group"));
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();
   if (scenarios.has("effect")) setupEffectEditor();

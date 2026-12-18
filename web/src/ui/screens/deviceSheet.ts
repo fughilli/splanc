@@ -22,6 +22,8 @@ import { ClockSection } from "./clockSection";
 import { deviceHasWallClock } from "../../net/wallClock";
 import { ScheduleSection } from "./scheduleSection";
 import { deviceHasSchedule } from "../../net/schedule";
+import { deviceHasLoops } from "../../net/loop";
+import { LoopCard } from "./loopCard";
 import { appState } from "../app/state";
 import { deviceProber } from "../../net/deviceProber";
 import {
@@ -945,6 +947,8 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       }));
     }
     if (deviceHasWallClock(w)) live.append(ClockSection(client));
+    // Loop mode ("loop"): the running loop with Skip / Pause / Back to the loop.
+    if (deviceHasLoops(w)) live.append(LoopCard(client, { onOpen: () => navigate("#/device/loops") }));
     if (deviceHasSchedule(w)) live.append(ScheduleSection(client, { onOpen: () => navigate("#/device/schedule") }));
     if ((w?.features ?? []).includes("wifi_policy")) {
       const wifi = document.createElement("div");
