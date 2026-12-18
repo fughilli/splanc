@@ -726,6 +726,14 @@ def main() -> int:
         "remote process would outlive the killed ssh, still holding the rig's locks). "
         "Running out while still waiting for the rig's locks is reported rig-side.",
     )
+    pr.add_argument(
+        "--lock-wait",
+        type=float,
+        default=0.0,
+        help="seconds to wait for the rig's BLE-adapter + AP locks, on top of --deadline "
+        "(which then starts counting once both are held). Past it the result is rig-side "
+        "(rig BLE stalled). 0: the lock wait shares --deadline, as before.",
+    )
     a = ap.parse_args()
     progress: dict = {}
 
@@ -739,14 +747,16 @@ def main() -> int:
             a.timeout,
             a.connect_tries,
             a.connect_timeout,
+            lock_deadline=time.monotonic() + a.lock_wait if a.lock_wait > 0 else None,
             progress=progress,
         )
         if a.deadline is None:
             return await coro
+        total = a.deadline + max(0.0, a.lock_wait)
         try:
-            return await asyncio.wait_for(coro, a.deadline)
+            return await asyncio.wait_for(coro, total)
         except asyncio.TimeoutError:
-            return deadline_result(progress, a.deadline)
+            return deadline_result(progress, total)
 
     try:
         result = asyncio.run(bounded())

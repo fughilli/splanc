@@ -34,17 +34,17 @@
     "hitl-reserve": {
       "flake": false,
       "locked": {
-        "lastModified": 1797393732,
-        "narHash": "sha256-IfXU+/bMgTV2eyLdtUncYq/5Tl+Zbj92yKVULayzTUs=",
+        "lastModified": 1797488701,
+        "narHash": "sha256-Yw0yuj30eR0utUR78EdQcW9PMg93WaJqElLvixEjTZc=",
         "owner": "fughilli",
         "repo": "hitl-reserve",
-        "rev": "17962975cd58586ec5d6ad8d2320cab1e5ba7b80",
+        "rev": "53d9fca4c25aa3170141fe2a312464e0c3a85a3a",
         "type": "github"
       },
       "original": {
         "owner": "fughilli",
         "repo": "hitl-reserve",
-        "rev": "17962975cd58586ec5d6ad8d2320cab1e5ba7b80",
+        "rev": "53d9fca4c25aa3170141fe2a312464e0c3a85a3a",
         "type": "github"
       }
     },
@@ -134,18 +134,18 @@
       },
       "locked": {
         "dir": "nix",
-        "lastModified": 1790133263,
-        "narHash": "sha256-nKGSqAFkzC9jfONSF34tIY+j4Yd5nI6i1Xlgj32Sh64=",
+        "lastModified": 1797546030,
+        "narHash": "sha256-MkB51PMaTgJt6DNBTnfvCKlwOabab9T0mceE1hVbcCY=",
         "owner": "fughilli",
         "repo": "sbc-deploy",
-        "rev": "23c03bdcefa0cd4b90ea1ec611456984d91a389a",
+        "rev": "df8736396ab727b32d32c3c37f7fe8895d1b9605",
         "type": "github"
       },
       "original": {
         "dir": "nix",
         "owner": "fughilli",
         "repo": "sbc-deploy",
-        "rev": "23c03bdcefa0cd4b90ea1ec611456984d91a389a",
+        "rev": "df8736396ab727b32d32c3c37f7fe8895d1b9605",
         "type": "github"
       }
     }

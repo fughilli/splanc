@@ -23,6 +23,8 @@ import time
 from urllib.parse import urlparse
 
 import hitl_metrics
+import phase_timer
+from ble_lock_core import PROVISION_LOCK_WAIT_S
 
 
 class HarnessError(RuntimeError):
@@ -201,7 +203,7 @@ def _run_provisioner(
         f"--ssid {json.dumps(ssid)} --pass {json.dumps(password)} --timeout {timeout:g} "
         # Under the ssh limit below, so the provisioner answers with JSON (naming a rig
         # stall as "rig BLE stalled", a RIG_DOWN) instead of being killed mid-wait.
-        f"--deadline {timeout + 170:g}"
+        f"--deadline {timeout + 170:g} --lock-wait {PROVISION_LOCK_WAIT_S:g}"
     )
     if address:
         cmd += f" --address {address}"
@@ -210,7 +212,8 @@ def _run_provisioner(
     # the time with a per-attempt connect timeout; see FUG-94), so a single call
     # can spend ~scan + N*connect_timeout + join before it reports. Give the ssh a
     # budget that comfortably covers that worst case rather than the old timeout+60.
-    proc = res.ssh(cmd, capture=True, timeout=timeout + 180)
+    # The lock wait (another test holding the rig's AP lock) comes on top of that.
+    proc = res.ssh(cmd, capture=True, timeout=timeout + 180 + PROVISION_LOCK_WAIT_S)
     out = (proc.stdout or "").strip()
     if proc.stderr:
         sys.stderr.write(proc.stderr)
@@ -277,7 +280,7 @@ def provision_backoff(attempt: int) -> float:
     return min(2.0 ** (attempt - 1), _PROVISION_BACKOFF_CAP_S)
 
 
-def provision_dut(
+def _provision_dut(
     res,
     ssid: str,
     password: str,
@@ -375,7 +378,21 @@ _LEASE_RE = re.compile(
 _WIRE_ACK = "[wire] PROV received"
 
 
+def provision_dut(res, ssid: str, password: str, timeout: float, *args, **kwargs) -> str:
+    """Provision the DUT onto WiFi over ImprovBLE; return its redirect URL (timed as
+    the `improv-provision` phase; see _provision_dut)."""
+    with phase_timer.phase("improv-provision"):
+        return _provision_dut(res, ssid, password, timeout, *args, **kwargs)
+
+
 def wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
+    """Provision the DUT over its wired serial console (timed as the `wire-provision`
+    phase; see _wire_provision_dut)."""
+    with phase_timer.phase("wire-provision"):
+        return _wire_provision_dut(res, ssid, password, timeout)
+
+
+def _wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
     """Provision the DUT onto WiFi over its WIRED serial console; return the redirect URL.
 
     The firmware bakes no WiFi credentials: with no BLE central it just idles until it

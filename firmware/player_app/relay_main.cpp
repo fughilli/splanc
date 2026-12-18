@@ -389,9 +389,16 @@ extern "C" const uint8_t *lm_mesh_deckb_frame(uint32_t *len) {
   *len = 0;
   return nullptr;
 }
-extern "C" uint32_t lm_fx_check_effect(const uint8_t *, size_t) { return 1; }
+extern "C" uint32_t lm_fx_check_effect(const uint8_t *, size_t, bool) { return 1; }
 // The module share is a gateway role too (no player core here: refuse as bad_module).
 extern "C" uint32_t lm_gm_check(const uint8_t *, size_t) { return 0xb021; }
+// No loop engine on the front end: a catch-up applies whole.
+extern "C" bool lm_loop_owns(const uint8_t *, size_t) { return false; }
+// Kiosk visitors over the mesh (D-720, mesh_gw.rs): the P4's kiosk is not this front end's,
+// so it neither relays a visitor's play nor takes one relayed.
+extern "C" int32_t lm_kiosk_visitor_group() { return -1; }
+extern "C" bool lm_kiosk_mesh_visitor_ok() { return false; }
+extern "C" void lm_kiosk_set_mesh_visitor(bool) {}
 
 // The mesh wall clock (clock_ffi.rs on the players): the front end keeps no wall clock of
 // its own, so it never originates the CLOCK record (no time set) and drops the one it

@@ -345,3 +345,74 @@ def test_a_deadline_hit_while_waiting_for_the_rig_locks_is_rig_side():
     assert r["rig_side"] and "rig BLE stalled" in r["error"] and not r["ok"]
     r = hitl_improv.deadline_result({"phase": "provision"}, 170)
     assert not r.get("rig_side") and "overran" in r["error"]
+
+
+def _run_main(monkeypatch, argv: list[str], capsys) -> tuple[dict, float]:
+    import json
+
+    monkeypatch.setattr(sys, "argv", ["hitl_improv", "provision", "--ssid", "s", *argv])
+    t0 = time.monotonic()
+    hitl_improv.main()
+    out = capsys.readouterr().out.strip().splitlines()[-1]
+    return json.loads(out), time.monotonic() - t0
+
+
+def test_the_lock_wait_does_not_eat_the_provision_deadline(monkeypatch, tmp_path, capsys):
+    # A mesh test holds the rig's AP lock for its whole run (mesh_smoke: ~11 min on rig-2,
+    # 2026-12-17). With --lock-wait the provisioner waits that out on its own budget: the
+    # holder lets go after the --deadline would have run out, and it still provisions.
+    adapter, ap = _locks(monkeypatch, tmp_path)
+    bench = _hold(ap)
+    ran = {}
+
+    async def fake_find(address, name_filter, scan_seconds, name_wait=8.0):
+        ran["provision"] = _held_elsewhere(adapter) and _held_elsewhere(ap)
+        return None, ""
+
+    monkeypatch.setattr(hitl_improv, "find", fake_find)
+
+    async def no_reset():
+        return False
+
+    monkeypatch.setattr(hitl_improv, "_reset_adapter", no_reset)
+    threading_timer = __import__("threading").Timer(0.6, os.close, args=(bench,))
+    threading_timer.start()
+    try:
+        r, _ = _run_main(monkeypatch, ["--deadline", "0.4", "--lock-wait", "3"], capsys)
+    finally:
+        threading_timer.join()
+    assert ran.get("provision"), "never got both locks after the holder let go"
+    assert not r.get("rig_side"), r
+
+
+def test_a_lock_wait_past_its_bound_is_rig_side(monkeypatch, tmp_path, capsys):
+    adapter, ap = _locks(monkeypatch, tmp_path)
+    bench = _hold(ap)
+    try:
+        r, took = _run_main(monkeypatch, ["--deadline", "5", "--lock-wait", "0.5"], capsys)
+    finally:
+        os.close(bench)
+    assert r["rig_side"] and "rig BLE stalled" in r["error"] and not r["ok"], r
+    assert took < 3.0, f"the lock wait ran past its bound ({took:.1f}s)"
+
+
+def test_callers_give_the_provisioner_the_lock_wait_and_the_ssh_room_for_it():
+    import provision
+    from ble_lock_core import PROVISION_LOCK_WAIT_S
+
+    seen = {}
+
+    class Res:
+        tmp = "/tmp/x"
+
+        def ssh(self, cmd, capture=True, timeout=None):
+            seen["cmd"], seen["timeout"] = cmd, timeout
+            return types.SimpleNamespace(
+                returncode=0, stdout='{"ok": true, "urls": ["wss://1.2.3.4/ws"]}', stderr=""
+            )
+
+    assert provision._run_provisioner(Res(), "s", "p", 60.0) == "wss://1.2.3.4/ws"
+    assert f"--lock-wait {PROVISION_LOCK_WAIT_S:g}" in seen["cmd"]
+    assert "--deadline 230" in seen["cmd"]
+    assert seen["timeout"] >= 230 + PROVISION_LOCK_WAIT_S
+    assert PROVISION_LOCK_WAIT_S >= 15 * 60, "below the mesh tests' AP-lock holds"

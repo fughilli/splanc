@@ -183,6 +183,29 @@ static void test_persist_is_wrap_safe() {
   assert(p.due(true, t + lm_wifi::kPersistGraceMs));  // wraps past 0
 }
 
+static void test_redirect_resends_only_after_ack() {
+  using lm_wifi::redirect_send_due;
+  const uint32_t t0 = 1000;
+  assert(redirect_send_due(t0, 0, t0, false));  // the lease's first copy: at once
+  assert(redirect_send_due(t0, 0, t0, true));   // ... even behind an earlier unacked notify
+  assert(!redirect_send_due(t0, t0, t0 + 399, false));  // the re-send period
+  assert(redirect_send_due(t0, t0, t0 + 400, false));   // acked: re-send
+  // The previous copy still unacked (a central that left without a disconnect the board
+  // heard): no copy queued behind it, however long it waits.
+  assert(!redirect_send_due(t0, t0, t0 + 400, true));
+  assert(!redirect_send_due(t0, t0, t0 + 11999, true));
+  assert(redirect_send_due(t0, t0, t0 + 5000, false));  // the ack came: resume
+  assert(!redirect_send_due(t0, t0 + 11000, t0 + 12000, false));  // the window is over
+}
+
+static void test_redirect_window_is_wrap_safe() {
+  using lm_wifi::redirect_send_due;
+  const uint32_t t0 = 0xFFFFFF00u;  // millis() wraps inside the window
+  assert(redirect_send_due(t0, t0, t0 + 400, false));
+  assert(!redirect_send_due(t0, t0, t0 + 400, true));
+  assert(!redirect_send_due(t0, t0 + 11000, t0 + 12000, false));
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(
       argc, argv, "wifi_creds",
@@ -203,5 +226,7 @@ int main(int argc, char **argv) {
           {"stale_lease_does_not_prove_new_creds", test_stale_lease_does_not_prove_new_creds},
           {"failed_write_retries_after_grace", test_failed_write_retries_after_grace},
           {"persist_is_wrap_safe", test_persist_is_wrap_safe},
+          {"redirect_resends_only_after_ack", test_redirect_resends_only_after_ack},
+          {"redirect_window_is_wrap_safe", test_redirect_window_is_wrap_safe},
       });
 }

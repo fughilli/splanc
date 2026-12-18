@@ -9,15 +9,14 @@ Last verified: 2026-09-01.
 
 ## Rigs
 
-Three reservation rigs, each a Raspberry Pi running `hitl-managerd`, on the
+Two reservation rigs, each a Raspberry Pi running `hitl-managerd`, on the
 tailnet under tag `tag:splanc-hitl`. Reachable as `<rig>` (tailnet) or
 `<rig>.local` (LAN). Deploy with `bazel run //pi/hitl:update -- <rig>`.
 
-| Rig          | Board            | Tailnet IP       | FX2 analyzer                | BT dongle (RTL8851BU) | Provisioning AP                               |
-| ------------ | ---------------- | ---------------- | --------------------------- | --------------------- | --------------------------------------------- |
-| `hitl-rig-1` | Raspberry Pi 5   | `100.99.64.43`   | **yes** — taps splanc-max-2 | yes (`0bda:b851`)     | ssid `hitl-rig-1`, psk `hitl-rig-1-provision` |
-| `hitl-rig-2` | Raspberry Pi 5   | `100.107.245.18` | **yes** — taps its two C6s  | yes (`0bda:b851`)     | ssid `hitl-rig-2`, psk `hitl-rig-2-provision` |
-| `hitl-rig-3` | Raspberry Pi 3B+ | `100.85.115.53`  | no                          | yes (`0bda:b851`)     | ssid `hitl-rig-3`, psk `hitl-rig-3-provision` |
+| Rig          | Board          | Tailnet IP       | FX2 analyzer                | BT dongle (RTL8851BU) | Provisioning AP                               |
+| ------------ | -------------- | ---------------- | --------------------------- | --------------------- | --------------------------------------------- |
+| `hitl-rig-1` | Raspberry Pi 5 | `100.99.64.43`   | **yes** — taps splanc-max-2 | yes (`0bda:b851`)     | ssid `hitl-rig-1`, psk `hitl-rig-1-provision` |
+| `hitl-rig-2` | Raspberry Pi 5 | `100.107.245.18` | **yes** — taps its two C6s  | yes (`0bda:b851`)     | ssid `hitl-rig-2`, psk `hitl-rig-2-provision` |
 
 Notes:
 
@@ -43,14 +42,19 @@ derives a stable static-random address from the six-byte factory BT address,
 setting the first displayed octet's top two bits. An FX2-tapped C6 additionally advertises
 `logic-analyzer-led-strip`.
 
-| Rig   | DUT         | FX2 tap (channel)   |
-| ----- | ----------- | ------------------- |
-| rig-1 | `c6-123170` | — (not tapped)      |
-| rig-1 | `c6-2ce684` | — (not tapped)      |
-| rig-2 | `c6-003f08` | **D6** (ws2812)     |
-| rig-2 | `c6-fa0324` | **D7** (ws2812)     |
-| rig-3 | `c6-117d10` | — (no FX2 on rig-3) |
-| rig-3 | `c6-fa3304` | — (no FX2 on rig-3) |
+| Rig   | DUT         | FX2 tap (channel) |
+| ----- | ----------- | ----------------- |
+| rig-1 | `c6-123170` | — (not tapped)    |
+| rig-1 | `c6-2ce684` | — (not tapped)    |
+| rig-2 | `c6-003f08` | **D6** (ws2812)   |
+| rig-2 | `c6-fa0324` | **D7** (ws2812)   |
+
+### The bridge DUT (the former `hitl-rig-3`)
+
+`hitl-rig-3` (Pi 3B+, PoE) retired as a rig on 2026-12-17. It is now the Splanc bridge DUT
+`pi-bridge-1`: a pin-only network unit seeded on rig-1, at `192.168.68.52` on the rack LAN (MAC
+`b8:27:eb:ee:d8:ad`), off the tailnet. It runs the `pi3-hitl` bridge image, and rig-1's netboot
+rewrites its card when the card stops booting. See `docs/design/hitl-bridge-unit.md`.
 
 ### LED-Mapper Pis (network DUTs, LAN-attached to rig-1)
 
@@ -141,7 +145,6 @@ runtime via `//pi/hitl/harness:map_la`). Determines which DUTs advertise a
   wire (mosi=D1, clk=D3, cs=D5); the `fpga_ws281x` harness selects those per capture
   (see the LED-Mapper Pi notes above).
 - **rig-2**: `c6-003f08 → D6 (ws2812)`, `c6-fa0324 → D7 (ws2812)`.
-- **rig-3**: none (no FX2).
 
 The capability is granular by the tapped signal: a `ws2812` tap yields
 `logic-analyzer-led-strip`, an `spi`/`spi-raw` tap yields `logic-analyzer-spi`.

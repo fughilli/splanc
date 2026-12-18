@@ -42,9 +42,6 @@ build_info_file(
 # feed the firmware legs: the wire frames drive the Rust/micropb conformance
 # test (//shared/protocol/rust) and the player protocol test (//firmware/player).
 exports_files([
-    # The Halloween effect pack, compiled + rendered by
-    # //fx_compiler:halloween_presets_test.
-    "src/halloween/presets.ts",
     # The generated language table, checked fresh by //fx_compiler:lang_test.
     "src/effects/editor/lang-table.gen.ts",
     # The logo the Pi bridge's OLED boot animation is rendered from
@@ -144,6 +141,7 @@ copy_to_bin(
         "src/net/liveControl.ts",  # the client's real-time control channel
         "src/net/liveProtocol.ts",
         "src/net/liveSender.ts",  # the live (VJ) protocol, shared with the bridge
+        "src/net/loop.ts",  # loop mode (client.getLoops / setLoop / loopControl)
         "src/net/mesh.ts",  # the mesh gateway (net/client.ts mesh_send / get_mesh)
         # The bridge in the mesh (agent/src/bridge/mesh.ts): unlocking a LAN gateway with a
         # delegate's grant, and its certificate; meshAdmin.ts type-imports meshStore.ts.
@@ -269,8 +267,8 @@ ts_project(
             # Show mode (FUG-110) statically imports the worker compiler too
             # (cueing compiles effects to .fxb); reached only via app/main.
             "src/ui/screens/showMode.ts",
-            # Halloween play mode compiles its preset tiles with the worker too.
-            "src/ui/screens/playMode.ts",
+            # The kiosk visitor's "Make your own" sheet compiles with the worker too.
+            "src/ui/screens/kioskScratch.ts",
             # The lamp-power Transitions flow compiles transition effects with it too.
             "src/ui/screens/powerTransitions.ts",
             # The Sensors page + kit onboarding compile the touch driver with it.
@@ -341,6 +339,8 @@ _TEST_SOURCE_DATA = {
     "tests/diffuseRope.test.ts": glob(["tests/testdata/diffuse_rope/**"]),
     # The same frames as a brightness x exposure grid for the diffuse servo's closed loop.
     "tests/diffuseServo.test.ts": glob(["tests/testdata/diffuse_rope/**"]),
+    # The kiosk QR decodes back with jsQR (as a phone camera would).
+    "tests/kioskQr.test.ts": [":node_modules/jsqr"],
     # The shared LED-groups conformance cases (docs/design/led-groups.md §10.1).
     "tests/ledGroups.test.ts": [":ledgroups_" + c for c in _LEDGROUPS_CASES],
 }
@@ -694,6 +694,8 @@ js_run_devserver(
         "vite.config.ts",
         "package.json",
         "tsconfig.json",
+        "public/fonts/bangers-latin-400.woff2",
+        "public/icons/splash-mark.svg",
         # Stamped git build info, same as :dist. Synced into the run tree next to
         # vite.config.ts (chdir=web) so resolveBuildInfo() reads it directly —
         # the dev server runs from a non-git sync tree, so its git fallback

@@ -16,6 +16,7 @@ import {
   userTags,
 } from "../src/effects/quickPlay";
 import { nowPlaying } from "../src/store/nowPlaying";
+import { SHOWCASE_SCENES } from "../src/demo/showcaseScenes";
 
 const fx = (id: string, name: string, tags: string[] = []) => ({ id, name, tags });
 
@@ -52,11 +53,12 @@ test("the user's own effects come first once they have some; a copy of a starter
     s[0]!.items.map((e) => e.id),
     ["u3", "u1", "u2"],
   );
-  assert.equal(s[2]!.title, "Examples for the sample maps");
+  assert.equal(s[2]!.title, "Samples");
 });
 
-test("every curated starter has a blurb; non-starters have none", () => {
+test("curated starters and samples have blurbs, and user effects have none", () => {
   for (const id of STARTER_ORDER) assert.ok(starterBlurb(id), id);
+  for (const sample of SHOWCASE_SCENES) assert.ok(starterBlurb(sample.id), sample.id);
   assert.equal(starterBlurb("u1"), null);
 });
 

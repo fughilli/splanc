@@ -46,6 +46,7 @@ from contextlib import ExitStack, contextmanager
 from hitl_mesh_spike import Dut, _flash, _runfile
 from mesh_gang import acquire_gang
 from mesh_smoke_core import (
+    STATS_ATTEMPTS,
     Delivery,
     Results,
     formed,
@@ -57,6 +58,7 @@ from mesh_smoke_core import (
     neighbours,
     render,
     rx_counters,
+    stats_complete,
     verdict,
 )
 from provision import ble_advertising
@@ -87,27 +89,38 @@ class MeshDut(Dut):
         return self.since(i)
 
     def nb(self) -> dict:
-        m = self.mark()
-        self.send("MESH NB")
-        self.mesh("nbend", m, 5.0)
+        # The console drops what its CDC buffer can't hold, input included: a MESH NB the
+        # firmware never saw has no reply at all (CI: c's third NB of a formation poll got no
+        # `nbend`, and the TimeoutError failed a mesh that had formed). One resend, like stats().
+        for attempt in (1, 2):
+            m = self.mark()
+            self.send("MESH NB")
+            try:
+                self.mesh("nbend", m, 5.0)
+                break
+            except TimeoutError:
+                if attempt == 2:
+                    raise
         return neighbours(self.since(m))
 
     def stats(self) -> dict:  # type: ignore[override]
-        # The console drops what its CDC buffer can't hold (input and output): a reply whose
-        # end marker was lost still counts if its counter lines arrived; else one retry.
-        for attempt in (1, 2):
+        # The console drops what its CDC buffer can't hold (input and output), end marker or
+        # counter lines alike. A reply counts only with all three counter lines in it: one
+        # missing (e.g. `env` lost while `statsend` arrived) used to read as all zeros, and the
+        # replay check's dup delta came out at minus the whole count (#842). Else retry.
+        for attempt in range(1, STATS_ATTEMPTS + 1):
             m = self.mark()
             self.send("MESH STATS")
             try:
                 self.mesh("statsend", m, 12.0)
-                break
             except TimeoutError:
-                got = self.since(m)
-                if kv_line(got, "link") and kv_line(got, "env"):
-                    break
-                if attempt == 2:
-                    raise
-        lines = self.since(m)
+                pass
+            lines = self.since(m)
+            if stats_complete(lines):
+                break
+            _log(f"{self.label}: MESH STATS reply {attempt} missing a counter line; again")
+        else:
+            raise TimeoutError(f"{self.label}: no complete MESH STATS reply in {STATS_ATTEMPTS}")
         return {
             "link": ints(kv_line(lines, "link")),
             "env": ints(kv_line(lines, "env")),
@@ -330,6 +343,10 @@ def run(args: argparse.Namespace) -> int:
             ids = {d.label: d.node_id for d in duts}
             _log(f"node ids: {ids}, mesh {mesh_id}")
 
+            # Set before the phases: a phase that raises (formation timing out) must not leave
+            # the later phases an UnboundLocalError that hides the original failure.
+            mk_on = {d.label: d.mark() for d in duts}
+            tag = 10
             with phase("formation"):
                 # ---- formation --------------------------------------------------------------
                 pending = {d.label for d in duts}
@@ -339,7 +356,11 @@ def run(args: argparse.Namespace) -> int:
                     for d in duts:
                         if d.label not in pending:
                             continue
-                        nb = d.nb()
+                        try:
+                            nb = d.nb()
+                        except TimeoutError as e:  # no reply twice: not formed yet, poll on
+                            _log(f"formation: {e}; polling again until the deadline")
+                            continue
                         others = [ids[o.label] for o in duts if o is not d]
                         if formed(nb, others):
                             R.formation_s[d.label] = round(time.monotonic() - key_t[d.label], 2)
@@ -356,7 +377,6 @@ def run(args: argparse.Namespace) -> int:
                 }
 
                 mk_on = {d.label: d.mark() for d in duts}
-                tag = 10
             with phase("delivery"):
                 # ---- delivery, policy ucast (ACKed unicast fan-out) --------------------------
                 for d in duts:
@@ -525,7 +545,7 @@ def run(args: argparse.Namespace) -> int:
                 # (A PROV for the network it is on keeps the link: kKeepJoined. So B is sent to
                 # a network that does not exist first: it drops the link and sweeps for it, as
                 # wifi_cadence's "missing" phase; then back: a fresh scan + join.)
-                b = duts[1]
+                a, b = duts[0], duts[1]  # (a was bound in replay: not if replay raised early)
                 peers = [o for o in duts if o is not b]
                 tag += 1
                 rej_tag = tag

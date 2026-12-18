@@ -18,6 +18,15 @@ import time
 from contextlib import contextmanager
 from typing import Callable, Iterator
 
+# How long an Improv provisioning may wait for the rig's BLE-adapter + AP locks before
+# the wait counts as a rig failure (`rig BLE stalled`, RIG_DOWN). The AP lock is held by
+# other tests' measurement bodies, and the mesh tests hold it for their whole run:
+# mesh_smoke held it about 11 minutes on hitl-rig-2 (2026-12-17 21:01-21:12Z), while
+# provisioning gave up after 170-230 s. Those failures were contention, not a down rig.
+# The bound sits above the longest hold. Every holder heartbeats, and its flock is released
+# when its process dies, so a wait this long means a stuck holder.
+PROVISION_LOCK_WAIT_S = 1200.0
+
 
 class LockWaitExceeded(Exception):
     """The adapter lock stayed held by others for longer than the wait bound."""

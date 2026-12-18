@@ -25,7 +25,10 @@
   {
     "id": "map-workspace",
     "route": "#/maps",
-    "click": ".map-row",
+    "clicks": [
+      ".map-row",
+      ".k-sheet >> text=Open map details"
+    ],
     "waitMs": 2000
   },
   {
