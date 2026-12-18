@@ -3059,6 +3059,19 @@ static __attribute__((noinline)) void identify_blink_frame() {
   }
 }
 
+// The render task's flash-cache lock (docs/design/flash-auto-suspend.md, "Cache lock"):
+// keep the effect frame's flash working set resident in the shared I/D cache across
+// frames, so the code that runs between frames (netstack, Wi-Fi, BLE) cannot evict it and
+// the frame's cost stops depending on link layout. C6 netstack player only (the build the
+// HITL soak covered); -DLM_NO_FX_CACHE_LOCK turns it off. Defined below render_task.
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_NETSTACK) && !defined(LM_NO_FX_CACHE_LOCK)
+#define LM_FX_CACHE_LOCK 1
+#endif
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_FX_CACHE_LOCK)
+#include "cache_lock.h"
+static void fx_cache_lock_begin();
+static void fx_cache_lock_end(uint32_t frame_c);
+#endif
 static uint32_t render_once() {
   static uint32_t last_shown_frame = 0xffffffff;
   static bool was_active = false;
@@ -3387,6 +3400,9 @@ static uint32_t render_once() {
     modules_frame(n);
     // Cycle-counter span around update() (perf-monitoring.md: two CSR reads,
     // negligible against the per-frame float ops).
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_FX_CACHE_LOCK)
+    fx_cache_lock_begin();
+#endif
     uint32_t c_frame_start = esp_cpu_get_cycle_count();
     uint32_t c_update_start = c_frame_start;
     bool updated = lm_fx_update(fx_time_s, dt_s, this_seq, n);
@@ -3432,6 +3448,9 @@ static uint32_t render_once() {
     }
     {
       uint32_t c_frame_end = esp_cpu_get_cycle_count();
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_FX_CACHE_LOCK)
+      fx_cache_lock_end(c_frame_end - c_frame_start);
+#endif
 #if defined(LM_NETSTACK) && defined(LM_CTRL_TRACE)
       tr_frame_end(this_seq);
       g_tr_staged_seq = this_seq;
@@ -3921,6 +3940,47 @@ static void task_wdt_setup() {
   const esp_task_wdt_config_t c = {.timeout_ms = kTaskWdtMs, .idle_core_mask = 1u << 0, .trigger_panic = true};
   const esp_err_t e = esp_task_wdt_reconfigure(&c);
   Log().printf("[wdt] task watchdog %u ms (render, tracker): %s\n", (unsigned)kTaskWdtMs, esp_err_to_name(e));
+}
+#endif
+
+#if defined(CONFIG_IDF_TARGET_ESP32C6) && defined(LM_FX_CACHE_LOCK)
+// The lock's register sequence and policy live in cache_lock.h (host-tested). Only the
+// whole-cache invalidate is a ROM call, the one ESP-IDF itself uses on the C6
+// (cache_ll_invalidate_all -> Cache_Invalidate_ICache_All).
+extern "C" void Cache_Invalidate_ICache_All(void);
+extern "C" char _text_start[], _etext[], _flash_rodata_start[], _rodata_end[];
+struct FxlMmio {
+  static volatile uint32_t *at(uint32_t off) {
+    return (volatile uint32_t *)(lm_cache_lock::kExtmemBase + off);
+  }
+  uint32_t read(uint32_t off) { return *at(off); }
+  void write(uint32_t off, uint32_t v) { *at(off) = v; }
+};
+// Every flash line of the image, text and rodata: only the resident ones get (un)locked, so
+// after an invalidate + one frame this is exactly that frame's working set.
+static int fx_cache_lock_all(bool unlock) {
+  FxlMmio r;
+  return lm_cache_lock::lock_range(r, (uint32_t)_text_start, (uint32_t)_etext, unlock) |
+         lm_cache_lock::lock_range(r, (uint32_t)_flash_rodata_start, (uint32_t)_rodata_end,
+                                   unlock);
+}
+static lm_cache_lock::Prober s_fxl;
+static void fx_cache_lock_do(lm_cache_lock::Prober::Action a) {
+  using P = lm_cache_lock::Prober;
+  if (a == P::kUnlock || a == P::kUnlockInvalidate) fx_cache_lock_all(true);
+  if (a == P::kUnlockInvalidate) Cache_Invalidate_ICache_All();
+  if (a == P::kLock) fx_cache_lock_all(false);
+}
+static void fx_cache_lock_begin() { fx_cache_lock_do(s_fxl.begin(lm_fx_render_gen())); }
+static void fx_cache_lock_end(uint32_t c) {
+  lm_cache_lock::Prober::Verdict v;
+  fx_cache_lock_do(s_fxl.end(c, &v));
+  if (v.decided) {
+    Log().printf("[cachelock] gen=%u %s u=%u l=%u try=%u kept=%u rejected=%u reprobed=%u\n",
+                 (unsigned)s_fxl.gen(), v.keep ? "keep" : v.retry ? "retry" : "reject",
+                 (unsigned)s_fxl.u(), (unsigned)s_fxl.l(), (unsigned)s_fxl.tries(),
+                 (unsigned)s_fxl.kept(), (unsigned)s_fxl.rejected(), (unsigned)s_fxl.reprobed());
+  }
 }
 #endif
 
