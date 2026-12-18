@@ -224,8 +224,9 @@ effect:
   `update_peripheral {id, image_path: <app .bin>, i2c_address}` over the Qwiic bus, no
   probe. A failed or cut update leaves it in its bootloader at the same address: rerun.
 - Several identical modules on one chain (splanc.touch, firmware 1.1+): no soldering.
-  Have the user plug in ONE new module (it answers at 0x30), `set_peripheral_address
-  {id, from: 0x30, to: <free>}`, then the next. Deploy one driver per address.
+  Have the user plug in ONE new module (it answers at 0x30), then
+  `set_peripheral_address {id, from: 0x30, to: <free>}`, then the next. Deploy one driver
+  per address.
 - No hit: write the driver with `deploy_driver`, keep every setting in an
   `int cfg_<name>() { return N; }` function, and once it works offer to propose it
   upstream (peripherals/CONTRIBUTING.md in the splanc repository).
