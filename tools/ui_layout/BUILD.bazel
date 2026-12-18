@@ -23,6 +23,8 @@ py_binary(
         "devmap_scenarios.py",
         "editor_scenarios.py",
         "groups_scenarios.py",
+        "kiosk_scenarios.py",
+        "loop_scenarios.py",
         "mesh_scenarios.py",
         "newfixture_scenarios.py",
         "oobe_scenarios.py",

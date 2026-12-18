@@ -209,6 +209,34 @@ pub extern "C" fn lm_fxs_header_cap() -> u32 {
     HEADER_CAP as u32
 }
 
+/// Member error codes a mesh `MeshResult` carries for a relayed store share ("mesh_store",
+/// ledmapper.proto MeshSend; mirrored in web/src/net/meshEffect.ts).
+pub const CODE_STORE_FULL: u32 = 0xb030;
+pub const CODE_STORE_NO_SPACE: u32 = 0xb031;
+pub const CODE_NO_STORE: u32 = 0xb032;
+
+/// Every range of member codes a `MeshResult` can carry, by what answered it. A code names
+/// one refusal: the app reads it without knowing which share it answered, so the ranges
+/// must not overlap (effect_store_test checks; web/src/net/meshEffect.ts mirrors this).
+pub const MESH_MEMBER_CODE_RANGES: [(&str, u32, u32); 3] = [
+    // A scene: 0xb010 refused at its time, 0xb011 loaded late (mesh_blob.rs LATE).
+    ("scene", 0xb010, 0xb011),
+    ("module", crate::gm::CODE_STALE_MODULE, crate::gm::CODE_MODULE_TOO_LARGE),
+    ("store", CODE_STORE_FULL, CODE_NO_STORE),
+];
+
+/// The mesh code a member answers for an error reply ("mesh_store", ledmapper.proto
+/// MeshSend): 0xb030 store_full, 0xb031 store_no_space, 0xb032 no_store; else 1.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fxs_mesh_code(reply: *const u8, len: u32) -> u32 {
+    let r = core::slice::from_raw_parts(reply, len as usize);
+    let has = |c: &[u8]| r.windows(c.len() + 2).any(|w| w[0] == 0x0a && w[1] as usize == c.len() && &w[2..] == c);
+    [(&b"store_full"[..], CODE_STORE_FULL), (b"store_no_space", CODE_STORE_NO_SPACE), (b"no_store", CODE_NO_STORE)]
+        .iter()
+        .find(|c| has(c.0))
+        .map_or(1, |c| c.1)
+}
+
 /// Whether the submit_effect just handled stored the effect (nothing to persist).
 ///
 /// # Safety
@@ -247,6 +275,12 @@ unsafe fn header(n: usize) -> Option<Header<'static>> {
         return None;
     }
     parse_header(&(*addr_of!(FXS_HDR))[..got as usize])
+}
+
+/// Record `n`'s effect id hash (kiosk_ffi::id_hash), None for an empty slot (the kiosk's
+/// effect mask; main.cpp prefetches the headers for the kiosk arms).
+pub(crate) unsafe fn slot_id_hash(n: usize) -> Option<u32> {
+    header(n).map(|h| super::kiosk_ffi::id_hash(h.id))
 }
 
 /// The record holding `id`.
@@ -460,6 +494,7 @@ pub unsafe extern "C" fn lm_fxs_load(
     let d = super::deck_index(m.deck());
     FX_LAST_DECK = d as u32;
     super::loop_ffi::note_frame(frame);
+    super::kiosk_ffi::note_frame(frame, 0);
     let stored = parse_header(rec).filter(|h| h.id == m.effect_id().as_bytes()).and_then(|h| {
         let inner = rec.get(h.frame_off..)?;
         match client_arm(inner) {

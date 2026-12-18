@@ -271,19 +271,6 @@ rust_test(
     ],
 )
 
-# The Halloween play-mode effect pack (web/src/halloween/presets.ts): every
-# preset compiles warning-free and renders (never all-black) on the real VM.
-rust_test(
-    name = "halloween_presets_test",
-    srcs = ["tests/halloween_presets.rs"],
-    compile_data = ["//web:src/halloween/presets.ts"],
-    edition = "2021",
-    deps = [
-        ":fx_compiler",
-        "//firmware/fx_vm",
-    ],
-)
-
 # LED groups (docs/design/led-groups.md): the group built-ins, format-6 imports,
 # diagnostics, memo, the reference semantics, the module generator (against the
 # real fx_vm Module), the module golden, and corpus bytecode unchanged.

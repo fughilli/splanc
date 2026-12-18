@@ -341,14 +341,7 @@ pub(crate) unsafe fn note_frame(frame: &[u8]) {
     if run().is_none() || super::REPLAYING {
         return;
     }
-    let shows = match client_arm(frame) {
-        Some(CArm::SetEffect(m)) => !m.effect_id().is_empty(),
-        Some(CArm::SubmitEffect(m)) => m.activate() && m.power_slot() == 0,
-        Some(CArm::SetCrossfade(_)) => true,
-        Some(CArm::LoadStoredEffect(m)) => m.activate(),
-        _ => false,
-    };
-    if shows {
+    if shows(frame) {
         if kiosk_ffi::msg_locked() {
             set_pause(PAUSE_VISITOR);
         } else if PAUSE != PAUSE_HELD && PAUSE != PAUSE_VISITOR {
@@ -356,6 +349,30 @@ pub(crate) unsafe fn note_frame(frame: &[u8]) {
             set_pause(PAUSE_MANUAL);
         }
     }
+}
+
+/// Whether `frame` changes what the lamp shows (a manual change, [`note_frame`]).
+fn shows(frame: &[u8]) -> bool {
+    match client_arm(frame) {
+        Some(CArm::SetEffect(m)) => !m.effect_id().is_empty(),
+        Some(CArm::SubmitEffect(m)) => m.activate() && m.power_slot() == 0,
+        Some(CArm::SetCrossfade(_)) => true,
+        Some(CArm::LoadStoredEffect(m)) => m.activate(),
+        _ => false,
+    }
+}
+
+/// A mesh catch-up's frame (mesh_blob.rs, a member back on the mesh): true while a run
+/// decides what shows and `frame` would change it, so the catch-up leaves it out. The
+/// member's own run is the group's (resumed from its record, on the same clock); the
+/// group's look applied over it would replace the entry and pause the run as a manual
+/// change, out of step with every other member.
+///
+/// # Safety
+/// `frame` valid for `len` bytes (or null). Loop task (the mesh tick); reads the run only.
+#[no_mangle]
+pub unsafe extern "C" fn lm_loop_owns(frame: *const u8, len: usize) -> bool {
+    !frame.is_null() && run().is_some() && shows(core::slice::from_raw_parts(frame, len))
 }
 
 /// The kiosk's idle revert: a loop run takes the lamp back (faded to the entry in
@@ -369,6 +386,19 @@ pub unsafe extern "C" fn lm_loop_kiosk_revert() -> bool {
         return (*addr_of!(PENDING)).is_some();
     }
     resume(None, None);
+    true
+}
+
+/// The kiosk's return to the show (kiosk_ffi.rs): fade back to the entry in force from
+/// device ms `at_ms` (the frame a mesh group shares). False with no run.
+///
+/// # Safety
+/// Loop task, under the player mutex.
+pub(crate) unsafe fn kiosk_resume(at_ms: i64) -> bool {
+    if run().is_none() {
+        return (*addr_of!(PENDING)).is_some();
+    }
+    resume(Some(at_ms), None);
     true
 }
 
@@ -761,6 +791,8 @@ pub unsafe extern "C" fn lm_loop_handle(
     let file = file_of(file, flen);
     let nf = core::slice::from_raw_parts_mut(new_file, new_cap);
     SUBS |= 1 << kiosk_ffi::current_src();
+    // A kiosk visitor's "Back to the show" (loop_control{resume}): the kiosk returns too.
+    kiosk_ffi::note_frame(file_of(frame, len), now_ms);
     let mut shown = file;
     let mut offset = 0;
     let result = match client_arm(file_of(frame, len)) {

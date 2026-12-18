@@ -213,6 +213,46 @@ py_test(
     ],
 )
 
+# The kiosk visitor journey (loop/kiosk spec PR 6): the bench phone opens the kiosk QR
+# link in Chrome, connects to c6-a over real Web Bluetooth, taps a kiosk effect tile and
+# "Back to the show"; the owner's tunnelled wss checks the deck load + crossfade. Needs
+# kiosk v2 firmware (the `kiosk_pass` feature; a FAIL otherwise). Same lane as above.
+py_test(
+    name = "android_kiosk_journey",
+    timeout = "eternal",
+    srcs = [
+        "android_journeys.py",
+        "android_kiosk_journey.py",
+        "android_kiosk_visitor.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "//web:dist",
+    ],
+    imports = ["."],
+    main = "android_kiosk_journey.py",
+    tags = [
+        "hitl_android",
+        "manual",
+    ],
+    deps = [
+        ":phone",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+py_test(
+    name = "android_kiosk_visitor_test",
+    srcs = [
+        "android_kiosk_visitor.py",
+        "android_kiosk_visitor_test.py",
+    ],
+    imports = ["."],
+    main = "android_kiosk_visitor_test.py",
+    deps = [":phone"],
+)
+
 # Dry-run tests for the phone targets: assert each target's reachability model +
 # command plan (adb/simctl/devicectl) WITHOUT hardware. Runs in CI/in-container.
 py_test(
