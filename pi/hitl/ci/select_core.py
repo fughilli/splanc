@@ -330,6 +330,38 @@ def select(
     )
 
 
+def quarantined_tests(text: str) -> set[str]:
+    """The labels pi/hitl/ci/quarantine.toml lists (verdict_core validates the file)."""
+    return {str(q.get("test", "")) for q in tomllib.loads(text).get("quarantine", [])} - {""}
+
+
+def skip_quarantined(sel: Selection, quarantined: set[str]) -> Selection:
+    """Drop the quarantined pool tests from `sel` (owner decision: PR, push and merge-queue
+    runs skip them; the scheduled workflow_dispatch runs on main, or one forced with the
+    `quarantined` input, still run and report them). Each dropped test stays in `tests`
+    with the reason."""
+    skipped = sorted(t for t in sel.pool if t in quarantined)
+    if not skipped:
+        return sel
+    ev = {
+        "stage": "quarantine",
+        "why": "quarantined (pi/hitl/ci/quarantine.toml): runs only in the scheduled runs",
+    }
+    pool = [t for t in sel.pool if t not in quarantined]
+    tests = dict(sel.tests)
+    for t in skipped:
+        tests[t] = {"lane": "pool", "kept": False, "why": [ev]}
+    n_pool = sum(1 for v in tests.values() if v["lane"] == "pool")
+    mode = ALL if pool and len(pool) == n_pool else (SOME if pool else NONE)
+    return dataclasses.replace(
+        sel,
+        mode=mode,
+        pool=pool,
+        tests=tests,
+        stages=sel.stages + [{"stage": "quarantine", "skipped": skipped}],
+    )
+
+
 def summary_markdown(sel: Selection, n_files: int | None) -> str:
     lines = ["### HITL test selection", ""]
     if sel.fail_safe:

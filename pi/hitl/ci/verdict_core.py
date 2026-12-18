@@ -70,6 +70,9 @@ _RIG_DOWN = [
     # The reserved rig serves no AP (provision.no_ap / the drivers' SystemExit): a broken
     # rig, or a routing bug sending an AP test to a rig without one.
     ("no_ap", re.compile(r"\brig serves no AP\b")),
+    # The rig's BLE side never reached the DUT: its adapter/AP locks stayed busy past the
+    # budget, or its Improv provisioner went silent (hitl_improv / the drivers).
+    ("rig_ble", re.compile(r"\brig BLE stalled\b")),
 ]
 _TEST_FAILURE = re.compile(
     r"AssertionError|verdict=FAIL|^(?:\[[\w-]+\] )?FAIL\b|^PROBLEM:|off-margin", re.M

@@ -1,8 +1,5 @@
 /**
- * Per-tab overflow-menu items. The app-bar ⋯ menu (shell.ts) always shows the
- * app-wide actions (Settings, MIDI, Performance, install); a screen can register
- * context-relevant actions here that the shell renders BELOW a divider — e.g.
- * Maps' import/export, Effects' "send library to debug server".
+ * Per-tab actions for the app drawer and details column.
  *
  * A screen sets its items in `onMount` and clears them (`setTabMenuItems([])`)
  * in `onUnmount`, so leaving the tab drops them.

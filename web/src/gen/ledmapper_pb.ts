@@ -2508,8 +2508,8 @@ export type KioskStatus = Message<"ledmapper.v1.KioskStatus"> & {
   visitorOk: boolean;
 
   /**
-   * The kiosk effects, a bit per effect-store slot (map it through
-   * list_stored_effects; 0 = every stored effect).
+   * The kiosk effects: bit i = the i-th entry of list_stored_effects, in its reply's
+   * order (0 = every stored effect).
    *
    * @generated from field: uint32 kiosk_effect_mask = 14;
    */
@@ -4793,8 +4793,8 @@ export const MeshTargetsSchema: GenMessage<MeshTargets> = /*@__PURE__*/
  * Effect store share (gateway feature "mesh_store"): an effect share whose submit_effect
  * has `store` stores the effect in every target's effect store (written on each member's
  * loop task) instead of loading it; nothing changes on any deck. A member whose store is
- * full answers FAILED with code 0xb021 (store_full), 0xb022 (store_no_space: the map
- * flash guard) or 0xb023 (no_store).
+ * full answers FAILED with code 0xb030 (store_full), 0xb031 (store_no_space: the map
+ * flash guard) or 0xb032 (no_store).
  *
  * Kiosk visitors (D-720, gateway feature "kiosk_mesh"): a connection that sent a valid
  * kiosk_visitor_hello on a lamp whose kiosk has visitor_mesh may send mesh_send without a

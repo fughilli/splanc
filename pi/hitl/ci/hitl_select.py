@@ -81,6 +81,11 @@ def main(argv=None) -> int:
     p.add_argument("--force-all", default="", help="run everything for this reason")
     p.add_argument("--base", default="")
     p.add_argument("--head", default="")
+    p.add_argument(
+        "--skip-quarantined",
+        metavar="QUARANTINE_TOML",
+        help="drop the tests this quarantine list names (PR, push and merge-queue runs)",
+    )
     p.add_argument("--out-json")
     p.add_argument("--out-pool", help="selected pool tests, one per line")
     p.add_argument("--github-output", help="append step outputs here ($GITHUB_OUTPUT)")
@@ -95,6 +100,14 @@ def main(argv=None) -> int:
         pool = _lines(a.pool)
         sel = select_core.select(pool, None, None, base=a.base, head=a.head)
         sel.fail_safe = f"selector error: {tb.strip().splitlines()[-1]}"
+
+    if a.skip_quarantined:
+        try:
+            with open(a.skip_quarantined) as f:
+                q = select_core.quarantined_tests(f.read())
+            sel = select_core.skip_quarantined(sel, q)
+        except Exception as e:  # noqa: BLE001 - fail safe: keep them (costs bench time only)
+            print(f"could not read {a.skip_quarantined}: {e}; running quarantined tests too")
 
     changed = _maybe_lines(a.changed_files)
     md = select_core.summary_markdown(sel, len(changed) if changed is not None else None)

@@ -64,6 +64,9 @@ Named tasks:
     open-xcode     `cap open ios` — open the project in Xcode on the host
     list-sims      `xcrun simctl list devices available`
     list-devices   `xcrun xctrace list devices` — real devices + sims with UDIDs
+    ui-runner      start/reuse the WebDriverAgent UI-automation runner on &target=UDID
+                   (pi/hitl/phone/ios_ui.py; prints its URL)
+    ui-runner-stop stop it
 
     tf-build-number  stamp CFBundleVersion ($IOS_BUILD_NUMBER, else epoch)
     tf-signing-prep  place the App Store Connect API key (+ optional dist .p12,
@@ -750,6 +753,23 @@ def _tasks() -> dict:
             "needs_ios": True,
             "desc": "xcrun altool --upload-package — push the .ipa to App Store Connect / TestFlight",
         },
+        "ui-runner": {
+            # Phone UI automation (pi/hitl/phone/ios_ui.py): start, or reuse, the
+            # signed WebDriverAgent XCUITest runner on {target} (a UDID) and print
+            # `[ui-runner] url=http://[<tunnel ip>]:8100`. Builds it first when the
+            # pin changed or this phone is new. The runner outlives the task (it is
+            # its own session); ui-runner-stop ends it. Runs as this server's user,
+            # the one with Xcode + the signing keychain, so a reservation session
+            # gets a runner without signing access.
+            "argv": ["python3", "pi/hitl/phone/ios_ui.py", "--udid", "{target}", "runner-start"],
+            "cwd": ".",
+            "desc": "start/reuse the WebDriverAgent UI-automation runner on {target} (UDID)",
+        },
+        "ui-runner-stop": {
+            "argv": ["python3", "pi/hitl/phone/ios_ui.py", "--udid", "{target}", "runner-stop"],
+            "cwd": ".",
+            "desc": "stop the UI-automation runner on {target}",
+        },
         "list-devices": {
             "argv": ["xcrun", "xctrace", "list", "devices"],
             "cwd": ".",
@@ -801,7 +821,17 @@ _WORKSPACE_LOCK = threading.Lock()
 # Tasks that only talk to a device or list things: no workspace files involved.
 # device-log streams until the client disconnects, so it must never hold the lock.
 _LOCK_FREE_TASKS = frozenset(
-    {"doctor", "device-launch", "device-log", "device-terminate", "list-devices", "list-sims"}
+    {
+        "doctor",
+        "device-launch",
+        "device-log",
+        "device-terminate",
+        "list-devices",
+        "list-sims",
+        # The UI runner keeps its own build cache + lock (ios_ui.py), not the workspace.
+        "ui-runner",
+        "ui-runner-stop",
+    }
 )
 
 

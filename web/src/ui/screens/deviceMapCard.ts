@@ -23,10 +23,12 @@ import {
 import { mapStore, renderThumbnail, type StoredMap } from "../../store/mapStore";
 import { deviceStore } from "../../store/deviceStore";
 import { learnDeviceMap } from "../../store/previewMap";
+import { sampleMapCardTitle } from "../../store/sampleNames";
 import { appState } from "../app/state";
 import { Button, icon, toast } from "../kit";
 import type { Router } from "../app/router";
 import { loadCreds } from "./bridgeLive";
+import { formatMapCardDate, renderMapCardMeta, type MapCardMeta } from "./libraryCard";
 
 /** mapStore as the service's library. */
 const library: DeviceMapLibrary = {
@@ -76,20 +78,12 @@ export function deviceMapTitle(info: Pick<DeviceMapInfo, "deviceName">): string 
   return `${info.deviceName}'s map`;
 }
 
-/** The card's meta line: LED count, mapped vs interpolated, date, size. */
-export function deviceMapMeta(info: DeviceMapInfo): string {
-  const bits = [`${info.ledCount} LEDs`];
-  if (info.mapped !== undefined) {
-    bits.push(info.interpolated ? `${info.mapped} mapped · ${info.interpolated} interpolated` : "all mapped");
-  }
-  if (info.createdAt) {
-    const d = new Date(info.createdAt);
-    if (!Number.isNaN(d.getTime())) {
-      bits.push(`mapped ${d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`);
-    }
-  }
-  if (info.mapped === undefined) bits.push(`${Math.max(1, Math.round(info.totalLen / 1024))} KB`);
-  return bits.join(" · ");
+/** The card's meta line shows when the map was created and its coverage or size. */
+export function deviceMapMeta(info: DeviceMapInfo): MapCardMeta {
+  const detail = info.mapped === undefined
+    ? `${Math.max(1, Math.round(info.totalLen / 1024))} KB`
+    : info.interpolated ? `${info.interpolated} interpolated` : "all mapped";
+  return { ledCount: info.ledCount, detail, date: formatMapCardDate(info.createdAt, true) };
 }
 
 /** Pull + save the device's map (when needed), then open Calibrate IMU on it. */
@@ -206,7 +200,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     if (!c?.isConnected) return;
     try {
       const id = await deviceMaps.save(c, (d, t) => progress(t > 0 ? d / t : 0));
-      toast("Map saved to this phone");
+      toast("Map saved to library");
       router.navigate(`/map/${id}`);
     } catch (e) {
       toast(`Couldn't copy the map: ${msg(e)}`, { error: true });
@@ -246,6 +240,7 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
     thumb.className = "map-thumb devmap-thumb";
     const info = document.createElement("div");
     info.className = "map-info";
+    if (s.kind === "saved" || s.kind === "unsaved") info.classList.add("map-info--with-date");
     const name = document.createElement("div");
     name.className = "map-name";
     const meta = document.createElement("div");
@@ -280,9 +275,10 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         el.append(body, actions);
         return;
       case "saved":
-        name.textContent = s.local.name;
-        meta.textContent = deviceMapMeta(s.info);
-        info.append(badge("Saved on this phone", "ok"));
+        name.textContent = sampleMapCardTitle(s.info.mapId, s.local.name);
+        if (name.textContent !== s.local.name) name.title = s.local.name;
+        renderMapCardMeta(meta, deviceMapMeta(s.info));
+        info.append(badge("Saved in library", "ok"));
         if (s.local.thumbnail) setThumb(thumb, s.local.thumbnail);
         actions.append(
           Button({ label: "Open", icon: "map", onClick: () => router.navigate(`/map/${s.local.id}`) }),
@@ -290,11 +286,11 @@ export function DeviceMapCard(router: Router): DeviceMapCardHandle {
         break;
       case "unsaved":
         name.textContent = deviceMapTitle(s.info);
-        meta.textContent = deviceMapMeta(s.info);
-        info.append(badge("Not on this phone", "warn"));
+        renderMapCardMeta(meta, deviceMapMeta(s.info));
+        info.append(badge("Not in library", "warn"));
         if (s.bundle) void thumbFromBundle(thumb, s.bundle);
         actions.append(
-          Button({ label: "Save to this phone", icon: "download", onClick: () => run("Copying the map…", save) }),
+          Button({ label: "Save to library", icon: "download", onClick: () => run("Copying the map…", save) }),
           Button({ label: "Preview", icon: "eye", variant: "quiet", onClick: () => run("Reading the map…", preview) }),
         );
         break;
@@ -444,7 +440,7 @@ const CSS = `
   align-items: center;
   gap: var(--sp-3);
 }
-.devmap .map-meta { white-space: normal; }
+.devmap:not([data-state="saved"], [data-state="unsaved"]) .map-meta { white-space: normal; }
 .devmap-badge {
   display: inline-block;
   margin-top: var(--sp-1);
@@ -456,11 +452,16 @@ const CSS = `
 .devmap-badge--ok { color: var(--ok); }
 .devmap-badge--warn { color: var(--warn); }
 .devmap-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--sp-2);
 }
-.devmap-actions .k-btn { flex: 1 1 auto; }
+.devmap-actions .k-btn {
+  min-width: 0;
+  padding-inline: var(--sp-1);
+  overflow-wrap: anywhere;
+}
 .devmap-progress {
   display: flex;
   flex-direction: column;
