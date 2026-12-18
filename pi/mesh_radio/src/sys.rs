@@ -97,6 +97,47 @@ pub fn ifindex(name: &str) -> io::Result<u32> {
     }
 }
 
+/// This interface's permanent (burned-in) MAC: `ETHTOOL_GPERMADDR`, what `ip link` shows as
+/// `permaddr`. Unlike the current address (`mac_of`), NetworkManager's scan randomisation and
+/// cloned MACs don't change it. `None` when the driver doesn't report one (all zero, or the
+/// ioctl fails: veth, some USB adapters).
+pub fn perm_mac_of(ifname: &str) -> Option<[u8; 6]> {
+    use std::os::fd::AsRawFd;
+    #[repr(C)]
+    struct PermAddr {
+        cmd: u32,
+        size: u32,
+        data: [u8; 32],
+    }
+    #[repr(C)]
+    struct IfReq {
+        name: [u8; 16],
+        data: *mut PermAddr,
+        _pad: [u8; 16],
+    }
+    extern "C" {
+        fn ioctl(fd: c_int, req: std::ffi::c_ulong, arg: *mut IfReq) -> c_int;
+    }
+    const SIOCETHTOOL: std::ffi::c_ulong = 0x8946;
+    const ETHTOOL_GPERMADDR: u32 = 0x20;
+    let name = ifname.as_bytes();
+    if name.len() >= 16 {
+        return None;
+    }
+    // AF_UNIX, SOCK_DGRAM: any socket family falls through to the device ioctls, and the
+    // service may only open AF_UNIX and AF_NETLINK sockets (RestrictAddressFamilies).
+    let fd = sock(1, 2, 0).ok()?;
+    let mut pa = PermAddr { cmd: ETHTOOL_GPERMADDR, size: 32, data: [0; 32] };
+    let mut req = IfReq { name: [0; 16], data: &mut pa, _pad: [0; 16] };
+    req.name[..name.len()].copy_from_slice(name);
+    let r = unsafe { ioctl(fd.as_raw_fd(), SIOCETHTOOL, &mut req) };
+    if r < 0 || pa.size != 6 {
+        return None;
+    }
+    let m: [u8; 6] = pa.data[..6].try_into().ok()?;
+    (m != [0; 6]).then_some(m)
+}
+
 /// This interface's MAC (sysfs).
 pub fn mac_of(ifname: &str) -> io::Result<[u8; 6]> {
     let s = std::fs::read_to_string(format!("/sys/class/net/{ifname}/address"))?;
