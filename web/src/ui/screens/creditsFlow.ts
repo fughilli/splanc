@@ -115,7 +115,7 @@ export function openCreditsFlow(mode: FlowMode = "buy", opts: { fromTier?: boole
   location.hash = mode === "buy" ? "#/credits" : `#/credits/${mode}`;
 }
 
-function returnRoute(): string {
+export function creditsReturnRoute(): string {
   const r = store()?.getItem(RETURN_KEY);
   return r && r.startsWith("#/") ? r : AI_SETTINGS_ROUTE;
 }
@@ -180,7 +180,7 @@ export function CreditsFlowScreen(router: Router, mode: FlowMode): Screen {
 
   function leave(notice?: string): void {
     if (notice) toast(notice);
-    const to = state.mode === "return" || state.step === "restored" ? AI_SETTINGS_ROUTE : returnRoute();
+    const to = state.mode === "return" || state.step === "restored" ? AI_SETTINGS_ROUTE : creditsReturnRoute();
     store()?.removeItem(RETURN_KEY);
     router.leave(to.replace(/^#/, ""));
   }

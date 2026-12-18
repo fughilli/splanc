@@ -30,7 +30,8 @@ import {
   takePendingAsk,
   tierOf,
 } from "../src/effects/ai/tiers";
-import { finishOpenRouterRedirect, openModelSetup, TIER_COPY } from "../src/ui/screens/aiTierSheet";
+import { Router } from "../src/ui/app/router";
+import { AiSetupScreen, finishOpenRouterRedirect, openModelSetup, TIER_COPY } from "../src/ui/screens/aiTierSheet";
 
 // -- fakes -----------------------------------------------------------------------------
 
@@ -293,4 +294,25 @@ test("another tab finishing setup (storage event) completes the open sheet", asy
   (dom.window as unknown as EventTarget).dispatchEvent(ev);
   assert.equal(await p, true);
   assert.equal(getAiConfig().cloud.vendors.anthropic.key, "sk-ant-other-tab");
+});
+
+test("the setup page's OpenRouter redirect returns to the source screen", async () => {
+  setUrl(loc, "https://splanc.io/app/#/setup-ai");
+  const screen = AiSetupScreen(new Router(document.body), "/maps");
+  document.body.append(screen.el);
+  screen.onMount?.();
+  try {
+    assert.equal(asFake(document.body).querySelector(".k-sheet"), null);
+    btn("Connect OpenRouter").click();
+    await settle();
+    assert.equal(loc.assigned.length, 1);
+    const auth = new URL(loc.assigned[0]!);
+    setUrl(loc, `https://splanc.io/app/?code=ONE-TIME&state=${auth.searchParams.get("state")}`);
+    await finishOpenRouterRedirect();
+    assert.deepEqual(replaced, ["https://splanc.io/app/#/maps"]);
+    assert.equal(getAiConfig().cloud.vendors.openrouter.key, "sk-or-oauth");
+  } finally {
+    screen.onUnmount?.();
+    screen.el.remove();
+  }
 });
