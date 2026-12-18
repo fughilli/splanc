@@ -29,7 +29,10 @@
 #include "ws_codec.h"        // RFC6455 server codec
 #include "improv_ble.h"      // BLE Improv onboarding (advertise + creds)
 #include "improv_codec.h"    // IMPROV_STATE_* constants
-#include "netstack_transport.h"  // our public API + the shared lm_ws_dispatch seam
+#include "netstack_transport.h"
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+#include "clock_watch.h"
+#endif  // our public API + the shared lm_ws_dispatch seam
 #include "session_takeover.h"    // #444: when a newcomer may take over the idle session
 #include "tls_region.h"         // mbedtls's own memory region
 #include "device_cert.h"        // this device's own TLS key + cert (first-boot generated)
@@ -865,7 +868,24 @@ static void tx_send_acked(uint8_t *frame, uint32_t flen) {
   if (took > g_txr_max_us) g_txr_max_us = took;
 }
 
+extern "C" uint32_t lm_prio_below_render() __attribute__((weak));
+extern "C" void lm_prio_restore(uint32_t prio) __attribute__((weak));
+static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label);
+// Below the render task: a frame's CCMP encryption and, on the ACKed path, the attempts'
+// polls for the MAC's completion and the spin through the retry backoff (~0.3-12 ms a frame,
+// most of it waiting on the radio). At render's priority (loopTask's while a client is on a
+// settled link, #371) that took turns with frames: the mesh gateway, serving the app's wss,
+// lost 20-41 ms frames under a heavy effect (mesh_effect, #867), and a 2 kHz PC sampler over
+// 9 of them found loopTask in this path (tx_send_acked's polls: esp_timer reads,
+// ns_mac_tx_done; ccmp's HW-AES) for ~60 % of each late interval. Render now preempts it the
+// moment a frame is due; a poll only notices the completion later (the frame is on the air).
 uint32_t tx_l2(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
+  const uint32_t prio = lm_prio_below_render ? lm_prio_below_render() : 0;
+  const uint32_t n = tx_l2_(hdr, payload, plen, label);
+  if (lm_prio_restore) lm_prio_restore(prio);
+  return n;
+}
+static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, const char *label) {
   if (plen < 0 || plen > (int)(sizeof g_txf - kTxL2)) return 0;
   if (payload != g_txf + kTxL2) memmove(g_txf + kTxL2, payload, plen);
   payload = g_txf + kTxL2;
@@ -1130,6 +1150,10 @@ int netstack_osc_stats(char *buf, size_t cap, bool *run_ended) {
                   (unsigned)g_tx_run_last_ms, improv_ble_central_connected() ? 1 : 0, (unsigned)g_coex_yields);
 }
 
+// Set by a rename (netstack_mdns_renamed, loop task); taken by the netstack loop.
+static volatile bool g_mdns_rename_pending = false;
+void netstack_mdns_renamed(void) { g_mdns_rename_pending = true; }
+
 namespace {
 
 // IGMPv2 Membership Report for 224.0.0.251 (TTL 1, Router Alert), so an IGMP-snooping
@@ -1150,6 +1174,15 @@ static void send_igmp_mdns_report() {
 }
 
 static uint32_t g_mdns_replies = 0, g_mdns_announces = 0;
+
+// Withdraw the name the last announcement carried (RFC 6762 §10.1), after a rename.
+static void send_mdns_goodbye() {
+  int n = lm_mdns_goodbye_reply(g_offer_ip, tx_ip_slot() + kUdpPayloadOff, kTxIpCap - kUdpPayloadOff);
+  if (n > 0) {
+    send_udp_slot(kMdnsGroup, 5353, 5353, n, 255, kMdnsMac);
+    Serial.printf("[mdns] renamed: goodbye for the old name (%d B), re-announcing\n", n);
+  }
+}
 
 // Announce every record on the group (RFC 6762 §8.3); caller gates on no live wss.
 static void send_mdns_announce() {
@@ -1728,7 +1761,13 @@ struct Session {
   // windows, so a single inbound frame never exceeds ~4KB + protobuf overhead — 6KB is ample.
   // Kept small on purpose: on the C6 all internal SRAM is DMA-capable, and oversized BSS here
   // starves the WiFi driver's DMA RX-buffer allocation (esp_wifi_init fails, beacons=0).
+#if defined(LM_NS_BIG_WINDOWS)
+  // A P4's front end (big TCP windows): several pipelined OTA chunks (4 KB each + overhead)
+  // can land in one pump; a frame is still at most a TLS record (6 KB).
+  uint8_t ws_rx[14336];
+#else
   uint8_t ws_rx[6144];
+#endif
   size_t ws_rxlen = 0;
 };
 Session g_sess[kSessions];
@@ -2258,6 +2297,15 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
   lm_mesh::BelowRender below;
   return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
 }
+// The kiosk's return to the show, relayed to the group a visitor played (D-720): the device
+// ms (millis()) it applies at here, `now` without a mesh.
+extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms) {
+  const int64_t now_us = esp_timer_get_time();
+  if (!g_mesh || !ns_mesh_visitor_return) return now_us / 1000;
+  return ns_mesh_visitor_return(g_mesh, group, lead_ms, now_us);
+}
+// Whether this fixture is in a mesh right now (the kiosk advert's mesh bit).
+extern "C" bool lm_mesh_on() { return g_mesh != nullptr; }
 extern "C" void lm_mesh_app_done(uint32_t status) {
   if (!g_mesh) return;
   lm_mesh::BelowRender below;  // completes the op: pushes its result to the members (seals)
@@ -2431,6 +2479,9 @@ static void radio_bringup(bool at_boot) {
   esp_wifi_set_storage(WIFI_STORAGE_RAM);
   esp_wifi_set_mode(WIFI_MODE_STA);
   esp_err_t serr = esp_wifi_start();
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  cw::g_mac_ok = true;
+#endif
   Serial.printf("[netstack] esp_wifi_init(min-bufs)=%d start=%d free=%u dma=%u\n", (int)werr,
                 (int)serr, (unsigned)esp_get_free_heap_size(),
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
@@ -4062,7 +4113,10 @@ void netstack_loop() {
     if (ble_creds_pending && g_leased && improv_ble_central_connected()) {
       uint32_t now = millis();
       if (redirect_first_ms == 0) redirect_first_ms = now;
-      if (now - redirect_first_ms < 12000 && (redirect_last_ms == 0 || now - redirect_last_ms >= 400)) {
+      // Re-sent only once the previous copy is LL-acked (wifi_creds.h redirect_send_due):
+      // a blind re-send into a link the central has silently left drained the DMA heap.
+      if (lm_wifi::redirect_send_due(redirect_first_ms, redirect_last_ms, now,
+                                     improv_ble_notify_hold(now, UINT32_MAX))) {
         char url[40];
         snprintf(url, sizeof url, "http://%u.%u.%u.%u/", g_offer_ip[0], g_offer_ip[1],
                  g_offer_ip[2], g_offer_ip[3]);
@@ -4164,10 +4218,22 @@ void netstack_loop() {
         mdns_ms = 0;
       }
     }
+    // A rename: goodbye for the old name, then the burst again under the new one (RFC
+    // 6762 §8.4). Group-addressed, so it waits for idle (and no group-TX quiet window)
+    // like the rest; meanwhile a query is answered (unicast, during a wss) with the new
+    // name already.
+    bool renamed = false;
+    if (g_mdns_rename_pending && st == DONE && g_leased && idle && !group_tx_quiet()) {
+      g_mdns_rename_pending = false;
+      renamed = true;
+      mdns_sent = 0;
+      mdns_ms = 0;
+    }
     if (st == DONE && g_leased && idle && !group_tx_quiet() &&
-        millis() - mdns_ms > (mdns_sent < 3 ? 1000u : 60000u)) {
+        (renamed || millis() - mdns_ms > (mdns_sent < 3 ? 1000u : 60000u))) {
       mdns_ms = millis();
       send_igmp_mdns_report();
+      if (renamed) send_mdns_goodbye();
       send_mdns_announce();
       if (mdns_sent++ == 0)
         Serial.printf("[mdns] announcing _splanc._tcp on %u.%u.%u.%u\n", g_offer_ip[0],

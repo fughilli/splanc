@@ -106,6 +106,26 @@ enum class ImprovProvision {
   kRideFreshJoin  // a duplicate of the fresh join started < kImprovCoalesceMs ago
 };
 
+// The Improv redirect (PROVISIONED + the device URL) after the join's lease: it goes out at
+// once, then again every kRedirectResendMs for kRedirectWindowMs while the central stays,
+// so a marginal link gets more than one chance at it. A copy is re-sent only once the
+// previous one is LL-acked (`unacked` false): the controller already retransmits a queued
+// copy, so a second one behind it can't arrive sooner, and every unacked copy pins ~380 B
+// of DMA-capable heap until the link drops. A central that left without a disconnect the
+// board heard keeps the link up on the join's 20 s supervision timeout; re-sending blind
+// into it queued ~27 copies (~10 KB) and took the DMA heap to 0 under a wss session (TLS
+// could not allocate its AES DMA descriptors: a stalled video stream, records failing
+// their MAC). `first_ms` is when the lease's first copy was due, `last_ms` when the last
+// went out (0: none yet).
+constexpr uint32_t kRedirectWindowMs = 12000;
+constexpr uint32_t kRedirectResendMs = 400;
+inline bool redirect_send_due(uint32_t first_ms, uint32_t last_ms, uint32_t now_ms,
+                              bool unacked) {
+  if (now_ms - first_ms >= kRedirectWindowMs) return false;
+  if (last_ms == 0) return true;
+  return now_ms - last_ms >= kRedirectResendMs && !unacked;
+}
+
 // Tracks the last Improv-triggered fresh join so a re-send storm can't restart it forever.
 class ImprovJoin {
  public:

@@ -229,12 +229,12 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   busyCard.hidden = true;
   const busyText = document.createElement("p");
   busyText.textContent = play
-    ? "The AI is busy right now — try one of the spooky presets!"
+    ? "The free AI is busy. Try again in a minute, or pick an effect on the light's screen."
     : "The free AI is busy right now. Try again in a minute, or set up your own AI provider.";
   const busyBtn = document.createElement("button");
   busyBtn.type = "button";
   busyBtn.className = "acid-busy-btn";
-  busyBtn.textContent = play ? "🎃 Spooky presets" : "AI settings";
+  busyBtn.textContent = play ? "Back to the effects" : "AI settings";
   busyBtn.addEventListener("click", () => {
     if (play) router.back();
     else location.hash = "#/settings/ai";

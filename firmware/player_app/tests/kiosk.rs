@@ -10,10 +10,10 @@ use ledmapper_player_ffi::kiosk_ffi::{
     self as k, apply, classify, decode, encode, lm_kiosk_apply_runtime, lm_kiosk_build_push, lm_kiosk_console,
     lm_kiosk_enabled, lm_kiosk_encode_attract, lm_kiosk_gate, lm_kiosk_gen, lm_kiosk_msg_locked,
     lm_kiosk_push_done, lm_kiosk_record, lm_kiosk_reverted, lm_kiosk_seed, lm_kiosk_take_capture, lm_kiosk_tick,
-    lm_kiosk_drop, lm_kiosk_tick_conns, lm_kiosk_unlocked, remaining_s, Class, Request, DEFAULT_CONFIG, RECORD_LEN, SRC_BLE, SRC_LINK2,
-    SRC_LINK3, SRC_WSS, TICK_PUSH, TICK_REVERT,
+    lm_kiosk_drop, lm_kiosk_tick_conns, lm_kiosk_unlocked, remaining_s, revert_after_ms, Class, Request, DEFAULT_CONFIG,
+    RECORD_LEN, RECORD_LEN_V1, SRC_BLE, SRC_LINK2, SRC_LINK3, SRC_WSS, TICK_DROP_BLE, TICK_PUSH, TICK_REVERT,
 };
-use ledmapper_player_ffi::{lm_fx_shade, lm_fx_update, lm_player_handle, lm_player_init, FEATURES};
+use ledmapper_player_ffi::{lm_fx_shade, lm_fx_update, lm_player_handle, lm_player_init, lm_player_replay, FEATURES};
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
 use pb::ServerMessage_::Msg as SMsg;
@@ -178,13 +178,24 @@ fn arm_table() {
         encode_msg(CMsg::UploadChunk(m))
     };
     assert_eq!(classify(29, &chunk(2)), Class::Play);
+    // loop_control: "Back to the show" (resume) is a visitor's; play / stop / skip / pause not.
+    let lc = |a: i32| {
+        let mut m = pb::LoopControl::default();
+        m.r#action = pb::LoopAction(a);
+        encode_msg(CMsg::LoopControl(m))
+    };
+    assert_eq!(classify(153, &lc(5)), Class::Play);
+    for a in 1..=4 {
+        assert_eq!(classify(153, &lc(a)), Class::Refuse, "loop action {a}");
+    }
     assert_eq!(classify(29, &chunk(0)), Class::Refuse);
     assert_eq!(classify(29, &chunk(1)), Class::Refuse);
 }
 
 #[test]
 fn record_and_rules() {
-    assert_eq!(RECORD_LEN, 112, "player_ffi.h LM_KIOSK_RECORD_LEN");
+    assert_eq!(RECORD_LEN, 172, "player_ffi.h LM_KIOSK_RECORD_LEN");
+    assert_eq!(RECORD_LEN_V1, 112);
     let mut c = DEFAULT_CONFIG;
     c.enabled = true;
     c.has_attract = true;
@@ -199,6 +210,30 @@ fn record_and_rules() {
     let mut bad = encode(&c);
     bad[0] = b'X';
     assert_eq!(decode(&bad), None);
+    // A v1 record (kiosk v1 firmware) reads with the v2 defaults.
+    let mut v1 = encode(&c)[..RECORD_LEN_V1].to_vec();
+    v1[4] = 1;
+    let d1 = decode(&v1).unwrap();
+    assert_eq!((d1.enabled, d1.timeout_s, d1.secret(), d1.name()), (true, 90, &b"boo"[..], &b"glow"[..]));
+    assert_eq!((d1.pass_gen, d1.pass_required, d1.loop_on_idle, d1.visitor_mesh, d1.visitor_ai, d1.n_effects), (0, true, true, true, true, 0));
+    assert!(!d1.pass_needed(), "no pass yet: nothing to require");
+    // v2 fields round-trip.
+    let mut c2 = c;
+    c2.pass = [7; 16];
+    c2.pass_gen = 3;
+    c2.pass_required = false;
+    c2.pass_not_after_s = 1_900_000_000;
+    c2.loop_on_idle = false;
+    c2.visitor_mesh = false;
+    c2.visitor_mesh_group = 4;
+    c2.visitor_ai = false;
+    c2.effects[..2].copy_from_slice(&[k::id_hash(b"a"), k::id_hash(b"b")]);
+    c2.n_effects = 2;
+    assert_eq!(decode(&encode(&c2)), Some(c2));
+    assert!(c2.allows(b"a") && !c2.allows(b"c") && DEFAULT_CONFIG.allows(b"c"));
+    let mut wrongv = encode(&c2);
+    wrongv[4] = 1;
+    assert_eq!(decode(&wrongv), None, "a v2-length record must say v2");
     // Enabled without a secret never decodes enabled.
     let mut nos = c;
     nos.secret_len = 0;
@@ -226,6 +261,23 @@ fn record_and_rules() {
     assert_eq!(remaining_s(&e, true, false, 1000, 200_000), 0);
     assert_eq!(remaining_s(&e, false, false, 1000, 2000), 0);
     assert_eq!(remaining_s(&e, true, true, 1000, 200_000), 120);
+    // The return waits for the visitor to leave (a 10x backstop), and a mesh member waits a
+    // grace for its gateway's relayed return.
+    assert_eq!(revert_after_ms(&e, false, false), 120_000);
+    assert_eq!(revert_after_ms(&e, true, false), 1_200_000);
+    assert_eq!(revert_after_ms(&e, false, true), 150_000);
+
+    // The pass and the D-720 switches through apply.
+    let p = [9u8; 16];
+    let (n, _) = apply(&d, &Request { pass: Some(&p), ..Default::default() }, false).unwrap();
+    assert_eq!((n.pass, n.pass_gen, n.pass_needed()), (p, 1, true));
+    let (n2, _) = apply(&n, &Request { pass: Some(&[8u8; 16]), pass_required: Some(false), ..Default::default() }, false).unwrap();
+    assert_eq!((n2.pass_gen, n2.pass_needed()), (2, false));
+    assert_eq!(apply(&d, &Request { pass: Some(&[1u8; 15]), ..Default::default() }, false), Err("kiosk_bad_config"));
+    assert_eq!(apply(&d, &Request { pass: Some(&[0u8; 16]), ..Default::default() }, false), Err("kiosk_bad_config"));
+    assert_eq!(apply(&d, &Request { visitor_mesh_group: Some(256), ..Default::default() }, false), Err("kiosk_bad_config"));
+    let (g, _) = apply(&d, &Request { visitor_mesh: Some(false), visitor_mesh_group: Some(7), visitor_ai: Some(false), loop_on_idle: Some(false), ..Default::default() }, false).unwrap();
+    assert_eq!((g.visitor_mesh, g.visitor_mesh_group, g.visitor_ai, g.loop_on_idle), (false, 7, false, false));
 }
 
 #[test]
@@ -351,7 +403,9 @@ fn kiosk_flow() {
     // The plain tick (the C6 players) leaves the link sessions alone.
     unsafe { lm_kiosk_tick(now, true, true) };
     assert!(unsafe { lm_kiosk_unlocked(w) });
-    // The timer is held while the owner is unlocked.
+    // The timer is held while the owner is unlocked. The BLE visitor, idle for a minute,
+    // gives way to the next phone (D-719), once.
+    assert_eq!(unsafe { lm_kiosk_tick(now + 60_000, true, true) }, TICK_DROP_BLE);
     assert_eq!(unsafe { lm_kiosk_tick(now + 60_000, true, true) }, 0);
     now += 60_000;
     assert_eq!(get(b, now).r#idle_remaining_s, 10);
@@ -361,14 +415,17 @@ fn kiosk_flow() {
     assert!(!get(w, now).r#owner_unlocked);
     assert_eq!(err_code(rename(w, now)), "kiosk_locked");
 
-    // The idle revert: due after the timeout, and replaying the captured frames
+    // The idle revert waits for the visitor to leave (up to 10 timeouts)...
+    assert_eq!(unsafe { lm_kiosk_tick(now + 10_000, true, true) }, 0);
+    unsafe { lm_kiosk_tick(now, true, false) };
+    // ... then it is due after the timeout, and replaying the captured frames
     // brings the attract show back (effect, uniforms, brightness, deck A).
     assert_eq!(unsafe { lm_kiosk_tick(now + 9_000, true, true) }, 0);
     assert_eq!(unsafe { lm_kiosk_tick(now + 10_000, true, true) } & TICK_REVERT, TICK_REVERT);
     now += 10_000;
     let mut o = vec![0u8; 4096];
     for frame in [&fx, &un] {
-        assert!(unsafe { lm_player_handle(frame.as_ptr(), frame.len(), 0, 0, o.as_mut_ptr(), o.len()) } > 0);
+        assert!(unsafe { lm_player_replay(frame.as_ptr(), frame.len(), 0, o.as_mut_ptr(), o.len()) } > 0);
     }
     unsafe { lm_kiosk_apply_runtime() };
     unsafe { lm_kiosk_reverted(now) };
@@ -385,7 +442,7 @@ fn kiosk_flow() {
         other => panic!("welcome expected, got {other:?}"),
     }
     // No second revert without new activity.
-    assert_eq!(unsafe { lm_kiosk_tick(now + 60_000, true, true) }, 0);
+    assert_eq!(unsafe { lm_kiosk_tick(now + 60_000, true, true) } & TICK_REVERT, 0);
 
     // The console recovery path.
     let mut reply = [0u8; 160];

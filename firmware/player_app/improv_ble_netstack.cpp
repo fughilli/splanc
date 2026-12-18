@@ -42,7 +42,9 @@ uint32_t ns_ble_take_wifi(uint8_t *ssid, uint32_t ssid_cap, uint8_t *pass, uint3
 uint32_t ns_ble_take_identify();
 void ns_ble_provision_result(uint32_t ok, const uint8_t *url, uint32_t url_len);
 void ns_ble_provision_fail(uint32_t reason);
+void ns_ble_report_delivered();
 void ns_ble_set_name(const uint8_t *name, uint32_t len);
+void ns_ble_set_kiosk(uint8_t flags);
 void ns_ble_set_addr(const uint8_t *mac);
 
 // Vendor controller low-level HCI transport (the NimBLE ble_hci_trans API). The
@@ -287,6 +289,7 @@ void improv_ble_poll() {
     g_ntf_pending = false;
     g_ntf_ack_ms = millis() - g_ntf_t0;
     g_ntf_ack_ready = true;
+    ns_ble_report_delivered();  // a failed join's report, if any, has been heard
   }
 }
 
@@ -406,6 +409,15 @@ void improv_ble_send_redirect(const char *url) {
 // stays on — no undiscoverable gap). With a central connected nothing is sent; the host
 // loads the new name when advertising resumes on disconnect, so the link is never dropped.
 // Before improv_ble_begin (or on a build where it never runs) only the name is stored.
+void improv_ble_set_kiosk(uint8_t flags) {
+  ns_ble_set_kiosk(flags);
+  if (!g_up) return;
+  uint8_t buf[64];
+  uint32_t n = ns_ble_poll_cmd(buf, sizeof buf);
+  if (n) hci_send(buf, n);
+  Log().printf("[ble] kiosk marker 0x%02x\n", flags);
+}
+
 void improv_ble_set_name(const char *device_name) {
   if (!device_name || !device_name[0]) return;
   ns_ble_set_name(reinterpret_cast<const uint8_t *>(device_name), strlen(device_name));

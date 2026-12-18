@@ -14,8 +14,12 @@ table (`_write_r`, `_malloc_r`, the locks, ...); those stubs are recorded per en
 
   python3 tools/stack_bound/rom_frames.py <objdump> <rom.elf> <firmware.elf>
 
-ROM ELF: esp32c6_rev0_rom.elf from github.com/espressif/esp-rom-elfs release
-20240305 (sha256 788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551).
+ROM ELFs from github.com/espressif/esp-rom-elfs:
+- C6: esp32c6_rev0_rom.elf, release 20240305 (sha256
+  788e1d38724aeb8fd974fa10c4a7b089c02627d35342ce84b9e0b12b239f3551);
+- P4: esp32p4_rev0_rom.elf, releases 20241011 and 20260313 (the same file, sha256
+  948f2c7d108d04a9c3a982f9c1c498fb17f2c4a68abc51f87782592034d7ce44). Its jump-table
+  names match the P4 player's ROM symbols.
 """
 
 import json
@@ -24,7 +28,9 @@ import sys
 
 import stack_bound
 
-ROM_LO, ROM_HI = 0x40000000, 0x40050000
+# The ROM's address range comes from the ROM ELF itself (the C6's is 0x40000000..,
+# the P4's 0x4fc00000..), so one script serves every chip.
+ROM_LO, ROM_HI = 0, 0
 # newlib's reentrant syscall stubs: in ROM they jump through syscall_table_ptr into
 # the firmware's implementations of the same names.
 SYSCALLS = (
@@ -70,8 +76,23 @@ STREAM_WRITERS = (
 INDIRECT_ONLY = ("vprintf",)
 
 
-def _syms(elf):
-    out = subprocess.run(["nm", elf], capture_output=True, text=True, check=True).stdout
+def _nm(objdump, elf):
+    # The toolchain's nm (next to its objdump): a host nm may not read RISC-V.
+    nm = objdump[: -len("objdump")] + "nm" if objdump.endswith("objdump") else "nm"
+    return subprocess.run([nm, elf], capture_output=True, text=True, check=True).stdout
+
+
+def _rom_range(objdump, rom_elf):
+    addrs = [
+        int(p[0], 16)
+        for p in (line.split() for line in _nm(objdump, rom_elf).splitlines())
+        if len(p) == 3 and p[1] in "Tt"
+    ]
+    return min(addrs) & ~0xFFFF, (max(addrs) + 0xFFFF) & ~0xFFFF
+
+
+def _syms(objdump, elf):
+    out = _nm(objdump, elf)
     by_addr = {}
     for line in out.splitlines():
         p = line.split()
@@ -83,12 +104,14 @@ def _syms(elf):
 
 
 def main():
+    global ROM_LO, ROM_HI
     objdump, rom_elf, fw_elf = sys.argv[1:4]
+    ROM_LO, ROM_HI = _rom_range(objdump, rom_elf)
     rom = stack_bound.parse(stack_bound.objdump(objdump, rom_elf))
     fw = stack_bound.parse(stack_bound.objdump(objdump, fw_elf))
     b = stack_bound.Bound(rom, {"noreturn": ["^abort$", "^__assert"]})
-    rom_by_addr = _syms(rom_elf)
-    fw_rom = {n: a for a, ns in _syms(fw_elf).items() for n in ns}
+    rom_by_addr = _syms(objdump, rom_elf)
+    fw_rom = {n: a for a, ns in _syms(objdump, fw_elf).items() for n in ns}
 
     def reach(name):
         seen, st = {name}, [name]

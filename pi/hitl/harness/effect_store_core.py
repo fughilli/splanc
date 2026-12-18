@@ -13,7 +13,7 @@ PHASES = ("setup", "store", "load", "reboot", "big", "delete", "capacity", "driv
 
 # The player's fxb cap (ffi.rs FX_MAX_BYTES) and the store's slot count (MAX_STORED).
 FX_MAX_BYTES = 4096
-MAX_STORED = 8
+MAX_STORED = 16
 
 
 def stored(reply: dict | None) -> dict[str, dict]:
