@@ -37,7 +37,8 @@ function installStyles(): void {
 .cfb-body { margin: 0; color: var(--text-dim); font-size: var(--f-caption); line-height: 1.45; }
 .cfb-err { font-family: var(--font-mono); font-size: 0.75rem; color: var(--text); word-break: break-word; }
 .cfb-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
-.cfb-actions > button { flex: 1 1 200px; justify-content: center; }
+.cfb-actions > button { flex: 1 1 220px; max-width: 360px; justify-content: center; }
+.cfb-actions > button.cfb-secondary { background: transparent; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 `;
   document.head.appendChild(s);
 }
@@ -102,17 +103,18 @@ export function compileFailureBubble(opts: CompileBubbleOpts): HTMLElement {
       }),
     );
   }
-  actions.appendChild(
-    Button({
+  const optIn = Button({
       label: "Turn on automatic reports",
-      variant: opts.onSend ? "quiet" : "primary",
+      variant: "primary",
       onClick: () => {
         markCompileBubble("optin");
         el.remove();
         (opts.onOptIn ?? (() => openCompileReportsSetting()))();
       },
-    }),
-  );
+    });
+  // With "Send feedback" beside it, this one is the secondary (outlined) action.
+  if (opts.onSend) optIn.classList.add("cfb-secondary");
+  actions.appendChild(optIn);
 
   el.append(head, close, body, actions);
   return el;
