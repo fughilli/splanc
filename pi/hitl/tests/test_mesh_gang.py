@@ -41,10 +41,42 @@ def test_full_rigs_shortest_wait_and_cordon_last():
     assert choose_gang_host([slot("rig-1", 4, cordoned=True)], 3, random.Random(0)) == "rig-1"
 
 
+class Clock:
+    """A logical clock for acquire_gang: mesh_gang's time.time() reads `now`, and its
+    time.sleep(s) advances `now` by s only once every live FakeRes has looked at its gate
+    at the current tick (a barrier). Thread scheduling (a slow CI runner parking a thread
+    for 100 ms) can no longer decide whether a member "activated within gather_s": the
+    outcome depends only on the gates."""
+
+    def __init__(self):
+        self.now = 1_000_000.0
+        self.tick = 0
+        self.cond = threading.Condition()
+
+    def time(self):
+        with self.cond:
+            return self.now
+
+    def sleep(self, s):
+        with self.cond:
+            settled = self.cond.wait_for(
+                lambda: all(
+                    r.finished or r.port is not None or r.seen == self.tick for r in FakeRes.made
+                ),
+                timeout=30,
+            )
+            assert settled, "a FakeRes never polled its gate"
+            self.now += max(0.0, s)
+            self.tick += 1
+            self.cond.notify_all()
+
+
 class FakeRes:
-    """Stands in for hitl_client.Reservation: activates when `gate` lets it."""
+    """Stands in for hitl_client.Reservation: activates when `gate` lets it, polling the
+    gate once per Clock tick."""
 
     made: list = []
+    clock: Clock
 
     def __init__(self, server=None, owner=None, device=None, sku=None):
         self.server, self.device = server, device
@@ -53,6 +85,8 @@ class FakeRes:
         self._unit = device or f"u{len(FakeRes.made)}"
         self._abort = threading.Event()
         self.released = []
+        self.seen = -1  # the clock tick at which the gate last said no
+        self.finished = False
         FakeRes.made.append(self)
 
     @property
@@ -60,15 +94,29 @@ class FakeRes:
         return self._abort.is_set()
 
     def abort(self, why):
-        self._abort.set()
+        with FakeRes.clock.cond:
+            self._abort.set()
+            FakeRes.clock.cond.notify_all()
 
     def acquire(self):
-        while not self._abort.wait(0.01):
-            if FakeRes.gate(self):
-                self.port = 2222
-                return
-        self.id = None
-        raise ReserveError("did not activate (aborted)")
+        c = FakeRes.clock
+        try:
+            with c.cond:
+                while not self._abort.is_set():
+                    if FakeRes.gate(self):
+                        self.port = 2222
+                        return
+                    self.seen = c.tick
+                    c.cond.notify_all()
+                    assert c.cond.wait_for(
+                        lambda: self._abort.is_set() or c.tick > self.seen, timeout=30
+                    ), "the gang loop stopped ticking"
+            self.id = None
+            raise ReserveError("did not activate (aborted)")
+        finally:
+            with c.cond:
+                self.finished = True
+                c.cond.notify_all()
 
     def release(self, outcome=None):
         self.released.append(outcome)
@@ -78,9 +126,11 @@ class FakeRes:
 @pytest.fixture
 def fake(monkeypatch):
     FakeRes.made = []
+    FakeRes.clock = clock = Clock()
     monkeypatch.setattr(mesh_gang, "Reservation", FakeRes)
     monkeypatch.setattr(mesh_gang, "_pick", lambda n, server, sku, units: "rig-1")
-    monkeypatch.setattr(mesh_gang.time, "sleep", lambda s: threading.Event().wait(min(s, 0.01)))
+    monkeypatch.setattr(mesh_gang.time, "time", clock.time)
+    monkeypatch.setattr(mesh_gang.time, "sleep", clock.sleep)
     monkeypatch.setattr(mesh_gang.random, "uniform", lambda a, b: 0.0)
     return FakeRes
 
@@ -97,7 +147,7 @@ def test_partial_gang_lets_go_then_retries(fake):
     # Round 1: only the first member ever activates; round 2: all do.
     fake.gate = lambda r: fake.made.index(r) == 0 or len(fake.made) > 3
     with ExitStack() as st:
-        got = mesh_gang.acquire_gang(st, [None] * 3, gather_s=0.05, log=lambda m: None)
+        got = mesh_gang.acquire_gang(st, [None] * 3, gather_s=5.0, log=lambda m: None)
     first = fake.made[:3]
     assert first[0].released == ["cancelled"]  # the held unit was let go
     assert all(r.aborted for r in first[1:])  # the queued ones gave up their slots

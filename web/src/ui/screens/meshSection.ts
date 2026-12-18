@@ -616,12 +616,15 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     if (!el.isConnected && lastKey !== "") return unsub();
     if (c === client && !busy) void refresh().catch(() => undefined);
   });
-  try {
-    void refresh()
-      .then(() => setTimeout(tick, POLL_MS))
-      .catch(hide);
-  } catch {
-    hide();
-  }
+  // Poll on even when the first read fails: right after a page reload the fixture's
+  // connection may still be settling (a gateway session closing and the admin unlock
+  // redone), and a section hidden by one failed first read must come back on the next
+  // poll, not stay hidden until the sheet is reopened.
+  void refresh()
+    .catch((e: unknown) => {
+      console.warn(`mesh section: first read failed, polling on: ${(e as Error)?.message ?? String(e)}`);
+      hide();
+    })
+    .finally(() => setTimeout(tick, POLL_MS));
   return el;
 }

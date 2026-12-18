@@ -1284,6 +1284,17 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     }
 
     fn deliver(&mut self, now_us: i64, origin: NodeId, port: u8, payload: &[u8], store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
+        // A session's Confirm releases the packet held for it (on_freshness): delivered
+        // here in turn, never from inside the first delivery, so the stack is one
+        // deliver_one deep whatever arrives (the stack-bound gate allows no recursion).
+        let mut next = self.deliver_one(now_us, origin, port, payload, store, on);
+        while let Some(h) = next {
+            next = self.deliver_one(now_us, h.origin, h.port, &h.buf[..h.len], store, on);
+        }
+    }
+
+    /// One packet of [`Self::deliver`]. Returns the held packet a Confirm released.
+    fn deliver_one(&mut self, now_us: i64, origin: NodeId, port: u8, payload: &[u8], store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) -> Option<Held<P>> {
         #[cfg(feature = "open_mode")]
         let role = if self.node.guard.domain() == Domain::Guest { Role::Guest } else { Role::Member };
         #[cfg(not(feature = "open_mode"))]
@@ -1309,12 +1320,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 if self.sessions.get(session).is_none() {
                     self.send_session(origin, &SessionMsg::Request { session, node: self.me() }, false);
                 }
-                return;
+                return None;
             }
-            Err(_) => return,
+            Err(_) => return None,
         };
         match port {
-            Port::Freshness => self.on_freshness(now_us, origin, body, store, on),
+            Port::Freshness => return self.on_freshness(now_us, origin, body, on),
             Port::Bulk => {
                 if let Some(d) = self.blobs.on_packet(now_us, origin, body, store) {
                     self.on_blob_done(d, on);
@@ -1337,7 +1348,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         let delegated = admin && admin::Command::parse(payload).is_none_or(|sc| self.sessions.get(sc.session).is_none_or(|s| s.by.is_some()));
                         if delegated {
                             self.mode_refused += 1;
-                            return;
+                            return None;
                         }
                     }
                     if let MemberCommand::Eject { node, key_hash } = c {
@@ -1347,7 +1358,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                             self.leave();
                             on(Event::Ejected);
                         }
-                        return;
+                        return None;
                     }
                     let note = self.membership.on_command(now_us, &c);
                     self.handle_note(now_us, note, on);
@@ -1409,16 +1420,17 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             _ => on(Event::Packet { origin, port, body, admin }),
         }
+        None
     }
 
-    fn on_freshness(&mut self, now_us: i64, origin: NodeId, body: &[u8], store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
+    fn on_freshness(&mut self, now_us: i64, origin: NodeId, body: &[u8], on: &mut dyn FnMut(Event<'_>)) -> Option<Held<P>> {
         let me = self.me();
         let mesh_id = self.node.guard.mesh_id;
         if let Some(m) = SessionMsg::decode(body) {
             match m {
                 SessionMsg::Grant(g) => {
                     if g.gateway == me {
-                        return;
+                        return None;
                     }
                     if !self.sessions.knows_signer(&g) {
                         // A delegate's grant: its certificate first. Being verified now, or
@@ -1429,12 +1441,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         } else {
                             self.send_session(g.gateway, &SessionMsg::Request { session: g.session, node: me }, false);
                         }
-                        return;
+                        return None;
                     }
                     if self.sessions.needs_crypto(&g) {
                         // A new session or a renewal: verify off this path (run_crypto).
                         self.pending_grant = Some(g);
-                        return;
+                        return None;
                     }
                     let admin_key = self.membership.admin_key().copied();
                     let revoked = self.membership.revoked();
@@ -1462,10 +1474,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         // re-syncs its per-hop replay state (undoing any insider's inflation).
                         self.node.guard.sync_source(now_us, gw, ctr);
                         on(Event::SessionSynced { session, gateway: gw });
-                        if let Some(h) = self.held.take() {
-                            let buf = h.buf;
-                            self.deliver(now_us, h.origin, h.port, &buf[..h.len], store, on);
-                        }
+                        // The packet held for this session goes next: returned to
+                        // deliver's loop, not delivered from here (no recursion).
+                        return self.held.take();
                     }
                 }
                 SessionMsg::Request { session, .. } => {
@@ -1474,14 +1485,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     }
                 }
             }
-            return;
+            return None;
         }
         if let Some(m) = RekeyMsg::decode(body) {
             if let RekeyMsg::Ack { .. } = m {
                 if let (Some(rk), Some(gs)) = (self.rekeyer.as_mut(), self.gateway.as_ref()) {
                     rk.on_ack(now_us, &m, gs);
                 }
-                return;
+                return None;
             }
             let admin_key = self.membership.admin_key().copied();
             let (keys, ack) = self.rekey_member.on_msg(&m, origin, me, mesh_id, &self.sessions, admin_key.as_ref());
@@ -1495,6 +1506,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
             }
         }
+        None
     }
 
     /// New keys from a rotation: persisted at once, accepted on receive at once, used to
@@ -1810,7 +1822,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let n = self.command(now_us, conn, &MemberCommand::Eject { node, key_hash })?;
         // It leaves on receipt: the app's member list drops it now (the e2e saw it listed
         // for the 30 s MEMBER_STALE_US), and the session's commands stop MAC'ing for it.
-        self.fanout.forget(node);
+        self.fanout.forget(now_us, node);
         if let Some(gs) = self.gateway.as_mut() {
             gs.remove(node);
         }
@@ -1842,7 +1854,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         for &n in exclude {
-            self.fanout.forget(n);
+            self.fanout.forget(now_us, n);
         }
         let keys = NewKeys { epoch: order.epoch, mesh_key: *mesh_key, site_secret: *site_secret, rev_version: order.rev_version, revoked: order.revoked, n_revoked: order.n_revoked };
         self.install(now_us, &keys, on);

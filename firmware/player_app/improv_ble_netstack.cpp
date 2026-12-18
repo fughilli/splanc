@@ -42,6 +42,7 @@ uint32_t ns_ble_take_wifi(uint8_t *ssid, uint32_t ssid_cap, uint8_t *pass, uint3
 uint32_t ns_ble_take_identify();
 void ns_ble_provision_result(uint32_t ok, const uint8_t *url, uint32_t url_len);
 void ns_ble_provision_fail(uint32_t reason);
+void ns_ble_report_delivered();
 void ns_ble_set_name(const uint8_t *name, uint32_t len);
 void ns_ble_set_addr(const uint8_t *mac);
 
@@ -287,6 +288,7 @@ void improv_ble_poll() {
     g_ntf_pending = false;
     g_ntf_ack_ms = millis() - g_ntf_t0;
     g_ntf_ack_ready = true;
+    ns_ble_report_delivered();  // a failed join's report, if any, has been heard
   }
 }
 
