@@ -461,15 +461,15 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    # Serialize gh-pages writes across concurrent pipelines so pushes don't race.
+    # One group per PR: a newer push of the same PR cancels its older deploy.
+    # PRs no longer queue behind each other: a shared group keeps only ONE
+    # pending job, so a third PR's deploy silently cancelled the second's
+    # (#879). Concurrent gh-pages writes are made safe by the publisher instead
+    # (fetch, re-apply, push without force, retry: tools/ci/gh_pages_preview.py).
     concurrency:
-      group: gh-pages-deploy
-      cancel-in-progress: false
+      group: gh-pages-deploy-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     steps:
-      # pr-preview-action wraps JamesIves/github-pages-deploy-action, which does
-      # its git work in $GITHUB_WORKSPACE — so the repo must be checked out first.
-      # It MUST precede the artifact download: actions/checkout defaults to
-      # clean:true (git clean -ffdx), which would wipe the untracked _site/.
       - name: Setup repository
         uses: actions/checkout@v4
 
@@ -480,11 +480,17 @@ jobs:
           path: _site
 
       - name: Deploy PR preview
-        uses: rossjrw/pr-preview-action@v1
+        run: python3 tools/ci/gh_pages_preview.py deploy --pr "${{ github.event.pull_request.number }}" --site _site
+
+      - name: Comment with the preview link
+        uses: marocchino/sticky-pull-request-comment@v2
         with:
-          source-dir: _site
-          preview-branch: gh-pages
-          umbrella-dir: pr-preview
+          # Same header as the earlier pr-preview-action comment: it updates in place.
+          header: pr-preview
+          message: |
+            :rocket: Preview: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/pr-preview/pr-${{ github.event.pull_request.number }}/
+
+            Built from ${{ github.event.pull_request.head.sha }} to branch [`gh-pages`](https://github.com/${{ github.repository }}/tree/gh-pages). It is live once the [GitHub Pages deployment](https://github.com/${{ github.repository }}/deployments) finishes.
 
   # PR closed/merged: remove its pr-preview/pr-N/ directory and update the
   # comment. Runs without a build — hence a separate, cheap job.
@@ -496,18 +502,20 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    # The PR's own group: closing it cancels a deploy still in flight.
     concurrency:
-      group: gh-pages-deploy
-      cancel-in-progress: false
+      group: gh-pages-deploy-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
     steps:
-      # Needs the repo checked out for the same reason as deploy-preview (the
-      # action operates on the git repo in $GITHUB_WORKSPACE). No artifact here.
       - name: Setup repository
         uses: actions/checkout@v4
 
       - name: Remove PR preview
-        uses: rossjrw/pr-preview-action@v1
+        run: python3 tools/ci/gh_pages_preview.py remove --pr "${{ github.event.pull_request.number }}"
+
+      - name: Update the preview comment
+        uses: marocchino/sticky-pull-request-comment@v2
         with:
-          preview-branch: gh-pages
-          umbrella-dir: pr-preview
-          action: remove
+          header: pr-preview
+          message: |
+            Preview removed: the PR was closed.
