@@ -506,13 +506,38 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
     throw new OtaError(
       outcome,
       outcome === "rolled_back"
-        ? inApp
-          ? "The new firmware didn't start correctly; the device went back to its previous version. Try another version."
-          : "The new firmware didn't start correctly; the device rolled back to its updater. Try another version."
+        ? rollbackMessage(inApp, final?.mode === "MODE_APP" ? final.loaderReason : "")
         : "The device didn't confirm the new firmware in time. Reload this page and reconnect to check which version it runs.",
     );
   }
   return { version: info.version, outcome, resumes, final, transferMs };
+}
+
+/** Why an in-app updater (the P4) rolled an install back: ota_status.loader_reason after
+ * it (firmware/player_app/p4_health.h). Older firmware leaves it empty. */
+const ROLLBACK_REASONS: Record<string, string> = {
+  render: "it stopped rendering frames",
+  c6_link: "its Wi-Fi chip (the C6 front end) never answered on the internal link",
+  c6_quiet: "its Wi-Fi chip (the C6 front end) stopped answering on the internal link",
+  unhealthy: "it didn't pass its health check in time",
+  panic: "it crashed (panic)",
+  task_wdt: "a task hung (task watchdog)",
+  int_wdt: "an interrupt hung (interrupt watchdog)",
+  watchdog: "it hung past its health deadline (watchdog)",
+  brownout: "the power supply browned out",
+  reset: "it was reset or unplugged before it proved healthy",
+};
+
+/** The error for a rolled-back install: what the device says went wrong, when it says,
+ * and what to send us. `reason` is ota_status.loader_reason read in the app after the
+ * rollback ("" when the device doesn't report one). */
+export function rollbackMessage(inApp: boolean, reason: string): string {
+  const where = inApp ? "the device went back to its previous version" : "the device rolled back to its updater";
+  const why = reason ? ROLLBACK_REASONS[reason] ?? `reason: ${reason}` : "";
+  return (
+    `The new firmware didn't start correctly${why ? `: ${why}` : ""}; ${where}, which keeps working. ` +
+    `Please send us ${why ? "this message and " : ""}the device log (its USB serial console) from an update attempt, so we can fix it.`
+  );
 }
 
 /**
