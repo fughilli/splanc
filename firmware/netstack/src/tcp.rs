@@ -102,6 +102,11 @@ pub struct TcpStats {
     pub rx_dup: u32,
     /// In-order segments only partly accepted (the receive buffer was nearly full).
     pub rx_trunc: u32,
+    /// Data segments whose ACK was deferred (`delay_ack`): folded into a later ACK,
+    /// a reply segment, or the end-of-pass `ack_flush`.
+    pub ack_deferred: u32,
+    /// Bare ACKs sent by `ack_flush` (a deferred ACK nothing else carried).
+    pub ack_flushed: u32,
     /// ACKs we sent advertising a zero window.
     pub zero_wnd: u32,
     /// Our retransmission timeouts (go-back-N) and dup-ACK fast retransmits.
@@ -146,6 +151,18 @@ pub struct TcpConn {
     // window on EVERY probe until data flows again, so a single lost window-update ACK
     // can't wedge a large transfer on a lossy link. Cleared only on data receipt.
     window_closed: bool,
+    // Delayed ACK (RFC 1122 4.2.3.2 / RFC 5681 4.2), off unless the app turns it on
+    // (`delay_ack`). On a lossy link every frame the device sends costs it a synchronous
+    // MAC exchange with software retries, so a bare ACK per inbound segment, plus another
+    // per duplicate retransmit, kept its loop busy transmitting while its receive window
+    // filled. With it on, an in-order segment's ACK waits for the next segment we send (a
+    // reply carries it), every 2nd new segment, or `ack_flush` at the end of the app's
+    // pass; duplicates fold into that one ACK too, so a resent burst costs one ACK, and
+    // the "always re-ACK" guarantee (see on_ip) still holds once per pass. Out-of-order
+    // data, a segment that fills a hole, and a nearly full window still ACK at once.
+    pub delay_ack: bool,
+    ack_pending: bool,
+    ack_segs: u8,
     // Outbound SEND WINDOW (replaces the old stop-and-wait single segment). `snd_buf`
     // holds unacknowledged application bytes; `snd_buf[0]` is sequence `snd_una`. Bytes
     // [0..sent) are in flight (transmitted, unacked); [sent..len) are buffered but not yet
@@ -294,6 +311,7 @@ impl TcpConn {
             rx: [0; RX_BUF], rx_len: 0,
             last_adv_wnd: 0,
             window_closed: false,
+            delay_ack: false, ack_pending: false, ack_segs: 0,
             snd_buf: [0; SND_BUF], snd_len: 0, sent: 0, sent_max: 0, peer_wnd: 0,
             peer_wscale: 0, peer_sack: false,
             ooo: [(0, 0); OOO_MAX], ooo_n: 0, ooo_recent: (0, 0),
@@ -584,6 +602,19 @@ impl TcpConn {
         // RTO = SRTT + max(G, 4·RTTVAR); G (clock granularity) folds into the floor below.
         let rto = self.srtt_8 / 8 + self.rttvar_4; // (rttvar_4/4)*4 = rttvar_4
         self.rto_ms = rto.clamp(RTO_MIN_MS, RTO_MAX_MS);
+    }
+
+    /// Send the ACK that `delay_ack` deferred, if no segment has carried it since. The app
+    /// calls this at the end of each pass (after its replies went out) and while it spins
+    /// on a full send window. Returns the ACK's length, or 0.
+    pub fn ack_flush(&mut self, out: &mut [u8]) -> usize {
+        if !self.ack_pending || !matches!(self.state, State::Established | State::FinWait) {
+            self.ack_pending = false;
+            return 0;
+        }
+        self.stats.ack_flushed = self.stats.ack_flushed.wrapping_add(1);
+        let seq = self.snd_nxt;
+        self.build(ACK, seq, &[], out)
     }
 
     /// Emit a bare window-update ACK when the receive window has re-opened since our last
@@ -931,9 +962,12 @@ impl TcpConn {
                 let mut reply = 0;
                 if !payload.is_empty() {
                     self.stats.rx_segs = self.stats.rx_segs.wrapping_add(1);
-                    if seq_gt(seq, self.rcv_nxt) {
+                    let ooo = seq_gt(seq, self.rcv_nxt);
+                    let dup = !ooo && !seq_gt(seq.wrapping_add(payload.len() as u32), self.rcv_nxt);
+                    let had_holes = self.ooo_n > 0;
+                    if ooo {
                         self.stats.rx_ooo = self.stats.rx_ooo.wrapping_add(1);
-                    } else if !seq_gt(seq.wrapping_add(payload.len() as u32), self.rcv_nxt) {
+                    } else if dup {
                         self.stats.rx_dup = self.stats.rx_dup.wrapping_add(1);
                     }
                     // In-order bytes extend rx; out-of-order ones inside the window are
@@ -947,7 +981,24 @@ impl TcpConn {
                     // we never re-ACK it because rcv_nxt has moved past it). Re-ACKing our
                     // true rcv_nxt on every retransmit lets the peer resync and advance.
                     // (Observed stalling a multi-record upload mid-first-chunk on silicon.)
-                    reply = self.build(ACK, self.snd_nxt, &[], out);
+                    // With `delay_ack` that ACK may wait for the end of the app's pass (see
+                    // the field), never longer.
+                    let new_seg = !dup && !ooo;
+                    let free = self.rx.len() - self.rx_len;
+                    let at_once = !self.delay_ack
+                        || ooo
+                        || had_holes
+                        || free < SND_MSS
+                        || (new_seg && self.ack_segs >= 1);
+                    if at_once {
+                        reply = self.build(ACK, self.snd_nxt, &[], out);
+                    } else {
+                        self.ack_pending = true;
+                        if new_seg {
+                            self.ack_segs += 1;
+                        }
+                        self.stats.ack_deferred = self.stats.ack_deferred.wrapping_add(1);
+                    }
                 } else if self.window_closed && self.rx.len() - self.rx_len > 0 {
                     // A bare zero-window probe, and our window has since re-opened (the app
                     // drained rx). Re-advertise it. We keep answering probes until the peer
@@ -1055,6 +1106,10 @@ impl TcpConn {
         t[2..4].copy_from_slice(&self.dport.to_be_bytes());
         t[4..8].copy_from_slice(&seq.to_be_bytes());
         t[8..12].copy_from_slice(&self.rcv_nxt.to_be_bytes());
+        if flags & ACK != 0 {
+            self.ack_pending = false; // this segment acknowledges everything received
+            self.ack_segs = 0;
+        }
         t[12] = (((TCP_HDR + opt_len) / 4) as u8) << 4; // data offset in 32-bit words
         t[13] = flags;
         // Advertise the free receive-buffer space (never more than we can hold).
@@ -1658,6 +1713,98 @@ mod tests {
     }
     // Establish a client<->server pair (both Established) and return them, with the peer
     // window pinned large so pump_tx can put several segments in flight.
+    fn ack_no(seg: &[u8]) -> u32 {
+        u32::from_be_bytes([seg[IP_HDR + 8], seg[IP_HDR + 9], seg[IP_HDR + 10], seg[IP_HDR + 11]])
+    }
+
+    #[test]
+    fn delayed_ack_defers_one_segment_and_acks_every_second() {
+        let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = true;
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        assert_eq!(cli.enqueue(&[1u8; 1000]), 1000);
+        let n = cli.pump_tx(10, &mut a);
+        assert_eq!(srv.on_ip(10, &a[..n], &mut b), 0, "the 1st segment's ACK waits");
+        assert_eq!(srv.stats.ack_deferred, 1);
+        assert_eq!(cli.enqueue(&[2u8; 500]), 500);
+        let n = cli.pump_tx(11, &mut a);
+        assert!(n > 0);
+        let r = srv.on_ip(11, &a[..n], &mut b);
+        assert!(r > 0, "every 2nd new segment is ACKed at once");
+        assert_eq!(ack_no(&b[..r]), srv.rcv_nxt());
+        assert_eq!(srv.ack_flush(&mut b), 0, "nothing left to flush");
+    }
+
+    #[test]
+    fn delayed_ack_rides_the_reply_or_the_flush() {
+        let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = true;
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        cli.enqueue(&[1u8; 300]);
+        let n = cli.pump_tx(10, &mut a);
+        assert_eq!(srv.on_ip(10, &a[..n], &mut b), 0);
+        // The app answers: the reply segment carries the ACK, so no bare ACK follows.
+        srv.enqueue(&[9u8; 40]);
+        let r = srv.pump_tx(11, &mut b);
+        assert!(r > 0);
+        assert_eq!(ack_no(&b[..r]), srv.rcv_nxt());
+        assert_eq!(srv.ack_flush(&mut b), 0);
+        // No reply this time: the end-of-pass flush sends the ACK.
+        cli.on_ip(12, &b[..r], &mut a);
+        cli.enqueue(&[2u8; 300]);
+        let n = cli.pump_tx(13, &mut a);
+        assert_eq!(srv.on_ip(13, &a[..n], &mut b), 0);
+        let f = srv.ack_flush(&mut b);
+        assert!(f > 0);
+        assert_eq!(ack_no(&b[..f]), srv.rcv_nxt());
+        assert_eq!(srv.stats.ack_flushed, 1);
+    }
+
+    #[test]
+    fn delayed_ack_folds_a_duplicate_burst_into_one_ack() {
+        let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = true;
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        cli.enqueue(&[1u8; 300]);
+        let n = cli.pump_tx(10, &mut a);
+        let seg = a;
+        let r = srv.on_ip(10, &seg[..n], &mut b);
+        assert_eq!(r, 0);
+        assert!(srv.ack_flush(&mut b) > 0);
+        // The peer missed that ACK and resends the segment five times in one pass.
+        for _ in 0..5 {
+            assert_eq!(srv.on_ip(20, &seg[..n], &mut b), 0, "a duplicate's re-ACK waits");
+        }
+        assert_eq!(srv.stats.rx_dup, 5);
+        let f = srv.ack_flush(&mut b);
+        assert!(f > 0, "the pass still re-ACKs the duplicates, once");
+        assert_eq!(ack_no(&b[..f]), srv.rcv_nxt());
+        assert_eq!(srv.ack_flush(&mut b), 0);
+    }
+
+    #[test]
+    fn delayed_ack_still_acks_out_of_order_data_at_once() {
+        let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = true;
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        cli.enqueue(&[1u8; 300]);
+        let _lost = cli.pump_tx(10, &mut a);
+        cli.enqueue(&[2u8; 300]);
+        let n = cli.pump_tx(10, &mut a);
+        let r = srv.on_ip(10, &a[..n], &mut b);
+        assert!(r > 0, "out-of-order data is ACKed at once (dup-ACK / SACK for the peer)");
+    }
+
+    #[test]
+    fn delay_ack_off_acks_every_segment() {
+        let (mut cli, mut srv) = established_pair();
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        cli.enqueue(&[1u8; 300]);
+        let n = cli.pump_tx(10, &mut a);
+        assert!(srv.on_ip(10, &a[..n], &mut b) > 0);
+        assert_eq!(srv.ack_flush(&mut b), 0);
+    }
+
     fn established_pair() -> (TcpConn, TcpConn) {
         let (cli_ip, srv_ip) = ([10, 0, 0, 1], [10, 0, 0, 2]);
         let mut cli = TcpConn::new(cli_ip, srv_ip, 5000, 443, 1000);
@@ -2166,8 +2313,9 @@ mod tests {
     /// overlaps of what the receiver holds, probes past its window), while the app reads at
     /// random sizes and sometimes stalls long enough to close the window. The byte stream
     /// the app reads must be exactly the sent stream, and all of it must arrive.
-    fn lossy_link_run(seed: u32, total: u32) -> TcpStats {
+    fn lossy_link_run(seed: u32, total: u32, delay_ack: bool) -> TcpStats {
         let (mut cli, mut srv) = established_pair();
+        srv.delay_ack = delay_ack;
         let mut rng = Rng(seed);
         let base = srv.rcv_nxt;
         // The peer's view of the receiver: highest cumulative ACK and advertised right edge.
@@ -2251,6 +2399,17 @@ mod tests {
                     right = right.max(a + win);
                 }
             }
+            // End of the transport's pass: a deferred ACK goes out (ack_flush), lost or not.
+            let f = srv.ack_flush(&mut ack);
+            if f > 0 && rng.below(10) >= 3 {
+                let t = &ack[IP_HDR..f];
+                let a = u32::from_be_bytes([t[8], t[9], t[10], t[11]]).wrapping_sub(base);
+                let win = ((t[14] as u32) << 8) | t[15] as u32;
+                if seq_gt(a, acked) {
+                    acked = a;
+                }
+                right = right.max(a + win);
+            }
             // The peer may also learn the window from a later ACK; keep it honest.
             right = right.max(srv.rcv_nxt.wrapping_sub(base) + (RX_BUF - srv.rx_len) as u32);
         }
@@ -2265,7 +2424,7 @@ mod tests {
     fn lossy_link_delivers_the_exact_byte_stream() {
         let mut agg = TcpStats::default();
         for seed in 1..=300u32 {
-            let s = lossy_link_run(seed.wrapping_mul(0x2545_f491) | 1, 60_000);
+            let s = lossy_link_run(seed.wrapping_mul(0x2545_f491) | 1, 60_000, false);
             agg.rx_ooo += s.rx_ooo;
             agg.rx_dup += s.rx_dup;
             agg.rx_trunc += s.rx_trunc;
@@ -2274,5 +2433,20 @@ mod tests {
         // The run must actually exercise the paths it is guarding.
         assert!(agg.rx_ooo > 1000 && agg.rx_dup > 1000, "{agg:?}");
         assert!(agg.rx_trunc > 0 && agg.zero_wnd > 0, "{agg:?}");
+    }
+
+    /// The same lossy link with delayed ACKs (the C6 transport's setting): every byte still
+    /// arrives in order, and ACKs really are deferred and folded.
+    #[test]
+    fn lossy_link_delivers_the_exact_byte_stream_with_delayed_acks() {
+        let mut agg = TcpStats::default();
+        for seed in 1..=300u32 {
+            let s = lossy_link_run(seed.wrapping_mul(0x2545_f491) | 1, 60_000, true);
+            agg.rx_dup += s.rx_dup;
+            agg.ack_deferred += s.ack_deferred;
+            agg.ack_flushed += s.ack_flushed;
+        }
+        assert!(agg.rx_dup > 1000 && agg.ack_deferred > 1000, "{agg:?}");
+        assert!(agg.ack_flushed < agg.ack_deferred, "{agg:?}");
     }
 }
