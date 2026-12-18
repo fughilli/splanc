@@ -2991,6 +2991,7 @@ py_binary(
     data = [
         "//firmware/fx_perf_bench:effects/plasma.fx",
         "//firmware/sensor:drivers/mpu6050.fx",
+        "//firmware/sensor:drivers/mpu6050_fifo.fx",
         "//fx_compiler:fx_compile",
         "@hitl_reserve//cmd/hitl",
     ],
