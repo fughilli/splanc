@@ -19,7 +19,7 @@
     "mitigations": 12,
     "mitigations_verified": 3,
     "test_cases": 60,
-    "gaps": 47
+    "gaps": 46
   },
   "levels": [
     {
@@ -1696,12 +1696,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:mesh_app_e2e",
-      "message": "//pi/hitl/harness:mesh_app_e2e pi/hitl/harness/mesh_app_e2e error and traces to no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "untraced-failure",
