@@ -1,4 +1,4 @@
-import{g as e,n as t,p as n,u as r}from"./kit-Cz5glG0-.js";import{a as i,d as a,l as o,r as s}from"./deviceEvents-BMxTANmj.js";import{a as c,dt as l,ht as u,mt as d,pt as f,ut as p}from"./index-B5vzWWpE.js";var m=`device-events-styles`;function h(){if(c(),typeof document>`u`||document.getElementById(m))return;let e=document.createElement(`style`);e.id=m,e.textContent=`
+import{g as e,n as t,p as n,u as r}from"./kit-Cz5glG0-.js";import{a as i,d as a,l as o,r as s}from"./deviceEvents-BMxTANmj.js";import{a as c,dt as l,ht as u,mt as d,pt as f,ut as p}from"./index-BWvfLoDM.js";var m=`device-events-styles`;function h(){if(c(),typeof document>`u`||document.getElementById(m))return;let e=document.createElement(`style`);e.id=m,e.textContent=`
 .dev-events { display: flex; flex-direction: column; gap: var(--sp-3); padding-bottom: var(--sp-4); }
 .dev-events-empty { color: var(--text-dim); margin: 0; line-height: 1.5; }
 .dev-event { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3);

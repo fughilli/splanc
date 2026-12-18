@@ -1276,7 +1276,8 @@ driver leaves render half the core.</p></li>
 uniform pool under the player mutex by render at each frame start and by
 the loop (<code class="docutils literal notranslate"><span class="pre">lm_drv_publish</span></code>, never blocks).</p></li>
 <li><p>A <code class="docutils literal notranslate"><span class="pre">feed_imu</span></code> driver queues each raw sample with its poll time (a ring of
-16 in the slot); the loop task fuses them under the player mutex, in
+16 in the slot). A FIFO driver’s batch (<code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> = n, period) is queued
+oldest first, each sample one period before the next; the loop task fuses them under the player mutex, in
 render’s idle time (<code class="docutils literal notranslate"><span class="pre">lm_drv_ingest</span></code>). The task preempts render at every
 poll, so it carries only the bus I/O, not the ~30–45 k-cycle fusion.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">fx_vm</span></code>’s poll bus is owned by the polling VM (its stack address): a render
@@ -1286,7 +1287,7 @@ VM preempted mid-poll, or preempting it, can never reach the bus.</p></li>
 <li><p>It uses the same <code class="docutils literal notranslate"><span class="pre">LmI2cOps</span></code> bus as the native core. If no native sensor
 brought the bus up at boot, it starts on the configured pins
 (<code class="docutils literal notranslate"><span class="pre">LmDrvHost.bus_ensure</span></code>).</p></li>
-<li><p><strong>Memory</strong> is a heap slot of <strong>6,536 B</strong> (<code class="docutils literal notranslate"><span class="pre">.fxb</span></code> buffer 1 KiB, VM ~5 KiB,
+<li><p><strong>Memory</strong> is a heap slot of <strong>7,520 B</strong> (<code class="docutils literal notranslate"><span class="pre">.fxb</span></code> buffer 1.5 KiB, VM ~5 KiB,
 export table). It is allocated on <code class="docutils literal notranslate"><span class="pre">submit_driver</span></code> and freed on
 <code class="docutils literal notranslate"><span class="pre">remove_driver</span></code>, so the driver VM costs nothing until it is used.</p></li>
 <li><p>Statics: about 400 B. That is the dynamic pool’s 8 entries (352 B), plus the
@@ -1320,10 +1321,18 @@ today.</p></li>
 <p><code class="docutils literal notranslate"><span class="pre">firmware/sensor/drivers/mpu6050.fx</span></code>:</p>
 <ul class="simple">
 <li><p>On the first poll it checks WHO_AM_I and programs the part exactly like the
-native driver: PLL, 100 Hz, DLPF 42, ±1000 °/s, ±8 g.</p></li>
-<li><p>After that, each poll prefetches 0x3B..0x48 (accel, temperature, gyro: 14
-bytes) in one transaction, reads the six words from it with <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code>
-and exports <code class="docutils literal notranslate"><span class="pre">imu_raw_accel</span></code> / <code class="docutils literal notranslate"><span class="pre">imu_raw_gyro</span></code> (counts).</p></li>
+native driver: PLL, 100 Hz, DLPF 42, ±1000 °/s, ±8 g, and the FIFO for
+accel + gyro (12-byte frames).</p></li>
+<li><p>It runs at 20 ms (D-869). Each poll reads FIFO_COUNT, then prefetches the 2
+waiting frames (24 bytes of FIFO_R_W) in one transaction and reads the words
+from it with <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code>. It exports <code class="docutils literal notranslate"><span class="pre">imu_raw_accel</span></code> / <code class="docutils literal notranslate"><span class="pre">imu_raw_gyro</span></code>
+(the newest, counts), <code class="docutils literal notranslate"><span class="pre">imu_raw_*_1</span></code> (the frame before) and <code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> =
+(frames, 0.01 s).</p></li>
+<li><p>A late poll takes up to 3 frames (<code class="docutils literal notranslate"><span class="pre">imu_raw_*_2</span></code>), so a backlog drains. An
+overflowed or misaligned FIFO is reset.</p></li>
+<li><p>10 ms polls of the data registers (one 14-byte prefetch per sample, the
+#929 driver) cost about the same driver CPU with +5 ms less latency, but
+dropped to 30 fps more often (<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.6).</p></li>
 <li><p>With <code class="docutils literal notranslate"><span class="pre">submit_driver{feed_imu}</span></code>, the host hands those counts to the <strong>same
 native</strong> <code class="docutils literal notranslate"><span class="pre">Hub::ingest</span></code>: scaling, calibration, rest learning, Mahony, gestures,
 the snapshot and the <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> pool.</p></li>
@@ -1345,15 +1354,15 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-odd"><td><p>Sample timing</p></td>
 <td><p>IMU clock (FIFO), dt exact; tolerates 0.4–0.8 s of starvation</p></td>
-<td><p>Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (<code class="docutils literal notranslate"><span class="pre">jitter_us_max</span></code>). A FIFO-reading VM driver is possible with <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> (up to 32 bytes)</p></td>
+<td><p>Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (<code class="docutils literal notranslate"><span class="pre">jitter_us_max</span></code>). The stock VM driver reads the FIFO: 20 ms polls, 2 samples each, stamped 10 ms apart (D-869)</p></td>
 </tr>
 <tr class="row-even"><td><p>Bus operations per sample</p></td>
 <td><p>~1 (2 samples per 20 ms drain: count + 24 B burst)</p></td>
-<td><p><strong>1</strong> (a 14-byte <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code>; 6 before D-864)</p></td>
+<td><p><strong>1</strong>: the same drain, a count read + a 24-byte <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> per 2 samples (D-869; 6 per sample before D-864)</p></td>
 </tr>
 <tr class="row-odd"><td><p>Driver CPU per sample</p></td>
 <td><p>Rust driver: a few hundred cycles plus bus waits</p></td>
-<td><p><strong>52 VM ops</strong> per poll and 1 transaction; <strong>~42 k cycles</strong> of driver-task CPU per poll on HITL (bus wait excluded), 2.6% of the core at 100 Hz, mostly flash-cache refills (polled again at once, warm, it is about half). The 14-byte transfer (≈0.55 ms at 400 kHz) holds only the driver and bus locks</p></td>
+<td><p><strong>136 VM ops</strong> per 20 ms poll (2 samples) and 2 transactions; <strong>~87 k cycles</strong> of driver-task CPU per poll on HITL (bus wait excluded), 2.7% of the core, mostly flash-cache refills. The same 2.7% as the 10 ms register driver (52 ops, ~43 k per poll): halving the polls doubled the cost of each. The transfers hold only the driver and bus locks</p></td>
 </tr>
 <tr class="row-even"><td><p>Fusion CPU</p></td>
 <td><p>identical (<code class="docutils literal notranslate"><span class="pre">Hub::ingest</span></code>, ~25–35 k cycles)</p></td>
@@ -1361,11 +1370,11 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-odd"><td><p>RAM</p></td>
 <td><p>720 B static (PR #315) + ~3.3 KB heap (task)</p></td>
-<td><p>+~400 B static; while loaded +7,008 B heap slot and the driver task (3,328 B stack + TCB); no sensor task</p></td>
+<td><p>+~400 B static; while loaded +7,520 B heap slot and the driver task (3,328 B stack + TCB); no sensor task</p></td>
 </tr>
 <tr class="row-even"><td><p>Effect frame time / TLS</p></td>
 <td><p>none: separate priority-5 task, no mutex</p></td>
-<td><p>The driver task preempts render at each poll (2 wakes: the poll and the transfer’s end): <strong>+5 to +8% render frame cycles</strong> at 100 Hz under a 300-LED plasma (HITL, real bus, simulated IMU; +8 to +9% with 6 transactions per poll). fps 35 in 4 of 5 windows. Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack’s task (<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.5)</p></td>
+<td><p>The driver task preempts render at each 20 ms poll: <strong>+5.5 to +6.3% mean (+3.6 to +4.9% min) render frame cycles</strong> under a 300-LED plasma, fps 35 in 10 of 10 windows (HITL, real bus, simulated IMU). Polling the registers at 10 ms instead: +6.0 to +6.8%, fps 35 in 5 of 10 (+8 to +9% with 6 transactions per poll). Each IMU sample reaches the fusion +5 ms later on average (+10 ms worst) than at 10 ms polls. Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack’s task (<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.5, §4.6)</p></td>
 </tr>
 </tbody>
 </table>

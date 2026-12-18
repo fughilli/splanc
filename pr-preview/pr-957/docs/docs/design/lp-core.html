@@ -892,9 +892,9 @@ path, not instructions. Render then refills its own lines after each poll.</p></
 <li><p><strong>What would get to ≤ 2%</strong> (not built; decision for the owner):</p>
 <ul class="simple">
 <li><p>Poll half as often with the same samples: read the MPU-6050 FIFO at 50 Hz
-(2 samples per 26-byte prefetch) and feed both to the fusion. That halves
-the per-poll refills, the dominant cost. It needs a multi-sample export
-for <code class="docutils literal notranslate"><span class="pre">feed_imu</span></code>.</p></li>
+and feed both samples to the fusion. Built and measured in §4.6: fps
+holds at 35, but the frame cost only drops ~1 point, because a FIFO poll
+costs twice the CPU.</p></li>
 <li><p>Keep the driver path’s host code in IRAM (~5 KB of <code class="docutils literal notranslate"><span class="pre">lm_drv_poll</span></code>, the bus
 layer and the task loop). IRAM comes out of the heap, and the interpreter
 itself (34 KB) would still run from flash.</p></li>
@@ -902,6 +902,135 @@ itself (34 KB) would still run from flash.</p></li>
 no frame cost, and slow QWIIC drivers cost ~0.1 to 0.3%.</p></li>
 </ul>
 </li>
+</ul>
+</section>
+<section id="two-samples-per-poll-the-mpu-6050-fifo-at-50-hz-d-869">
+<h3>4.6 Two samples per poll: the MPU-6050 FIFO at 50 Hz (D-869)<a class="headerlink" href="#two-samples-per-poll-the-mpu-6050-fifo-at-50-hz-d-869" title="Link to this heading">¶</a></h3>
+<p>The cost in §4.5 is per poll, not per byte: a poll’s wakes and the flash-cache
+refills on both sides of it. So the VM MPU-6050 driver now polls at 20 ms and
+drains the IMU’s FIFO, which keeps sampling at 100 Hz:</p>
+<ul class="simple">
+<li><p>Each poll reads FIFO_COUNT (2 bytes), then one 24-byte <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> of
+FIFO_R_W: 2 frames of accel + gyro. That is 2 transactions per 2 samples,
+the same as the native driver’s drain.</p></li>
+<li><p>It takes up to 3 frames when 3 are waiting (a late poll, or an IMU clock a
+little fast), so a backlog shrinks instead of growing. An overflowed or
+misaligned FIFO is reset.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">feed_imu</span></code> takes the batch: <code class="docutils literal notranslate"><span class="pre">imu_raw_*</span></code> (newest), <code class="docutils literal notranslate"><span class="pre">imu_raw_*_1</span></code> / <code class="docutils literal notranslate"><span class="pre">_2</span></code>
+(older) and <code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> = (count, sample period). They are queued oldest
+first, each one period before the next, so the fusion still steps at 10 ms.</p></li>
+<li><p>The driver’s <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> is ~1.1 KB (eight exports’ names), so the driver buffer
+grows from 1 to 1.5 KiB: +512 B of heap while a driver runs.</p></li>
+</ul>
+<p><strong>Measured</strong> (one reservation, unit c6-70dba8, real-bus sim image, 300-LED plasma,
+5 × 4 s windows per phase; render frame cycles vs the native phases):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Phase (same session, in this order)</p></th>
+<th class="head"><p>Poll</p></th>
+<th class="head"><p>Bus ops / poll</p></th>
+<th class="head"><p>Driver CPU / poll</p></th>
+<th class="head"><p>Driver CPU, % of core</p></th>
+<th class="head"><p>Frame mean / min vs native</p></th>
+<th class="head"><p>fps (5 windows)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>native</p></td>
+<td><p>-</p></td>
+<td><p>-</p></td>
+<td><p>-</p></td>
+<td><p>-</p></td>
+<td><p>3.318 M / 3.210 M</p></td>
+<td><p>35 ×5</p></td>
+</tr>
+<tr class="row-odd"><td><p>FIFO, 2 samples per poll</p></td>
+<td><p>20 ms</p></td>
+<td><p>2</p></td>
+<td><p>87 k</p></td>
+<td><p>2.7%</p></td>
+<td><p><strong>+6.3% / +3.6%</strong></p></td>
+<td><p><strong>35 ×5</strong></p></td>
+</tr>
+<tr class="row-even"><td><p>prefetch, 1 sample per poll (#929)</p></td>
+<td><p>10 ms</p></td>
+<td><p>1</p></td>
+<td><p>43 k</p></td>
+<td><p>2.7%</p></td>
+<td><p>+6.8% / +5.0%</p></td>
+<td><p>35 ×1, 30 ×4</p></td>
+</tr>
+<tr class="row-odd"><td><p>FIFO again</p></td>
+<td><p>20 ms</p></td>
+<td><p>2</p></td>
+<td><p>87 k</p></td>
+<td><p>2.7%</p></td>
+<td><p><strong>+5.5% / +4.9%</strong></p></td>
+<td><p><strong>35 ×5</strong></p></td>
+</tr>
+<tr class="row-even"><td><p>native again</p></td>
+<td><p>-</p></td>
+<td><p>-</p></td>
+<td><p>-</p></td>
+<td><p>-</p></td>
+<td><p>3.280 M / 3.198 M</p></td>
+<td><p>35 ×5</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>All three driver phases: 100 Hz into the fusion, 0 bus errors, 0 FIFO
+overflows, ≤ 2 ms lateness. The prefetch driver’s earlier run on this unit
+(§4.5) was +6.0% / +4.9% with 35 fps in 4 of 5 windows.</p>
+<ul class="simple">
+<li><p><strong>fps holds at 35</strong> in all 10 FIFO windows, against 5 of 10 for the prefetch
+driver over its two sessions.</p></li>
+<li><p><strong>The frame cost barely moves</strong>: about 0.5 to 1.3 points of the mean, not
+the ~3% D-869 estimated. The ≤ 2% target is still not met.</p></li>
+<li><p><strong>Why:</strong> the driver’s CPU per second did not drop. A FIFO poll costs about
+twice a prefetch poll (87 k against 43 k cycles: 2 transactions, 136 VM
+instructions against 52, 8 exports staged against 3), so half the polls cost
+the same 2.7% of the core. What halved is the number of times the driver
+task preempts render and evicts its cache lines. That is the ~1 point gained,
+and probably the steadier fps.</p></li>
+<li><p>So the remaining cost is about <strong>2.7 points of driver CPU</strong> (mostly cold
+flash-cache misses in the VM and the bus layer) <strong>plus ~3 points of render
+refills</strong> after each poll.</p></li>
+</ul>
+<p><strong>Latency.</strong> Data stays at 100 Hz, but it reaches the fusion in pairs:</p>
+<ul class="simple">
+<li><p>An IMU sample now waits for the next 20 ms poll instead of the next 10 ms
+one: <strong>+5 ms on average, +10 ms worst case</strong> before the fusion sees it.</p></li>
+<li><p>The fused attitude updates 50 times a second instead of 100. Render runs at
+30 to 35 fps (one frame every 29 to 33 ms), so an effect still sees a new
+attitude almost every frame. A fast gesture shows up at most one 20 ms poll
+later.</p></li>
+<li><p>Timestamps: the newest frame is stamped with the poll time and the older one
+10 ms before it. The true sample time is up to 10 ms before the poll, the
+same approximation as before (a register read was stamped with the poll time
+too). dt between samples is the IMU’s 10 ms.</p></li>
+</ul>
+<p><strong>Cache lock (D-841).</strong> D-841’s option (a) locks the frame’s working set in
+the flash cache after each effect load (<code class="docutils literal notranslate"><span class="pre">Cache_Lock_Addr</span></code>). It is approved but
+not landed (it waits on a soak). The two changes interact like this:</p>
+<ul class="simple">
+<li><p>The lock protects render’s lines from the driver task’s evictions, which is
+the render-side half of the cost here. With it, a poll should no longer cost
+render a refill.</p></li>
+<li><p>It does not make the driver’s own path warm. Locked lines leave fewer ways
+for everything else, so the driver’s own cold misses stay the same or rise a
+little. That cost lands on the driver task, not on render.</p></li>
+<li><p>Polling half as often halves those refills either way. The two are
+complementary: FIFO batching cuts the number of poll-time eviction events,
+and the lock cuts what each event costs render.</p></li>
+<li><p>Expected together: about the driver’s own 2.7% of CPU plus a small residual,
+so ~3%, not ≤ 2%. Getting below that means cutting the driver’s CPU: its
+host path in IRAM (D-869’s second option), or fewer VM instructions per
+sample.</p></li>
+<li><p>Measure again once the lock lands. If it removes most of the render-side
+cost, 10 ms polling of the data registers may be close enough to keep the
+lower latency.</p></li>
 </ul>
 </section>
 </section>
@@ -991,6 +1120,7 @@ bazel<span class="w"> </span>run<span class="w"> </span>//pi/hitl/harness:sensor
 <li><a class="reference internal" href="#driver-vm-imu-path-mpu6050-fx-feed-imu-10-ms-interval">4.3 Driver-VM IMU path (<code class="docutils literal notranslate"><span class="pre">mpu6050.fx</span></code>, <code class="docutils literal notranslate"><span class="pre">feed_imu</span></code>, 10 ms interval)</a></li>
 <li><a class="reference internal" href="#does-the-bus-block-the-core-owner-question-on-929">4.4 Does the bus block the core? (owner question on #929)</a></li>
 <li><a class="reference internal" href="#one-transaction-per-sample-i2c-prefetch-d-864">4.5 One transaction per sample: <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> (D-864)</a></li>
+<li><a class="reference internal" href="#two-samples-per-poll-the-mpu-6050-fifo-at-50-hz-d-869">4.6 Two samples per poll: the MPU-6050 FIFO at 50 Hz (D-869)</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#fx-on-the-lp-core">5. FX on the LP core</a></li>
