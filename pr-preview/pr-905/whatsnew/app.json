@@ -3,6 +3,1250 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.21.0",
+   "tag": "app-v1.21.0",
+   "name": "app-v1.21.0",
+   "date": "2026-12-18T19:15:57Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.21.0",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "h2",
+     "c": [
+      "What's Changed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "firmware: repair C6 systimer bit-loss steps within a tick (millis() step-back) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/815"
+         },
+         "c": [
+          "#815"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "netstack mDNS: withdraw the old name and re-announce on rename by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/510"
+         },
+         "c": [
+          "#510"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: a staged effect load moves with the time base, so its start values land on it by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/894"
+         },
+         "c": [
+          "#894"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "OTA speed (P4): front-end TCP windows 12 KB/4 KB, 8 KB chunks; ota_bench by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/546"
+         },
+         "c": [
+          "#546"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl/ci: name a mesh gang's queue-deadline give-up gang_deadline by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/887"
+         },
+         "c": [
+          "#887"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Improv: survive a BLE link that dies mid-join (improv_fresh_join absent flake) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/808"
+         },
+         "c": [
+          "#808"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: mesh_lone_gateway grades one whole analyzer frame, not the first 16 pixels by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/892"
+         },
+         "c": [
+          "#892"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh: an ejected member is not listed again on its last frames by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/899"
+         },
+         "c": [
+          "#899"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "agent stage: print 127.0.0.1, not localhost (fixes stage_test \"fetch failed\") by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/913"
+         },
+         "c": [
+          "#913"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "docs/design: a Splanc bridge as a HITL unit (spec for D-629) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/915"
+         },
+         "c": [
+          "#915"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: rig BLE provisioning never waits for one rig lock while holding the other by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/900"
+         },
+         "c": [
+          "#900"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: MESH OFF keeps the mesh's block for the next MESH ON by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/895"
+         },
+         "c": [
+          "#895"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: bound and report the rig BLE-adapter lock wait in mesh_ble_gateway by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/898"
+         },
+         "c": [
+          "#898"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "stack_bound: fix dropped template/generic edges, de-recurse MeshStack::deliver, gate the P4 (render/xmit stacks) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/932"
+         },
+         "c": [
+          "#932"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "ci(macos): test-macos 6-hourly and non-gating; ios-build gates only app changes by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/936"
+         },
+         "c": [
+          "#936"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: provisioning waits out a sibling's AP-lock hold before calling the rig down by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/949"
+         },
+         "c": [
+          "#949"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL mesh_smoke: a dropped console reply no longer fails formation or hides it by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/865"
+         },
+         "c": [
+          "#865"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh_smoke: a MESH STATS reply counts only with every counter line by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/925"
+         },
+         "c": [
+          "#925"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: mesh console lines through the lossless Log() ring by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/928"
+         },
+         "c": [
+          "#928"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh_range gate: A->B vs B->A within the estimates' own error by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/911"
+         },
+         "c": [
+          "#911"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: drive the mesh gang tests on a logical clock by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/886"
+         },
+         "c": [
+          "#886"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app: the Mesh section polls on after a failed first read by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/888"
+         },
+         "c": [
+          "#888"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh_clock_schedule: a member keeping a better own clock is not a failure by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/942"
+         },
+         "c": [
+          "#942"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl CI: quarantined tests run only in the scheduled runs by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/950"
+         },
+         "c": [
+          "#950"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Redesign the phone app shell and extend it to larger screens (adopts ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/723"
+         },
+         "c": [
+          "#723"
+         ]
+        },
+        ") by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/877"
+         },
+         "c": [
+          "#877"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl rigs: avahi survives a crash at boot (stale PID file) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/939"
+         },
+         "c": [
+          "#939"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: un-quarantine fpga_ws281x_led-mapper-pi (",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/issues/863"
+         },
+         "c": [
+          "#863"
+         ]
+        },
+        ") by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/941"
+         },
+         "c": [
+          "#941"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl/observability: live HITL schedule view (5 s plan push per rig) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/896"
+         },
+         "c": [
+          "#896"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: per-rig hitl-reserve planner mode (default off; shadow on rig-4/5) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/901"
+         },
+         "c": [
+          "#901"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL fleet: hitl-rig-3 is the bridge DUT pi-bridge-1, not a C3 rig by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/926"
+         },
+         "c": [
+          "#926"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: pin hitl-reserve to main 53d9fca (colocation-aware scheduling, planner fix, /metrics/schedule) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/889"
+         },
+         "c": [
+          "#889"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: Radxa ROCK Pi 4A+ rig target (hitl-rig-4, hitl-rig-5) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/814"
+         },
+         "c": [
+          "#814"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "netstack: re-send the Improv redirect only once the last copy is acked (video_stream flake) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/804"
+         },
+         "c": [
+          "#804"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: loop mode engine (loops on the device, in sync across reboots) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/811"
+         },
+         "c": [
+          "#811"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app: play a loop from the schedule, the loop builder, group schedules by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/816"
+         },
+         "c": [
+          "#816"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app: kiosk QR universal links open the iOS app (#/kiosk) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/820"
+         },
+         "c": [
+          "#820"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: mesh loops (a group's loop in step on every member) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/812"
+         },
+         "c": [
+          "#812"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app: owner kiosk setup and the kiosk QR (guest code, print, PNG/SVG) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/817"
+         },
+         "c": [
+          "#817"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "agent: loop and effect-store tools (list_stored_effects, list_loops, set_loop, delete_loop, play_loop) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/819"
+         },
+         "c": [
+          "#819"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "app: kiosk visitor screen #/kiosk (replaces play mode) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/821"
+         },
+         "c": [
+          "#821"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "mesh: effect-store member codes move to 0xb030..0xb032 (disjoint from group modules) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/908"
+         },
+         "c": [
+          "#908"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "Kiosk v2 firmware: guest pass, crossfade back to the show, scratch wipe, BLE kiosk marker, mesh visitors by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/818"
+         },
+         "c": [
+          "#818"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "kiosk: visitors' effects use the lamp's LED groups read-only (D-832) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/916"
+         },
+         "c": [
+          "#916"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/app-v1.20.0...app-v1.21.0"
+       },
+       "c": [
+        "app-v1.20.0...app-v1.21.0"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": [
+    "media/1e7b8ee35ca5829b09e1.mp4",
+    "media/32baf9a797bb2601ab7f.jpg",
+    "media/383f1f7dc2233d942193.webm",
+    "media/3f1c4a12d74818a228cb.jpg",
+    "media/4fc0f10da038bd5f75d1.webm",
+    "media/5934692f2e11a9713364.mp4",
+    "media/8348a5bd0cebbf8ac547.jpg",
+    "media/99f02cc80257412107c8.webm",
+    "media/a74da15f33af9334a029.webm",
+    "media/b06909437ade86fe7e90.mp4",
+    "media/b82544605037b4e62141.mp4",
+    "media/bc11d133f7c9e928ca99.webm",
+    "media/c45da7f4ae912267cdbf.mp4",
+    "media/fd442aff2f8668811962.jpg"
+   ],
+   "clips": [
+    {
+     "id": "ai-settings-tab",
+     "title": "AI settings have their own tab",
+     "summary": "Pick where effect generation runs (cloud, a local server, or in the browser) from Settings → AI, available from anywhere in the app.",
+     "prs": [
+      877
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/5934692f2e11a9713364.mp4",
+       "webm": "media/383f1f7dc2233d942193.webm",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-create",
+     "title": "Create a mesh of your fixtures",
+     "summary": "Link fixtures so they play together: pick them and name the mesh. The app sets each one up and shows them joining and syncing.",
+     "prs": [
+      877
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/b82544605037b4e62141.mp4",
+       "webm": "media/4fc0f10da038bd5f75d1.webm",
+       "poster": "media/fd442aff2f8668811962.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-effects",
+     "title": "One effect, every fixture in the mesh",
+     "summary": "With Control the whole mesh on, an effect you start goes to every fixture in the mesh and they switch on the same frame. The Mesh section shows who got it.",
+     "prs": [
+      877
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/1e7b8ee35ca5829b09e1.mp4",
+       "webm": "media/bc11d133f7c9e928ca99.webm",
+       "poster": "media/3f1c4a12d74818a228cb.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-map",
+     "title": "See your mesh on a map",
+     "summary": "The mesh map shows each fixture where it sits in the room, the radio links between them and their health. Tap a fixture for its details.",
+     "prs": [
+      877
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/c45da7f4ae912267cdbf.mp4",
+       "webm": "media/99f02cc80257412107c8.webm",
+       "poster": "media/32baf9a797bb2601ab7f.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    },
+    {
+     "id": "mesh-members",
+     "title": "Admit, remove and block mesh fixtures",
+     "summary": "A fixture asking to join your mesh waits for you to admit it. Remove a fixture, or block a lost one for good: the mesh changes its keys.",
+     "prs": [
+      877
+     ],
+     "variants": [
+      {
+       "framing": "phone",
+       "mp4": "media/b06909437ade86fe7e90.mp4",
+       "webm": "media/a74da15f33af9334a029.webm",
+       "poster": "media/8348a5bd0cebbf8ac547.jpg",
+       "width": 780,
+       "height": 1688
+      }
+     ]
+    }
+   ]
+  },
+  {
    "version": "1.20.0",
    "tag": "app-v1.20.0",
    "name": "app-v1.20.0",
