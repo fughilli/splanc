@@ -154,6 +154,7 @@ class PyriteReservation(Reservation):
         self.id, self.host, self._unit = "pyrite", "127.0.0.1", "pyrite-c6"
         self.server = self._serve_status()
         self._ports = {p: _free_local_port() for p in (443, 80, 81)}
+        self._osc_port = _free_local_port()  # the gateway's UDP forward to the DUT's OSC port 9000
         self._ble_port, self._mdns_port, self._usj_port = _free_local_port(), _free_local_port(), _free_local_port()
         os.makedirs(os.path.join(self._dir, "lock"))
         for f in ("bleak", "sitecustomize.py"):  # a raw _ssh_base() command sets PYTHONPATH to tmp alone
@@ -251,7 +252,7 @@ class PyriteReservation(Reservation):
         board = self._render("dev.board", phone=phone, ws2812=ws2812)
         scenario = self._render(
             "scenario.yaml", flash=boot, board=board, ssid=SSID, psk=PSK,
-            p443=self._ports[443], p80=self._ports[80], p81=self._ports[81], mdns=self._mdns_port, usj=self._usj_port, timeout=int(_MAX_WALL_S * 2),
+            p443=self._ports[443], p80=self._ports[80], p81=self._ports[81], mdns=self._mdns_port, osc=self._osc_port, usj=self._usj_port, timeout=int(_MAX_WALL_S * 2),
         )
         sim = os.environ.get("PYRITE_SIM", "sim")
         with self._lock:
@@ -261,7 +262,7 @@ class PyriteReservation(Reservation):
         self._t0 = time.monotonic()
         self._epoch = time.time()  # serial stamps are epoch + sim seconds
         self._proc = subprocess.Popen(
-            [sim, "run", "--scenario", scenario, "--real-time", "--dump-mem", f"{state}@0x30000000+{_FLASH_SIZE:#x}"],
+            [sim, "run", "--scenario", scenario, *(["--real-time"] if os.environ.get("PYRITE_SIM_REALTIME", "1") != "0" else []), "--dump-mem", f"{state}@0x30000000+{_FLASH_SIZE:#x}"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
         )
         for stream, sink in ((self._proc.stdout, self._serial), (self._proc.stderr, self._peer)):
@@ -327,7 +328,15 @@ class PyriteReservation(Reservation):
         return f"{self.tmp}/{name}"
 
     def scp_to(self, locals_: list[str], remote_dir: str | None = None) -> list[str]:
-        return [self.put(p) for p in locals_]
+        if remote_dir is None:
+            return [self.put(p) for p in locals_]
+        os.makedirs(self._local(remote_dir), exist_ok=True)
+        out = []
+        for p in locals_:
+            dest = remote_dir.rstrip("/") + "/" + os.path.basename(p)
+            shutil.copyfile(p, self._local(dest))
+            out.append(dest)
+        return out
 
     def ssh(self, remote_cmd, capture: bool = False, timeout: float | None = None, _raw: bool = False):
         argv = shlex.split(remote_cmd) if isinstance(remote_cmd, str) else list(remote_cmd)
@@ -511,7 +520,7 @@ class PyriteReservation(Reservation):
             HOST_CENTRAL_PORT=str(self._ble_port),
             HITL_BLE_ADAPTER_LOCK=os.path.join(self._dir, "lock", "adapter.lock"),
             HITL_PYRITE_NETMAP=",".join(
-                [f"tcp:{d}={p}" for d, p in self._ports.items()] + [f"udp:5353={self._mdns_port}"]
+                [f"tcp:{d}={p}" for d, p in self._ports.items()] + [f"udp:5353={self._mdns_port}", f"udp:9000={self._osc_port}"]
             ),
         )
 
