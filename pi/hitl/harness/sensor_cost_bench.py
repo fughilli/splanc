@@ -12,7 +12,7 @@ that image and once on the plain image (the no-sensor baseline):
   2. a 300-LED plasma (the fx_perf_bench trig-heavy effect) renders,
   3. `native`: 8 s, then --windows FULL perf windows (frame cycles min/mean/max, overruns,
      dropped frames, fps, heap) + get_sensors (fusion cycles, samples, rate),
-  4. `driver`: submit_driver(mpu6050.fx, feed_imu, 20 ms) -> the driver task polls
+  4. `driver`: submit_driver(mpu6050.fx, feed_imu, 10 ms) -> the driver task polls
      the IMU (its own task + bus lock); 8 s, perf windows + get_driver_state,
   5. release; the DUT serial log's `[sensor-sim]` lines give the sensor task's
      own CPU per poll (bus waits excluded) and its share of the core.
@@ -173,7 +173,7 @@ async def phases(
     settle: float,
     window: float,
     windows: int,
-    interval_ms: int = 20,
+    interval_ms: int = 10,
     also: tuple = (),
 ) -> dict:
     from hitl_led_capture import _connect_ws
@@ -274,8 +274,8 @@ def main() -> int:
     ap.add_argument(
         "--interval-ms",
         type=int,
-        default=20,
-        help="driver poll interval: 20 ms drains 2 FIFO frames per poll (D-869)",
+        default=10,
+        help="driver poll interval (mpu6050_fifo.fx: 20 ms, 2 FIFO samples per poll)",
     )
     ap.add_argument(
         "--driver",
