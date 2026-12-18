@@ -2041,6 +2041,11 @@ static void pump_link_once() {
 // Write all `len` bytes through TLS. On WANT_WRITE the send window is full — pump the link
 // so the peer's ACKs free space (and the RTO's go-back-N resend recovers a lost segment)
 // until the write can proceed.
+// The last tls_write_all failure (printed with the close reason): 1 = no ACK progress for
+// 3 s, else the mbedtls error; with how far the write got.
+static int g_tls_write_fail = 0;
+static uint32_t g_tls_write_off = 0, g_tls_write_len = 0;
+
 static bool tls_write_all(const uint8_t *buf, size_t len) {
   size_t off = 0;
   uint32_t stall_since = 0;
@@ -2065,8 +2070,12 @@ static bool tls_write_all(const uint8_t *buf, size_t len) {
       // reply-write spin ~8s, going deaf mid-sweep); 3s is still many RTO/backoff cycles.
       uint32_t now = (uint32_t)millis();
       if (stall_since == 0) stall_since = now == 0 ? 1 : now;
-      else if (now - stall_since > 3000) return false;  // peer truly vanished
+      else if (now - stall_since > 3000) {  // peer truly vanished
+        g_tls_write_fail = 1, g_tls_write_off = off, g_tls_write_len = len;
+        return false;
+      }
     } else {
+      g_tls_write_fail = w, g_tls_write_off = off, g_tls_write_len = len;
       return false;
     }
   }
@@ -2094,6 +2103,20 @@ static bool ws_send(uint8_t opcode, uint8_t *payload, size_t len, size_t headroo
 
 // Drive the WS layer once: pull TLS bytes, complete the upgrade, then dispatch any
 // complete frames. Returns false if the connection should be torn down.
+// Why the last ws_pump() returned false (logged where the session is closed): the device
+// closing a live stream otherwise leaves no trace in the serial log.
+static const char *g_ws_close_why = "";
+static int g_ws_close_err = 0;
+#define WS_CLOSE(why, err) (g_ws_close_why = (why), g_ws_close_err = (err), false)
+
+// noinline: its line buffer stays off serve_slot's stack (stack_bound).
+__attribute__((noinline)) static void log_ws_close() {
+  Serial.printf("[wss] closing: %s (%d) write_fail=%d at %u/%u tcp_tx_room=%u\n",
+                g_ws_close_why[0] ? g_ws_close_why : "one-shot", g_ws_close_err, g_tls_write_fail,
+                (unsigned)g_tls_write_off, (unsigned)g_tls_write_len, (unsigned)ns_tcp_tx_room());
+  g_tls_write_fail = 0;
+}
+
 static bool ws_pump() {
   // Drain EVERY TLS record available this call, not one. mbedtls_ssl_read returns one record's
   // plaintext; a single WS frame (e.g. a set_texture) is ~one record, so reading one per loop()
@@ -2104,7 +2127,7 @@ static bool ws_pump() {
   for (int iter = 0; iter < 128; iter++) {
     int r = mbedtls_ssl_read(cur_ssl(), g_s->ws_rx + g_s->ws_rxlen, sizeof(g_s->ws_rx) - g_s->ws_rxlen);
     if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return true;  // drained
-    if (r <= 0) return false;  // close_notify or error
+    if (r <= 0) return WS_CLOSE(r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ? "peer close_notify" : "tls read", r);  // close_notify or error
     g_s->ws_rxlen += r;
     NS_TRACE(g_ns_rx_stamps.decoded_us = ns_now_us());
 
@@ -2181,7 +2204,7 @@ static bool ws_pump() {
       ws_frame_header h;
       int pr = ws_parse_frame_header(g_s->ws_rx, g_s->ws_rxlen, &h);
       if (pr > 0) break;       // need more bytes
-      if (pr < 0) return false;  // protocol violation
+      if (pr < 0) return WS_CLOSE("ws protocol", pr);  // protocol violation
       size_t total = h.header_len + (size_t)h.payload_len;
       if (g_s->ws_rxlen < total) break;  // full payload not in yet
       uint8_t *payload = g_s->ws_rx + h.header_len;
@@ -2216,13 +2239,13 @@ static bool ws_pump() {
         }
         if (tn > 0 && reply &&
             !ws_send(WS_OP_BINARY, const_cast<uint8_t *>(reply), (size_t)tn, kWsSendHeadroom))
-          return false;
+          return WS_CLOSE("reply write", (int)tn);
         NS_TRACE(if (g_ns_reply_hook) g_ns_reply_hook(outcome));
         (void)outcome;
       } else if (h.opcode == WS_OP_PING) {
-        if (!ws_send(WS_OP_PONG, payload, h.payload_len, h.header_len)) return false;
+        if (!ws_send(WS_OP_PONG, payload, h.payload_len, h.header_len)) return WS_CLOSE("pong write", 0);
       } else if (h.opcode == WS_OP_CLOSE) {
-        return false;
+        return WS_CLOSE("peer ws close", 0);
       }
       size_t rest = g_s->ws_rxlen - total;
       memmove(g_s->ws_rx, g_s->ws_rx + total, rest);
@@ -3192,7 +3215,9 @@ __attribute__((always_inline)) static inline void serve_slot() {
     } else if (PLAYER_MODE && g_s->takeover.closing()) {
       // Taking over: the old session is closing; don't read or dispatch it any more.
     } else if (PLAYER_MODE) {
+      g_ws_close_why = "";
       if (!ws_pump()) {
+        if (g_s->ws_up) log_ws_close();
         // Peer torn/ungraceful, OR a one-shot GET / (the cert-trust page) that ws_pump
         // served and asked to close. Send close_notify and let the clean FIN drive the
         // s==4/0 re-listen path below. An earlier revision re-listened INLINE here for
