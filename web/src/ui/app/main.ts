@@ -15,6 +15,7 @@ import "./app.css";
 
 import { codeKernelReady } from "../../code/kernel";
 import { installIconSprite } from "../kit";
+import { initKeyboardViewport } from "../kit/keyboard";
 import { Router } from "./router";
 import { Shell } from "./shell";
 import { initPwa } from "./pwa";
@@ -68,7 +69,7 @@ import { installShakeToEnter } from "../acid/shake";
 import { shakeConfirmLine, SHAKE_CONFIRM_LINES } from "../acid/narrate";
 import { confirmDialog, toast } from "../kit";
 import { initAppearance } from "../../store/appearance";
-import { maybeShowSplash } from "./splash";
+import { maybeShowSplash, parseWordmark } from "./splash";
 import { maybeShowFirstRunHint } from "../guide/tour";
 import { initWhatsNew } from "../whatsnew/whatsNew";
 import { chatLogStore, chatLogDumpOnBootEnabled } from "../../store/chatLogStore";
@@ -85,14 +86,23 @@ async function main(): Promise<void> {
   // Apply the saved appearance (theme / fonts / scale) before the shell mounts
   // so there's no flash of the default palette.
   initAppearance();
+  initKeyboardViewport();
 
   // Halloween play mode (`#/play?f=…` from a QR code): a visitor goes straight to
   // the effects — no splash, no onboarding, no tour hint.
   const startedInPlay = isPlayHash(location.hash);
 
-  // First-run welcome splash (no-op after the first launch). Shown over the
-  // shell as it boots behind it, then fades itself out.
-  if (!startedInPlay) maybeShowSplash();
+  if (!startedInPlay) {
+    // Both through the build: the canonical motion (hash-pinned) and the logo
+    // whose wordmark follows it, in one lazy chunk loaded only when it plays.
+    void maybeShowSplash(async () => {
+      const [{ titleFrames }, logo] = await Promise.all([
+        import("../../../../shared/brand/splash/frames.json"),
+        import("../../../public/icons/splanc.svg?raw"),
+      ]);
+      return { titleFrames, wordmark: parseWordmark(logo.default) };
+    });
+  }
 
   installIconSprite();
 
@@ -101,7 +111,7 @@ async function main(): Promise<void> {
   mount.appendChild(shell.root);
 
   // PWA: register the service worker + offer the install banner / ⋯-menu entry.
-  initPwa();
+  initPwa({ dev: import.meta.env.DEV });
 
   // Demo/capture mode (FUG-103 docs screenshots): a `?demo=<scenario>` flag lazy-
   // loads a seam that mocks hardware (connected device + RTT, camera, Bluetooth)
@@ -168,6 +178,10 @@ async function main(): Promise<void> {
     .add("/map/:id/topology", (m) => {
       shell.setChrome({ title: "Topology", back: true, tabs: true });
       return MapDetailScreen(router, m.params["id"]!, { topologyOpen: true });
+    })
+    .add("/map/:id/groups", (m) => {
+      shell.setChrome({ title: "Groups", back: true, tabs: true });
+      return MapDetailScreen(router, m.params["id"]!, { groupsOpen: true });
     })
     .add("/effects", () => {
       shell.setChrome({ title: "Effects", tabs: true });
@@ -368,10 +382,15 @@ async function main(): Promise<void> {
   // while flashing / setting it up is applied when it connects (D-259).
   if (!demoParam && !driverParam && !startedInPlay) installNewFixtureWatch(router);
 
-  // iOS: App Store purchases still waiting for their credit (a crash or no
-  // network between paying and crediting) and Ask to Buy approvals, from
-  // launch on. A no-op elsewhere, or with credits off (effects/ai/iap.ts).
-  void import("../../effects/ai/iap")
+  // Splanc AI credits are on where the relay sells them for real on this
+  // platform (D-149): ask it once per launch (cached; offline keeps the last
+  // answer). Then, on iOS, App Store purchases still waiting for their credit
+  // (a crash or no network between paying and crediting) and Ask to Buy
+  // approvals. A no-op elsewhere, or with credits off (effects/ai/iap.ts).
+  void import("../../effects/ai/creditsAvailability")
+    .then(({ refreshCreditsAvailability }) => refreshCreditsAvailability())
+    .catch(() => false)
+    .then(() => import("../../effects/ai/iap"))
     .then(({ startIapDelivery }) =>
       startIapDelivery((r) => toast(`Splanc AI credits: ${Math.floor(r.credited)} credits added.`)),
     )

@@ -293,3 +293,62 @@ fn corrupted_programs_never_panic() {
         }
     }
 }
+
+/// LED groups: the optimizer (and its memo pass) keeps group effects bit-
+/// identical too, with each build linked against the same fixture's module.
+#[test]
+fn optimizer_preserves_output_with_linked_groups() {
+    use ledmapper_fx_compiler::groups::{GroupDef, Groups};
+    use ledmapper_fx_compiler::link::group_module;
+    use ledmapper_fx_vm::link::link;
+    use ledmapper_fx_vm::Module;
+    let n = 64u32;
+    let gd = |p: &str, r: &[u32]| GroupDef { path: p.into(), ranges: r.to_vec(), color: 0 };
+    let groups = Groups {
+        map_id: "opt".into(),
+        groups: vec![
+            gd("core.a", &[0, 12]),
+            gd("core.b", &[12, 20]),
+            gd("tips.t1", &[40, 6]),
+            gd("tips.t2", &[46, 6, 60, 2]),
+            gd("tips.t10", &[52, 8]),
+            gd("glow", &[5, 50]),
+        ],
+    };
+    let effects = [
+        "uniform float speed : 0.0 .. 2.0 = 0.7;\nstate float ph;\nvoid update() { ph = fract(ph + dt * speed); }\nvec3 shade(Led led) {\n  float h = float(group_index(\"tips\")) / float(max(group_count(\"tips\"), 1));\n  if (in_group(\"tips\")) { return hsv2rgb(fract(h + ph), 1.0, group_child_t(\"tips\")); }\n  return vec3(group_t(\"core\") * 0.5, 0.1, fract(ph + group_t(\"glow\")));\n}",
+        "float lift() { return group_t(\"glow\") * float(group_count(\"core\")); }\nvec3 shade(Led led) {\n  float k = sqrt(float(group_count(\"core\")) + 2.0);\n  if (in_group(\"missing.path\")) { return vec3(1.0); }\n  return vec3(fract(led.pos.x * k + lift()), float(group_index(\"core\") + 1) * 0.3, 0.2);\n}",
+    ];
+    let big = Budget::instructions(2_000_000);
+    for src in effects {
+        let mut outs = Vec::new();
+        for optimize in [false, true] {
+            let c = compile_opts(src, optimize).unwrap_or_else(|d| panic!("compile: {d:?}"));
+            let fxb: &'static [u8] = Box::leak(c.fxb.clone().into_boxed_slice());
+            let prog = Program::parse(fxb).unwrap();
+            let m = group_module(fxb, Some(&groups), n, 0, 4096).unwrap();
+            let module = Module::parse(&m.fxm).unwrap();
+            let region: &'static mut [u8] = Box::leak(vec![0u8; 8192].into_boxed_slice());
+            let r = link(&prog, Some(&module), n as usize, 0, region);
+            let mut vm = Vm::new();
+            for u in &c.uniforms {
+                vm.set_uniform(u.slot as usize, &u.default);
+            }
+            let mut memo = vec![0u8; led_cache_bytes(prog.led_cache_words(), n as usize)];
+            let words = prog.led_cache_fit(n as usize, memo.len());
+            vm.set_led_cache(&mut memo, words, n as usize);
+            vm.set_link(&region[..r.bytes]);
+            let mut rgb = Vec::new();
+            for frame in &frames() {
+                let (_, f) = seed_fixed(Led::default(), *frame);
+                vm.run_update_counted(&prog, &f, &big);
+                for led in &leds() {
+                    let (l, f) = seed_fixed(*led, *frame);
+                    rgb.push(vm.run_shade_counted(&prog, &f, &l, &big).0);
+                }
+            }
+            outs.push(rgb);
+        }
+        assert_eq!(outs[0], outs[1], "optimizer changed a group effect's output:\n{src}");
+    }
+}

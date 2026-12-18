@@ -104,6 +104,9 @@ const CLIENT_ARMS: Record<string, string> = {
   list_stored_effects: "listStoredEffects",
   load_stored_effect: "loadStoredEffect",
   delete_stored_effect: "deleteStoredEffect",
+  // LED groups (docs/design/led-groups.md; net/ledGroupsWire.ts).
+  submit_groups: "submitGroups",
+  submit_module: "submitModule",
   // Membership and administration (mesh M7; net/mesh.ts MeshAdminOp).
   mesh_admin: "meshAdmin",
   // Lamp power (docs/design/lamp-power.md; the "power" feature).
@@ -119,6 +122,13 @@ const CLIENT_ARMS: Record<string, string> = {
   set_schedule: "setSchedule",
   delete_schedule: "deleteSchedule",
   get_schedule: "getSchedule",
+  // Loop mode (docs/design/loop-mode.md; the "loop" feature) and the kiosk guest pass
+  // ("kiosk_pass", docs/design/kiosk-mode.md).
+  set_loop: "setLoop",
+  delete_loop: "deleteLoop",
+  get_loops: "getLoops",
+  loop_control: "loopControl",
+  kiosk_visitor_hello: "kioskVisitorHello",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -163,6 +173,7 @@ const SERVER_ARMS: Record<string, string> = {
   power_state: "powerState",
   clock_state: "clockState",
   schedule_state: "scheduleState",
+  loop_state: "loopState",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),
@@ -201,7 +212,8 @@ const BYTES_KEYS = new Set(["fxb", "manifest", "deviceKey", "keyHash", "provisio
 // and StoredMapChunk (inbound, kept as a base64 string the map decoder unpacks
 // itself). So convert it on ENCODE only, leaving the inbound StoredMapChunk.data
 // as-is. `payload` is UploadChunk's outbound byte-window (same encode-only need).
-const BYTES_KEYS_OUT = new Set([...BYTES_KEYS, "data", "payload", "keyEpoch", "inner"]);
+// `fxm`: SubmitModule's group module (LED groups), outbound only.
+const BYTES_KEYS_OUT = new Set([...BYTES_KEYS, "data", "payload", "keyEpoch", "inner", "fxm"]);
 
 function bytesToB64(bytes: Uint8Array): string {
   let bin = "";
@@ -614,6 +626,12 @@ export interface StoredEffectFlat {
   active: boolean;
   /** The FX deck it is loaded on (0 = A, 1 = B). */
   deck?: number;
+  /** LED groups linking (feature "fx_link"; docs/design/led-groups.md): FNV-1a 32 of
+   * the core's import table (0 = no imports), of the bound group module (0 = none),
+   * and the link state. Absent on older firmware. */
+  importHash?: number;
+  moduleHash?: number;
+  link?: FxLinkState;
 }
 
 // -- Uniform keypoints (docs/design/uniform-keypoints.md) --------------------
@@ -1184,7 +1202,7 @@ export interface UploadChunkMessage {
   uploadId: number;
   seq: number;
   last: boolean;
-  kind: "MAP" | "TOPOLOGY"; // proto enum rides the JSON boundary as its name
+  kind: UploadKind; // proto enum rides the JSON boundary as its name
   payload: Uint8Array;
 }
 
@@ -1400,7 +1418,53 @@ export interface FxDebugMessage {
 export interface MappingBundle {
   map: OutputMap;
   topology: Topology;
+  /** The fixture's LED groups (docs/design/led-groups.md); undefined = none. */
+  groups?: LedGroups;
 }
+
+/** proto UploadChunk.Kind: what a sharded upload reassembles. */
+export type UploadKind = "MAP" | "TOPOLOGY" | "EFFECT" | "GROUPS" | "MODULE";
+
+/** One LED group (proto LedGroup): a dotted path, the LED ids listed directly on
+ * it as flat [start, count, ...] ranges, and a display colour (0xRRGGBB; 0 or
+ * undefined = automatic). Structurally the same as geom/ledGroups.ts LedGroupDef. */
+export interface LedGroupFlat {
+  path: string;
+  ranges: number[];
+  color?: number;
+}
+
+/** A fixture's LED groups (proto LedGroups), authored on the map `mapId`.
+ * Structurally the same as geom/ledGroups.ts LedGroupsDoc. */
+export interface LedGroups {
+  mapId: string;
+  groups: LedGroupFlat[];
+}
+
+/** submit_groups (feature "led_groups"): store the fixture's groups, or remove
+ * them (`clear`). Reply: result_ready{mapId}, or error no_map / map_mismatch /
+ * bad_groups / groups_too_large. */
+export interface SubmitGroupsMessage {
+  type: "submit_groups";
+  groups?: LedGroups;
+  clear?: boolean;
+}
+
+/** submit_module (feature "fx_link"): a group module (FXM1) for the loaded cores
+ * whose import table matches. Reply: result_ready{mapId: "fxm:%08x"}, or error
+ * bad_module / module_too_large / stale_module. */
+export interface SubmitModuleMessage {
+  type: "submit_module";
+  fxm: Uint8Array;
+}
+
+/** proto FxLinkState (StoredEffect.link), as its JSON name. */
+export type FxLinkState =
+  | "FX_LINK_NONE"
+  | "FX_LINK_OK"
+  | "FX_LINK_NO_MODULE"
+  | "FX_LINK_PARTIAL"
+  | "FX_LINK_STALE";
 
 export function encodeMappingBundle(bundle: MappingBundle): Uint8Array {
   const inner = trajectoryToProto(stripNulls(bundle)) as Json;
@@ -1411,10 +1475,26 @@ export function decodeMappingBundle(data: Uint8Array): MappingBundle {
   const msg = fromBinary(MappingBundleSchema, data);
   const json = toJson(MappingBundleSchema, msg, { alwaysEmitImplicit: true }) as Json;
   const flat = trajectoryFromProto(json) as Json;
-  return {
+  const out: MappingBundle = {
     map: (flat["map"] ?? null) as unknown as OutputMap,
     topology: (flat["topology"] ?? null) as unknown as Topology,
   };
+  const groups = flat["groups"] as Json | undefined;
+  if (groups) {
+    out.groups = {
+      mapId: (groups["mapId"] as string | undefined) ?? "",
+      groups: ((groups["groups"] as Json[] | undefined) ?? []).map((g) => {
+        const def: LedGroupFlat = {
+          path: (g["path"] as string | undefined) ?? "",
+          ranges: ((g["ranges"] as number[] | undefined) ?? []).slice(),
+        };
+        const color = g["color"] as number | undefined;
+        if (color) def.color = color;
+        return def;
+      }),
+    };
+  }
+  return out;
 }
 
 function fromJsonEnvelope<T extends DescMessage>(

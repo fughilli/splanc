@@ -16,7 +16,10 @@ package(default_visibility = ["//visibility:public"])
 
 rust_library(
     name = "fx_vm",
-    srcs = ["src/lib.rs"],
+    srcs = [
+        "src/lib.rs",
+        "src/link.rs",
+    ],
     crate_name = "ledmapper_fx_vm",
     edition = "2021",
     rustc_flags = FX_WIDE_FLAGS,
@@ -28,7 +31,10 @@ rust_library(
 # feature adds a static histogram + per-instruction counter increments.
 rust_library(
     name = "fx_vm_profile",
-    srcs = ["src/lib.rs"],
+    srcs = [
+        "src/lib.rs",
+        "src/link.rs",
+    ],
     crate_features = ["profile"],
     crate_name = "ledmapper_fx_vm",
     edition = "2021",
@@ -59,6 +65,18 @@ rust_test(
 )
 
 # Fuzz: any .fxb that parses runs to an Outcome, never a panic (R3).
+# LED groups linker: FXM1 module parse (fuzz), link regions, CallImport.
+rust_test(
+    name = "fx_vm_link_test",
+    srcs = ["tests/link.rs"],
+    edition = "2021",
+    deps = [
+        ":fx_vm",
+        # The reference semantics + module generator the linker is checked against.
+        "//fx_compiler",
+    ],
+)
+
 rust_test(
     name = "fx_vm_no_panic_test",
     srcs = ["tests/no_panic.rs"],

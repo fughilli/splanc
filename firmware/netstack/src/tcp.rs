@@ -9,7 +9,14 @@
 const IP_HDR: usize = 20;
 const TCP_HDR: usize = 20;
 // Receive buffer / max advertised window. ~3 TLS records in flight (see the `rx` field note).
+#[cfg(not(feature = "big_windows"))]
 const RX_BUF: usize = 4096;
+/// `big_windows`: a C6 with RAM to spare (a P4's front end: the P4 holds the LED buffers)
+/// takes a bulk transfer (an OTA, a big reply) a window at a time rather than ~4 KB per
+/// network-loop round trip: the small windows capped every bulk transfer through a C6 at
+/// ~25-30 KB/s (6 min for a P4 package; //pi/hitl/harness:ota_bench, 2026-11-18).
+#[cfg(feature = "big_windows")]
+const RX_BUF: usize = 12288;
 /// Out-of-order ranges we remember (each a [start, end) sequence span whose bytes already
 /// sit in `rx` past the in-order data). Holes beyond this many are simply not buffered.
 const OOO_MAX: usize = 4;
@@ -63,6 +70,25 @@ fn csum(data: &[u8], mut sum: u32) -> u16 {
     !sum as u16
 }
 
+/// True if `ip` (one IPv4 datagram, trimmed to its total length) carries a valid IPv4
+/// header checksum and a valid TCP checksum over the pseudo-header + segment.
+///
+/// 802.11 CCMP only protects the hop to the AP and the MAC hands us frames whose
+/// integrity we cannot otherwise check (hardware-decrypted frames carry no MIC status
+/// we read; RX buffers are DMA'd). Without this, a corrupted segment went straight into
+/// the TLS stream and surfaced as a fatal bad_record_mac on a healthy session.
+fn rx_checksums_ok(ip: &[u8], ihl: usize) -> bool {
+    if csum(&ip[..ihl], 0) != 0 {
+        return false;
+    }
+    let mut sum = 0u32;
+    for w in [&ip[12..14], &ip[14..16], &ip[16..18], &ip[18..20]] {
+        sum += ((w[0] as u32) << 8) | w[1] as u32;
+    }
+    sum += 6 + (ip.len() - ihl) as u32; // zero, protocol, TCP length
+    csum(&ip[ihl..], sum) == 0
+}
+
 /// Per-connection receive/retransmit counters (diagnostics only: no behaviour hangs off
 /// them). Surfaced on the player's periodic `[net]` status line so a HITL run can tell
 /// TCP loss/reordering from a device that stopped draining its window.
@@ -70,7 +96,7 @@ fn csum(data: &[u8], mut sum: u32) -> u16 {
 pub struct TcpStats {
     /// Inbound data segments (any sequence).
     pub rx_segs: u32,
-    /// Data segments beyond `rcv_nxt` (a gap before them): discarded, re-ACKed at rcv_nxt.
+    /// Data segments beyond `rcv_nxt` (a gap before them): buffered out of order if they fit.
     pub rx_ooo: u32,
     /// Data segments wholly before `rcv_nxt` (a retransmit of bytes we already had).
     pub rx_dup: u32,
@@ -83,6 +109,9 @@ pub struct TcpStats {
     pub fast_rexmit: u32,
     /// Tail-loss probes sent (see `TcpConn::tlp_done`).
     pub tlp: u32,
+    /// Segments addressed to this connection whose IP header or TCP checksum failed:
+    /// dropped before they reach the stream (the peer retransmits them).
+    pub rx_bad_csum: u32,
 }
 
 pub struct TcpConn {
@@ -245,7 +274,10 @@ const MAX_RTO_RETRIES: u32 = 8;
 /// is a byte off the contiguous heap that mbedtls's ~8.5KB record buffer must fit into on
 /// each new connection (the C6's tight, un-growable Arduino-mbedtls budget). 2KB still lets
 /// many small replies coalesce + pipeline (the uniform-blast / LED-stream win) vs stop-and-wait.
+#[cfg(not(feature = "big_windows"))]
 const SND_BUF: usize = 2048;
+#[cfg(feature = "big_windows")]
+const SND_BUF: usize = 4096;
 /// Max TCP payload per segment (matches the MSS we advertise on SYN).
 const SND_MSS: usize = 1400;
 
@@ -683,6 +715,9 @@ impl TcpConn {
             return 0; // not TCP
         }
         let ihl = ((ip[0] & 0x0f) as usize) * 4;
+        if ihl < IP_HDR || ip.len() < ihl + TCP_HDR {
+            return 0; // malformed header length
+        }
         // Must be addressed to us on our port.
         if ip[16..20] != self.src {
             return 0;
@@ -692,6 +727,14 @@ impl TcpConn {
         let dport = ((tcp[2] as u16) << 8) | tcp[3] as u16;
         if dport != self.sport {
             return 0;
+        }
+        if !rx_checksums_ok(ip, ihl) {
+            self.stats.rx_bad_csum = self.stats.rx_bad_csum.wrapping_add(1);
+            return 0;
+        }
+        let data_off = ((tcp[12] >> 4) as usize) * 4;
+        if data_off < TCP_HDR || data_off > tcp.len() {
+            return 0; // malformed data offset
         }
         // A Listener latches its peer from the first SYN; every other state requires the
         // already-bound peer to match.
@@ -734,7 +777,6 @@ impl TcpConn {
         let seq = u32::from_be_bytes([tcp[4], tcp[5], tcp[6], tcp[7]]);
         let ack = u32::from_be_bytes([tcp[8], tcp[9], tcp[10], tcp[11]]);
         let flags = tcp[13];
-        let data_off = ((tcp[12] >> 4) as usize) * 4;
         let payload = &tcp[data_off..];
 
         if flags & RST != 0 {
@@ -1199,6 +1241,62 @@ mod tests {
         let n = srv.pump_tx(1000, &mut b);
         let _ = cli.on_ip(1, &b[..n], &mut a);
         assert_eq!(cli.rx_data(), b"HTTP/1.1 101\r\n\r\n");
+    }
+
+    /// Fill in the IPv4 total length, header checksum and TCP checksum of a hand-built
+    /// datagram (`ip` is exactly the datagram), as a real peer's stack would.
+    fn fill_checksums(ip: &mut [u8]) {
+        let len = ip.len();
+        ip[2..4].copy_from_slice(&(len as u16).to_be_bytes());
+        let ihl = ((ip[0] & 0x0f) as usize) * 4;
+        ip[10..12].copy_from_slice(&[0, 0]);
+        let c = csum(&ip[..ihl], 0);
+        ip[10..12].copy_from_slice(&c.to_be_bytes());
+        ip[ihl + 16..ihl + 18].copy_from_slice(&[0, 0]);
+        let mut sum = 0u32;
+        for w in ip[12..20].chunks(2) {
+            sum += ((w[0] as u32) << 8) | w[1] as u32;
+        }
+        sum += 6 + (len - ihl) as u32;
+        let c = csum(&ip[ihl..], sum);
+        ip[ihl + 16..ihl + 18].copy_from_slice(&c.to_be_bytes());
+        assert!(rx_checksums_ok(ip, ihl));
+    }
+
+    #[test]
+    fn corrupted_segment_is_dropped_not_delivered() {
+        // A data segment with one payload byte flipped in flight (its TCP checksum no
+        // longer matches) must never reach the stream: it is dropped, counted, and the
+        // retransmitted good copy is delivered. Before the RX checksum check the flipped
+        // byte went straight to TLS and ended the session with bad_record_mac.
+        let (cli_ip, srv_ip) = ([10, 0, 0, 1], [10, 0, 0, 2]);
+        let mut cli = TcpConn::new(cli_ip, srv_ip, 5000, 443, 1000);
+        let mut srv = TcpConn::listen(srv_ip, 443, 9000);
+        let (mut a, mut b) = ([0u8; 1600], [0u8; 1600]);
+        let n = cli.connect(&mut a);
+        let r = srv.on_ip(1, &a[..n], &mut b);
+        let n = cli.on_ip(1, &b[..r], &mut a);
+        let _ = srv.on_ip(1, &a[..n], &mut b);
+        assert_eq!(srv.state, State::Established);
+
+        cli.enqueue(b"record");
+        let n = cli.pump_tx(1000, &mut a);
+        let good = a;
+        a[n - 1] ^= 0x01; // flip the last payload byte
+        assert_eq!(srv.on_ip(1, &a[..n], &mut b), 0, "no ACK for a corrupt segment");
+        assert_eq!(srv.rx_data(), b"", "corrupt bytes never reach the stream");
+        assert_eq!(srv.stats.rx_bad_csum, 1);
+
+        // A corrupt IP header is dropped too.
+        let mut hdr = good;
+        hdr[8] ^= 0x01; // TTL
+        assert_eq!(srv.on_ip(1, &hdr[..n], &mut b), 0);
+        assert_eq!(srv.stats.rx_bad_csum, 2);
+
+        // The intact copy (the peer's retransmit) is accepted.
+        assert!(srv.on_ip(1, &good[..n], &mut b) > 0);
+        assert_eq!(srv.rx_data(), b"record");
+        assert_eq!(srv.stats.rx_bad_csum, 2);
     }
 
     #[test]
@@ -1965,6 +2063,7 @@ mod tests {
         t[13] = SYN;
         t[14..16].copy_from_slice(&64240u16.to_be_bytes());
         t[20..32].copy_from_slice(&[2, 4, 0x05, 0xb4, 4, 2, 3, 3, 7, 1, 1, 1]);
+        fill_checksums(&mut syn[..IP_HDR + 32]);
         let r = srv.on_ip(1, &syn[..IP_HDR + 32], &mut out);
         assert!(r > 0);
         assert_eq!(srv.peer_wscale, 7);
@@ -1983,6 +2082,7 @@ mod tests {
         t[12] = 5 << 4;
         t[13] = ACK;
         t[14..16].copy_from_slice(&501u16.to_be_bytes());
+        fill_checksums(&mut a[..40]);
         srv.on_ip(2, &a[..40], &mut out);
         assert_eq!(srv.state, State::Established);
         assert_eq!(srv.peer_wnd, 501 << 7);
@@ -2036,5 +2136,143 @@ mod tests {
             self.state = State::Established;
             self.build(SYN | ACK, self.snd_nxt, &[], out)
         }
+    }
+
+    /// xorshift32: a fixed-seed PRNG so the lossy-link property test is deterministic.
+    struct Rng(u32);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            self.0 = x;
+            x
+        }
+        fn below(&mut self, n: u32) -> u32 {
+            self.next() % n.max(1)
+        }
+    }
+
+    /// Byte `i` of the test stream: a pattern with no short period, so a byte delivered at
+    /// the wrong offset (twice, out of order, or across a gap) never matches by accident.
+    fn stream_byte(i: u32) -> u8 {
+        let x = i.wrapping_mul(0x9e37_79b1);
+        (x >> 24) as u8 ^ (i >> 8) as u8
+    }
+
+    /// One lossy-link run: a sender streams `total` bytes at `srv` through a link that drops,
+    /// reorders, duplicates and re-segments (retransmits with different boundaries, partial
+    /// overlaps of what the receiver holds, probes past its window), while the app reads at
+    /// random sizes and sometimes stalls long enough to close the window. The byte stream
+    /// the app reads must be exactly the sent stream, and all of it must arrive.
+    fn lossy_link_run(seed: u32, total: u32) -> TcpStats {
+        let (mut cli, mut srv) = established_pair();
+        let mut rng = Rng(seed);
+        let base = srv.rcv_nxt;
+        // The peer's view of the receiver: highest cumulative ACK and advertised right edge.
+        let mut acked = 0u32;
+        let mut right = RX_BUF as u32;
+        // In-flight datagrams on the "air", delivered in random order.
+        const AIR: usize = 12;
+        let mut air = [[0u8; 1600]; AIR];
+        let mut air_len = [0usize; AIR];
+        let mut n_air = 0usize;
+        let mut got = 0u32; // stream bytes the app has read
+        let mut stalled = 0u32; // app read-stall steps left
+        let mut ack = [0u8; 1600];
+        let mut steps = 0u32;
+        while got < total {
+            steps += 1;
+            assert!(steps < 400_000, "seed {seed:#x}: no progress (got {got}/{total})");
+            // Sender: put a segment on the air. Usually new-ish data from just past the
+            // cumulative ACK, sometimes a re-segmented retransmit that straddles the ACK
+            // point, sometimes a few bytes past the advertised window.
+            if n_air < AIR && rng.below(3) != 0 {
+                let back = if rng.below(4) == 0 { rng.below(600) } else { 0 };
+                let start = acked.saturating_sub(back) + rng.below((right - acked).max(1) + 200);
+                let start = start.min(total.saturating_sub(1));
+                let len = (1 + rng.below(1400)).min(total - start);
+                let mut data = [0u8; 1400];
+                for (k, b) in data[..len as usize].iter_mut().enumerate() {
+                    *b = stream_byte(start + k as u32);
+                }
+                let n = cli.build(PSH | ACK, base.wrapping_add(start), &data[..len as usize], &mut air[n_air]);
+                air_len[n_air] = n;
+                n_air += 1;
+            }
+            // Link: deliver (maybe duplicated), drop, or hold a random in-flight datagram.
+            if n_air > 0 && rng.below(4) != 0 {
+                let i = rng.below(n_air as u32) as usize;
+                let fate = rng.below(10);
+                if fate >= 3 {
+                    let r = srv.on_ip(steps, &air[i][..air_len[i]], &mut ack);
+                    if r > 0 {
+                        let t = &ack[IP_HDR..r];
+                        let a = u32::from_be_bytes([t[8], t[9], t[10], t[11]]).wrapping_sub(base);
+                        let w = ((t[14] as u32) << 8) | t[15] as u32;
+                        if seq_gt(a, acked) {
+                            acked = a;
+                        }
+                        right = right.max(a + w);
+                    }
+                }
+                if fate != 9 {
+                    // Not duplicated: the datagram leaves the air.
+                    n_air -= 1;
+                    air[i] = air[n_air];
+                    air_len[i] = air_len[n_air];
+                }
+            }
+            // App: read a random amount, or stall (lets the window fill and close).
+            if stalled > 0 {
+                stalled -= 1;
+            } else if rng.below(40) == 0 {
+                stalled = rng.below(300);
+            } else {
+                let d = srv.rx_data();
+                let want = (rng.below(1800) as usize).min(d.len());
+                for (k, &b) in d[..want].iter().enumerate() {
+                    assert_eq!(
+                        b,
+                        stream_byte(got + k as u32),
+                        "seed {seed:#x}: stream byte {} corrupted (step {steps})",
+                        got + k as u32
+                    );
+                }
+                got += want as u32;
+                srv.take_rx_n(want);
+                // A drained window is announced (window_ack), as the transport does.
+                let w = srv.window_ack(&mut ack);
+                if w > 0 {
+                    let t = &ack[IP_HDR..w];
+                    let a = u32::from_be_bytes([t[8], t[9], t[10], t[11]]).wrapping_sub(base);
+                    let win = ((t[14] as u32) << 8) | t[15] as u32;
+                    right = right.max(a + win);
+                }
+            }
+            // The peer may also learn the window from a later ACK; keep it honest.
+            right = right.max(srv.rcv_nxt.wrapping_sub(base) + (RX_BUF - srv.rx_len) as u32);
+        }
+        assert_eq!(srv.rcv_nxt.wrapping_sub(base), total, "seed {seed:#x}");
+        srv.stats
+    }
+
+    /// Lossy Wi-Fi regression (hitl-rig-4/5 video_latency_netstack: the inbound TLS stream
+    /// arrived misaligned under loss/reorder, mbedtls read garbage record lengths and the
+    /// device closed the connection). Deterministic: fixed seeds, logical steps.
+    #[test]
+    fn lossy_link_delivers_the_exact_byte_stream() {
+        let mut agg = TcpStats::default();
+        for seed in 1..=300u32 {
+            let s = lossy_link_run(seed.wrapping_mul(0x2545_f491) | 1, 60_000);
+            agg.rx_ooo += s.rx_ooo;
+            agg.rx_dup += s.rx_dup;
+            agg.rx_trunc += s.rx_trunc;
+            agg.zero_wnd += s.zero_wnd;
+        }
+        // The run must actually exercise the paths it is guarding.
+        assert!(agg.rx_ooo > 1000 && agg.rx_dup > 1000, "{agg:?}");
+        assert!(agg.rx_trunc > 0 && agg.zero_wnd > 0, "{agg:?}");
     }
 }

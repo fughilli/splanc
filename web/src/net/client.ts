@@ -56,6 +56,8 @@ import {
   type FixturePoseFlat,
   type HardwareConfigStateMessage,
   type MappingBundle,
+  type LedGroups,
+  type UploadKind,
   type OtaStatusMessage,
   type PerfMode,
   type PerfReportMessage,
@@ -107,14 +109,19 @@ import {
   meshLargeSender,
   meshRoute,
   MESH_DIRECT_FALLBACK,
+  MESH_INNER_MAX,
   type MeshAdminOp,
   type MeshAdminResultInfo,
   type MeshInfoMessage,
   type MeshResultInfo,
   type MeshStateInfo,
 } from "./mesh";
-import { meshEffectMessage, meshShareMessage, type MeshShareOptions } from "./meshEffect";
+import { meshEffectMessage, meshModuleMessage, meshShareMessage, type MeshModuleOptions, type MeshShareOptions } from "./meshEffect";
 export type { MeshShareOptions } from "./meshEffect";
+
+/** {@link LedMapperClient.pullStoredMap}'s result: the bundle plus the device's
+ * `groups_hash` of its stored LED groups (0 = none). */
+export type PulledMappingBundle = MappingBundle & { groupsHash: number };
 export { applyAt } from "./liveControl";
 import type { CaptureProfileFlat } from "../capture/captureProfile";
 import { normalizeWifiPolicy, wifiPolicyMessage, type WifiPolicy, type WifiPolicyRequest } from "./wifiPolicy";
@@ -420,6 +427,11 @@ export class LedMapperClient {
 
   // Single-flight response waiters, keyed by the reply's message type.
   private waiters = new Map<string, { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }>();
+  /** OTA chunks in flight, oldest first: the device answers each with an ota_status, in
+   * order, so pipelined chunks (otaUpdate.ts `window`) are matched first-in first-out. */
+  private otaFifo: { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }[] = [];
+  /** otaChunk may be called again before the last one is answered (see otaFifo). */
+  readonly otaPipelined = true;
   // One-shot listeners for the next handshake's welcome (waitForWelcome).
   private welcomeListeners = new Set<(w: WelcomeMessage) => void>();
   private pingWaiters = new Map<number, { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }>();
@@ -918,6 +930,39 @@ export class LedMapperClient {
     return this.sendChunked("TOPOLOGY", { type: "submit_topology", topology });
   }
 
+  /** Store this fixture's LED groups (feature "led_groups"; docs/design/led-groups.md).
+   * `groups.mapId` must be the device's stored map (else error `map_mismatch`). The
+   * device persists the exact bytes, deletes every stored group module (they were
+   * built for the old groups) and echoes the groups in {@link pullStoredMap}.
+   * Sharded (kind GROUPS) like {@link submitMap}. Reply: result_ready{mapId}; errors
+   * `no_map`, `map_mismatch`, `bad_groups`, `groups_too_large`. */
+  async submitGroups(groups: LedGroups): Promise<ResultReadyMessage> {
+    return this.sendChunked("GROUPS", {
+      type: "submit_groups",
+      groups: {
+        mapId: groups.mapId,
+        groups: groups.groups.map((g) => ({ path: g.path, ranges: [...g.ranges], color: (g.color ?? 0) >>> 0 })),
+      },
+    } as unknown as ClientMessage);
+  }
+
+  /** Remove this fixture's stored LED groups (and every group module). Reply:
+   * result_ready. */
+  async clearGroups(): Promise<ResultReadyMessage> {
+    return (await this.request(
+      { type: "submit_groups", clear: true } as unknown as ClientMessage,
+      "result_ready",
+    )) as ResultReadyMessage;
+  }
+
+  /** Send a group module (FXM1, feature "fx_link") for the loaded/stored cores whose
+   * import table it was generated for. Sharded (kind MODULE). Reply:
+   * result_ready{mapId: "fxm:%08x"}; errors `bad_module`, `module_too_large`,
+   * `stale_module`. Firmware without "fx_link" answers `unsupported`. */
+  async submitModule(fxm: Uint8Array): Promise<ResultReadyMessage> {
+    return this.sendChunked("MODULE", { type: "submit_module", fxm } as unknown as ClientMessage);
+  }
+
   /** Start/stop a topology-aware playback effect (`"off"`, `"pulse"`, or
    * `"flood"`); the player runs it against the stored topology. Reply: the
    * effective state. */
@@ -981,6 +1026,54 @@ export class LedMapperClient {
     for (const fn of this.activitySubs) fn();
     const inner = encodeClient(meshEffectMessage(effectId, fxb, opts));
     return this.sendChunked("EFFECT", meshShareMessage(inner, opts));
+  }
+
+  /** Send an LED group module to mesh members (docs/design/led-groups.md §5.2; members
+   * with feature "fx_link"): one `mesh_send{inner: submit_module}` to `o.nodes` (at most
+   * 8), the gateway skipped by default (it takes its own module directly). A module that
+   * fits one mesh packet is relayed as one; a bigger one goes as a mesh blob (sharded like
+   * an effect share). Resolves with the members' answers (the pushed mesh.result: a member
+   * whose groups changed answers code 0xb020, meshEffect.ts MESH_MEMBER_STALE_MODULE). */
+  async meshShareModule(fxm: Uint8Array, o: MeshModuleOptions): Promise<MeshResultInfo> {
+    const innerMsg = meshModuleMessage(fxm);
+    const inner = encodeClient(innerMsg);
+    const skipGateway = o.skipGateway ?? true;
+    if (inner.length <= MESH_INNER_MAX) {
+      return this.meshSend(innerMsg, { nodes: o.nodes, skipGateway, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) });
+    }
+    const opId = o.opId || (((Date.now() & 0xffff) << 12) | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
+    const wait = (o.timeoutMs || 12_000) + 5000;
+    let off: () => void = () => undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = new Promise<MeshResultInfo>((resolve, reject) => {
+      timer = setTimeout(() => {
+        off();
+        reject(new Error(`no mesh result for module op ${opId} in ${wait} ms`));
+      }, wait);
+      off = this.onMeshResult((r) => {
+        if ((r.opId ?? 0) >>> 0 !== opId && meshResultError(r) === null) return;
+        clearTimeout(timer);
+        off();
+        resolve(r);
+      });
+    });
+    try {
+      await this.sendChunked(
+        "EFFECT",
+        meshShareMessage(inner, {
+          nodes: o.nodes,
+          skipGateway,
+          wantReply: true,
+          opId,
+          ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
+        }),
+      );
+    } catch (e) {
+      clearTimeout(timer);
+      off();
+      throw e;
+    }
+    return result;
   }
 
   /** Select the active effect by id ("" or "off" clears it). `deck` (FUG-110)
@@ -1300,23 +1393,7 @@ export class LedMapperClient {
 
   private async ota(msg: Record<string, unknown>, timeoutMs = this.requestTimeoutMs): Promise<OtaStatusMessage> {
     const r = (await this.request(msg as unknown as ClientMessage, "ota_status", timeoutMs)) as unknown as Partial<OtaStatusMessage>;
-    return {
-      type: "ota_status",
-      mode: r.mode ?? "MODE_UNKNOWN",
-      state: r.state ?? "STATE_IDLE",
-      version: r.version ?? 0,
-      size: r.size ?? 0,
-      offset: r.offset ?? 0,
-      error: r.error ?? "",
-      appVersion: r.appVersion ?? 0,
-      appFwVersion: r.appFwVersion ?? "",
-      loaderReason: r.loaderReason ?? "",
-      lastResult: r.lastResult ?? "",
-      loaderVersion: r.loaderVersion ?? 0,
-      maxChunk: r.maxChunk ?? 0,
-      slotSize: r.slotSize ?? 0,
-      board: r.board ?? "",
-    };
+    return otaStatusFrom(r);
   }
 
   /** The device's update state (needs the "ota" feature). */
@@ -1345,8 +1422,35 @@ export class LedMapperClient {
    * one: on a lossy Wi-Fi a 4 KB chunk can ride out several TCP retransmits (and the
    * loader a flash erase), and giving up early costs a fresh TLS handshake + resume
    * for a link that was about to deliver (the Python client waits 30 s too). */
-  otaChunk(offset: number, data: Uint8Array): Promise<OtaStatusMessage> {
-    return this.ota({ type: "ota_chunk", offset, data }, Math.max(this.requestTimeoutMs, OTA_TRANSFER_TIMEOUT_MS));
+  otaChunk(offset: number, data: Uint8Array, inflatedLen = 0): Promise<OtaStatusMessage> {
+    const timeoutMs = Math.max(this.requestTimeoutMs, OTA_TRANSFER_TIMEOUT_MS);
+    const reply = new Promise<ServerMessage>((resolve, reject) => {
+      const msg = inflatedLen > 0 ? { type: "ota_chunk", offset, data, inflatedLen } : { type: "ota_chunk", offset, data };
+      if (!this.send(msg as unknown as ClientMessage)) {
+        reject(new Error("not connected"));
+        return;
+      }
+      let settled = false;
+      const waiter = {
+        resolve: (m: ServerMessage) => {
+          if (settled) return;
+          settled = true;
+          resolve(m);
+        },
+        reject: (e: Error) => {
+          if (settled) return;
+          settled = true;
+          reject(e);
+        },
+      };
+      this.otaFifo.push(waiter);
+      this.schedule(() => {
+        const i = this.otaFifo.indexOf(waiter);
+        if (i >= 0) this.otaFifo.splice(i, 1);
+        waiter.reject(new RequestTimeoutError("ota_status", timeoutMs));
+      }, timeoutMs);
+    });
+    return reply.then((r) => otaStatusFrom(r as unknown as Partial<OtaStatusMessage>));
   }
 
   /** Verify (a SHA-256 read-back of ~2 MB) and select the new app. */
@@ -1964,21 +2068,25 @@ export class LedMapperClient {
     return () => this.activitySubs.delete(fn);
   }
 
-  /** Pull the player's stored map+topology back off the device — streamed in
-   * chunks and decoded as a MappingBundle. Rejects if the player has nothing
+  /** Pull the player's stored map+topology (and LED groups, firmware "led_groups")
+   * back off the device — streamed in chunks and decoded as a MappingBundle.
+   * `groupsHash` is the device's hash of its stored groups (0 = none): use it, never
+   * a hash recomputed from the decoded groups. Rejects if the player has nothing
    * stored (server error `no_map`). `onProgress(done, total)` tracks assembly. */
   async pullStoredMap(
     onProgress?: (done: number, total: number) => void,
     chunkLen = 1024,
-  ): Promise<MappingBundle> {
+  ): Promise<PulledMappingBundle> {
     let assembled = new Uint8Array(0);
     let total = 0;
+    let groupsHash: number | undefined;
     for (;;) {
       const reply = (await this.request(
         { type: "get_stored_map", offset: assembled.length, maxLen: chunkLen },
         "stored_map_chunk",
       )) as StoredMapChunkMessage;
       total = reply.totalLen;
+      groupsHash ??= reply.groupsHash ?? 0;
       const data = b64ToBytes(reply.data);
       if (data.length === 0) break;
       const next = new Uint8Array(assembled.length + data.length);
@@ -1989,7 +2097,7 @@ export class LedMapperClient {
       if (assembled.length >= total) break;
     }
     if (total === 0 || assembled.length === 0) throw new Error("device has no stored map");
-    return decodeMappingBundle(assembled);
+    return { ...decodeMappingBundle(assembled), groupsHash: groupsHash ?? 0 };
   }
 
   /** Read just the first `peekLen` bytes of the player's stored bundle: one small
@@ -2000,13 +2108,19 @@ export class LedMapperClient {
   async peekStoredMap(
     peekLen = 192,
     timeoutMs = 8000,
-  ): Promise<{ totalLen: number; hasTopology: boolean; prefix: Uint8Array }> {
+  ): Promise<{ totalLen: number; hasTopology: boolean; prefix: Uint8Array; hasGroups: boolean; groupsHash: number }> {
     const reply = (await this.request(
       { type: "get_stored_map", offset: 0, maxLen: peekLen },
       "stored_map_chunk",
       timeoutMs,
     )) as StoredMapChunkMessage;
-    return { totalLen: reply.totalLen, hasTopology: reply.hasTopology, prefix: b64ToBytes(reply.data) };
+    return {
+      totalLen: reply.totalLen,
+      hasTopology: reply.hasTopology,
+      prefix: b64ToBytes(reply.data),
+      hasGroups: reply.hasGroups ?? false,
+      groupsHash: reply.groupsHash ?? 0,
+    };
   }
 
   /** Host solver-benchmark score from welcome (ms); null while measuring. */
@@ -2179,6 +2293,10 @@ export class LedMapperClient {
       // Subscribers see every kiosk_status (pushes included), then any waiter.
       for (const fn of this.kioskSubs) fn(msg as unknown as KioskStatusMessage);
     }
+    if ((msg.type as string) === "ota_status" && this.otaFifo.length > 0) {
+      this.otaFifo.shift()!.resolve(msg);
+      return;
+    }
     if ((msg.type as string) === "power_state" && this.powerSubs.size > 0) {
       // Likewise power_state: every push reaches the subscribers, then a waiter.
       const st = flatPowerState(msg as unknown as PowerStateMessage);
@@ -2250,7 +2368,7 @@ export class LedMapperClient {
    * Small frames (<= CHUNK_BYTES) still go as a single window — one send, one
    * result_ready — so the common case keeps its single round trip. */
   private async sendChunked(
-    kind: "MAP" | "TOPOLOGY" | "EFFECT",
+    kind: UploadKind,
     msg: ClientMessage,
   ): Promise<ResultReadyMessage> {
     // Shard anything past one window. On wss this dodges the big contiguous TLS
@@ -2335,6 +2453,7 @@ export class LedMapperClient {
   private failWaiters(err: Error): void {
     for (const w of this.waiters.values()) w.reject(err);
     this.waiters.clear();
+    for (const w of this.otaFifo.splice(0)) w.reject(err);
     for (const w of this.pingWaiters.values()) w.reject(err);
     this.pingWaiters.clear();
   }
@@ -2448,5 +2567,26 @@ function normalizeProfile(r: Partial<CaptureProfileFlat>): CaptureProfileFlat {
     lcGain: r.lcGain ?? 0,
     capturedAtMs: Number(r.capturedAtMs ?? 0),
     exposure: r.exposure ?? 0,
+  };
+}
+
+/** An ota_status reply with every field defaulted. */
+function otaStatusFrom(r: Partial<OtaStatusMessage>): OtaStatusMessage {
+  return {
+    type: "ota_status",
+    mode: r.mode ?? "MODE_UNKNOWN",
+    state: r.state ?? "STATE_IDLE",
+    version: r.version ?? 0,
+    size: r.size ?? 0,
+    offset: r.offset ?? 0,
+    error: r.error ?? "",
+    appVersion: r.appVersion ?? 0,
+    appFwVersion: r.appFwVersion ?? "",
+    loaderReason: r.loaderReason ?? "",
+    lastResult: r.lastResult ?? "",
+    loaderVersion: r.loaderVersion ?? 0,
+    maxChunk: r.maxChunk ?? 0,
+    slotSize: r.slotSize ?? 0,
+    board: r.board ?? "",
   };
 }

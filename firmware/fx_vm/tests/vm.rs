@@ -924,6 +924,9 @@ fn classify(op: Op) -> Cov {
         PhaseStep => IntFixedNative,
         // D-684: the same maths, seeded from the integer Frame::ticks.
         PhaseSync => IntFixedNative,
+        // LED groups: pushes a linked import's pre-decoded word (a lane read, a
+        // constant, or the module's integer mini-interpreter): no soft-float.
+        CallImport => TypeAgnostic,
     }
 }
 

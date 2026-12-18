@@ -473,6 +473,26 @@ impl PeerTable {
     pub const fn new() -> PeerTable {
         PeerTable { peers: [None; PEERS] }
     }
+
+    /// Empty every entry in place. `*t = PeerTable::new()` builds the ~4 KB table on the
+    /// caller's stack first unless the optimiser elides the copy, which it doesn't at the
+    /// firmware's opt-level=s (the loopTask stack gate caught two such frames).
+    pub fn clear(&mut self) {
+        for p in self.peers.iter_mut() {
+            *p = None;
+        }
+    }
+
+    /// Initialise freshly allocated memory as an empty table, in place (see [`Self::clear`]).
+    ///
+    /// # Safety
+    /// `t` must be non-null, aligned for `PeerTable` and valid for writes of its size.
+    pub unsafe fn init_in_place(t: *mut PeerTable) {
+        let peers = core::ptr::addr_of_mut!((*t).peers) as *mut Option<Peer>;
+        for i in 0..PEERS {
+            peers.add(i).write(None);
+        }
+    }
 }
 
 impl Default for PeerTable {
@@ -507,7 +527,7 @@ impl Ranging {
 
     /// Give ranging its table (cleared). Returns the previous one, if any, for freeing.
     pub fn attach(&mut self, t: &'static mut PeerTable) -> Option<&'static mut PeerTable> {
-        *t = PeerTable::new();
+        t.clear();
         self.table.replace(t)
     }
 

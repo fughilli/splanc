@@ -390,6 +390,13 @@ pub extern "C" fn ns_tcp_window_ack(out: *mut u8, cap: u32) -> u32 {
     }
 }
 
+/// Received in-order application bytes not yet taken by `ns_tcp_recv` (0 = none / no
+/// connection). The TLS BIO uses it to never hand mbedtls part of a record header.
+#[no_mangle]
+pub extern "C" fn ns_tcp_rx_avail() -> u32 {
+    unsafe { cur().as_ref().map(|c| c.rx_data().len() as u32).unwrap_or(0) }
+}
+
 /// Copy any received application bytes into `out` and clear the buffer.
 #[no_mangle]
 pub extern "C" fn ns_tcp_recv(out: *mut u8, cap: u32) -> u32 {
@@ -436,15 +443,25 @@ pub extern "C" fn ns_tcp_take_takeover_request() -> u32 {
     unsafe { cur().as_mut().map(|c| c.take_takeover_request() as u32).unwrap_or(0) }
 }
 
-/// Copy the diagnostics counters, summed over the slots, into `out[0..7]`: rx data
+/// Copy the diagnostics counters, summed over the slots, into `out[0..8]`: rx data
 /// segments, out-of-order (discarded), duplicate, truncated, zero-window ACKs, RTOs, fast
-/// retransmits. Zeros when there is no connection.
+/// retransmits, segments dropped for a bad IP/TCP checksum. Zeros when there is no
+/// connection.
 #[no_mangle]
 pub extern "C" fn ns_tcp_stats(out: *mut u32) {
     unsafe {
-        let mut v = [0u32; 7];
+        let mut v = [0u32; 8];
         for s in (*core::ptr::addr_of!(TCPS)).slots.iter().filter_map(|c| c.as_ref()).map(|c| c.stats) {
-            let f = [s.rx_segs, s.rx_ooo, s.rx_dup, s.rx_trunc, s.zero_wnd, s.rto, s.fast_rexmit];
+            let f = [
+                s.rx_segs,
+                s.rx_ooo,
+                s.rx_dup,
+                s.rx_trunc,
+                s.zero_wnd,
+                s.rto,
+                s.fast_rexmit,
+                s.rx_bad_csum,
+            ];
             for (a, b) in v.iter_mut().zip(f) {
                 *a = a.wrapping_add(b);
             }

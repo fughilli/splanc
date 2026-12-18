@@ -3,13 +3,15 @@ Samsung phone against a REAL ESP32-C6 end to end, with NO human.
 
 This is the committed, unattended form of the ad-hoc bench scenario that first went
 green by hand (flash → provision the C6 → put the phone on the C6's network → run the
-user journeys over real Web Bluetooth + a real wss). It runs on the amd-rig PHONE
-bench (a SECOND hitl-reserved daemon, :8088 — NOT the Pi pool and NOT amd-rig's SDR
-daemon on :8087), which tailnet discovery never reaches (it defaults to :8087), so we
-PIN the server and reserve the `android-phone` unit BY NAME.
+user journeys over real Web Bluetooth + a real wss). It reserves a free unit of type
+`android-phone` on any rig (phone_pool.py): the tailnet-discovered rigs plus amd-rig's
+PHONE daemon on :8088 (a second hitl-reserved instance, which discovery doesn't reach;
+$HITL_EXTRA_SERVERS). The harness runs in-env in a Linux rig container (hitl-flash,
+/dev/ttyACM0), so a unit that gives a macOS session (hitl-rig-mac-2's android-qr /
+android-2m) is routed away from until the harness learns the darwin runner.
 
 Topology (why the journey runs IN the reservation env, not here):
-  The phone is driven by a HOST adb server on amd-rig (--net-host) and sits on the
+  On amd-rig, the phone is driven by a HOST adb server (--net-host) and sits on the
   amd-rig controlled AP (`amd-rig-ap`, hitl-amd-ap.nix); the C6 is provisioned onto
   the same AP, so the phone reaches it at the IP in its self-signed cert (intra-BSS
   forwarding is open). The app's http + driver-WS ports are `adb reverse`d to the
@@ -18,12 +20,13 @@ Topology (why the journey runs IN the reservation env, not here):
   provision, kick the in-env run, parse, release).
 
 Flow:
-  1. Reserve `android-phone` on the pinned phone daemon (c6-a + the Samsung phone).
+  1. Reserve an `android-phone` unit (a phone + its C6), e.g. amd-rig's c6-a + Samsung.
   2. Ship the phone harness + web app + solver + netstack flash bundle into the env.
-  3. hitl-flash c6-a with the netstack player (unless --no-flash), with strap-retry.
-  4. wire_provision_dut: serial-provision c6-a onto amd-rig-ap (reliable baseline —
+  3. hitl-flash the C6 with the netstack player (unless --no-flash), with strap-retry.
+  4. wire_provision_dut: serial-provision the C6 onto the rig's network (amd-rig-ap
+     on amd-rig; phone_pool.resolve_wifi) (reliable baseline —
      a deterministic DHCP IP for --device-ws, independent of the phone chooser).
-  5. Put the phone on amd-rig-ap (join_wifi over the Settings UI).
+  5. Put the phone on the same network (join_wifi over the Settings UI).
   6. Run phone_e2e in-env (--phone-target android-phone --ble-mode real): the journey
      does the REAL Web-Bluetooth provision + cert-trust via adb/uiautomator taps and
      then connect/config/mapping over the real wss. A flaky chooser can't fail the rep
@@ -31,9 +34,9 @@ Flow:
   7. Parse the per-journey PASS lines; non-zero exit fails the test.
 
 Run it:
-  bazel test //pi/hitl/phone:android_journeys           # reserves amd-rig:8088
+  bazel test //pi/hitl/phone:android_journeys           # any free android-phone unit
   bazel run  //pi/hitl/phone:android_journeys -- \
-      --server http://amd-rig:8088 --journeys connect,config --no-flash
+      --server http://amd-rig:8088 --journeys connect,config --no-flash   # pinned
 """
 
 from __future__ import annotations
@@ -47,11 +50,11 @@ import sys
 import tempfile
 import time
 
-DEFAULT_SERVER = os.environ.get("HITL_ANDROID_SERVER") or "http://amd-rig:8088"
-# The amd-rig controlled AP (hitl-amd-ap.nix). World-readable lab creds (not a secret),
-# so they default here; override with --wifi-ssid/--wifi-pass for a different AP.
-DEFAULT_SSID = os.environ.get("HITL_WIFI_SSID") or "amd-rig-ap"
-DEFAULT_PSK = os.environ.get("HITL_WIFI_PASS") or "amd-rig-provision"
+# The network the C6 and the phone share comes from the rig (phone_pool.resolve_wifi:
+# the session's HITL_WIFI_SSID/PASS, else the rig's lab AP, e.g. amd-rig-ap); these
+# override it for a different AP.
+DEFAULT_SSID = os.environ.get("HITL_WIFI_SSID") or ""
+DEFAULT_PSK = os.environ.get("HITL_WIFI_PASS") or ""
 # connect → config → the two deep (synthetic-camera) mapping journeys. config +
 # mapping_* each runFlow connect, so connect is exercised several times per run.
 DEFAULT_JOURNEYS = "connect,config,mapping_capture,mapping_renegotiate,mapping_solve"
@@ -154,7 +157,7 @@ def _ship(res, include_flash: bool) -> None:
 
 
 def _flash(res, monitor_seconds: float, attempts: int = 3) -> None:
-    """hitl-flash c6-a with the shipped netstack bundle, retrying the C6's GPIO9
+    """hitl-flash the unit's C6 with the shipped netstack bundle, retrying the C6's GPIO9
     USB_BOOT strap flake (mirrors reservation_backend._flash_dut)."""
     from provision import ensure_booted
 
@@ -170,7 +173,7 @@ def _flash(res, monitor_seconds: float, attempts: int = 3) -> None:
         if proc.returncode == 0:
             try:
                 ensure_booted(res, log, monitor_seconds)
-                _log(f"[flash] c6-a booted the netstack player (attempt {attempt})")
+                _log(f"[flash] the C6 booted the netstack player (attempt {attempt})")
                 return
             except Exception as e:  # noqa: BLE001 — a boot flake is retryable
                 last = f"boot check: {e}"
@@ -182,32 +185,43 @@ def _flash(res, monitor_seconds: float, attempts: int = 3) -> None:
 
 
 def _join_wifi(res, ssid: str, psk: str, pin: str = "") -> None:
-    """Put the phone on the C6's AP (Settings-UI taps, in-env where adb lives).
+    """Put the phone on the C6's AP (in-env where adb lives): ensure_phone_on_ap.
 
-    The phone normally stays associated to the AP between runs, so this is a no-op.
-    When the AP went away (rig power loss) the phone falls back to another saved
-    network and only the Settings UI brings it back — which needs the phone UNLOCKED,
-    hence the PIN. A failed join is fatal: the phone can't reach the C6's cert IP from
-    any other network, and continuing only surfaces later as a misleading
-    "Chrome did not accept the device certificate"."""
-    _log(f"[wifi] joining the phone to {ssid!r}")
-    env = f"PYTHONPATH={REMOTE_ROOT}/phone "
+    It checks the current network first, so the usual case (the phone stayed on the
+    AP between runs) is a no-op. Otherwise it joins over adb (a shell network
+    suggestion, with the captive-portal check off so an internet-less bench AP isn't
+    dropped as "no internet"), falling back to the Settings-UI join, which needs the
+    phone UNLOCKED, hence the PIN. A failed join is fatal: the phone can't reach the
+    C6's cert IP from any other network, and continuing only surfaces later as a
+    misleading "Chrome did not accept the device certificate"."""
+    _log(f"[wifi] putting the phone on {ssid!r}")
+    env = f"PYTHONPATH={REMOTE_ROOT}/phone HITL_WIFI_PASS={shlex.quote(psk)} "
     if pin:
         env += f"HITL_ANDROID_PIN={shlex.quote(pin)} "
     cmd = (
         f"cd {REMOTE_ROOT}/phone && {env}"
-        f"python3 android_ble_provision.py --mode join-wifi "
-        f"--ssid {shlex.quote(ssid)} --password {shlex.quote(psk)}"
+        f"python3 ensure_phone_on_ap.py --ensure --ssid {shlex.quote(ssid)} --wait 45"
     )
-    proc = res.ssh(cmd, capture=True, timeout=180)
+    proc = res.ssh(cmd, capture=True, timeout=360)
     out = (proc.stdout or "") + (proc.stderr or "")
     for line in out.splitlines():
         _log(f"[wifi] {line}")
-    if "JOIN OK" not in out:
+    if not joined(out, ssid):
         raise SystemExit(
             f"the bench phone is not on {ssid!r} and could not be joined to it "
             "(see the [wifi] lines above) — it cannot reach the C6 from another network"
         )
+
+
+def joined(out: str, ssid: str) -> bool:
+    """Whether ensure_phone_on_ap's output says the phone ended on `ssid`."""
+    for line in out.splitlines():
+        line = line.strip()
+        if line == f"after: ssid={ssid}":
+            return True
+        if line.startswith(f"after: ssid={ssid} (") and "could not join" not in line:
+            return True
+    return False
 
 
 def _run_journeys(
@@ -327,16 +341,28 @@ def _dotenv_value(key: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--server", default=DEFAULT_SERVER, help="phone daemon (default amd-rig:8088)")
-    ap.add_argument("--owner", default=os.environ.get("HITL_OWNER") or "android-ci")
-    ap.add_argument("--unit", default="android-phone", help="unit to reserve by name")
+    ap.add_argument(
+        "--server",
+        default="",
+        help="pin one daemon, e.g. http://amd-rig:8088 (else $HITL_ANDROID_SERVER / "
+        "$HITL_SERVER; unset = any rig with a free android-phone unit)",
+    )
+    ap.add_argument("--owner", default="")
+    ap.add_argument(
+        "--unit",
+        default="",
+        help="pin a unit by name (else $HITL_ANDROID_UNIT / $HITL_DEVICE; unset = any "
+        "unit of type android-phone)",
+    )
     ap.add_argument(
         "--journeys", default=os.environ.get("HITL_ANDROID_JOURNEYS") or DEFAULT_JOURNEYS
     )
     ap.add_argument("--ble-mode", default="real", choices=["real", "virtual"])
     ap.add_argument("--wifi-ssid", default=DEFAULT_SSID)
     ap.add_argument("--wifi-pass", default=DEFAULT_PSK)
-    ap.add_argument("--no-flash", action="store_true", help="skip hitl-flash (use c6-a's firmware)")
+    ap.add_argument(
+        "--no-flash", action="store_true", help="skip hitl-flash (use the C6's current firmware)"
+    )
     ap.add_argument(
         "--device-ws",
         default="",
@@ -355,19 +381,34 @@ def main() -> int:
     ap.add_argument("--sku", default="", help=argparse.SUPPRESS)
     ap.add_argument("--require-caps", default="", help=argparse.SUPPRESS)
     args = ap.parse_args()
-    ssid, psk = args.wifi_ssid, args.wifi_pass
     pin = os.environ.get("HITL_ANDROID_PIN", "") or _dotenv_value("HITL_ANDROID_PIN")
     prov_timeout = args.prov_timeout
 
-    from hitl_client import Reservation
+    import phone_pool
+    from hitl_client import _host_of
     from provision import dut_target, wire_provision_dut
 
-    _log(f"[reserve] {args.unit!r} on {args.server}")
-    res = Reservation(server=args.server, owner=args.owner, device=args.unit)
-    res.acquire()
+    kwargs = phone_pool.reservation_kwargs(
+        phone_pool.ANDROID, dict(os.environ), server=args.server, unit=args.unit, owner=args.owner
+    )
+    _log(
+        "[reserve] "
+        + (f"{kwargs['device']!r}" if kwargs.get("device") else "an android-phone unit")
+        + f" on {kwargs['server'] or 'any rig'}"
+    )
+    res, facts = phone_pool.acquire(
+        phone_pool.ANDROID, kwargs, needs_wifi=True, ssid=args.wifi_ssid
+    )
     try:
+        ssid, psk = phone_pool.resolve_wifi(
+            _host_of(res.server or ""),
+            facts,
+            args.wifi_ssid,
+            args.wifi_pass,
+            lambda: res.ssh('printf %s "$HITL_WIFI_PASS"', capture=True, timeout=30).stdout or "",
+        )
         # --device-ws short-circuits flash + provision (the DUT is already reachable);
-        # otherwise flash (unless --no-flash) and wire-provision c6-a onto the AP.
+        # otherwise flash (unless --no-flash) and wire-provision the C6 onto the AP.
         include_flash = not args.no_flash and not args.device_ws
         _ship(res, include_flash=include_flash)
         if args.device_ws:
@@ -377,8 +418,8 @@ def main() -> int:
             if include_flash:
                 _flash(res, args.monitor_seconds)
             else:
-                _log("[flash] skipped (--no-flash); using c6-a's current firmware")
-            _log(f"[provision] wire-provisioning c6-a onto {ssid!r} over serial…")
+                _log("[flash] skipped (--no-flash); using the C6's current firmware")
+            _log(f"[provision] wire-provisioning the C6 onto {ssid!r} over serial…")
             # The heapless netstack's association to the AP can be slow under lab-RF
             # contention (observed on the bench: auth→assoc→4-way→DHCP taking well over
             # two minutes). The lease line is the authoritative success signal, so give
@@ -387,7 +428,7 @@ def main() -> int:
             redirect = wire_provision_dut(res, ssid, psk, timeout=prov_timeout)
             host, _port = dut_target(redirect, "wss")
             device_ws = f"wss://{host}/ws"
-            _log(f"[provision] c6-a reachable at {device_ws} (redirect {redirect})")
+            _log(f"[provision] the C6 reachable at {device_ws} (redirect {redirect})")
 
         _join_wifi(res, ssid, psk, pin)
         # A beat for the phone's association + DHCP before the app dials the C6.

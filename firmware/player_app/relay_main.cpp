@@ -390,6 +390,8 @@ extern "C" const uint8_t *lm_mesh_deckb_frame(uint32_t *len) {
   return nullptr;
 }
 extern "C" uint32_t lm_fx_check_effect(const uint8_t *, size_t) { return 1; }
+// The module share is a gateway role too (no player core here: refuse as bad_module).
+extern "C" uint32_t lm_gm_check(const uint8_t *, size_t) { return 0xb021; }
 
 // The mesh wall clock (clock_ffi.rs on the players): the front end keeps no wall clock of
 // its own, so it never originates the CLOCK record (no time set) and drops the one it
@@ -829,6 +831,10 @@ int lm_mdns_reply(const uint8_t *query, size_t qlen, uint16_t src_port, const ui
   return query ? (int)lm_mdns_respond(query, qlen, src_port, ip, out, cap, unicast)
                : (int)lm_mdns_announce(ip, out, cap);
 }
+
+// The front end's mDNS name follows the P4's identity (lm_relay_set_identity); nothing on
+// this side calls netstack_mdns_renamed, so there is never an old name to withdraw here.
+int lm_mdns_goodbye_reply(const uint8_t *, uint8_t *, size_t) { return 0; }
 
 // Credentials a provisioned network leased on (wifi_creds.h): the player's NVS keys, so a
 // reboot rejoins on its own.

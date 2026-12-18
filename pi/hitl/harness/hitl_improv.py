@@ -24,6 +24,7 @@ import contextlib
 import fcntl
 import json
 import os
+import random
 import sys
 import time
 
@@ -50,6 +51,15 @@ from improv import (  # noqa: E402
 # own connect has an EMPTY message, which is exactly the useless "TimeoutError: "
 # the harness used to surface; we catch it here and retry / report it precisely.
 _TRANSPORT_ERRORS = (BleakError, asyncio.TimeoutError, OSError, EOFError)
+
+# Bounds on the GATT steps after the link is up. BlueZ can leave a D-Bus call
+# (StartNotify before the services resolved, a write, a disconnect) without a reply
+# for good: CI saw the board connected and then nothing for 4+ minutes until the bazel
+# test timeout killed the whole test, while the same race on another run raised "Service
+# Discovery has not been performed yet" at once and the retry provisioned it. Bounded,
+# a hang becomes that same transport error and the caller's provisioning retry runs.
+GATT_OP_TIMEOUT_S = 15.0
+DISCONNECT_TIMEOUT_S = 10.0
 
 
 def _resolve_usb_hci() -> str:
@@ -176,30 +186,64 @@ _ADAPTER_LOCK_PATH = os.environ.get(
 )
 
 
+class RigBusy(RuntimeError):
+    """A rig-side BLE/AP lock stayed busy past its budget: the rig, not the DUT."""
+
+
+_LOCK_POLL_S = 0.25
+
+
+def _open_lock(path: str, what: str) -> int | None:
+    """An fd on `path` for flock, or None (no lock dir ⇒ best-effort, unserialized)."""
+    if not os.path.isdir(os.path.dirname(path)):
+        return None
+    try:
+        return os.open(path, os.O_CREAT | os.O_RDWR, 0o666)
+    except OSError as e:
+        log(f"[improv] {what} lock unavailable ({e}); proceeding unserialized")
+        return None
+
+
+def _try_flock(fd: int) -> bool:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def _unlock(fd: int) -> None:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 @contextlib.contextmanager
-def _adapter_lock():
-    """Hold the per-rig BLE-adapter mutex for the enclosed provisioning."""
-    d = os.path.dirname(_ADAPTER_LOCK_PATH)
-    fd = None
-    if os.path.isdir(d):
-        try:
-            fd = os.open(_ADAPTER_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o666)
-        except OSError as e:
-            log(f"[improv] adapter lock unavailable ({e}); proceeding unserialized")
+def _adapter_lock(timeout: float | None = None):
+    """Hold the per-rig BLE-adapter mutex for the enclosed provisioning.
+
+    `timeout` (s) bounds the wait: past it, RigBusy (the fd is closed, nothing held).
+    None waits as long as it takes, as before."""
+    fd = _open_lock(_ADAPTER_LOCK_PATH, "adapter")
     if fd is None:
         yield
         return
     t0 = time.monotonic()
     log("[improv] acquiring rig BLE-adapter lock (serialize provisioning)…")
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    if timeout is None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    else:
+        while not _try_flock(fd):
+            if time.monotonic() - t0 >= timeout:
+                os.close(fd)
+                raise RigBusy(f"rig BLE adapter lock busy for {time.monotonic() - t0:.0f}s")
+            time.sleep(_LOCK_POLL_S)
     log(f"[improv] adapter lock held (waited {time.monotonic() - t0:.1f}s)")
     try:
         yield
     finally:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fd)
+        _unlock(fd)
 
 
 # Per-rig AP-EXCLUSIVE bandwidth mutex. Every DUT on a rig associates to ONE AP on ONE
@@ -212,12 +256,16 @@ def _adapter_lock():
 # sibling's airtime and the join times out. This lock lets a DUT claim the AP's airtime
 # exclusively across ONLY that window; everything else stays concurrent.
 #
-# LOCK ORDER (deadlock-freedom): the global order is BLE-adapter BEFORE AP-exclusive.
-# Provisioning takes the adapter lock for the whole provision (above) and nests THIS
-# lock inside it around just the join window; the bandwidth benches take the AP lock
-# alone, AFTER provisioning has released both. Nothing ever takes the adapter lock
-# while holding the AP lock, so the two can never deadlock. Same best-effort contract
-# as the adapter lock: no lock dir (rig not yet redeployed) ⇒ unserialized. flock
+# NO HOLD-AND-WAIT (deadlock-freedom): provisioning never WAITS for one of the two
+# locks while holding the other (_provision_locks). It waits for the adapter lock
+# holding nothing, then only TRIES the AP lock; if a bench holds the air it lets the
+# adapter go and backs off. The mesh tests do take the adapter lock while holding the
+# AP lock (their BLE phases: mesh_ble_gateway, mesh_ble_hold), so a provisioner that
+# held the adapter while waiting for the AP closed a cycle with them, and it also kept
+# every other BLE user on the rig waiting behind a lock it wasn't using (kiosk's
+# improv check sat 200 s on an idle link behind mesh_smoke's AP hold). Same
+# best-effort contract as the adapter lock: no lock dir (rig not yet redeployed) ⇒
+# unserialized. flock
 # auto-releases on fd-close/process-exit, so a crashed/killed provisioner can't strand
 # it. The lock dir is a host-shared bind mount (hitl-app.nix), making the flock a
 # host-wide mutex across the rig's reservation containers.
@@ -225,36 +273,76 @@ _AP_LOCK_PATH = os.environ.get("HITL_AP_LOCK", "/run/hitl/ap-lock/ap.lock")
 
 
 @contextlib.asynccontextmanager
-async def _ap_lock(reason: str = ""):
-    """Hold the per-rig AP-exclusive bandwidth mutex for the enclosed join window.
+async def _ap_lock(reason: str = "", timeout: float | None = None):
+    """Hold the per-rig AP-exclusive bandwidth mutex for the enclosed block.
 
-    Acquired in a thread executor so the asyncio event loop keeps servicing the
-    already-open BLE link (BlueZ keepalives) while we wait for a sibling test to
-    release the airtime — otherwise a long wait could idle-drop the link. Best-effort:
-    no lock dir ⇒ yields immediately, unserialized.
+    Polled with asyncio.sleep, so the event loop keeps running while a sibling holds
+    the air, and a cancelled or timed-out wait leaves nothing behind (a blocking flock
+    in an executor thread would go on to take the lock after its waiter gave up).
+    `timeout` (s) bounds the wait: past it, RigBusy. Best-effort: no lock dir ⇒ yields
+    immediately, unserialized.
     """
-    d = os.path.dirname(_AP_LOCK_PATH)
-    fd = None
-    if os.path.isdir(d):
-        try:
-            fd = os.open(_AP_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o666)
-        except OSError as e:
-            log(f"[improv] AP lock unavailable ({e}); proceeding unserialized")
+    fd = _open_lock(_AP_LOCK_PATH, "AP")
     if fd is None:
         yield
         return
     t0 = time.monotonic()
     log(f"[improv] acquiring rig AP-exclusive lock ({reason})…")
-    loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, lambda: fcntl.flock(fd, fcntl.LOCK_EX))
+    try:
+        while not _try_flock(fd):
+            if timeout is not None and time.monotonic() - t0 >= timeout:
+                raise RigBusy(f"rig AP lock busy for {time.monotonic() - t0:.0f}s")
+            await asyncio.sleep(_LOCK_POLL_S)
+    except BaseException:
+        os.close(fd)
+        raise
     log(f"[improv] AP lock held (waited {time.monotonic() - t0:.1f}s)")
     try:
         yield
     finally:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        finally:
-            os.close(fd)
+        _unlock(fd)
+
+
+_BACKOFF_S = (1.0, 3.0)  # jittered pause after finding the air taken
+
+
+@contextlib.asynccontextmanager
+async def _provision_locks(deadline: float | None = None):
+    """Hold BOTH the adapter and the AP lock, never waiting for one while holding the
+    other (see NO HOLD-AND-WAIT above). `deadline` is a time.monotonic() instant;
+    past it, RigBusy names the lock that kept us out. None waits indefinitely."""
+
+    def left() -> float | None:
+        return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+    t0 = time.monotonic()
+    last_note = 0.0
+    while True:
+        with _adapter_lock(timeout=left()):
+            ap = _open_lock(_AP_LOCK_PATH, "AP")
+            if ap is None:
+                yield
+                return
+            if _try_flock(ap):
+                log(f"[improv] AP lock held too (waited {time.monotonic() - t0:.1f}s in all)")
+                try:
+                    yield
+                finally:
+                    _unlock(ap)
+                return
+            os.close(ap)
+        # The air is taken (a bench or a mesh test holds the AP lock): the adapter is
+        # released above, so the rig's other BLE users go on while we back off.
+        waited = time.monotonic() - t0
+        if deadline is not None and time.monotonic() >= deadline:
+            raise RigBusy(f"rig AP lock busy for {waited:.0f}s (adapter released meanwhile)")
+        if waited - last_note >= 15.0 or last_note == 0.0:
+            log(f"[improv] AP lock busy; released the adapter lock, retrying ({waited:.0f}s)")
+            last_note = waited or 0.001
+        pause = random.uniform(*_BACKOFF_S)
+        if deadline is not None:
+            pause = min(pause, max(0.0, deadline - time.monotonic()))
+        await asyncio.sleep(pause)
 
 
 async def find(address: str | None, name_filter: str, scan_seconds: float, name_wait: float = 8.0):
@@ -348,7 +436,9 @@ async def _connect(
                 continue
         client = BleakClient(dev, timeout=connect_timeout, **_adapter_kwargs(), **client_kwargs)
         try:
-            await client.connect()
+            # bleak's own timeout covers the connect; the outer bound also covers the
+            # service resolution it waits for (BlueZ can leave that without a reply).
+            await asyncio.wait_for(client.connect(), connect_timeout + GATT_OP_TIMEOUT_S)
             if client.is_connected:
                 return client
             raise BleakError("connect returned but link is not up")
@@ -357,7 +447,8 @@ async def _connect(
             msg = str(e) or "(no message — likely a connect timeout)"
             log(f"[improv] connect {i}/{tries} failed: {type(e).__name__}: {msg}")
             try:
-                await client.disconnect()  # tear down any half-open link before retrying
+                # tear down any half-open link before retrying
+                await asyncio.wait_for(client.disconnect(), DISCONNECT_TIMEOUT_S)
             except Exception:
                 pass
             dev = None  # BlueZ has dropped it; force a fresh rediscover next try
@@ -375,12 +466,30 @@ async def provision(
     timeout,
     connect_tries: int = 5,
     connect_timeout: float = 12.0,
+    lock_deadline: float | None = None,
+    progress: dict | None = None,
 ):
+    """`lock_deadline` (a time.monotonic() instant) bounds the wait for the rig's BLE
+    adapter + AP locks; past it the result is a rig-side failure (rig_side=True).
+    `progress["phase"]` reads "locks" until both are held, then "provision"."""
+    progress = progress if progress is not None else {}
+    progress["phase"] = "locks"
     done = asyncio.Event()
     got_result = asyncio.Event()
     # ack_t/answer_t: the RPC write's ack -> the device's answer (result, PROVISIONED or
     # error), the latency the Improv budgets are defined on (join_s in the JSON).
     state = {"urls": None, "error": None, "state": None, "ack_t": None, "answer_t": None}
+    # The link can die silently mid-join: both ends stop hearing each other and time it
+    # out together, the board's supervision timeout (20 s during a join) later, with
+    # nothing on either side's HCI first (seen on rig-2 in the absent-SSID wait, ~1 in
+    # 10 there). The board keeps the report of a failed join nobody heard and serves it
+    # to the next central (ble_ffi.rs UNDELIVERED_FAIL), so on a drop before the answer
+    # we reconnect and keep waiting, as an app should. `relinks` counts those.
+    lost = asyncio.Event()
+    relinks = 0
+
+    def on_disconnect(_client):
+        lost.set()
 
     def answered():
         state["answer_t"] = state["answer_t"] or time.monotonic()
@@ -434,7 +543,12 @@ async def provision(
         # AP stays up throughout and every OTHER container step — the test's WSS/HTTP
         # traffic to already-joined DUTs over the network — still runs concurrently.
         # Best-effort: no lock dir (rig not redeployed) ⇒ unserialized, as before.
-        with _adapter_lock():
+        # Both rig locks for the whole provision (adapter: one BLE controller; AP: the
+        # DHCP-join airtime), taken without hold-and-wait (_provision_locks). Holding
+        # the AP lock from before the scan, rather than only around the join, is what
+        # keeps a connected link from sitting idle while a bench holds the air.
+        async with _provision_locks(lock_deadline):
+            progress["phase"] = "provision"
             dev, nm = await find(address, name_filter, scan_seconds)
             if dev is None:
                 # An empty scan can mean the controller wedged (a stale connection
@@ -449,51 +563,95 @@ async def provision(
                     return {"ok": False, "error": "no Improv device found in scan"}
             device = {"name": nm, "address": dev.address}
             log(f"[improv] provisioning {nm} ({dev.address}) ssid={ssid!r}")
-            client = await _connect(dev, connect_tries, connect_timeout)
+            client = await _connect(
+                dev, connect_tries, connect_timeout, disconnected_callback=on_disconnect
+            )
             log(f"[improv] connected={client.is_connected}")
-            # Subscribe BEFORE writing so the reply is never missed.
-            await client.start_notify(CH_RPC_RESULT, on_result)
-            await client.start_notify(CH_ERROR, on_error)
-            try:
-                await client.start_notify(CH_STATE, on_state)
-                log("[improv] subscribed STATE/ERROR/RESULT")
-            except Exception as e:
-                log(f"[improv] STATE subscribe failed: {type(e).__name__}: {e}")
+
+            async def subscribe(c):
+                # Subscribe BEFORE writing so the reply is never missed.
+                await asyncio.wait_for(c.start_notify(CH_RPC_RESULT, on_result), GATT_OP_TIMEOUT_S)
+                await asyncio.wait_for(c.start_notify(CH_ERROR, on_error), GATT_OP_TIMEOUT_S)
+                try:
+                    await asyncio.wait_for(c.start_notify(CH_STATE, on_state), GATT_OP_TIMEOUT_S)
+                    log("[improv] subscribed STATE/ERROR/RESULT")
+                except Exception as e:
+                    log(f"[improv] STATE subscribe failed: {type(e).__name__}: {e}")
+
+            await subscribe(client)
             rpc = build_wifi_rpc(ssid, password)
             # Never the bytes: the packet carries the Wi-Fi password in clear.
             log(f"[improv] -> RPC_CMD wifi-settings ({len(rpc)} bytes)")
-            # Hold the per-rig AP-exclusive lock across ONLY the DHCP-join window: the
-            # RPC write triggers the DUT to bring up Wi-Fi and DHCP-DISCOVER, and its
-            # AP's DHCP OFFER — a broadcast/group frame that is never 802.11-ACKed — is
-            # the frame a sibling DUT's airtime starves first, which is what makes the
-            # join time out under concurrent load. So claim the channel exclusively from
-            # the write through the join confirmation, then release immediately. Nested
-            # INSIDE the adapter lock (order adapter→AP; see _ap_lock). Best-effort:
-            # no lock dir (rig not yet redeployed) ⇒ unserialized, exactly as today.
-            async with _ap_lock("DHCP-join window"):
-                await client.write_gatt_char(CH_RPC_CMD, rpc, response=True)
-                state["ack_t"] = time.monotonic()
-                log("[improv] write ack; awaiting join…")
+            # The AP lock is already held (above): the RPC write makes the DUT bring up
+            # Wi-Fi and DHCP-DISCOVER, and its AP's DHCP OFFER (a broadcast, never
+            # 802.11-ACKed) is the frame a sibling DUT's airtime starves first.
+            await asyncio.wait_for(
+                client.write_gatt_char(CH_RPC_CMD, rpc, response=True), GATT_OP_TIMEOUT_S
+            )
+            state["ack_t"] = time.monotonic()
+            log("[improv] write ack; awaiting join…")
+            deadline = time.monotonic() + timeout
+            while not done.is_set():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                waiters = [
+                    asyncio.ensure_future(done.wait()),
+                    asyncio.ensure_future(lost.wait()),
+                ]
                 try:
-                    await asyncio.wait_for(done.wait(), timeout)
+                    await asyncio.wait(waiters, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for w in waiters:
+                        w.cancel()
+                if done.is_set() or not lost.is_set():
+                    continue
+                # The link dropped before the answer: reconnect and keep waiting.
+                lost.clear()
+                relinks += 1
+                log(f"[improv] link lost {join_s()} s into the join; reconnecting ({relinks})")
+                if relinks > 3:
+                    break
+                try:
+                    client = await _connect(
+                        dev, 2, connect_timeout, disconnected_callback=on_disconnect
+                    )
+                    await subscribe(client)
+                    # A report sent while no central was there: the board serves it to
+                    # the new link's reads (a notification only comes for a later one).
+                    on_error(
+                        None,
+                        await asyncio.wait_for(client.read_gatt_char(CH_ERROR), GATT_OP_TIMEOUT_S),
+                    )
+                    on_state(
+                        None,
+                        await asyncio.wait_for(client.read_gatt_char(CH_STATE), GATT_OP_TIMEOUT_S),
+                    )
+                except _TRANSPORT_ERRORS as e:
+                    log(f"[improv] reconnect failed: {type(e).__name__}: {e}")
+                    lost.set()  # try again while the budget lasts
+                    await asyncio.sleep(1.0)
+            if not done.is_set():
+                if state["state"] != STATE_PROVISIONED:
+                    return {
+                        "ok": False,
+                        "error": "timed out waiting for the player to join",
+                        "device": device,
+                        "join_s": join_s(),  # the elapsed budget at give-up
+                        "relinks": relinks,
+                    }
+            if state["state"] == STATE_PROVISIONED and state["urls"] is None:
+                # PROVISIONED and the RPC result (the redirect URL) are separate
+                # notifications, state first, and the result can land a connection
+                # event or more later (the firmware re-sends both every 400 ms).
+                # Returning on the state alone raced it: "no redirect URL" with the
+                # board joined. The app completes on the result (web/src/net/improv.ts).
+                try:
+                    await asyncio.wait_for(got_result.wait(), 3.0)
                 except asyncio.TimeoutError:
-                    if state["state"] != STATE_PROVISIONED:
-                        return {
-                            "ok": False,
-                            "error": "timed out waiting for the player to join",
-                            "device": device,
-                            "join_s": join_s(),  # the elapsed budget at give-up
-                        }
-                if state["state"] == STATE_PROVISIONED and state["urls"] is None:
-                    # PROVISIONED and the RPC result (the redirect URL) are separate
-                    # notifications, state first, and the result can land a connection
-                    # event or more later (the firmware re-sends both every 400 ms).
-                    # Returning on the state alone raced it: "no redirect URL" with the
-                    # board joined. The app completes on the result (web/src/net/improv.ts).
-                    try:
-                        await asyncio.wait_for(got_result.wait(), 3.0)
-                    except asyncio.TimeoutError:
-                        pass
+                    pass
+    except RigBusy as e:
+        return {"ok": False, "rig_side": True, "error": f"rig BLE stalled: {e}", "device": device}
     except _TRANSPORT_ERRORS as e:
         # The board tears BLE down the instant it joins (soft-AP off, STA-only),
         # so a disconnect *after* we've seen PROVISIONED (or the redirect URL) is
@@ -511,18 +669,38 @@ async def provision(
     finally:
         if client is not None:
             try:
-                await client.disconnect()
+                await asyncio.wait_for(client.disconnect(), DISCONNECT_TIMEOUT_S)
             except Exception:
                 pass
     if state["error"]:
-        return {"ok": False, "error": state["error"], "device": device, "join_s": join_s()}
+        return {
+            "ok": False,
+            "error": state["error"],
+            "device": device,
+            "join_s": join_s(),
+            "relinks": relinks,
+        }
     return {
         "ok": True,
         "urls": state["urls"],
         "state": state["state"],
         "device": device,
         "join_s": join_s(),
+        "relinks": relinks,
     }
+
+
+def deadline_result(progress: dict, deadline: float) -> dict:
+    """The JSON for a provision cut off by --deadline: rig-side if it never got the
+    rig's BLE adapter + AP locks (the DUT was never contacted), else a plain failure."""
+    if progress.get("phase", "locks") == "locks":
+        return {
+            "ok": False,
+            "rig_side": True,
+            "error": f"rig BLE stalled: still waiting for the rig's BLE adapter/AP locks "
+            f"after {deadline:.0f}s",
+        }
+    return {"ok": False, "error": f"provision overran its {deadline:.0f}s deadline"}
 
 
 def main() -> int:
@@ -539,20 +717,49 @@ def main() -> int:
         "--connect-tries", type=int, default=5, help="rapid BLE connect retries within one attempt"
     )
     pr.add_argument("--connect-timeout", type=float, default=12.0, help="per-connect timeout (s)")
+    pr.add_argument(
+        "--deadline",
+        type=float,
+        default=None,
+        help="wall-clock budget (s) for the whole provision, kept under the caller's ssh "
+        "limit so this always answers with JSON instead of being killed mid-run (the "
+        "remote process would outlive the killed ssh, still holding the rig's locks). "
+        "Running out while still waiting for the rig's locks is reported rig-side.",
+    )
+    pr.add_argument(
+        "--lock-wait",
+        type=float,
+        default=0.0,
+        help="seconds to wait for the rig's BLE-adapter + AP locks, on top of --deadline "
+        "(which then starts counting once both are held). Past it the result is rig-side "
+        "(rig BLE stalled). 0: the lock wait shares --deadline, as before.",
+    )
     a = ap.parse_args()
-    try:
-        result = asyncio.run(
-            provision(
-                a.ssid,
-                a.password,
-                a.address,
-                a.name,
-                a.scan_seconds,
-                a.timeout,
-                a.connect_tries,
-                a.connect_timeout,
-            )
+    progress: dict = {}
+
+    async def bounded() -> dict:
+        coro = provision(
+            a.ssid,
+            a.password,
+            a.address,
+            a.name,
+            a.scan_seconds,
+            a.timeout,
+            a.connect_tries,
+            a.connect_timeout,
+            lock_deadline=time.monotonic() + a.lock_wait if a.lock_wait > 0 else None,
+            progress=progress,
         )
+        if a.deadline is None:
+            return await coro
+        total = a.deadline + max(0.0, a.lock_wait)
+        try:
+            return await asyncio.wait_for(coro, total)
+        except asyncio.TimeoutError:
+            return deadline_result(progress, total)
+
+    try:
+        result = asyncio.run(bounded())
     except Exception as e:  # noqa: BLE001 — report to the harness as a failed result
         result = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     print(json.dumps(result), flush=True)

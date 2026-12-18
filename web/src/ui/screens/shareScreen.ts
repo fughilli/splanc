@@ -8,6 +8,7 @@
  */
 
 import { Button, toast } from "../kit";
+import { isImeComposing } from "../kit/keyboard";
 import type { Screen } from "../app/router";
 import { needsCode, openShare, parseShareLink, ShareLinkError, CODE_LEN, normalizeCode, type ParsedShare, type ShareEnvelope } from "../../net/shareLink";
 import { acceptShare, previewShare } from "../../store/shareAccess";
@@ -113,7 +114,7 @@ export function ShareScreen(query: URLSearchParams): Screen {
         })(),
     });
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && normalizeCode(input.value).length === CODE_LEN) open.click();
+      if (e.key === "Enter" && !isImeComposing(e) && normalizeCode(input.value).length === CODE_LEN) open.click();
     });
     const actions = h("div", "mesh-actions");
     actions.append(open, Button({ label: "Not now", variant: "quiet", onClick: () => done("#/") }));

@@ -15,12 +15,18 @@ name: macOS
 # **testflight** job archives a real signed device build and uploads it — it runs
 # the SAME `bazel run //tools:ios_testflight` a dev runs locally, so there is no
 # CI-only signing/upload logic to drift. See that job's header for the secrets.
+# Gating policy (owner, 2026-12-17):
+#   - test-macos only checks that developer tooling still works on a Mac. It is NOT
+#     a merge gate: it runs every 6 hours on main (schedule) and on demand.
+#   - ios-build gates only PRs that can change the iOS app (see app-changes below);
+#     other PRs report it as skipped. It also runs on the 6-hourly schedule and on
+#     every app-v* tag, so anything the path list misses is caught before release.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '17 */6 * * *'
   push:
-    branches:
-      - main # CI validation of the macOS/iOS build only (the testflight job is gated off main)
     tags:
       - 'app-v*' # a release tag ships the iOS build to TestFlight (testflight job below)
   # Manual "ship a dev build to TestFlight" trigger (the testflight job below).
@@ -40,7 +46,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Does this PR touch anything the iOS app build consumes? (web app, the wasm it
+  # stages from Rust, the JS/Bazel toolchain pins, or this workflow.)
+  app-changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: |
+          base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)
+          if git diff --name-only "$base" HEAD | grep -qE '^(web/|fx_compiler/|solver/|core/|firmware/fx_vm/|firmware/pulse/|shared/|tools/stage_ios_wasm\.sh|tools/ios|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|MODULE\.bazel|\.bazelrc|\.bazelversion|\.github/workflows/macos\.yaml)'; then
+            echo app=true >> "$GITHUB_OUTPUT"
+          else
+            echo app=false >> "$GITHUB_OUTPUT"
+          fi
+
   test-macos:
+    # Not a merge gate: 6-hourly on main and on manual dispatch only.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - name: Setup repository
@@ -50,9 +78,7 @@ jobs:
       # //...` realizes nixpkgs-provided build tools. Single-user install so the
       # whole /nix store is cacheable below (same rationale as the ubuntu job).
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -98,6 +124,9 @@ jobs:
             --test_output=errors
 
   ios-build:
+    needs: app-changes
+    # PRs: only when the iOS app's inputs changed. Schedule/tags/dispatch: always.
+    if: always() && (github.event_name != 'pull_request' || needs.app-changes.outputs.app == 'true')
     runs-on: macos-latest
     # WKWebView wrapper build. Compiles the web bundle + WASM, generates the
     # native project (cap add ios), applies our native config, and xcodebuilds
@@ -111,9 +140,7 @@ jobs:
       # (tools/stage_ios_wasm.sh); Nix backs some of that toolchain, same as the
       # test job.
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6
@@ -315,9 +342,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Nix
-        uses: nixbuild/nix-quick-install-action@v30
-        with:
-          nix_conf: experimental-features = nix-command flakes
+        uses: ./.github/actions/install-nix
 
       - name: Cache /nix store
         uses: nix-community/cache-nix-action@v6

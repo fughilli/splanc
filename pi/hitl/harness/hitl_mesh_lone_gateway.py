@@ -48,13 +48,13 @@ import sys
 import time
 from contextlib import ExitStack
 
-from hitl_client import Reservation
 from hitl_led_capture import capture
 from hitl_mesh_apply_at_skew import TimeDut, _hello
 from hitl_mesh_gateway import Gw, mesh_send
 from hitl_mesh_join_admin import Tool, _b64, _unb64, admin_msg
 from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
+from mesh_gang import acquire_gang
 from mesh_join_admin_core import member_status, membership
 from mesh_lone_gateway_core import (
     admin_refusal,
@@ -64,6 +64,7 @@ from mesh_lone_gateway_core import (
     lit,
     reply_error,
     verdict,
+    whole_frame,
 )
 from mesh_smoke_core import is_reset
 from provision import ble_advertising
@@ -130,10 +131,30 @@ def run(args: argparse.Namespace) -> int:
     def wire(d: TimeDut, tag: str) -> list:
         """The analyzer's read of d's LED wire, saved under --out. A failed capture raises
         RuntimeError (hitl_led_capture raises SystemExit, which would skip the verdict)."""
-        try:
-            px = capture(d.res, d.res._unit, args.samples)[: args.leds]
-        except SystemExit as e:
-            raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
+        aborts = 0
+        for attempt in (1, 2, 3):
+            try:
+                raw = capture(d.res, d.res._unit, args.samples)
+            except SystemExit as e:
+                # The analyzer daemon reports sigrok exiting 0 with an EMPTY .sr (an fx2lafw
+                # USB acquisition abort on a busy rig bus) as "never fired" with no
+                # "after Ns"; a real no-trigger waits out its deadline and says "after".
+                # Only the abort is retried, once; the DUT is rendering throughout.
+                aborted = "never fired" in str(e) and " after " not in str(e)
+                aborts += 1
+                if aborts == 2 or attempt == 3 or not aborted:
+                    raise RuntimeError(f"wire {d.label} {tag}: {e}") from None
+                _log(f"wire {d.label} {tag}: analyzer acquisition aborted (empty capture); again")
+                continue
+            # The capture can start mid-frame (the analyzer arms on any rising edge): grade
+            # one whole frame, never the first --leds decoded pixels (whole_frame).
+            px = whole_frame(raw, args.leds)
+            if px is not None:
+                break
+            _log(f"wire {d.label} {tag}: no two identical frames in {len(raw)} px (changing?)")
+            if attempt == 3:  # the strip changes every frame: grade what it shows now
+                px = list(raw[: args.leds])
+                break
         with open(os.path.join(args.out, f"wire-{d.label}-{tag}.json"), "w") as f:
             json.dump(px, f)
         _log(f"wire {d.label} {tag}: {len(px)} px, lit {lit(px)}, first {px[:2]}")
@@ -167,9 +188,8 @@ def run(args: argparse.Namespace) -> int:
         return m
 
     with ExitStack() as stack:
-        for i, unit in enumerate(args.units):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(acquire_gang(stack, args.units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""
@@ -292,9 +312,12 @@ def run(args: argparse.Namespace) -> int:
 
             # -- off -------------------------------------------------------------------
             stop_bridge(b)
+            park = (
+                f"--chip esp32c6 --port /dev/ttyACM0 --before {b.res.esptool_before}"
+                " --after no_reset chip_id"
+            )
             pr = b.res.ssh(
-                "esptool.py --chip esp32c6 --port /dev/ttyACM0 --after no_reset chip_id"
-                " || esptool --chip esp32c6 --port /dev/ttyACM0 --after no_reset chip_id",
+                f"esptool.py {park} || esptool {park}",
                 capture=True,
                 timeout=90,
             )

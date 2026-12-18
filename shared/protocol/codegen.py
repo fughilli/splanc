@@ -590,6 +590,14 @@ def emit_typescript(schemas: dict[str, dict]) -> str:
         "  /** .fxb bytecode format version the device's VM accepts; 0 on older firmware. */"
     )
     lines.append("  fxbFormat: number;")
+    lines.append(
+        "  /** Seconds since the device last booted, at this reply; 0 on older firmware. */"
+    )
+    lines.append("  uptimeS?: number;")
+    lines.append(
+        '  /** Why the device last restarted ("LAST_RESET_CRASH", …); UNKNOWN on older firmware. */'
+    )
+    lines.append("  lastReset?: string;")
     lines.append("}\n")
     lines.append("/** Reply to stop_mapping with solveOnHost=false: capture stopped + log")
     lines.append(" * persisted, no host solve. The counts echo what the server logged. */")
@@ -721,6 +729,10 @@ def emit_typescript(schemas: dict[str, dict]) -> str:
     lines.append("  /** Base64-encoded bytes [offset, offset+len) of the MappingBundle. */")
     lines.append("  data: string;")
     lines.append("  hasTopology: boolean;")
+    lines.append("  /** Whether the bundle carries LED groups (docs/design/led-groups.md). */")
+    lines.append("  hasGroups?: boolean;")
+    lines.append("  /** FNV-1a 32 of the stored LedGroups bytes (0 = none). */")
+    lines.append("  groupsHash?: number;")
     lines.append("}\n")
     lines.append("export type ServerMessage =")
     lines.append("  | WelcomeMessage")
@@ -1231,6 +1243,8 @@ def emit_python(schemas: dict[str, dict]) -> str:
     out.append('    fwVersion: str = ""')
     out.append("    features: List[str] = Field(default_factory=list)")
     out.append("    fxbFormat: int = 0")
+    out.append("    uptimeS: int = Field(default=0, ge=0)")
+    out.append('    lastReset: str = "LAST_RESET_UNKNOWN"')
     out.append("")
     out.append("")
     out.append("class MappingStoppedMessage(_StrictModel):")
@@ -1377,6 +1391,8 @@ def emit_python(schemas: dict[str, dict]) -> str:
     out.append("    offset: int = Field(ge=0)")
     out.append("    data: str")
     out.append("    hasTopology: bool")
+    out.append("    hasGroups: Union[bool, None] = None")
+    out.append("    groupsHash: Union[int, None] = Field(default=None, ge=0)")
     out.append("")
     out.append("")
     out.append("ServerMessageInner = Annotated[")

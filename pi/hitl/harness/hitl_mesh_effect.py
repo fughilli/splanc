@@ -40,7 +40,7 @@ import threading
 import time
 from contextlib import ExitStack, contextmanager
 
-from hitl_client import Reservation
+from ble_lock_core import ssh_limit_s
 from hitl_mesh_apply_at_skew import TimeDut, _hello, _rpc
 from hitl_mesh_gateway import Gw, _dec, _enc, mesh_send
 from hitl_mesh_join_admin import Tool, _b64, _unb64, admin_msg
@@ -58,12 +58,15 @@ from mesh_effect_core import (
     scenes,
     verdict,
 )
+from mesh_gang import acquire_gang
 from mesh_join_admin_core import admin_error, member_status, membership
 from mesh_smoke_core import is_reset, render
 from provision import ble_advertising
 from sync import best_sample, sync_sample
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# Longest wait for the rig's BLE-adapter lock (other runs' provisioning) in the ble phase.
+_BLE_LOCK_TIMEOUT_S = 900.0
 LABELS = "abc"
 
 
@@ -147,6 +150,7 @@ def run(args: argparse.Namespace) -> int:
         for f in (
             "mesh_serial_bridge.py",
             "mesh_ble_gateway.py",
+            "ble_lock_core.py",
             "hitl_ble_player.py",
             "hitl_improv.py",
             "improv.py",
@@ -211,9 +215,8 @@ def run(args: argparse.Namespace) -> int:
 
     with ExitStack() as stack:
         units = args.units or [None] * 3
-        for i, unit in enumerate(units):
-            r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-            stack.enter_context(r)
+        # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
             _log(f"reserved {r._unit} ({r.id})")
             d = TimeDut(r, LABELS[i], args.out)
             d.url = ""
@@ -673,9 +676,14 @@ def run(args: argparse.Namespace) -> int:
             b64 = ",".join(base64.b64encode(f).decode() for f in frames)
             cmd = (
                 f"cd {a.res.tmp} && python3 -u mesh_ble_gateway.py --address {a.ble_mac} "
-                f"--gap-ms 700 --tail-s 8 --frames-b64 {b64}"
+                f"--gap-ms 700 --tail-s 8 --run-timeout-s 240 --lock-timeout-s {_BLE_LOCK_TIMEOUT_S:.0f} "
+                f"--frames-b64 {b64}"
             )
-            pr = await asyncio.to_thread(a.res.ssh, cmd, capture=True, timeout=240)
+            # 240 s for the run once the rig's BLE-adapter lock is held; the wait for the
+            # lock is bounded and reported on its own (ble_lock_core).
+            pr = await asyncio.to_thread(
+                a.res.ssh, cmd, capture=True, timeout=ssh_limit_s(240, _BLE_LOCK_TIMEOUT_S)
+            )
             out = (pr.stdout or "").strip().splitlines()
             res = (
                 json.loads(out[-1])

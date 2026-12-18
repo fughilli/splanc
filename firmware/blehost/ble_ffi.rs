@@ -53,6 +53,13 @@ static mut HAS_PENDING: bool = false;
 static mut IDENTIFY_PENDING: bool = false;
 static mut NOTIFY_Q: [u16; 4] = [0; 4];
 static mut NOTIFY_N: usize = 0;
+/// A failed join whose report no central has acknowledged, and its reason byte.
+/// The link can die silently mid-join (both ends time it out together, nothing on HCI
+/// first), so the report goes out with no central to hear it or into the dead link. The
+/// central that reconnects reads it back: the connection edge's `reset_improv` would
+/// otherwise wipe it. Cleared once a central LL-acks it (`ns_ble_report_delivered`), by the
+/// next SendWifi RPC, and by a successful join.
+static mut UNDELIVERED_FAIL: Option<u8> = None;
 /// Recombines an L2CAP PDU across HCI-ACL fragments. A >MTU ATT write (e.g. the
 /// 35-byte Improv SendWifi RPC) is handed up as multiple ACL fragments when it
 /// exceeds the controller's ACL buffer; without this the first fragment is a
@@ -386,6 +393,11 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     // static that we rebuild clean on every connection edge).
                     if let Some(svc) = IMPROV.as_mut() {
                         svc.set_device_name(DEVICE_NAME.as_slice());
+                        // ...except a failed join nobody heard: a central that lost the link
+                        // mid-join reconnects and reads the error-state characteristic.
+                        if let Some(reason) = UNDELIVERED_FAIL {
+                            svc.finish_provisioning_detail(false, reason, &[]);
+                        }
                     }
                     NOTIFY_N = 0;
                     HAS_PENDING = false;
@@ -467,6 +479,7 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
             // Stash Wi-Fi credentials for the firmware; queue notifications.
             match outcome.action {
                 Action::Provision(creds) => unsafe {
+                    UNDELIVERED_FAIL = None; // a new attempt: the old outcome is moot
                     PENDING_SSID.clear();
                     PENDING_PASS.clear();
                     let _ = PENDING_SSID.extend(creds.ssid.as_slice());
@@ -617,6 +630,7 @@ pub extern "C" fn ns_ble_take_identify() -> u32 {
 #[no_mangle]
 pub extern "C" fn ns_ble_provision_result(ok: u32, url: *const u8, url_len: u32) {
     unsafe {
+        UNDELIVERED_FAIL = None;
         let Some(svc) = IMPROV.as_mut() else { return };
         // The &str borrow is valid for this call; finish_provisioning copies the bytes
         // into the result buffer immediately, so it need not outlive the call.
@@ -644,11 +658,20 @@ pub extern "C" fn ns_ble_provision_fail(reason: u32) {
     unsafe {
         let Some(svc) = IMPROV.as_mut() else { return };
         svc.finish_provisioning_detail(false, reason as u8, &[]);
+        // Kept for a reconnecting central until one acknowledges it (see UNDELIVERED_FAIL).
+        UNDELIVERED_FAIL = Some(reason as u8);
         // State + error only: a failed join has no RPC result, and an empty result
         // notification reads as "join done, no URL" to a central that missed the error
         // (the HITL provisioner).
         queue_notifications(&[svc.current_state_handle(), svc.error_state_handle()]);
     }
+}
+
+/// The central LL-acked every Improv notification sent so far (the firmware's
+/// completed-packets accounting): a failed join's report has been heard.
+#[no_mangle]
+pub extern "C" fn ns_ble_report_delivered() {
+    unsafe { UNDELIVERED_FAIL = None };
 }
 
 /// Set the advertised local name (the scan response) and the GAP Device Name.

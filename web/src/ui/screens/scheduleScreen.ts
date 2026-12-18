@@ -122,11 +122,32 @@ export function ScheduleScreen(_router: Router): Screen {
   let busy = false;
   let unsubApp: (() => void) | null = null;
   let bound: ReturnType<typeof client> = null;
+  /** The lamp this screen's rules and draft belong to (its wss URL). A drop and
+   * reconnect to the SAME lamp keeps the flow; another lamp starts over. */
+  let lampUrl: string | null = null;
+  /** Save (or Delete) was pressed while the lamp was away, or the link dropped while
+   * it was in flight: run it once the lamp is back (an upsert / delete by rule id, so
+   * a repeat of one that did land is harmless). */
+  let pending: "save" | "delete" | null = null;
+  /** The flow is open (not the list): keep the lamp's session (appState.holdFlow). */
+  let releaseHold: (() => void) | null = null;
+  /** What the away note last said (re-render only when it changes). */
+  let noteKey = "";
 
   const client = () => {
     const c = appState.client;
     return c?.isConnected ? c : null;
   };
+
+  /** The lamp is away mid-session (rebooting, a Wi-Fi blip, another client took it):
+   * the flow stays, with a note, while the app reconnects. */
+  const away = (): boolean => lampUrl !== null && client() === null;
+  /** …and the app is reconnecting by itself (vs offline: the user disconnected, or
+   * another client kept the lamp; Save then reconnects). */
+  const autoReconnecting = (): boolean => appState.status.state === "connecting";
+
+  /** A request failed because the link went, not because the lamp said no. */
+  const linkLost = (): boolean => client() === null;
 
   const effectName = (id: string): string | undefined =>
     stored?.find((e) => e.effectId === id)?.name || libNames.get(id) || undefined;
@@ -160,7 +181,38 @@ export function ScheduleScreen(_router: Router): Screen {
     const s = document.createElement("div");
     s.className = "pw-steps";
     s.textContent = `${editing ? "Editing a rule" : "New rule"} · step ${order.indexOf(step as FlowStep) + 1} of ${order.length}`;
-    return s;
+    if (!away()) return s;
+    const wrap = document.createElement("div");
+    wrap.className = "sc-stepline";
+    wrap.append(s, reconnectNote());
+    return wrap;
+  }
+
+  /** The non-blocking "lamp is away" line: the flow carries on underneath it. */
+  function reconnectNote(): HTMLElement {
+    const n = document.createElement("div");
+    n.className = "sc-reconnect";
+    n.setAttribute("role", "status");
+    const dot = document.createElement("span");
+    dot.className = "sc-reconnect-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const t = document.createElement("span");
+    const lead = autoReconnecting() || pending !== null ? "Reconnecting to the lamp…" : "Not connected to the lamp.";
+    if (step === "list") {
+      t.textContent = `${lead} These are the rules it had a moment ago.`;
+      n.append(dot, t);
+      return n;
+    }
+    t.textContent =
+      pending === "save"
+        ? `${lead} The rule will be saved as soon as it's back.`
+        : pending === "delete"
+          ? `${lead} The rule will be deleted as soon as it's back.`
+          : autoReconnecting()
+            ? `${lead} Your changes are kept.`
+            : `${lead} Your changes are kept; Save reconnects.`;
+    n.append(dot, t);
+    return n;
   }
 
   function footer(primary: HTMLButtonElement | null, back: () => void, backLabel = "Back"): HTMLElement {
@@ -247,7 +299,10 @@ export function ScheduleScreen(_router: Router): Screen {
       "Lamp schedule",
       "Rules the lamp runs on its own clock, even with this phone away: wake up at 07:00, fade down at sunset.",
     );
-    if (!c || !deviceHasSchedule(c.welcome)) {
+    if (away() && sched) {
+      // Keep the last rules read on screen while the lamp comes back (no blip).
+      parts.push(reconnectNote());
+    } else if (!c || !deviceHasSchedule(c.welcome)) {
       parts.push(
         empty(
           c
@@ -752,9 +807,9 @@ export function ScheduleScreen(_router: Router): Screen {
       parts.push(empty("This lamp has no location yet, so this rule won't run until one is set."));
     }
     const save = Button({
-      label: busy ? "Saving…" : "Save",
+      label: busy || pending === "save" ? "Saving…" : "Save",
       variant: "primary",
-      disabled: busy || !detailComplete(draft.action),
+      disabled: busy || pending !== null || !detailComplete(draft.action),
       onClick: () => void saveDraft(),
     });
     parts.push(footer(save, () => go("list"), "Cancel"));
@@ -762,7 +817,13 @@ export function ScheduleScreen(_router: Router): Screen {
       const d = document.createElement("div");
       d.className = "sc-danger";
       d.append(
-        Button({ label: "Delete this rule", icon: "trash", variant: "danger", disabled: busy, onClick: () => void del() }),
+        Button({
+          label: "Delete this rule",
+          icon: "trash",
+          variant: "danger",
+          disabled: busy || pending !== null,
+          onClick: () => void del(),
+        }),
       );
       parts.push(d);
     }
@@ -772,10 +833,22 @@ export function ScheduleScreen(_router: Router): Screen {
   // -- actions ----------------------------------------------------------------
 
   function go(s: Step): void {
-    step = s;
+    setStep(s);
     if (s === "review") fromReview = true;
     render();
     el.scrollIntoView?.({ block: "start" });
+  }
+
+  /** Every step change goes through here: a flow step holds the lamp's session. */
+  function setStep(s: Step): void {
+    step = s;
+    if (s === "list") {
+      pending = null;
+      releaseHold?.();
+      releaseHold = null;
+    } else if (!releaseHold) {
+      releaseHold = appState.holdFlow("schedule rule");
+    }
   }
 
   function begin(r: ScheduleRule | null): void {
@@ -865,7 +938,7 @@ export function ScheduleScreen(_router: Router): Screen {
       await sendLocation();
       toast("Location saved on the lamp");
       relocating = false;
-      step = "list";
+      setStep("list");
       await refresh();
     } catch (e) {
       toast(`Couldn't save the location: ${e instanceof Error ? e.message : String(e)}`, { error: true });
@@ -876,8 +949,9 @@ export function ScheduleScreen(_router: Router): Screen {
   }
 
   async function sendLocation(): Promise<void> {
+    if (!pickedLoc) return;
     const c = client();
-    if (!c || !pickedLoc) return;
+    if (!c) throw new Error("the lamp is reconnecting; try again in a moment");
     clock = await c.setClockConfig(pickedLoc);
     pickedLoc = null;
   }
@@ -896,12 +970,28 @@ export function ScheduleScreen(_router: Router): Screen {
     picker = null;
   }
 
-  async function saveDraft(): Promise<void> {
+  /** Save / Delete pressed while the app is NOT reconnecting by itself (the user
+   * disconnected, or another client kept the lamp): pressing it is the user asking for
+   * the lamp, so connect to it again. */
+  function reconnectIfIdle(): void {
+    if (lampUrl !== null && !autoReconnecting() && appState.client === null) {
+      appState.connect(lampUrl, undefined, { coldRetryLimit: 6 });
+    }
+  }
+
+  async function saveDraft(retry = false): Promise<void> {
     const c = client();
     if (!c) {
-      toast("Connect the lamp first", { error: true });
+      if (lampUrl === null) {
+        toast("Connect the lamp first", { error: true });
+        return;
+      }
+      pending = "save"; // runs when the lamp is back (bind)
+      reconnectIfIdle();
+      render();
       return;
     }
+    pending = null;
     busy = true;
     render();
     try {
@@ -911,26 +1001,39 @@ export function ScheduleScreen(_router: Router): Screen {
       draft.label = clampLabel(draft.label);
       await saveRule(c, draft);
       toast(editing ? "Rule saved" : "Rule added");
-      step = "list";
+      setStep("list");
       await refresh();
     } catch (e) {
-      toast(`Couldn't save: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      // The link went mid-save: keep the review and save again once the lamp is
+      // back (once; a second loss is reported).
+      if (linkLost() && !retry) pending = "save";
+      else toast(`Couldn't save: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       busy = false;
       render();
     }
   }
 
-  async function del(): Promise<void> {
+  async function del(retry = false): Promise<void> {
+    if (!retry) {
+      const ok = await confirmDialog({
+        title: "Delete this rule?",
+        message: ruleSummary(draft, effectName),
+        confirmLabel: "Delete",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     const c = client();
-    if (!c) return;
-    const ok = await confirmDialog({
-      title: "Delete this rule?",
-      message: ruleSummary(draft, effectName),
-      confirmLabel: "Delete",
-      danger: true,
-    });
-    if (!ok) return;
+    if (!c) {
+      if (lampUrl !== null) {
+        pending = "delete";
+        reconnectIfIdle();
+        render();
+      }
+      return;
+    }
+    pending = null;
     busy = true;
     render();
     try {
@@ -938,10 +1041,11 @@ export function ScheduleScreen(_router: Router): Screen {
       const why = scheduleResultError(st.result);
       if (why && st.result !== "not_found") throw new Error(why);
       toast("Rule deleted");
-      step = "list";
+      setStep("list");
       await refresh();
     } catch (e) {
-      toast(`Couldn't delete: ${e instanceof Error ? e.message : String(e)}`, { error: true });
+      if (linkLost() && !retry) pending = "delete";
+      else toast(`Couldn't delete: ${e instanceof Error ? e.message : String(e)}`, { error: true });
     } finally {
       busy = false;
       render();
@@ -950,7 +1054,11 @@ export function ScheduleScreen(_router: Router): Screen {
 
   async function setEnabled(r: ScheduleRule, on: boolean, sw: { set: (on: boolean) => void }): Promise<void> {
     const c = client();
-    if (!c) return;
+    if (!c) {
+      sw.set(r.enabled);
+      toast("The lamp is reconnecting; try again in a moment");
+      return;
+    }
     try {
       await saveRule(c, { ...r, enabled: on });
       await refresh();
@@ -1003,20 +1111,51 @@ export function ScheduleScreen(_router: Router): Screen {
       });
       // (Re)bind to whichever client is connected: a deep link mounts before the
       // connection is up, and a reconnect brings a new session.
+      //
+      // A drop (the lamp rebooting, a Wi-Fi blip, another client taking the session)
+      // keeps the flow, its draft and the last rules read: the step shows a
+      // "reconnecting" note and the app reconnects by itself. Back on the SAME lamp,
+      // the rules are re-read underneath and a Save pressed meanwhile (or cut off in
+      // flight) runs. Only a different lamp starts the screen over.
       const bind = (): void => {
         const c = client();
+        if (!c) {
+          // The note (reconnecting vs not connected); nothing else changes. Only on a
+          // change, so typing in the form isn't re-rendered under the user's finger.
+          const k = `${autoReconnecting()}`;
+          if (bound === null && noteKey === k) return;
+          bound = null;
+          noteKey = k;
+          render();
+          return;
+        }
+        noteKey = "";
         if (c === bound) return;
         bound = c;
-        sched = null;
-        stored = null;
-        if (step !== "list") step = "list";
-        void refresh();
+        const sameLamp = lampUrl !== null && c.url === lampUrl;
+        lampUrl = c.url;
+        if (!sameLamp) {
+          sched = null;
+          stored = null;
+          pending = null;
+          if (step !== "list") setStep("list");
+          void refresh();
+          return;
+        }
+        const todo = pending;
+        void refresh().then(() => {
+          if (client() !== c || pending !== todo) return;
+          if (todo === "save") void saveDraft(true);
+          else if (todo === "delete") void del(true);
+        });
       };
       unsubApp = appState.subscribe(bind);
       bind();
     },
     onUnmount: () => {
       unsubApp?.();
+      releaseHold?.();
+      releaseHold = null;
     },
   };
 }

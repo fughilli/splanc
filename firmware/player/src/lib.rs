@@ -541,6 +541,11 @@ pub struct Player {
     extra_feature: micropb::heapless::String<32>,
     /// The .fxb format version the effects VM accepts (welcome.fxb_format).
     fxb_format: u32,
+    /// Why the device last restarted (welcome.last_reset, proto LastReset), set at boot
+    /// by [`Player::set_last_reset`]; 0 = unknown.
+    last_reset: u32,
+    /// The player clock (ms since boot) at the message being handled: welcome.uptime_s.
+    now_ms: i64,
     /// This fixture's room pose (set_fixture_pose); None = unposed. `pose_gen`
     /// bumps on every change so the firmware re-derives its room-frame LED cache
     /// and persists (unless `pose_commit` is false).
@@ -608,6 +613,8 @@ impl Player {
             features: &[],
             extra_feature: micropb::heapless::String::new(),
             fxb_format: 0,
+            last_reset: 0,
+            now_ms: 0,
             pose: None,
             pose_gen: 0,
             pose_commit: true,
@@ -648,6 +655,7 @@ impl Player {
         recv_ms: i64,
         send_ms: i64,
     ) -> Option<pb::ServerMessage> {
+        self.now_ms = send_ms;
         let Some(msg) = req.msg() else {
             return Some(error("bad_message", "envelope has no message set"));
         };
@@ -811,6 +819,9 @@ impl Player {
             | CMsg::ListStoredEffects(_)
             | CMsg::LoadStoredEffect(_)
             | CMsg::DeleteStoredEffect(_)
+            // So are LED groups and group modules (player_app ffi).
+            | CMsg::SubmitGroups(_)
+            | CMsg::SubmitModule(_)
             // The FX debugger lives in the fx layer (player_app ffi) too.
             | CMsg::FxDebugControl(_)
             | CMsg::GetFxSnapshot(_)
@@ -835,7 +846,13 @@ impl Player {
             | CMsg::SetClockConfig(_)
             | CMsg::SetSchedule(_)
             | CMsg::DeleteSchedule(_)
-            | CMsg::GetSchedule(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
+            | CMsg::GetSchedule(_)
+            // Loop mode and the kiosk guest pass: the player_app (loop_ffi.rs, kiosk_ffi.rs).
+            | CMsg::SetLoop(_)
+            | CMsg::DeleteLoop(_)
+            | CMsg::GetLoops(_)
+            | CMsg::LoopControl(_)
+            | CMsg::KioskVisitorHello(_) => Some(error("unsupported", "handled by the firmware, not the player core")),
             // Fire-and-forget: Pi-profile telemetry, set_texture (a video frame),
             // and set_jit (the JIT debug/bench toggle) — all handled by the fx
             // layer before they reach here. Dropped.
@@ -1317,6 +1334,14 @@ impl Player {
         self.device_name = s64(device_name);
     }
 
+    /// Why the device last restarted (proto LastReset: 1 power-on, 2 software, 3 crash,
+    /// 4 watchdog, 5 brownout, 6 external, 7 deep sleep), echoed in every `welcome` with
+    /// the uptime so a client can tell the owner the lamp restarted and why. Called once
+    /// at init by the firmware, which reads the chip's reset reason.
+    pub fn set_last_reset(&mut self, reason: u32) {
+        self.last_reset = reason;
+    }
+
     /// Set the firmware build info echoed in `welcome` (called once at init by the
     /// firmware, which owns the stamped `build_info.h`). `commit` is the full git
     /// hash; `dirty` marks an uncommitted working tree at build time; `version` is
@@ -1420,6 +1445,8 @@ impl Player {
             r#fw_git_dirty: self.fw_git_dirty,
             r#fw_version: self.fw_version.clone(),
             r#fxb_format: self.fxb_format,
+            r#uptime_s: (self.now_ms.max(0) / 1000) as u32,
+            r#last_reset: pb::LastReset(self.last_reset as i32),
             ..Default::default()
         };
         w.set_brightness(self.output_brightness as f64);

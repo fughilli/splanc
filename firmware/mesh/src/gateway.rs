@@ -56,12 +56,15 @@ pub mod arm {
     pub const SET_CLOCK_CONFIG: u32 = 113;
     pub const SET_SCHEDULE: u32 = 114;
     pub const DELETE_SCHEDULE: u32 = 115;
+    /// A fixture's LED-groups module (docs/design/led-groups.md §5.2): a gateway sends it
+    /// as a blob to the targeted members, applied on arrival; never to every member.
+    pub const SUBMIT_MODULE: u32 = 144;
 }
 
 /// The arms a member dispatches from the mesh (module docs). Not `set_wall_clock`: wall time
 /// reaches members as the `CLOCK` record on mesh time ([`crate::wallclock`]), which a relayed
 /// control's arrival time (hops, retries) can't match.
-pub const RELAYED: [u32; 10] = [
+pub const RELAYED: [u32; 11] = [
     arm::SUBMIT_EFFECT,
     arm::SET_EFFECT,
     arm::SET_UNIFORMS,
@@ -72,6 +75,7 @@ pub const RELAYED: [u32; 10] = [
     arm::SET_CLOCK_CONFIG,
     arm::SET_SCHEDULE,
     arm::DELETE_SCHEDULE,
+    arm::SUBMIT_MODULE,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +266,13 @@ pub const STATUS_LEN: usize = 27;
 pub const STATUS_EVERY_US: i64 = 10_000_000;
 /// A member is listed while heard (advert, status, reply) within this long.
 pub const MEMBER_STALE_US: i64 = 30_000_000;
+/// How long a member that left (ejected or revoked: [`Fanout::forget`]) is not listed again
+/// on what is still on its way from it: frames it sent before the command reached it, queued
+/// in this gateway's RX ring or relayed by a neighbour. The mesh_app_e2e eject listed the
+/// ejected fixture again ("Fixture FFCC · Not synced yet", no status) for the full
+/// [`MEMBER_STALE_US`] after the forget, the fixture itself silent 3.6 ms after the command.
+pub const GONE_US: i64 = 5_000_000;
+const GONE: usize = 4;
 
 /// A member's status (design §5.4, the compact subset a C6 gateway keeps).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -390,6 +401,8 @@ pub struct Fanout<const N: usize> {
     /// The last finished operation (`MeshState.last_result`).
     pub last: Option<OpResult<N>>,
     pub stats: FanoutStats,
+    /// Members that left, until when they stay unlisted ([`GONE_US`]).
+    gone: [Option<(NodeId, i64)>; GONE],
 }
 
 impl<const N: usize> Default for Fanout<N> {
@@ -406,11 +419,16 @@ impl<const N: usize> Fanout<N> {
             done: [None; DONE],
             last: None,
             stats: FanoutStats { ops: 0, complete: 0, timed_out: 0, replies: 0, stray_replies: 0, statuses: 0, evicted: 0 },
+            gone: [None; GONE],
         }
     }
 
-    /// `node` was heard from (an advert, a status, a reply): keep it listed.
-    pub fn touch(&mut self, now_us: i64, node: NodeId) -> &mut Member {
+    /// `node` was heard from (an advert, a status, a reply): keep it listed. None (not
+    /// listed) for a member that left within [`GONE_US`].
+    pub fn touch(&mut self, now_us: i64, node: NodeId) -> Option<&mut Member> {
+        if self.gone.iter().flatten().any(|&(n, until)| n == node && now_us < until) {
+            return None;
+        }
         let i = self
             .members
             .iter()
@@ -422,34 +440,46 @@ impl<const N: usize> Fanout<N> {
             *m = Member { node, seen_us: now_us, status: None, status_us: 0, topo: Topo::EMPTY, clock: None };
         }
         m.seen_us = now_us;
-        m
+        Some(m)
     }
 
     /// `node` left the mesh (ejected or revoked by the admin): stop listing it now, not
     /// [`MEMBER_STALE_US`] later.
-    pub fn forget(&mut self, node: NodeId) {
+    /// What it sent before it left is not taken for its being heard (for [`GONE_US`]).
+    pub fn forget(&mut self, now_us: i64, node: NodeId) {
         for m in self.members.iter_mut() {
             if m.is_some_and(|m| m.node == node) {
                 *m = None;
             }
         }
+        let i = self
+            .gone
+            .iter()
+            .position(|g| g.is_none_or(|(n, until)| n == node || now_us >= until))
+            .unwrap_or_else(|| (0..GONE).min_by_key(|&i| self.gone[i].map_or(i64::MIN, |g| g.1)).unwrap_or(0));
+        self.gone[i] = Some((node, now_us + GONE_US));
     }
 
     pub fn on_status(&mut self, now_us: i64, node: NodeId, s: StatusMsg) {
         self.stats.statuses += 1;
-        let m = self.touch(now_us, node);
-        m.status = Some(s);
-        m.status_us = now_us;
+        if let Some(m) = self.touch(now_us, node) {
+            m.status = Some(s);
+            m.status_us = now_us;
+        }
     }
 
     /// A member's topology message ([`crate::topo`]).
     pub fn on_topo(&mut self, now_us: i64, node: NodeId, t: &TopoMsg) {
-        self.touch(now_us, node).topo.apply(now_us, t);
+        if let Some(m) = self.touch(now_us, node) {
+            m.topo.apply(now_us, t);
+        }
     }
 
     /// A member's clock status ([`crate::wallclock::ClockStatus`]).
     pub fn on_clock(&mut self, now_us: i64, node: NodeId, c: ClockStatus) {
-        self.touch(now_us, node).clock = Some((c, now_us));
+        if let Some(m) = self.touch(now_us, node) {
+            m.clock = Some((c, now_us));
+        }
     }
 
     /// Hops a status-port message from `node` took to get here (1 = a direct neighbour).
@@ -578,6 +608,11 @@ impl<const N: usize> Fanout<N> {
     pub fn pending(&self) -> usize {
         self.ops.iter().flatten().count()
     }
+
+    /// Is operation `op_id` still collecting answers?
+    pub fn has_op(&self, op_id: u32) -> bool {
+        self.ops.iter().flatten().any(|o| o.op_id == op_id)
+    }
 }
 
 #[cfg(test)]
@@ -604,6 +639,8 @@ mod tests {
         assert_eq!(relay_arm(&[0x9a, 0x07, 0]), Ok(arm::DELETE_SCHEDULE));
         assert_eq!(relay_arm(&[0x8a, 0x07, 0]), Ok(arm::SET_CLOCK_CONFIG));
         assert_eq!(relay_arm(&[0xfa, 0x06, 0]), Err(Refuse::NotAllowed(arm::SET_WALL_CLOCK)));
+        // A group module (field 144: key 0x82 0x09).
+        assert_eq!(relay_arm(&[0x82, 0x09, 0]), Ok(arm::SUBMIT_MODULE));
         // Trailing bytes, a varint arm, a short body, nothing.
         let mut b = brightness();
         b.push(0);
@@ -660,8 +697,16 @@ mod tests {
         // An ejected member drops out at once.
         f.touch(200, 9);
         assert_eq!(f.live(300).filter(|m| m.node == 9).count(), 1);
-        f.forget(9);
+        f.forget(300, 9);
         assert_eq!(f.live(300).filter(|m| m.node == 9).count(), 0);
+        // What it sent before it left (a queued advert, a relayed status) does not list it
+        // again; once GONE_US has passed, being heard does (it was added back).
+        assert!(f.touch(310, 9).is_none());
+        f.on_status(320, 9, StatusMsg::default());
+        assert_eq!(f.live(400).filter(|m| m.node == 9).count(), 0);
+        assert!(f.touch(300 + GONE_US, 9).is_some());
+        assert_eq!(f.live(300 + GONE_US).filter(|m| m.node == 9).count(), 1);
+        f.forget(300 + GONE_US, 9);
         // A stale member drops out of "all"; a timeout reports the silent one missing.
         assert_eq!(f.begin(MEMBER_STALE_US + 10_000, 0, 8, 31, &Targets::All, 1_000, 1), 0);
         assert!(f.take_done().unwrap().complete);

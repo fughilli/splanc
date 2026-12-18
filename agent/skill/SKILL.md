@@ -82,6 +82,13 @@ With several targets the result is one entry per player (`ok`, `result` or
    after `set_fixture_pose`, before writing geometry-dependent effects.
 4. Read `splanc://effect/active` (or call `list_uniforms`): which effect is
    running and what its knobs are.
+5. LED groups: the summary's `groups` (null when none) shows the fixture's named
+   parts (`core.face1`, `tips.tip3`, ...). `get_groups` reads them, `suggest_groups`
+   proposes some from the shape (it writes nothing), `set_groups` writes them
+   (ask before replacing or deleting the user's groups), and
+   `plot_fixture {color_by: "group"}` shows them. Effects query them with
+   `in_group("p")`, `group_index`, `group_count`, `group_t`, `group_child_t`
+   (`effect-language.md` "Groups"; `geometry.md` "Finding and defining groups").
 
 ## Changing the mood — prefer uniforms
 

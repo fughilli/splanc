@@ -203,20 +203,28 @@ class ChannelHop {
 // the DS Parameter Set channel, or `rx_chan` (the channel it was heard on) without
 // one. A hidden AP's beacon (empty / zeroed SSID) never matches; its probe response
 // to our SSID-carrying probe does.
+// Only the FIRST SSID element is the frame's SSID. Frames can end in zero bytes past
+// their last element (the HITL rig-4/5 RTL8851BU AP: 2-3 bytes of 00 after the WPS
+// vendor element, in beacons and probe responses alike), which the walk reads as one
+// more "element" id 0, length 0. Judging that as the SSID made every frame from such an
+// AP a mismatch: the background sweep never found it, so a board whose AP went away (or
+// that fell back after a rejected password) never re-latched it (improv_wrong_password,
+// #788: "fallback never leased on the previous network").
 inline bool bss_for_ssid(const uint8_t *f, size_t n, const char *ssid, uint8_t rx_chan,
                          uint8_t bssid[6], uint8_t *chan) {
   if (f == nullptr || ssid == nullptr || n < 36) return false;
   if (f[0] != 0x80 && f[0] != 0x50) return false;  // beacon / probe response
   size_t sl = strlen(ssid);
   if (sl == 0 || sl > 32) return false;
-  bool ssid_ok = false;
+  bool ssid_ok = false, ssid_seen = false;
   uint8_t ds = 0;
   size_t i = 36;  // 24-byte header + timestamp(8) + interval(2) + capabilities(2)
   while (i + 2 <= n) {
     uint8_t id = f[i], len = f[i + 1];
     if (i + 2 + len > n) break;  // truncated element (or a trailing FCS): stop
     const uint8_t *v = f + i + 2;
-    if (id == 0) {
+    if (id == 0 && !ssid_seen) {
+      ssid_seen = true;
       ssid_ok = len == sl && memcmp(v, ssid, sl) == 0;
       if (!ssid_ok) return false;
     } else if (id == 3 && len == 1) {

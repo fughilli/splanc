@@ -29,12 +29,16 @@
 #include "ws_codec.h"        // RFC6455 server codec
 #include "improv_ble.h"      // BLE Improv onboarding (advertise + creds)
 #include "improv_codec.h"    // IMPROV_STATE_* constants
-#include "netstack_transport.h"  // our public API + the shared lm_ws_dispatch seam
+#include "netstack_transport.h"
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+#include "clock_watch.h"
+#endif  // our public API + the shared lm_ws_dispatch seam
 #include "session_takeover.h"    // #444: when a newcomer may take over the idle session
 #include "tls_region.h"         // mbedtls's own memory region
 #include "device_cert.h"        // this device's own TLS key + cert (first-boot generated)
 #include "dhcp_reply.h"
 #include "icmp_echo.h"
+#include "tls_bio_rx.h"      // TLS BIO: never split a record header (dynamic-buffer port bug)
 #include "wifi_creds.h"     // persisted WiFi credentials: restore / persist decisions
 #include "wifi_scan.h"      // in-place background rescan (never a reboot)
 #include "esp_system.h"     // esp_get_free_heap_size
@@ -67,7 +71,7 @@ size_t lm_sntp_status_line(int64_t now_us, uint8_t *out, size_t cap) __attribute
 extern "C" {
 void ns_mac_rx_install();
 void ns_mac_rx_stats(uint32_t *out);  // [ring high-water, full-ring polls] (high-water resets)
-void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit]
+void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit, bad_csum]
 uint32_t ns_aes_selftest(uint8_t *out); // FIPS-197 AES-128: bit0=enc ok, bit1=dec ok; out=ciphertext
 uint32_t ns_mac_recv(uint8_t *out, uint32_t cap);
 uint32_t ns_mac_rx_pending(void);
@@ -123,6 +127,7 @@ uint32_t ns_tcp_tick(uint32_t now_ms, uint8_t *out, uint32_t cap); // stack RTO:
 uint32_t ns_tcp_tx_pending(void);  // send side holds queued/unacked data (RTO + window live)
 uint32_t ns_tcp_window_ack(uint8_t *out, uint32_t cap); // window-update ACK after draining rx
 uint32_t ns_tcp_recv(uint8_t *out, uint32_t cap);
+uint32_t ns_tcp_rx_avail(void);  // received in-order bytes not yet read (ns_tcp_recv)
 void ns_tcp_listen(const uint8_t *src, uint16_t sport, uint32_t iss); // passive open (server)
 uint32_t ns_tcp_abort(uint8_t *out, uint32_t cap); // RST|ACK to the current peer (0 = none)
 uint32_t ns_tcp_seq_diag(uint32_t *out);           // bytes (acked, snd_nxt, high-water)
@@ -1128,6 +1133,10 @@ int netstack_osc_stats(char *buf, size_t cap, bool *run_ended) {
                   (unsigned)g_tx_run_last_ms, improv_ble_central_connected() ? 1 : 0, (unsigned)g_coex_yields);
 }
 
+// Set by a rename (netstack_mdns_renamed, loop task); taken by the netstack loop.
+static volatile bool g_mdns_rename_pending = false;
+void netstack_mdns_renamed(void) { g_mdns_rename_pending = true; }
+
 namespace {
 
 // IGMPv2 Membership Report for 224.0.0.251 (TTL 1, Router Alert), so an IGMP-snooping
@@ -1148,6 +1157,15 @@ static void send_igmp_mdns_report() {
 }
 
 static uint32_t g_mdns_replies = 0, g_mdns_announces = 0;
+
+// Withdraw the name the last announcement carried (RFC 6762 §10.1), after a rename.
+static void send_mdns_goodbye() {
+  int n = lm_mdns_goodbye_reply(g_offer_ip, tx_ip_slot() + kUdpPayloadOff, kTxIpCap - kUdpPayloadOff);
+  if (n > 0) {
+    send_udp_slot(kMdnsGroup, 5353, 5353, n, 255, kMdnsMac);
+    Serial.printf("[mdns] renamed: goodbye for the old name (%d B), re-announcing\n", n);
+  }
+}
 
 // Announce every record on the group (RFC 6762 §8.3); caller gates on no live wss.
 static void send_mdns_announce() {
@@ -1726,7 +1744,13 @@ struct Session {
   // windows, so a single inbound frame never exceeds ~4KB + protobuf overhead — 6KB is ample.
   // Kept small on purpose: on the C6 all internal SRAM is DMA-capable, and oversized BSS here
   // starves the WiFi driver's DMA RX-buffer allocation (esp_wifi_init fails, beacons=0).
+#if defined(LM_NS_BIG_WINDOWS)
+  // A P4's front end (big TCP windows): several pipelined OTA chunks (4 KB each + overhead)
+  // can land in one pump; a frame is still at most a TLS record (6 KB).
+  uint8_t ws_rx[14336];
+#else
   uint8_t ws_rx[6144];
+#endif
   size_t ws_rxlen = 0;
 };
 Session g_sess[kSessions];
@@ -1770,10 +1794,20 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len) {
   if (s->bio_tx++ < 24) Serial.printf("  bio_send len=%u took=%u\n", (unsigned)len, (unsigned)acc);
   return (int)acc;
 }
+// Reads of a record header's size are all-or-nothing (tls_bio_rx.h): the ESP-IDF dynamic
+// buffer port keeps a partly read header in a stack local and loses it, so a header split
+// across two reads (in-order data stalled mid-header on a lossy link) corrupted the stream.
+static uint32_t g_bio_hdr_hold = 0;  // reads held back that way (the [net] line's hdr_hold)
 static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
   Session *s = static_cast<Session *>(ctx);
   ns_tcp_select((uint32_t)sess_index(s));
-  uint32_t n = ns_tcp_recv(buf, (uint32_t)len);
+  const uint32_t avail = ns_tcp_rx_avail();
+  const size_t take = tls_bio_rx_take(len, avail);
+  if (take == 0) {
+    if (avail > 0) g_bio_hdr_hold++;  // a partial record header waits for its tail
+    return MBEDTLS_ERR_SSL_WANT_READ;
+  }
+  uint32_t n = ns_tcp_recv(buf, (uint32_t)take);
   if (n == 0) return MBEDTLS_ERR_SSL_WANT_READ;
   if (s->bio_rx++ < 24) Serial.printf("  bio_recv want=%u got=%u\n", (unsigned)len, n);
   return (int)n;
@@ -2237,15 +2271,26 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
                                   : -2;
     }
   }
+  // The gateway's own work (a share's or cue's staging and blob hash, every target's session
+  // seal) runs below render like the rest of the mesh's (PR-40): at loopTask's priority, which
+  // is render's on a settled link (#371), a few ms of it round-robined with a frame and made it
+  // late (mesh_effect deck_b, #867: one 21 ms frame as the gateway sent the crossfade's op).
+  // No deadline: the app's mesh_send waits on its reply, not on a handshake timer. A mesh_send's
+  // inner (-3) is dispatched by the caller after this returns, at loopTask's own priority.
+  lm_mesh::BelowRender below;
   return ns_mesh_app(g_mesh, conn, in, (uint32_t)len, esp_timer_get_time(), out, (uint32_t)cap, inner, inner_len);
 }
 extern "C" void lm_mesh_app_done(uint32_t status) {
-  if (g_mesh) ns_mesh_gw_local_done(g_mesh, status);
+  if (!g_mesh) return;
+  lm_mesh::BelowRender below;  // completes the op: pushes its result to the members (seals)
+  ns_mesh_gw_local_done(g_mesh, status);
 }
 // The app's set_time_base on `conn` was handled (desk #79: only the gateway's session starts
 // a show epoch).
 extern "C" void lm_mesh_note_time_base(uint32_t conn) {
-  if (g_mesh) ns_mesh_app_time_base(g_mesh, conn);
+  if (!g_mesh) return;
+  lm_mesh::BelowRender below;  // may originate a show epoch (a signed mesh send)
+  ns_mesh_app_time_base(g_mesh, conn);
 }
 // The app connections now (main.cpp, every loop pass): one that went away or was replaced
 // ends whatever gateway session it held.
@@ -2285,7 +2330,7 @@ static uint32_t g_loop_gap_max_us = 0;
 static uint32_t g_loop_last_us = 0;
 
 int netstack_net_stats(char *buf, size_t cap) {
-  uint32_t r[2] = {0, 0}, t[7] = {0, 0, 0, 0, 0, 0, 0};
+  uint32_t r[2] = {0, 0}, t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   ns_mac_rx_stats(r);
   ns_tcp_stats(t);
   uint32_t gap = g_loop_gap_max_us;
@@ -2297,15 +2342,15 @@ int netstack_net_stats(char *buf, size_t cap) {
   uint32_t side[2] = {0, 0};
   const uint32_t shed = ns_mac_rx_shed_count(side);
   return snprintf(buf, cap,
-                  "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u ring_hwm=%u ring_full=%u "
-                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u",
+                  "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u csum=%u ring_hwm=%u ring_full=%u "
+                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
-                  (unsigned)t[5], (unsigned)t[6], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
+                  (unsigned)t[5], (unsigned)t[6], (unsigned)t[7], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
                   (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max,
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
                   (unsigned)(g_rc.prob(g_rc.last_best()) / 100), (unsigned)shed, (unsigned)side[0], (unsigned)side[1], (unsigned)hk[0], (unsigned)hk[1],
-                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4]);
+                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold);
 }
 
 // Bring up the heapless WiFi transport. Call from the app's setup() AFTER the shared player
@@ -2408,6 +2453,9 @@ static void radio_bringup(bool at_boot) {
   esp_wifi_set_storage(WIFI_STORAGE_RAM);
   esp_wifi_set_mode(WIFI_MODE_STA);
   esp_err_t serr = esp_wifi_start();
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  cw::g_mac_ok = true;
+#endif
   Serial.printf("[netstack] esp_wifi_init(min-bufs)=%d start=%d free=%u dma=%u\n", (int)werr,
                 (int)serr, (unsigned)esp_get_free_heap_size(),
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
@@ -3434,7 +3482,11 @@ void netstack_loop() {
         // that M2 — the wrong-password watch (psk_reject.h) may abandon this session
         // (re-drive auth now rather than sit out the AP's M1 retries) or report it.
         if (code == 1 && rl > 0 && (kinfo & 0x0100) == 0 && (kinfo & 0x0080) != 0) {
-          lm_join::PskRejectWatch::Action pa = g_psk_watch.on_m1_answered((uint32_t)millis());
+          // EAPOL-Key body: 802.1X header(4) + descriptor type(1) + key info(2) + key length(2),
+          // then the 8-byte big-endian Key Replay Counter (dedups MAC-level M1 duplicates).
+          uint64_t replay = 0;
+          for (int k = 9; k < 17 && k < elen; k++) replay = (replay << 8) | e[k];
+          lm_join::PskRejectWatch::Action pa = g_psk_watch.on_m1_answered((uint32_t)millis(), replay);
           if (pa != lm_join::PskRejectWatch::Action::kNone) {
             psk_reject_act(pa);
             st = AUTH;
@@ -4137,10 +4189,22 @@ void netstack_loop() {
         mdns_ms = 0;
       }
     }
+    // A rename: goodbye for the old name, then the burst again under the new one (RFC
+    // 6762 §8.4). Group-addressed, so it waits for idle (and no group-TX quiet window)
+    // like the rest; meanwhile a query is answered (unicast, during a wss) with the new
+    // name already.
+    bool renamed = false;
+    if (g_mdns_rename_pending && st == DONE && g_leased && idle && !group_tx_quiet()) {
+      g_mdns_rename_pending = false;
+      renamed = true;
+      mdns_sent = 0;
+      mdns_ms = 0;
+    }
     if (st == DONE && g_leased && idle && !group_tx_quiet() &&
-        millis() - mdns_ms > (mdns_sent < 3 ? 1000u : 60000u)) {
+        (renamed || millis() - mdns_ms > (mdns_sent < 3 ? 1000u : 60000u))) {
       mdns_ms = millis();
       send_igmp_mdns_report();
+      if (renamed) send_mdns_goodbye();
       send_mdns_announce();
       if (mdns_sent++ == 0)
         Serial.printf("[mdns] announcing _splanc._tcp on %u.%u.%u.%u\n", g_offer_ip[0],

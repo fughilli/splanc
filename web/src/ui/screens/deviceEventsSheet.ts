@@ -1,0 +1,334 @@
+/**
+ * A lamp's events (owner request on #801), opened from the device's card: what
+ * happened to it, newest first — today its restarts with the reason, when, how
+ * long it had run and the firmware — kept on this phone (store/deviceEvents.ts).
+ *
+ * Anything abnormal (a crash, a hang the watchdog caught, a power dip) has a
+ * Report button: its own sheet, with every part of the report switchable, a
+ * preview of exactly what is sent, and consent before it goes through the same
+ * relay intake as the AI reports (feedback/deviceReport.ts).
+ */
+
+import { DEVICE_SECTIONS, sectionSummary, type FeedbackDevice, type FeedbackReport } from "../../feedback/agentTrace";
+import { buildAppDeviceReport, sendOrQueue } from "../../feedback/appFeedback";
+import { feedbackFile } from "../../feedback/feedbackClient";
+import { eventSummary, type DeviceSectionId } from "../../feedback/deviceReport";
+import { agoLabel, resetCause } from "../../net/lastReset";
+import type { LedMapperClient } from "../../net/client";
+import { deviceEvents, isAbnormal, type DeviceEvent } from "../../store/deviceEvents";
+import { Button, Sheet, Switch, toast } from "../kit";
+import { installAgentFeedbackStyles } from "./agentFeedbackSheet";
+
+const STYLE_ID = "device-events-styles";
+
+function installStyles(): void {
+  installAgentFeedbackStyles();
+  if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
+  const s = document.createElement("style");
+  s.id = STYLE_ID;
+  s.textContent = `
+.dev-events { display: flex; flex-direction: column; gap: var(--sp-3); padding-bottom: var(--sp-4); }
+.dev-events-empty { color: var(--text-dim); margin: 0; line-height: 1.5; }
+.dev-event { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3);
+  border: 1px solid var(--border); border-radius: var(--r-card); background: var(--surface); }
+.dev-event-head { display: flex; align-items: flex-start; gap: var(--sp-2); }
+.dev-event-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; background: var(--text-dim); }
+.dev-event--abnormal .dev-event-dot { background: var(--warn); }
+.dev-event-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dev-event-title { font-weight: 600; }
+.dev-event-meta { color: var(--text-dim); font-size: var(--f-caption); line-height: 1.4; }
+.dev-event-actions { display: flex; justify-content: flex-end; }
+.dev-report-event { padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-card);
+  background: var(--surface-2); display: flex; flex-direction: column; gap: 2px; }
+`;
+  document.head.appendChild(s);
+}
+
+function when(ms: number): string {
+  try {
+    return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
+/** The sheet's line under each section (the AI sheet's wording, for a lamp). */
+export function deviceSectionSummary(r: FeedbackReport, id: DeviceSectionId): string {
+  const d = r.sections.device?.[0] as (FeedbackDevice & { connected?: boolean }) | undefined;
+  if (id === "device" && d) {
+    const fw = d.firmware ? `firmware ${d.firmware}` : "firmware unknown";
+    return d.connected === false ? `${fw} (connect the lamp to add its board)` : `${d.board ?? "board unknown"}, ${fw}`;
+  }
+  if (id === "heap" && r.sections.heap && r.sections.heap["available"] === false) {
+    return "not available (connect the lamp, with its performance monitor on)";
+  }
+  return sectionSummary(r, id);
+}
+
+/** Short title of an event in the list. */
+export function eventTitle(e: DeviceEvent): string {
+  switch (e.kind) {
+    case "restart":
+      return {
+        crash: "Crashed and restarted",
+        watchdog: "Stopped responding and restarted",
+        brownout: "Power dipped and it restarted",
+        power_on: "Powered on",
+        software: "Restarted (update or settings)",
+        external: "Reset (button or USB)",
+        deep_sleep: "Woke from sleep",
+        unknown: "Restarted",
+      }[e.reason];
+  }
+}
+
+/** The event's detail line: when, why, how long the boot before ran, firmware. */
+export function eventMeta(e: DeviceEvent, nowMs: number): string {
+  const parts = [`${when(e.at)} (${agoLabel(Math.max(0, (nowMs - e.at) / 1000))} ago)`];
+  if (e.kind === "restart") {
+    if (e.reason !== "unknown") parts.push(`Because ${resetCause(e.reason)}`);
+    if (e.ranForS !== undefined) parts.push(`Then ran ${agoLabel(e.ranForS)}`);
+  }
+  if (e.firmware?.version) parts.push(`Firmware ${e.firmware.version}${e.firmware.build ? ` (${e.firmware.build.slice(0, 7)})` : ""}`);
+  return parts.join(" · ");
+}
+
+export interface EventsSheetDeps {
+  /** The connected lamp when it is this device (memory, board, build), else null. */
+  client: () => LedMapperClient | null;
+  now?: () => number;
+}
+
+/** Open the Events sheet of device `deviceId` (`name` for the title). */
+export function openDeviceEventsSheet(deviceId: string, name: string, deps: EventsSheetDeps): void {
+  installStyles();
+  const now = deps.now ?? Date.now;
+  let unsub: (() => void) | null = null;
+  const sheet = Sheet(`Events: ${name}`, { onClose: () => unsub?.() });
+  const root = document.createElement("div");
+  root.className = "dev-events";
+  sheet.body.appendChild(root);
+
+  const render = async (): Promise<void> => {
+    const list = await deviceEvents.list(deviceId);
+    root.replaceChildren();
+    if (list.length === 0) {
+      const p = document.createElement("p");
+      p.className = "dev-events-empty";
+      p.textContent =
+        "Nothing yet. Restarts show up here, with the reason the lamp gives, each time this phone connects to it " +
+        "(lamps on older firmware don't report them).";
+      root.append(p);
+      return;
+    }
+    for (const e of list) root.append(eventRow(e));
+  };
+
+  const eventRow = (e: DeviceEvent): HTMLElement => {
+    const row = document.createElement("div");
+    row.className = "dev-event";
+    row.dataset["kind"] = e.kind;
+    const bad = isAbnormal(e);
+    if (bad) row.classList.add("dev-event--abnormal");
+    const head = document.createElement("div");
+    head.className = "dev-event-head";
+    const dot = document.createElement("span");
+    dot.className = "dev-event-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const text = document.createElement("div");
+    text.className = "dev-event-text";
+    const title = document.createElement("span");
+    title.className = "dev-event-title";
+    title.textContent = eventTitle(e);
+    const meta = document.createElement("span");
+    meta.className = "dev-event-meta";
+    meta.textContent = eventMeta(e, now());
+    text.append(title, meta);
+    head.append(dot, text);
+    row.append(head);
+    if (bad) {
+      const actions = document.createElement("div");
+      actions.className = "dev-event-actions";
+      actions.append(
+        Button({ label: "Report", icon: "alert", variant: "quiet", onClick: () => openDeviceReportSheet(e, deps) }),
+      );
+      row.append(actions);
+    }
+    return row;
+  };
+
+  unsub = deviceEvents.subscribe((id) => {
+    if (id === deviceId) void render();
+  });
+  void render();
+}
+
+/** "Report" on an abnormal event: switchable sections, an exact preview, consent, send. */
+export function openDeviceReportSheet(e: DeviceEvent, deps: EventsSheetDeps): Promise<"sent" | "queued" | null> {
+  installStyles();
+  return new Promise((resolve) => {
+    let outcome: "sent" | "queued" | null = null;
+    const sheet = Sheet("Report this to Splanc", { onClose: () => resolve(outcome) });
+    const root = document.createElement("div");
+    root.className = "afb";
+    sheet.body.appendChild(root);
+    const omit = new Set<DeviceSectionId>();
+    let report: FeedbackReport | null = null;
+    let building = 0;
+
+    const evBox = document.createElement("div");
+    evBox.className = "dev-report-event";
+    const evTitle = document.createElement("span");
+    evTitle.className = "dev-event-title";
+    evTitle.textContent = eventTitle(e);
+    const evMeta = document.createElement("span");
+    evMeta.className = "dev-event-meta";
+    evMeta.textContent = eventMeta(e, (deps.now ?? Date.now)());
+    evBox.append(evTitle, evMeta);
+
+    const note = document.createElement("textarea");
+    note.className = "afb-note";
+    note.placeholder = "What was the lamp doing? (optional)";
+    note.maxLength = 2000;
+    let noteTimer: ReturnType<typeof setTimeout> | null = null;
+    note.addEventListener("input", () => {
+      if (noteTimer) clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => void rebuild(), 400);
+    });
+
+    const h2 = document.createElement("h3");
+    h2.textContent = "What will be sent";
+    const always = document.createElement("p");
+    always.className = "afb-fine";
+    always.textContent =
+      "Always: the app version and your browser (no phone model). Never: Wi-Fi names or passwords, API keys, " +
+      "tokens, or the lamp's name or address.";
+    const secWrap = document.createElement("div");
+    secWrap.className = "afb-sections";
+    const sums = new Map<DeviceSectionId, HTMLElement>();
+    const pres = new Map<DeviceSectionId, HTMLElement>();
+    for (const s of DEVICE_SECTIONS) {
+      const row = document.createElement("div");
+      row.className = "afb-sec";
+      row.dataset["section"] = s.id;
+      const head = document.createElement("div");
+      head.className = "afb-sec-head";
+      const text = document.createElement("div");
+      text.className = "afb-sec-text";
+      const label = document.createElement("span");
+      label.className = "afb-sec-label";
+      label.textContent = s.label;
+      const sum = document.createElement("span");
+      sum.className = "afb-sec-sum";
+      text.append(label, sum);
+      const sw = Switch({
+        on: true,
+        label: `Include: ${s.label}`,
+        onChange: (on) => {
+          if (on) omit.delete(s.id);
+          else omit.add(s.id);
+          void rebuild();
+        },
+      });
+      head.append(text, sw.el);
+      const det = document.createElement("details");
+      const ds = document.createElement("summary");
+      ds.textContent = "Show exactly what's sent";
+      const pre = document.createElement("pre");
+      pre.className = "afb-pre";
+      det.append(ds, pre);
+      row.append(head, det);
+      secWrap.appendChild(row);
+      sums.set(s.id, sum);
+      pres.set(s.id, pre);
+    }
+    const whole = document.createElement("details");
+    const ws = document.createElement("summary");
+    ws.className = "afb-fine";
+    ws.textContent = "Show the whole report";
+    const wholePre = document.createElement("pre");
+    wholePre.className = "afb-pre";
+    whole.append(ws, wholePre);
+    const sizeLine = document.createElement("p");
+    sizeLine.className = "afb-fine";
+
+    const consent = document.createElement("label");
+    consent.className = "afb-consent";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    const ctext = document.createElement("span");
+    ctext.textContent =
+      "Send this to the Splanc team to help find what went wrong. It's stored privately (never posted publicly), " +
+      "kept for 90 days, and you can ask for it to be deleted.";
+    consent.append(box, ctext);
+    const exportBtn = Button({ label: "Export instead", variant: "quiet", icon: "download", onClick: () => doExport() });
+    const sendBtn = Button({ label: "Send report", onClick: () => void doSend() });
+    const actions = document.createElement("div");
+    actions.className = "afb-actions";
+    actions.append(exportBtn, sendBtn);
+    box.addEventListener("change", syncButtons);
+
+    root.append(evBox, note, h2, always, secWrap, whole, sizeLine, consent, actions);
+
+    function syncButtons(): void {
+      sendBtn.disabled = !(report && box.checked);
+      exportBtn.disabled = !report;
+    }
+
+    async function rebuild(): Promise<void> {
+      const mine = ++building;
+      const r = await buildAppDeviceReport(e, deps.client(), {
+        note: note.value,
+        omit: [...omit],
+        ...(report ? { id: report.id } : {}),
+      });
+      if (mine !== building) return;
+      report = r;
+      for (const s of DEVICE_SECTIONS) {
+        sums.get(s.id)!.textContent = deviceSectionSummary(r, s.id);
+        const v = r.sections[s.id];
+        pres.get(s.id)!.textContent = v === undefined ? "(left out)" : JSON.stringify(v, null, 2);
+      }
+      wholePre.textContent = JSON.stringify(r, null, 2);
+      const kb = Math.ceil(JSON.stringify(r).length / 1024);
+      sizeLine.textContent =
+        `About ${kb} KB. ${r.redactions} private detail${r.redactions === 1 ? "" : "s"} masked.` +
+        (r.truncated.length ? ` Shortened to fit: ${r.truncated.join("; ")}.` : "");
+      syncButtons();
+    }
+
+    async function doSend(): Promise<void> {
+      if (!report || !box.checked) return;
+      sendBtn.disabled = true;
+      const r = await sendOrQueue(report);
+      if (r.state === "sent") {
+        outcome = "sent";
+        toast("Thanks: report sent.");
+        sheet.close();
+      } else if (r.state === "queued") {
+        outcome = "queued";
+        toast(r.message);
+        sheet.close();
+      } else {
+        toast(r.message, { error: true });
+        syncButtons();
+      }
+    }
+
+    function doExport(): void {
+      if (!report) return;
+      const f = feedbackFile(report);
+      const url = URL.createObjectURL(new Blob([f.text], { type: f.mime }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = f.name.replace("agent-feedback", "device-report");
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }
+
+    syncButtons();
+    void rebuild();
+  });
+}
+
+export { eventSummary };

@@ -41,6 +41,9 @@ void lm_player_set_identity(const uint8_t *mac, size_t mac_len,
 // LM_GIT_DIRTY / LM_VERSION).
 void lm_player_set_build_info(const uint8_t *commit, size_t commit_len, bool dirty,
                               const uint8_t *version, size_t version_len);
+// Why the device last restarted (proto LastReset: 1 power-on, 2 software, 3 crash,
+// 4 watchdog, 5 brownout, 6 external, 7 deep sleep), echoed in welcome.last_reset.
+void lm_player_set_last_reset(uint32_t reason);
 // A run-time feature appended to welcome.features and the agent manifest (the flash:
 // "flash_<jedec>_suspend_on|off").
 void lm_player_set_extra_feature(const uint8_t *f, size_t len);
@@ -66,6 +69,9 @@ int32_t lm_mdns_respond(const uint8_t *query, size_t qlen, uint16_t src_port,
 // An unsolicited mDNS announcement of every record (send to 224.0.0.251:5353);
 // returns its length or <0.
 int32_t lm_mdns_announce(const uint8_t *ip, uint8_t *out, size_t cap);
+// After a rename: a goodbye (TTL 0) for the name the last announcement carried (send to
+// 224.0.0.251:5353, then announce); 0 when there is nothing to withdraw, <0 on error.
+int32_t lm_mdns_goodbye(const uint8_t *ip, uint8_t *out, size_t cap);
 // Room pose (set_fixture_pose): change generation (poll after each message) and
 // whether the last change asked to be persisted (commit, unset = true).
 uint32_t lm_fixture_pose_gen(void);
@@ -107,6 +113,9 @@ const uint8_t *lm_fx_stage_cancel(void);
 // lm_sched_apply bit 8: the staged frame is due; load it with lm_fx_staged_apply (bits back)
 // on a deep stack (mesh_glue's tick stack: a load does not fit the render task's).
 uint32_t lm_fx_staged_apply(void);
+// The last start-values outcome (set_uniforms{effect_id}) as one "[fx] start values ..." line
+// (NUL-terminated) into out, once; 0 when none. Loop task, under the player mutex.
+size_t lm_fx_values_line(uint8_t *out, size_t cap);
 // A direct upload held for its start ("fx_hold", D-680): submit_effect{hold} is copied by
 // the transport (lm_fx_is_hold) and held (lm_fx_hold: reply into out; *kept = 1 keep the
 // copy, *replaced = an earlier held copy to free); a set_effect naming it makes it due and
@@ -172,6 +181,32 @@ typedef int32_t (*lm_fxs_write_fn)(const uint8_t *name, size_t name_len, const u
 void lm_fxs_set_store(lm_kp_read_fn read, lm_fxs_write_fn write, lm_kp_remove_fn remove);
 // Whether the submit_effect just handled went to the store (not persisted as deck A's).
 bool lm_fxs_last_was_store(void);
+// -- LED groups (docs/design/led-groups.md) ------------------------------------
+// After a submit_groups that answered result_ready: whether groups are stored (false:
+// it was a clear). lm_groups_forget: the frame could not be persisted, so drop them.
+bool lm_groups_stored(void);
+void lm_groups_forget(void);
+uint32_t lm_groups_hash(void);
+// Implemented by the app (main.cpp): `cap` bytes from byte `file_off` of the stored
+// submit_groups frame into `out`; the bytes read, < 0 on an error.
+int32_t lm_groups_read(uint32_t file_off, uint8_t *out, size_t cap);
+// Group modules (feature "fx_link", ffi.rs gm.rs). After a submit_module that answered
+// result_ready: write req[*off .. *off + *len] as /lfs/gm/<*hash>.fxm and delete the module
+// *evict (0 = none); false when there is nothing to write.
+bool lm_gm_persist(uint32_t *hash, uint32_t *off, uint32_t *len, uint32_t *evict);
+// Boot: a module found in /lfs/gm; returns one to delete (over the 12 kept), or 0.
+uint32_t lm_gm_seed(uint32_t hash);
+// The mesh code of the last submit_module (0 ok, 0xb020 stale, 0xb021 bad, 0xb022 too large).
+uint32_t lm_gm_last_code(void);
+// A submit_module frame checked alone (0, or the code it would be refused with).
+uint32_t lm_gm_check(const uint8_t *frame, size_t len);
+// The import hash of a submit_effect frame's effect (0 = none): read its module ahead.
+uint32_t lm_gm_effect_import_hash(const uint8_t *frame, size_t len);
+// The last link bake: us, max us, LEDs, lanes, live slots, region bytes, bake count.
+void lm_gm_bake_stats(uint32_t out[7]);
+// Implemented by the app (main.cpp): the stored module for `import_hash` into `out`; its
+// length, 0 when none, < 0 on an error or when it does not fit `cap`. Under the player mutex.
+int32_t lm_gm_fetch(uint32_t import_hash, uint8_t *out, size_t cap);
 // load_stored_effect: the record ("fxs.<n>") the frame names, or -1. Then, under the
 // player mutex, load the staged record `rec`; the reply goes to out (its length is
 // returned). *persist_len > 0: rec[*persist_off ..] is the submit_effect frame to

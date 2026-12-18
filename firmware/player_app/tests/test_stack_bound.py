@@ -24,9 +24,16 @@ class StackBoundTest(unittest.TestCase):
         with open(runfile("_main/firmware/player_app/stack_bound.json")) as f:
             cls.manifest = json.load(f)
         # Another image's roots (ROOTS, e.g. the front end's) over the same edges and allowances.
+        # Its file may also REPLACE rom_frames (another chip's mask ROM: the P4's) and ADD
+        # accepted_cycles / dynamic_allocations (code only that image links).
         if os.environ.get("ROOTS"):
             with open(runfile(os.environ["ROOTS"])) as f:
-                cls.manifest["roots"] = json.load(f)["roots"]
+                over = json.load(f)
+            cls.manifest["roots"] = over["roots"]
+            if "rom_frames" in over:
+                cls.manifest["rom_frames"] = over["rom_frames"]
+            cls.manifest["accepted_cycles"] += over.get("accepted_cycles", [])
+            cls.manifest["dynamic_allocations"].update(over.get("dynamic_allocations", {}))
         dis = stack_bound.objdump(runfile(os.environ["OBJDUMP"]), runfile(os.environ["ELF"]))
         cls.b = stack_bound.Bound(stack_bound.parse(dis), cls.manifest)
         cls.results = {r["name"]: (r, cls.b.depth(r["symbol"])) for r in cls.manifest["roots"]}

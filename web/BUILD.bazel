@@ -87,6 +87,8 @@ write_source_files(
 
 SRCS = glob(["src/**/*.ts"])
 
+SPLASH_FRAMES = "//shared/brand/splash:app_frames"
+
 # The protocol client + effects-preview modules the MCP bridge (//agent) bundles
 # by relative import, so it speaks /ws through the same code as the app rather
 # than a copy. Keep this the closure of what agent/src imports from web/src.
@@ -121,6 +123,13 @@ copy_to_bin(
         "src/effects/editor/lang-table.gen.ts",
         "src/effects/editor/lang-types.ts",
         "src/fx/fxDebug.ts",  # the FX debugger (pause/step/snapshot/replay/compare)
+        # LED groups (docs/design/led-groups.md): the link planner the bridge deploys with,
+        # the group model, the suggestion heuristics and the outline (get/set/suggest_groups).
+        "src/fx/groupLink.ts",
+        "src/geom/groupSuggest.ts",
+        "src/geom/groupTree.ts",
+        "src/geom/ledGroups.ts",
+        "src/net/ledGroupsWire.ts",
         "src/fx/preview.ts",
         "src/fx/wasmLoad.ts",  # preview.ts's retrying wasm loader
         "src/gen/ledmapper_pb.ts",
@@ -161,6 +170,7 @@ copy_to_bin(
         "src/topology/extract.ts",
         "src/topology/relax.ts",
         "src/ui/mapview.ts",
+        "src/ui/screens/groupSelectModel.ts",  # mapview's lasso / box / tap picking
         "tsconfig.json",  # rolldown resolves these modules' tsconfig in the bin tree
     ],
 )
@@ -214,7 +224,10 @@ ts_project(
     no_emit = True,
     resolve_json_module = True,
     tsconfig = ":tsconfig",
-    deps = TYPE_DEPS + [":node_modules/vite"],
+    deps = TYPE_DEPS + [
+        SPLASH_FRAMES,
+        ":node_modules/vite",
+    ],
 )
 
 # Unit-test build: src + tests compiled to CommonJS that Node runs directly
@@ -285,6 +298,18 @@ ts_project(
 # Source files a test reads as text (not compiled into dist-test): the
 # display-scaling suite scans the shell stylesheet and the video-texture panel's
 # inline CSS for fixed px font sizes (PR-1).
+_LEDGROUPS_CASES = [
+    "radiolarian",
+    "overlap",
+    "implicit_parents",
+    "empty_group",
+    "missing_path",
+    "single_led",
+    "fragmented_2048",
+    "deep4",
+    "invalid",
+]
+
 _TEST_SOURCE_DATA = {
     "tests/displayScaling.test.ts": [
         "src/effects/editor/videoTexture.ts",
@@ -305,13 +330,31 @@ _TEST_SOURCE_DATA = {
     "tests/rollingStride.test.ts": [
         ":kernel_golden_stride_rolling",
     ],
+    # The canonical splash motion and the logo the startup splash plays (both hash-pinned).
+    "tests/splashMotion.test.ts": [
+        SPLASH_FRAMES,
+        "public/icons/splanc.svg",
+    ],
     # The canonical TTP223 touch driver touchDriverSource() must reproduce.
     "tests/touchDriver.test.ts": [":drivers_ttp223_touch"],
     # Real diffused-rope frames + exact LED centres (tests/tools/build_diffuse_dataset.py).
     "tests/diffuseRope.test.ts": glob(["tests/testdata/diffuse_rope/**"]),
     # The same frames as a brightness x exposure grid for the diffuse servo's closed loop.
     "tests/diffuseServo.test.ts": glob(["tests/testdata/diffuse_rope/**"]),
+    # The shared LED-groups conformance cases (docs/design/led-groups.md §10.1).
+    "tests/ledGroups.test.ts": [":ledgroups_" + c for c in _LEDGROUPS_CASES],
 }
+
+# The LED-groups conformance cases, copied in like the kernel goldens below:
+# tests/ledGroups.test.ts reads them from ledgroups_cases/.
+[
+    copy_file(
+        name = "ledgroups_" + c,
+        src = "//shared/testdata/ledgroups:{}.json".format(c),
+        out = "ledgroups_cases/{}.json".format(c),
+    )
+    for c in _LEDGROUPS_CASES
+]
 
 # The kernel's staggered-pilot goldens, copied into this package (a js_test's
 # data must live in the bin tree of its own package): tests/staggerCode.test.ts
@@ -510,6 +553,7 @@ genrule(
 vite_bin.vite(
     name = "dist",
     srcs = SRCS + CSS + glob(["public/**"]) + [
+        SPLASH_FRAMES,
         "effects.html",
         "index.html",
         "scene.html",
@@ -641,7 +685,9 @@ js_run_devserver(
     args = ["dev"],
     chdir = package_name(),
     data = SRCS + CSS + [
+        SPLASH_FRAMES,
         "index.html",
+        "public/icons/splanc.svg",
         "wall.html",
         "effects.html",
         "scene.html",

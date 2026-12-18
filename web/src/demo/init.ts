@@ -17,6 +17,8 @@
  *   devmap-none / devmap-saved / devmap-unsaved — `device`, plus a stored map
  *                on it (none; one this phone already has; one it doesn't) and a
  *                running IMU, for the Maps tab's "On <device>" card.
+ *   noimu      — (with `devmap-*`) the same firmware (it still advertises
+ *                imu_extrinsic) on a fixture with no IMU fitted: no Calibrate IMU.
  *   imu        — (with `device`) the connected controller has a running motion
  *                sensor, no saved capture settings, and answers the capture
  *                requests, so `#/capture?calibrate=__demo__` (the first library
@@ -55,6 +57,11 @@
  *                sends to the unreachable ones fail (demo/bridgeLiveDemo.ts).
  *   nousb      — no Web Serial / WebUSB (an iPhone-like browser), so "Flash a
  *                new device" shows the plug-into-a-laptop pictogram.
+ *   groups     — the "Resting Deer" sample gets nested LED groups and opens on its
+ *                Groups panel (#/map/<id>/groups; demo/groupsDemo.ts).
+ *   groups-device — `groups` (with `device`): the controller stores LED groups and
+ *                holds this map with different ones (the "Device has different
+ *                groups" banner).
  *   play / play-revert / play-nomap / play-off — Halloween play mode: a
  *                connected "SpookySplanc1" in kiosk mode (countdown 1:42) with a
  *                stored map; `play-revert` fires an idle revert after 5 s;
@@ -92,6 +99,10 @@ export function initDemoMode(scenarios: Set<string>): void {
     }
   }
   if (devmap) setupDeviceMap(devmap);
+  if (scenarios.has("noimu") && appState.client) {
+    const c = appState.client as unknown as Record<string, unknown>;
+    c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
+  }
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();
   if (scenarios.has("effect")) setupEffectEditor();
@@ -103,6 +114,10 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("nousb")) setupNoUsb();
   if (scenarios.has("newfixture")) setupNewFixture();
   if (scenarios.has("bridgelive")) setupBridgeLiveDemo();
+  if (scenarios.has("groups") || scenarios.has("groups-device")) {
+    const withDevice = scenarios.has("groups-device");
+    void import("./groupsDemo").then((m) => m.setupGroupsDemo(withDevice));
+  }
   const bridge = [...scenarios].find((s) => s.startsWith("bridge-"));
   if (bridge) setupBridgeSetupDemo(bridge.slice("bridge-".length));
   const play = [...scenarios].find((s) => s === "play" || s.startsWith("play-"));

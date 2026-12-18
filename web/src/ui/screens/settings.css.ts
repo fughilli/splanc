@@ -201,6 +201,8 @@ const CSS = `
   left: 0;
   right: 0;
   bottom: 0;
+  max-height: 100%;
+  overflow-y: auto;
   flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-4);
@@ -212,6 +214,9 @@ const CSS = `
 }
 .dbgconn-drawer.open {
   display: flex;
+}
+.qrscan[data-ime-owner] .dbgconn-drawer {
+  padding-bottom: var(--sp-4);
 }
 .dbgconn-input {
   width: 100%;

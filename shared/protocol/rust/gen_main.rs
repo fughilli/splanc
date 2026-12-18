@@ -80,6 +80,24 @@ fn main() -> std::io::Result<()> {
         Config::new().max_bytes(if firmware { 1 } else { 512 }),
     );
 
+    // LED groups (docs/design/led-groups.md). The firmware reads submit_groups and
+    // submit_module in place (the ffi hand-walks the frame: //firmware/store groups.rs)
+    // and streams MappingBundle.groups zero-copy out of flash (get_stored_map), so its
+    // profile drops / stubs them from the by-value envelopes. The host profile holds a
+    // real document: 128 groups (the v1 limit) of up to 64 range words each (tests
+    // with more fragmented groups encode by hand), and a module up to the C6's 4 KiB.
+    if firmware {
+        g.configure(".ledmapper.v1.SubmitGroups.groups", Config::new().skip(true));
+        g.configure(".ledmapper.v1.MappingBundle.groups", Config::new().skip(true));
+    } else {
+        g.configure(".ledmapper.v1.LedGroups.groups", Config::new().max_len(128));
+        g.configure(".ledmapper.v1.LedGroup.ranges", Config::new().max_len(64));
+    }
+    g.configure(
+        ".ledmapper.v1.SubmitModule.fxm",
+        Config::new().max_bytes(if firmware { 1 } else { 4096 }),
+    );
+
     // Batched telemetry (Pi-profile arms; players silently drop them).
     g.configure(
         ".ledmapper.v1.Detections.batch",
@@ -282,6 +300,46 @@ fn main() -> std::io::Result<()> {
             g.configure(field, Config::new().skip(true));
         } else {
             g.configure(field, Config::new().max_len(4));
+        }
+    }
+
+    // Loop mode (docs/design/loop-mode.md) and the kiosk guest pass (kiosk-mode.md): the
+    // firmware reads set_loop / set_kiosk_config IN PLACE (pbview) and writes loop_state /
+    // kiosk_status zero-copy (loop_ffi.rs, kiosk_ffi.rs), so its profile drops the loops,
+    // entries and id lists from the by-value envelopes; the host profile holds a whole loop
+    // (16 entries) and a full listing (4 loops).
+    g.configure(".ledmapper.v1.Loop.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.LoopSummary.name", Config::new().max_bytes(24));
+    g.configure(".ledmapper.v1.LoopEntry.keypoint", Config::new().max_bytes(32));
+    g.configure(".ledmapper.v1.KioskVisitorHello.pass", Config::new().max_bytes(16));
+    g.configure(".ledmapper.v1.SetKioskConfig.guest_pass", Config::new().max_bytes(16));
+    g.configure(".ledmapper.v1.KioskStatus.guest_pass", Config::new().max_bytes(16));
+    for (field, host_len) in [
+        (".ledmapper.v1.Loop.entries", 16),
+        (".ledmapper.v1.LoopEntry.uniforms", 6),
+        (".ledmapper.v1.LoopState.loops", 4),
+        (".ledmapper.v1.LoopState.missing", 8),
+        (".ledmapper.v1.KioskEffectSet.effect_ids", 8),
+    ] {
+        if firmware {
+            g.configure(field, Config::new().skip(true));
+        } else {
+            g.configure(field, Config::new().max_len(host_len));
+        }
+    }
+    if firmware {
+        // Never built by value on a player (loop_ffi.rs / kiosk_ffi.rs write them
+        // zero-copy): no generated encoder for them in the by-value ServerMessage.
+        g.configure(".ledmapper.v1.ServerMessage.loop_state", Config::new().skip(true));
+        g.configure(".ledmapper.v1.ServerMessage.kiosk_status", Config::new().skip(true));
+        for field in [
+            ".ledmapper.v1.SetLoop.loop",
+            ".ledmapper.v1.LoopState.loop",
+            ".ledmapper.v1.LoopNow.effect_id",
+            ".ledmapper.v1.KioskStatus.loop",
+            ".ledmapper.v1.SetKioskConfig.kiosk_effects",
+        ] {
+            g.configure(field, Config::new().skip(true));
         }
     }
 

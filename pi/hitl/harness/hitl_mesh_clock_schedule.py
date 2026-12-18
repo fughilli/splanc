@@ -313,17 +313,18 @@ def run(args: argparse.Namespace) -> int:
     duts: list[TimeDut] = []
     # D-648: a run that never reaches a verdict (setup, bench, driver) is a FAIL.
     verdict, why = "FAIL", ["no verdict"]
-    from hitl_client import Reservation, ReserveError
+    from hitl_client import ReserveError
+    from mesh_gang import acquire_gang
 
     try:
         with ExitStack() as stack:
             units = args.units or [None, None]
-            for i, unit in enumerate(units):
-                r = Reservation(server=args.server, owner=args.owner, device=unit, sku="esp32c6")
-                try:
-                    stack.enter_context(r)
-                except ReserveError as e:
-                    raise Skip(f"no second DUT: {e}") from e
+            # One rig's DUTs, all or none (mesh_gang: no split rigs, no deadlock in CI).
+            try:
+                gang = acquire_gang(stack, units, args.server, args.owner)
+            except ReserveError as e:
+                raise Skip(f"no DUT pair: {e}") from e
+            for i, r in enumerate(gang):
                 _log(f"reserved {r._unit} ({r.id})")
                 d = TimeDut(r, "ab"[i], args.out)
                 d.url = ""

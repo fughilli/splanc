@@ -1,0 +1,4 @@
+#!/bin/sh
+# CI-only nix-build shim (see tools/ci/nix_tmp_sweep.py): clears a stale
+# <out>.tmp left by a nix-build that Bazel killed, then execs the real nix-build.
+exec python3 "$(dirname "$0")/../nix_tmp_sweep.py" "$@"

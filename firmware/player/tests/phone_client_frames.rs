@@ -118,6 +118,9 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::ListStoredEffects(_)
         | CMsg::LoadStoredEffect(_)
         | CMsg::DeleteStoredEffect(_)
+        // LED groups: the player_app ffi (handle_submit_groups / submit_module).
+        | CMsg::SubmitGroups(_)
+        | CMsg::SubmitModule(_)
         | CMsg::MeshAdmin(_)
         | CMsg::SetFxState(_)
         | CMsg::SetPower(_)
@@ -129,6 +132,11 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::SetSchedule(_)
         | CMsg::DeleteSchedule(_)
         | CMsg::GetSchedule(_)
+        | CMsg::SetLoop(_)
+        | CMsg::DeleteLoop(_)
+        | CMsg::GetLoops(_)
+        | CMsg::LoopControl(_)
+        | CMsg::KioskVisitorHello(_)
         | CMsg::OtaBegin(_)
         | CMsg::OtaChunk(_)
         | CMsg::OtaFinish(_)
@@ -230,6 +238,8 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::ListStoredEffects(_) => "list_stored_effects",
         CMsg::LoadStoredEffect(_) => "load_stored_effect",
         CMsg::DeleteStoredEffect(_) => "delete_stored_effect",
+        CMsg::SubmitGroups(_) => "submit_groups",
+        CMsg::SubmitModule(_) => "submit_module",
         CMsg::MeshAdmin(_) => "mesh_admin",
         CMsg::SetFxState(_) => "set_fx_state",
         CMsg::SetPower(_) => "set_power",
@@ -241,6 +251,11 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::SetSchedule(_) => "set_schedule",
         CMsg::DeleteSchedule(_) => "delete_schedule",
         CMsg::GetSchedule(_) => "get_schedule",
+        CMsg::SetLoop(_) => "set_loop",
+        CMsg::DeleteLoop(_) => "delete_loop",
+        CMsg::GetLoops(_) => "get_loops",
+        CMsg::LoopControl(_) => "loop_control",
+        CMsg::KioskVisitorHello(_) => "kiosk_visitor_hello",
         CMsg::OtaBegin(_) => "ota_begin",
         CMsg::OtaChunk(_) => "ota_chunk",
         CMsg::OtaFinish(_) => "ota_finish",
