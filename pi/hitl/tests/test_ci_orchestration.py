@@ -169,10 +169,14 @@ def test_ci_reserves_with_a_priority_class_from_the_event():
     m = re.search(r"(?m)^\s*HITL_PRIORITY:\s*(.+?)\s*$", _text())
     assert m, "the HITL job sets no HITL_PRIORITY (rig queue scheduling class)"
     expr = m.group(1)
-    # merge_group runs and the post-merge push to main are merge-critical; the rest
-    # of CI is pr-ci. (dev is the default outside CI, never set here.)
+    # merge_group runs and the post-merge push to main are merge-critical; labelled PRs
+    # are pr-ci; the periodic workflow_dispatch runs are dev, the lowest class (D-787).
     assert "merge_group" in expr and "push" in expr and "'merge-queue'" in expr, expr
     assert "'pr-ci'" in expr, expr
+    assert (
+        "github.event_name == 'workflow_dispatch' && (github.event.inputs.priority || 'dev')"
+        in expr
+    ), expr
     assert "--test_env=HITL_PRIORITY" in _gating_command(), "HITL_PRIORITY not forwarded to tests"
     assert re.search(r"(?m)^\s*merge_group:\s*$", _text()), "no merge_group trigger"
 

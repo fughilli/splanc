@@ -83,6 +83,12 @@ on:
         description: 'Target a specific rig base URL (else pick a free one from HITL_SERVERS)'
         required: false
         default: ''
+      priority:
+        description: 'Rig queue class (dev = behind merge and PR runs; the periodic default)'
+        required: false
+        default: 'dev'
+        type: choice
+        options: [dev, pr-ci, merge-queue]
   # NOTE: the periodic "warm the perf-drift dashboards + catch between-merge flakes"
   # run is NO LONGER a GitHub `schedule:` cron — GitHub drops/heavily delays
   # scheduled runs on this repo (last seen 2.7-5.6h late, then skipped entirely). It
@@ -171,9 +177,14 @@ jobs:
       # Reservation scheduling class on the rigs (hitl-reserve priority classes;
       # reservations QUEUE and never preempt — a class only reorders the queue).
       # merge-critical = the merge queue's merge_group runs and the post-merge run on
-      # main; everything else CI (labelled PRs, the Mac's periodic dispatch) = pr-ci.
+      # main; labelled PRs = pr-ci. workflow_dispatch (the Mac's 6h periodic run) =
+      # dev, the lowest class (D-787): the periodic runs are repeat samples for
+      # flakiness and must never hold up merge or PR work. The daemon's dev aging
+      # (60 min) still guarantees them a turn, and the client's dev back-off (at most
+      # 30 min) keeps them from piling onto a CI burst; both fit in
+      # HITL_QUEUE_BUDGET_MIN. A manual dispatch can pick a class (input `priority`).
       # Humans/agents outside CI default to dev. Older rig daemons ignore it (FIFO).
-      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push') && 'merge-queue' || 'pr-ci' }}
+      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push') && 'merge-queue' || github.event_name == 'workflow_dispatch' && (github.event.inputs.priority || 'dev') || 'pr-ci' }}
       # Max time ONE test may HOLD a unit once active (the harness SIGTERMs itself and
       # releases). Replaces the old per-test 3600 s Bazel bound on the hold, now that
       # the Bazel timeout is raised to let tests wait in a progressing queue.
