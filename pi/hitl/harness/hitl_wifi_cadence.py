@@ -44,6 +44,7 @@ import uuid
 from urllib.parse import urlparse
 
 import wifi_cadence_core as core
+from phase_timer import phase
 
 PHASES = ("steady", "scan", "dhcp", "wrongpsk", "missing", "rejoin", "giveup")
 GATED = ("scan", "dhcp", "wrongpsk", "missing", "rejoin", "giveup")
@@ -205,7 +206,8 @@ def run(args) -> int:
                 continue
             with res.forward(urlparse(url).hostname, 443) as port:
                 asyncio.run(_load_effect(f"wss://localhost:{port}/ws", fxb, args.leds))
-            time.sleep(args.settle)
+            with phase(f"{name}/settle"):
+                time.sleep(args.settle)
             bogus = f"hitl-no-such-ap-{uuid.uuid4().hex[:6]}"
             lines = {
                 "steady": None,
@@ -228,7 +230,8 @@ def run(args) -> int:
             raw: dict = {}
             for ph in args.phases.split(","):
                 _log(f"[{name}/{ph}] {lines[ph] or '(no command)'} for {secs[ph]:g}s")
-                log, la = _phase(res, unit, secs[ph], lines[ph])
+                with phase(f"{name}/{ph}"):
+                    log, la = _phase(res, unit, secs[ph], lines[ph])
                 raw[ph] = (log, la)
                 with open(os.path.join(args.out, f"{name}_{ph}.log"), "w") as f:
                     f.write(log)
@@ -253,7 +256,8 @@ def run(args) -> int:
                 results[name][ph] = {"wire": w, "device": d}
                 _log(f"  {name}/{ph}: wire={json.dumps(w)} device={json.dumps(d)}")
         if args.policy:
-            policy_problems += _policy_round_trip(res, args.out)
+            with phase("policy"):
+                policy_problems += _policy_round_trip(res, args.out)
     finally:
         res.release()
 
