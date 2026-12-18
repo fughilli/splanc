@@ -1,0 +1,223 @@
+{
+  "comment": "MIRROR of the catalog deployed on hitl-rig-mac-2 (its host-local nix-darwin flake, ~/.config/nix-darwin/catalog.json; read by hitl-reserved --runner darwin). Kept here so the fleet inventory and the catalog tests cover that bench; edit both copies together. hitl-rig-mac-2 bench catalog (darwin runner, no container). 2 iPhones (devicectl), 2 Android phones (adb via the shared adb server on :5037), 4 plain ESP32-C6 boards and the COIL lamp (a C6 running the Splanc player), all on USB. Every phone is reservable alone, with its paired C6, or with the COIL; every C6 and the COIL alone. Units overlap on components, so this catalog REQUIRES hitl-reserve >= 3d8d616 (component locking, PR #20): a unit is unavailable while another active unit holds one of its components. C6 serial ports are discovered at flash time by MAC (HITL_ADAPTER_SERIAL), never hardcoded.",
+  "workspace": "splanc",
+  "lease_seconds": 1800,
+  "ssh_port_base": 2500,
+  "resource_types": {
+    "esp32c6": {
+      "kind": "usb",
+      "capabilities": ["flash", "monitor", "improv", "wss-app", "led-strip"]
+    },
+    "ios-dev": {
+      "kind": "usb",
+      "capabilities": ["ios-device", "real-ble", "web-bluetooth", "camera"]
+    },
+    "android-dev": {
+      "kind": "usb",
+      "capabilities": ["adb", "real-ble", "web-bluetooth", "camera"]
+    }
+  },
+  "components": [
+    {
+      "name": "c6-red",
+      "type": "esp32c6",
+      "comment": "blinks red under MicroPython until a job flashes it",
+      "env": {
+        "HITL_ADAPTER_SERIAL": "98:88:E0:71:3C:DC"
+      }
+    },
+    {
+      "name": "c6-green",
+      "type": "esp32c6",
+      "comment": "blinks green",
+      "env": {
+        "HITL_ADAPTER_SERIAL": "98:88:E0:71:0B:E0"
+      }
+    },
+    {
+      "name": "c6-blue",
+      "type": "esp32c6",
+      "comment": "blinks blue",
+      "env": {
+        "HITL_ADAPTER_SERIAL": "98:88:E0:71:4F:54"
+      }
+    },
+    {
+      "name": "c6-yellow",
+      "type": "esp32c6",
+      "comment": "blinks yellow",
+      "env": {
+        "HITL_ADAPTER_SERIAL": "98:88:E0:71:1B:88"
+      }
+    },
+    {
+      "name": "coil",
+      "type": "esp32c6",
+      "comment": "the COIL lamp all four phones point at (Splanc player, BLE/Wi-Fi MAC ...:5F:CA)",
+      "capabilities": ["coil"],
+      "env": {
+        "HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8"
+      }
+    },
+    {
+      "name": "iphone-16e",
+      "type": "ios-dev",
+      "env": {
+        "HITL_IOS_UDID": "00008140-001E11942279401C",
+        "HITL_PHONE_TARGET": "ios-phone"
+      }
+    },
+    {
+      "name": "iphone-15",
+      "type": "ios-dev",
+      "env": {
+        "HITL_IOS_UDID": "00008120-000A7C9220A14032",
+        "HITL_PHONE_TARGET": "ios-phone"
+      }
+    },
+    {
+      "name": "moto-qr",
+      "type": "android-dev",
+      "env": {
+        "HITL_ANDROID_SERIAL": "ZY22N28KQR",
+        "ADB_SERVER_SOCKET": "tcp:127.0.0.1:5037",
+        "ADB": "/run/current-system/sw/bin/adb",
+        "HITL_PHONE_TARGET": "android-phone"
+      }
+    },
+    {
+      "name": "moto-2m",
+      "type": "android-dev",
+      "env": {
+        "HITL_ANDROID_SERIAL": "ZY22N28L2M",
+        "ADB_SERVER_SOCKET": "tcp:127.0.0.1:5037",
+        "ADB": "/run/current-system/sw/bin/adb",
+        "HITL_PHONE_TARGET": "android-phone"
+      }
+    }
+  ],
+  "units": [
+    {
+      "name": "ios-16e",
+      "type": "ios-phone",
+      "components": ["iphone-16e", "c6-red"],
+      "capabilities": ["ios-device", "real-ble", "web-bluetooth", "flash", "improv", "wss-app"],
+      "env": {
+        "HITL_PHONE_TARGET": "ios-phone"
+      }
+    },
+    {
+      "name": "ios-15",
+      "type": "ios-phone",
+      "components": ["iphone-15", "c6-green"],
+      "capabilities": ["ios-device", "real-ble", "web-bluetooth", "flash", "improv", "wss-app"],
+      "env": {
+        "HITL_PHONE_TARGET": "ios-phone"
+      }
+    },
+    {
+      "name": "android-qr",
+      "type": "android-phone",
+      "components": ["moto-qr", "c6-blue"],
+      "capabilities": ["adb", "real-ble", "web-bluetooth", "flash", "improv", "wss-app"],
+      "env": {
+        "HITL_PHONE_TARGET": "android-phone"
+      }
+    },
+    {
+      "name": "android-2m",
+      "type": "android-phone",
+      "components": ["moto-2m", "c6-yellow"],
+      "capabilities": ["adb", "real-ble", "web-bluetooth", "flash", "improv", "wss-app"],
+      "env": {
+        "HITL_PHONE_TARGET": "android-phone"
+      }
+    },
+    {
+      "name": "ios-16e+coil",
+      "type": "ios-phone-coil",
+      "pin_only": true,
+      "components": ["iphone-16e", "coil"],
+      "env": {
+        "HITL_PHONE_TARGET": "ios-phone"
+      }
+    },
+    {
+      "name": "ios-15+coil",
+      "type": "ios-phone-coil",
+      "pin_only": true,
+      "components": ["iphone-15", "coil"],
+      "env": {
+        "HITL_PHONE_TARGET": "ios-phone"
+      }
+    },
+    {
+      "name": "android-qr+coil",
+      "type": "android-phone-coil",
+      "pin_only": true,
+      "components": ["moto-qr", "coil"],
+      "env": {
+        "HITL_PHONE_TARGET": "android-phone"
+      }
+    },
+    {
+      "name": "android-2m+coil",
+      "type": "android-phone-coil",
+      "pin_only": true,
+      "components": ["moto-2m", "coil"],
+      "env": {
+        "HITL_PHONE_TARGET": "android-phone"
+      }
+    },
+    {
+      "name": "iphone-16e",
+      "type": "ios-dev",
+      "pin_only": true,
+      "components": ["iphone-16e"]
+    },
+    {
+      "name": "iphone-15",
+      "type": "ios-dev",
+      "pin_only": true,
+      "components": ["iphone-15"]
+    },
+    {
+      "name": "moto-qr",
+      "type": "android-dev",
+      "pin_only": true,
+      "components": ["moto-qr"]
+    },
+    {
+      "name": "moto-2m",
+      "type": "android-dev",
+      "pin_only": true,
+      "components": ["moto-2m"]
+    },
+    {
+      "name": "c6-red",
+      "type": "esp32c6",
+      "components": ["c6-red"]
+    },
+    {
+      "name": "c6-green",
+      "type": "esp32c6",
+      "components": ["c6-green"]
+    },
+    {
+      "name": "c6-blue",
+      "type": "esp32c6",
+      "components": ["c6-blue"]
+    },
+    {
+      "name": "c6-yellow",
+      "type": "esp32c6",
+      "components": ["c6-yellow"]
+    },
+    {
+      "name": "coil",
+      "type": "coil",
+      "pin_only": true,
+      "components": ["coil"]
+    }
+  ]
+}
