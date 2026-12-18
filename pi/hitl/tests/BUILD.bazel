@@ -143,6 +143,7 @@ py_test(
         "//pi/hitl/ci:file_flakes_lib",
         "//pi/hitl/ci:flake_issues_core",
         "//pi/hitl/ci:flake_report_lib",
+        "//pi/hitl/ci:hitl_select_lib",
         "//pi/hitl/ci:hitl_verdict_lib",
         "//pi/hitl/ci:select_core",
         "//pi/hitl/ci:verdict_core",
