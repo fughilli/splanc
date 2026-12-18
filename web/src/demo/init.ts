@@ -66,6 +66,8 @@
  *                an effect store (demo/loopDemo.ts): a 19:00–23:30 "Evening" loop block,
  *                the loop playing, 11 of 16 effects stored. `loops-group`: also a mesh
  *                gateway with whole-mesh control on (writes go through mesh_send).
+ *                `kiosk` with either: kiosk v2 (guest code + QR setup sheet);
+ *                `kiosk-down` (group): one member misses the group kiosk write.
  *   play / play-revert / play-nomap / play-off — Halloween play mode: a
  *                connected "SpookySplanc1" in kiosk mode (countdown 1:42) with a
  *                stored map; `play-revert` fires an idle revert after 5 s;
@@ -109,7 +111,7 @@ export function initDemoMode(scenarios: Set<string>): void {
     const c = appState.client as unknown as Record<string, unknown>;
     c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
   }
-  if (scenarios.has("loops") || scenarios.has("loops-group")) setupLoopDemo(scenarios.has("loops-group"));
+  if (scenarios.has("loops") || scenarios.has("loops-group")) setupLoopDemo(scenarios.has("loops-group"), scenarios.has("kiosk"), scenarios.has("kiosk-down"));
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();
   if (scenarios.has("effect")) setupEffectEditor();
