@@ -179,6 +179,7 @@ py_library(
         "improv_wrong_password_core.py",
         "jit_soak_core.py",
         "kiosk_core.py",
+        "kiosk_visitor_core.py",
         "lan_relay.py",
         "led_groups_core.py",
         "led_pattern.py",
@@ -1869,6 +1870,45 @@ py_test(
     },
     imports = ["."],
     main = "hitl_connect_render.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
+# Kiosk v2 visitors (docs/design/kiosk-mode.md "Visitors"): the guest pass (required, bad,
+# rate limited, rotated), the kiosk effects, the visitor's own effect faded in and, after
+# they leave, the crossfade back to the show (sampled mid-fade: never a cut) and the wipe,
+# "Back to the show", the BLE scan response's kiosk marker and the D-719 idle takeover.
+# Gate: FAIL on any assertion on a reached DUT or a phase cut short (kiosk_visitor_core).
+#   bazel run //pi/hitl/harness:kiosk_visitor_netstack -- --server http://hitl-rig-2:8087
+py_test(
+    name = "kiosk_visitor_netstack",
+    timeout = "eternal",
+    srcs = [
+        "hitl_ble_player.py",
+        "hitl_kiosk.py",
+        "hitl_kiosk_visitor.py",
+        "hitl_led_capture.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_netstack_flashbundle.tar",
+        # esp32c6-only reservation (skip rig-3's esp32c3 DUT); see :e2e_netstack.
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_kiosk_visitor.py",
     tags = [
         "hitl",
         "manual",

@@ -159,6 +159,66 @@ pub fn relay_arm(inner: &[u8]) -> Result<u32, Refuse> {
     }
 }
 
+/// LoopControl.action RESUME (ledmapper.proto LoopAction): "Back to the show".
+pub const LOOP_RESUME: u64 = 5;
+
+/// A varint field `f` of a message body (top level), the last one if repeated.
+fn varint_field(body: &[u8], f: u32) -> Option<Option<u64>> {
+    let mut o = 0;
+    let mut found = None;
+    while o < body.len() {
+        let key = varint(body, &mut o)?;
+        match key & 7 {
+            0 => {
+                let v = varint(body, &mut o)?;
+                if (key >> 3) as u32 == f {
+                    found = Some(v);
+                }
+            }
+            1 => o = o.checked_add(8)?,
+            2 => {
+                let n = varint(body, &mut o)? as usize;
+                o = o.checked_add(n)?;
+            }
+            5 => o = o.checked_add(4)?,
+            _ => return None,
+        }
+    }
+    (o == body.len()).then_some(found)
+}
+
+/// The kiosk visitor scope (D-720, docs/design/kiosk-mode.md): what a visitor with the kiosk's
+/// guest pass may send to the whole group through the gateway, and all a member applies from
+/// the `VISITOR` port. Play only: an effect selection, uniforms, brightness, crossfade,
+/// keypoint blends, one of the owner's stored effects, "Back to the show"
+/// (`loop_control{resume}`), and the visitor's own effect (`submit_effect` without `store`,
+/// shared as a scene). Never store writes, loops, schedules, settings or firmware.
+pub fn visitor_arm(inner: &[u8]) -> Result<u32, Refuse> {
+    let (a, body) = client_arm(inner).ok_or(Refuse::Malformed)?;
+    let b = &inner[body];
+    let ok = match a {
+        arm::SET_EFFECT | arm::SET_UNIFORMS | arm::SET_BRIGHTNESS | arm::SET_CROSSFADE | arm::BLEND_KEYPOINTS | arm::LOAD_STORED_EFFECT => true,
+        // SubmitEffect.store = 5: an effect-store write is the owner's.
+        arm::SUBMIT_EFFECT => varint_field(b, 5).ok_or(Refuse::Malformed)?.unwrap_or(0) == 0,
+        // LoopControl.action = 1.
+        arm::LOOP_CONTROL => varint_field(b, 1).ok_or(Refuse::Malformed)? == Some(LOOP_RESUME),
+        _ => false,
+    };
+    if ok {
+        Ok(a)
+    } else {
+        Err(Refuse::NotAllowed(a))
+    }
+}
+
+/// The `VISITOR` port's kinds (`kind ‖ body`).
+pub mod visitor {
+    /// A `CONTROL` body: `ControlHeader ‖ inner`.
+    pub const CONTROL: u8 = 1;
+    /// A scene ([`crate::blob::SceneMsg`]): the visitor's own effect, fetched and loaded.
+    pub const SCENE: u8 = 2;
+}
+
 /// The `apply_at_ms` field number of a schedulable arm (ledmapper.proto).
 pub fn apply_at_field(arm: u32) -> Option<u32> {
     match arm {
@@ -669,6 +729,46 @@ mod tests {
         assert_eq!(relay_arm(&brightness()[..4]), Err(Refuse::Malformed));
         assert_eq!(relay_arm(&[]), Err(Refuse::Malformed));
         assert_eq!(Refuse::NotAllowed(27).code(), 27);
+    }
+
+    #[test]
+    fn visitor_scope() {
+        // Play arms pass.
+        assert_eq!(visitor_arm(&brightness()), Ok(arm::SET_BRIGHTNESS));
+        assert_eq!(visitor_arm(&[0xb2, 0x01, 0]), Ok(arm::SET_EFFECT));
+        assert_eq!(visitor_arm(&[0xba, 0x01, 0]), Ok(arm::SET_UNIFORMS));
+        assert_eq!(visitor_arm(&[0xba, 0x02, 0]), Ok(arm::SET_CROSSFADE));
+        assert_eq!(visitor_arm(&[0xe2, 0x02, 0]), Ok(arm::BLEND_KEYPOINTS));
+        assert_eq!(visitor_arm(&[0xea, 0x08, 0]), Ok(arm::LOAD_STORED_EFFECT));
+        // submit_effect: the visitor's own (activate=1, deck=1), never a store write (store=1).
+        assert_eq!(visitor_arm(&[0xaa, 0x01, 4, 0x18, 1, 0x20, 1]), Ok(arm::SUBMIT_EFFECT));
+        assert_eq!(visitor_arm(&[0xaa, 0x01, 2, 0x28, 1]), Err(Refuse::NotAllowed(arm::SUBMIT_EFFECT)));
+        assert_eq!(visitor_arm(&[0xaa, 0x01, 2, 0x28, 0]), Ok(arm::SUBMIT_EFFECT));
+        // loop_control: resume only (action 5), with or without apply_at.
+        assert_eq!(visitor_arm(&[0xca, 0x09, 2, 0x08, 5]), Ok(arm::LOOP_CONTROL));
+        assert_eq!(visitor_arm(&[0xca, 0x09, 4, 0x08, 5, 0x20, 7]), Ok(arm::LOOP_CONTROL));
+        for action in [1u8, 2, 3, 4] {
+            assert_eq!(visitor_arm(&[0xca, 0x09, 2, 0x08, action]), Err(Refuse::NotAllowed(arm::LOOP_CONTROL)));
+        }
+        assert_eq!(visitor_arm(&[0xca, 0x09, 0]), Err(Refuse::NotAllowed(arm::LOOP_CONTROL)));
+        // Owner arms the relay allows are not the visitor's: schedules, loops, the fx state.
+        for a in [arm::SET_SCHEDULE, arm::DELETE_SCHEDULE, arm::SET_CLOCK_CONFIG, arm::SET_LOOP, arm::DELETE_LOOP, arm::SET_FX_STATE] {
+            let mut f = Vec::new();
+            let mut o = 0;
+            let mut k = [0u8; 8];
+            put_varint((u64::from(a) << 3) | 2, &mut k, &mut o).unwrap();
+            f.extend_from_slice(&k[..o]);
+            f.push(0);
+            assert_eq!(visitor_arm(&f), Err(Refuse::NotAllowed(a)), "arm {a}");
+        }
+        // Rename, OTA, a malformed body.
+        assert_eq!(visitor_arm(&[0xda, 0x01, 3, 0x0a, 1, b'x']), Err(Refuse::NotAllowed(27)));
+        assert_eq!(visitor_arm(&[0xaa, 0x01, 2, 0x28]), Err(Refuse::Malformed));
+        assert_eq!(visitor_arm(&[]), Err(Refuse::Malformed));
+        // Everything in the visitor scope is on the relay allow-list too.
+        for f in [brightness(), vec![0xb2, 0x01, 0], vec![0xca, 0x09, 2, 0x08, 5], vec![0xea, 0x08, 0]] {
+            assert!(relay_arm(&f).is_ok());
+        }
     }
 
     #[test]

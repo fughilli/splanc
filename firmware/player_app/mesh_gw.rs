@@ -53,6 +53,8 @@ pub struct InCtl {
     pub origin: NodeId,
     pub op_id: u32,
     pub want_reply: bool,
+    /// A kiosk visitor's play (D-720): dispatched through this lamp's kiosk gate.
+    pub visitor: bool,
     pub len: u8,
     pub buf: [u8; P],
 }
@@ -654,6 +656,16 @@ fn phase_code(p: Phase) -> u8 {
     }
 }
 
+// The kiosk (kiosk_ffi.rs, D-720).
+extern "C" {
+    /// The gateway: the group a visitor's mesh_send goes to (0 = all), -1 = not a visitor's.
+    fn lm_kiosk_visitor_group() -> i32;
+    /// A member: its kiosk takes a visitor's play relayed over the mesh.
+    pub(crate) fn lm_kiosk_mesh_visitor_ok() -> bool;
+    /// The next member dispatch is (not) a visitor's play.
+    pub(crate) fn lm_kiosk_set_mesh_visitor(v: bool);
+}
+
 /// The player's local epoch (ms, esp_timer domain) as the mesh last mapped it.
 pub(crate) fn local_epoch_ms(m: &Mesh) -> Option<i64> {
     m.tb_mine.flatten()
@@ -698,6 +710,12 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
                 m.gw.next_op = m.gw.next_op.wrapping_add(1) | 0x4000_0000;
                 m.gw.next_op
             };
+            // A kiosk visitor's play for the group (D-720): no admin session; the visitor
+            // scope; the kiosk's group, whatever the app asked.
+            let vg = lm_kiosk_visitor_group();
+            if vg >= 0 {
+                return visitor_send(m, conn, op, &s, vg as u8, now_us, out, inner, inner_len);
+            }
             // An effect program (mesh M6): any size, shared as a blob and switched on one
             // frame everywhere; the app's direct reply is what the load answers. A fixture's
             // LED-groups module: a blob to the targeted members only, applied on arrival
@@ -1192,10 +1210,63 @@ fn gate(m: &mut Mesh, conn: usize) -> Result<(), u32> {
     Ok(())
 }
 
-fn gateway_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, now_us: i64) -> Result<(Option<usize>, Option<u32>), u32> {
-    gate(m, conn)?;
-    let a = relay_arm(s.inner).map_err(|_| err::NOT_ALLOWED)?;
-    // Schedule it on the show clock (the mesh's epoch, mapped onto our time base), if asked.
+/// A kiosk visitor's `mesh_send` (D-720, after this lamp's kiosk gate checked the guest
+/// pass): `s.inner` to the kiosk's group (`group`, 0 = every member) on the `VISITOR` port,
+/// no gateway session (the visitor holds none), then dispatched here too (-3). A visitor's
+/// own effect goes as a visitor scene (every target fetches it and loads it at once); it is
+/// never stored anywhere. Alone (no member reached): just here.
+#[allow(clippy::too_many_arguments)]
+unsafe fn visitor_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, group: u8, now_us: i64, out: &mut [u8], inner: *mut *const u8, inner_len: *mut u32) -> i32 {
+    let targets = if group == 0 { Targets::All } else { Targets::Group(group) };
+    let refuse = |m: &mut Mesh, out: &mut [u8], e: u32| {
+        m.gw.stats.send_refused += 1;
+        m.log(format_args!("[mesh] visitor send op={op} refused err={e}"));
+        encode_result::<16>(out, op, e, None, None, 0) as i32
+    };
+    let Ok(a) = gateway::visitor_arm(s.inner) else { return refuse(m, out, err::NOT_ALLOWED) };
+    if !m.stack.membership.is_member() {
+        return refuse(m, out, err::NO_MESH);
+    }
+    let mut resched = None;
+    let r = if a == gateway::arm::SUBMIT_EFFECT {
+        crate::mesh_blob::visitor_share(m, conn, op, s.inner, targets, now_us)
+    } else {
+        resched = schedule(m, conn, s, a, now_us).0;
+        let body = match resched {
+            Some(n) => &m.gw.out[..n],
+            None => s.inner,
+        };
+        let mut buf = [0u8; P + 16];
+        buf[..body.len()].copy_from_slice(body);
+        let body = &buf[..body.len()];
+        let timeout = if s.timeout_ms == 0 { REPLY_TIMEOUT_US } else { i64::from(s.timeout_ms.min(30_000)) * 1000 };
+        m.stack.send_visitor_control(now_us, conn, op, targets, body, (s.want_reply, a as u8, timeout)).map(|_| ())
+    };
+    match r {
+        Ok(()) | Err(SendError::NoRecipients) => {}
+        Err(e) => return refuse(m, out, send_err(e)),
+    }
+    m.gw.stats.sends += 1;
+    m.gw.note_local(op, 0, None);
+    if s.skip_gateway {
+        return encode_result::<16>(out, op, err::OK, None, None, 0) as i32;
+    }
+    // Here too: the inner as sent (an apply_at stamped into m.gw.out applies here on the
+    // same frame as on the members).
+    let (p, n) = match resched {
+        Some(n) => (m.gw.out.as_ptr(), n),
+        None => (s.inner.as_ptr(), s.inner.len()),
+    };
+    *inner = p;
+    *inner_len = n as u32;
+    m.gw_local_op = op;
+    -3
+}
+
+/// Schedule `s.inner` (arm `a`) on the show clock (the mesh's epoch, mapped onto our time
+/// base) when `s.lead_ms` asks: (the rescheduled inner's length in `m.gw.out`, its
+/// apply_at_ms).
+fn schedule(m: &mut Mesh, conn: usize, s: &Send<'_>, a: u32, now_us: i64) -> (Option<usize>, Option<u32>) {
     let mut resched = None;
     let mut apply_at = None;
     if s.lead_ms > 0 && gateway::apply_at_field(a).is_some() {
@@ -1219,6 +1290,13 @@ fn gateway_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, now_us: i64) -
             None => {}
         }
     }
+    (resched, apply_at)
+}
+
+fn gateway_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, now_us: i64) -> Result<(Option<usize>, Option<u32>), u32> {
+    gate(m, conn)?;
+    let a = relay_arm(s.inner).map_err(|_| err::NOT_ALLOWED)?;
+    let (resched, apply_at) = schedule(m, conn, s, a, now_us);
     let body = match resched {
         Some(n) => &m.gw.out[..n],
         None => s.inner,
@@ -1248,6 +1326,41 @@ fn gateway_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, now_us: i64) -
     // The look changed through this session: members that sync from now on catch up (M6).
     m.stack.scene_changed();
     Ok((resched, apply_at))
+}
+
+/// The kiosk's return to the show after a visitor played the group from this lamp (D-720):
+/// `loop_control{resume}` to `group` (0 = every member) on the `VISITOR` port, applied
+/// `lead_ms` from now on the show clock, so the group fades back on one frame. Returns the
+/// device ms (esp_timer domain) it applies at here: the caller starts its own fade then.
+/// No show clock: sent to apply on arrival, and `now`.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_visitor_return(m: *mut Mesh, group: u32, lead_ms: u32, now_us: i64) -> i64 {
+    let m = &mut *m;
+    let now_ms = now_us / 1000;
+    if !m.stack.membership.is_member() {
+        return now_ms;
+    }
+    let at = local_epoch_ms(m).map(|ep| (now_ms - ep + i64::from(lead_ms)).clamp(0, u32::MAX as i64) as u32);
+    let mut b = [0u8; 32];
+    let n = {
+        let mut w = Pb::new(&mut b);
+        w.msg(gateway::arm::LOOP_CONTROL, |l| {
+            l.u(1, gateway::LOOP_RESUME);
+            if let Some(at) = at {
+                l.u(4, at.into());
+            }
+        });
+        w.n
+    };
+    m.gw.next_op = m.gw.next_op.wrapping_add(1) | 0x4000_0000;
+    let op = m.gw.next_op;
+    let targets = if group == 0 { Targets::All } else { Targets::Group(group.min(255) as u8) };
+    let r = m.stack.send_visitor_control(now_us, CONSOLE_CONN, op, targets, &b[..n], (false, 0, 0));
+    m.log(format_args!("[mesh] visitor return op={op} group={group} at={} ok={}", at.map_or(-1, i64::from), r.is_ok() as u8));
+    match at {
+        Some(_) if r.is_ok() => now_ms + i64::from(lead_ms),
+        _ => now_ms,
+    }
 }
 
 /// The gateway's own dispatch of the last `mesh_send`'s inner finished: `status` 0 = ok,
@@ -1363,10 +1476,16 @@ pub unsafe extern "C" fn ns_mesh_take_result(m: *mut Mesh, out: *mut u8, cap: u3
 // ---- member side ----
 
 /// A relayed control from the tick: refuse it now or queue it for the transport.
-pub fn on_control(m: &mut Mesh, origin: NodeId, op_id: u32, want_reply: bool, inner: &[u8]) {
+pub fn on_control(m: &mut Mesh, origin: NodeId, op_id: u32, want_reply: bool, visitor: bool, inner: &[u8]) {
     m.gw.stats.ctl_in += 1;
     let arm = client_arm(inner).map_or(0, |a| a.0.min(255) as u8);
-    if let Err(r) = relay_arm(inner) {
+    // A kiosk visitor's play (D-720): the visitor scope, into a kiosk that takes it.
+    let allowed = if visitor {
+        gateway::visitor_arm(inner).and_then(|a| if unsafe { lm_kiosk_mesh_visitor_ok() } { Ok(a) } else { Err(gateway::Refuse::NotAllowed(a)) })
+    } else {
+        relay_arm(inner)
+    };
+    if let Err(r) = allowed {
         m.gw.stats.ctl_refused += 1;
         m.gw.last_error = r.code();
         m.gw.last_error_op = op_id;
@@ -1380,7 +1499,7 @@ pub fn on_control(m: &mut Mesh, origin: NodeId, op_id: u32, want_reply: bool, in
         answer(m, origin, op_id, want_reply, Status::Failed, arm, 0xffff);
         return;
     };
-    let mut c = InCtl { origin, op_id, want_reply, len: inner.len().min(P) as u8, buf: [0; P] };
+    let mut c = InCtl { origin, op_id, want_reply, visitor, len: inner.len().min(P) as u8, buf: [0; P] };
     c.buf[..c.len as usize].copy_from_slice(&inner[..c.len as usize]);
     *slot = Some(c);
 }
@@ -1406,6 +1525,8 @@ pub unsafe extern "C" fn ns_mesh_take_control(m: *mut Mesh, out: *mut u8, cap: u
     let n = (c.len as usize).min(cap as usize);
     core::ptr::copy_nonoverlapping(c.buf.as_ptr(), out, n);
     *op = c.op_id;
+    // The dispatch gates a visitor's play as one (main.cpp lm_mesh_member_dispatch).
+    lm_kiosk_set_mesh_visitor(c.visitor);
     let arm = client_arm(&c.buf[..n]).map_or(0, |a| a.0.min(255) as u8);
     m.gw.taken = Some((c.origin, c.op_id, c.want_reply, arm));
     n as u32

@@ -34,6 +34,7 @@
 use splanc_mesh::blob::{self, id_of, sha256, BlobId, BlobStore, Hash, SceneMsg};
 use splanc_mesh::gateway::{arm, client_arm, relay_arm, ReplyMsg, Status};
 use splanc_mesh::ports::Targets;
+use splanc_mesh::stack::SendError;
 use splanc_mesh::NodeId;
 
 use crate::Mesh;
@@ -444,6 +445,8 @@ pub struct BlobState {
     pub loaded: u32,
     pub refused: u32,
     pub catchups_sent: u32,
+    /// The queued frames are a kiosk visitor's play (D-720): gated as one.
+    pub dq_visitor: bool,
 }
 
 impl BlobState {
@@ -477,8 +480,20 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         }
         return;
     }
-    let catch_up = msg.flags & SceneMsg::CATCH_UP != 0;
-    let now = msg.flags & SceneMsg::NOW != 0;
+    // A kiosk visitor's own effect (D-720): loaded now, through this lamp's kiosk gate,
+    // never staged or stored, never a catch-up's look; refused by a kiosk that does not take
+    // a visitor's play.
+    let visitor = msg.flags & SceneMsg::VISITOR != 0;
+    if visitor && !unsafe { crate::mesh_gw::lm_kiosk_mesh_visitor_ok() } {
+        m.bs.refused += 1;
+        if msg.want_reply() {
+            reply(m, origin, msg.op_id, Status::Refused, 0, arm::SUBMIT_EFFECT as u8);
+        }
+        return;
+    }
+    m.bs.dq_visitor = visitor;
+    let catch_up = msg.flags & SceneMsg::CATCH_UP != 0 && !visitor;
+    let now = msg.flags & SceneMsg::NOW != 0 || visitor;
     let (mut status, mut code) = (Status::Ok, 0u16);
     let (mut staged, mut late, mut skipped, mut frames) = (false, false, 0u8, 0);
     let mut answer_arm = arm::SUBMIT_EFFECT as u8;
@@ -492,6 +507,11 @@ fn apply_scene(m: &mut Mesh, origin: NodeId, msg: &SceneMsg, now_us: i64) {
         m.blobs.s[i].used_us = now_us;
         // SAFETY: the slot owns the bytes; nothing frees it during this call.
         let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len) };
+        if visitor && client_arm(bytes).is_none_or(|(a, _)| a != arm::SUBMIT_EFFECT || is_store(bytes)) {
+            // A visitor shares one effect program, nothing else.
+            status = Status::Refused;
+            continue;
+        }
         if client_arm(bytes).is_some_and(|(a, _)| a == arm::SUBMIT_MODULE) {
             // A group module (LED groups): dispatched on arrival, never staged; the
             // dispatch's code (0xb020 stale / 0xb021 bad / 0xb022 too large) is the answer.
@@ -565,6 +585,7 @@ fn dq_push(m: &mut Mesh, p: *const u8, len: usize) {
 fn dq_finish(m: &mut Mesh) {
     m.bs.dq_n = 0;
     m.bs.dq_i = 0;
+    m.bs.dq_visitor = false;
     let Some(e) = m.bs.dq_end.take() else { return };
     if e.op == 0 {
         return;
@@ -592,6 +613,7 @@ pub unsafe extern "C" fn ns_mesh_take_dispatch(m: *mut Mesh, frame: *mut *const 
     let (p, n) = m.bs.dq[m.bs.dq_i as usize];
     *frame = p as *const u8;
     *len = n;
+    crate::mesh_gw::lm_kiosk_set_mesh_visitor(m.bs.dq_visitor);
     1
 }
 
@@ -936,6 +958,30 @@ fn module_reply(frame: &[u8], check: u32, out: &mut [u8]) -> Option<usize> {
     o[..4].copy_from_slice(&[(arm << 3) | 2, (2 + n) as u8, 0x0a, n as u8]);
     o[4..].copy_from_slice(s);
     Some(4 + n)
+}
+
+/// A kiosk visitor's own effect for the group (D-720, mesh_gw.rs visitor_send): one scene
+/// on the `VISITOR` port that every target fetches and loads at once (unsynchronised: a
+/// visitor's play, not a show cue). Kept unpinned here (the gateway loads its own copy from
+/// the app's frame); never stored. An effect this player would refuse is not shared (the
+/// local load answers the error).
+pub fn visitor_share(m: &mut Mesh, conn: usize, op: u32, inner: &[u8], targets: Targets, now_us: i64) -> Result<(), SendError> {
+    extern "C" {
+        fn lm_fx_check_effect(frame: *const u8, len: usize, store_ok: bool) -> u32;
+    }
+    m.blobs.now_us = now_us;
+    if unsafe { lm_fx_check_effect(inner.as_ptr(), inner.len(), false) } != 0 || inner.len() > blob::BLOB_MAX {
+        return Ok(());
+    }
+    if m.bs.share.is_some() || m.stack.dist.is_some() {
+        return Err(SendError::QueueFull);
+    }
+    let Some(i) = m.blobs.put(inner, false) else { return Err(SendError::QueueFull) };
+    let (hash, len) = (m.blobs.s[i].hash, m.blobs.s[i].len);
+    let msg = SceneMsg::new(op, SceneMsg::APPLY | SceneMsg::NOW, 0, targets, &[(hash, len as u16)]).ok_or(SendError::TooBig)?;
+    m.stack.send_visitor_scene(now_us, conn, &msg, 3_000_000)?;
+    m.log(format_args!("[mesh] visitor share op={op:x} len={len}"));
+    Ok(())
 }
 
 /// The show clock for a cue's switch: start one now if there is none (desk #79), so the

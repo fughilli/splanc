@@ -36,6 +36,7 @@
 #include <esp_expression_with_stack.h>  // a held direct load runs on its own stack (D-680)
 #include <esp_memory_utils.h>  // esp_ptr_executable — validate scanned stack words are code
 #include <esp_system.h>
+#include <esp_random.h>  // esp_fill_random: the kiosk's guest pass
 #include <esp_timer.h>
 #include <esp_freertos_hooks.h>
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
@@ -995,6 +996,8 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
   if (player_mutex == nullptr) return -1;
   gm_prefetch(frame, len);  // the render task loads it: no flash read there
   xSemaphoreTake(player_mutex, portMAX_DELAY);
+  // A share the gateway's admin session sent (a visitor's never stages): never scratch.
+  lm_kiosk_internal();
   int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), replaced);
   xSemaphoreGive(player_mutex);
   return r;
@@ -1726,6 +1729,9 @@ static void kp_fs_remove(const uint8_t *name, size_t len);
 static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, size_t a_len, const uint8_t *b,
                             size_t b_len);
 
+// The kiosk's entropy (its guest pass, D-715): the hardware RNG.
+static void kiosk_rng(uint8_t *out, size_t n) { esp_fill_random(out, n); }
+
 // Kiosk config from littlefs: true when the device should boot into the attract
 // snapshot (enabled, a snapshot recorded, and its effect frame present).
 static bool kiosk_boot_attract() {
@@ -1736,7 +1742,8 @@ static bool kiosk_boot_attract() {
     n = fread(rec, 1, sizeof rec, f);
     fclose(f);
   }
-  bool attract = lm_kiosk_seed(n == sizeof rec ? rec : nullptr, n);
+  // A v1 (kiosk v1 firmware, LM_KIOSK_RECORD_LEN_V1 bytes) or v2 record: decode decides.
+  bool attract = lm_kiosk_seed(n > 0 ? rec : nullptr, n);
   if (!attract) return false;
   FILE *fx = fs_open(kKioskFxPath, "rb");
   if (fx == nullptr) return false;
@@ -2589,6 +2596,12 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
 extern "C" void lm_mesh_app_done(uint32_t status);
 extern "C" void lm_mesh_note_time_base(uint32_t conn);
 extern "C" void lm_mesh_sessions(uint32_t ws, uint32_t ble);
+// The kiosk's return to the show, relayed to the group a visitor played (D-720): the device ms
+// it applies at here (netstack_transport.cpp; the P4's link_stubs.cpp: none).
+extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms);
+extern "C" bool lm_mesh_on();
+// The group's return goes this far ahead on the show clock: every member fades on one frame.
+static const uint32_t kKioskReturnLeadMs = 300;
 
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   g_reply_droppable = false;
@@ -2711,8 +2724,24 @@ bool lm_ws_reply_droppable() { return g_reply_droppable; }
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) {
   *code = 0;
   const uint8_t *reply = nullptr;
-  g_kiosk_src = LM_KIOSK_SRC_INTERNAL;
-  int n = dispatch_relayed(in, len, &reply);
+  int n;
+  if (lm_kiosk_take_mesh_visitor()) {
+    // A kiosk visitor's play relayed by the gateway lamp (D-720): gated as one (this lamp's
+    // kiosk takes it, the visitor scope, never persisted), held for the gateway's return.
+    const int32_t g = lm_kiosk_gate(LM_KIOSK_SRC_MESH_VISITOR, in, len, (uint32_t)millis(), tx, sizeof tx);
+    if (g != 0) {
+      *code = lm_fxs_mesh_code(tx, (uint32_t)(g > 0 ? g : 0));
+      if (*code == 0) *code = 0xfffd;
+      return 1;
+    }
+    g_kiosk_src = LM_KIOSK_SRC_INTERNAL;
+    n = dispatch_relayed(in, len, &reply);
+  } else {
+    // The gateway's admin session: ungated, persisted as its sender asked.
+    lm_kiosk_internal();
+    g_kiosk_src = LM_KIOSK_SRC_INTERNAL;
+    n = dispatch_relayed(in, len, &reply);
+  }
   g_kiosk_src = LM_KIOSK_SRC_WSS;
   g_reply_droppable = false;
   uint32_t lag_ms = 0;
@@ -4627,6 +4656,80 @@ static void kiosk_push_all(uint32_t now) {
   lm_kiosk_push_done();
 }
 
+// The attract snapshot's two frames read into the heap (outside the player mutex), for the
+// crossfade back to it. False when there is none (or no heap).
+static bool kiosk_read_attract(uint8_t **fx, size_t *fx_n, uint8_t **un, size_t *un_n) {
+  *fx = *un = nullptr;
+  *fx_n = *un_n = 0;
+  if (!fs_ok) return false;
+  const char *paths[2] = {kKioskFxPath, kKioskUnPath};
+  uint8_t **bufs[2] = {fx, un};
+  size_t *lens[2] = {fx_n, un_n};
+  for (int i = 0; i < 2; i++) {
+    FILE *f = fs_open(paths[i], "rb");
+    if (f == nullptr) continue;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n > 0 && (size_t)n <= kRxCap) {
+      uint8_t *b = static_cast<uint8_t *>(malloc((size_t)n));
+      if (b != nullptr && fread(b, 1, (size_t)n, f) == (size_t)n) {
+        *bufs[i] = b;
+        *lens[i] = (size_t)n;
+      } else {
+        free(b);
+      }
+    }
+    fclose(f);
+  }
+  return *fx != nullptr;
+}
+
+// The kiosk's return to the show (docs/design/kiosk-mode.md "Back to the show"): a crossfade
+// onto the running loop's entry or the attract snapshot, never a cut; the visitor's own
+// effect is unloaded once the fade is over (lm_kiosk_wipe_poll). After a visitor played the
+// mesh group from here, the group fades back on the same frame (D-720).
+static void kiosk_return(uint32_t now) {
+  bool relay = false;
+  int64_t due = lm_kiosk_revert_due((int64_t)now, &relay);
+  const int32_t group = lm_kiosk_return_group();
+  if (relay && group >= 0) {
+    const int64_t at = lm_mesh_visitor_return((uint32_t)group, kKioskReturnLeadMs);
+    if (at > due) due = at;
+  }
+  const uint32_t target = lm_kiosk_revert_target();
+  uint8_t *fx = nullptr, *un = nullptr;
+  size_t fx_n = 0, un_n = 0;
+  if (target == LM_KIOSK_REVERT_ATTRACT) {
+    const uint32_t prio = lm_prio_below_render();  // littlefs reads: below render
+    kiosk_read_attract(&fx, &fx_n, &un, &un_n);
+    lm_prio_restore(prio);
+  }
+  const char *how = "nothing to return to";
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  if (target == LM_KIOSK_REVERT_LOOP && lm_kiosk_revert_loop(due)) {
+    how = "loop (faded)";
+  } else if (target != LM_KIOSK_REVERT_NONE) {
+    if (fx != nullptr && lm_kiosk_revert_attract(fx, fx_n, un, un_n, due)) {
+      how = "attract show (faded)";
+    } else {
+      // No fade possible (a power transition holds deck B, no heap): the cut, as before.
+      xSemaphoreGive(player_mutex);
+      fs_replay(kKioskFxPath);
+      fs_replay(kKioskUnPath);
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      lm_kiosk_apply_runtime();
+      how = "attract show (cut)";
+    }
+  }
+  xSemaphoreGive(player_mutex);
+  free(fx);
+  free(un);
+  poll_after_message();  // the restored brightness
+  lm_kiosk_reverted(now);
+  Log().printf("[kiosk] back to the show: %s at=%lld relay=%d\n", how, (long long)due, relay ? 1 : 0);
+}
+
 static void poll_kiosk() {
   uint32_t now = millis();
 #if defined(LM_LINK)
@@ -4640,19 +4743,29 @@ static void poll_kiosk() {
   uint32_t bits = lm_kiosk_tick(now, ws_open, improv_ble_central_connected());
 #endif
   if (bits & LM_KIOSK_TICK_REVERT) {
-    xSemaphoreTake(player_mutex, portMAX_DELAY);
-    // A loop run takes the lamp back (faded to its entry in force); else the attract show.
-    const bool to_loop = lm_loop_kiosk_revert();
-    if (!to_loop) {
-      fs_replay(kKioskFxPath);
-      fs_replay(kKioskUnPath);
-    }
-    lm_kiosk_apply_runtime();
-    xSemaphoreGive(player_mutex);
-    poll_after_message();  // the restored brightness
-    lm_kiosk_reverted(now);
-    Log().printf("[kiosk] idle: reverted to the %s\n", to_loop ? "loop" : "attract show");
+    kiosk_return(now);
     bits |= LM_KIOSK_TICK_PUSH;
+  }
+  if (bits & LM_KIOSK_TICK_WIPE) {
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    const uint32_t wiped = lm_kiosk_wipe_poll(now);
+    xSemaphoreGive(player_mutex);
+    if (wiped) Log().printf("[kiosk] visitor effect unloaded (decks 0x%lx)\n", (unsigned long)wiped);
+  }
+#if !defined(LM_LINK)
+  if (bits & LM_KIOSK_TICK_DROP_BLE) {
+    // D-719: one visitor at a time; an idle one gives way to the next phone.
+    Log().printf("[kiosk] idle visitor: BLE released for the next phone\n");
+    improv_ble_request_disconnect();
+  }
+#endif
+  // The advertisement's kiosk marker (on / pass required / busy / mesh): on a change only.
+  static uint8_t adv = 0xff;
+  // The mesh bit means "a visitor here plays the group": only while this fixture is in one.
+  const uint8_t a = lm_kiosk_adv_flags() & (lm_mesh_on() ? 0xff : (uint8_t)~LM_KIOSK_ADV_MESH);
+  if (a != adv) {
+    adv = a;
+    improv_ble_set_kiosk(a);
   }
   if (bits & LM_KIOSK_TICK_PUSH) kiosk_push_all(now);
 }
@@ -5557,6 +5670,7 @@ void setup() {
   player_mutex = xSemaphoreCreateMutex();
   tex_mutex = xSemaphoreCreateMutex();
   lm_player_init(g_led_cap);
+  lm_kiosk_set_rng(kiosk_rng);  // the kiosk's guest pass (D-715)
   lm_set_led_limits(g_led_cap, g_led_max_heap);
   // Install this board's static capability descriptor (GPIO safety catalog + LED
   // modes), compiled from board_caps.textproto and embedded in the image, so the
@@ -6485,7 +6599,9 @@ static void fs_prefetch(const uint8_t *msg, size_t len) {
   }
   if (arm == kArmSubmitEffect) gm_prefetch(msg, len);  // the module its load links to
   const bool kp = arm >= 40 && arm <= 44;  // save / delete / list / get / blend keypoints
-  const bool fxs = arm == kArmSubmitEffect || (arm >= 140 && arm <= 142);  // the effect store
+  // The effect store; the kiosk arms' kiosk_effect_mask (get_kiosk_status, set_kiosk_config,
+  // kiosk_unlock, kiosk_visitor_hello) reads its record headers too.
+  const bool fxs = arm == kArmSubmitEffect || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;
   if (!kp && !fxs) return;
   uint32_t key = 0;
   if (kp) {
