@@ -112,6 +112,21 @@ export const MESH_MEMBER_BAD_MODULE = 0xb021;
 /** The module is over the member's FX_MAX_BYTES. */
 export const MESH_MEMBER_MODULE_TOO_LARGE = 0xb022;
 
+/** A member's answer to a store share ("mesh_store"): its effect store is full, it is low
+ * on flash (room is kept for a map), or it has no effect store. */
+export const MESH_MEMBER_STORE_FULL = 0xb030;
+export const MESH_MEMBER_STORE_NO_SPACE = 0xb031;
+export const MESH_MEMBER_NO_STORE = 0xb032;
+
+/** Every range of member codes, by what answered it (firmware effect_store.rs
+ * MESH_MEMBER_CODE_RANGES). A code names one refusal whatever share it answered, so the
+ * ranges never overlap. */
+export const MESH_MEMBER_CODE_RANGES: ReadonlyArray<readonly [string, number, number]> = [
+  ["scene", 0xb010, MESH_MEMBER_LATE],
+  ["module", MESH_MEMBER_STALE_MODULE, MESH_MEMBER_MODULE_TOO_LARGE],
+  ["store", MESH_MEMBER_STORE_FULL, MESH_MEMBER_NO_STORE],
+];
+
 /** The `submit_module` a module send carries (feature "fx_link"). */
 export function meshModuleMessage(fxm: Uint8Array): ClientMessage {
   return { type: "submit_module", fxm } as unknown as ClientMessage;

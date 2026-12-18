@@ -281,7 +281,7 @@ fn store_list_load_delete() {
         out
     };
     let full = raw("one-too-many");
-    assert_eq!(unsafe { lm_fxs_mesh_code(full.as_ptr(), full.len() as u32) }, 0xb021);
+    assert_eq!(unsafe { lm_fxs_mesh_code(full.as_ptr(), full.len() as u32) }, 0xb030);
     let other = encode(CMsg::GetLoops(pb::GetLoops::default()));
     assert_eq!(unsafe { lm_fxs_mesh_code(other.as_ptr(), other.len() as u32) }, 1);
     // Replacing still works when full.
@@ -389,4 +389,31 @@ fn kiosk_classes() {
     assert_eq!(classify(140, &[]), Class::Read);
     assert_eq!(classify(141, &load_msg("x", 0, true)), Class::Play);
     assert_eq!(classify(142, &[]), Class::Refuse);
+}
+
+/// A mesh member's code names one refusal whatever share it answered: the ranges must not
+/// overlap (a full store once answered 0xb021, which the app reads as bad_module), and each
+/// named code lies in its own range.
+#[test]
+fn mesh_member_code_ranges_are_disjoint() {
+    use ledmapper_player_ffi::effect_store::{CODE_NO_STORE, CODE_STORE_FULL, CODE_STORE_NO_SPACE, MESH_MEMBER_CODE_RANGES};
+    use ledmapper_player_ffi::gm::{CODE_BAD_MODULE, CODE_MODULE_TOO_LARGE, CODE_STALE_MODULE};
+    let r = MESH_MEMBER_CODE_RANGES;
+    for (i, a) in r.iter().enumerate() {
+        assert!(a.1 <= a.2, "{a:?}");
+        for b in &r[i + 1..] {
+            assert!(a.2 < b.1 || b.2 < a.1, "{a:?} overlaps {b:?}");
+        }
+    }
+    let within = |name: &str, c: u32| {
+        let (_, lo, hi) = r.iter().find(|x| x.0 == name).unwrap();
+        assert!((*lo..=*hi).contains(&c), "{name}: {c:#x}");
+    };
+    for c in [CODE_STALE_MODULE, CODE_BAD_MODULE, CODE_MODULE_TOO_LARGE] {
+        within("module", c);
+    }
+    for c in [CODE_STORE_FULL, CODE_STORE_NO_SPACE, CODE_NO_STORE] {
+        within("store", c);
+    }
+    within("scene", 0xb011); // mesh_blob.rs LATE
 }
