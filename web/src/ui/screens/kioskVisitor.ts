@@ -27,6 +27,7 @@ import { appState } from "../app/state";
 import { canInstall, promptInstall } from "../app/pwa";
 import { deviceIdForUrl, deviceStore } from "../../store/deviceStore";
 import { kioskStore } from "../../halloween/kioskStore";
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { countdownLine } from "../../net/kiosk";
 import { kioskV2From, type KioskV2 } from "../../net/kioskSetup";
 import { buildKioskLink } from "../../net/kioskLink";
@@ -58,6 +59,7 @@ import {
   noteVisitorDevice,
   recallTarget,
   rememberTarget,
+  playVisitorEffect,
   scratchEffectId,
   stashPending,
   visitorDevices,
@@ -572,8 +574,8 @@ export function KioskVisitorScreen(router: Router, query: URLSearchParams): Scre
     if (!c?.isConnected) throw new Error("The light isn't connected");
     const to = hiddenDeck(showingDeck());
     try {
-      // Never `store`: a visitor's effect is wiped from the lamp after the visit (D-717).
-      await c.submitEffect(scratchEffectId(), fxb, true, to);
+      // The effect, then its group link (D-832, read-only), then the crossfade.
+      toastGroupWarnings(await playVisitorEffect(c, scratchEffectId(), fxb, to, (b) => linkGroupsBeforeSend(c, b)));
       await viaWelcome(() => c.setCrossfade(crossfadeTo(to), 0, undefined, { durationMs: KIOSK_CROSSFADE_MS }));
     } catch (e) {
       noteRefusal(e);
