@@ -26,9 +26,12 @@ permissions:
   contents: write # push gh-pages
   actions: read # read the runs' artifacts
 
-# Serialize gh-pages writes with the PR previews and the release deploy.
+# Its own group: a newer Traceability run replaces a waiting one (latest main wins),
+# but it never evicts the site-root deploys (gh-pages-root) or PR previews, and they
+# never evict it. It writes only traceability/ and pushes with rebase-and-retry
+# (force: false below), so running alongside them is safe.
 concurrency:
-  group: gh-pages-deploy
+  group: gh-pages-traceability
   cancel-in-progress: false
 
 jobs:
