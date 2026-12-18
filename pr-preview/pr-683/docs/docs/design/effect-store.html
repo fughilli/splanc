@@ -398,7 +398,7 @@ effect’s saved looks come back with it.</p></li>
 <section id="storage">
 <h2>Storage<a class="headerlink" href="#storage" title="Link to this heading">¶</a></h2>
 <ul>
-<li><p><strong>Bounds.</strong> At most 8 records (<code class="docutils literal notranslate"><span class="pre">MAX_STORED</span></code>), each one file <code class="docutils literal notranslate"><span class="pre">/lfs/fxs.&lt;n&gt;</span></code> of at most ~4.4 KB
+<li><p><strong>Bounds.</strong> At most 16 records (<code class="docutils literal notranslate"><span class="pre">MAX_STORED</span></code>, D-714), each one file <code class="docutils literal notranslate"><span class="pre">/lfs/fxs.&lt;n&gt;</span></code> of at most ~4.4 KB
 (the 4 KiB fxb cap plus a ~200 B header). littlefs allocates whole 4 KiB blocks, so a full-size
 record takes 2 blocks: at most 64 KiB of the 384 KiB littlefs, plus 8 KiB while one is rewritten. Ids are up to
 64 bytes, names up to 32, and the uniform-name summary up to 96.</p></li>
