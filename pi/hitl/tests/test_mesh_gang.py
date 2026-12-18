@@ -1,13 +1,18 @@
-"""mesh_gang: which rig a mesh test's DUT gang queues on (choose_gang_host), and the
-gang's all-or-none acquire against fake reservations (no network)."""
+"""mesh_gang: which rig a mesh test's DUT gang queues on (choose_gang_host,
+choose_quoted_host), the gang's all-or-none acquire against fake reservations, and
+the shaped-reservation path (one daemon reservation for the whole gang) against a
+stubbed daemon (no network)."""
 
+import os
 import random
 import threading
+import types
 from contextlib import ExitStack
 
+import hitl_client
 import mesh_gang
 import pytest
-from hitl_client import HostSlot, ReserveError
+from hitl_client import HostSlot, Reservation, ReserveError, choose_quoted_host, shape_body
 from mesh_gang import choose_gang_host
 
 
@@ -79,7 +84,7 @@ class FakeRes:
 def fake(monkeypatch):
     FakeRes.made = []
     monkeypatch.setattr(mesh_gang, "Reservation", FakeRes)
-    monkeypatch.setattr(mesh_gang, "_pick", lambda n, server, sku, units: "rig-1")
+    monkeypatch.setattr(mesh_gang, "_pick", lambda n, server, sku, units: ("rig-1", False))
     monkeypatch.setattr(mesh_gang.time, "sleep", lambda s: threading.Event().wait(min(s, 0.01)))
     monkeypatch.setattr(mesh_gang.random, "uniform", lambda a, b: 0.0)
     return FakeRes
@@ -120,3 +125,204 @@ def test_hard_error_is_raised(fake):
     fake.gate = gate
     with ExitStack() as st, pytest.raises(ReserveError, match="gone"):
         mesh_gang.acquire_gang(st, [None, "c6-x"], log=lambda m: None)
+
+
+# --- shaped reservations (hitl-reserve "shape") ------------------------------
+
+
+def test_shape_body_keeps_member_order_and_pins(monkeypatch):
+    monkeypatch.setenv("TEST_TARGET", "//pi/hitl/harness:mesh_smoke")
+    b = shape_body([None, "c6-a", None], "esp32c6", ["flash"], "rf")
+    assert b == {
+        "shape": {
+            "members": [
+                {"unit_type": "esp32c6", "require_caps": ["flash"]},
+                {"unit": "c6-a"},
+                {"unit_type": "esp32c6", "require_caps": ["flash"]},
+            ],
+            "colocation": {"within": "rf"},
+        },
+        "estimate_key": "//pi/hitl/harness:mesh_smoke",
+    }
+    monkeypatch.delenv("TEST_TARGET")
+    assert "estimate_key" not in shape_body([None], "esp32c6", None, None)
+
+
+def test_choose_quoted_host():
+    slots = [slot("rig-1", 0, ahead=3), slot("rig-2", 0, ahead=1), slot("rig-4", 3, capacity=3)]
+    # No quotes at all: the caller falls back to choose_gang_host.
+    assert choose_quoted_host({}, slots, 3, random.Random(0)) is None
+    # Earliest planned start wins.
+    assert (
+        choose_quoted_host({"rig-1": 900, "rig-2": 300}, slots[:2], 3, random.Random(0)) == "rig-2"
+    )
+    # A non-quoting rig with room for the whole gang now beats a later quote.
+    assert choose_quoted_host({"rig-1": 900}, slots, 3, random.Random(0)) == "rig-4"
+    # ...but not one that could never hold it, nor a cordoned one.
+    small = [slot("rig-3", 2, capacity=2), slot("rig-5", 3, capacity=3, cordoned=True)]
+    assert choose_quoted_host({"rig-1": 900}, small, 3, random.Random(0)) == "rig-1"
+    # A quote of 0 (starts now) is a "now" candidate too.
+    picks = {
+        choose_quoted_host({"rig-1": 0, "rig-2": 0}, [], 2, random.Random(i)) for i in range(30)
+    }
+    assert picks == {"rig-1", "rig-2"}
+
+
+def test_gang_takes_the_shaped_path(fake, monkeypatch):
+    calls = []
+
+    class Shaped:
+        def __init__(self, server=None, owner=None, sku=None, shape=None, colocate=None):
+            calls.append((server, shape, colocate))
+            self.id = "g1"
+            self.released = []
+            self.members = [self, types.SimpleNamespace(_unit="c6-b")]
+            self._unit = "c6-a"
+
+        def acquire(self):
+            pass
+
+        def release(self, outcome=None):
+            self.released.append(outcome)
+
+    monkeypatch.setattr(mesh_gang, "_pick", lambda n, server, sku, units: ("rig-1", True))
+    monkeypatch.setattr(mesh_gang, "Reservation", Shaped)
+    with ExitStack() as st:
+        got = mesh_gang.acquire_gang(st, [None, None], log=lambda m: None)
+        assert [m._unit for m in got] == ["c6-a", "c6-b"]
+    assert calls == [("rig-1", [None, None], "rf")]
+    assert got[0].released == [None]  # one release for the whole gang
+    # HITL_GANG_SHAPED=0 forces the legacy gather protocol even on a shaped daemon.
+    monkeypatch.setenv("HITL_GANG_SHAPED", "0")
+    monkeypatch.setattr(mesh_gang, "Reservation", FakeRes)
+    fake.gate = lambda r: True
+    with ExitStack() as st:
+        got = mesh_gang.acquire_gang(st, [None, None], log=lambda m: None)
+        assert all(isinstance(r, FakeRes) for r in got)
+
+
+class FakeDaemon:
+    """POST /reserve + GET /reservation/<id> + release, for a shaped request."""
+
+    def __init__(self, ignore_shape=False):
+        self.ignore_shape = ignore_shape
+        self.posts = []
+
+    def post(self, url, body=None, timeout=15.0):
+        self.posts.append((url, body))
+        if url.endswith("/reserve"):
+            if self.ignore_shape:
+                return {"id": "x1", "state": "active"}
+            return {"id": "g1", "state": "queued", "size": len(body["shape"]["members"])}
+        return {}
+
+    def get(self, url, timeout=10.0):
+        if url.endswith("/status"):
+            units = [{"name": n, "type": "esp32c6", "active": None} for n in ("c6-a", "c6-b")]
+            return {"units": units, "features": ["shape"]}
+        return {
+            "state": "active",
+            "unit": "c6-a",
+            "endpoint": {"host": "h", "port": 2001, "user": "agent"},
+            "units": ["c6-a", "c6-b"],
+            "endpoints": [
+                {"host": "h", "port": 2001, "user": "agent"},
+                {"host": "h", "port": 2002, "user": "agent"},
+            ],
+            "size": 2,
+        }
+
+
+@pytest.fixture
+def daemon(monkeypatch, tmp_path):
+    d = FakeDaemon()
+    monkeypatch.setattr(hitl_client, "_post", d.post)
+    monkeypatch.setattr(hitl_client, "_get", d.get)
+    monkeypatch.setattr(hitl_client, "_wait_port", lambda *a, **k: True)
+    monkeypatch.setattr(hitl_client.time, "sleep", lambda s: None)
+    monkeypatch.setattr(Reservation, "_start_heartbeat", lambda self: None)
+    monkeypatch.setattr(Reservation, "_esptool_setup", lambda self: None)
+    monkeypatch.setenv("HITL_SERIAL_CAPTURE", "0")
+    monkeypatch.setenv("HITL_PRIORITY", "pr-ci")
+    return d
+
+
+def test_shaped_reservation_members(daemon):
+    r = Reservation(server="http://hitl-rig-4:8087", sku="esp32c6", shape=[None, None])
+    r.acquire()
+    url, body = daemon.posts[0]
+    assert url.endswith("/reserve") and "unit_type" not in body and "unit" not in body
+    assert body["shape"]["colocation"] == {"within": "rf"}
+    assert [m._unit for m in r.members] == ["c6-a", "c6-b"]
+    assert [m.port for m in r.members] == [2001, 2002]
+    assert r.members[1].host == "hitl-rig-4"  # reached over the pool address
+    assert r.members[1]._keyfile == r._keyfile  # one key for the whole gang
+    assert r.members[1].id == "g1-1"  # its own rig-side scratch/serial dir
+    keydir = r._keydir
+    r.release()
+    releases = [u for u, _ in daemon.posts if "/release" in u]
+    assert releases == ["http://hitl-rig-4:8087/reservation/g1/release"]  # one release
+    assert r.members[1].id is None and keydir and not os.path.exists(keydir)
+
+
+def test_daemon_that_ignores_shapes_is_let_go(daemon):
+    daemon.ignore_shape = True
+    r = Reservation(server="http://hitl-rig-4:8087", sku="esp32c6", shape=[None, None])
+    with pytest.raises(ReserveError, match="does not support shaped"):
+        r.acquire()
+    assert any(u.endswith("/reservation/x1/release?outcome=cancelled") for u, _ in daemon.posts)
+
+
+def _rig(features, free, n=3):
+    units = [
+        {"name": f"c6-{i}", "type": "esp32c6", "active": None if i < free else {"id": "x"}}
+        for i in range(n)
+    ]
+    return {"units": units, "features": features, "provisioning": {"ssid": "ap"}}
+
+
+def test_pick_routes_by_quote_and_reports_shape_support(monkeypatch):
+    rigs = {
+        "http://rig-1:8087": _rig(["shape", "quote"], 0),
+        "http://rig-2:8087": _rig(["shape"], 0),
+        "http://rig-3:8087": _rig([], 0),
+    }
+    quotes = {"http://rig-1:8087": {"feasible": True, "start_seconds": 120}}
+    asked = []
+
+    def get(url, timeout=10.0):
+        base, path = url.rsplit("/", 1)
+        if path == "queue":
+            raise OSError("no /queue")
+        return rigs[base]
+
+    def post(url, body=None, timeout=15.0):
+        base = url.rsplit("/", 1)[0]
+        asked.append(base)
+        assert body["shape"]["colocation"] == {"within": "rf"}
+        if base in quotes:
+            return quotes[base]
+        raise ReserveError(f"{url}: 404 planner is off")
+
+    monkeypatch.setattr(hitl_client, "_get", get)
+    monkeypatch.setattr(hitl_client, "_post", post)
+    monkeypatch.setattr(mesh_gang, "_pool", lambda: list(rigs))
+    monkeypatch.delenv("HITL_SERVER", raising=False)
+    assert mesh_gang._pick(3, None, "esp32c6", [None] * 3) == ("http://rig-1:8087", True)
+    assert asked == ["http://rig-1:8087"]  # only daemons advertising "quote" are asked
+    # No planner anywhere: free-room routing as before, shape support per rig.
+    quotes.clear()
+    rigs["http://rig-1:8087"]["features"] = ["shape"]
+    rigs["http://rig-3:8087"] = _rig([], 3)
+    assert mesh_gang._pick(3, None, "esp32c6", [None] * 3) == ("http://rig-3:8087", False)
+
+
+def test_member_wifi_stations_use_the_gang_reservation(daemon, monkeypatch):
+    r = Reservation(server="http://hitl-rig-4:8087", sku="esp32c6", shape=[None, None])
+    r.acquire()
+    seen = []
+    monkeypatch.setattr(
+        hitl_client, "_post", lambda url, body=None, timeout=15.0: seen.append(url) or {}
+    )
+    r.members[1].wifi_stations("192.168.4.7")
+    assert seen == ["http://hitl-rig-4:8087/reservation/g1/wifi"]
