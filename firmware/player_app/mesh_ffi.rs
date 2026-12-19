@@ -419,7 +419,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     }
     use core::ptr::addr_of_mut as f;
     put(f!((*p).radio), || Mac { pwr: 0x14 });
-    put(f!((*p).rule), || ChannelRule::default());
+    put(f!((*p).rule), ChannelRule::default);
     f!((*p).scratch).write_bytes(0, 1);
     f!((*p).rxv).write_bytes(0, 1);
     put(f!((*p).block), || block);
@@ -431,7 +431,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).last_tick_us), || 0);
     put(f!((*p).tick_max_us), || 0);
     put(f!((*p).tick_n), || 0);
-    put(f!((*p).test), || TestJob::default());
+    put(f!((*p).test), TestJob::default);
     for i in 0..TEST_PEERS {
         put(f!((*p).test_rx[i]), || None);
     }
@@ -473,8 +473,8 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).crypto_us_max), || 0);
     put(f!((*p).crypto_us_last), || 0);
     put(f!((*p).owner_token), || None);
-    put(f!((*p).blobs), || mesh_blob::Slots::new());
-    put(f!((*p).bs), || mesh_blob::BlobState::new());
+    put(f!((*p).blobs), mesh_blob::Slots::new);
+    put(f!((*p).bs), mesh_blob::BlobState::new);
     p
 }
 
@@ -985,6 +985,9 @@ pub unsafe extern "C" fn ns_mesh_pump(m: *mut Mesh, now_us: i64) -> u32 {
     m.stack.node.backhaul.inflight() as u32
 }
 
+/// Relayed control copied out of the tick (M5): (origin, op, flags, len, body).
+type CtlIn = (NodeId, u32, u8, u8, [u8; P]);
+
 /// One loop pass: channel rule, the stack (RX, timers, beacons, the mesh slot, delivery),
 /// test traffic, the counter mark. `radio_ch`: the channel the radio is on (0: a background
 /// sweep has it elsewhere); `ap_ch`: the AP's channel while associated, else 0.
@@ -1052,7 +1055,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let (mut ctl, mut pkt) = (0u32, 0u32);
     let mut rx_log: [Option<(NodeId, u8, u8, u32)>; 4] = [None; 4];
     // Relayed control for this member (M5): copied out of the tick, judged after it.
-    let mut ctl_in: [Option<(NodeId, u32, u8, u8, [u8; P])>; mesh_gw::INBOX] = [None; mesh_gw::INBOX];
+    let mut ctl_in: [Option<CtlIn>; mesh_gw::INBOX] = [None; mesh_gw::INBOX];
     // Membership (M7): what changed, logged and persisted after the tick.
     let mut changed = false;
     let mut ejected = false;
