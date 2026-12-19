@@ -30,6 +30,9 @@ LEASE_RE = re.compile(_T + r" \*\*\* DHCP LEASE ACQUIRED — IP (\d{1,3}(?:\.\d{
 LEASE_EVIDENCE_RE = re.compile(
     r"DHCP reply: type=5 yiaddr=(\d{1,3}(?:\.\d{1,3}){3})|TCP LISTEN on (\d{1,3}(?:\.\d{1,3}){3})"
 )
+# Any line that proves this boot leased (the banner or its evidence above): the reboot
+# loop stops a boot's capture shortly after one (hitl_rejoin_loop.py).
+LEASED_LINE = r"DHCP LEASE ACQUIRED|DHCP reply: type=5|TCP LISTEN on"
 ANY_T_RE = re.compile(_T)
 STALL_RE = re.compile(_T + r" join stalled in (\S+)")
 AUTH_STALL_RE = re.compile(_T + r" \[join\] no auth response")
