@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4615,
+    "test_cases": 4639,
     "gaps": 41
   },
   "levels": [
@@ -6448,6 +6448,12 @@
         },
         {
           "name": "pi.hitl.tests.test_ci_orchestration::test_concurrency_group_is_scoped_per_ref_not_global",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_ci_orchestration::test_poe_switch_login_reaches_the_tests_by_name_only",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"

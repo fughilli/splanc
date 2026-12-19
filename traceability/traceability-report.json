@@ -18,8 +18,8 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4673,
-    "gaps": 42
+    "test_cases": 4702,
+    "gaps": 44
   },
   "levels": [
     {
@@ -6513,6 +6513,12 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
+          "name": "pi.hitl.tests.test_ci_orchestration::test_poe_switch_login_reaches_the_tests_by_name_only",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
           "name": "pi.hitl.tests.test_ci_orchestration::test_queue_waits_have_a_job_ceiling_not_a_fixed_timeout",
           "status": "passed",
           "level": "simulation",
@@ -7895,6 +7901,18 @@
       "kind": "no-implementation",
       "entity": "PR-42",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:live_latency_netstack",
+      "message": "//pi/hitl/harness:live_latency_netstack pi/hitl/harness/live_latency_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_app_e2e",
+      "message": "//pi/hitl/harness:mesh_app_e2e pi/hitl/harness/mesh_app_e2e error and traces to no requirement",
       "route": "autonomous"
     },
     {
