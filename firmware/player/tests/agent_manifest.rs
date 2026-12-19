@@ -97,6 +97,33 @@ fn a_run_time_feature_follows_the_static_ones() {
     assert_eq!(mf.last().unwrap(), "flash_464016_suspend_on");
 }
 
+/// Several run-time features (a P4 whose C6 front end is the mesh gateway: "mesh" and
+/// "mesh_gw") go comma-separated, and each is its own feature.
+#[test]
+fn run_time_features_split_on_commas() {
+    let mut p = player();
+    p.set_extra_feature("mesh,mesh_gw");
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(pb::Hello::default())) else {
+        panic!("welcome");
+    };
+    let feats: Vec<&str> = w.r#features.iter().map(|f| f.as_str()).collect();
+    assert_eq!(&feats[FEATURES.len()..], &["mesh", "mesh_gw"]);
+    let mf = manifest(&p, &ManifestExtras::default());
+    let mf: Vec<&str> = mf["protocol"]["features"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(&mf[FEATURES.len()..], &["mesh", "mesh_gw"]);
+    // Back to one, then none.
+    p.set_extra_feature("mesh");
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(pb::Hello::default())) else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#features.len(), FEATURES.len() + 1);
+    p.set_extra_feature("");
+    let Some(SMsg::Welcome(w)) = wire(&mut p, CMsg::Hello(pb::Hello::default())) else {
+        panic!("welcome");
+    };
+    assert_eq!(w.r#features.len(), FEATURES.len());
+}
+
 #[test]
 fn list_effects_is_the_fx_layers_arm() {
     let mut p = player();

@@ -18,9 +18,12 @@
 //     to the mesh; the P4's HEARTBEAT carries the status this member broadcasts. Mesh time
 //     is mapped onto the P4's render clock (link_mesh.h: the C6 <-> P4 offset from link
 //     pings, the time base mirrored as LK_OP_TIMEBASE), and a shared effect (M6) is staged
-//     on the P4 for the same frame as every member (LK_MESH_REQ). The gateway role (the
-//     app's mesh_send through this fixture) is the next step: until then the P4 answers
-//     mesh_send itself (error{unsupported}).
+//     on the P4 for the same frame as every member (LK_MESH_REQ). The gateway role too:
+//     the app's mesh_send through this fixture goes into this chip's mesh layer (as on a
+//     netstack player, main.cpp lm_ws_dispatch), whose own share of it (an effect) is staged
+//     on the P4 like a member's, and whose local part of a relayed control goes to the P4 as
+//     that session's message (its reply is the app's). A whole-mesh effect bigger than one
+//     window comes as upload_chunk windows: reassembled here (mesh_upload_*), not on the P4.
 // Every other player message goes to the P4 as link frames over the SDIO slave
 // (frontend_link.cpp) and its reply comes back the same way. While the P4 is down the
 // answer is error{player_unavailable}: there is no second player core here to answer from.
@@ -61,6 +64,15 @@ extern "C" {
 int32_t lm_relay_device_name(const uint8_t *frame, size_t len, uint8_t *out, size_t cap);
 int32_t lm_relay_local(const uint8_t *frame, size_t len, uint8_t *out, size_t cap);
 void lm_relay_set_identity(const char *mac, const char *name, const char *fw, const char *tls_state);
+// The gateway's sharded mesh_send (an effect for the whole mesh): a window, the reassembled
+// frame's length from its first bytes, and the chunk_ack.
+struct LmRelayChunk {
+  uint32_t upload_id, seq, payload_off, payload_len, kind;
+  uint8_t last;
+};
+int32_t lm_relay_upload_chunk(const uint8_t *frame, size_t len, LmRelayChunk *out);
+uint32_t lm_relay_frame_len(const uint8_t *head, size_t len);
+int32_t lm_relay_chunk_ack(uint32_t upload_id, uint32_t seq, uint8_t *out, size_t cap);
 }
 
 // The mesh (netstack_transport.cpp / mesh_glue.h), as main.cpp declares them.
@@ -69,6 +81,7 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
 extern "C" void lm_mesh_sessions(uint32_t ws, uint32_t ble);
 extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, uint32_t cap);
 extern "C" uint32_t lm_mesh_on_now();
+extern "C" void lm_mesh_app_done(uint32_t status);
 
 // The netstack's loop with mbedtls nested inside a TLS write, plus the relay's own frames
 // (none large: no player core). The player's 12 KB bound holds with room to spare.
@@ -88,6 +101,8 @@ constexpr uint16_t kBleSession = LK_SESSION_BLE;
 
 // ClientMessage arms routed here (shared/protocol/proto/ledmapper.proto).
 constexpr int32_t kArmSetDeviceName = 27;
+constexpr int32_t kArmUploadChunk = 29;
+constexpr int32_t kArmSubmitEffect = 21;
 constexpr int32_t kArmGetTlsInfo = 45;
 constexpr int32_t kArmOtaBegin = 70;
 constexpr int32_t kArmGetOtaStatus = 74;
@@ -95,6 +110,14 @@ constexpr int32_t kArmOtaReboot = 75;
 // The mesh's own arms (mesh_gw.rs): this chip runs the mesh layer.
 constexpr int32_t kArmGetMesh = 100;
 constexpr int32_t kArmMeshAdmin = 101;
+constexpr int32_t kArmMeshSend = 99;
+// ServerMessage arm of an error reply (a local part the P4 refused).
+constexpr int32_t kArmErrorReply = 9;
+// UploadChunk.Kind EFFECT: a whole-mesh effect share comes as mesh_send windows of it.
+constexpr uint32_t kUploadKindEffect = 2;
+// The largest sharded mesh_send reassembled here: a mesh blob (splanc_mesh::blob::BLOB_MAX,
+// 10 KB) plus the mesh_send around it. A bigger one goes to the P4 (which refuses it).
+constexpr uint32_t kMeshUploadMax = 10 * 1024 + 512;
 
 Preferences g_prefs;
 bool g_fs_ok = false;
@@ -115,7 +138,8 @@ char g_cert_sha[65] = "";
 bool g_tls_persisted = false;
 
 struct {
-  uint32_t forwarded, unavailable, local, mesh_app, mesh_ctl, mesh_ctl_failed;
+  uint32_t forwarded, unavailable, local, mesh_app, mesh_ctl, mesh_ctl_failed, mesh_sends, mesh_local_failed,
+      mesh_uploads, mesh_upload_nomem;
   uint32_t staged, stage_late, stage_refused, stage_unsent, loaded, load_refused, fx_fetches, kiosk_refused;
 } g_stats;
 // The lowest free internal heap seen since the last status line (sampled every loop).
@@ -151,7 +175,29 @@ uint16_t g_mesh_ws_owner = 0;
 bool g_mesh_ws_closed = false;  // the owner's session ended (netstack_session_closed)
 void (*g_session_closed_next)(uint16_t) = nullptr;
 
+// A whole-mesh effect bigger than one window: the app sends the mesh_send as upload_chunk
+// windows of kind EFFECT (net/client.ts sendChunked). The P4 can't be the gateway, so the
+// windows of one whose first bytes are a mesh_send are reassembled here, acked here, and the
+// whole frame goes to mesh_send(). One upload at a time; its buffer is the heap's, taken when
+// its first window comes (checked: none at boot, #1029) and freed when it ends or is dropped
+// (its session ended: poll_mesh_sessions).
+struct {
+  uint8_t *buf;
+  uint32_t len, total, upload_id, next_seq;
+  uint16_t session;
+} g_up;
+
+void mesh_upload_drop() {
+  free(g_up.buf);
+  g_up = {};
+}
+uint16_t g_up_closed = 0;  // a session that ended (netstack_session_closed), for poll_mesh_sessions
+
 void poll_mesh_sessions() {
+  if (g_up_closed != 0) {
+    if (g_up.buf != nullptr && g_up.session == g_up_closed) mesh_upload_drop();
+    g_up_closed = 0;
+  }
   if (g_mesh_ws_closed) {
     g_mesh_ws_closed = false;
     g_mesh_ws_owner = 0;
@@ -159,13 +205,17 @@ void poll_mesh_sessions() {
   // The BLE central went away: its link session ends on the P4 too (its kiosk unlock with it).
   static bool ble_was = false;
   const bool ble = improv_ble_central_connected();
-  if (ble_was && !ble) frontend_link_session_closed(kBleSession);
+  if (ble_was && !ble) {
+    frontend_link_session_closed(kBleSession);
+    if (g_up.buf != nullptr && g_up.session == kBleSession) mesh_upload_drop();
+  }
   ble_was = ble;
   lm_mesh_sessions(g_mesh_ws_owner != 0, ble);
 }
 
-// get_mesh / mesh_admin: the reply's length in tx, or -1 when the mesh layer passes on it.
-int mesh_app(uint16_t session, const uint8_t *msg, size_t len) {
+// The mesh layer's answer to a mesh arm (lm_mesh_app): >= 0 the reply's length in tx, -3 a
+// mesh_send whose local part (*inner) this fixture applies too, else it passes on it.
+int32_t mesh_app_raw(uint16_t session, const uint8_t *msg, size_t len, const uint8_t **inner, uint32_t *inner_len) {
   uint32_t conn = LM_KIOSK_SRC_BLE;
   if (session != kBleSession) {
     conn = LM_KIOSK_SRC_WSS;
@@ -176,11 +226,95 @@ int mesh_app(uint16_t session, const uint8_t *msg, size_t len) {
       lm_mesh_sessions(1, improv_ble_central_connected());
     }
   }
+  *inner = nullptr;
+  *inner_len = 0;
+  return lm_mesh_app(conn, msg, len, tx, sizeof tx, inner, inner_len);
+}
+
+// get_mesh / mesh_admin: the reply's length in tx, or -1 when the mesh layer passes on it.
+int mesh_app(uint16_t session, const uint8_t *msg, size_t len) {
   const uint8_t *inner = nullptr;
   uint32_t inner_len = 0;
-  const int32_t r = lm_mesh_app(conn, msg, len, tx, sizeof tx, &inner, &inner_len);
-  // -3 (dispatch an inner here too) is mesh_send's, which this front end doesn't route yet.
+  const int32_t r = mesh_app_raw(session, msg, len, &inner, &inner_len);
+  if (r == -3) lm_mesh_app_done(1);  // never for these arms; keep the op whole if it were
   return r >= 0 ? (int)r : -1;
+}
+
+// The gateway (docs/design/mesh.md §8, mesh M5/M6): the app's mesh_send from `session` goes
+// into this chip's mesh layer, as on a netstack player (main.cpp lm_ws_dispatch). Its reply
+// (a refusal, or an effect share's result_ready: the P4 then loads the share on the same
+// frame as the members, through lm_mesh_stage) is the app's; a relayed control's local part
+// (-3) goes to the P4 as this session's own message, and the P4's reply to it is the app's,
+// exactly as if the app had sent it alone. The reply's length in tx, 0 none, -1 drop the
+// session (the P4 was up but it couldn't be sent: the client resumes).
+int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
+  g_stats.mesh_sends++;
+  const uint8_t *inner = nullptr;
+  uint32_t inner_len = 0;
+  const int32_t r = mesh_app_raw(session, msg, len, &inner, &inner_len);
+  if (r >= 0) return (int)r;
+  if (r != -3) return reply_error("bad_message", "not a mesh_send");
+  if (!frontend_p4_up()) {
+    lm_mesh_app_done(1);
+    g_stats.mesh_local_failed++;
+    return reply_error("player_unavailable", "the player (P4) is not up yet; retry in a moment");
+  }
+  // An effect load (a store share, or alone in the mesh) takes the P4 longer than a control.
+  const int wait_ms = lm_envelope_arm(inner, inner_len) == kArmSubmitEffect ? 10000 : 1000;
+  const int n = frontend_forward(session, inner, inner_len, tx, sizeof tx, wait_ms);
+  const bool failed = n < 0 || (n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmErrorReply);
+  lm_mesh_app_done(failed ? 1 : 0);
+  if (failed) g_stats.mesh_local_failed++;
+  if (n >= 0) return n;
+  if (n == -2) return -1;
+  return reply_error("player_unavailable", "the player (P4) did not answer");
+}
+
+
+// The window's reply length in tx (a chunk_ack, or the whole mesh_send's reply on the last),
+// 0 none, -1 drop the session, or -4 when the window isn't one of ours (the P4 takes it).
+int mesh_upload(uint16_t session, const uint8_t *msg, size_t len) {
+  LmRelayChunk ch;
+  if (lm_relay_upload_chunk(msg, len, &ch) != 1) return -4;
+  const uint8_t *payload = msg + ch.payload_off;
+  const bool ours = g_up.buf != nullptr && g_up.session == session && g_up.upload_id == ch.upload_id;
+  if (!ours) {
+    // A new upload from the session that had one: the old one is over (the app moved on).
+    if (g_up.buf != nullptr && g_up.session == session) mesh_upload_drop();
+    if (ch.seq != 0 || ch.kind != kUploadKindEffect || lm_envelope_arm(payload, ch.payload_len) != kArmMeshSend) return -4;
+    const uint32_t total = lm_relay_frame_len(payload, ch.payload_len);
+    if (total == 0 || total > kMeshUploadMax || total < ch.payload_len) return -4;
+    if (g_up.buf != nullptr) {
+      // Another session's share is still coming in: one at a time.
+      return reply_error("busy", "another whole-mesh effect is on its way; try again");
+    }
+    uint8_t *b = static_cast<uint8_t *>(heap_caps_malloc(total, MALLOC_CAP_8BIT));
+    if (b == nullptr) {
+      g_stats.mesh_upload_nomem++;
+      return reply_error("busy", "not enough memory for the whole-mesh effect right now; try again");
+    }
+    g_up = {b, 0, total, ch.upload_id, 0, session};
+    g_stats.mesh_uploads++;
+  }
+  if (ch.seq != g_up.next_seq || g_up.len + ch.payload_len > g_up.total) {
+    mesh_upload_drop();
+    return reply_error("bad_upload", "upload windows out of order");
+  }
+  memcpy(g_up.buf + g_up.len, payload, ch.payload_len);
+  g_up.len += ch.payload_len;
+  g_up.next_seq++;
+  if (!ch.last) {
+    const int32_t n = lm_relay_chunk_ack(ch.upload_id, ch.seq, tx, sizeof tx);
+    return n > 0 ? (int)n : -1;
+  }
+  if (g_up.len != g_up.total) {
+    mesh_upload_drop();
+    return reply_error("bad_upload", "upload ended short");
+  }
+  // The mesh layer copies what it keeps (a share's blob): the buffer goes once it answers.
+  const int n = mesh_send(session, g_up.buf, g_up.len);
+  mesh_upload_drop();
+  return n;
 }
 
 }  // namespace
@@ -196,8 +330,7 @@ extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint
   return st;
 }
 
-// A finished mesh_send result to its connection (unused until the gateway's mesh_send is
-// routed here; kept so the contract is whole).
+// A finished mesh_send result (want_reply: every member's answer) to its connection.
 extern "C" void lm_mesh_push(uint32_t conn, uint8_t *frame, uint32_t len) {
   if (conn == LM_KIOSK_SRC_BLE) {
     if (improv_ble_central_connected()) player_ble_push(frame, len);
@@ -383,14 +516,15 @@ extern "C" uint32_t lm_mesh_effect_file(uint8_t *buf, uint32_t cap) {
   return n;
 }
 
-// A gateway's catch-up (its scene and deck B) and its share's check are the gateway role:
-// the next step. Never reached on a member.
+// A gateway's catch-up of a member that joins late (its scene and deck B): the P4 holds
+// them, and reading them over the link from the mesh's tick is a follow-up, so a late joiner
+// gets the shared effect but not this gateway's slider values. (The share's check is
+// relay_ffi.rs lm_fx_check_effect.)
 extern "C" int32_t lm_mesh_scene_frames(uint8_t *, uint32_t) { return 0; }
 extern "C" const uint8_t *lm_mesh_deckb_frame(uint32_t *len) {
   *len = 0;
   return nullptr;
 }
-extern "C" uint32_t lm_fx_check_effect(const uint8_t *, size_t, bool) { return 1; }
 // The module share is a gateway role too (no player core here: refuse as bad_module).
 extern "C" uint32_t lm_gm_check(const uint8_t *, size_t) { return 0xb021; }
 // No loop engine on the front end: a catch-up applies whole.
@@ -459,6 +593,15 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
       g_stats.mesh_app++;
       return n;
     }
+  }
+  // The gateway: the app's mesh_send goes into this chip's mesh layer (mesh_send above). No
+  // kiosk check here: the mesh's own gate wants this connection's admin unlock (a visitor
+  // gets LOCKED and plays on this lamp alone), and a local part goes to the P4 as this
+  // session's message, through the P4's own kiosk gate.
+  if (arm == kArmMeshSend) return mesh_send(session, msg, len);
+  if (arm == kArmUploadChunk) {
+    const int n = mesh_upload(session, msg, len);
+    if (n != -4) return n;
   }
   // Firmware updates are the P4's (ota_p4.cpp, docs/design/p4-c6-split.md §5.1): its
   // package carries this front end's image too, and it reflashes this C6 at its next
@@ -746,6 +889,13 @@ void log_status() {
                (unsigned)g_stats.fx_fetches);
       Log().print(line);
       frontend_link_log(line);
+      if (g_stats.mesh_sends) {
+        snprintf(line, sizeof line, "[relay] mesh gw sends=%u local_failed=%u uploads=%u upload_nomem=%u\n",
+                 (unsigned)g_stats.mesh_sends, (unsigned)g_stats.mesh_local_failed, (unsigned)g_stats.mesh_uploads,
+                 (unsigned)g_stats.mesh_upload_nomem);
+        Log().print(line);
+        frontend_link_log(line);
+      }
       if (frontend_mesh_time_stats(line, sizeof line - 1) > 0) {
         strcat(line, "\n");
         Log().print(line);
@@ -893,9 +1043,11 @@ void setup() {
   // running from flash). Only on the flash it was measured on; the stock lock otherwise.
   uint32_t jedec = 0;
   const int fsus = lm_flash_auto_suspend_enable(&jedec);
-  // This front end runs the mesh layer: the P4's Welcome says "mesh" (LK_FE_MESH). It obeys
-  // LK_OP_DFU, and its image checks the SDIO D2 strap at boot (c6dfu_boot_hook, LK_FE_DFU).
-  frontend_link_set_features(LK_FE_MESH | LK_FE_DFU);
+  // This front end runs the mesh layer and is its gateway: the P4's Welcome says "mesh" and
+  // "mesh_gw" (LK_FE_MESH, LK_FE_MESH_GW), so the app routes whole-mesh control through it.
+  // It obeys LK_OP_DFU, and its image checks the SDIO D2 strap at boot (c6dfu_boot_hook,
+  // LK_FE_DFU).
+  frontend_link_set_features(LK_FE_MESH | LK_FE_MESH_GW | LK_FE_DFU);
   // The SDIO slave first: the P4 probes for this front end as soon as it boots.
   frontend_link_begin();
   // The mesh's wss connection ends with its owner's session (mesh_app); the link's own
@@ -904,6 +1056,7 @@ void setup() {
   netstack_session_closed = [](uint16_t session) {
     if (g_session_closed_next) g_session_closed_next(session);
     if (session == g_mesh_ws_owner) g_mesh_ws_closed = true;
+    if (g_up.buf != nullptr && g_up.session == session) g_up_closed = session;
   };
   Log().printf("[boot] reset_reason=%d relay %s (%s%s)\n", (int)esp_reset_reason(), LM_VERSION,
                LM_GIT_COMMIT_SHORT, LM_GIT_DIRTY ? "-dirty" : "");

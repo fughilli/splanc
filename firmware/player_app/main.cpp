@@ -6277,13 +6277,21 @@ extern "C" void lm_link_identity(const char *mac, const char *name) {
 extern "C" void lm_link_frontend_features(uint32_t bits) {
   static int32_t applied = -1;
   const bool mesh = bits & 1;  // LK_FE_MESH
-  if ((int32_t)mesh == applied) return;
-  applied = mesh;
+  // LK_FE_MESH_GW: the front end is the mesh gateway too (relay_main.cpp mesh_send), so the
+  // app may route whole-mesh control through this fixture ("mesh_gw"; 1.19 front ends: no).
+  const bool gw = mesh && (bits & 2);
+  const int32_t now = (int32_t)mesh | ((int32_t)gw << 1);
+  if (now == applied) return;
+  applied = now;
+  // The extra features, comma-separated (Player::set_extra_feature).
   static const char kMesh[] = "mesh";
+  static const char kMeshGw[] = "mesh,mesh_gw";
+  const char *f = gw ? kMeshGw : kMesh;
   xSemaphoreTake(player_mutex, portMAX_DELAY);
-  lm_player_set_extra_feature(reinterpret_cast<const uint8_t *>(kMesh), mesh ? sizeof kMesh - 1 : 0);
+  lm_player_set_extra_feature(reinterpret_cast<const uint8_t *>(f), mesh ? strlen(f) : 0);
   xSemaphoreGive(player_mutex);
-  Log().printf("[player] front end features 0x%02x: mesh %s\n", (unsigned)bits, mesh ? "on" : "off");
+  Log().printf("[player] front end features 0x%02x: mesh %s gateway %s\n", (unsigned)bits, mesh ? "on" : "off",
+               gw ? "on" : "off");
 }
 
 // One player message from front-end session `src` (link_transport.cpp maps the sessions onto
