@@ -88,6 +88,12 @@ class Config:
     min_gain: float = 0.15
     min_dwell_s: float = 12 * 3600.0
     settle_s: float = 3600.0
+    # DUT link health (linkhealth.py pushes it after each main / merge-queue HITL
+    # run): sparser than the radio measurements, so it decays more slowly.
+    link_half_life_s: float = 24 * 3600.0
+    # AP radio driver, for the contention sensitivity (model.RADIO_FACTORS). Empty =
+    # read /sys/class/net/<iface>/device/driver.
+    radio_driver: str = ""
 
     @classmethod
     def load(cls, path: str) -> "Config":
@@ -150,8 +156,12 @@ class Agent:
         self.cfg = cfg
         self.io = io or Io(cfg)
         self.lock = threading.Lock()
+        # Serialises the loop's work with link-health ingests from the HTTP thread.
+        self.op_lock = threading.RLock()
         self.tracker = model.IdleTracker()
         self.est = model.ChannelEstimates(cfg.half_life_s)
+        self.link = model.ChannelEstimates(cfg.link_half_life_s)
+        self.driver = cfg.radio_driver or self._detect_driver()
         self.state: dict[str, Any] = {
             "version": STATE_VERSION,
             "desired_channel": None,
@@ -177,6 +187,12 @@ class Agent:
         self.peer_up: dict[str, bool] = {}
         self._load()
 
+    def _detect_driver(self) -> str:
+        try:
+            return os.path.basename(os.readlink(f"/sys/class/net/{self.cfg.iface}/device/driver"))
+        except OSError:
+            return ""
+
     # --- persistence ---------------------------------------------------------
 
     @property
@@ -192,11 +208,12 @@ class Agent:
         if d.get("version") != STATE_VERSION:
             return
         self.est = model.ChannelEstimates.from_state(d.pop("estimates", {}), self.cfg.half_life_s)
+        self.link = model.ChannelEstimates.from_state(d.pop("link", {}), self.cfg.link_half_life_s)
         self.state.update(d)
 
     def save(self) -> None:
         os.makedirs(self.cfg.state_dir, exist_ok=True)
-        d = dict(self.state, estimates=self.est.to_state())
+        d = dict(self.state, estimates=self.est.to_state(), link=self.link.to_state())
         tmp = self.state_path + ".tmp"
         with open(tmp, "w") as f:
             json.dump(d, f, indent=1, sort_keys=True)
@@ -284,6 +301,36 @@ class Agent:
                 self.state["fleet_aps"][ssid] = {"channel": ch, "rssi": sig, "t": now}
         self.bump(f"measure_scan_{'ok' if bsses else 'empty'}")
         self.record("measured", survey_channels=sorted(busy), bss=len(bsses))
+
+    def ingest_link_health(self, sample: Mapping[str, Any]) -> tuple[bool, str]:
+        """A DUT link-health sample for this rig (from linkhealth.py after a HITL run).
+
+        It is attributed to the AP's current channel, so a sample whose window
+        started before the last switch (it may describe the old channel) is dropped."""
+        if self.channel is None:
+            return False, "own channel unknown"
+        since = float(sample.get("since") or 0)
+        if since < self.state["last_switch"]:
+            self.bump("link_rejected")
+            return False, "sample predates the last channel switch"
+        now = self.io.now()
+        took = []
+        for metric in ("dup", "retry"):
+            v = sample.get(metric)
+            if isinstance(v, (int, float)) and 0 <= v <= 1:
+                self.link.add(metric, {self.channel: float(v)}, now)
+                took.append(metric)
+        if not took:
+            return False, "no dup/retry rate"
+        self.bump("link_samples")
+        self.record(
+            "link_health",
+            channel=self.channel,
+            source=str(sample.get("source", ""))[:80],
+            **{m: round(float(sample[m]), 4) for m in took},
+        )
+        self.save()
+        return True, "ok"
 
     # --- switching -------------------------------------------------------------------
 
@@ -396,6 +443,9 @@ class Agent:
                 and now - self.state["last_switch"] >= self.cfg.min_dwell_s,
                 "last_switch": self.state["last_switch"],
                 "estimates": self.est.to_json(now),
+                "link": self.link.to_json(now),
+                "driver": self.driver,
+                "radio": model.radio_factor(self.driver),
                 "quarantine": self.state["quarantine"],
                 "intent": self.intent,
                 "disabled": self.state["disabled"],
@@ -428,6 +478,8 @@ class Agent:
                 estimates=me["estimates"],
                 last_switch=self.state["last_switch"],
                 quarantine={int(k): v for k, v in self.state["quarantine"].items()},
+                radio=float(me["radio"]),
+                link=me["link"],
             )
         }
         fleet_aps: dict[str, dict] = dict(self.state["fleet_aps"])
@@ -445,6 +497,8 @@ class Agent:
                 last_switch=float(d.get("last_switch") or 0),
                 quarantine={int(k): v for k, v in (d.get("quarantine") or {}).items()},
                 intent=d.get("intent") if fresh else None,
+                radio=float(d.get("radio") or 1.0),
+                link=(d.get("link") or {}) if fresh else {},
             )
             for ssid, ap in (d.get("fleet_aps") or {}).items():
                 if ssid not in fleet_aps or ap.get("t", 0) > fleet_aps[ssid].get("t", 0):
@@ -548,7 +602,8 @@ class Agent:
         self.release_stale_cordon()
         while True:
             try:
-                self.tick()
+                with self.op_lock:
+                    self.tick()
             except Exception as e:  # noqa: BLE001 - keep the agent alive, report it
                 self.bump("tick_errors")
                 log_event("tick_error", error=repr(e))
@@ -625,6 +680,32 @@ class Agent:
             "gauge",
             cost,
         )
+        link = []
+        for ch in self.cfg.channels:
+            for m in ("dup", "retry"):
+                v, w = self.link.get(ch, m, now)
+                if v is not None:
+                    link.append((f'{{channel="{ch}",metric="{m}"}}', round(v, 4)))
+        g(
+            "hitl_autochan_link",
+            "Time-weighted DUT link health on each channel this rig used (dup: duplicate "
+            "TCP segments / segments; retry: retried+failed DUT frames / frames).",
+            "gauge",
+            link,
+        )
+        me = model.Rig(
+            self.cfg.host,
+            self.channel or 0,
+            False,
+            radio=model.radio_factor(self.driver),
+            link=self.link.to_json(now),
+        )
+        g(
+            "hitl_autochan_sensitivity",
+            "Contention sensitivity the plan uses for this rig (radio factor x measured suffering).",
+            "gauge",
+            [(f'{{driver="{self.driver}"}}', round(model.sensitivity(me, model.Weights()), 4))],
+        )
         rates = [s.tx_bitrate_mbps for s in self.stations if s.tx_bitrate_mbps]
         g(
             "hitl_autochan_stations",
@@ -700,6 +781,15 @@ class Agent:
             [(f'{{peer="{p}"}}', int(u)) for p, u in sorted(self.peer_up.items())],
         )
         g(
+            "hitl_autochan_link_samples_total",
+            "DUT link-health samples, accepted and rejected.",
+            "counter",
+            [
+                ('{result="ok"}', c.get("link_samples", 0)),
+                ('{result="rejected"}', c.get("link_rejected", 0)),
+            ],
+        )
+        g(
             "hitl_autochan_tick_errors_total",
             "Loop iterations that raised.",
             "counter",
@@ -746,6 +836,21 @@ def serve(agent: Agent, port: int) -> http.server.ThreadingHTTPServer:
                 self._send(404, "{}")
 
         def do_POST(self) -> None:
+            if self.path == "/link-health":
+                # From the CI runner over the tailnet. Never from the DUTs' AP subnet.
+                if self.client_address[0].startswith("10.42."):
+                    self._send(403, "{}")
+                    return
+                try:
+                    n = min(int(self.headers.get("Content-Length") or 0), 1 << 16)
+                    sample = json.loads(self.rfile.read(n) or b"{}")
+                except ValueError:
+                    self._send(400, "{}")
+                    return
+                with agent.op_lock:
+                    ok, why = agent.ingest_link_health(sample if isinstance(sample, dict) else {})
+                self._send(200 if ok else 409, json.dumps({"ok": ok, "reason": why}))
+                return
             # Re-enable switching after an operator looked at a rollback. Loopback only.
             if self.path == "/reset" and self.client_address[0] in ("127.0.0.1", "::1"):
                 with agent.lock:

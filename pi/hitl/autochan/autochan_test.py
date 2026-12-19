@@ -16,6 +16,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import iwparse  # noqa: E402
+import linkhealth  # noqa: E402
 import model  # noqa: E402
 
 import agent  # noqa: E402
@@ -349,28 +350,111 @@ class PlanTest(unittest.TestCase):
         # Sharing 6 with a light AP beats sharing 11 with a test rig.
         self.assertEqual(sorted(p.assignment[n] for n in ("r1", "r2", "r3")), [1, 6, 11])
 
-    def test_recorded_fleet_2026_12_19(self):
-        """Today's channels + rig-4's scan + rig-1's survey: what would the fleet do?"""
+    def recorded_estimates(self):
         ce = model.ChannelEstimates(6 * 3600)
         ce.add("interference", model.scan_interference(iwparse.parse_scan(testdata(SCAN)), CH), NOW)
         busy = model.survey_busy(iwparse.parse_survey(testdata(SURVEY)))
         ce.add("busy", {c: busy[c] for c in CH}, NOW)
-        e = ce.to_json(NOW)
+        return ce.to_json(NOW)
+
+    def fleet(self, channels, e, links=None):
+        """The four test rigs (rig-4/5 are RTL8851BU dongle APs) + the two light fleet APs."""
+        links = links or {}
+        radio = {"hitl-rig-4": 2.0, "hitl-rig-5": 2.0}
         rigs = {
-            "hitl-rig-1": rig("hitl-rig-1", 1, estimates=e),
-            "hitl-rig-2": rig("hitl-rig-2", 11, estimates=e),
-            "hitl-rig-4": rig("hitl-rig-4", 11, estimates=e),
-            "hitl-rig-5": rig("hitl-rig-5", 1, estimates=e),
-            "amd-rig-ap": rig("amd-rig-ap", 6, movable=False, eligible=False, load=0.3),
-            "mac-mini-hitl": rig("mac-mini-hitl", 11, movable=False, eligible=False, load=0.3),
+            n: rig(n, ch, estimates=e, radio=radio.get(n, 1.0), link=links.get(n, {}))
+            for n, ch in channels.items()
+        }
+        rigs["amd-rig-ap"] = rig("amd-rig-ap", 6, movable=False, eligible=False, load=0.3)
+        rigs["mac-mini-hitl"] = rig("mac-mini-hitl", 11, movable=False, eligible=False, load=0.3)
+        return rigs
+
+    def test_recorded_ch6_is_worse_for_a_dongle_than_sharing(self):
+        """D-887: rig-5 alone on 6 (house mesh on 7) did worse than sharing 1 or 11 with a
+        brcmfmac rig. The recorded data must reproduce that ordering."""
+        e = self.recorded_estimates()
+        w = model.Weights()
+        r5 = rig("hitl-rig-5", 11, estimates=e, radio=2.0)
+        sens = model.sensitivity(r5, w)
+        alone_on_6 = (
+            model.rig_channel_cost(r5, {"r": e}, 6, w, sens) + w.cochannel * 0.3 * sens
+        )  # amd-rig-ap
+        shared_11 = model.rig_channel_cost(r5, {"r": e}, 11, w, sens) + w.cochannel * sens * 1.0
+        self.assertGreater(alone_on_6, shared_11)
+
+    def test_live_fleet_2026_12_19_d887(self):
+        """Channels after D-887 (rig-1+rig-4 on 1, rig-2+rig-5 on 11): already one dongle per
+        brcmfmac rig. The only move worth making is a brcmfmac rig trying the loud 6."""
+        e = self.recorded_estimates()
+        rigs = self.fleet({"hitl-rig-1": 1, "hitl-rig-4": 1, "hitl-rig-2": 11, "hitl-rig-5": 11}, e)
+        p = model.plan(rigs, CH, NOW)
+        self.assertEqual(len(p.movers), 1)
+        self.assertIn(p.movers[0], ("hitl-rig-1", "hitl-rig-2"))
+        self.assertEqual(p.assignment[p.movers[0]], 6)
+        self.assertNotEqual(p.assignment["hitl-rig-4"], p.assignment["hitl-rig-5"])
+        self.assertNotEqual(p.assignment["hitl-rig-4"], 6)
+        self.assertNotEqual(p.assignment["hitl-rig-5"], 6)
+
+    def test_dongle_rigs_never_paired(self):
+        e = self.recorded_estimates()
+        rigs = self.fleet({"hitl-rig-1": 1, "hitl-rig-2": 1, "hitl-rig-4": 11, "hitl-rig-5": 11}, e)
+        p = model.plan(rigs, CH, NOW)
+        self.assertNotEqual(p.assignment["hitl-rig-4"], p.assignment["hitl-rig-5"])
+        self.assertGreater(p.improvement, model.Policy().min_gain)
+
+    def test_mixed_pairs_beat_like_pairs(self):
+        e = est(c1=0.1, c6=0.1, c11=0.1)
+        # Only two channels: two pairs are unavoidable; dongle+brcmfmac twice beats
+        # dongle+dongle and brcmfmac+brcmfmac (2+2 < 4+1).
+        rigs = {
+            "b1": rig("b1", 1, estimates=e),
+            "b2": rig("b2", 1, estimates=e),
+            "d1": rig("d1", 11, estimates=e, radio=2.0),
+            "d2": rig("d2", 11, estimates=e, radio=2.0),
+        }
+        p = model.plan(rigs, (1, 11), NOW)
+        self.assertNotEqual(p.assignment["d1"], p.assignment["d2"])
+        self.assertNotEqual(p.assignment["b1"], p.assignment["b2"])
+
+    def test_most_suffering_rig_gets_the_clean_channel(self):
+        e = est(c1=0.1, c6=0.1, c11=0.1)
+        hurt = {"6": {"dup": {"mean": 0.3, "weight": 3.0}, "retry": {"mean": 0.3, "weight": 3.0}}}
+        fine = {"6": {"dup": {"mean": 0.01, "weight": 3.0}}}
+        rigs = {
+            "r1": rig("r1", 1, estimates=e),
+            "r2": rig("r2", 1, estimates=e),
+            "r3": rig("r3", 6, estimates=e, link=fine),
+            "r4": rig("r4", 6, estimates=e, link=hurt),
         }
         p = model.plan(rigs, CH, NOW)
-        self.assertGreater(p.improvement, model.Policy().min_gain)
-        # Exactly one test rig takes the busy-but-lightly-shared 6; 1 and 11 keep two
-        # rigs each counting the mac bench.
-        on6 = [n for n, c in p.assignment.items() if c == 6 and n.startswith("hitl-")]
-        self.assertEqual(len(on6), 1)
-        self.assertEqual(len(p.movers), 1)
+        alone = [n for n in rigs if list(p.assignment.values()).count(p.assignment[n]) == 1]
+        self.assertIn("r4", alone)
+
+    def test_link_evidence_penalises_the_channel_it_was_seen_on(self):
+        w = model.Weights()
+        bad6 = {"6": {"dup": {"mean": 0.4, "weight": 2.0}}}
+        r = rig("r", 1, link=bad6)
+        e = est(c1=0.1, c6=0.1, c11=0.1)
+        s = model.sensitivity(r, w)
+        self.assertEqual(s, 1.0)  # no evidence on its current channel
+        self.assertGreater(
+            model.rig_channel_cost(r, {"r": e}, 6, w, s),
+            model.rig_channel_cost(r, {"r": e}, 11, w, s),
+        )
+
+    def test_suffering_and_sensitivity(self):
+        w = model.Weights()
+        self.assertEqual(model.suffering({}, 1, w), (None, 0.0))
+        link = {"1": {"dup": {"mean": 0.2, "weight": 0.5}, "retry": {"mean": 0.4, "weight": 4}}}
+        val, conf = model.suffering(link, 1, w)
+        self.assertAlmostEqual(val, 0.2 + 0.5 * 0.4)
+        self.assertEqual(conf, 1.0)
+        self.assertAlmostEqual(
+            model.sensitivity(rig("d", 1, radio=2.0, link=link), w), 2.0 * (1 + 2.0 * 0.4)
+        )
+        self.assertEqual(model.radio_factor("rtw89_8851bu_git"), 2.0)
+        self.assertEqual(model.radio_factor("brcmfmac"), 1.0)
+        self.assertEqual(model.radio_factor(""), 1.0)
 
 
 def p_mover(rigs):
@@ -422,6 +506,7 @@ class FakeIo(agent.Io):
         self.maint = {"cordoned": False, "active": 0, "queued": 0}
         self.after_cordon = None  # override what POST /maintenance returns (race)
         self.calls = []
+        self.offchan = []  # (kind, cordoned at the time, daemon snapshot)
         self.up_fails_for = set()
         self.peer_states = {}
 
@@ -445,8 +530,10 @@ class FakeIo(agent.Io):
             )
             return 0, out
         if args[:2] == ("survey", "dump"):
+            self.offchan.append(("survey", self.maint["cordoned"], dict(self.maint)))
             return 0, testdata(SURVEY)
         if args[0] == "scan":
+            self.offchan.append(("scan", self.maint["cordoned"], dict(self.maint)))
             return 0, testdata(SCAN)
         return 1, "unknown"
 
@@ -681,6 +768,171 @@ class AgentTest(unittest.TestCase):
         d = json.loads(json.dumps(a.published(), default=str))
         self.assertEqual(d["host"], "hitl-rig-9")
         self.assertIn("estimates", d)
+
+
+class SurveyGateTest(unittest.TestCase):
+    """brcmfmac's `iw survey dump` retunes the radio to every channel for 80 ms (about
+    3.3 s off-channel per dump; brcmf_cfg80211_dump_survey), and a scan leaves the
+    channel for seconds on any driver. Neither may ever run outside the idle gate."""
+
+    def run_ticks(self, maint, ticks=6, step=600):
+        a, io = make_agent()
+        a.cfg.mode = "observe"
+        io.maint = dict(maint)
+        for _ in range(ticks):
+            a.last_measure = 0
+            a.tick()
+            io.t += step
+        return a, io
+
+    def test_never_while_active(self):
+        _, io = self.run_ticks({"cordoned": False, "active": 1, "queued": 0})
+        self.assertEqual(io.offchan, [])
+
+    def test_never_while_queued(self):
+        _, io = self.run_ticks({"cordoned": False, "active": 0, "queued": 4})
+        self.assertEqual(io.offchan, [])
+
+    def test_never_under_an_operator_cordon(self):
+        _, io = self.run_ticks({"cordoned": True, "active": 0, "queued": 0})
+        self.assertEqual(io.offchan, [])
+
+    def test_never_before_min_idle(self):
+        _, io = self.run_ticks({"cordoned": False, "active": 0, "queued": 0}, ticks=3, step=30)
+        self.assertEqual(io.offchan, [])
+
+    def test_never_when_daemon_unreachable(self):
+        a, io = make_agent()
+        io.http_json = lambda *a_, **k: None
+        for _ in range(4):
+            a.last_measure = 0
+            a.tick()
+            io.t += 600
+        self.assertEqual(io.offchan, [])
+
+    def test_only_inside_our_cordon_when_idle(self):
+        _, io = self.run_ticks({"cordoned": False, "active": 0, "queued": 0})
+        self.assertTrue(io.offchan)
+        for kind, cordoned, snap in io.offchan:
+            self.assertTrue(cordoned, kind)
+            self.assertEqual(snap["active"], 0)
+        self.assertEqual({k for k, _, _ in io.offchan}, {"survey", "scan"})
+
+    def test_aborts_when_a_reservation_wins_the_race(self):
+        a, io = make_agent()
+        a.tracker.observe(io.maint, io.t)
+        io.t += 600
+        io.after_cordon = {"cordoned": True, "active": 1, "queued": 0}
+        a.last_measure = 0
+        a.tick()
+        self.assertEqual(io.offchan, [])
+
+
+SERIAL = """\
+52534365063 [net] t=15003 segs=0 ooo=0 dup=0 txr=0/0/0/0/0 txr_max=0us
+52539380171 [net] t=20008 segs=600 ooo=0 dup=60 txr=400/300/90/10/0 txr_max=1us
+52544373429 [net] t=25009 segs=1000 ooo=0 dup=200 txr=900/600/250/50/0 txr_max=1us
+something else
+52549373429 [net] t=5000 segs=100 ooo=0 dup=10 txr=100/90/10/0/0 txr_max=1us
+"""
+
+
+class LinkHealthTest(unittest.TestCase):
+    def test_parse_serial_sums_across_counter_resets(self):
+        st = linkhealth.parse_serial(SERIAL)
+        self.assertEqual((st.segs, st.dup), (1100, 210))
+        self.assertEqual((st.frames, st.retried, st.failed), (1000, 260, 50))
+        self.assertAlmostEqual(st.dup_rate, 210 / 1100)
+        self.assertAlmostEqual(st.retry_rate, 310 / 1000)
+
+    def test_too_little_traffic(self):
+        st = linkhealth.parse_serial("x [net] t=1 segs=100 dup=50 txr=10/5/5/0/0\n")
+        self.assertIsNone(st.dup_rate)
+        self.assertIsNone(st.retry_rate)
+
+    def test_unit_of(self):
+        self.assertEqual(
+            linkhealth.unit_of(
+                "d/pi_hitl_harness__live_latency_netstack__serial-c6-877188-1fa7efe25749f3a1.log"
+            ),
+            "c6-877188",
+        )
+        self.assertIsNone(linkhealth.unit_of("d/notes.txt"))
+
+    def test_aggregate_per_rig(self):
+        logs = [
+            ("a__serial-c6-877188-1fa7efe25749f3a1.log", SERIAL, 10_000.0),
+            ("b__serial-c6-86ff9c-0000000000000001.log", SERIAL, 11_000.0),
+            (
+                "c__serial-c6-107950-0000000000000002.log",
+                SERIAL.replace("dup=200", "dup=0"),
+                9_000.0,
+            ),
+            ("d__serial-c6-ffffff-0000000000000003.log", SERIAL, 9_000.0),  # unknown unit
+        ]
+        units = {"c6-877188": "hitl-rig-4", "c6-86ff9c": "hitl-rig-4", "c6-107950": "hitl-rig-1"}
+        agg = linkhealth.aggregate(logs, units)
+        self.assertEqual(set(agg), {"hitl-rig-4", "hitl-rig-1"})
+        self.assertEqual(agg["hitl-rig-4"]["segs"], 2200)
+        self.assertEqual(agg["hitl-rig-4"]["logs"], 2)
+        self.assertAlmostEqual(agg["hitl-rig-4"]["dup"], 420 / 2200)
+        self.assertEqual(agg["hitl-rig-4"]["since"], 10_000.0 - linkhealth.ATTEMPT_MAX_S)
+        self.assertLess(agg["hitl-rig-1"]["dup"], agg["hitl-rig-4"]["dup"])
+
+
+class IngestTest(unittest.TestCase):
+    def test_ingest_attributes_to_current_channel(self):
+        a, io = make_agent(channel=11)
+        a.tick()
+        ok, _ = a.ingest_link_health({"dup": 0.25, "retry": 0.3, "since": io.t - 600})
+        self.assertTrue(ok)
+        self.assertAlmostEqual(a.link.get(11, "dup", io.t)[0], 0.25)
+        self.assertIn("11", a.published()["link"])
+        self.assertIn('hitl_autochan_link{channel="11",metric="dup"} 0.25', a.metrics_text())
+
+    def test_ingest_drops_samples_spanning_a_switch(self):
+        a, io = make_agent(channel=11)
+        a.tick()
+        a.state["last_switch"] = io.t - 100
+        ok, why = a.ingest_link_health({"dup": 0.25, "since": io.t - 600})
+        self.assertFalse(ok)
+        self.assertIn("switch", why)
+        self.assertIsNone(a.link.get(11, "dup", io.t)[0])
+
+    def test_ingest_rejects_garbage(self):
+        a, io = make_agent()
+        a.tick()
+        self.assertFalse(a.ingest_link_health({"dup": 7, "since": io.t})[0])
+        self.assertFalse(a.ingest_link_health({"since": io.t})[0])
+
+    def test_link_health_raises_sensitivity_in_the_plan(self):
+        a, io = make_agent(channel=1)
+        a.cfg.radio_driver = "rtw89_8851bu_git"
+        a.driver = "rtw89_8851bu_git"
+        a.tick()
+        a.ingest_link_health({"dup": 0.3, "retry": 0.3, "since": io.t})
+        me = a.rigs()[a.cfg.host]
+        self.assertEqual(me.radio, 2.0)
+        self.assertGreater(model.sensitivity(me, model.Weights()), 2.0)
+
+    def test_http_post(self):
+        import urllib.request
+
+        a, io = make_agent(channel=6)
+        a.tick()
+        srv = agent.serve(a, 0)
+        try:
+            port = srv.server_address[1]
+            body = json.dumps({"dup": 0.1, "retry": 0.2, "since": io.t}).encode()
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/link-health", data=body, method="POST"
+            )
+            req.add_header("Content-Type", "application/json")
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertTrue(json.loads(r.read())["ok"])
+        finally:
+            srv.shutdown()
+        self.assertAlmostEqual(a.link.get(6, "retry", io.t)[0], 0.2)
 
 
 if __name__ == "__main__":

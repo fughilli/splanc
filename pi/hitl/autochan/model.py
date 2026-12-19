@@ -27,12 +27,21 @@ The rigs share one rack, so they hear each other and the same neighbours. Every
 rig computes the same fleet-wide assignment from the published states: the
 channel per movable rig minimising
 
-    sum_i ext_cost(c_i) + sum_{i<j in range} cochannel_penalty * overlap(c_i, c_j)
+    sum_i sens_i * (ext_cost(c_i) + link * suffering_i(c_i))
+    + sum_{i<j in range} cochannel * overlap(c_i, c_j) * sens_i * sens_j
     + sum_i move_penalty * [c_i != current_i]
 
 by brute force (3^n for n <= ~7 rigs). ext_cost pools every rig's estimate
 (weighted by its confidence, the rig's own counted twice), since they hear the
-same air. Hysteresis: the plan must beat the current assignment by `min_gain`;
+same air. sens_i, a rig's sensitivity to contention, is its radio factor (the
+RTL8851BU dongle APs suffer about twice what the Pi 5 brcmfmac does on a shared
+channel) raised by the DUT link health measured on its current channel
+(duplicate TCP segments and retries from the DUT serial stats, linkhealth.py).
+The product sens_i * sens_j pairs a dongle rig with a brcmfmac rig, or gives it a
+channel to itself, and gives the rig that suffers most the cleanest channel.
+suffering_i(c) is direct evidence: how that rig's DUTs fared on c before.
+
+Hysteresis: the plan must beat the current assignment by `min_gain`;
 each rig keeps a channel at least `min_dwell_s`; only ONE rig moves at a time (the
 eligible mover with the largest gain, ties by name) and none while any rig
 switched within `settle_s`, so each move is measured before the next.
@@ -207,13 +216,39 @@ class ChannelEstimates:
 
 @dataclasses.dataclass(frozen=True)
 class Weights:
+    """Cost weights. Calibrated on 2026-12-19: a dongle rig alone on ch6 (house mesh
+    on 7, interference index 4.3) did WORSE than sharing 1 or 11 with a brcmfmac rig,
+    so a loud channel must be able to cost more than one co-channel pair."""
+
     busy: float = 1.0
-    # Interference index -> cost in 0..1: an index of `interference_cap` (two loud
-    # co-channel neighbours) or more costs what a fully busy survey would.
+    # Interference index (sum of overlap * rssi weight per neighbour BSS) -> cost.
     interference: float = 0.5
-    interference_cap: float = 2.0
+    interference_cap: float = 6.0
     cochannel: float = 1.0
     move: float = 0.05
+    # DUT link health (duplicate TCP segments, 802.11 retries from the DUT serial
+    # stats): suffering = dup * link_dup + retry * link_retry, 0..~1.5.
+    link_dup: float = 1.0
+    link_retry: float = 0.5
+    # Direct evidence: a rig's suffering measured ON channel c adds this much x
+    # suffering to its cost of c.
+    link: float = 2.0
+    # A suffering rig is more sensitive everywhere: sensitivity = radio factor x
+    # (1 + suffer_gain x suffering on its current channel).
+    suffer_gain: float = 2.0
+
+
+# How much more an AP radio suffers from contention than the Pi 5's brcmfmac.
+# Measured 2026-12-15..19: on a shared channel the RTL8851BU (rtw89) dongle rigs
+# ran 15-36 % duplicate segments while their brcmfmac co-channel peers ran 0-3 %.
+RADIO_FACTORS = {"brcmfmac": 1.0, "rtw89": 2.0}
+
+
+def radio_factor(driver: str) -> float:
+    for k, v in RADIO_FACTORS.items():
+        if k in (driver or ""):
+            return v
+    return 1.0
 
 
 def pooled_metric(
@@ -234,18 +269,43 @@ def pooled_metric(
 
 
 def ext_cost(published: Mapping[str, Mapping], ch: int, self_name: str, w: Weights) -> float:
-    """External congestion cost of channel `ch`, 0..1 (0 = no evidence of congestion)."""
-    parts = []
+    """External congestion cost of channel `ch` (0 = no evidence of congestion, up to
+    busy + interference x cap = 4 with the default weights)."""
+    cost = 0.0
     busy = pooled_metric(published, ch, "busy", self_name)
     if busy is not None:
-        parts.append((w.busy, busy))
+        cost += w.busy * busy
     intf = pooled_metric(published, ch, "interference", self_name)
     if intf is not None:
-        parts.append((w.interference, min(intf, w.interference_cap) / w.interference_cap))
-    if not parts:
-        return 0.0
-    tot = sum(a for a, _ in parts)
-    return sum(a * v for a, v in parts) / tot
+        cost += w.interference * min(intf, w.interference_cap)
+    return cost
+
+
+def suffering(link: Mapping, ch: int, w: Weights) -> tuple[Optional[float], float]:
+    """(suffering, confidence 0..1) of a rig's DUT links on channel `ch`, from its
+    published link estimates {"<ch>": {"dup": {mean, weight}, "retry": {...}}}."""
+    per = (link or {}).get(str(ch)) or {}
+    val, conf = 0.0, 0.0
+    for metric, k in (("dup", w.link_dup), ("retry", w.link_retry)):
+        v = per.get(metric)
+        if v and float(v.get("weight", 0)) > 0:
+            val += k * float(v["mean"])
+            conf = max(conf, min(1.0, float(v["weight"])))
+    return (val, conf) if conf > 0 else (None, 0.0)
+
+
+def sensitivity(r: "Rig", w: Weights) -> float:
+    """How much contention hurts this rig: radio factor, raised by measured suffering."""
+    s, conf = suffering(r.link, r.channel, w)
+    return r.radio * (1.0 + w.suffer_gain * (s or 0.0) * conf)
+
+
+def rig_channel_cost(
+    r: "Rig", published: Mapping[str, Mapping], ch: int, w: Weights, sens: float
+) -> float:
+    """Movable rig r's own cost of sitting on ch: sensitivity x (external + its own link evidence)."""
+    s, conf = suffering(r.link, ch, w)
+    return sens * (ext_cost(published, ch, r.name, w) + w.link * (s or 0.0) * conf)
 
 
 # --- plan ------------------------------------------------------------------------
@@ -267,6 +327,10 @@ class Rig:
     # A test rig is 1; a fleet AP learned from scans (amd-rig's phone bench, the mac
     # bench) carries little traffic and defaults lower.
     load: float = 1.0
+    # Radio factor (RADIO_FACTORS): how badly this AP's radio copes with contention.
+    radio: float = 1.0
+    # Published DUT link-health estimates per channel (see suffering()).
+    link: Mapping = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -288,7 +352,15 @@ def objective(
     costs: Mapping[str, Mapping[int, float]],
     in_range: Mapping[frozenset, bool],
     w: Weights,
+    sens: Optional[Mapping[str, float]] = None,
 ) -> float:
+    """Sum of movable rigs' channel costs + move penalties + co-channel penalties.
+
+    A co-channel pair costs cochannel x overlap x load_a x load_b x sens_a x sens_b:
+    the product (not the sum) of sensitivities makes two dongle rigs on one channel
+    (2 x 2 = 4) worse than two mixed pairs (2 x 1 each), so the plan pairs a dongle
+    rig with a brcmfmac rig, or gives it a channel to itself."""
+    sens = sens or {}
     total = 0.0
     names = sorted(assign)
     for n in names:
@@ -299,7 +371,14 @@ def objective(
                 total += w.move
     for a, b in itertools.combinations(names, 2):
         if in_range.get(frozenset((a, b)), True):
-            total += w.cochannel * overlap(assign[a], assign[b]) * rigs[a].load * rigs[b].load
+            total += (
+                w.cochannel
+                * overlap(assign[a], assign[b])
+                * rigs[a].load
+                * rigs[b].load
+                * sens.get(a, rigs[a].radio)
+                * sens.get(b, rigs[b].radio)
+            )
     return total
 
 
@@ -314,13 +393,16 @@ def plan(
     """Best fleet assignment. Fixed rigs keep their channel; movable rigs pick one."""
     in_range = in_range or {}
     published = {n: r.estimates for n, r in rigs.items()}
+    sens = {n: sensitivity(r, w) for n, r in rigs.items()}
     costs = {
-        n: {c: ext_cost(published, c, n, w) for c in channels} for n, r in rigs.items() if r.movable
+        n: {c: rig_channel_cost(r, published, c, w, sens[n]) for c in channels}
+        for n, r in rigs.items()
+        if r.movable
     }
     names = sorted(rigs)
     movable = [n for n in names if rigs[n].movable]
     current = {n: rigs[n].channel for n in names}
-    cur_cost = objective(current, rigs, costs, in_range, w)
+    cur_cost = objective(current, rigs, costs, in_range, w, sens)
 
     def options(n: str) -> list[int]:
         r = rigs[n]
@@ -332,7 +414,7 @@ def plan(
     for combo in itertools.product(*(options(n) for n in movable)):
         assign = dict(current)
         assign.update(zip(movable, combo))
-        cst = objective(assign, rigs, costs, in_range, w)
+        cst = objective(assign, rigs, costs, in_range, w, sens)
         # Strictly better only, so ties keep the status quo (and are deterministic:
         # product() enumerates in a fixed order).
         if cst < best_cost - 1e-9:
@@ -344,7 +426,7 @@ def plan(
         # A mover's gain: the objective drop from moving only it, from the status quo.
         solo = dict(current)
         solo[n] = best[n]
-        gains[n] = cur_cost - objective(solo, rigs, costs, in_range, w)
+        gains[n] = cur_cost - objective(solo, rigs, costs, in_range, w, sens)
     return Plan(best, cur_cost, best_cost, movers, gains)
 
 

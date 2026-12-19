@@ -15,6 +15,7 @@ py_library(
     srcs = [
         "agent.py",
         "iwparse.py",
+        "linkhealth.py",
         "model.py",
     ],
     imports = ["."],
