@@ -36,8 +36,53 @@
 //! length-dependent PHY SIGNAL/rate encoding for ARBITRARY frames is the
 //! remaining piece (M1b); the proof reused a captured rate-register set.
 
+use core::sync::atomic::{AtomicU8, Ordering};
+
 use crate::regs::{mac, mmio};
 use crate::rx::{Buf, Overflow, MAX_FRAME};
+
+/// The template's TX power byte (the low byte of the `0x54ac` word): full power.
+pub const TX_PWR_FULL: u8 = 0x14;
+/// Measured on silicon (docs/design/mesh-m3a.md): the power byte is linear at about
+/// 1.25 dB per step (RSSI -19/-29/-39 dBm at 0x14/0x0C/0x04), so 4 steps = 5 dB.
+pub const TX_PWR_DB_PER_4_STEPS: u8 = 5;
+
+/// The cap every transmit's power byte is clamped to ([`set_tx_atten_db`]). Per thread
+/// under test, like the stub register file, so parallel tests don't see each other's cap.
+#[cfg(not(test))]
+static TX_PWR_CAP: AtomicU8 = AtomicU8::new(TX_PWR_FULL);
+#[cfg(test)]
+std::thread_local! {
+    static TX_PWR_CAP: AtomicU8 = const { AtomicU8::new(TX_PWR_FULL) };
+}
+#[cfg(not(test))]
+fn with_cap<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
+    f(&TX_PWR_CAP)
+}
+#[cfg(test)]
+fn with_cap<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
+    TX_PWR_CAP.with(f)
+}
+
+/// The power byte for `atten_db` dB below full power, rounded to the nearest step
+/// (1.25 dB) and floored at 0 (about 25 dB down).
+pub const fn pwr_for_atten_db(atten_db: u8) -> u8 {
+    let steps = (atten_db as u32 * 4 + TX_PWR_DB_PER_4_STEPS as u32 / 2) / TX_PWR_DB_PER_4_STEPS as u32;
+    if steps >= TX_PWR_FULL as u32 { 0 } else { TX_PWR_FULL - steps as u8 }
+}
+
+/// Cap every transmit (both submit paths) at `atten_db` dB below full power; 0 restores
+/// full power. Returns the power byte now in force.
+pub fn set_tx_atten_db(atten_db: u8) -> u8 {
+    let p = pwr_for_atten_db(atten_db);
+    with_cap(|c| c.store(p, Ordering::Relaxed));
+    p
+}
+
+/// The power byte cap now in force (`TX_PWR_FULL` unless lowered).
+pub fn tx_pwr_cap() -> u8 {
+    with_cap(|c| c.load(Ordering::Relaxed))
+}
 
 /// The C6 lower-MAC exposes several EDCA transmit queues; management/assoc
 /// traffic and the four access categories map onto these. The per-queue
@@ -376,7 +421,8 @@ impl<const N: usize> TxRing<N> {
         mmio::write32(mac::txq_reg(0x600A_5488, queue, s), flen); // PLCP1 = 802.11 length
         mmio::write32(mac::txq_reg(0x600A_548C, queue, s), 0x0002_0000);
         mmio::write32(mac::txq_reg(0x600A_5490, queue, s), 0x0011_1110);
-        mmio::write32(mac::txq_reg(0x600A_54AC, queue, s), 0x1414_0014); // rate/format
+        // Signal word: the template's 0x1414_0014, its low byte the power (capped).
+        mmio::write32(mac::txq_reg(0x600A_54AC, queue, s), 0x1414_0000 | tx_pwr_cap() as u32);
         mmio::write32(mac::txq_reg(0x600A_54B0, queue, s), 0x0000_4081);
         mmio::write32(mac::txq_reg(0x600A_54B4, queue, s), 0x0040_0000);
         mmio::write32(mac::txq_reg(0x600A_54B8, queue, s), 0x0040_0000);
@@ -386,6 +432,7 @@ impl<const N: usize> TxRing<N> {
     /// [`set_rate`] at an explicit TX rate code (`p2p::tx_words`) and TX power byte
     /// (`pwr`, the low byte of the queue's power word; 0x14 is the template's), for the
     /// P2P path (mesh M3a). Rate 0 with `pwr = 0x14` writes exactly what [`set_rate`] does.
+    /// `pwr` is clamped to the cap ([`set_tx_atten_db`]).
     ///
     /// # Safety
     /// MMIO; the MAC + PHY must be initialized.
@@ -400,6 +447,7 @@ impl<const N: usize> TxRing<N> {
         mmio::write32(mac::txq_reg(0x600A_5488, queue, s), w.plcp1);
         mmio::write32(mac::txq_reg(0x600A_548C, queue, s), 0x0002_0000);
         mmio::write32(mac::txq_reg(0x600A_5490, queue, s), 0x0011_1110);
+        let pwr = pwr.min(tx_pwr_cap());
         mmio::write32(mac::txq_reg(mac::TXQ_PWR_BASE, queue, s), 0x1414_0000 | pwr as u32);
         mmio::write32(mac::txq_reg(0x600A_54B0, queue, s), 0x0000_4081);
         mmio::write32(mac::txq_reg(0x600A_54B4, queue, s), 0x0040_0000);
@@ -553,6 +601,33 @@ mod tests {
         unsafe { ring.set_rate_ex(i, crate::p2p::RATE_6M, 0x14) };
         assert_eq!(mmio::test_get(0x600A_5488).unwrap(), 0xb000 | 124);
         assert_eq!(mmio::test_get(0x600A_54BC).unwrap(), 0x0040_02c4);
+    }
+
+    #[test]
+    fn atten_maps_to_power_byte_steps() {
+        assert_eq!(pwr_for_atten_db(0), 0x14);
+        assert_eq!(pwr_for_atten_db(10), 0x0C);
+        assert_eq!(pwr_for_atten_db(20), 0x04);
+        assert_eq!(pwr_for_atten_db(1), 0x13);
+        assert_eq!(pwr_for_atten_db(25), 0);
+        assert_eq!(pwr_for_atten_db(200), 0);
+    }
+
+    #[test]
+    fn tx_atten_caps_both_submit_paths() {
+        let mut ring: TxRing<2> = TxRing::new();
+        let i = ring.load_frame_next(&[0xd0; 120], 0).unwrap();
+        mmio::test_reset();
+        set_tx_atten_db(10);
+        unsafe { ring.set_rate(i) };
+        assert_eq!(mmio::test_get(0x600A_54AC).unwrap(), 0x1414_000C);
+        unsafe { ring.set_rate_ex(i, 0, 0x14) };
+        assert_eq!(mmio::test_get(0x600A_54AC).unwrap(), 0x1414_000C);
+        unsafe { ring.set_rate_ex(i, 0, 0x04) }; // a lower explicit power stays lower
+        assert_eq!(mmio::test_get(0x600A_54AC).unwrap(), 0x1414_0004);
+        set_tx_atten_db(0);
+        unsafe { ring.set_rate(i) };
+        assert_eq!(mmio::test_get(0x600A_54AC).unwrap(), 0x1414_0014);
     }
 
     #[test]
