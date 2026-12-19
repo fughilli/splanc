@@ -1635,6 +1635,22 @@ body.is-locked {
   border-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
+/* Effect preview (EffectThumbnailLoops): a dotted placeholder until it paints. */
+.show-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-ctrl);
+  overflow: hidden;
+  background: radial-gradient(circle, #31313a 1px, transparent 1.5px) center / 6px 6px #141419;
+}
+.show-thumb .fx-thumb-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
 .show-row-name {
   flex: 1;
   white-space: nowrap;

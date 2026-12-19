@@ -1,4 +1,4 @@
-import { setFxAssetRoot, warmFxRuntime } from "./preview";
+import { fxEngineId, setFxAssetRoot, warmFxRuntime } from "./preview";
 import { renderThumbnail, type ThumbnailReply, type ThumbnailRequest } from "./thumbnailFrames";
 
 const worker = self as unknown as {
@@ -32,8 +32,11 @@ worker.onmessage = ({ data }) => {
       if (!control.signal.aborted) worker.postMessage({ id: job.id, poster });
       releasePoster();
     }, control.signal))
-    .then((result) => {
-      if (!control.signal.aborted) worker.postMessage({ id: job.id, ...result });
+    .then(async (result) => {
+      // The wasm this worker just ran is in the HTTP cache: digesting it costs
+      // no download, and stamps the frames with the engine that made them.
+      const engine = await fxEngineId().catch(() => undefined);
+      if (!control.signal.aborted) worker.postMessage({ id: job.id, ...result, ...(engine ? { engine } : {}) });
     })
     .catch(() => {
       if (!control.signal.aborted) worker.postMessage({ id: job.id, error: true });

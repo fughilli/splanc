@@ -14,18 +14,12 @@
  * unit-tested; the IndexedDB wrapper around them is browser-only.
  */
 
+import { selectThumbnailEvictions, THUMBNAIL_TOUCH_MS } from "../fx/thumbnailKey";
+
 /** Clips expire after a week — long enough to stay warm, bounded over time. */
 export const PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Hard cap on cached clips; oldest are evicted past this. */
 export const MAX_ENTRIES = 60;
-/**
- * Cap on cached library thumbnails (one per effect). Well above a large library,
- * so scrolling one never evicts and re-renders its own tiles. A thumbnail is a
- * 24×24 poster plus a loop of at most 72 frames (fx/thumbnailFrames.ts): under
- * ~170 KB even uncompressed, so the store stays under ~70 MB of IndexedDB in the
- * worst case (typically a few MB). Only visible tiles are held in memory.
- */
-export const THUMBNAIL_MAX_ENTRIES = 400;
 /**
  * Bump when the render PIPELINE changes (not the effect source) — e.g. adding
  * the virtual-tree path — so already-cached clips rendered by the old pipeline
@@ -95,9 +89,12 @@ export function selectEvictions(
 }
 
 const DB_NAME = "ledmapper_fxpreview";
-const DB_VERSION = 2;
+// v2 (#724): library thumbnails. v3: thumbnail last-used metadata for LRU.
+const DB_VERSION = 3;
 const STORE = "previews";
 const THUMBNAILS = "thumbnails";
+/** {id, usedAt, bytes} per thumbnail: eviction reads this, never the images. */
+const THUMB_META = "thumbmeta";
 
 let dbp: Promise<IDBDatabase> | null = null;
 function db(): Promise<IDBDatabase> {
@@ -112,6 +109,12 @@ function db(): Promise<IDBDatabase> {
         }
         if (!d.objectStoreNames.contains(THUMBNAILS)) {
           d.createObjectStore(THUMBNAILS, { keyPath: "id" }).createIndex("createdAt", "createdAt");
+        } else if (req.transaction && !d.objectStoreNames.contains(THUMB_META)) {
+          // v2 records predate the hashed key (thumbnailKey.ts): none would hit.
+          req.transaction.objectStore(THUMBNAILS).clear();
+        }
+        if (!d.objectStoreNames.contains(THUMB_META)) {
+          d.createObjectStore(THUMB_META, { keyPath: "id" }).createIndex("usedAt", "usedAt");
         }
       };
       req.onsuccess = () => {
@@ -142,8 +145,8 @@ function reqP<T>(r: IDBRequest<T>): Promise<T> {
 
 function tx<T>(
   mode: IDBTransactionMode,
-  fn: (s: IDBObjectStore) => Promise<T> | T,
-  store = STORE,
+  fn: (s: IDBObjectStore, t: IDBTransaction) => Promise<T> | T,
+  store: string | string[] = STORE,
 ): Promise<T> {
   return db().then(
     (d) =>
@@ -153,7 +156,7 @@ function tx<T>(
         t.oncomplete = () => resolve(result);
         t.onerror = () => reject(t.error);
         t.onabort = () => reject(t.error);
-        Promise.resolve(fn(t.objectStore(store)))
+        Promise.resolve(fn(t.objectStore(typeof store === "string" ? store : store[0]!), t))
           .then((r) => (result = r))
           .catch(reject);
       }),
@@ -225,13 +228,30 @@ export const previewCache = new PreviewCache();
 
 interface ThumbnailRecord {
   id: string;
+  /** Content key (fx/thumbnailKey.ts thumbnailKey). */
   key: string;
+  /** Engine id the frames were rendered with (fx/thumbnailKey.ts). */
+  engine?: string;
   createdAt: number;
   poster: ArrayBuffer;
   // Undefined means only a still was requested. Null is a verified static effect.
   loop: ArrayBuffer | null | undefined;
 }
 
+interface ThumbnailMetaRecord {
+  id: string;
+  usedAt: number;
+  bytes: number;
+}
+
+export interface CachedThumbnail {
+  poster: Blob;
+  loop: Blob | null | undefined;
+  engine: string | undefined;
+}
+
+/** Library thumbnails, one per effect, persisted with LRU eviction by last use
+ * and a byte + entry cap (fx/thumbnailKey.ts selectThumbnailEvictions). */
 export const thumbnailCache = {
   async empty(): Promise<boolean> {
     try {
@@ -241,35 +261,63 @@ export const thumbnailCache = {
     }
   },
 
-  async get(id: string, key: string): Promise<{ poster: Blob; loop: Blob | null | undefined } | undefined> {
+  async get(id: string, key: string): Promise<CachedThumbnail | undefined> {
     try {
       const record = await tx("readonly", (store) => reqP<ThumbnailRecord | undefined>(store.get(id)), THUMBNAILS);
-      if (!record || record.key !== key || isExpired(record.createdAt, Date.now())) return;
+      if (!record || record.key !== key) return;
+      void touchThumbnail(id, record);
       return {
         poster: new Blob([record.poster], { type: "image/png" }),
         loop: record.loop ? new Blob([record.loop], { type: "image/png" }) : record.loop,
+        engine: record.engine,
       };
     } catch {
       // A blocked cache is a miss.
     }
   },
 
-  async put(id: string, key: string, poster: Blob, loop: Blob | null | undefined): Promise<void> {
+  async put(id: string, key: string, poster: Blob, loop: Blob | null | undefined, engine?: string): Promise<void> {
     try {
       const bytes = await Promise.all([poster.arrayBuffer(), loop?.arrayBuffer()]);
-      const record: ThumbnailRecord = { id, key, createdAt: Date.now(), poster: bytes[0], loop: loop === null ? null : bytes[1] };
-      await tx("readwrite", async (store) => {
+      const now = Date.now();
+      const record: ThumbnailRecord = {
+        id, key, createdAt: now, poster: bytes[0], loop: loop === null ? null : bytes[1],
+        ...(engine ? { engine } : {}),
+      };
+      const size = bytes[0].byteLength + (bytes[1]?.byteLength ?? 0);
+      await tx("readwrite", async (store, t) => {
         const current = await reqP<ThumbnailRecord | undefined>(store.get(id));
+        // A still never replaces a loop of the same content and engine.
         if (loop === undefined && current?.key === key && current.loop !== undefined &&
-            !isExpired(current.createdAt, Date.now())) return;
+            current.engine === engine) return;
         await reqP(store.put(record));
-        // The write and bound are atomic across pages sharing the cache. Walk
-        // the index keys so eviction never reads the encoded images.
-        const keys = await reqP(store.index("createdAt").getAllKeys());
-        for (const old of keys.slice(0, -THUMBNAIL_MAX_ENTRIES)) store.delete(old);
-      }, THUMBNAILS);
+        const meta = t.objectStore(THUMB_META);
+        await reqP(meta.put({ id, usedAt: now, bytes: size } satisfies ThumbnailMetaRecord));
+        // The write and the bound are atomic across pages sharing the cache.
+        // Only the small metadata records are read, never the images.
+        const all = await reqP<ThumbnailMetaRecord[]>(meta.getAll());
+        for (const old of selectThumbnailEvictions(all, now)) {
+          store.delete(old);
+          meta.delete(old);
+        }
+      }, [THUMBNAILS, THUMB_META]);
     } catch {
       // The thumbnail still plays when storage is unavailable.
     }
   },
 };
+
+/** Refresh a hit's last-used time, at most every THUMBNAIL_TOUCH_MS. */
+async function touchThumbnail(id: string, record: ThumbnailRecord): Promise<void> {
+  try {
+    await tx("readwrite", async (meta) => {
+      const now = Date.now();
+      const cur = await reqP<ThumbnailMetaRecord | undefined>(meta.get(id));
+      if (cur && now - cur.usedAt < THUMBNAIL_TOUCH_MS) return;
+      const bytes = cur?.bytes ?? record.poster.byteLength + (record.loop?.byteLength ?? 0);
+      await reqP(meta.put({ id, usedAt: now, bytes } satisfies ThumbnailMetaRecord));
+    }, THUMB_META);
+  } catch {
+    // Best effort: an untouched entry just ages out sooner.
+  }
+}

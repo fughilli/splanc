@@ -69,7 +69,8 @@ const CSS = `
   align-items: center;
   justify-content: center;
 }
-.pw-thumb video, .pw-thumb canvas { width: 100%; height: 100%; object-fit: cover; }
+.pw-thumb video, .pw-thumb canvas, .pw-thumb img { image-rendering: pixelated; }
+.pw-thumb video, .pw-thumb canvas, .pw-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .pw-thumb--style { background: var(--surface-2); color: var(--text-dim); font-size: 1.25rem; }
 .pw-summary {
   display: flex;
