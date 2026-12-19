@@ -385,6 +385,66 @@ def provision_dut(res, ssid: str, password: str, timeout: float, *args, **kwargs
         return _provision_dut(res, ssid, password, timeout, *args, **kwargs)
 
 
+# A stop-on-match reader for a rig-side console capture (see stop_on_match). Runs the
+# capture under `sh -c` in its own process group, passes its stdout through
+# unchanged, and once a line matching `pattern` has been seen (after the optional
+# `arm` line), keeps passing lines for `grace` seconds and then terminates the
+# group. With no match the capture runs to its own bound, exactly as before.
+# Stdlib only: every rig (Linux toolbox, the Mac bench) has a python3, and
+# ssh_serialized already runs its lock wrapper with it.
+_STOP_ON_MATCH_PY = r"""
+import os,re,select,signal,subprocess,sys,time
+c,rx,g=sys.argv[1],re.compile(sys.argv[2]),float(sys.argv[3])
+arm=re.compile(sys.argv[4]) if len(sys.argv)>4 and sys.argv[4] else None
+p=subprocess.Popen(['sh','-c',c],stdout=subprocess.PIPE,start_new_session=True)
+fd=p.stdout.fileno();out=sys.stdout.buffer;buf=b'';hit=None;armed=arm is None
+while hit is None or time.monotonic()-hit<g:
+    if not select.select([fd],[],[],0.2)[0]:
+        continue
+    d=os.read(fd,4096)
+    if not d:
+        break
+    out.write(d);out.flush();buf+=d
+    *lines,buf=buf.split(b'\n')
+    for ln in lines:
+        t=ln.decode('utf-8','replace')
+        armed=armed or bool(arm.search(t))
+        if armed and hit is None and rx.search(t):
+            hit=time.monotonic()
+if p.poll() is None:
+    try:
+        os.killpg(p.pid,signal.SIGTERM);p.wait(timeout=5)
+    except Exception:
+        os.killpg(p.pid,signal.SIGKILL);p.wait()
+sys.exit(0 if hit is not None else p.wait())
+"""
+
+
+def stop_on_match(cmd: str, pattern: str, grace: float, arm: str | None = None) -> str:
+    """Wrap a rig console-capture command so it ends `grace` seconds after the first
+    output line matching the Python regex `pattern` (only lines after one matching
+    `arm`, if given, count), instead of always running to its fixed bound.
+
+    The capture's own bound (`timeout N cat`, `hitl-monitor --seconds N`) still applies
+    when nothing matches, so a board that never gets there fails exactly as before; a
+    match only stops the waiting early. The wrapped command stays visible in plain text,
+    so serial_capture still sees that it uses the port (and pauses the capture around
+    it) and phase timing still classifies it."""
+    argv = ["python3", "-c", _STOP_ON_MATCH_PY, cmd, pattern, f"{grace:g}"]
+    if arm:
+        argv.append(arm)
+    return shlex.join(argv)
+
+
+# A joined board: its DHCP lease (or the :443 listener the lease opens), or a board that
+# was already on this network answering the PROV with its address.
+_JOINED_LINE = r"DHCP LEASE ACQUIRED|TCP LISTEN on|PROV re-received"
+# After the first joined line, how long the provisioning capture keeps reading: the
+# lease banner comes ~10 ms after the DHCP ACK and the :443 listener within ~1 s
+# (measured 2026-12-16), so 3 s also catches a listener line printed late.
+WIRE_JOINED_GRACE_S = 3.0
+
+
 def wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
     """Provision the DUT over its wired serial console (timed as the `wire-provision`
     phase; see _wire_provision_dut)."""
@@ -429,6 +489,10 @@ def _wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
         + prov
         + "; wait"
     )
+    # The capture used to run its whole `timeout` (60-240 s) even though the join takes
+    # ~4-8 s from the PROV; it now ends WIRE_JOINED_GRACE_S after the board reports it
+    # joined. `timeout` stays the deadline for a board that doesn't.
+    cmd = stop_on_match(cmd, _JOINED_LINE, WIRE_JOINED_GRACE_S)
     proc = res.ssh_serialized(cmd, capture=True, timeout=timeout + 30)
     log = (proc.stdout or "") + (proc.stderr or "")
     sys.stdout.write(log)
