@@ -455,6 +455,14 @@ jobs:
       # -c opt so the firmware build matches the firmware CI job.
       - name: Discover and run the HITL test suite
         id: run_hitl
+        # The rack PoE switch's web UI login, for the bridge DUT's recovery ladder
+        # (pi/hitl/harness/bridge_recovery.py -> poe_switch.py: power-cycles port 1 only).
+        # Forwarded into the tests by NAME below (--test_env=TPLINK_USER), so the values
+        # never appear on a command line, in the BEP file or in a log; poe_switch never
+        # prints them. Unset => the PoE step records an error and the ladder ends rig-down.
+        env:
+          TPLINK_USER: ${{ secrets.TPLINK_USER }}
+          TPLINK_PASS: ${{ secrets.TPLINK_PASS }}
         # FUG-84: serialize Bazel's repository-rule evaluation for this build.
         # The flash-bundle realizes several Nix-provided toolchains (ESP32-C6 +
         # Arduino core) through rules_nixpkgs *repository rules*, each of which
@@ -522,6 +530,8 @@ jobs:
               --test_env=HITL_OWNER \
               --test_env=HITL_SERIAL_LOG_DIR \
               --test_env=HITL_EXCLUDE_HOSTS \
+              --test_env=TPLINK_USER \
+              --test_env=TPLINK_PASS \
               --test_env=GITHUB_SHA \
               --build_event_json_file="$BEP" \
               "${server_arg[@]}"
