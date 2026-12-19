@@ -944,6 +944,19 @@ cc_library(
     hdrs = ["heap_census_core.h"],
 )
 
+# The default layout for a strip with no map (a straight line), used by main.cpp's
+# shade loop.
+cc_library(
+    name = "unmapped_layout",
+    hdrs = ["unmapped_layout.h"],
+)
+
+cc_test(
+    name = "unmapped_layout_test",
+    srcs = ["unmapped_layout_test.cc"],
+    deps = [":unmapped_layout"],
+)
+
 cc_test(
     name = "heap_census_core_test",
     srcs = ["heap_census_core_test.cc"],
@@ -1328,6 +1341,7 @@ cc_library(
         "clock_watch.h",
         "systimer_guard.h",
         "main.cpp",
+        "unmapped_layout.h",
         "player_module.h",
         "player_ffi.h",
         "sensor_bus.cpp",
@@ -1947,6 +1961,7 @@ cc_binary(
         "serial_log.h",
         "systimer_guard.h",
         "tls_region.h",
+        "unmapped_layout.h",
         "wled_discovery.cpp",
         "wled_discovery.h",
         ":agent_bundle_h",
@@ -2089,6 +2104,7 @@ cc_binary(
         "player_module.h",
         "serial_log.h",
         "systimer_guard.h",
+        "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -2171,6 +2187,7 @@ cc_binary(
         "player_module.h",
         "serial_log.h",
         "systimer_guard.h",
+        "unmapped_layout.h",
         ":build_info_h",  # generated build_info.h (git commit + dirty flag)
     ] + WS2812_SRCS,
     copts = ["-fno-rtti"],
@@ -2698,6 +2715,7 @@ py_test(
         "serial_log.h",
         "stack_bound.json",
         "stack_bound_p4.json",
+        "unmapped_layout.h",
         "wled_discovery.cpp",
         ":esp32p4_player_c6_elf",
         "@embedded//tools:riscv_objdump",
@@ -2727,6 +2745,7 @@ py_test(
         "serial_log.h",
         "stack_bound.json",
         "systimer_guard.h",
+        "unmapped_layout.h",
         ":esp32c6_netstack_elf",
         "@embedded//tools:riscv_objdump",
     ],
