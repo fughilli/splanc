@@ -445,14 +445,23 @@ _JOINED_LINE = r"DHCP LEASE ACQUIRED|TCP LISTEN on|PROV re-received"
 WIRE_JOINED_GRACE_S = 3.0
 
 
-def wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
+def wire_provision_dut(
+    res, ssid: str, password: str, timeout: float, stop_when_joined: bool = True
+) -> str:
     """Provision the DUT over its wired serial console (timed as the `wire-provision`
-    phase; see _wire_provision_dut)."""
+    phase; see _wire_provision_dut).
+
+    stop_when_joined=False keeps the old fixed capture: it runs the whole `timeout`
+    after the PROV, so the caller starts ~`timeout` s after the join. live_latency
+    relies on that: started ~3 s after the join (train 1219-65, rig-4), its first
+    window ran p50 125-229 ms against 79-91 ms with the old 60 s wait."""
     with phase_timer.phase("wire-provision"):
-        return _wire_provision_dut(res, ssid, password, timeout)
+        return _wire_provision_dut(res, ssid, password, timeout, stop_when_joined)
 
 
-def _wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
+def _wire_provision_dut(
+    res, ssid: str, password: str, timeout: float, stop_when_joined: bool = True
+) -> str:
     """Provision the DUT onto WiFi over its WIRED serial console; return the redirect URL.
 
     The firmware bakes no WiFi credentials: with no BLE central it just idles until it
@@ -492,7 +501,8 @@ def _wire_provision_dut(res, ssid: str, password: str, timeout: float) -> str:
     # The capture used to run its whole `timeout` (60-240 s) even though the join takes
     # ~4-8 s from the PROV; it now ends WIRE_JOINED_GRACE_S after the board reports it
     # joined. `timeout` stays the deadline for a board that doesn't.
-    cmd = stop_on_match(cmd, _JOINED_LINE, WIRE_JOINED_GRACE_S)
+    if stop_when_joined:
+        cmd = stop_on_match(cmd, _JOINED_LINE, WIRE_JOINED_GRACE_S)
     proc = res.ssh_serialized(cmd, capture=True, timeout=timeout + 30)
     log = (proc.stdout or "") + (proc.stderr or "")
     sys.stdout.write(log)

@@ -343,3 +343,12 @@ def test_wire_provision_stops_on_the_joined_line():
     argv = shlex.split(res.calls[0])
     assert argv[:2] == ["python3", "-c"]
     assert "timeout 60 cat /dev/ttyACM0" in argv[3] and argv[4] == provision._JOINED_LINE
+
+
+def test_wire_provision_can_keep_the_fixed_capture():
+    # live_latency keeps the whole window after the PROV (no early stop at the join).
+    res = WireRes(LEASE_NO_ACK)
+    url = wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60, stop_when_joined=False)
+    assert url == "http://192.168.60.141/"
+    assert not res.calls[0].startswith("python3 ")
+    assert "timeout 60 cat /dev/ttyACM0" in res.calls[0]
