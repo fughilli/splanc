@@ -33,6 +33,7 @@ import mesh_scenarios  # noqa: E402
 import newfixture_scenarios  # noqa: E402
 import oobe_scenarios  # noqa: E402
 import shell_scenarios  # noqa: E402
+import show_scenarios  # noqa: E402
 
 SCENARIO_MODULES = [
     bridge_scenarios,
@@ -47,6 +48,7 @@ SCENARIO_MODULES = [
     newfixture_scenarios,
     oobe_scenarios,
     shell_scenarios,
+    show_scenarios,
 ]
 
 
