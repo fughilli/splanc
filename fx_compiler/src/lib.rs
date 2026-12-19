@@ -2537,9 +2537,15 @@ impl Compiler {
             let rel = (self.code.len() as isize - (patch_else + 2) as isize) as i16;
             self.code[patch_else..patch_else + 2].copy_from_slice(&rel.to_le_bytes());
             self.advance(); // else
-            self.expect_sym('{')?;
-            self.block(ret)?;
-            self.expect_sym('}')?;
+            if matches!(self.cur().clone(), Tok::Ident(k) if k == "if") {
+                // `else if (...) { ... }`: the chained if is the else branch, the same
+                // bytecode as `else { if (...) { ... } }`.
+                self.if_stmt(ret)?;
+            } else {
+                self.expect_sym('{')?;
+                self.block(ret)?;
+                self.expect_sym('}')?;
+            }
             let rel_end = (self.code.len() as isize - (patch_end + 2) as isize) as i16;
             self.code[patch_end..patch_end + 2].copy_from_slice(&rel_end.to_le_bytes());
         } else {
@@ -2775,7 +2781,63 @@ impl Compiler {
     // -- expressions (Pratt-ish precedence climbing) --------------------------
 
     fn expr(&mut self) -> Result<Ty, Diagnostic> {
-        self.expr_bp(0)
+        let t = self.expr_bp(0)?;
+        if *self.cur() == Tok::Sym('?') {
+            return self.ternary(t);
+        }
+        Ok(t)
+    }
+
+    /// `cond ? a : b`, after `cond`: the lowest precedence, right-associative (`c1 ? a :
+    /// c2 ? b : c`). Real branches, so only the chosen arm runs (a driver's `c ? uart_tx(x)
+    /// : 0` sends nothing when c is false):
+    ///   <cond> BR_FALSE L1 ; <a> JMP L2 ; L1: <b> (coerced to a's type) ; L2:
+    /// Values the enclosing expression pushed before it stay on the stack across both arms;
+    /// the optimizer, memo pass and JIT never span a branch target, so that is safe. The
+    /// emit-time peepholes that look back at the last bytes written (constant casts, the
+    /// LoadCtxFix rewrite, swizzle provenance) must not see one arm as the whole value, so
+    /// their state is cleared after each arm.
+    fn ternary(&mut self, cond: Ty) -> Result<Ty, Diagnostic> {
+        if cond != Ty::Bool {
+            return self.err("the condition before '?' must be bool (a comparison, && or ||)");
+        }
+        let ct = std::mem::take(&mut self.lint.taint);
+        self.advance(); // '?'
+        self.emit(fx_vm_op::BR_FALSE);
+        let patch_else = self.code.len();
+        self.emit_u16(0);
+        let tt = self.expr()?;
+        let at = std::mem::take(&mut self.lint.taint);
+        self.emit(fx_vm_op::JMP);
+        let patch_end = self.code.len();
+        self.emit_u16(0);
+        self.last_const = None;
+        self.ctx_prov = None;
+        let rel = (self.code.len() as isize - (patch_else + 2) as isize) as i16;
+        self.code[patch_else..patch_else + 2].copy_from_slice(&rel.to_le_bytes());
+        if *self.cur() != Tok::Sym(':') {
+            return self.err("expected ':' in `cond ? a : b`");
+        }
+        self.advance(); // ':'
+        let et = self.expr()?;
+        if et != tt {
+            // The else arm takes the then arm's type (int -> float and the like); anything
+            // coerce refuses is an error, so both arms always leave the same slots.
+            self.coerce(et, tt).map_err(|_| {
+                self.mkdiag(&format!(
+                    "the two arms of `? :` must have the same type (here {} and {})",
+                    ty_name(tt),
+                    ty_name(et)
+                ))
+            })?;
+        }
+        let rel_end = (self.code.len() as isize - (patch_end + 2) as isize) as i16;
+        self.code[patch_end..patch_end + 2].copy_from_slice(&rel_end.to_le_bytes());
+        self.last_const = None;
+        self.ctx_prov = None;
+        let bt = std::mem::take(&mut self.lint.taint);
+        self.lint.taint = ct.union(at).union(bt);
+        Ok(tt)
     }
 
     fn expr_bp(&mut self, min_bp: u8) -> Result<Ty, Diagnostic> {
