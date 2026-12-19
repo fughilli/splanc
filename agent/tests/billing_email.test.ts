@@ -328,4 +328,35 @@ describe("resend sender", () => {
     const bad = (async () => new Response("invalid key re_testkey_0000", { status: 401 })) as unknown as typeof fetch;
     await assert.rejects(new ResendEmailSender("re_testkey_0000", "x@y.z", bad).send({ to: "a@example.com", subject: "s", text: "t" }), (e: Error) => e.message === "email provider 401");
   });
+
+  // Workers' fetch throws "Illegal invocation" when called with any `this`
+  // but undefined/globalThis. The arrow fakes above can't see `this`, which is
+  // how `this.fetchImpl(...)` with a `= fetch` default shipped broken.
+  function workersLikeFetch(calls: string[]) {
+    return function (this: unknown, url: string | URL | Request) {
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError("Illegal invocation: function called with incorrect this reference");
+      }
+      calls.push(String(url));
+      return Promise.resolve(new Response(JSON.stringify({ id: "x" }), { status: 200 }));
+    } as unknown as typeof fetch;
+  }
+
+  test("calls an injected fetch unbound (Workers' Illegal invocation check)", async () => {
+    const calls: string[] = [];
+    await new ResendEmailSender("re_testkey_0000", "x@y.z", workersLikeFetch(calls)).send({ to: "a@example.com", subject: "s", text: "t" });
+    assert.deepEqual(calls, ["https://api.resend.com/emails"]);
+  });
+
+  test("the default (global) fetch is called unbound too", async () => {
+    const calls: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = workersLikeFetch(calls);
+    try {
+      await new ResendEmailSender("re_testkey_0000", "x@y.z").send({ to: "a@example.com", subject: "s", text: "t" });
+    } finally {
+      globalThis.fetch = real;
+    }
+    assert.deepEqual(calls, ["https://api.resend.com/emails"]);
+  });
 });

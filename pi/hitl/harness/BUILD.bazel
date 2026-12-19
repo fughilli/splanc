@@ -3142,3 +3142,30 @@ py_binary(
     tags = ["manual"],
     deps = [":harness"],
 )
+
+# Sensor-core HP-cost bench (docs/design/lp-core.md §2): a plasma renders while the
+# native IMU path, then the driver-VM path, run against the simulated IMU of a
+# `--per_file_copt=firmware/player_app/sensor_bus.cpp@-DLM_SENSOR_SIM` image.
+# Measurement tool (bazel run), not a gate.
+py_binary(
+    name = "sensor_cost_bench",
+    srcs = [
+        "hitl_led_capture.py",
+        "sensor_cost_bench.py",
+    ],
+    data = [
+        "//firmware/fx_perf_bench:effects/plasma.fx",
+        "//firmware/sensor:drivers/mpu6050.fx",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {"HITL_SKU": "esp32c6"},
+    imports = ["."],
+    main = "sensor_cost_bench.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+    ],
+)
