@@ -560,7 +560,14 @@ void ota_app_poll(bool render_alive, bool, bool) {
     // For the boot after the rollback, which reports it (loader_reason).
     if (g_nvs) g_ota.putString("rbwhy", code);
     delay(100);
-    esp_ota_mark_app_invalid_rollback_and_reboot();
+    const esp_err_t e = esp_ota_mark_app_invalid_rollback_and_reboot();
+    // It returns only when it refuses: "no suitable app" when the previous image was
+    // USB-flashed (blank otadata: no entry for its slot). 1.19.0 then retried it every
+    // loop until the RTC watchdog reset the chip ~60 s later (rig-5). A reset is enough:
+    // the bootloader aborts a pending image that restarts and boots the other slot.
+    log_line("rollback refused (%s): restarting, the bootloader brings back the other slot", esp_err_to_name(e));
+    delay(100);
+    esp_restart();
   }
 }
 
