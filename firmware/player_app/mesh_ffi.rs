@@ -1433,6 +1433,9 @@ fn phase(p: Phase) -> &'static str {
     }
 }
 
+// One console line of report group `what` (mesh_glue.h's MESH commands), line `idx`. Groups:
+// 0 INFO, 1 NB, 2+3 STATS, 4 TESTRX, 5+6 TIME, 7 RANGE. Each group's arms must not catch
+// another's (an earlier `(g, i)` arm shadows every later `(g, n)`).
 fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
     let s = &m.stack;
     let b = &s.node.backhaul;
@@ -1525,8 +1528,9 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 adv.map_or(0, |a| a.channel),
             )
         }
-        (5, 0) => {
-            // Link ranging (splanc_mesh::ranging): this device's state and counters.
+        (7, 0) => {
+            // Link ranging (splanc_mesh::ranging), MESH RANGE: this device's state and counters.
+            // Its own report group: under 5 (MESH TIME's) it hid the [mt] time / wall lines.
             let r = &b.ranging;
             let (c, t, v) = (&r.cfg, &r.stats, &r.vote);
             write!(
@@ -1558,7 +1562,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 t.no_fit,
             )
         }
-        (5, i) => {
+        (7, i) => {
             // One line per ranged neighbour: its LinkRange (or none yet).
             let r = &b.ranging;
             let Some(p) = r.peers().iter().flatten().nth(i as usize - 1) else { return false };
@@ -1878,6 +1882,20 @@ mod tests {
             let line = core::str::from_utf8(&out[..n as usize]).unwrap();
             assert!(line.starts_with("[mesh] info id=3170 phase=member"), "{line}");
             assert_eq!(ns_mesh_report(m, 1, 0, out.as_mut_ptr(), out.len() as u32, t), 0, "no neighbours");
+            // MESH TIME (group 5) and MESH RANGE (group 7) each print their own lines: ranging
+            // once sat in group 5 and its arms hid [mt] time / [mt] wall (since #651).
+            let mut line_of = |what: u32, idx: u32| {
+                let n = ns_mesh_report(m, what, idx, out.as_mut_ptr(), out.len() as u32, t);
+                std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
+            };
+            let time = line_of(5, 0);
+            assert!(time.starts_with("[mt] time st="), "{time}");
+            let wall = line_of(5, 1);
+            assert!(wall.starts_with("[mt] wall gen="), "{wall}");
+            assert_eq!(line_of(5, 2), "", "MESH TIME has two group-5 lines");
+            let range = line_of(7, 0);
+            assert!(range.starts_with("[mesh] range self on=0 "), "{range}");
+            assert_eq!(line_of(7, 1), "", "no ranged neighbours");
             let mut log = [0u8; LOG];
             let n = ns_mesh_take_log(m, log.as_mut_ptr(), LOG as u32) as usize;
             assert!(core::str::from_utf8(&log[..n]).unwrap().contains("[mesh] member id=3170"));
