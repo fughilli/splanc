@@ -467,6 +467,10 @@ impl SceneMsg {
     pub const WANT_REPLY: u8 = 4;
     /// A catch-up: a blob equal to what the member already shows is not reloaded.
     pub const CATCH_UP: u8 = 8;
+    /// Kiosk visitor play (D-720): the visitor's own effect, from the `VISITOR` port (set by
+    /// the receiver, never trusted on `SCENE`). The member loads it under its own kiosk's
+    /// visitor scope: never persisted, wiped on the return to the show.
+    pub const VISITOR: u8 = 16;
     /// The largest encoded scene.
     pub const MAX_LEN: usize = 1 + 4 + 1 + 4 + 18 + 1 + SCENE_BLOBS * 34;
 

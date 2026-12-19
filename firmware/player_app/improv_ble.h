@@ -28,6 +28,9 @@ void improv_ble_poll();
 // scan-response name shown in the Bluetooth chooser + restart advertising. The
 // GAP name fully re-applies on the next boot via improv_ble_begin.
 void improv_ble_set_name(const char *device_name);
+// The kiosk marker in the scan response (kiosk_ffi.rs lm_kiosk_adv_flags; 0 = none), so a
+// phone near a kiosk finds it ("nearest kiosk"). Refreshed while advertising, like a rename.
+void improv_ble_set_kiosk(uint8_t flags);
 
 // True exactly once per received (valid) wifi-settings RPC; copies the
 // latched credentials out.

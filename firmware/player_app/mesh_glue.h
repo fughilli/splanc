@@ -17,7 +17,11 @@
 // safe) and a fixture that holds one turns the mesh on at boot, as soon as its device key
 // (the TLS identity) is installed. The device key's ECDH runs here, on MbedTLS (g_pk).
 //
-// Console (one line each; replies start "[mesh] "):
+// Console (one line each; replies start "[mesh] "). Every line goes through Console(), the
+// ordered lossless Log() ring, never a direct Serial.printf: the netstack build runs the
+// console with a 0 ms TX timeout, so a direct write that met a full HWCDC ring lost the rest
+// of its line (mesh_smoke on main, #842: a `[mesh] testend` or `ok testreset` that never
+// arrived, and a STATS `link` line spliced into the tail of the `env` line).
 //   MESH ON | MESH OFF            allocate + start / stop + free (reports the heap both ways)
 //   MESH KEY <mesh_id> <64 hex>   dev-only site key (LM_MESH_DEVKEY image only)
 //   MESH INFO | MESH NB | MESH STATS   state / neighbours (RSSI, ACKs) / link + envelope counters
@@ -142,6 +146,8 @@ void ns_mesh_dispatch_done(void *m, uint32_t status, uint32_t code) __attribute_
 void lm_mesh_staged_cancel() __attribute__((weak));
 uint32_t ns_mesh_status_due(void *m, int64_t now_us) __attribute__((weak));
 void ns_mesh_conns(void *m, uint32_t ws, uint32_t ble) __attribute__((weak));
+// The kiosk's return to the show for the group a visitor played (D-720, mesh_gw.rs).
+int64_t ns_mesh_visitor_return(void *m, uint32_t group, uint32_t lead_ms, int64_t now_us) __attribute__((weak));
 // main.cpp (the player; absent from the OTA loader): dispatch a relayed control as if the
 // app sent it (0 ok, else *code), push a server frame to a connection, and the status inputs.
 int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) __attribute__((weak));
@@ -232,6 +238,14 @@ struct BelowRender {
 constexpr uint32_t kTickStack = 14 * 1024;
 
 uint32_t block_len() { return (ns_mesh_size() + 15u) & ~15u; }
+// The block (mesh + tick stack) a MESH OFF kept, zeroed, for the next MESH ON. A freed block
+// can't be had back: the heap (TLSF) searches from a request's size rounded up to its next
+// size class (1 KB steps at 50 KB), so once the rest of the hole the block was cut from is in
+// use, its own ~50.3 KB hole serves 50164 B at most and MESH ON failed with 80 KB free
+// (mesh_effect late_joiner; split in two it is 156 B short too: the stack's 14336 B against a
+// 14068 B remainder and a 14324 B next-largest hole). Kept until the next MESH ON or a reboot:
+// off holds what on held, never more.
+uint8_t *g_spare = nullptr;
 uint8_t *tick_stack() { return ns_mesh_block(g_mesh) + block_len(); }
 SemaphoreHandle_t tick_lock() { return reinterpret_cast<SemaphoreHandle_t>(ns_mesh_aux(g_mesh)[0]); }
 void tick_on_stack() { ns_mesh_tick_staged(g_mesh); }
@@ -286,7 +300,7 @@ uint8_t probe_tsf(bool verbose) {
     if (!mode && d[latch + 1] > 0 && llabs((int64_t)d[latch + 1] - e[latch + 1]) <= 20) mode = (uint8_t)(latch + 1);
   }
   if (verbose || !mode)
-    Serial.printf("[mesh] tsf probe mac_d=%ld latch_d=%ld esp_d=%lld mode=%u tsf=%lu esp=%lld\n", (long)d[1], (long)d[2],
+    Console().printf("[mesh] tsf probe mac_d=%ld latch_d=%ld esp_d=%lld mode=%u tsf=%lu esp=%lld\n", (long)d[1], (long)d[2],
                   (long long)e[1], mode, (unsigned long)ns_mac_tsf(mode == 2), (long long)esp_timer_get_time());
   return mode;
 }
@@ -300,7 +314,7 @@ void print_heap(const char *what) {
   snprintf(line, sizeof line, "[mesh] heap %s free=%lu min=%lu largest=%lu\n", what,
            (unsigned long)esp_get_free_heap_size(), (unsigned long)esp_get_minimum_free_heap_size(),
            (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-  Serial.print(line);
+  Console().print(line);
   tee(line);
 }
 
@@ -312,23 +326,30 @@ bool on() {
   g_on_fail_err = 9;
   g_on_fail_value = 0;
   if (g_mesh) {
-    Serial.printf("[mesh] ok on (already)\n");
+    Console().printf("[mesh] ok on (already)\n");
     return true;
   }
   if (!ns_mesh_size) {
-    Serial.printf("[mesh] fail on: not built into this image\n");
+    Console().printf("[mesh] fail on: not built into this image\n");
     return false;
   }
   print_heap("before_on");
   uint32_t len = block_len() + kTickStack;
-  uint8_t *block = static_cast<uint8_t *>(heap_caps_malloc(len, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
+  uint8_t *block = g_spare;
+  const bool kept = block != nullptr;
+  g_spare = nullptr;
+  if (!block) block = static_cast<uint8_t *>(heap_caps_malloc(len, MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL));
   SemaphoreHandle_t lock = block ? xSemaphoreCreateMutex() : nullptr;
   if (block && !lock) {
-    free(block);
+    if (kept) {
+      g_spare = block;  // still kept for the next try
+    } else {
+      free(block);
+    }
     block = nullptr;
   }
   if (!block) {
-    Serial.printf("[mesh] fail on: no %lu-byte block\n", (unsigned long)len);
+    Console().printf("[mesh] fail on: no %lu-byte block\n", (unsigned long)len);
     print_heap("on_failed");
     g_on_fail_err = 10;
     g_on_fail_value = len;
@@ -351,8 +372,9 @@ bool on() {
   const uint32_t create_used = painted_used(stack, kTickStack);
   if (!j.result) {
     vSemaphoreDelete(lock);
-    free(block);
-    Serial.printf("[mesh] fail on: create refused\n");
+    memset(block, 0, len);
+    g_spare = block;  // kept: a fresh malloc of it could fail the same way
+    Console().printf("[mesh] fail on: create refused\n");
     return false;
   }
   g_mesh = j.result;
@@ -370,15 +392,16 @@ bool on() {
       free(st);
       if (bad && lm_mesh_state_store) {
         // Unusable (another version, torn): forget it rather than mesh on every boot.
-        Serial.printf("[mesh] stored state unusable: erased %s\n", lm_mesh_state_store(nullptr, 0) ? "ok" : "FAILED");
+        Console().printf("[mesh] stored state unusable: erased %s\n", lm_mesh_state_store(nullptr, 0) ? "ok" : "FAILED");
       }
     }
   }
   {
     char line[140];
-    snprintf(line, sizeof line, "[mesh] ok on block=%lu counter_mark=%llu create_stack_used=%lu/%lu ch=%u\n",
-             (unsigned long)len, (unsigned long long)mark, (unsigned long)create_used, (unsigned long)kTickStack, g_chan);
-    Serial.print(line);
+    snprintf(line, sizeof line, "[mesh] ok on block=%lu%s counter_mark=%llu create_stack_used=%lu/%lu ch=%u\n",
+             (unsigned long)len, kept ? " (kept)" : "", (unsigned long long)mark, (unsigned long)create_used,
+             (unsigned long)kTickStack, g_chan);
+    Console().print(line);
     tee(line);
   }
   print_heap("after_on");
@@ -389,16 +412,20 @@ void off() {
   g_listen_only = false;
   g_listen_next_us = 0;
   if (!g_mesh) {
-    Serial.printf("[mesh] ok off (already)\n");
+    Console().printf("[mesh] ok off (already)\n");
     return;
   }
   void *m = g_mesh;
   SemaphoreHandle_t lock = tick_lock();
   if (lm_mesh_staged_cancel) lm_mesh_staged_cancel();  // the render task drops our frame first (M6)
   g_mesh = nullptr;
-  free(ns_mesh_destroy(m));
+  uint8_t *block = static_cast<uint8_t *>(ns_mesh_destroy(m));
+  if (block) {
+    memset(block, 0, block_len() + kTickStack);  // it held the mesh key and sessions
+    g_spare = block;                            // for the next MESH ON (see g_spare)
+  }
   vSemaphoreDelete(lock);
-  Serial.printf("[mesh] ok off\n");
+  Console().printf("[mesh] ok off\n");
   print_heap("after_off");
 }
 
@@ -413,7 +440,7 @@ void persist() {
   int32_t r = ns_mesh_persist(g_mesh, b, cap);
   if (r != 0 && lm_mesh_state_store) {
     uint32_t ok = lm_mesh_state_store(r > 0 ? b : nullptr, r > 0 ? (uint32_t)r : 0);
-    Serial.printf("[mesh] state %s %s us=%lu\n", r > 0 ? "saved" : "erased", ok ? "ok" : "FAILED",
+    Console().printf("[mesh] state %s %s us=%lu\n", r > 0 ? "saved" : "erased", ok ? "ok" : "FAILED",
                   (unsigned long)(esp_timer_get_time() - t0));
   }
   memset(b, 0, cap);
@@ -436,7 +463,7 @@ void report(uint32_t what) {
   int64_t now = esp_timer_get_time();
   for (uint32_t i = 0; i < 16; i++) {
     if (!ns_mesh_report(g_mesh, what, i, reinterpret_cast<uint8_t *>(line), sizeof line, now)) break;
-    Serial.printf("%s\n", line);
+    Console().printf("%s\n", line);
     tee(line);
     delay(20);  // the console drops what the CDC buffer can't hold (TX timeout 0; r5 lost lines at 5 ms)
   }
@@ -540,7 +567,7 @@ void service(bool assoc) {
   uint32_t n = ns_mesh_take_log(g_mesh, reinterpret_cast<uint8_t *>(buf), sizeof buf - 1);
   if (n) {
     buf[n] = 0;
-    Serial.print(buf);
+    Console().print(buf);
     tee(buf);
   }
   persist();
@@ -596,15 +623,15 @@ void discover(const char *why) {
   const uint32_t block = block_len() + kTickStack;
   const uint32_t largest = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
   const uint32_t free_now = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
-  if (largest < block || free_now < block + kDiscoverHeadroom) {
-    Serial.printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu)\n", why,
+  if (!g_spare && (largest < block || free_now < block + kDiscoverHeadroom)) {
+    Console().printf("[mesh] discovery: off (%s; largest free block %lu, free %lu; needs %lu and %lu)\n", why,
                   (unsigned long)largest, (unsigned long)free_now, (unsigned long)block,
                   (unsigned long)(block + kDiscoverHeadroom));
     return;
   }
   if (!on()) return;
   ns_mesh_set(g_mesh, 14, 1);
-  Serial.printf("[mesh] discovery: in no mesh (%s); listening for an open mesh to join\n", why);
+  Console().printf("[mesh] discovery: in no mesh (%s); listening for an open mesh to join\n", why);
 }
 
 // The device key is installed (boot, or a regenerated identity): a fixture that is in a mesh
@@ -623,7 +650,7 @@ void boot() {
     return;
   }
   memset(probe, 0, sizeof probe);
-  Serial.printf("[mesh] boot: this fixture is in a mesh; turning it on\n");
+  Console().printf("[mesh] boot: this fixture is in a mesh; turning it on\n");
   if (on() && lm_mesh_state_load(probe, sizeof probe) == 0) off();  // its state was unusable
   memset(probe, 0, sizeof probe);
 }
@@ -671,7 +698,7 @@ bool console(const char *line) {
       if (g_mesh) ns_mesh_set(g_mesh, 14, 1);
       else if (!has_state()) discover("console");
     }
-    Serial.printf("[mesh] discovery %s%s\n", g_discover_off ? "off" : "on",
+    Console().printf("[mesh] discovery %s%s\n", g_discover_off ? "off" : "on",
                   g_mesh && ns_mesh_get(g_mesh, 10) ? " (listening)" : "");
     return true;
   }
@@ -679,34 +706,34 @@ bool console(const char *line) {
     if (g_mesh && ns_mesh_leave) {
       ns_mesh_leave(g_mesh);  // the next pass erases the state and turns the mesh off
     } else if (lm_mesh_state_store) {
-      Serial.printf("[mesh] state erased %s\n", lm_mesh_state_store(nullptr, 0) ? "ok" : "FAILED");
+      Console().printf("[mesh] state erased %s\n", lm_mesh_state_store(nullptr, 0) ? "ok" : "FAILED");
     }
-    Serial.printf("[mesh] ok leave\n");
+    Console().printf("[mesh] ok leave\n");
     return true;
   }
   if (!g_mesh) {
-    Serial.printf("[mesh] off (MESH ON first): %s\n", a);
+    Console().printf("[mesh] off (MESH ON first): %s\n", a);
     return true;
   }
   int64_t now = esp_timer_get_time();
   if (!strcmp(a, "INFO")) {
     report(0);
     print_heap("now");
-    Serial.printf("[mesh] stack tick_used=%lu of=%lu\n", (unsigned long)tick_stack_used(), (unsigned long)kTickStack);
-    Serial.printf("[mesh] infoend\n");
+    Console().printf("[mesh] stack tick_used=%lu of=%lu\n", (unsigned long)tick_stack_used(), (unsigned long)kTickStack);
+    Console().printf("[mesh] infoend\n");
   } else if (!strcmp(a, "NB")) {
     report(1);
-    Serial.printf("[mesh] nbend\n");
+    Console().printf("[mesh] nbend\n");
   } else if (!strcmp(a, "STATS")) {
     report(2);
     report(3);
-    Serial.printf("[mesh] statsend\n");
+    Console().printf("[mesh] statsend\n");
   } else if (!strcmp(a, "TESTRX")) {
     report(4);
-    Serial.printf("[mesh] testrxend\n");
+    Console().printf("[mesh] testrxend\n");
   } else if (!strcmp(a, "TESTRESET")) {
     ns_mesh_test_reset(g_mesh);
-    Serial.printf("[mesh] ok testreset\n");
+    Console().printf("[mesh] ok testreset\n");
 #if defined(LM_MESH_DEVKEY)
   } else if (!strncmp(a, "KEY ", 4)) {
     // DEV ONLY (desk #67): a site secret over the console, until M7's provisioning.
@@ -716,28 +743,28 @@ bool console(const char *line) {
     if (id && end && *end == ' ' && parse_hex(end + 1, secret, 32)) {
       ns_mesh_dev_provision(g_mesh, id, secret, g_chan, now);
       memset(secret, 0, sizeof secret);
-      Serial.printf("[mesh] ok key mesh_id=%08lx ch=%u (dev-only site key; never logged)\n", (unsigned long)id,
+      Console().printf("[mesh] ok key mesh_id=%08lx ch=%u (dev-only site key; never logged)\n", (unsigned long)id,
                     g_chan);
     } else {
-      Serial.printf("[mesh] ? key wants <mesh_id hex> <64 hex>\n");
+      Console().printf("[mesh] ? key wants <mesh_id hex> <64 hex>\n");
     }
 #endif
   } else if (!strcmp(a, "IP on") || !strcmp(a, "IP off")) {
     // The IP leg (host members through this fixture): on by default.
     bool on = !strcmp(a + 3, "on");
     ns_mesh_set(g_mesh, 13, on ? 1 : 0);
-    Serial.printf("[mesh] ok ip=%s\n", on ? "on" : "off");
+    Console().printf("[mesh] ok ip=%s\n", on ? "on" : "off");
   } else if (!strncmp(a, "POLICY ", 7)) {
     bool b = !strcmp(a + 7, "bcast");
     ns_mesh_set(g_mesh, 0, b ? 0 : 1);
-    Serial.printf("[mesh] ok policy=%s\n", b ? "bcast" : "ucast");
+    Console().printf("[mesh] ok policy=%s\n", b ? "bcast" : "ucast");
   } else if (!strncmp(a, "RATE ", 5) && (a[5] == 'b' || a[5] == 'u') && a[6] == ' ') {
     uint32_t ok = ns_mesh_set(g_mesh, a[5] == 'b' ? 1 : 2, strtoul(a + 7, nullptr, 0));
-    Serial.printf("[mesh] %s rate\n", ok ? "ok" : "?");
+    Console().printf("[mesh] %s rate\n", ok ? "ok" : "?");
   } else if (!strncmp(a, "TRIES ", 6)) {
-    Serial.printf("[mesh] %s tries\n", ns_mesh_set(g_mesh, 3, strtoul(a + 6, nullptr, 0)) ? "ok" : "?");
+    Console().printf("[mesh] %s tries\n", ns_mesh_set(g_mesh, 3, strtoul(a + 6, nullptr, 0)) ? "ok" : "?");
   } else if (!strncmp(a, "PWR ", 4)) {
-    Serial.printf("[mesh] %s pwr\n", ns_mesh_set(g_mesh, 4, strtoul(a + 4, nullptr, 0)) ? "ok" : "?");
+    Console().printf("[mesh] %s pwr\n", ns_mesh_set(g_mesh, 4, strtoul(a + 4, nullptr, 0)) ? "ok" : "?");
   } else if (!strncmp(a, "TEST ", 5)) {
     const char *v;
     uint16_t dst = 0xFFFF;
@@ -749,21 +776,21 @@ bool console(const char *line) {
     uint32_t ack = (v = arg(a, "ack")) ? strtoul(v, nullptr, 0) : 0;
     uint8_t tag = (v = arg(a, "tag")) ? (uint8_t)strtoul(v, nullptr, 0) : 0;
     uint32_t ok = ns_mesh_test(g_mesh, dst, port, n, iv, len, ack, tag, now);
-    Serial.printf("[mesh] %s test tag=%u dst=%04x port=%u n=%lu iv=%lu len=%u ack=%lu\n", ok ? "ok" : "fail", tag,
+    Console().printf("[mesh] %s test tag=%u dst=%04x port=%u n=%lu iv=%lu len=%u ack=%lu\n", ok ? "ok" : "fail", tag,
                   dst, port, (unsigned long)n, (unsigned long)iv, len, (unsigned long)ack);
   } else if (!strcmp(a, "TIME")) {
     report(5);
     report(6);
-    Serial.printf("[mesh] timeend\n");
+    Console().printf("[mesh] timeend\n");
   } else if (!strncmp(a, "EPOCH ", 6)) {
     bool clear = !strcmp(a + 6, "clear");
     uint32_t ok = ns_mesh_epoch(g_mesh, clear ? 0 : strtoll(a + 6, nullptr, 0), clear, now);
-    Serial.printf("[mesh] %s epoch\n", ok ? "ok" : "fail (mesh time not synced)");
+    Console().printf("[mesh] %s epoch\n", ok ? "ok" : "fail (mesh time not synced)");
   } else if (!strncmp(a, "TSF ", 4)) {
-    Serial.printf("[mesh] %s tsf\n", ns_mesh_set(g_mesh, 5, strtoul(a + 4, nullptr, 0)) ? "ok" : "?");
+    Console().printf("[mesh] %s tsf\n", ns_mesh_set(g_mesh, 5, strtoul(a + 4, nullptr, 0)) ? "ok" : "?");
   } else if (!strcmp(a, "RANGE")) {
     report(5);
-    Serial.printf("[mesh] rangeend\n");
+    Console().printf("[mesh] rangeend\n");
   } else if (!strncmp(a, "RANGE ", 6)) {
     const char *v = a + 6;
     uint32_t ok = 0;
@@ -773,9 +800,9 @@ bool console(const char *line) {
     else if (!strncmp(v, "period ", 7)) ok = ns_mesh_set(g_mesh, 10, strtoul(v + 7, nullptr, 0));
     else if (!strncmp(v, "forcecfg ", 9)) ok = ns_mesh_set(g_mesh, 11, strtoul(v + 9, nullptr, 0));
     else if (!strcmp(v, "force")) ok = ns_mesh_set(g_mesh, 12, 1);
-    Serial.printf("[mesh] %s range %s\n", ok ? "ok" : "?", v);
+    Console().printf("[mesh] %s range %s\n", ok ? "ok" : "?", v);
   } else if (!strncmp(a, "TB ", 3)) {
-    Serial.printf("[mesh] %s tb\n", ns_mesh_set(g_mesh, 6, strtoul(a + 3, nullptr, 0)) ? "ok" : "?");
+    Console().printf("[mesh] %s tb\n", ns_mesh_set(g_mesh, 6, strtoul(a + 3, nullptr, 0)) ? "ok" : "?");
 #if defined(LM_MESH_DEVKEY)
   } else if (!strncmp(a, "REG ", 4)) {
     // M4 diagnostic: find the clock the RX vector stamps with. Read <n> words from <addr>
@@ -785,7 +812,7 @@ bool console(const char *line) {
     uint32_t n = end ? strtoul(end, nullptr, 0) : 16;
     if (n > 256) n = 256;
     if (base < 0x600A0000u || base + 4 * n > 0x600B0000u) {
-      Serial.printf("[mesh] ? reg: 0x600A0000..0x600AFFFF only\n");
+      Console().printf("[mesh] ? reg: 0x600A0000..0x600AFFFF only\n");
     } else {
       uint32_t found = 0;
       for (uint32_t i = 0; i < n; i++) {
@@ -799,12 +826,12 @@ bool console(const char *line) {
         int32_t d = (int32_t)(v1 - v0);
         if (d != 0) {
           found++;
-          Serial.printf("[mesh] reg %08lx v=%lu d=%ld esp_d=%lld esp_minus_v=%lld\n", (unsigned long)(base + 4 * i),
+          Console().printf("[mesh] reg %08lx v=%lu d=%ld esp_d=%lld esp_minus_v=%lld\n", (unsigned long)(base + 4 * i),
                         (unsigned long)v1, (long)d, (long long)(e1 - e0), (long long)(e1 - (int64_t)v1));
           delay(5);
         }
       }
-      Serial.printf("[mesh] ok reg base=%08lx n=%lu moving=%lu\n", (unsigned long)base, (unsigned long)n,
+      Console().printf("[mesh] ok reg base=%08lx n=%lu moving=%lu\n", (unsigned long)base, (unsigned long)n,
                     (unsigned long)found);
     }
 #endif
@@ -824,7 +851,7 @@ bool console(const char *line) {
       memcpy(d, &ms, 8);
       ok = ns_mesh_dev_forge(g_mesh, 1, d, 8, now);
     }
-    Serial.printf("[mesh] %s forge\n", ok ? "ok" : "fail");
+    Console().printf("[mesh] %s forge\n", ok ? "ok" : "fail");
   } else if (!strncmp(a, "CTL ", 4)) {
     // Dev: relay raw ClientMessage bytes (hex) to every member, bypassing the gateway's
     // allow-list (members must refuse what it leaves out).
@@ -835,20 +862,20 @@ bool console(const char *line) {
     size_t hl = strlen(h);
     uint32_t n = (uint32_t)(hl / 2);
     if (hl % 2 || n == 0 || n > xcap || !parse_hex(h, inner, (int)n)) {
-      Serial.printf("[mesh] ? ctl wants <hex> (<= %u bytes)\n", (unsigned)xcap);
+      Console().printf("[mesh] ? ctl wants <hex> (<= %u bytes)\n", (unsigned)xcap);
     } else {
       uint32_t op = ns_mesh_dev_ctl(g_mesh, inner, n, now);
-      Serial.printf("[mesh] %s ctl op=%lu len=%lu\n", op ? "ok" : "fail", (unsigned long)op, (unsigned long)n);
+      Console().printf("[mesh] %s ctl op=%lu len=%lu\n", op ? "ok" : "fail", (unsigned long)op, (unsigned long)n);
     }
 #endif
   } else if (!strcmp(a, "CLK")) {
     uint8_t mode = probe_tsf(true);
-    Serial.printf("[mesh] ok clk mode=%u (in use %lu)\n", mode, (unsigned long)ns_mesh_get(g_mesh, 5));
+    Console().printf("[mesh] ok clk mode=%u (in use %lu)\n", mode, (unsigned long)ns_mesh_get(g_mesh, 5));
   } else if (!strncmp(a, "REPLAY ", 7)) {
     uint32_t k = ns_mesh_replay(g_mesh, strtoul(a + 7, nullptr, 0));
-    Serial.printf("[mesh] ok replay queued=%lu\n", (unsigned long)k);
+    Console().printf("[mesh] ok replay queued=%lu\n", (unsigned long)k);
   } else {
-    Serial.printf("[mesh] ? %s\n", a);
+    Console().printf("[mesh] ? %s\n", a);
   }
   return true;
 }

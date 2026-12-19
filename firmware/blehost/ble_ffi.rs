@@ -12,7 +12,7 @@ use core::mem::MaybeUninit;
 use ledmapper_netstack::ble::att::AttPdu;
 use ledmapper_netstack::gatt::{GATT_RSP_MAX, GATT_VAL_MAX};
 use ledmapper_netstack::ble::{AclPacket, L2capReassembler};
-use ledmapper_netstack::hci::{acl, name_ad, BleHost, HostState, H4_ACL, H4_EVT};
+use ledmapper_netstack::hci::{self, acl, BleHost, HostState, H4_ACL, H4_EVT};
 use ledmapper_netstack::improv::{Action, ImprovService, IMPROV_SVC_UUID, MAX_PASS, MAX_SSID};
 use ledmapper_netstack::rx::Buf;
 
@@ -53,6 +53,13 @@ static mut HAS_PENDING: bool = false;
 static mut IDENTIFY_PENDING: bool = false;
 static mut NOTIFY_Q: [u16; 4] = [0; 4];
 static mut NOTIFY_N: usize = 0;
+/// A failed join whose report no central has acknowledged, and its reason byte.
+/// The link can die silently mid-join (both ends time it out together, nothing on HCI
+/// first), so the report goes out with no central to hear it or into the dead link. The
+/// central that reconnects reads it back: the connection edge's `reset_improv` would
+/// otherwise wipe it. Cleared once a central LL-acks it (`ns_ble_report_delivered`), by the
+/// next SendWifi RPC, and by a successful join.
+static mut UNDELIVERED_FAIL: Option<u8> = None;
 /// Recombines an L2CAP PDU across HCI-ACL fragments. A >MTU ATT write (e.g. the
 /// 35-byte Improv SendWifi RPC) is handed up as multiple ACL fragments when it
 /// exceeds the controller's ACL buffer; without this the first fragment is a
@@ -386,6 +393,11 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     // static that we rebuild clean on every connection edge).
                     if let Some(svc) = IMPROV.as_mut() {
                         svc.set_device_name(DEVICE_NAME.as_slice());
+                        // ...except a failed join nobody heard: a central that lost the link
+                        // mid-join reconnects and reads the error-state characteristic.
+                        if let Some(reason) = UNDELIVERED_FAIL {
+                            svc.finish_provisioning_detail(false, reason, &[]);
+                        }
                     }
                     NOTIFY_N = 0;
                     HAS_PENDING = false;
@@ -467,6 +479,7 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
             // Stash Wi-Fi credentials for the firmware; queue notifications.
             match outcome.action {
                 Action::Provision(creds) => unsafe {
+                    UNDELIVERED_FAIL = None; // a new attempt: the old outcome is moot
                     PENDING_SSID.clear();
                     PENDING_PASS.clear();
                     let _ = PENDING_SSID.extend(creds.ssid.as_slice());
@@ -617,6 +630,7 @@ pub extern "C" fn ns_ble_take_identify() -> u32 {
 #[no_mangle]
 pub extern "C" fn ns_ble_provision_result(ok: u32, url: *const u8, url_len: u32) {
     unsafe {
+        UNDELIVERED_FAIL = None;
         let Some(svc) = IMPROV.as_mut() else { return };
         // The &str borrow is valid for this call; finish_provisioning copies the bytes
         // into the result buffer immediately, so it need not outlive the call.
@@ -644,11 +658,20 @@ pub extern "C" fn ns_ble_provision_fail(reason: u32) {
     unsafe {
         let Some(svc) = IMPROV.as_mut() else { return };
         svc.finish_provisioning_detail(false, reason as u8, &[]);
+        // Kept for a reconnecting central until one acknowledges it (see UNDELIVERED_FAIL).
+        UNDELIVERED_FAIL = Some(reason as u8);
         // State + error only: a failed join has no RPC result, and an empty result
         // notification reads as "join done, no URL" to a central that missed the error
         // (the HITL provisioner).
         queue_notifications(&[svc.current_state_handle(), svc.error_state_handle()]);
     }
+}
+
+/// The central LL-acked every Improv notification sent so far (the firmware's
+/// completed-packets accounting): a failed join's report has been heard.
+#[no_mangle]
+pub extern "C" fn ns_ble_report_delivered() {
+    unsafe { UNDELIVERED_FAIL = None };
 }
 
 /// Set the advertised local name (the scan response) and the GAP Device Name.
@@ -665,7 +688,7 @@ pub extern "C" fn ns_ble_set_name(name: *const u8, len: u32) {
     }
     let s = unsafe { core::slice::from_raw_parts(name, (len as usize).min(32)) };
     let mut sr = [0u8; 31];
-    let n = name_ad(s, &mut sr);
+    let n = hci::scan_rsp(s, unsafe { KIOSK_FLAGS }, &mut sr);
     unsafe {
         HOST.set_scan_rsp(&sr[..n]);
         // Remember the name and expose it over GATT (GAP Device Name 0x2A00) so a
@@ -677,6 +700,26 @@ pub extern "C" fn ns_ble_set_name(name: *const u8, len: u32) {
         if let Some(svc) = IMPROV.as_mut() {
             svc.set_device_name(s);
         }
+    }
+}
+
+/// The kiosk marker's flags in the scan response (0 = none; hci::scan_rsp).
+static mut KIOSK_FLAGS: u8 = 0;
+
+/// The kiosk marker (docs/design/kiosk-mode.md "Finding a kiosk"): `flags` 0 = none, else
+/// bit0 kiosk on, bit1 the QR's pass is required, bit2 busy, bit3 visitors control the mesh
+/// group. Refreshed like a rename (`ns_ble_poll_cmd` while advertising; never on a live link).
+/// The name stays as set ([`ns_ble_set_name`]), shortened if the marker needs the room.
+#[no_mangle]
+pub extern "C" fn ns_ble_set_kiosk(flags: u8) {
+    unsafe {
+        if KIOSK_FLAGS == flags {
+            return;
+        }
+        KIOSK_FLAGS = flags;
+        let mut sr = [0u8; 31];
+        let n = hci::scan_rsp(DEVICE_NAME.as_slice(), flags, &mut sr);
+        HOST.set_scan_rsp(&sr[..n]);
     }
 }
 

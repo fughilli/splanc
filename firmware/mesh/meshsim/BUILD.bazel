@@ -17,6 +17,7 @@ rust_library(
     deps = [
         "//firmware/mesh",
         "//firmware/mesh/swarm:swarm_net",
+        "//firmware/schedule",
     ],
 )
 

@@ -258,3 +258,60 @@ def test_push_runs_the_whole_pool_but_phone_lanes_still_follow_paths(rules):
     assert s.web == [WEB_OTA]
     quiet = _sel(["docs/x.md"], None, rules, force_all="push to main")
     assert quiet.lanes == {"android": False, "ios": False} and quiet.web == []
+
+
+# --- quarantined tests (owner decision: only the scheduled runs run them) ---------
+
+
+def test_quarantined_tests_are_skipped_and_say_why(rules):
+    s = _sel(["web/src/main.ts"], [], rules, force_all="push to main: full suite")
+    q = {"//pi/hitl/harness:fx_bench_netstack", "//pi/hitl/harness:not_in_the_pool"}
+    out = sc.skip_quarantined(s, q)
+    assert "//pi/hitl/harness:fx_bench_netstack" not in out.pool
+    assert out.pool == [t for t in POOL if t != "//pi/hitl/harness:fx_bench_netstack"]
+    assert out.mode == sc.SOME
+    t = out.tests["//pi/hitl/harness:fx_bench_netstack"]
+    assert not t["kept"] and t["why"][0]["stage"] == "quarantine"
+    assert out.stages[-1] == {
+        "stage": "quarantine",
+        "skipped": ["//pi/hitl/harness:fx_bench_netstack"],
+    }
+    # Nothing quarantined in the selection: unchanged.
+    assert sc.skip_quarantined(s, set()) is s
+
+
+def test_only_quarantined_tests_selected_leaves_nothing_to_run(rules):
+    s = _sel(["web/src/main.ts"], [], rules, force_all="push to main: full suite")
+    out = sc.skip_quarantined(s, set(POOL))
+    assert out.pool == [] and out.mode == sc.NONE
+
+
+def test_the_real_quarantine_list_parses():
+    q = sc.quarantined_tests(_repo_file("pi/hitl/ci/quarantine.toml").read_text())
+    assert all(t.startswith("//") for t in q)
+
+
+def test_the_cli_skips_quarantined_tests(tmp_path):
+    import hitl_select
+
+    pool = tmp_path / "pool.txt"
+    pool.write_text("".join(t + "\n" for t in POOL))
+    q = tmp_path / "q.toml"
+    q.write_text(
+        '[[quarantine]]\ntest = "//pi/hitl/harness:rig_isolation"\nreason = "r"\n'
+        'issue = "i"\nowner = "o"\nsince = 2026-12-17\nreview_by = 2026-12-24\n'
+    )
+    out = tmp_path / "sel.txt"
+    gh = tmp_path / "gh.txt"
+    rc = hitl_select.main(
+        [
+            "--pool", str(pool),
+            "--force-all", "workflow_dispatch: the full suite",
+            "--skip-quarantined", str(q),
+            "--out-pool", str(out),
+            "--github-output", str(gh),
+        ]
+    )  # fmt: skip
+    assert rc == 0
+    assert "//pi/hitl/harness:rig_isolation" not in out.read_text().split()
+    assert "pool_count=3" in gh.read_text()

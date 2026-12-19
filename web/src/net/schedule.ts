@@ -17,7 +17,11 @@ export type RuleAction =
   | { kind: "power"; on: boolean; durationMs: number }
   | { kind: "brightness"; level: number; rampMs: number }
   | { kind: "effect"; effectId: string; crossfadeMs: number }
-  | { kind: "trigger"; name: string };
+  | { kind: "trigger"; name: string }
+  /** Feature "loop": start a stored loop (`stop` false) or stop the running one. With
+   * `power` a start turns the lamp on and a stop turns it off. A stop without power may
+   * fade to `thenEffectId` ("" = stay on the last entry). */
+  | { kind: "loop"; loopId: number; stop: boolean; power: boolean; thenEffectId: string };
 
 export type RuleActionKind = RuleAction["kind"];
 
@@ -37,6 +41,9 @@ export interface ScheduleRule {
   daysMask: number;
   /** null: the lamp sent an action this app doesn't know. */
   action: RuleAction | null;
+  /** App metadata: rules sharing a non-zero block are one "time block" (a loop's start
+   * and stop). The lamp stores it and otherwise ignores it. */
+  block?: number;
 }
 
 export type ScheduleSkip = "none" | "live" | "no_effect" | "busy";
@@ -98,6 +105,8 @@ export interface ScheduleRuleWire {
   brightness?: { level?: number; rampMs?: number };
   effect?: { effectId?: string; crossfadeMs?: number };
   trigger?: { name?: string };
+  block?: number;
+  loop?: { loopId?: number; stop?: boolean; power?: boolean; thenEffectId?: string };
 }
 
 export interface SetScheduleMessage {
@@ -172,6 +181,12 @@ export function ruleToWire(r: ScheduleRule): ScheduleRuleWire {
   else if (a?.kind === "brightness") w.brightness = { level: a.level, rampMs: a.rampMs };
   else if (a?.kind === "effect") w.effect = { effectId: a.effectId, crossfadeMs: a.crossfadeMs };
   else if (a?.kind === "trigger") w.trigger = { name: a.name };
+  else if (a?.kind === "loop") {
+    w.loop = a.stop
+      ? { stop: true, power: a.power, ...(a.loopId ? { loopId: a.loopId } : {}), ...(a.thenEffectId ? { thenEffectId: a.thenEffectId } : {}) }
+      : { loopId: a.loopId, power: a.power };
+  }
+  if (r.block) w.block = r.block;
   return w;
 }
 
@@ -186,6 +201,15 @@ export function ruleFromWire(w: ScheduleRuleWire): ScheduleRule {
   } else if (w.effect) {
     action = { kind: "effect", effectId: w.effect.effectId ?? "", crossfadeMs: w.effect.crossfadeMs ?? 0 };
   } else if (w.trigger) action = { kind: "trigger", name: w.trigger.name ?? "" };
+  else if (w.loop) {
+    action = {
+      kind: "loop",
+      loopId: w.loop.loopId ?? 0,
+      stop: w.loop.stop ?? false,
+      power: w.loop.power ?? false,
+      thenEffectId: w.loop.thenEffectId ?? "",
+    };
+  }
   return {
     id: w.id ?? 0,
     enabled: !(w.disabled ?? false),
@@ -195,6 +219,7 @@ export function ruleFromWire(w: ScheduleRuleWire): ScheduleRule {
     offsetMin: w.offsetMin ?? 0,
     daysMask: (w.daysMask ?? 0) & 0x7f,
     action,
+    ...(w.block ? { block: w.block } : {}),
   };
 }
 
@@ -314,6 +339,11 @@ export function validateRule(r: ScheduleRule): string | null {
     if (!a.name) return "the trigger needs a name";
     if (utf8Len(a.name) > MAX_NAME_BYTES) return "trigger name is too long";
   }
+  if (a.kind === "loop") {
+    if (!a.stop && (!Number.isInteger(a.loopId) || a.loopId < 1 || a.loopId > 255)) return "pick a loop";
+    if (utf8Len(a.thenEffectId) > MAX_NAME_BYTES) return "effect id is too long";
+  }
+  if (r.block !== undefined && (!Number.isInteger(r.block) || r.block < 0 || r.block > 0xffff)) return "bad block id";
   return null;
 }
 
@@ -411,7 +441,11 @@ export function secondsLabel(ms: number): string {
 }
 
 /** "Turn on · fade 30 s", "Brightness 40% over 10 min", "Effect Embers · crossfade 5 s", "Trigger alarm". */
-export function actionLabel(a: RuleAction | null, effectName: (id: string) => string | undefined = () => undefined): string {
+export function actionLabel(
+  a: RuleAction | null,
+  effectName: (id: string) => string | undefined = () => undefined,
+  loopName: (id: number) => string | undefined = () => undefined,
+): string {
   if (!a) return "Unknown action";
   switch (a.kind) {
     case "power": {
@@ -428,13 +462,28 @@ export function actionLabel(a: RuleAction | null, effectName: (id: string) => st
     }
     case "trigger":
       return `Trigger ${a.name}`;
+    case "loop": {
+      if (a.stop) return a.power ? "Stop the loop · turn off" : "Stop the loop";
+      const name = loopWord(a.loopId, loopName);
+      return a.power ? `Play loop ${name} · turn on` : `Play loop ${name}`;
+    }
   }
 }
 
+/** How a rule names its loop: "Evening" in quotes, else its id. */
+function loopWord(id: number, loopName: (id: number) => string | undefined): string {
+  const n = loopName(id);
+  return n ? `"${n}"` : `#${id}`;
+}
+
 /** One line per rule: "07:00 Mon–Fri · Turn on · fade 30 s", "Sunset · Every day · Turn on". */
-export function ruleSummary(r: ScheduleRule, effectName?: (id: string) => string | undefined): string {
+export function ruleSummary(
+  r: ScheduleRule,
+  effectName?: (id: string) => string | undefined,
+  loopName?: (id: number) => string | undefined,
+): string {
   const sep = r.when === "time" ? " " : " · ";
-  return `${whenLabel(r)}${sep}${daysLabel(r.daysMask)} · ${actionLabel(r.action, effectName)}`;
+  return `${whenLabel(r)}${sep}${daysLabel(r.daysMask)} · ${actionLabel(r.action, effectName, loopName)}`;
 }
 
 /** A local "HH:MM" (plus the weekday when not today) for UTC `unixMs` in POSIX zone `tz`. */
@@ -460,6 +509,7 @@ export function scheduleStatus(
   tz: string,
   nowMs: number,
   effectName?: (id: string) => string | undefined,
+  loopName?: (id: number) => string | undefined,
 ): string {
   if (st.count === 0) return "No rules yet.";
   if (!st.clockValid) return "The lamp's clock isn't set, so rules wait until this phone or the bridge sets it.";
@@ -467,7 +517,7 @@ export function scheduleStatus(
   if (st.holdS > 0) parts.push(`Paused for a live show (${Math.ceil(st.holdS / 60)} min left)`);
   if (st.nextFireUnixMs > 0) {
     const r = st.rules.find((x) => x.id === st.nextRuleId);
-    parts.push(`Next: ${lampWhen(st.nextFireUnixMs, tz, nowMs)}${r ? ` · ${actionLabel(r.action, effectName)}` : ""}`);
+    parts.push(`Next: ${lampWhen(st.nextFireUnixMs, tz, nowMs)}${r ? ` · ${actionLabel(r.action, effectName, loopName)}` : ""}`);
   } else {
     parts.push("Nothing due in the next week");
   }
@@ -491,4 +541,133 @@ export function skipLabel(s: ScheduleSkip): string {
 /** The rule needs the lamp's location (a sun rule). */
 export function needsLocation(r: Pick<ScheduleRule, "when">): boolean {
   return r.when !== "time";
+}
+
+// ---- time blocks (a loop from X to Y) ------------------------------------------------
+
+/** A row of the rule list: one rule, or a time block (a loop's start and its stop). */
+export type ScheduleRow =
+  | { kind: "rule"; rule: ScheduleRule }
+  | { kind: "block"; block: number; start: ScheduleRule; stop: ScheduleRule | null };
+
+/** The rule list as rows: rules sharing a block become one row (its start: the loop start,
+ * else the earlier rule). A block of one rule, or of more than two, stays plain rules. */
+export function scheduleRows(rules: readonly ScheduleRule[]): ScheduleRow[] {
+  const byBlock = new Map<number, ScheduleRule[]>();
+  for (const r of rules) {
+    if (r.block) byBlock.set(r.block, [...(byBlock.get(r.block) ?? []), r]);
+  }
+  const rows: ScheduleRow[] = [];
+  const done = new Set<number>();
+  for (const r of rules) {
+    const b = r.block ?? 0;
+    const group = b ? byBlock.get(b)! : [];
+    if (b && group.length === 2 && group.some(isLoopStart)) {
+      if (done.has(b)) continue;
+      done.add(b);
+      const start = group.find(isLoopStart)!;
+      rows.push({ kind: "block", block: b, start, stop: group.find((x) => x !== start) ?? null });
+    } else if (b && group.length === 1 && isLoopStart(r)) {
+      // "Keep playing": a loop start with no stop rule is still a block row of its own.
+      rows.push({ kind: "block", block: b, start: r, stop: null });
+    } else {
+      rows.push({ kind: "rule", rule: r });
+    }
+  }
+  return rows;
+}
+
+function isLoopStart(r: ScheduleRule): boolean {
+  return r.action?.kind === "loop" && !r.action.stop;
+}
+
+/** The lowest block id not in use (1..65535). */
+export function nextFreeBlock(rules: readonly ScheduleRule[]): number {
+  const used = new Set(rules.map((r) => r.block ?? 0));
+  for (let i = 1; i <= 0xffff; i++) if (!used.has(i)) return i;
+  return 0;
+}
+
+/** Where a loop block ends: a time, sunrise (with an offset), or never ("keep playing"). */
+export type UntilSpec = { kind: "time"; minuteOfDay: number } | { kind: "sunrise"; offsetMin: number } | { kind: "none" };
+
+/** Each day of `mask` moved one day on (Saturday -> Sunday); every day stays every day. */
+export function nextDays(mask: number): number {
+  const m = mask & 0x7f;
+  if (m === 0 || m === 0x7f) return 0;
+  return ((m << 1) | (m >> 6)) & 0x7f;
+}
+
+/** A rough local minute of day for ordering a start and its end (sunrise ~06:00, sunset
+ * ~18:00 plus the offset). */
+function roughMinute(r: Pick<ScheduleRule, "when" | "minuteOfDay" | "offsetMin">): number {
+  if (r.when === "time") return r.minuteOfDay;
+  return (r.when === "sunrise" ? 360 : 1080) + r.offsetMin;
+}
+
+/** The end runs the next day (an overnight block: 22:00 until 02:00, sunset until sunrise). */
+export function endsNextDay(start: Pick<ScheduleRule, "when" | "minuteOfDay" | "offsetMin">, until: UntilSpec): boolean {
+  if (until.kind === "none") return false;
+  const end = until.kind === "time" ? until.minuteOfDay : 360 + until.offsetMin;
+  return end <= roughMinute(start);
+}
+
+/** The rules a loop block writes: its start (a loop action, `power` turning the lamp on)
+ * and, unless it keeps playing, its stop at `until` on the same days (the next day for an
+ * overnight block). Both carry `block`; the stop takes `stopId`. */
+export function loopBlockRules(
+  start: ScheduleRule,
+  until: UntilSpec,
+  ids: { block: number; stopId: number },
+): ScheduleRule[] {
+  const a = start.action;
+  if (a?.kind !== "loop" || a.stop) throw new Error("a loop block starts with a loop start");
+  const first: ScheduleRule = { ...start, block: ids.block, action: { ...a } };
+  if (until.kind === "none") return [first];
+  const stop: ScheduleRule = {
+    id: ids.stopId,
+    enabled: start.enabled,
+    label: start.label,
+    when: until.kind === "time" ? "time" : "sunrise",
+    minuteOfDay: until.kind === "time" ? until.minuteOfDay : 0,
+    offsetMin: until.kind === "sunrise" ? until.offsetMin : 0,
+    daysMask: endsNextDay(start, until) ? nextDays(start.daysMask) : start.daysMask & 0x7f,
+    action: { kind: "loop", loopId: a.loopId, stop: true, power: a.power, thenEffectId: "" },
+    block: ids.block,
+  };
+  return [first, stop];
+}
+
+/** What a block's stop rule says about its end. */
+export function untilOf(stop: ScheduleRule | null): UntilSpec {
+  if (!stop) return { kind: "none" };
+  if (stop.when === "time") return { kind: "time", minuteOfDay: stop.minuteOfDay };
+  return { kind: "sunrise", offsetMin: stop.when === "sunrise" ? stop.offsetMin : 0 };
+}
+
+/** "23:30", "sunrise", "30 min after sunrise", "keeps playing". */
+export function untilLabel(u: UntilSpec): string {
+  if (u.kind === "none") return "keeps playing";
+  if (u.kind === "time") return hhmm(u.minuteOfDay);
+  return whenLabel({ when: "sunrise", minuteOfDay: 0, offsetMin: u.offsetMin }).replace(/^Sunrise$/, "sunrise");
+}
+
+/** A block row in one line: `19:00–23:30 Every day · Loop "Evening" (5 effects, 4 min
+ * each, 5 s fades) · turns on/off`. `detail` is the loop's own line (net/loop.ts). */
+export function blockSummary(
+  start: ScheduleRule,
+  stop: ScheduleRule | null,
+  loopName: (id: number) => string | undefined,
+  detail?: string,
+): { title: string; hint: string } {
+  const a = start.action?.kind === "loop" ? start.action : null;
+  const u = untilOf(stop);
+  const from = whenLabel(start);
+  const title =
+    u.kind === "none" ? `From ${from}` : u.kind === "time" && start.when === "time" ? `${from}–${hhmm(u.minuteOfDay)}` : `${from} until ${untilLabel(u)}`;
+  const name = a ? loopWord(a.loopId, loopName) : "";
+  const parts = [daysLabel(start.daysMask), `Loop ${name}${detail ? ` (${detail})` : ""}`];
+  if (a?.power) parts.push(u.kind === "none" ? "turns on" : "turns on/off");
+  if (u.kind === "none") parts.push("keeps playing");
+  return { title: start.label ? `${start.label} · ${title}` : title, hint: parts.join(" · ") };
 }

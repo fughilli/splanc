@@ -573,13 +573,17 @@ unsafe fn section_byte(section: i32, d: usize, p: *mut DeckState, i: usize) -> u
     }
 }
 
+/// An error reply for handle_snapshot, out of line: the ServerMessage it builds must not
+/// sit in handle_snapshot's frame, which is on loopTask's deepest path (stack_bound_test).
+#[cold]
+#[inline(never)]
+fn snapshot_error(code: &str, message: &str, out: *mut u8, cap: usize) -> i32 {
+    encode_reply(&fx_error(code, message), out, cap)
+}
+
 pub(crate) unsafe fn handle_snapshot(frame: &[u8], now_ms: i64, out: *mut u8, cap: usize) -> i32 {
     let Some(CArm::GetFxSnapshot(m)) = client_arm(frame) else {
-        return encode_reply(
-            &fx_error("bad_message", "get_fx_snapshot is malformed"),
-            out,
-            cap,
-        );
+        return snapshot_error("bad_message", "get_fx_snapshot is malformed", out, cap);
     };
     LAST_MSG_MS = now_ms as u32;
     let section = m.section();
@@ -590,25 +594,13 @@ pub(crate) unsafe fn handle_snapshot(frame: &[u8], now_ms: i64, out: *mut u8, ca
         SECTION_UNIFORMS | SECTION_STATE | SECTION_ARENA | SECTION_PROGRAM | SECTION_GRAPH | SECTION_LINK
     );
     if (deck_section || section == SECTION_LED_CONTEXT) && p.is_none() {
-        return encode_reply(
-            &fx_error("no_effect", "no effect is loaded on that deck"),
-            out,
-            cap,
-        );
+        return snapshot_error("no_effect", "no effect is loaded on that deck", out, cap);
     }
     if section == SECTION_RAW && !(PAUSED && lm_fx_active()) {
-        return encode_reply(
-            &fx_error("not_paused", "pause the engine to recompute RAW"),
-            out,
-            cap,
-        );
+        return snapshot_error("not_paused", "pause the engine to recompute RAW", out, cap);
     }
     let Some(total) = section_len(section, d, p) else {
-        return encode_reply(
-            &fx_error("bad_section", "unknown snapshot section"),
-            out,
-            cap,
-        );
+        return snapshot_error("bad_section", "unknown snapshot section", out, cap);
     };
     let want = match m.max_len() as usize {
         0 => DEFAULT_CHUNK,

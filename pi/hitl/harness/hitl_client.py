@@ -1332,9 +1332,10 @@ class Reservation:
         never strand the rig's airtime. Best-effort: no lock dir (rig not yet
         redeployed) ⇒ the holder prints UNSERIALIZED and we run the body unserialized.
 
-        LOCK ORDER: benches take ONLY this lock, and always AFTER provisioning has
-        released the BLE-adapter lock, so the global order (adapter before AP) holds and
-        the two locks can't deadlock — see hitl_improv._ap_lock.
+        LOCK ORDER: a body holding this lock may still take the BLE-adapter lock (the
+        mesh tests' BLE phases do). That can't deadlock with provisioning, because the
+        provisioner never waits for the AP lock while holding the adapter lock (it lets
+        the adapter go and backs off) — see hitl_improv._provision_locks.
         """
         lock_dir = lock_dir or self.AP_LOCK_DIR
         hb_timeout = max(heartbeat * 3.0, 5.0)  # holder releases if it misses ~3 beats

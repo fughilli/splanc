@@ -190,6 +190,18 @@ effect:
   (`overwrite: true` / `confirmed: true`). An effect rule needs an effect STORED
   on the lamp. Sunrise/sunset rules need the lamp's location, set once from the
   Splanc app.
+- Loops (feature `loop`): a playlist of STORED effects the lamp plays by itself,
+  each for `duration_s` with a crossfade between them (up to 16 entries, 4
+  loops per lamp, 16 stored effects: `list_stored_effects` shows what is
+  stored and the free slots). `list_loops` reads them and the one playing;
+  `set_loop` adds one (omit `id`; entries may bring `library_id` / `source`,
+  stored first); changing a loop (`id` + `overwrite: true`) or `delete_loop`
+  (`confirmed: true`) needs the user's OK first. `play_loop` starts it now,
+  on several lamps from one shared moment (they show the same entry
+  together), or `stop` / `skip` / `pause` / `resume`. To play it on a timetable:
+  `set_schedule` with `action: {type: "loop", loop_id, until: "23:00"}` (the
+  stop is a second rule in the same time block). Changing the effect by hand
+  pauses a loop for 15 min.
 - The in-app editor previews them from the phone's clock (with a "Preview
   time" slider). `preview_effect` does not: pass them explicitly, e.g.
   `uniforms: {"clock_day": 0.27}` for a 06:30 frame. See

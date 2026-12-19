@@ -335,6 +335,9 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m) {
 }
 
 int on_chunk(const uint8_t *frame, const OtaClientMsg &m) {
+  // Compressed chunks are the P4's ("ota_deflate"); writing these bytes as-is would only
+  // fail the digest at the end.
+  if (m.inflated_len != 0) return reply_refusal("bad_chunk");
   OtaPlanC p;
   const char *err =
       ota_session_plan(m.offset, frame + m.data_off, m.data_len, OTA_CHIP_ESP32C6, &p);
@@ -682,6 +685,9 @@ int lm_mdns_reply(const uint8_t *query, size_t qlen, uint16_t src_port, const ui
   return query ? (int)loader_mdns_respond(query, qlen, src_port, ip, out, cap, unicast)
                : (int)loader_mdns_announce(ip, out, cap);
 }
+
+// The loader never renames itself, so there is never an old name to withdraw.
+int lm_mdns_goodbye_reply(const uint8_t *, uint8_t *, size_t) { return 0; }
 
 // #311: credentials a BLE provision in the loader leases on are kept, same keys as the app.
 bool lm_store_wifi_credentials(const char *ssid, const char *pass) {

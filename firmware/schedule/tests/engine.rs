@@ -25,6 +25,7 @@ fn rule(id: u8, minute: u16, action: Action) -> Rule {
         label: Str::EMPTY,
         when: When::local(minute, 0),
         action,
+        block: 0,
     }
 }
 
