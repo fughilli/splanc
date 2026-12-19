@@ -154,6 +154,13 @@ import { setMenuOpen } from "../../effects/editor/menuMotion";
 import { DocsPanel } from "../../effects/editor/docs-panel";
 import { insertSnippetEdit, termAt } from "../../effects/editor/docs";
 import { SelectionActions, type SelectionAction } from "../../effects/editor/selection-actions";
+import { ExplainView } from "../../effects/editor/explainView";
+import { ChatVoice } from "../../effects/editor/chatVoice";
+import { appSpeaker, speakingNarrator } from "../../effects/ai/tts";
+import { appKokoro } from "../../effects/ai/kokoro";
+import { createVoice } from "../acid/voice";
+import { kokoroFirstUseSheet } from "./voiceSettings";
+import type { ExplainStep } from "../../effects/ai/explain";
 import { VideoTexturePanel } from "../../effects/editor/videoTexture";
 import { FxDebugPanel } from "../../effects/editor/fxDebugPanel";
 import { renderMarkdown } from "../markdown";
@@ -396,10 +403,14 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   diagTip.style.display = "none";
   codeWrap.append(backdrop, diagLayer, codeEl, diagTip);
   let marks: Mark[] = [];
+  // Code walkthrough (explain_code, D-541): its layer goes under the
+  // diagnostics; created once the chat log exists (below).
+  let explainView: ExplainView | null = null;
 
   function paintHighlight(): void {
     backdropCode.innerHTML = highlight(codeEl.value);
     paintDiagnostics();
+    explainView?.paint();
   }
   function paintDiagnostics(): void {
     diagLayer.innerHTML = diagnosticsHtml(codeEl.value, marks);
@@ -411,6 +422,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     backdrop.scrollLeft = codeEl.scrollLeft;
     diagLayer.scrollTop = codeEl.scrollTop;
     diagLayer.scrollLeft = codeEl.scrollLeft;
+    explainView?.syncScroll();
     if (popupOpen) positionPopup();
     hideDiagTip();
   }
@@ -920,8 +932,26 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const chatHint = document.createElement("p");
   chatHint.className = "fxedit-muted";
   chatHint.textContent =
-    "Ask the AI to write or tweak this effect. It can compile changes and see the live preview.";
+    "Ask the AI to write or tweak this effect, or to explain how it works. It can compile changes and see the live preview.";
   chatLog.appendChild(chatHint);
+  explainView = new ExplainView({
+    codeEl,
+    codeWrap,
+    chatLog,
+    // Only when the Code pane is closed or behind another tab: a relayout
+    // re-parents the panes (losing scroll and focus) for nothing otherwise.
+    revealCode: () => {
+      if (!codeWrap.isConnected || codeWrap.offsetParent === null) layout.revealPane("code");
+    },
+    onComplete: (text) => {
+      if (chatHint.isConnected) chatHint.remove();
+      transcript.push({ role: "assistant", text });
+    },
+  });
+  codeWrap.insertBefore(explainView.layer, diagLayer);
+  // Voice (D-541 PR 8): walkthrough steps are spoken when read-aloud is on.
+  const speaker = appSpeaker();
+  explainView.setNarrator(speakingNarrator(speaker));
 
   // The input is a textarea with the send control nested inline at its right as
   // an up-arrow button (so the box stays the dominant, legible element).
@@ -939,6 +969,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const chatInputWrap = document.createElement("div");
   chatInputWrap.className = "fxedit-askwrap";
   chatInputWrap.append(chatInput, chatSend);
+  // Push-to-talk + the read-aloud toggle, in their own row under the input.
+  const chatVoice = new ChatVoice({
+    input: chatInput,
+    send: () => void runChat(),
+    busy: () => chatBusy,
+    speaker,
+    kokoro: appKokoro(),
+    createVoice,
+    onBargeIn: () => explainView?.skip(),
+    askKokoro: kokoroFirstUseSheet,
+  });
   chatInput.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && !isImeComposing(ev)) {
       ev.preventDefault();
@@ -1785,6 +1826,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   async function runChat(): Promise<void> {
     const ask = chatInput.value.trim();
     if (!ask) return;
+    chatVoice.onSend();
     // First prompt with no AI set up: the model-setup sheet picks a tier, then
     // this same prompt is sent (docs/design/ai-tiers.md). Dismissing it keeps
     // the typed text; a setup that leaves the page (OpenRouter sign-in,
@@ -2051,6 +2093,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const recorder = new TurnRecorder({ turn: chatTurns, ask: opts.label ?? ask, sourceBefore: codeEl.value });
     let replyRow: HTMLElement | null = null;
     let replyText = "";
+    let explained = false;
     setChatStatus("Thinking…");
 
     // Per-device builtin cost listing (from the user's calibrated board if any,
@@ -2139,6 +2182,20 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
           setChatStatus("Setting live values…");
           return applyLiveUniforms(call);
         },
+        // Code walkthroughs (D-541): every tool-capable provider except the
+        // in-browser models (generate.ts checks) and the free demo relay,
+        // whose shared allowance caps the tools a request may carry.
+        ...(!demoProvider && explainView
+          ? {
+              explain: {
+                ...explainView.hooks(),
+                onStep: (step: ExplainStep) => {
+                  explained = true;
+                  explainView?.hooks().onStep(step);
+                },
+              },
+            }
+          : {}),
         onToolUse: () => undefined,
         onPrompt: (info) => recorder.onPrompt(info),
         onTrace: (ev) => {
@@ -2159,9 +2216,14 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
         replyText = describeExhaustedTurn(result);
         replyRow = appendChat("assistant", replyText);
         replyRow.classList.add("fxedit-msg--warn");
-      } else {
+      } else if (result.text || !explained) {
         replyText = result.text || "(done)";
         replyRow = appendChat("assistant", replyText);
+        if (result.text) chatVoice.speakReply(result.text);
+      } else {
+        // A walkthrough is the whole answer: its step list is the reply.
+        replyText = "(walkthrough)";
+        replyRow = explainView?.lastCard ?? null;
       }
       // Splanc AI credits: a gentle heads-up once the balance runs low.
       const left = getAiConfig().kind === "credits" ? takeLowBalanceWarning() : null;
@@ -2417,7 +2479,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     } else note.textContent = "Using your configured AI provider";
     chatBody.appendChild(note);
   }
-  chatBody.append(chatLog, chatInputWrap);
+  chatBody.append(chatLog, chatInputWrap, chatVoice.el);
   // Keep the existing focused input usable when its dock is too short.
   const fitKeyboardInputs = (): void => {
     const active = document.activeElement;
@@ -2751,6 +2813,8 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       disposed = true;
       keyboardResize?.disconnect();
       chatAbort.abort();
+      explainView?.dispose();
+      chatVoice.dispose();
       disposeTour?.();
       unregisterChatDriver?.();
       document.documentElement.classList.remove("is-locked");

@@ -280,6 +280,13 @@ pub struct HostInfo {
     /// Available memory (bytes) and its low-water mark, for the status broadcast.
     pub mem_free: u32,
     pub mem_min: u32,
+    /// The interface's current MAC (the link address the radio sends from) and how often it
+    /// moved, when the host follows it (pimesh serve).
+    pub link_mac: Option<[u8; 6]>,
+    pub mac_moves: u32,
+    /// The Wi-Fi backhaul's counters (frames in and out, filtered, ACKs), when the host has
+    /// one: with the envelope counters, where a lost frame was lost.
+    pub link: Option<crate::wifi::WifiStats>,
 }
 
 /// Counters for `status`.
@@ -314,6 +321,9 @@ pub struct Bridge<B: Backhaul> {
     pub host: HostInfo,
     /// How this node's radio was picked (`nl80211`, `brcm`, `udp`), for `status`.
     pub via: String,
+    /// The MAC the node id and the join request carry (the device's; pimesh serve passes
+    /// the interface's permanent one).
+    pub id_mac: [u8; 6],
     was_member: bool,
     kind: Kind,
     /// The player this member drives (None: the bridge, nothing to apply).
@@ -356,6 +366,7 @@ impl<B: Backhaul> Bridge<B> {
             status_at_us: i64::MIN / 2,
             host: HostInfo::default(),
             via: String::new(),
+            id_mac: mac,
             was_member: false,
             kind,
             fixture: None,
@@ -366,7 +377,7 @@ impl<B: Backhaul> Bridge<B> {
         Ok(b)
     }
 
-    fn note(&mut self, s: String) {
+    pub fn note(&mut self, s: String) {
         eprintln!("[mesh] {s}");
         if self.log.len() >= LOG_LINES {
             self.log.pop_front();
@@ -676,7 +687,7 @@ impl<B: Backhaul> Bridge<B> {
         let members = s.fanout.live(now_us).count();
         let log: Vec<String> = self.log.iter().map(|l| json_str(l)).collect();
         let opt = |v: Option<u8>| v.map_or("null".to_string(), |x| x.to_string());
-        format!(
+        let mut js = format!(
             "{{\"v\":1,\"node\":{},\"phase\":\"{}\",\"member\":{},\"mesh_id\":{},\"admin_key\":{},\"key_hash\":\"{}\",\"device_key\":\"{}\",\"firmware\":{},\"channel\":{},\"heard_channel\":{},\"channel_ok\":{},\"sync\":{},\"neighbours\":[{}],\"members_heard\":{},\"via\":{},\"uptime_s\":{},\"stats\":{{\"controls\":{},\"refused\":{},\"applied\":{},\"failed\":{},\"time_base\":{},\"scenes\":{},\"blobs\":{},\"persisted\":{},\"persist_failed\":{}}},\"log\":[{}]}}",
             s.me(),
             self.phase_name(),
@@ -704,7 +715,46 @@ impl<B: Backhaul> Bridge<B> {
             self.stats.persisted,
             self.stats.persist_failed,
             log.join(",")
-        )
+        );
+        // The radio's link address, when the host follows the interface MAC (pimesh serve):
+        // `mac` is what the frames carry, `id_mac` the device's own (its node id's).
+        if let Some(m) = self.host.link_mac {
+            js.pop();
+            js.push_str(&format!(
+                ",\"mac\":\"{}\",\"id_mac\":\"{}\",\"mac_moves\":{}}}",
+                crate::sys::fmt_mac(&m),
+                crate::sys::fmt_mac(&self.id_mac),
+                self.host.mac_moves
+            ));
+        }
+        if let Some(l) = self.host.link {
+            let g = &s.node.guard.stats;
+            js.pop();
+            js.push_str(&format!(
+                ",\"link\":{{\"tx\":{},\"tx_unicast\":{},\"tx_unknown_peer\":{},\"tx_err\":{},\"tx_paced\":{},\"rx\":{},\"rx_other\":{},\"rx_dup\":{},\"rx_err\":{},\"acked\":{},\"unacked\":{}}},\"env\":{{\"opened\":{},\"plain\":{},\"foreign\":{},\"bad_mic\":{},\"dup\":{},\"too_old\":{},\"unsynced\":{},\"no_key\":{},\"node_rx\":{}}}}}",
+                l.tx,
+                l.tx_unicast,
+                l.tx_unknown_peer,
+                l.tx_err,
+                l.tx_paced,
+                l.rx,
+                l.rx_other,
+                l.rx_dup,
+                l.rx_err,
+                l.acked,
+                l.unacked,
+                g.opened,
+                g.plain,
+                g.foreign_mesh,
+                g.bad_mic,
+                g.replay_duplicate,
+                g.replay_too_old,
+                g.unsynced_short,
+                g.no_key,
+                s.node.stats.rx,
+            ));
+        }
+        js
     }
 
     /// One control-socket line: `status`, `provision <mesh_id hex> <admin_key hex|-> [channel]
@@ -966,6 +1016,22 @@ mod tests {
         assert!(js.contains("\"phase\":\"member\""), "{js}");
         assert!(js.contains(&format!("\"node\":{},\"rssi\":-55", b.gw.me())), "{js}");
         assert!(js.contains("\"channel_ok\":true"), "{js}");
+        assert!(!js.contains("\"id_mac\""), "no link MAC unless the host follows one: {js}");
+        // pimesh serve follows the interface MAC: the status says which link address the
+        // radio is on and the device's own (the node id's), still one JSON object.
+        b.br.host.link_mac = Some([0x02, 1, 2, 3, 4, 5]);
+        b.br.host.mac_moves = 1;
+        let js = b.br.status_json(b.t);
+        assert!(js.ends_with(&format!(",\"mac\":\"02:01:02:03:04:05\",\"id_mac\":\"{}\",\"mac_moves\":1}}", crate::sys::fmt_mac(&BR_MAC))), "{js}");
+        assert_eq!(js.matches('{').count(), js.matches('}').count(), "{js}");
+        // The backhaul and envelope counters, for telling where a frame was lost.
+        b.br.host.link = Some(crate::wifi::WifiStats { rx: 7, ..Default::default() });
+        let js = b.br.status_json(b.t);
+        assert!(js.contains(",\"link\":{\"tx\":0,"), "{js}");
+        assert!(js.contains("\"rx\":7,"), "{js}");
+        assert!(js.contains(",\"env\":{\"opened\":"), "{js}");
+        assert!(js.ends_with("}}"), "{js}");
+        assert_eq!(js.matches('{').count(), js.matches('}').count(), "{js}");
         // A re-provision now needs the token it issued.
         assert!(b.br.provision(b.t, MESH + 1, None, 0, None).is_err());
         assert!(b.br.leave(Some(&[0; TOKEN_LEN])).is_err());

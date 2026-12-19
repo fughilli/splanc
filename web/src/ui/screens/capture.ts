@@ -27,7 +27,12 @@ import {
   DiffuseServo,
   EXPOSURE_FINE_STEP,
   type ExposureLever,
-  HELD_ALONE_TICKS,
+  heldBrightnessAlone,
+  DIFFUSE_SETTLE_MS,
+  bitPeriodFor,
+  FRAMES_PER_BIT_LADDER,
+  ROLLING_START_RUNG,
+  planStartRate,
   planLedBrightness,
   spotSignals,
   planReconfigure,
@@ -679,7 +684,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
 
   // LED stride for strided (diffuse) capture: the calibrate screen exposes it
   // (a map without saved capture settings must be correctable here).
-  let strideHook: ((spacing: number) => void) | null = null;
+  let strideHook: ((spacing: number, ride?: { brightness?: number; bitPeriodMs?: number }) => void) | null = null;
   const strideSlider = Slider({
     label: "LED stride (diffuse)",
     min: 1,
@@ -1430,12 +1435,45 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         }
       }
       const probed = monitor.snapshot();
+      // A diffuse capture runs on biased auto exposure, and the camera is
+      // faster there (hitl-rig-mac-2 moto-qr: ~68 ms frames under default AE,
+      // ~36 ms at the diffuse bias). The rate is negotiated from the frame
+      // interval the capture will actually run at, so apply the bias now and
+      // re-measure; the symbol alphabet still reads the unbiased scene (D-815).
+      const rollingAsked = diffuse && requestedStrideMode(forcedStride, c.welcome?.features)?.strideMode === "rolling";
+      let startFrameMs = probed?.frameIntervalMs ?? null;
+      if (
+        probed !== null &&
+        diffuse &&
+        !skipProbe &&
+        forcedBitMs === null &&
+        profileRun?.bitPeriodMs === undefined &&
+        initialExposure === null &&
+        !manualMode &&
+        !servoExposure &&
+        qs.get("diffuseexp") !== "pin" &&
+        exposureTarget.setExposureBias !== undefined
+      ) {
+        await exposureTarget.setExposureBias(DIFFUSE_AE_BIAS_EV);
+        monitor.reset();
+        await probeOnce(1200);
+        const biased = monitor.snapshot();
+        if (biased !== null) {
+          nativeLog(`[capture] frame interval ${probed.frameIntervalMs.toFixed(1)} ms -> ${biased.frameIntervalMs.toFixed(1)} ms at the diffuse AE bias`);
+          startFrameMs = biased.frameIntervalMs;
+        }
+      }
       const recommended = probed
-        ? recommendConfig({
-            frameIntervalMs: probed.frameIntervalMs,
-            meanLuma: probed.scene.meanLuma,
-            clipFrac: probed.scene.clipFrac,
-          })
+        ? {
+            ...recommendConfig({
+              frameIntervalMs: startFrameMs ?? probed.frameIntervalMs,
+              meanLuma: probed.scene.meanLuma,
+              clipFrac: probed.scene.clipFrac,
+            }),
+            ...(rollingAsked
+              ? { bitPeriodMs: bitPeriodFor(startFrameMs ?? probed.frameIntervalMs, FRAMES_PER_BIT_LADDER[ROLLING_START_RUNG]) }
+              : {}),
+          }
         : null;
       const config = {
         ...(forcedSymbols !== null
@@ -1559,7 +1597,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       const channelQuality = new ChannelQuality();
       const alphabetPlanner = new AlphabetPlanner([2, 4]);
       // Frames per code window, earned from decode yield (cv/exposure.ts).
-      const ratePlanner = new BitRatePlanner();
+      const ratePlanner = new BitRatePlanner(FRAMES_PER_BIT_LADDER, rollingAsked ? ROLLING_START_RUNG : 0);
       // Stride negotiation (cv/stridePlanner.ts): climbs the diffuse stride on
       // distinct LEDs decoded per second. Off when a stride was pinned (URL,
       // the calibrate slider, a per-channel plan) or with ?strideplan=0.
@@ -1604,6 +1642,10 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       let phaseTotal = diffuse ? stridePhaseCount({ spacing: strideSpacing, anchorDensity }) : 1;
       let phaseIdx = 0;
       let lastPhaseAt = performance.now();
+      // Last decoder restart for ANY reason (each applied reconfigure rebuilds
+      // the pipeline): what the held-brightness gate measures from (D-815).
+      let lastRestartAt = performance.now();
+      const captureStartedAt = lastRestartAt;
       const strideLine = (): string =>
         isRollingStride(params)
           ? `diffuse: rolling stride ${strideSpacing} · ${Math.round((100 * decodedIds.size) / Math.max(1, ledCount))}% decoded`
@@ -2183,7 +2225,16 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
             // window over the decoder restart rather than starting it again.
             if (strideNow === stridePlanner.current && opts.strideSpacing === undefined) stridePlanner.noteRestart(performance.now());
             else stridePlanner.noteReconfigured(performance.now(), strideNow);
+            // The camera -> display latency is the camera's, not the code's: the
+            // new decoder starts locked on the old one's (D-815), so a configure
+            // costs one confirmation, not a re-alignment and fresh phase votes.
+            const carriedLatency = pipeline.decoder.latencyMs ?? null;
             pipeline = makePipeline(params, epoch);
+            if (carriedLatency !== null) pipeline.decoder.seedLatency?.(carriedLatency);
+            // A rolling restart replays the schedule: the rate ladder's next step
+            // up waits a rolling period from here (D-815).
+            if (isRollingStride(params)) ratePlanner.noteReconfigured(performance.now());
+            lastRestartAt = performance.now();
             // The player now plays the new code book from the restamped epoch; the
             // synthetic scene must too, or it keeps rendering the old code (a symbol
             // switch then never decodes again — every later window misreads).
@@ -2248,9 +2299,9 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         },
       };
       // The calibrate screen's stride control, live: re-stride the running code.
-      strideHook = (spacing) => {
+      strideHook = (spacing, ride) => {
         if (renegotiating) return;
-        applyReconfigure({ strideSpacing: spacing, anchorDensity, stridePhase: 0 }, () => {
+        applyReconfigure({ strideSpacing: spacing, anchorDensity, stridePhase: 0, ...ride }, () => {
           strideSpacing = spacing;
           phaseTotal = stridePhaseCount({ spacing, anchorDensity });
           phaseIdx = 0;
@@ -2400,10 +2451,23 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         const wantSym = wantSym0;
         // One renegotiation lever at a time: the rate only moves on a tick the
         // alphabet doesn't (both read the same yield).
+        const rollingPeriodNowMs = isRollingStride(params)
+          ? Math.max(1, strideSpacing) * rollingDwell(params.dwellCycles ?? ROLLING_DWELL_CYCLES) * cycleMs(params)
+          : 0;
         const framesPerBit =
-          wantSym === null ? ratePlanner.plan(channelQuality.decodeYield(), performance.now()) : ratePlanner.framesPerBit;
+          wantSym === null
+            ? ratePlanner.plan(channelQuality.decodeYield(), performance.now(), rollingPeriodNowMs)
+            : ratePlanner.framesPerBit;
+        // Start rate (D-815): the pre-capture probe can run while the camera is
+        // still slow (default AE before the diffuse bias), which leaves the code
+        // at ~6 frames/bit, under the 2x hysteresis of planReconfigure. Until
+        // the first decode, close a gap of START_RATE_SLACK.
+        const startBit =
+          forcedBitMs === null && decodedIds.size === 0
+            ? planStartRate(params.bitPeriodMs, report.frameIntervalMs, framesPerBit)
+            : null;
         const wantBit =
-          forcedBitMs === null ? planReconfigure(params.bitPeriodMs, report.frameIntervalMs, framesPerBit) : null;
+          forcedBitMs === null ? (planReconfigure(params.bitPeriodMs, report.frameIntervalMs, framesPerBit) ?? startBit) : null;
         const pop = monitor.blobPopulation();
         // Diffuse servo (D-178): steers on spot SNR over the detector's noise
         // floor and per-channel core clipping — not the blob-count / intensity
@@ -2444,7 +2508,11 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
             if ((params.brightness ?? 1) < LED_BRIGHTNESS_MAX) applyReconfigure({ brightness: LED_BRIGHTNESS_MAX });
           }
           // Settle stage only; afterwards brightness waits for a phase boundary.
-          if (st.brightness !== undefined) applyReconfigure({ brightness: st.brightness });
+          // A start-rate correction rides the same restart.
+          if (st.brightness !== undefined) {
+            pendingBitPeriod = null;
+            applyReconfigure({ brightness: st.brightness, ...(startBit !== null ? { bitPeriodMs: startBit } : {}) });
+          }
           if (st.exposure !== undefined || st.brightness !== undefined) {
             nativeLog(
               `[servo] diffuse${diffuseServo.settling ? " (settling)" : ""}: snr ${spots.snr.toFixed(1)} ` +
@@ -2491,18 +2559,31 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
                 clipFrac: report.clipFrac,
               })
             : null;
+        // While the diffuse servo settles (its brightness steps restart the
+        // decoder anyway), a start-rate correction waits to ride one of them;
+        // it goes alone only once the settle is over.
+        const holdStartRate =
+          servoNow &&
+          diffuseServo.settling &&
+          performance.now() - captureStartedAt < DIFFUSE_SETTLE_MS + 2000 &&
+          wantBit !== null &&
+          wantBit === startBit;
         const confirmed =
-          (wantBit !== null && wantBit === pendingBitPeriod) ||
+          (wantBit !== null && wantBit === pendingBitPeriod && !holdStartRate) ||
           (wantSym !== null && wantSym === pendingSymbols) ||
           (wantBright !== null && wantBright === pendingBrightness);
         if (confirmed) {
           pendingBitPeriod = null;
           pendingSymbols = null;
           pendingBrightness = null;
+          // A rolling stride has no phase boundaries: a held diffuse-servo
+          // brightness change rides this restart instead of costing its own.
+          const rideBright = wantBright === null && servoNow && isRollingStride(params) ? diffuseServo.atPhaseBoundary() : null;
+          const bright = wantBright ?? rideBright;
           applyReconfigure({
             ...(wantBit !== null ? { bitPeriodMs: wantBit } : {}),
             ...(wantSym !== null ? { symbols: wantSym } : {}),
-            ...(wantBright !== null ? { brightness: wantBright } : {}),
+            ...(bright !== null ? { brightness: bright } : {}),
           });
         } else {
           pendingBitPeriod = wantBit;
@@ -2535,9 +2616,10 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         }
         // No phase switch coming (one phase, or a stride that never rotates):
         // a held brightness change that stays wanted for HELD_ALONE_TICKS
-        // applies on its own — rarely, and costing one decoder restart.
-        if (servoNow && !renegotiating && performance.now() - lastPhaseAt > 3 * Math.max(3000, 4 * params.cycleFrames * params.bitPeriodMs)) {
-          const held = diffuseServo.takeHeld(HELD_ALONE_TICKS);
+        // applies on its own, at most once per heldAloneGapMs of one
+        // uninterrupted code (measured from the last decoder restart; D-815).
+        if (servoNow && !renegotiating) {
+          const held = heldBrightnessAlone(diffuseServo, performance.now(), lastRestartAt, params, rollingPeriodNowMs);
           if (held !== null) applyReconfigure({ brightness: held });
         }
         // Stride negotiation: one window at a time, and only on a tick nothing
@@ -2561,7 +2643,15 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
                 (last ? ` (stride ${last.stride}: ${last.idsPerSec.toFixed(2)} ids/s)` : "") +
                 (stridePlanner.isSettled ? " settled" : ""),
             );
-            strideHook?.(want);
+            // A held diffuse-servo brightness change, and a rate step waiting
+            // for its confirmation tick, ride this restart too (D-815).
+            const rideBright = servoNow ? diffuseServo.atPhaseBoundary() : null;
+            const rideBit = pendingBitPeriod;
+            pendingBitPeriod = null;
+            strideHook?.(want, {
+              ...(rideBright !== null ? { brightness: rideBright } : {}),
+              ...(rideBit !== null ? { bitPeriodMs: rideBit } : {}),
+            });
           }
         }
       }, 2000);

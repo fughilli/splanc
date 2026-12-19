@@ -104,11 +104,16 @@ def _identifier(component: dict) -> str:
 
 
 def _unit_of(catalog: dict, component_name: str) -> tuple[str, bool]:
-    """(unit_name, pin_only) of the first unit that lists this component."""
+    """(units, pin_only) for a component: every unit that lists it, comma-joined in
+    catalog order (a board can be its own pool unit AND part of a phone unit; the
+    engine grants one at a time), and pin_only only if EVERY such unit is pin-only
+    (one unpinned unit makes the board reachable by an ordinary request)."""
+    names, pins = [], []
     for unit in catalog.get("units", []):
         if component_name in unit.get("components", []):
-            return unit.get("name", ""), bool(unit.get("pin_only", False))
-    return "", False
+            names.append(unit.get("name", ""))
+            pins.append(bool(unit.get("pin_only", False)))
+    return ", ".join(names), bool(pins) and all(pins)
 
 
 def _row(**kw) -> dict:
