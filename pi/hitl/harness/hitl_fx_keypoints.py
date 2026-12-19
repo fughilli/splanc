@@ -13,7 +13,10 @@ whose output the shared logic analyzer reads straight off the LED wire:
   5. a fader sweep: --sweep blend_keypoints messages at the fader rate, timing the
      round trips (no flash reads while the names stay the same);
   6. deck B (solid green) + set_crossfade 0 / 1 / 0.5;
-  7. PerfReport frame cycles + heap for deck A alone vs both decks mid-crossfade.
+  7. PerfReport frame cycles + heap for deck A alone vs both decks mid-crossfade;
+  8. show mode's staged Take: deck-B values sent right before set_crossfade 1, back
+     to back, tagged with deck B's effect id, are on the first frames that show B;
+     values tagged for another effect are dropped.
 
 Assertions are on channel STRUCTURE and ordering (the wire carries colour-corrected
 bytes), and every result line is logged as `RESULT ...` for the PR.
@@ -106,6 +109,12 @@ class Session:
     async def __aexit__(self, *exc):
         await self.sock.close()
 
+    async def send(self, flat: dict) -> None:
+        """Send without waiting (the reply is skipped by the next rpc)."""
+        from server import proto_wire
+
+        await self.sock.send(proto_wire.encode_client(flat))
+
     async def rpc(self, flat: dict, expect: str, allow_error: bool = False) -> dict:
         from server import proto_wire
 
@@ -173,6 +182,13 @@ async def state(s: "Session") -> tuple:
     """The deck-A uniforms the device is applying: (tint, gain), read back with
     get_effect_uniforms (the VM's live values)."""
     u = await s.rpc({"type": "get_effect_uniforms"}, "effect_uniforms")
+    cur = {c.get("slot", 0): c.get("value", []) for c in u.get("current", [])}
+    return tuple(round(v, 3) for v in cur.get(0, [])), round((cur.get(3) or [0.0])[0], 3)
+
+
+async def deck_state(s: "Session", deck: int) -> tuple:
+    """A deck's applied uniforms: (tint, gain), read back with get_effect_uniforms."""
+    u = await s.rpc({"type": "get_effect_uniforms", "deck": deck}, "effect_uniforms")
     cur = {c.get("slot", 0): c.get("value", []) for c in u.get("current", [])}
     return tuple(round(v, 3) for v in cur.get(0, [])), round((cur.get(3) or [0.0])[0], 3)
 
@@ -371,6 +387,58 @@ def run(args: argparse.Namespace) -> int:
         wire(a_only, "b", "crossfade 0 shows deck A (blue)")
         wire(b_only, "g", "crossfade 1 shows deck B (green)")
         wire(mix, "gb", "crossfade 0.5 mixes both")
+
+        # 8. Show mode's staged incoming uniforms (showStaging.ts): with the fader
+        # on A, the app keeps deck-B edits to itself; a Take sends them right
+        # before the crossfade, back to back on one socket, tagged with deck B's
+        # effect id. The first frame that shows B must already have them, and
+        # values tagged for another effect must never land.
+        async def phase_staged() -> dict:
+            async with Session(url) as s:
+                feats = s.welcome.get("features") or []
+                await s.rpc({"type": "set_crossfade", "position": 0.0, "mode": 0}, "welcome")
+                await s.rpc(
+                    {
+                        "type": "submit_effect",
+                        "effect_id": "kpStaged",
+                        "fxb": solid,
+                        "activate": True,
+                        "deck": 1,
+                    },
+                    "result_ready",
+                )
+                before = await deck_state(s, 1)
+                staged = uniforms((0, 1, 0), 1.0, deck=1)
+                values_for = "fx_values_for" in feats
+                if values_for:
+                    staged["effect_id"] = "kpStaged"
+                await s.send(staged)
+                await s.rpc({"type": "set_crossfade", "position": 1.0, "mode": 0}, "welcome")
+                after = await deck_state(s, 1)
+                wrong = None
+                if values_for:
+                    stray = uniforms((0, 0, 1), 1.0, deck=1)
+                    stray["effect_id"] = "notOnDeckB"
+                    await s.rpc(stray, "playback_state")
+                    wrong = await deck_state(s, 1)
+                return {"before": before, "after": after, "wrong": wrong, "values_for": values_for}
+
+        st = asyncio.run(phase_staged())
+        staged_px = pixel(args.server, args.unit)
+        _log(f"RESULT staged take {st} wire={staged_px}")
+        check(near(st["before"][0], (1, 0, 0)), f"deck B starts on its default tint {st['before']}")
+        check(
+            near(st["after"][0], (0, 1, 0)),
+            f"staged values arrived with the crossfade {st['after']}",
+        )
+        wire(staged_px, "g", "after the Take the wire shows deck B with the staged tint (green)")
+        if st["values_for"]:
+            check(
+                near(st["wrong"][0], (0, 1, 0)),
+                f"values for another effect were dropped {st['wrong']}",
+            )
+        else:
+            _log("[kp] SKIP (no fx_values_for) values-for-another-effect check")
     verdict = "PASS" if not FAILS else "FAIL"
     _log(f"RESULT verdict={verdict} fails={FAILS}")
     return 0 if not FAILS else 1

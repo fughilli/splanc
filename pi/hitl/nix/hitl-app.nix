@@ -248,7 +248,8 @@ let
     # The shared RADIO isn't a concurrency-cap concern anymore: airtime-critical phases
     # take the AP-exclusive flock (/run/hitl-ap-lock, #228) and BLE provisioning the
     # per-rig adapter lock (/run/hitl-provision), whatever the cap. So on the Pi 5 rigs
-    # the host ceiling is the sum of the class caps (rig-1: 4 C6 + 2 Pi = 6; rig-2: 5)
+    # the host ceiling is the sum of the class caps (rig-1: 4 C6 + 2 Pi = 6; rig-2: 5;
+    # rig-4/rig-5: 4)
     # and the per-class caps do the shaping. If #170's symptoms ("ws never came up",
     # USB resets) come back at 4 concurrent C6s, drop esp32c6 to 3. Every other host
     # (the Pi 3 rig-3 with its single USB bus, one-off boxes) keeps the original host-wide 2 and no class caps.
@@ -257,6 +258,7 @@ let
       default =
         if config.networking.hostName == "hitl-rig-1" then 6
         else if config.networking.hostName == "hitl-rig-2" then 5
+        else if lib.elem config.networking.hostName [ "hitl-rig-4" "hitl-rig-5" ] then 4
         else 2;
       description = "Host-wide cap on concurrently-active reservations (0 = unlimited).";
     };
@@ -277,6 +279,14 @@ let
           # rig-2 at 5 still puts at most 3 behind its hub (it already ran 3-on-hub
           # concurrently for ~33 h in the week before).
           esp32c6 = 5;
+        } else if lib.elem config.networking.hostName [ "hitl-rig-4" "hitl-rig-5" ] then {
+          # ROCK Pi 4A+ (RK3399): 4 C6s each since 2026-12-17 (was 2, so the new boards
+          # sat idle under the old host-wide cap of 2). The RK3399 has four independent
+          # USB host controllers: the AP dongle has one USB3 controller to itself (bus 1),
+          # the original C6s share a hub on the other (bus 3), and the extra C6s go on
+          # the two separate USB2 ports (buses 5-8). So no bus carries more than
+          # rig-1's 4-behind-one-hub, and each rig has one C6 per AP-lock contender.
+          esp32c6 = 4;
         } else { };
       example = { esp32c6 = 2; "led-mapper-pi" = 2; };
       description = ''
@@ -287,7 +297,16 @@ let
   };
 in
 {
-  imports = [ concurrencyOptions ./hitl-planner.nix ];
+  imports = [ concurrencyOptions ./hitl-planner.nix ./build-profile.nix ];
+
+  # The env flags read above, recorded into the closure so `:update` carries them
+  # (see build-profile.nix). Normalized: exporting these reproduces this build.
+  hitl.buildProfile = {
+    SBC_AP_DONGLE = if useApDongle then "1" else "0";
+    SBC_SERIALIZE_FLASH = if serializeFlash then "1" else "0";
+    SBC_AP_LENIENT = if apBroadcastDhcp then "0" else "1";
+    SBC_AP_PMF = if apPmf then "1" else "0";
+  };
 
   # Headless rig: drop the NixOS manual + man-page closure (groff/texinfo/aspell/…),
   # which otherwise dominates the image and deploy download.

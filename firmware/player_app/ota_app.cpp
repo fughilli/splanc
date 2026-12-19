@@ -174,6 +174,21 @@ int status_reply(uint8_t state, const char *error, uint8_t *out, size_t cap) {
 
 }  // namespace
 
+int ota_app_stand_in_status(uint8_t *out, size_t cap) {
+  // Not this C6's own update history (g_last, its app version, its slot): a client
+  // watching a P4 update took the C6's stale "rolled_back" for the P4's verdict.
+  OtaStatusC s;
+  memset(&s, 0, sizeof s);
+  s.mode = OTA_MODE_APP;
+  s.state = OTA_STATE_IDLE;
+  s.error = "player_unavailable";
+  s.app_fw_version = LM_VERSION;
+  s.loader_reason = "";
+  s.last_result = "";
+  s.max_chunk = OTA_MAX_CHUNK;
+  return (int)ota_encode_status(&s, out, cap);
+}
+
 void ota_app_boot() {
   g_loader = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_FACTORY, nullptr);
   const esp_partition_t *running = esp_ota_get_running_partition();

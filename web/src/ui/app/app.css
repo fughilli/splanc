@@ -1509,6 +1509,9 @@ body.is-locked {
 }
 .show-deck {
   flex: 1;
+  /* Shrink with a phone's half-width column instead of pushing the Cue button
+   * past the card's edge. */
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -1543,6 +1546,7 @@ body.is-locked {
 }
 .show-deck-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
   margin-top: auto;
@@ -1634,6 +1638,112 @@ body.is-locked {
 .show-list[data-browse="1"] .show-row--focus {
   border-color: var(--ok);
   background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+/* Deck previews (showDecks.ts). Phone: one deck per view, swiped sideways,
+ * the live deck first. Desktop: A | B side by side. */
+/* `hidden` must win over the panes' display rules (and the Button's flex). */
+.show-previews [hidden] {
+  display: none !important;
+}
+.show-previews {
+  display: grid;
+  grid-auto-flow: column;
+  /* The other deck peeks in from the side: a swipe away on a phone. */
+  grid-auto-columns: 88%;
+  align-items: start;
+  gap: var(--sp-3);
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  flex: none;
+}
+.show-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  scroll-snap-align: start;
+}
+.show-preview[data-role="live"] {
+  order: -1;
+}
+.show-preview-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.show-preview-deck {
+  flex: none;
+  font-weight: 700;
+  color: var(--accent);
+}
+.show-preview[data-deck="1"] .show-preview-deck {
+  color: var(--ok);
+}
+.show-preview-role {
+  flex: none;
+  font-size: var(--f-caption);
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.show-preview[data-role="live"] .show-preview-role {
+  color: var(--text);
+}
+.show-preview-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: end;
+}
+.show-preview-name--empty {
+  color: var(--text-dim);
+}
+.show-preview .show-preview-stage {
+  aspect-ratio: auto;
+  height: 132px;
+}
+.show-preview-empty {
+  display: grid;
+  place-items: center;
+  height: 132px;
+  border-radius: var(--r-ctrl);
+  background: #08080b;
+  color: #b6b8c3;
+  font-size: var(--f-caption);
+}
+.show-preview-note {
+  margin: 0;
+  font-size: var(--f-caption);
+  color: var(--text-dim);
+}
+.show-preview-panel {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--border);
+}
+@media (min-width: 760px) {
+  .show-previews {
+    grid-auto-flow: row;
+    grid-template-columns: 1fr 1fr;
+    overflow: visible;
+  }
+  .show-preview[data-role="live"] {
+    order: 0;
+  }
+  .show-preview .show-preview-stage,
+  .show-preview-empty {
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
 }
 /* Effect preview (EffectThumbnailLoops): a dotted placeholder until it paints. */
 .show-thumb {
@@ -3196,6 +3306,11 @@ body.is-locked {
   flex: 1 1 auto;
   max-height: none;
   min-height: 6rem;
+}
+/* With the voice row under the composer, a short docked chat pane (desktop's bottom
+   dock) gives up log height first rather than clipping the voice row off its foot. */
+.fxedit-chatbody:has(.fxvoice-bar:not([hidden])) .fxedit-chatlog {
+  min-height: 2.5rem;
 }
 [data-ime] .fxedit-chatbody:focus-within .fxedit-chatlog {
   min-height: 0;
@@ -4855,4 +4970,226 @@ body.is-locked {
   font-size: 11px;
   color: var(--text-dim);
   padding: 0 var(--sp-2);
+}
+
+/* -- Code walkthrough (explain_code, D-541 PR 7) ---------------------------
+ * .fxedit-explainlayer repeats the code (transparent) between the highlighted
+ * backdrop and the diagnostics layer; the walkthrough's marks are painted on
+ * it (effects/editor/explainOverlay.ts). .fxexp-bar is the step being read, at
+ * the foot of the Code pane; .fxexp-card the step list in the chat. */
+.fxedit-explainlayer {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  box-sizing: border-box;
+  padding: 0.6rem 0.8rem;
+  font: 13px/1.5 var(--font-mono, ui-monospace, monospace);
+  tab-size: 4;
+  white-space: pre;
+  overflow: hidden;
+  border: 0;
+  color: transparent;
+  background: transparent;
+  pointer-events: none;
+  z-index: 0;
+}
+.fxexp-c-yellow { --mk: #f2c230; }
+.fxexp-c-pink { --mk: #ff5fa2; }
+.fxexp-c-cyan { --mk: #3fc8f0; }
+.fxexp-c-green { --mk: #4fd87e; }
+.fxexp-line {
+  display: inline-block;
+  vertical-align: top;
+  min-width: calc(100% + 0.8rem);
+  margin-left: -0.8rem;
+  padding-left: 0.8rem;
+  box-sizing: border-box;
+}
+.fxexp-band {
+  background: color-mix(in srgb, var(--mk) 18%, transparent);
+  box-shadow: inset 3px 0 0 var(--mk);
+  animation: fxexp-ink 0.3s ease-out;
+}
+.fxexp-box {
+  box-shadow: inset 2px 0 0 var(--mk), inset -2px 0 0 var(--mk);
+  background: color-mix(in srgb, var(--mk) 6%, transparent);
+}
+.fxexp-box.fxexp-top { box-shadow: inset 2px 0 0 var(--mk), inset -2px 0 0 var(--mk), inset 0 2px 0 var(--mk); }
+.fxexp-box.fxexp-bot { box-shadow: inset 2px 0 0 var(--mk), inset -2px 0 0 var(--mk), inset 0 -2px 0 var(--mk); }
+.fxexp-box.fxexp-top.fxexp-bot { box-shadow: inset 0 0 0 2px var(--mk); }
+.fxexp-span {
+  border-radius: 3px;
+  text-decoration-line: underline;
+  text-decoration-color: var(--mk);
+  text-decoration-thickness: 2px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+  animation: fxexp-ink 0.3s ease-out;
+}
+.fxexp-hl {
+  background: color-mix(in srgb, var(--mk) 24%, transparent);
+}
+.fxexp-ul {
+  text-decoration-style: wavy;
+}
+@keyframes fxexp-ink {
+  from { background: transparent; text-decoration-color: transparent; }
+}
+/* A note sits under its mark's last line, anchored at the line start. */
+.fxexp-noteat {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1.5em;
+  vertical-align: top;
+}
+.fxexp-note {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 1;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--mk);
+  color: #111;
+  font: 600 0.7rem/1.5 var(--font-ui, system-ui, sans-serif);
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+.fxexp-target {
+  display: inline-block;
+  width: 0;
+}
+.fxexp-bar {
+  position: absolute;
+  left: var(--sp-2);
+  right: var(--sp-2);
+  bottom: var(--sp-2);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3, 12px);
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+.fxexp-bar[hidden] {
+  display: none;
+}
+.fxexp-bar-text {
+  flex: 1 1 14rem;
+  min-width: 0;
+  display: flex;
+  gap: var(--sp-2);
+  align-items: baseline;
+  font: 0.875rem/1.4 var(--font-ui, system-ui, sans-serif);
+}
+.fxexp-bar-count {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.fxexp-bar-actions {
+  display: flex;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+.fxexp-steps {
+  margin: 0;
+  padding-left: 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fxexp-step-btn {
+  all: unset;
+  display: block;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  white-space: normal;
+}
+.fxexp-step-btn:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.fxexp-step--now .fxexp-step-btn {
+  background: var(--accent-quiet);
+}
+.fxexp-step--next {
+  color: var(--text-dim);
+}
+/* While the caption bar shows, the code can scroll clear of it. */
+.fxedit-codewrap.fxexp-on .fxedit-code,
+.fxedit-codewrap.fxexp-on .fxedit-backdrop,
+.fxedit-codewrap.fxexp-on .fxedit-diaglayer,
+.fxedit-codewrap.fxexp-on .fxedit-explainlayer {
+  padding-bottom: 8rem;
+}
+
+/* Voice under the editor chat (D-541 PR 8): push-to-talk on the left, the
+   read-aloud toggle on the right, a status between; 12 px apart at least. */
+.fxvoice-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+.fxvoice-bar[hidden] {
+  display: none;
+}
+.fxvoice-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: var(--f-caption, 0.8rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fxvoice-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 2.25rem;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.fxvoice-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.fxvoice-btn.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fxvoice-mic.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.vset-sheet p {
+  margin: 0 0 var(--sp-3);
+}
+.vset-sheet .vset-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
 }

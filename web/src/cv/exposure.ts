@@ -195,8 +195,45 @@ export function planReconfigure(
   return null;
 }
 
+/** Start-rate correction threshold: until a capture first decodes, a bit
+ * period this much longer than MIN_FRAMES_PER_BIT frames is shortened. */
+export const START_RATE_SLACK = 1.4;
+
+/**
+ * Start-rate correction (D-815): the bit period to switch to, or null. The
+ * pre-capture probe measures the camera before the capture's exposure is set
+ * (hitl-rig-mac-2 moto-qr: ~68 ms frames under default AE, ~36 ms once the
+ * diffuse AE bias applies), so the code starts at ~6 frames/bit, under
+ * planReconfigure's 2x shorten threshold. At 205 ms bits a rolling decoder needs
+ * ~10 s per restart before it emits anything, so the slow start
+ * cost most of a minute. Only for the start: once the capture decodes, the
+ * rate planner's yield-driven ladder takes over.
+ */
+export function planStartRate(
+  currentBitPeriodMs: number,
+  frameIntervalMs: number,
+  framesPerBit: number = MIN_FRAMES_PER_BIT,
+): number | null {
+  const ideal = roundBitPeriod(framesPerBit * frameIntervalMs);
+  return currentBitPeriodMs >= START_RATE_SLACK * ideal ? ideal : null;
+}
+
+/** The bit period (on the 5 ms render grid) for `framesPerBit` camera frames. */
+export function bitPeriodFor(frameIntervalMs: number, framesPerBit: number): number {
+  return roundBitPeriod(framesPerBit * frameIntervalMs);
+}
+
 /** Frames-per-bit ladder the rate planner walks (fastest last). */
 export const FRAMES_PER_BIT_LADDER = [MIN_FRAMES_PER_BIT, 2.5, 2] as const;
+/**
+ * The ladder rung a rolling-stride capture starts on (2.5 frames/bit).
+ * A rolling restart replays the schedule from its start: the first dwell
+ * relights the LEDs the last restart already lit (hitl-rig-mac-2: decoded ids
+ * stalled for ~20 s across two quick ladder steps). So a rolling capture
+ * starts one rung up, saving a restart. If the yield is poor there, the
+ * planner steps down as usual.
+ */
+export const ROLLING_START_RUNG = 1;
 /** Step to a faster rung after this many sync-valid cycles at the current one
  * decoding at least RATE_UP_YIELD of the time (and a minimum dwell). */
 export const RATE_UP_ATTEMPTS = 40;
@@ -225,7 +262,12 @@ export class BitRatePlanner {
   private readonly blockedUntil = new Map<number, number>();
   private readonly backoff = new Map<number, number>();
 
-  constructor(private readonly ladder: readonly number[] = FRAMES_PER_BIT_LADDER) {}
+  constructor(
+    private readonly ladder: readonly number[] = FRAMES_PER_BIT_LADDER,
+    startRung = 0,
+  ) {
+    this.rung = Math.max(0, Math.min(ladder.length - 1, Math.floor(startRung)));
+  }
 
   /** The frames/bit the capture should run at now. */
   get framesPerBit(): number {
@@ -237,8 +279,13 @@ export class BitRatePlanner {
     this.since = tMs;
   }
 
-  /** Update the rung from the current rung's decode yield; returns the frames/bit. */
-  plan(yieldNow: { attempts: number; frac: number } | null, tMs: number): number {
+  /**
+   * Update the rung from the current rung's decode yield; returns the
+   * frames/bit. `minUpDwellMs` is how long a code must have run (since the
+   * last {@link noteReconfigured} or rung change) before a step up: a rolling
+   * capture passes its rolling period, since a restart sooner replays LEDs.
+   */
+  plan(yieldNow: { attempts: number; frac: number } | null, tMs: number, minUpDwellMs: number = RATE_MIN_DWELL_MS): number {
     if (this.since === -Infinity) this.since = tMs;
     if (yieldNow === null) return this.framesPerBit;
     if (this.rung > 0 && yieldNow.attempts >= RATE_DOWN_ATTEMPTS && yieldNow.frac < RATE_DOWN_YIELD) {
@@ -253,7 +300,7 @@ export class BitRatePlanner {
     const next = this.rung + 1;
     if (
       next < this.ladder.length &&
-      tMs - this.since >= RATE_MIN_DWELL_MS &&
+      tMs - this.since >= Math.max(RATE_MIN_DWELL_MS, minUpDwellMs) &&
       yieldNow.attempts >= RATE_UP_ATTEMPTS &&
       yieldNow.frac >= RATE_UP_YIELD &&
       (this.blockedUntil.get(next) ?? -Infinity) <= tMs
@@ -721,6 +768,46 @@ export class DiffuseServo {
     this.pending = null;
     return this.applied(p.value, p.from);
   }
+}
+
+/**
+ * How long a capture must run on one code (no decoder restart) before a held
+ * brightness change may apply ON ITS OWN, i.e. without a stride-phase boundary
+ * or a rate/alphabet reconfigure to ride: three dwells of four code cycles,
+ * at least 3 s each. 24.6 s at the 205 ms start rate, 8.4 s at 70 ms.
+ */
+export function heldAloneGapMs(cycleFrames: number, bitPeriodMs: number): number {
+  return 3 * Math.max(3000, 4 * cycleFrames * bitPeriodMs);
+}
+
+/**
+ * The held brightness change to apply alone now, or null. `lastRestartMs` is
+ * when the decoder last restarted for ANY reason (a phase step, a rate or
+ * alphabet change, an earlier brightness step), not when the capture or the
+ * last phase began.
+ *
+ * Measuring from the last phase step was the D-815 bug. A rolling stride never
+ * steps phase, so once the first gap had passed the guard stayed open. The
+ * servo then applied a brightness step every HELD_ALONE_TICKS (~10 s), and each
+ * step restarted the decoder. At the 205 ms start rate a rolling decoder needs a
+ * little over 10 s to emit its first record, so on a bright fixture
+ * (hitl-rig-mac-2 COIL, moto-qr) it decoded nothing for ~60 s. Its yield stayed
+ * at zero, so the rate planner also stayed at 205 ms until ~85 s.
+ *
+ * Under a rolling stride, pass `rollingPeriodMs` (stride x dwell x cycle): a
+ * restart replays the block schedule from its start, so restarting more often
+ * than once per period keeps the later blocks from ever getting a whole dwell.
+ */
+export function heldBrightnessAlone(
+  servo: DiffuseServo,
+  nowMs: number,
+  lastRestartMs: number,
+  code: { cycleFrames: number; bitPeriodMs: number },
+  rollingPeriodMs = 0,
+): number | null {
+  const gap = Math.max(heldAloneGapMs(code.cycleFrames, code.bitPeriodMs), rollingPeriodMs);
+  if (nowMs - lastRestartMs <= gap) return null;
+  return servo.takeHeld(HELD_ALONE_TICKS);
 }
 
 /** Camera-exposure servo target step, in the [0,1] exposureTime range

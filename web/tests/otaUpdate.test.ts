@@ -13,6 +13,8 @@ import {
   MANIFEST_LEN,
   OtaError,
   RECOVERY_TEXT,
+  rollbackMessage,
+  fromInAppUpdater,
   splitPackage,
   updateFirmware,
   versionNumber,
@@ -126,6 +128,7 @@ class FakeDevice implements OtaDevice {
     }
     this.welcome = null;
     if (this.mode === "installed") {
+      this.afterInstall = true;
       const p = this.pending!;
       const crashes = p.image[0] === 0x43; // "C"
       if (crashes) {
@@ -163,6 +166,9 @@ class FakeDevice implements OtaDevice {
     });
   }
 
+  /** loader_reason in the app (a P4 after a rollback: why, p4_health.h). */
+  rollbackReason = "";
+
   status(state: string, error = ""): OtaStatusFlat {
     return {
       mode: this.mode === "loader" ? "MODE_LOADER" : "MODE_APP",
@@ -173,7 +179,7 @@ class FakeDevice implements OtaDevice {
       offset: this.session?.next ?? 0,
       appVersion: this.appVersion,
       appFwVersion: "",
-      loaderReason: "",
+      loaderReason: this.mode === "app" && this.last === "rolled_back" ? this.rollbackReason : "",
       lastResult: this.last,
       loaderVersion: 0,
       maxChunk: this.maxChunk,
@@ -188,8 +194,25 @@ class FakeDevice implements OtaDevice {
     if (this.owed) throw new Error("timed out after 8000 ms waiting for ota_status");
   }
 
+  /** A P4's C6 front end answers this many get_ota_status calls after the install (the
+   * P4 rebooting / reflashing its C6), with the C6's own status (relay_main.cpp). */
+  frontEndAnswers = 0;
+  afterInstall = false;
+  /** The C6's own last_result in those answers (its loader-era history). */
+  frontEndLast = "rolled_back";
+
   async getOtaStatus(): Promise<OtaStatusFlat> {
     this.live();
+    if (this.afterInstall && this.frontEndAnswers > 0) {
+      this.frontEndAnswers--;
+      return {
+        ...this.status("STATE_IDLE", "legacy_layout"),
+        appVersion: 0,
+        appFwVersion: "1.18.1",
+        lastResult: this.frontEndLast,
+        slotSize: 0,
+      };
+    }
     if (this.mode === "app" && this.pending && this.healthPolls++ >= 1) {
       this.last = "ok";
       this.pending = null;
@@ -314,6 +337,68 @@ test("an in-app device that goes back to its previous image is reported as rolle
   assert.equal(r.outcome, "rolled_back");
   assert.equal(r.final?.mode, "MODE_APP");
   assert.equal(dev.appVersion, 1_013_000, "the previous image runs");
+});
+
+test("an in-app rollback says why, and asks for the device log", async () => {
+  const image = new Uint8Array(20_000);
+  image[0] = 0x43;
+  const dev = FakeDevice.inAppDevice();
+  dev.appVersion = 1_013_000;
+  dev.rollbackReason = "c6_link";
+  await assert.rejects(updateFirmware(dev, pkg(image, 1_014_000, true, 16), fast), (e: unknown) => {
+    assert.ok(e instanceof OtaError && e.code === "rolled_back");
+    assert.match(e.message, /never answered on the internal link/);
+    assert.match(e.message, /device log/);
+    assert.doesNotMatch(e.message, /Try another version/);
+    return true;
+  });
+});
+
+test("rollbackMessage: every reason the P4 reports has a text; unknown and empty ones still help", () => {
+  for (const r of ["render", "c6_link", "c6_quiet", "unhealthy", "panic", "task_wdt", "int_wdt", "watchdog", "brownout", "reset"]) {
+    const m = rollbackMessage(true, r);
+    assert.doesNotMatch(m, /reason: /, r);
+    assert.match(m, /previous version/);
+  }
+  assert.match(rollbackMessage(true, "new_code"), /reason: new_code/);
+  const none = rollbackMessage(false, "");
+  assert.match(none, /updater/);
+  assert.match(none, /device log/);
+});
+
+// The 1.19.0 field report: a P4 update that went fine was reported rolled back, because
+// the C6 front end answered get_ota_status during the P4's boot with the C6's own stale
+// last_result "rolled_back" (relay_main.cpp answers for a P4 that is down).
+test("a P4's C6 front end saying rolled_back during the pending boot is not the verdict", async () => {
+  const image = new Uint8Array(20_000);
+  image[0] = 0xe9;
+  const dev = FakeDevice.inAppDevice();
+  dev.appVersion = 1_018_001;
+  dev.frontEndAnswers = 5;
+  const r = await updateFirmware(dev, pkg(image, 1_019_001, true, 16), fast);
+  assert.equal(r.outcome, "ok");
+  assert.equal(dev.frontEndAnswers, 0, "the front end's answers were read and skipped");
+  assert.equal(r.final?.appVersion, 1_019_001);
+});
+
+test("the front end's stand-in never counts as ok either, and a real P4 rollback still is one", async () => {
+  const image = new Uint8Array(20_000);
+  image[0] = 0x43; // the fake's "crashes at boot" marker: the P4 rolls back
+  const dev = FakeDevice.inAppDevice();
+  dev.appVersion = 1_018_001;
+  dev.frontEndAnswers = 3;
+  dev.frontEndLast = "ok";
+  const r = await updateFirmware(dev, pkg(image, 1_019_001, true, 16), { ...fast, expectHealthy: false });
+  assert.equal(r.outcome, "rolled_back");
+  assert.equal(r.final?.slotSize, dev.slot.length, "the verdict is the P4's own reply");
+});
+
+test("fromInAppUpdater tells the P4's replies from its front end's", () => {
+  const p4 = FakeDevice.inAppDevice().status("STATE_IDLE");
+  assert.ok(fromInAppUpdater(p4));
+  assert.ok(!fromInAppUpdater({ ...p4, slotSize: 0, error: "legacy_layout" }));
+  assert.ok(!fromInAppUpdater({ ...p4, error: "player_unavailable" }));
+  assert.ok(!fromInAppUpdater({ ...p4, slotSize: 0 }));
 });
 
 test("a reset mid-transfer resumes from the persisted offset", async () => {

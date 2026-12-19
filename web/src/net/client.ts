@@ -1111,7 +1111,7 @@ export class LedMapperClient {
    * each set_uniforms it receives in order (TCP, no coalescing), so just send them
    * all and the last one wins. Returns false if the socket isn't open.
    */
-  setUniforms(values: UniformValueFlat[], commit?: boolean, deck = 0): boolean {
+  setUniforms(values: UniformValueFlat[], commit?: boolean, deck = 0, effectId?: string): boolean {
     // `commit: false` applies the values live without persisting them (honoured by
     // firmware advertising "uniform_commit"; omitted = persist, today's behaviour).
     // `deck` targets FX deck A (0, default) or B (1) on firmware advertising "decks".
@@ -1121,6 +1121,9 @@ export class LedMapperClient {
     const msg: Record<string, unknown> = { type: "set_uniforms", values };
     if (commit !== undefined) msg.commit = commit;
     if (deck) msg.deck = deck;
+    // `effectId` (firmware "fx_values_for"): applied only while `deck` holds that
+    // effect, so values staged for a cued effect never land on another one.
+    if (effectId) msg.effectId = effectId;
     return this.send(msg as unknown as ClientMessage);
   }
 

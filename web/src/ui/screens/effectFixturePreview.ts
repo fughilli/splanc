@@ -67,7 +67,9 @@ export class EffectFixturePreview {
     return canvas;
   }
 
-  constructor() {
+  /** `maxFps` caps the preview's frame rate (show mode keeps the main thread for
+   * the fader and the live session). */
+  constructor(private readonly opts: { maxFps?: number } = {}) {
     this.el.className = "fxhome-stage";
     this.hint.className = "fxhome-stage-hint";
     this.el.append(this.canvas, this.hint);
@@ -241,7 +243,7 @@ export class EffectFixturePreview {
         for (let i = frame; i < frame + steps; i++) preview.tick(i * dt, dt, i, ledCount);
         view.setLedColors(preview.shadeAll(positions));
         redraw();
-      }, ledCount > 4096 ? 15 : ledCount > 1024 ? 20 : 30);
+      }, Math.min(this.opts.maxFps ?? 30, ledCount > 4096 ? 15 : ledCount > 1024 ? 20 : 30));
       this.live = live;
       this.redraw = redraw;
       preview.setTopology(deriveLedTopology(map, topology));

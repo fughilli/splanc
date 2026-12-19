@@ -54,6 +54,12 @@ import { FxCompilerWorker } from "../../effects/editor/compiler";
 import { KeypointStrip } from "./keypointStrip";
 import { appState } from "../app/state";
 import { EffectThumbnailLoops } from "./effectThumbnailLoops";
+import { ShowDeckPreviews, type DeckView } from "./showDecks";
+import type { FixtureLayout } from "./effectFixturePreview";
+import { StagedUniforms, crossfadeWithStaged, liveDeck, stagesAt, type Deck } from "../../effects/showStaging";
+import { deviceSupportsStoredMap } from "../../store/deviceMap";
+import { ServerErrorReply } from "../../net/client";
+import type { UniformValueFlat } from "../../net/proto";
 import { createThumbnailWorker } from "../../fx/thumbnailStartup";
 import { getAppearance, subscribeAppearance } from "../../store/appearance";
 import type { Router, Screen } from "../app/router";
@@ -81,6 +87,17 @@ export function ShowModeScreen(_router: Router): Screen {
   // The deck whose encoder last moved the highlight (tints it; Enter loads there).
   let browseDeck: 0 | 1 = 0;
   const encoders = new EncoderTracker();
+  // Incoming-deck edits kept in the app until the crossfade shows that deck
+  // (effects/showStaging.ts), and what each deck runs on the device (polled).
+  const staged = new StagedUniforms();
+  const onDevice: [{ effectId: string | null; uniforms: UniformValueFlat[] }, { effectId: string | null; uniforms: UniformValueFlat[] }] = [
+    { effectId: null, uniforms: [] },
+    { effectId: null, uniforms: [] },
+  ];
+  let layout: FixtureLayout | null = null;
+  let layoutFor: unknown = null;
+  /** The crossfade the device was last sent (staged values flush on leaving it). */
+  let sentCrossfade = 0;
 
   // -- device push helpers --------------------------------------------------
 
@@ -92,7 +109,124 @@ export function ShowModeScreen(_router: Router): Screen {
   // send rate follows the device (one update in flight, paced on its ack), so a
   // fast drag or a MIDI fader never queues up behind itself.
   function pushCrossfade(): void {
-    appState.client?.sendCrossfade(crossfade, mode);
+    const c = appState.client;
+    if (!c?.isConnected) {
+      updatePreviews();
+      return;
+    }
+    const sent = crossfadeWithStaged(c, staged, sentCrossfade, crossfade, mode, hasFeature("fx_values_for"));
+    sentCrossfade = crossfade;
+    for (const d of sent) onDevice[d].uniforms = staged.merged(d, onDevice[d].effectId, onDevice[d].uniforms);
+    updatePreviews();
+  }
+
+  function hasFeature(f: string): boolean {
+    return (appState.client?.welcome?.features ?? []).includes(f);
+  }
+
+  // -- deck previews ----------------------------------------------------------
+
+  const previews = new ShowDeckPreviews(
+    (source) => compiler.compile(source),
+    (deck, slot, value) => editDeck(deck, slot, value),
+  );
+
+  /** An Adjust edit: staged while the lamps don't show the deck, live otherwise. */
+  function editDeck(deck: Deck, slot: number, value: number[]): void {
+    const effectId = onDevice[deck].effectId ?? decks[deck].effectId;
+    if (!effectId) return;
+    const c = appState.client;
+    if (stagesAt(deck, crossfade) || !c?.isConnected) {
+      staged.set(deck, effectId, slot, value);
+    } else {
+      c.live.setUniform(slot, value, deck);
+      const cur = onDevice[deck].uniforms.filter((u) => u.slot !== slot);
+      onDevice[deck].uniforms = [...cur, { slot, value: value.slice() }].sort((a, b) => a.slot - b.slot);
+    }
+    updatePreviews();
+  }
+
+  function deckView(d: Deck): DeckView {
+    const id = onDevice[d].effectId ?? decks[d].effectId;
+    return {
+      effect: id ? library.find((e) => e.id === id) ?? null : null,
+      uniforms: onDevice[d].effectId === id ? onDevice[d].uniforms : [],
+      playing: decks[d].playing || onDevice[d].effectId !== null,
+    };
+  }
+
+  function syncTake(): void {
+    const incoming = liveDeck(crossfade) === 0 ? 1 : 0;
+    const label = takeBtn.querySelector("span:last-child");
+    if (label) label.textContent = `Crossfade to ${incoming === 0 ? "A" : "B"}`;
+    takeBtn.disabled = !connected() || !deckView(incoming).effect;
+  }
+
+  function updatePreviews(): void {
+    syncTake();
+    previews.update({ crossfade, layout, decks: [deckView(0), deckView(1)], staged });
+  }
+
+  // What each deck runs on the device, every PLAYBACK_POLL_MS while visible:
+  // the live deck's preview follows the device's own values.
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let polling = false;
+  async function pollDecks(): Promise<void> {
+    const c = appState.client;
+    if (polling || document.hidden || !c?.isConnected) return;
+    polling = true;
+    let cardsChanged = false;
+    try {
+      for (const d of [0, 1] as const) {
+        // One at a time: request() is single-flight per reply type.
+        const r = await c.getEffectUniforms(undefined, d, 1500).catch((err: unknown) => {
+          if (err instanceof ServerErrorReply && err.code === "no_effect") return null;
+          throw err;
+        });
+        const id = r?.effectId || null;
+        staged.cued(d, id);
+        onDevice[d] = { effectId: id, uniforms: (r?.current ?? []).map((u) => ({ slot: u.slot, value: [...u.value] })) };
+        // The deck cards follow the device too (a deck cued elsewhere: MIDI, the
+        // agent, another phone, or before this screen opened).
+        const known = id ? library.find((e) => e.id === id) : undefined;
+        if (known && decks[d].effectId !== id) {
+          decks[d] = { effectId: id, name: known.name, playing: true };
+          cardsChanged = true;
+        }
+      }
+      // Rebuild the deck cards only when they changed (not under a finger every poll).
+      if (cardsChanged) render();
+      else updatePreviews();
+    } catch {
+      // A missed read keeps the last confirmed state.
+    } finally {
+      polling = false;
+    }
+  }
+
+  let pollClient: unknown = null;
+  function syncPolling(): void {
+    const c = appState.client;
+    const want = !!c?.isConnected && !document.hidden;
+    if (want && pollTimer !== undefined && pollClient === c) return; // already polling it
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+    pollClient = want ? c : null;
+    if (!want || !c) return;
+    void pollDecks();
+    pollTimer = setInterval(() => void pollDecks(), 2000);
+    if (layoutFor !== c && deviceSupportsStoredMap(c.welcome)) {
+      layoutFor = c;
+      void import("./deviceMapCard")
+        .then(({ deviceMaps }) => deviceMaps.pull(c))
+        .then(({ bundle: { map, topology } }) => {
+          if (map?.leds.length && layoutFor === c) {
+            layout = { map, topology };
+            updatePreviews();
+          }
+        })
+        .catch(() => {});
+    }
   }
 
   const strips = [0, 1].map((d) =>
@@ -116,6 +250,9 @@ export function ShowModeScreen(_router: Router): Screen {
       toastGroupWarnings(groupWarns);
       deviceEffects.markSent(deviceStore.activeId(), e.id);
       decks[deck] = { effectId: e.id, name: e.name, playing: true };
+      staged.cued(deck, e.id);
+      onDevice[deck] = { effectId: e.id, uniforms: [] };
+      void pollDecks();
       toast(`Cued "${e.name}" → Deck ${deck === 0 ? "A" : "B"}`);
       render();
       void strips[deck].refresh(); // this effect's keypoints, off the device
@@ -133,6 +270,7 @@ export function ShowModeScreen(_router: Router): Screen {
     if (on) holds.add(reason);
     else holds.delete(reason);
     tiles.hold(holds.size > 0);
+    previews.hold(holds.size > 0);
   }
 
   // Crossfade animation for "take" (load + fade to the deck).
@@ -391,7 +529,19 @@ export function ShowModeScreen(_router: Router): Screen {
   const modeBtn = Button({ label: "RGB", variant: "quiet", onClick: toggleMode });
   modeBtn.classList.add("show-mode-btn");
   modeBtn.title = "Blend colour space: linear RGB vs linear HSV";
-  xfWrap.append(xfLabels, fader, modeBtn);
+  // Take: fade to the incoming deck (staged values go out first, showStaging.ts).
+  const takeBtn = Button({
+    label: "Crossfade to B",
+    icon: "play",
+    variant: "primary",
+    block: true,
+    onClick: () => {
+      const target = liveDeck(crossfade) === 0 ? 1 : 0;
+      fadeTo(target, Math.max(0.5, midiStore.showOptions().takeSeconds));
+    },
+  });
+  takeBtn.classList.add("show-take");
+  xfWrap.append(xfLabels, fader, modeBtn, takeBtn);
 
   // Effect previews: animated while on screen (a still under reduced motion
   // or with thumbnail animation off). One render at a time, and none while
@@ -485,10 +635,12 @@ export function ShowModeScreen(_router: Router): Screen {
 
   function render(): void {
     offlineHint.style.display = connected() ? "none" : "";
+    syncTake();
     decksRow.replaceChildren(deckCard(0), deckCard(1));
+    updatePreviews();
   }
 
-  el.append(header, offlineHint, decksRow, xfWrap, listWrap);
+  el.append(header, offlineHint, previews.el, decksRow, xfWrap, listWrap);
 
   // -- MIDI mapping sheet ---------------------------------------------------
 
@@ -709,6 +861,7 @@ export function ShowModeScreen(_router: Router): Screen {
 
   async function loadLibrary(): Promise<void> {
     library = await effectStore.list({ sort: "updated" });
+    updatePreviews();
     if (focusIndex >= library.length) focusIndex = 0;
     renderList();
     setFocus(focusIndex);
@@ -733,8 +886,11 @@ export function ShowModeScreen(_router: Router): Screen {
       // Re-read the decks' keypoints when the connection (re)appears only — app
       // state changes are frequent; the list itself only moves on save/delete/cue.
       let wasConnected = connected();
+      document.addEventListener("visibilitychange", syncPolling);
+      syncPolling();
       stateUnsub = appState.subscribe(() => {
         render();
+        syncPolling();
         if (connected() !== wasConnected) {
           wasConnected = connected();
           void strips[0].refresh();
@@ -745,6 +901,10 @@ export function ShowModeScreen(_router: Router): Screen {
       void strips[1].refresh();
     },
     onUnmount: () => {
+      document.removeEventListener("visibilitychange", syncPolling);
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+      previews.dispose();
       midiUnsub?.();
       midiUnsub = null;
       stateUnsub?.();

@@ -43,8 +43,9 @@ struct TrackerPose {
 // Starts the USB host (its tasks at `usb_prio`, core 0) and the tracker task, pinned to
 // `core`: at `prio` while not tracking (a pose bootstrap there takes ~0.6 s and must not
 // starve anything), at `tracking_prio` while tracking (a report's work is tens of µs and
-// its light should reach the filter at once).
-void tracker_service_start(int prio, int tracking_prio, int usb_prio, int core);
+// its light should reach the filter at once). Its queues go in PSRAM. False (logged, the
+// tracker off; the other calls here stay safe) when something couldn't be allocated.
+bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core);
 // A consistent copy of the latest state; never blocks the tracker task for long.
 void tracker_service_get(TrackerPose* out);
 // How far behind the tracker task is: the age of the last report the kernel took, the

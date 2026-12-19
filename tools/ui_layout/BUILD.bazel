@@ -29,7 +29,9 @@ py_binary(
         "newfixture_scenarios.py",
         "oobe_scenarios.py",
         "shell_scenarios.py",
+        "show_scenarios.py",
         "ui_layout_check.py",
+        "voice_scenarios.py",
     ],
     data = ["//web:ios_payload"],  # the app + its wasm (the editor compiles)
     main = "ui_layout_check.py",
