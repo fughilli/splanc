@@ -377,3 +377,21 @@ fn trigger_rules() {
     let fire_ok = "export trigger t; void poll() { fire(t); }";
     assert!(compile(fire_ok).is_ok());
 }
+
+/// The ternary is lazy: a bus write in the arm that isn't chosen never reaches the bus
+/// (drivers rely on it, e.g. `ok == 1 ? i2c_write(a, r, v) : 0`).
+#[test]
+fn ternary_runs_only_the_chosen_arm() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner()); // the VM's poll bus is process-global
+    let src = "export float r;\nvoid poll() {\n  int sel = i2c_read8(16, 0);\n  r = float(sel == 1 ? i2c_write(16, 1, 7) : i2c_write(16, 2, 9));\n}\n";
+    let c = compile(src).expect("compiles");
+    let mut bus = RegBus { present: vec![16], ..Default::default() };
+    let mut vm = Vm::new();
+    bus.regs.insert((16, 0), 1);
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    assert_eq!(bus.writes, vec![(16, 1, 7)], "only the then arm wrote");
+    bus.writes.clear();
+    bus.regs.insert((16, 0), 0);
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    assert_eq!(bus.writes, vec![(16, 2, 9)], "only the else arm wrote");
+}
