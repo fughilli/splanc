@@ -13,6 +13,7 @@ import {
   MANIFEST_LEN,
   OtaError,
   RECOVERY_TEXT,
+  rollbackMessage,
   splitPackage,
   updateFirmware,
   versionNumber,
@@ -163,6 +164,9 @@ class FakeDevice implements OtaDevice {
     });
   }
 
+  /** loader_reason in the app (a P4 after a rollback: why, p4_health.h). */
+  rollbackReason = "";
+
   status(state: string, error = ""): OtaStatusFlat {
     return {
       mode: this.mode === "loader" ? "MODE_LOADER" : "MODE_APP",
@@ -173,7 +177,7 @@ class FakeDevice implements OtaDevice {
       offset: this.session?.next ?? 0,
       appVersion: this.appVersion,
       appFwVersion: "",
-      loaderReason: "",
+      loaderReason: this.mode === "app" && this.last === "rolled_back" ? this.rollbackReason : "",
       lastResult: this.last,
       loaderVersion: 0,
       maxChunk: this.maxChunk,
@@ -314,6 +318,33 @@ test("an in-app device that goes back to its previous image is reported as rolle
   assert.equal(r.outcome, "rolled_back");
   assert.equal(r.final?.mode, "MODE_APP");
   assert.equal(dev.appVersion, 1_013_000, "the previous image runs");
+});
+
+test("an in-app rollback says why, and asks for the device log", async () => {
+  const image = new Uint8Array(20_000);
+  image[0] = 0x43;
+  const dev = FakeDevice.inAppDevice();
+  dev.appVersion = 1_013_000;
+  dev.rollbackReason = "c6_link";
+  await assert.rejects(updateFirmware(dev, pkg(image, 1_014_000, true, 16), fast), (e: unknown) => {
+    assert.ok(e instanceof OtaError && e.code === "rolled_back");
+    assert.match(e.message, /never answered on the internal link/);
+    assert.match(e.message, /device log/);
+    assert.doesNotMatch(e.message, /Try another version/);
+    return true;
+  });
+});
+
+test("rollbackMessage: every reason the P4 reports has a text; unknown and empty ones still help", () => {
+  for (const r of ["render", "c6_link", "c6_quiet", "unhealthy", "panic", "task_wdt", "int_wdt", "watchdog", "brownout", "reset"]) {
+    const m = rollbackMessage(true, r);
+    assert.doesNotMatch(m, /reason: /, r);
+    assert.match(m, /previous version/);
+  }
+  assert.match(rollbackMessage(true, "new_code"), /reason: new_code/);
+  const none = rollbackMessage(false, "");
+  assert.match(none, /updater/);
+  assert.match(none, /device log/);
 });
 
 test("a reset mid-transfer resumes from the persisted offset", async () => {

@@ -193,6 +193,8 @@ void lm_register_module(const LmPlayerModule *m) {
   if (g_n_modules < kMaxModules) g_modules[g_n_modules++] = m;
 }
 
+bool lm_module_boot_confirmed(void) { return !ota_app_pending(); }
+
 void lm_module_log(const char *fmt, ...) {
   // Big enough for the tracker's status line (~300 B). A longer line is cut, but keeps its
   // newline: cut without one, the next line was glued onto it.
@@ -5925,6 +5927,10 @@ void setup() {
     Log().printf("[module] %s\n", g_modules[i]->name);
     if (g_modules[i]->begin) g_modules[i]->begin();
   }
+  Log().printf("[heap] boot done: internal free %u, largest block %u; PSRAM free %u\n",
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
   // Boot is done: from here on every heap allocation is attributed to its call site
   // (heap_census.cpp; read over JTAG, never reported by the DUT).
   lm_heap_freeze();
