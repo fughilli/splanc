@@ -105,7 +105,18 @@ export interface LinkPolicy {
     anchorDensity: number;
     dwellCycles?: number;
     phaseDwellMs?: number;
+    /** Rolling: the capture starts the schedule (the player's first epoch is
+     * at local 0, and before an epoch it shows frame 0) instead of joining a
+     * schedule already running (the default steady state). */
+    startAtEpoch?: boolean;
   };
+  /** Scheduled configures (each a new epoch and a pipeline rebuild, like the
+   * capture page's): a brightness-only step leaves the code alone; a rate or
+   * a rolling stride change takes effect with it. */
+  restarts?: readonly { atMs: number; bitPeriodMs?: number; spacing?: number }[];
+  /** Hand state from the outgoing pipeline to its replacement on a rebuild
+   * (models carrying decoder state across a configure). */
+  carry?: (from: CvPipeline, to: CvPipeline) => void;
 }
 
 export const BASELINE_POLICY: LinkPolicy = {
@@ -211,6 +222,8 @@ interface CodeEpoch {
   epochServer: number;
   /** Phased stride: the phase this epoch lights. */
   phase?: number;
+  /** Rolling stride: the spacing this epoch runs (default the policy's). */
+  spacing?: number;
 }
 
 export interface LinkSimResult {
@@ -219,6 +232,8 @@ export interface LinkSimResult {
   recordsPerS: number[];
   /** Distinct ids decoded per 1 s bin. */
   idsPerS: number[];
+  /** Local time (ms) of every frame that emitted records. */
+  emitAtMs: number[];
   /** Phased stride: configures sent to advance the phase. */
   strideConfigures: number;
   /** LED ids that were visible (unoccluded, in frame, bright enough) at least once. */
@@ -261,7 +276,7 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
     {
       fromLocalMs: -Infinity,
       params: codeParams(sc.ledCount, symbols, bitMs, brightness, policy.sync),
-      epochServer: EPOCH0,
+      epochServer: policy.stride?.startAtEpoch ? CLOCK_OFFSET : EPOCH0,
       phase: 0,
     },
   ];
@@ -270,6 +285,8 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
     stride?.mode === "rolling"
       ? { spacing: stride.spacing, anchorDensity: stride.anchorDensity, dwellCycles: stride.dwellCycles ?? 4, ledCount: sc.ledCount }
       : null;
+  const geomOf = (e: CodeEpoch): RollingGeometry => ({ ...rollingGeom!, spacing: e.spacing ?? rollingGeom!.spacing });
+  const startAtEpoch = stride?.startAtEpoch === true;
   const phaseCountOf = (s: number): number => (s <= 1 ? 1 : 2 * s - 1);
   /** Is LED `id` lit at local time `tk` under the code epoch `e`? */
   const litAt = (id: number, tk: number, e: CodeEpoch): boolean => {
@@ -279,10 +296,10 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
       // schedule's steady state there (it is periodic in S·D·C frames).
       let seq = Math.floor((tk + CLOCK_OFFSET - e.epochServer) / e.params.bitPeriodMs);
       if (seq < 0) {
-        const p = rollingPeriodFrames(e.params, rollingGeom);
-        seq = (((seq % p) + p) % p) + p;
+        const p = rollingPeriodFrames(e.params, geomOf(e));
+        seq = startAtEpoch ? 0 : (((seq % p) + p) % p) + p;
       }
-      return strideLitRolling(id, seq, e.params, rollingGeom);
+      return strideLitRolling(id, seq, e.params, geomOf(e));
     }
     return strideLit(id, e.phase ?? 0, { spacing: stride.spacing, anchorDensity: stride.anchorDensity });
   };
@@ -301,6 +318,7 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
     truth: (r: DetectionRecord) => frameTruth.get(key(r.tCaptureMs, r.u, r.v)) ?? null,
   });
   let records = 0;
+  const emitAtMs: number[] = [];
   const recordsPerS: number[] = [];
   const idsPerSSets: Set<number>[] = [];
   let strideConfigures = 0;
@@ -315,13 +333,15 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
       litAt:
         rollingGeom !== null
           ? (id: number, f: number) => {
-              const p = rollingPeriodFrames(e.params, rollingGeom);
-              const seq = f < 0 ? (((f % p) + p) % p) + p : f;
-              return id < 0 || id >= sc.ledCount || strideLitRolling(id, seq, e.params, rollingGeom);
+              const g = geomOf(e);
+              const p = rollingPeriodFrames(e.params, g);
+              const seq = f < 0 ? (startAtEpoch ? 0 : (((f % p) + p) % p) + p) : f;
+              return id < 0 || id >= sc.ledCount || strideLitRolling(id, seq, e.params, g);
             }
           : undefined,
     });
     pl.onDetections((rs) => {
+      if (rs.length > 0) emitAtMs.push(nowLocal);
       records += rs.length;
       tel.recordsEmitted(rs);
       const bin = Math.max(0, Math.floor(nowLocal / 1000));
@@ -341,6 +361,8 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
   let pendingBit: number | null = null;
   let pendingSym: 2 | 4 | null = null;
   let nextTick = 2000;
+  const restarts = policy.restarts ?? [];
+  let nextRestart = 0;
   // Recent frame times for the cadence proxy + blob-population signals.
   const recentT: number[] = [];
   let popSat = 0;
@@ -363,10 +385,29 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
     if (pendingSwitch !== null && tFrame >= pendingSwitch.atLocal) {
       epochs.push(pendingSwitch.e);
       if (pendingSwitch.e.params.symbols !== pipeline.params.symbols) quality.resetYield();
+      const outgoing = pipeline;
       pipeline = makePipeline(pendingSwitch.e);
+      policy.carry?.(outgoing, pipeline);
       tel.attachDecoder(pipeline.decoder.stats);
       tel.config(tFrame, pendingSwitch.e.params, "reconfigure", median(diffs(recentT)) ?? interval);
       pendingSwitch = null;
+    }
+    // A scheduled configure (policy.restarts) goes out like the page's.
+    while (pendingSwitch === null && nextRestart < restarts.length && tFrame >= restarts[nextRestart]!.atMs) {
+      const r = restarts[nextRestart++]!;
+      const curE = ledCodeAt(tFrame);
+      const at = tFrame + CONFIGURE_LATENCY_MS;
+      if (r.bitPeriodMs !== undefined) bitMs = r.bitPeriodMs;
+      pendingSwitch = {
+        atLocal: at,
+        e: {
+          fromLocalMs: at,
+          params: r.bitPeriodMs !== undefined ? codeParams(sc.ledCount, symbols, r.bitPeriodMs, brightness, policy.sync) : curE.params,
+          epochServer: at + CLOCK_OFFSET,
+          phase: curE.phase ?? 0,
+          ...((sp) => (sp !== undefined ? { spacing: sp } : {}))(r.spacing ?? curE.spacing),
+        },
+      };
     }
     if (dropped) continue;
 
@@ -540,6 +581,7 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
               ),
               epochServer: at + CLOCK_OFFSET,
               phase: ledCodeAt(tFrame).phase ?? 0,
+              ...((sp) => (sp !== undefined ? { spacing: sp } : {}))(ledCodeAt(tFrame).spacing),
             },
           };
           pendingBit = pendingSym = null;
@@ -559,6 +601,7 @@ export function runLinkSim(sc: LinkScenario, policy: LinkPolicy): LinkSimResult 
     records,
     recordsPerS,
     idsPerS: idsPerSSets.map((x) => x.size),
+    emitAtMs,
     strideConfigures,
   };
 }
