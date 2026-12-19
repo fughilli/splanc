@@ -906,6 +906,7 @@ cc_library(
     deps = [
         ":link_sim_fake_idf",
         ":player_ffi_hdr",
+        "//firmware/p4/c6flash:c6_sdio_ready",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
     ],
@@ -1429,7 +1430,8 @@ cc_library(
 # mDNS and the Wi-Fi rejoin policy stay here; every other player message goes to the P4 as
 # link frames over the SDIO slave (frontend_link.cpp). No player core, no effects engine,
 # no rendering and no LED or sensor pins: GPIO20-23 are the SDIO link on the P4 boards. The
-# P4 image carries this one and flashes it onto the board's C6 (//firmware/p4/c6flash).
+# P4 image carries this one and keeps it on the board's C6 through the C6's flasher app
+# (//firmware/p4/c6flash, docs/design/c6-sdio-dfu.md).
 rust_static_library(
     name = "relay_ffi",
     srcs = [
@@ -1519,6 +1521,10 @@ cc_binary(
         ":netstack_transport_frontend",
         ":ota_app",
         ":relay_ffi",
+        # Bodge-free reflash from the P4 (docs/design/c6-sdio-dfu.md): LK_OP_DFU, and the
+        # SDIO D2 strap check at the earliest init.
+        "//firmware/c6dfu",
+        "//firmware/c6dfu:c6dfu_boot_hook",
         "//firmware/mesh/swarm:swarm_crypto",  # SHA-256/HMAC under the envelope's HKDF
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
@@ -1566,7 +1572,7 @@ cc_library(
     # mbedtls_sha256_context's layout depends on the mbedtls config (a mismatch once
     # made the app's slot re-hash come out wrong: app_version 0 on hardware). The
     # linked from-source mbedtls's config now reaches every consumer as a propagated
-    # define (patches/embedded-mbedtls-propagate-config.patch, #468), so no -D here.
+    # define (@embedded nix/mbedtls_src.BUILD, #468), so no -D here.
     copts = ["-fno-rtti"],
     target_compatible_with = select({
         "@embedded//platforms:is_esp32c6": [],
@@ -1922,8 +1928,9 @@ P4_PLAYER_MODULES = select({
 # :esp32c6_frontend (Wi-Fi, BLE Improv, wss). Wi-Fi, BLE, TLS belong to the front end
 # (link_stubs.cpp); the P4 takes its own updates in the app (ota_p4.cpp, §5.1); the JIT
 # stays off until the scalar digests match (§3.4). This image carries
-# that C6 image and flashes it onto the C6 whenever the C6 runs anything else
-# (//firmware/p4/c6flash; the C6's IO9 (BOOT), pad 4 of J2 next to the C6, needs a jumper to P4 GPIO4).
+# that C6 image and puts it on the C6 through the C6's flasher app whenever a migrated C6
+# runs anything else (//firmware/p4/c6flash, docs/design/c6-sdio-dfu.md §2; no IO9 wire). It
+# never migrates a factory C6: c6migrate does that once, by hand.
 #
 #   bazel run -c opt //firmware/player_app:flash_esp32p4_player_c6 -- --port /dev/cu.usbmodem…
 cc_binary(
@@ -1996,6 +2003,8 @@ cc_binary(
         "//firmware/ota:ota_key",
         "//firmware/p4/c6flash:c6_bundle_frontend_res",
         "//firmware/p4/c6flash:c6_flasher",
+        "//firmware/p4/c6flash:c6_sdio_ready",
+        "//firmware/p4/c6flash:c6dfu_client",
         "//firmware/p4/link:link_codec",
         "//firmware/p4/link:link_mesh",
         "@embedded//libs/board:arduino_core",

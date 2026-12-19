@@ -413,6 +413,13 @@ def main() -> int:
         _ship(res, include_flash=include_flash)
         if args.device_ws:
             device_ws = args.device_ws
+            # A fixture unit (the `+coil` units carry HITL_FIXTURE_IMAGE): the fixture
+            # board is also a plain pool unit, so any C6 test may have reflashed it.
+            # Write its full-flash image back and wait for its player socket first.
+            # A no-op for other units.
+            import fixture_restore  # noqa: E402
+
+            fixture_restore.restore_fixture(res, device_ws, log=_log)
             _log(f"[provision] skipped (--device-ws); using {device_ws}")
         else:
             if include_flash:

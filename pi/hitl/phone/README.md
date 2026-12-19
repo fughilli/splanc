@@ -369,6 +369,15 @@ finish and solve. A tripod phone doesn't move, so the decode is what it measures
 needs camera motion and is reported, not asserted. The app needs camera permission on the
 phone (a one-time on-device prompt).
 
+The COIL's C6 is also a plain pool board (unit `coil`, type `esp32c6`), so any C6
+test may have flashed its own firmware onto it. The `+coil` units therefore carry
+`HITL_FIXTURE_IMAGE`, a full-flash image of the healthy fixture kept on the Mac
+(`/var/lib/hitl/fixtures`, readable only by the reservation user, because it holds
+the bench Wi-Fi credentials). Before the journeys, `ios_reservation` and
+`android_journeys` write it back over USB and wait for the `--device-ws` socket to
+answer (`fixture_restore.py`). To refresh the image after a deliberate fixture
+change, reserve `coil` and run `esptool.py read_flash 0 ALL` into that path.
+
 ## BOM (MVP stations)
 
 **Android station** — an **Apple-silicon Mac mini** (emulator via Hypervisor.framework) OR a
