@@ -9,6 +9,7 @@ from mesh_spike_core import (
     Scenario,
     TxStat,
     discovery_state,
+    overloaded,
     parse_line,
     rate_hist,
     retries_proven,
@@ -107,3 +108,16 @@ def test_discovery_state():
         discovery_state("[mesh] discovery: off (boot; largest free block 1, free 2; needs 3 and 4)")
         is None
     )
+
+
+def test_overloaded_only_when_short_and_too_hot():
+    hot = RxStat.from_kv(parse_line(RX.replace("rssi=-41/-38/-35", "rssi=1/2/4"))[1])
+    cool = RxStat.from_kv(parse_line(RX)[1])
+    # rig-2 c6-71226c -> c6-11f914 at +1..+4 dBm: 30 of 60 heard -> measured again.
+    assert overloaded(Scenario("idle.bcast_1M_noadv.b_to_a", 60, None, hot))
+    # Hot but delivered: nothing to re-measure.
+    assert not overloaded(Scenario("x", 30, None, hot))
+    # Short at a sane level: a real loss, judged as is.
+    assert not overloaded(Scenario("x", 60, None, cool))
+    # Nothing heard at all: no RSSI to blame.
+    assert not overloaded(Scenario("x", 60, None, None))
