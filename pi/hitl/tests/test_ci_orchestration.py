@@ -199,3 +199,16 @@ def test_queue_waits_have_a_job_ceiling_not_a_fixed_timeout():
     hold = re.search(r"(?m)^\s*HITL_HOLD_MAX:\s*'?(\d+)'?\s*$", text)
     assert hold and 0 < int(hold.group(1)) <= 3600, "raising the Bazel timeout needs HITL_HOLD_MAX"
     assert "--test_env=HITL_HOLD_MAX" in cmd
+
+
+def test_poe_switch_login_reaches_the_tests_by_name_only():
+    """The rack PoE switch login (bridge_recovery -> poe_switch) comes from repo secrets and
+    is forwarded into the tests by NAME (--test_env=TPLINK_USER): a value on the bazel
+    command line would land in the BEP file and the logs."""
+    t = _text()
+    assert "TPLINK_USER: ${{ secrets.TPLINK_USER }}" in t
+    assert "TPLINK_PASS: ${{ secrets.TPLINK_PASS }}" in t
+    assert "--test_env=TPLINK_USER \\" in t
+    assert "--test_env=TPLINK_PASS \\" in t
+    assert not re.search(r"--test_env=TPLINK_\w+=", t), "never --test_env=NAME=value"
+    assert not re.search(r"echo[^\n]*TPLINK_", t), "never echo the switch login"
