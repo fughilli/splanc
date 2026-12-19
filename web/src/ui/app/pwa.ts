@@ -267,14 +267,23 @@ function registerServiceWorker(dev: boolean): void {
   if (!shouldRegisterServiceWorker({ secureContext: window.isSecureContext, dev, search: location.search })) {
     return;
   }
-  window.addEventListener("load", () => {
+  const register = () => {
     // Resolve sw.js against the document so it registers at the deploy root and
     // its default scope covers exactly this deployment — whether served from an
     // origin root or a subpath (GitHub Pages project site + per-PR previews). A
     // leading "/sw.js" would try to control the whole origin, which on Pages is
     // shared across the main site and every preview.
     navigator.serviceWorker.register(new URL("sw.js", document.baseURI)).catch(() => {});
-  });
+    const warmEffects = () => {
+      const warm = () => navigator.serviceWorker.controller?.postMessage("warm-offline-effects");
+      if ("requestIdleCallback" in window) window.requestIdleCallback(warm, { timeout: 2000 });
+      else setTimeout(warm, 0);
+    };
+    if (navigator.serviceWorker.controller) warmEffects();
+    else navigator.serviceWorker.addEventListener("controllerchange", warmEffects, { once: true });
+  };
+  if (document.readyState === "complete") register();
+  else window.addEventListener("load", register, { once: true });
 }
 
 // -- first-load banner --------------------------------------------------------
