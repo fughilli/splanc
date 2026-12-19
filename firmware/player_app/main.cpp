@@ -700,6 +700,10 @@ static const char *kSchedPath = "/lfs/sched.pb";
 // The fixture's room pose: the raw set_fixture_pose frame (multi-fixture), replayed
 // after the map so the room-frame cache derives from the restored positions.
 static const char *kPosePath = "/lfs/pose.pb";
+// The sensor driver (driver VM, sensor-core.md §8): the raw submit_driver frame of the
+// running driver, replayed after the sensor bus is up so a lamp keeps its driver (a touch
+// module, a sensor) across a reboot. remove_driver deletes it.
+static const char *kDriverPath = "/lfs/driver.pb";
 // Kiosk mode (kiosk_ffi.rs, docs/design/kiosk-mode.md): the config record and the
 // attract snapshot (a submit_effect frame + a set_uniforms frame), all written
 // atomically (fs_write_file). Boot and the idle revert replay the two frames.
@@ -742,6 +746,9 @@ static const int32_t kArmLoadStoredEffect = 141;
 static const int32_t kArmSetLoop = 150;
 static const int32_t kArmLoopControl = 153;
 static const int32_t kArmSetSchedule = 114;
+static const int32_t kArmSubmitDriver = 51;   // ClientMessage.submit_driver
+static const int32_t kArmRemoveDriver = 52;   // ClientMessage.remove_driver
+static const int32_t kArmDriverState = 29;    // ServerMessage.driver_state
 static const int32_t kArmGetSchedule = 116;
 
 // Coalesced effect-control save (set_effect / set_uniforms): slider drags
@@ -1636,6 +1643,14 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitEffect && lm_fx_last_deck() == 1 &&
              !lm_fxs_last_was_store()) {
     keep_deckb_frame(req, req_len);  // deck B: RAM only, for a mesh catch-up (D-465)
+  } else if (reply_arm == kArmDriverState && req_arm == kArmSubmitDriver) {
+    // A loaded driver (the reply is its state; a refused one replies an error): keep its
+    // frame so it runs again after a reboot.
+    if (!fs_write_file(kDriverPath, req, req_len)) {
+      Log().printf("littlefs: could not store the driver (%u B)\n", (unsigned)req_len);
+    }
+  } else if (reply_arm == kArmDriverState && req_arm == kArmRemoveDriver) {
+    remove(kDriverPath);
   } else if (reply_arm == kArmWelcome && req_arm == kArmSetFixturePose) {
     // A validated room pose (or a clear): persist the frame unless commit=false.
     if (lm_fixture_pose_commit()) fs_write_file(kPosePath, req, req_len);
@@ -5891,6 +5906,13 @@ void setup() {
                  prefs.getInt("sens_sda", LM_SENSOR_SDA), prefs.getInt("sens_scl", LM_SENSOR_SCL),
                  prefs.getInt("sens_int", LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
                  cal_len ? cal : nullptr, cal_len);
+    // The driver that was running (kDriverPath), now that the driver host is installed.
+    // Under the player mutex like a live submit_driver (render may already run).
+    if (fs_ok) {
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      fs_replay(kDriverPath);
+      xSemaphoreGive(player_mutex);
+    }
   }
 #endif
 
