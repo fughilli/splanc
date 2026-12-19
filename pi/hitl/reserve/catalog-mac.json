@@ -1,5 +1,5 @@
 {
-  "comment": "Mac mini iOS HITL bench catalog — read by hitl-reserved --runner darwin on the Mac (nix/hitl-darwin.nix). Unlike the Linux benches there is NO container: the darwin runner grants each reservation a scoped SSH login into the shared daemon user, and the iPhones (devicectl/usbmux) and the C6s (esptool over /dev/cu.usbmodem*) are reached host-native from that session. So components carry NO 'devices' mounts; hardware is selected by env markers instead: a C6 by its USB serial (HITL_ADAPTER_SERIAL = its MAC), an iPhone by its UDID. No C6 component pins a serial PORT (HITL_ESP_PORT): macOS numbers /dev/cu.usbmodem<N> by USB location and renumbers on replug/hub changes (c6-c's pinned /dev/cu.usbmodem21101 vanished when the boards moved to usbmodem31x01, so flashing fell back to discovery and the serial logger opened a dead path). The harness resolves the port from HITL_ADAPTER_SERIAL at reservation time (pi/hitl/harness/serial_discovery.py, serial_capture.py), as on hitl-rig-mac-2. Two real-iPhone units, both type ios-phone so the CI iOS lane (phone_pool.py: --require-caps ios-device,real-ble) can land on either: ios-phone = iPhone SE 3 (00008110-000E5CE10251A01E) + c6-c (8C:FD:49:12:56:E8); ios-phone-2 = iPhone 13 (00008110-001A7C6A2144801E) + c6-d (7C:0C:5F:CB:57:74, formerly hitl-rig-5's DUT c6-cb5774). SPARE: a third C6 is attached and deliberately unused, 7C:0C:5F:CB:12:64 (formerly hitl-rig-4's DUT c6-cb1264), available for a future unit (e.g. a third iPhone or an ios-sim unit). Both iPhones are on the bench AP mac-mini-hitl. host/workspace + the unit sshd-port range are passed as flags by hitl-darwin.nix, not baked here.",
+  "comment": "Mac mini iOS HITL bench catalog — read by hitl-reserved --runner darwin on the Mac (nix/hitl-darwin.nix). Unlike the Linux benches there is NO container: the darwin runner grants each reservation a scoped SSH login into the shared daemon user, and the iPhones (devicectl/usbmux) and the C6s (esptool over /dev/cu.usbmodem*) are reached host-native from that session. So components carry NO 'devices' mounts; hardware is selected by env markers instead: a C6 by its USB serial (HITL_ADAPTER_SERIAL = its MAC), an iPhone by its UDID. No C6 component pins a serial PORT (HITL_ESP_PORT): macOS numbers /dev/cu.usbmodem<N> by USB location and renumbers on replug/hub changes (c6-c's pinned /dev/cu.usbmodem21101 vanished when the boards moved to usbmodem31x01, so flashing fell back to discovery and the serial logger opened a dead path). The harness resolves the port from HITL_ADAPTER_SERIAL at reservation time (pi/hitl/harness/serial_discovery.py, serial_capture.py), as on hitl-rig-mac-2. Two real-iPhone units, both type ios-phone so the CI iOS lane (phone_pool.py: --require-caps ios-device,real-ble) can land on either: ios-phone = iPhone SE 3 (00008110-000E5CE10251A01E) + c6-c (8C:FD:49:12:56:E8); ios-phone-2 = iPhone 13 (00008110-001A7C6A2144801E) + c6-d (7C:0C:5F:CB:57:74, formerly hitl-rig-5's DUT c6-cb5774). Third C6: c6-e, 7C:0C:5F:CB:12:64 (formerly hitl-rig-4's DUT c6-cb1264). Since 2026-12-17 all three C6s are also plain esp32c6 pool units (c6-c, c6-d, c6-e). Both iPhones are on the bench AP mac-mini-hitl. host/workspace + the unit sshd-port range are passed as flags by hitl-darwin.nix, not baked here.",
   "workspace": "splanc",
   "lease_seconds": 1800,
   "ssh_port_base": 2400,
@@ -40,6 +40,14 @@
       }
     },
     {
+      "comment": "The third C6 (7C:0C:5F:CB:12:64, formerly hitl-rig-4's c6-cb1264), a plain pool board since 2026-12-17. Same shape as c6-c: selected only by its USB serial.",
+      "name": "c6-e",
+      "type": "esp32c6",
+      "env": {
+        "HITL_ADAPTER_SERIAL": "7C:0C:5F:CB:12:64"
+      }
+    },
+    {
       "comment": "The ios-phone-2 unit's iPhone (iPhone 13), same as ios-dev: CoreDevice/usbmux, selected by HITL_IOS_UDID. Needs Developer Mode on, Auto-Lock Never, and the bench AP joined.",
       "name": "ios-dev-2",
       "type": "ios-dev",
@@ -69,6 +77,27 @@
       "env": {
         "HITL_PHONE_TARGET": "ios-phone"
       }
+    },
+    {
+      "comment": "c6-c on its own: a plain pool ESP32-C6 for ordinary C6 tests while ios-phone is idle (shares c6-c with it; the engine grants either, never both).",
+      "name": "c6-c",
+      "type": "esp32c6",
+      "components": ["c6-c"],
+      "capabilities": ["chip:esp32c6"]
+    },
+    {
+      "comment": "c6-d on its own, shared with ios-phone-2 the same way.",
+      "name": "c6-d",
+      "type": "esp32c6",
+      "components": ["c6-d"],
+      "capabilities": ["chip:esp32c6"]
+    },
+    {
+      "comment": "c6-e: the third board, pool-only (no phone).",
+      "name": "c6-e",
+      "type": "esp32c6",
+      "components": ["c6-e"],
+      "capabilities": ["chip:esp32c6"]
     }
   ]
 }

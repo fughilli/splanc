@@ -79,6 +79,20 @@
         "HITL_PHONE_TARGET": "android-emu",
         "ADB_SERVER_SOCKET": "tcp:127.0.0.1:5037"
       }
+    },
+    {
+      "comment": "c6-a on its own: a plain pool ESP32-C6 (free-air antenna), so ordinary C6 tests can use it when the real-phone unit is idle. Shares c6-a with android-phone: the engine grants either, never both.",
+      "name": "c6-a",
+      "type": "esp32c6",
+      "components": ["c6-a"],
+      "capabilities": ["chip:esp32c6"]
+    },
+    {
+      "comment": "c6-b on its own: a plain pool ESP32-C6, shared with android-emu the same way.",
+      "name": "c6-b",
+      "type": "esp32c6",
+      "components": ["c6-b"],
+      "capabilities": ["chip:esp32c6"]
     }
   ]
 }
