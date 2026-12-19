@@ -696,7 +696,17 @@ void netstack_setup(void) {
     } else {
       printf("[link] no front end answering on SDIO: flashing the C6\n");
     }
-    c6_flash(kWaveshareP4Wifi6, bundle, printf);
+    // The link's receive buffer (internal DMA, idle while the link is down) is the
+    // flasher's bounce buffer: no 16 KB internal allocation and free in the middle of
+    // boot, which fragmented internal RAM on big fixtures (firmware-v1.19.0: a 1620-LED
+    // lamp's first boot after the update could not create the tracker's queue).
+    const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 big0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    c6_flash(kWaveshareP4Wifi6, bundle, printf, g_rx_wire, kStreamCap);
+    g_stream_len = 0;  // the flash used the receive buffer
+    printf("[link] internal RAM around the C6 flash: free %u -> %u, largest block %u -> %u\n", (unsigned)free0,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)big0,
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   }
   printf("[link] the C6 front end isn't answering yet: retrying every 5 s\n");
 }

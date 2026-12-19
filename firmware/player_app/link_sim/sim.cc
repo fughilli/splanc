@@ -231,7 +231,7 @@ esp_err_t essl_send_packet(essl_handle_t, const void *start, size_t len, uint32_
 const unsigned char c6_bundle_bin[] = {0};
 const size_t c6_bundle_bin_len = sizeof c6_bundle_bin;
 const uint8_t *c6_bundle_app_sha(const C6Bundle &) { return kSha; }
-int c6_flash(const C6Pins &, const C6Bundle &, int (*)(const char *, ...)) { return -1; }
+int c6_flash(const C6Pins &, const C6Bundle &, int (*)(const char *, ...), uint8_t *, size_t) { return -1; }
 void c6_reset_normal(const C6Pins &) {}
 
 // -- the C6's network (frontend_link.cpp's netstack_* calls, renamed) -------------------
