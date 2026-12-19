@@ -340,10 +340,12 @@ This spec puts a dedicated bridge on a HITL rig as a reservable DUT, so agents c
 steps, and the other bridge checks, themselves.</p>
 <ul class="simple">
 <li><p><strong>Hardware:</strong> hitl-rig-3, a Pi 3B+ (the field board’s SoC and Wi-Fi chip, 1 GB, PoE Ethernet),
-recommissioned from rig host to bridge DUT. No relay, mux or serial console (§2).</p></li>
+recommissioned from rig host to bridge DUT. No relay, mux or serial console; its PoE port
+on the rack switch can be power-cycled from the harness (§2, §2.5).</p></li>
 <li><p><strong>Recovery without hands:</strong> every system change is a tryboot trial with a health check that
 includes SSH and LAN reachability, so a bad system rolls back by itself. A card that no longer
-boots network-boots from rig-1, which rewrites it with the known-good image (§2.4, §4.4).</p></li>
+boots network-boots from rig-1, which rewrites it with the known-good image, and a hang that
+neither catches gets a PoE power cycle (§2.4, §2.5, §4.4).</p></li>
 <li><p><strong>Placement:</strong> already in the shared rack near rig-1’s C6 hub, on rig-1’s provisioning AP for
 Wi-Fi and the rack LAN for management (§2.3).</p></li>
 <li><p><strong>Registry:</strong> a seeded, pin-only network unit <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> of a new resource type <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code>.
@@ -410,8 +412,9 @@ peak memory in the tests and comparing it with 512 MB, not by running out.</p>
 <section id="what-it-has-and-what-it-lacks">
 <h3>2.2 What it has, and what it lacks<a class="headerlink" href="#what-it-has-and-what-it-lacks" title="Link to this heading">¶</a></h3>
 <ul class="simple">
-<li><p><strong>Power:</strong> PoE from the rack switch. It always has Ethernet. Nothing can switch its power, so a
-hard hang that the watchdogs don’t catch needs hands (§4.4).</p></li>
+<li><p><strong>Power:</strong> PoE from the rack switch (port 1). It always has Ethernet. The harness can
+power-cycle that one port (§2.5), so a hard hang that the watchdogs don’t catch gets a cold
+boot without hands (§4.4).</p></li>
 <li><p><strong>Management link:</strong> its own Ethernet (<code class="docutils literal notranslate"><span class="pre">enu1u1u1</span></code>, 192.168.68.0/22, the rack LAN that rig-1’s
 <code class="docutils literal notranslate"><span class="pre">end0</span></code> is on). SSH, the health check and recovery all use it. In the field the bridge has no
 Ethernet; here it stays a normal link, because until a test gives the bridge the rig AP it is
@@ -460,7 +463,38 @@ sha256 and reboots. It never mounts a root. The card then boots by itself, as <c
 redeploy.</p></li>
 <li><p><strong>Limit:</strong> the ROM only falls back when it can’t read <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>. If <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> is
 readable but corrupt, or a later file is bad (<code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, the kernel, the
-initrd), the Pi hangs, and with no power control that needs hands.</p></li>
+initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
+but not a bad file on a readable card: that still needs hands.</p></li>
+</ul>
+</section>
+<section id="poe-power-control">
+<h3>2.5 PoE power control<a class="headerlink" href="#poe-power-control" title="Link to this heading">¶</a></h3>
+<p>The rack switch is a TP-Link TL-SG1428PE (Easy Smart: a web UI, no API), at 192.168.68.75 on the
+rack LAN. <code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/poe_switch.py</span></code> drives its web UI over HTTP: log in, read
+<code class="docutils literal notranslate"><span class="pre">PoeConfigRpm.htm</span></code>, post <code class="docutils literal notranslate"><span class="pre">poe_port_config.cgi</span></code>, log out.</p>
+<ul class="simple">
+<li><p><strong>One port only.</strong> rig-3 is on port 1, found read-only from the switch’s port counters: a
+3000-packet burst from rig-1 to rig-3 showed only on ports 1 and 10 (rig-1), and a burst to
+the gateway did not touch port 1. Port 1 is also the PoE port drawing a Pi 3B+’s 3.7 W. The
+port is a constant, not an argument, and the form builder refuses any other port. The form
+changes only the PoE state; priority and power limit are sent as the UI’s “no change”.</p></li>
+<li><p><strong>Guard:</strong> it won’t turn port 1 off when port 1 powers nothing (a recabled rack), and it
+always turns the port back on, even when the off step fails.</p></li>
+<li><p><strong>No flash save:</strong> a cycle ends with the port enabled, which is what the saved config says.</p></li>
+<li><p><strong>Reach:</strong> through a forward from a reservation on rig-1 (<code class="docutils literal notranslate"><span class="pre">Reservation.forward(switch,</span> <span class="pre">80)</span></code>).</p></li>
+<li><p><strong>Credentials:</strong> <code class="docutils literal notranslate"><span class="pre">TPLINK_USER</span></code>/<code class="docutils literal notranslate"><span class="pre">TPLINK_PASS</span></code>, or the env file in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials</span></code>
+(<code class="docutils literal notranslate"><span class="pre">tplink_switch.env</span></code>). A refused login raises at once and is never retried: the web UI locks
+out after repeated failures. In CI they are the repo secrets <code class="docutils literal notranslate"><span class="pre">TPLINK_USER</span></code>/<code class="docutils literal notranslate"><span class="pre">TPLINK_PASS</span></code>, forwarded into the tests
+by name (<code class="docutils literal notranslate"><span class="pre">--test_env</span></code>, never a value on the command line); unset, the PoE step records an
+error and the ladder ends rig-down.</p></li>
+<li><p><strong>Security follow-up (owner):</strong> the switch ran on its factory-default admin login until
+2026-12-17, when it was rotated to a random password (with the one approved config save).
+The new one is in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials/tplink_switch.env</span></code> and the repo secrets. Its web UI is plain HTTP on
+the rack LAN; restrict who can reach it if the LAN ever carries untrusted devices.</p></li>
+<li><p><strong>Checked on rig-3 (2026-12-17):</strong> <code class="docutils literal notranslate"><span class="pre">bridge_recover</span> <span class="pre">--poe-now</span></code> turned port 1 off for 10 s
+(the port read back disabled) and on again. The bridge dropped off SSH, cold-booted (uptime
+0:01) and answered SSH 34 s after the port came back, 55 s for the whole cycle, with
+<code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> and <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code> active. No config save.</p></li>
 </ul>
 </section>
 </section>
@@ -671,15 +705,19 @@ and runs <code class="docutils literal notranslate"><span class="pre">splanc-sys
 <td><p>recovery netboot from rig-1 rewrites the card (§2.4)</p></td>
 <td><p>no</p></td>
 </tr>
-<tr class="row-even"><td><p>A system that passes the health check and breaks later</p></td>
+<tr class="row-even"><td><p>A hard hang the watchdogs miss</p></td>
+<td><p>PoE cycle (§2.5): a cold boot</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-odd"><td><p>A system that passes the health check and breaks later</p></td>
 <td><p>committed, so it stays</p></td>
 <td><p><strong>yes</strong>, unless SSH still works</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> readable but corrupt, or a bad <code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, kernel or initrd</p></td>
-<td><p>firmware hang before Linux; no power control</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> readable but corrupt, or a bad <code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, kernel or initrd</p></td>
+<td><p>firmware hang before Linux; a PoE cycle only retries it</p></td>
 <td><p><strong>yes</strong></p></td>
 </tr>
-<tr class="row-even"><td><p>Card dead or write-protected</p></td>
+<tr class="row-odd"><td><p>Card dead or write-protected</p></td>
 <td><p>netboot rewrites it again and again</p></td>
 <td><p><strong>yes</strong> (new card)</p></td>
 </tr>
@@ -717,14 +755,26 @@ and runs <code class="docutils literal notranslate"><span class="pre">splanc-sys
 the new system the default at once, with no trial.</p>
 <p>Agent-bundle updates have no health check. The tests check the bridge after one and reinstall the
 baked bundle if it fails.</p>
-<p>When SSH doesn’t come back within 6 minutes (a full trial and rollback):</p>
+<p><strong>Every bridge test starts with a precheck</strong> (<code class="docutils literal notranslate"><span class="pre">bridge_recovery.ensure_healthy</span></code>): SSH, and
+<code class="docutils literal notranslate"><span class="pre">sshd</span></code>, <code class="docutils literal notranslate"><span class="pre">NetworkManager</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> and <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> active. A
+healthy bridge goes straight to the test. An unreachable one gets the ladder below; a
+reachable but unhealthy one gets a reboot, then the ladder. Then it is checked again: still not
+healthy is a rig-down failure (CI verdict <code class="docutils literal notranslate"><span class="pre">bridge_down</span></code>, RIG_DOWN). The log names the rung that
+recovered it (rollback, netboot, poe, reboot or transient).</p>
+<p>When SSH doesn’t come back, <code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/bridge_recovery.py</span></code> walks the ladder, cheapest first
+(<code class="docutils literal notranslate"><span class="pre">recover()</span></code>; <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span> <span class="pre">//pi/hitl/harness:bridge_recover</span></code>):</p>
 <ol class="arabic simple">
-<li><p>Look for it at its MAC on the LAN from rig-1. DHCP can hand it a new address after a rewrite.</p></li>
-<li><p>If the card is the problem, force the recovery path: from a working system,
-<code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">/boot/firmware/bootcode.bin</span> <span class="pre">&amp;&amp;</span> <span class="pre">reboot</span></code> netboots and rewrites the card.</p></li>
-<li><p>If it’s still down, the test <strong>fails</strong> and names the unit (owner rule: a broken rig is a CI
-failure, never a skip). The harness cordons <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> and files one desk TODO asking the
-owner to power-cycle it at the PoE switch.</p></li>
+<li><p><strong>Rollback:</strong> wait up to 8 minutes for SSH (a full trial, the 300 s health timeout and the
+rollback reboot).</p></li>
+<li><p><strong>Netboot:</strong> if the bridge answers a closed port with a reset but has no SSH, the recovery
+stage 1 is probably rewriting the card (§2.4). It has an address and no firewall; the booted
+bridge’s firewall drops such probes. Wait up to 15 minutes while that holds. To force this
+path from a working system, <code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">/boot/firmware/bootcode.bin</span> <span class="pre">&amp;&amp;</span> <span class="pre">reboot</span></code>.</p></li>
+<li><p><strong>PoE cycle:</strong> power port 1 off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
+play out again after the cold boot. Never more than one cycle per recovery.</p></li>
+<li><p><strong>Hands:</strong> still down, the test <strong>fails</strong> and names the unit (owner rule: a broken rig is a CI
+failure, never a skip). The harness cordons <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> and files one desk TODO. DHCP can
+hand it a new address after a rewrite: look for its MAC on the LAN from rig-1 first.</p></li>
 </ol>
 </section>
 </section>
@@ -990,30 +1040,33 @@ planner all exist.</p>
 <td><p>Players allow-list (#918, §6) before the lane goes live; until then bridge tests run as a full-rig shape (all of rig-1’s C6s)</p></td>
 </tr>
 <tr class="row-odd"><td><p>A committed system that breaks later, or a firmware-stage hang</p></td>
-<td><p>Out of reach of rollback and netboot (§4.4); the test fails as rig-down and the owner power-cycles at the PoE switch. A USB relay or PoE port control would close it</p></td>
+<td><p>A PoE cycle (§2.5) covers transient hangs; a bad file on a readable card is still out of reach (§4.4), and the test fails as rig-down</p></td>
 </tr>
-<tr class="row-even"><td><p>rig-3 still shows up as a rig</p></td>
+<tr class="row-even"><td><p>The PoE tool hits the wrong port</p></td>
+<td><p>Port 1 is a constant; the form builder refuses any other port and changes only the PoE state; it won’t cut a port that powers nothing</p></td>
+</tr>
+<tr class="row-odd"><td><p>rig-3 still shows up as a rig</p></td>
 <td><p>Tailscale is off in the HITL image, so its tagged node goes offline; its rig daemon is gone</p></td>
 </tr>
-<tr class="row-odd"><td><p>The proxy DHCP disturbs the LAN</p></td>
+<tr class="row-even"><td><p>The proxy DHCP disturbs the LAN</p></td>
 <td><p>Proxy mode hands out no addresses, answers only rig-3’s MAC and only PXE requests, binds <code class="docutils literal notranslate"><span class="pre">end0</span></code> only</p></td>
 </tr>
-<tr class="row-even"><td><p>One scarce unit becomes a queue bottleneck</p></td>
+<tr class="row-odd"><td><p>One scarce unit becomes a queue bottleneck</p></td>
 <td><p>Path-selected lane, scarce-first planner, nightly for the slow tests; a second bridge later if the queue says so (the capacity model, #890, can price it)</p></td>
 </tr>
-<tr class="row-odd"><td><p>SD card wear</p></td>
+<tr class="row-even"><td><p>SD card wear</p></td>
 <td><p>Generations instead of image writes; the journal in RAM (already); the netboot rewrites a dead card</p></td>
 </tr>
-<tr class="row-even"><td><p>The HITL image differs from the field image</p></td>
+<tr class="row-odd"><td><p>The HITL image differs from the field image</p></td>
 <td><p>The delta is one module (§4.1); T2 at release runs from the <strong>stock</strong> 1.3.2 system against the release-signed OTA</p></td>
 </tr>
-<tr class="row-odd"><td><p>1 GB hides the field’s 512 MB limits</p></td>
+<tr class="row-even"><td><p>1 GB hides the field’s 512 MB limits</p></td>
 <td><p>The tests record peak memory and compare it with 512 MB</p></td>
 </tr>
-<tr class="row-even"><td><p>A rig-1 redeploy drops queued reservations</p></td>
+<tr class="row-odd"><td><p>A rig-1 redeploy drops queued reservations</p></td>
 <td><p>Idle-gated switch (hitl-idle-gated-deploy)</p></td>
 </tr>
-<tr class="row-odd"><td><p>rig-1 down = bridge tests and netboot down</p></td>
+<tr class="row-even"><td><p>rig-1 down = bridge tests and netboot down</p></td>
 <td><p>They fail as RIG_DOWN (owner rule)</p></td>
 </tr>
 </tbody>
@@ -1027,7 +1080,8 @@ planner all exist.</p>
 <li><p>the rig-1 redeploy that brings the recovery netboot (approved);</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code> once its preview is ready (desk item).</p></li>
 </ol>
-<p>A power-cycle of rig-3 at the PoE switch is needed only in the cases §4.4 marks as needing hands.</p>
+<p>Hands are needed only in the cases §4.4 still marks as needing them. Security follow-up: the
+switch’s admin login was factory default until 2026-12-17 and is now rotated (§2.5).</p>
 <p>After that, D-629’s four steps are a reservation an agent runs.</p>
 </section>
 </section>
@@ -1076,6 +1130,7 @@ planner all exist.</p>
 <li><a class="reference internal" href="#what-it-has-and-what-it-lacks">2.2 What it has, and what it lacks</a></li>
 <li><a class="reference internal" href="#where-it-sits-on-the-radio">2.3 Where it sits on the radio</a></li>
 <li><a class="reference internal" href="#recovery-netboot-from-rig-1">2.4 Recovery netboot from rig-1</a></li>
+<li><a class="reference internal" href="#poe-power-control">2.5 PoE power control</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#registry">3. Registry</a><ul>
