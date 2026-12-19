@@ -26,6 +26,10 @@ void frontend_link_log(const char *line);
 // The LK_FE_* features this front end serves (link_codec.h), sent in every HELLO: the P4's
 // Welcome names them (LK_FE_MESH: "mesh"). Call before frontend_link_begin.
 void frontend_link_set_features(uint8_t bits);
+// The P4 asked for the C6 flasher app (LK_OP_DFU, docs/design/c6-sdio-dfu.md). Defined by
+// the image (relay_main.cpp: erase otadata + restart; the host link sim records it). Called
+// from frontend_link_poll; returns on the chip only when there is no flasher.
+void frontend_dfu_requested(void);
 // Relay one ClientMessage the mesh addressed to this fixture to the P4 (LK_MESH) and wait up
 // to `timeout_ms` for its result: 0 = ok, else failed with *code (the P4's, or one of the
 // kMesh* codes below when it never answered).
