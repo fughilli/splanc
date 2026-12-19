@@ -483,7 +483,17 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
         await awaitDevice(dev, () => true, Math.max(1000, deadline - Date.now()),
           waiting("Waiting for the new firmware", total), "health_timeout", "", undefined);
       }
-      final = await dev.getOtaStatus();
+      const st = await dev.getOtaStatus();
+      // An in-app updater (a P4) is judged on its own replies only. While it reboots,
+      // reflashes its C6 or brings the link up, its C6 front end answers get_ota_status
+      // with the C6's own status (relay_main.cpp), whose last_result is the C6's history,
+      // not this install's: a stale "rolled_back" there once failed good P4 updates.
+      if (inApp && !fromInAppUpdater(st)) {
+        report("health", total, `Checking the new firmware is healthy (${Math.round((Date.now() - tHealth) / 1000)} s)…`);
+        await sleep(3000);
+        continue;
+      }
+      final = st;
       // A loader device rolls back into its loader; an in-app one into the previous
       // image, which says so.
       if ((final.mode === "MODE_LOADER" || inApp) && final.lastResult === "rolled_back") {
@@ -500,6 +510,11 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       if (dev.welcome) dev.expectRestart?.();
     }
     await sleep(3000);
+  }
+  // The window ended without a verdict, but the updater itself answered with another
+  // version than the one installed: it runs the previous image.
+  if (outcome === "timeout" && inApp && final && final.appVersion !== 0 && final.appVersion !== info.version) {
+    outcome = "rolled_back";
   }
   report(outcome === "ok" ? "done" : "rolled_back", total, outcome);
   if ((opts.expectHealthy ?? true) && outcome !== "ok") {
@@ -538,6 +553,15 @@ export function rollbackMessage(inApp: boolean, reason: string): string {
     `The new firmware didn't start correctly${why ? `: ${why}` : ""}; ${where}, which keeps working. ` +
     `Please send us ${why ? "this message and " : ""}the device log (its USB serial console) from an update attempt, so we can fix it.`
   );
+}
+
+/** Whether a get_ota_status reply is an in-app updater's own (a P4's), not its C6 front
+ * end's stand-in. The P4 always reports its A/B slot (slot_size > 0, ota_p4.cpp). The
+ * front end answers for it while the P4 is down (relay_main.cpp) with the C6's own status:
+ * the legacy single-app layout (slot_size 0, error "legacy_layout"), or, from firmware
+ * 1.19.1 on, error "player_unavailable". */
+export function fromInAppUpdater(st: OtaStatusFlat): boolean {
+  return st.slotSize > 0 && st.error !== "legacy_layout" && st.error !== "player_unavailable";
 }
 
 /**

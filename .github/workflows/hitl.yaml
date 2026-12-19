@@ -455,6 +455,14 @@ jobs:
       # -c opt so the firmware build matches the firmware CI job.
       - name: Discover and run the HITL test suite
         id: run_hitl
+        # The rack PoE switch's web UI login, for the bridge DUT's recovery ladder
+        # (pi/hitl/harness/bridge_recovery.py -> poe_switch.py: power-cycles port 1 only).
+        # Forwarded into the tests by NAME below (--test_env=TPLINK_USER), so the values
+        # never appear on a command line, in the BEP file or in a log; poe_switch never
+        # prints them. Unset => the PoE step records an error and the ladder ends rig-down.
+        env:
+          TPLINK_USER: ${{ secrets.TPLINK_USER }}
+          TPLINK_PASS: ${{ secrets.TPLINK_PASS }}
         # FUG-84: serialize Bazel's repository-rule evaluation for this build.
         # The flash-bundle realizes several Nix-provided toolchains (ESP32-C6 +
         # Arduino core) through rules_nixpkgs *repository rules*, each of which
@@ -522,6 +530,8 @@ jobs:
               --test_env=HITL_OWNER \
               --test_env=HITL_SERIAL_LOG_DIR \
               --test_env=HITL_EXCLUDE_HOSTS \
+              --test_env=TPLINK_USER \
+              --test_env=TPLINK_PASS \
               --test_env=GITHUB_SHA \
               --build_event_json_file="$BEP" \
               "${server_arg[@]}"
@@ -611,6 +621,11 @@ jobs:
               # --flaky_test_attempts=2: one re-flash/re-provision retry absorbs a per-boot
               #   wedge or a transient BLE-chooser / WiFi-join hiccup; a real regression
               #   still fails both attempts and gates.
+              # The lane's one Linux Android unit (amd-rig:8088) is shared by every train
+              # and main push, so a test can queue behind a dozen others. Like the pool
+              # lane, the wait is progress-driven (hitl_client gives up when its queue
+              # position stops dropping, or at HITL_DEADLINE), so the eternal Bazel
+              # timeout is raised to 5 h and HITL_HOLD_MAX bounds the hold instead.
               bazel ${phone_ob:+--output_base=$phone_ob} test $android \
                 -c opt \
                 ${phone_ob:+--experimental_convenience_symlinks=ignore} \
@@ -621,6 +636,9 @@ jobs:
                 --jobs="$na" \
                 --local_test_jobs="$na" \
                 --flaky_test_attempts=2 \
+                --test_timeout=-1,-1,-1,18000 \
+                --test_env=HITL_DEADLINE \
+                --test_env=HITL_HOLD_MAX \
                 --test_env=HITL_EXTRA_SERVERS \
                 --test_env=HITL_ANDROID_PIN \
                 --test_env=HITL_PRIORITY \
