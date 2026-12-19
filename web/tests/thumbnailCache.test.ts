@@ -87,7 +87,7 @@ test("engine ids: digests of the wasm bytes; a frame from another engine is stal
 
 // -- persisted policy ---------------------------------------------------------------
 
-test("eviction is least recently used under the entry cap, byte cap and idle limit", () => {
+test("eviction is least recently used under the entry cap, byte cap and idle limit [rr:PR-33]", () => {
   const now = 1_000_000;
   const recs = [
     { id: "old-idle", usedAt: now - 100, bytes: 10 },
@@ -206,7 +206,7 @@ function finish(worker: FakeWorker, id: number): void {
   worker.reply({ id, loop });
 }
 
-test("waiting renders start top to bottom, at most N at once", async () => {
+test("waiting renders start top to bottom, at most N at once [rr:PR-33]", async () => {
   const { tiles, worker } = controller({ maxRendering: 1 });
   for (const h of cards(tiles, 4)) dom.intersect(h, true);
   await settle();
@@ -223,7 +223,7 @@ test("waiting renders start top to bottom, at most N at once", async () => {
   assert.ok(worker.renders[2]!.source.endsWith(waiting[1]!));
 });
 
-test("cards only near the viewport get their cached frame but never render", async () => {
+test("cards only near the viewport get their cached frame but never render [rr:PR-33]", async () => {
   const { tiles, worker } = controller();
   const [host] = cards(tiles, 1);
   const key = thumbnailKey({ source: `${SRC} // 0` });
@@ -328,7 +328,7 @@ test("held: no render starts until released; shown frames stay", async () => {
   assert.equal(worker.renders.length, 2);
 });
 
-test("scrolling a card off screen cancels its render; an idle renderer shuts down", async () => {
+test("scrolling a card off screen cancels its render; an idle renderer shuts down [rr:PR-33]", async () => {
   const { tiles, worker } = controller();
   const [host] = cards(tiles, 1);
   dom.intersect(host!, true);
