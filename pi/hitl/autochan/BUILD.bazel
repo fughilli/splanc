@@ -1,0 +1,29 @@
+# hitl-autochan: automatic, fleet-coordinated 2.4 GHz channel selection for the rig
+# provisioning AP. Deployed by //pi/hitl/nix:hitl-autochan.nix (the sources are in
+# //pi/hitl:flake_srcs); stdlib-only Python, so the rig runs it with plain python3.
+
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+exports_files([
+    "agent.py",
+    "iwparse.py",
+    "model.py",
+])
+
+py_library(
+    name = "autochan",
+    srcs = [
+        "agent.py",
+        "iwparse.py",
+        "model.py",
+    ],
+    imports = ["."],
+    visibility = ["//pi/hitl:__subpackages__"],
+)
+
+py_test(
+    name = "autochan_test",
+    srcs = ["autochan_test.py"],
+    data = glob(["testdata/*"]),
+    deps = [":autochan"],
+)

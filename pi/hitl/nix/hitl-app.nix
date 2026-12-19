@@ -117,6 +117,9 @@ let
   # both DUTs (30 fps, p50 15-17 ms). It shares 11 with rig-2.
   # amd-rig's provisioning AP is already pinned to ch1 in hitl-amd-ap.nix; it
   # doesn't run the netstack suite, so its overlap with rig-1 is benign.
+  # This is the BOOT channel. hitl-autochan (nix/hitl-autochan.nix) measures the
+  # air and, on a rig in mode "on", moves the AP while the rig is idle; its choice
+  # persists in /var/lib/hitl/autochan and is re-applied after a reboot/redeploy.
   apChannel =
     if config.networking.hostName == "hitl-rig-1" then 1
     else if config.networking.hostName == "hitl-rig-2" then 11
@@ -321,7 +324,14 @@ let
   };
 in
 {
-  imports = [ concurrencyOptions ./hitl-planner.nix ./build-profile.nix ];
+  imports = [
+    concurrencyOptions
+    ./hitl-planner.nix
+    ./build-profile.nix
+    # Automatic, fleet-coordinated AP channel selection (apChannel above is its boot
+    # default); see nix/hitl-autochan.nix.
+    (import ./hitl-autochan.nix { inherit apIface apConn; })
+  ];
 
   # The env flags read above, recorded into the closure so `:update` carries them
   # (see build-profile.nix). Normalized: exporting these reproduces this build.
