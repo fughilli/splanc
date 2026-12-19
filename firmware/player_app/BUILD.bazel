@@ -1942,6 +1942,8 @@ cc_binary(
         "ota_p4.cpp",
         "player_ffi.h",
         "player_module.h",
+        "sensor_bus.cpp",
+        "sensor_bus.h",
         "serial_log.h",
         "systimer_guard.h",
         "tls_region.h",
@@ -1960,6 +1962,13 @@ cc_binary(
         "LM_LINK",
         # Ethernet + network LED outputs (docs/design/p4-ethernet-ddp.md).
         "LM_NETOUT",
+        # The sensor bus and the driver VM host (docs/design/sensor-core.md §8)
+        # on the dev kit's I2C (GPIO7 SDA / GPIO8 SCL, shared with the codec and the
+        # DSI/CSI connectors, 2.2k pull-ups on the board). No IMU INT line.
+        "LM_SENSORS",
+        "LM_SENSOR_SDA=7",
+        "LM_SENSOR_SCL=8",
+        "LM_SENSOR_INT=-1",
     ] + led_cap_defines(),
     target_compatible_with = select({
         "@embedded//platforms:is_esp32p4": [],
