@@ -21,6 +21,7 @@ SUBTYPES = {
     ("app", "factory"): 0x00,
     ("app", "ota_0"): 0x10,
     ("app", "ota_1"): 0x11,
+    ("app", "test"): 0x20,
     ("data", "ota"): 0x00,
     ("data", "phy"): 0x01,
     ("data", "nvs"): 0x02,
