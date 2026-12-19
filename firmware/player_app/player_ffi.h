@@ -662,10 +662,25 @@ typedef struct {
   // 2 pull-down -> applied).
   int32_t (*gpio_read)(uint8_t pin);
   bool (*gpio_mode)(uint8_t pin, uint8_t mode);
+  // The driver lock (take = true / give = false), held by the driver task across
+  // lm_drv_poll and by submit/remove/state around the driver slot.
+  void (*lock)(bool take);
+  // A driver was loaded (driver lock held): start the driver task if needed.
+  void (*started)(void);
 } LmDrvHost;
 void lm_drv_set_host(const LmDrvHost *host);
-// Run the loaded driver's poll() if due (loop task, player mutex held).
-void lm_drv_poll(uint64_t now_us);
+// lm_drv_poll's answer when no driver is loaded (the driver task then exits).
+#define LM_DRV_NONE 0xFFFFFFFFu
+// Run the loaded driver's poll() if due and stage its exports (driver task, driver
+// lock held; never the player mutex). Returns us until the next poll is due.
+uint32_t lm_drv_poll(uint64_t now_us);
+// Publish the staged exports into the uniform pool (player mutex held; never blocks).
+void lm_drv_publish(void);
+// Feed the driver's queued feed_imu samples to the fusion (loop task, player mutex held).
+void lm_drv_ingest(void);
+// Bench (LM_SENSOR_SIM): the driver polls' cycle breakdown since the last call,
+// {lm_drv_poll, run_poll, bus calls incl. the wire, staging, polls}; resets it.
+void lm_drv_prof_take(uint32_t out[5]);
 
 // -- FX debugger (fxdbg.rs, docs/design/fx-debugger.md) --------------------------
 // Boot: the output stage snapshots read back (the `leds` frame buffer of `cap`
