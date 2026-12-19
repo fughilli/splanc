@@ -35,6 +35,14 @@ export interface TruthPoint {
   xyz: Vec3;
 }
 
+type ProjectedPoint = { sx: number; sy: number; depth: number };
+type ProjectedLed = ProjectedPoint & { led: OutputMap["leds"][number]; idx: number };
+interface Projection {
+  proj: (point: Vec3) => ProjectedPoint;
+  maxR: number;
+  pts: ProjectedLed[];
+}
+
 export class MapView {
   private raf = 0;
   private yaw = 0;
@@ -61,6 +69,13 @@ export class MapView {
   private cssH = 0;
   private resizePending = true;
   private resizeObs: ResizeObserver | null = null;
+
+  private fixedProjection: {
+    pose: string;
+    meshVertices: Vec3[];
+    trajectory: Vec3[] | null;
+    projection: Projection;
+  } | null = null;
 
   // Ground-truth overlay: truth points are aligned to the solve via a
   // similarity fit (truth is only meaningful up to scale/rotation/translation)
@@ -91,6 +106,9 @@ export class MapView {
    * current orbit pose (rather than the conservative 3D bounding sphere) so the
    * fixture fills the frame. Used for thumbnails; see useThumbnailFraming(). */
   fitTight = false;
+  /** Per-view detail for dense LED layouts. */
+  ledPointScale = 1;
+  showLedGlow = true;
 
   // Extracted topology overlay: the segment polylines drawn over the LEDs, for
   // live preview while tuning the extraction (topology/extract.ts).
@@ -129,7 +147,9 @@ export class MapView {
   onLedPick: ((index: number) => void) | null = null;
   // Last drawn screen positions (CSS px) for picking; depth = distance along
   // the view axis (larger = farther), LED id = map.leds[idx].id.
-  private lastPts: { idx: number; id: number; sx: number; sy: number; depth: number }[] = [];
+  /** The last drawn LEDs, back to front: the frame's projected points (cached
+   * with the projection, so no per-frame copy). `depth` grows away from the camera. */
+  private lastPts: readonly { idx: number; led: { id: number }; sx: number; sy: number; depth: number }[] = [];
   private downAt: { x: number; y: number } | null = null;
 
   // LED groups (led-groups §7): per-LED group colours (map.leds index; null =
@@ -163,6 +183,7 @@ export class MapView {
   /** Swap in a newer map (live preview) without resetting the camera. */
   update(map: OutputMap): void {
     this.map = map;
+    this.fixedProjection = null;
   }
 
   /** Configure this view as a Maps-tab thumbnail: strip the diagnostic overlays
@@ -245,7 +266,7 @@ export class MapView {
 
   /** The last drawn LED positions (CSS px, by LED id). */
   screenPositions(): ScreenPt[] {
-    return this.lastPts.map((p) => ({ id: p.id, x: p.sx, y: p.sy, depth: p.depth }));
+    return this.lastPts.map((p) => ({ id: p.led.id, x: p.sx, y: p.sy, depth: -p.depth }));
   }
 
   /** Set (or clear) the topology-diagnostics overlay + which layers to draw.
@@ -323,8 +344,8 @@ export class MapView {
   }
 
   /** Render once for externally driven effects and static reduced-motion scenes. */
-  renderFrame(): void {
-    this.resizeToDisplay();
+  renderFrame(width?: number, height?: number, maxPixelRatio?: number): void {
+    this.resizeToDisplay(width, height, maxPixelRatio);
     this.draw();
   }
 
@@ -346,13 +367,11 @@ export class MapView {
 
   /** Match the canvas backing store to its CSS display size × devicePixelRatio.
    * Draw code works in CSS px (the context is scaled by dpr in `draw`). */
-  private resizeToDisplay(): void {
+  private resizeToDisplay(cssW = this.canvas.clientWidth, cssH = this.canvas.clientHeight, maxPixelRatio = 2.5): void {
     this.resizePending = false;
     const c = this.canvas;
-    const cssW = c.clientWidth;
-    const cssH = c.clientHeight;
     if (cssW === 0 || cssH === 0) return; // not laid out yet
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5); // cap for fill-rate
+    const dpr = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
     this.dpr = dpr;
     this.cssW = cssW;
     this.cssH = cssH;
@@ -541,38 +560,22 @@ export class MapView {
 
   // -- rendering ----------------------------------------------------------
 
-  private draw(): void {
-    const ctx = this.canvas.getContext("2d")!;
-    // Draw in CSS px; scale the context by dpr so the backing store renders at
-    // full device resolution. Fall back to raw canvas px before first layout.
-    const laidOut = this.cssW > 0 && this.cssH > 0;
-    const dpr = laidOut ? this.dpr : 1;
-    const w = laidOut ? this.cssW : this.canvas.width;
-    const h = laidOut ? this.cssH : this.canvas.height;
-    // Live appearance knobs (Settings ▸ Appearance) — read each frame so a
-    // change re-themes every open viewport immediately. Grid/triad are seeded
-    // from the defaults at construction, then owned by the per-view toggles.
-    const rs = renderSettings();
-    const showGrid = this.showGrid;
-    const showTriad = this.showTriad;
-    const ledScale = rs.ledSize;
-    const glow = rs.glow;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = rs.viewBg;
-    ctx.fillRect(0, 0, w, h);
+  private projectFrame(w: number, h: number): Projection {
+    // The live fixture and thumbnail cameras are fixed. Reuse the projected
+    // LED positions and depth order while only their colours are changing.
+    const fixed = this.fitTight && !this.ac;
+    const trajectory = this.showTrajectory ? this.trajectory : null;
+    const { panX, panY } = this;
+    const pose = fixed ? `${w}:${h}:${this.yaw}:${this.pitch}:${this.zoom}:${panX}:${panY}` : "";
+    const cached = this.fixedProjection;
+    if (fixed && cached?.pose === pose && cached.meshVertices === this.meshVertices &&
+      cached.trajectory === trajectory) return cached.projection;
     const leds = this.map.leds;
-    if (leds.length === 0) {
-      ctx.fillStyle = "#888";
-      ctx.font = "14px system-ui";
-      ctx.fillText("no LEDs solved", 16, 24);
-      return;
-    }
-
     // Center + scale to fit (the camera path, when shown, is part of the
     // scene bounds — it extends meters beyond the fixture).
     const boundPts: Vec3[] = leds.map((l) => l.xyz);
     for (const p of this.meshVertices) boundPts.push(p);
-    if (this.showTrajectory && this.trajectory !== null) boundPts.push(...this.trajectory);
+    if (trajectory) boundPts.push(...trajectory);
     let cx = 0, cy = 0, cz = 0;
     for (const p of boundPts) {
       cx += p[0];
@@ -620,7 +623,7 @@ export class MapView {
     const fill = this.fitTight ? 0.46 : 0.42;
     const scale = ((Math.min(w, h) * fill) / fitR) * this.zoom;
     // Orbit about the +Y (up) axis, then pitch about the view's x axis.
-    const proj = (p: Vec3): { sx: number; sy: number; depth: number } => {
+    const proj = (p: Vec3): ProjectedPoint => {
       const x = p[0] - cx;
       const y = p[1] - cy;
       const z = p[2] - cz;
@@ -629,11 +632,48 @@ export class MapView {
       const ty = y * cosP - rz * sinP;
       const tz = y * sinP + rz * cosP;
       return {
-        sx: w / 2 + rx * scale + this.panX,
-        sy: h / 2 - ty * scale + this.panY,
+        sx: w / 2 + rx * scale + panX,
+        sy: h / 2 - ty * scale + panY,
         depth: tz,
       };
     };
+    const pts = leds.map((led, idx) => ({ ...proj(led.xyz), led, idx }));
+    pts.sort((a, b) => a.depth - b.depth);
+    const projection = { proj, maxR, pts };
+    this.fixedProjection = fixed ? { pose, meshVertices: this.meshVertices, trajectory, projection } : null;
+    return projection;
+  }
+
+  private draw(): void {
+    const ctx = this.canvas.getContext("2d")!;
+    // Draw in CSS px; scale the context by dpr so the backing store renders at
+    // full device resolution. Fall back to raw canvas px before first layout.
+    const laidOut = this.cssW > 0 && this.cssH > 0;
+    const dpr = laidOut ? this.dpr : 1;
+    const w = laidOut ? this.cssW : this.canvas.width;
+    const h = laidOut ? this.cssH : this.canvas.height;
+    // Live appearance knobs (Settings ▸ Appearance) — read each frame so a
+    // change re-themes every open viewport immediately. Grid/triad are seeded
+    // from the defaults at construction, then owned by the per-view toggles.
+    const rs = renderSettings();
+    const showGrid = this.showGrid;
+    const showTriad = this.showTriad;
+    const ledScale = rs.ledSize * this.ledPointScale;
+    const glow = this.showLedGlow ? rs.glow : 0;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = rs.viewBg;
+    ctx.fillRect(0, 0, w, h);
+    const leds = this.map.leds;
+    if (leds.length === 0) {
+      ctx.fillStyle = "#888";
+      ctx.font = "14px system-ui";
+      ctx.fillText("no LEDs solved", 16, 24);
+      return;
+    }
+
+    const { proj, maxR, pts } = this.projectFrame(w, h);
+    this.lastPts = pts;
+
     // Project a world point given as (x,y,z) — cast keeps the tuple type happy.
     const pw = (x: number, y: number, z: number): { sx: number; sy: number; depth: number } =>
       proj([x, y, z] as unknown as Vec3);
@@ -717,10 +757,6 @@ export class MapView {
       }
       ctx.restore();
     }
-
-    const pts = leds.map((l, i) => ({ ...proj(l.xyz), led: l, idx: i }));
-    pts.sort((a, b) => a.depth - b.depth);
-    this.lastPts = pts.map((p) => ({ idx: p.idx, id: p.led.id, sx: p.sx, sy: p.sy, depth: -p.depth }));
 
     // -- ground truth: aligned points, delta vectors, magnitudes -----------
     this.ensureFit();
