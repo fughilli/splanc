@@ -35,5 +35,7 @@ rust_test(
 exports_files([
     "drivers/mpu6050.fx",
     "drivers/ttp223_touch.fx",
+    "drivers/i2c_dfu.fx",
+    "drivers/updi_flash.fx",
     "tests/fake_mpu.rs",
 ])

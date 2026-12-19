@@ -76,6 +76,7 @@ const CLIENT_ARMS: Record<string, string> = {
   submit_driver: "submitDriver",
   remove_driver: "removeDriver",
   get_driver_state: "getDriverState",
+  driver_blob: "driverBlob",
   set_sensor_mount: "setSensorMount",
   set_capture_profile: "setCaptureProfile",
   get_capture_profile: "getCaptureProfile",
@@ -1157,6 +1158,9 @@ export interface DriverStateMessage {
   heapBytes: number;
   jitterUsMax: number;
   feedImu: boolean;
+  /** The driver blob (driver_blob): its size and how much of it arrived. */
+  blobBytes?: number;
+  blobReceived?: number;
 }
 
 // -- The on-device effect store (docs/design/effect-store.md) ----------------

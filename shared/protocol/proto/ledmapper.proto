@@ -991,6 +991,20 @@ message RemoveDriver {}
 // Reply: driver_state.
 message GetDriverState {}
 
+// Upload the driver BLOB: a payload a driver reads with the blob_* intrinsics
+// (e.g. a peripheral's firmware image that a UPDI flasher driver writes into it;
+// docs/design/sensor-core.md §8.3). Stop-and-wait chunks in order: offset 0 carries `total`
+// (allocating the blob, replacing any earlier one; total 0 frees it), each later
+// chunk must start where the last ended. The blob outlives submit_driver and
+// remove_driver, so it can be uploaded before or after the driver that reads it.
+// Reply: driver_state (blob_bytes / blob_received), or error: blob_too_large /
+// blob_offset / no_memory / unsupported.
+message DriverBlob {
+  uint32 offset = 1;
+  bytes data = 2;    // <= 4096 B
+  uint32 total = 3;  // the blob's size; read at offset 0 (<= 16384)
+}
+
 message DriverExport {
   string name = 1;
   repeated float value = 2 [packed = true];
@@ -1010,6 +1024,8 @@ message DriverState {
   uint32 heap_bytes = 11;             // the driver slot (bytes + VM + exports)
   uint32 jitter_us_max = 12;          // worst lateness vs the poll schedule
   bool feed_imu = 13;
+  uint32 blob_bytes = 14;     // the driver blob's total size (0: none)
+  uint32 blob_received = 15;  // bytes of it uploaded so far
 }
 
 // -- IMU extrinsic calibration + capture profile (sensor-core.md §7) ----------
@@ -1473,6 +1489,8 @@ message ClientMessage {
     LoopControl loop_control = 153;
     // A kiosk visitor's guest pass (feature "kiosk_pass"). Reply: kiosk_status.
     KioskVisitorHello kiosk_visitor_hello = 154;
+    // The driver blob (docs/design/sensor-core.md §8.3). Reply: driver_state.
+    DriverBlob driver_blob = 160;
   }
 }
 

@@ -793,6 +793,7 @@ impl Player {
             | CMsg::SubmitDriver(_)
             | CMsg::RemoveDriver(_)
             | CMsg::GetDriverState(_)
+            | CMsg::DriverBlob(_)
             | CMsg::SetSensorMount(_)
             | CMsg::SetCaptureProfile(_)
             | CMsg::GetCaptureProfile(_) => {

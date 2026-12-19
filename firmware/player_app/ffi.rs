@@ -2168,6 +2168,7 @@ pub unsafe extern "C" fn lm_player_handle(
         Some(ARM_SUBMIT_DRIVER) => return driver_ffi::handle_submit_driver(frame, out, out_cap),
         Some(ARM_REMOVE_DRIVER) => return driver_ffi::handle_remove_driver(out, out_cap),
         Some(ARM_GET_DRIVER_STATE) => return driver_ffi::handle_get_driver_state(out, out_cap),
+        Some(ARM_DRIVER_BLOB) => return driver_ffi::handle_driver_blob(frame, out, out_cap),
         // IMU extrinsic + the capture profile (sensor-core.md §7).
         Some(ARM_SET_SENSOR_MOUNT) => return sensor_ffi::handle_set_sensor_mount(frame, out, out_cap),
         Some(ARM_SET_CAPTURE_PROFILE) => return sensor_ffi::handle_set_capture_profile(frame, out, out_cap),
@@ -3707,6 +3708,7 @@ const ARM_SCAN_I2C: u32 = 50;
 const ARM_SUBMIT_DRIVER: u32 = 51;
 const ARM_REMOVE_DRIVER: u32 = 52;
 const ARM_GET_DRIVER_STATE: u32 = 53;
+const ARM_DRIVER_BLOB: u32 = 160;
 const ARM_SET_SENSOR_MOUNT: u32 = 54;
 const ARM_SET_CAPTURE_PROFILE: u32 = 55;
 const ARM_GET_CAPTURE_PROFILE: u32 = 56;
@@ -3735,6 +3737,8 @@ macro_rules! features {
         "fps",
         "sensors",
         "drivers",
+        // driver_blob + the uart_* / blob_* driver intrinsics (docs/design/sensor-core.md §8.3).
+        "driver_blob",
         "imu_extrinsic",
         "capture_profile",
         "ota",
@@ -3863,6 +3867,7 @@ pub const FEATURES: &[&str] = &[
     "fps",
     "sensors",
     "drivers",
+    "driver_blob",
     "imu_extrinsic",
     "capture_profile",
     "ota",

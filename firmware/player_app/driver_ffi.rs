@@ -21,8 +21,9 @@ use ledmapper_osc as osc;
 
 use super::{client_arm, fx_error, pb, sensor_ffi, uniform_pool, write_arm, CArm};
 
-/// Largest driver `.fxb` (MPU-6050 driver: ~400 B).
-pub const DRV_MAX_BYTES: usize = 1024;
+/// Largest driver `.fxb` (MPU-6050 driver: ~400 B; the UPDI flasher: ~2.5 KB). Heap
+/// only while a driver is loaded, like the rest of the slot.
+pub const DRV_MAX_BYTES: usize = 4096;
 /// Exports a driver may publish.
 pub const DRV_MAX_EXPORTS: usize = 8;
 /// Opcode budget per poll (a driver is a few dozen bus ops + arithmetic).
@@ -48,14 +49,73 @@ pub struct LmDrvHost {
     /// with another duty (LED outputs, the I2C bus, USB, flash).
     pub gpio_read: Option<unsafe extern "C" fn(pin: u8) -> i32>,
     pub gpio_mode: Option<unsafe extern "C" fn(pin: u8, mode: u8) -> bool>,
+    /// The driver UART (uart_* intrinsics, UART_DEV's registers): `uart_write(reg,
+    /// val)` -> the register write's result (1 = done; for reg 1, the echo matched);
+    /// `uart_read(reg)` -> a byte / count, or -1 (timeout, closed). None: no UART.
+    pub uart_write: Option<unsafe extern "C" fn(reg: u8, val: u8) -> bool>,
+    pub uart_read: Option<unsafe extern "C" fn(reg: u8) -> i32>,
+    /// `i2c_present(addr)`: true when a device ACKs the 7-bit address (an address-only
+    /// probe on the sensor bus). None: always 0.
+    pub probe: Option<unsafe extern "C" fn(addr: u8) -> bool>,
 }
 
-static mut HOST: LmDrvHost =
-    LmDrvHost { alloc: None, free: None, bus_ensure: None, scan: None, cycles: None, gpio_read: None, gpio_mode: None };
+static mut HOST: LmDrvHost = LmDrvHost {
+    alloc: None,
+    free: None,
+    bus_ensure: None,
+    scan: None,
+    cycles: None,
+    gpio_read: None,
+    gpio_mode: None,
+    uart_write: None,
+    uart_read: None,
+    probe: None,
+};
 
 /// The pseudo I2C address the compiler aims the GPIO intrinsics at
 /// (fx_compiler GPIO_DEV): no 7-bit address reaches it.
 pub const GPIO_DEV: u8 = 0x80;
+/// The pseudo address of the driver UART (fx_compiler UART_DEV).
+pub const UART_DEV: u8 = 0x81;
+/// The pseudo address of the driver blob (fx_compiler BLOB_DEV).
+pub const BLOB_DEV: u8 = 0x82;
+/// The pseudo address of `i2c_present(addr)` (fx_compiler PRESENT_DEV).
+pub const PRESENT_DEV: u8 = 0x83;
+
+/// Largest driver blob (a 16 KB tinyAVR image; blob_seek addresses 256 x 64 B).
+pub const BLOB_MAX: usize = 16 * 1024;
+/// Largest DriverBlob chunk.
+pub const BLOB_CHUNK_MAX: usize = 4096;
+
+/// The driver blob: heap from the host, independent of the driver slot (it is
+/// uploaded before or after the driver that reads it).
+struct Blob {
+    ptr: *mut u8,
+    total: usize,
+    received: usize,
+    cursor: usize,
+}
+
+static mut BLOB: Blob = Blob { ptr: core::ptr::null_mut(), total: 0, received: 0, cursor: 0 };
+
+unsafe fn blob_free() {
+    let b = &mut *addr_of_mut!(BLOB);
+    if !b.ptr.is_null() {
+        if let Some(f) = (*addr_of!(HOST)).free {
+            f(b.ptr as *mut c_void);
+        }
+    }
+    *b = Blob { ptr: core::ptr::null_mut(), total: 0, received: 0, cursor: 0 };
+}
+
+/// The uploaded part of the blob (what blob_* reads see).
+unsafe fn blob_bytes() -> &'static [u8] {
+    let b = &*addr_of!(BLOB);
+    if b.ptr.is_null() {
+        return &[];
+    }
+    core::slice::from_raw_parts(b.ptr, b.received)
+}
 
 #[derive(Clone, Copy)]
 struct ExportRef {
@@ -117,6 +177,27 @@ struct DrvBus {
 impl ledmapper_fx_vm::I2cBus for DrvBus {
     fn write(&mut self, addr: u8, bytes: &[u8]) -> bool {
         self.ops += 1;
+        // The pseudo devices: a refusal or timeout is the driver's answer (0 / -1),
+        // never a bus error, like GPIO_DEV.
+        if addr == UART_DEV {
+            return match unsafe { (*addr_of!(HOST)).uart_write } {
+                Some(f) if bytes.len() == 2 => unsafe { f(bytes[0], bytes[1]) },
+                _ => false,
+            };
+        }
+        if addr == BLOB_DEV {
+            // blob_seek(page): reg 1, val = 64-byte page.
+            if bytes.len() != 2 || bytes[0] != 1 {
+                return false;
+            }
+            let b = unsafe { &mut *addr_of_mut!(BLOB) };
+            let at = bytes[1] as usize * 64;
+            if at > b.received {
+                return false;
+            }
+            b.cursor = at;
+            return true;
+        }
         if addr == GPIO_DEV {
             // gpio_mode(pin, mode): [reg = pin, val = mode]. A refusal is the
             // driver's answer (0), never a bus error.
@@ -131,6 +212,38 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
     }
     fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
         self.ops += 1;
+        if addr == UART_DEV {
+            let v = match unsafe { (*addr_of!(HOST)).uart_read } {
+                Some(f) => unsafe { f(reg) },
+                None => -1,
+            };
+            return put_be(v, out);
+        }
+        if addr == PRESENT_DEV {
+            // i2c_present(addr): an address probe; absent is an answer (0), not a bus error.
+            let host = unsafe { &*addr_of!(HOST) };
+            let up = match (host.bus_ensure, host.probe) {
+                (Some(ensure), Some(probe)) if reg < 0x80 => unsafe { ensure() && probe(reg) },
+                _ => false,
+            };
+            return put_be(up as i32, out);
+        }
+        if addr == BLOB_DEV {
+            let b = unsafe { &mut *addr_of_mut!(BLOB) };
+            let v = match reg {
+                0 => b.total as i32,
+                1 => match unsafe { blob_bytes() }.get(b.cursor) {
+                    Some(&x) => {
+                        b.cursor += 1;
+                        x as i32
+                    }
+                    None => -1,
+                },
+                2 => b.cursor as i32,
+                _ => -1,
+            };
+            return put_be(v, out);
+        }
         if addr == GPIO_DEV {
             // gpio_read(pin): one byte, 0 / 1; unavailable -> the VM's -1.
             let v = match unsafe { (*addr_of!(HOST)).gpio_read } {
@@ -150,6 +263,19 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
         self.errors += !ok as u32;
         ok
     }
+}
+
+/// A pseudo device's value as the VM reads it: big-endian into `out` (1 or 2
+/// bytes); a negative value is a failed read (the VM's -1).
+fn put_be(v: i32, out: &mut [u8]) -> bool {
+    if v < 0 || out.is_empty() {
+        return false;
+    }
+    let n = out.len();
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = (v >> (8 * (n - 1 - i))) as u8;
+    }
+    true
 }
 
 unsafe fn free_driver() {
@@ -248,7 +374,7 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) {
 /// Load a driver (replacing any running one). Returns an error reply or None.
 unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), pb::ServerMessage> {
     if fxb.len() > DRV_MAX_BYTES {
-        return Err(fx_error("driver_too_large", "driver fxb exceeds the 1 KiB driver buffer"));
+        return Err(fx_error("driver_too_large", "driver fxb exceeds the 4 KiB driver buffer"));
     }
     let prog = Program::parse(fxb).map_err(|_| fx_error("bad_fxb", "driver fxb failed to parse"))?;
     if prog.flags & FLAG_DRIVER == 0 {
@@ -354,6 +480,48 @@ pub(crate) unsafe fn handle_submit_driver(frame: &[u8], out: *mut u8, out_cap: u
     handle_get_driver_state(out, out_cap)
 }
 
+/// Load one chunk of the driver blob (DriverBlob): stop-and-wait, in order.
+unsafe fn blob_chunk(offset: usize, data: &[u8], total: usize) -> Result<(), pb::ServerMessage> {
+    let host = &*addr_of!(HOST);
+    let Some(alloc) = host.alloc else {
+        return Err(fx_error("unsupported", "this firmware has no driver host"));
+    };
+    if data.len() > BLOB_CHUNK_MAX {
+        return Err(fx_error("blob_too_large", "a driver_blob chunk is at most 4096 bytes"));
+    }
+    if offset == 0 {
+        blob_free();
+        if total == 0 {
+            return Ok(());
+        }
+        if total > BLOB_MAX {
+            return Err(fx_error("blob_too_large", "the driver blob is at most 16384 bytes"));
+        }
+        let p = alloc(total) as *mut u8;
+        if p.is_null() {
+            return Err(fx_error("no_memory", "not enough heap for the driver blob"));
+        }
+        *addr_of_mut!(BLOB) = Blob { ptr: p, total, received: 0, cursor: 0 };
+    }
+    let b = &mut *addr_of_mut!(BLOB);
+    if b.ptr.is_null() || offset != b.received || b.received + data.len() > b.total {
+        return Err(fx_error("blob_offset", "driver_blob chunks must arrive in order from offset 0 and fit `total`"));
+    }
+    core::ptr::copy_nonoverlapping(data.as_ptr(), b.ptr.add(offset), data.len());
+    b.received += data.len();
+    Ok(())
+}
+
+pub(crate) unsafe fn handle_driver_blob(frame: &[u8], out: *mut u8, out_cap: usize) -> i32 {
+    let Some(CArm::DriverBlob(m)) = client_arm(frame) else {
+        return super::encode_reply(&fx_error("blob_offset", "driver_blob is malformed"), out, out_cap);
+    };
+    if let Err(e) = blob_chunk(m.offset() as usize, m.data(), m.total() as usize) {
+        return super::encode_reply(&e, out, out_cap);
+    }
+    handle_get_driver_state(out, out_cap)
+}
+
 pub(crate) unsafe fn handle_remove_driver(out: *mut u8, out_cap: usize) -> i32 {
     free_driver();
     handle_get_driver_state(out, out_cap)
@@ -361,6 +529,11 @@ pub(crate) unsafe fn handle_remove_driver(out: *mut u8, out_cap: usize) -> i32 {
 
 pub(crate) unsafe fn handle_get_driver_state(out: *mut u8, out_cap: usize) -> i32 {
     write_arm(out, out_cap, ARM_DRIVER_STATE, |w| {
+        let blob = &*addr_of!(BLOB);
+        if blob.total > 0 {
+            w.uint(14, blob.total as u64);
+            w.uint(15, blob.received as u64);
+        }
         if DRV.is_null() {
             return;
         }
