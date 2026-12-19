@@ -554,49 +554,34 @@ archive_override(
 bazel_dep(name = "firmware", version = "0.0.0", repo_name = "embedded")
 archive_override(
     module_name = "firmware",
-    # embedded master @0ea4759 = fughilli/embedded#9: master @569102d (mbedtls 3.6.5 + IDF v5.5.4 from source, dynamic record buffer,
-    # //libs/tls:selfsigned) plus what Splanc used to carry as patches/embedded-*:
-    # ledmapper_gen_key (FUG-90), the esp32c6+c3-only libs FOD, the 6 KB TLS
-    # record buffer, private mbedtls SDK headers, the esp32c3 build target and
-    # its software-ECC mbedtls, the overridable esp32c6 sections.ld, esptool 5.6,
-    # and the esp32p4 build target.
-    integrity = "sha256-ftz0jHpIH1W4ZZk85F6RFHreLxvbCILcegvYWkaMDq0=",
-    patch_strip = 1,
-    patches = [
-        # mbedtls-propagate-config (#468): mbedtls_src's MBEDTLS_CONFIG_FILE becomes a
-        # propagated define and :sdk_hdrs drops the prebuilt SDK's mbedtls include dirs,
-        # so every TU that includes <mbedtls/*.h> compiles against the headers AND config
-        # of the mbedtls the image links (the netstack transport saw a 344 B
-        # mbedtls_ssl_context vs the library's 552 B). Upstream it to embedded next.
-        "//patches:embedded-mbedtls-propagate-config.patch",
-        # firmware-os: the cc toolchain adds no -O in any compilation mode, so the
-        # from-source mbedtls and Arduino core (esp32c6 + esp32c3) compiled -O0. Build
-        # them -Os, as IDF (CONFIG_COMPILER_OPTIMIZATION_SIZE) and Arduino's platform.txt
-        # do: ~240 KB less flash in the C6 player. Splanc's own C/C++ is unchanged.
-        "//patches:embedded-firmware-os.patch",
-        # toolchain-os: the same for everything else the esp32c6/esp32c3 cc toolchain
-        # compiles (Splanc's own main.cpp, netstack_transport, ws2812_parlio, ...,
-        # the loader): -Os in the toolchain's compile flags. -O0 also kept vendor
-        # lwip/esp_netif code alive through dead branches; ~180 KB less flash.
-        "//patches:embedded-toolchain-os.patch",
-        # p4-os: the esp32p4 toolchain and its Arduino core missed both -Os patches
-        # above, so all of the P4 player's C/C++ (render loop, cc_apply, the PARLIO
-        # WS2812 encode, the link, the Arduino core) compiled -O0. On the P4: cc_apply
-        # 109 -> 29 and the wire encode 252 -> 62 cycles per LED, identical wire bytes.
-        "//patches:embedded-p4-os.patch",
-        # mbedtls-dynamic-idle-alert: the dynamic-buffer port's idle TX buffer (37 B)
-        # is too small for the alerts mbedtls sends from paths its --wrap shims never
-        # see (BAD_RECORD_MAC inside mbedtls_ssl_read: an intra-object call). The
-        # encrypted alert overran it by 2 B -> CORRUPT HEAP at the next close_notify.
-        # Sizes the idle buffer for one protected alert record. Upstream to embedded next.
-        "//patches:embedded-mbedtls-dynamic-idle-alert.patch",
-        # esptool-flash-baud: an optional `baud` attr on esptool_flash, passed before the
-        # caller's args. The P4 flash targets set it (//firmware/p4:flash_baud.bzl):
-        # esptool's default 115200 made a P4 player flash take ~3 minutes. Upstream next.
-        "//patches:embedded-esptool-flash-baud.patch",
-    ],
-    strip_prefix = "embedded-0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d",
-    urls = ["https://github.com/fughilli/embedded/archive/0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d.tar.gz"],
+    # embedded master @ef9ba30 (no local patches). On top of #9 (@0ea4759: mbedtls 3.6.5 +
+    # IDF v5.5.4 from source, dynamic record buffer, //libs/tls:selfsigned, ledmapper_gen_key
+    # (FUG-90), the esp32c6+c3-only libs FOD, the 6 KB TLS record buffer, private mbedtls SDK
+    # headers, the esp32c3 target + software-ECC mbedtls, the overridable esp32c6
+    # sections.ld, esptool 5.6, the esp32p4 target) it carries everything Splanc used to
+    # patch in as patches/embedded-*:
+    #   #12  also folds in mbedtls-propagate-config (#468): MBEDTLS_CONFIG_FILE is a
+    #        propagated define and :sdk_hdrs drops the prebuilt SDK's mbedtls include
+    #        dirs, so every <mbedtls/*.h> consumer sees the linked library's layouts.
+    #   #13  the from-source mbedtls + Arduino core (c6 + c3) build -Os, not -O0 (#569).
+    #   #14  the esp32c6/esp32c3 cc toolchains compile -Os (#618).
+    #   #15  the dynamic-buffer idle TX buffer fits one protected alert (CORRUPT HEAP on
+    #        TLS close after BAD_RECORD_MAC, #802).
+    #   #16  the ATtiny1616 (tinyAVR 1-series) board: platform, a cc_toolchain on a Nix
+    #        avr-gcc whose wrapper finds avr-libc's multilib dir, firmware_binary board
+    #        "attiny1616" -> the raw .bin a UPDI programmer writes. Builds the splanc.touch
+    #        module's firmware and bootloader (//peripherals/splanc.touch).
+    #   #17  an optional `baud` attr on esptool_flash, passed before the caller's args. The
+    #        P4 flash targets set it (//firmware/p4:flash_baud.bzl): esptool's default
+    #        115200 made a P4 player flash take ~3 minutes.
+    #   #18  the esp32p4 cc toolchain and its Arduino core compile -Os (#13/#14 covered
+    #        only esp32c6/c3), so the P4 player's C/C++ no longer builds -O0. On the P4:
+    #        cc_apply 109 -> 29 and the wire encode 252 -> 62 cycles per LED (#923).
+    # Also on master, not used by Splanc: #10 (picotool_flash args), #11 (Cortex-M23), and
+    # #12's opt-in esp32p4 sdkconfig-override / esp_psram-from-source flags (default off).
+    integrity = "sha256-LdpVFm/wv/eNeboy5VklgWJWRkHLfMUjTq0vyxWPnf0=",
+    strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
+    urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],
 )
 
 # ---------------------------------------------------------------------------

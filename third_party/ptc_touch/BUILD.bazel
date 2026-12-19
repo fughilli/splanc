@@ -1,0 +1,29 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+# ptc_touch: an open driver for the tinyAVR 1-series Peripheral Touch Controller (PTC),
+# vendored from https://github.com/MX682X/ptc_touch (see README.md). LGPL-2.1.
+package(default_visibility = ["//visibility:public"])
+
+licenses(["restricted"])  # LGPL-2.1
+
+exports_files(["LICENSE"])
+
+# tinyAVR only: built for an AVR board platform (@embedded//platforms:attiny1616).
+cc_library(
+    name = "ptc_touch",
+    srcs = ["ptc_touch.c"],
+    hdrs = [
+        "ptc_touch.h",
+        "ptc_touch_io.h",
+        "ptc_touch_types.h",
+    ],
+    copts = [
+        "-Os",
+        "-std=gnu11",
+        # Upstream code: its warnings are not ours to fix.
+        "-w",
+    ],
+    includes = ["."],
+    tags = ["manual"],
+    target_compatible_with = ["@embedded//platforms:attiny1616_board"],
+)
