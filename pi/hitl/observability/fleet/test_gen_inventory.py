@@ -121,6 +121,11 @@ class TestInventory(unittest.TestCase):
             ("mac-mini", "c6-d", "ios-phone-2, c6-d"),
             ("mac-mini", "c6-e", "c6-e"),
             ("hitl-rig-mac-2", "c6-red", "ios-16e, c6-red"),
+            (
+                "hitl-rig-mac-2",
+                "coil",
+                "ios-16e+coil, ios-15+coil, android-qr+coil, android-2m+coil, coil",
+            ),
         ):
             row = self._find(host, dut)
             self.assertIsNotNone(row, (host, dut))
