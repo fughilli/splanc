@@ -885,7 +885,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     const w = client.welcome;
     if (w && ((w.features ?? []).includes("ota") || inLoader(w))) {
       settings.append(SheetRow({
-        label: "Update firmware",
+        label: "Firmware",
         icon: "chip",
         onClick: () => {
           sheet.close();

@@ -1,17 +1,11 @@
 /**
- * Live 64×64 canvas driver for an effect preview (FUG-80). This is the RELIABLE
- * fallback for the effect tiles: it runs the exact firmware VM and paints each
- * frame straight to a <canvas> with putImageData — no WebCodecs, no muxing, no
- * cached asset — so a tile always shows its animation even where the offline
- * webm encode is unavailable or fails. Reuses the same grid/tree frame producer
- * as the webm path (previewVideo.ts), so what you see matches the encoded clip.
- *
- * Only VISIBLE tiles animate: the caller drives play()/pause() from an
- * IntersectionObserver, and dispose() frees the VM.
+ * Browser VM preview with still and animated playback. The default canvas
+ * draws the same grid or tree used by WebM previews. Callers can also supply
+ * a fixture renderer and control playback with play(), pause(), and dispose().
  */
 
-import { compileScript, FxPreview } from "./preview";
-import { makeFrameProducer } from "./previewVideo";
+import type { FxPreview } from "./preview";
+import { prepareEffectFrames } from "./previewVideo";
 import { PREVIEW_SIZE, PREVIEW_FPS } from "./previewGrid";
 
 /** Cap live redraws (multiple tiles animate at once; the VM tick is the cost). */
@@ -24,11 +18,10 @@ export class LiveEffectPreview {
   private frame = 0;
   private lastDrawMs = 0;
 
-  private constructor(
+  constructor(
     private readonly preview: FxPreview,
-    private readonly image: ImageData,
-    private readonly ctx: CanvasRenderingContext2D,
-    private readonly produce: (i: number) => Uint8Array,
+    private readonly draw: (frame: number, steps: number) => void,
+    private readonly drawFps = DRAW_FPS,
   ) {}
 
   /**
@@ -36,16 +29,26 @@ export class LiveEffectPreview {
    * Returns null when the source doesn't compile or 2D canvas is unavailable.
    */
   static async create(canvas: HTMLCanvasElement, source: string): Promise<LiveEffectPreview | null> {
-    const compiled = await compileScript(source);
-    if (!compiled.ok) return null;
     const ctx = canvas.getContext("2d");
     if (!ctx) return null;
-
-    const preview = await FxPreview.create(compiled.bytecode);
-    for (const u of compiled.uniforms) preview.setUniform(u.slot, u.default);
-    const producer = makeFrameProducer(preview, source);
+    const producer = await prepareEffectFrames(source);
+    if (!producer) return null;
     const image = ctx.createImageData(PREVIEW_SIZE, PREVIEW_SIZE);
-    return new LiveEffectPreview(preview, image, ctx, producer.frame);
+    return new LiveEffectPreview(producer.preview, (frame, steps) => {
+      for (let i = 0; i < steps - 1; i++) producer.frame(frame + i, false);
+      const rgba = producer.frame(frame + steps - 1);
+      image.data.set(rgba);
+      ctx.putImageData(image, 0, 0);
+    });
+  }
+
+  setUniform(slot: number, value: number[]): void {
+    this.preview.setUniform(slot, value);
+  }
+
+  /** Let effects with state settle briefly before showing a still thumbnail. */
+  drawStill(frames = 12): void {
+    this.step(frames);
   }
 
   /**
@@ -62,7 +65,7 @@ export class LiveEffectPreview {
       if (this.lastDrawMs === 0) {
         this.lastDrawMs = now;
         this.step(1);
-      } else if (now - this.lastDrawMs >= 1000 / DRAW_FPS) {
+      } else if (now - this.lastDrawMs >= 1000 / this.drawFps) {
         // Advance the VM by however many 60 fps steps really elapsed (capped so a
         // background stall doesn't cause a huge catch-up burst), draw the last.
         const steps = Math.min(4, Math.max(1, Math.round(((now - this.lastDrawMs) / 1000) * PREVIEW_FPS)));
@@ -76,12 +79,8 @@ export class LiveEffectPreview {
 
   /** Tick the VM `n` frames and paint the last. */
   private step(n: number): void {
-    let rgba: Uint8Array | null = null;
-    for (let k = 0; k < n; k++) rgba = this.produce(this.frame++);
-    if (rgba) {
-      this.image.data.set(rgba);
-      this.ctx.putImageData(this.image, 0, 0);
-    }
+    this.draw(this.frame, n);
+    this.frame += n;
   }
 
   /** Stop animating but keep the VM (so play() resumes where it left off). */
