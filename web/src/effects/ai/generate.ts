@@ -652,6 +652,9 @@ export async function runChatTurn(
   let system = turnOpts.compactSystem ? CHAT_SYSTEM_COMPACT : baseChatSystem(provider.id);
   if (deviceCosts) system += `\n\n${deviceCosts}`;
   if (systemExtra) system += `\n\n${systemExtra}`;
+  // The target fixture (web/src/geom/fixtureSummary.ts): the same facts the MCP's
+  // splanc://fixture/summary gives a bring-your-own agent, then its LED groups.
+  if (turnOpts.fixture?.context) system += `\n\n${turnOpts.fixture.context}`;
   const groupsBlock = fixtureGroupsBlock(turnOpts.fixture?.groups);
   if (groupsBlock) system += `\n\n${groupsBlock}`;
   // The on-fixture tool's guidance rides only with the tool (and never on the
@@ -898,5 +901,10 @@ export interface ChatTurnOptions {
   summaryDescription?: string;
   /** The editor's target fixture: its LED groups become a FIXTURE GROUPS block in the
    * system prompt (docs/design/led-groups.md §6; geom/groupTree.ts groupTreeLines). */
-  fixture?: { groups?: GroupTreeLine[] };
+  fixture?: {
+    groups?: GroupTreeLine[];
+    /** The FIXTURE block (geom/fixtureSummary.ts fixtureContextBlock): LED count,
+     * units, size, LED distances from the centroid, and which map it is. */
+    context?: string;
+  };
 }

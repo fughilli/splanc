@@ -12,7 +12,12 @@
 
 #include "frontend_link.h"
 #include "link_sim.h"
+#include "firmware/player_app/p4_health.h"
 #include "rr_case.h"
+
+// link_transport.cpp's OTA health view (ota_p4.cpp's input) and its image check.
+p4h::LinkView link_c6_view();
+bool link_c6_current();
 
 namespace {
 
@@ -57,6 +62,10 @@ RR_CASE(boots) {
   RR_CHECK(linksim::boot());
   linksim::run_ms(1000);
   RR_CHECK(frontend_p4_up());
+  // The C6 runs the front end this P4 carries: healthy, current.
+  const p4h::LinkView v = link_c6_view();
+  RR_CHECK(v.up && v.heard && v.compatible && v.current);
+  RR_CHECK(linksim::p4_stats().find("c6=current") != std::string::npos);
 }
 
 RR_CASE(small_message_round_trip) {
@@ -167,6 +176,29 @@ RR_CASE(osc_and_stalls_soak) {
   for (size_t i = 0; i < sent.size(); i++) RR_CHECK(linksim::delivered()[i].bytes == sent[i]);
   RR_CHECK(outcomes[0] > 0 && outcomes[3] > 0);  // the soak did reach the refusal path
   RR_CHECK(linksim::p4_stats().find("torn=0") != std::string::npos);
+}
+
+// firmware-v1.19.0's field rollback: the C6 stays on another front end (the reflash fails).
+// The link still comes up to it (the 5 s retry), it speaks the link protocol, so a fresh
+// P4 image counts it as healthy and reports the C6 as stale, instead of rolling back.
+// Last: it leaves the C6 on the other image.
+RR_CASE(zz_stale_front_end_still_carries_the_link) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::boot();  // the P4's boot handshake gives up on the mismatch and tries the reflash
+  linksim::run_ms(20000);  // the 5 s retry takes the front end it finds
+  RR_CHECK(frontend_p4_up());
+  const p4h::LinkView v = link_c6_view();
+  RR_CHECK(v.up);
+  RR_CHECK(v.heard);
+  RR_CHECK(v.compatible);
+  RR_CHECK(!v.current);
+  RR_CHECK(!link_c6_current());
+  const p4h::Inputs in = p4h::inputs(true, v);
+  RR_CHECK(in.tls_ready && in.leased);
+  RR_CHECK(linksim::p4_stats().find("c6=stale") != std::string::npos);
+  // Messages still cross.
+  const Bytes m = message(300, 9);
+  RR_CHECK(forward(1, m, 2000) > 0);
 }
 
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "link_sim"); }

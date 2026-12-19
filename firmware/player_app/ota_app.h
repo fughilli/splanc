@@ -24,6 +24,11 @@ bool ota_app_pending();
 // (>0); 0 = not an OTA arm (dispatch it normally); <0 = malformed.
 int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap);
 
+// A front end's get_ota_status reply while its P4 doesn't answer (relay_main.cpp): idle,
+// error "player_unavailable", no last_result, app version or slot. A client polling for
+// the P4's update verdict keeps waiting on it (web/src/net/otaUpdate.ts fromInAppUpdater).
+int ota_app_stand_in_status(uint8_t *out, size_t cap);
+
 // Fault-injection builds for the HITL OTA gate (LM_OTA_FAULT, main.cpp): 1 = crash at
 // boot, 2 = never become healthy (no render task). 0 in every shipped image.
 #ifndef LM_OTA_FAULT

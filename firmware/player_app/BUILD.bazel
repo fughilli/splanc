@@ -933,7 +933,10 @@ cc_library(
 cc_library(
     name = "link_sim_p4",
     testonly = True,
-    srcs = ["link_transport.cpp"],
+    srcs = [
+        "link_transport.cpp",
+        "p4_health.h",
+    ],
     hdrs = ["netstack_transport.h"],
     deps = [
         ":link_sim_fake_idf",
@@ -943,12 +946,23 @@ cc_library(
     ],
 )
 
+# The P4's OTA health inputs and rollback codes (p4_health.h, ota_p4.cpp's pure half).
+cc_test(
+    name = "p4_health_test",
+    srcs = [
+        "p4_health.h",
+        "p4_health_test.cc",
+    ],
+    deps = ["@rules_requirements//cc:case"],
+)
+
 cc_test(
     name = "link_sim_test",
     srcs = [
         "link_sim/link_sim.h",
         "link_sim/link_sim_test.cc",
         "link_sim/sim.cc",
+        "p4_health.h",
     ],
     includes = ["link_sim"],
     deps = [
@@ -1674,15 +1688,14 @@ cc_library(
         ["LM_MESH_DEVKEY=1"],
         "//firmware/netstack:wifi_sta_ffi",
     ),
-    # The P4's C6 front end, which has the RAM (docs/design/p4-c6-split.md §4.3.1): two
-    # concurrent wss sessions (the two-slot netstack FFI; the players keep one) and the
-    # bigger TCP windows (12 KB / 4 KB) and WS buffer bulk transfers (OTA) need.
+    # The P4's C6 front end (docs/design/p4-c6-split.md §4.3.1): two concurrent wss
+    # sessions (the two-slot netstack FFI; the players keep one). Not the big TCP windows
+    # (LM_NS_BIG_WINDOWS, :netstack_big_windows): with the mesh on, they left the front end
+    # 46 KB free and a 22 KB largest block (1.18: 85 KB / 63 KB), and P4 updates to 1.19.0
+    # rolled back in the field. The players' 4 KB / 2 KB windows, as in 1.18.
     (
         "_frontend",
-        [
-            "LM_WSS_SESSIONS=2",
-            "LM_NS_BIG_WINDOWS=1",
-        ],
+        ["LM_WSS_SESSIONS=2"],
         "//firmware/netstack:wifi_sta_ffi_frontend",
     ),
 ]]
@@ -1968,6 +1981,7 @@ cc_binary(
         "netstack_transport.h",
         "ota_app.h",
         "ota_p4.cpp",
+        "p4_health.h",
         "player_ffi.h",
         "player_module.h",
         "sensor_bus.cpp",
