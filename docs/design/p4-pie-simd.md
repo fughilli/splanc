@@ -171,11 +171,48 @@ The PPA was measured on LED-sized buffers (1024 LEDs = 32×32 RGB888):
 | scale 64×64→32×32 | 46k cycles | n/a | n/a |
 | scale 640×480→64×48 | 1.98M cycles | n/a | n/a |
 
-The PPA blend is 7× cheaper than the CPU crossfade, but its rounding differs from
-`blend_rgb8`'s float formula, so the P4 would no longer match the host preview and the
-C6. The crossfade stays on the CPU. A PPA fill loses to a CPU loop at LED sizes. PPA
-scaling is useful for video/texture downscaling (a 640×480 frame to an LED texture in
-~5 ms), which is a texture-ingest job, not an effect-engine one.
+The PPA blend is 7× cheaper than the CPU crossfade, but it is not bit-exact with
+`blend_rgb8`, and no PPA setting makes it so.
+
+**Why it is off.** `blend_rgb8` computes `a + (b - a) * t` in f32 and rounds, so its
+result is always the nearest integer to the exact blend. The PPA does not: the
+`ppa_probe` and `ppa_probe2` blocks in `fx_perf_bench/simd_main.cpp` (built with
+`--copt=-DFXSB_PPA_PROBE`) swept every
+(fg, bg) byte pair and found:
+
+- **There is no rounding control.** The blender has no rounding, dither or precision
+  registers, and the driver exposes none.
+- **The alpha mode doesn't matter.** A fixed fg alpha, per-pixel ARGB8888 alpha, the
+  SCALE mode and a fixed bg alpha all give the same output at the same effective
+  alpha. SCALE's effective alpha is `(255 * val) >> 8`, so 255 vs 256 alpha scaling
+  isn't the cause.
+- **It isn't dither or position.** Uniform blocks give one value everywhere.
+- **It is not floor, round or ceil of the exact value.** For example, fg 100 over
+  bg 0 at alpha 128 gives 50 (exact 50.2), and fg 3 gives 2 (exact 1.5).
+  - fg 7 over bg 9 at alpha 77 gives 9 (exact 8.4).
+  - fg 200 over bg 50 at alpha 100 gives 109 (exact 108.8).
+- **It looks like a reduced-precision colour path.** When the three channels differ,
+  outputs move in steps of 2 at alpha 128 and are non-monotone in fg. That suggests
+  a ~7-bit fixed-point intermediate, possibly with cross-channel effects.
+
+Against our blend, about half the channels are off by 1 at mid alphas, and some are
+off by 2 at high alphas (200 to 253). Alpha 0 and 255 are exact.
+
+**Experimental option.** `SetCrossfade.ppa_blend` (agent: `crossfade_to`
+`ppa_blend: true`) is off by default and is ignored by non-P4 firmware. With it on, a
+P4 running a linear-RGB fade between two rendering decks does the following:
+
+1. Shades each deck into its own frame buffer (`lm_fx_shade_batch_decks`).
+2. Blends the whole frame in one PPA transaction (`p4_ppa_xfade_*` in `main.cpp`).
+3. Gives LEDs that only one deck produced that deck's colour, as the CPU path does.
+
+If the PPA client or buffers can't be set up, the frame uses the CPU blend. The cost
+is that mid-fade colours differ by up to 2/255 from the preview and from other lamps.
+That is invisible on its own, but the lamps are no longer bit-exact.
+
+A PPA fill loses to a CPU loop at LED sizes. PPA scaling is useful for video/texture
+downscaling (a 640×480 frame to an LED texture in ~5 ms), which is a texture-ingest
+job, not an effect-engine one.
 
 ## 6. What's next
 

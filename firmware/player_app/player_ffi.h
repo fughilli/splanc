@@ -482,6 +482,14 @@ bool lm_fx_shade(uint32_t idx, float x, float y, float z, uint8_t rgb[3]);
 uint32_t lm_fx_shade_batch(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
 // Lane executor switch: on = 1/0, < 0 report only; status line to out.
 size_t lm_fx_lanes(int32_t on, char *out, size_t cap);
+// EXPERIMENTAL PPA crossfade (SetCrossfade.ppa_blend; NOT bit-exact): this frame's
+// foreground (deck B) alpha 0..255, or -1 when the frame isn't a PPA crossfade.
+int32_t lm_fx_xfade_ppa_alpha(void);
+// Shade a batch on deck A into rgb_a and deck B into rgb_b, unblended. Returns bit j
+// = deck A produced LED j, bit 16 + j = deck B did.
+uint32_t lm_fx_shade_batch_decks(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb_a, uint8_t *rgb_b);
+// The CPU crossfade of one LED (the PPA path's fallback).
+void lm_fx_xfade_cpu(const uint8_t *a, const uint8_t *b, uint8_t *out);
 #endif
 // Copy deck A's uniform manifest into out (cap bytes). Returns the
 // length written, -1 when no effect is loaded, -2 when it doesn't fit cap.
