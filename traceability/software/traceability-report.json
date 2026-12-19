@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4613,
+    "test_cases": 4615,
     "gaps": 41
   },
   "levels": [
@@ -6538,6 +6538,18 @@
         },
         {
           "name": "pi.hitl.tests.test_reservation_queue_priority::test_legacy_daemon_keeps_the_fixed_timeout",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_reservation_queue_priority::test_legacy_daemon_still_bounded_by_the_safety_cap",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_reservation_queue_priority::test_legacy_daemon_waits_past_2400s_while_its_position_drops",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
