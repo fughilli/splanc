@@ -32,7 +32,7 @@ alignas(16) uint8_t g_slot_mem[kSlots][kSlotSize];
 bool g_slot_used[kSlots];
 alignas(16) uint8_t g_small_mem[kSmallSize];
 multi_heap_handle_t g_small = nullptr;
-TlsRegionStats g_stats = {kSmallSize, 0, kSlotSize, kSlots, 0, 0, 0, 0};
+TlsRegionStats g_stats = {kSmallSize, 0, kSlotSize, kSlots, 0, 0, 0, 0, 0};
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 
 bool in(const void *p, const void *base, size_t len) {
@@ -55,6 +55,7 @@ void *tls_calloc(size_t n, size_t size) {
       }
       used += g_slot_used[i];
     }
+    g_stats.slots_used = (uint8_t)used;
     if (used > g_stats.slots_peak) g_stats.slots_peak = (uint8_t)used;
     portEXIT_CRITICAL(&g_mux);
   } else if (bytes < kSlotMin && g_small != nullptr) {
@@ -80,6 +81,7 @@ void tls_free(void *p) {
     if (p == g_slot_mem[i]) {
       portENTER_CRITICAL(&g_mux);
       g_slot_used[i] = false;
+      if (g_stats.slots_used > 0) g_stats.slots_used--;
       portEXIT_CRITICAL(&g_mux);
       return;
     }

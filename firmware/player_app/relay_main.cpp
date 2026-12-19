@@ -696,17 +696,21 @@ bool is_release_version(const char *v) {
 void log_status() {
   const TlsRegionStats &tls = tls_region_stats();
   const uint32_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  // win= the lowest free heap since the last line; ws= wss sessions upgraded now. The P4's
+  // win= the lowest free heap since the last line; ws= wss sessions upgraded now; slots= TLS
+  // record slots in use now / built, slots_peak= the most ever in use at once (a high-water
+  // since boot: 2 of 3 is the normal two-session churn peak, not slots held). The P4's
   // console gets the line too (this chip's console isn't wired on the P4 boards).
   char line[320];
   snprintf(line, sizeof line,
-           "[relay] heap=%u max=%u min=%u win=%u ws=%d rekeys=%u tls=%u/%u slots=%u/%u fb=%u fwd=%u unavail=%u "
+           "[relay] heap=%u max=%u min=%u win=%u ws=%d rekeys=%u tls=%u/%u slots=%u/%u slots_peak=%u fb=%u fwd=%u "
+           "unavail=%u "
            "local=%u\n",
            (unsigned)f, (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)(g_heap_window_min == UINT32_MAX ? f : g_heap_window_min), netstack_sessions_open(),
            (unsigned)netstack_rekey_count(), (unsigned)tls.small_peak, (unsigned)tls.small_size,
-           (unsigned)tls.slots_peak, (unsigned)tls.slots, (unsigned)tls.fallbacks, (unsigned)g_stats.forwarded,
+           (unsigned)tls.slots_used, (unsigned)tls.slots, (unsigned)tls.slots_peak, (unsigned)tls.fallbacks,
+           (unsigned)g_stats.forwarded,
            (unsigned)g_stats.unavailable, (unsigned)g_stats.local);
   g_heap_window_min = UINT32_MAX;
   Log().print(line);
