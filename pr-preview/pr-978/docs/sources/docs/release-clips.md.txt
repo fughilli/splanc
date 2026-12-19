@@ -114,7 +114,7 @@ Clips are published, so they must never show real data:
   "fixtures": {},
   "setup": [],
   "steps": [
-    { "click": ".appbar-menu-wrap button[title='More']", "wait": 650 },
+    { "click": ".app-bar-leading button[aria-controls='appbar-menu']", "wait": 650 },
     { "click": ".appbar-menu-item:has-text('Settings')", "wait": 900 },
     { "click": ".settings-tab:has-text('AI')", "wait": 1100 }
   ]

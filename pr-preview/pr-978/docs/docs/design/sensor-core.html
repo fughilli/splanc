@@ -1264,6 +1264,9 @@ host callbacks, the slot pointer and the VM’s bus slot.</p></li>
 export→slot <code class="docutils literal notranslate"><span class="pre">DriverBinding</span></code> table is gone: an effect just declares a uniform
 with the export’s name, exactly as for the native <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> values. A new name
 triggers a rebind off the render path.</p></li>
+<li><p><strong>Persistence:</strong> the running driver’s <code class="docutils literal notranslate"><span class="pre">submit_driver</span></code> frame is stored in LittleFS
+(<code class="docutils literal notranslate"><span class="pre">/lfs/driver.pb</span></code>, <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">persist_if_upload</span></code>) and replayed once the sensor bus is up at
+boot, so a lamp keeps its driver across a reboot; <code class="docutils literal notranslate"><span class="pre">remove_driver</span></code> deletes it.</p></li>
 <li><p><strong>Protocol:</strong></p>
 <ul>
 <li><p><code class="docutils literal notranslate"><span class="pre">scan_i2c</span></code> (client 50) → <code class="docutils literal notranslate"><span class="pre">i2c_scan_result</span></code> (server 28).</p></li>
@@ -1357,7 +1360,10 @@ the bus arithmetic.</p></li>
 </ul>
 <p><strong>Recommendation.</strong></p>
 <ul class="simple">
-<li><p><strong>IMUs and anything sampled at ≥ ~20 Hz stay native.</strong></p>
+<li><p><strong>IMUs and anything sampled at ≥ ~20 Hz stay native.</strong>
+Measured on HITL with a simulated IMU (docs/design/lp-core.md §4.3): under a
+heavy effect the driver-VM IMU delivers 33 of its 100 Hz (the loop-task try-lock
+loses to render), while the native FIFO path holds 99.9 Hz.</p>
 <ul>
 <li><p>The FIFO gives exact dt and keeps the sampler off the player mutex and off
 the netstack’s task.</p></li>
