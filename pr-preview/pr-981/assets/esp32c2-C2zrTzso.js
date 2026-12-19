@@ -1,1 +1,0 @@
-import{c as e}from"./espFlasher-DetSATId.js";export{e as ESP32C2ROM};
