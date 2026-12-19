@@ -566,6 +566,22 @@ rust_test(
     ],
 )
 
+# The P4's batched shade (lm_fx_shade_batch: the fx_vm lane executor) == lm_fx_shade,
+# bit for bit: one/two decks, crossfade RGB/HSV, divergent + state-writing programs,
+# lanes off (docs/design/p4-pie-simd.md). Own binary.
+rust_test(
+    name = "shade_batch_test",
+    srcs = ["tests/shade_batch.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # #400 wide uniforms (signed vec4 + mat4) through the C ABI: full-width defaults,
 # 16-float set_uniforms / live mailbox / OSC, current values as <= 4-float chunks.
 rust_test(

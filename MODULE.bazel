@@ -554,7 +554,7 @@ archive_override(
 bazel_dep(name = "firmware", version = "0.0.0", repo_name = "embedded")
 archive_override(
     module_name = "firmware",
-    # embedded master @6f84a21 (no local patches). On top of #9 (@0ea4759: mbedtls 3.6.5 +
+    # embedded master @6f84a21. On top of #9 (@0ea4759: mbedtls 3.6.5 +
     # IDF v5.5.4 from source, dynamic record buffer, //libs/tls:selfsigned, ledmapper_gen_key
     # (FUG-90), the esp32c6+c3-only libs FOD, the 6 KB TLS record buffer, private mbedtls SDK
     # headers, the esp32c3 target + software-ECC mbedtls, the overridable esp32c6
@@ -577,6 +577,15 @@ archive_override(
     # Also on master, not used by Splanc: #10 (picotool_flash args), #11 (Cortex-M23), and
     # #12's opt-in esp32p4 sdkconfig-override / esp_psram-from-source flags (default off).
     integrity = "sha256-MUGCxG+5gasVw2MjHoCpv5sYPdeGB3/UI8wbEuVCjP4=",
+    # One local patch remains until it is upstreamed to embedded:
+    patch_strip = 1,
+    patches = [
+        # p4-os: the esp32p4 toolchain and its Arduino core compile -Os (upstream #13/#14
+        # covered only esp32c6/c3), so the P4 player's C/C++ no longer builds -O0. On the
+        # P4: cc_apply 109 -> 29 and the wire encode 252 -> 62 cycles per LED (#923).
+        # Upstream to embedded next.
+        "//patches:embedded-p4-os.patch",
+    ],
     strip_prefix = "embedded-6f84a212cfe7bbf8f235848a1f7f596c56ead87d",
     urls = ["https://github.com/fughilli/embedded/archive/6f84a212cfe7bbf8f235848a1f7f596c56ead87d.tar.gz"],
 )

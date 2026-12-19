@@ -20,6 +20,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { BridgeIdentity, defaultStateDir } from "./bridge/identity";
+import { allowFromEnv, describeAllow, type PlayerAllow } from "./playersAllow";
 import { bridgeSigner } from "./bugs";
 import { DEFAULT_CONTROL_PATH, LanBridge, controlSocketCandidates } from "./bridge/lanBridge";
 import { BridgeMesh } from "./bridge/mesh";
@@ -78,17 +79,18 @@ function sweepHostsFromEnv(): (() => string[]) | undefined {
   };
 }
 
-function makeHub(p: Parsed, root: string): Hub {
+function makeHub(p: Parsed, root: string, opts: { allow?: () => PlayerAllow } = {}): Hub {
   const hz = flag(p, "stream-hz");
   const pin = flag(p, "pin");
   const sweepHosts = sweepHostsFromEnv();
+  const registryDeps = { ...(sweepHosts ? { sweepHosts } : {}), ...(opts.allow ? { allow: opts.allow } : {}) };
   return new Hub({
     root,
     hosts: p.flags.get("host") ?? [],
     mdns: !flag(p, "no-mdns"),
     ...(hz ? { streamHz: Number(hz) } : {}),
     ...(pin ? { pin } : {}),
-    ...(sweepHosts ? { registryDeps: { sweepHosts } } : {}),
+    ...(Object.keys(registryDeps).length ? { registryDeps } : {}),
     log,
   });
 }
@@ -169,7 +171,12 @@ async function oneShot(p: Parsed, root: string): Promise<number> {
 async function runBridge(p: Parsed, root: string): Promise<void> {
   const relay = relayUrl(flag(p, "relay"));
   const identity = new BridgeIdentity(flag(p, "state-dir") ?? defaultStateDir());
-  const hub = makeHub(p, root);
+  // $SPLANC_BRIDGE_PLAYERS: the only players this bridge may touch (playersAllow.ts), for a
+  // bridge on a network shared with players that aren't its own (the HITL rig).
+  const allow = allowFromEnv();
+  const limit = describeAllow();
+  if (limit) log(`bridge: ${limit}`);
+  const hub = makeHub(p, root, allow ? { allow } : {});
   setFxHostRoot(root); // the wasm loads on the first compile/preview
   setProgressSink(log); // background discovery/warmup progress -> stderr
   const link = new RelayLink({ relay, identity, log });

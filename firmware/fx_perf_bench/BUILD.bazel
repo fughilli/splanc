@@ -22,6 +22,9 @@ load("//tools:flash_bundle.bzl", "flash_bundle")
 
 package(default_visibility = ["//visibility:public"])
 
+# plasma.fx is also the trig-heavy load of //pi/hitl/harness:sensor_cost_bench.
+exports_files(["effects/plasma.fx"])
+
 rust_binary(
     name = "gen_effects",
     srcs = ["gen_effects.rs"],
@@ -35,6 +38,20 @@ rust_binary(
 )
 
 STUDY = glob(["effects/*.fx"])
+
+# The committed effect sources (study, agent, optimized) as data, for the fx_vm
+# lane executor's differential test.
+filegroup(
+    name = "effect_sources",
+    srcs = glob(
+        [
+            "effects/*.fx",
+            "agent/*.fx",
+            "optimized/*.fx",
+        ],
+        allow_empty = True,
+    ),
+)
 
 AGENT = glob(
     ["agent/*.fx"],
@@ -234,5 +251,69 @@ esptool_flash(
 flash_bundle(
     name = "fx_perf_bench_flashbundle",
     flash = ":fx_perf_bench_flash",
+    tags = ["manual"],
+)
+
+# --- ESP32-P4: the lane executor + PIE bench (docs/design/p4-pie-simd.md) ---------
+# Scalar VM vs fx_vm::lanes (portable kernels) vs lanes on PIE, per effect: cycles per
+# LED and an FNV-1a digest of every LED of every frame (`fxsb ...` lines); the output
+# stage and the PPA prototypes too. Flash and capture with tools/fx_perf/p4_simd_bench.py.
+SIMD_SRCS = [
+    "src/simd_lib.rs",
+    "src/simd_bench.rs",
+    "src/fixture.rs",
+    ":effects_gen",
+]
+
+rust_static_library(
+    name = "fx_simd_bench_ffi",
+    srcs = SIMD_SRCS,
+    crate_name = "fx_simd_bench",
+    crate_root = "src/simd_lib.rs",
+    edition = "2021",
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        "//firmware/fx_vm",
+        "//firmware/keypoint",
+    ],
+)
+
+# Host: the same engine's digests (scalar = lanes on the host; the P4 log must
+# carry the same scalar digests).
+rust_test(
+    name = "simd_digest_test",
+    srcs = SIMD_SRCS + ["src/simd_host_test.rs"],
+    args = ["--nocapture"],
+    crate_root = "src/simd_lib.rs",
+    edition = "2021",
+    deps = [
+        "//firmware/fx_vm",
+        "//firmware/keypoint",
+    ],
+)
+
+cc_binary(
+    name = "fx_simd_bench",
+    srcs = ["simd_main.cpp"],
+    copts = ["-fno-rtti"],
+    target_compatible_with = select({
+        "@embedded//platforms:is_esp32p4": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        ":fx_simd_bench_ffi",
+        "@embedded//libs/board:arduino_core",
+    ],
+)
+
+firmware_binary(
+    name = "fx_simd_bench_esp32p4",
+    binary = ":fx_simd_bench",
+    board = "esp32p4",
+    flash_size = "16MB",
+    opt_mode = "opt",
     tags = ["manual"],
 )

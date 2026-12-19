@@ -13,6 +13,12 @@ pub type Rgb = (u8, u8, u8);
 
 /// The import linker (LED groups): IMPORTS table, FXM1 modules, link regions.
 pub mod link;
+
+/// Lane (batch) execution of shade() for wide cores (the P4's PIE tier). Only
+/// with `--cfg fx_lanes` (fx_wide.bzl FX_VM_FLAGS: on for the P4 and the host,
+/// off on the C6/C3 players). docs/design/p4-pie-simd.md.
+#[cfg(fx_lanes)]
+pub mod lanes;
 pub use link::{
     decode as import_decode, fnv1a32, link as link_module, link_bytes_all_lanes, Import, LinkReport, LinkState,
     ModErr, Module, MAX_IMPORTS,
