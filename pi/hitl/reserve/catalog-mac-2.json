@@ -1,5 +1,5 @@
 {
-  "comment": "MIRROR of the catalog deployed on hitl-rig-mac-2 (its host-local nix-darwin flake, ~/.config/nix-darwin/catalog.json; read by hitl-reserved --runner darwin). Kept here so the fleet inventory and the catalog tests cover that bench; edit both copies together. hitl-rig-mac-2 bench catalog (darwin runner, no container). 2 iPhones (devicectl), 2 Android phones (adb via the shared adb server on :5037), 4 plain ESP32-C6 boards and the COIL lamp (a C6 running the Splanc player), all on USB. Every phone is reservable alone, with its paired C6, or with the COIL; every C6 and the COIL alone. Units overlap on components, so this catalog REQUIRES hitl-reserve >= 3d8d616 (component locking, PR #20): a unit is unavailable while another active unit holds one of its components. C6 serial ports are discovered at flash time by MAC (HITL_ADAPTER_SERIAL), never hardcoded.",
+  "comment": "MIRROR of the catalog deployed on hitl-rig-mac-2 (its host-local nix-darwin flake, ~/.config/nix-darwin/catalog.json; read by hitl-reserved --runner darwin). Kept here so the fleet inventory and the catalog tests cover that bench; edit both copies together. hitl-rig-mac-2 bench catalog (darwin runner, no container). 2 iPhones (devicectl), 2 Android phones (adb via the shared adb server on :5037), 4 plain ESP32-C6 boards and the COIL lamp (a C6 running the Splanc player), all on USB. Every phone is reservable alone, with its paired C6, or with the COIL; every C6 and the COIL alone. The COIL's C6 is also a plain esp32c6 pool unit (D-856), so the +coil units carry HITL_FIXTURE_IMAGE: a host-local full-flash image of the healthy fixture (/var/lib/hitl/fixtures, 0700 hitl; holds the bench Wi-Fi credentials, never copied off the Mac) that the journey runners write back before driving it (pi/hitl/phone/fixture_restore.py). Units overlap on components, so this catalog REQUIRES hitl-reserve >= 3d8d616 (component locking, PR #20): a unit is unavailable while another active unit holds one of its components. C6 serial ports are discovered at flash time by MAC (HITL_ADAPTER_SERIAL), never hardcoded.",
   "workspace": "splanc",
   "lease_seconds": 1800,
   "ssh_port_base": 2500,
@@ -139,7 +139,8 @@
       "pin_only": true,
       "components": ["iphone-16e", "coil"],
       "env": {
-        "HITL_PHONE_TARGET": "ios-phone"
+        "HITL_PHONE_TARGET": "ios-phone",
+        "HITL_FIXTURE_IMAGE": "/var/lib/hitl/fixtures/coil-98888E715FC8.bin"
       }
     },
     {
@@ -148,7 +149,8 @@
       "pin_only": true,
       "components": ["iphone-15", "coil"],
       "env": {
-        "HITL_PHONE_TARGET": "ios-phone"
+        "HITL_PHONE_TARGET": "ios-phone",
+        "HITL_FIXTURE_IMAGE": "/var/lib/hitl/fixtures/coil-98888E715FC8.bin"
       }
     },
     {
@@ -157,7 +159,8 @@
       "pin_only": true,
       "components": ["moto-qr", "coil"],
       "env": {
-        "HITL_PHONE_TARGET": "android-phone"
+        "HITL_PHONE_TARGET": "android-phone",
+        "HITL_FIXTURE_IMAGE": "/var/lib/hitl/fixtures/coil-98888E715FC8.bin"
       }
     },
     {
@@ -166,7 +169,8 @@
       "pin_only": true,
       "components": ["moto-2m", "coil"],
       "env": {
-        "HITL_PHONE_TARGET": "android-phone"
+        "HITL_PHONE_TARGET": "android-phone",
+        "HITL_FIXTURE_IMAGE": "/var/lib/hitl/fixtures/coil-98888E715FC8.bin"
       }
     },
     {
@@ -214,10 +218,11 @@
       "components": ["c6-yellow"]
     },
     {
+      "comment": "The COIL lamp's C6 as a plain pool board (owner decision D-856, 2026-12-17): any C6 test may flash it. The +coil units restore the fixture first (HITL_FIXTURE_IMAGE, pi/hitl/phone/fixture_restore.py).",
       "name": "coil",
-      "type": "coil",
-      "pin_only": true,
-      "components": ["coil"]
+      "type": "esp32c6",
+      "components": ["coil"],
+      "capabilities": ["chip:esp32c6"]
     }
   ]
 }

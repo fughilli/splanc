@@ -1,7 +1,7 @@
 diff --git a/nix/arduino_esp32.BUILD b/nix/arduino_esp32.BUILD
 --- a/nix/arduino_esp32.BUILD
 +++ b/nix/arduino_esp32.BUILD
-@@ -2176,6 +2176,9 @@
+@@ -2223,6 +2223,9 @@
      "-DCHIP_HAVE_CONFIG_H",
      "-Wno-strict-prototypes",
      "-w",
@@ -11,7 +11,7 @@ diff --git a/nix/arduino_esp32.BUILD b/nix/arduino_esp32.BUILD
  ]
  
  _CXX_COPTS_ESP32P4 = [
-@@ -2206,6 +2209,9 @@
+@@ -2253,6 +2256,9 @@
      "-std=gnu++2a",
      "-DCHIP_HAVE_CONFIG_H",
      "-w",

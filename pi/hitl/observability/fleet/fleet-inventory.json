@@ -334,7 +334,7 @@
     "capabilities": "flash, monitor, improv, wss-app, led-strip",
     "identifier": "98:88:E0:71:5F:C8",
     "discovered": false,
-    "pin_only": true,
+    "pin_only": false,
     "source": "catalog-mac-2.json"
   },
   {
