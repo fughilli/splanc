@@ -53,7 +53,13 @@ class _Tee:
 
 def run(args) -> int:
     from hitl_client import Reservation
-    from provision import HarnessError, ensure_booted, setup_failed, wire_provision_dut
+    from provision import (
+        HarnessError,
+        ensure_booted,
+        setup_failed,
+        stop_on_match,
+        wire_provision_dut,
+    )
 
     res = Reservation(server=args.server, owner=args.owner, device=args.device)
     res.acquire()
@@ -88,8 +94,17 @@ def run(args) -> int:
             sys.stdout = tee.inner
         if provisioned:
             for i in range(args.boots):
+                # The capture ends args.stop_grace s after this boot's lease (the
+                # window stays the deadline); it used to run the whole window though
+                # boots lease in ~7-11 s. Armed on the boot banner, so nothing from the
+                # previous boot can end it.
                 proc = res.ssh_serialized(
-                    f"hitl-monitor --reset --seconds {args.window:g}",
+                    stop_on_match(
+                        f"hitl-monitor --reset --seconds {args.window:g}",
+                        core.LEASED_LINE,
+                        args.stop_grace,
+                        arm=core.BOOT_MARKER,
+                    ),
                     capture=True,
                     timeout=args.window + 60,
                 )
@@ -153,6 +168,12 @@ def main() -> None:
     ap.add_argument("--min-boots", type=int, default=25, help="fewer observed boots = FAIL")
     ap.add_argument(
         "--window", type=float, default=40.0, help="per-boot capture + lease deadline (s)"
+    )
+    ap.add_argument(
+        "--stop-grace",
+        type=float,
+        default=2.0,
+        help="keep capturing this long after a boot's lease line, then reset again (s)",
     )
     ap.add_argument("--p95-limit", type=float, default=20.0, help="p95 time-to-lease bound (s)")
     ap.add_argument("--log-dir", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"))
