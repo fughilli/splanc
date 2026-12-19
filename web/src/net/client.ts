@@ -563,6 +563,12 @@ export class LedMapperClient {
     return this.gaveUp;
   }
 
+  /** Whether a failed connect left a backoff retry pending (not closed, not given up):
+   * the client will try again by itself and may still reach `welcome`. */
+  get retrying(): boolean {
+    return !this.closed && !this.gaveUp && !this.takenOver_ && this.reconnectScheduled;
+  }
+
   /** Whether the socket comes from an explicit factory (BLE, the native bridge). */
   get viaFactory(): boolean {
     return this.customFactory;

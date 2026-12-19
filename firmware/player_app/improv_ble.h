@@ -79,7 +79,16 @@ extern "C" uint32_t ns_ble_supervision_10ms();
 // Together they let the arbiter predict connection-event anchors and yield the radio to BLE
 // only around them, instead of on a blind duty-cycle timer.
 uint32_t improv_ble_last_acl_ms();
+//  - improv_ble_last_acl_us(): the same anchor in esp_timer microseconds (phase math).
+int64_t improv_ble_last_acl_us();
 uint32_t improv_ble_conn_interval();
+
+// Player-service replies/pushes sent but not yet LL-acked by the central, for at most
+// cap_ms since the first went out: the coex arbiter gives BLE the radio meanwhile.
+bool player_ble_notify_hold(uint32_t now_ms, uint32_t cap_ms);
+// The connected central has used the player service since it connected (a live session —
+// a kiosk visitor, the app's offline link — not the vestigial provisioning link).
+bool improv_ble_player_used();
 
 // Update + notify the Improv state / error characteristics.
 void improv_ble_set_state(uint8_t state);
