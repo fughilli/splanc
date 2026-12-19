@@ -243,15 +243,20 @@ in
         "--host ${config.networking.hostName}"
         "--image ${imageRef}"
         "--podman ${pkgs.podman}/bin/podman"
-        # Single-unit bench: privileged (reaches the tty-less HackRF's raw USB),
-        # per-unit raw-USB isolation off (nothing to isolate from).
+        # Privileged (reaches the tty-less HackRF's raw USB), per-unit raw-USB isolation
+        # off. A privileged env sees ALL of /dev (both tee'd C6s + the HackRF), so the
+        # bench stays single-tenant: --max-concurrent 1. The catalog's three units
+        # (c6-sdr, and since 2026-12-17 the wired-only c6-sdr-0 / c6-sdr-1) share
+        # hardware anyway, and one live reservation at a time keeps one test from
+        # touching another's board.
         "--privileged=true"
         "--raw-usb=false"
+        "--max-concurrent 1"
         # Host networking so the reservation env can drive amd-rig's WiFi radio
         # directly (nl80211: iw/wpa_supplicant/hostapd) — the SDR agent gets a full
-        # protocol stack to talk to the ESP while capturing on the HackRF. Safe here
-        # because this host has exactly one unit (net-host units would otherwise
-        # collide on sshd ports); the env's sshd binds the unit port via HITL_SSH_PORT.
+        # protocol stack to talk to the ESP while capturing on the HackRF. Each unit
+        # has its own sshd port (the env's sshd binds it via HITL_SSH_PORT), and
+        # --max-concurrent 1 means only one env is up at a time anyway.
         "--net-host"
         # Share the host system D-Bus socket so the env's BlueZ tooling (bluetoothctl
         # /hitl-ble) drives the host bluetoothd for full BT (BLE + classic, central +
