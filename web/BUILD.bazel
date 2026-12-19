@@ -103,6 +103,8 @@ copy_to_bin(
         "src/feedback/agentTrace.ts",
         "src/feedback/feedbackClient.ts",
         "src/feedback/feedbackQueue.ts",
+        # Compile failures after agent edits (the hub reports them; the triage CLI ranks them).
+        "src/feedback/compileFailure.ts",
         "src/store/appLog.ts",
         # Capture profile + IMU extrinsic solve (types used by net/client.ts).
         "src/capture/captureProfile.ts",

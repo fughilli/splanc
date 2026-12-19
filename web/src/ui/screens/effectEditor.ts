@@ -146,6 +146,9 @@ import { isImeComposing } from "../kit/keyboard";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
+import { recordEditorCompile } from "../../feedback/appCompileTelemetry";
+import type { CompileDiagnostic } from "../../feedback/compileFailure";
+import { compileFailureNote, maybeCompileFailureBubble } from "./compileFailureBubble";
 import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { mountEffectsTour } from "../guide/effectsTour";
 import { captureDemoPreview, makeDemoProvider } from "../../effects/ai/providers/demo";
@@ -271,6 +274,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // Agent feedback (docs/design/agent-feedback.md): the last few turns' traces,
   // in memory only, so a thumbs-down can report exactly what the AI did.
   const turnHistory = new TurnHistory();
+  // Compile failures after AI edits (feedback/compileFailure.ts): set while the
+  // AI's set_script compiles, so only its edits are ever recorded.
+  let agentCompile = false;
+  let agentProvider: string | null = null;
+  /** This turn's first AI compile failure: the one-time bubble's subject. */
+  let turnCompileFailure: CompileDiagnostic | null = null;
   const feedbackCtx: FeedbackScreenContext = {
     surface: "web-editor",
     history: turnHistory,
@@ -1679,8 +1688,19 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const src = codeEl.value;
     const seq = ++compileSeq;
     lastPushOutcome = null;
+    const byAgent = agentCompile;
     const r = await worker.compile(src);
     if (seq !== compileSeq || disposed) return; // a newer compile supersedes us
+    const failed = recordEditorCompile("web-editor", {
+      source: src,
+      ok: r.ok,
+      diagnostics: r.diagnostics,
+      origin: byAgent ? "agent" : "human",
+      ...(r.compilerUnavailable !== undefined ? { unavailable: true } : {}),
+      provider: agentProvider,
+      conversation: () => transcript,
+    });
+    if (byAgent && failed) turnCompileFailure ??= failed;
 
     const warnings = r.warnings ?? [];
     renderDiagnostics([...r.diagnostics, ...warnings]);
@@ -2104,7 +2124,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
           paintHighlight();
           syncScroll();
           scheduleSave();
-          await compileNow();
+          agentCompile = true;
+          try {
+            await compileNow();
+          } finally {
+            agentCompile = false;
+          }
           // Feed disassembly back only to capable models (see cpuMode above) — the
           // CPU path keeps every tool round lean.
           // Kept live values that now differ from the new defaults (#452): the
@@ -2177,7 +2202,10 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
             }
           : {}),
         onToolUse: () => undefined,
-        onPrompt: (info) => recorder.onPrompt(info),
+        onPrompt: (info) => {
+          agentProvider = info.provider;
+          recorder.onPrompt(info);
+        },
         onTrace: (ev) => {
           recorder.onTrace(ev);
           onChatTrace(ev);
@@ -2239,6 +2267,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       const trace = recorder.finish({ reply: replyText, outcome: turnEnd, error: turnError, sourceAfter: codeEl.value });
       turnHistory.push(trace);
       if (replyRow && !screenOpts.demo) attachReport(replyRow, trace.turn);
+      // Automatic compile-error reports are opt-in (D-867): the first AI compile
+      // failure on this install offers them, once.
+      const cf = turnCompileFailure;
+      turnCompileFailure = null;
+      if (cf && !screenOpts.demo) {
+        const bubble = maybeCompileFailureBubble({
+          diagnostic: cf,
+          onSend: () => void openAgentFeedbackSheet(feedbackCtx, trace.turn, { initialReasons: ["stuck"], initialNote: compileFailureNote(cf) }),
+        });
+        if (bubble) chatLog.appendChild(bubble);
+      }
       chatBusy = false;
       chatSend.disabled = false;
       chatLog.scrollTop = chatLog.scrollHeight;
