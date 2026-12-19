@@ -3539,14 +3539,16 @@ static uint32_t render_once() {
       // would add a counter read to the hottest inner loop 256x/frame).
 #if CONFIG_IDF_TARGET_ESP32P4
       // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
-      // lm_fx_shade): batches of consecutive mapped LEDs; an unmapped LED ends
-      // the batch and goes black, exactly as the per-LED loop below.
+      // lm_fx_shade): batches of consecutive placed LEDs; with a map stored, an LED it
+      // has no entry for ends the batch and goes black, exactly as the per-LED loop below.
       uint32_t i0 = 0;
       while (i0 < n) {
         float bxyz[16 * 3];
         uint8_t brgb[16 * 3];
-        uint32_t m = 0;
-        while (m < 16 && i0 + m < n && lm_map_led(i0 + m, &id, &bxyz[3 * m])) m++;
+        // Mapped LEDs at their positions; with no map stored, the straight-line default
+        // (unmapped_layout.h), as in the per-LED loop.
+        uint32_t m = unmapped_gather_batch(
+            i0, n, 16, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
         if (m == 0) {
           leds[i0++] = Rgb::Black;  // no map entry
           continue;
