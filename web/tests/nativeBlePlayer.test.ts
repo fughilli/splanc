@@ -138,7 +138,7 @@ afterEach(async () => {
   localStorage.clear();
 });
 
-/** connectNativePlayer, then the same appState.connect halloweenConnect makes. */
+/** connectNativePlayer, then the same appState.connect kioskConnect makes. */
 async function connectLikeHalloween(
   ble: FakeNativePlayerBle,
   opts: { name?: string },

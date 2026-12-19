@@ -386,6 +386,9 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub scenes_in: u32,
     pub scenes_failed: u32,
     pub catchups: u32,
+    /// Kiosk visitor packets sent / received (D-720, the `VISITOR` port).
+    pub visitor_out: u32,
+    pub visitor_in: u32,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -513,6 +516,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(scenes_in, 0);
         w!(scenes_failed, 0);
         w!(catchups, 0);
+        w!(visitor_out, 0);
+        w!(visitor_in, 0);
         Ok(())
     }
 
@@ -1284,6 +1289,17 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     }
 
     fn deliver(&mut self, now_us: i64, origin: NodeId, port: u8, payload: &[u8], store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
+        // A session's Confirm releases the packet held for it (on_freshness): delivered
+        // here in turn, never from inside the first delivery, so the stack is one
+        // deliver_one deep whatever arrives (the stack-bound gate allows no recursion).
+        let mut next = self.deliver_one(now_us, origin, port, payload, store, on);
+        while let Some(h) = next {
+            next = self.deliver_one(now_us, h.origin, h.port, &h.buf[..h.len], store, on);
+        }
+    }
+
+    /// One packet of [`Self::deliver`]. Returns the held packet a Confirm released.
+    fn deliver_one(&mut self, now_us: i64, origin: NodeId, port: u8, payload: &[u8], store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) -> Option<Held<P>> {
         #[cfg(feature = "open_mode")]
         let role = if self.node.guard.domain() == Domain::Guest { Role::Guest } else { Role::Member };
         #[cfg(not(feature = "open_mode"))]
@@ -1309,12 +1325,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 if self.sessions.get(session).is_none() {
                     self.send_session(origin, &SessionMsg::Request { session, node: self.me() }, false);
                 }
-                return;
+                return None;
             }
-            Err(_) => return,
+            Err(_) => return None,
         };
         match port {
-            Port::Freshness => self.on_freshness(now_us, origin, body, store, on),
+            Port::Freshness => return self.on_freshness(now_us, origin, body, on),
             Port::Bulk => {
                 if let Some(d) = self.blobs.on_packet(now_us, origin, body, store) {
                     self.on_blob_done(d, on);
@@ -1322,7 +1338,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Port::Scene if admin => {
                 // The admin session's scene (M6): authoritative; one at a time, the newest.
-                if let Some(msg) = SceneMsg::decode(body) {
+                if let Some(mut msg) = SceneMsg::decode(body) {
+                    msg.flags &= !SceneMsg::VISITOR;
                     if msg.targets.includes(self.me(), &self.membership.groups()) {
                         self.scenes_in += 1;
                         self.scene = Some(PendingScene { origin, msg });
@@ -1337,7 +1354,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         let delegated = admin && admin::Command::parse(payload).is_none_or(|sc| self.sessions.get(sc.session).is_none_or(|s| s.by.is_some()));
                         if delegated {
                             self.mode_refused += 1;
-                            return;
+                            return None;
                         }
                     }
                     if let MemberCommand::Eject { node, key_hash } = c {
@@ -1347,7 +1364,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                             self.leave();
                             on(Event::Ejected);
                         }
-                        return;
+                        return None;
                     }
                     let note = self.membership.on_command(now_us, &c);
                     self.handle_note(now_us, note, on);
@@ -1402,23 +1419,28 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
             }
             Port::Control => {
-                if let Some((header, inner)) = ControlHeader::decode(body) {
+                if let Some((mut header, inner)) = ControlHeader::decode(body) {
                     self.fanout.touch(now_us, origin);
+                    // VISITOR is the receiver's verdict on the port, never the sender's flag.
+                    header.flags &= !ControlHeader::VISITOR;
                     on(Event::Control { origin, header, inner });
                 }
             }
+            // Kiosk visitor play (D-720): the device checks its own kiosk before acting on it.
+            Port::Visitor => self.on_visitor(now_us, origin, body, on),
             _ => on(Event::Packet { origin, port, body, admin }),
         }
+        None
     }
 
-    fn on_freshness(&mut self, now_us: i64, origin: NodeId, body: &[u8], store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
+    fn on_freshness(&mut self, now_us: i64, origin: NodeId, body: &[u8], on: &mut dyn FnMut(Event<'_>)) -> Option<Held<P>> {
         let me = self.me();
         let mesh_id = self.node.guard.mesh_id;
         if let Some(m) = SessionMsg::decode(body) {
             match m {
                 SessionMsg::Grant(g) => {
                     if g.gateway == me {
-                        return;
+                        return None;
                     }
                     if !self.sessions.knows_signer(&g) {
                         // A delegate's grant: its certificate first. Being verified now, or
@@ -1429,12 +1451,12 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         } else {
                             self.send_session(g.gateway, &SessionMsg::Request { session: g.session, node: me }, false);
                         }
-                        return;
+                        return None;
                     }
                     if self.sessions.needs_crypto(&g) {
                         // A new session or a renewal: verify off this path (run_crypto).
                         self.pending_grant = Some(g);
-                        return;
+                        return None;
                     }
                     let admin_key = self.membership.admin_key().copied();
                     let revoked = self.membership.revoked();
@@ -1462,10 +1484,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         // re-syncs its per-hop replay state (undoing any insider's inflation).
                         self.node.guard.sync_source(now_us, gw, ctr);
                         on(Event::SessionSynced { session, gateway: gw });
-                        if let Some(h) = self.held.take() {
-                            let buf = h.buf;
-                            self.deliver(now_us, h.origin, h.port, &buf[..h.len], store, on);
-                        }
+                        // The packet held for this session goes next: returned to
+                        // deliver's loop, not delivered from here (no recursion).
+                        return self.held.take();
                     }
                 }
                 SessionMsg::Request { session, .. } => {
@@ -1474,14 +1495,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     }
                 }
             }
-            return;
+            return None;
         }
         if let Some(m) = RekeyMsg::decode(body) {
             if let RekeyMsg::Ack { .. } = m {
                 if let (Some(rk), Some(gs)) = (self.rekeyer.as_mut(), self.gateway.as_ref()) {
                     rk.on_ack(now_us, &m, gs);
                 }
-                return;
+                return None;
             }
             let admin_key = self.membership.admin_key().copied();
             let (keys, ack) = self.rekey_member.on_msg(&m, origin, me, mesh_id, &self.sessions, admin_key.as_ref());
@@ -1495,6 +1516,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
             }
         }
+        None
     }
 
     /// New keys from a rotation: persisted at once, accepted on receive at once, used to
@@ -1681,6 +1703,76 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         Ok(packets)
     }
 
+    /// Kiosk visitor play (D-720) from this gateway: `kind ‖ body` on the `VISITOR` port to
+    /// every member (each checks its targets, its own kiosk and the visitor arm list). No
+    /// admin session: the visitor's guest pass was checked by this device's kiosk.
+    pub fn send_visitor(&mut self, kind: u8, body: &[u8]) -> Result<usize, SendError> {
+        let mut b = [0u8; 1 + SceneMsg::MAX_LEN + 192];
+        let n = body.len();
+        *b.first_mut().ok_or(SendError::TooBig)? = kind;
+        b.get_mut(1..1 + n).ok_or(SendError::TooBig)?.copy_from_slice(body);
+        self.send(BROADCAST, Port::Visitor, &b[..1 + n], false)?;
+        self.visitor_out += 1;
+        Ok(1)
+    }
+
+    /// Kiosk visitor control (D-720): `inner` to `targets` on the `VISITOR` port, collecting
+    /// the answers for `timeout_us` when `want_reply` (as [`MeshStack::send_control_collect`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_visitor_control(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, inner: &[u8], want_reply: (bool, u8, i64)) -> Result<usize, SendError> {
+        let (want, arm, timeout_us) = want_reply;
+        let h = ControlHeader { op_id, flags: if want { ControlHeader::WANT_REPLY } else { 0 }, targets };
+        let mut b = [0u8; 256];
+        let n = h.encode(inner, &mut b).ok_or(SendError::TooBig)?;
+        self.send_visitor(crate::gateway::visitor::CONTROL, &b[..n])?;
+        if want {
+            let me = self.me();
+            return Ok(self.fanout.begin(now_us, conn, op_id, arm, &targets, timeout_us, me));
+        }
+        Ok(0)
+    }
+
+    /// Kiosk visitor scene (D-720): the visitor's own effect (`msg`'s blob, in this device's
+    /// store) to `msg.targets` on the `VISITOR` port; each target fetches and loads it.
+    pub fn send_visitor_scene(&mut self, now_us: i64, conn: usize, msg: &SceneMsg, timeout_us: i64) -> Result<usize, SendError> {
+        let mut b = [0u8; SceneMsg::MAX_LEN];
+        let n = msg.encode(&mut b).ok_or(SendError::TooBig)?;
+        self.send_visitor(crate::gateway::visitor::SCENE, &b[..n])?;
+        if msg.want_reply() {
+            let me = self.me();
+            return Ok(self.fanout.begin(now_us, conn, msg.op_id, gateway::arm::SUBMIT_EFFECT as u8, &msg.targets, timeout_us, me));
+        }
+        Ok(0)
+    }
+
+    fn on_visitor(&mut self, now_us: i64, origin: NodeId, body: &[u8], on: &mut dyn FnMut(Event<'_>)) {
+        let Some((&kind, rest)) = body.split_first() else { return };
+        self.visitor_in += 1;
+        let me = self.me();
+        let groups = self.membership.groups();
+        match kind {
+            crate::gateway::visitor::CONTROL => {
+                if let Some((mut header, inner)) = ControlHeader::decode(rest) {
+                    if header.targets.includes(me, &groups) {
+                        self.fanout.touch(now_us, origin);
+                        header.flags |= ControlHeader::VISITOR;
+                        on(Event::Control { origin, header, inner });
+                    }
+                }
+            }
+            crate::gateway::visitor::SCENE => {
+                if let Some(mut msg) = SceneMsg::decode(rest) {
+                    if msg.targets.includes(me, &groups) {
+                        msg.flags |= SceneMsg::VISITOR;
+                        self.scenes_in += 1;
+                        self.scene = Some(PendingScene { origin, msg });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Relayed control (§8.2 fan-out).
     pub fn send_control(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, inner: &[u8]) -> Result<usize, SendError> {
         self.send_control_with(now_us, conn, ControlHeader::new(op_id, targets), inner)
@@ -1810,7 +1902,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let n = self.command(now_us, conn, &MemberCommand::Eject { node, key_hash })?;
         // It leaves on receipt: the app's member list drops it now (the e2e saw it listed
         // for the 30 s MEMBER_STALE_US), and the session's commands stop MAC'ing for it.
-        self.fanout.forget(node);
+        self.fanout.forget(now_us, node);
         if let Some(gs) = self.gateway.as_mut() {
             gs.remove(node);
         }
@@ -1842,7 +1934,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         for &n in exclude {
-            self.fanout.forget(n);
+            self.fanout.forget(now_us, n);
         }
         let keys = NewKeys { epoch: order.epoch, mesh_key: *mesh_key, site_secret: *site_secret, rev_version: order.rev_version, revoked: order.revoked, n_revoked: order.n_revoked };
         self.install(now_us, &keys, on);

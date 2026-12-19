@@ -69,6 +69,9 @@ export interface DemoProviderOptions {
   vision?: boolean;
 }
 
+/** 429 / 503 from the shared free relay. Never "set up your own provider". */
+export const DEMO_BUSY_MESSAGE = "The free AI is busy. Try again in a minute.";
+
 const SIZE_MESSAGE = "This conversation has reached the free demo’s size limit. Start a new chat to continue; your effect is saved.";
 
 export function makeDemoProvider(endpoint = DEMO_AI_ENDPOINT, options: DemoProviderOptions = {}): AiProvider {
@@ -113,8 +116,10 @@ export function makeDemoProvider(endpoint = DEMO_AI_ENDPOINT, options: DemoProvi
           const retry = Number(response.headers.get("retry-after"));
           const retryAfterS = Number.isFinite(retry) && retry > 0 ? retry : undefined;
           if (response.status === 413) throw new DemoAiError(SIZE_MESSAGE, "size");
-          if (response.status === 429) throw new DemoAiError("The free demo is busy or has reached its shared allowance. Please try again later, or use your own provider in Settings.", "busy", retryAfterS);
-          if (response.status === 503) throw new DemoAiError("Free demo AI is temporarily unavailable. You can still edit Code and Uniforms, or choose your own provider in Settings.", "unavailable", retryAfterS);
+          // Plain "busy, try again in a minute": this relay also serves kiosk visitors, who
+          // have no provider to set up (loop/kiosk spec §3.8, CLEANUP item 8).
+          if (response.status === 429) throw new DemoAiError(DEMO_BUSY_MESSAGE, "busy", retryAfterS);
+          if (response.status === 503) throw new DemoAiError(DEMO_BUSY_MESSAGE, "unavailable", retryAfterS);
           if (response.status === 504) throw new DemoAiError("The free AI took too long to answer.", "timeout");
           throw new DemoAiError(`The demo assistant could not complete this request (${response.status}). Please try again.`, "other");
         }

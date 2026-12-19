@@ -1,6 +1,6 @@
 //! The ScheduleRule wire form: round trips, defaults, validation.
 
-use ledmapper_schedule::{rule_bodies, Action, Rule, RuleError, Str, When, WhenKind, Writer};
+use ledmapper_schedule::{rule_bodies, Action, ActionKind, Rule, RuleError, Str, When, WhenKind, Writer};
 
 fn enc(r: &Rule) -> Vec<u8> {
     let mut b = [0u8; 256];
@@ -20,6 +20,7 @@ fn rule(id: u8, action: Action) -> Rule {
         label: Str::new("Wake up").unwrap(),
         when: When::local(7 * 60, 0b0111110),
         action,
+        block: 0,
     }
 }
 
@@ -45,6 +46,18 @@ fn every_action_round_trips() {
         Action::Trigger {
             name: Str::new("alarm").unwrap(),
         },
+        Action::Loop {
+            loop_id: 3,
+            stop: false,
+            power: true,
+            then_effect_id: Str::EMPTY,
+        },
+        Action::Loop {
+            loop_id: 0,
+            stop: true,
+            power: false,
+            then_effect_id: Str::new("night").unwrap(),
+        },
         Action::None,
     ];
     for (i, a) in actions.into_iter().enumerate() {
@@ -65,8 +78,33 @@ fn every_action_round_trips() {
             on: true,
             duration_ms: 0,
         },
+        block: 7,
     };
     assert_eq!(Rule::decode(&enc(&sun)), Ok(sun));
+}
+
+#[test]
+fn loop_action_bounds() {
+    // A start needs a loop; a start can't name a fade-to effect; loop ids fit a byte.
+    let body = |loop_id: u64, stop: bool, then: &str| {
+        let mut b = [0u8; 128];
+        let mut w = Writer::new(&mut b);
+        w.uint(1, 5);
+        w.message(14, |w| {
+            w.uint(1, loop_id);
+            w.uint(2, stop as u64);
+            w.bytes(4, then.as_bytes());
+        });
+        let n = w.written();
+        b[..n].to_vec()
+    };
+    assert_eq!(Rule::decode(&body(0, false, "")), Err(RuleError::BadAction));
+    assert_eq!(Rule::decode(&body(256, false, "")), Err(RuleError::BadAction));
+    assert_eq!(Rule::decode(&body(2, false, "x")), Err(RuleError::BadAction));
+    assert!(Rule::decode(&body(0, true, "x")).is_ok());
+    assert!(Rule::decode(&body(255, false, "")).is_ok());
+    assert_eq!(Rule::decode(&body(4, false, "")).unwrap().action.kind(), ActionKind::Loop);
+    assert!(ActionKind::Loop.is_state());
 }
 
 #[test]

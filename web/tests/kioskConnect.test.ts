@@ -1,7 +1,8 @@
 /**
- * Halloween play mode, connect + kiosk (net/halloweenConnect.ts,
- * halloween/kioskStore.ts, ui/screens/kioskSection.ts): play mode's Connect
- * opens the Web Bluetooth chooser filtered to SpookySplanc* and connects over the
+ * Kiosk visitor connect + countdown (net/kioskConnect.ts, net/kioskSession.ts,
+ * halloween/kioskStore.ts, ui/screens/kioskSection.ts): the visitor's Connect
+ * opens the Web Bluetooth chooser filtered to the QR's fixture (exact name, a mesh
+ * kiosk's name prefix, or the kiosk marker) and connects over the
  * GATT player socket; the kiosk countdown follows the
  * device's KioskStatus (get on connect, pushes, local activity); the owner's
  * section configures + unlocks with a secret kept on this phone.
@@ -21,10 +22,10 @@ after(() => mock.timers.reset());
 
 import { PLAYER_SERVICE_UUID } from "../src/net/bleTransport";
 import { IMPROV_SERVICE } from "../src/net/improv";
-import { connectHalloweenFixture } from "../src/net/halloweenConnect";
+import { connectKioskFixture } from "../src/net/kioskConnect";
 import { kioskStore } from "../src/halloween/kioskStore";
 import { kioskSecretFor } from "../src/halloween/kioskSecrets";
-import { connectAttempt, startPlayConnect } from "../src/halloween/playSession";
+import { connectAttempt, connectOptionsFor, resetConnectAttempt, startKioskConnect } from "../src/net/kioskSession";
 import { appState } from "../src/ui/app/state";
 import { KioskSection } from "../src/ui/screens/kioskSection";
 import {
@@ -53,6 +54,7 @@ beforeEach(() => {
 afterEach(async () => {
   clearOverlays();
   appState.disconnect();
+  resetConnectAttempt();
   await settle();
   bt?.restore();
   bt = null;
@@ -126,12 +128,12 @@ function spookyBoard(name = "SpookySplanc1", kiosk: Record<string, unknown> = {}
   return k;
 }
 
-test("play mode's Connect opens a SpookySplanc chooser and connects over GATT", async () => {
+test("a mesh kiosk's Connect opens a chooser for its name prefix and connects over GATT", async () => {
   const k = spookyBoard("SpookySplanc1", { enabled: true, idleRemainingS: 102 });
   bt = installBluetooth(() => k.dev);
   kioskStore.start();
 
-  void startPlayConnect();
+  void startKioskConnect({ fixture: "SpookySplanc", prefix: true, mac3: "", pass: null, gen: 0, label: "" });
   assert.equal(bt.requests.length, 1, "the chooser opens synchronously (user gesture)");
   assert.deepEqual(bt.requests[0], {
     filters: [{ namePrefix: "SpookySplanc" }],
@@ -150,18 +152,39 @@ test("play mode's Connect opens a SpookySplanc chooser and connects over GATT", 
 test("exact fixture name from the QR link filters the chooser to that board", async () => {
   const k = spookyBoard("SpookySplanc2");
   bt = installBluetooth(() => k.dev);
-  const conn = await connectHalloweenFixture({ name: "SpookySplanc2" });
+  const conn = await connectKioskFixture({ name: "SpookySplanc2" });
   assert.deepEqual((bt.requests[0] as { filters: unknown }).filters, [{ name: "SpookySplanc2" }]);
   assert.equal(conn.label, "SpookySplanc2");
   await advance(1000);
   assert.equal(appState.status.state, "connected");
 });
 
+test("Find the installation near me filters the chooser on the kiosk marker", async () => {
+  const k = spookyBoard("Lobby Lamp", { enabled: true });
+  bt = installBluetooth(() => k.dev);
+  assert.deepEqual(connectOptionsFor(null), { kioskMarker: true });
+  void startKioskConnect(null);
+  const req = bt.requests[0] as { filters: { manufacturerData: { companyIdentifier: number; dataPrefix: Uint8Array }[] }[] };
+  assert.equal(req.filters[0]!.manufacturerData[0]!.companyIdentifier, 0xffff);
+  assert.deepEqual([...req.filters[0]!.manufacturerData[0]!.dataPrefix], [0x4b]);
+  await advance(1000);
+  assert.equal(appState.status.state, "connected");
+  assert.equal(connectAttempt().state, "started");
+});
+
+test("a dismissed chooser is 'cancelled', not an error", async () => {
+  bt = installBluetooth(() => {
+    throw new DOMException("User cancelled the requestDevice() chooser.", "NotFoundError");
+  });
+  await startKioskConnect({ fixture: "Lobby Lamp", prefix: false, mac3: "", pass: null, gen: 0, label: "" });
+  assert.equal(connectAttempt().state, "cancelled");
+});
+
 test("the countdown restarts on visitor activity and a REVERTED push fires the revert notice", async () => {
   const k = spookyBoard("SpookySplanc1", { enabled: true, idleRemainingS: 30 });
   bt = installBluetooth(() => k.dev);
   kioskStore.start();
-  await connectHalloweenFixture({});
+  await connectKioskFixture({ namePrefix: "SpookySplanc" });
   await advance(1000);
   assert.ok(kioskStore.remaining() <= 30);
 
@@ -183,7 +206,7 @@ test("owner section: enable kiosk with a secret generated on this phone, then un
   const k = spookyBoard("SpookySplanc1");
   bt = installBluetooth(() => k.dev);
   kioskStore.start();
-  await connectHalloweenFixture({});
+  await connectKioskFixture({ namePrefix: "SpookySplanc" });
   await advance(1000);
   const client = appState.client!;
 

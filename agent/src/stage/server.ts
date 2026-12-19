@@ -6,7 +6,7 @@
  * page sends the presenter's words to the agent (src/stage/agent.ts).
  *
  * Serves 127.0.0.1 only unless --lan: the browser's microphone needs a secure
- * context, which plain http has only on localhost. With --lan every request needs
+ * context, which plain http has only on loopback. With --lan every request needs
  * the printed key (?k=…), since anyone who can reach the page can drive the lights.
  */
 
@@ -241,7 +241,12 @@ export async function runStage(o: StageOptions): Promise<{ url: string; close: (
     // Without it the page frames the phone directly (and needs its certificate trusted).
     o.log(`stage: phone proxy off (${e instanceof Error ? e.message : e})`);
   });
-  const url = `http://localhost:${port}/${o.lan ? `?k=${key}` : ""}`;
+  // 127.0.0.1, not "localhost": the stage listens on IPv4 only (127.0.0.1, or
+  // 0.0.0.0 with --lan), and "localhost" resolves to ::1 first. Whatever else
+  // holds the same port number on [::1] (any server bound to "localhost") would
+  // then answer instead of the stage. 127.0.0.1 is a secure context too (the
+  // microphone works), and the page frames the phone proxy on the same host.
+  const url = `http://127.0.0.1:${port}/${o.lan ? `?k=${key}` : ""}`;
   void twin.showMaps(false).catch((e: unknown) => o.log(`stage: maps: ${e instanceof Error ? e.message : e}`));
   return {
     url,

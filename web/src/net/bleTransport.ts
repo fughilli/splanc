@@ -104,11 +104,14 @@ export function bleAvailable(): boolean {
   return typeof navigator !== "undefined" && "bluetooth" in navigator;
 }
 
-/** Narrow the chooser to devices by advertised name (Halloween play mode:
- * `SpookySplanc1`, or every `SpookySplanc*`). Exact `name` wins over `namePrefix`. */
+/** Narrow the chooser to devices by advertised name (the kiosk QR's fixture:
+ * `Lobby Lamp`, or every `Lobby*` of a mesh kiosk). Exact `name` wins over
+ * `namePrefix`. `kioskMarker` ("Find the installation near me") lists only fixtures
+ * whose scan response carries the kiosk marker (manufacturer data 0xFFFF 'K'). */
 export interface BleNameFilter {
   name?: string;
   namePrefix?: string;
+  kioskMarker?: boolean;
 }
 
 /** The `requestDevice` options for an optional name filter (pure; unit-tested).
@@ -120,6 +123,13 @@ export function bleRequestOptions(filter?: BleNameFilter): {
   filters: Record<string, unknown>[];
   optionalServices: string[];
 } {
+  if (filter?.kioskMarker) {
+    return {
+      // 0xFFFF 'K' (kiosk-mode.md "The advertisement"); the flags byte varies.
+      filters: [{ manufacturerData: [{ companyIdentifier: 0xffff, dataPrefix: new Uint8Array([0x4b]) }] }],
+      optionalServices: [PLAYER_SERVICE_UUID, IMPROV_SERVICE],
+    };
+  }
   if (filter?.name) {
     return { filters: [{ name: filter.name }], optionalServices: [PLAYER_SERVICE_UUID, IMPROV_SERVICE] };
   }

@@ -868,6 +868,20 @@ export interface SetKioskConfigMessage {
   captureAttractFromCurrent?: boolean;
   /** Set / replace the owner secret (1..32 bytes). */
   ownerSecret?: string;
+  // -- kiosk v2 (features "kiosk_pass", "kiosk_mesh"; net/kioskSetup.ts) --
+  /** Make a new guest pass (old QR codes stop working). */
+  rotateGuestPass?: boolean;
+  guestPassRequired?: boolean;
+  /** UTC seconds, 0 = never. */
+  guestPassNotAfterS?: number;
+  /** The effects visitors may pick (<= 8 stored effect ids; none = every stored effect). */
+  kioskEffects?: { effectIds: string[] };
+  loopOnIdle?: boolean;
+  /** Set this exact 16-byte pass (proto3 JSON: base64). */
+  guestPass?: string;
+  visitorMesh?: boolean;
+  visitorMeshGroup?: number;
+  visitorAi?: boolean;
 }
 
 /** Owner-unlock this connection until it drops (proto KioskUnlock). Reply:
@@ -899,6 +913,30 @@ export interface KioskStatusMessage {
   ownerUnlocked?: boolean;
   hasSecret?: boolean;
   event?: KioskEventName;
+  // -- kiosk v2 (read with net/kioskSetup.ts kioskV2From) --
+  guestPassRequired?: boolean;
+  guestPassGen?: number;
+  visitorOk?: boolean;
+  kioskEffectMask?: number;
+  /** The loop run, for the visitor's "now playing" (loopId 0 = none; net/loop.ts flatLoopNow). */
+  loop?: {
+    loopId?: number;
+    entryIndex?: number;
+    nEntries?: number;
+    effectId?: string;
+    showingDeck?: number;
+    endsInMs?: number;
+    paused?: string | number;
+    resumeInS?: number;
+  };
+  scratchActive?: boolean;
+  /** The pass (base64), only in an owner-unlocked reply. */
+  guestPass?: string;
+  loopOnIdle?: boolean;
+  guestPassNotAfterS?: number;
+  visitorMesh?: boolean;
+  visitorMeshGroup?: number;
+  visitorAi?: boolean;
 }
 
 // -- Lamp power (docs/design/lamp-power.md; the "power" feature) --------------

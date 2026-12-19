@@ -26,7 +26,9 @@ import credits_scenarios  # noqa: E402
 import devmap_scenarios  # noqa: E402
 import editor_scenarios  # noqa: E402
 import groups_scenarios  # noqa: E402
+import kiosk_scenarios  # noqa: E402
 import layout_guard  # noqa: E402
+import loop_scenarios  # noqa: E402
 import mesh_scenarios  # noqa: E402
 import newfixture_scenarios  # noqa: E402
 import oobe_scenarios  # noqa: E402
@@ -39,6 +41,8 @@ SCENARIO_MODULES = [
     devmap_scenarios,
     editor_scenarios,
     groups_scenarios,
+    kiosk_scenarios,
+    loop_scenarios,
     mesh_scenarios,
     newfixture_scenarios,
     oobe_scenarios,

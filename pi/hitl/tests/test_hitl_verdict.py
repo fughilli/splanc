@@ -42,6 +42,12 @@ queued: position 4
 queued: position 3
 -- Test timed out at 2026-10-22 23:19:54 UTC --
 """
+GANG_DEADLINE = """\
+queued: position 43 class=pr-ci eta~46m21s
+released
+hitl_client.ReserveError: reservation gang of 3 did not activate (queue deadline passed; \
+last: the run's queue deadline passed) (rig http://hitl-rig-2:8087)
+"""
 WSS_NEVER_UP = """\
 reserved: id=7293a07def2bd666 on http://hitl-rig-1:8087 unit=c6-2ce684
 [flash] OK — booted the app and BLE is advertising
@@ -190,6 +196,8 @@ RESERVED_ON_MAC2 = "reserved: id=1 on http://hitl-rig-mac-2:8087 unit=c6-red cla
         (AMD_RIG_DOWN, "rig", "no_matching_unit on amd-rig"),
         (NO_UNIT_REPORTED_AS_FAIL, "rig", "no_matching_unit on tentacle-lamp-1"),
         (KILLED_WHILE_QUEUED, "rig", "killed_while_queued"),
+        # a mesh gang that never activated whole before the deadline: not "killed"
+        (GANG_DEADLINE, "rig", "gang_deadline on hitl-rig-2"),
         (RIG_SSH, "rig", "rig_ssh on hitl-rig-2"),
         # A DUT that never opens its socket can be the firmware: an ordinary failure
         # (and the attached serial log's text doesn't count as the test's output).
@@ -240,6 +248,29 @@ def test_the_summary_after_a_rig_error_is_still_rig_down(summary):
         "released\n" + summary
     )
     assert vc.classify_attempt(log) == ("rig", "no_ap on hitl-rig-mac-2")
+
+
+def test_a_rig_ble_stall_is_rig_down_naming_the_rig():
+    # kiosk_netstack on rig-1 (HITL run 49953635343): every product check passed, then
+    # the rig's Improv provisioner sat behind the rig's AP lock until ssh killed it.
+    # The driver now says so before its checks fail, and the verdict blames the rig.
+    log = (
+        "reserved: id=26c8db2350f84edf on http://hitl-rig-1:8087 unit=c6-711f48 class=pr-ci\n"
+        "[kiosk] ble replies: ['welcome', 'kiosk_status'] pushes=['KIOSK_EVENT_ACTIVITY']\n"
+        "[kiosk] rig BLE stalled: rig AP lock busy for 150s (adapter released meanwhile) "
+        "(rig http://hitl-rig-1:8087)\n"
+        "released\n"
+        "RESULT kiosk verdict=FAIL fw=None ble=8/9\n"
+        "[kiosk] FAIL ble/improv_graded: rig BLE stalled: rig AP lock busy for 150s\n"
+    )
+    assert vc.classify_attempt(log) == ("rig", "rig_ble on hitl-rig-1")
+    # provision_dut's error carries the provisioner's JSON: the same line, rig-side.
+    log = (
+        "reserved: id=1 on http://hitl-rig-2:8087 unit=c6-003f08 class=pr-ci\n"
+        'FAIL: provisioner exited 1: {"ok": false, "rig_side": true, "error": "rig BLE '
+        "stalled: still waiting for the rig's BLE adapter/AP locks after 260s\"}\n"
+    )
+    assert vc.classify_attempt(log) == ("rig", "rig_ble on hitl-rig-2")
 
 
 def test_a_failure_marker_beats_a_rig_line():

@@ -98,6 +98,14 @@ import {
   type ScheduleStateMessage,
   type SetScheduleMessage,
 } from "./schedule";
+import {
+  flatLoopState,
+  type DeleteLoopMessage,
+  type LoopControlMessage,
+  type LoopState,
+  type LoopStateMessage,
+  type SetLoopMessage,
+} from "./loop";
 import { LiveControl, applyAt } from "./liveControl";
 import { fxbFormatProblem } from "./fxbFormat";
 import {
@@ -110,6 +118,8 @@ import {
   meshRoute,
   MESH_DIRECT_FALLBACK,
   MESH_INNER_MAX,
+  MESH_VISITOR_EXTRA_TYPES,
+  MESH_VISITOR_FALLBACK,
   type MeshAdminOp,
   type MeshAdminResultInfo,
   type MeshInfoMessage,
@@ -427,6 +437,11 @@ export class LedMapperClient {
 
   // Single-flight response waiters, keyed by the reply's message type.
   private waiters = new Map<string, { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }>();
+  /** OTA chunks in flight, oldest first: the device answers each with an ota_status, in
+   * order, so pipelined chunks (otaUpdate.ts `window`) are matched first-in first-out. */
+  private otaFifo: { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }[] = [];
+  /** otaChunk may be called again before the last one is answered (see otaFifo). */
+  readonly otaPipelined = true;
   // One-shot listeners for the next handshake's welcome (waitForWelcome).
   private welcomeListeners = new Set<(w: WelcomeMessage) => void>();
   private pingWaiters = new Map<number, { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }>();
@@ -446,6 +461,7 @@ export class LedMapperClient {
   private meshSubs = new Set<(r: MeshResultInfo) => void>();
   /** Live control drives every fixture meshed with this one (mesh M5; net/mesh.ts). */
   private meshAll_ = false;
+  private meshVisitor_ = false;
   /** Whole-mesh sends by the op id this client gave them: what to send the connected
    * fixture alone if the gateway refuses one (MESH_DIRECT_FALLBACK). The newest few. */
   private meshSent = new Map<number, ClientMessage>();
@@ -991,7 +1007,7 @@ export class LedMapperClient {
       } catch (e) {
         // The gateway refused it and loaded nothing (alone in its mesh, or this
         // connection's session is gone): load it on this fixture, and say so.
-        if (!(e instanceof MeshSendRefused) || !MESH_DIRECT_FALLBACK.has(e.reason)) throw e;
+        if (!(e instanceof MeshSendRefused) || !this.meshFallbackCodes().has(e.reason)) throw e;
         this.meshFellBack(e.reason);
       }
     }
@@ -1113,10 +1129,18 @@ export class LedMapperClient {
    * output. Runtime-only (a reboot returns to 0.0 / RGB). Reply: welcome (echoes
    * the applied crossfade; a scheduled one — `applyAtMs`, as setEffect — echoes
    * the position before it). */
-  async setCrossfade(position: number, mode = 0, applyAtMs?: number): Promise<WelcomeMessage> {
+  async setCrossfade(
+    position: number,
+    mode = 0,
+    applyAtMs?: number,
+    glide?: { durationMs: number; curve?: number },
+  ): Promise<WelcomeMessage> {
     const p = Math.min(1, Math.max(0, position));
+    // `glide` (firmware feature "xf_ramp"): the device glides there over durationMs
+    // (curve 0 linear, 1 ease); older firmware ignores it and cuts.
+    const ramp = glide && glide.durationMs > 0 ? { durationMs: Math.min(600_000, Math.round(glide.durationMs)), curve: glide.curve ?? 1 } : {};
     return (await this.request(
-      { type: "set_crossfade", position: p, mode, ...applyAt(applyAtMs) } as unknown as ClientMessage,
+      { type: "set_crossfade", position: p, mode, ...applyAt(applyAtMs), ...ramp } as unknown as ClientMessage,
       "welcome",
     )) as unknown as WelcomeMessage;
   }
@@ -1388,23 +1412,7 @@ export class LedMapperClient {
 
   private async ota(msg: Record<string, unknown>, timeoutMs = this.requestTimeoutMs): Promise<OtaStatusMessage> {
     const r = (await this.request(msg as unknown as ClientMessage, "ota_status", timeoutMs)) as unknown as Partial<OtaStatusMessage>;
-    return {
-      type: "ota_status",
-      mode: r.mode ?? "MODE_UNKNOWN",
-      state: r.state ?? "STATE_IDLE",
-      version: r.version ?? 0,
-      size: r.size ?? 0,
-      offset: r.offset ?? 0,
-      error: r.error ?? "",
-      appVersion: r.appVersion ?? 0,
-      appFwVersion: r.appFwVersion ?? "",
-      loaderReason: r.loaderReason ?? "",
-      lastResult: r.lastResult ?? "",
-      loaderVersion: r.loaderVersion ?? 0,
-      maxChunk: r.maxChunk ?? 0,
-      slotSize: r.slotSize ?? 0,
-      board: r.board ?? "",
-    };
+    return otaStatusFrom(r);
   }
 
   /** The device's update state (needs the "ota" feature). */
@@ -1433,8 +1441,35 @@ export class LedMapperClient {
    * one: on a lossy Wi-Fi a 4 KB chunk can ride out several TCP retransmits (and the
    * loader a flash erase), and giving up early costs a fresh TLS handshake + resume
    * for a link that was about to deliver (the Python client waits 30 s too). */
-  otaChunk(offset: number, data: Uint8Array): Promise<OtaStatusMessage> {
-    return this.ota({ type: "ota_chunk", offset, data }, Math.max(this.requestTimeoutMs, OTA_TRANSFER_TIMEOUT_MS));
+  otaChunk(offset: number, data: Uint8Array, inflatedLen = 0): Promise<OtaStatusMessage> {
+    const timeoutMs = Math.max(this.requestTimeoutMs, OTA_TRANSFER_TIMEOUT_MS);
+    const reply = new Promise<ServerMessage>((resolve, reject) => {
+      const msg = inflatedLen > 0 ? { type: "ota_chunk", offset, data, inflatedLen } : { type: "ota_chunk", offset, data };
+      if (!this.send(msg as unknown as ClientMessage)) {
+        reject(new Error("not connected"));
+        return;
+      }
+      let settled = false;
+      const waiter = {
+        resolve: (m: ServerMessage) => {
+          if (settled) return;
+          settled = true;
+          resolve(m);
+        },
+        reject: (e: Error) => {
+          if (settled) return;
+          settled = true;
+          reject(e);
+        },
+      };
+      this.otaFifo.push(waiter);
+      this.schedule(() => {
+        const i = this.otaFifo.indexOf(waiter);
+        if (i >= 0) this.otaFifo.splice(i, 1);
+        waiter.reject(new RequestTimeoutError("ota_status", timeoutMs));
+      }, timeoutMs);
+    });
+    return reply.then((r) => otaStatusFrom(r as unknown as Partial<OtaStatusMessage>));
   }
 
   /** Verify (a SHA-256 read-back of ~2 MB) and select the new app. */
@@ -1543,6 +1578,15 @@ export class LedMapperClient {
     return (await this.request(msg, "kiosk_status", timeoutMs)) as unknown as KioskStatusMessage;
   }
 
+  /** A visitor presents the kiosk QR's guest pass (feature "kiosk_pass", D-715): this
+   * connection may then play until it drops. Rejects with a ServerErrorReply
+   * "kiosk_bad_pass" (wrong pass or generation; a 2 s lockout follows) or
+   * "kiosk_pass_expired". `gen` 0 = any generation. */
+  async kioskVisitorHello(pass: Uint8Array, gen: number, timeoutMs = 5000): Promise<KioskStatusMessage> {
+    const msg = { type: "kiosk_visitor_hello", pass, gen: Math.max(0, Math.floor(gen)) >>> 0 } as unknown as ClientMessage;
+    return (await this.request(msg, "kiosk_status", timeoutMs)) as unknown as KioskStatusMessage;
+  }
+
   /** Owner-unlock this connection until it drops. Rejects with a ServerErrorReply
    * "kiosk_bad_secret" on a wrong secret. */
   async kioskUnlock(secret: string, timeoutMs = 5000): Promise<KioskStatusMessage> {
@@ -1641,6 +1685,25 @@ export class LedMapperClient {
   setMeshAll(on: boolean): void {
     this.meshAll_ = on;
     this.meshDirectUntil = 0;
+    if (!on) this.meshVisitor_ = false;
+  }
+
+  /** A kiosk visitor's plays for the kiosk's whole group (D-720): whole-mesh control
+   * through this lamp, with the visitor's extra relay types (a stored effect load, "Back to
+   * the show") and the visitor's fallback (a refusal, NOT_ALLOWED included, sends the play
+   * to this lamp alone). The gateway picks the group; the visitor holds no mesh session. */
+  setMeshVisitor(on: boolean): void {
+    this.setMeshAll(on);
+    this.meshVisitor_ = on;
+  }
+
+  get meshVisitor(): boolean {
+    return this.meshVisitor_;
+  }
+
+  /** The refusals after which a whole-mesh change goes to this fixture alone. */
+  private meshFallbackCodes(): ReadonlySet<string> {
+    return this.meshVisitor_ ? MESH_VISITOR_FALLBACK : MESH_DIRECT_FALLBACK;
   }
 
   /** Hear when a whole-mesh change went to the connected fixture alone because the gateway
@@ -1727,6 +1790,70 @@ export class LedMapperClient {
   async getSchedule(page = 0, timeoutMs = 5000): Promise<ScheduleState> {
     const msg = { type: "get_schedule", page } as unknown as ClientMessage;
     return flatScheduleState((await this.request(msg, "schedule_state", timeoutMs)) as unknown as ScheduleStateMessage);
+  }
+
+  /** Loops (feature "loop", docs/design/loop-mode.md; net/loop.ts): the list and the run,
+   * or with `loopId` that loop and up to 8 of its entries from `entryOffset`. */
+  async getLoops(loopId = 0, entryOffset = 0, timeoutMs = 5000): Promise<LoopState> {
+    const msg = { type: "get_loops", ...(loopId ? { loopId } : {}), ...(entryOffset ? { entryOffset } : {}) } as unknown as ClientMessage;
+    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Add or replace a loop, one page of entries at a time (net/loop.ts saveLoop pages it). */
+  async setLoop(req: Omit<SetLoopMessage, "type">, timeoutMs = 5000): Promise<LoopState> {
+    const msg = { type: "set_loop", ...req } as unknown as ClientMessage;
+    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Delete one loop (`id`) or `all`. A running loop that is deleted stops. */
+  async deleteLoop(req: Omit<DeleteLoopMessage, "type">, timeoutMs = 5000): Promise<LoopState> {
+    const msg = { type: "delete_loop", ...req } as unknown as ClientMessage;
+    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Play / stop / skip / pause / resume the loop run (net/loop.ts loopControlMessage). */
+  async loopControl(req: Omit<LoopControlMessage, "type">, timeoutMs = 5000): Promise<LoopState> {
+    const msg = { type: "loop_control", ...req } as unknown as ClientMessage;
+    return flatLoopState((await this.request(msg, "loop_state", timeoutMs)) as unknown as LoopStateMessage);
+  }
+
+  /** Keep a compiled effect in the store of every fixture of this one's mesh (gateway
+   * feature "mesh_store"): an effect share whose submit_effect has `store`. This fixture
+   * answers as a store would (result_ready, or its error); the members' answers come back
+   * as the mesh result (a full store: FAILED with code 0xb021). Needs this connection
+   * unlocked on the mesh, as {@link meshSend}. */
+  async meshStoreEffect(
+    effectId: string,
+    name: string,
+    fxb: Uint8Array,
+    opts: { timeoutMs?: number } = {},
+  ): Promise<{ reply: ResultReadyMessage; mesh: MeshResultInfo | null }> {
+    this.checkFxbFormat(fxb);
+    for (const fn of this.activitySubs) fn();
+    const opId = ((Date.now() & 0xffff) << 12 | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
+    const inner = encodeClient({ type: "submit_effect", effectId, fxb, store: true, name } as unknown as ClientMessage);
+    const wait = (opts.timeoutMs ?? 12_000) + 3000;
+    let off: () => void = () => {};
+    const result = new Promise<MeshResultInfo | null>((resolve) => {
+      const t = setTimeout(() => {
+        off();
+        resolve(null);
+      }, wait);
+      off = this.onMeshResult((r) => {
+        if ((r.opId ?? 0) >>> 0 !== opId) return;
+        clearTimeout(t);
+        off();
+        resolve(r);
+      });
+    });
+    let reply: ResultReadyMessage;
+    try {
+      reply = await this.sendChunked("EFFECT", meshShareMessage(inner, { opId, wantReply: true, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) }));
+    } catch (e) {
+      off();
+      throw e;
+    }
+    return { reply, mesh: await result };
   }
 
   /** The lamp's power state + config. */
@@ -2177,7 +2304,8 @@ export class LedMapperClient {
       // Whole-mesh control: relayable messages go through this fixture to every member; the
       // reply is still this fixture's own (net/mesh.ts). One too big for a mesh packet (an
       // effect program) goes here directly and to the others through mesh effect sharing.
-      const route = this.meshRouting() ? meshRoute(msg, encodeClient) : ({ kind: "direct" } as const);
+      const extra = this.meshVisitor_ ? MESH_VISITOR_EXTRA_TYPES : undefined;
+      const route = this.meshRouting() ? meshRoute(msg, encodeClient, extra) : ({ kind: "direct" } as const);
       this.sock.send(encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg));
       if (route.kind === "large") meshLargeSender()?.share(this, msg, route.inner);
       if (KIOSK_ACTIVITY_TYPES.has(msg.type as string)) for (const fn of this.activitySubs) fn();
@@ -2252,7 +2380,7 @@ export class LedMapperClient {
         // A whole-mesh change the gateway refused without applying it anywhere, for a reason
         // that leaves this fixture reachable (alone in its mesh, or no session): send it here
         // directly. Its own reply then answers whoever waits for it; the user is told.
-        if (sent && code !== null && MESH_DIRECT_FALLBACK.has(code) && this.sock?.readyState === SOCKET_OPEN) {
+        if (sent && code !== null && this.meshFallbackCodes().has(code) && this.sock?.readyState === SOCKET_OPEN) {
           try {
             this.sock.send(encodeClient(sent));
             this.meshFellBack(code);
@@ -2278,6 +2406,10 @@ export class LedMapperClient {
     if ((msg.type as string) === "kiosk_status") {
       // Subscribers see every kiosk_status (pushes included), then any waiter.
       for (const fn of this.kioskSubs) fn(msg as unknown as KioskStatusMessage);
+    }
+    if ((msg.type as string) === "ota_status" && this.otaFifo.length > 0) {
+      this.otaFifo.shift()!.resolve(msg);
+      return;
     }
     if ((msg.type as string) === "power_state" && this.powerSubs.size > 0) {
       // Likewise power_state: every push reaches the subscribers, then a waiter.
@@ -2435,6 +2567,7 @@ export class LedMapperClient {
   private failWaiters(err: Error): void {
     for (const w of this.waiters.values()) w.reject(err);
     this.waiters.clear();
+    for (const w of this.otaFifo.splice(0)) w.reject(err);
     for (const w of this.pingWaiters.values()) w.reject(err);
     this.pingWaiters.clear();
   }
@@ -2548,5 +2681,26 @@ function normalizeProfile(r: Partial<CaptureProfileFlat>): CaptureProfileFlat {
     lcGain: r.lcGain ?? 0,
     capturedAtMs: Number(r.capturedAtMs ?? 0),
     exposure: r.exposure ?? 0,
+  };
+}
+
+/** An ota_status reply with every field defaulted. */
+function otaStatusFrom(r: Partial<OtaStatusMessage>): OtaStatusMessage {
+  return {
+    type: "ota_status",
+    mode: r.mode ?? "MODE_UNKNOWN",
+    state: r.state ?? "STATE_IDLE",
+    version: r.version ?? 0,
+    size: r.size ?? 0,
+    offset: r.offset ?? 0,
+    error: r.error ?? "",
+    appVersion: r.appVersion ?? 0,
+    appFwVersion: r.appFwVersion ?? "",
+    loaderReason: r.loaderReason ?? "",
+    lastResult: r.lastResult ?? "",
+    loaderVersion: r.loaderVersion ?? 0,
+    maxChunk: r.maxChunk ?? 0,
+    slotSize: r.slotSize ?? 0,
+    board: r.board ?? "",
   };
 }
