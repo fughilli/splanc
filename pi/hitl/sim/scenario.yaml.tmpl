@@ -1,0 +1,19 @@
+# Rendered by harness/pyrite_backend.py: one splanc ESP32-C6 on the in-engine WPA2 AP, a host-driven BLE central (the bleak shim's peer),
+# the AP's gateway forwarding the device's 443/80/81 to localhost, and two WS2812 decoders (GPIO20 = channel 0, GPIO14 = channel 1).
+machines:
+  splanc:
+    mcu: ESP32-C6
+    flash: $flash
+    overlay: $board
+media:
+  - type: ble
+    connect: [splanc.radio, splanc.phone]
+  - type: wifi
+    channel: 1
+    connect: [splanc.wifi]
+    ap: { ssid: $ssid, password: $psk }
+    gateway: { mdns: $mdns, mdns_rewrite: false, forward: [{ host: $p443, device: 443 }, { host: $p80, device: 80 }, { host: $p81, device: 81 }, { host: $osc, device: 9000, proto: udp }] }
+  - type: uart
+    connect: [splanc.usj]
+    bridge: tcp:$usj
+timeout: $timeout
