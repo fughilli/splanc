@@ -269,7 +269,6 @@ int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
   return reply_error("player_unavailable", "the player (P4) did not answer");
 }
 
-
 // The window's reply length in tx (a chunk_ack, or the whole mesh_send's reply on the last),
 // 0 none, -1 drop the session, or -4 when the window isn't one of ours (the P4 takes it).
 int mesh_upload(uint16_t session, const uint8_t *msg, size_t len) {
