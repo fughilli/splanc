@@ -1,0 +1,258 @@
+//! The P4's dual-core frame (fx_smp.rs, docs/design/p4-dual-core.md) gives
+//! exactly lm_fx_shade's colours: after lm_fx_smp_begin says yes, two threads
+//! (standing in for the P4's two cores) take 16-LED chunks from a shared counter
+//! and shade them with lm_fx_smp_batch. One deck, a memo-cached deck, two decks
+//! crossfading (RGB and HSV) with a diverging program (scalar fallback on each
+//! core's VM copy); a state-writing program and lm_fx_smp(0) stay on one core.
+//!
+//! Own binary: the player is process-global.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use ledmapper_pb::ledmapper_::v1_ as pb;
+use ledmapper_player_ffi::{
+    lm_fx_shade, lm_fx_smp, lm_fx_smp_batch, lm_fx_smp_begin, lm_fx_update, lm_player_handle, lm_player_init,
+};
+use micropb::{MessageDecode, MessageEncode, PbEncoder};
+use pb::ClientMessage_::Msg as CMsg;
+use pb::ServerMessage_::Msg as SMsg;
+
+const N: usize = 300;
+
+fn handle(msg: CMsg) -> Option<SMsg> {
+    let env = pb::ClientMessage { r#msg: Some(msg) };
+    let mut enc = PbEncoder::new(micropb::heapless::Vec::<u8, 4096>::new());
+    env.encode(&mut enc).unwrap();
+    let frame = enc.into_writer().to_vec();
+    let mut out = vec![0u8; 4096];
+    let n = unsafe {
+        lm_player_handle(
+            frame.as_ptr(),
+            frame.len(),
+            0,
+            0,
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    if n == 0 {
+        return None;
+    }
+    let mut reply = pb::ServerMessage::default();
+    reply
+        .decode_from_bytes(&out[..n as usize])
+        .expect("reply decodes");
+    reply.r#msg
+}
+
+fn len_field(f: u32, b: &[u8]) -> Vec<u8> {
+    let mut v = Vec::new();
+    let mut put = |mut n: usize| {
+        while n >= 0x80 {
+            v.push((n as u8) | 0x80);
+            n >>= 7;
+        }
+        v.push(n as u8);
+    };
+    put(((f << 3) | 2) as usize);
+    put(b.len());
+    v.extend_from_slice(b);
+    v
+}
+
+/// SubmitEffect (hand-encoded: the generated fxb field keeps a 64 B cap).
+fn submit(deck: u32, id: &str, src: &str) {
+    let fxb = ledmapper_fx_compiler::compile(src).expect("compiles").fxb;
+    let mut body = len_field(1, id.as_bytes());
+    body.extend(len_field(2, &fxb));
+    body.extend([3 << 3, 1, 4 << 3, deck as u8]);
+    let frame = len_field(21, &body);
+    let mut out = vec![0u8; 4096];
+    let n = unsafe {
+        lm_player_handle(
+            frame.as_ptr(),
+            frame.len(),
+            0,
+            0,
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    assert!(n > 0);
+    let mut reply = pb::ServerMessage::default();
+    reply
+        .decode_from_bytes(&out[..n as usize])
+        .expect("reply decodes");
+    assert!(
+        matches!(reply.r#msg, Some(SMsg::ResultReady(_))),
+        "{id}: {:?}",
+        reply.r#msg
+    );
+}
+
+fn crossfade(pos: f64, mode: u32) {
+    handle(CMsg::SetCrossfade(pb::SetCrossfade {
+        r#position: pos,
+        r#mode: mode,
+        ..Default::default()
+    }));
+}
+
+fn pos(i: usize) -> [f32; 3] {
+    let t = i as f32 / N as f32;
+    [
+        (t * 37.0).sin() * 0.4,
+        t * 1.3 - 0.2,
+        (t * 11.0).cos() * 0.25,
+    ]
+}
+
+fn smp_status() -> String {
+    let mut b = [0u8; 160];
+    let n = unsafe { lm_fx_smp(-1, b.as_mut_ptr(), b.len()) };
+    String::from_utf8_lossy(&b[..n]).into_owned()
+}
+
+/// Shared output of the two threads (disjoint chunks).
+#[derive(Clone, Copy)]
+struct Out(*mut Option<[u8; 3]>);
+unsafe impl Send for Out {}
+unsafe impl Sync for Out {}
+
+/// One core's share: 16-LED chunks from `next` until none are left.
+fn share(core: u32, next: &AtomicUsize, out: Out) {
+    loop {
+        let i0 = next.fetch_add(16, Ordering::Relaxed);
+        if i0 >= N {
+            break;
+        }
+        let m = 16.min(N - i0);
+        let xyz: Vec<f32> = (i0..i0 + m).flat_map(pos).collect();
+        let mut rgb = vec![0u8; 3 * m];
+        let ok = unsafe { lm_fx_smp_batch(core, i0 as u32, m as u32, xyz.as_ptr(), rgb.as_mut_ptr()) };
+        for j in 0..m {
+            let c = (ok & (1 << j) != 0).then(|| [rgb[3 * j], rgb[3 * j + 1], rgb[3 * j + 2]]);
+            // SAFETY: chunk i0..i0+m is this thread's alone.
+            unsafe { *out.0.add(i0 + j) = c };
+        }
+    }
+}
+
+/// One frame: update, every LED through lm_fx_shade, then (when the frame may
+/// split, which must equal `split`) both "cores" through lm_fx_smp_batch.
+fn check_frame(f: u32, split: bool, what: &str) {
+    assert!(unsafe { lm_fx_update(10.0 + f as f32 / 30.0, 1.0 / 30.0, f, N as u32) });
+    let mut want = vec![None; N];
+    for (i, w) in want.iter_mut().enumerate() {
+        let p = pos(i);
+        let mut rgb = [0u8; 3];
+        if unsafe { lm_fx_shade(i as u32, p[0], p[1], p[2], rgb.as_mut_ptr()) } {
+            *w = Some(rgb);
+        }
+    }
+    let got_split = unsafe { lm_fx_smp_begin() } != 0;
+    assert_eq!(got_split, split, "{what}: frame {f}: split? {}", smp_status());
+    if !split {
+        return;
+    }
+    let mut got = vec![None; N];
+    let out = Out(got.as_mut_ptr());
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        let nx = &next;
+        s.spawn(move || share(1, nx, out));
+        share(0, &next, out);
+    });
+    for i in 0..N {
+        assert_eq!(got[i], want[i], "{what}: frame {f} LED {i}");
+    }
+}
+
+const PLASMA: &str = r#"
+uniform float speed : 0.0 .. 4.0 = 1.0;
+vec3 shade(Led led) {
+  float t = time * speed;
+  float v = sin(led.pos.x * 9.0 + t) + sin(led.pos.y * 7.0 - t * 1.3) + sin((led.pos.x + led.pos.z) * 5.0 + t * 0.7);
+  return hsv2rgb(fract(v * 0.25 + 0.5), 0.9, 0.5 + 0.5 * sin(v));
+}
+"#;
+
+/// A per-LED invariant the compiler memoizes (FLAG_MEMO): the LED cache is
+/// written by whichever core shades the LED first.
+const MEMO: &str = r#"
+uniform float speed : 0.0 .. 4.0 = 1.0;
+vec3 shade(Led led) {
+  float h = fract(sin(dot(led.pos, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+  float w = sin(led.pos.x * 13.0) * cos(led.pos.y * 11.0) * sin(led.pos.z * 7.0);
+  return hsv2rgb(fract(h + w * 0.2 + time * speed * 0.1), 0.8, 0.6);
+}
+"#;
+
+const RAINY: &str = r#"
+vec3 shade(Led led) {
+  float h = fract(sin(float(led.idx) * 12.9898) * 43758.5453);
+  if (h > 0.7) {
+    return vec3(h, 0.2, 1.0 - h);
+  }
+  return vec3(0.0, fract(h * 3.0 + time), 0.1);
+}
+"#;
+
+/// shade() writes state: order-dependent, so it must stay on one core.
+const STATEFUL: &str = r#"
+state float acc;
+void update() { acc = acc + dt; }
+vec3 shade(Led led) {
+  float v = fract(led.pos.z + acc);
+  if (v > 0.5) { acc = v; }
+  return vec3(v, v, v);
+}
+"#;
+
+#[test]
+fn split_frames_match_per_led_shade() {
+    lm_player_init(N as u32);
+    submit(0, "plasma", PLASMA);
+    let mut f = 0;
+    for _ in 0..3 {
+        check_frame(f, true, "one deck");
+        f += 1;
+    }
+    submit(0, "memo", MEMO);
+    for _ in 0..4 {
+        check_frame(f, true, "memo deck");
+        f += 1;
+    }
+    // Two decks: the crossfade blend per LED, both colour modes; RAINY diverges.
+    submit(1, "rainy", RAINY);
+    for (x, mode) in [(0.0, 0), (0.35, 0), (0.8, 1), (1.0, 0)] {
+        crossfade(x, mode);
+        for _ in 0..3 {
+            check_frame(f, true, "two decks");
+            f += 1;
+        }
+    }
+    for _ in 0..35 {
+        check_frame(f, true, "rainy alone");
+        f += 1;
+    }
+    let s = smp_status();
+    assert!(s.contains("safe=1/1"), "{s}");
+    // A state write in shade() (deck B, alone at 1.0): one core.
+    submit(1, "stateful", STATEFUL);
+    check_frame(f, false, "stateful");
+    f += 1;
+    // Deck A alone again (pure), then the switch.
+    crossfade(0.0, 0);
+    check_frame(f, true, "plasma back");
+    f += 1;
+    let mut b = [0u8; 160];
+    unsafe { lm_fx_smp(0, b.as_mut_ptr(), b.len()) };
+    check_frame(f, false, "smp off");
+    unsafe { lm_fx_smp(1, b.as_mut_ptr(), b.len()) };
+    let s = smp_status();
+    assert!(s.starts_with("fx smp=1"), "{s}");
+    let scalar1: u32 = s.split("scalar=").nth(1).unwrap().split('/').nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+    assert!(scalar1 > 0, "core 1 ran scalar fallbacks (rainy): {s}");
+    println!("{s}");
+}

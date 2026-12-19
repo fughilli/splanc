@@ -829,14 +829,86 @@ impl Vm {
         budget: &Budget,
         out: &mut [Rgb; L],
     ) -> Result<(), Bail> {
-        // The hoisted per-frame prepare, exactly as run_shade_counted does it.
+        self.prep_frame(prog, frame, budget);
+        // The learned write set lives in the VM; lend it to the read-only pass.
+        let mut w = core::mem::replace(&mut self.lane_w, LaneW::new());
+        let r = self.lanes_pass(&mut w, prog, frame, leds, sc, budget, out);
+        self.lane_w = w;
+        r?;
+        // Commit the owned writes in lane order (a padded lane repeats its twin's
+        // identical writes).
+        if !self.lane_w.writes() {
+            return Ok(());
+        }
+        for l in 0..L {
+            for e in &sc.wl[l][..sc.wl_n[l] as usize] {
+                if e.addr & W_STATE != 0 {
+                    self.state[(e.addr & !W_STATE) as usize] = f32::from_bits(e.val);
+                } else {
+                    let (o, n) = (e.addr as usize, e.len as usize);
+                    if !self.arena_ptr.is_null() && o + n <= self.arena_len {
+                        // SAFETY: in bounds of the bound arena.
+                        let a = unsafe {
+                            core::slice::from_raw_parts_mut(self.arena_ptr, self.arena_len)
+                        };
+                        a[o..o + n].copy_from_slice(&e.val.to_le_bytes()[..n]);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The per-frame work hoisted out of the LED loop (the memo prepare), exactly
+    /// as run_shade_counted does it. [`Vm::run_shade_lanes`] runs it itself; two
+    /// cores sharing one VM through [`Vm::run_shade_lanes_ro`] run it once first
+    /// (docs/design/p4-dual-core.md).
+    pub fn prep_frame(&mut self, prog: &Program, frame: &Frame, budget: &Budget) {
         if prog.flags & FLAG_MEMO != 0 {
             self.prep_if_stale(prog, frame, budget);
         }
+    }
+
+    /// [`Vm::run_shade_lanes`] on a VM shared read-only between cores
+    /// (`fx_vm::smp`). [`Vm::prep_frame`] must already have run for this frame,
+    /// and `w` is the calling core's own learned set. Only for programs that write
+    /// nothing a later LED can see (`smp::shade_parallel_safe`): a batch that
+    /// would write anyway bails with `Unsupported` and commits nothing (`out` is
+    /// then unspecified; the caller reshades the batch).
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_shade_lanes_ro(
+        &self,
+        w: &mut LaneW,
+        prog: &Program,
+        frame: &Frame,
+        leds: &[Led; L],
+        sc: &mut LaneScratch,
+        budget: &Budget,
+        out: &mut [Rgb; L],
+    ) -> Result<(), Bail> {
+        self.lanes_pass(w, prog, frame, leds, sc, budget, out)?;
+        if w.writes() {
+            return Err(Bail::Unsupported);
+        }
+        Ok(())
+    }
+
+    /// One lane pass with learning and retries; the writes stay in `sc`'s logs.
+    #[allow(clippy::too_many_arguments)]
+    fn lanes_pass(
+        &self,
+        w: &mut LaneW,
+        prog: &Program,
+        frame: &Frame,
+        leds: &[Led; L],
+        sc: &mut LaneScratch,
+        budget: &Budget,
+        out: &mut [Rgb; L],
+    ) -> Result<(), Bail> {
         let key = (prog.code.as_ptr() as usize, prog.code.len());
-        if self.lane_w.key != key {
-            self.lane_w = LaneW::new();
-            self.lane_w.key = key;
+        if w.key != key {
+            *w = LaneW::new();
+            w.key = key;
         }
         let arena: &[u8] = if self.arena_ptr.is_null() || self.arena_len == 0 {
             &[]
@@ -879,7 +951,6 @@ impl Vm {
             link_ptr: self.link_ptr,
             link_len: self.link_len,
         };
-        let w = &mut self.lane_w;
         // A bail that taught `w` something (a newly written region, or the
         // switch to SIMT) had no effects (writes commit only on success):
         // rerun the batch with what it learned, so the caller's policy only
@@ -903,29 +974,7 @@ impl Vm {
                 r => break r,
             }
         };
-        r?;
-        // Commit the owned writes in lane order (a padded lane repeats its twin's
-        // identical writes).
-        if !self.lane_w.writes() {
-            return Ok(());
-        }
-        for l in 0..L {
-            for e in &sc.wl[l][..sc.wl_n[l] as usize] {
-                if e.addr & W_STATE != 0 {
-                    self.state[(e.addr & !W_STATE) as usize] = f32::from_bits(e.val);
-                } else {
-                    let (o, n) = (e.addr as usize, e.len as usize);
-                    if !self.arena_ptr.is_null() && o + n <= self.arena_len {
-                        // SAFETY: in bounds of the bound arena.
-                        let a = unsafe {
-                            core::slice::from_raw_parts_mut(self.arena_ptr, self.arena_len)
-                        };
-                        a[o..o + n].copy_from_slice(&e.val.to_le_bytes()[..n]);
-                    }
-                }
-            }
-        }
-        Ok(())
+        r
     }
 }
 
