@@ -798,6 +798,9 @@ The intrinsics all take and return `int`:
 **Recommendation.**
 
 - **IMUs and anything sampled at ≥ ~20 Hz stay native.**
+  Measured on HITL with a simulated IMU (docs/design/lp-core.md §4.3): under a
+  heavy effect the driver-VM IMU delivers 33 of its 100 Hz (the loop-task try-lock
+  loses to render), while the native FIFO path holds 99.9 Hz.
   - The FIFO gives exact dt and keeps the sampler off the player mutex and off
     the netstack's task.
   - It does 6× fewer bus transactions.
