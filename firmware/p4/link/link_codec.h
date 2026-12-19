@@ -105,6 +105,7 @@ enum {
 };
 enum {
   LK_FE_MESH = 1 << 0,  // the front end runs the mesh layer (mesh_ffi): the P4's Welcome says "mesh"
+  LK_FE_MESH_GW = 1 << 1,  // ...and is the mesh gateway (the app's mesh_send): the Welcome says "mesh_gw"
 };
 
 // The P4's HEARTBEAT body (P4 -> front end; empty from older P4 images): the player status a
