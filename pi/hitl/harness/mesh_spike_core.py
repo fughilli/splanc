@@ -11,6 +11,16 @@ from dataclasses import dataclass, field
 # §4.4 exit: frames flow both ways in both cases with >= 95 % delivery at one hop.
 DELIVERY_MIN = 0.95
 
+# A received frame hotter than this (dBm) is past the C6 receiver's linear range: two
+# bench DUTs centimetres apart at the template's full power. In one rig-2 run, c6-71226c's
+# broadcasts reached c6-11f914 at +1..+4 dBm and 43..54 % of them were lost, while the
+# same pair at -6 dBm the other way delivered 96-100 %; in the same run's power sweep the
+# full-power 11 and 24 Mb/s broadcasts (-6 dBm) delivered 67 / 68 % and the same frames
+# 8 dB weaker 97 / 99 %. That measures the bench, not the mesh (lamps sit metres apart),
+# so a gated scenario lost to overload is measured again at NEAR_PWR and judged on that.
+RSSI_OVERLOAD_DBM = -10
+NEAR_PWR = 0x0C  # power byte (the sweep's middle step: ~8 dB under the template's 0x14)
+
 _KV = re.compile(r"(\w+)=(\S+)")
 _HEX = re.compile(r"^[0-9a-f]+$")
 
@@ -273,6 +283,12 @@ def timestamp_found(
         and rx.ia_err_avg <= max_ia_err_us
         and 0 <= rx.ts_lag_max - rx.ts_lag_min < max_lag_spread_us
     )
+
+
+def overloaded(s: Scenario) -> bool:
+    """Short of DELIVERY_MIN with the receiver overloaded (RSSI_OVERLOAD_DBM): re-measure
+    at NEAR_PWR before judging it."""
+    return s.rx is not None and s.delivery < DELIVERY_MIN and s.rx.rssi_max > RSSI_OVERLOAD_DBM
 
 
 def verdict(scenarios: dict[str, Scenario], required: list[str]) -> tuple[bool, list[str]]:
