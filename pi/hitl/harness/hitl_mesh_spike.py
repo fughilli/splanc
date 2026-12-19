@@ -43,11 +43,13 @@ from mesh_gang import acquire_gang, export_serial_log
 from mesh_spike_core import (
     DELIVERY_MIN,
     DISCOVERY_ANSWER,
+    NEAR_PWR,
     RxStat,
     Scenario,
     TxStat,
     discovery_state,
     lost_seqs,
+    overloaded,
     parse_line,
     retries_proven,
     timestamp_found,
@@ -284,6 +286,23 @@ class Bench:
         self.job(f"{prefix}.a_to_b", self.a, self.b, n, iv, **kw)
         self.job(f"{prefix}.b_to_a", self.b, self.a, n, iv, **kw)
 
+    def both_ways_gated(self, prefix: str, n: int, iv: int, **kw) -> None:
+        """both_ways for a gated scenario: a direction lost to receiver overload (the two
+        DUTs too close at full power, mesh_spike_core.overloaded) is measured again at
+        NEAR_PWR under the gated name; the full-power result stays as `<name>.full_pwr`."""
+        for name, tx, rx in (
+            (f"{prefix}.a_to_b", self.a, self.b),
+            (f"{prefix}.b_to_a", self.b, self.a),
+        ):
+            s = self.job(name, tx, rx, n, iv, **kw)
+            if overloaded(s) and "pwr" not in kw:
+                _log(
+                    f"[mesh_spike] {name}: receiver overloaded (rssi max {s.rx.rssi_max} dBm);"
+                    f" again at pwr={NEAR_PWR:#x}"
+                )
+                self.scenarios[f"{name}.full_pwr"] = s
+                self.job(name, tx, rx, n, iv, pwr=NEAR_PWR, **kw)
+
     def dump_rxv(self, label: str, rates: tuple[int, ...] = ()) -> None:
         """RX vectors for contrasting frames (length, broadcast vs unicast, rate), so the
         field offsets can be read off silicon."""
@@ -417,10 +436,10 @@ def run(args: argparse.Namespace) -> int:
         # Root-causing broadcast loss: the same with BLE advertising stopped on both.
         for d in duts:
             d.cmd("MESH BLEADV 0")
-        bench.both_ways("idle.bcast_1M_noadv", n, iv, da="bc", rate=0)
+        bench.both_ways_gated("idle.bcast_1M_noadv", n, iv, da="bc", rate=0)
         for d in duts:
             d.cmd("MESH BLEADV 1")
-        bench.both_ways("idle.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries)
+        bench.both_ways_gated("idle.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries)
         bench.job("idle.ucast_noack.a_to_b", a, b, n, iv, da="peer", rate=0, ack=0)
         bench.job(
             "idle.ghost_retry", a, b, 30, 30000, da=GHOST, rate=0, ack=1, tries=args.tries, dbg=8
@@ -516,10 +535,10 @@ def run(args: argparse.Namespace) -> int:
                 bench.both_ways("assoc.bcast_1M", n, iv, da="bc", rate=0)
                 for d in duts:
                     d.cmd("MESH BLEADV 0")
-                bench.both_ways("assoc.bcast_1M_noadv", n, iv, da="bc", rate=0)
+                bench.both_ways_gated("assoc.bcast_1M_noadv", n, iv, da="bc", rate=0)
                 for d in duts:
                     d.cmd("MESH BLEADV 1")
-                bench.both_ways(
+                bench.both_ways_gated(
                     "assoc.ucast_ack", n, iv, da="peer", rate=0, ack=1, tries=args.tries
                 )
                 bench.job(
