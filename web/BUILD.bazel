@@ -126,6 +126,7 @@ copy_to_bin(
         "src/geom/groupSuggest.ts",
         "src/geom/groupTree.ts",
         "src/geom/ledGroups.ts",
+        "src/geom/fixtureSummary.ts",  # splanc://fixture/summary, shared with the in-app AI's FIXTURE block
         "src/net/ledGroupsWire.ts",
         "src/fx/preview.ts",
         "src/fx/wasmLoad.ts",  # preview.ts's retrying wasm loader
