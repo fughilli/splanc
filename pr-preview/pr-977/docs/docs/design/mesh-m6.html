@@ -488,6 +488,10 @@ use, freed after 20 s idle; <code class="docutils literal notranslate"><span cla
 task, PR-40); applying scenes (staging, dispatching state frames, the catch-up’s reads) in
 <code class="docutils literal notranslate"><span class="pre">ns_mesh_scenes</span></code> on loopTask’s stack after the tick; the effect load itself on the render
 task at its frame (the only way to switch on one frame).</p></li>
+<li><p><strong>Into every store</strong> (<code class="docutils literal notranslate"><span class="pre">mesh_store</span></code>, loop mode: docs/design/loop-mode.md “On a mesh”): a
+share whose <code class="docutils literal notranslate"><span class="pre">submit_effect</span></code> has <code class="docutils literal notranslate"><span class="pre">store</span></code> is dispatched on loopTask like a state frame, which
+writes the member’s effect store; it is never staged, cued or timed, and the gateway stores
+its own copy when it starts the share. A refusing store answers 0xb030..0xb032.</p></li>
 </ul>
 </section>
 <section id="cue-then-switch-at-a-given-time-mesh-cue-synced-show-md-deploys">
