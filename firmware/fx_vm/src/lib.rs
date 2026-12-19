@@ -1395,6 +1395,9 @@ pub struct Vm {
     // identified by `prep_key`, since the last update()/set_uniform/set_graph?
     prep_valid: bool,
     prep_key: [u32; PREP_KEY_WORDS],
+    /// What shade() writes, as the lane executor has learned it (lanes::LaneW).
+    #[cfg(fx_lanes)]
+    lane_w: lanes::LaneW,
 }
 
 const PREP_KEY_WORDS: usize = 3;
@@ -1581,6 +1584,8 @@ impl Default for Vm {
             bind_shade: false,
             prep_valid: false,
             prep_key: [0; PREP_KEY_WORDS],
+            #[cfg(fx_lanes)]
+            lane_w: lanes::LaneW::new(),
         }
     }
 }
