@@ -9,6 +9,7 @@
 
 import { installAppLog } from "../../store/appLogStore";
 import { installFeedbackFlusher } from "../../feedback/appFeedback";
+import { installCompileTelemetry } from "../../feedback/appCompileTelemetry";
 import "../kit/fonts.css";
 import "../kit/tokens.css";
 import "./app.css";
@@ -85,6 +86,7 @@ async function main(): Promise<void> {
   installAppLog();
   // Agent-feedback reports queued while offline go out when the app is back.
   installFeedbackFlusher();
+  installCompileTelemetry();
   // The hue-code kernel (wasm) must be callable before any capture / decode /
   // sim render runs; already resolved wherever it compiled synchronously.
   await codeKernelReady;
