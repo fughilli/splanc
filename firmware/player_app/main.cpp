@@ -3532,6 +3532,33 @@ static uint32_t render_once() {
       uint32_t shade_bad = 0;  // shades cancelled by the bounded-exec guard
       // The whole per-LED shade loop is timed as one span (never per LED — that
       // would add a counter read to the hottest inner loop 256x/frame).
+#if CONFIG_IDF_TARGET_ESP32P4
+      // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
+      // lm_fx_shade): batches of consecutive mapped LEDs; an unmapped LED ends
+      // the batch and goes black, exactly as the per-LED loop below.
+      uint32_t i0 = 0;
+      while (i0 < n) {
+        float bxyz[16 * 3];
+        uint8_t brgb[16 * 3];
+        uint32_t m = 0;
+        while (m < 16 && i0 + m < n && lm_map_led(i0 + m, &id, &bxyz[3 * m])) m++;
+        if (m == 0) {
+          leds[i0++] = Rgb::Black;  // no map entry
+          continue;
+        }
+        uint32_t ok = lm_fx_shade_batch(i0, m, bxyz, brgb);
+        for (uint32_t j = 0; j < m; j++) {
+          if (ok & (1u << j)) {
+            leds[i0 + j] = cc_apply(&brgb[3 * j]);
+          } else {
+            shade_bad++;  // cancelled: keep the LED's previous colour
+          }
+        }
+        i0 += m;
+      }
+      (void)rgb;
+      (void)xyz;
+#else
       for (uint32_t i = 0; i < n; i++) {
         // Shade over the stored fixture position (map order == LED order here).
         if (lm_map_led(i, &id, xyz)) {
@@ -3546,6 +3573,7 @@ static uint32_t render_once() {
           leds[i] = Rgb::Black;  // no map entry
         }
       }
+#endif
       // Blank only the TRANSMITTED tail [n, xmit_len); LEDs past xmit_len are
       // never pushed (exact-count transmit), so blanking to kMaxLeds is dead
       // work — and at kMaxLeds=1024 it dominated the cheapest effect's frame.

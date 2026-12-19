@@ -1596,6 +1596,18 @@ class Reservation:
         AP" on every subnet. The forwarded port is the one that actually matters —
         if the rig can open it, the tunnel works.
         """
+        if host.rstrip(".").lower().endswith(".local"):
+            # A network DUT is seeded by its mDNS name and the rig's daemon resolves it
+            # host-side before injecting it (the reservation container has no mDNS). A
+            # name still ending in .local here means the RIG could not resolve it: its
+            # mDNS (avahi) is down, which is rig trouble, not the DUT. hitl-rig-1's avahi
+            # failed at boot on 2026-12-15 (stale PID file) and fpga_ws281x reported a
+            # "foreign AP" for two days while the board sat on the LAN, resolvable from
+            # rig-2.
+            raise ReserveError(
+                f"rig could not resolve DUT name {host} (the rig's mDNS is down: check "
+                f"`systemctl status avahi-daemon` on the rig)"
+            )
         ports = tuple(dict.fromkeys(ports))  # de-dup (the forwarded port may be 443)
         portlist = " ".join(str(p) for p in ports)
         # POSIX sh (no `seq`); /dev/tcp is a bash feature, so the connect is bash -c.
