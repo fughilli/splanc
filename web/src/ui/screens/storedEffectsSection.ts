@@ -9,7 +9,7 @@
  * sheet has "Play on this device" as its primary and "Delete from device" in
  * the header.
  *
- * Effects get into the store from the effect editor ("Store on device") or any
+ * Effects get into the store from the effect editor's Device pane ("Save") or any
  * client sending submit_effect{store: true}: the device needn't have come from
  * this phone's library, so the controls come from the manifest the device
  * reports, not from a local source.
@@ -73,7 +73,7 @@ export function StoredEffectsSection(client: StoredEffectsClient): HTMLElement {
     usage.className = "muted stored-effects-usage";
     usage.textContent =
       store.effects.length === 0
-        ? "None yet. Store one from the effect editor (Store on device)."
+        ? "None yet. Open the effect editor’s Device pane and tap Save."
         : storeUsage(store);
     el.append(usage);
     const list = document.createElement("ul");

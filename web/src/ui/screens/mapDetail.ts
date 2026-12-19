@@ -395,7 +395,7 @@ export function MapDetailScreen(
     const noLeds = rec.map.leds.length === 0;
     actions.append(
       disabledReason(
-        actionTile("camera", "Supplement", () =>
+        actionTile("camera", "Add scan", () =>
           router.navigate(`/capture?supplement=${encodeURIComponent(mapId)}`),
         ),
         noLeds ? "This map has no solved LEDs to register a new scan to." : null,
@@ -415,7 +415,7 @@ export function MapDetailScreen(
         ),
       );
     }
-    const imuLabel = rec.imuCalibration?.yawResolved ? "Recalibrate IMU" : "Calibrate IMU";
+    const imuLabel = rec.imuCalibration?.yawResolved ? "Recalibrate" : "Calibrate";
     addCalibrationAction(actions, imuLabel, () => router.navigate(calibrateRoute(mapId)));
 
     // Seed topology: prefer a stored one (pulled/imported maps carry it) over
@@ -495,7 +495,7 @@ export function MapDetailScreen(
         if (rec) void exportMap(rec, currentTopology ?? null);
       }),
     );
-    addCalibrationAction(tools, "Calibrate IMU", () => void calibrateFromDevice((r) => router.navigate(r)));
+    addCalibrationAction(tools, "Calibrate", () => void calibrateFromDevice((r) => router.navigate(r)));
     controls.prepend(Card(note, save));
   }
 
