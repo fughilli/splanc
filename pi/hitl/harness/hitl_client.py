@@ -214,7 +214,11 @@ class WaitPolicy:
     """When a queued client stops waiting for activation. Pure (see QueueWatch).
 
     * legacy_timeout — against a daemon that predates priorities (no queue-progress
-      fields): the old fixed timeout (2400 s), unchanged behaviour.
+      fields, e.g. amd-rig's :8088 phone daemon): give up once our queue position
+      has not dropped for this long (2400 s). It used to be a fixed cap on the whole
+      wait, which failed a waiter still moving up a long FIFO (main's
+      android_kiosk_journey went from position 12 to 1, then gave up at 2400 s). A
+      daemon that reports no position still gives up at 2400 s, as before.
     * stall_timeout ($HITL_QUEUE_STALL_TIMEOUT, default 3600 s) — against a
       priority-aware daemon: give up only after the queue made NO progress for this
       long (progress = our position dropped, or a unit we can use was freed). Default
@@ -358,8 +362,15 @@ class QueueWatch:
         if p.hard_cap is not None and waited >= p.hard_cap:
             return f"within {p.hard_cap:.0f}s"
         if not self.aware:
-            if waited >= p.legacy_timeout:
-                return f"within {p.legacy_timeout:.0f}s"
+            if waited >= p.max_wait:
+                return f"within the {p.max_wait:.0f}s safety cap (HITL_ACTIVATE_MAX)"
+            if now - self.progress_at >= p.legacy_timeout:
+                if self.progress_at == self.start:
+                    return f"within {p.legacy_timeout:.0f}s"
+                return (
+                    f"(queue position stalled for {now - self.progress_at:.0f}s; "
+                    f"waited {waited:.0f}s)"
+                )
             return None
         if waited >= p.max_wait:
             return f"within the {p.max_wait:.0f}s safety cap (HITL_ACTIVATE_MAX)"
