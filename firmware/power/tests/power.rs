@@ -365,3 +365,24 @@ fn labels_clip_on_a_char_boundary() {
     assert!(t.label().len() <= MAX_LABEL);
     assert!(core::str::from_utf8(t.label()).is_ok());
 }
+
+/// The Q16 level follows the same envelope as the Q8 one, with 256x the resolution
+/// (the player's low-brightness dithering needs the steps Q8 drops).
+#[test]
+fn level_q16_tracks_the_envelope_finely() {
+    assert_eq!(ledmapper_power::level_q16(1.0), 65536);
+    assert_eq!(ledmapper_power::level_q16(0.0), 0);
+    assert_eq!(ledmapper_power::level_q16(-1.0), 0);
+    assert_eq!(ledmapper_power::level_q16(2.0), 65536);
+    // 1/1000 of full is 0 in Q8 (rounds to 0.256) but ~66 in Q16.
+    assert_eq!(ledmapper_power::level_q16(0.001), 66);
+    // Monotonic through a fade's envelope.
+    let mut last = 0;
+    for i in 0..=1000 {
+        let (lvl, _) = ledmapper_power::envelope(ledmapper_power::STYLE_FADE, true, 0.0, i as f32 / 1000.0);
+        let q = ledmapper_power::level_q16(lvl);
+        assert!(q >= last, "monotonic at {i}");
+        last = q;
+    }
+    assert_eq!(last, 65536);
+}

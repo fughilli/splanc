@@ -24,7 +24,14 @@ NONE_MM = -(2**31)  # the firmware's "no estimate yet"
 
 # Gate thresholds (bench: two DUTs of one rig, line of sight, < 1 m apart, unmeasured).
 GATE_MIN_N = 8  # exchanges in each direction's estimate
-GATE_MAX_SIGMA_M = 0.30  # standard error of each estimate
+# Standard error of each estimate. 0.30 came from rig-5 (sigmas 0.12-0.29 m), but the
+# gate runs on hitl-rig-1, whose busier air is noisier: over the 40 estimates in CI runs
+# of 2026-12-18/19 (main, merge trains, PRs; same firmware) the sigmas spread 0-0.468 m,
+# and 6 were over 0.30, so about 1 run in 4 failed with nothing wrong (#1029's 3/3 at
+# 0.351 m; main f00e0fe 0.351, 42c5d75 0.468). The firmware reports it in steps of
+# 58.6 mm (a quarter raw unit / sqrt(16)): 0.468 is the highest step seen, 0.527 the next.
+# A broken ranging path (unmatched or garbage timestamps) is metres off, not this.
+GATE_MAX_SIGMA_M = 0.50
 GATE_MAX_AB_BA_M = 0.60  # A->B vs B->A, same pair of phase states (spike: 0.05 m) ...
 # ... or within this many standard errors of the difference, whichever is wider. On rig-5
 # (30 runs, 2026-12-17) A->B minus B->A had a 0.29 m spread, matching the firmware's own

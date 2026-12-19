@@ -105,6 +105,17 @@ in
     KERNEL=="kvm", GROUP="kvm", MODE="0666"
   '';
 
+  # The phone bench's C6s (c6-a, c6-b) run at reduced TX power like every rig DUT
+  # (owner, 2026-12-17: cut SAR + 2.4 GHz congestion): hitl-flash (container.nix)
+  # re-applies "WIFI TXATTEN <dB>" after each flash from /run/hitl/dut/txatten-db.
+  # Mounted into THIS daemon's envs only: the SDR daemon's two C6s are cabled to the
+  # HackRF through a tee + attenuator, so their conducted level is part of that
+  # bench's calibration and stays untouched.
+  systemd.tmpfiles.rules = [
+    "d /run/hitl-dut 0755 root root -"
+    "f+ /run/hitl-dut/txatten-db 0444 root root - 20"
+  ];
+
   # The phone reservation daemon — --net-host (like the SDR bench) so envs share the host's
   # loopback (127.0.0.1:5037 adb server) and bind their per-unit sshd port via HITL_SSH_PORT.
   # The C6s reach their env as /dev/ttyACM0 (component `devices`); /dev/kvm via the kvm component.
@@ -139,6 +150,8 @@ in
         # avoid collisions (the env's sshd binds HITL_SSH_PORT). Same model as the SDR bench.
         "--net-host"
         "--mount /run/dbus/system_bus_socket:/run/dbus/system_bus_socket"
+        # The DUT TX attenuation hitl-flash applies after a flash (tmpfiles above).
+        "--mount /run/hitl-dut:/run/hitl/dut"
         "--state-dir /var/lib/hitl-phone"
         # Planner mode, per rig (nix/hitl-planner.nix; shared with the SDR daemon).
         "--planner ${config.hitl.planner}"

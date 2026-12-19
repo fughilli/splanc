@@ -90,18 +90,43 @@ i2c_master_dev_handle_t dev_for(uint8_t addr, int *ret) {
   return nullptr;
 }
 
+// Hot-plug: a module plugged in (or pulled) mid-transaction can leave a client holding SDA
+// low or the controller in a bad state; every later transfer then times out. A transfer
+// that fails with anything but a plain NACK resets the controller and clocks the bus free
+// (i2c_master_bus_reset), at most every 200 ms, so the bus heals on its own instead of
+// until the next reboot.
+uint32_t g_recoveries = 0;
+int64_t g_last_recovery_us = -1000000;
+void maybe_recover(int ret) {
+  if (ret != 2 || !g_bus) return;
+  const int64_t now = esp_timer_get_time();
+  if (now - g_last_recovery_us < 200000) return;
+  g_last_recovery_us = now;
+  g_recoveries++;
+  const esp_err_t e = i2c_master_bus_reset(g_bus);
+  // Rate-limited log (the first, then every 64th): no printf on these stacks.
+  if (g_recoveries == 1 || (g_recoveries & 63) == 0) {
+    Print &log = Log();
+    log.print("[sensor] i2c bus recovery #");
+    log.print(g_recoveries);
+    log.print(e == ESP_OK ? " ok\n" : " failed\n");
+  }
+}
+
 int bus_write_read(void *, uint8_t addr, const uint8_t *wr, size_t wn, uint8_t *rd, size_t rn) {
   int ret = 0;
   i2c_master_dev_handle_t d = dev_for(addr, &ret);
-  if (!d) return ret;
-  return to_ret(i2c_master_transmit_receive(d, wr, wn, rd, rn, kXferTimeoutMs));
+  if (d) ret = to_ret(i2c_master_transmit_receive(d, wr, wn, rd, rn, kXferTimeoutMs));
+  maybe_recover(ret);
+  return ret;
 }
 
 int bus_write(void *, uint8_t addr, const uint8_t *wr, size_t wn) {
   int ret = 0;
   i2c_master_dev_handle_t d = dev_for(addr, &ret);
-  if (!d) return ret;
-  return to_ret(i2c_master_transmit(d, wr, wn, kXferTimeoutMs));
+  if (d) ret = to_ret(i2c_master_transmit(d, wr, wn, kXferTimeoutMs));
+  maybe_recover(ret);
+  return ret;
 }
 
 uint32_t cycles() { return (uint32_t)esp_cpu_get_cycle_count(); }
@@ -371,7 +396,15 @@ bool drv_bus_ensure() {
   if (g_bus) return true;
   if (!g_pins_ok || !make_bus(g_sda, g_scl)) return false;
   lm_sensor_set_ops(&kOps);
-  Log().printf("[sensor] i2c bus up for the driver VM (sda=%d scl=%d)\n", g_sda, g_scl);
+  // No printf: this runs under the driver VM's first I2C read (DrvBus::read_reg on the
+  // held_load / render / loopTask stacks), and the P4 links newlib's vsnprintf (~2 KB of
+  // stack with _dtoa_r), not the C6's ROM one (//firmware/player_app:p4_stack_bound_test).
+  Print &log = Log();
+  log.print("[sensor] i2c bus up for the driver VM (sda=");
+  log.print(g_sda);
+  log.print(" scl=");
+  log.print(g_scl);
+  log.print(")\n");
   return true;
 }
 
@@ -390,15 +423,38 @@ size_t drv_scan(uint8_t *out, size_t cap) {
 // USB-Serial-JTAG (12/13) and the flash pins (18/19 on the SuperMini, 24..30
 // in-package). The mode is applied once per change (gpio_config is not free),
 // and a HITL pull simulation (sensor_gpio_sim) outranks the driver's pull.
+#if CONFIG_IDF_TARGET_ESP32P4
+// The Waveshare ESP32-P4-WIFI6 dev kit (board_caps_p4.textproto): the 40-pin header's
+// RECOMMENDED GPIOs. Never GPIO4 (the C6 IO9 BOOT wire, J2 pad 4, that the player drives to
+// reflash the C6), the Ethernet RMII pins (28-31, 49-52: in use whenever Ethernet is on),
+// the C6's SDIO / EN / IO2 lines, UART0 (console + link) or USB.
+constexpr int kGpioMax = 55;
+bool board_pin_ok(int pin) {
+  switch (pin) {
+    case 2: case 3: case 5: case 20: case 21: case 22: case 23: case 26: case 27:
+    case 32: case 33: case 46: case 47: case 48:
+      return true;
+    default:
+      return false;
+  }
+}
+#else
+// ESP32-C6: not USB-Serial-JTAG (12/13), not the SuperMini's flash (18/19) or the
+// in-package flash (24..30).
 constexpr int kGpioMax = 31;
-int8_t g_gpio_mode[kGpioMax] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-                                -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+bool board_pin_ok(int pin) { return !(pin == 12 || pin == 13 || pin == 18 || pin == 19 || pin >= 24); }
+#endif
+int8_t g_gpio_mode[kGpioMax];
+bool g_gpio_mode_init = false;
 int g_sim_pin = -1;
 int g_sim_pull = 0;
 
 bool gpio_allowed(int pin) {
-  if (pin < 0 || pin >= kGpioMax) return false;
-  if (pin == 12 || pin == 13 || pin == 18 || pin == 19 || pin >= 24) return false;
+  if (!g_gpio_mode_init) {
+    for (auto &m : g_gpio_mode) m = -1;
+    g_gpio_mode_init = true;
+  }
+  if (pin < 0 || pin >= kGpioMax || !board_pin_ok(pin)) return false;
   if (pin == lm_hw_gpio(0) || pin == lm_hw_gpio(1)) return false;
   if ((g_bus || g_pins_ok) && (pin == g_sda || pin == g_scl)) return false;
   return true;
