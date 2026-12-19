@@ -436,7 +436,9 @@ weekend”. Recommendation: yes, as mesh M9, after the bench PRs land.</p></li>
 <li><p><strong>Opening the native app. Decided (2026-11-24): yes.</strong> splanc.io serves
 <code class="docutils literal notranslate"><span class="pre">/.well-known/apple-app-site-association</span></code> naming <code class="docutils literal notranslate"><span class="pre">D9JWD94AGX.dev.splanc.app</span></code> for
 <code class="docutils literal notranslate"><span class="pre">/app/</span></code> with fragment <code class="docutils literal notranslate"><span class="pre">/share?*</span></code> only (Studio-Fug/splanc.io#15), so other <code class="docutils literal notranslate"><span class="pre">/app</span></code> links
-still open the web app. The app gets <code class="docutils literal notranslate"><span class="pre">applinks:splanc.io</span></code> from <code class="docutils literal notranslate"><span class="pre">web/ios-config/apply.sh</span></code>
+still open the web app. A kiosk QR (<code class="docutils literal notranslate"><span class="pre">#/kiosk?…</span></code>, docs/design/kiosk-mode.md) needs a
+second component with fragment <code class="docutils literal notranslate"><span class="pre">/kiosk?*</span></code>; the app opens only these two routes from a
+link (<code class="docutils literal notranslate"><span class="pre">APP_LINK_ROUTES</span></code>). The app gets <code class="docutils literal notranslate"><span class="pre">applinks:splanc.io</span></code> from <code class="docutils literal notranslate"><span class="pre">web/ios-config/apply.sh</span></code>
 behind <code class="docutils literal notranslate"><span class="pre">SPLANC_IOS_ASSOCIATED_DOMAINS=1</span></code>: like Sign in with Apple, the distribution
 profile must include Associated Domains first, or a signed build fails. <code class="docutils literal notranslate"><span class="pre">&#64;capacitor/app</span></code>
 reports the opened link (<code class="docutils literal notranslate"><span class="pre">web/src/net/appLinks.ts</span></code>), and the app applies its fragment
