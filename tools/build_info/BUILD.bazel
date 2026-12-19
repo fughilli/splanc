@@ -7,7 +7,7 @@ driven by the `build_info_file` rule in build_info.bzl. Consumers: the firmware
 build-info header (//firmware/player_app) and the web build-info JSON (//web).
 """
 
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -19,4 +19,21 @@ py_binary(
     name = "expand",
     srcs = ["expand.py"],
     main = "expand.py",
+)
+
+# CI gate: a site whose app isn't version-stamped never ships (test.yaml build-site,
+# release.yaml webapp).
+py_binary(
+    name = "check_app_version",
+    srcs = ["check_app_version.py"],
+    main = "check_app_version.py",
+)
+
+py_test(
+    name = "check_app_version_test",
+    srcs = [
+        "check_app_version.py",
+        "check_app_version_test.py",
+    ],
+    main = "check_app_version_test.py",
 )

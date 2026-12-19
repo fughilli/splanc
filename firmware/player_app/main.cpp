@@ -36,6 +36,7 @@
 #include <esp_expression_with_stack.h>  // a held direct load runs on its own stack (D-680)
 #include <esp_memory_utils.h>  // esp_ptr_executable — validate scanned stack words are code
 #include <esp_system.h>
+#include <esp_random.h>  // esp_fill_random: the kiosk's guest pass
 #include <esp_timer.h>
 #include <esp_freertos_hooks.h>
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
@@ -737,6 +738,8 @@ static int dispatch_mesh_upload(const uint8_t *msg, size_t len);  // a sharded m
 static const int32_t kArmErrorReply = 9;  // ServerMessage.error
 static const int32_t kArmBlendKeypoints = 44;
 static const int32_t kArmLoadStoredEffect = 141;
+static const int32_t kArmSetLoop = 150;
+static const int32_t kArmLoopControl = 153;
 static const int32_t kArmSetSchedule = 114;
 static const int32_t kArmGetSchedule = 116;
 
@@ -994,6 +997,8 @@ extern "C" int32_t lm_mesh_stage(const uint8_t *frame, uint32_t len, uint32_t ap
   if (player_mutex == nullptr) return -1;
   gm_prefetch(frame, len);  // the render task loads it: no flash read there
   xSemaphoreTake(player_mutex, portMAX_DELAY);
+  // A share the gateway's admin session sent (a visitor's never stages): never scratch.
+  lm_kiosk_internal();
   int32_t r = lm_fx_stage(frame, len, apply_at_ms, (int64_t)millis(), replaced);
   xSemaphoreGive(player_mutex);
   return r;
@@ -1725,6 +1730,9 @@ static void kp_fs_remove(const uint8_t *name, size_t len);
 static int32_t fxs_fs_write(const uint8_t *name, size_t len, const uint8_t *a, size_t a_len, const uint8_t *b,
                             size_t b_len);
 
+// The kiosk's entropy (its guest pass, D-715): the hardware RNG.
+static void kiosk_rng(uint8_t *out, size_t n) { esp_fill_random(out, n); }
+
 // Kiosk config from littlefs: true when the device should boot into the attract
 // snapshot (enabled, a snapshot recorded, and its effect frame present).
 static bool kiosk_boot_attract() {
@@ -1735,7 +1743,8 @@ static bool kiosk_boot_attract() {
     n = fread(rec, 1, sizeof rec, f);
     fclose(f);
   }
-  bool attract = lm_kiosk_seed(n == sizeof rec ? rec : nullptr, n);
+  // A v1 (kiosk v1 firmware, LM_KIOSK_RECORD_LEN_V1 bytes) or v2 record: decode decides.
+  bool attract = lm_kiosk_seed(n > 0 ? rec : nullptr, n);
   if (!attract) return false;
   FILE *fx = fs_open(kKioskFxPath, "rb");
   if (fx == nullptr) return false;
@@ -2393,6 +2402,82 @@ static int schedule_message(const uint8_t *in, size_t len) {
   return (int)n;
 }
 
+// Loop mode (loop_ffi.rs, docs/design/loop-mode.md): one file per loop, /lfs/loop.<slot>,
+// set_loop pages assembled in /lfs/loop.tmp, the run record /lfs/loop_run.pb. Every read
+// and write here runs with the mutex released, below render's priority.
+static const char *kLoopRunPath = "/lfs/loop_run.pb";
+
+static void loop_path(char *path, size_t cap, int slot) {
+  if (slot == LM_LOOP_SLOT_TMP) snprintf(path, cap, "%s/loop.tmp", kFsBase);
+  else snprintf(path, cap, "%s/loop.%d", kFsBase, slot);
+}
+
+// The loop file of slot (a LM_LOOP_FILE_CAP heap buffer, *len 0 when absent); null = no heap.
+static uint8_t *loop_read_file(int slot, size_t *len) {
+  *len = 0;
+  uint8_t *buf = static_cast<uint8_t *>(malloc(LM_LOOP_FILE_CAP));
+  if (buf == nullptr || slot < 0) return buf;
+  char path[48];
+  loop_path(path, sizeof path, slot);
+  const uint32_t prio = lm_prio_below_render();
+  FILE *f = fs_open(path, "rb");
+  if (f != nullptr) {
+    *len = fread(buf, 1, LM_LOOP_FILE_CAP, f);
+    fclose(f);
+  }
+  lm_prio_restore(prio);
+  return buf;
+}
+
+// set_loop / delete_loop / get_loops / loop_control: the loop's file read here, the change
+// computed under the mutex, a changed loop written back (temp + fsync + rename).
+__attribute__((noinline)) static int loop_message(const uint8_t *in, size_t len) {
+  if (!fs_ok) return kNotStaged;
+  if (len > 2048) return kNotStaged;
+  uint8_t *msg = static_cast<uint8_t *>(malloc(len ? len : 1));
+  if (msg == nullptr) return kNotStaged;
+  memcpy(msg, in, len);
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  const int32_t slot = lm_loop_file_for(msg, len);
+  xSemaphoreGive(player_mutex);
+  size_t flen = 0;
+  uint8_t *file = loop_read_file(slot, &flen);
+  uint8_t *next = static_cast<uint8_t *>(malloc(LM_LOOP_FILE_CAP));
+  if (file == nullptr || next == nullptr) {
+    free(msg);
+    free(file);
+    free(next);
+    return kNotStaged;
+  }
+  fs_prefetch_fxs();  // the store's record headers (which entries are missing)
+  size_t nlen = SIZE_MAX;
+  int32_t wslot = -1;
+  uint32_t rm = 0;
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  int32_t n = lm_loop_handle(msg, len, file, flen, next, LM_LOOP_FILE_CAP, &nlen, &wslot, &rm,
+                             (int64_t)millis(), tx, sizeof tx);
+  xSemaphoreGive(player_mutex);
+  fs_prefetch_drop();
+  char path[48];
+  const uint32_t prio = lm_prio_below_render();
+  if (nlen != SIZE_MAX && wslot >= 0) {
+    loop_path(path, sizeof path, wslot);
+    const bool ok = fs_write_file(path, next, nlen);
+    Log().printf("[loop] saved %s (%u bytes)%s\n", path, (unsigned)nlen, ok ? "" : ": WRITE FAILED");
+  }
+  for (int i = 0; i <= LM_LOOP_SLOT_TMP; i++) {
+    if (rm & (1u << i)) {
+      loop_path(path, sizeof path, i);
+      remove(path);
+    }
+  }
+  lm_prio_restore(prio);
+  free(msg);
+  free(file);
+  free(next);
+  return (int)n;
+}
+
 // Compute the reply for the message msg[0..len), read in place. Returns the reply length
 // (bytes written to the global tx, >0), 0 (no reply / fire-and-forget), or -1 (fs error /
 // out-of-order upload window → the transport should drop the connection). Shared verbatim by
@@ -2422,6 +2507,10 @@ static int ws_reply_tail(const uint8_t *msg, size_t len) {
   }
   if (arm >= kArmSetSchedule && arm <= kArmGetSchedule) {
     int n = schedule_message(msg, len);
+    if (n != kNotStaged) return n;
+  }
+  if (arm >= kArmSetLoop && arm <= kArmLoopControl) {
+    int n = loop_message(msg, len);
     if (n != kNotStaged) return n;
   }
   return dispatch_plain(msg, len);
@@ -2508,6 +2597,12 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
 extern "C" void lm_mesh_app_done(uint32_t status);
 extern "C" void lm_mesh_note_time_base(uint32_t conn);
 extern "C" void lm_mesh_sessions(uint32_t ws, uint32_t ble);
+// The kiosk's return to the show, relayed to the group a visitor played (D-720): the device ms
+// it applies at here (netstack_transport.cpp; the P4's link_stubs.cpp: none).
+extern "C" int64_t lm_mesh_visitor_return(uint32_t group, uint32_t lead_ms);
+extern "C" bool lm_mesh_on();
+// The group's return goes this far ahead on the show clock: every member fades on one frame.
+static const uint32_t kKioskReturnLeadMs = 300;
 
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   g_reply_droppable = false;
@@ -2630,8 +2725,24 @@ bool lm_ws_reply_droppable() { return g_reply_droppable; }
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code) {
   *code = 0;
   const uint8_t *reply = nullptr;
-  g_kiosk_src = LM_KIOSK_SRC_INTERNAL;
-  int n = dispatch_relayed(in, len, &reply);
+  int n;
+  if (lm_kiosk_take_mesh_visitor()) {
+    // A kiosk visitor's play relayed by the gateway lamp (D-720): gated as one (this lamp's
+    // kiosk takes it, the visitor scope, never persisted), held for the gateway's return.
+    const int32_t g = lm_kiosk_gate(LM_KIOSK_SRC_MESH_VISITOR, in, len, (uint32_t)millis(), tx, sizeof tx);
+    if (g != 0) {
+      *code = lm_fxs_mesh_code(tx, (uint32_t)(g > 0 ? g : 0));
+      if (*code == 0) *code = 0xfffd;
+      return 1;
+    }
+    g_kiosk_src = LM_KIOSK_SRC_INTERNAL;
+    n = dispatch_relayed(in, len, &reply);
+  } else {
+    // The gateway's admin session: ungated, persisted as its sender asked.
+    lm_kiosk_internal();
+    g_kiosk_src = LM_KIOSK_SRC_INTERNAL;
+    n = dispatch_relayed(in, len, &reply);
+  }
   g_kiosk_src = LM_KIOSK_SRC_WSS;
   g_reply_droppable = false;
   uint32_t lag_ms = 0;
@@ -2645,9 +2756,10 @@ extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint
   }
   if (n > 0 && lm_envelope_arm(tx, (size_t)n) == kArmErrorReply) {
     // A refused group module says why (0xb020 stale / 0xb021 bad / 0xb022 too large): the
-    // host tells "reconnect to refresh its groups" from a broken module.
+    // host tells "reconnect to refresh its groups" from a broken module. A store share's
+    // refusal ("mesh_store") gives its own code, for the app's per-member result.
     const uint32_t gm = lm_envelope_arm(in, len) == kArmSubmitModule ? lm_gm_last_code() : 0;
-    *code = gm != 0 ? gm : 1;
+    *code = gm != 0 ? gm : lm_fxs_mesh_code(tx, (uint32_t)n);
     return 1;
   }
   return 0;
@@ -3425,6 +3537,33 @@ static uint32_t render_once() {
       uint32_t shade_bad = 0;  // shades cancelled by the bounded-exec guard
       // The whole per-LED shade loop is timed as one span (never per LED — that
       // would add a counter read to the hottest inner loop 256x/frame).
+#if CONFIG_IDF_TARGET_ESP32P4
+      // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
+      // lm_fx_shade): batches of consecutive mapped LEDs; an unmapped LED ends
+      // the batch and goes black, exactly as the per-LED loop below.
+      uint32_t i0 = 0;
+      while (i0 < n) {
+        float bxyz[16 * 3];
+        uint8_t brgb[16 * 3];
+        uint32_t m = 0;
+        while (m < 16 && i0 + m < n && lm_map_led(i0 + m, &id, &bxyz[3 * m])) m++;
+        if (m == 0) {
+          leds[i0++] = Rgb::Black;  // no map entry
+          continue;
+        }
+        uint32_t ok = lm_fx_shade_batch(i0, m, bxyz, brgb);
+        for (uint32_t j = 0; j < m; j++) {
+          if (ok & (1u << j)) {
+            leds[i0 + j] = cc_apply(&brgb[3 * j]);
+          } else {
+            shade_bad++;  // cancelled: keep the LED's previous colour
+          }
+        }
+        i0 += m;
+      }
+      (void)rgb;
+      (void)xyz;
+#else
       for (uint32_t i = 0; i < n; i++) {
         // Shade over the stored fixture position (map order == LED order here), or the
         // straight-line default when nothing is mapped.
@@ -3445,6 +3584,7 @@ static uint32_t render_once() {
           leds[i] = Rgb::Black;  // no map entry
         }
       }
+#endif
       // Blank only the TRANSMITTED tail [n, xmit_len); LEDs past xmit_len are
       // never pushed (exact-count transmit), so blanking to kMaxLeds is dead
       // work — and at kMaxLeds=1024 it dominated the cheapest effect's frame.
@@ -4283,6 +4423,134 @@ static void poll_schedule() {
   }
 }
 
+// Loops (loop_ffi.rs): index /lfs/loop.<n>, then the run record (a run resumes in sync).
+static void loop_begin() {
+  if (!fs_ok) return;
+  int n = 0;
+  for (int i = 0; i < LM_LOOP_MAX; i++) {
+    size_t len = 0;
+    uint8_t *file = loop_read_file(i, &len);
+    if (file == nullptr) break;
+    lm_loop_boot_slot((uint32_t)i, len ? file : nullptr, len);
+    n += len > 0;
+    free(file);
+  }
+  uint8_t rec[LM_LOOP_RECORD_LEN];
+  size_t rn = 0;
+  FILE *f = fs_open(kLoopRunPath, "rb");
+  if (f != nullptr) {
+    rn = fread(rec, 1, sizeof rec, f);
+    fclose(f);
+  }
+  const bool run = lm_loop_boot_run(rec, rn);
+  Log().printf("[loop] boot: %d loops%s\n", n, run ? ", resuming a run" : "");
+}
+
+static void loop_push_all(int32_t n) {
+  if (n <= 0) return;
+#if defined(LM_NETSTACK)
+  if (lm_loop_subscribed(LM_KIOSK_SRC_WSS) && netstack_ws_open()) netstack_ws_send(tx, (size_t)n);
+#else
+  if (lm_loop_subscribed(LM_KIOSK_SRC_WSS) && ws_state == WsState::kOpen) ws_send_frame(WS_OP_BINARY, tx, (size_t)n);
+#endif
+  if (lm_loop_subscribed(LM_KIOSK_SRC_BLE) && improv_ble_central_connected()) player_ble_push(tx, (size_t)n);
+}
+
+// Every loop pass: plan the loop (a boundary is staged 2 s ahead), and for a staged one
+// read the loop file, the entry's stored effect and its keypoint here with the mutex
+// released (below render), loading it onto the hidden deck; the crossfade starts on the
+// boundary's frame. A busy render frame defers it (try-lock).
+__attribute__((noinline)) static void poll_loop() {
+  if (xSemaphoreTake(player_mutex, 0) != pdTRUE) return;
+  const int64_t now = (int64_t)millis();
+#if defined(LM_NETSTACK)
+  uint32_t bits = lm_loop_tick(now, netstack_ws_open(), improv_ble_central_connected());
+#else
+  uint32_t bits = lm_loop_tick(now, ws_state == WsState::kOpen, improv_ble_central_connected());
+#endif
+  const int32_t fslot = (bits & LM_LOOP_TICK_NEED_FILE) ? lm_loop_file_slot() : -1;
+  xSemaphoreGive(player_mutex);
+  if (fs_ok && (bits & LM_LOOP_TICK_NEED_FILE)) {
+    const uint32_t prio = lm_prio_below_render();
+    size_t flen = 0;
+    uint8_t *file = loop_read_file(fslot, &flen);
+    fs_prefetch_fxs();
+    static uint8_t id[64];
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    lm_loop_start(file, flen, (int64_t)millis());
+    const int32_t k = lm_loop_resolve(file, flen, id, sizeof id);
+    const int32_t slot = k > 0 ? lm_sched_effect_slot(id, (size_t)k) : -1;
+    xSemaphoreGive(player_mutex);
+    if (k > 0) {
+      uint8_t *rec = nullptr;
+      size_t rn = 0;
+      if (slot >= 0) {
+        char path[48];
+        snprintf(path, sizeof path, "%s/fxs.%d", kFsBase, (int)slot);
+        FILE *f = fs_open(path, "rb");
+        if (f != nullptr) {
+          fseek(f, 0, SEEK_END);
+          long size = ftell(f);
+          fseek(f, 0, SEEK_SET);
+          rec = size > 0 && (size_t)size <= kRxCap ? static_cast<uint8_t *>(malloc((size_t)size)) : nullptr;
+          rn = rec ? fread(rec, 1, (size_t)size, f) : 0;
+          fclose(f);
+          if (rec != nullptr && rn != (size_t)size) {
+            free(rec);
+            rec = nullptr;
+          }
+        }
+      }
+      static uint8_t kp[96];
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      const int32_t kn = lm_loop_load(rec, rn, file, flen, kp, sizeof kp);
+      xSemaphoreGive(player_mutex);
+      free(rec);
+      fs_prefetch_drop();
+      if (kn >= 0) {
+        if (kn > 0) fs_prefetch(kp, (size_t)kn);  // the keypoint's files (it takes the mutex)
+        xSemaphoreTake(player_mutex, portMAX_DELAY);
+        lm_loop_finish(file, flen, kn > 0 ? kp : nullptr, kn > 0 ? (size_t)kn : 0);
+        xSemaphoreGive(player_mutex);
+        fs_prefetch_drop();
+      }
+    } else {
+      fs_prefetch_drop();
+    }
+    free(file);
+    lm_prio_restore(prio);
+    bits |= LM_LOOP_TICK_LOG;
+  }
+  if (bits & LM_LOOP_TICK_RECORD) {
+    uint8_t rec[LM_LOOP_RECORD_LEN];
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    const size_t n = lm_loop_run_record(rec);
+    xSemaphoreGive(player_mutex);
+    if (fs_ok) {
+      const uint32_t prio = lm_prio_below_render();
+      if (n > 0) fs_write_file(kLoopRunPath, rec, n);  // a start / stop only, never per entry
+      else remove(kLoopRunPath);
+      lm_prio_restore(prio);
+    }
+  }
+  if (bits & LM_LOOP_TICK_PUSH) {
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    const int32_t n = lm_loop_build_push(now, tx, sizeof tx);
+    xSemaphoreGive(player_mutex);
+    loop_push_all(n);
+  }
+  if (bits & LM_LOOP_TICK_LOG) {
+    for (int i = 0; i < 6; i++) {
+      static char line[128];
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      size_t n = lm_loop_status_line(reinterpret_cast<uint8_t *>(line), sizeof line);
+      xSemaphoreGive(player_mutex);
+      if (n == 0) break;
+      Log().printf("%s\n", line);
+    }
+  }
+}
+
 // Every loop pass (try-lock: the handlers touch the same state under the mutex; a busy
 // render frame just defers this to a later pass).
 static void poll_clock() {
@@ -4427,6 +4695,80 @@ static void kiosk_push_all(uint32_t now) {
   lm_kiosk_push_done();
 }
 
+// The attract snapshot's two frames read into the heap (outside the player mutex), for the
+// crossfade back to it. False when there is none (or no heap).
+static bool kiosk_read_attract(uint8_t **fx, size_t *fx_n, uint8_t **un, size_t *un_n) {
+  *fx = *un = nullptr;
+  *fx_n = *un_n = 0;
+  if (!fs_ok) return false;
+  const char *paths[2] = {kKioskFxPath, kKioskUnPath};
+  uint8_t **bufs[2] = {fx, un};
+  size_t *lens[2] = {fx_n, un_n};
+  for (int i = 0; i < 2; i++) {
+    FILE *f = fs_open(paths[i], "rb");
+    if (f == nullptr) continue;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n > 0 && (size_t)n <= kRxCap) {
+      uint8_t *b = static_cast<uint8_t *>(malloc((size_t)n));
+      if (b != nullptr && fread(b, 1, (size_t)n, f) == (size_t)n) {
+        *bufs[i] = b;
+        *lens[i] = (size_t)n;
+      } else {
+        free(b);
+      }
+    }
+    fclose(f);
+  }
+  return *fx != nullptr;
+}
+
+// The kiosk's return to the show (docs/design/kiosk-mode.md "Back to the show"): a crossfade
+// onto the running loop's entry or the attract snapshot, never a cut; the visitor's own
+// effect is unloaded once the fade is over (lm_kiosk_wipe_poll). After a visitor played the
+// mesh group from here, the group fades back on the same frame (D-720).
+static void kiosk_return(uint32_t now) {
+  bool relay = false;
+  int64_t due = lm_kiosk_revert_due((int64_t)now, &relay);
+  const int32_t group = lm_kiosk_return_group();
+  if (relay && group >= 0) {
+    const int64_t at = lm_mesh_visitor_return((uint32_t)group, kKioskReturnLeadMs);
+    if (at > due) due = at;
+  }
+  const uint32_t target = lm_kiosk_revert_target();
+  uint8_t *fx = nullptr, *un = nullptr;
+  size_t fx_n = 0, un_n = 0;
+  if (target == LM_KIOSK_REVERT_ATTRACT) {
+    const uint32_t prio = lm_prio_below_render();  // littlefs reads: below render
+    kiosk_read_attract(&fx, &fx_n, &un, &un_n);
+    lm_prio_restore(prio);
+  }
+  const char *how = "nothing to return to";
+  xSemaphoreTake(player_mutex, portMAX_DELAY);
+  if (target == LM_KIOSK_REVERT_LOOP && lm_kiosk_revert_loop(due)) {
+    how = "loop (faded)";
+  } else if (target != LM_KIOSK_REVERT_NONE) {
+    if (fx != nullptr && lm_kiosk_revert_attract(fx, fx_n, un, un_n, due)) {
+      how = "attract show (faded)";
+    } else {
+      // No fade possible (a power transition holds deck B, no heap): the cut, as before.
+      xSemaphoreGive(player_mutex);
+      fs_replay(kKioskFxPath);
+      fs_replay(kKioskUnPath);
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      lm_kiosk_apply_runtime();
+      how = "attract show (cut)";
+    }
+  }
+  xSemaphoreGive(player_mutex);
+  free(fx);
+  free(un);
+  poll_after_message();  // the restored brightness
+  lm_kiosk_reverted(now);
+  Log().printf("[kiosk] back to the show: %s at=%lld relay=%d\n", how, (long long)due, relay ? 1 : 0);
+}
+
 static void poll_kiosk() {
   uint32_t now = millis();
 #if defined(LM_LINK)
@@ -4440,15 +4782,29 @@ static void poll_kiosk() {
   uint32_t bits = lm_kiosk_tick(now, ws_open, improv_ble_central_connected());
 #endif
   if (bits & LM_KIOSK_TICK_REVERT) {
-    xSemaphoreTake(player_mutex, portMAX_DELAY);
-    fs_replay(kKioskFxPath);
-    fs_replay(kKioskUnPath);
-    lm_kiosk_apply_runtime();
-    xSemaphoreGive(player_mutex);
-    poll_after_message();  // the restored brightness
-    lm_kiosk_reverted(now);
-    Log().printf("[kiosk] idle: reverted to the attract show\n");
+    kiosk_return(now);
     bits |= LM_KIOSK_TICK_PUSH;
+  }
+  if (bits & LM_KIOSK_TICK_WIPE) {
+    xSemaphoreTake(player_mutex, portMAX_DELAY);
+    const uint32_t wiped = lm_kiosk_wipe_poll(now);
+    xSemaphoreGive(player_mutex);
+    if (wiped) Log().printf("[kiosk] visitor effect unloaded (decks 0x%lx)\n", (unsigned long)wiped);
+  }
+#if !defined(LM_LINK)
+  if (bits & LM_KIOSK_TICK_DROP_BLE) {
+    // D-719: one visitor at a time; an idle one gives way to the next phone.
+    Log().printf("[kiosk] idle visitor: BLE released for the next phone\n");
+    improv_ble_request_disconnect();
+  }
+#endif
+  // The advertisement's kiosk marker (on / pass required / busy / mesh): on a change only.
+  static uint8_t adv = 0xff;
+  // The mesh bit means "a visitor here plays the group": only while this fixture is in one.
+  const uint8_t a = lm_kiosk_adv_flags() & (lm_mesh_on() ? 0xff : (uint8_t)~LM_KIOSK_ADV_MESH);
+  if (a != adv) {
+    adv = a;
+    improv_ble_set_kiosk(a);
   }
   if (bits & LM_KIOSK_TICK_PUSH) kiosk_push_all(now);
 }
@@ -5353,6 +5709,7 @@ void setup() {
   player_mutex = xSemaphoreCreateMutex();
   tex_mutex = xSemaphoreCreateMutex();
   lm_player_init(g_led_cap);
+  lm_kiosk_set_rng(kiosk_rng);  // the kiosk's guest pass (D-715)
   lm_set_led_limits(g_led_cap, g_led_max_heap);
   // Install this board's static capability descriptor (GPIO safety catalog + LED
   // modes), compiled from board_caps.textproto and embedded in the image, so the
@@ -5379,6 +5736,7 @@ void setup() {
   prefs.begin("ledmapper");
   clock_begin();  // the wall clock: the zone from NVS, the time across a soft reset
   schedule_begin();  // the rules from /lfs/sched.pb (they fire once the clock is valid)
+  loop_begin();  // the loops + a run in progress (it resumes in sync on the first poll)
 
   // Device identity: factory MAC (the same address the BLE advertisement uses)
   // + a display/BLE name. The default name "Led Widget <6-hex>" comes from an
@@ -5918,6 +6276,7 @@ void loop() {
   poll_p4_sntp();
 #endif
   poll_schedule();
+  poll_loop();
 
   static uint32_t last_report = 0;
   if (millis() - last_report > 5000 && xSemaphoreTake(player_mutex, 0) == pdTRUE) {
@@ -6108,7 +6467,7 @@ static void fs_deferred_flush() {
 }
 
 // Read-ahead for the keypoint and effect-store handlers (PR-41): they look through their
-// files (a keypoint save opens all 16 slots of its effect; a store listing reads 8 record
+// files (a keypoint save opens all 16 slots of its effect; a store listing reads 16 record
 // headers) from inside lm_player_handle, i.e. with the player mutex held, and the render
 // task waited out those littlefs reads (30-70 ms on hitl-rig-1). The files a message can
 // read are known before the lock (the effect's key needs the lock only for a moment, no
@@ -6279,7 +6638,9 @@ static void fs_prefetch(const uint8_t *msg, size_t len) {
   }
   if (arm == kArmSubmitEffect) gm_prefetch(msg, len);  // the module its load links to
   const bool kp = arm >= 40 && arm <= 44;  // save / delete / list / get / blend keypoints
-  const bool fxs = arm == kArmSubmitEffect || (arm >= 140 && arm <= 142);  // the effect store
+  // The effect store; the kiosk arms' kiosk_effect_mask (get_kiosk_status, set_kiosk_config,
+  // kiosk_unlock, kiosk_visitor_hello) reads its record headers too.
+  const bool fxs = arm == kArmSubmitEffect || (arm >= 140 && arm <= 142) || (arm >= 92 && arm <= 94) || arm == 154;
   if (!kp && !fxs) return;
   uint32_t key = 0;
   if (kp) {
@@ -6294,7 +6655,7 @@ static void fs_prefetch_fxs() {
   if (fs_ok) fs_prefetch_files(false, 0);
 }
 static void fs_prefetch_files(bool kp, uint32_t key) {
-  const int n = kp ? 16 : 8;  // keypoint::MAX_KEYPOINTS / effect_store::MAX_STORED
+  const int n = 16;  // keypoint::MAX_KEYPOINTS / effect_store::MAX_STORED
   const size_t cap = kp ? 2048 : lm_fxs_header_cap();
   g_pre = static_cast<FsPre *>(calloc(n, sizeof(FsPre)));
   if (g_pre == nullptr) return;

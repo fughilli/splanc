@@ -12,15 +12,36 @@ import {
   type RuleAction,
   type RuleActionKind,
   type ScheduleRule,
+  type UntilSpec,
 } from "../../net/schedule";
 
-export type FlowStep = "when" | "time" | "days" | "action" | "detail" | "location" | "review";
+export type FlowStep =
+  | "when"
+  | "time"
+  | "days"
+  | "action"
+  | "detail"
+  | "loop"
+  | "until"
+  | "power"
+  | "location"
+  | "review";
 
-/** The steps for `draft`, in order. The location step appears only for a sun
- * rule on a lamp that has no location yet (and none was picked in this flow). */
-export function flowSteps(draft: Pick<ScheduleRule, "when">, lampHasLocation: boolean): FlowStep[] {
-  const steps: FlowStep[] = ["when", "time", "days", "action", "detail"];
-  if (needsLocation(draft) && !lampHasLocation) steps.push("location");
+/** The steps for `draft`, in order. A loop ("Play a loop") picks its loop, where it ends
+ * and the lamp power instead of the detail step. The location step appears only for a
+ * sun rule (or a loop ending at sunrise) on a lamp that has no location yet (and none was
+ * picked in this flow). */
+export function flowSteps(
+  draft: Pick<ScheduleRule, "when"> & { action?: RuleAction | null },
+  lampHasLocation: boolean,
+  until?: UntilSpec,
+): FlowStep[] {
+  const loop = draft.action?.kind === "loop";
+  const steps: FlowStep[] = ["when", "time", "days", "action"];
+  if (loop) steps.push("loop", "until", "power");
+  else steps.push("detail");
+  const sunEnd = loop && until?.kind === "sunrise";
+  if ((needsLocation(draft) || sunEnd) && !lampHasLocation) steps.push("location");
   steps.push("review");
   return steps;
 }
@@ -52,6 +73,8 @@ export function newRule(id: number): ScheduleRule {
 /** The action a kind starts from (keeping what still applies from `prev`). */
 export function actionFor(kind: RuleActionKind | "power_on" | "power_off", prev: RuleAction | null): RuleAction {
   switch (kind) {
+    case "loop":
+      return prev?.kind === "loop" && !prev.stop ? prev : { kind: "loop", loopId: 0, stop: false, power: true, thenEffectId: "" };
     case "power_on":
     case "power_off":
     case "power":
@@ -94,5 +117,13 @@ export function detailComplete(a: RuleAction | null): boolean {
   if (!a) return false;
   if (a.kind === "effect") return a.effectId.length > 0;
   if (a.kind === "trigger") return a.name.trim().length > 0;
+  if (a.kind === "loop") return a.stop || a.loopId > 0;
   return true;
+}
+
+/** A loop block's end, as the "Until" step offers it: 23:30 by default (four and a half
+ * hours after a 19:00 start, wrapping past midnight). */
+export function defaultUntil(start: Pick<ScheduleRule, "when" | "minuteOfDay">): UntilSpec {
+  const from = start.when === "time" ? start.minuteOfDay : 18 * 60;
+  return { kind: "time", minuteOfDay: (from + 4 * 60 + 30) % 1440 };
 }

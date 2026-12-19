@@ -1,7 +1,7 @@
 /**
- * Renaming a player from the browser (FUG-85 / #60, FUG-83): the device card's
- * display name is edited in place — Enter or the save button commits, Escape or
- * tapping away cancels, a blank name is refused — and the new name is pushed to
+ * Renaming a player from the browser (FUG-85 / #60, FUG-83): Enter or Save
+ * commits, Escape or dismissing the rename sheet cancels, a blank name is
+ * refused, and the new name is pushed to
  * the player (which persists it and re-advertises it over Bluetooth) right away
  * when connected, or saved and queued for the next connection when not.
  *
@@ -22,7 +22,7 @@ after(() => mock.timers.reset());
 import { deviceStore } from "../src/store/deviceStore";
 import { appState } from "../src/ui/app/state";
 import { openDeviceSheet } from "../src/ui/screens/deviceSheet";
-import { FakeLan, advance, all, buttonTitled, clearOverlays, settle, toasts, type FakePlayer } from "./deviceFakes";
+import { FakeLan, advance, all, button, buttonTitled, clearOverlays, settle, toasts, type FakePlayer } from "./deviceFakes";
 
 let lan: FakeLan;
 let restoreWs: () => void = () => undefined;
@@ -56,14 +56,18 @@ async function connected(host: string, mac: string, name: string): Promise<FakeP
 /** Open the device list, then the (only) device's card, and start editing its
  * name; returns the name input. */
 function startRename(): FakeElement {
-  if (all(".device-detail").length === 0) {
+  if (all(".device-summary").length === 0) {
     openDeviceSheet();
-    buttonTitled("Options").click();
+    all(".device-library-card")[0]!.click();
   }
-  buttonTitled("Rename", all(".device-detail")[0]).click();
-  const input = all(".device-name-input")[0];
+  buttonTitled("Rename device", all(".device-summary")[0]!.closest(".k-sheet")).click();
+  const input = all(".library-text-editor input").at(-1);
   assert.ok(input, "the name became editable");
   return input;
+}
+
+function detailTitle(): string {
+  return textOf(all(".device-summary")[0]!.closest(".k-sheet")!.querySelector("h2")!);
 }
 
 test("renaming a connected device from its card renames the device live [rr:PR-13]", async () => {
@@ -81,7 +85,7 @@ test("renaming a connected device from its card renames the device live [rr:PR-1
   assert.equal(rec.label, "Porch Light");
   assert.equal(rec.pendingName, undefined, "nothing left queued once the device confirmed");
   assert.ok(toasts().includes("Device renamed"));
-  assert.equal(textOf(all(".device-name-val")[0]), "Porch Light", "the card shows the new name");
+  assert.equal(detailTitle(), "Porch Light", "the sheet header shows the new name");
   assert.ok(
     all(".device-row .device-name").some((n) => n.textContent === "Porch Light"),
     "so does the device list",
@@ -109,7 +113,7 @@ test("renaming a device that is not connected saves the name now and queues it f
   assert.equal(lan.liveTo("10.0.0.71"), 0);
 });
 
-test("Escape or tapping away cancels a rename and nothing reaches the device [rr:PR-13]", async () => {
+test("Escape or dismissing the rename sheet cancels without sending a rename [rr:PR-13]", async () => {
   const player = await connected("10.0.0.72", "AA:BB:CC:00:00:72", "Led Widget 000072");
   const id = deviceStore.activeId()!;
 
@@ -118,14 +122,14 @@ test("Escape or tapping away cancels a rename and nothing reaches the device [rr
   fire(input, "keydown", { key: "Escape" });
   input = startRename();
   typeInto(input, "Nope either");
-  fire(input, "blur");
+  all(".k-sheet-scrim").at(-1)!.click();
   await settle();
 
   assert.deepEqual(player.renames(), []);
   const rec = deviceStore.get(id)!;
   assert.equal(rec.label, "Led Widget 000072");
   assert.equal(rec.pendingName, undefined);
-  assert.equal(textOf(all(".device-name-val")[0]), "Led Widget 000072");
+  assert.equal(detailTitle(), "Led Widget 000072");
 });
 
 test("the save button commits even though tapping it blurs the field first (iOS) [rr:PR-13]", async () => {
@@ -133,7 +137,7 @@ test("the save button commits even though tapping it blurs the field first (iOS)
 
   const input = startRename();
   typeInto(input, "Desk Lamp");
-  const save = buttonTitled("Save");
+  const save = button("Save", input.closest(".library-text-editor"));
   // WKWebView order: pointerdown on the button, then the input's blur, then click.
   fire(save, "pointerdown");
   fire(input, "blur");

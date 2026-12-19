@@ -440,7 +440,10 @@ git_override(
     # warm even on a fully-cached build). #26 adds a `secret_tool` seam to fetch the
     # deploy key / tailscale authkey on demand. //pi/hitl:BUILD wires #25 to the
     # tag:attic cache node; the rest are latent until opted into.
-    commit = "23c03bdcefa0cd4b90ea1ec611456984d91a389a",  # attic cache push + deploy cache-awareness (PR #22–#26)
+    # #29/#33 add the rockchip family + Radxa ROCK Pi 4A+/4B+/4C+ boards
+    # (//pi/hitl:hitl_rockpi4); #32 adds the opt-in build profile (inert here: no
+    # /etc/sbc/build-profile is recorded).
+    commit = "df8736396ab727b32d32c3c37f7fe8895d1b9605",  # main: #22–#26, #29, #32, #33
     remote = "https://github.com/fughilli/sbc-deploy.git",
 )
 
@@ -472,8 +475,20 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # 1796297 (hitl-reserve PR #23, branch runner-host-tty-name; RE-PIN to its squash
-    # commit once merged): serial ttys keep their host kernel name in the container
+    # 53d9fca (main): colocation-aware scheduling, hitl-reserve PRs #24-#29
+    # (docs/design/colocated-scheduling.md). #28: planner=on starts with a real
+    # clock (it never started anything before) and unfittable shapes report
+    # Blocked=no-unit. #29: GET /metrics/schedule, the plan as Prometheus series
+    # for the live schedule view (scraped every 5 s by alloy.alloy, D-804). #25: the catalog records colocation
+    # domains (which boards share an RF environment / AP) and /status reports them
+    # plus the scarce capabilities. #26: shaped reservations (several units granted
+    # together or not at all, within one domain; /status "features": ["shape"]) and
+    # the queue persists across a daemon restart (queue.json in --state-dir). #27:
+    # the planner, --planner=off|shadow|on, DEFAULT OFF (placement unchanged until
+    # switched on); shadow/on serve GET /schedule and POST /quote. The splanc client
+    # (#885) uses shapes/quotes only where /status advertises them.
+    # Also carries #23 (squash-merged; was pinned at its branch head 1796297):
+    # serial ttys keep their host kernel name in the container
     # (/dev/ttyACM2, with the catalog /dev/ttyACM0 and the by-id path as symlinks;
     # HITL_TTY rewritten), so pyserial/esptool sysfs lookups by name hit the right
     # device (rig-5: a CH343 owned the host's ttyACM0 and the C6s got the classic
@@ -506,7 +521,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "17962975cd58586ec5d6ad8d2320cab1e5ba7b80",
+    commit = "53d9fca4c25aa3170141fe2a312464e0c3a85a3a",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
@@ -564,12 +579,21 @@ archive_override(
         # the loader): -Os in the toolchain's compile flags. -O0 also kept vendor
         # lwip/esp_netif code alive through dead branches; ~180 KB less flash.
         "//patches:embedded-toolchain-os.patch",
+        # p4-os: the esp32p4 toolchain and its Arduino core missed both -Os patches
+        # above, so all of the P4 player's C/C++ (render loop, cc_apply, the PARLIO
+        # WS2812 encode, the link, the Arduino core) compiled -O0. On the P4: cc_apply
+        # 109 -> 29 and the wire encode 252 -> 62 cycles per LED, identical wire bytes.
+        "//patches:embedded-p4-os.patch",
         # mbedtls-dynamic-idle-alert: the dynamic-buffer port's idle TX buffer (37 B)
         # is too small for the alerts mbedtls sends from paths its --wrap shims never
         # see (BAD_RECORD_MAC inside mbedtls_ssl_read: an intra-object call). The
         # encrypted alert overran it by 2 B -> CORRUPT HEAP at the next close_notify.
         # Sizes the idle buffer for one protected alert record. Upstream to embedded next.
         "//patches:embedded-mbedtls-dynamic-idle-alert.patch",
+        # esptool-flash-baud: an optional `baud` attr on esptool_flash, passed before the
+        # caller's args. The P4 flash targets set it (//firmware/p4:flash_baud.bzl):
+        # esptool's default 115200 made a P4 player flash take ~3 minutes. Upstream next.
+        "//patches:embedded-esptool-flash-baud.patch",
     ],
     strip_prefix = "embedded-0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d",
     urls = ["https://github.com/fughilli/embedded/archive/0ea4759ad7d70f4ce563b3f3c8ca0113ff2b887d.tar.gz"],

@@ -12,6 +12,7 @@
 load("@rules_python//python:defs.bzl", "py_binary")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@sbc_deploy//deploy:defs.bzl", "sbc_application")
+load(":running_caps.bzl", "HITL_PI_RUNNING_CAPS", "HITL_SDR_RUNNING_CAPS")
 
 # The reservation daemon + CLI now come from the @hitl_reserve Bazel module
 # (github.com/fughilli/hitl-reserve, pinned in //MODULE.bazel), and the nix deploy
@@ -23,6 +24,17 @@ load("@sbc_deploy//deploy:defs.bzl", "sbc_application")
 # hitl_skus_with to run each on-hardware test against every SKU whose capabilities
 # satisfy it). It no longer backs a daemon (the daemon reads reserve/catalog.json).
 exports_files(["skus.bzl"])
+
+# Pinned by //pi/hitl/tests:test_running_caps (probes vs the recorded flags).
+exports_files([
+    "running_caps.bzl",
+    "nix/build-profile.nix",
+    "nix/hitl-amd-ap.nix",
+    "nix/hitl-app.nix",
+    "nix/hitl-phone-daemon.nix",
+    "nix/hitl-sdr.nix",
+    "flake.nix",
+])
 
 # The fx_bench ingest's GitHub API / job-log / release helpers, reused by the
 # per-gate metrics ingest (//pi/hitl/observability/metrics:ingest_lib).
@@ -87,20 +99,30 @@ sbc_application(
     # present (analyzer.FX2Present), so there's no SBC_ANALYZER to detect, commit, or
     # drift. See nix/hitl-app.nix and internal/analyzer. (No detect_caps_cmd — the
     # remaining SBC_* dongle knobs aren't board-probed.)
+    #
+    # The remaining knobs (SBC_AP_DONGLE, SBC_SERIALIZE_FLASH, SBC_AP_LENIENT,
+    # SBC_AP_PMF) round-trip through the closure: nix/build-profile.nix records them
+    # as /etc/sbc/build-profile, `update` restores them from the running rig, and
+    # deploy_live/update refuse to switch to a closure that changes one you didn't
+    # export. running_caps_cmd infers them on a rig deployed before that record.
     name = "hitl",
     attic_cache = _attic_cache,
     attic_endpoint = _attic_endpoint,
     flake = "pi/hitl",
     flake_srcs = [":flake_srcs"],
     hostname = "hitl-rig",
+    running_caps_cmd = HITL_PI_RUNNING_CAPS,
     wifi_config_file = _wifi_config,
 )
 
 # The one-shot "make this rig current" deploy. `:update` reads the board's own
-# hardware (Pi 5 vs Pi 3 -> SBC_BOARD) and committed capability profile
-# (/var/lib/sbc/profile -> SBC_ANALYZER etc.) and deploys the matching closure —
-# no per-board target or SBC_* flags to remember, and the identity is reused from
-# the board (never reset). Aliased to :hitl.update since update autodetects the
+# hardware (Pi 5 vs Pi 3 -> SBC_BOARD) and capability flags (operator env >
+# committed /var/lib/sbc/profile > the running system's /etc/sbc/build-profile,
+# or the running_caps_cmd inference on an older rig) and deploys the matching
+# closure — no per-board target or SBC_* flags to remember (rig-3's
+# SBC_AP_DONGLE=1 SBC_SERIALIZE_FLASH=1 carry over), and the identity is reused
+# from the board (never reset). After the switch the flags are recorded into
+# /var/lib/sbc/profile. Aliased to :hitl.update since update autodetects the
 # board, so it serves every rig (incl. the Pi 3):
 #   bazel run //pi/hitl:update -- hitl-rig-2   # detects LA Pi5, analyzer profile
 alias(
@@ -131,6 +153,43 @@ sbc_application(
     flake = "pi/hitl",
     flake_srcs = [":flake_srcs"],
     hostname = "hitl-rig",
+    running_caps_cmd = HITL_PI_RUNNING_CAPS,
+    wifi_config_file = _wifi_config,
+)
+
+# Radxa ROCK Pi 4A+ (RK3399 "OP1", on-board eMMC, board rev v1.73) variant of the
+# SAME Pi-rig config. The board's `rockchip` family (exported as
+# $SBC_BOARD_FAMILY) makes sbc-deploy build a stock-nixpkgs aarch64 system with
+# mainline U-Boot + kernel instead of nixos-raspberrypi, and flake.nix drops the
+# Pi-only nix/hitl-rpi.nix. Gives //pi/hitl:hitl_rockpi4.{image_sd,deploy_live,
+# ssh,keys,update}. The RK3399 boot ROM tries eMMC before SD, so the SD image
+# boots only over a blank eMMC; once up, dd it onto the eMMC (see the sbc-deploy
+# README, "Radxa ROCK Pi 4"). The 4A+ has NO onboard WiFi, so the provisioning AP
+# must live on the RTL8851BU dongle: always build it with SBC_AP_DONGLE=1.
+#   SBC_AP_DONGLE=1 bazel run //pi/hitl:hitl_rockpi4.image_sd -- --hostname hitl-rig-4 --device /dev/diskN
+#   SBC_AP_DONGLE=1 bazel run //pi/hitl:hitl_rockpi4.deploy_live -- --hostname hitl-rig-4 <host>
+# Commissioning a board: boot any SD image over the blank eMMC, build the rig image
+# with `image_sd -- --no-write --hostname hitl-rig-N`, copy the .img.zst to the
+# running board, `zstd -dc | dd of=/dev/mmcblk0 conv=fsync` there (verify the
+# readback sha256), power off, pull the SD and boot. Then put the tagged tailnet
+# authkey in /var/lib/tailscale/authkey and restart tailscaled-autoconnect (the
+# boot stays "starting" until it joins).
+# hitl-rig-4 and hitl-rig-5 (both commissioned 2026-12-13) run from eMMC, each with
+# one C6; both passed //pi/hitl/harness:e2e_netstack pinned via $HITL_SERVER.
+# Per-rig AP: channel by hostname in nix/hitl-app.nix (rig-4 on 11, rig-5 on 1). The
+# two sit side by side, and sharing 6 failed video_latency_netstack for rig-5: 9/20 vs
+# 22/22 on 1. rig-4 alone on 6 still ran at ~23 fps, p50 ~800 ms, and neither AP
+# txpower (apTxpowerMbm, deliberately empty; needs the rtw89 BSS_CHANGED_TXPOWER fix,
+# #850) nor 20 dB less DUT power (#855) helped. Moving it to 11 (owner test D-766) went
+# 10/10 PASS across both DUTs: 30 fps, p50 15-17 ms, p99 115-299 ms.
+sbc_application(
+    name = "hitl_rockpi4",
+    attic_cache = _attic_cache,
+    attic_endpoint = _attic_endpoint,
+    board = "@sbc_deploy//deploy/boards:rock-pi-4a-plus",
+    flake = "pi/hitl",
+    flake_srcs = [":flake_srcs"],
+    hostname = "hitl-rig",
     wifi_config_file = _wifi_config,
 )
 
@@ -158,6 +217,7 @@ sbc_application(
     flake = "pi/hitl",
     flake_srcs = [":flake_srcs"],
     hostname = "amd-rig",
+    running_caps_cmd = HITL_SDR_RUNNING_CAPS,
     # amd-rig is wired (Ethernet); a baked WiFi profile is harmless but unused.
     wifi_config_file = _wifi_config,
 )

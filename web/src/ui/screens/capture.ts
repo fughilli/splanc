@@ -27,7 +27,7 @@ import {
   DiffuseServo,
   EXPOSURE_FINE_STEP,
   type ExposureLever,
-  HELD_ALONE_TICKS,
+  heldBrightnessAlone,
   planLedBrightness,
   spotSignals,
   planReconfigure,
@@ -679,7 +679,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
 
   // LED stride for strided (diffuse) capture: the calibrate screen exposes it
   // (a map without saved capture settings must be correctable here).
-  let strideHook: ((spacing: number) => void) | null = null;
+  let strideHook: ((spacing: number, brightness?: number) => void) | null = null;
   const strideSlider = Slider({
     label: "LED stride (diffuse)",
     min: 1,
@@ -1604,6 +1604,9 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
       let phaseTotal = diffuse ? stridePhaseCount({ spacing: strideSpacing, anchorDensity }) : 1;
       let phaseIdx = 0;
       let lastPhaseAt = performance.now();
+      // Last decoder restart for ANY reason (each applied reconfigure rebuilds
+      // the pipeline): what the held-brightness gate measures from (D-815).
+      let lastRestartAt = performance.now();
       const strideLine = (): string =>
         isRollingStride(params)
           ? `diffuse: rolling stride ${strideSpacing} · ${Math.round((100 * decodedIds.size) / Math.max(1, ledCount))}% decoded`
@@ -2184,6 +2187,7 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
             if (strideNow === stridePlanner.current && opts.strideSpacing === undefined) stridePlanner.noteRestart(performance.now());
             else stridePlanner.noteReconfigured(performance.now(), strideNow);
             pipeline = makePipeline(params, epoch);
+            lastRestartAt = performance.now();
             // The player now plays the new code book from the restamped epoch; the
             // synthetic scene must too, or it keeps rendering the old code (a symbol
             // switch then never decodes again — every later window misreads).
@@ -2248,9 +2252,9 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         },
       };
       // The calibrate screen's stride control, live: re-stride the running code.
-      strideHook = (spacing) => {
+      strideHook = (spacing, brightness) => {
         if (renegotiating) return;
-        applyReconfigure({ strideSpacing: spacing, anchorDensity, stridePhase: 0 }, () => {
+        applyReconfigure({ strideSpacing: spacing, anchorDensity, stridePhase: 0, ...(brightness !== undefined ? { brightness } : {}) }, () => {
           strideSpacing = spacing;
           phaseTotal = stridePhaseCount({ spacing, anchorDensity });
           phaseIdx = 0;
@@ -2499,10 +2503,14 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
           pendingBitPeriod = null;
           pendingSymbols = null;
           pendingBrightness = null;
+          // A rolling stride has no phase boundaries: a held diffuse-servo
+          // brightness change rides this restart instead of costing its own.
+          const rideBright = wantBright === null && servoNow && isRollingStride(params) ? diffuseServo.atPhaseBoundary() : null;
+          const bright = wantBright ?? rideBright;
           applyReconfigure({
             ...(wantBit !== null ? { bitPeriodMs: wantBit } : {}),
             ...(wantSym !== null ? { symbols: wantSym } : {}),
-            ...(wantBright !== null ? { brightness: wantBright } : {}),
+            ...(bright !== null ? { brightness: bright } : {}),
           });
         } else {
           pendingBitPeriod = wantBit;
@@ -2535,9 +2543,13 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
         }
         // No phase switch coming (one phase, or a stride that never rotates):
         // a held brightness change that stays wanted for HELD_ALONE_TICKS
-        // applies on its own — rarely, and costing one decoder restart.
-        if (servoNow && !renegotiating && performance.now() - lastPhaseAt > 3 * Math.max(3000, 4 * params.cycleFrames * params.bitPeriodMs)) {
-          const held = diffuseServo.takeHeld(HELD_ALONE_TICKS);
+        // applies on its own, at most once per heldAloneGapMs of one
+        // uninterrupted code (measured from the last decoder restart; D-815).
+        if (servoNow && !renegotiating) {
+          const rollingPeriodMs = isRollingStride(params)
+            ? Math.max(1, strideSpacing) * rollingDwell(params.dwellCycles ?? ROLLING_DWELL_CYCLES) * cycleMs(params)
+            : 0;
+          const held = heldBrightnessAlone(diffuseServo, performance.now(), lastRestartAt, params, rollingPeriodMs);
           if (held !== null) applyReconfigure({ brightness: held });
         }
         // Stride negotiation: one window at a time, and only on a tick nothing
@@ -2561,7 +2573,9 @@ export function CaptureScreen(router: Router, routeQuery?: URLSearchParams): Scr
                 (last ? ` (stride ${last.stride}: ${last.idsPerSec.toFixed(2)} ids/s)` : "") +
                 (stridePlanner.isSettled ? " settled" : ""),
             );
-            strideHook?.(want);
+            // A held diffuse-servo brightness change rides this restart too.
+            const ride = servoNow ? diffuseServo.atPhaseBoundary() : null;
+            strideHook?.(want, ride ?? undefined);
           }
         }
       }, 2000);

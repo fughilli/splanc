@@ -91,6 +91,8 @@ pub mod sched_ffi;
 // LED groups: group modules, the module store and linking (gm.rs, docs/design/led-groups.md).
 pub mod gm;
 pub use gm::*;
+// Loop mode (loop_ffi.rs, docs/design/loop-mode.md).
+pub mod loop_ffi;
 
 /// The frame's `ClientMessage` arm, read IN PLACE (pbview: no by-value
 /// envelope, no capacity profile). None when the frame isn't a valid encoding.
@@ -2103,6 +2105,8 @@ pub unsafe extern "C" fn lm_player_handle(
     }
     let frame = core::slice::from_raw_parts(data, len);
     note_live_control(frame, recv_ms);
+    loop_ffi::note_frame(frame);
+    kiosk_ffi::note_frame(frame, recv_ms);
     // A control change scheduled on the shared time base (apply_at_ms) waits in
     // SCHED for its frame boundary; the reply goes now.
     if let Some(n) = sched_intercept(frame, recv_ms, out, out_cap) {
@@ -2110,6 +2114,7 @@ pub unsafe extern "C" fn lm_player_handle(
         if core::mem::take(&mut *addr_of_mut!(HELD_LOAD_NOW)) {
             if let Some(s) = (*addr_of_mut!(STAGED)).take() {
                 let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
+                kiosk_ffi::set_loading_scratch(s.scratch);
                 let ok = matches!(
                     handle_submit_effect(core::slice::from_raw_parts(s.frame, s.len)).r#msg,
                     Some(pb::ServerMessage_::Msg::ResultReady(_))
@@ -2182,6 +2187,9 @@ pub unsafe extern "C" fn lm_player_handle(
             return kiosk_ffi::handle_set_config(frame, recv_ms as u32, out, out_cap)
         }
         Some(kiosk_ffi::ARM_KIOSK_UNLOCK) => return kiosk_ffi::handle_unlock(frame, recv_ms as u32, out, out_cap),
+        Some(kiosk_ffi::ARM_KIOSK_VISITOR_HELLO) => {
+            return kiosk_ffi::handle_visitor_hello(frame, recv_ms as u32, out, out_cap)
+        }
         // The wall clock (clock_ffi.rs): zero-copy clock_state replies into `out`.
         Some(clock_ffi::ARM_SET_WALL_CLOCK) => {
             return clock_ffi::handle_set_wall_clock(frame, recv_ms, out, out_cap)
@@ -2550,6 +2558,8 @@ struct StagedLoad {
     /// A direct upload held for its set_effect ("fx_hold"), not the mesh's: its outcome
     /// goes to DIRECT_DONE, and the mesh's stage / take / cancel never touch it.
     direct: bool,
+    /// A kiosk visitor's own effect (kiosk_ffi: unloaded on the return to the show).
+    scratch: bool,
 }
 
 static mut STAGED: Option<StagedLoad> = None;
@@ -2608,6 +2618,7 @@ unsafe fn held_done(s: StagedLoad, ok: bool) {
 unsafe fn apply_staged(s: StagedLoad) -> u32 {
     // The loopTask's persist step reads these after its own dispatches: keep them.
     let (deck_was, store_was) = (FX_LAST_DECK, effect_store::LAST_WAS_STORE);
+    kiosk_ffi::set_loading_scratch(s.scratch);
     let r = handle_submit_effect(core::slice::from_raw_parts(s.frame, s.len));
     FX_LAST_DECK = deck_was;
     effect_store::LAST_WAS_STORE = store_was;
@@ -2649,7 +2660,7 @@ pub unsafe extern "C" fn lm_fx_stage(frame: *const u8, len: usize, apply_at_ms: 
     if !replaced.is_null() {
         *replaced = (*addr_of!(STAGED)).map_or(core::ptr::null(), |s| s.frame);
     }
-    STAGED = Some(StagedLoad { due, frame, len, direct: false });
+    STAGED = Some(StagedLoad { due, frame, len, direct: false, scratch: kiosk_ffi::visitor_load() });
     1
 }
 
@@ -2751,7 +2762,7 @@ unsafe fn hold_frame(
     if m.power_slot() != 0 {
         return Err(("bad_fxb", "a held load is a deck load"));
     }
-    match lm_fx_check_effect(frame, len) {
+    match lm_fx_check_effect(frame, len, false) {
         0 => {}
         2 => return Err(("effect_too_large", "effect too large")),
         _ => return Err(("bad_fxb", "effect does not parse")),
@@ -2761,7 +2772,7 @@ unsafe fn hold_frame(
         Some(s) => *replaced = s.frame,
         None => {}
     }
-    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true });
+    STAGED = Some(StagedLoad { due: HELD, frame, len, direct: true, scratch: kiosk_ffi::visitor_load() });
     DIRECT_HELD_AT = now_ms;
     let id = if pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_EFFECT_ID) { m.effect_id() } else { "" };
     // The id borrows the held frame, which outlives the reply's encoding.
@@ -2840,15 +2851,16 @@ pub unsafe extern "C" fn lm_fx_direct_expire(now_ms: i64, max_ms: i64) -> *const
 }
 
 /// Check a submit_effect frame a mesh share is about to distribute, as the load would
-/// (its fxb parses, fits the effect buffer, is not a driver, not a store write), without
-/// loading it: 0 it would load, 1 bad_fxb, 2 effect_too_large.
+/// (its fxb parses, fits the effect buffer, is not a driver, and not a store write unless
+/// `store_ok`: a "mesh_store" share), without loading it: 0 it would load, 1 bad_fxb,
+/// 2 effect_too_large.
 ///
 /// # Safety
 /// `frame` valid for `len` bytes.
 #[no_mangle]
-pub unsafe extern "C" fn lm_fx_check_effect(frame: *const u8, len: usize) -> u32 {
+pub unsafe extern "C" fn lm_fx_check_effect(frame: *const u8, len: usize, store_ok: bool) -> u32 {
     let Some(CArm::SubmitEffect(m)) = client_arm(core::slice::from_raw_parts(frame, len)) else { return 1 };
-    if m.store() || !pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_FXB) {
+    if (m.store() && !store_ok) || !pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_FXB) {
         return 1;
     }
     let fxb = m.fxb();
@@ -3738,6 +3750,12 @@ macro_rules! features {
         // Kiosk mode (get_kiosk_status / set_kiosk_config / kiosk_unlock, the
         // kiosk_status push, Error "kiosk_locked"): docs/design/kiosk-mode.md.
         "kiosk",
+        // Kiosk v2 (docs/design/kiosk-mode.md "Visitors"): the guest pass
+        // (kiosk_visitor_hello, Error "kiosk_pass_required" / "kiosk_bad_pass"), the
+        // kiosk effects ("kiosk_not_allowed"), the visitor's scratch effect wiped after the
+        // crossfade back to the show, loop_control{resume} from a visitor, the advertisement's
+        // kiosk marker, and (mesh players) a visitor's mesh_send to the kiosk's group.
+        "kiosk_pass",
         // Scheduled changes: set_uniforms / set_effect / set_crossfade /
         // set_brightness apply_at_ms on the shared time base (lm_sched_apply).
         "apply_at",
@@ -3769,6 +3787,10 @@ macro_rules! features {
         // Wall-clock schedules (docs/design/schedule.md): set / delete / get_schedule ->
         // schedule_state, sunrise / sunset from set_clock_config's location.
         "schedule",
+        // Loop mode (docs/design/loop-mode.md): set / delete / get_loops, loop_control ->
+        // loop_state, a schedule rule's loop action. The app shows its loop screens only
+        // to players that say so.
+        "loop",
         // set_crossfade{duration_ms, curve}: a glide the device advances every frame
         // (sched_ffi::start_xf_ramp), on the shared time base with apply_at_ms.
         "xf_ramp",
@@ -3796,8 +3818,11 @@ pub const FEATURES: &[&str] = features!();
 /// the caller's show-clock time), mesh_blob.rs; older gateways ignore both fields.
 /// "fx_hold": submit_effect{hold}, then a set_effect naming it loads it on that
 /// set_effect's frame (lm_fx_hold; the C6 netstack's dispatch, main.cpp).
+/// "mesh_store": a gateway shares `mesh_send{inner: submit_effect{store}}` into every
+/// target's effect store (mesh_blob.rs, docs/design/loop-mode.md "On a mesh"), and a
+/// member answers a refusal with its store code; older gateways load it on a deck instead.
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold");
+pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///
@@ -6204,6 +6229,8 @@ pub unsafe extern "C" fn lm_fx_led_cache_words(d: u32) -> u32 {
 /// FX_ARENA from the front (everything deck B doesn't reserve); deck B reserves
 /// exactly its own need from the back, refused when the two don't fit together.
 unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
+    // A kiosk visitor's own effect (kiosk_ffi: unloaded on the return to the show).
+    let scratch = kiosk_ffi::take_loading_scratch();
     if src.is_empty() || src.len() > FX_MAX_BYTES {
         return Err(FxLoadError::TooLarge);
     }
@@ -6276,6 +6303,8 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
     // Bind uniforms named like a pool entry (imu_quat, ...) to the live pool.
     uniform_pool::bind(d, prog.manifest);
     (*p).shade_led.clear();
+    #[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+    fx_lanes::reset(d);
     (*addr_of_mut!(FX_SHADE_FRAME)).clear();
     (*p).prog = None;
     (*p).bytes[..src.len()].copy_from_slice(src);
@@ -6353,6 +6382,7 @@ unsafe fn fx_load(d: usize, src: &[u8]) -> Result<(), FxLoadError> {
     FX_ROOM_READY = false;
     FX_DEADLINE.store(false, core::sync::atomic::Ordering::Relaxed);
     fps_invalidate();
+    kiosk_ffi::note_load(d, scratch);
     Ok(())
 }
 
@@ -6373,6 +6403,7 @@ pub unsafe extern "C" fn lm_fx_load(fxb: *const u8, len: usize) -> bool {
 /// back (a video stream can claim it) and deck A the whole arena.
 unsafe fn fx_clear(d: usize) {
     fps_invalidate();
+    kiosk_ffi::note_load(d, false);
     if d == OSC_TABLE_DECK {
         // OSC loses its deck: drop the table and waiting datagrams; the
         // next OSC rebinds to whichever deck is visible then.
@@ -6879,6 +6910,71 @@ unsafe fn fx_advance_morph(p: *mut DeckState, dt_s: f32) {
     }
 }
 
+/// Which optional per-LED inputs the deck's program reads (DeckState::uses_*).
+#[derive(Clone, Copy)]
+struct FxUses {
+    uv: bool,
+    room: bool,
+    ctxfix: bool,
+}
+
+#[inline(always)]
+unsafe fn fx_uses(p: *const DeckState) -> FxUses {
+    FxUses { uv: (*p).uses_uv, room: (*p).uses_room, ctxfix: (*p).uses_ctxfix }
+}
+
+/// Build LED `idx`'s shade() input in `led` (one of the deck's reused scratch
+/// LEDs) exactly as the scalar path always has: the scalar shade and the P4's
+/// lane batches (fx_shade_batch) share it, so both see identical inputs.
+#[inline(always)]
+unsafe fn fx_frame_led(u: FxUses, led: &mut FxLed, idx: u32, x: f32, y: f32, z: f32) {
+    // Per-LED topology (led.seg / led.s / led.branch) from the cache the last
+    // lm_fx_update refreshed. `idx` is the map index — exactly this cache's key.
+    // No association (or no topology stored) → seg = -1, s = 0, branch = false.
+    let t = topo_store().get(idx as usize).copied().unwrap_or(FxLedTopo::NONE);
+    // The uv projection is per-LED soft-float; skip it entirely unless the effect
+    // reads led.uv (FUG-122).
+    let uv = if u.uv {
+        [
+            ((x - FX_UV_MIN[0]) * FX_UV_INV[0]).clamp(0.0, 1.0),
+            ((y - FX_UV_MIN[1]) * FX_UV_INV[1]).clamp(0.0, 1.0),
+        ]
+    } else {
+        [0.0, 0.0]
+    };
+    // Overwrite the deck's reused scratch field by field — no per-LED struct
+    // re-zero.
+    led.pos = [x, y, z];
+    led.idx = idx;
+    if t.seg < 0 {
+        // No association (or no topology stored): skip the decode.
+        led.seg = -1;
+        led.s = 0.0;
+        led.branch = false;
+        led.dist = 0.0;
+    } else {
+        led.seg = (t.seg & !TOPO_BRANCH) as i32;
+        led.s = t.s.get();
+        led.branch = t.seg & TOPO_BRANCH != 0;
+        led.dist = t.dist.get();
+    }
+    led.uv = uv;
+    if u.room && FX_ROOM_POSED {
+        let o = room_of([x, y, z]);
+        led.room = o;
+        led.room_fix = [q16_16(o[0]), q16_16(o[1]), q16_16(o[2])];
+    }
+    // Fixed (Q16.16) mirrors read by LoadCtxFix — built ONLY when the effect
+    // actually reads them (FUG-122), so an all-float shader pays zero per-LED
+    // overhead and the resident cache never grows.
+    if u.ctxfix {
+        led.pos_fix = [q16_16(x), q16_16(y), q16_16(z)];
+        led.uv_fix = [q16_16(uv[0]), q16_16(uv[1])];
+        led.s_fix = q16_16(led.s);
+        led.dist_fix = q16_16(led.dist);
+    }
+}
+
 /// Shade one LED on deck `p`: run `shade(led)` → rgb. None when the deck has no
 /// program OR the invocation was cancelled by a bounded-execution guard.
 // Inlined into both lm_fx_shade paths: the single-deck one must stay exactly the
@@ -6896,54 +6992,12 @@ unsafe fn fx_shade_one(p: *mut DeckState, idx: u32, x: f32, y: f32, z: f32) -> O
     // frame-wide is rebuilt per LED. Before the first update() of a fresh
     // effect, a zero Frame (the render loop always updates first).
     let f: &FxFrame = (*addr_of_mut!(FX_SHADE_FRAME)).get_or_insert_with(FxFrame::default);
-    // Per-LED topology (led.seg / led.s / led.branch) from the cache the last
-    // lm_fx_update refreshed. `idx` is the map index — exactly this cache's key.
-    // No association (or no topology stored) → seg = -1, s = 0, branch = false.
-    let t = topo_store().get(idx as usize).copied().unwrap_or(FxLedTopo::NONE);
-    // The uv projection is per-LED soft-float; skip it entirely unless the effect
-    // reads led.uv (FUG-122).
-    let uv = if (*p).uses_uv {
-        [
-            ((x - FX_UV_MIN[0]) * FX_UV_INV[0]).clamp(0.0, 1.0),
-            ((y - FX_UV_MIN[1]) * FX_UV_INV[1]).clamp(0.0, 1.0),
-        ]
-    } else {
-        [0.0, 0.0]
-    };
-    // Overwrite this deck's reused scratch field by field — no per-LED struct
-    // re-zero. Per deck: each deck's program reads (and so refreshes) a
-    // different set of the optional mirrors, so a shared scratch would leak one
-    // deck's room / fixed values into the other.
+    // Per deck: each deck's program reads (and so refreshes) a different set of
+    // the optional mirrors, so a shared scratch would leak one deck's room /
+    // fixed values into the other.
+    let u = fx_uses(p);
     let led: &mut FxLed = (*p).shade_led.get_or_insert_with(FxLed::default);
-    led.pos = [x, y, z];
-    led.idx = idx;
-    if t.seg < 0 {
-        // No association (or no topology stored): skip the decode.
-        led.seg = -1;
-        led.s = 0.0;
-        led.branch = false;
-        led.dist = 0.0;
-    } else {
-        led.seg = (t.seg & !TOPO_BRANCH) as i32;
-        led.s = t.s.get();
-        led.branch = t.seg & TOPO_BRANCH != 0;
-        led.dist = t.dist.get();
-    }
-    led.uv = uv;
-    if (*p).uses_room && FX_ROOM_POSED {
-        let o = room_of([x, y, z]);
-        led.room = o;
-        led.room_fix = [q16_16(o[0]), q16_16(o[1]), q16_16(o[2])];
-    }
-    // Fixed (Q16.16) mirrors read by LoadCtxFix — built ONLY when the effect
-    // actually reads them (FUG-122), so an all-float shader pays zero per-LED
-    // overhead and the resident cache never grows.
-    if (*p).uses_ctxfix {
-        led.pos_fix = [q16_16(x), q16_16(y), q16_16(z)];
-        led.uv_fix = [q16_16(uv[0]), q16_16(uv[1])];
-        led.s_fix = q16_16(led.s);
-        led.dist_fix = q16_16(led.dist);
-    }
+    fx_frame_led(u, led, idx, x, y, z);
     let (c, outcome) = if PERF_MODE == PERF_FULL {
         // FULL: count this LED's opcodes into the per-frame shade accumulator
         // and lift the stack high-water. This is the hottest path, so the
@@ -7010,6 +7064,201 @@ unsafe fn fx_shade_decks(idx: u32, x: f32, y: f32, z: f32, rgb: *mut u8) -> bool
     *rgb.add(1) = g;
     *rgb.add(2) = bl;
     true
+}
+
+// -- the P4's lane executor (docs/design/p4-pie-simd.md) ------------------------
+// The ESP32-P4 shades 16 LEDs per pass through fx_vm::lanes: one opcode dispatch
+// per instruction per batch instead of per LED, with the boot-verified PIE (SIMD)
+// kernels on the integer and move ops. Bit-exact with the scalar VM by
+// construction (every float op is the scalar helper, lane by lane), and any batch
+// the lanes can't run exactly (a data-dependent branch, a side-effecting op, a
+// fault or budget stop) is rerun on the scalar VM. LanePolicy backs a program the
+// lanes don't help off to scalar. lm_fx_lanes switches it at run time. Built for
+// the P4 and the host (tests/shade_batch.rs); the C6/C3 never call it.
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+mod fx_lanes {
+    use super::*;
+    pub use ledmapper_fx_vm::lanes::L;
+    use ledmapper_fx_vm::lanes::{k, LanePolicy, LaneScratch};
+
+    pub static mut ON: bool = true;
+    /// PIE kernel mask from the boot self-test (run on the render task, the
+    /// only task that uses PIE: FreeRTOS saves its registers lazily per task).
+    static mut PIE_READY: bool = false;
+    static mut SC: LaneScratch = LaneScratch::new();
+    /// Per deck: the lane LEDs (like DeckState::shade_led, reset at load), the
+    /// policy and the frame it last started.
+    // Built in place (all zero: .bss). A `get_or_insert_with(|| [..; L])` built
+    // the 1.5 KB array on the stack first, on the render task's deepest path.
+    const LED0: FxLed = FxLed {
+        pos: [0.0; 3],
+        idx: 0,
+        seg: 0,
+        s: 0.0,
+        branch: false,
+        dist: 0.0,
+        uv: [0.0; 2],
+        pos_fix: [0; 3],
+        uv_fix: [0; 2],
+        s_fix: 0,
+        dist_fix: 0,
+        room: [0.0; 3],
+        room_fix: [0; 3],
+    };
+    static mut LEDS: [[FxLed; L]; 2] = [[LED0; L]; 2];
+    static mut POL: [LanePolicy; 2] = [LanePolicy::new(), LanePolicy::new()];
+    static mut LAST_FRAME: [u32; 2] = [u32::MAX; 2];
+    /// Counters for lm_fx_lanes: batches run in lanes / on scalar.
+    pub static mut N_LANES: u32 = 0;
+    pub static mut N_SCALAR: u32 = 0;
+
+    /// A new program on deck `d` (fx_load).
+    pub unsafe fn reset(d: usize) {
+        if d < 2 {
+            (*addr_of_mut!(LEDS))[d] = [LED0; L];
+            (*addr_of_mut!(POL))[d] = LanePolicy::new();
+            LAST_FRAME[d] = u32::MAX;
+        }
+    }
+
+    pub unsafe fn pie_mask() -> u32 {
+        if !PIE_READY {
+            PIE_READY = true;
+            k::set_pie_mask(k::pie_selftest(64));
+        }
+        k::pie_mask()
+    }
+
+    /// Shade LEDs `idx0 .. idx0 + n` (n <= L) on deck `p` (index `d`) into
+    /// `out`: in lanes when the policy says so and the batch runs exactly, else
+    /// per LED on the scalar VM (fx_shade_one, unchanged).
+    pub unsafe fn shade_deck(p: *mut DeckState, d: usize, idx0: u32, n: usize, xyz: *const f32, out: &mut [Option<Rgb8>; L]) {
+        let f: &FxFrame = (*addr_of_mut!(FX_SHADE_FRAME)).get_or_insert_with(FxFrame::default);
+        let pol = &mut (*addr_of_mut!(POL))[d];
+        if LAST_FRAME[d] != f.frame {
+            LAST_FRAME[d] = f.frame;
+            pol.begin_frame(1);
+        }
+        if ON && PERF_MODE != PERF_FULL && pol.want() && n > 0 {
+            let u = fx_uses(p);
+            if let (Some(vm), Some(prog)) = ((*p).vm.as_mut(), (*p).prog.as_ref()) {
+                let _ = pie_mask();
+                let leds = &mut (*addr_of_mut!(LEDS))[d];
+                // A short batch pads with its last LED (shaded twice, discarded).
+                for (lane, led) in leds.iter_mut().enumerate() {
+                    let j = lane.min(n - 1);
+                    let q = xyz.add(3 * j);
+                    fx_frame_led(u, led, idx0 + j as u32, *q, *q.add(1), *q.add(2));
+                }
+                let mut rgb: [Rgb8; L] = [(0, 0, 0); L];
+                let r = vm.run_shade_lanes(prog, f, leds, &mut *addr_of_mut!(SC), &fx_budget(), &mut rgb);
+                pol.record(r);
+                if r.is_ok() {
+                    N_LANES = N_LANES.wrapping_add(1);
+                    for j in 0..n {
+                        out[j] = Some(rgb[j]);
+                    }
+                    return;
+                }
+            }
+        }
+        N_SCALAR = N_SCALAR.wrapping_add(1);
+        for j in 0..n {
+            let q = xyz.add(3 * j);
+            out[j] = fx_shade_one(p, idx0 + j as u32, *q, *q.add(1), *q.add(2));
+        }
+    }
+}
+
+/// The P4's batched lm_fx_shade: LEDs `idx0 .. idx0 + n` (n <= 16, consecutive
+/// map indices) at positions `xyz[3 * j ..]`, colours to `rgb[3 * j ..]`.
+/// Returns a bitmask of the LEDs that produced a colour (bit j = LED idx0 + j),
+/// with the same per-LED meaning as lm_fx_shade's return. Two decks are each
+/// shaded in a batch and blended per LED exactly as fx_shade_decks does.
+///
+/// # Safety
+/// `xyz` must point to 3n floats and `rgb` to 3n writable bytes.
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_shade_batch(idx0: u32, n: u32, xyz: *const f32, rgb: *mut u8) -> u32 {
+    use fx_lanes::L;
+    let n = (n as usize).min(L);
+    let mut ca: [Option<Rgb8>; L] = [None; L];
+    let mut mask = 0u32;
+    if FX_AUX_OWNER != AuxOwner::DeckB {
+        fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut ca);
+        for (j, c) in ca.iter().enumerate().take(n) {
+            if let Some((r, g, b)) = *c {
+                *rgb.add(3 * j) = r;
+                *rgb.add(3 * j + 1) = g;
+                *rgb.add(3 * j + 2) = b;
+                mask |= 1 << j;
+            }
+        }
+        return mask;
+    }
+    // Two decks: the same choices as fx_shade_decks, per batch.
+    let t = FX_XF_POS;
+    let a = (*addr_of!(DECK_A)).renders();
+    let b = deck_renders(DECK_B_IDX);
+    if a && !(b && t >= 1.0) {
+        fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut ca);
+    }
+    let mut cb: [Option<Rgb8>; L] = [None; L];
+    if let Some(p) = deck(DECK_B_IDX) {
+        if b && !(a && t <= 0.0) {
+            fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, &mut cb);
+        }
+    }
+    for j in 0..n {
+        let (r, g, bl) = match (ca[j], cb[j]) {
+            (Some(x), Some(y)) => kp::blend_rgb8(x, y, t, FX_XF_MODE),
+            (Some(c), None) | (None, Some(c)) => c,
+            (None, None) => continue,
+        };
+        *rgb.add(3 * j) = r;
+        *rgb.add(3 * j + 1) = g;
+        *rgb.add(3 * j + 2) = bl;
+        mask |= 1 << j;
+    }
+    mask
+}
+
+/// Switch the P4's lane executor (`on` = 1 on, the default; 0 off: every LED on
+/// the scalar VM), or with `on` < 0 just report. Writes a status line to `out`.
+///
+/// # Safety
+/// `out` must point to `cap` writable bytes.
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_lanes(on: i32, out: *mut u8, cap: usize) -> usize {
+    use core::fmt::Write as _;
+    struct W<'a>(&'a mut [u8], usize);
+    impl core::fmt::Write for W<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let n = s.len().min(self.0.len() - self.1);
+            self.0[self.1..self.1 + n].copy_from_slice(&s.as_bytes()[..n]);
+            self.1 += n;
+            Ok(())
+        }
+    }
+    if on >= 0 {
+        fx_lanes::ON = on != 0;
+    }
+    if out.is_null() || cap == 0 {
+        return 0;
+    }
+    let mut w = W(core::slice::from_raw_parts_mut(out, cap), 0);
+    // The mask as the render task's self-test left it (0 until the first batch).
+    let _ = write!(
+        w,
+        "fx lanes={} pie_mask={:#06x} batches lanes={} scalar={}",
+        addr_of!(fx_lanes::ON).read() as u8,
+        ledmapper_fx_vm::lanes::k::pie_mask(),
+        addr_of!(fx_lanes::N_LANES).read(),
+        addr_of!(fx_lanes::N_SCALAR).read()
+    );
+    w.1
 }
 
 /// Copy deck A's uniforms manifest into `out` (cap `cap`). Returns the manifest
