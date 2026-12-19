@@ -98,6 +98,10 @@ std::vector<std::vector<uint8_t>> g_osc;
 uint8_t g_reply[16];
 
 const uint8_t kSha[32] = {0x5a, 0x5a, 0x5a, 0x5a, 1, 2, 3, 4};
+// The C6 runs another front end than the P4 carries (set_c6_runs_other_image), and the
+// P4's reflash of it fails (c6_flash below): the C6 keeps it.
+const uint8_t kOtherSha[32] = {0xa5, 0xa5, 0xa5, 0xa5, 4, 3, 2, 1};
+bool g_c6_other = false;
 
 }  // namespace
 
@@ -114,7 +118,7 @@ void vTaskDelay(TickType_t ticks) {
 
 const esp_app_desc_t *esp_app_get_description(void) {
   static esp_app_desc_t d;
-  memcpy(d.app_elf_sha256, kSha, 32);
+  memcpy(d.app_elf_sha256, g_c6_other ? kOtherSha : kSha, 32);
   return &d;
 }
 
@@ -232,12 +236,13 @@ esp_err_t essl_send_packet(essl_handle_t, const void *start, size_t len, uint32_
   return ESP_OK;
 }
 
-// -- c6_flasher.h / the bundle: the simulated C6 always runs the image the P4 carries ---
+// -- c6_flasher.h / the bundle: the simulated C6 runs the image the P4 carries, unless a
+// test says otherwise (set_c6_runs_other_image); flashing it always fails ---------------
 
 const unsigned char c6_bundle_bin[] = {0};
 const size_t c6_bundle_bin_len = sizeof c6_bundle_bin;
 const uint8_t *c6_bundle_app_sha(const C6Bundle &) { return kSha; }
-int c6_flash(const C6Pins &, const C6Bundle &, int (*)(const char *, ...)) { return -1; }
+int c6_flash(const C6Pins &, const C6Bundle &, int (*)(const char *, ...), uint8_t *, size_t) { return -1; }
 int c6_migrate_hosted(const C6Pins &, const C6Bundle &, int (*)(const char *, ...)) { return C6_MIGRATE_NOT_HOSTED; }
 void c6_reset_normal(const C6Pins &) {}
 bool c6_card_answers(const C6Pins &) { return true; }
@@ -245,6 +250,7 @@ bool c6_card_answers(const C6Pins &) { return true; }
 void c6dfu_strap_reset(const C6Pins &) {}
 int c6dfu_open(const C6Pins &, int, C6DfuInfo *, C6Log) { return C6DFU_R_NO_FLASHER; }
 void c6dfu_close() {}
+void c6dfu_lend_buffers(uint8_t *, size_t, uint8_t *, size_t) {}
 int c6dfu_install(const C6Bundle &, C6Log) { return C6DFU_R_NO_FLASHER; }
 // nvs.h: in memory.
 esp_err_t nvs_open(const char *, nvs_open_mode_t, nvs_handle_t *out) {
@@ -319,9 +325,12 @@ namespace linksim {
 bool boot() {
   if (!frontend_link_begin()) return false;
   netstack_setup();  // waits (vTaskDelay, running the C6) for the C6's HELLO
-  g_p4_up = netstack_leased();
+  const bool up = netstack_leased();
+  // netstack_setup has returned: the P4's loop runs from here whether or not the link came
+  // up (its 5 s retry brings a late front end up, as on the board).
+  g_p4_up = true;
   run_ms(50);
-  return g_p4_up && frontend_p4_up();
+  return up && frontend_p4_up();
 }
 
 void run_ms(int ms) {
@@ -331,6 +340,8 @@ void run_ms(int ms) {
     run_p4_once();
   }
 }
+
+void set_c6_runs_other_image(bool other) { g_c6_other = other; }
 
 void p4_stall_ms(int ms) { g_p4_stall_until = g_now + ms * 1000LL; }
 int64_t now_us() { return g_now; }

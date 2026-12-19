@@ -61,7 +61,15 @@ inline bool c6_flash_no_downloader(int rc) { return rc <= C6_FLASH_NO_CARD && rc
 // Get the C6 into its ROM downloader (IO9 low across EN: needs pins.boot, the bodge), upload
 // the stub, write and verify every image that differs, then reset it into its new firmware
 // (EN pulse). Progress goes to `log` (printf-like; may be null).
-int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
+//
+// `dma`, when given (internal, DMA-capable, at least c6_flash_dma_size() bytes), is the
+// SDIO bounce buffer: the link's own receive buffer, idle while the link is down. Without
+// it c6_flash allocates one and frees it, which on a fixture with a big LED map left
+// internal RAM fragmented: the next big allocation failed (firmware-v1.19.0, 1620 LEDs).
+// The command staging buffer is in PSRAM. Nothing it allocates outlives the call.
+int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...), uint8_t* dma = nullptr,
+             size_t dma_cap = 0);
+size_t c6_flash_dma_size();
 
 // Bodged boards only (pins.boot): the ROM downloader and the stub as c6_flash, then erase
 // [offset, offset + len) (4 KB-aligned) and reset the C6 into its own firmware. len 0 only

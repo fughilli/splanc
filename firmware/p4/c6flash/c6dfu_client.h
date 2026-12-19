@@ -39,6 +39,13 @@ void c6dfu_strap_reset(const C6Pins& pins);
 int c6dfu_open(const C6Pins& pins, int timeout_ms, C6DfuInfo* info, C6Log log);
 void c6dfu_close();
 
+// Lend the session its SDIO buffers (internal, DMA-capable): a frame for sending (at least
+// LK_HEADER + LK_MTU) and the receive stream (at least 3 frames). The player lends its link's
+// own, idle while the link is down, so a C6 update allocates nothing in internal RAM
+// (firmware-v1.19.0: allocations in the middle of a big fixture's boot fragmented it).
+// Null (or too small) hands them back: later sessions allocate their own once.
+void c6dfu_lend_buffers(uint8_t* tx, size_t tx_cap, uint8_t* rx, size_t rx_cap);
+
 // Open SDIO and read the first HELLO from whatever runs (front end or flasher): its
 // LK_FE_* features and image SHA. The host stays open on success (c6dfu_close).
 int c6dfu_hello(const C6Pins& pins, int timeout_ms, uint8_t* features, uint8_t sha[32], C6Log log);

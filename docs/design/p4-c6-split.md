@@ -1005,10 +1005,24 @@ whenever the C6's ELF SHA-256 differs. So the update is a P4 update, and the C6 
    Its link bring-up flashes its C6 images onto the C6. It counts as healthy once the
    `ota_health` deadlines (boot.rs) are met with all of these true:
    - frames render;
-   - the link is up;
-   - the C6 runs the front end this P4 carries (`link_c6_current`).
+   - the link is up, and the front end is heard from;
+   - the front end speaks this link protocol (its HELLO carries `LK_VERSION`).
 
-   That last check proves the pair it ships with is in place and can take the next update.
+   It does **not** require the C6 to run the front end this P4 carries
+   (`link_c6_current`). firmware-v1.19.0 did, and its P4 updates rolled back in the field
+   when the C6 stayed on the previous front end. A front end of another build still
+   carries the lamp, so the image is marked valid; the C6 reflash is retried at every
+   boot, logged, and reported as `ota_status.loader_reason = "c6_stale"` (and `c6=stale`
+   on the `[net]` line) until it takes. The inputs are `p4_health.h` (host test
+   `//firmware/player_app:p4_health_test`, and the stale case in `link_sim_test`).
+
+   **Why a rollback happened** is kept: the failing image stores its unmet check in NVS
+   (`rbwhy`) before it rolls itself back, and the image the bootloader brings back reports
+   it, or else the reset that ended the pending boot (panic, task_wdt, int_wdt, watchdog,
+   brownout, reset), in `ota_status.loader_reason` while `last_result` is `rolled_back`.
+   The app's update dialog shows it (`rollbackMessage`, `web/src/net/otaUpdate.ts`). Only
+   images from 1.19.1 on report it: a rollback to an older image reads nothing.
+
    A crash, a hang or a missed deadline and the IDF bootloader
    (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is set in the P4 SDK) boots the other slot. The
    old P4 then finds a C6 it doesn't carry and puts its own C6 image back. It reports

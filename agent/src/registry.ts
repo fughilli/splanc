@@ -36,6 +36,7 @@ import {
   type ResolveOptions,
   type Target,
 } from "./discovery";
+import type { PlayerAllow } from "./playersAllow";
 import { ms, progress } from "./progress";
 import { decideTrust, trusted, type TrustVerdict } from "./trust";
 
@@ -83,7 +84,13 @@ export interface RegistryDeps {
   /** TCP check of host:port: true = it accepted, "refused" = it answered with a reset
    * (a Splanc player does that only while busy with another client), false = nothing. */
   probePort?: (host: string, port: number, ms: number) => Promise<boolean | "refused">;
+  /** The players this hub may touch at all (playersAllow.ts): a snapshot is taken per
+   * discovery pass. A host outside it is never probed, swept, read or connected to, even
+   * when it is remembered, named with --host or announced over mDNS. Unset = no limit. */
+  allow?: () => PlayerAllow;
 }
+
+const ALLOW_ALL: PlayerAllow = () => true;
 
 export interface RefreshOptions {
   mdns?: boolean;
@@ -186,7 +193,15 @@ export class Registry {
     const handled = new Set<string>([...live]);
     const work: Promise<void>[] = [];
     let allKnownUp = true;
+    const allowed = this.allowGate();
+    const refused = new Set<string>();
     const handle = (host: string, source: Source, advert?: Advert) => {
+      if (!allowed(host, advert?.txt["id"])) {
+        // Someone else's player on a shared network: leave it alone (no probe, no session).
+        if (!refused.has(host)) progress(`${host}: not in the players allow-list; left alone`);
+        refused.add(host);
+        return;
+      }
       if (advert?.txt["tls"] === "generating") this.generating.add(host);
       if (handled.has(host)) {
         if (advert) this.noteAdvert(host, advert);
@@ -378,7 +393,10 @@ export class Registry {
       const r = this.byHost(h);
       return r !== undefined && r.checked !== "unreachable";
     };
-    const hosts = (this.deps.sweepHosts ?? localSweepHosts)().filter((h) => !skip.has(h) && !known.has(h) && !answering(h));
+    const allowed = this.allowGate();
+    const hosts = (this.deps.sweepHosts ?? localSweepHosts)().filter(
+      (h) => allowed(h) && !skip.has(h) && !known.has(h) && !answering(h),
+    );
     const open: string[] = [];
     await pool(
       hosts,
@@ -464,6 +482,7 @@ export class Registry {
       if (r === undefined) return false;
       return opts.keepReach ? r.host !== was.get(id) : r.checked !== "unreachable";
     });
+    const allowed = this.allowGate();
     if (opts.mdns !== false) {
       const ctl = new AbortController();
       await (this.deps.browse ?? browse)(opts.mdnsMs ?? 1500, {
@@ -472,6 +491,7 @@ export class Registry {
           const id = a.txt["id"]?.toUpperCase();
           if (!id || !want.has(id)) return;
           const host = advertHost(a);
+          if (!allowed(host, id)) return;
           const r = this.upsertIdentity(host, { id, name: a.txt["name"] ?? this.players.get(id)?.name ?? host, ...(a.txt["fw"] ? { fw: a.txt["fw"] } : {}) }, "mdns", this.config.players[id], "mdns");
           progress(`mDNS: ${r.name} is at ${host}`);
           if (found().length === want.size) ctl.abort();
@@ -481,7 +501,7 @@ export class Registry {
     if (opts.sweep !== false && found().length < want.size) {
       // The sweep skips known players' addresses, so check each one's own last address
       // here: back where it was (open), or there and busy with another client (refused).
-      await this.checkLastHosts([...want].filter((id) => !found().includes(id)));
+      await this.checkLastHosts([...want].filter((id) => !found().includes(id)), allowed);
       if (found().length < want.size) await this.sweep(new Map(), new AbortController().signal);
     }
     this.remember();
@@ -490,11 +510,11 @@ export class Registry {
 
   /** One TCP check at each lost player's last address: open -> its manifest (is it still
    * that player?); refused -> it is there, busy with another client. */
-  private async checkLastHosts(ids: string[]): Promise<void> {
+  private async checkLastHosts(ids: string[], allowed: PlayerAllow): Promise<void> {
     await Promise.all(
       ids.map(async (id) => {
         const r = this.players.get(id);
-        if (!r) return;
+        if (!r || !allowed(r.host)) return;
         const [h, port] = splitHost(r.host);
         const answer = await (this.deps.probePort ?? probePort)(h, port, REACH_MS).catch(() => false as const);
         if (answer === "refused") {
@@ -510,6 +530,11 @@ export class Registry {
         }
       }),
     );
+  }
+
+  /** This pass's allow-list (everything, when none is set). */
+  private allowGate(): PlayerAllow {
+    return this.deps.allow?.() ?? ALLOW_ALL;
   }
 
   private rememberedByHost(host: string): [string, RememberedPlayer] | undefined {

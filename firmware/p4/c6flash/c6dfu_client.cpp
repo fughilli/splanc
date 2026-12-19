@@ -43,6 +43,12 @@ sdmmc_card_t g_card;
 essl_handle_t g_essl = nullptr;
 uint8_t* g_tx = nullptr;      // DMA: one frame
 uint8_t* g_stream = nullptr;  // DMA: what ESSL hands over, split back into frames
+// Buffers lent by the caller (c6dfu_lend_buffers: the player's idle link buffers), else
+// allocated here once (c6migrate, a tool on its own) and kept.
+uint8_t* g_lent_tx = nullptr;
+uint8_t* g_lent_rx = nullptr;
+uint8_t* g_own_tx = nullptr;
+uint8_t* g_own_stream = nullptr;
 size_t g_stream_len = 0;
 uint16_t g_seq = 0;
 uint8_t g_tag = 0;
@@ -50,6 +56,21 @@ uint8_t g_tag = 0;
 uint8_t g_last[64];
 size_t g_last_len = 0;
 uint8_t g_last_features = 0;
+
+// g_tx / g_stream for this session: the lent ones, else our own (allocated once).
+bool session_buffers() {
+  if (g_lent_tx && g_lent_rx) {
+    g_tx = g_lent_tx;
+    g_stream = g_lent_rx;
+    return true;
+  }
+  if (!g_own_tx) g_own_tx = static_cast<uint8_t*>(heap_caps_malloc(kWire, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  if (!g_own_stream)
+    g_own_stream = static_cast<uint8_t*>(heap_caps_malloc(kStreamCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  g_tx = g_own_tx;
+  g_stream = g_own_stream;
+  return g_tx && g_stream;
+}
 
 void host_close() {
   if (g_essl) essl_sdio_deinit_dev(g_essl);
@@ -165,7 +186,10 @@ const char* status_name(uint8_t st) {
 
 // One request, its reply. C6DFU_R_OK with *data / *data_len pointing into g_last.
 int request(c6dfu_req& r, int timeout_ms, const uint8_t** data, size_t* data_len, uint8_t* status_out, C6Log log) {
+  // In PSRAM, kept: send_link_payload copies it into the DMA frame. Not internal RAM, which a
+  // big fixture's boot needs whole (firmware-v1.19.0).
   static uint8_t* buf = nullptr;
+  if (!buf) buf = static_cast<uint8_t*>(heap_caps_malloc(C6DFU_REQ_HDR + 4 + C6DFU_WRITE_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!buf) buf = static_cast<uint8_t*>(malloc(C6DFU_REQ_HDR + 4 + C6DFU_WRITE_MAX));
   if (!buf || !g_essl) return C6DFU_R_NO_MEM;
   r.tag = ++g_tag;
@@ -228,9 +252,7 @@ void c6dfu_strap_reset(const C6Pins& p) {
 }
 
 int c6dfu_open(const C6Pins& pins, int timeout_ms, C6DfuInfo* info, C6Log log) {
-  if (!g_tx) g_tx = static_cast<uint8_t*>(heap_caps_malloc(kWire, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  if (!g_stream) g_stream = static_cast<uint8_t*>(heap_caps_malloc(kStreamCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  if (!g_tx || !g_stream) return C6DFU_R_NO_MEM;
+  if (!session_buffers()) return C6DFU_R_NO_MEM;
   const int64_t t0 = esp_timer_get_time(), end = t0 + timeout_ms * 1000LL;
   int tries = 0;
   bool said_other = false;
@@ -281,10 +303,18 @@ int c6dfu_open(const C6Pins& pins, int timeout_ms, C6DfuInfo* info, C6Log log) {
 
 void c6dfu_close() { host_close(); }
 
+void c6dfu_lend_buffers(uint8_t* tx, size_t tx_cap, uint8_t* rx, size_t rx_cap) {
+  const bool ok = tx && rx && tx_cap >= kWire && rx_cap >= kStreamCap;
+  g_lent_tx = ok ? tx : nullptr;
+  g_lent_rx = ok ? rx : nullptr;
+  g_stream_len = 0;
+  // Never keep pointing at a buffer that was handed back.
+  if (g_tx != g_own_tx) g_tx = nullptr;
+  if (g_stream != g_own_stream) g_stream = nullptr;
+}
+
 int c6dfu_hello(const C6Pins& pins, int timeout_ms, uint8_t* features, uint8_t sha[32], C6Log log) {
-  if (!g_tx) g_tx = static_cast<uint8_t*>(heap_caps_malloc(kWire, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  if (!g_stream) g_stream = static_cast<uint8_t*>(heap_caps_malloc(kStreamCap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
-  if (!g_tx || !g_stream) return C6DFU_R_NO_MEM;
+  if (!session_buffers()) return C6DFU_R_NO_MEM;
   const int64_t end = esp_timer_get_time() + timeout_ms * 1000LL;
   while (esp_timer_get_time() < end) {
     g_stream_len = 0;
@@ -405,7 +435,10 @@ uint8_t* c6_bundle_inflate(const C6Bundle& b, uint32_t offset, uint32_t* size, c
   if (!img) return nullptr;
   // miniz's inflater with its ~11 KB state on the heap (tinfl_decompress_mem_to_mem keeps it
   // on the stack: more than a loop task has).
-  tinfl_decompressor* inf = static_cast<tinfl_decompressor*>(malloc(sizeof(tinfl_decompressor)));
+  // In PSRAM: not a ~11 KB internal alloc/free per image in the middle of boot.
+  tinfl_decompressor* inf =
+      static_cast<tinfl_decompressor*>(heap_caps_malloc(sizeof(tinfl_decompressor), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!inf) inf = static_cast<tinfl_decompressor*>(malloc(sizeof(tinfl_decompressor)));
   size_t got = 0;
   if (inf) {
     tinfl_init(inf);
