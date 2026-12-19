@@ -579,6 +579,11 @@ archive_override(
         # the loader): -Os in the toolchain's compile flags. -O0 also kept vendor
         # lwip/esp_netif code alive through dead branches; ~180 KB less flash.
         "//patches:embedded-toolchain-os.patch",
+        # p4-os: the esp32p4 toolchain and its Arduino core missed both -Os patches
+        # above, so all of the P4 player's C/C++ (render loop, cc_apply, the PARLIO
+        # WS2812 encode, the link, the Arduino core) compiled -O0. On the P4: cc_apply
+        # 109 -> 29 and the wire encode 252 -> 62 cycles per LED, identical wire bytes.
+        "//patches:embedded-p4-os.patch",
         # mbedtls-dynamic-idle-alert: the dynamic-buffer port's idle TX buffer (37 B)
         # is too small for the alerts mbedtls sends from paths its --wrap shims never
         # see (BAD_RECORD_MAC inside mbedtls_ssl_read: an intra-object call). The

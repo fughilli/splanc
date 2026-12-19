@@ -64,7 +64,8 @@ inline bool c6_flash_no_downloader(int rc) { return rc <= C6_FLASH_NO_CARD && rc
 // Get the C6 into its ROM downloader (IO9 low across EN: needs pins.boot, the bodge), upload
 // the stub, write and verify every image that differs, then reset it into its new firmware
 // (EN pulse). Progress goes to `log` (printf-like; may be null).
-int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
+int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...), uint8_t* dma = nullptr,
+             size_t dma_cap = 0);
 
 // The one-time migration of a factory C6 (Espressif's ESP-Hosted slave, c6-sdio-dfu.md §5):
 // install the full bundle's flasher (the image at C6_FLASHER_OFFSET) through ESP-Hosted's

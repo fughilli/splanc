@@ -39,6 +39,7 @@
 #include "firmware/p4/link/link_codec.h"
 #include "firmware/p4/link/link_mesh.h"
 #include "netstack_transport.h"
+#include "p4_health.h"
 #include "player_ffi.h"
 
 extern "C" void lm_link_identity(const char *mac, const char *name);  // main.cpp
@@ -165,6 +166,7 @@ size_t g_stream_len = 0;
 uint8_t g_c6_sha[32];
 bool g_c6_sha_valid = false;
 uint8_t g_c6_features = 0;  // LK_FE_* from its HELLO (LK_FE_DFU: it obeys LK_OP_DFU)
+uint8_t g_c6_link_ver = 0;  // the link protocol version in the front end's HELLO
 int64_t g_polled_us = 0;
 
 void sdio_close() {
@@ -580,6 +582,7 @@ void on_frame(const lk_header &h, const uint8_t *p) {
         // The front end's HELLO: version, MTU, then its image's ELF SHA-256.
         if (h.len >= LK_HELLO_FEATURES_AT) {
           memcpy(g_c6_sha, p + LK_HELLO_SHA_AT, 32);
+          g_c6_link_ver = p[1];
           g_c6_sha_valid = true;
           g_c6_features = h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0;
           // Its features (older front ends send none): the Welcome names them.
@@ -712,6 +715,13 @@ static int c6_update(C6Via via) {
     printf("[link] no front end: holding the SDIO D2 strap across a C6 reset (its flasher)\n");
     c6dfu_strap_reset(kWaveshareP4Wifi6);
   }
+  // The link's buffers (internal DMA, idle while the link is down) are the update's SDIO
+  // buffers: no internal allocation in the middle of boot, which fragmented internal RAM on
+  // big fixtures (firmware-v1.19.0: a 1620-LED lamp's first boot after the update could not
+  // create the tracker's queue).
+  const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               big0 = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  c6dfu_lend_buffers(g_tx_wire, LK_HEADER + LK_MTU, g_rx_wire, kStreamCap);
   C6DfuInfo info = {};
   int rc = c6dfu_open(kWaveshareP4Wifi6, 10000, &info, printf);
   if (rc == 0) rc = c6dfu_install(bundle, printf);
@@ -719,6 +729,11 @@ static int c6_update(C6Via via) {
     c6dfu_close();
     printf("[link] C6 update failed (%d)\n", rc);
   }
+  c6dfu_lend_buffers(nullptr, 0, nullptr, 0);
+  g_stream_len = 0;  // the update used the receive buffer
+  printf("[link] internal RAM around the C6 update: free %u -> %u, largest block %u -> %u\n", (unsigned)free0,
+         (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)big0,
+         (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   return rc;
 }
 
@@ -977,6 +992,24 @@ bool link_c6_current() {
   return g_up && g_c6_sha_valid && want && memcmp(g_c6_sha, want, 32) == 0;
 }
 
+// The link to the front end for the OTA health check (p4_health.h): a fresh image is
+// healthy with the link up to any front end that speaks this link protocol, so a C6 that
+// didn't take the reflash (it is retried every boot) no longer rolls the P4 back.
+p4h::LinkView link_c6_view() {
+  return {g_up, host_alive(esp_timer_get_time()), g_up && g_c6_sha_valid && g_c6_link_ver == LK_VERSION,
+          link_c6_current()};
+}
+
+// The front end's image (the first 4 bytes of its ELF SHA-256) and this P4's, for the logs
+// and the stats line. Zeros when it hasn't said.
+void link_c6_images(uint8_t running[4], uint8_t carried[4]) {
+  const uint8_t *want = c6_bundle_app_sha({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
+  memset(running, 0, 4);
+  memset(carried, 0, 4);
+  if (g_c6_sha_valid) memcpy(running, g_c6_sha, 4);
+  if (want) memcpy(carried, want, 4);
+}
+
 // The link is this player's network: "leased" while the host side is there.
 bool netstack_creds_ready(void) { return true; }
 bool netstack_leased(void) { return g_up && host_alive(esp_timer_get_time()); }
@@ -986,14 +1019,17 @@ uint32_t netstack_rekey_count(void) { return 0; }
 int netstack_net_stats(char *buf, size_t cap) {
   return snprintf(buf, cap,
                   "link rx=%u/%uB noise=%u tx=%u/%uB msgs=%u big=%u host=%s session=%u open=%02x sdio_err=%u relinks=%u "
-                  "staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u",
+                  "staged=%u late=%u refused=%u tb=%u/%u pings=%u torn=%u c6=%s",
                   (unsigned)g_stats.rx_frames, (unsigned)g_stats.rx_bytes, (unsigned)g_stats.rx_noise,
                   (unsigned)g_stats.tx_frames, (unsigned)g_stats.tx_bytes, (unsigned)g_stats.dispatched,
                   (unsigned)g_stats.too_big, host_alive(esp_timer_get_time()) ? "up" : "down",
                   (unsigned)g_session, (unsigned)g_open_srcs, (unsigned)g_stats.sdio_err, (unsigned)g_stats.relinks,
                   (unsigned)g_stats.staged, (unsigned)g_stats.stage_late, (unsigned)g_stats.stage_refused,
                   (unsigned)g_stats.tb_applied, (unsigned)g_tb_applied.seq, (unsigned)g_stats.time_pings,
-                  (unsigned)g_stats.torn);
+                  (unsigned)g_stats.torn,
+                  // The front end's image vs the one this P4 carries (stale: the reflash is
+                  // retried at the next boot).
+                  !g_c6_sha_valid ? "-" : link_c6_current() ? "current" : "stale");
 }
 
 void netstack_set_wifi_policy(const NetstackWifiPolicy *) {}

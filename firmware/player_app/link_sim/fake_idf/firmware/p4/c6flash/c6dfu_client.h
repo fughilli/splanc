@@ -38,6 +38,7 @@ void c6dfu_strap_reset(const C6Pins& pins);
 // init is retried: the flasher's slave comes up a moment after it boots).
 int c6dfu_open(const C6Pins& pins, int timeout_ms, C6DfuInfo* info, C6Log log);
 void c6dfu_close();
+void c6dfu_lend_buffers(uint8_t* tx, size_t tx_cap, uint8_t* rx, size_t rx_cap);
 
 // Open SDIO and read the first HELLO from whatever runs (front end or flasher): its
 // LK_FE_* features and image SHA. The host stays open on success (c6dfu_close).

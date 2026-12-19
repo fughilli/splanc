@@ -463,15 +463,17 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
   // Firmware updates are the P4's (ota_p4.cpp, docs/design/p4-c6-split.md §5.1): its
   // package carries this front end's image too, and it reflashes this C6 at its next
   // boot. Writing a sector and the final read-back verify take a moment, hence the longer
-  // wait. While the P4 is down get_ota_status is answered here (this image's own status),
-  // so a client watching an update sees the board still there; the other arms get no
+  // wait. While the P4 is down get_ota_status is answered here, so a client watching an
+  // update sees the board still there, but as a stand-in ("player_unavailable", no
+  // last_result): this C6's own update history is not the P4's verdict (a stale
+  // "rolled_back" there failed good 1.19.0 updates in the app). The other arms get no
   // reply, and the client's resume retries them once the P4 is back.
   if (arm >= kArmOtaBegin && arm <= kArmOtaReboot) {
     const int n = frontend_forward(session, msg, len, tx, sizeof tx, 10000);
     if (n > 0) return n;
     if (n == -2) return -1;  // undelivered: drop the session, the client resumes
     if (n == 0 || arm != kArmGetOtaStatus) return 0;
-    return ota_app_dispatch(msg, len, tx, sizeof tx);
+    return ota_app_stand_in_status(tx, sizeof tx);
   }
   const bool p4_up = frontend_p4_up();
   // A rename is applied here too (BLE and mDNS advertise the name), then forwarded: the
