@@ -104,6 +104,10 @@ esp_err_t sdmmc_host_init(void);
 esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *cfg);
 esp_err_t sdmmc_host_deinit(void);
 esp_err_t sdmmc_card_init(const sdmmc_host_t *host, sdmmc_card_t *card);
+#define SD_IO_CCCR_FN_ENABLE 0x02
+#define SD_IO_CCCR_FN_READY 0x03
+esp_err_t sdmmc_io_read_byte(sdmmc_card_t *card, uint32_t function, uint32_t reg, uint8_t *out_byte);
+esp_err_t sdmmc_io_write_byte(sdmmc_card_t *card, uint32_t function, uint32_t reg, uint8_t in_byte, uint8_t *out_byte);
 
 struct essl_dev_t;
 typedef essl_dev_t *essl_handle_t;
