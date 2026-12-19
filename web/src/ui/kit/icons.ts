@@ -67,6 +67,8 @@ const paths = {
   midi: tablerIcons["dialpad"],
   chip: tablerIcons["cpu"],
   mic: tablerIcons["microphone"],
+  volume: tablerIcons["volume"],
+  "volume-off": tablerIcons["volume-off"],
   check: tablerIcons["check"],
   code: tablerIcons["code"],
   eye: tablerIcons["eye"],
