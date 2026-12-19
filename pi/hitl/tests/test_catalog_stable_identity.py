@@ -43,6 +43,7 @@ _CATALOG_NAMES = (
     "catalog-sdr.json",
     "catalog-phone.json",
     "catalog-mac.json",
+    "catalog-mac-2.json",
     "catalog-meshbench.json",
 )
 
@@ -96,6 +97,7 @@ _CO_DEPLOYED = (
     ("amd-rig", ("catalog-sdr.json", "catalog-phone.json")),
     ("hitl-rig", ("catalog.json",)),
     ("mac", ("catalog-mac.json",)),
+    ("hitl-rig-mac-2", ("catalog-mac-2.json",)),
     ("mesh-rig", ("catalog-meshbench.json",)),
 )
 
@@ -214,7 +216,10 @@ def test_multi_dut_env_keys_follow_the_per_dut_suffix_convention():
             adapter_serials, host_ttys, cont_ttys = [], [], []
             for k, comp in enumerate(esp):
                 suffix = "" if k == 0 else f"_{k}"
-                env = comp.get("env") or {}
+                # The runner applies the unit's env over its components' (podman.go /
+                # darwin.go), so a single-DUT unit over a composite's second board
+                # (amd-rig c6-sdr-1) supplies its unsuffixed DUT-0 keys at unit level.
+                env = {**(comp.get("env") or {}), **(unit.get("env") or {})}
                 want = f"HITL_ADAPTER_SERIAL{suffix}"
                 assert want in env, (
                     f"{cat_name}:{unit['name']} DUT {k} ({comp['name']}) lacks {want!r}; "
