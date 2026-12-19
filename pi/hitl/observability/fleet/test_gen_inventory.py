@@ -66,7 +66,15 @@ class TestInventory(unittest.TestCase):
         # isn't wired yet (the catalog is static, so it shows regardless).
         self.assertEqual(
             set(self.by_host),
-            {"hitl-rig-1", "hitl-rig-2", "hitl-rig-3", "amd-rig", "mac-mini"},
+            {
+                "hitl-rig-1",
+                "hitl-rig-2",
+                "hitl-rig-4",
+                "hitl-rig-5",
+                "amd-rig",
+                "mac-mini",
+                "hitl-rig-mac-2",
+            },
         )
 
     def test_row_schema_stable(self):
@@ -92,7 +100,7 @@ class TestInventory(unittest.TestCase):
     def test_sdr_composite_components_are_concrete_and_pinned(self):
         c60 = self._find("amd-rig", "c6-0")
         self.assertIsNotNone(c60)
-        self.assertEqual(c60["unit"], "c6-sdr")
+        self.assertEqual(c60["unit"], "c6-sdr, c6-sdr-0")
         self.assertEqual(c60["kind"], "usb")
         self.assertTrue(c60["pin_only"])
         self.assertFalse(c60["discovered"])
@@ -102,6 +110,31 @@ class TestInventory(unittest.TestCase):
         sdr = self._find("amd-rig", "sdr-0")
         self.assertEqual(sdr["type"], "hackrf-one")
         self.assertIn("sdr", sdr["capabilities"])
+
+    def test_every_static_c6_is_a_pool_unit_except_the_rf_coupled_pair(self):
+        # Every C6 on the static-catalog hosts is reservable on its own (2026-12-17):
+        # the row lists the board's own unit next to the phone unit it also serves.
+        for host, dut, units in (
+            ("amd-rig", "c6-a", "android-phone, c6-a"),
+            ("amd-rig", "c6-b", "android-emu, c6-b"),
+            ("mac-mini", "c6-c", "ios-phone, c6-c"),
+            ("mac-mini", "c6-d", "ios-phone-2, c6-d"),
+            ("mac-mini", "c6-e", "c6-e"),
+            ("hitl-rig-mac-2", "c6-red", "ios-16e, c6-red"),
+        ):
+            row = self._find(host, dut)
+            self.assertIsNotNone(row, (host, dut))
+            self.assertEqual(row["unit"], units)
+            self.assertFalse(row["pin_only"], (host, dut))
+            self.assertIn("wss-app", row["capabilities"])
+        # The SDR-tee'd pair: wired-only, pin-only, no radio caps.
+        for dut in ("c6-0", "c6-1"):
+            row = self._find("amd-rig", dut)
+            self.assertEqual(row["type"], "esp32c6-rf-coupled")
+            self.assertTrue(row["pin_only"])
+            self.assertIn("rf:sdr-coupled", row["capabilities"])
+            for radio in ("improv", "wss-app", "led-strip"):
+                self.assertNotIn(radio, row["capabilities"].split(", "))
 
     def test_amd_rig_covers_both_daemons(self):
         # Both the SDR catalog and the phone catalog contribute rows.
@@ -120,15 +153,26 @@ class TestInventory(unittest.TestCase):
         self.assertFalse(ios["discovered"])
 
     def test_pi_rigs_are_discovery_rows(self):
-        for host in ("hitl-rig-1", "hitl-rig-2", "hitl-rig-3"):
+        for host in ("hitl-rig-1", "hitl-rig-2", "hitl-rig-4", "hitl-rig-5"):
             c6 = self._find(host, "c6-* (auto)")
             self.assertIsNotNone(c6, host)
             self.assertTrue(c6["discovered"])
             self.assertEqual(c6["type"], "esp32c6")
-        # Only rig-3 has the ESP32-C3 (its chip_overrides board).
-        self.assertIsNotNone(self._find("hitl-rig-3", "c3-* (auto)"))
-        self.assertIsNone(self._find("hitl-rig-1", "c3-* (auto)"))
-        self.assertIsNone(self._find("hitl-rig-2", "c3-* (auto)"))
+        # rig-3 (the only ESP32-C3 host) is now the bridge DUT: no C3 rows anywhere.
+        self.assertFalse([r for r in self.rows if r["type"] == "esp32c3"])
+
+    def test_bridge_dut_is_a_seeded_unit_on_rig1(self):
+        # hitl-rig-3 became the bridge DUT pi-bridge-1, seeded on rig-1.
+        b = self._find("hitl-rig-1", "pi-bridge-1")
+        self.assertIsNotNone(b)
+        self.assertEqual(b["type"], "pi-bridge")
+        self.assertEqual(b["kind"], "network")
+        self.assertEqual(b["source"], "seeded-units.json")
+        self.assertTrue(b["pin_only"])
+        self.assertFalse(b["discovered"])
+        self.assertEqual(b["identifier"], "b8:27:eb:ee:d8:ad")
+        self.assertIn("Pi 3B+", b["board"])
+        self.assertIn("mesh-radio", b["capabilities"])
 
     def test_pi_rigs_carry_shared_logic_analyzer(self):
         la = self._find("hitl-rig-1", "logic-analyzer")

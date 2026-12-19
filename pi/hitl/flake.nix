@@ -30,16 +30,18 @@
     # #7/#8 (persistent hostname identity, `update` autodetect). Kept in lockstep with
     # the @sbc_deploy git_override in //MODULE.bazel. (#22–#26 also touch nix/, so
     # this ?dir=nix input's narHash moves in step with the deploy scripts.)
-    sbc-deploy.url = "github:fughilli/sbc-deploy/23c03bdcefa0cd4b90ea1ec611456984d91a389a?dir=nix";
+    # main @ df87363: #29/#33 add the rockchip family + ROCK Pi 4 boards. Lockstep
+    # with //MODULE.bazel.
+    sbc-deploy.url = "github:fughilli/sbc-deploy/df8736396ab727b32d32c3c37f7fe8895d1b9605?dir=nix";
     nixpkgs.follows = "sbc-deploy/nixpkgs";
 
     # The generalized reservation system. Not a flake (plain Go module source);
     # buildGoModule consumes it in nix/packages.nix. Kept in lockstep with the
     # @hitl_reserve git_override in //MODULE.bazel — bump both together. Now
-    # 1796297 (hitl-reserve PR #23: serial ttys keep their host kernel name; see the
-    # MODULE.bazel comment).
+    # 53d9fca (hitl-reserve main: #23 tty host names + #24-#29 colocation-aware
+    # scheduling, planner default off, /metrics/schedule; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/17962975cd58586ec5d6ad8d2320cab1e5ba7b80";
+      url = "github:fughilli/hitl-reserve/53d9fca4c25aa3170141fe2a312464e0c3a85a3a";
       flake = false;
     };
   };
@@ -52,6 +54,10 @@
       # :hitl_pi3) leave it unset ⇒ "" ⇒ the raspberrypi rig; //pi/hitl:hitl_sdr
       # (board = amd64-generic) sets it to "x86_64" ⇒ the amd-rig SDR bench below.
       isX86 = builtins.getEnv "SBC_BOARD_FAMILY" == "x86_64";
+      # //pi/hitl:hitl_rockpi4 (board = rock-pi-4a-plus) sets "rockchip": the same
+      # Pi-rig app modules on a stock-nixpkgs RK3399 system, minus hitl-rpi.nix
+      # (nixos-raspberrypi-only options such as the Pi 5 config.txt USB current cap).
+      isRockchip = builtins.getEnv "SBC_BOARD_FAMILY" == "rockchip";
 
       project = sbc-deploy.lib.mkSbcProject {
         # amd-rig is the one x86_64 SDR bench; the Pi fleet shares hitl-rig (the
@@ -97,10 +103,13 @@
           else [
             (import ./nix/hitl-app.nix { hitlSrc = hitl-reserve; })
             ./nix/attic-substituter.nix
+            # hitl-rig-1 only (inert elsewhere): recovery netboot for the bridge DUT.
+            ./nix/hitl-bridge-netboot.nix
             # The Pi rigs run one daemon on :8087 — the default (empty) extra list
             # yields the alloy.alloy config verbatim.
             (import ./observability/alloy.nix { })
-          ];
+          ]
+          ++ nixpkgs.lib.optional (!isRockchip) ./nix/hitl-rpi.nix;
         # systemModules = [ sbc-deploy.nixosModules.spi ];  # if the DUT needs SPI
       };
 

@@ -149,3 +149,50 @@ def test_skew_over_the_gate_fails():
     ]
     v, why = core.verdict(rep)
     assert v == "FAIL" and any("apart on the AP" in w for w in why)
+
+
+# (gateway push error ms, member source, member error ms) from CI runs on Dec 15-16. Every
+# FAIL under the old gate was a member whose own SNTP clock was at least as good as the
+# gateway's record, so it kept SNTP by design (wallclock.rs, discipline.rs NotBetter).
+_KEPT_SNTP = [(36, 21), (10, 9), (17, 8), (18, 14), (27, 23), (40, 38)]
+_TOOK_MESH = [(19, 19), (36, 36), (52, 50), (13, 14), (24, 36), (7, 7)]
+
+
+def _with_member(gw_err: float, source: str, err: float, before: str = "CLOCK_SOURCE_SNTP"):
+    rep = good()
+    rep.gw_err_ms = gw_err
+    rep.member_source_before = before
+    rep.member_source = source
+    rep.member_err_ms = err
+    rep.member_listed_source = source
+    return rep
+
+
+def test_member_keeping_a_better_own_clock_passes():
+    for gw, err in _KEPT_SNTP:
+        rep = _with_member(gw, "CLOCK_SOURCE_SNTP", err)
+        assert core.kept_own_clock(rep), (gw, err)
+        assert core.verdict(rep) == ("PASS", []), (gw, err)
+    for gw, err in _TOOK_MESH:
+        rep = _with_member(gw, "CLOCK_SOURCE_MESH", err)
+        assert core.verdict(rep) == ("PASS", []), (gw, err)
+
+
+def test_member_keeping_a_worse_own_clock_fails():
+    # The record (±10 ms) beats its SNTP (±25 ms): it should have taken MESH.
+    v, why = core.verdict(_with_member(10, "CLOCK_SOURCE_SNTP", 25))
+    assert v == "FAIL" and any("expected MESH" in w for w in why), why
+
+
+def test_member_with_a_source_it_did_not_have_before_fails():
+    # SNTP appearing only after the record arrived is not "kept its own".
+    rep = _with_member(36, "CLOCK_SOURCE_SNTP", 21, before="CLOCK_SOURCE_NONE")
+    v, why = core.verdict(rep)
+    assert v == "FAIL" and any("expected MESH" in w for w in why), why
+
+
+def test_gateway_listing_must_match_the_kept_source():
+    rep = _with_member(36, "CLOCK_SOURCE_SNTP", 21)
+    rep.member_listed_source = ""
+    v, why = core.verdict(rep)
+    assert v == "FAIL" and any("expected CLOCK_SOURCE_SNTP" in w for w in why), why

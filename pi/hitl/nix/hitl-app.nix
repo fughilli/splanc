@@ -107,12 +107,52 @@ let
   # WiFi APs don't channel-hop (that's BLE/FHSS) and hostapd ACS only picks once at
   # boot (two rigs can collide), so pin distinct channels statically: rig-1→1,
   # rig-2→11 (max separation), everything else (rig-3 Pi 3, one-off boxes)→6.
+  # rig-5 moved off 6 (2026-12-15): rig-4 and rig-5 sit side by side, and on a shared
+  # channel 6 (also overlapping a loud neighbour network on 7) their links ran at
+  # 23–34% retries, which failed video_latency_netstack. A scan from rig-5 heard
+  # rig-1 at -57 dBm on 1 vs rig-2 at -47 dBm on 11, and 3/9 sit inside the ch7
+  # neighbour, so rig-5 shares 1 with the farther rig-1.
+  # rig-4 moved off 6 to 11 (2026-12-15, owner test D-766): on 6 it ran
+  # video_latency_netstack at ~23 fps, p50 ~800 ms; on 11 it went 10/10 PASS across
+  # both DUTs (30 fps, p50 15-17 ms). It shares 11 with rig-2.
   # amd-rig's provisioning AP is already pinned to ch1 in hitl-amd-ap.nix; it
   # doesn't run the netstack suite, so its overlap with rig-1 is benign.
   apChannel =
     if config.networking.hostName == "hitl-rig-1" then 1
     else if config.networking.hostName == "hitl-rig-2" then 11
+    else if config.networking.hostName == "hitl-rig-4" then 11
+    else if config.networking.hostName == "hitl-rig-5" then 1
     else 6;
+  # Per-rig fixed AP transmit power in mBm (100 mBm = 1 dBm); null = driver auto.
+  # Lowered fleet-wide (owner, 2026-12-17) to cut SAR and 2.4 GHz congestion in the
+  # house; a rig keeps its value only while its pinned video_latency_netstack and
+  # mesh_range pass (otherwise back it off a step). Set at the PHY
+  # (`iw phy <phy> set txpower fixed`; on 6.12 `iw dev ap0 set txpower` is a no-op):
+  #  * RTL8851BU dongle AP (rtw89, rig-4/5): takes effect with the BSS_CHANGED_TXPOWER
+  #    fix in rtl8851bu.nix (#850); unpatched, rtw89 ignores it.
+  #  * Pi 5 onboard AP (brcmfmac, rig-1/2): `iw` reads back whatever was set (and 31 dBm
+  #    on auto), so the read-back proves nothing. Measured over the air from amd-rig on
+  #    rig-1 (flushed scans): fixed 0 dBm drops its beacons only ~6 dB (median about -33
+  #    -> -39 dBm); the firmware clamps it. Still worth having, just weaker.
+  apTxpowerMbm = {
+    "hitl-rig-1" = 0;
+    "hitl-rig-2" = 0;
+    "hitl-rig-4" = 500;
+    "hitl-rig-5" = 500;
+  }.${config.networking.hostName} or null;
+  # Per-rig C6 DUT TX attenuation in dB below full power (firmware "WIFI TXATTEN",
+  # persisted on the DUT as /lfs/wifi_txatten); null = full power. The value lands
+  # in /run/hitl-dut/txatten-db, mounted into every reservation container, and
+  # hitl-flash re-applies it after each flash (an --erase-fs wipes the DUT's copy).
+  # Lowered fleet-wide with the AP (above, same keep/back-off rule). rig-4 measured
+  # 0/10/20/25 dB -> AP hears -32/-44/-53/-58 dBm with no tx failures: 20 dB keeps
+  # ~25 dB of margin over the C6's sensitivity at the bench's distances.
+  dutTxAttenDb = {
+    "hitl-rig-1" = 20;
+    "hitl-rig-2" = 20;
+    "hitl-rig-4" = 20;
+    "hitl-rig-5" = 20;
+  }.${config.networking.hostName} or null;
   # Canonical naming (README "Rig naming"): the AP SSID IS the system hostname, so
   # a box is addressed identically everywhere (hostname = tailscale name = SSID).
   apSsid = config.networking.hostName;
@@ -232,7 +272,8 @@ let
     # The shared RADIO isn't a concurrency-cap concern anymore: airtime-critical phases
     # take the AP-exclusive flock (/run/hitl-ap-lock, #228) and BLE provisioning the
     # per-rig adapter lock (/run/hitl-provision), whatever the cap. So on the Pi 5 rigs
-    # the host ceiling is the sum of the class caps (rig-1: 4 C6 + 2 Pi = 6; rig-2: 5)
+    # the host ceiling is the sum of the class caps (rig-1: 4 C6 + 2 Pi = 6; rig-2: 5;
+    # rig-4/rig-5: 4)
     # and the per-class caps do the shaping. If #170's symptoms ("ws never came up",
     # USB resets) come back at 4 concurrent C6s, drop esp32c6 to 3. Every other host
     # (the Pi 3 rig-3 with its single USB bus, one-off boxes) keeps the original host-wide 2 and no class caps.
@@ -241,6 +282,7 @@ let
       default =
         if config.networking.hostName == "hitl-rig-1" then 6
         else if config.networking.hostName == "hitl-rig-2" then 5
+        else if lib.elem config.networking.hostName [ "hitl-rig-4" "hitl-rig-5" ] then 4
         else 2;
       description = "Host-wide cap on concurrently-active reservations (0 = unlimited).";
     };
@@ -261,6 +303,14 @@ let
           # rig-2 at 5 still puts at most 3 behind its hub (it already ran 3-on-hub
           # concurrently for ~33 h in the week before).
           esp32c6 = 5;
+        } else if lib.elem config.networking.hostName [ "hitl-rig-4" "hitl-rig-5" ] then {
+          # ROCK Pi 4A+ (RK3399): 4 C6s each since 2026-12-17 (was 2, so the new boards
+          # sat idle under the old host-wide cap of 2). The RK3399 has four independent
+          # USB host controllers: the AP dongle has one USB3 controller to itself (bus 1),
+          # the original C6s share a hub on the other (bus 3), and the extra C6s go on
+          # the two separate USB2 ports (buses 5-8). So no bus carries more than
+          # rig-1's 4-behind-one-hub, and each rig has one C6 per AP-lock contender.
+          esp32c6 = 4;
         } else { };
       example = { esp32c6 = 2; "led-mapper-pi" = 2; };
       description = ''
@@ -271,7 +321,16 @@ let
   };
 in
 {
-  imports = [ concurrencyOptions ];
+  imports = [ concurrencyOptions ./hitl-planner.nix ./build-profile.nix ];
+
+  # The env flags read above, recorded into the closure so `:update` carries them
+  # (see build-profile.nix). Normalized: exporting these reproduces this build.
+  hitl.buildProfile = {
+    SBC_AP_DONGLE = if useApDongle then "1" else "0";
+    SBC_SERIALIZE_FLASH = if serializeFlash then "1" else "0";
+    SBC_AP_LENIENT = if apBroadcastDhcp then "0" else "1";
+    SBC_AP_PMF = if apPmf then "1" else "0";
+  };
 
   # Headless rig: drop the NixOS manual + man-page closure (groff/texinfo/aspell/…),
   # which otherwise dominates the image and deploy download.
@@ -308,6 +367,20 @@ in
     nssmdns4 = true;
   };
 
+  # Keep avahi up across a crash-at-boot (hitl-rig-1, 2026-12-15 21:24 boot): openresolv's
+  # avahi hook signalled the daemon while it was still starting, systemd logged that as a
+  # clean exit ("Deactivated successfully", so on-failure would not restart it), and the
+  # PID file it left made every later start fail "Failed to create PID file: File exists".
+  # The rig then resolved no *.local name for two days, and fpga_ws281x (seeded with
+  # splanc-max-2.local) failed every attempt. Same fix as the Pi DUT image
+  # (pi/provisioning/nix/ota.nix): clear a stale PID file before each start, and restart
+  # on any exit.
+  systemd.services.avahi-daemon.serviceConfig = {
+    Restart = lib.mkForce "always";
+    RestartSec = "2";
+    ExecStartPre = [ "-${pkgs.coreutils}/bin/rm -f /run/avahi-daemon/pid" ];
+  };
+
   # `tailscale up` (above) only sets --hostname on a fresh login, so an already-
   # registered rig keeps its old tailnet name across a redeploy. Enforce the
   # canonical hostname on every boot with `tailscale set` (a no-op once correct),
@@ -332,7 +405,8 @@ in
   };
 
   # USBIP host modules (attach the dev board into the container / to a remote).
-  # Confirmed present in the nixos-raspberrypi kernel (usbip-host/vhci-hcd .ko).
+  # Confirmed present in the nixos-raspberrypi kernel (usbip-host/vhci-hcd .ko);
+  # the stock nixpkgs kernel (Rockchip rigs) ships them as modules too.
   boot.kernelModules = [ "usbip-host" "vhci-hcd" ]
     # rtw89 is built with -DCONFIG_RTW89_LEDS_MC, so rtw89_core_git needs
     # led-class-multicolor's symbols; load it first so the driver resolves them.
@@ -348,17 +422,8 @@ in
   # on this driver, so never blacklist it there.
   boot.blacklistedKernelModules = lib.optionals isPi3 [ "onboard_usb_dev" ];
 
-  # Pi 5 USB current limit. The rigs are powered by a Waveshare PoE HAT (F), which
-  # does no USB-PD negotiation, so the Pi 5 firmware assumes a 3 A supply and caps
-  # total USB current at 600 mA. Four ESP32-C6 DUTs + the RTL8851BU dongle + a
-  # Saleae exceed that: ports trip over-current, DUTs brown out, HITL goes flaky.
-  # usb_max_current_enable=1 lifts the cap to 1.6 A. ASSUMES the PoE+ supply can
-  # really deliver more than 3 A to the Pi. Pi-5-only (a Pi 3 has no such knob);
-  # config.txt is generated, so this must live here, not as a hand edit on the rig.
-  hardware.raspberry-pi.config.all.options.usb_max_current_enable = lib.mkIf (!isPi3) {
-    enable = true;
-    value = true;
-  };
+  # The Pi 5 config.txt USB current limit lives in ./hitl-rpi.nix, imported only for
+  # the Raspberry Pi family (a Rockchip rig has no hardware.raspberry-pi options).
 
   # Dedicated USB AP radio (RTL8851BU / rtw89), only when SBC_AP_DONGLE=1. A
   # post-boot module (not initrd/kernel), so it rides the deploy_live layer — no SD
@@ -618,7 +683,19 @@ in
         || ${pkgs.nftables}/bin/nft insert rule ip "$tbl" filter_forward \
              iifname "podman0" oifname "${apIface}" accept 2>/dev/null || true
     '';
-  }];
+  }] ++ lib.optional (apTxpowerMbm != null) {
+    # Fixed AP txpower (apTxpowerMbm above), re-applied on every AP `up`: NM
+    # (re)activation and a module reload both reset it. Resolve the phy from the
+    # netdev each time, since the phy index changes when the module reloads.
+    type = "basic";
+    source = pkgs.writeShellScript "hitl-ap-txpower" ''
+      iface="$1"; action="$2"
+      [ "$iface" = "${apIface}" ] && [ "$action" = up ] || exit 0
+      phy=$(cat /sys/class/net/${apIface}/phy80211/name 2>/dev/null) || exit 0
+      ${pkgs.iw}/bin/iw phy "$phy" set txpower fixed ${toString apTxpowerMbm} \
+        || echo "hitl-ap-txpower: failed to set ${toString apTxpowerMbm} mBm on $phy" >&2
+    '';
+  };
 
   # AP NAT watchdog: detect and self-heal a missing `nm-shared-<apIface>` table.
   # Incident 2026-12-10, hitl-rig-2: the table (the 10.42.0.0/24 masquerade and the
@@ -865,14 +942,19 @@ in
   ]
   # The flash/USB-serial lock dir exists only on a serialize-flash rig; its mere
   # presence in the container is what arms hitl_client.ssh_serialized's flock.
-  ++ lib.optional serializeFlash "d /run/hitl-flash 0777 root root -";
+  ++ lib.optional serializeFlash "d /run/hitl-flash 0777 root root -"
+  ++ lib.optionals (dutTxAttenDb != null) [
+    "d /run/hitl-dut 0755 root root -"
+    "f+ /run/hitl-dut/txatten-db 0444 root root - ${toString dutTxAttenDb}"
+  ];
 
   # Hardware watchdog. A wedged rig (a Pi 3 locked up by a USB-bus stall under
   # concurrent DUT load — the very thing SBC_SERIALIZE_FLASH prevents — or any
   # kernel/PID1 hang) otherwise stays dead on the tailnet until a human power-cycles
-  # it. The BCM SoC watchdog (/dev/watchdog, bcm2835_wdt — present on every Pi and
-  # loaded by default) lets systemd pet it on a timer and hard-reset the board when
-  # the system stops responding, so an unattended rig self-heals. The BCM hardware
+  # it. The SoC watchdog (/dev/watchdog: bcm2835_wdt on every Pi, dw_wdt on an
+  # RK3399 Rock Pi 4, both bound from the device tree) lets systemd pet it on a
+  # timer and hard-reset the board when the system stops responding, so an
+  # unattended rig self-heals. The BCM hardware
   # caps the timeout at ~15 s, so systemd pings well within that; a clean reboot
   # keeps the watchdog armed too, so even a stuck shutdown recovers.
   systemd.watchdog.runtimeTime = "15s";
@@ -924,6 +1006,8 @@ in
           # options at the top of this module for the why). Surplus reservations
           # queue (FIFO) and start as active ones release.
           "--max-concurrent ${toString cfgConc.maxConcurrent}"
+          # Planner mode, per rig (nix/hitl-planner.nix; default off).
+          "--planner ${config.hitl.planner}"
         ] ++ classCapArgs ++ [
           # Per-station AP link stats (`iw station dump`) for a reservation's own DUT
           # stations: GET/POST /reservation/{id}/wifi (hitl_client.wifi_stations). The
@@ -969,6 +1053,9 @@ in
           # stays concurrent. Always-on; --mount skips it if the dir is absent, so a rig
           # not yet redeployed simply runs unserialized (best-effort), as before.
           "--mount /run/hitl-ap-lock:/run/hitl/ap-lock"
+          # Per-rig DUT settings hitl-flash applies after a flash (dutTxAttenDb above).
+          # --mount skips it if the dir is absent: a rig with none set has no dir.
+          "--mount /run/hitl-dut:/run/hitl/dut"
         ]
         # Flash/USB-serial serialization lock, mounted ONLY on a serialize-flash rig
         # (SBC_SERIALIZE_FLASH=1, e.g. the Pi 3 whose single USB bus can't run two

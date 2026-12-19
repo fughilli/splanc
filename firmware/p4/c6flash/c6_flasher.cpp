@@ -61,6 +61,7 @@ struct Ctx {
   int (*log)(const char*, ...);
   uint32_t sip_seq;
   uint8_t* dma;  // kMaxTransaction + slack, DMA-capable
+  uint8_t* stage;  // kMaxTransaction, PSRAM: a command packet before it goes out
   uint32_t block;  // flash data per FLASH_DEFL_DATA: what the stub's receive buffers hold
 };
 
@@ -263,8 +264,9 @@ int stub_cmd(Ctx& c, uint8_t command, const void* args, size_t args_len, const u
     vTaskDelay(1);
   }
   // Stage the whole packet, then write it in 512-byte pieces from end - total upward.
-  uint8_t* pkt = static_cast<uint8_t*>(heap_caps_malloc(total, MALLOC_CAP_DEFAULT));
-  if (!pkt) return -13;
+  // One staging buffer for the whole flash (c6_flash): not a fresh ~16 KB one per block.
+  if (total > kMaxTransaction) return -13;
+  uint8_t* pkt = c.stage;
   memcpy(pkt, &h, sizeof h);
   memcpy(pkt + sizeof h, args, args_len);
   if (data_len) memcpy(pkt + sizeof h + args_len, data, data_len);
@@ -275,7 +277,6 @@ int stub_cmd(Ctx& c, uint8_t command, const void* args, size_t args_len, const u
     if (wr(c, 1, base + off, pkt + off, k) != ESP_OK) rc = -14;
     off += k;
   }
-  heap_caps_free(pkt);
   if (rc) return rc;
   uint8_t r[8 + 64 + 2];
   const int n = stub_read(c, r, sizeof r, timeout_ms);
@@ -334,7 +335,9 @@ const uint8_t* c6_bundle_app_sha(const C6Bundle& b) {
 
 void c6_reset_normal(const C6Pins& pins) { set_pins(pins, false); }
 
-int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*, ...)) {
+size_t c6_flash_dma_size() { return kMaxTransaction + 64; }
+
+int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*, ...), uint8_t* dma, size_t dma_cap) {
   Ctx c = {};
   c.log = log;
   if (!c6_bundle_app_sha(bundle)) {
@@ -342,8 +345,15 @@ int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*,
     return -1;
   }
   const uint32_t count = le32(bundle.data + 4);
-  c.dma = static_cast<uint8_t*>(heap_caps_malloc(kMaxTransaction + 64, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  const bool own_dma = !(dma && dma_cap >= c6_flash_dma_size());
+  c.dma = own_dma ? static_cast<uint8_t*>(heap_caps_malloc(c6_flash_dma_size(), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL))
+                  : dma;
   if (!c.dma) return -2;
+  c.stage = static_cast<uint8_t*>(heap_caps_malloc(kMaxTransaction, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!c.stage) {
+    if (own_dma) heap_caps_free(c.dma);
+    return -2;
+  }
   int rc = 0;
   const int64_t t0 = esp_timer_get_time();
   set_pins(pins, true);
@@ -388,7 +398,8 @@ int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*,
     }
   }
   sdmmc_host_deinit();
-  heap_caps_free(c.dma);
+  heap_caps_free(c.stage);
+  if (own_dma) heap_caps_free(c.dma);
   set_pins(pins, false);  // boot whatever is in flash now
   LOG(c, "c6flash: %s in %u ms\n", rc == 0 ? "done" : "failed", (unsigned)((esp_timer_get_time() - t0) / 1000));
   return rc;

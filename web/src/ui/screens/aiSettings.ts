@@ -15,6 +15,7 @@
  */
 
 import { Button, Card, PasswordReveal, icon, toast, type IconName } from "../kit";
+import type { Router } from "../app/router";
 import { installSettingsStyles } from "./settings.css";
 import { installAiSettingsStyles } from "./aiSettings.css";
 import { modelSetupRow, openRouterAllowance } from "./aiTierSheet";
@@ -35,6 +36,7 @@ import { listOpenAiModels, pullOllamaModel } from "../../effects/ai/providers/op
 import { creditsVisible } from "../../effects/ai/providers/credits";
 import { CREDITS_AVAILABILITY_EVENT } from "../../effects/ai/creditsAvailability";
 import { creditsAccountCard } from "./creditsAccount";
+import { voiceSettingsCard } from "./voiceSettings";
 import {
   isWllamaSupported,
   loadWllamaModel,
@@ -99,7 +101,7 @@ const VENDORS = Object.keys(CLOUD_VENDORS) as CloudVendor[];
  * Settings, not inside the effects workspace (owner, 2026-11-18); the editor
  * keeps a shortcut that deep-links here (#/settings/ai).
  */
-export function aiSettingsPanel(): HTMLElement {
+export function aiSettingsPanel(router: Router): HTMLElement {
   installSettingsStyles();
   installAiSettingsStyles();
 
@@ -180,7 +182,8 @@ export function aiSettingsPanel(): HTMLElement {
   };
   globalThis.addEventListener?.(CREDITS_AVAILABILITY_EVENT, onAvailability);
   // Model setup (docs/design/ai-tiers.md): the tier picker, reachable any time.
-  el.append(sub, modelSetupRow(rerender), status, body);
+  // Voice (D-541 PR 8): read-aloud + push-to-talk, whichever provider runs.
+  el.append(sub, modelSetupRow(router), status, body, voiceSettingsCard(group));
   return el;
 }
 

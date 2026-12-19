@@ -172,6 +172,9 @@ int32_t lm_kp_commit_frame(uint8_t *out, size_t cap);
 // those files before it takes the mutex (PR-41).
 uint32_t lm_kp_key(const uint8_t *frame, size_t len);
 uint32_t lm_fxs_header_cap(void);
+// The mesh code for an error reply to a relayed store ("mesh_store"): 0xb030 store_full,
+// 0xb031 store_no_space, 0xb032 no_store, else 1.
+uint32_t lm_fxs_mesh_code(const uint8_t *reply, uint32_t len);
 // The effect store (effect_store.rs, docs/design/effect-store.md): one record per
 // stored effect, file "fxs.<n>" under the FS base. read / remove as the keypoint
 // hooks; write stores a ++ b as one atomic (power-loss-safe) file and returns 0, -2 when
@@ -472,6 +475,14 @@ bool lm_fx_update(float time_s, float dt_s, uint32_t frame, uint32_t led_count);
 // the crossfade (at an endpoint only that deck shades). False when no deck
 // produced a colour (nothing loaded, or a bounded-execution guard cancelled it).
 bool lm_fx_shade(uint32_t idx, float x, float y, float z, uint8_t rgb[3]);
+#if CONFIG_IDF_TARGET_ESP32P4
+// The P4's batched shade (docs/design/p4-pie-simd.md): LEDs idx0..idx0+n (n <= 16)
+// at xyz[3*j..], colours to rgb[3*j..]; returns the mask of LEDs that produced a
+// colour (bit j, same meaning as lm_fx_shade's return). Bit-exact with lm_fx_shade.
+uint32_t lm_fx_shade_batch(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
+// Lane executor switch: on = 1/0, < 0 report only; status line to out.
+size_t lm_fx_lanes(int32_t on, char *out, size_t cap);
+#endif
 // Copy deck A's uniform manifest into out (cap bytes). Returns the
 // length written, -1 when no effect is loaded, -2 when it doesn't fit cap.
 int32_t lm_fx_manifest(uint8_t *out, size_t cap);
@@ -792,6 +803,51 @@ size_t lm_sched_loc_record(uint8_t *out);
 // A schedule brightness ramp is running (no per-step log / push).
 bool lm_sched_ramping(void);
 
+// -- Loop mode (loop_ffi.rs, docs/design/loop-mode.md) ----------------------------
+// Each loop is a file /lfs/loop.<slot> (<= LM_LOOP_FILE_CAP); set_loop pages assemble in
+// /lfs/loop.tmp (slot LM_LOOP_SLOT_TMP); the run record is /lfs/loop_run.pb. Loop task,
+// under the player mutex; main.cpp does every file read / write with the mutex released.
+#define LM_LOOP_FILE_CAP 4096
+#define LM_LOOP_MAX 4
+#define LM_LOOP_SLOT_TMP 4
+#define LM_LOOP_RECORD_LEN 16
+#define LM_LOOP_TICK_NEED_FILE 1u
+#define LM_LOOP_TICK_LOG 2u
+#define LM_LOOP_TICK_RECORD 4u
+#define LM_LOOP_TICK_PUSH 8u
+// Boot: index the loop file of slot (null = none); then the run record (null = none).
+void lm_loop_boot_slot(uint32_t slot, const uint8_t *body, size_t len);
+bool lm_loop_boot_run(const uint8_t *rec, size_t len);
+// Every loop pass (plans at 4 Hz). Returns LM_LOOP_TICK_* bits.
+uint32_t lm_loop_tick(int64_t now_ms, bool wss_open, bool ble_connected);
+// TICK_NEED_FILE: the loop file to read (-1 = none), then lm_loop_start (a pending start)
+// and lm_loop_resolve: > 0 = a stored effect id to read (lm_sched_effect_slot) and hand to
+// lm_loop_load; that returns a keypoint recall frame length (> 0: prefetch its keypoint,
+// then lm_loop_finish with it) or -1 (skipped). lm_loop_finish queues the boundary.
+int32_t lm_loop_file_slot(void);
+void lm_loop_start(const uint8_t *file, size_t len, int64_t now_ms);
+int32_t lm_loop_resolve(const uint8_t *file, size_t len, uint8_t *id_out, size_t id_cap);
+int32_t lm_loop_load(const uint8_t *rec, size_t len, const uint8_t *file, size_t flen, uint8_t *kp_out,
+                     size_t kp_cap);
+void lm_loop_finish(const uint8_t *file, size_t flen, const uint8_t *kp, size_t kp_len);
+// TICK_RECORD: the run record (0 = remove the file).
+size_t lm_loop_run_record(uint8_t *out);
+// The loop arms (150-153): the file to read for it (-1 none), then the handler. The reply
+// goes to out; *new_len != SIZE_MAX = write new_file to *write_slot; *remove_mask bit n =
+// remove loop.<n> (bit LM_LOOP_SLOT_TMP = loop.tmp). Returns the reply length.
+int32_t lm_loop_file_for(const uint8_t *frame, size_t len);
+int32_t lm_loop_handle(const uint8_t *frame, size_t len, const uint8_t *file, size_t flen, uint8_t *new_file,
+                       size_t new_cap, size_t *new_len, int32_t *write_slot, uint32_t *remove_mask,
+                       int64_t now_ms, uint8_t *out, size_t cap);
+// TICK_PUSH: the loop_state push (0 = none) for the subscribed connections.
+int32_t lm_loop_build_push(int64_t now_ms, uint8_t *out, size_t cap);
+bool lm_loop_subscribed(uint32_t src);
+// One waiting "[loop] ..." line, NUL-terminated (0 = none).
+size_t lm_loop_status_line(uint8_t *out, size_t cap);
+// The kiosk's idle revert: true = a loop run took the lamp back (skip the attract replay).
+bool lm_loop_kiosk_revert(void);
+bool lm_loop_active(void);
+
 // -- Kiosk mode (kiosk_ffi.rs, docs/design/kiosk-mode.md) ----------------------
 // Loop task only (the gate + handler run under the player mutex, the pollers after).
 #define LM_KIOSK_SRC_INTERNAL 0
@@ -800,9 +856,21 @@ bool lm_sched_ramping(void);
 // The P4 player's second and third front-end link sessions (link_transport.cpp).
 #define LM_KIOSK_SRC_LINK2 3
 #define LM_KIOSK_SRC_LINK3 4
-#define LM_KIOSK_RECORD_LEN 112
+// A kiosk visitor's play relayed over the mesh by the gateway lamp (D-720).
+#define LM_KIOSK_SRC_MESH_VISITOR 5
+// The /lfs/kiosk.cfg record (v2; a v1 record is LM_KIOSK_RECORD_LEN_V1 bytes and still reads).
+#define LM_KIOSK_RECORD_LEN 172
+#define LM_KIOSK_RECORD_LEN_V1 112
 #define LM_KIOSK_TICK_REVERT 1u
 #define LM_KIOSK_TICK_PUSH 2u
+// D-719: release the BLE central (an idle visitor gives way to the next phone).
+#define LM_KIOSK_TICK_DROP_BLE 4u
+// The return to the show is fading: lm_kiosk_wipe_poll (under the player mutex).
+#define LM_KIOSK_TICK_WIPE 8u
+// lm_kiosk_revert_target.
+#define LM_KIOSK_REVERT_NONE 0u
+#define LM_KIOSK_REVERT_LOOP 1u
+#define LM_KIOSK_REVERT_ATTRACT 2u
 // The gate, before ANY handler: 0 = handle it, >0 = the kiosk_locked error reply's
 // length (written to out; send it instead), -1 = bad args.
 int32_t lm_kiosk_gate(uint8_t src, const uint8_t *data, size_t len, uint32_t now_ms,
@@ -833,6 +901,28 @@ uint32_t lm_kiosk_tick_conns(uint32_t now_ms, uint32_t open_mask);
 bool lm_kiosk_unlocked(uint8_t src);
 // Connection `src` ended: its unlock ends now (the P4's front-end session reset).
 void lm_kiosk_drop(uint8_t src);
+// The return is due: the device ms it starts on (a visitor's "Back to the show" frame, else
+// now); *relay = relay it to the mesh group a visitor played (lm_mesh_visitor_return first).
+int64_t lm_kiosk_revert_due(int64_t now_ms, bool *relay);
+// Where it goes (LM_KIOSK_REVERT_*), and the group it goes to (-1: this lamp only).
+uint32_t lm_kiosk_revert_target(void);
+int32_t lm_kiosk_return_group(void);
+// Under the player mutex: fade to the running loop's entry / to the attract snapshot's frames
+// (read by the caller outside the mutex) from device ms at_ms. False: cut instead.
+bool lm_kiosk_revert_loop(int64_t at_ms);
+bool lm_kiosk_revert_attract(const uint8_t *fx, size_t fx_len, const uint8_t *un, size_t un_len, int64_t at_ms);
+// Under the player mutex, on LM_KIOSK_TICK_WIPE: unload faded-out visitor effects (deck bits).
+uint32_t lm_kiosk_wipe_poll(uint32_t now_ms);
+uint32_t lm_kiosk_scratch_mask(void);
+// The BLE advertisement's kiosk marker (0 = none; bit0 on, bit1 pass required, bit2 busy,
+// bit3 visitors control the mesh group; main.cpp clears it while the fixture is in no mesh).
+#define LM_KIOSK_ADV_MESH 8
+uint8_t lm_kiosk_adv_flags(void);
+// The guest pass's entropy source (esp_fill_random), before the loop starts.
+void lm_kiosk_set_rng(void (*f)(uint8_t *, size_t));
+// The mesh's relayed control: a gateway admin session's (ungated) or a visitor's (D-720).
+void lm_kiosk_internal(void);
+bool lm_kiosk_take_mesh_visitor(void);
 void lm_kiosk_reverted(uint32_t now_ms);
 int32_t lm_kiosk_build_push(uint8_t src, uint32_t now_ms, uint8_t *out, size_t cap);
 void lm_kiosk_push_done(void);

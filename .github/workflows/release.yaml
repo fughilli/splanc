@@ -762,6 +762,9 @@ jobs:
           LEDMAPPER_WHATSNEW_DIR: ${{ github.workspace }}/_whatsnew
         run: bazel run //web:stage_site --disk_cache="$HOME/.cache/bazel-disk" -- "$GITHUB_WORKSPACE/_site"
 
+      - name: Check the app's version stamp
+        run: python3 tools/build_info/check_app_version.py "$GITHUB_WORKSPACE/_site/build-info.json" --release "${GITHUB_REF_NAME#app-v}"
+
       # splanc.io/app consumes this exact release tree, including its version
       # stamp and matching compiler/VM/solver bundles.
       - name: Upload released webapp

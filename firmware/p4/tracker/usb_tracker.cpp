@@ -166,11 +166,12 @@ void tracker_dump_report(const TrackerReport& r) {
   dump_hex(r.data, r.len);
 }
 
-void tracker_usb_start(QueueHandle_t reports, int prio) {
+bool tracker_usb_start(QueueHandle_t reports, int prio) {
   g_reports = reports;
   g_ctrl_done = xSemaphoreCreateBinary();
-  xTaskCreatePinnedToCore(host_lib_task, "usb_host", 4096, nullptr, prio, nullptr, 0);
-  xTaskCreatePinnedToCore(client_task, "usb_client", 4096, nullptr, prio, nullptr, 0);
+  if (!g_ctrl_done) return false;
+  if (xTaskCreatePinnedToCore(host_lib_task, "usb_host", 4096, nullptr, prio, nullptr, 0) != pdPASS) return false;
+  return xTaskCreatePinnedToCore(client_task, "usb_client", 4096, nullptr, prio, nullptr, 0) == pdPASS;
 }
 
 // The feature exchanges since the device was opened (usb_tracker.h). The tracker's

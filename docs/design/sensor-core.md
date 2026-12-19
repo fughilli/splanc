@@ -741,6 +741,9 @@ The intrinsics all take and return `int`:
   export→slot `DriverBinding` table is gone: an effect just declares a uniform
   with the export's name, exactly as for the native `imu_*` values. A new name
   triggers a rebind off the render path.
+- **Persistence:** the running driver's `submit_driver` frame is stored in LittleFS
+  (`/lfs/driver.pb`, `main.cpp` `persist_if_upload`) and replayed once the sensor bus is up at
+  boot, so a lamp keeps its driver across a reboot; `remove_driver` deletes it.
 - **Protocol:**
   - `scan_i2c` (client 50) → `i2c_scan_result` (server 28).
   - `submit_driver {fxb, poll_interval_ms, feed_imu}` (51), `remove_driver`
@@ -798,6 +801,9 @@ The intrinsics all take and return `int`:
 **Recommendation.**
 
 - **IMUs and anything sampled at ≥ ~20 Hz stay native.**
+  Measured on HITL with a simulated IMU (docs/design/lp-core.md §4.3): under a
+  heavy effect the driver-VM IMU delivers 33 of its 100 Hz (the loop-task try-lock
+  loses to render), while the native FIFO path holds 99.9 Hz.
   - The FIFO gives exact dt and keeps the sampler off the player mutex and off
     the netstack's task.
   - It does 6× fewer bus transactions.

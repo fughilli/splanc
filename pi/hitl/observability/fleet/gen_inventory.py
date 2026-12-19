@@ -104,11 +104,16 @@ def _identifier(component: dict) -> str:
 
 
 def _unit_of(catalog: dict, component_name: str) -> tuple[str, bool]:
-    """(unit_name, pin_only) of the first unit that lists this component."""
+    """(units, pin_only) for a component: every unit that lists it, comma-joined in
+    catalog order (a board can be its own pool unit AND part of a phone unit; the
+    engine grants one at a time), and pin_only only if EVERY such unit is pin-only
+    (one unpinned unit makes the board reachable by an ordinary request)."""
+    names, pins = [], []
     for unit in catalog.get("units", []):
         if component_name in unit.get("components", []):
-            return unit.get("name", ""), bool(unit.get("pin_only", False))
-    return "", False
+            names.append(unit.get("name", ""))
+            pins.append(bool(unit.get("pin_only", False)))
+    return ", ".join(names), bool(pins) and all(pins)
 
 
 def _row(**kw) -> dict:
@@ -208,6 +213,35 @@ def rows_for_discovery_catalog(
     return rows
 
 
+def rows_for_seeded_units(host: str, units: list[dict], catalog: dict | None) -> list[dict]:
+    """One row per seeded network DUT a host lists in fleet.json (`seeded_units`).
+
+    Seeded units live in the rig's runtime /var/lib/hitl/seeded-units.json, not in
+    any catalog, so fleet.json carries what the table shows. The DUT's own board
+    (not the host's) goes in the board column; capabilities come from the catalog's
+    resource type when it has one, plus any listed explicitly."""
+    rows: list[dict] = []
+    for u in units:
+        kind, caps = _resource_type(catalog or {}, u.get("type", ""))
+        caps += [c for c in u.get("capabilities", []) if c not in caps]
+        rows.append(
+            _row(
+                host=host,
+                board=u.get("board", ""),
+                unit=u.get("name", ""),
+                dut=u.get("name", ""),
+                type=u.get("type", ""),
+                kind=u.get("kind") or kind or "network",
+                capabilities=caps,
+                identifier=u.get("identifier", ""),
+                discovered=False,
+                pin_only=bool(u.get("pin_only", True)),  # seeded units default to pin-only
+                source="seeded-units.json",
+            )
+        )
+    return rows
+
+
 def build_inventory(fleet: dict, reserve_dir: str) -> list[dict]:
     """Flatten every host's catalog(s) into the ordered list of inventory rows."""
     rows: list[dict] = []
@@ -228,6 +262,9 @@ def build_inventory(fleet: dict, reserve_dir: str) -> list[dict]:
                 rows.extend(rows_for_static_catalog(host, board, catalog, source))
             elif catalog.get("discovery", {}).get("enabled"):
                 rows.extend(rows_for_discovery_catalog(host, board, catalog, chips, source))
+        if h.get("seeded_units"):
+            first = cat(h["catalogs"][0]) if h.get("catalogs") else None
+            rows.extend(rows_for_seeded_units(host, h["seeded_units"], first))
     return rows
 
 

@@ -273,14 +273,14 @@ fn main() -> std::io::Result<()> {
 
     // The effect store (docs/design/effect-store.md). The firmware encodes
     // stored_effect_list zero-copy (effect_store.rs), so its profile drops the repeated
-    // fields from the by-value envelope; the host profile holds a full store (8).
+    // fields from the by-value envelope; the host profile holds a full store (16).
     g.configure(".ledmapper.v1.StoredEffectInfo.name", Config::new().max_bytes(32));
     g.configure(".ledmapper.v1.SubmitEffect.name", Config::new().max_bytes(32));
     // set_uniforms{effect_id} ("fx_values_for"): an effect id (the firmware reads it in
     // place; 32 bytes as the deck's own id cap the app uses).
     g.configure(".ledmapper.v1.SetUniforms.effect_id", Config::new().max_bytes(32));
     for (field, host_len, host_bytes) in [
-        (".ledmapper.v1.StoredEffectList.effects", 8, 64),
+        (".ledmapper.v1.StoredEffectList.effects", 16, 64),
         (".ledmapper.v1.StoredEffectInfo.uniforms", 32, 24),
         (".ledmapper.v1.StoredEffectInfo.decks", 2, 64),
     ] {

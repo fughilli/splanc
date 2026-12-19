@@ -34,6 +34,10 @@ class) and a validation of the model against measured waits. A scheduled workflo
 (`hitl-capacity.yaml`) computes it from the journal backfill + the hitl-reserved
 capacity series and publishes it on the `hitl-capacity-data` release for the
 `hitl-capacity` dashboard (Infinity). See [`capacity/README.md`](capacity/README.md).
+**`capacity/recommend/`** turns that into a shopping list: it replays the measured demand
+through the approved scheduler with each buildable addition and ranks them by queue time
+saved and saving per dollar (`hitl-capacity-recommend.yaml`, `recommendations.json` on the
+same release). See [`capacity/recommend/README.md`](capacity/recommend/README.md).
 
 ## Fleet coverage of the metrics push
 

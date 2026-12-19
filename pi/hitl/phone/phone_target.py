@@ -556,6 +556,7 @@ class IosDeviceTarget(PhoneTarget):
         self._ios = IosBuildClient()
         self._staged: str | None = None  # temp dir holding the bundled app copy
         self._web_dir = ""
+        self._watcher = None  # ios_ui.AlertWatcher while the app runs
 
     @property
     def host_alias(self) -> str:
@@ -623,9 +624,48 @@ class IosDeviceTarget(PhoneTarget):
         self._staged = base
         return dst
 
+    def _start_ui_watch(self) -> None:
+        """Answer the app's known permission prompts (and only those) while the
+        journeys run, through the UI-automation runner (ios_ui.py). $HITL_IOS_UI_WATCH:
+        `auto` (default) runs it when the bench can start a runner and says so loudly
+        when it can't; `require` fails the run then; `off` skips it."""
+        mode = os.environ.get("HITL_IOS_UI_WATCH", "auto").strip().lower()
+        if mode == "off" or self._watcher is not None:
+            return
+        import ios_ui
+
+        try:
+            if not self.udid:
+                raise RuntimeError("no HITL_IOS_UDID")
+            url = ios_ui.runner_url_via_server(self._ios.base_url, self.udid)
+            shots = os.environ.get("HITL_UI_SHOTS", os.path.join(os.getcwd(), "ui-shots"))
+            self._watcher = ios_ui.AlertWatcher(ios_ui.Wda(url), shots).start()
+        except Exception as e:  # noqa: BLE001
+            if mode == "require":
+                raise SystemExit(f"[ui-watch] UI-automation runner unavailable: {e}") from e
+            print(
+                f"[ui-watch] WARNING: no UI-automation runner ({e}); system prompts on the "
+                "phone will NOT be answered or recorded this run",
+                flush=True,
+            )
+
+    def _stop_ui_watch(self) -> None:
+        w, self._watcher = self._watcher, None
+        if w is None:
+            return
+        w.stop()
+        print(w.summary(), flush=True)
+        if w.unknown():
+            raise SystemExit(
+                "[ui-watch] FAIL: the phone showed system prompt(s) outside the allowlist "
+                "(ios_ui.ALERT_RULES); see the screenshot(s) above. Add a rule only if the "
+                "prompt is expected."
+            )
+
     async def launch(self, ports: StationPorts) -> None:
         if self.serve_root and not self._web_dir:
             self._web_dir = self._stage_web(self.serve_root)
+        self._start_ui_watch()
         for argv in self.command_plan(ports):
             subprocess.run(argv, check=True)
 
@@ -651,6 +691,7 @@ class IosDeviceTarget(PhoneTarget):
             self._staged, self._web_dir = None, ""
         for argv in self.close_plan():
             subprocess.run(argv, check=False)
+        self._stop_ui_watch()
 
 
 _TARGETS: dict[str, type[PhoneTarget]] = {

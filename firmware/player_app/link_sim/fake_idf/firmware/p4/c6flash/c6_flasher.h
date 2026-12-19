@@ -27,7 +27,8 @@ const uint8_t* c6_bundle_app_sha(const C6Bundle& b);
 // Reset the C6 into its ROM downloader, upload the stub, write and verify every image,
 // then reset it into its new firmware. Progress goes to `log` (printf-like; may be null).
 // Returns 0 on success, else a negative step number (logged).
-int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
+int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...), uint8_t* dma = nullptr,
+             size_t dma_cap = 0);
 
 // Reset the C6 into its own firmware (BOOT released).
 void c6_reset_normal(const C6Pins& pins);

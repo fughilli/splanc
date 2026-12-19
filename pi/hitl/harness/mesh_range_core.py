@@ -24,8 +24,20 @@ NONE_MM = -(2**31)  # the firmware's "no estimate yet"
 
 # Gate thresholds (bench: two DUTs of one rig, line of sight, < 1 m apart, unmeasured).
 GATE_MIN_N = 8  # exchanges in each direction's estimate
-GATE_MAX_SIGMA_M = 0.30  # standard error of each estimate
-GATE_MAX_AB_BA_M = 0.60  # A->B vs B->A, same pair of phase states (spike: 0.05 m)
+# Standard error of each estimate. 0.30 came from rig-5 (sigmas 0.12-0.29 m), but the
+# gate runs on hitl-rig-1, whose busier air is noisier: over the 40 estimates in CI runs
+# of 2026-12-18/19 (main, merge trains, PRs; same firmware) the sigmas spread 0-0.468 m,
+# and 6 were over 0.30, so about 1 run in 4 failed with nothing wrong (#1029's 3/3 at
+# 0.351 m; main f00e0fe 0.351, 42c5d75 0.468). The firmware reports it in steps of
+# 58.6 mm (a quarter raw unit / sqrt(16)): 0.468 is the highest step seen, 0.527 the next.
+# A broken ranging path (unmatched or garbage timestamps) is metres off, not this.
+GATE_MAX_SIGMA_M = 0.50
+GATE_MAX_AB_BA_M = 0.60  # A->B vs B->A, same pair of phase states (spike: 0.05 m) ...
+# ... or within this many standard errors of the difference, whichever is wider. On rig-5
+# (30 runs, 2026-12-17) A->B minus B->A had a 0.29 m spread, matching the firmware's own
+# sigmas (0.12-0.29 m each): a flat 0.6 m is ~2 sigma, so ~1 run in 20 failed a pair that
+# was symmetric within its error (0.936 vs 1.580 m, sigmas 0.175 / 0.292: z = 1.9).
+GATE_AB_BA_Z = 3.0
 GATE_RANGE_M = (-3.0, 6.0)  # uncalibrated, bench: plausible at all
 GATE_FPS_RATIO = 0.97  # render fps with ranging on vs off (owner rule: no blipping)
 GATE_DT_MAX_GROWTH_MS = 20  # the longest frame gap may not grow by more than this
@@ -122,6 +134,13 @@ class GateResult:
     errors: dict[str, str] = field(default_factory=dict)
 
 
+def ab_ba_limit_m(ab: RangePeer, ba: RangePeer) -> float:
+    """How far A->B and B->A may differ: the flat bound, or GATE_AB_BA_Z standard errors of
+    the difference when the two estimates' own sigmas say they are that noisy."""
+    sa, sb = ab.sigma_m or 0.0, ba.sigma_m or 0.0
+    return max(GATE_MAX_AB_BA_M, GATE_AB_BA_Z * math.hypot(sa, sb))
+
+
 def verdict(r: GateResult) -> tuple[bool, list[str]]:
     """The on-hardware gate. Ranging is uncalibrated, so the gate checks the measurement is
     there, precise, symmetric and flagged, not that it is right in absolute terms."""
@@ -143,10 +162,9 @@ def verdict(r: GateResult) -> tuple[bool, list[str]]:
         if p.cal:
             why.append(f"{side}: flagged calibrated, but nothing calibrated it")
     if r.ab and r.ba and r.ab.range_m is not None and r.ba.range_m is not None:
-        if abs(r.ab.range_m - r.ba.range_m) > GATE_MAX_AB_BA_M:
-            why.append(
-                f"A->B {r.ab.range_m} m vs B->A {r.ba.range_m} m differ > {GATE_MAX_AB_BA_M}"
-            )
+        limit = ab_ba_limit_m(r.ab, r.ba)
+        if abs(r.ab.range_m - r.ba.range_m) > limit:
+            why.append(f"A->B {r.ab.range_m} m vs B->A {r.ba.range_m} m differ > {limit:.3f}")
         # Each side's own state is the other's peer state.
         if (r.ab.phase_self, r.ab.phase_peer) != (r.ba.phase_peer, r.ba.phase_self):
             why.append(

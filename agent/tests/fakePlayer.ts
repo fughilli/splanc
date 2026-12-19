@@ -151,6 +151,11 @@ export class FakePlayer {
   scheduleHoldUntil = 0;
   /** set_clock_config's location (1e-4 degrees), or null. */
   location: { latE4: number; lonE4: number } | null = null;
+  /** Loops (the "loop" feature): proto3 JSON loops by id, as set_loop pages left them. */
+  loops = new Map<number, Record<string, unknown>>();
+  /** The run: the loop playing (0 = none), its anchor, paused. */
+  loopRun = { loopId: 0, anchorUnixMs: 0, paused: false, entry: 0 };
+
   /** Effects stored with submit_effect{store: true}: id -> name. */
   storedEffects = new Map<string, string>();
 
@@ -275,19 +280,54 @@ export class FakePlayer {
   private hole: net.Server | null = null;
 
   /** Refuse new connections (TCP reset), as a netstack player does while another client
-   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it. */
+   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it.
+   *
+   * Refusing means nothing listens on 127.0.0.1:port, and an ephemeral port nobody holds
+   * can be taken by any loopback connect on the machine as its source port; {@link free}
+   * then fails with EADDRINUSE. So the port stays held while busy: a listener on the
+   * same port at another loopback address (::1, IPv6-only). Connects to 127.0.0.1:port
+   * are still refused, but the kernel never hands the port out as a source port while a
+   * socket is bound to it. */
   busy(): void {
+    this.holdPort();
     this.server.close();
   }
 
   /** Accept connections again (the other client let the session go). */
   async free(): Promise<void> {
     await new Promise<void>((r) => this.server.listen(this.port, "127.0.0.1", r));
+    this.releasePort();
+  }
+
+  private holder: net.Server | null = null;
+
+  /** Keep `port` bound while nothing listens on 127.0.0.1:port (see {@link busy}): on
+   * ::1, else 127.0.0.2 (no IPv6 loopback), else not at all (as before this existed). */
+  private holdPort(): void {
+    this.releasePort();
+    const tryOn = (hosts: { host: string; ipv6Only?: boolean }[]): void => {
+      const [at, ...rest] = hosts;
+      if (!at) return;
+      const h = net.createServer((sock) => sock.destroy());
+      h.once("error", () => {
+        if (this.holder === h) this.holder = null;
+        tryOn(rest);
+      });
+      h.listen({ port: this.port, ...at });
+      this.holder = h;
+    };
+    tryOn([{ host: "::1", ipv6Only: true }, { host: "127.0.0.2" }]);
+  }
+
+  private releasePort(): void {
+    this.holder?.close();
+    this.holder = null;
   }
 
   async stop(): Promise<void> {
     this.hole?.close();
     this.hole = null;
+    this.releasePort();
     for (const c of this.wss.clients) c.terminate();
     await new Promise<void>((r) => this.wss.close(() => r()));
     await new Promise<void>((r) => this.server.close(() => r()));
@@ -343,6 +383,42 @@ export class FakePlayer {
       hasLocation: this.location !== null,
       holdS: Math.max(0, Math.ceil((this.scheduleHoldUntil - Date.now()) / 1000)),
       result,
+    };
+  }
+
+  private loopState(loopId = 0, entryOffset = 0, result = "LOOP_RESULT_OK"): Msg {
+    const entriesOf = (l: Record<string, unknown>) => (l["entries"] as Record<string, unknown>[] | undefined) ?? [];
+    const missingOf = (l: Record<string, unknown>) =>
+      entriesOf(l).filter((e) => !this.storedEffects.has(String(e["effectId"]))).map((e) => String(e["effectId"]));
+    const one = loopId ? this.loops.get(loopId) : undefined;
+    const run = this.loops.get(this.loopRun.loopId);
+    const runEntries = run ? entriesOf(run) : [];
+    return {
+      type: "loop_state",
+      loops: [...this.loops.values()].map((l) => ({
+        id: l["id"],
+        name: l["name"] ?? "",
+        nEntries: entriesOf(l).length,
+        cycleS: entriesOf(l).reduce((a, e) => a + Number(e["durationS"] ?? 0), 0),
+        missing: missingOf(l).length,
+      })),
+      ...(one ? { loop: { ...one, entries: entriesOf(one).slice(entryOffset, entryOffset + 8) }, entryOffset } : {}),
+      now: run
+        ? {
+            loopId: this.loopRun.loopId,
+            entryIndex: this.loopRun.entry,
+            nEntries: runEntries.length,
+            effectId: String(runEntries[this.loopRun.entry]?.["effectId"] ?? ""),
+            endsInMs: 60_000,
+            paused: this.loopRun.paused ? "LOOP_PAUSE_MANUAL" : "LOOP_PAUSE_NONE",
+            anchorUnixMs: String(this.loopRun.anchorUnixMs),
+            source: "LOOP_SOURCE_CONTROL",
+          }
+        : {},
+      missing: [...new Set([...this.loops.values()].flatMap(missingOf))],
+      result,
+      capacity: 4,
+      maxEntries: 16,
     };
   }
 
@@ -821,6 +897,46 @@ export class FakePlayer {
       }
       case "get_schedule":
         return this.reply(ws, this.scheduleState(Number(m["page"] ?? 0)));
+      case "get_loops":
+        return this.reply(ws, this.loopState(Number(m["loopId"] ?? 0), Number(m["entryOffset"] ?? 0)));
+      case "set_loop": {
+        const l = (m["loop"] as Record<string, unknown> | undefined) ?? {};
+        const id = Number(l["id"] ?? 0);
+        if (id < 1 || id > 255) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_BAD_LOOP"));
+        const off = Number(m["entryOffset"] ?? 0);
+        const page = (l["entries"] as Record<string, unknown>[] | undefined) ?? [];
+        if (off === 0) {
+          if (!this.loops.has(id) && this.loops.size >= 4) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_FULL"));
+          this.loops.set(id, { ...l, entries: [...page] });
+        } else {
+          const cur = this.loops.get(id);
+          if (!cur) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_NOT_FOUND"));
+          const entries = [...((cur["entries"] as Record<string, unknown>[]) ?? [])];
+          entries.splice(off, page.length, ...page);
+          cur["entries"] = entries;
+        }
+        return this.reply(ws, this.loopState());
+      }
+      case "delete_loop": {
+        if (m["all"] === true) this.loops.clear();
+        else if (!this.loops.delete(Number(m["id"]))) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_NOT_FOUND"));
+        if (!this.loops.has(this.loopRun.loopId)) this.loopRun = { loopId: 0, anchorUnixMs: 0, paused: false, entry: 0 };
+        return this.reply(ws, this.loopState());
+      }
+      case "loop_control": {
+        const a = String(m["action"] ?? "");
+        if (a.endsWith("PLAY")) {
+          const id = Number(m["loopId"] ?? 0);
+          if (!this.loops.has(id)) return this.reply(ws, this.loopState(0, 0, "LOOP_RESULT_NOT_FOUND"));
+          this.loopRun = { loopId: id, anchorUnixMs: Number(m["anchorUnixMs"] ?? Date.now()), paused: false, entry: 0 };
+        } else if (a.endsWith("STOP")) this.loopRun = { loopId: 0, anchorUnixMs: 0, paused: false, entry: 0 };
+        else if (a.endsWith("SKIP") && this.loopRun.loopId) {
+          const n = ((this.loops.get(this.loopRun.loopId)!["entries"] as unknown[]) ?? []).length || 1;
+          this.loopRun.entry = (this.loopRun.entry + 1) % n;
+        } else if (a.endsWith("PAUSE")) this.loopRun.paused = true;
+        else if (a.endsWith("RESUME")) this.loopRun.paused = false;
+        return this.reply(ws, this.loopState());
+      }
       case "list_stored_effects":
         return this.reply(ws, {
           type: "stored_effect_list",

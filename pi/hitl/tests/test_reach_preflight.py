@@ -21,7 +21,7 @@ failure; ReserveError is not).
 """
 
 import pytest
-from hitl_client import Reservation
+from hitl_client import DutUnreachable, Reservation, ReserveError
 
 pytestmark = pytest.mark.requirements("PR-23")
 
@@ -55,3 +55,18 @@ def test_reachable_dut_passes_and_actually_probes_the_target():
     # Non-vacuous: it issued a probe that names the DUT host and the port it will
     # tunnel to (so a "pass" means it really checked the right target).
     assert r.probes and "10.42.0.9" in r.probes[0] and "443" in r.probes[0]
+
+
+def test_an_unresolved_mdns_name_is_the_rigs_mdns_not_the_dut():
+    # The rig's daemon resolves a seeded .local name host-side; one that arrives here
+    # unresolved means the rig's avahi is down (hitl-rig-1, 2026-12-15). That is rig
+    # trouble, named as such, never a DutUnreachable ("foreign AP"), and no probe runs.
+    r = _Res(_Proc(returncode=7))
+    with pytest.raises(ReserveError) as e:
+        r.assert_reachable("splanc-max-2.local", ports=(8443,))
+    assert not isinstance(e.value, DutUnreachable)
+    assert "rig could not resolve DUT name splanc-max-2.local" in str(e.value)
+    assert r.probes == []
+    # A resolved address still gets the probe (and its DUT verdict).
+    with pytest.raises(DutUnreachable):
+        r.assert_reachable("192.168.68.70", ports=(8443,))

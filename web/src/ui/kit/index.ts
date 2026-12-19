@@ -9,6 +9,7 @@ import { logToast } from "../../store/appLogStore";
 import { icon, type IconName } from "./icons";
 import { escapeBelongsToControl, isImeComposing, wantsKeyboard } from "./keyboard";
 import { attachDiffractionBackdrop, type DiffractionHandle } from "./diffractionBackdrop";
+import { WIDE_NAV_QUERY, mountDetails, sheetFocusTarget, type DetailsMount } from "./details";
 
 export { icon, installIconSprite, type IconName } from "./icons";
 
@@ -55,6 +56,24 @@ export function IconButton(
   b.appendChild(icon(name));
   if (opts.onClick) b.addEventListener("click", opts.onClick);
   return b;
+}
+
+/** Sliding selection behind a row of buttons in a positioned container. */
+export function TabHighlight(): { el: HTMLElement; position: (button: HTMLElement | null) => void } {
+  const el = document.createElement("span");
+  el.className = "tab-highlight";
+  el.setAttribute("aria-hidden", "true");
+  el.hidden = true;
+  return {
+    el,
+    position: (button) => {
+      const width = button?.offsetWidth;
+      if (!button || !width) return;
+      el.style.transform = `translateX(${button.offsetLeft}px)`;
+      el.style.width = `${width}px`;
+      el.hidden = false;
+    },
+  };
 }
 
 // -- ActionGrid --------------------------------------------------------------
@@ -359,7 +378,12 @@ export function EmptyState(opts: {
 // -- Sheet (bottom sheet / modal) --------------------------------------------
 
 export interface SheetHandle {
+  title: HTMLHeadingElement;
+  subtitle: HTMLElement;
+  actions: HTMLElement;
+  fields: HTMLElement;
   body: HTMLElement;
+  footer: HTMLElement;
   close: () => void;
   /** Keep this button reachable while the keyboard leaves little room. */
   setPrimaryAction: (button: HTMLButtonElement) => void;
@@ -367,34 +391,126 @@ export interface SheetHandle {
 
 let sheetTitleId = 0;
 
-/** Open a bottom sheet. Returns a handle whose `body` you populate; the sheet
- * animates in immediately and closes on scrim tap / the ✕ button / handle. */
-export function Sheet(title: string, opts: { onClose?: () => void } = {}): SheetHandle {
-  const layer = document.createElement("div");
-  layer.className = "k-sheet-layer";
-  const scrim = document.createElement("div");
-  scrim.className = "k-sheet-scrim";
+/** Fired on document after a modal sheet layer is removed. */
+const SHEET_LAYERS_CHANGED = "k-sheet-layers-changed";
+
+/** The desktop details column, when a details-capable sheet can go there now:
+ * a wide layout with no modal sheet open (a stacked flow stays modal). */
+function detailsHost(ignore?: HTMLElement): HTMLElement | null {
+  if (!window.matchMedia(WIDE_NAV_QUERY).matches) return null;
+  const modal = Array.from(document.querySelectorAll<HTMLElement>(".k-sheet-layer:not(.k-sheet-layer--closing)"))
+    .some((layer) => layer !== ignore);
+  return modal ? null : document.querySelector<HTMLElement>(".shell--desktop-nav .desktop-details-selection");
+}
+
+/** Present a sheet, or place contextual content in the desktop details column.
+ * A details sheet follows the layout while it is open: crossing the wide-layout
+ * breakpoint (a resize, a foldable opening or closing) moves the same element
+ * between the details column and a bottom sheet, so its state (an in-progress
+ * rename, a scroll position, focus) survives. */
+export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "details" } = {}): SheetHandle {
   const sheet = document.createElement("div");
-  sheet.className = "k-sheet";
   sheet.tabIndex = -1;
-  sheet.setAttribute("role", "dialog");
-  sheet.setAttribute("aria-modal", "true");
   const head = document.createElement("div");
   head.className = "k-sheet-head";
   const h = document.createElement("h2");
   h.textContent = title;
   h.id = `k-sheet-title-${++sheetTitleId}`;
   sheet.setAttribute("aria-labelledby", h.id);
+  const subtitle = document.createElement("div");
+  subtitle.className = "k-sheet-subtitle";
+  const controls = document.createElement("div");
+  controls.className = "k-sheet-controls";
+  const actions = document.createElement("div");
+  actions.className = "k-sheet-actions";
+  const fields = document.createElement("div");
+  fields.className = "k-sheet-fields";
   const x = IconButton("close", { title: "Close", onClick: () => close() });
-  head.append(h, x);
+  controls.append(actions, x);
+  head.append(h, controls, subtitle, fields);
   const body = document.createElement("div");
-  sheet.append(head, body);
-  layer.append(scrim, sheet);
-  const previous = document.activeElement;
-  document.body.append(layer);
-  sheet.focus({ preventScroll: true });
+  const footer = document.createElement("div");
+  footer.className = "k-sheet-footer";
+  sheet.append(head, body, footer);
+  let primaryAction: HTMLButtonElement | undefined;
+  const setPrimaryAction = (button: HTMLButtonElement): void => {
+    primaryAction?.classList.remove("k-sheet-primary-action");
+    primaryAction = button;
+    button.classList.add("k-sheet-primary-action");
+  };
+
+  const layer = document.createElement("div");
+  layer.className = "k-sheet-layer";
+  const scrim = document.createElement("div");
+  scrim.className = "k-sheet-scrim";
+  scrim.addEventListener("click", () => close());
+  // Where the focus goes back to on close (the opener, or its rebuilt card).
+  const focusTarget = sheetFocusTarget();
+  let mode: "panel" | "modal" | undefined;
+  let panel: DetailsMount | undefined;
+  let closed = false;
+
+  function asPanel(host: HTMLElement): void {
+    mode = "panel";
+    layer.remove();
+    sheet.className = "desktop-detail-panel";
+    sheet.setAttribute("role", "region");
+    sheet.removeAttribute("aria-modal");
+    panel = mountDetails(host, sheet, () => {
+      // Closed by the panel itself (Escape) or cleared by a route change.
+      if (closed) return;
+      closed = true;
+      stopFollowing();
+      opts.onClose?.();
+    }, focusTarget);
+  }
+
+  function asModal(immediate: boolean): void {
+    mode = "modal";
+    panel?.detach();
+    panel = undefined;
+    sheet.className = "k-sheet";
+    sheet.setAttribute("role", "dialog");
+    sheet.setAttribute("aria-modal", "true");
+    layer.append(scrim, sheet);
+    if (immediate) {
+      // A panel moved out of the details column goes beneath any sheet already
+      // stacked on it (e.g. a rename opened from the panel); a new sheet opens on top.
+      document.body.insertBefore(layer, document.querySelector(".k-sheet-layer"));
+    } else {
+      document.body.append(layer);
+    }
+    if (immediate) {
+      // Already on screen as a panel: show it in place, without sliding in.
+      scrim.classList.add("k-sheet--in");
+      sheet.classList.add("k-sheet--in");
+    } else {
+      requestAnimationFrame(() => {
+        if (closed || mode !== "modal") return;
+        scrim.classList.add("k-sheet--in");
+        sheet.classList.add("k-sheet--in");
+      });
+    }
+  }
+
+  // Re-host on a breakpoint crossing, keeping focus where it was.
+  const wide = opts.desktop === "details" ? window.matchMedia(WIDE_NAV_QUERY) : undefined;
+  function stopFollowing(): void {
+    wide?.removeEventListener("change", followLayout);
+    if (wide) document.removeEventListener(SHEET_LAYERS_CHANGED, followLayout);
+  }
+  function followLayout(): void {
+    if (closed) return;
+    const focused = document.activeElement;
+    const host = detailsHost(layer);
+    if (mode === "modal" && host) asPanel(host);
+    else if (mode === "panel" && !window.matchMedia(WIDE_NAV_QUERY).matches) asModal(true);
+    else return;
+    if (focused instanceof HTMLElement && sheet.contains(focused)) focused.focus({ preventScroll: true });
+  }
+
   sheet.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented || isImeComposing(event)) return;
+    if (mode !== "modal" || event.defaultPrevented || isImeComposing(event)) return;
     if (event.key === "Escape") {
       // A control that uses Escape itself gets it instead of the sheet.
       if (escapeBelongsToControl(event.target, sheet)) return;
@@ -414,19 +530,14 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
     event.preventDefault();
     (event.shiftKey ? controls.at(-1) : controls[0])?.focus();
   });
-  let primaryAction: HTMLButtonElement | undefined;
-  const setPrimaryAction = (button: HTMLButtonElement): void => {
-    primaryAction?.classList.remove("k-sheet-primary-action");
-    primaryAction = button;
-    button.classList.add("k-sheet-primary-action");
-  };
 
   // Docking only changes the available space. Reveal the focused control
   // inside this sheet if that space actually clips it.
   const revealField = (): void => {
     const field = document.activeElement;
-    if (!layer.hasAttribute("data-ime-owner") || !field?.matches("input, textarea, [contenteditable]") ||
-        !body.contains(field)) return;
+    if (mode !== "modal" || !layer.hasAttribute("data-ime-owner") ||
+        !field?.matches("input, textarea, [contenteditable]") ||
+        !body.contains(field) || sheet.scrollHeight <= sheet.clientHeight) return;
     const fieldRect = field.getBoundingClientRect();
     const sheetRect = sheet.getBoundingClientRect();
     const gap = 8;
@@ -455,7 +566,7 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
     // The default handling still places the caret at the point the user tapped.
     sheet.addEventListener("mousedown", (event) => {
       const field = event.target;
-      if (event.button === 0 && field instanceof HTMLElement &&
+      if (mode === "modal" && event.button === 0 && field instanceof HTMLElement &&
           field !== document.activeElement && wantsKeyboard(field)) {
         field.focus({ preventScroll: true });
       }
@@ -465,15 +576,16 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
   observer?.observe(sheet);
   sheet.addEventListener("focusin", () => requestAnimationFrame(revealField));
 
-  requestAnimationFrame(() => {
-    if (closed) return;
-    scrim.classList.add("k-sheet--in");
-    sheet.classList.add("k-sheet--in");
-  });
-  let closed = false;
   function close(): void {
     if (closed) return;
+    if (mode === "panel") {
+      // mountDetails removes the panel, restores focus and runs onClose above.
+      panel?.close();
+      observer?.disconnect();
+      return;
+    }
     closed = true;
+    stopFollowing();
     const focused = document.activeElement;
     const hadFocus = focused instanceof HTMLElement && sheet.contains(focused);
     if (hadFocus) focused.blur();
@@ -484,14 +596,78 @@ export function Sheet(title: string, opts: { onClose?: () => void } = {}): Sheet
     sheet.classList.remove("k-sheet--in");
     setTimeout(() => {
       layer.remove();
-      if (hadFocus && document.activeElement === document.body && previous instanceof HTMLElement &&
-        previous.isConnected && getComputedStyle(previous).visibility === "visible") {
-        previous.focus({ preventScroll: true });
+      // A details sheet kept modal under this one can return to the column now.
+      document.dispatchEvent(new Event(SHEET_LAYERS_CHANGED));
+      if (hadFocus) {
+        // The parent sheet becomes focusable again after the closing layer is gone.
+        const deadline = performance.now() + 250;
+        const restore = (): void => {
+          if (document.activeElement !== document.body) return;
+          const previous = focusTarget();
+          if (!previous) return;
+          const visibility = getComputedStyle(previous).visibility;
+          if (visibility !== "hidden" && visibility !== "collapse") previous.focus({ preventScroll: true });
+          else if (performance.now() < deadline) requestAnimationFrame(restore);
+        };
+        requestAnimationFrame(restore);
       }
     }, 320);
   }
-  scrim.addEventListener("click", () => close());
-  return { body, close, setPrimaryAction };
+
+  const host = wide ? detailsHost() : null;
+  if (host) asPanel(host);
+  else asModal(false);
+  wide?.addEventListener("change", followLayout);
+  if (wide) document.addEventListener(SHEET_LAYERS_CHANGED, followLayout);
+  sheet.focus({ preventScroll: true });
+  return { title: h, subtitle, actions, fields, body, footer, close, setPrimaryAction };
+}
+
+/** An editable metadata value in a sheet header. */
+export function SheetField(opts: {
+  label: string;
+  value: string;
+  emptyLabel: string;
+  icon: IconName;
+  onClick: () => void;
+}): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "k-sheet-field";
+  const value = document.createElement("span");
+  value.textContent = opts.value || opts.emptyLabel;
+  const name = opts.value ? `${opts.label}: ${opts.value}` : opts.emptyLabel;
+  button.title = name;
+  button.setAttribute("aria-label", name);
+  button.setAttribute("aria-haspopup", "dialog");
+  button.classList.toggle("k-sheet-field--empty", !opts.value);
+  button.append(icon(opts.icon), value);
+  button.addEventListener("click", opts.onClick);
+  return button;
+}
+
+/** A sheet row for a secondary action or an editable value. */
+export function SheetRow(opts: {
+  label: string;
+  value?: string;
+  icon?: IconName;
+  onClick: () => void;
+}): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "k-sheet-row";
+  if (opts.icon) button.append(icon(opts.icon));
+  const label = document.createElement("span");
+  label.textContent = opts.label;
+  button.append(label);
+  if (opts.value !== undefined) {
+    const value = document.createElement("span");
+    value.className = "k-sheet-row-value";
+    value.textContent = opts.value;
+    button.append(value);
+  }
+  button.addEventListener("click", opts.onClick);
+  return button;
 }
 
 // -- Confirm dialog ----------------------------------------------------------
@@ -780,11 +956,8 @@ export function HelpTip(opts: {
   function onDocPointer(ev: Event): void {
     if (!el.contains(ev.target as Node)) dismiss();
   }
-  // Capture phase + preventDefault: the Escape closes only this tip, not a
-  // sheet the tip sits in (Sheet ignores a defaultPrevented Escape).
   function onKey(ev: KeyboardEvent): void {
-    if (ev.key === "Escape") {
-      ev.preventDefault();
+    if (!ev.defaultPrevented && ev.key === "Escape") {
       dismiss();
       btn.focus();
     }
@@ -798,7 +971,7 @@ export function HelpTip(opts: {
     // count as an outside press and close it again.
     setTimeout(() => {
       document.addEventListener("pointerdown", onDocPointer, true);
-      document.addEventListener("keydown", onKey, true);
+      document.addEventListener("keydown", onKey);
     }, 0);
   }
   function close(): void {
@@ -807,7 +980,7 @@ export function HelpTip(opts: {
     btn.setAttribute("aria-expanded", "false");
     el.classList.remove("k-helptip--open");
     document.removeEventListener("pointerdown", onDocPointer, true);
-    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("keydown", onKey);
   }
   // User-initiated close (vs. the programmatic `close()` used for teardown / the
   // action button): collapse, then notify so a first-run hint can be recorded.

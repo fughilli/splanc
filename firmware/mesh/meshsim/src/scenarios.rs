@@ -1318,6 +1318,141 @@ fn wall_clock_on_mesh_time() {
     assert!(r.status[..r.n].iter().all(|s| *s == Status::Ok), "{r:?}");
 }
 
+/// Loop mode on a mesh (docs/design/loop-mode.md): every member plans the group's loop from
+/// one anchor on its own wall clock (the mesh's `CLOCK` record), as loop_ffi does, and maps
+/// each boundary onto the show epoch's grid, as the boundary's internal frame does through
+/// `mesh_due_ms`. Every boundary lands on the same grid frame on every member; a member
+/// rebooted mid-run rejoins on the entry in force and the next boundary is on the shared
+/// frame again; a member missing one entry's effect (it keeps the previous one) is on the
+/// shared frame for the next. Then the loop arms over the relay allow-list (a dev mesh).
+#[test]
+fn loop_on_mesh_time() {
+    use ledmapper_schedule::loops::{position, LoopInfo, Run, Timing};
+    use splanc_mesh::gateway::{self, ReplyMsg, Status};
+    use splanc_mesh::stack::EpochSource;
+    use std::collections::BTreeMap;
+    const UTC0: i64 = 1_795_600_000_000_000;
+    const PERIOD: i64 = 16_667;
+    const HORIZON: i64 = 2_000_000;
+    const MISSING: (usize, u8) = (3, 1);
+    const REBOOTED: usize = 2;
+    let mut w = room(6, 51);
+    let all: Vec<usize> = (0..6).collect();
+    let members: Vec<usize> = (1..6).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 150, 20_000);
+    w.run_ms(15_000);
+    w.unlock_and_sync(GW, SESSION, &all, 15_000).expect("session");
+    let epoch_mesh = w.nodes[GW].stack.time.mesh_us(w.local(GW)) + 1_000_000;
+    w.nodes[GW].stack.originate_epoch(EpochSource::Console, Some(epoch_mesh)).expect("epoch");
+    for _ in 0..50 {
+        feed_wall(&mut w, GW, &members, UTC0);
+        w.run_ms(200);
+    }
+    // The group's loop: three 20 s entries, a 3 s fade each; one anchor for every member
+    // (loop_control{play, anchor_unix_ms}: the app's now + 1 s).
+    let mut info = LoopInfo { id: 1, n: 3, ..LoopInfo::EMPTY };
+    for t in &mut info.timings[..3] {
+        *t = Timing { duration_s: 20, fade_ms: 3_000 };
+    }
+    let anchor = UTC0 + w.now() + 1_000_000;
+    let mut runs: Vec<Run> = all.iter().map(|_| Run::new(info, anchor)).collect();
+    // (cycle, slot) -> each member's grid frame for that boundary.
+    let mut frames: BTreeMap<(u64, u8), BTreeMap<usize, i64>> = BTreeMap::new();
+    let mut rejoined = None;
+    let mut rebooted_at = 0;
+    let mut skipped = 0;
+    let wall = |w: &World, i: usize| w.nodes[i].stack.wall_map(w.local(i)).map(|m| w.local(i) + m.0);
+    // Four cycles at the firmware's 4 Hz poll; member 2 reboots 70 s in.
+    let polls = 4 * 60 * 4;
+    for p in 0..polls {
+        feed_wall(&mut w, GW, &members, UTC0);
+        w.run_ms(250);
+        if p == 70 * 4 {
+            w.reboot(REBOOTED);
+            rebooted_at = w.now();
+            // The run record survives the reboot: the same anchor, nothing handed out.
+            runs[REBOOTED] = Run::new(info, anchor);
+        }
+        for &i in &all {
+            let Some(now) = wall(&w, i) else { continue };
+            let n = &w.nodes[i].stack;
+            let (Some(rec), Some(e)) = (n.wall.rec, n.time.epoch.and_then(|e| e.epoch_mesh_us)) else { continue };
+            let Some(step) = runs[i].plan(now, HORIZON) else { continue };
+            if step.catch_up {
+                if i == REBOOTED && p > 70 * 4 {
+                    // Back in step: the entry the gateway's time says.
+                    let g = position(&info, anchor, wall(&w, GW).unwrap()).unwrap();
+                    rejoined = Some(((w.now() - rebooted_at) / 1000, step.pos.entry, g.entry));
+                }
+                continue;
+            }
+            if (i, step.pos.entry) == MISSING {
+                // The effect is not in this member's store: the entry is skipped (the
+                // previous one keeps showing) and nothing is queued.
+                skipped += 1;
+                continue;
+            }
+            let rel = rec.mesh_at(step.at_us) - e;
+            let k = rel.div_euclid(PERIOD) + i64::from(rel.rem_euclid(PERIOD) != 0);
+            frames.entry((step.pos.cycle, step.pos.slot)).or_default().insert(i, k);
+        }
+    }
+    let mut worst = 0usize;
+    for ((cy, sl), ks) in &frames {
+        let v: Vec<i64> = ks.values().copied().collect();
+        assert!(v.windows(2).all(|p| p[0] == p[1]), "boundary cycle {cy} slot {sl}: {ks:?}");
+        worst = worst.max(ks.len());
+    }
+    let after_reboot = frames.iter().filter(|(k, ks)| k.0 >= 1 && ks.contains_key(&REBOOTED)).count();
+    let missing_next = frames.get(&(1, 2)).map_or(0, |ks| ks.len());
+    let (rej_ms, rej_entry, gw_entry) = rejoined.expect("the rebooted member rejoined");
+    println!(
+        "loop on mesh time (6 nodes, ±20 ppm): {} boundaries, each on one grid frame on up to {worst} members; rebooted member back on entry {rej_entry} (gateway {gw_entry}) {rej_ms} ms after its reboot (its wall clock back over the mesh), then {after_reboot} boundaries on the shared frame; {skipped} skips of the missing effect, next boundary on {missing_next} members",
+        frames.len()
+    );
+    assert!(frames.len() >= 11, "boundaries {}", frames.len());
+    assert_eq!(rej_entry, gw_entry, "rejoined on the entry in force");
+    assert!(after_reboot >= 4, "the rebooted member's boundaries after it rejoined: {after_reboot}");
+    assert!(skipped >= 3, "one skip per cycle on the member missing an effect: {skipped}");
+    assert_eq!(missing_next, all.len(), "the member missing an effect is on the next boundary's frame");
+
+    // -- the loop arms over the relay allow-list (a dev mesh): set_loop and loop_control
+    // reach every member; get_loops (bulk state) is refused at the gateway.
+    let mut w = room(3, 52);
+    let all: Vec<usize> = (0..3).collect();
+    let c = Credentials { mesh_id: w.mesh_id, site_secret: Some(SITE), ..Credentials::default() };
+    form(&mut w, &all, &c, 300, 15_000);
+    w.run_ms(15_000);
+    w.nodes[GW].stack.open_gateway(CONN).expect("envelope trust");
+    w.run_ms(2_000);
+    assert_eq!(gateway::relay_arm(&[0xc2, 0x09, 0]), Err(gateway::Refuse::NotAllowed(152)));
+    for (op, inner, arm) in [(91u32, &[0xb2u8, 0x09, 0][..], 150u8), (92, &[0xca, 0x09, 0][..], 153)] {
+        let t = w.local(GW);
+        w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, inner, arm, 2_000_000).expect("send");
+        let mut done = None;
+        let mut answered = [false; 3];
+        for _ in 0..300 {
+            w.run_ms(10);
+            for i in 1..3 {
+                for (_, origin, o, inner) in w.nodes[i].controls() {
+                    if o == op && !answered[i] {
+                        answered[i] = true;
+                        let status = if gateway::relay_arm(&inner).is_ok() { Status::Ok } else { Status::Refused };
+                        w.nodes[i].stack.reply(origin, &ReplyMsg { op_id: o, status, arm, code: 0 }).expect("reply");
+                    }
+                }
+            }
+            if let Some(r) = w.nodes[GW].stack.fanout.take_done() {
+                done = Some(r);
+                break;
+            }
+        }
+        let r = done.expect("a result");
+        assert!(r.n == 2 && r.status[..r.n].iter().all(|s| *s == Status::Ok), "arm {arm}: {r:?}");
+    }
+}
+
 // ---- Open mode: "open = full member" and discovery (design §7.3a) ----
 
 /// The mesh's mode on fixture `i`.

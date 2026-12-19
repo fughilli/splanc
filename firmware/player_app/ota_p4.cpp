@@ -38,9 +38,12 @@
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/serial_log.h"
 #include "netstack_transport.h"
+#include "p4_health.h"
 
-// link_transport.cpp: the link is up to a C6 running the front-end image this P4 carries.
-bool link_c6_current();
+// link_transport.cpp: the link to the C6 front end (p4_health.h), and its image vs the one
+// this P4 carries (the first 4 bytes of each ELF SHA-256).
+p4h::LinkView link_c6_view();
+void link_c6_images(uint8_t running[4], uint8_t carried[4]);
 
 // Arduino's initArduino() marks a pending app valid at boot unless this says the app
 // will decide later. It will: ota_app_poll, once healthy.
@@ -63,6 +66,11 @@ uint32_t g_restart_at = 0;                // a reply is in flight; restart then 
 uint32_t g_app_version = 0;               // manifest version of the running image (0 unknown)
 bool g_version_checked = false;
 char g_last[24] = "";
+// Why the last install rolled back (p4_health.h codes: render, c6_link, c6_quiet, panic,
+// task_wdt, int_wdt, watchdog, brownout, reset), reported in ota_status.loader_reason
+// while last_result is "rolled_back". NVS "rbwhy" is what a failing image leaves for the
+// boot after it; "rbinfo" this, kept until the next install.
+char g_rb_why[16] = "";
 const char *g_error = nullptr;  // the last refusal, reported until the next request
 OtaKeyStateC g_keys = {};
 int g_crypto_ok = -1;  // known-answer self-test: -1 not run yet
@@ -272,7 +280,11 @@ int reply_status(uint8_t state, uint8_t *out, size_t cap) {
   s.error = g_error;
   s.app_version = app_version();
   s.app_fw_version = LM_VERSION;
-  s.loader_reason = "";
+  // There is no loader on the P4: loader_reason says why the last install rolled back, or
+  // "c6_stale" while the C6 runs another front end than this image carries (the link works;
+  // the reflash is retried at every boot).
+  const p4h::LinkView link = link_c6_view();
+  s.loader_reason = strcmp(g_last, "rolled_back") == 0 ? g_rb_why : link.up && !link.current ? "c6_stale" : "";
   s.last_result = g_last;
   s.max_chunk = OTA_MAX_CHUNK;  // 4 KB: see MAX_CHUNK_P4 (firmware/ota/src/session.rs)
   s.slot_size = g_next ? g_next->size : 0;
@@ -314,6 +326,10 @@ int on_begin(const uint8_t *frame, const OtaClientMsg &m, uint8_t *out, size_t c
     return refuse("flash_error", out, cap);
   }
   g_error = nullptr;
+  // A new install: the last one's rollback reason no longer applies.
+  g_rb_why[0] = 0;
+  g_ota.remove("rbwhy");
+  g_ota.remove("rbinfo");
   log_line("begin version=%lu size=%lu into %s at offset %lu", (unsigned long)ota_session_version(),
            (unsigned long)ota_session_size(), g_next->label, (unsigned long)ota_session_offset());
   return reply_status(OTA_STATE_RECEIVING, out, cap);
@@ -465,6 +481,7 @@ void ota_app_boot() {
   g_nvs = g_ota.begin(kOtaNs, false);
   if (g_nvs) {
     g_ota.getString("last", g_last, sizeof g_last);
+    g_ota.getString("rbinfo", g_rb_why, sizeof g_rb_why);
     g_keys.epoch = g_ota.getUInt("kepoch", 0);
     g_keys.revoked = g_ota.getUInt("krevoked", 0);
     g_keys.security_floor = g_ota.getUChar("sfloor", 0);
@@ -478,7 +495,25 @@ void ota_app_boot() {
     g_ota.getString("pending", pending, sizeof pending);
     if (pending[0] && g_running && strcmp(pending, g_running->label) != 0) {
       set_last("rolled_back");
-      log_line("the update in %s didn't prove healthy: rolled back to %s", pending, g_running->label);
+      // Why: what the failed image left (it rolled itself back), else the reset that ended
+      // its boot (a crash, a hang, the supply).
+      char stored[16] = "";
+      g_ota.getString("rbwhy", stored, sizeof stored);
+      const esp_reset_reason_t rr = esp_reset_reason();
+      const p4h::Reset r = rr == ESP_RST_PANIC      ? p4h::Reset::kPanic
+                           : rr == ESP_RST_TASK_WDT ? p4h::Reset::kTaskWdt
+                           : rr == ESP_RST_INT_WDT  ? p4h::Reset::kIntWdt
+                           : rr == ESP_RST_WDT      ? p4h::Reset::kWdt
+                           : rr == ESP_RST_BROWNOUT ? p4h::Reset::kBrownout
+                           : rr == ESP_RST_SW       ? p4h::Reset::kSw
+                           : rr == ESP_RST_POWERON  ? p4h::Reset::kPowerOn
+                                                    : p4h::Reset::kOther;
+      strncpy(g_rb_why, p4h::why_rolled_back(stored, r), sizeof g_rb_why - 1);
+      g_rb_why[sizeof g_rb_why - 1] = 0;
+      g_ota.putString("rbinfo", g_rb_why);
+      g_ota.remove("rbwhy");
+      log_line("the update in %s didn't prove healthy (%s: %s): rolled back to %s", pending, g_rb_why,
+               p4h::rollback_text(g_rb_why), g_running->label);
     }
     if (pending[0]) g_ota.remove("pending");
   }
@@ -496,10 +531,12 @@ void ota_app_poll(bool render_alive, bool, bool) {
     esp_restart();
   }
   if (!g_pending) return;
-  // Healthy = it renders, and the link is up to a C6 running the front-end image this P4
-  // carries: the pair it ships with is in place and can take the next update. A pair
-  // that can't get there in time goes back to the previous one.
-  OtaHealthC h = {now, render_alive, link_c6_current(), true, netstack_leased()};
+  // Healthy = it renders, and the link is up to a front end that speaks this link protocol
+  // (p4_health.h). Not necessarily the front-end image this P4 carries: a C6 that didn't
+  // take the reflash still carries the lamp, and the reflash is retried at every boot.
+  const p4h::LinkView link = link_c6_view();
+  const p4h::Inputs in = p4h::inputs(render_alive, link);
+  OtaHealthC h = {now, in.render_alive, in.tls_ready, in.network_required, in.leased};
   const char *why = nullptr;
   const uint8_t v = ota_health(&h, &why);
   if (v == 1) {
@@ -508,15 +545,29 @@ void ota_app_poll(bool render_alive, bool, bool) {
     disarm_health_deadline();
     if (g_nvs) g_ota.remove("pending");
     set_last("ok");
-    log_line("healthy after %lu ms: marked valid", (unsigned long)now);
+    if (link.current) {
+      log_line("healthy after %lu ms: marked valid", (unsigned long)now);
+    } else {
+      uint8_t run[4], want[4];
+      link_c6_images(run, want);
+      log_line("healthy after %lu ms: marked valid, but the C6 runs front end %02x%02x%02x%02x, not this "
+               "image's %02x%02x%02x%02x (c6_stale): the reflash is retried at the next boot",
+               (unsigned long)now, run[0], run[1], run[2], run[3], want[0], want[1], want[2], want[3]);
+    }
   } else if (v == 2) {
-    const char *what = why == nullptr                ? "?"
-                       : strcmp(why, "tls") == 0     ? "the C6 isn't running this image's front end"
-                       : strcmp(why, "network") == 0 ? "no link to the C6"
-                                                     : why;
-    log_line("not healthy by the deadline (%s): rolling back", what);
+    const char *code = p4h::rollback_code(why);
+    log_line("not healthy by the deadline (%s: %s): rolling back", code, p4h::rollback_text(code));
+    // For the boot after the rollback, which reports it (loader_reason).
+    if (g_nvs) g_ota.putString("rbwhy", code);
     delay(100);
-    esp_ota_mark_app_invalid_rollback_and_reboot();
+    const esp_err_t e = esp_ota_mark_app_invalid_rollback_and_reboot();
+    // It returns only when it refuses: "no suitable app" when the previous image was
+    // USB-flashed (blank otadata: no entry for its slot). 1.19.0 then retried it every
+    // loop until the RTC watchdog reset the chip ~60 s later (rig-5). A reset is enough:
+    // the bootloader aborts a pending image that restarts and boots the other slot.
+    log_line("rollback refused (%s): restarting, the bootloader brings back the other slot", esp_err_to_name(e));
+    delay(100);
+    esp_restart();
   }
 }
 

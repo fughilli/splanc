@@ -21,6 +21,7 @@ load("@rules_requirements//rr:defs.bzl", "rr_rust_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
 load("//firmware:rust_size.bzl", "COLD_CRATE_RUSTC_FLAGS")
 load("//firmware/loader:ota_flash.bzl", "ota_flash", "ota_package")
+load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 load("//tools:flash_bundle.bzl", "flash_bundle")
 load("//tools:ram_chart.bzl", "ram_chart")
 load("//tools/build_info:build_info.bzl", "build_info_file")
@@ -111,6 +112,7 @@ rust_static_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -182,6 +184,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -240,6 +243,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
         "sched_ffi.rs",
@@ -429,11 +433,43 @@ rust_test(
     ],
 )
 
+# Loop mode (loop_ffi.rs) through the C ABI with main.cpp's file handling: set /
+# page / list, play, boundaries staged ahead and glided on their frame, the manual
+# pause + resume, a live hold, a reboot back in sync, flash writes only on start / stop.
+rust_test(
+    name = "loop_test",
+    srcs = ["tests/loop.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # Kiosk mode (kiosk_ffi.rs): the lock gate's arm table, the persisted record, the
 # owner config / unlock / idle revert / pushes through the C ABI. Own binary.
 rust_test(
     name = "kiosk_test",
     srcs = ["tests/kiosk.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# Kiosk v2 (kiosk_ffi.rs): the guest pass, the visitor's scratch effect and its wipe after
+# the crossfade back to the show, "Back to the show", the D-719 takeover, the D-720 mesh
+# visitor scope. Own binary (process-global FFI state).
+rust_test(
+    name = "kiosk_visitor_test",
+    srcs = ["tests/kiosk_visitor.rs"],
     edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
@@ -498,6 +534,21 @@ rust_test(
     ],
 )
 
+# A kiosk visitor's effect uses the lamp's groups read-only (D-832): submit_module on a
+# locked connection links the loaded deck and is never kept; submit_groups stays refused.
+rust_test(
+    name = "led_link_kiosk_test",
+    srcs = ["tests/led_link_kiosk.rs"],
+    edition = "2021",
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
 # FX decks + crossfade + uniform keypoints (store hooks, blend, morph, stale
 # recall by name, the shared-arena split) through the C ABI. Own binary.
 rust_test(
@@ -506,6 +557,22 @@ rust_test(
     edition = "2021",
     # 96 MiB (main): debug-build frames of the decode/handle path hold several
     # by-value host-profile envelopes (the OTA arms and the 2048-LED config both grew them).
+    env = {"RUST_MIN_STACK": "100663296"},
+    deps = [
+        ":player_ffi_host",
+        "//fx_compiler",
+        "//shared/protocol/rust:ledmapper_pb",
+        "@crates//:micropb",
+    ],
+)
+
+# The P4's batched shade (lm_fx_shade_batch: the fx_vm lane executor) == lm_fx_shade,
+# bit for bit: one/two decks, crossfade RGB/HSV, divergent + state-writing programs,
+# lanes off (docs/design/p4-pie-simd.md). Own binary.
+rust_test(
+    name = "shade_batch_test",
+    srcs = ["tests/shade_batch.rs"],
+    edition = "2021",
     env = {"RUST_MIN_STACK": "100663296"},
     deps = [
         ":player_ffi_host",
@@ -866,7 +933,10 @@ cc_library(
 cc_library(
     name = "link_sim_p4",
     testonly = True,
-    srcs = ["link_transport.cpp"],
+    srcs = [
+        "link_transport.cpp",
+        "p4_health.h",
+    ],
     hdrs = ["netstack_transport.h"],
     deps = [
         ":link_sim_fake_idf",
@@ -876,12 +946,23 @@ cc_library(
     ],
 )
 
+# The P4's OTA health inputs and rollback codes (p4_health.h, ota_p4.cpp's pure half).
+cc_test(
+    name = "p4_health_test",
+    srcs = [
+        "p4_health.h",
+        "p4_health_test.cc",
+    ],
+    deps = ["@rules_requirements//cc:case"],
+)
+
 cc_test(
     name = "link_sim_test",
     srcs = [
         "link_sim/link_sim.h",
         "link_sim/link_sim_test.cc",
         "link_sim/sim.cc",
+        "p4_health.h",
     ],
     includes = ["link_sim"],
     deps = [
@@ -1174,6 +1255,8 @@ _MESH_FFI_SYMS = [
     "ns_mesh_xfer",
     "ns_mesh_status_due",
     "ns_mesh_conns",
+    # Kiosk visitors play the group (D-720): the gateway relays the return to the show.
+    "ns_mesh_visitor_return",
     # Membership and administration (mesh M7).
     "ns_mesh_restore",
     "ns_mesh_persist",
@@ -1605,15 +1688,14 @@ cc_library(
         ["LM_MESH_DEVKEY=1"],
         "//firmware/netstack:wifi_sta_ffi",
     ),
-    # The P4's C6 front end, which has the RAM (docs/design/p4-c6-split.md §4.3.1): two
-    # concurrent wss sessions (the two-slot netstack FFI; the players keep one) and the
-    # bigger TCP windows (12 KB / 4 KB) and WS buffer bulk transfers (OTA) need.
+    # The P4's C6 front end (docs/design/p4-c6-split.md §4.3.1): two concurrent wss
+    # sessions (the two-slot netstack FFI; the players keep one). Not the big TCP windows
+    # (LM_NS_BIG_WINDOWS, :netstack_big_windows): with the mesh on, they left the front end
+    # 46 KB free and a 22 KB largest block (1.18: 85 KB / 63 KB), and P4 updates to 1.19.0
+    # rolled back in the field. The players' 4 KB / 2 KB windows, as in 1.18.
     (
         "_frontend",
-        [
-            "LM_WSS_SESSIONS=2",
-            "LM_NS_BIG_WINDOWS=1",
-        ],
+        ["LM_WSS_SESSIONS=2"],
         "//firmware/netstack:wifi_sta_ffi_frontend",
     ),
 ]]
@@ -1899,6 +1981,7 @@ cc_binary(
         "netstack_transport.h",
         "ota_app.h",
         "ota_p4.cpp",
+        "p4_health.h",
         "player_ffi.h",
         "player_module.h",
         "sensor_bus.cpp",
@@ -1967,6 +2050,7 @@ firmware_binary(
 esptool_flash(
     name = "flash_esp32p4_player_c6",
     app = ":esp32p4_player_c6",
+    baud = P4_FLASH_BAUD,
     bootloader = "@embedded//libs/board:esp32p4_bootloader_bin",
     bootloader_offset = "0x2000",
     chip = "esp32p4",

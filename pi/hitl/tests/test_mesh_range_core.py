@@ -67,6 +67,15 @@ def test_gate_passes_a_symmetric_flagged_pair():
     assert ok, why
 
 
+def test_gate_passes_rig1_noise():
+    # #1029's three hitl-rig-1 runs (2026-12-19): sigmas 0.351 / 0.234 m, A->B vs B->A
+    # 3.103 / 2.869 m. Ordinary rig-1 noise (main has 0.468), failed at the old 0.30.
+    ok, why = verdict(_pair(3103, 351, 2869, 234))
+    assert ok, why
+    ok, why = verdict(_pair(1639, 351, 878, 234))
+    assert ok, why
+
+
 def test_gate_failures():
     # B->A missing.
     r = _gate(PEER, BA)
@@ -76,7 +85,7 @@ def test_gate_failures():
     ok, why = verdict(_gate(PEER, BA.replace("phase_self=39", "phase_self=41")))
     assert not ok and any("disagree" in w for w in why)
     # A wide estimate, too few exchanges, A->B vs B->A apart, "calibrated".
-    for bad in ("sigma_mm=400", "n=3", "range_mm=1500", "cal=1"):
+    for bad in ("sigma_mm=600", "n=3", "range_mm=1500", "cal=1"):
         key = bad.split("=")[0]
         line = " ".join(bad if t.startswith(key + "=") else t for t in BA.split())
         assert not verdict(_gate(PEER, line))[0], bad
@@ -87,6 +96,29 @@ def test_gate_failures():
     r = _gate(PEER, BA)
     r.render_on["b"]["dt_max_ms"] = 80
     assert not verdict(r)[0]
+
+
+def _pair(ab_mm: int, ab_sigma: int, ba_mm: int, ba_sigma: int) -> GateResult:
+    def line(node: str, mm: int, sig: int) -> str:
+        return (
+            f"[mesh] range id={node} range_mm={mm} sigma_mm={sig} n=16 age_ms=100 "
+            "phase_self=41 phase_peer=41 cal=0 ppb=8000"
+        )
+
+    return _gate(line("3a70", ab_mm, ab_sigma), line("dba8", ba_mm, ba_sigma))
+
+
+def test_gate_ab_ba_within_the_estimates_error():
+    # rig-5 base-10 (2026-12-17): 0.936 vs 1.580 m, sigmas 0.175 / 0.292 (z = 1.9): symmetric
+    # within its error, so it passes although the flat 0.6 m bound alone would fail it.
+    ok, why = verdict(_pair(936, 175, 1580, 292))
+    assert ok, why
+    # Precise estimates still get the flat bound: 0.65 m apart at sigmas 0.05 fails.
+    ok, why = verdict(_pair(300, 50, 950, 50))
+    assert not ok and any("differ > 0.600" in w for w in why)
+    # Noisy ones get 3 sigma of the difference (1.02 m here), not unbounded.
+    ok, why = verdict(_pair(300, 175, 1400, 292))
+    assert not ok and any("differ > 1.02" in w for w in why)
 
 
 def test_fit_recovers_k_per_state_and_slope():
