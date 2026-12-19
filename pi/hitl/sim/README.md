@@ -21,7 +21,7 @@ ESP32-C6. The on-hardware tests are not edited: `hitl_client.Reservation` become
 
 ## Setup
 
-1. pyrite `sim` 0.11.6 or later: `curl -fsSL https://simantic.com/install | sh`, with a free Simantic account; `PYRITE_SIM=<path to sim>`. The ESP32-C6 mask ROM
+1. pyrite `sim` 0.11.8 or later (the scenario uses gateway and flash keys that 0.11.7 rejects): `curl -fsSL https://simantic.com/install | sh`, with a free Simantic account; `PYRITE_SIM=<path to sim>`. The ESP32-C6 mask ROM
    is built into `sim`.
 2. `git clone https://github.com/simantic-dev/examples` for three Python peers (`peers/ble/host_central.py`,
    `peers/ble/host_central_client.py`, `peers/led/ws2812.py`): `PYRITE_PEERS=<path>` (`PYRITE_WS2812` overrides the decoder path).
@@ -67,6 +67,8 @@ rustc --edition 2021 -O fx_compiler/bin/compile_main.rs --extern ledmapper_fx_co
   debounced flash save" means device seconds. Budgets that are measured in wall seconds (`--join-budget`, `--wrong-budget`) still need
   widening on the command line (the firmware's own serial clock is what the gates grade where they can).
 * Serial "seconds" are sim seconds: `hitl-monitor --seconds N` returns when the sim has run N seconds (bounded by 8N wall) and the BLE marker is up.
+* Serial lines are stamped with the sim's clock. `HITL_PYRITE_WALL_STAMPS=1` stamps them with their arrival time instead, for tests that mark
+  phases with the host's clock (`connect_render`).
 * The Improv central is no longer scripted at boot: provisioning happens when the test asks, like on the rig.
 
 ## Status
@@ -78,6 +80,6 @@ See `RESULTS.md`.
 * AP station stats (`wifi_stations`), analyzer channel maps and the second analyzer channel (`--two-channel`), a second DUT in one reservation.
 * Rig shell commands other than the ones above (iperf, tc, mount, `lan_relay.py`, the mesh RF controller).
 * BLE pairing, multicast mDNS groups (the gateway answers queries; it does not
-  show the device's goodbyes or announcements), an mDNS A record other than 127.0.0.1.
+  show the device's goodbyes or announcements).
 
 See `RESULTS.md` for what passes.

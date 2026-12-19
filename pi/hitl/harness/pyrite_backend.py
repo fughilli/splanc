@@ -284,7 +284,7 @@ class PyriteReservation(Reservation):
                 for raw in done:
                     with self._lock:
                         sink.append(raw.decode("utf-8", "replace").rstrip("\r"))
-                        self._stamps.append(self._epoch + self._vt)  # the DUT's clock: stdout arrives in bursts
+                        self._stamps.append(time.time() if os.environ.get("HITL_PYRITE_WALL_STAMPS") else self._epoch + self._vt)  # default: the DUT's clock (stdout arrives in bursts); wall: when the line arrived, to match tests that mark phases with time.time()
                         self._lock.notify_all()
                 continue
             with self._lock:
@@ -360,6 +360,8 @@ class PyriteReservation(Reservation):
             out = self._hitl_capture(argv[1:])
         elif tool == "python3":
             return self._python(argv[1:], timeout)
+        elif tool == "true":  # heavy_effect_reachability's _rig_ok probe: the "rig" is this host
+            out = ""
         elif tool == "mkdir":
             for d in (a for a in argv[1:] if not a.startswith("-")):
                 os.makedirs(self._local(d), exist_ok=True)
