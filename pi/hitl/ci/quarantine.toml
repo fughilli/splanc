@@ -12,17 +12,6 @@
 # since = 2026-10-25
 # review_by = 2026-11-08
 
-# Owner decision D-761: quarantined until root-caused. Failed 6/6 attempts on main
-# 06:37-09:26 UTC Dec 15 (Mesh section never appears after backup import); 0/6 on CI
-# since and 0/4 locally. Diagnostic PR #845 captures a page dump if it recurs.
-[[quarantine]]
-test = "//pi/hitl/harness:mesh_app_e2e"
-reason = "6/6 import-step failures on main 2026-12-15 06:37-09:26 UTC, not reproduced since; root-cause in progress"
-issue = "https://github.com/fughilli/splanc/issues/846"
-owner = "orchestrator"
-since = 2026-12-15
-review_by = 2026-12-22
-
 # A single late render frame on deck_b (one frame at ~21 ms), intermittent; root-cause pending.
 [[quarantine]]
 test = "//pi/hitl/harness:mesh_effect"
