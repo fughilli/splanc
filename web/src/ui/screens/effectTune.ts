@@ -231,7 +231,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
       nowPlaying.set(devId, e.id);
       adjust.hidden = false;
       // Whole-mesh control (mesh M6): every member switched with it.
-      const peers = c.meshAll ? meshPeers(c.meshState).length : 0;
+      const peers = c.meshRelays ? meshPeers(c.meshState).length : 0;
       setStatus("connected", peers ? `Playing on ${fixtureName()} + ${peers} fixture${peers === 1 ? "" : "s"}` : `Playing on ${fixtureName()}`);
     } catch (err) {
       if (!current()) return;
