@@ -83,6 +83,7 @@ extern "C" void lm_mesh_sessions(uint32_t ws, uint32_t ble);
 extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, uint32_t cap);
 extern "C" uint32_t lm_mesh_on_now();
 extern "C" void lm_mesh_app_done(uint32_t status);
+extern "C" void lm_mesh_note_arm(uint32_t arm);
 
 // The netstack's loop with mbedtls nested inside a TLS write, plus the relay's own frames
 // (none large: no player core). The player's 12 KB bound holds with room to spare.
@@ -111,6 +112,9 @@ constexpr int32_t kArmOtaReboot = 75;
 // The mesh's own arms (mesh_gw.rs): this chip runs the mesh layer.
 constexpr int32_t kArmGetMesh = 100;
 constexpr int32_t kArmMeshAdmin = 101;
+// get_device_log (docs/design/device-log.md): a mesh member's (`node` set) is this chip's
+// mesh layer's to read (L3); this fixture's own is the device-log server's.
+constexpr int32_t kArmGetDeviceLogMesh = 161;
 constexpr int32_t kArmMeshSend = 99;
 // ServerMessage arm of an error reply (a local part the P4 refused).
 constexpr int32_t kArmErrorReply = 9;
@@ -627,6 +631,24 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
       return n;
     }
   }
+  // A mesh member's device log (L3): read through this chip's mesh layer at the lowest
+  // priority. The owner's, as get_mesh: refused on a locked kiosk session. Not a member's
+  // (`node` 0 or this node): the mesh layer passes (-2) and the device-log server answers.
+  if (arm == kArmGetDeviceLogMesh) {
+    if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
+      g_stats.local++;
+      g_stats.kiosk_refused++;
+      return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
+    }
+    const int n = mesh_app(session, msg, len);
+    if (n >= 0) {
+      g_stats.mesh_app++;
+      return n;
+    }
+  }
+  // A look control the P4 plays here (not through the mesh layer): device-log reads over the
+  // mesh wait 500 ms after it, as on a player (the phone's link owns the radio).
+  lm_mesh_note_arm((uint32_t)arm);
   // The gateway: the app's mesh_send goes into this chip's mesh layer (mesh_send above). No
   // kiosk check here: the mesh's own gate wants this connection's admin unlock (a visitor
   // gets LOCKED and plays on this lamp alone), and a local part goes to the P4 as this

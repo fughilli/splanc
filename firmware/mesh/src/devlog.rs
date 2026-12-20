@@ -156,25 +156,36 @@ fn put_u(f: u32, v: u64, out: &mut [u8], o: &mut usize) -> Option<()> {
     put_varint(v, out, o)
 }
 
-/// The member's request for `ask` into `out`: `'Q' ‖ req_id ‖ ClientMessage{get_device_log}`
-/// with `node` dropped and `max_bytes` at most [`DATA_MAX`] (0, "the device's cap", asks for
-/// [`DATA_MAX`]).
-pub fn member_request(req_id: u16, ask: &Ask, out: &mut [u8]) -> Option<usize> {
-    let max = if ask.max_bytes == 0 { DATA_MAX } else { ask.max_bytes.min(DATA_MAX) };
+/// What a member is asked over the mesh: `ask` for itself (`node` 0) with `max_bytes` at
+/// most [`DATA_MAX`] (0, "the device's cap", asks for [`DATA_MAX`]).
+pub fn for_member(ask: &Ask) -> Ask {
+    let max_bytes = if ask.max_bytes == 0 { DATA_MAX } else { ask.max_bytes.min(DATA_MAX) };
+    Ask { max_bytes, node: 0, ..*ask }
+}
+
+/// `ClientMessage{get_device_log: ask}` into `out` (proto3: zero fields left out).
+pub fn encode_get(ask: &Ask, out: &mut [u8]) -> Option<usize> {
     let mut body = [0u8; 40];
     let mut k = 0;
     put_u(1, ask.part.into(), &mut body, &mut k)?;
     put_u(2, ask.offset, &mut body, &mut k)?;
-    put_u(3, max.into(), &mut body, &mut k)?;
+    put_u(3, ask.max_bytes.into(), &mut body, &mut k)?;
     put_u(4, ask.source.into(), &mut body, &mut k)?;
-    let h = out.get_mut(..HDR)?;
-    h[0] = T_REQ;
-    h[1..3].copy_from_slice(&req_id.to_be_bytes());
-    let mut o = HDR;
+    put_u(5, ask.node.into(), &mut body, &mut k)?;
+    let mut o = 0;
     put_varint((u64::from(GET_DEVICE_LOG) << 3) | 2, out, &mut o)?;
     put_varint(k as u64, out, &mut o)?;
     out.get_mut(o..o + k)?.copy_from_slice(&body[..k]);
     Some(o + k)
+}
+
+/// The member's request for `ask` into `out`: `'Q' ‖ req_id ‖ ClientMessage{get_device_log}`
+/// of [`for_member`]`(ask)`.
+pub fn member_request(req_id: u16, ask: &Ask, out: &mut [u8]) -> Option<usize> {
+    let h = out.get_mut(..HDR)?;
+    h[0] = T_REQ;
+    h[1..3].copy_from_slice(&req_id.to_be_bytes());
+    Some(HDR + encode_get(&for_member(ask), out.get_mut(HDR..)?)?)
 }
 
 /// A request's `(req_id, ClientMessage frame)`.

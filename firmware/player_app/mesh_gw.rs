@@ -26,7 +26,7 @@
 
 use splanc_mesh::admin::{Delegation, SessionMsg, UnlockError};
 use splanc_mesh::crypto::{ct_eq, DeviceKey};
-use splanc_mesh::devlog::{self, InFlight};
+use splanc_mesh::devlog::{self, Ask, InFlight};
 use splanc_mesh::gateway::{self, client_arm, relay_arm, with_apply_at, OpResult, ReplyMsg, Status, StatusMsg};
 use splanc_mesh::membership::{Credentials, Groups, Mode, Phase, ProvisionSource};
 use splanc_mesh::meshtime::SyncState;
@@ -47,8 +47,6 @@ pub const CONSOLE_CONN: usize = 7;
 pub const XFER: usize = 512;
 /// How often the transport hands over the status inputs ([`ns_mesh_status_due`]).
 const STATUS_INPUT_US: i64 = 1_000_000;
-/// The largest `get_device_log` a member keeps for its handler (the gateway's request is ~20 B).
-pub const LOG_REQ: usize = 40;
 /// The app's `device_log` reply from a member: its one-frame answer plus the node field.
 pub const LOG_OUT: usize = P + 8;
 
@@ -84,8 +82,8 @@ pub struct Gw {
     /// reply to push (connection, length, bytes). Member: the request waiting for the
     /// transport's handler, and the one it took (gateway, request id).
     pub log_out: Option<(u8, u16, [u8; LOG_OUT])>,
-    pub log_in: Option<(NodeId, u16, u8, [u8; LOG_REQ])>,
-    pub log_taken: Option<(NodeId, u16)>,
+    pub log_in: Option<(NodeId, u16, Ask)>,
+    pub log_taken: Option<(NodeId, u16, Ask)>,
     pub log_stats: LogStats,
 }
 
@@ -1575,40 +1573,54 @@ pub fn on_devlog_timeout(gw: &mut Gw, read: &InFlight) {
 }
 
 pub fn on_devlog_request(gw: &mut Gw, origin: NodeId, req_id: u16, inner: &[u8]) {
-    if gw.log_in.is_some() || inner.len() > LOG_REQ {
+    let Some(ask) = devlog::parse_get(inner) else { return };
+    if gw.log_in.is_some() {
         gw.log_stats.overrun += 1;
         return;
     }
-    let mut b = [0u8; LOG_REQ];
-    b[..inner.len()].copy_from_slice(inner);
-    gw.log_in = Some((origin, req_id, inner.len() as u8, b));
+    // For this device, never more than one frame's worth (whatever the gateway asked).
+    gw.log_in = Some((origin, req_id, devlog::for_member(&ask)));
 }
 
-/// Member: the device-log request waiting for the transport's handler (after its relayed
-/// controls): its `ClientMessage{get_device_log}` in `out` (returns the length; 0: none) and
-/// in `*answer_cap` the most `ServerMessage{device_log}` bytes the answer may have (one mesh
-/// frame). Answer with [`ns_mesh_devlog_answer`] (or not at all).
+/// Member: take the device-log request waiting for the transport's handler (after its
+/// relayed controls): 1 if there is one, with the most `ServerMessage{device_log}` bytes its
+/// answer may have (one mesh frame) in `*answer_cap`. Then [`ns_mesh_devlog_request`] for the
+/// request, and [`ns_mesh_devlog_answer`] with the reply (or nothing).
 #[no_mangle]
-pub unsafe extern "C" fn ns_mesh_take_devlog(m: *mut Mesh, out: *mut u8, cap: u32, answer_cap: *mut u32) -> u32 {
+pub unsafe extern "C" fn ns_mesh_take_devlog(m: *mut Mesh, answer_cap: *mut u32) -> u32 {
     let m = &mut *m;
-    let Some((origin, req_id, n, b)) = m.gw.log_in else { return 0 };
-    if n as u32 > cap {
-        return 0;
-    }
-    m.gw.log_in = None;
-    core::ptr::copy_nonoverlapping(b.as_ptr(), out, n as usize);
+    let Some((origin, req_id, ask)) = m.gw.log_in.take() else { return 0 };
     *answer_cap = m.stack.log_answer_cap() as u32;
-    m.gw.log_taken = Some((origin, req_id));
+    m.gw.log_taken = Some((origin, req_id, ask));
     m.gw.log_stats.taken += 1;
-    n as u32
+    1
+}
+
+/// Member: the taken request as a `ClientMessage{get_device_log}` for this chip's handler,
+/// asking for `max_bytes` (0: what the gateway asked, at most one frame's worth) into `out`:
+/// its length (0: none taken, or no room); the `max_bytes` it asks in `*asked`.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_devlog_request(m: *mut Mesh, max_bytes: u32, out: *mut u8, cap: u32, asked: *mut u32) -> u32 {
+    let m = &mut *m;
+    let Some((_, _, ask)) = m.gw.log_taken else { return 0 };
+    let ask = Ask { max_bytes: if max_bytes == 0 { ask.max_bytes } else { max_bytes.min(ask.max_bytes) }, ..ask };
+    *asked = ask.max_bytes;
+    let out = core::slice::from_raw_parts_mut(out, cap as usize);
+    devlog::encode_get(&ask, out).unwrap_or(0) as u32
 }
 
 /// Member: the handler's `ServerMessage{device_log}` for the request [`ns_mesh_take_devlog`]
 /// handed out: one unACKed frame back to the gateway (dropped if it does not fit one).
+/// `len` 0: not answered (the handler had nothing that fits); the gateway times out.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_devlog_answer(m: *mut Mesh, msg: *const u8, len: u32) {
     let m = &mut *m;
-    let Some((origin, req_id)) = m.gw.log_taken.take() else { return };
+    let Some((origin, req_id, _)) = m.gw.log_taken.take() else { return };
+    if len == 0 {
+        m.gw.log_stats.answer_fail += 1;
+        m.log(format_args!("[mesh] devlog request from {origin:04x} req={req_id} not answered"));
+        return;
+    }
     let msg = core::slice::from_raw_parts(msg, len as usize);
     match m.stack.answer_log(origin, req_id, msg) {
         Ok(_) => m.gw.log_stats.answered += 1,
@@ -1616,6 +1628,16 @@ pub unsafe extern "C" fn ns_mesh_devlog_answer(m: *mut Mesh, msg: *const u8, len
             m.gw.log_stats.answer_fail += 1;
             m.log(format_args!("[mesh] devlog answer to {origin:04x} req={req_id} failed len={len} err={e:?}"));
         }
+    }
+}
+
+/// An app arm this fixture handled without [`ns_mesh_app`] (a front end forwarding it to its
+/// P4): a look control holds device-log reads off, as on a player.
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_note_arm(m: *mut Mesh, arm: u32, now_us: i64) {
+    let m = &mut *m;
+    if arm == gateway::arm::MESH_SEND || gateway::RELAYED.contains(&arm) {
+        m.stack.devlog.note_control(now_us);
     }
 }
 
@@ -2275,11 +2297,19 @@ mod tests {
         on_devlog_request(&mut mm.gw, 0x1001, 8, &req);
         assert_eq!(mm.gw.log_stats.overrun, 1);
         let mut cap = 0u32;
-        let n = unsafe { ns_mesh_take_devlog(m, out.as_mut_ptr(), out.len() as u32, &mut cap) };
-        assert_eq!(&out[..n as usize], &req[..]);
+        assert_eq!(unsafe { ns_mesh_take_devlog(m, &mut cap) }, 1);
         assert!(cap as usize >= 150 && cap as usize <= P, "answer cap {cap}");
-        assert_eq!(mm.gw.log_taken, Some((0x1001, 7)));
-        assert_eq!(unsafe { ns_mesh_take_devlog(m, out.as_mut_ptr(), out.len() as u32, &mut cap) }, 0);
+        assert_eq!(unsafe { ns_mesh_take_devlog(m, &mut cap) }, 0);
+        // The handler's request: max_bytes at most one frame's worth, smaller on asking.
+        let mut asked = 0u32;
+        let n = unsafe { ns_mesh_devlog_request(m, 0, out.as_mut_ptr(), out.len() as u32, &mut asked) };
+        assert_eq!(asked, devlog::DATA_MAX);
+        assert_eq!(devlog::parse_get(&out[..n as usize]), Some(devlog::Ask { max_bytes: devlog::DATA_MAX, ..Default::default() }));
+        let n = unsafe { ns_mesh_devlog_request(m, 40, out.as_mut_ptr(), out.len() as u32, &mut asked) };
+        assert_eq!((asked, devlog::parse_get(&out[..n as usize]).unwrap().max_bytes), (40, 40));
+        // Not answered (nothing fits): the slot is free, nothing is sent.
+        unsafe { ns_mesh_devlog_answer(m, out.as_ptr(), 0) };
+        assert_eq!((mm.gw.log_taken, mm.gw.log_stats.answer_fail), (None, 1));
         unsafe { ns_mesh_destroy(m) };
     }
 }
