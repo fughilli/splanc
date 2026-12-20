@@ -107,6 +107,8 @@ void *r_os_msys_get_pkthdr(uint16_t dlen, uint16_t user_hdr_len);
 int r_os_mbuf_append(void *om, const void *data, uint16_t len);
 int r_os_mbuf_copydata(const void *om, int off, int len, void *dst);
 void r_os_mbuf_free_chain(void *om);
+// The controller's connection state for a handle (struct ble_ll_conn_sm), or null.
+void *r_ble_ll_conn_find_active_conn(uint8_t handle);
 }  // extern "C"
 #endif  // LM_CHIP_ESP32C3
 
@@ -133,7 +135,56 @@ bool g_up = false;
 volatile uint32_t g_acl_sent = 0, g_acl_done = 0;
 uint32_t g_acl_flushed = 0;  // sent on links that dropped before acking them (no NOCP)
 
+#if !defined(LM_CHIP_ESP32C3)
+// ESP32-C6 controller bug (libble_app.a, r_ble_ll_ctrl_rx_chanmap_req): on an
+// LL_CHANNEL_MAP_IND it counts the used channels of the connection's PENDING map
+// (ble_ll_conn_sm +56) instead of the map it just received, and answers
+// LL_REJECT_EXT_IND(0x01, 0x20 Unsupported LL Parameter Value) without applying
+// the update when that count is < 2. A peripheral's pending map is never set (connection
+// start fills only the in-use map at +51; the struct is zeroed), so every central's
+// channel-map update is rejected and the C6 keeps hopping on the old map while
+// the central switches. Phones re-map around Wi-Fi interference (AFH), so once a
+// phone's map drops enough channels the two stop meeting and the link dies with a
+// supervision timeout (0x08), the C6 still answering nothing for 6+ s while the
+// phone transmits (captured over the air on the amd-rig SDR bench).
+// Seed the pending map with the in-use one when the link comes up: the check then
+// passes and the controller applies the central's map at its instant, as the spec
+// requires. Offsets are this blob's (ble_ll_conn_hci_rd_chan_map reads +51; the
+// update path copies +56 -> +51 at the instant; flag 0x800 = update scheduled).
+constexpr uint32_t kConnSmChanMap = 51, kConnSmReqChanMap = 56, kConnSmChanMapSched = 0x800;
+
+int used_chans(const uint8_t *m) {
+  int n = 0;
+  for (int i = 0; i < 5; i++) n += __builtin_popcount(i == 4 ? (m[i] & 0x1F) : m[i]);
+  return n;
+}
+
+void seed_pending_chan_map(uint16_t handle) {
+  uint8_t *sm = static_cast<uint8_t *>(r_ble_ll_conn_find_active_conn((uint8_t)handle));
+  if (!sm) return;
+  uint32_t flags;
+  memcpy(&flags, sm, sizeof flags);
+  if (flags & kConnSmChanMapSched) return;  // an update is already pending: leave it
+  if (used_chans(sm + kConnSmReqChanMap) >= 2) return;
+  if (used_chans(sm + kConnSmChanMap) < 2) return;  // not the layout we expect: don't touch
+  memcpy(sm + kConnSmReqChanMap, sm + kConnSmChanMap, 5);
+}
+volatile uint16_t g_conn_handle = 0xFFFF;  // the live connection (for the map log)
+#endif
+
 int on_evt(uint8_t *evt, void *) {
+#if !defined(LM_CHIP_ESP32C3)
+  // LE Connection Complete (0x01) / Enhanced Connection Complete (0x0A / v2 0x29),
+  // status 0: [0x3e][len][sub][status][handle lo][handle hi]...
+  if (evt[0] == 0x3e && evt[1] >= 4 && (evt[2] == 0x01 || evt[2] == 0x0A || evt[2] == 0x29) &&
+      evt[3] == 0) {
+    const uint16_t h = (uint16_t)(evt[4] | (evt[5] << 8)) & 0x0FFF;
+    seed_pending_chan_map(h);
+    g_conn_handle = h;
+  } else if (evt[0] == 0x05 && evt[1] >= 4) {  // Disconnection Complete
+    g_conn_handle = 0xFFFF;
+  }
+#endif
   if (evt[0] == 0x13 && evt[1] >= 1) {  // Number Of Completed Packets
     uint8_t nh = evt[2];
     for (uint8_t i = 0; i < nh && 3 + 4 * i + 3 < (uint32_t)evt[1] + 2; i++)
@@ -250,6 +301,24 @@ bool g_ntf_ack_ready = false;
 
 void improv_ble_poll() {
   if (!g_up) return;
+#if !defined(LM_CHIP_ESP32C3)
+  {  // The link's data-channel map as the controller hops it: logged on change, so a
+     // central's channel-map update shows up applied (or not) next to the drops.
+    static uint8_t last[5];
+    static uint16_t last_h = 0xFFFF;
+    const uint16_t h = g_conn_handle;
+    const uint8_t *sm =
+        h != 0xFFFF ? static_cast<const uint8_t *>(r_ble_ll_conn_find_active_conn((uint8_t)h))
+                    : nullptr;
+    if (sm && (h != last_h || memcmp(last, sm + kConnSmChanMap, 5) != 0)) {
+      memcpy(last, sm + kConnSmChanMap, 5);
+      Log().printf("[t=%lu] [ble] chan map %02x%02x%02x%02x%02x (%d used)\n",
+                   (unsigned long)millis(), last[0], last[1], last[2], last[3], last[4],
+                   used_chans(last));
+    }
+    last_h = sm ? h : 0xFFFF;
+  }
+#endif
   uint8_t out[268];
   while (s_tail != s_head) {
     Pkt &p = s_ring[s_tail];
