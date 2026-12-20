@@ -1,0 +1,18 @@
+# Host tests of the device's TLS stack: the same mbedtls tree and ESP-IDF
+# dynamic-buffer port the firmware links (@embedded//nix:mbedtls_host_asan, from @embedded's
+# nix/mbedtls_src.nix with our patches), built for the host under ASan.
+
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
+
+cc_test(
+    name = "prehs_overflow_test",
+    size = "small",
+    srcs = ["prehs_overflow_test.c"],
+    copts = [
+        "-fsanitize=address",
+        "-fno-omit-frame-pointer",
+        "-g",
+    ],
+    linkopts = ["-fsanitize=address"],
+    deps = ["@embedded//nix:mbedtls_host_asan"],
+)
