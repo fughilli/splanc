@@ -13,6 +13,7 @@ use std::sync::Mutex;
 static POLL: Mutex<()> = Mutex::new(());
 
 const MPU_DRIVER: &str = include_str!("../../firmware/sensor/drivers/mpu6050.fx");
+const MPU_FIFO_DRIVER: &str = include_str!("../../firmware/sensor/drivers/mpu6050_fifo.fx");
 
 #[derive(Default)]
 struct RegBus {
@@ -250,6 +251,65 @@ fn mpu6050_driver_configures_and_reads() {
     put(&mut bus, 0x43, 1);
     poll(&mut vm, &c.fxb, &mut bus);
     assert_eq!(ex(&vm, "imu_raw_gyro"), [-328.0, 0.0, 32767.0]);
+    // A part that doesn't answer WHO_AM_I right is left alone.
+    let mut other = RegBus { present: vec![0x68], ..Default::default() };
+    other.regs.insert((0x68, 0x75), 0x12);
+    let mut vm2 = Vm::new();
+    poll(&mut vm2, &c.fxb, &mut other);
+    assert!(other.writes.is_empty());
+    assert_eq!(ex(&vm2, "imu_ok")[0], 0.0);
+}
+
+/// The fused-poll MPU-6050 variant against a register file: configures the
+/// part (as mpu6050.fx, plus its FIFO), then reads the FIFO count. The FIFO drain itself runs against the fake MPU's FIFO in
+/// //firmware/player_app:driver_ab_test.
+#[test]
+fn mpu6050_fifo_driver_configures_and_reads_the_count() {
+    let _g = POLL.lock().unwrap();
+    let c = compile(MPU_FIFO_DRIVER).unwrap();
+    let names: Vec<(&str, u8)> = c.exports.iter().map(|e| (e.name.as_str(), e.width())).collect();
+    assert_eq!(
+        names,
+        [
+            ("imu_raw_accel", 3),
+            ("imu_raw_gyro", 3),
+            ("imu_raw_accel_1", 3),
+            ("imu_raw_gyro_1", 3),
+            ("imu_raw_accel_2", 3),
+            ("imu_raw_gyro_2", 3),
+            ("imu_fifo", 2),
+            ("imu_ok", 1)
+        ]
+    );
+    assert!(c.fxb.len() <= 1536, "fits the firmware's driver buffer: {} B", c.fxb.len());
+    let mut bus = RegBus { present: vec![0x68], ..Default::default() };
+    bus.regs.insert((0x68, 0x75), 0x68); // WHO_AM_I
+    let mut vm = Vm::new();
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    let cfg: Vec<(u8, u8)> = bus.writes.iter().map(|w| (w.1, w.2)).collect();
+    assert_eq!(
+        cfg,
+        [(0x6B, 0x01), (0x19, 9), (0x1A, 3), (0x1B, 0x10), (0x1C, 0x10), (0x23, 0x78), (0x6A, 0x44)]
+    );
+    let ex = |vm: &Vm, n: &str| {
+        let e = c.exports.iter().find(|e| e.name == n).unwrap();
+        let mut v = [0.0f32; 3];
+        vm.export(e.slot as usize, &mut v[..e.width() as usize]);
+        v
+    };
+    // An empty FIFO (count 0): nothing this poll.
+    assert_eq!(ex(&vm, "imu_fifo")[..2], [0.0, 0.01]);
+    // Steady state: no reconfiguration, one count read.
+    bus.writes.clear();
+    bus.ops = 0;
+    poll(&mut vm, &c.fxb, &mut bus);
+    assert!(bus.writes.is_empty());
+    assert_eq!(bus.ops, 1);
+    // A misaligned count restarts the FIFO.
+    bus.regs.insert((0x68, 0x72), 0);
+    bus.regs.insert((0x68, 0x73), 13);
+    poll(&mut vm, &c.fxb, &mut bus);
+    assert_eq!(bus.writes.iter().map(|w| (w.1, w.2)).collect::<Vec<_>>(), [(0x6A, 0x44)]);
     // A part that doesn't answer WHO_AM_I right is left alone.
     let mut other = RegBus { present: vec![0x68], ..Default::default() };
     other.regs.insert((0x68, 0x75), 0x12);

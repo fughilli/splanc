@@ -16,6 +16,19 @@ from mesh_spike_core import parse_line
 # Gates (the M3 PR's; see verdict()).
 FORM_MAX_S = 15.0  # every DUT lists every other as a member neighbour within this of its key
 DELIVERY_MIN = 0.99  # what must arrive (ACKed unicast fan-out, end-to-end unicast)
+# The bench's mesh TX power byte (MESH PWR), one step under the template's full 0x14. A
+# rig-2 power sweep (#1036, 2026-12-20: c6-71226c <-> c6-003f08, 2 x 200 frames a step)
+# lost 11-16 % of c6-71226c's frames at 0x14 and 0-1 % at every step from 0x12 down, and
+# the same board as `c` failed main's mesh_smoke (run 50560880874) twice on
+# ucast_fanout.from_c (0.980 / 0.985) with 3-5x the other DUTs' link-level unicast
+# failures. The bench DUTs sit centimetres apart, so 0x12 costs no margin; the gate then
+# measures the mesh, not one board's full-power TX.
+BENCH_PWR = 0x12
+# Replays per receiver the envelope check sends (in bursts of the outbox's 4), and the dup
+# excess over the quiet window it needs: a 4-frame replay against a 3-6 s background of 3-10
+# overheard duplicates came out negative on two main runs (d9060160, 782ae09c) while
+# extra_rx stayed 0, i.e. the noise, not a replay let through.
+REPLAY_BURSTS = 5
 REJOIN_MAX_S = 45.0  # a DUT that re-joined the AP is back in everyone's table within this
 FPS_MIN_RATIO = 0.95  # render rate with the mesh on, vs off (median of the [ft] windows)
 NEIGHBOUR_FRESH_MS = 3000  # an advert seen this recently counts as present
@@ -226,9 +239,11 @@ def verdict(r: Results) -> tuple[bool, list[str]]:
     if r.replay:
         if r.replay.get("extra_rx", 1) != 0:
             why.append(f"replay: replayed frames delivered ({r.replay.get('extra_rx')})")
-        if not all(v > 0 for v in r.replay.get("dup_delta", {}).values()):
+        need = max(1, r.replay.get("replayed", 0) // 2)
+        if not all(v >= need for v in r.replay.get("dup_delta", {}).values()):
             why.append(
-                f"replay: not every receiver rejected the replays ({r.replay.get('dup_delta')})"
+                f"replay: not every receiver rejected the replays ({r.replay.get('dup_delta')},"
+                f" need >= {need} of {r.replay.get('replayed')})"
             )
     else:
         why.append("replay: not run")

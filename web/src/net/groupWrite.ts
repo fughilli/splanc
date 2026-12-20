@@ -10,7 +10,7 @@
  */
 
 import type { ClientMessage } from "@ledmapper/protocol";
-import { deviceHasMesh, meshPeers, meshResultCode, meshResultError, type MeshResultInfo, type MeshStateInfo } from "./mesh";
+import { deviceCanGateway, meshPeers, meshResultCode, meshResultError, type MeshResultInfo, type MeshStateInfo } from "./mesh";
 
 /** Where a schedule / loop change goes. */
 export type WriteTarget = { kind: "lamp" } | { kind: "mesh"; fixtures: number };
@@ -23,9 +23,11 @@ export interface GroupClient {
   meshSend(inner: ClientMessage, opts?: { timeoutMs?: number }): Promise<MeshResultInfo>;
 }
 
-/** The whole mesh when this connection controls it and others are meshed with it. */
+/** The whole mesh when this connection controls it, others are meshed with it, and the
+ * connected lamp can pass the write on (net/mesh.ts deviceCanGateway: not an ESP32-P4 lamp
+ * on firmware before "mesh_gw"). */
 export function writeTarget(c: Partial<GroupClient> | null | undefined): WriteTarget {
-  if (!c || !deviceHasMesh(c.welcome) || !c.meshAll) return { kind: "lamp" };
+  if (!c || !deviceCanGateway(c.welcome) || !c.meshAll) return { kind: "lamp" };
   const peers = meshPeers(c.meshState).length;
   return peers > 0 ? { kind: "mesh", fixtures: peers + 1 } : { kind: "lamp" };
 }

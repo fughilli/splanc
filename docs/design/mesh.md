@@ -1628,6 +1628,17 @@ message MeshResult {
   member, and two admins on two fixtures are two gateways at once.
 - **P4 + C6 boards**: the C6 front end runs the mesh layer and forwards control for its own P4
   through the existing link (`frontend_link.cpp`), so a P4 fixture is a normal mesh member.
+  It is the gateway too (`relay_main.cpp` `mesh_send`): the app's `mesh_send` goes into the
+  C6's mesh layer as on a C6 player; a relayed control's local part goes to the P4 as the
+  app session's own message (the P4's reply is the app's), and an effect share is staged on
+  the P4 for the same frame as the members (`lm_mesh_stage`, as a member's). A share bigger
+  than one transport window (upload_chunk windows of kind EFFECT) is reassembled on the C6,
+  in a heap buffer taken for that upload only. Such a P4 says `mesh_gw` in its Welcome
+  (`LK_FE_MESH_GW`); 1.19 P4 images said only `mesh`, answered `mesh_send` from the P4's
+  player core with `error{unsupported}`, and the app must not route whole-mesh control
+  through them. Not yet on the C6 gateway: the late joiner's catch-up of this gateway's
+  sliders, brightness and deck B (`lm_mesh_scene_frames` reads nothing over the link), LED
+  group modules (`lm_gm_check`) and kiosk visitor plays.
 
 ## 9. App and bridge UX
 

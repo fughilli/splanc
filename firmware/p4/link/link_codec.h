@@ -113,10 +113,16 @@ enum {
 };
 enum {
   LK_FE_MESH = 1 << 0,  // the front end runs the mesh layer (mesh_ffi): the P4's Welcome says "mesh"
-  LK_FE_DFU = 1 << 1,   // it obeys LK_OP_DFU, and checks the SDIO D2 strap at boot (c6-sdio-dfu.md)
+  // ...and is the mesh gateway (the app's mesh_send): the Welcome says "mesh_gw". Bit 1 is
+  // on the wire since firmware 1.19.2 (release/1.19.2): never reuse it.
+  LK_FE_MESH_GW = 1 << 1,
   // Not the front end: the C6 flasher app (c6-sdio-dfu.md §3), which answers LK_OP_FLASH
   // and nothing else. Its HELLO's SHA is the flasher's own.
   LK_FE_FLASHER = 1 << 2,
+  // It obeys LK_OP_DFU, and checks the SDIO D2 strap at boot (c6-sdio-dfu.md). Bit 3, not 1:
+  // a 1.19.2 front end sends bit 1 as LK_FE_MESH_GW, and a P4 reading that as DFU-capable
+  // would mark the C6 as on the flasher layout and command a restart it never obeys.
+  LK_FE_DFU = 1 << 3,
 };
 
 // The P4's HEARTBEAT body (P4 -> front end; empty from older P4 images): the player status a

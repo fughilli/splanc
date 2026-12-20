@@ -498,13 +498,15 @@ size_t drv_scan(uint8_t *out, size_t cap) {
 // and a HITL pull simulation (sensor_gpio_sim) outranks the driver's pull.
 #if CONFIG_IDF_TARGET_ESP32P4
 // The Waveshare ESP32-P4-WIFI6 dev kit (board_caps_p4.textproto): the 40-pin header's
-// RECOMMENDED GPIOs. Never GPIO4 (the C6 IO9 BOOT wire, J2 pad 4, that the player drives to
-// reflash the C6), the Ethernet RMII pins (28-31, 49-52: in use whenever Ethernet is on),
-// the C6's SDIO / EN / IO2 lines, UART0 (console + link) or USB.
+// RECOMMENDED GPIOs, plus GPIO4. GPIO4 was the old C6 IO9 bodge wire (J2 pad 4); the player
+// never drives it since the C6 updates over SDIO (docs/design/c6-sdio-dfu.md), so on a
+// board without that wire it is a free header pin. Never the Ethernet RMII pins (28-31,
+// 49-52: in use whenever Ethernet is on), the C6's SDIO / EN / IO2 lines, UART0 (console +
+// link) or USB.
 constexpr int kGpioMax = 55;
 bool board_pin_ok(int pin) {
   switch (pin) {
-    case 2: case 3: case 5: case 20: case 21: case 22: case 23: case 26: case 27:
+    case 2: case 3: case 4: case 5: case 20: case 21: case 22: case 23: case 26: case 27:
     case 32: case 33: case 46: case 47: case 48:
       return true;
     default:

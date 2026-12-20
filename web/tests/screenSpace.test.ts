@@ -531,7 +531,7 @@ test("Map Detail puts its panel tabs (Groups among them) and its actions in a ro
     // Export and Push lead their own row, so a phone shows them without scrolling.
     const actionRow = el.querySelector(".detail-actionrow > .detail-actions")!;
     const actionLabels = actionRow.querySelectorAll(".k-actiontile").map((t) => textOf(t));
-    assert.deepEqual(actionLabels, ["Export", "Push", "Supplement"]);
+    assert.deepEqual(actionLabels, ["Export", "Push", "Add scan"]);
     assert.ok(![...labels, ...actionLabels].includes("Pull"), "copying the device's map lives on the Maps tab's device card");
 
     const tile = (label: string): FakeElement =>

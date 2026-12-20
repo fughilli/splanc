@@ -1,5 +1,5 @@
 // MPU-6050 as a driver-VM program (FUG-107): the A/B twin of the native
-// driver in //firmware/sensor. poll() runs on the player's loop task at the
+// driver in //firmware/sensor. poll() runs on the driver task at the
 // submit's poll interval; it reads the raw accel + gyro registers and exports
 // them as counts. The firmware feeds imu_raw_* into the SAME native fusion as
 // the native driver (scaling, calibration, Mahony, gestures, uniform pool), so
@@ -7,6 +7,12 @@
 //
 // Configuration matches the native driver: PLL clock, DLPF 42 Hz, 100 Hz,
 // ±1000 °/s, ±8 g (so the native scale factors apply unchanged).
+//
+// The default: poll at 10 ms, one sample per poll (one 14-byte prefetch), the
+// lowest latency. mpu6050_fifo.fx is the fused variant: 20 ms polls, 2 FIFO
+// samples each. It holds render fps steadier and costs ~1 point less frame
+// time, for +5 ms average (+10 ms worst) latency and 50 Hz fusion updates
+// (docs/design/sensor-core.md §8.2, lp-core.md §4.6).
 export vec3 imu_raw_accel;   // counts, ±8 g range (4096 LSB/g)
 export vec3 imu_raw_gyro;    // counts, ±1000 °/s range (32.8 LSB/°/s)
 export float imu_ok;         // 1 once configured and reading

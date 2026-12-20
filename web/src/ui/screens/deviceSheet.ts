@@ -594,7 +594,7 @@ function connectedMeta(status = appState.status): string {
   const base = Number.isFinite(rtt) ? `${status.text} · ${Math.round(rtt)} ms RTT` : status.text;
   // Whole-mesh control (mesh M5): say so wherever this fixture's connection is shown.
   const peers = meshPeers(c.meshState).length;
-  return c.meshAll && peers > 0 ? `${base} · controls ${peers + 1} fixtures` : base;
+  return c.meshRelays && peers > 0 ? `${base} · controls ${peers + 1} fixtures` : base;
 }
 
 function findDeviceRecord(dev: KnownDevice): KnownDevice | undefined {
@@ -885,7 +885,7 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     const w = client.welcome;
     if (w && ((w.features ?? []).includes("ota") || inLoader(w))) {
       settings.append(SheetRow({
-        label: "Update firmware",
+        label: "Firmware",
         icon: "chip",
         onClick: () => {
           sheet.close();

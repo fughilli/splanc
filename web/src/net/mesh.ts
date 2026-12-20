@@ -421,8 +421,20 @@ export function meshResultError(r: MeshResultInfo | undefined): string | null {
  * would leave the fixtures out of step without saying so. */
 export const MESH_DIRECT_FALLBACK: ReadonlySet<string> = new Set(["MESH_SEND_NO_MEMBERS", "MESH_SEND_NO_MESH", "MESH_SEND_LOCKED"]);
 
+/** The app's own code (no MeshSendError) for "the connected fixture can't be the mesh's
+ * gateway": an ESP32-P4 lamp whose firmware doesn't say "mesh_gw" (see
+ * {@link deviceCanGateway}), or one that answered a mesh_send with error{unsupported}. Its
+ * whole-mesh changes go to it alone. */
+export const MESH_NO_GATEWAY = "MESH_NO_GATEWAY";
+
+/** Which lamps can pass changes on to the rest of their mesh, for the hints. */
+export const MESH_GATEWAY_LAMPS = "ESP32-C6 lamps can, and ESP32-P4 lamps can once their firmware is updated.";
+
 /** What the app tells the user when a whole-mesh change went to the connected fixture only. */
 export function meshFallbackNotice(code: string): string {
+  if (code === MESH_NO_GATEWAY) {
+    return `This lamp can't pass changes on to the rest of its mesh, so they go to this lamp only. ${MESH_GATEWAY_LAMPS}`;
+  }
   return code === "MESH_SEND_LOCKED"
     ? "This phone can't control the whole mesh on this connection, so changes go to this fixture only. Reconnect, or ask the mesh's owner for access again."
     : "No other fixture in this mesh is online, so changes go to this fixture only.";
@@ -433,6 +445,17 @@ export function meshFallbackNotice(code: string): string {
  * the mesh arms at all, so the app never sends them one. */
 export function deviceHasMesh(w: { features?: string[] } | null | undefined): boolean {
   return (w?.features ?? []).includes("mesh");
+}
+
+/** Whether the connected fixture can be the mesh's gateway: relay the app's mesh_send
+ * (whole-mesh control) to the others. A C6 player in the mesh can. An ESP32-P4 player
+ * ("ota_inapp") is a mesh member through its C6 front end, but before the front end took the
+ * gateway role (firmware 1.19) its player core answered mesh_send with error{unsupported},
+ * and nothing played: it can only once its Welcome says "mesh_gw". */
+export function deviceCanGateway(w: { features?: string[] } | null | undefined): boolean {
+  const f = w?.features ?? [];
+  if (!f.includes("mesh")) return false;
+  return !f.includes("ota_inapp") || f.includes("mesh_gw");
 }
 
 /** The fixtures meshed with the connected one (it never lists itself). */

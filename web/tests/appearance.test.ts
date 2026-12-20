@@ -45,6 +45,13 @@ test("default render settings match MapView's original constants", () => {
   });
 });
 
+test("thumbnail loops are on by default and can be disabled", () => {
+  assert.equal(normalizeSettings({}).animateEffectThumbnails, true);
+  assert.equal(normalizeSettings({ renderFxPreviews: false }).animateEffectThumbnails, true);
+  assert.equal(normalizeSettings({ animateEffectThumbnails: true }).animateEffectThumbnails, true);
+  assert.equal(normalizeSettings({ animateEffectThumbnails: false }).animateEffectThumbnails, false);
+});
+
 test("normalize clamps out-of-range numbers and rejects junk", () => {
   const s = normalizeSettings({
     mode: "sideways",

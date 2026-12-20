@@ -283,16 +283,41 @@ test("re-provisioning the same board onto a new IP refreshes its one record to t
 
 test("a Bluetooth entry that never learned its MAC is dropped when its connection fails [rr:PR-35]", async () => {
   const dev = new FakePlayerGatt({ mac: "", deviceName: "Led Widget 9A9A9A" }, { id: "bt-temp" });
-  dev.failConnects = 1;
+  dev.failConnects = 99; // out of reach for good
   appState.connect("ble:bt-temp", "Led Widget 9A9A9A", {
     socketFactory: bleSocketFactory(dev),
     coldRetryLimit: 6,
   });
   await settle();
+  assert.equal(appState.status.text, "retrying…", "the client's own retries get their chance first");
+  await advance(21_000);
 
   assert.equal(deviceStore.get(deviceIdForUrl("ble:bt-temp")), undefined, "no orphan provisional record");
   assert.equal(deviceStore.list().length, 0);
   assert.equal(appState.status.error, "Bluetooth connection failed — re-scan to try again");
+});
+
+test("a Bluetooth connect whose first GATT attempt fails finishes connecting on the retry [rr:PR-35]", async () => {
+  // Android's first gatt.connect() often fails. The client retries by itself; the app must
+  // still run the post-welcome chain (cert check, clock sync, "connected") for that retry,
+  // or a kiosk visitor sits at "Connecting…" on a live, answered link.
+  const dev = new FakePlayerGatt({ mac: "58:E6:C5:9A:9A:9A", deviceName: "Led Widget 9A9A9A" }, { id: "bt-flaky" });
+  dev.failConnects = 1;
+  appState.connect("ble:bt-flaky", "Led Widget 9A9A9A", {
+    socketFactory: bleSocketFactory(dev),
+    coldRetryLimit: 6,
+  });
+  await settle();
+  await advance(3000);
+
+  assert.equal(dev.connects, 2, "the client's retry reached the board");
+  assert.equal(appState.status.state, "connected");
+  assert.ok(dev.player.count("time_sync_ping") >= 1, "the post-welcome clock sync ran on the retry");
+  const rec = deviceStore.get(deviceIdForUrl("ble:bt-flaky"));
+  assert.ok(rec, "the entry is kept once the retry gets through");
+  assert.equal(rec.bleMac, "58:E6:C5:9A:9A:9A");
+  await advance(25_000);
+  assert.equal(appState.status.state, "connected", "the retry grace never drops a connected entry");
 });
 
 test("a Bluetooth entry already identified by its MAC survives a failed reconnect [rr:PR-35]", async () => {
