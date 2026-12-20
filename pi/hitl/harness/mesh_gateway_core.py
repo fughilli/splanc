@@ -240,7 +240,8 @@ def parse_device_log(raw: bytes) -> dict | None:
 def devlog_verdict(name: str, dl: dict) -> list[str]:
     """The device-log phase: a member's TEXT log arrives through the gateway when the mesh is
     quiet (before and after the drag), no read goes out while the drag's controls flow, and
-    the drag with reads asked is refused busy no more than the drag without them."""
+    the drag with reads asked is refused busy no more than the drags without them (one
+    before, one after: the rig's air changes)."""
     why: list[str] = []
     for k in ("quiet", "after"):
         r = dl.get(k) or {}
@@ -252,11 +253,12 @@ def devlog_verdict(name: str, dl: dict) -> list[str]:
         why.append(f"{name}: {dl.get('sent_during_drag')} log read(s) went out during the drag")
     if dl.get("asked_during_drag", 0) < 5:
         why.append(f"{name}: only {dl.get('asked_during_drag', 0)} reads asked during the drag")
-    base, with_log = dl.get("busy_baseline"), dl.get("busy_with_log")
-    if base is None or with_log is None:
+    bases = [b for b in (dl.get("busy_baseline"), dl.get("busy_baseline2")) if b is not None]
+    with_log = dl.get("busy_with_log")
+    if not bases or with_log is None:
         why.append(f"{name}: the drags did not run")
-    elif with_log > base + DEVLOG_BUSY_NOISE:
-        why.append(f"{name}: drag refused busy {with_log} times with reads vs {base} without")
+    elif with_log > max(bases) + DEVLOG_BUSY_NOISE:
+        why.append(f"{name}: drag refused busy {with_log} times with reads vs {bases} without")
     return why
 
 

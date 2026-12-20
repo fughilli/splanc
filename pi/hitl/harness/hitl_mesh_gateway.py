@@ -770,6 +770,8 @@ def run(args: argparse.Namespace) -> int:
                         k = "no_answer" if r is None else (r["error"] or "data")
                         asked["answers"][k] = asked["answers"].get(k, 0) + 1
                         asked["n"] += 1
+                        if r is not None:
+                            asked.setdefault("ms", []).append(r["ms"])
                         await asyncio.sleep(0.25)
 
                 async def stopper() -> None:
@@ -790,11 +792,25 @@ def run(args: argparse.Namespace) -> int:
                 )
                 dl["asked_during_drag"] = asked["n"]
                 dl["answers_during_drag"] = asked["answers"]
+                ms = sorted(asked.get("ms", []))
+                dl["refusal_ms"] = {"p50": ms[len(ms) // 2], "max": ms[-1]} if ms else None
                 dl["gw_devlog"] = {"before": c0, "after": c1}
                 dl["member_devlog"] = {"before": m0, "after": m1}
                 dl["sent_during_drag"] = (
                     c1.get("sent", 0) - c0.get("sent", 0) if c0 and c1 else None
                 )
+                # The same drag again without reads: two baselines bracket the drag with reads,
+                # so a mesh that got noisier in between (the rig's shared air) is not blamed
+                # on the reads.
+                await asyncio.sleep(1.0)
+                pb2: dict = {}
+                await drag_phase(pb2, seconds, hz)
+                dl["drag_baseline2"] = pb2.get("drag")
+                dl["busy_baseline2"] = (
+                    (pb2.get("drag") or {}).get("refusals", {}).get("MESH_SEND_BUSY", 0)
+                )
+                g = devlog_counters(a)
+                dl["gw_devlog"]["after_baseline2"] = g
                 await asyncio.sleep(1.0)
                 dl["after"] = await read_text()
 
