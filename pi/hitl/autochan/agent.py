@@ -43,6 +43,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from typing import Any, Callable, Mapping, Optional
 
@@ -69,6 +70,7 @@ class Config:
     ap_lock_dir: str = "/run/hitl-ap-lock"
     iw: str = "iw"
     nmcli: str = "nmcli"
+    getent: str = "getent"
     tick_s: float = 30.0
     min_idle_s: float = 120.0
     measure_interval_s: float = 1800.0
@@ -128,7 +130,27 @@ class Io:
     def nmcli(self, *args: str, timeout: float = 90.0) -> tuple[int, str]:
         return self.run([self.cfg.nmcli, *args], timeout)
 
+    def resolve_local(self, url: str) -> str:
+        """Rewrite an http://<name>.local:<port>/... URL to the host's IPv4 address.
+
+        nss-mdns poisons a long-lived process: after one failed .local lookup (an
+        offline peer such as hitl-rig-3), every later .local lookup in the same
+        process fails with EBUSY until it restarts, so the agent lost every peer
+        after its first plan. Resolving in a fresh `getent` process each time
+        keeps one dead peer from taking the others down."""
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or ""
+        if not host.endswith(".local"):
+            return url
+        rc, out = self.run([self.cfg.getent, "ahostsv4", host], timeout=8.0)
+        addr = out.split()[0] if rc == 0 and out.split() else ""
+        if not addr:
+            return url
+        netloc = addr + (f":{parts.port}" if parts.port else "")
+        return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
+
     def http_json(self, method: str, url: str, timeout: float = 8.0) -> Optional[Any]:
+        url = self.resolve_local(url)
         req = urllib.request.Request(url, method=method, data=b"{}" if method == "POST" else None)
         if method == "POST":
             req.add_header("Content-Type", "application/json")
