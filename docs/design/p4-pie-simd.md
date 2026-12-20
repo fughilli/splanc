@@ -46,11 +46,38 @@ real vector code are integer and move ops, where the result has only one correct
 answer. Anything lanes can't run exactly returns a `Bail`, and the caller reruns that
 batch on the scalar VM:
 
-- `Unsupported`: an op with side effects outside the lane (`state` writes, `StoreBuf`,
-  `PaintTex`, `FloodFrom`, phases, I²C). The program never runs in lanes.
-- `Diverged`: the 16 lanes took different sides of a branch.
+- `Unsupported`: an op with side effects the lanes can't order (a write to a single
+  `state` variable from `shade()`, `PaintTex`, `FloodFrom`, phases, I²C). The program
+  never runs in lanes.
+- `Diverged`: a batch the lanes can't run exactly: a read of another LED's element of
+  a buffer `shade()` writes, or (in the fast executor) the lanes splitting at a branch.
 - `Unusual`: a fault, a budget or deadline stop, or a stack overflow. The scalar VM
   handles those, so its outcome stays the reference.
+
+**Per-LED writes (`buf[led.idx] = v`).** Effects cache per-LED values in buffers and
+`state` arrays indexed by their own LED. The scalar VM runs the LEDs in order, so LED
+*i* sees memory as LEDs 0..*i*−1 left it. In a batch each lane only touches its own
+element, so no other lane in the batch can see or change it. Each lane's writes go to a
+per-lane log, and a later read of the same element in that lane is forwarded from the
+log. When the batch succeeds, the logs are committed in lane order. That gives the
+same memory, and the same reads, as the scalar order. The VM learns which buffers and
+`state` words `shade()` writes (`LaneW`, reset when the program changes). Any read of
+those regions that is not at the lane's own index bails, so the batch runs scalar. The
+first write to a region not yet learned also bails, because the batch's earlier reads
+weren't checked; the batch is rerun at once with what was learned. Writing a plain
+`state` variable from `shade()` (one value shared by every LED) stays `Unsupported`.
+
+**Divergence (SIMT).** A branch the 16 lanes disagree on runs both sides under a lane
+mask. The fall-through lanes run first, then the taken lanes from a snapshot of the
+operand stack. The two groups merge at the reconvergence point: the same pc at the same
+call depth, after which both run the same code. Every op still computes all 16 lanes;
+only state that lanes can see is masked (locals, the memo cache, the per-lane writes,
+the stack at the merge). Returns inside a branch retire their lanes. Nesting depth (6)
+and stack depth at a branch (12 rows) are bounded; deeper bails. `run_lanes` is generic
+over `SIMT`. Programs start on the fast instance, which has no masks and no merge checks.
+Two consecutive batches that split move the program to the SIMT instance for good, and
+the batch that triggers the switch is rerun there at once. Programs that never split
+pay nothing for it.
 
 **`LanePolicy`.** This is the per-deck rule for when to try lanes. A program that hits
 `Unsupported` stays off lanes until it is reloaded. If most batches in a frame diverged,
@@ -79,50 +106,59 @@ runs scalar.
 
 - Host: `//firmware/fx_vm:fx_vm_lanes_test` covers 604 programs (303 sources, optimised
   and unoptimised) on a 300-LED helix with two decks over 6 frames. Every LED of every
-  frame matches the scalar VM, and 82% of batches run in lanes.
+  frame matches the scalar VM. `divergence_and_owned_writes` adds hand-written programs
+  for the masked-divergence and per-LED-write paths: early returns, nested if/else,
+  per-LED loop trip counts, a buffer cache filled under a branch, an owned `state` array,
+  a neighbour read of a written buffer (falls back), a scalar `state` accumulator
+  (unsupported), and write-then-read-back. Each must match the scalar VM, and each
+  program must land on the expected executor (fast or SIMT).
   `//firmware/fx_perf_bench:simd_digest_test` runs the bench engine on the host (scalar
   vs lanes, FNV-1a over every LED of every frame) and prints the digests.
 - P4: for all 234 effects, the scalar, lanes and lanes+PIE digests are equal, and each
-  one equals the host digest (234 of 234), on two separate runs.
+  one equals the host digest (234 of 234), on every bench run.
 
 ## 4. Speedups (ESP32-P4, `shade()` cycles per LED, 1024 LEDs)
 
-These numbers include `LanePolicy`, so they are what the player gets.
+These numbers include `LanePolicy`, so they are what the player gets. "Before" is the
+first version of the lane executor (#909), which sent per-LED writes and divergent
+branches to the scalar VM.
 
-| group | n | lanes + PIE vs scalar, geomean | median | best | slower than scalar |
+| group | n | geomean | median | best | slower than scalar | geomean before (#909) |
+|---|---|---|---|---|---|---|
+| study effects | 13 | ×3.02 | ×3.28 | ×4.98 (particles) | 0 (worst ×1.02) | ×2.54 |
+| agent effects | 209 | ×3.70 | ×3.85 | ×5.56 (skill__opus__p08) | 0 (worst ×1.31) | ×2.90 |
+| fx_bench calibration | 8 | ×4.51 | ×5.63 | ×7.10 (addM) | 0 (worst ×2.03) | ×4.67 |
+| owner effects | 4 | ×3.72 | ×3.66 | ×4.46 (fire_helix_moving) | 0 (worst ×3.22) | ×1.67 |
+| **all** | 234 | ×3.68 | ×3.83 | ×7.10 (addM) | 0 (worst ×1.02) | ×2.90 |
+
+Mean per LED: scalar 7838 → lanes 2220 → lanes+PIE 2098 cycles (#909: 7840 → 3427 → 3349). Programs that fell back as Unsupported: 33 → 0.
+
+| effect | scalar | lanes | lanes+PIE | speedup | before (#909) |
 |---|---|---|---|---|---|
-| study effects | 13 | ×2.54 | ×3.38 | ×5.13 (particles) | 0 |
-| agent effects | 209 | ×2.90 | ×3.91 | ×5.76 | 0 |
-| fx_bench calibration | 8 | ×4.67 | ×5.12 | ×7.61 | 0 |
-| user effects | 4 | ×1.67 | ×1.53 | ×3.80 (metaballs) | 0 |
-| **all** | 234 | **×2.90** | **×3.87** | ×7.61 | 0 (worst ×0.99) |
+| owner: fire_helix_moving | 8242 | 1971 | 1849 | ×4.46 | ×1.01 |
+| owner: metaballs_sign | 11906 | 3387 | 3255 | ×3.66 | ×3.80 |
+| owner: rainbow_overload_sign_2 | 13060 | 3794 | 3586 | ×3.64 (1/320 batches scalar) | ×1.00 |
+| owner: rainforest | 8716 | 2774 | 2707 | ×3.22 (2/320 batches scalar) | ×2.05 |
+| cylinder | 3164 | 995 | 973 | ×3.25 | ×3.38 |
+| gradient | 3318 | 981 | 972 | ×3.41 | ×3.53 |
+| noise | 10709 | 2713 | 2336 | ×4.58 | ×4.70 |
+| particles | 14929 | 3370 | 2996 | ×4.98 | ×5.13 |
+| plasma | 5821 | 1813 | 1774 | ×3.28 | ×3.33 |
+| pulses | 2979 | 813 | 776 | ×3.84 | ×3.85 |
+| solid | 869 | 269 | 269 | ×3.23 | ×3.44 |
+| sparkle | 2920 | 1091 | 1075 | ×2.72 | ×2.70 |
+| sweep | 2382 | 680 | 659 | ×3.61 | ×3.68 |
+| texture | 1928 | 1135 | 1133 | ×1.70 | ×1.43 |
+| flood | 3779 | 1503 | 1462 | ×2.58 | ×1.02 |
+| rain | 3734 | 3751 | 3656 | ×1.02 (1/320 batches scalar) | ×1.00 |
+| rain_naive | 13502 | 3657 | 3550 | ×3.80 (2/320 batches scalar) | ×1.00 |
 
-Mean over all effects: scalar 7840 → lanes 3427 → lanes+PIE 3349 cycles per LED. Almost
-all of the gain comes from paying the dispatch once per batch. PIE adds about 2% on top
-(up to 14% on integer-heavy effects such as noise and particles).
-
-| effect | scalar | lanes | lanes+PIE | speedup |
-|---|---|---|---|---|
-| cylinder | 3283 | 990 | 971 | ×3.38 |
-| gradient | 3406 | 973 | 965 | ×3.53 |
-| noise | 11093 | 2730 | 2359 | ×4.70 |
-| particles | 15565 | 3423 | 3036 | ×5.13 |
-| plasma | 5891 | 1811 | 1768 | ×3.33 |
-| pulses | 3053 | 831 | 793 | ×3.85 |
-| solid | 877 | 255 | 255 | ×3.44 |
-| sparkle | 2901 | 1084 | 1074 | ×2.70 |
-| sweep | 2477 | 687 | 673 | ×3.68 |
-| texture | 1928 | 1340 | 1349 | ×1.43 |
-| flood | 3966 | 3880 | 3880 | ×1.02 (scalar: `FloodFrom`) |
-| rain | 3817 | 3830 | 3820 | ×1.00 (scalar: diverges) |
-| rain_naive | 13873 | 13821 | 13816 | ×1.00 (scalar: diverges) |
-| user: metaballs_sign | 12173 | 3317 | 3201 | ×3.80 |
-| user: rainforest | 8890 | 4409 | 4339 | ×2.05 |
-| user: fire_helix_moving | 8587 | 8547 | 8539 | ×1.01 (scalar: `state` write in shade) |
-| user: rainbow_overload_sign_2 | 13445 | 13454 | 13495 | ×1.00 (scalar: `state` write in shade) |
-
-Without the policy, the 21 programs that diverge or are unsupported ran 1–13% slower,
-because they tried lanes on every batch. With the policy, none is more than 1% slower.
+Almost all of the gain comes from paying the dispatch once per batch. PIE adds about 5%
+on top (up to 14% on integer-heavy effects such as noise and particles). `rain` runs in
+lanes but gains nothing: its once-per-16-LEDs cloud update is a branch only one lane
+takes, and under a mask all 16 lanes compute it. Effects that never write or diverge
+are up to ~5% slower than with #909 (the fast executor's write-log and merge plumbing);
+scalar run-to-run noise on the board is about ±3%.
 
 ## 5. PPA (the P4's 2-D accelerator)
 
@@ -143,13 +179,9 @@ scaling is useful for video/texture downscaling (a 640×480 frame to an LED text
 
 ## 6. What's next
 
-- **State writes in lanes.** `StoreState` from `shade()` is the biggest reason effects
-  stay scalar (2 of the 4 user effects). It can run in lanes when the 16 lanes run in LED
-  order and the write is applied per lane in order. That needs care for read-after-write
-  inside a batch.
-- **Masked divergence.** Rain-style effects branch per LED. Running both sides under a
-  lane mask is a known technique, but `if` bodies with side effects or loops make it a
-  bigger change. Effects that diverge only sometimes already gain from the policy.
+- **Rare branches.** An effect that does expensive work for one LED in 16 (`rain`'s
+  cloud cache) gains nothing under a mask. Compacting the taken lanes into their own
+  batch would fix it, but that needs a second batch per branch.
 - **HSV crossfade.** 5746 cycles/LED, as much as a whole effect. An exact integer
   rewrite of `blend_rgb8`'s HSV path (or caching per-frame constants) is worth more
   during a crossfade than any PIE work.

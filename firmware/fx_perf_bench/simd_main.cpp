@@ -171,7 +171,10 @@ void bench_task(void *) {
 
 void setup() {
   // A big stack: the VM's scratch and the bench's frames live on it.
-  xTaskCreatePinnedToCore(bench_task, "fxsb", 32 * 1024, nullptr, 5, nullptr, 0);
+  if (xTaskCreatePinnedToCore(bench_task, "fxsb", 32 * 1024, nullptr, 5, nullptr, 0) != pdPASS) {
+    printf("fxsb task_create_failed free=%u largest=%u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  }
 }
 
 void loop() { vTaskDelay(pdMS_TO_TICKS(1000)); }
