@@ -25,6 +25,7 @@ import { installMeshStyles } from "./meshUi.css";
 import { toHex } from "../../net/meshKeys";
 import { openShareMeshSheet } from "./shareMeshSheet";
 import { bridgePaired } from "./bridgeMeshFlow";
+import { deviceHasLog, type DeviceLogClient } from "../../net/deviceLog";
 
 export interface MeshSectionClient {
   getMesh(timeoutMs?: number): Promise<MeshStateInfo>;
@@ -34,6 +35,9 @@ export interface MeshSectionClient {
   /** The fixture's welcome (its MAC keys the remembered whole-mesh switch; its features say
    * whether it can pass changes on to the others: net/mesh.ts deviceCanGateway). */
   readonly welcome?: { mac?: string; features?: string[] } | null;
+  /** A member's device log, read through this gateway (net/deviceLog.ts; feature
+   * "device_log"). Absent: no "Device log" in a member's sheet. */
+  getDeviceLog?: DeviceLogClient["getDeviceLog"];
 }
 
 export interface MeshSectionOpts {
@@ -505,6 +509,25 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       return r;
     };
     body.append(kv("Mesh", m.meshName), kv("Status", row.detail), kv("Mesh node", nodeLabel(row.node).replace("Fixture ", "")));
+    // Its device log, read through this gateway at the mesh's lowest priority (L3).
+    if (!row.self && client.getDeviceLog && deviceHasLog(client.welcome as never)) {
+      const logRow = h("div", "mesh-actions");
+      logRow.append(Button({
+        label: "Device log",
+        icon: "docs",
+        variant: "quiet",
+        onClick: () =>
+          void import("./deviceLogSheet").then((mod) =>
+            mod.openDeviceLogSheet({
+              client: client as unknown as Parameters<typeof mod.openDeviceLogSheet>[0]["client"],
+              name: row.name,
+              node: row.node,
+              via: opts.deviceName,
+            }),
+          ),
+      }));
+      body.append(logRow);
+    }
     if (m.kind !== "admin" || !rec) {
       body.append(h("div", "mesh-row-hint", "Only the phone or browser that created this mesh can remove fixtures from it."));
       sheet.body.append(body);

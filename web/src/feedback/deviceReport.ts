@@ -31,7 +31,8 @@ import {
 } from "./agentTrace";
 import { agoLabel, resetCause } from "../net/lastReset";
 import type { AppLogEntry } from "../store/appLog";
-import type { ConnectionEvent, DeviceEvent } from "../store/deviceEvents";
+import type { ConnectionEvent, DeviceEvent, IncidentEvent } from "../store/deviceEvents";
+import { fwLabel } from "../net/deviceLogRecords";
 import { closeTitle } from "../net/closeReason";
 
 export type DeviceSectionId = (typeof DEVICE_SECTIONS)[number]["id"];
@@ -56,6 +57,8 @@ export interface DeviceReportInput {
   heap: HeapInfo | null;
   /** The app log (all of it; the window around the event is kept). */
   applog: AppLogEntry[];
+  /** The lamp's other events: its incidents near this one go into the event section. */
+  related?: readonly DeviceEvent[];
   /** Strings to mask (device names / hosts → opaque ids). */
   known?: Readonly<Record<string, string>>;
   omit?: readonly DeviceSectionId[];
@@ -74,7 +77,33 @@ export function eventSummary(e: DeviceEvent): string {
       return closeTitle(e.close) + (e.count > 1 ? ` (${e.count}x)` : "");
     case "address":
       return `Found at a new address (${e.to}, was ${e.from})`;
+    case "incident":
+      return e.line;
   }
+}
+
+/** Incidents the lamp recorded within {@link INCIDENTS_NEAR_MS} of the event (not itself). */
+export const INCIDENTS_NEAR_MS = 10 * 60_000;
+function nearbyIncidents(e: DeviceEvent, related: readonly DeviceEvent[]): Record<string, unknown> {
+  const near = related
+    .filter((x): x is IncidentEvent => x.kind === "incident" && x.id !== e.id && Math.abs(x.at - e.at) <= INCIDENTS_NEAR_MS)
+    .slice(0, 12)
+    .map((x) => ({ at: new Date(x.at).toISOString(), time_from: x.atFrom, line: x.line, record: x.incident }));
+  return near.length ? { lamp_incidents_nearby: near } : {};
+}
+
+/** The event section's fields for a lamp incident: the line and the whole decoded record. */
+function incidentFields(e: IncidentEvent): Record<string, unknown> {
+  const { valid, ...record } = e.incident;
+  return {
+    line: e.line,
+    chip: e.source === 1 ? "p4" : "main",
+    ...(e.node ? { mesh_node: e.node } : {}),
+    time_from: e.atFrom,
+    firmware_in_record: fwLabel(e.incident.fw),
+    record_valid: valid,
+    record,
+  };
 }
 
 /** The event section's fields for a lost connection: the whole close record. */
@@ -114,7 +143,14 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
   const firmware = input.device?.firmware ?? e.firmware?.version ?? null;
   const signal: FeedbackSignal = {
     tool: `device:${e.kind}`,
-    error: e.kind === "restart" ? e.reason : e.kind === "address" ? "readdressed" : e.close.cause,
+    error:
+      e.kind === "restart"
+        ? e.reason
+        : e.kind === "address"
+          ? "readdressed"
+          : e.kind === "incident"
+            ? e.incident.kindName
+            : e.close.cause,
     flags: "",
     firmware: firmware ?? "none",
   };
@@ -134,8 +170,11 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
           }
         : e.kind === "address"
           ? { from: e.from, to: e.to, via: e.via }
-          : connectionFields(e)),
+          : e.kind === "incident"
+            ? incidentFields(e)
+            : connectionFields(e)),
       firmware_then: e.firmware ?? null,
+      ...nearbyIncidents(e, input.related ?? []),
       // The firmware has no crash record to send (no core dump over the protocol).
       ...(e.kind === "restart" ? { crash_record: "not available from this firmware" } : {}),
     };

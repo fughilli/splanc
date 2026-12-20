@@ -71,6 +71,10 @@
  *                gateway with whole-mesh control on (writes go through mesh_send).
  *                `kiosk` with either: kiosk v2 (guest code + QR setup sheet);
  *                `kiosk-down` (group): one member misses the group kiosk write.
+ *   devlog     — (with `device`) the controller speaks "device_log": the device sheet's
+ *                "Device log" reads a canned log, closes and incidents, and its Events
+ *                hold a lost connection the lamp explained plus its incidents
+ *                (demo/deviceLogDemo.ts).
  *   kiosk-visitor[-connect|-ios|-desktop|-busy|-refused|-nopass|-make] — the
  *                kiosk visitor screen (`#/kiosk`) on a simulated kiosk v2 fixture;
  *                see demo/kioskVisitorDemo.ts.
@@ -91,6 +95,7 @@ import { setupBridgeSetupDemo } from "./bridgeSetupDemo";
 import { setupBridgeLiveDemo } from "./bridgeLiveDemo";
 import { setupLoopDemo } from "./loopDemo";
 import { setupKioskVisitorDemo } from "./kioskVisitorDemo";
+import { setupDeviceLogDemo } from "./deviceLogDemo";
 
 /** Canvas that also exposes captureStream (not in the base DOM lib types). */
 type CaptureCanvas = HTMLCanvasElement & { captureStream(fps?: number): MediaStream };
@@ -115,6 +120,7 @@ export function initDemoMode(scenarios: Set<string>): void {
     c["getSensors"] = async () => ({ type: "sensor_state", status: "SENSOR_STATUS_ABSENT" });
   }
   if (scenarios.has("loops") || scenarios.has("loops-group")) setupLoopDemo(scenarios.has("loops-group"), scenarios.has("kiosk"), scenarios.has("kiosk-down"));
+  if (scenarios.has("devlog")) setupDeviceLogDemo();
   if (scenarios.has("bluetooth")) setupWebBluetooth();
   if (scenarios.has("camera")) setupFakeCamera();
   if (scenarios.has("effect")) setupEffectEditor();

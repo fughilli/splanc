@@ -42,6 +42,8 @@ import type {
 } from "@ledmapper/protocol";
 import {
   type ChunkAckMessage,
+  type DeviceLogMessage,
+  type GetDeviceLogMessage,
   type ColorCorrectionStateMessage,
   type ColorOrder,
   decodeMappingBundle,
@@ -1707,6 +1709,16 @@ export class LedMapperClient {
       certSha256: r.certSha256 ?? "",
       persisted: r.persisted ?? false,
     };
+  }
+
+  /** One page of the device's retained log, close records or incidents (feature
+   * "device_log"; docs/design/device-log.md). Page with net/deviceLog.ts fetchDeviceLog. */
+  async getDeviceLog(req: Omit<GetDeviceLogMessage, "type">, timeoutMs = 8000): Promise<DeviceLogMessage> {
+    return (await this.request(
+      { type: "get_device_log", ...req } as unknown as ClientMessage,
+      "device_log",
+      timeoutMs,
+    )) as unknown as DeviceLogMessage;
   }
 
   /** Resolve on the next connection handshake (a reconnect's welcome) that satisfies

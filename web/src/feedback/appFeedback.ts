@@ -24,7 +24,7 @@ import {
 import { fetchFeedbackStatus, submitFeedback } from "./feedbackClient";
 import { FeedbackQueue, type KeyValue } from "./feedbackQueue";
 import { buildDeviceReport, type DeviceSectionId, type HeapInfo } from "./deviceReport";
-import type { DeviceEvent } from "../store/deviceEvents";
+import { deviceEvents, type DeviceEvent } from "../store/deviceEvents";
 
 /** What a chat screen hands the report sheet. */
 export interface FeedbackScreenContext {
@@ -148,6 +148,8 @@ export async function buildAppDeviceReport(
     firmwareBuild: client?.welcome?.fwGitCommit ? client.welcome.fwGitCommit.slice(0, 12) : null,
     heap: await lampHeap(client),
     applog: await recentAppLog(),
+    // The lamp's own incidents around it (its incident ring, read after each connect).
+    related: await deviceEvents.list(event.deviceId).catch(() => []),
     known: appLogMasks(),
     omit: opts.omit,
   });

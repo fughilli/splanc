@@ -845,6 +845,11 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       );
     },
   }));
+  // "Device log" (the connected lamp's retained log, close reasons and incidents, to copy
+  // or share: deviceLogSheet.ts). Needs the lamp connected; sync() fills it.
+  const logSlot = document.createElement("div");
+  logSlot.className = "sheet-stack";
+  history.append(logSlot);
   sheet.body.append(live, settings, extras, history, info);
 
   function renderRecord(): void {
@@ -882,8 +887,17 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
     live.replaceChildren();
     settings.replaceChildren();
     extras.replaceChildren();
+    logSlot.replaceChildren();
     if (!client) return;
     const w = client.welcome;
+    logSlot.append(SheetRow({
+      label: "Device log",
+      icon: "docs",
+      onClick: () => {
+        const name = current().label;
+        void import("./deviceLogSheet").then((m) => m.openDeviceLogSheet({ client, name }));
+      },
+    }));
     if (w && ((w.features ?? []).includes("ota") || inLoader(w))) {
       settings.append(SheetRow({
         label: "Firmware",

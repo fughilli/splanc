@@ -7,6 +7,9 @@
  * close code and reason, who closed it, the timeout that fired. Repeats of the
  * same kind of close coalesce into one entry ("5x in 2 min"), so a lamp that is
  * off while the app keeps retrying doesn't flood the list.
+ * And the lamp's own incidents (its incident ring, net/deviceLogRecords.ts: a session
+ * it dropped, a crash, a Wi-Fi drop, a stalled loop), read after each connect and
+ * deduped by boot + uptime.
  * The record is open for more kinds (a failed join, an OTA, a crash dump): add
  * a kind, its `abnormal` rule and its sheet line.
  *
@@ -21,9 +24,10 @@
 import type { BootInfo, LastResetKind } from "../net/lastReset";
 import { abnormal as abnormalReset } from "../net/lastReset";
 import { closeSignature, isAbnormalClose, type SocketCloseInfo } from "../net/closeReason";
+import type { IncidentRecord } from "../net/deviceLogRecords";
 
 /** Event kinds. Add new kinds here (and to {@link isAbnormal} and the sheet). */
-export type DeviceEventKind = "restart" | "connection" | "address";
+export type DeviceEventKind = "restart" | "connection" | "address" | "incident";
 
 interface DeviceEventBase {
   /** Unique per event (restart: the device + its boot). */
@@ -78,7 +82,25 @@ export interface AddressEvent extends DeviceEventBase {
   via: string;
 }
 
-export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent;
+
+/** An incident the lamp recorded itself (its incident ring, docs/design/device-log.md):
+ * `id` is the chip + its boot + uptime, so reading the ring again adds nothing. */
+export interface IncidentEvent extends DeviceEventBase {
+  kind: "incident";
+  /** The decoded record. */
+  incident: IncidentRecord;
+  /** 0 = the chip that answered (the lamp, or a P4 lamp's front end); 1 = the P4. */
+  source: number;
+  /** A mesh member's node, read through the gateway; 0 = this lamp. */
+  node: number;
+  /** "Lamp: reply write stalled 3 s (no ACK) · heap 31 KB free, largest 14 KB · RSSI -71". */
+  line: string;
+  abnormal: boolean;
+  /** Where `at` came from: the lamp's clock, its uptime (this boot), or when it was read. */
+  atFrom: "lamp_clock" | "uptime" | "seen";
+}
+
+export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent | IncidentEvent;
 
 /** Repeats of the same close this close together are one entry (sliding). */
 export const COALESCE_MS = 2 * 60_000;
@@ -95,6 +117,7 @@ export function isAbnormal(e: DeviceEvent): boolean {
     case "restart":
       return abnormalReset(e.reason);
     case "connection":
+    case "incident":
       return e.abnormal;
     case "address":
       return false;
@@ -168,6 +191,9 @@ export function mergeEvent(
     // The boot before this one ran until (at most) this restart.
     const prev = restarts.filter((x) => x.at < e.at).sort((a, b) => b.at - a.at)[0];
     if (prev) prev.ranForS = Math.max(prev.uptimeS, Math.round((e.at - prev.at) / 1000));
+  } else if (e.kind === "incident") {
+    // The same record read again (every connect reads the ring).
+    if (events.some((x) => x.id === e.id)) return { events, added: false };
   } else if (e.kind === "connection") {
     // The same close again, soon after the last one: fold it in ("5x in 2 min").
     const last = events
@@ -296,6 +322,28 @@ export class DeviceEventStore {
       .catch(() => undefined);
     this.chains.set(from, next);
     this.chains.set(to, next);
+    return next;
+  }
+
+  /** Change one event in place (e.g. the lamp's own close reason on a connection entry).
+   * `fn` returns the new event, or null to leave it. Resolves true when it changed. */
+  update(deviceId: string, id: string, fn: (e: DeviceEvent) => DeviceEvent | null): Promise<boolean> {
+    const prev = this.chains.get(deviceId) ?? Promise.resolve();
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        const list = await this.backend.get(deviceId);
+        const i = list.findIndex((x) => x.id === id);
+        if (i < 0) return false;
+        const n = fn({ ...list[i]! } as DeviceEvent);
+        if (!n) return false;
+        list[i] = n;
+        await this.backend.put(deviceId, list);
+        for (const l of this.listeners) l(deviceId);
+        return true;
+      })
+      .catch(() => false);
+    this.chains.set(deviceId, next);
     return next;
   }
 
