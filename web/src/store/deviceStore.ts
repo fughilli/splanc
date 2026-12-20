@@ -7,6 +7,8 @@
  * paths. Screens read/mutate through this module only.
  */
 
+import { currentSelection, saveSelection, type ActiveSelection } from "./activeSelection";
+
 export interface KnownDevice {
   id: string;
   /** Last-known LAN address as a wss URL (wss://host[:port]/ws). */
@@ -425,6 +427,14 @@ class DeviceStore {
     write(dups.length ? list.filter((x) => !dups.includes(x)) : list);
     const active = this.activeId();
     if (active && dups.some((x) => x.id === active)) this.setActive(id);
+    else if (active === id && cur.bleMac) {
+      // The active lamp's MAC (or name) just became known or changed: the durable
+      // selection carries it, so it survives this record's id changing later.
+      const saved = currentSelection();
+      if (!saved || saved.id !== id || !saved.mac || !sameMac(saved.mac, cur.bleMac) || saved.label !== cur.label) {
+        this.saveSelection(id);
+      }
+    }
     this.emit();
   }
 
@@ -502,7 +512,31 @@ class DeviceStore {
       localStorage.setItem(ACTIVE_KEY, id);
       localStorage.setItem(LAST_KEY, id);
     }
+    this.saveSelection(id);
     this.emit();
+  }
+
+  /** Persist the selection durably, by identity (store/activeSelection.ts, F5): the
+   * record id plus the lamp's MAC, so a restart finds the same lamp even if its record
+   * id changed since. Re-saved when the active lamp's MAC becomes known. */
+  private saveSelection(id: string | null): void {
+    const d = id ? this.get(id) : undefined;
+    void saveSelection({ id, mac: d?.bleMac ?? "", label: d?.label ?? "", url: d?.wssUrl ?? "" });
+  }
+
+  /** The saved record a selection points at: by its id, else (the id changed: a MAC
+   * merge, a record moved to its MAC id, or the device list lost a later write) the
+   * record with its MAC. Never any other lamp: undefined when neither matches. */
+  resolveSelection(sel: Pick<ActiveSelection, "id" | "mac">): { dev: KnownDevice; by: "id" | "mac" } | undefined {
+    const list = read();
+    const byId = sel.id ? list.find((d) => d.id === sel.id) : undefined;
+    // An id whose record now holds ANOTHER lamp (its address was taken over) is not it.
+    if (byId && (!sel.mac || !byId.bleMac || sameMac(byId.bleMac, sel.mac))) return { dev: byId, by: "id" };
+    if (!sel.mac) return undefined;
+    const byMac = list
+      .filter((d) => d.bleMac && sameMac(d.bleMac, sel.mac))
+      .sort((a, b) => b.lastSeen.localeCompare(a.lastSeen))[0];
+    return byMac ? { dev: byMac, by: "mac" } : undefined;
   }
 
   /** Set the display name. Shown immediately (optimistic) and queued as a

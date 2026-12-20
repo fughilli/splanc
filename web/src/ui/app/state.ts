@@ -18,6 +18,7 @@ import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry"
 import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
 import { deviceStore } from "../../store/deviceStore";
+import { currentSelection, loadSelection } from "../../store/activeSelection";
 import { logEvent, setAppLogRedaction } from "../../store/appLogStore";
 import { connTransition, opaqueDeviceId } from "../../store/appLog";
 
@@ -210,6 +211,10 @@ class AppState {
       /** Who the caller knows is at `wssUrl` (Improv: the device it just provisioned),
        * so a saved record that is another fixture moves aside (deviceStore.upsert). */
       expect?: { name?: string; bleId?: string };
+      /** Restore (no user action): the chosen lamp's MAC. A welcome from another lamp at
+       * this address (its lease went to another fixture) is not adopted: the app closes
+       * it and stays on the chosen lamp, shown not answering (F5). */
+      expectMac?: string;
     },
   ): void {
     this.hookForeground();
@@ -263,6 +268,9 @@ class AppState {
     // that may also start a search (at most once a minute), beside the slow retries.
     let gaveUp = false;
     const redialable = !opts?.socketFactory && !isBleUrl(wssUrl);
+    const expectMac = opts?.expectMac;
+    const otherLamp = (w: WelcomeMessage | null | undefined): boolean =>
+      !!expectMac && !!w?.mac && normMac(w.mac) !== normMac(expectMac);
     if (factory) {
       clientOpts.socketFactory = factory;
       // …and tell the client the trust affordance is meaningless on this
@@ -341,6 +349,10 @@ class AppState {
         this.setStatus({ state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name()) });
       },
       onConnected: (w) => {
+        if (otherLamp(w)) {
+          if (this.client === client) this.refuseOtherLamp(client, dev.id, name(), wssUrl, w);
+          return;
+        }
         timeouts = 0;
         gaveUp = false;
         this.redialTrust.delete(dev.id);
@@ -418,6 +430,9 @@ class AppState {
         // failure path below. Also push a rename queued while disconnected so the
         // device's Bluetooth name tracks the display name the user set.
         const w = client.welcome;
+        // Another lamp answered for the chosen one (refused in onConnected): its welcome
+        // must not be folded into the chosen lamp's record either.
+        if (otherLamp(w)) return;
         if (w) {
           if (!factory) deviceStore.markWssOk(wssUrl);
           deviceStore.applyWelcome(dev.id, {
@@ -576,6 +591,9 @@ class AppState {
       if (c.isConnected) {
         this.clearReconnectWatch();
         const w = c.welcome;
+        // A restore that reached another lamp was refused in onConnected (this.client is
+        // null then, so this is only a guard against folding its welcome in).
+        if (this.client !== c) return;
         if (devId !== undefined && w) {
           if (!isBleUrl(c.url) && !c.viaFactory) deviceStore.markWssOk(c.url);
           deviceStore.applyWelcome(devId, {
@@ -769,8 +787,18 @@ class AppState {
     this.setStatus(status);
   }
 
-  /** Restore the previously-active device on boot (back-compat with ?url=). */
-  restoreActive(urlOverride?: string | null): void {
+  /**
+   * Reconnect to the lamp the user last chose, on boot (back-compat with ?url=).
+   *
+   * Only to that lamp (soak finding F5): the choice is read from its durable copy
+   * (store/activeSelection.ts; localStorage alone lost it when Chrome was force-stopped),
+   * resolved by record id or, failing that, by the lamp's MAC, and connected with that
+   * MAC expected. If it doesn't answer, the app stays on it and says so (the client's
+   * "<name> isn't answering…" and its retries); it never falls back to another lamp.
+   * Nothing is chosen for the user when there is no saved choice. Resolves once the
+   * connect has been started (or skipped).
+   */
+  async restoreActive(urlOverride?: string | null): Promise<void> {
     // A restored device is one we've already connected to, so its cert is almost
     // certainly still trusted — a fresh-page reconnect that fails is far more
     // likely a slow cold handshake (heap-tight C6, maybe still booting) than a
@@ -781,10 +809,59 @@ class AppState {
       this.connect(urlOverride, undefined, { coldRetryLimit: 6 });
       return;
     }
-    const active = deviceStore.active();
+    const before = currentSelection()?.at ?? 0;
+    const { sel, source } = await loadSelection();
+    // The user picked a lamp (or disconnected) while the saved choice was being read.
+    if (this.client !== null || (currentSelection()?.at ?? 0) > before) return;
+    if (!sel?.id) {
+      if (deviceStore.activeId() !== null) deviceStore.setActive(null);
+      return;
+    }
+    let hit = deviceStore.resolveSelection(sel);
+    const who = sel.label || "the chosen lamp";
+    if (!hit && sel.url && !isBleUrl(sel.url)) {
+      // Its record was lost with the uncommitted device list (chosen for the first time
+      // right before the kill): the selection itself says where the lamp was.
+      const dev = deviceStore.upsert(sel.url, sel.label || undefined);
+      hit = { dev, by: "id" };
+    }
+    if (!hit) {
+      logEvent("conn", `restore: ${who} is no longer saved; not connecting to any other lamp`, {
+        device: opaqueDeviceId(sel.id),
+        source,
+      });
+      return;
+    }
+    const { dev, by } = hit;
+    const mac = sel.mac || dev.bleMac;
+    logEvent(
+      "conn",
+      `restore: reconnecting to ${dev.label} at ${hostOf(dev.wssUrl)} (chosen ${ageText(Date.now() - sel.at, sel.at)}; ` +
+        `from ${source}${by === "mac" ? ", found by its MAC" : ""})`,
+      { device: opaqueDeviceId(dev.id), source, by, ...(mac ? { mac } : {}) },
+    );
+    // The selection may be newer than the localStorage copy this page started with.
+    if (deviceStore.activeId() !== dev.id) deviceStore.setActive(dev.id);
     // A Bluetooth device can't be reopened from its stored key alone (it needs a
     // fresh GATT pick/scan), so don't auto-restore it on boot.
-    if (active && !isBleUrl(active.wssUrl)) this.connect(active.wssUrl, undefined, { coldRetryLimit: 6 });
+    if (isBleUrl(dev.wssUrl)) return;
+    this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6, ...(mac ? { expectMac: mac } : {}) });
+  }
+
+  /** A restore reached ANOTHER lamp at the chosen lamp's saved address (its lease went
+   * to another fixture). Close it without adopting it; the chosen lamp stays selected and
+   * is shown not answering, with Connect one tap away. */
+  private refuseOtherLamp(client: LedMapperClient, devId: string, name: string, wssUrl: string, w: WelcomeMessage): void {
+    this.clearReconnectWatch();
+    connectionRegistry.unregister(client);
+    this.client = null;
+    client.close("closed");
+    const other = w.deviceName || w.mac || "another lamp";
+    logEvent("conn", `restore: ${hostOf(wssUrl)} answered as ${other}, not ${name}: not adopting it; ${name} stays selected`, {
+      device: opaqueDeviceId(devId),
+      answered: w.mac ?? "",
+    });
+    this.setStatus({ state: "offline", text: "offline", certUrl: null, error: otherLampMessage(name, hostOf(wssUrl), other) });
   }
 
   setSelectedMap(id: string | null): void {
@@ -889,6 +966,29 @@ async function discoverySnapshot(): Promise<FoundFixture[]> {
 /** Status detail while a lamp is looked for at a new address. */
 export function lookingMessage(name: string): string {
   return `${name} isn't answering at its saved address. Looking for it on this network (it may have a new address)…`;
+}
+
+/** Status detail when a restore found another lamp at the chosen lamp's address. */
+export function otherLampMessage(name: string, host: string, other: string): string {
+  return (
+    `${name} isn't answering at ${host}: another lamp (${other}) answers there now. ` +
+    `${name} may be off or on a new address. Tap Connect to try again.`
+  );
+}
+
+/** Same hardware MAC, whatever the case / separators. */
+function normMac(m: string): string {
+  return m.replace(/[^0-9a-f]/gi, "").toUpperCase();
+}
+
+/** "12 s ago" / "3 min ago" / "2 h ago" for the restore log line (an older install's
+ * selection has no date). */
+function ageText(ms: number, at: number): string {
+  if (at <= 0) return "before this app version";
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 120) return `${s} s ago`;
+  if (s < 7200) return `${Math.round(s / 60)} min ago`;
+  return `${Math.round(s / 3600)} h ago`;
 }
 
 /** Status detail while nothing answers a connect attempt (the client keeps retrying). */
