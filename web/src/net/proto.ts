@@ -130,6 +130,8 @@ const CLIENT_ARMS: Record<string, string> = {
   get_loops: "getLoops",
   loop_control: "loopControl",
   kiosk_visitor_hello: "kioskVisitorHello",
+  // The device log (docs/design/device-log.md; the "device_log" feature).
+  get_device_log: "getDeviceLog",
 };
 const SERVER_ARMS: Record<string, string> = {
   welcome: "welcome",
@@ -175,6 +177,7 @@ const SERVER_ARMS: Record<string, string> = {
   clock_state: "clockState",
   schedule_state: "scheduleState",
   loop_state: "loopState",
+  device_log: "deviceLog",
 };
 const CLIENT_TYPES: Record<string, string> = Object.fromEntries(
   Object.entries(CLIENT_ARMS).map(([snake, camel]) => [camel, snake]),
@@ -1498,6 +1501,47 @@ export interface SubmitGroupsMessage {
 export interface SubmitModuleMessage {
   type: "submit_module";
   fxm: Uint8Array;
+}
+
+// -- Device log (docs/design/device-log.md; firmware feature "device_log") ----
+
+/** proto DeviceLogPart, as its JSON name. */
+export type DeviceLogPart = "DEVICE_LOG_TEXT" | "DEVICE_LOG_CLOSES" | "DEVICE_LOG_INCIDENTS";
+
+/** Read part of a device's retained diagnostics (proto GetDeviceLog). Reply: device_log.
+ * Page by asking again from the reply's `next`. uint64 fields go as decimal strings (or
+ * numbers) — proto3 JSON. */
+export interface GetDeviceLogMessage {
+  type: "get_device_log";
+  part?: DeviceLogPart;
+  offset?: number | string;
+  maxBytes?: number;
+  /** 0 = the chip that answers; 1 = the P4 behind a C6 front end. */
+  source?: number;
+  /** A mesh member's node id; 0 = this device. */
+  node?: number;
+}
+
+/** One page of a device's retained diagnostics (proto DeviceLog). The uint64 positions
+ * arrive as decimal strings (proto3 JSON); `data` and `counters` stay base64 strings
+ * (b64ToBytes): TEXT data is UTF-8 log bytes, CLOSES data whole 12-byte close records,
+ * counters a little-endian u16 per close reason. A non-empty `error` = not served. */
+export interface DeviceLogMessage {
+  type: "device_log";
+  part: DeviceLogPart;
+  source: number;
+  node: number;
+  start: string;
+  end: string;
+  offset: string;
+  next: string;
+  data: string;
+  layout: number;
+  recordSize: number;
+  bootCount: number;
+  bootStart: string;
+  counters: string;
+  error: string;
 }
 
 /** proto FxLinkState (StoredEffect.link), as its JSON name. */

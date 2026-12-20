@@ -2995,3 +2995,20 @@ rust_test(
         "@crates//:micropb",
     ],
 )
+
+# The device log's wire codec (docs/design/device-log.md): get_device_log parsed and
+# device_log encoded by hand. Golden frames shared with web/tests/devlogWire.test.ts.
+cc_library(
+    name = "devlog_wire",
+    hdrs = ["devlog_wire.h"],
+)
+
+cc_test(
+    name = "devlog_wire_test",
+    srcs = ["devlog_wire_test.cc"],
+    copts = ["-UNDEBUG"],
+    deps = [
+        ":devlog_wire",
+        "@rules_requirements//cc:case",
+    ],
+)

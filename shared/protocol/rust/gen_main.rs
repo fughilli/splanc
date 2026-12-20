@@ -327,6 +327,16 @@ fn main() -> std::io::Result<()> {
             g.configure(field, Config::new().max_len(host_len));
         }
     }
+    // The device log (docs/design/device-log.md): the firmware parses get_device_log and
+    // writes device_log by hand in C++ (devlog_wire.h), so its profile has no encoder for
+    // the reply. The host profile decodes a whole wss page (1 KiB).
+    if firmware {
+        g.configure(".ledmapper.v1.ServerMessage.device_log", Config::new().skip(true));
+    } else {
+        g.configure(".ledmapper.v1.DeviceLog.data", Config::new().max_bytes(1024));
+        g.configure(".ledmapper.v1.DeviceLog.counters", Config::new().max_bytes(64));
+        g.configure(".ledmapper.v1.DeviceLog.error", Config::new().max_bytes(32));
+    }
     if firmware {
         // Never built by value on a player (loop_ffi.rs / kiosk_ffi.rs write them
         // zero-copy): no generated encoder for them in the by-value ServerMessage.
