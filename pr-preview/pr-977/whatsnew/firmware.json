@@ -3,6 +3,70 @@
  "product": "firmware",
  "releases": [
   {
+   "version": "1.19.3",
+   "tag": "firmware-v1.19.3",
+   "name": "firmware-v1.19.3",
+   "date": "2026-12-20T03:20:22Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/firmware-v1.19.3",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/firmware-v1.19.2...firmware-v1.19.3"
+       },
+       "c": [
+        "firmware-v1.19.2...firmware-v1.19.3"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
+   "version": "1.19.2",
+   "tag": "firmware-v1.19.2",
+   "name": "firmware-v1.19.2",
+   "date": "2026-12-19T21:09:56Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/firmware-v1.19.2",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/app-v1.21.1...firmware-v1.19.2"
+       },
+       "c": [
+        "app-v1.21.1...firmware-v1.19.2"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.19.1",
    "tag": "firmware-v1.19.1",
    "name": "firmware-v1.19.1",
