@@ -98,6 +98,12 @@ import { cancellation, progress } from "./progress";
 import type { ClockSync } from "./timesync";
 import { pushWallClock, rtcChipName, type ClockState, type RtcChip } from "../../web/src/net/wallClock";
 import { scanLabel } from "../../web/src/hardware/sensorDb";
+import {
+  driverConfigFor,
+  instantiateDriver,
+  peripheralsAtAddress,
+  type PeripheralRegistryEntry,
+} from "../../web/src/hardware/peripheralRegistry";
 import { hostPosixTz } from "./hostTz";
 import { clockView, timeFromInput, zoneFromInput } from "./wallclock";
 import { applyAtOf, type Scheduled } from "./schedule";
@@ -1690,6 +1696,339 @@ export class DeviceSession {
     return DeviceSession.driverView(await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state"));
   }
 
+  // -- the peripheral registry (peripherals/README.md) ------------------------------
+
+  /** Read an I2C ID register the way a driver would: deploy a one-shot probe driver,
+   * read its export, remove it. Returns the value, or -1 when nothing answered. */
+  async probeI2cRegister(address: number, reg: number, width: 1 | 2): Promise<number> {
+    const read = width === 2 ? "i2c_read16" : "i2c_read8";
+    const src = `export float probe_value;\nvoid poll() { probe_value = float(${read}(${address}, ${reg})); }\n`;
+    await this.deployDriver(src, 5, false);
+    let v = -1;
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+      const st = await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state");
+      const e = (st.exports ?? []).find((x) => x.name === "probe_value");
+      if ((st.polls ?? 0) > 0 && e) {
+        v = st.lastPoll === "ok" ? Math.round(e.value[0] ?? -1) : -1;
+        break;
+      }
+    }
+    await this.removeDriver();
+    return v;
+  }
+
+  /** Registry entries for what answers on this player's bus, each checked with its ID
+   * register when it has one (`identified`: true / false / null = no ID register). */
+  async identifyPeripherals(): Promise<Record<string, unknown>[]> {
+    this.requireDrivers();
+    const r = await this.rpc<{ addresses?: number[] }>({ type: "scan_i2c" }, "i2c_scan_result");
+    // The ID check runs a probe driver, which would replace a running one: skip it then.
+    const running = (await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state")).running === true;
+    const out: Record<string, unknown>[] = [];
+    for (const a of r.addresses ?? []) {
+      for (const e of peripheralsAtAddress(a)) {
+        const id = e.manifest.i2c?.identify;
+        let identified: boolean | null = null;
+        if (id && running) {
+          out.push({ id: e.manifest.id, address: `0x${a.toString(16)}`, identified: null, note: "a driver is running: ID not checked" });
+          continue;
+        }
+        if (id) identified = (await this.probeI2cRegister(a, id.reg, id.width)) === id.value;
+        out.push({ id: e.manifest.id, address: `0x${a.toString(16)}`, identified });
+      }
+    }
+    return out;
+  }
+
+  /** Deploy a registry entry's reference driver at `address` (its default when omitted). */
+  async deployPeripheralDriver(
+    entry: PeripheralRegistryEntry,
+    address: number | undefined,
+    settings: Record<string, number>,
+    intervalMs: number | undefined,
+  ): Promise<Record<string, unknown>> {
+    const m = entry.manifest;
+    const addr = address ?? m.i2c?.default_address;
+    if (addr !== undefined && m.i2c && !m.i2c.addresses.includes(addr)) {
+      throw new ToolError(`${m.id} answers on ${m.i2c.addresses.map((a) => "0x" + a.toString(16)).join(", ")}, not 0x${addr.toString(16)}`);
+    }
+    let source: string;
+    try {
+      source = instantiateDriver(entry.driverSource, { ...driverConfigFor(entry, addr), ...settings });
+    } catch (e) {
+      throw new ToolError(`${m.id}: ${(e as Error).message}`);
+    }
+    const driver = await this.deployDriver(source, intervalMs ?? m.driver.poll_interval_ms ?? 10, false);
+    return { peripheral: m.id, address: addr === undefined ? null : `0x${addr.toString(16)}`, driver };
+  }
+
+  /**
+   * Re-address a registry module without soldering (manifest `i2c.commissioning`): the
+   * module at `from` moves to `to` (or, with `to` undefined, back to its hardware-selected
+   * address). Runs a one-shot driver (replacing any running one), then checks the bus:
+   * `to` answers with the module's ID and `from` is free. Only one module may sit at
+   * `from`: modules sharing an address answer as one, and all of them would move.
+   */
+  async setPeripheralAddress(entry: PeripheralRegistryEntry, from: number, to: number | undefined): Promise<Record<string, unknown>> {
+    this.requireDrivers();
+    const m = entry.manifest;
+    const c = m.i2c?.commissioning;
+    const id = m.i2c?.identify;
+    if (!c || !id) throw new ToolError(`${m.id} can't be re-addressed by command`);
+    const hex = (a: number) => `0x${a.toString(16)}`;
+    if (to !== undefined && !c.addresses.includes(to)) {
+      throw new ToolError(`${m.id} takes addresses ${c.addresses.map(hex).join(", ")}, not ${hex(to)}`);
+    }
+    const scan = async () =>
+      (await this.rpc<{ addresses?: number[] }>({ type: "scan_i2c" }, "i2c_scan_result")).addresses ?? [];
+    const before = await scan();
+    if (!before.includes(from)) throw new ToolError(`nothing answers at ${hex(from)} (bus: ${before.map(hex).join(", ") || "empty"})`);
+    if (to !== undefined && to !== from && before.includes(to)) {
+      throw new ToolError(`${hex(to)} is already taken on this bus: pick a free address (bus: ${before.map(hex).join(", ")})`);
+    }
+    if ((await this.probeI2cRegister(from, id.reg, id.width)) !== id.value) {
+      throw new ToolError(`the part at ${hex(from)} doesn't identify as ${m.id}`);
+    }
+    if (c.version_reg !== undefined && c.version_min !== undefined) {
+      const v = await this.probeI2cRegister(from, c.version_reg, 1);
+      if (v < c.version_min) {
+        throw new ToolError(`${m.id} at ${hex(from)} runs firmware 0x${v.toString(16)}: re-addressing needs ${c.min_firmware ?? "newer"} (flash_peripheral)`);
+      }
+    }
+    const write = to === undefined ? "" : `i2c_write(${from}, ${c.new_address_reg}, ${to}) == 1 && `;
+    const cmd = to === undefined ? c.clear_command : c.set_command;
+    const src =
+      "export float addr_step;\nstate int step;\nvoid poll() {\n" +
+      `  if (step == 0) {\n    if (${write}i2c_write(${from}, ${c.command_reg}, ${cmd}) == 1) { step = 1; } else { step = 9; }\n` +
+      "  } else if (step < 5) {\n    step = step + 1;\n  }\n  addr_step = float(step);\n}\n";
+    await this.deployDriver(src, 20, false);
+    let step = 0;
+    for (let i = 0; i < 40 && step < 5; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const st = await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state", 3000);
+      step = (st.exports ?? []).find((e) => e.name === "addr_step")?.value[0] ?? 0;
+    }
+    await this.removeDriver();
+    if (step === 9) throw new ToolError(`the module at ${hex(from)} didn't accept the command (nothing changed)`);
+    const after = await scan();
+    const landed = to ?? after.find((a) => !before.includes(a) && c.addresses.includes(a)) ?? (after.includes(from) ? from : undefined);
+    const ok =
+      landed !== undefined &&
+      after.includes(landed) &&
+      (landed === from || !after.includes(from)) &&
+      (await this.probeI2cRegister(landed, id.reg, id.width)) === id.value;
+    if (!ok) {
+      throw new ToolError(`re-addressing didn't verify: bus before ${before.map(hex).join(", ")}, after ${after.map(hex).join(", ")}`);
+    }
+    return {
+      peripheral: m.id,
+      from: hex(from),
+      address: hex(landed!),
+      saved: to !== undefined,
+      bus: after.map(hex),
+      next: `deploy_peripheral_driver id=${m.id} i2c_address=${landed}`,
+    };
+  }
+
+  /**
+   * Update a registry module's firmware over its own I2C connection (manifest
+   * firmware.dfu, e.g. splanc.touch's bootloader): upload the APP image as the driver blob,
+   * run the I2C updater at `address`, follow it to done or error, unload it, free the blob.
+   * A cut or failed run leaves the module in its bootloader at the same address: run again.
+   */
+  async updatePeripheral(
+    entry: PeripheralRegistryEntry,
+    updaterSource: string,
+    image: Uint8Array,
+    address: number,
+    onProgress?: (fraction: number, phase: string) => void,
+  ): Promise<Record<string, unknown>> {
+    const dfu = entry.manifest.firmware?.dfu;
+    if (!dfu || dfu.method !== "i2c") throw new ToolError(`${entry.manifest.id} has no I2C firmware update`);
+    this.requireDriverBlob();
+    const settings: Record<string, number> = { cfg_addr: address, cfg_app_start: dfu.app_start };
+    if (entry.manifest.i2c?.identify) settings["cfg_app_who"] = entry.manifest.i2c.identify.value;
+    if (dfu.bootloader_who !== undefined) settings["cfg_boot_who"] = dfu.bootloader_who;
+    const source = instantiateDriver(updaterSource, settings);
+    const PHASES = ["wait", "find", "entering the bootloader", "write", "verify", "", "boot", "starting the app", "done", "error"];
+    const ERRORS = [
+      "",
+      `nothing answers as ${entry.manifest.id} (app or bootloader) at 0x${address.toString(16)}`,
+      "the module didn't enter its bootloader",
+      "the image is empty or bigger than the app section",
+      "the bootloader refused a page",
+      "a page didn't read back as written",
+      "the app didn't start after the update (the module stays in its bootloader: update again)",
+    ];
+    let st: DriverStateReply = {};
+    const exp = (name: string): number => (st.exports ?? []).find((e) => e.name === name)?.value[0] ?? NaN;
+    let said = "";
+    const blob = await this.uploadDriverBlob(image);
+    try {
+      onProgress?.(0, "uploading the image");
+      await this.deployDriver(source, 5, false);
+      let lost = 0;
+      let movedAt = Date.now();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 200));
+        try {
+          st = await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state", 3000);
+          lost = 0;
+        } catch (e) {
+          if (++lost >= 10) throw new ToolError(`the lamp stopped answering during the update (${(e as Error).message})`);
+          continue;
+        }
+        const ph = exp("dfu_phase");
+        const f = exp("dfu_progress") || 0;
+        const phase = PHASES[ph] || String(ph);
+        const key = `${Math.round(f * 100)} ${phase}`;
+        if (key !== said) {
+          said = key;
+          movedAt = Date.now();
+          onProgress?.(f, phase);
+        }
+        if (ph === 8 || ph === 9) break;
+        if (Date.now() - movedAt > 30_000) throw new ToolError(`the update made no progress for 30 s (phase ${phase})`);
+      }
+    } finally {
+      await this.removeDriver().catch(() => undefined);
+      await this.uploadDriverBlob(new Uint8Array()).catch(() => undefined);
+    }
+    if (exp("dfu_phase") !== 8) {
+      const code = Math.round(exp("dfu_error"));
+      throw new ToolError(`update failed: ${ERRORS[code] ?? `error ${code}`}`);
+    }
+    const v = Math.round(exp("dfu_version"));
+    return {
+      peripheral: entry.manifest.id,
+      address: `0x${address.toString(16)}`,
+      image_bytes: blob.blob_bytes,
+      firmware: `${v >> 4}.${v & 15}`,
+      updated: true,
+      next: `deploy_peripheral_driver id=${entry.manifest.id} i2c_address=${address}`,
+    };
+  }
+
+  private requireDriverBlob(): void {
+    this.requireDrivers();
+    if (!this.has("driver_blob")) {
+      throw new ToolError(
+        `the player's firmware (${this.fwVersion}) can't take a driver blob (no UPDI flashing); update its firmware`,
+      );
+    }
+  }
+
+  /** Upload the driver blob (driver_blob: 4 KB stop-and-wait chunks; an empty image frees it). */
+  async uploadDriverBlob(image: Uint8Array): Promise<{ blob_bytes: number; blob_received: number }> {
+    this.requireDriverBlob();
+    let r: DriverStateReply = {};
+    if (image.length === 0) {
+      r = await this.rpc<DriverStateReply>({ type: "driver_blob", offset: 0, total: 0, data: new Uint8Array() }, "driver_state");
+    }
+    for (let off = 0; off < image.length; off += 4096) {
+      const data = image.subarray(off, Math.min(off + 4096, image.length));
+      r = await this.rpc<DriverStateReply>({ type: "driver_blob", offset: off, data, total: image.length }, "driver_state");
+      if ((r.blobReceived ?? 0) !== off + data.length) {
+        throw new ToolError(`driver_blob: the player holds ${r.blobReceived ?? 0} bytes after the chunk at ${off}`);
+      }
+    }
+    return { blob_bytes: r.blobBytes ?? 0, blob_received: r.blobReceived ?? 0 };
+  }
+
+  /**
+   * Program a registry module's MCU over UPDI from this lamp (peripherals/README.md):
+   * upload `image` as the driver blob, run the UPDI flasher driver on `txPin` (and
+   * `rxPin`), follow it to done or error, remove it and free the blob.
+   */
+  async flashPeripheral(
+    entry: PeripheralRegistryEntry,
+    flasherSource: string,
+    image: Uint8Array,
+    txPin: number,
+    rxPin: number | undefined,
+    onProgress?: (fraction: number, phase: string) => void,
+  ): Promise<Record<string, unknown>> {
+    const fl = entry.manifest.firmware?.flash;
+    if (!fl || fl.method !== "updi") throw new ToolError(`${entry.manifest.id} has no UPDI-flashable firmware`);
+    this.requireDriverBlob();
+    const settings: Record<string, number> = { cfg_tx_pin: txPin, cfg_rx_pin: rxPin ?? txPin };
+    if (fl.signature !== undefined) settings["cfg_signature"] = fl.signature;
+    if (fl.bootend !== undefined) settings["cfg_bootend"] = fl.bootend;
+    if (fl.page_bytes !== undefined) settings["cfg_page"] = fl.page_bytes;
+    const source = instantiateDriver(flasherSource, settings);
+    const blob = await this.uploadDriverBlob(image);
+    const PHASES = ["wait", "link", "prog_mode", "signature", "erase", "write", "verify", "finish", "done", "error"];
+    const ERRORS = [
+      "",
+      "no UPDI answer (check the UPDI, 3V3 and GND wires and the pin)",
+      "the chip refused the NVMProg key",
+      "the chip is locked and the chip-erase key failed",
+      "wrong chip: its signature differs from the registry's",
+      "chip erase failed",
+      "a page write failed",
+      "verify: flash differs from the image",
+      "the lamp refused the UART pin(s): use a free header GPIO",
+      "the image is empty",
+      "the BOOTEND fuse didn't take (the image's bootloader won't be protected)",
+    ];
+    let st: DriverStateReply = {};
+    const exp = (name: string): number => (st.exports ?? []).find((e) => e.name === name)?.value[0] ?? NaN;
+    let said = "";
+    try {
+      onProgress?.(0, "uploading the image");
+      await this.deployDriver(source, 5, false);
+      const deadline = Date.now() + 180_000;
+      // A status reply can be lost while the lamp is busy on the UART: each poll waits 3 s
+      // and is retried; 10 lost in a row, or 30 s without progress outside the wait for
+      // the probe, ends the run (the flasher stops on its own; finally{} unloads it).
+      let lost = 0;
+      let movedAt = Date.now();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 200));
+        try {
+          st = await this.rpc<DriverStateReply>({ type: "get_driver_state" }, "driver_state", 3000);
+          lost = 0;
+        } catch (e) {
+          if (++lost >= 10) throw new ToolError(`the lamp stopped answering during UPDI flashing (${(e as Error).message})`);
+          continue;
+        }
+        const ph = exp("updi_phase");
+        const f = exp("updi_progress") || 0;
+        const phase =
+          exp("updi_waiting") === 1 ? "waiting for the chip (put the probe on the UPDI/3V3/GND pads)" : (PHASES[ph] ?? String(ph));
+        // One message per change (whole percent or phase), not one per 200 ms poll.
+        const key = `${Math.round(f * 100)} ${phase}`;
+        if (key !== said) {
+          said = key;
+          movedAt = Date.now();
+          onProgress?.(f, phase);
+        }
+        if (exp("updi_waiting") !== 1 && ph !== 8 && ph !== 9 && Date.now() - movedAt > 30_000) {
+          throw new ToolError(`UPDI flashing made no progress for 30 s in phase ${PHASES[ph] ?? ph}`);
+        }
+        if (ph === 8 || ph === 9) break;
+        if (Date.now() > deadline) throw new ToolError(`UPDI flashing timed out in phase ${PHASES[ph] ?? ph}`);
+      }
+      // One more poll: on an error the flasher releases the chip and the pin.
+      await new Promise((r) => setTimeout(r, 100));
+    } finally {
+      await this.removeDriver().catch(() => undefined);
+      await this.uploadDriverBlob(new Uint8Array()).catch(() => undefined);
+    }
+    const sig = exp("updi_signature");
+    const result = {
+      peripheral: entry.manifest.id,
+      image_bytes: blob.blob_bytes,
+      signature: Number.isFinite(sig) ? `0x${Math.round(sig).toString(16).padStart(6, "0")}` : null,
+    };
+    if (exp("updi_phase") !== 8) {
+      const code = Math.round(exp("updi_error"));
+      throw new ToolError(`UPDI flashing failed: ${ERRORS[code] ?? `error ${code}`} (${JSON.stringify(result)})`);
+    }
+    return { ...result, flashed: true, next: `deploy_peripheral_driver id=${entry.manifest.id}` };
+  }
+
   async removeDriver(): Promise<Record<string, unknown>> {
     this.requireDrivers();
     return DeviceSession.driverView(await this.rpc<DriverStateReply>({ type: "remove_driver" }, "driver_state"));
@@ -1715,10 +2054,11 @@ export class DeviceSession {
     };
   }
 
-  /** A request/reply on the device session (single-flight per reply type). */
-  private rpc<T>(msg: Record<string, unknown> & { type: string }, reply: string): Promise<T> {
+  /** A request/reply on the device session (single-flight per reply type). `timeoutMs`
+   * gives up on a reply that never comes (the waiter is reaped) instead of waiting forever. */
+  private rpc<T>(msg: Record<string, unknown> & { type: string }, reply: string, timeoutMs?: number): Promise<T> {
     const c = this.client as unknown as { request(m: unknown, t: string, ms?: number): Promise<unknown> };
-    return this.run(() => c.request(msg, reply)) as Promise<T>;
+    return this.run(() => c.request(msg, reply, timeoutMs)) as Promise<T>;
   }
 
   private static keypointList(r: KeypointListReply): Record<string, unknown> {
@@ -3987,6 +4327,8 @@ interface DriverStateReply {
   heapBytes?: number;
   jitterUsMax?: number;
   feedImu?: boolean;
+  blobBytes?: number;
+  blobReceived?: number;
 }
 
 interface SensorStateReply {
