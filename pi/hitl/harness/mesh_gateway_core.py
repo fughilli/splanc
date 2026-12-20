@@ -152,6 +152,13 @@ def latency_summary(xs: list[float]) -> dict:
     }
 
 
+# The drag phase (an app-rate whole-mesh slider drag): the gateway acks each batch, and may
+# refuse one when the mesh's control queue is full (MESH_SEND_BUSY, the app drops that batch
+# and the next one carries the newer value). Measured 7/5895 (0.12 %) at 60 Hz on 3 C6s.
+DRAG_REPLY_OK = ("control_ack", "mesh_refused")
+DRAG_BUSY_MAX = 0.02
+
+
 def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
     """The gate:
     - every phase with scheduled rounds: >= 90 % of rounds applied on every DUT, worst skew
@@ -160,6 +167,8 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
     - refusals: every disallowed arm refused by every member (and none dispatched), and the
       gateway refused one itself;
     - live moves: every member dispatched >= 90 % of them;
+    - drag (when run): the control socket never closes, no reply other than an ack or a
+      mesh refusal, <= 2 % of the batches refused busy;
     - the show clock: a member's own set_time_base was refused (desk #79);
     - render fps with the mesh on not below the baseline - 2 (except a phase that loads an
       effect: the autoscaler restarts its search, `fps_exempt`), no resets.
@@ -188,6 +197,20 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
                 why.append(f"{name}: a disallowed arm was dispatched: {ref['dispatched']}")
             if not ref.get("gateway_refused"):
                 why.append(f"{name}: the gateway did not refuse a disallowed mesh_send")
+            if ref.get("counters_unread"):
+                why.append(f"{name}: could not read the counters of {ref['counters_unread']}")
+        drag = p.get("drag")
+        if drag is not None:
+            if drag.get("closed_at_s") is not None:
+                why.append(
+                    f"{name}: the control socket to the gateway closed ({drag['closed_at_s']} s)"
+                )
+            other = {k: n for k, n in drag.get("replies", {}).items() if k not in DRAG_REPLY_OK}
+            if other:
+                why.append(f"{name}: unexpected replies to the drag: {other}")
+            busy = drag.get("refusals", {}).get("MESH_SEND_BUSY", 0)
+            if drag.get("sent") and busy > DRAG_BUSY_MAX * drag["sent"]:
+                why.append(f"{name}: {busy}/{drag['sent']} drag batches refused busy")
         live = p.get("live")
         if live is not None:
             for k, d in live.get("dispatched", {}).items():

@@ -70,6 +70,17 @@ def test_member_results_and_verdict():
         },
     }
     assert verdict(good, 2) == (True, [])
+    drag_ok = {
+        "drag": {
+            "sent": 5895,
+            "replies": {"control_ack": 5888, "mesh_refused": 7},
+            "refusals": {"MESH_SEND_BUSY": 7},
+            "closed_at_s": None,
+        }
+    }
+    assert verdict({**good, "drag": drag_ok}, 2) == (True, [])
+    unread = {"refused": {**good["refused"]["refused"], "counters_unread": ["b"]}}
+    assert "could not read the counters" in verdict({**good, "refused": unread}, 2)[1][0]
     assert verdict({**good, "deploy": {"fps_min": 30, "fps_exempt": "autoscaler"}}, 2) == (True, [])
     bad = {
         **good,
@@ -83,6 +94,14 @@ def test_member_results_and_verdict():
             "refused": {"by_arm": {"27": ["b"]}, "dispatched": {"c": 1}, "gateway_refused": False}
         },
         "ble": {"resets": 1},
+        "drag": {
+            "drag": {
+                "sent": 100,
+                "replies": {"control_ack": 90, "mesh_refused": 9, "error": 1},
+                "refusals": {"MESH_SEND_BUSY": 9},
+                "closed_at_s": 41.5,
+            }
+        },
     }
     ok, why = verdict(bad, 2)
     assert not ok
@@ -97,5 +116,8 @@ def test_member_results_and_verdict():
         "show epoch",
         "render 70 fps",
         "1 reset",
+        "control socket to the gateway closed",
+        "unexpected replies to the drag",
+        "9/100 drag batches refused busy",
     ):
         assert needle in joined, needle
