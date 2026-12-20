@@ -217,6 +217,13 @@ download`, the BOOT button is held/stuck — this needs a human to release it an
   (`hitl release <id>`).
 - The lease is heartbeated while a `hitl` command runs; if your process dies the
   lease expires and the next agent is promoted.
+- `hitl_client.Reservation.release()` parks the unit's native-USB C6/C3 DUTs in the
+  ROM download loop (`harness/dut_park.py`), so a released board drops off the rig's
+  AP instead of holding a station slot (hitl-rig-mac-2's bench AP admits only 5). The
+  next flash or reset boots the app again. A dev loop that reuses a running board
+  across reservations (`--no-flash`, `--device-ws`) sets `HITL_PARK_ON_RELEASE=0`;
+  an always-on fixture is exempted in the catalog (`HITL_PARK_ON_RELEASE=0` in its
+  component env).
 
 ## Queue etiquette: priorities, ETA and back-off
 

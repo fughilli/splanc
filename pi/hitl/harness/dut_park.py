@@ -1,0 +1,131 @@
+"""Park every native-USB C6/C3 DUT off the air when its reservation ends.
+
+Why: a provisioned DUT keeps its Wi-Fi credentials, so after its reservation ends it
+stays on (or rejoins) the rig's bench AP. On hitl-rig-mac-2 the CoreWLAN host-AP admits
+only 5 stations and both bench phones hold one each, so three idle lamps left over from
+earlier reservations fill it, and the next reserved lamp gets deauth reason 5 ("AP
+unable to handle all associated STAs") on every auth and never leases (PR #1146's CI,
+2026-12-20). On every rig, idle DUTs that rejoin also churn the AP's station table.
+
+The park: `esptool --before usb_reset --after no_reset chip_id` resets the chip into the
+ROM download loop and leaves it there ("Staying in bootloader"). App and radio are
+stopped, so the AP ages the station out. Flash is untouched; the next reservation's
+flash (or any reset) boots the app again. Only DUTs that esptool_reset resolves to the
+native USB-Serial-JTAG reset are parked: a UART-bridge board (P4, CH343) is left alone.
+
+Opt out with HITL_PARK_ON_RELEASE=0 in the client's environment (a dev loop that
+reuses a running board with --no-flash / --device-ws across reservations), or per DUT
+in the catalog (HITL_PARK_ON_RELEASE[_N]=0 in the component env, for an always-on
+fixture); a unit with HITL_FIXTURE_IMAGE is never parked. The park is best-effort and bounded: it
+never changes a test's verdict. It runs in hitl_client.Reservation.release(), after the
+serial capture has let go of the port and before the reservation (and, on a Linux rig,
+its container) goes away. A client that dies without releasing does not park.
+
+The client-side helpers are pure (no ssh) so they unit-test offline.
+"""
+
+from __future__ import annotations
+
+import base64
+import re
+import shlex
+from typing import Mapping
+
+import esptool_reset
+import serial_capture
+
+ENV_OPT_OUT = "HITL_PARK_ON_RELEASE"
+PARKED = "Staying in bootloader"
+# One esptool connect is a few seconds; a stuck port must not hold the release long.
+PER_DUT_TIMEOUT = 40
+REMOTE_TIMEOUT = 120
+
+
+def enabled(env: Mapping[str, str]) -> bool:
+    """False only when the client's environment opts out (HITL_PARK_ON_RELEASE=0)."""
+    return (env.get(ENV_OPT_OUT) or "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def park_indexes(unit_env: Mapping[str, str]) -> list[int]:
+    """The reservation's DUT indexes to park: those esptool_reset gives the native
+    USB-Serial-JTAG reset (C6/C3). The unit env is the reservation's HITL_* env.
+
+    Never parked: a fixture (HITL_FIXTURE_IMAGE: an always-on lamp such as mac-2's
+    COIL, which the bench's station keeper keeps lit on the house LAN), or a DUT whose
+    catalog env opts out (HITL_PARK_ON_RELEASE[_N]=0, set on the fixture's component
+    so its plain unit is covered too)."""
+    if (unit_env.get("HITL_FIXTURE_IMAGE") or "").strip():
+        return []
+    return [
+        n
+        for n in esptool_reset.duts(unit_env)
+        if esptool_reset.before_mode(unit_env, n) == esptool_reset.USB_RESET
+        and enabled({ENV_OPT_OUT: unit_env.get(ENV_OPT_OUT + ("" if n == 0 else f"_{n}"), "")})
+    ]
+
+
+# The in-reservation parker: resolve each DUT's port exactly as the serial logger does
+# (serial_capture.REMOTE_LOGGER's ports(): HITL_TTY[_N], HITL_ESP_PORT,
+# HITL_ADAPTER_SERIAL, /dev/ttyACM0), then park the ones named on the command line.
+REMOTE_PARKER = r"""
+import subprocess, sys
+
+ns = {"__name__": "hitl_serial_logger"}
+exec(compile(LOGGER, "logger", "exec"), ns)
+want = {int(a) for a in sys.argv[1:]}
+
+
+def esptool(port, tries):
+    for exe in (["esptool.py"], ["esptool"], [sys.executable, "-m", "esptool"]):
+        argv = exe + ["--chip", "auto", "--port", port, "--before", "usb_reset",
+                      "--after", "no_reset", "chip_id"]
+        try:
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT)
+        except FileNotFoundError:
+            continue
+        except subprocess.TimeoutExpired:
+            return "timeout"
+        out = (p.stdout or "") + (p.stderr or "")
+        if "Staying in bootloader" in out:
+            return "parked"
+        if tries > 1:
+            return esptool(port, tries - 1)
+        lines = [l for l in out.splitlines() if l.strip()]
+        return "rc=%d %s" % (p.returncode, (lines[-1] if lines else "")[:160])
+    return "no esptool"
+
+
+found = dict(ns["ports"]())
+for n in sorted(want):
+    port = found.get(n)
+    print("park: dut%d %s %s" % (n, port or "-", esptool(port, 2) if port else "no port"), flush=True)
+"""
+
+
+def remote_script() -> str:
+    """REMOTE_PARKER with the logger's port resolution and the timeout inlined."""
+    return (
+        f"LOGGER = {serial_capture.REMOTE_LOGGER!r}\n"
+        f"TIMEOUT = {PER_DUT_TIMEOUT}\n" + REMOTE_PARKER
+    )
+
+
+def park_cmd(indexes: list[int]) -> str:
+    """Shell command that parks DUTs `indexes` and prints one `park:` line per DUT.
+    Uses the python3 the serial logger uses (the one that imports pyserial)."""
+    b64 = base64.b64encode(remote_script().encode()).decode()
+    run = "import base64,sys;exec(base64.b64decode(sys.argv.pop(1)))"
+    args = " ".join(str(int(n)) for n in indexes)
+    return (
+        serial_capture.PY_SELECT
+        + 'if [ -z "$PY" ]; then echo "park: no python3 with pyserial"; exit 0; fi; '
+        + f'"$PY" -c {shlex.quote(run)} {b64} {args}'
+    )
+
+
+_LINE = re.compile(r"^park: (dut\d+|no python3.*)(?: (\S+) (.*))?$")
+
+
+def parse(out: str) -> list[str]:
+    """The parker's `park:` lines, for the log (anything else is dropped)."""
+    return [line.strip() for line in (out or "").splitlines() if _LINE.match(line.strip())]

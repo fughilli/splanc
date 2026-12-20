@@ -1,5 +1,5 @@
 {
-  "comment": "MIRROR of the catalog deployed on hitl-rig-mac-2 (its host-local nix-darwin flake, ~/.config/nix-darwin/catalog.json; read by hitl-reserved --runner darwin). Kept here so the fleet inventory and the catalog tests cover that bench; edit both copies together. hitl-rig-mac-2 bench catalog (darwin runner, no container). 2 iPhones (devicectl), 2 Android phones (adb via the shared adb server on :5037), 4 plain ESP32-C6 boards and the COIL lamp (a C6 running the Splanc player), all on USB. Every phone is reservable alone, with its paired C6, or with the COIL; every C6 and the COIL alone. The COIL's C6 is also a plain esp32c6 pool unit (D-856), so the +coil units carry HITL_FIXTURE_IMAGE: a host-local full-flash image of the healthy fixture (/var/lib/hitl/fixtures, 0700 hitl; holds the bench Wi-Fi credentials, never copied off the Mac) that the journey runners write back before driving it (pi/hitl/phone/fixture_restore.py). Units overlap on components, so this catalog REQUIRES hitl-reserve >= 3d8d616 (component locking, PR #20): a unit is unavailable while another active unit holds one of its components. C6 serial ports are discovered at flash time by MAC (HITL_ADAPTER_SERIAL), never hardcoded.",
+  "comment": "MIRROR of the catalog deployed on hitl-rig-mac-2 (its host-local nix-darwin flake, ~/.config/nix-darwin/catalog.json; read by hitl-reserved --runner darwin). Kept here so the fleet inventory and the catalog tests cover that bench; edit both copies together. hitl-rig-mac-2 bench catalog (darwin runner, no container). 2 iPhones (devicectl), 2 Android phones (adb via the shared adb server on :5037), 4 plain ESP32-C6 boards and the COIL lamp (a C6 running the Splanc player), all on USB. Every phone is reservable alone, with its paired C6, or with the COIL; every C6 and the COIL alone. The COIL's C6 is also a plain esp32c6 pool unit (D-856), so the +coil units carry HITL_FIXTURE_IMAGE: a host-local full-flash image of the healthy fixture (/var/lib/hitl/fixtures, 0700 hitl; holds the bench Wi-Fi credentials, never copied off the Mac) that the journey runners write back before driving it (pi/hitl/phone/fixture_restore.py). Units overlap on components, so this catalog REQUIRES hitl-reserve >= 3d8d616 (component locking, PR #20): a unit is unavailable while another active unit holds one of its components. C6 serial ports are discovered at flash time by MAC (HITL_ADAPTER_SERIAL), never hardcoded. Bench-AP capacity (2026-12-20): the CoreWLAN host-AP admits 5 stations (fixed in the driver; CWFHostAPConfiguration has no station limit) and both Motorolas hold one, so the host flake runs hitl-reserved --max-concurrent 3 and the harness parks every released C6 off the AP (pi/hitl/harness/dut_park.py). The COIL is exempt (HITL_PARK_ON_RELEASE=0): it is the always-on lamp the station keeper keeps lit on the house LAN.",
   "workspace": "splanc",
   "lease_seconds": 1800,
   "ssh_port_base": 2500,
@@ -56,7 +56,8 @@
       "comment": "the COIL lamp all four phones point at (Splanc player, BLE/Wi-Fi MAC ...:5F:CA)",
       "capabilities": ["coil"],
       "env": {
-        "HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8"
+        "HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8",
+        "HITL_PARK_ON_RELEASE": "0"
       }
     },
     {
