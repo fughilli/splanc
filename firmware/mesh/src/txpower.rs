@@ -30,6 +30,9 @@ pub const RETRY_WINDOWS: u8 = 32;
 /// [`RSSI_FLOOR_DBM`] it never steps down.
 pub const RSSI_ROOM_DBM: i8 = -65;
 pub const RSSI_FLOOR_DBM: i8 = -80;
+/// A strong link that misses the target keeps probing down while its level's estimate is
+/// within this many points of the best level known (window noise at 16 attempts is ~6).
+pub const PROBE_MARGIN: u8 = 8;
 /// The ESP32 PHY power codes (0.25 dBm units) the loop works in: 0x14 is the mesh's
 /// historical fixed power, 0x12 the level the lossy boards are clean at.
 pub const MAX_DEFAULT: u8 = 0x14;
@@ -172,9 +175,16 @@ impl LinkPower {
             // Missing it, nothing known to hold it: probe a neighbouring unknown level. Up
             // first (range), then down (radios that lose frames near full power).
             // Down only on evidence that more power hurts (at the top, or the level above did
-            // worse): a weak link that is losing must not walk itself out of range.
+            // worse), or on a strong link while this level is within PROBE_MARGIN of the best
+            // known one (a strong link does not lose frames for want of power: on rig-2's
+            // c6-71226c 0x14 and 0x13 both lost 15-20 % at -52 dBm and 0x12 was clean; without
+            // this the loop stopped at 0x13 and went back to the top). The margin ends the walk
+            // where less power clearly costs frames. A weak link that is losing must not walk
+            // itself out of range.
             let up = (cur < cfg.top()).then(|| cur + 1).filter(|&u| self.est[idx(u)] == UNKNOWN);
-            let more_hurts = cur == cfg.top() || self.est[idx(cur + 1)] < self.est[i];
+            let best_known = self.est[..levels].iter().filter(|&&e| e != UNKNOWN).max().copied().unwrap_or(0);
+            let room = rssi_avg >= RSSI_ROOM_DBM && self.est[i].saturating_add(PROBE_MARGIN) >= best_known;
+            let more_hurts = room || cur == cfg.top() || self.est[idx(cur + 1)] < self.est[i];
             let down = (cur > cfg.min && more_hurts).then(|| cur - 1).filter(|&d| self.est[idx(d)] == UNKNOWN);
             match (up, down) {
                 (Some(u), _) => (u, Move::Up),
@@ -254,6 +264,24 @@ mod tests {
         assert_eq!(l.last, Move::Hold);
     }
 
+    /// T7's first run on c6-71226c (rig-2, -52 dBm): 0x14 and 0x13 both lossy, 0x13 no better
+    /// than the top. The loop must keep probing down on a strong link, not settle on the top.
+    #[test]
+    fn a_strong_link_lossy_at_the_two_top_levels_still_finds_the_clean_ones() {
+        let cfg = PowerCfg { start: 0x14, ..PowerCfg::default() };
+        let curve = |l: u8| match l {
+            0x14 => 82,
+            0x13 => 78,
+            _ => 99,
+        };
+        let (l, trace) = run(&cfg, curve, -52, 60);
+        assert_eq!(&trace[..2], &[0x13, 0x12], "{trace:x?}");
+        let tail: std::collections::BTreeSet<u8> = trace[30..].iter().copied().collect();
+        assert!(tail.iter().all(|&v| v <= 0x12), "{trace:x?}");
+        assert!(tail.len() <= 2, "{trace:x?}");
+        assert!(l.changes <= 16, "{} changes: {trace:x?}", l.changes);
+    }
+
     #[test]
     fn a_weak_link_holds_its_power_and_climbs_when_losing() {
         // RSSI below the room threshold: never steps down even while delivering.
@@ -270,7 +298,9 @@ mod tests {
         let cfg = PowerCfg::default();
         let (l, trace) = run(&cfg, |l| 40 + 2 * l, -60, 80);
         assert!(trace.iter().all(|&v| (cfg.min..=cfg.max).contains(&v)));
-        assert_eq!(*trace.last().unwrap(), cfg.max, "the best it has: {trace:x?}");
+        let at_top = trace.iter().filter(|&&v| v == cfg.max).count();
+        assert!(at_top * 4 >= trace.len() * 3, "mostly the best it has: {trace:x?}");
+        assert!(trace.iter().all(|&v| v >= 0x0E), "the probe stops where less power costs frames: {trace:x?}");
         assert!(l.changes < 40, "no flapping: {} changes", l.changes);
     }
 
