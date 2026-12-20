@@ -1995,7 +1995,10 @@ fn run_lanes<const SIMT: bool>(
                     rel
                 );
             }
-            Op::Hash1 => un_f!(|x| hash1(x)),
+            Op::Hash1 => {
+                need!(1);
+                row_hash1(s!(sp - 1));
+            }
             Op::Hash3 => {
                 need!(3);
                 let z = *s!(sp - 1);
@@ -2008,12 +2011,7 @@ fn run_lanes<const SIMT: bool>(
             }
             Op::Hsv2Rgb => {
                 need!(3);
-                for l in 0..L {
-                    let (r, g, b) = hsv2rgb(s!(sp - 3)[l], s!(sp - 2)[l], s!(sp - 1)[l]);
-                    s!(sp - 3)[l] = r;
-                    s!(sp - 2)[l] = g;
-                    s!(sp - 1)[l] = b;
-                }
+                row_hsv2rgb(s!(sp - 3), s!(sp - 2), s!(sp - 1));
             }
             Op::Palette => {
                 let id = cb!(pc);
@@ -2401,11 +2399,7 @@ fn run_lanes<const SIMT: bool>(
                 need!(3);
                 let t = *ri(s!(sp - 1));
                 let b = *ri(s!(sp - 2));
-                let a = ri_mut(s!(sp - 3));
-                for l in 0..L {
-                    let (x, y, tt) = (a[l] as i64, b[l] as i64, t[l] as i64);
-                    a[l] = x.wrapping_add((y - x).wrapping_mul(tt) >> frac) as i32;
-                }
+                row_mix_fix(ri_mut(s!(sp - 3)), &b, &t, frac);
                 sp -= 2;
             }
             Op::SqrtFix => {
@@ -2421,10 +2415,7 @@ fn run_lanes<const SIMT: bool>(
                 sp -= 1;
                 let sv = *ri(s!(sp));
                 for i in sp - n..sp {
-                    let a = ri_mut(s!(i));
-                    for l in 0..L {
-                        a[l] = (a[l] as i64).wrapping_mul(sv[l] as i64).wrapping_shr(frac) as i32;
-                    }
+                    row_scale_fix(ri_mut(s!(i)), &sv, frac);
                 }
             }
             Op::DotFix | Op::LengthFix | Op::DistanceFix => {
@@ -2434,40 +2425,13 @@ fn run_lanes<const SIMT: bool>(
                 let w = if op == Op::LengthFix { n } else { 2 * n };
                 need!(w);
                 let base = sp - w;
-                let mut acc = [0i64; L];
-                for i in 0..n {
-                    let a = *ri(s!(base + i));
-                    match op {
-                        Op::DotFix => {
-                            let b = ri(s!(base + n + i));
-                            for l in 0..L {
-                                acc[l] = acc[l]
-                                    .wrapping_add((a[l] as i64).wrapping_mul(b[l] as i64) >> frac);
-                            }
-                        }
-                        Op::LengthFix => {
-                            for l in 0..L {
-                                let x = a[l] as i64;
-                                acc[l] = acc[l].wrapping_add(x.wrapping_mul(x) >> frac);
-                            }
-                        }
-                        _ => {
-                            let b = ri(s!(base + n + i));
-                            for l in 0..L {
-                                let d = (a[l] as i64) - (b[l] as i64);
-                                acc[l] = acc[l].wrapping_add(d.wrapping_mul(d) >> frac);
-                            }
-                        }
-                    }
-                }
-                let r = ri_mut(s!(base));
-                for l in 0..L {
-                    r[l] = if op == Op::DotFix {
-                        acc[l] as i32
-                    } else {
-                        sqrt_fix_i64(acc[l], frac) as i32
-                    };
-                }
+                let kind = match op {
+                    Op::DotFix => 0,
+                    Op::LengthFix => 1,
+                    _ => 2,
+                };
+                // SAFETY: rows base .. base + w are on the stack (need! above).
+                unsafe { row_dot_fix(st.add(base), n, frac, kind) };
                 sp = base + 1;
             }
             Op::NormalizeFix => {
@@ -2518,20 +2482,7 @@ fn run_lanes<const SIMT: bool>(
                 for i in 0..n {
                     let e1 = *ri(s!(base + n + i));
                     let x = *ri(s!(base + 2 * n + i));
-                    let e0 = ri_mut(s!(base + i));
-                    for l in 0..L {
-                        let (a0, a1, xx) = (e0[l] as i64, e1[l] as i64, x[l] as i64);
-                        let t = if a1 == a0 {
-                            0
-                        } else {
-                            (xx - a0)
-                                .wrapping_shl(frac)
-                                .wrapping_div(a1 - a0)
-                                .clamp(0, one)
-                        };
-                        let t2 = t.wrapping_mul(t) >> frac;
-                        e0[l] = (t2.wrapping_mul(3 * one - 2 * t) >> frac) as i32;
-                    }
+                    row_smoothstep_fix(ri_mut(s!(base + i)), &e1, &x, frac, one);
                 }
                 sp = base + n;
             }
@@ -2557,11 +2508,7 @@ fn run_lanes<const SIMT: bool>(
                 let base = sp - 2 * n;
                 for i in 0..n {
                     let b = *ri(s!(base + n + i));
-                    let a = ri_mut(s!(base + i));
-                    for l in 0..L {
-                        let (x, y) = (a[l] as i64, b[l] as i64);
-                        a[l] = x.wrapping_add((y - x).wrapping_mul(t[l] as i64) >> frac) as i32;
-                    }
+                    row_mix_fix(ri_mut(s!(base + i)), &b, &t, frac);
                 }
                 sp = base + n;
             }
@@ -2569,13 +2516,7 @@ fn run_lanes<const SIMT: bool>(
                 let frac = frac!(cb!(pc));
                 pc += 1;
                 need!(3);
-                for l in 0..L {
-                    let g = |i: usize| ri(s!(sp - 3 + i))[l];
-                    let (r, gg, b) = hsv2rgb_fix(g(0), g(1), g(2), frac);
-                    ri_mut(s!(sp - 3))[l] = r;
-                    ri_mut(s!(sp - 2))[l] = gg;
-                    ri_mut(s!(sp - 1))[l] = b;
-                }
+                row_hsv2rgb_fix(frac, ri_mut(s!(sp - 3)), ri_mut(s!(sp - 2)), ri_mut(s!(sp - 1)));
             }
             Op::PaletteFix => {
                 let id = cb!(pc);
@@ -2583,12 +2524,7 @@ fn run_lanes<const SIMT: bool>(
                 pc += 2;
                 need!(1);
                 room!(2);
-                for l in 0..L {
-                    let (r, g, b) = palette_fix(id, ri(s!(sp - 1))[l], frac);
-                    ri_mut(s!(sp - 1))[l] = r;
-                    ri_mut(s!(sp))[l] = g;
-                    ri_mut(s!(sp + 1))[l] = b;
-                }
+                row_palette_fix(id, frac, ri_mut(s!(sp - 1)), ri_mut(s!(sp)), ri_mut(s!(sp + 1)));
                 sp += 2;
             }
             Op::Atan2Fix => {
@@ -2944,6 +2880,123 @@ fn atan2_fix1(y: i32, x: i32, frac: u32) -> i32 {
 #[inline(never)]
 fn log_fix1(x: i32, frac: u32) -> i32 {
     log_fix(x, frac)
+}
+
+#[inline(never)]
+fn row_palette_fix(id: u8, frac: u32, t: &mut [i32; L], g: &mut [i32; L], b: &mut [i32; L]) {
+    for l in 0..L {
+        let (r, gg, bb) = palette_fix(id, t[l], frac);
+        t[l] = r;
+        g[l] = gg;
+        b[l] = bb;
+    }
+}
+
+#[inline(never)]
+fn row_hsv2rgb(h: &mut Row, s: &mut Row, v: &mut Row) {
+    for l in 0..L {
+        let (r, g, b) = hsv2rgb(h[l], s[l], v[l]);
+        h[l] = r;
+        s[l] = g;
+        v[l] = b;
+    }
+}
+
+#[inline(never)]
+fn row_hsv2rgb_fix(frac: u32, h: &mut [i32; L], s: &mut [i32; L], v: &mut [i32; L]) {
+    for l in 0..L {
+        let (r, g, b) = hsv2rgb_fix(h[l], s[l], v[l], frac);
+        h[l] = r;
+        s[l] = g;
+        v[l] = b;
+    }
+}
+
+#[inline(never)]
+fn row_hash1(r: &mut Row) {
+    for x in r.iter_mut() {
+        *x = hash1(*x);
+    }
+}
+
+/// a + (b - a) * t, per lane (MixFix and each component of MixVFix).
+#[inline(never)]
+fn row_mix_fix(a: &mut [i32; L], b: &[i32; L], t: &[i32; L], frac: u32) {
+    for l in 0..L {
+        let (x, y, tt) = (a[l] as i64, b[l] as i64, t[l] as i64);
+        a[l] = x.wrapping_add((y - x).wrapping_mul(tt) >> frac) as i32;
+    }
+}
+
+#[inline(never)]
+fn row_scale_fix(a: &mut [i32; L], sv: &[i32; L], frac: u32) {
+    for l in 0..L {
+        a[l] = (a[l] as i64).wrapping_mul(sv[l] as i64).wrapping_shr(frac) as i32;
+    }
+}
+
+#[inline(never)]
+fn row_smoothstep_fix(e0: &mut [i32; L], e1: &[i32; L], x: &[i32; L], frac: u32, one: i64) {
+    for l in 0..L {
+        let (a0, a1, xx) = (e0[l] as i64, e1[l] as i64, x[l] as i64);
+        let t = if a1 == a0 {
+            0
+        } else {
+            (xx - a0)
+                .wrapping_shl(frac)
+                .wrapping_div(a1 - a0)
+                .clamp(0, one)
+        };
+        let t2 = t.wrapping_mul(t) >> frac;
+        e0[l] = (t2.wrapping_mul(3 * one - 2 * t) >> frac) as i32;
+    }
+}
+
+/// DotFix (kind 0), LengthFix (1), DistanceFix (2) over the `n`-wide vectors at
+/// `rows` (a, then b for dot and distance); the result goes to `rows[0]`.
+///
+/// # Safety
+/// `rows` points at `n` (length) or `2 * n` stack rows.
+#[inline(never)]
+unsafe fn row_dot_fix(rows: *mut Row, n: usize, frac: u32, kind: u8) {
+    let mut acc = [0i64; L];
+    for i in 0..n {
+        let a = *ri(&*rows.add(i));
+        match kind {
+            0 => {
+                let b = ri(&*rows.add(n + i));
+                for l in 0..L {
+                    acc[l] = acc[l].wrapping_add((a[l] as i64).wrapping_mul(b[l] as i64) >> frac);
+                }
+            }
+            1 => {
+                for l in 0..L {
+                    let x = a[l] as i64;
+                    acc[l] = acc[l].wrapping_add(x.wrapping_mul(x) >> frac);
+                }
+            }
+            _ => {
+                let b = ri(&*rows.add(n + i));
+                for l in 0..L {
+                    let d = (a[l] as i64) - (b[l] as i64);
+                    acc[l] = acc[l].wrapping_add(d.wrapping_mul(d) >> frac);
+                }
+            }
+        }
+    }
+    let r = ri_mut(&mut *rows);
+    for l in 0..L {
+        r[l] = if kind == 0 {
+            acc[l] as i32
+        } else {
+            sqrt_fix_i64_1(acc[l], frac) as i32
+        };
+    }
+}
+
+#[inline(never)]
+fn sqrt_fix_i64_1(x: i64, frac: u32) -> i64 {
+    sqrt_fix_i64(x, frac)
 }
 
 #[inline(never)]
