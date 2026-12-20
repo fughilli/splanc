@@ -92,10 +92,11 @@ def stage_ota_site(web: str, bundle: str, pkg: bytes) -> str:
     Devices > details > Firmware offers "Update <lamp> over Wi-Fi" with it."""
     site = os.path.join(tempfile.mkdtemp(prefix="ctrlsoak-ota-"), "web")
     shutil.copytree(web, site)
+    os.chmod(site, 0o755)  # a bazel-output copy is read-only
     for root, dirs, files in os.walk(site):
         for n in dirs + files:
             os.chmod(os.path.join(root, n), 0o755 if n in dirs else 0o644)
-    eid = "esp32c6_netstack_ota_test"
+    eid = "ctrl_soak_ota"
     dest = os.path.join(site, "firmware", eid)
     os.makedirs(dest, exist_ok=True)
     with tarfile.open(bundle) as t:
@@ -116,7 +117,7 @@ def stage_ota_site(web: str, bundle: str, pkg: bytes) -> str:
         "entries": [
             {
                 "id": eid,
-                "label": "Netstack + OTA loader (HITL test key)",
+                "label": f"{man.get('chip', 'esp32c6')} firmware (ctrl soak)",
                 "chip": man.get("chip", "esp32c6"),
                 "family": "esp",
                 "manifest": "flash.json",
