@@ -323,6 +323,17 @@ def lamp_label(ctx, k: str) -> str:
     return f"Lamp {k.upper()}"
 
 
+class _Labels:
+    """The lamps' names in the app, looked up on each use: a row is renamed once its
+    lamp tells the app its name."""
+
+    def __init__(self, ctx) -> None:
+        self.ctx = ctx
+
+    def __getitem__(self, k: str) -> str:
+        return lamp_label(self.ctx, k)
+
+
 def mesh_leave_all(ctx) -> None:
     for d in ctx.duts.values():
         try:
@@ -354,7 +365,7 @@ def run_scenario(ctx, scen) -> dict:
         f"=== scenario #{scen.index}: gw={scen.gateway} members={scen.members} "
         f"({len(scen.events)} events, {scen.duration_s:.0f}s)"
     )
-    labels = {k: lamp_label(ctx, k) for k in ctx.duts}
+    labels = _Labels(ctx)
     res["labels"] = labels
     gw_url = f"wss://{ctx.ips[scen.gateway]}/ws"
     mon = Monitor(ctx, scen, gw_url, out_dir)
@@ -368,7 +379,7 @@ def run_scenario(ctx, scen) -> dict:
     except Exception:  # noqa: BLE001
         pass
     try:
-        j.connect_to(labels[scen.gateway], timeout=60)
+        j.connect_to(labels[scen.gateway], timeout=60, ip=ctx.ips[scen.gateway])
         res["setup"]["connected"] = True
     except Exception as e:  # noqa: BLE001
         res["setup"]["connected"] = False
@@ -564,7 +575,7 @@ def remedy(ctx, j: Journeys, mon: Monitor, gw_label: str) -> None:
         if ctx.app.cdp.closed.is_set():
             reattach(ctx)
             steps.append("reattach")
-        j.connect_to(gw_label, timeout=30)
+        j.connect_to(gw_label, timeout=30, ip=ctx.ips[mon.scen.gateway])
         steps.append("tap Connect")
     except Exception as e:  # noqa: BLE001
         steps.append(f"connect failed: {str(e)[:120]}")

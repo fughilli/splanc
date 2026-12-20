@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import time
 
 UNIFORM_SLIDERS = ".k-sheet .upanel-ctrl input[type=range]"
@@ -251,7 +252,7 @@ class Journeys:
 
     # -- connecting and the mesh ------------------------------------------------------
 
-    def connect_to(self, label: str, timeout: float = 30.0) -> None:
+    def connect_to(self, label: str, timeout: float = 30.0, ip: str = "") -> None:
         """Devices tab, the lamp's row, Connect (what a user does to pick a fixture)."""
         self.close_sheets()
         self.app.go("#/devices")
@@ -261,13 +262,20 @@ class Journeys:
             self.app.cdp.tap(r["x"], r["y"])
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            if self.active_label_has(label) and self.app.pill().startswith("connected"):
+            # The row's label changes once the lamp tells the app its name: with the IP,
+            # check the active device's address instead.
+            active = self.active_ip_is(ip) if ip else self.active_label_has(label)
+            if active and self.app.pill().startswith("connected"):
                 self.close_sheets()
                 return
             time.sleep(0.5)
         raise JourneyError(
             f"could not connect to {label!r} in {timeout:.0f}s (pill {self.app.pill()!r})"
         )
+
+    def active_ip_is(self, ip: str) -> bool:
+        act = self.app.eval("localStorage.getItem('ledmapper.activeDevice') || ''") or ""
+        return ("-" + re.sub(r"[^a-z0-9]+", "-", ip, flags=re.I) + "-") in act + "-"
 
     def active_label_has(self, label: str) -> bool:
         active = (
