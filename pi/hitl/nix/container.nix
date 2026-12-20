@@ -216,6 +216,55 @@ let
           suf = "" if str(dut) == "0" else "_" + str(dut)
           return os.environ.get("HITL_TTY" + suf,
                                 "/dev/ttyACM" + ("0" if suf == "" else str(dut)))
+      TXATTEN_FILE = "/run/hitl/dut/txatten-db"
+      def txatten_db():
+          try:
+              v = int(open(TXATTEN_FILE).read().strip() or 0)
+          except (OSError, ValueError):
+              return 0
+          return max(0, min(v, 25))
+      def apply_txatten(port, att, timeout=30.0):
+          # Send "WIFI TXATTEN <dB>" once a second until the app answers "[wifi] TXATTEN
+          # <dB> dB": the console only parses lines once the netstack loop runs, and a
+          # native-USB C6 re-enumerates after the post-flash reset. Echo what we read,
+          # so a --monitor caller still sees the boot log.
+          import serial, time
+          want = ("[wifi] TXATTEN %d dB" % att).encode()
+          end = time.time() + timeout
+          ser, buf, last = None, b"", 0.0
+          try:
+              while time.time() < end:
+                  if ser is None:
+                      try:
+                          ser = serial.Serial(port, 115200, timeout=0.2)
+                          ser.dtr = False; ser.rts = False
+                      except Exception:
+                          time.sleep(0.2); continue
+                  try:
+                      if time.time() - last >= 1.0:
+                          ser.write(b"WIFI TXATTEN %d\n" % att); last = time.time()
+                      chunk = ser.read(4096)
+                  except Exception:
+                      try: ser.close()
+                      except Exception: pass
+                      ser = None; time.sleep(0.2); continue
+                  if chunk:
+                      sys.stdout.buffer.write(chunk); sys.stdout.buffer.flush()
+                      buf = (buf + chunk)[-8192:]
+                      if want in buf:
+                          sys.stderr.write("hitl-flash: DUT TX attenuation %d dB applied\n" % att)
+                          return True
+                      if b"[wifi] TXATTEN unsupported" in buf:  # an LM_LINK build: no own radio
+                          sys.stderr.write("hitl-flash: this build has no radio of its own; TXATTEN unsupported\n")
+                          return False
+                      if re.search(rb"WIFI SCANMISS <n>\r?\n", buf):  # older firmware's help line
+                          sys.stderr.write("hitl-flash: this firmware has no WIFI TXATTEN; full power\n")
+                          return False
+          finally:
+              if ser is not None:
+                  ser.close()
+          sys.stderr.write("hitl-flash: WARNING: DUT did not confirm TX attenuation %d dB\n" % att)
+          return False
       ap = argparse.ArgumentParser()
       ap.add_argument("bundle")
       ap.add_argument("--dut", default="0", help="reserved DUT index (0,1,...); resolves --port from HITL_TTY[_N]")
@@ -253,8 +302,17 @@ let
           cmd += [img["offset"], os.path.join(d, img["file"])]
       sys.stderr.write("+ " + " ".join(cmd) + "\n")
       rc = subprocess.call(cmd)
-      if rc or not a.monitor:
+      if rc:
           sys.exit(rc)
+      # The rig's DUT TX attenuation (hitl-app.nix dutTxAttenDb, mounted at
+      # TXATTEN_FILE): tell the freshly booted app over the console. The firmware
+      # applies it at once and persists it in littlefs, so later resets keep it; an
+      # --erase-fs wiped the old copy, hence every flash. Failure only warns.
+      att = txatten_db()
+      if att:
+          apply_txatten(a.port, att)
+      if not a.monitor:
+          sys.exit(0)
       # No monitor-side reset: the flash already reset into the app.
       os.execv("${hitlMonitor}/bin/hitl-monitor",
                ["hitl-monitor", "--port", a.port,

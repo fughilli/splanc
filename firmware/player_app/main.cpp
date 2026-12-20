@@ -39,6 +39,9 @@
 #include <esp_random.h>  // esp_fill_random: the kiosk's guest pass
 #include <esp_timer.h>
 #include <esp_freertos_hooks.h>
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "driver/ppa.h"  // the experimental PPA crossfade (p4_ppa_xfade_*)
+#endif
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
 #include "firmware/player_app/clock_watch.h"  // systimer step repair + [mono]
 #endif
@@ -193,6 +196,8 @@ int g_n_modules = 0;
 void lm_register_module(const LmPlayerModule *m) {
   if (g_n_modules < kMaxModules) g_modules[g_n_modules++] = m;
 }
+
+bool lm_module_boot_confirmed(void) { return !ota_app_pending(); }
 
 void lm_module_log(const char *fmt, ...) {
   // Big enough for the tracker's status line (~300 B). A longer line is cut, but keeps its
@@ -699,6 +704,10 @@ static const char *kSchedPath = "/lfs/sched.pb";
 // The fixture's room pose: the raw set_fixture_pose frame (multi-fixture), replayed
 // after the map so the room-frame cache derives from the restored positions.
 static const char *kPosePath = "/lfs/pose.pb";
+// The sensor driver (driver VM, sensor-core.md §8): the raw submit_driver frame of the
+// running driver, replayed after the sensor bus is up so a lamp keeps its driver (a touch
+// module, a sensor) across a reboot. remove_driver deletes it.
+static const char *kDriverPath = "/lfs/driver.pb";
 // Kiosk mode (kiosk_ffi.rs, docs/design/kiosk-mode.md): the config record and the
 // attract snapshot (a submit_effect frame + a set_uniforms frame), all written
 // atomically (fs_write_file). Boot and the idle revert replay the two frames.
@@ -741,6 +750,9 @@ static const int32_t kArmLoadStoredEffect = 141;
 static const int32_t kArmSetLoop = 150;
 static const int32_t kArmLoopControl = 153;
 static const int32_t kArmSetSchedule = 114;
+static const int32_t kArmSubmitDriver = 51;   // ClientMessage.submit_driver
+static const int32_t kArmRemoveDriver = 52;   // ClientMessage.remove_driver
+static const int32_t kArmDriverState = 29;    // ServerMessage.driver_state
 static const int32_t kArmGetSchedule = 116;
 
 // Coalesced effect-control save (set_effect / set_uniforms): slider drags
@@ -1474,6 +1486,112 @@ static inline Rgb cc_apply(const uint8_t rgb[3]) {
   return c;
 }
 
+#if CONFIG_IDF_TARGET_ESP32P4
+// EXPERIMENTAL PPA crossfade (SetCrossfade.ppa_blend, off unless a crossfade asks for
+// it). When both decks render mid-fade, render_once shades deck A and deck B into
+// their own frame buffers and the PPA blends the whole frame in one transaction
+// (~26 cycles/LED vs the CPU's ~186). NOT bit-exact: the PPA's fixed-point blend
+// differs from blend_rgb8 by up to 2 (of 255) on some channels, and no PPA setting
+// changes that (docs/design/p4-pie-simd.md §5). LEDs only one deck produced keep
+// that deck's colour, as the CPU path does.
+struct P4Xfade {
+  static constexpr uint8_t kNone = 0, kA = 1, kB = 2, kBoth = 3, kUnmapped = 4;
+  uint8_t *a = nullptr, *b = nullptr, *out = nullptr, *flags = nullptr;
+  uint32_t alpha = 0;
+};
+static ppa_client_handle_t s_xf_ppa = nullptr;
+static uint8_t *s_xf_buf[3] = {};
+static size_t s_xf_cap = 0;
+static uint8_t s_xf_flags[kMaxLeds];
+static bool s_xf_unavailable = false;  // registration/allocation failed once: CPU only
+
+// True (and `xf` set up) when this frame is a PPA crossfade. First use registers the
+// PPA client and allocates the three frame buffers (PSRAM, else internal DMA RAM).
+__attribute__((noinline)) static bool p4_ppa_xfade_begin(uint32_t n, P4Xfade *xf) {
+  int32_t alpha = lm_fx_xfade_ppa_alpha();
+  if (alpha < 0 || n == 0 || n > kMaxLeds || s_xf_unavailable) return false;
+  if (s_xf_ppa == nullptr) {
+    ppa_client_config_t cfg = {};
+    cfg.oper_type = PPA_OPERATION_BLEND;
+    cfg.max_pending_trans_num = 1;
+    // The PPA's DMA wants the buffers aligned and sized to the L1 and L2 cache
+    // line (128 B on the P4).
+    s_xf_cap = (kMaxLeds * 3 + 127) & ~size_t(127);
+    bool ok = ppa_register_client(&cfg, &s_xf_ppa) == ESP_OK;
+    for (auto &p : s_xf_buf) {
+      if (!ok) break;
+      p = static_cast<uint8_t *>(heap_caps_aligned_calloc(128, 1, s_xf_cap, MALLOC_CAP_SPIRAM));
+      if (p == nullptr)
+        p = static_cast<uint8_t *>(heap_caps_aligned_calloc(128, 1, s_xf_cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+      ok = p != nullptr;
+    }
+    if (!ok) {
+      s_xf_unavailable = true;
+      Log().printf("[fx] PPA crossfade unavailable (no PPA client or buffers): CPU blend\n");
+      return false;
+    }
+    Log().printf("[fx] PPA crossfade on (experimental, not bit-exact)\n");
+  }
+  xf->a = s_xf_buf[0];
+  xf->b = s_xf_buf[1];
+  xf->out = s_xf_buf[2];
+  xf->flags = s_xf_flags;
+  xf->alpha = static_cast<uint32_t>(alpha);
+  return true;
+}
+
+// Blend the frame (deck B over deck A at xf->alpha) and write leds[0, n) as the
+// per-LED path would. Returns the LEDs no deck produced (kept as they were).
+__attribute__((noinline)) static uint32_t p4_ppa_xfade_finish(uint32_t n, P4Xfade *xf, Rgb *out_leds) {
+  ppa_blend_oper_config_t cfg = {};
+  cfg.in_bg.buffer = xf->a;
+  cfg.in_bg.pic_w = n;
+  cfg.in_bg.pic_h = 1;
+  cfg.in_bg.block_w = n;
+  cfg.in_bg.block_h = 1;
+  cfg.in_bg.blend_cm = PPA_BLEND_COLOR_MODE_RGB888;
+  cfg.in_fg = cfg.in_bg;
+  cfg.in_fg.buffer = xf->b;
+  cfg.out.buffer = xf->out;
+  cfg.out.buffer_size = s_xf_cap;
+  cfg.out.pic_w = n;
+  cfg.out.pic_h = 1;
+  cfg.out.blend_cm = PPA_BLEND_COLOR_MODE_RGB888;
+  cfg.bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+  cfg.bg_alpha_fix_val = 255;
+  cfg.fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+  cfg.fg_alpha_fix_val = xf->alpha;
+  cfg.mode = PPA_TRANS_MODE_BLOCKING;
+  bool hw = ppa_do_blend(s_xf_ppa, &cfg) == ESP_OK;
+  uint32_t bad = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    const uint8_t *pa = xf->a + 3 * i, *pb = xf->b + 3 * i;
+    switch (xf->flags[i]) {
+      case P4Xfade::kBoth:
+        if (hw) {
+          out_leds[i] = cc_apply(xf->out + 3 * i);
+        } else {
+          uint8_t c[3];
+          lm_fx_xfade_cpu(pa, pb, c);
+          out_leds[i] = cc_apply(c);
+        }
+        break;
+      case P4Xfade::kA:
+        out_leds[i] = cc_apply(pa);
+        break;
+      case P4Xfade::kB:
+        out_leds[i] = cc_apply(pb);
+        break;
+      case P4Xfade::kUnmapped:
+        break;  // already black
+      default:
+        bad++;  // cancelled on both decks: keep the LED's previous colour
+    }
+  }
+  return bad;
+}
+#endif
+
 // Stash the latest effect-control frame (set_effect / set_uniforms) to flush
 // once live tuning settles.
 static void queue_fx_sel_save(const uint8_t *data, size_t len) {
@@ -1635,6 +1753,14 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
   } else if (reply_arm == kArmResultReady && req_arm == kArmSubmitEffect && lm_fx_last_deck() == 1 &&
              !lm_fxs_last_was_store()) {
     keep_deckb_frame(req, req_len);  // deck B: RAM only, for a mesh catch-up (D-465)
+  } else if (reply_arm == kArmDriverState && req_arm == kArmSubmitDriver) {
+    // A loaded driver (the reply is its state; a refused one replies an error): keep its
+    // frame so it runs again after a reboot.
+    if (!fs_write_file(kDriverPath, req, req_len)) {
+      Log().printf("littlefs: could not store the driver (%u B)\n", (unsigned)req_len);
+    }
+  } else if (reply_arm == kArmDriverState && req_arm == kArmRemoveDriver) {
+    remove(kDriverPath);
   } else if (reply_arm == kArmWelcome && req_arm == kArmSetFixturePose) {
     // A validated room pose (or a clear): persist the frame unless commit=false.
     if (lm_fixture_pose_commit()) fs_write_file(kPosePath, req, req_len);
@@ -3258,6 +3384,10 @@ static uint32_t render_once() {
 
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   g_render_in_frame = true;
+#if defined(LM_SENSORS)
+  // The driver task's latest exports into the uniform pool (seqlock; never blocks).
+  lm_drv_publish();
+#endif
   {
     // millis() was seen to step back ~230 s on a c6 mid-stream; keep the shared time
     // base and the queued video present times continuous across such a step.
@@ -3541,6 +3671,11 @@ static uint32_t render_once() {
       // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
       // lm_fx_shade): batches of consecutive placed LEDs; with a map stored, an LED it
       // has no entry for ends the batch and goes black, exactly as the per-LED loop below.
+      // EXPERIMENTAL (SetCrossfade.ppa_blend): a crossfade between two rendering
+      // decks shades each deck into its own frame buffer and blends the frame on
+      // the PPA (p4_ppa_xfade; NOT bit-exact, see docs/design/p4-pie-simd.md §5).
+      P4Xfade xf;
+      bool ppa_xf = p4_ppa_xfade_begin(n, &xf);
       uint32_t i0 = 0;
       while (i0 < n) {
         float bxyz[16 * 3];
@@ -3550,7 +3685,14 @@ static uint32_t render_once() {
         uint32_t m = unmapped_gather_batch(
             i0, n, 16, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
         if (m == 0) {
+          if (ppa_xf) xf.flags[i0] = P4Xfade::kUnmapped;
           leds[i0++] = Rgb::Black;  // no map entry
+          continue;
+        }
+        if (ppa_xf) {
+          uint32_t ok = lm_fx_shade_batch_decks(i0, m, bxyz, xf.a + 3 * i0, xf.b + 3 * i0);
+          for (uint32_t j = 0; j < m; j++) xf.flags[i0 + j] = ((ok >> j) & 1) | (((ok >> (16 + j)) & 1) << 1);
+          i0 += m;
           continue;
         }
         uint32_t ok = lm_fx_shade_batch(i0, m, bxyz, brgb);
@@ -3563,6 +3705,7 @@ static uint32_t render_once() {
         }
         i0 += m;
       }
+      if (ppa_xf) shade_bad += p4_ppa_xfade_finish(n, &xf, leds);
       (void)rgb;
       (void)xyz;
 #else
@@ -5503,6 +5646,39 @@ static void loop_priority_follow_data_plane() {
   }
 }
 
+// The radio's TX attenuation in dB below full power, as decimal text in littlefs, read at
+// boot and set by "WIFI TXATTEN <dB>": a HITL rig whose DUT sits too close to its AP sets it.
+static const char kTxAttenPath[] = "/lfs/wifi_txatten";
+static constexpr uint32_t kTxAttenMaxDb = 25;  // the power byte's floor (0x00)
+static uint8_t g_tx_atten_db = 0;
+#if !defined(LM_LINK)
+extern "C" uint32_t ns_mac_set_tx_atten(uint32_t atten_db);  // netstack wifi_sta_ffi.rs
+// Apply g_tx_atten_db to the radio; writes the resulting power byte. Always true here.
+static bool tx_atten_set(uint32_t *pwr) {
+  *pwr = ns_mac_set_tx_atten(g_tx_atten_db);
+  return true;
+}
+#else
+// An LM_LINK (SDIO) build has no radio of its own: Wi-Fi runs on the link's C6, so there
+// is nothing here to attenuate and the console reports the command as unsupported.
+static bool tx_atten_set(uint32_t *) { return false; }
+#endif
+static void tx_atten_begin() {
+  if (!fs_ok) return;
+  FILE *f = fs_open(kTxAttenPath, "rb");
+  if (f == nullptr) return;
+  char txt[8] = {0};
+  size_t n = fread(txt, 1, sizeof txt - 1, f);
+  fclose(f);
+  if (n == 0) return;
+  uint32_t db = strtoul(txt, nullptr, 10);
+  g_tx_atten_db = (uint8_t)(db > kTxAttenMaxDb ? kTxAttenMaxDb : db);
+  uint32_t pwr = 0;
+  if (!tx_atten_set(&pwr)) return;
+  Serial.printf("[wifi] TXATTEN %u dB from %s (power byte 0x%02x)\n", (unsigned)g_tx_atten_db,
+                kTxAttenPath, (unsigned)pwr);
+}
+
 // Console lines "WIFI MODE …" / "WIFI REJOIN" / "WIFI STATUS" (the transport handles its
 // own link diagnostics first and passes the rest here).
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
@@ -5582,6 +5758,27 @@ void netstack_console_hook(const char *line, size_t len) {
     Serial.printf("%s\n", k < 0 ? "[power] console: POWER ON|OFF|TOGGLE|STATUS [INSTANT]" : pr);
     return;
   }
+  // "WIFI TXATTEN [<dB>]": the TX power cap, persisted (kTxAttenPath), "0" = full power.
+  if (len >= 12 && strncasecmp(line, "WIFI TXATTEN", 12) == 0) {
+#if defined(LM_LINK)
+    Serial.printf("[wifi] TXATTEN unsupported (the radio is the link's C6)\n");
+    return;
+#endif
+    if (len > 13) {
+      uint32_t db = strtoul(line + 13, nullptr, 10);
+      if (db > kTxAttenMaxDb) db = kTxAttenMaxDb;
+      g_tx_atten_db = (uint8_t)db;
+      char txt[8];
+      int k = snprintf(txt, sizeof txt, "%u\n", (unsigned)db);
+      bool ok = fs_ok && (db == 0 ? (remove(kTxAttenPath), true)
+                                  : fs_write_file(kTxAttenPath, reinterpret_cast<uint8_t *>(txt), (size_t)k));
+      if (!ok) Serial.printf("[wifi] TXATTEN: not persisted (littlefs)\n");
+    }
+    uint32_t pwr = 0;
+    tx_atten_set(&pwr);
+    Serial.printf("[wifi] TXATTEN %u dB (power byte 0x%02x)\n", (unsigned)g_tx_atten_db, (unsigned)pwr);
+    return;
+  }
   if (len < 5) return;
   char reply[200];
   int32_t n = lm_wifi_console(reinterpret_cast<const uint8_t *>(line) + 5, len - 5,
@@ -5589,7 +5786,7 @@ void netstack_console_hook(const char *line, size_t len) {
   if (n < 0) {
     Serial.printf("[wifi] console: WIFI MODE <auto|fixed|manual|offline> [cap=S] [every=S] "
                   "[decay=H] [sparse=S] [force] | WIFI REJOIN | WIFI STATUS | WIFI SCAN | "
-                  "WIFI DHCP | WIFI GIVEUP | WIFI SCANMISS <n>\n");
+                  "WIFI DHCP | WIFI GIVEUP | WIFI SCANMISS <n> | WIFI TXATTEN [<dB>]\n");
     return;
   }
   Serial.printf("%s\n", reply);
@@ -5848,6 +6045,13 @@ void setup() {
                  prefs.getInt("sens_sda", LM_SENSOR_SDA), prefs.getInt("sens_scl", LM_SENSOR_SCL),
                  prefs.getInt("sens_int", LM_SENSOR_INT), g_hw_gpio0, g_hw_gpio1,
                  cal_len ? cal : nullptr, cal_len);
+    // The driver that was running (kDriverPath), now that the driver host is installed.
+    // Under the player mutex like a live submit_driver (render may already run).
+    if (fs_ok) {
+      xSemaphoreTake(player_mutex, portMAX_DELAY);
+      fs_replay(kDriverPath);
+      xSemaphoreGive(player_mutex);
+    }
   }
 #endif
 
@@ -5888,6 +6092,7 @@ void setup() {
   // offline-mode unit never starts its radio. Plus how long the network had already gone
   // unseen before this boot (the auto policy's decay clock survives power cycles).
   wifi_policy_begin();
+  tx_atten_begin();  // the TX power cap (a HITL rig's close-range DUT), before the radio starts
   // Heapless transport: our own MAC/WPA2/CCMP/DHCP/TCP + the per-device TLS server on :443.
   netstack_setup();
 #endif
@@ -5938,6 +6143,10 @@ void setup() {
     Log().printf("[module] %s\n", g_modules[i]->name);
     if (g_modules[i]->begin) g_modules[i]->begin();
   }
+  Log().printf("[heap] boot done: internal free %u, largest block %u; PSRAM free %u\n",
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+               (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
   // Boot is done: from here on every heap allocation is attributed to its call site
   // (heap_census.cpp; read over JTAG, never reported by the DUT).
   lm_heap_freeze();
@@ -6220,9 +6429,9 @@ void loop() {
   // Until its outcome is taken the next held load can't come due (staged_due).
   poll_held_load();
 #if defined(LM_SENSORS)
-  // Driver VM (FUG-107): a submitted I2C driver's poll(), when due. Try-lock: a
-  // busy render frame just defers it to a later loop pass (its own schedule
-  // records the lateness as jitter).
+  // Driver VM (FUG-107): its poll() runs on the driver task (sensor_bus.cpp); this only
+  // publishes what it staged, for a lamp that isn't rendering (render publishes at each
+  // frame start). Try-lock: a busy render frame publishes it itself.
   if (xSemaphoreTake(player_mutex, 0) == pdTRUE) {
     sensor_loop();
     xSemaphoreGive(player_mutex);

@@ -12,8 +12,8 @@ that image and once on the plain image (the no-sensor baseline):
   2. a 300-LED plasma (the fx_perf_bench trig-heavy effect) renders,
   3. `native`: 8 s, then --windows FULL perf windows (frame cycles min/mean/max, overruns,
      dropped frames, fps, heap) + get_sensors (fusion cycles, samples, rate),
-  4. `driver`: submit_driver(mpu6050.fx, feed_imu, 10 ms) -> the loop task polls
-     the IMU under the player mutex; 8 s, perf windows + get_driver_state,
+  4. `driver`: submit_driver(mpu6050.fx, feed_imu, 10 ms) -> the driver task polls
+     the IMU (its own task + bus lock); 8 s, perf windows + get_driver_state,
   5. release; the DUT serial log's `[sensor-sim]` lines give the sensor task's
      own CPU per poll (bus waits excluded) and its share of the core.
 
@@ -85,7 +85,7 @@ def perf_summary(r: dict) -> dict:
 
 SIM_RE = re.compile(
     r"\[sensor-sim\] task polls=(\d+) cpu/poll mean=(\d+) min=(\d+) busy=([\d.]+)% \| xfers=(\d+) "
-    r"bus-wait/xfer=(\d+)"
+    r"bus-wait/xfer=(\d+)(?: cyc \| drv polls=(\d+) cpu/poll=(\d+) busy=([\d.]+)%)?"
 )
 
 
@@ -100,6 +100,10 @@ def parse_sim(serial: str) -> list[dict]:
                 "busy_pct": float(m[4]),
                 "xfers": int(m[5]),
                 "wait_per_xfer": int(m[6]),
+                # The driver task's polls (driver phase), fake bus waits excluded.
+                "drv_polls": int(m[7] or 0),
+                "drv_cpu_mean": int(m[8] or 0),
+                "drv_busy_pct": float(m[9] or 0.0),
             }
         )
     return out

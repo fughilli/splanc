@@ -13,10 +13,12 @@ This spec puts a dedicated bridge on a HITL rig as a reservable DUT, so agents c
 steps, and the other bridge checks, themselves.
 
 - **Hardware:** hitl-rig-3, a Pi 3B+ (the field board's SoC and Wi-Fi chip, 1 GB, PoE Ethernet),
-  recommissioned from rig host to bridge DUT. No relay, mux or serial console (§2).
+  recommissioned from rig host to bridge DUT. No relay, mux or serial console; its PoE port
+  on the rack switch can be power-cycled from the harness (§2, §2.5).
 - **Recovery without hands:** every system change is a tryboot trial with a health check that
   includes SSH and LAN reachability, so a bad system rolls back by itself. A card that no longer
-  boots network-boots from rig-1, which rewrites it with the known-good image (§2.4, §4.4).
+  boots network-boots from rig-1, which rewrites it with the known-good image, and a hang that
+  neither catches gets a PoE power cycle (§2.4, §2.5, §4.4).
 - **Placement:** already in the shared rack near rig-1's C6 hub, on rig-1's provisioning AP for
   Wi-Fi and the rack LAN for management (§2.3).
 - **Registry:** a seeded, pin-only network unit `pi-bridge-1` of a new resource type `pi-bridge`.
@@ -58,8 +60,9 @@ peak memory in the tests and comparing it with 512 MB, not by running out.
 
 ### 2.2 What it has, and what it lacks
 
-- **Power:** PoE from the rack switch. It always has Ethernet. Nothing can switch its power, so a
-  hard hang that the watchdogs don't catch needs hands (§4.4).
+- **Power:** PoE from the rack switch (port 1). It always has Ethernet. The harness can
+  power-cycle that one port (§2.5), so a hard hang that the watchdogs don't catch gets a cold
+  boot without hands (§4.4).
 - **Management link:** its own Ethernet (`enu1u1u1`, 192.168.68.0/22, the rack LAN that rig-1's
   `end0` is on). SSH, the health check and recovery all use it. In the field the bridge has no
   Ethernet; here it stays a normal link, because until a test gives the bridge the rig AP it is
@@ -107,7 +110,37 @@ every 3B+ ships, so no OTP change is needed. rig-1 serves a recovery boot to rig
   redeploy.
 - **Limit:** the ROM only falls back when it can't read `bootcode.bin`. If `bootcode.bin` is
   readable but corrupt, or a later file is bad (`start.elf`, `config.txt`, the kernel, the
-  initrd), the Pi hangs, and with no power control that needs hands.
+  initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
+  but not a bad file on a readable card: that still needs hands.
+
+### 2.5 PoE power control
+
+The rack switch is a TP-Link TL-SG1428PE (Easy Smart: a web UI, no API), at 192.168.68.75 on the
+rack LAN. `pi/hitl/harness/poe_switch.py` drives its web UI over HTTP: log in, read
+`PoeConfigRpm.htm`, post `poe_port_config.cgi`, log out.
+
+- **One port only.** rig-3 is on port 1, found read-only from the switch's port counters: a
+  3000-packet burst from rig-1 to rig-3 showed only on ports 1 and 10 (rig-1), and a burst to
+  the gateway did not touch port 1. Port 1 is also the PoE port drawing a Pi 3B+'s 3.7 W. The
+  port is a constant, not an argument, and the form builder refuses any other port. The form
+  changes only the PoE state; priority and power limit are sent as the UI's "no change".
+- **Guard:** it won't turn port 1 off when port 1 powers nothing (a recabled rack), and it
+  always turns the port back on, even when the off step fails.
+- **No flash save:** a cycle ends with the port enabled, which is what the saved config says.
+- **Reach:** through a forward from a reservation on rig-1 (`Reservation.forward(switch, 80)`).
+- **Credentials:** `TPLINK_USER`/`TPLINK_PASS`, or the env file in `/workspace/credentials`
+  (`tplink_switch.env`). A refused login raises at once and is never retried: the web UI locks
+  out after repeated failures. In CI they are the repo secrets `TPLINK_USER`/`TPLINK_PASS`, forwarded into the tests
+  by name (`--test_env`, never a value on the command line); unset, the PoE step records an
+  error and the ladder ends rig-down.
+- **Security follow-up (owner):** the switch ran on its factory-default admin login until
+  2026-12-17, when it was rotated to a random password (with the one approved config save).
+  The new one is in `/workspace/credentials/tplink_switch.env` and the repo secrets. Its web UI is plain HTTP on
+  the rack LAN; restrict who can reach it if the LAN ever carries untrusted devices.
+- **Checked on rig-3 (2026-12-17):** `bridge_recover --poe-now` turned port 1 off for 10 s
+  (the port read back disabled) and on again. The bridge dropped off SSH, cold-booted (uptime
+  0:01) and answered SSH 34 s after the port came back, 55 s for the whole cycle, with
+  `splanc-bridge`, `splanc-mesh` and `splanc-hitl-reach` active. No config save.
 
 ## 3. Registry
 
@@ -271,8 +304,9 @@ and runs `splanc-system-update apply` against it. So every deploy is a one-shot 
 | Reachable from nowhere (sshd up but the LAN or port 22 gone) | `splanc-hitl-reach` fails (LAN gateway ping plus the sshd banner on the LAN address); rollback | no |
 | Power cut during the trial | the next boot is the committed system | no |
 | The card no longer boots (no FAT, no `bootcode.bin`) | recovery netboot from rig-1 rewrites the card (§2.4) | no |
+| A hard hang the watchdogs miss | PoE cycle (§2.5): a cold boot | no |
 | A system that passes the health check and breaks later | committed, so it stays | **yes**, unless SSH still works |
-| `bootcode.bin` readable but corrupt, or a bad `start.elf`, `config.txt`, kernel or initrd | firmware hang before Linux; no power control | **yes** |
+| `bootcode.bin` readable but corrupt, or a bad `start.elf`, `config.txt`, kernel or initrd | firmware hang before Linux; a PoE cycle only retries it | **yes** |
 | Card dead or write-protected | netboot rewrites it again and again | **yes** (new card) |
 
 **Checked on rig-3 (2026-12-17)**, each case deployed with `splanc-hitl-ota` from the committed
@@ -292,14 +326,27 @@ the new system the default at once, with no trial.
 Agent-bundle updates have no health check. The tests check the bridge after one and reinstall the
 baked bundle if it fails.
 
-When SSH doesn't come back within 6 minutes (a full trial and rollback):
+**Every bridge test starts with a precheck** (`bridge_recovery.ensure_healthy`): SSH, and
+`sshd`, `NetworkManager`, `splanc-hitl-reach`, `splanc-mesh` and `splanc-bridge` active. A
+healthy bridge goes straight to the test. An unreachable one gets the ladder below; a
+reachable but unhealthy one gets a reboot, then the ladder. Then it is checked again: still not
+healthy is a rig-down failure (CI verdict `bridge_down`, RIG_DOWN). The log names the rung that
+recovered it (rollback, netboot, poe, reboot or transient).
 
-1. Look for it at its MAC on the LAN from rig-1. DHCP can hand it a new address after a rewrite.
-2. If the card is the problem, force the recovery path: from a working system,
-   `rm /boot/firmware/bootcode.bin && reboot` netboots and rewrites the card.
-3. If it's still down, the test **fails** and names the unit (owner rule: a broken rig is a CI
-   failure, never a skip). The harness cordons `pi-bridge-1` and files one desk TODO asking the
-   owner to power-cycle it at the PoE switch.
+When SSH doesn't come back, `pi/hitl/harness/bridge_recovery.py` walks the ladder, cheapest first
+(`recover()`; `bazel run //pi/hitl/harness:bridge_recover`):
+
+1. **Rollback:** wait up to 8 minutes for SSH (a full trial, the 300 s health timeout and the
+   rollback reboot).
+2. **Netboot:** if the bridge answers a closed port with a reset but has no SSH, the recovery
+   stage 1 is probably rewriting the card (§2.4). It has an address and no firewall; the booted
+   bridge's firewall drops such probes. Wait up to 15 minutes while that holds. To force this
+   path from a working system, `rm /boot/firmware/bootcode.bin && reboot`.
+3. **PoE cycle:** power port 1 off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
+   play out again after the cold boot. Never more than one cycle per recovery.
+4. **Hands:** still down, the test **fails** and names the unit (owner rule: a broken rig is a CI
+   failure, never a skip). The harness cordons `pi-bridge-1` and files one desk TODO. DHCP can
+   hand it a new address after a rewrite: look for its MAC on the LAN from rig-1 first.
 
 ## 5. Tests
 
@@ -455,7 +502,8 @@ planner all exist.
 | Risk | Mitigation |
 | --- | --- |
 | The bridge agent opens sessions to other reservations' C6s on the shared AP | Players allow-list (#918, §6) before the lane goes live; until then bridge tests run as a full-rig shape (all of rig-1's C6s) |
-| A committed system that breaks later, or a firmware-stage hang | Out of reach of rollback and netboot (§4.4); the test fails as rig-down and the owner power-cycles at the PoE switch. A USB relay or PoE port control would close it |
+| A committed system that breaks later, or a firmware-stage hang | A PoE cycle (§2.5) covers transient hangs; a bad file on a readable card is still out of reach (§4.4), and the test fails as rig-down |
+| The PoE tool hits the wrong port | Port 1 is a constant; the form builder refuses any other port and changes only the PoE state; it won't cut a port that powers nothing |
 | rig-3 still shows up as a rig | Tailscale is off in the HITL image, so its tagged node goes offline; its rig daemon is gone |
 | The proxy DHCP disturbs the LAN | Proxy mode hands out no addresses, answers only rig-3's MAC and only PXE requests, binds `end0` only |
 | One scarce unit becomes a queue bottleneck | Path-selected lane, scarce-first planner, nightly for the slow tests; a second bridge later if the queue says so (the capacity model, #890, can price it) |
@@ -472,6 +520,7 @@ Nothing at the rack. The owner approves:
 1. the rig-1 redeploy that brings the recovery netboot (approved);
 2. `pi-bridge-v1.5.0` once its preview is ready (desk item).
 
-A power-cycle of rig-3 at the PoE switch is needed only in the cases §4.4 marks as needing hands.
+Hands are needed only in the cases §4.4 still marks as needing them. Security follow-up: the
+switch's admin login was factory default until 2026-12-17 and is now rotated (§2.5).
 
 After that, D-629's four steps are a reservation an agent runs.

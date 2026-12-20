@@ -92,7 +92,8 @@ import {
   type RelinkReport,
 } from "../../web/src/fx/groupLink";
 import { normalizeGroups, resolveGroups, validateGroups, type LedGroupsDoc } from "../../web/src/geom/ledGroups";
-import { groupTreeLines, groupTreeText } from "../../web/src/geom/groupTree";
+import { groupTreeText } from "../../web/src/geom/groupTree";
+import { summarizeFixture } from "../../web/src/geom/fixtureSummary";
 import { cancellation, progress } from "./progress";
 import type { ClockSync } from "./timesync";
 import { pushWallClock, rtcChipName, type ClockState, type RtcChip } from "../../web/src/net/wallClock";
@@ -2946,6 +2947,8 @@ export class DeviceSession {
       at?: Scheduled;
       sleep?: (ms: number) => Promise<void>;
       glide?: boolean;
+      /** EXPERIMENTAL (P4 lamps): blend the glide on the 2-D accelerator (SetCrossfade.ppa_blend; not bit-exact). */
+      ppaBlend?: boolean;
     } = {},
   ): Promise<{ from: number; to: number; seconds: number; steps: number; glide?: boolean; members: MeshResultInfo }> {
     this.assertUnlocked();
@@ -2960,7 +2963,12 @@ export class DeviceSession {
     const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const curve = opts.curve ?? "ease";
     if (seconds > 0 && opts.glide) {
-      const r = await this.glideCrossfade(target, seconds, { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}) }, (m) => this.meshControl(m, targets));
+      const r = await this.glideCrossfade(
+        target,
+        seconds,
+        { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}), ...(opts.ppaBlend ? { ppaBlend: true } : {}) },
+        (m) => this.meshControl(m, targets),
+      );
       this.live = target >= 0.5 ? 1 : 0;
       return { from: +from.toFixed(3), to: target, seconds, steps: r.steps, glide: true, members: r.sent as MeshResultInfo };
     }
@@ -3339,7 +3347,7 @@ export class DeviceSession {
   private async glideCrossfade(
     target: number,
     seconds: number,
-    o: { curve: Curve; mode: number; from: number; t0: number; lead: number; at?: Scheduled; sleep: (ms: number) => Promise<void> },
+    o: { curve: Curve; mode: number; from: number; t0: number; lead: number; at?: Scheduled; sleep: (ms: number) => Promise<void>; ppaBlend?: boolean },
     send: (m: { type: string } & Record<string, unknown>) => Promise<unknown>,
   ): Promise<{ steps: number; sent: unknown }> {
     const ms = Math.round(seconds * 1000);
@@ -3352,6 +3360,7 @@ export class DeviceSession {
       durationMs: ms,
       curve: CURVE_CODE[o.curve],
       ...(startAt !== undefined ? { applyAtMs: startAt } : {}),
+      ...(o.ppaBlend ? { ppaBlend: true } : {}),
     });
     this.xfMode = o.mode;
     // Wait it out (progress at each quarter); the end goes a lead (at least 250 ms) early.
@@ -3406,6 +3415,9 @@ export class DeviceSession {
       /** As one glide the player advances every frame ("xf_ramp"; default: when both
        * ends can). False: steps at up to `hz`. */
       glide?: boolean;
+      /** EXPERIMENTAL (P4 lamps): blend the glide on the 2-D accelerator
+       * (SetCrossfade.ppa_blend): cheaper, NOT bit-exact. Glides only. */
+      ppaBlend?: boolean;
     } = {},
   ): Promise<{ from: number; to: number; seconds: number; steps: number; glide?: boolean }> {
     this.assertUnlocked();
@@ -3422,8 +3434,11 @@ export class DeviceSession {
     const curve = opts.curve ?? "ease";
     if (seconds > 0 && (opts.glide ?? this.canGlide())) {
       const c = this.client as unknown as { request(m: unknown, t: string): Promise<unknown> };
-      const r = await this.glideCrossfade(target, seconds, { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}) }, (m) =>
-        this.run(() => c.request(m, "welcome")),
+      const r = await this.glideCrossfade(
+        target,
+        seconds,
+        { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}), ...(opts.ppaBlend ? { ppaBlend: true } : {}) },
+        (m) => this.run(() => c.request(m, "welcome")),
       );
       this.live = target >= 0.5 ? 1 : 0;
       return { from: +from.toFixed(3), to: target, seconds, steps: r.steps, glide: true };
@@ -3889,38 +3904,10 @@ function makeGenerator(src: TextureSource, w: number, h: number): (t: number, i:
   }
 }
 
-/** The fixture at a glance (spec splanc://fixture/summary). */
-export function summarize(b: MappingBundle): Record<string, unknown> {
-  const leds = b.map?.leds ?? [];
-  const min = [Infinity, Infinity, Infinity];
-  const max = [-Infinity, -Infinity, -Infinity];
-  for (const l of leds) {
-    for (let k = 0; k < 3; k++) {
-      min[k] = Math.min(min[k]!, l.xyz[k]!);
-      max[k] = Math.max(max[k]!, l.xyz[k]!);
-    }
-  }
-  const segs = b.topology?.segments ?? [];
-  const r3 = (v: number) => +v.toFixed(3);
-  return {
-    map_id: b.map?.mapId ?? null,
-    led_count: b.map?.ledCount ?? leds.length,
-    mapped_leds: leds.length,
-    unmapped_leds: b.map?.unmapped?.length ?? 0,
-    units: "meters",
-    frame: b.map?.frame ?? null,
-    up_axis: "+y",
-    bounding_box_m: leds.length ? { min: min.map(r3), max: max.map(r3), size: max.map((m, k) => r3(m - min[k]!)) } : null,
-    topology: b.topology
-      ? {
-          segments: segs.length,
-          total_length_m: r3(segs.reduce((s, g) => s + g.length, 0)),
-          branch_points: b.topology.branchPoints?.length ?? 0,
-          associated_leds: b.topology.associations?.length ?? 0,
-        }
-      : null,
-    groups: groupsSummary(b),
-  };
+/** The fixture at a glance (spec splanc://fixture/summary). The same summary feeds the
+ * in-app agents' FIXTURE prompt block (web/src/geom/fixtureSummary.ts). */
+export function summarize(b: MappingBundle & { groupsHash?: number }): Record<string, unknown> {
+  return { ...summarizeFixture(b) };
 }
 
 const hex8 = (v: number) => (v >>> 0).toString(16).padStart(8, "0");
@@ -3938,19 +3925,6 @@ export interface GroupLink {
   /** The fixture has no groups at all. */
   noGroups: boolean;
   warnings: string[];
-}
-
-/** The fixture summary's `groups` block (§6): count, hash and the top two levels of the
- * tree (<= 64 entries); null without groups. */
-export function groupsSummary(b: MappingBundle & { groupsHash?: number }): Record<string, unknown> | null {
-  const g = b.groups;
-  if (!g || g.groups.length === 0) return null;
-  const leds = b.map?.ledCount ?? 0;
-  return {
-    count: g.groups.length,
-    hash: hex8(b.groupsHash ?? 0),
-    tree: groupTreeLines({ mapId: g.mapId, groups: g.groups }, leds, 64),
-  };
 }
 
 /** get_groups' per-player shape (§6). */

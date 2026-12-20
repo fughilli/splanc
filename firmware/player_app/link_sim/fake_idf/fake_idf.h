@@ -30,6 +30,8 @@ int64_t esp_timer_get_time(void);
 #define MALLOC_CAP_INTERNAL (1 << 11)
 #define MALLOC_CAP_SPIRAM (1 << 10)
 inline void *heap_caps_malloc(size_t n, uint32_t) { return malloc(n); }
+inline size_t heap_caps_get_free_size(uint32_t) { return 0; }
+inline size_t heap_caps_get_largest_free_block(uint32_t) { return 0; }
 
 // -- FreeRTOS (one thread: mutexes always succeed; a delay runs the other chip) --------
 typedef uint32_t TickType_t;
@@ -104,6 +106,10 @@ esp_err_t sdmmc_host_init(void);
 esp_err_t sdmmc_host_init_slot(int slot, const sdmmc_slot_config_t *cfg);
 esp_err_t sdmmc_host_deinit(void);
 esp_err_t sdmmc_card_init(const sdmmc_host_t *host, sdmmc_card_t *card);
+#define SD_IO_CCCR_FN_ENABLE 0x02
+#define SD_IO_CCCR_FN_READY 0x03
+esp_err_t sdmmc_io_read_byte(sdmmc_card_t *card, uint32_t function, uint32_t reg, uint8_t *out_byte);
+esp_err_t sdmmc_io_write_byte(sdmmc_card_t *card, uint32_t function, uint32_t reg, uint8_t in_byte, uint8_t *out_byte);
 
 struct essl_dev_t;
 typedef essl_dev_t *essl_handle_t;

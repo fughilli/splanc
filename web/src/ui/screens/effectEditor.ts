@@ -26,9 +26,7 @@
  *     shared MidiRouter moves the uniform controls live as knobs turn.
  */
 
-import { deviceGroupsFor, linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
-import { groupTreeLines } from "../../geom/groupTree";
-import type { LedGroupsDoc } from "../../geom/ledGroups";
+import { linkGroupsBeforeSend, toastGroupWarnings } from "../../fx/groupSend";
 import { forgetCreditsSession, formatCredits, isOutOfCredits, isSignedOut, takeLowBalanceWarning } from "../../effects/ai/providers/credits";
 import { openCreditsFlow } from "./creditsFlow";
 import type { OutputMap, Topology } from "@ledmapper/protocol";
@@ -139,6 +137,7 @@ import { mapStore } from "../../store/mapStore";
 import { DEVICE_MAP, initialPreviewMap, learnDeviceMap, pickMap, pickedMap } from "../../store/previewMap";
 import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
 import { openConnectionSheet } from "./deviceSheet";
+import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
 import { renderSettings } from "../../store/appearance";
 import { appState } from "../app/state";
 import { Button, IconButton, Sheet, confirmDialog, icon, toast, type IconName } from "../kit";
@@ -146,6 +145,9 @@ import { isImeComposing } from "../kit/keyboard";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
+import { recordEditorCompile } from "../../feedback/appCompileTelemetry";
+import type { CompileDiagnostic } from "../../feedback/compileFailure";
+import { compileFailureNote, maybeCompileFailureBubble } from "./compileFailureBubble";
 import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { mountEffectsTour } from "../guide/effectsTour";
 import { captureDemoPreview, makeDemoProvider } from "../../effects/ai/providers/demo";
@@ -155,6 +157,11 @@ import { DocsPanel } from "../../effects/editor/docs-panel";
 import { insertSnippetEdit, termAt } from "../../effects/editor/docs";
 import { SelectionActions, type SelectionAction } from "../../effects/editor/selection-actions";
 import { ExplainView } from "../../effects/editor/explainView";
+import { ChatVoice } from "../../effects/editor/chatVoice";
+import { appSpeaker, speakingNarrator } from "../../effects/ai/tts";
+import { appKokoro } from "../../effects/ai/kokoro";
+import { createVoice } from "../acid/voice";
+import { kokoroFirstUseSheet } from "./voiceSettings";
 import type { ExplainStep } from "../../effects/ai/explain";
 import { VideoTexturePanel } from "../../effects/editor/videoTexture";
 import { FxDebugPanel } from "../../effects/editor/fxDebugPanel";
@@ -271,6 +278,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // Agent feedback (docs/design/agent-feedback.md): the last few turns' traces,
   // in memory only, so a thumbs-down can report exactly what the AI did.
   const turnHistory = new TurnHistory();
+  // Compile failures after AI edits (feedback/compileFailure.ts): set while the
+  // AI's set_script compiles, so only its edits are ever recorded.
+  let agentCompile = false;
+  let agentProvider: string | null = null;
+  /** This turn's first AI compile failure: the one-time bubble's subject. */
+  let turnCompileFailure: CompileDiagnostic | null = null;
   const feedbackCtx: FeedbackScreenContext = {
     surface: "web-editor",
     history: turnHistory,
@@ -944,6 +957,9 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     },
   });
   codeWrap.insertBefore(explainView.layer, diagLayer);
+  // Voice (D-541 PR 8): walkthrough steps are spoken when read-aloud is on.
+  const speaker = appSpeaker();
+  explainView.setNarrator(speakingNarrator(speaker));
 
   // The input is a textarea with the send control nested inline at its right as
   // an up-arrow button (so the box stays the dominant, legible element).
@@ -961,6 +977,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   const chatInputWrap = document.createElement("div");
   chatInputWrap.className = "fxedit-askwrap";
   chatInputWrap.append(chatInput, chatSend);
+  // Push-to-talk + the read-aloud toggle, in their own row under the input.
+  const chatVoice = new ChatVoice({
+    input: chatInput,
+    send: () => void runChat(),
+    busy: () => chatBusy,
+    speaker,
+    kokoro: appKokoro(),
+    createVoice,
+    onBargeIn: () => explainView?.skip(),
+    askKokoro: kokoroFirstUseSheet,
+  });
   chatInput.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && !isImeComposing(ev)) {
       ev.preventDefault();
@@ -1498,6 +1525,10 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   // in the library yet (previewed from memory, not saved).
   let selectedMapId = "";
   let deviceBundle: { label: string; map: OutputMap; topology?: Topology } | null = null;
+  // The map the preview shows, as the AI turn's target fixture (aiFixture.ts), and the
+  // connected fixture's own map (library id or DEVICE_MAP) once followDeviceMap learns it.
+  let aiView: AiFixtureView | null = null;
+  let deviceOwnMapId: string | null = null;
 
   /** Fill the map menu; returns the remembered choice (null: none) and the old
    * default (the app's selected map, else the newest). */
@@ -1551,6 +1582,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     } else {
       return;
     }
+    deviceOwnMapId = own;
     await populateMapPicker();
     const pick = pickedMap(dev);
     if (pick && pick !== own) return; // the user's pick stands
@@ -1569,18 +1601,30 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     markSelectedMap(id);
     if (id === DEVICE_MAP && deviceBundle) {
       loadMap(deviceBundle.map, deviceBundle.topology);
+      aiView = { map: deviceBundle.map, topology: deviceBundle.topology ?? null, source: { kind: "device", name: deviceBundle.label } };
       return;
     }
     if (id === "__fixture__") {
-      loadMap(generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 }));
+      const sample = generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
+      loadMap(sample);
+      aiView = { map: sample, source: { kind: "sample" } };
       return;
     }
     const rec = await mapStore.get(id);
     if (rec) {
       loadMap(rec.map, rec.topology);
       mapView?.setMesh(rec.mesh ?? null);
+      aiView = {
+        map: rec.map,
+        topology: rec.topology ?? null,
+        groups: rec.groups ?? null,
+        source: id === deviceOwnMapId ? { kind: "device", name: rec.name } : { kind: "library", name: rec.name, deviceConnected: deviceConnected() },
+      };
+    } else {
+      const sample = generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
+      loadMap(sample);
+      aiView = { map: sample, source: { kind: "sample" } };
     }
-    else loadMap(generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 }));
   }
 
   function loadMap(map: OutputMap, topology?: Topology): void {
@@ -1679,8 +1723,19 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     const src = codeEl.value;
     const seq = ++compileSeq;
     lastPushOutcome = null;
+    const byAgent = agentCompile;
     const r = await worker.compile(src);
     if (seq !== compileSeq || disposed) return; // a newer compile supersedes us
+    const failed = recordEditorCompile("web-editor", {
+      source: src,
+      ok: r.ok,
+      diagnostics: r.diagnostics,
+      origin: byAgent ? "agent" : "human",
+      ...(r.compilerUnavailable !== undefined ? { unavailable: true } : {}),
+      provider: agentProvider,
+      conversation: () => transcript,
+    });
+    if (byAgent && failed) turnCompileFailure ??= failed;
 
     const warnings = r.warnings ?? [];
     renderDiagnostics([...r.diagnostics, ...warnings]);
@@ -1807,6 +1862,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
   async function runChat(): Promise<void> {
     const ask = chatInput.value.trim();
     if (!ask) return;
+    chatVoice.onSend();
     // First prompt with no AI set up: the model-setup sheet picks a tier, then
     // this same prompt is sent (docs/design/ai-tiers.md). Dismissing it keeps
     // the typed text; a setup that leaves the page (OpenRouter sign-in,
@@ -2104,7 +2160,12 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
           paintHighlight();
           syncScroll();
           scheduleSave();
-          await compileNow();
+          agentCompile = true;
+          try {
+            await compileNow();
+          } finally {
+            agentCompile = false;
+          }
           // Feed disassembly back only to capable models (see cpuMode above) — the
           // CPU path keeps every tool round lean.
           // Kept live values that now differ from the new defaults (#452): the
@@ -2158,10 +2219,16 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
               }),
             }
           : {}),
-        onSetLiveUniforms: async (call) => {
-          setChatStatus("Setting live values…");
-          return applyLiveUniforms(call);
-        },
+        // Not on the free demo relay: it accepts only its five DEMO_TOOLS
+        // (web/_worker.js validPayload) and rejects a request offering more.
+        ...(!demoProvider
+          ? {
+              onSetLiveUniforms: async (call: LiveUniformCall) => {
+                setChatStatus("Setting live values…");
+                return applyLiveUniforms(call);
+              },
+            }
+          : {}),
         // Code walkthroughs (D-541): every tool-capable provider except the
         // in-browser models (generate.ts checks) and the free demo relay,
         // whose shared allowance caps the tools a request may carry.
@@ -2177,7 +2244,10 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
             }
           : {}),
         onToolUse: () => undefined,
-        onPrompt: (info) => recorder.onPrompt(info),
+        onPrompt: (info) => {
+          agentProvider = info.provider;
+          recorder.onPrompt(info);
+        },
         onTrace: (ev) => {
           recorder.onTrace(ev);
           onChatTrace(ev);
@@ -2186,7 +2256,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
         deviceCosts,
         undefined,
         demoProvider,
-        await fixtureTurnOpts(),
+        await aiFixtureTurnOpts(aiView),
       );
       clearChatStatus();
       turnEnd = result.outcome;
@@ -2199,6 +2269,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       } else if (result.text || !explained) {
         replyText = result.text || "(done)";
         replyRow = appendChat("assistant", replyText);
+        if (result.text) chatVoice.speakReply(result.text);
       } else {
         // A walkthrough is the whole answer: its step list is the reply.
         replyText = "(walkthrough)";
@@ -2239,6 +2310,17 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       const trace = recorder.finish({ reply: replyText, outcome: turnEnd, error: turnError, sourceAfter: codeEl.value });
       turnHistory.push(trace);
       if (replyRow && !screenOpts.demo) attachReport(replyRow, trace.turn);
+      // Automatic compile-error reports are opt-in (D-867): the first AI compile
+      // failure on this install offers them, once.
+      const cf = turnCompileFailure;
+      turnCompileFailure = null;
+      if (cf && !screenOpts.demo) {
+        const bubble = maybeCompileFailureBubble({
+          diagnostic: cf,
+          onSend: () => void openAgentFeedbackSheet(feedbackCtx, trace.turn, { initialReasons: ["stuck"], initialNote: compileFailureNote(cf) }),
+        });
+        if (bubble) chatLog.appendChild(bubble);
+      }
       chatBusy = false;
       chatSend.disabled = false;
       chatLog.scrollTop = chatLog.scrollHeight;
@@ -2458,7 +2540,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
     } else note.textContent = "Using your configured AI provider";
     chatBody.appendChild(note);
   }
-  chatBody.append(chatLog, chatInputWrap);
+  chatBody.append(chatLog, chatInputWrap, chatVoice.el);
   // Keep the existing focused input usable when its dock is too short.
   const fitKeyboardInputs = (): void => {
     const active = document.activeElement;
@@ -2793,6 +2875,7 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       keyboardResize?.disconnect();
       chatAbort.abort();
       explainView?.dispose();
+      chatVoice.dispose();
       disposeTour?.();
       unregisterChatDriver?.();
       document.documentElement.classList.remove("is-locked");
@@ -2822,29 +2905,4 @@ export function EffectEditorScreen(router: Router, effectId: string, screenOpts:
       mapView = null;
     },
   };
-}
-
-/** The AI turn's target fixture (docs/design/led-groups.md §6): its LED groups become the
- * prompt's FIXTURE GROUPS block. The connected device's groups when it stores groups (a
- * header peek, then the host cache), else the selected map's saved groups; none = no
- * block. Never fails the turn. */
-async function fixtureTurnOpts(): Promise<{ fixture?: { groups: ReturnType<typeof groupTreeLines> } }> {
-  try {
-    let doc: LedGroupsDoc | null = null;
-    let leds = 0;
-    const c = appState.client;
-    if (c?.isConnected && (c.welcome?.features ?? []).includes("led_groups")) {
-      const info = await deviceGroupsFor(c);
-      doc = info.groups;
-      leds = info.ledCount;
-    } else if (appState.selectedMapId) {
-      const rec = await mapStore.get(appState.selectedMapId);
-      doc = rec?.groups ?? null;
-      leds = rec?.map.ledCount ?? 0;
-    }
-    const lines = groupTreeLines(doc, leds);
-    return lines.length ? { fixture: { groups: lines } } : {};
-  } catch {
-    return {};
-  }
 }

@@ -48,6 +48,7 @@
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"  // the Wi-Fi policy types (wifi_ffi.rs)
 #include "firmware/player_app/serial_log.h"
+#include "firmware/c6dfu/c6dfu.h"
 #include "firmware/p4/link/link_codec.h"
 #include "flash_suspend/lm_flash_suspend.h"
 #include "frontend_link.h"
@@ -462,15 +463,17 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
   // Firmware updates are the P4's (ota_p4.cpp, docs/design/p4-c6-split.md §5.1): its
   // package carries this front end's image too, and it reflashes this C6 at its next
   // boot. Writing a sector and the final read-back verify take a moment, hence the longer
-  // wait. While the P4 is down get_ota_status is answered here (this image's own status),
-  // so a client watching an update sees the board still there; the other arms get no
+  // wait. While the P4 is down get_ota_status is answered here, so a client watching an
+  // update sees the board still there, but as a stand-in ("player_unavailable", no
+  // last_result): this C6's own update history is not the P4's verdict (a stale
+  // "rolled_back" there failed good 1.19.0 updates in the app). The other arms get no
   // reply, and the client's resume retries them once the P4 is back.
   if (arm >= kArmOtaBegin && arm <= kArmOtaReboot) {
     const int n = frontend_forward(session, msg, len, tx, sizeof tx, 10000);
     if (n > 0) return n;
     if (n == -2) return -1;  // undelivered: drop the session, the client resumes
     if (n == 0 || arm != kArmGetOtaStatus) return 0;
-    return ota_app_dispatch(msg, len, tx, sizeof tx);
+    return ota_app_stand_in_status(tx, sizeof tx);
   }
   const bool p4_up = frontend_p4_up();
   // A rename is applied here too (BLE and mDNS advertise the name), then forwarded: the
@@ -871,6 +874,14 @@ void netstack_console_hook(const char *line, size_t len) {
   frontend_link_log(t);
 }
 
+// LK_OP_DFU (docs/design/c6-sdio-dfu.md §2.1): the P4 is about to reflash this C6 over SDIO:
+// restart into the flasher app.
+void frontend_dfu_requested(void) {
+  Log().printf("[dfu] the P4 asked for the flasher: restarting into it\n");
+  delay(30);  // the line above, out over the link
+  if (!c6dfu_boot_flasher()) Log().printf("[dfu] no flasher partition on this C6: staying\n");
+}
+
 void setup() {
   Serial.begin(115200);
   // The console's TX is non-blocking (the log drain task writes it): a disconnected
@@ -882,8 +893,9 @@ void setup() {
   // running from flash). Only on the flash it was measured on; the stock lock otherwise.
   uint32_t jedec = 0;
   const int fsus = lm_flash_auto_suspend_enable(&jedec);
-  // This front end runs the mesh layer: the P4's Welcome says "mesh" (LK_FE_MESH).
-  frontend_link_set_features(LK_FE_MESH);
+  // This front end runs the mesh layer: the P4's Welcome says "mesh" (LK_FE_MESH). It obeys
+  // LK_OP_DFU, and its image checks the SDIO D2 strap at boot (c6dfu_boot_hook, LK_FE_DFU).
+  frontend_link_set_features(LK_FE_MESH | LK_FE_DFU);
   // The SDIO slave first: the P4 probes for this front end as soon as it boots.
   frontend_link_begin();
   // The mesh's wss connection ends with its owner's session (mesh_app); the link's own

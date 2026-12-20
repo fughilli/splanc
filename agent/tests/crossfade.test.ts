@@ -165,6 +165,20 @@ describe("crossfade (one player)", { skip }, () => {
     assert.ok(steps >= 2 && steps <= 8, `paced to the player: ${steps} steps`);
   });
 
+  test("ppa_blend (experimental, P4) rides on the glide; off by default", async () => {
+    player.features = [...DECK_FEATURES, "xf_ramp"];
+    session.close();
+    session = await connect(player);
+    await session.deployEffect("calm", CALM, true);
+    const cue = await session.cueCrossfade("storm", STORM, await compile(STORM));
+    await session.fadeCrossfade(cue.to, 0.3, { from: cue.from, curve: "linear", ppaBlend: true });
+    const glide = player.xfTimeline.filter((e) => e.durationMs > 0);
+    assert.equal(glide.length, 1);
+    assert.equal(glide[0]!.ppaBlend, true);
+    await session.fadeCrossfade(cue.from, 0.3, { curve: "linear" });
+    assert.equal(player.xfTimeline.filter((e) => e.durationMs > 0).at(-1)!.ppaBlend, undefined, "off unless asked");
+  });
+
   test("the outgoing effect is the rollback target even when this bridge didn't deploy it", async () => {
     // The app put "aurora" on deck A; the bridge has no record (and no bytecode) of it.
     const c = await compile(CALM);
