@@ -147,12 +147,34 @@ def plan_records(
     return records
 
 
+# One TLS record of exactly MAX_RECORD bytes made only of masked client pings: 125 with
+# a 125 B payload (131 B each) and one with a 3 B payload, 16375 + 9 = 16384 B. Any
+# player or front end pongs pings itself, so this needs nothing behind the device.
+PING_RECORD_PINGS = 126
+
+
+def ping_record() -> tuple[bytes, int]:
+    """(record bytes, pings in it): MAX_RECORD bytes of client ping frames."""
+    frames = [ws_client_frame(bytes([i]) * 125, OP_PING) for i in range(PING_RECORD_PINGS - 1)]
+    frames.append(ws_client_frame(b"end", OP_PING))
+    rec = b"".join(frames)
+    assert len(rec) == MAX_RECORD, len(rec)
+    return rec, len(frames)
+
+
 @dataclass
 class BigResult:
-    """What the 16 KB record phase saw."""
+    """What the 16 KB record phase saw.
+
+    strict: the device says `tls_rx16k` (or the run forces it): every record must be
+    answered and the session must survive. Otherwise (a C6 player, whose heap has no
+    block for a 16 KB record's buffer today) the records may be refused; what gates is
+    that the device stays well (the driver's prompt fresh handshake + crash scan): no
+    worse than before, when every record over 6 KB closed the connection."""
 
     ran: bool = False
-    skipped: str = ""  # why it didn't run (old firmware without tls_rx16k)
+    strict: bool = False
+    skipped: str = ""  # why it didn't run (--big-records off, no rounds)
     records_sent: int = 0
     records_answered: int = 0
     max_record: int = 0
@@ -162,7 +184,8 @@ class BigResult:
     notes: list[str] = field(default_factory=list)
 
     @property
-    def ok(self) -> bool:
+    def accepted(self) -> bool:
+        """Every record answered and the session alive afterwards."""
         return (
             self.ran
             and not self.error
@@ -170,11 +193,17 @@ class BigResult:
             and (self.records_answered == self.records_sent > 0)
         )
 
+    @property
+    def ok(self) -> bool:
+        return self.ran and (self.accepted or not self.strict)
+
     def line(self) -> str:
         if not self.ran:
             return f"BIG skipped ({self.skipped})"
         return (
-            f"BIG records={self.records_answered}/{self.records_sent} "
+            f"BIG mode={'strict' if self.strict else 'graceful'} "
+            f"accepted={'yes' if self.accepted else 'no'} "
+            f"records={self.records_answered}/{self.records_sent} "
             f"full16k={self.full_records} max_record={self.max_record} "
             f"session_alive={'yes' if self.session_alive else 'no'} "
             f"verdict={'PASS' if self.ok else 'FAIL'}"

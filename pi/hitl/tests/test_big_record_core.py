@@ -13,10 +13,12 @@ from big_record_core import (
     MAX_RECORD,
     OP_BINARY,
     OP_PING,
+    PING_RECORD_PINGS,
     WS_RX,
     BigResult,
     heap_summary,
     parse_server_frames,
+    ping_record,
     plan_records,
     window_size,
     ws_client_frame,
@@ -106,13 +108,23 @@ def test_server_frames_parse_across_reads():
     assert frames == [(0x2, b"y" * 300), (0xA, b"")] and rest == b""
 
 
-def test_result_needs_every_record_answered_and_the_session_alive():
-    r = BigResult(ran=True, records_sent=4, records_answered=4, session_alive=True)
-    assert r.ok and "verdict=PASS" in r.line()
-    assert not BigResult(ran=True, records_sent=4, records_answered=3, session_alive=True).ok
-    assert not BigResult(ran=True, records_sent=4, records_answered=4, session_alive=False).ok
-    assert not BigResult(ran=True, records_sent=0, records_answered=0, session_alive=True).ok
-    assert not BigResult(skipped="no tls_rx16k").ok
+def test_strict_needs_every_record_answered_and_the_session_alive():
+    r = BigResult(ran=True, strict=True, records_sent=4, records_answered=4, session_alive=True)
+    assert r.ok and r.accepted and "verdict=PASS" in r.line() and "mode=strict" in r.line()
+    for bad in (
+        dict(records_sent=4, records_answered=3, session_alive=True),
+        dict(records_sent=4, records_answered=4, session_alive=False),
+        dict(records_sent=0, records_answered=0, session_alive=True),
+        dict(records_sent=4, records_answered=4, session_alive=True, error="ConnectionError: x"),
+    ):
+        assert not BigResult(ran=True, strict=True, **bad).ok, bad
+    assert not BigResult(skipped="--big-records off").ok
+
+
+def test_graceful_reports_a_refusal_without_failing():
+    r = BigResult(ran=True, records_sent=1, error="ConnectionError: device closed")
+    assert r.ok and not r.accepted
+    assert "mode=graceful accepted=no" in r.line() and "verdict=PASS" in r.line()
 
 
 _TAIL = "rekeys=0 tls=7000/10240 slots=0/2 slots_peak=2 big=16717 fb=0"
@@ -142,3 +154,15 @@ def test_heap_summary_after_a_marker_and_on_old_firmware():
     old = "[relay] heap=91234 max=60000 min=88000 win=1 ws=0 rekeys=0 tls=0/14336 slots=0/3 fb=0"
     s = heap_summary(old)
     assert s.min_free == 88000 and s.rx16_borrows is None and "rx16=?/?" in s.line()
+
+
+def test_ping_record_is_exactly_one_full_record_of_pings():
+    rec, pings = ping_record()
+    assert len(rec) == MAX_RECORD and pings == PING_RECORD_PINGS
+    # Unmask-free check of the framing: walk the frame headers.
+    i = n = 0
+    while i < len(rec):
+        assert rec[i] == 0x80 | OP_PING and rec[i + 1] & 0x80
+        i += 2 + 4 + (rec[i + 1] & 0x7F)
+        n += 1
+    assert i == len(rec) and n == pings

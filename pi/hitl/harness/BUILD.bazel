@@ -212,6 +212,7 @@ py_library(
         "poe_switch.py",
         "power_core.py",
         "provision.py",
+        "raw_wss.py",
         "rejoin_loop_core.py",
         "rig_isolation_core.py",
         "schedule_core.py",
