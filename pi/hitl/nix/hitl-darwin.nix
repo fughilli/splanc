@@ -97,7 +97,10 @@
   #   advertise ? true                   tell reservations about it (HITL_WIFI_SSID/PASS
   #                                      in the session env). false while the bench's
   #                                      phones aren't on it yet: a real-BLE phone lane
-  #                                      then routes away from this rig, as before
+  #                                      then routes away from this rig, as before.
+  #                                      [ "android" ] = the Android lane only
+  #                                      (HITL_ANDROID_WIFI_SSID/PASS), for a bench whose
+  #                                      Android phones are on the AP and iPhones aren't
   # See "Managed bench AP" below for what it runs and why not Internet Sharing.
 , benchAp ? null
   # The bench C6s' TX attenuation in dB below full power (firmware "WIFI TXATTEN",
@@ -221,6 +224,14 @@ let
       dns = [ "1.1.1.1" "8.8.8.8" ];
       advertise = true;
     } // benchAp;
+  # The session-env prefixes the AP is advertised under (see benchAp.advertise).
+  benchApAdvertise =
+    let a = benchApCfg.advertise; in
+    if builtins.isList a then
+      assert lib.assertMsg (builtins.all (l: l == "android") a)
+        "benchAp.advertise: a list may only name \"android\" (the one lane that reads HITL_<LANE>_WIFI_*)";
+      map (l: "HITL_${lib.toUpper l}_WIFI") a
+    else if a then [ "HITL_WIFI" ] else [ ];
   benchApTool = pkgs.runCommandCC "hitl-bench-ap" { } ''
     mkdir -p $out/bin
     $CC -fobjc-arc -Wno-arc-performSelector-leaks -framework Foundation \
@@ -249,10 +260,11 @@ let
   # Idempotent; run at load and every 60 s, so it also heals after a reboot (the
   # Wi-Fi port comes up as a client first) or anything that knocks the AP down.
   # Never touches the wired uplink or the tailnet: it only changes wifiIf/apIf and
-  # the bridge. Also writes HITL_WIFI_SSID/HITL_WIFI_PASS into the reservation
-  # user's ~/.ssh/environment (the seam phone_e2e and the phone fitness check read)
-  # when advertise is on, and strips them when it's off, keeping any other lines
-  # there; the passphrase is never echoed.
+  # the bridge. Also writes HITL_WIFI_SSID/HITL_WIFI_PASS (or, advertised to the
+  # Android lane only, HITL_ANDROID_WIFI_SSID/PASS) into the reservation user's
+  # ~/.ssh/environment (the seam phone_e2e and the phone fitness check read), and
+  # strips the ones not advertised, keeping any other lines there; the passphrase
+  # is never echoed.
   benchApUp = pkgs.writeShellScript "hitl-bench-ap-up" ''
     set -u
     psk=${benchApCfg.pskFile}
@@ -277,12 +289,12 @@ let
     env=/Users/${daemonUser}/.ssh/environment
     if [ -d "$(dirname "$env")" ]; then
       want=$(mktemp)
-      advertise=${if benchApCfg.advertise then "1" else ""}
-      { [ -f "$env" ] && grep -Ev '^HITL_WIFI_(SSID|PASS)=' "$env"
-        if [ -n "$advertise" ]; then
-          echo "HITL_WIFI_SSID=${benchApCfg.ssid}"
-          printf 'HITL_WIFI_PASS=%s\n' "$(cat "$psk")"
-        fi; } >"$want"
+      { [ -f "$env" ] && grep -Ev '^HITL_(ANDROID_)?WIFI_(SSID|PASS)=' "$env"
+        ${lib.concatMapStrings (v: ''
+        echo "${v}_SSID=${benchApCfg.ssid}"
+        printf '${v}_PASS=%s\n' "$(cat "$psk")"
+        '') benchApAdvertise}
+        true; } >"$want"
       if ! cmp -s "$want" "$env"; then
         install -m 600 -o ${daemonUser} "$want" "$env"
       fi

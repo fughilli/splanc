@@ -116,6 +116,23 @@ class CommandPlanTests(unittest.TestCase):
                 AndroidDeviceTarget().setup(PORTS)
         self.assertFalse(any("reverse" in c.args[0] for c in calls.call_args_list))
 
+    def test_an_unlocked_phone_is_only_woken_never_typed_into(self) -> None:
+        import subprocess
+
+        def run(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout="mDreamingLockscreen=false")
+
+        with (
+            patch.dict(os.environ, {"HITL_ANDROID_PIN": "1234"}),
+            patch("phone_target._adb_prefix", return_value=["adb"]),
+            patch("phone_target.subprocess.run", side_effect=run) as calls,
+        ):
+            AndroidDeviceTarget().setup(PORTS)
+        sent = [" ".join(c.args[0]) for c in calls.call_args_list]
+        self.assertTrue(any("KEYCODE_WAKEUP" in c for c in sent))
+        self.assertFalse(any("input text" in c or "input swipe" in c for c in sent))
+        self.assertTrue(any("reverse" in c for c in sent))
+
     def test_unlock_waits_for_keyguard_to_dismiss(self) -> None:
         import subprocess
 

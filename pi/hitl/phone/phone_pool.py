@@ -9,7 +9,8 @@ only probes :8087; amd-rig's phone daemon is on :8088).
 
 A rig can carry a matching unit and still not be able to run a lane: a Mac bench
 with no Wi-Fi network in its reservation env can't provision a real C6, and the
-Android harness needs a Linux rig container (hitl-flash, /dev/ttyACM0). That's per
+Android harness needs the DUT's console tools (a Linux rig container's hitl-flash +
+/dev/ttyACM0, or a Mac session's esptool + the board's HITL_ADAPTER_SERIAL). That's per
 rig config, invisible in /status, so the lane checks the reserved session (see
 `unfit_reason`) and, unless the caller pinned the rig or unit, releases it and
 tries the next rig. When no rig is left the run FAILS with every rig's reason; it
@@ -36,8 +37,10 @@ DEFAULT_EXTRA_SERVERS = ("http://amd-rig:8088",)
 
 # Lab provisioning networks a rig serves its phone units without putting them in the
 # reservation env. World-readable bench creds (amd-rig's hostapd, hitl-amd-ap.nix),
-# keyed by rig host name. A Mac bench gives HITL_WIFI_SSID/PASS in the session env
-# instead (the daemon user's ~/.ssh/environment).
+# keyed by rig host name. A Mac bench gives the network in the session env instead
+# (the daemon user's ~/.ssh/environment, written by hitl-darwin.nix's benchAp):
+# HITL_WIFI_SSID/PASS for every lane, or HITL_ANDROID_WIFI_SSID/PASS for the Android
+# lane only (hitl-rig-mac-2's Motorolas are on its bench AP, its iPhones are not).
 RIG_WIFI = {"amd-rig": ("amd-rig-ap", "amd-rig-provision")}
 
 # Most rigs one acquire() routes away from before it gives up.
@@ -115,8 +118,15 @@ PROBE_CMD = (
     'printf "ios_attached=%s\\n" '
     '"$(idevice_id -l 2>/dev/null | grep -qx "$HITL_IOS_UDID" && echo yes || echo no)"; fi; '
     'printf "android_serial=%s\\n" "${HITL_ANDROID_SERIAL:+set}"; '
+    # The Android lane's own network (HITL_ANDROID_WIFI_*), when the bench names one
+    # for its Android phones only (see RIG_WIFI).
+    'printf "android_wifi_ssid=%s\\n" "$HITL_ANDROID_WIFI_SSID"; '
+    'printf "android_wifi_pass=%s\\n" "${HITL_ANDROID_WIFI_PASS:+set}"; '
+    # The DUT console tools: a Linux rig container's, or a Mac session's.
     'printf "hitl_flash=%s\\n" "$(command -v hitl-flash >/dev/null 2>&1 && echo yes)"; '
-    'printf "ttyacm0=%s\\n" "$(test -e /dev/ttyACM0 && echo yes)"'
+    'printf "ttyacm0=%s\\n" "$(test -e /dev/ttyACM0 && echo yes)"; '
+    'printf "esptool=%s\\n" "$(command -v esptool.py >/dev/null 2>&1 && echo yes)"; '
+    'printf "adapter_serial=%s\\n" "${HITL_ADAPTER_SERIAL:+set}"'
 )
 
 
@@ -129,33 +139,60 @@ def parse_probe(out: str) -> dict[str, str]:
     return facts
 
 
-def wifi_for(rig: str, facts: dict[str, str], ssid: str = "", psk: str = "") -> tuple[str, bool]:
-    """The network the lane provisions the C6 onto, and whether its PSK comes from
-    the session env: an explicit ssid, else the session's HITL_WIFI_SSID, else the
-    rig's entry in RIG_WIFI. ("", False) when the rig has none."""
+def wifi_for(
+    rig: str, facts: dict[str, str], ssid: str = "", lane: Lane | None = None
+) -> tuple[str, str]:
+    """The network the lane provisions the C6 onto, and the session env var holding
+    its PSK ("" when it isn't in the session): an explicit ssid, else the session's
+    lane-scoped HITL_<LANE>_WIFI_SSID (probed for Android only), else HITL_WIFI_SSID, else the rig's entry
+    in RIG_WIFI. ("", "") when the rig has none."""
     if ssid:
-        return ssid, False
+        return ssid, ""
+    if lane is not None and facts.get(f"{lane.name}_wifi_ssid"):
+        var = f"{lane.env_prefix}_WIFI_PASS"
+        return facts[f"{lane.name}_wifi_ssid"], var if facts.get(f"{lane.name}_wifi_pass") else ""
     if facts.get("wifi_ssid"):
-        return facts["wifi_ssid"], bool(facts.get("wifi_pass"))
+        return facts["wifi_ssid"], "HITL_WIFI_PASS" if facts.get("wifi_pass") else ""
     if rig in RIG_WIFI:
-        return RIG_WIFI[rig][0], False
-    return "", False
+        return RIG_WIFI[rig][0], ""
+    return "", ""
 
 
 def resolve_wifi(
-    rig: str, facts: dict[str, str], ssid: str, psk: str, session_psk: Callable[[], str]
+    rig: str,
+    facts: dict[str, str],
+    ssid: str,
+    psk: str,
+    session_psk: Callable[[str], str],
+    lane: Lane | None = None,
 ) -> tuple[str, str]:
-    """(ssid, psk) the lane provisions onto (see wifi_for); `session_psk` reads
-    HITL_WIFI_PASS from the reserved session, only when that's where the network
-    came from."""
-    name, from_session = wifi_for(rig, facts, ssid)
+    """(ssid, psk) the lane provisions onto (see wifi_for); `session_psk(var)` reads
+    the PSK env var `var` from the reserved session, only when that's where the
+    network came from."""
+    name, var = wifi_for(rig, facts, ssid, lane)
     if ssid:
         return ssid, psk
-    if from_session:
-        return name, session_psk()
-    if name:
+    if var:
+        return name, session_psk(var)
+    if name and name == RIG_WIFI.get(rig, ("", ""))[0]:
         return name, RIG_WIFI[rig][1]
-    return "", ""
+    return name, ""
+
+
+def read_session_psk(res) -> Callable[[str], str]:
+    """`session_psk` for resolve_wifi over a reservation's ssh (never logs it)."""
+
+    def read(var: str) -> str:
+        if not var.replace("_", "").isalnum():
+            raise ValueError(f"not an env var name: {var!r}")
+        return res.ssh(f'printf %s "${var}"', capture=True, timeout=30).stdout or ""
+
+    return read
+
+
+def darwin(facts: dict[str, str]) -> bool:
+    """The reserved session is a Mac's (darwin runner: no container, host tools)."""
+    return facts.get("os") == "Darwin"
 
 
 def unfit_reason(
@@ -170,15 +207,26 @@ def unfit_reason(
     if lane is ANDROID:
         if facts.get("android_serial") != "set":
             return f"{rig}: the unit's session has no HITL_ANDROID_SERIAL (no phone to drive)"
-        if facts.get("hitl_flash") != "yes" or facts.get("ttyacm0") != "yes":
+        if darwin(facts):
+            # A Mac session: the harness drives the C6 with esptool + pyserial on the
+            # port HITL_ADAPTER_SERIAL names (mac_dut.py).
+            if facts.get("esptool") != "yes" or facts.get("adapter_serial") != "set":
+                return (
+                    f"{rig}: the Mac session can't reach the unit's C6 (needs esptool.py on "
+                    "PATH and the board's HITL_ADAPTER_SERIAL)"
+                )
+        elif facts.get("hitl_flash") != "yes" or facts.get("ttyacm0") != "yes":
             return (
-                f"{rig}: the Android harness runs only in a Linux rig container (hitl-flash, "
-                f"/dev/ttyACM0); this unit gives a {facts.get('os') or 'non-container'} session"
+                f"{rig}: the Android harness needs a Linux rig container (hitl-flash, "
+                f"/dev/ttyACM0) or a Mac session; this unit gives a "
+                f"{facts.get('os') or 'non-container'} session without them"
             )
-    if needs_wifi and not wifi_for(rig, facts, ssid)[0]:
+    if needs_wifi and not wifi_for(rig, facts, ssid, lane)[0]:
         return (
             f"{rig}: no Wi-Fi network for the phone and its C6: the session has no "
-            "HITL_WIFI_SSID/HITL_WIFI_PASS (host config: the daemon user's ~/.ssh/environment)"
+            + ("HITL_ANDROID_WIFI_SSID or " if lane is ANDROID else "")
+            + "HITL_WIFI_SSID/HITL_WIFI_PASS (host config: the daemon user's "
+            "~/.ssh/environment)"
         )
     return ""
 

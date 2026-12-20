@@ -18,9 +18,11 @@ py_library(
         "driver_server.py",
         "ensure_phone_on_ap.py",
         "fixture_restore.py",
+        "ios_serial_diag.py",  # mac_dut.py's app reset
         "ios_ui.py",
         "journey_runner.py",
         "launcher.py",
+        "mac_dut.py",  # the Mac bench's C6 console tools (android_journeys in a darwin session)
         "mock_device.py",
         "phone_pool.py",
         "phone_target.py",
@@ -161,8 +163,9 @@ py_test(
 )
 
 # Automated Android phone-HITL journeys — the unattended CI rep on any free unit of
-# type `android-phone` (a real phone + real C6; today amd-rig's, on its :8088 phone
-# daemon, which phone_pool.py adds to the discovered pool), ships
+# type `android-phone` (a real phone + real C6: amd-rig's, on its :8088 phone daemon,
+# which phone_pool.py adds to the discovered pool, and hitl-rig-mac-2's two Motorolas,
+# run in the Mac's darwin session via mac_dut.py), ships
 # this harness + the web app + solver + netstack bundle into the env, flashes +
 # provisions its C6 onto the rig's network, puts the phone on it, and runs phone_e2e in-env
 # (real Web-Bluetooth + cert-trust via adb/uiautomator). See android_journeys.py.
@@ -283,6 +286,18 @@ py_test(
     ],
     imports = ["."],
     main = "android_journeys_test.py",
+    deps = [
+        ":phone",  # phone_pool (session_for)
+        "//pi/hitl/harness",  # provision.parse_wire_log
+    ],
+)
+
+# mac_dut: the Mac bench's esptool argv, boot evidence and TX attenuation, offline.
+py_test(
+    name = "mac_dut_test",
+    srcs = ["mac_dut_test.py"],
+    imports = ["."],
+    deps = [":phone"],
 )
 
 # Dry-run tests for the reservation-driven iOS runner: payload manifest + the remote
