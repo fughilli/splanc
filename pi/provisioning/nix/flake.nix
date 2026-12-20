@@ -18,7 +18,10 @@
 
   description = "LED Mapper — Raspberry Pi image + live-deploy (sbc-deploy consumer)";
 
-  inputs.sbc-deploy.url = "github:fughilli/sbc-deploy/build-data?dir=nix";
+  # sbc-deploy main @ 23c03bd, the same rev as //MODULE.bazel on main. This used to
+  # track the long-merged `build-data` branch (990f071, sbc-deploy #12); both revs
+  # evaluate the ledmapper system to the identical toplevel derivation.
+  inputs.sbc-deploy.url = "github:fughilli/sbc-deploy/23c03bdcefa0cd4b90ea1ec611456984d91a389a?dir=nix";
 
   outputs = { self, sbc-deploy, ... }:
     let
