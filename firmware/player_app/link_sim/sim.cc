@@ -84,7 +84,18 @@ void run_c6_once() {
   g_in_c6 = false;
 }
 
+extern "C" bool lm_dump_send(const uint8_t *data, size_t len);
+bool g_p4_stall_chatty = false;
+int64_t g_p4_chat_us = 0;
+
 void run_p4_once() {
+  // A busy loop task with the P4's other tasks still sending (render stats, the tracker's
+  // telemetry): the front end keeps hearing it, so it counts the P4 as up.
+  if (g_p4_up && g_p4_stall_chatty && g_now < g_p4_stall_until && g_now - g_p4_chat_us >= 50 * 1000) {
+    g_p4_chat_us = g_now;
+    const uint8_t line[] = {'.'};
+    lm_dump_send(line, sizeof line);
+  }
   if (g_in_p4 || !g_p4_up || g_now < g_p4_stall_until) return;
   g_in_p4 = true;
   netstack_loop();
@@ -275,7 +286,13 @@ void frontend_dfu_requested(void) {}
 // -- the C6's network (frontend_link.cpp's netstack_* calls, renamed) -------------------
 
 void (*c6_netstack_session_closed)(uint16_t session) = nullptr;
-bool c6_netstack_ws_send_to(uint16_t, uint8_t *, size_t) { return true; }
+static std::vector<linksim::WsSend> g_ws_sends;
+bool c6_netstack_ws_send_to(uint16_t session, uint8_t *data, size_t len) {
+  g_ws_sends.push_back(linksim::WsSend{session, std::vector<uint8_t>(data, data + len)});
+  return true;
+}
+const std::vector<linksim::WsSend> &linksim::ws_sends() { return g_ws_sends; }
+void linksim::clear_ws_sends() { g_ws_sends.clear(); }
 bool c6_netstack_osc_send(const uint8_t *, size_t) { return true; }
 int c6_netstack_log_send(const uint8_t *, size_t len) { return (int)len; }
 int c6_netstack_osc_stats(char *, size_t, bool *) { return 0; }
@@ -343,7 +360,14 @@ void run_ms(int ms) {
 
 void set_c6_runs_other_image(bool other) { g_c6_other = other; }
 
-void p4_stall_ms(int ms) { g_p4_stall_until = g_now + ms * 1000LL; }
+void p4_stall_ms(int ms) {
+  g_p4_stall_until = g_now + ms * 1000LL;
+  g_p4_stall_chatty = false;
+}
+void p4_busy_ms(int ms) {
+  g_p4_stall_until = g_now + ms * 1000LL;
+  g_p4_stall_chatty = true;
+}
 int64_t now_us() { return g_now; }
 const std::vector<Delivered> &delivered() { return g_delivered; }
 const std::vector<std::vector<uint8_t>> &osc_received() { return g_osc; }
