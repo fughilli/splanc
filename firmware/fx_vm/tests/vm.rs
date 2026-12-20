@@ -1379,3 +1379,73 @@ fn pub_graph_helpers_match_opcodes() {
     let led = Led { dist: 0.42, ..Default::default() };
     assert_eq!(fresh.led_dist(&led), 0.42);
 }
+
+// -- FUG-107 driver I2C: only the polling VM reaches the bus ----------------------
+
+/// `i2c_read8(0x68, 0x3B)` into state[0], as `poll()` (driver) or `update()`.
+fn i2c_read_prog(driver: bool) -> Vec<u8> {
+    let code = [
+        Op::PushConst as u8, 0, 0,
+        Op::PushConst as u8, 1, 0,
+        Op::I2cRead as u8, 1,
+        Op::StoreState as u8, 0, 1,
+        Op::Ret as u8, 0,
+    ];
+    let consts = [fx_const(0x68), fx_const(0x3B)];
+    let mut b = if driver { fxb(1, 0, NO_ENTRY, 0, &consts, &code) } else { fxb(1, 0, 0, NO_ENTRY, &consts, &code) };
+    if driver {
+        b[5] = FLAG_DRIVER;
+    }
+    b
+}
+
+/// A bus that, inside the poll's transaction, runs ANOTHER VM's i2c read — what a
+/// render frame preempting the driver task mid-poll looks like on the device.
+struct PreemptingBus {
+    reads: u32,
+    other: Box<Vm>,
+    other_prog: Vec<u8>,
+    other_saw: Option<i32>,
+}
+
+impl I2cBus for PreemptingBus {
+    fn write(&mut self, _addr: u8, _bytes: &[u8]) -> bool {
+        true
+    }
+    fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        assert_eq!((addr, reg), (0x68, 0x3B));
+        self.reads += 1;
+        if self.other_saw.is_none() {
+            self.other_saw = Some(i32::MIN); // (unguarded, the inner read re-enters here once)
+            let prog = self.other_prog.clone();
+            let p = Program::parse(&prog).expect("parse");
+            self.other.run_update(&p, &Frame::default());
+            let mut v = [0.0f32];
+            self.other.export(0, &mut v);
+            self.other_saw = Some(v[0].to_bits() as i32);
+        }
+        out[0] = 0x2A;
+        true
+    }
+}
+
+#[test]
+fn poll_bus_is_reachable_only_from_the_polling_vm() {
+    let drv = i2c_read_prog(true);
+    let prog = Program::parse(&drv).expect("parse");
+    let mut bus = PreemptingBus { reads: 0, other: Box::new(Vm::new()), other_prog: i2c_read_prog(false), other_saw: None };
+    let mut vm = Box::new(Vm::new());
+    let (outcome, _) = vm.run_poll(&prog, &Frame::default(), &mut bus, &Budget::instructions(10_000));
+    assert_eq!(outcome, Outcome::Ok);
+    let mut v = [0.0f32];
+    vm.export(0, &mut v);
+    assert_eq!(v[0].to_bits() as i32, 0x2A, "the driver's poll reads the bus");
+    assert_eq!(bus.other_saw, Some(-1), "another VM's i2c read mid-poll stays inert");
+    assert_eq!(bus.reads, 1, "only the polling VM reached the bus");
+    // And with no poll in flight at all, the same read is inert too.
+    let mut other = Vm::new();
+    let p = i2c_read_prog(false);
+    other.run_update(&Program::parse(&p).unwrap(), &Frame::default());
+    other.export(0, &mut v);
+    assert_eq!(v[0].to_bits() as i32, -1);
+}

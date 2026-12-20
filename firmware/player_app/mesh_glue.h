@@ -789,7 +789,7 @@ bool console(const char *line) {
   } else if (!strncmp(a, "TSF ", 4)) {
     Console().printf("[mesh] %s tsf\n", ns_mesh_set(g_mesh, 5, strtoul(a + 4, nullptr, 0)) ? "ok" : "?");
   } else if (!strcmp(a, "RANGE")) {
-    report(5);
+    report(7);
     Console().printf("[mesh] rangeend\n");
   } else if (!strncmp(a, "RANGE ", 6)) {
     const char *v = a + 6;

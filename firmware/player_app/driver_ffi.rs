@@ -1,6 +1,6 @@
 //! The driver VM host (FUG-107, docs/design/sensor-core.md §8; supersedes PR
 //! #96's design): runs ONE `.fxb` sensor driver — a program with `void poll()`
-//! and `export` declarations — on the loop task, on the same I2C bus seam as
+//! and `export` declarations — on its own task, on the same I2C bus seam as
 //! the native sensor core, and publishes its exports into the uniform pool BY
 //! NAME. A driver that exports `imu_raw_accel` + `imu_raw_gyro` (counts) can
 //! instead feed the native fusion (`feed_imu`), so the MPU-6050 runs either
@@ -10,11 +10,28 @@
 //! VM + export table) is heap memory the C++ host hands over (`LmDrvHost`),
 //! and is returned on remove_driver — the driver VM costs RAM only while used.
 //!
-//! Threading: everything here runs on the loop task under the player mutex
-//! (submit/remove/state from the message handler, lm_drv_poll from loop()).
+//! Threading (the driver runs on its own task, sensor_bus.cpp `drv_task`):
+//! - [`lm_drv_poll`] runs on the driver task holding the host's driver lock
+//!   (`LmDrvHost::lock`), never the player mutex: a render frame can't starve it
+//!   (on the loop task's try-lock it managed 33 of 100 Hz under a heavy effect,
+//!   docs/design/lp-core.md §4.3). It runs the VM and the bus I/O, STAGES the
+//!   exports in the slot (a seqlock, one writer) and, for `feed_imu`, queues
+//!   the raw sample with its poll time (an SPSC ring of [`IMU_RING`]).
+//! - [`lm_drv_publish`] copies the staged exports into the uniform pool; it is
+//!   called under the player mutex (render at each frame start, and the loop),
+//!   never blocks and never takes the driver lock.
+//! - [`lm_drv_ingest`] feeds the queued IMU samples to the native fusion on the
+//!   loop task (player mutex held, so in render's idle time): the driver task
+//!   preempts render at its poll times, so it carries only the bus I/O, not
+//!   the ~30–45 k-cycle `Hub::ingest` per sample (the native path's split too:
+//!   sample on time, fuse when the core is free).
+//! - submit/remove/state (loop task, player mutex held) take the driver lock
+//!   around the slot (order: player mutex -> driver lock; the driver task never
+//!   takes the player mutex, so there is no cycle).
 
 use core::ffi::c_void;
 use core::ptr::{addr_of, addr_of_mut};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use ledmapper_fx_vm::{Budget, Frame as FxFrame, Outcome, Program, Vm as FxVm, FLAG_DRIVER};
 use ledmapper_osc as osc;
@@ -49,6 +66,14 @@ pub struct LmDrvHost {
     /// with another duty (LED outputs, the I2C bus, USB, flash).
     pub gpio_read: Option<unsafe extern "C" fn(pin: u8) -> i32>,
     pub gpio_mode: Option<unsafe extern "C" fn(pin: u8, mode: u8) -> bool>,
+    /// The driver lock (a FreeRTOS mutex): `lock(true)` takes, `lock(false)`
+    /// gives. The driver task holds it across [`lm_drv_poll`]. None = no-op
+    /// (host tests: one thread).
+    pub lock: Option<unsafe extern "C" fn(take: bool)>,
+    /// A driver was loaded (called with the driver lock held): start the
+    /// driver task if it isn't running. It exits by itself once
+    /// [`lm_drv_poll`] reports no driver.
+    pub started: Option<unsafe extern "C" fn()>,
     /// The driver UART (uart_* intrinsics, UART_DEV's registers): `uart_write(reg,
     /// val)` -> the register write's result (1 = done; for reg 1, the echo matched);
     /// `uart_read(reg)` -> a byte / count, or -1 (timeout, closed). None: no UART.
@@ -67,10 +92,36 @@ static mut HOST: LmDrvHost = LmDrvHost {
     cycles: None,
     gpio_read: None,
     gpio_mode: None,
+    lock: None,
+    started: None,
     uart_write: None,
     uart_read: None,
     probe: None,
 };
+
+/// [`lm_drv_poll`]'s answer when no driver is loaded (the driver task exits).
+pub const DRV_NONE: u32 = u32::MAX;
+
+/// Holds the host's driver lock for its lifetime.
+struct DrvLock;
+
+impl DrvLock {
+    unsafe fn take() -> DrvLock {
+        if let Some(f) = (*addr_of!(HOST)).lock {
+            f(true);
+        }
+        DrvLock
+    }
+}
+
+impl Drop for DrvLock {
+    fn drop(&mut self) {
+        // SAFETY: HOST is set once at boot, before any driver exists.
+        if let Some(f) = unsafe { (*addr_of!(HOST)).lock } {
+            unsafe { f(false) };
+        }
+    }
+}
 
 /// The pseudo I2C address the compiler aims the GPIO intrinsics at
 /// (fx_compiler GPIO_DEV): no 7-bit address reaches it.
@@ -148,6 +199,29 @@ struct Driver {
     instr_mean: u32,
     bus_ops_last: u32,
     jitter_us_max: u32,
+    // Staged exports (written by the driver task, published under the player
+    // mutex): a seqlock — odd while a poll writes, bumped to even after.
+    stage: [[f32; 4]; DRV_MAX_EXPORTS],
+    stage_seq: AtomicU32,
+    /// The stage_seq last published (player mutex holders only).
+    published_seq: u32,
+    // feed_imu samples queued for the fusion (driver task -> loop task).
+    imu_ring: [ImuSample; IMU_RING],
+    imu_head: AtomicU32,
+    imu_tail: AtomicU32,
+}
+
+/// `feed_imu` samples the driver task may queue ahead of the fusion: 160 ms at
+/// 100 Hz (render frames are ~20–30 ms). A full ring drops the NEWEST sample;
+/// the fusion's dt comes from each sample's own poll time, so a drop costs a
+/// sample, never accuracy.
+pub const IMU_RING: usize = 16;
+
+#[derive(Clone, Copy)]
+struct ImuSample {
+    accel: [i16; 3],
+    gyro: [i16; 3],
+    t_us: u64,
 }
 
 static mut DRV: *mut Driver = core::ptr::null_mut();
@@ -168,14 +242,103 @@ pub fn slot_bytes() -> usize {
     core::mem::size_of::<Driver>()
 }
 
-/// The VM-facing bus: the sensor core's LmI2cOps, counting ops and failures.
+/// The pseudo devices above [`GPIO_DEV`]: `i2c_prefetch(addr, reg, n)` writes
+/// `[reg, n]` to `PREFETCH_DEV + addr` (fx_compiler I2C_PREFETCH_DEV).
+pub const PREFETCH_DEV: u8 = 0x80;
+/// The most bytes one prefetch reads (the C6 I2C FIFO).
+pub const PREFETCH_MAX: usize = 32;
+
+/// The VM-facing bus: the sensor core's LmI2cOps, counting transactions and
+/// failures (and the cycles spent in them, for [`lm_drv_prof_take`]).
+///
+/// `i2c_prefetch` (D-864): one transaction reads a register window, and the
+/// poll's reads inside it are answered from `win` without touching the bus, so
+/// an MPU-6050 sample is 1 transaction instead of 6. Each poll gets a fresh bus,
+/// so a window never outlives its poll; a write to the device drops it.
 struct DrvBus {
     ops: u32,
     errors: u32,
+    cyc: u32,
+    win_dev: u8, // 0 = no window (0 is never a device: the general call address)
+    win_reg: u8,
+    win_len: u8,
+    win: [u8; PREFETCH_MAX],
+}
+
+impl DrvBus {
+    fn new() -> Self {
+        DrvBus { ops: 0, errors: 0, cyc: 0, win_dev: 0, win_reg: 0, win_len: 0, win: [0; PREFETCH_MAX] }
+    }
+
+    /// One `write_read` transaction, counted and timed.
+    fn xfer(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        self.ops += 1;
+        let c0 = now_cyc();
+        let ok = unsafe { sensor_ffi::bus_write_read(addr, &[reg], out) };
+        self.cyc = self.cyc.wrapping_add(now_cyc().wrapping_sub(c0));
+        self.errors += !ok as u32;
+        ok
+    }
+
+    /// `i2c_prefetch(dev, reg, n)`: read the window in one transaction.
+    fn prefetch(&mut self, dev: u8, bytes: &[u8]) -> bool {
+        self.win_dev = 0;
+        let &[reg, n] = bytes else { return false };
+        if n == 0 || n as usize > PREFETCH_MAX {
+            return false;
+        }
+        let mut win = [0u8; PREFETCH_MAX];
+        if !self.xfer(dev, reg, &mut win[..n as usize]) {
+            return false;
+        }
+        self.win = win;
+        (self.win_dev, self.win_reg, self.win_len) = (dev, reg, n);
+        true
+    }
+
+    /// A read inside the prefetched window, answered from it.
+    fn from_window(&self, dev: u8, reg: u8, out: &mut [u8]) -> bool {
+        let off = reg.wrapping_sub(self.win_reg) as usize;
+        if self.win_dev != dev || dev == 0 || reg < self.win_reg || off + out.len() > self.win_len as usize {
+            return false;
+        }
+        out.copy_from_slice(&self.win[off..off + out.len()]);
+        true
+    }
+}
+
+/// The current cycle count (0 without the host callback).
+fn now_cyc() -> u32 {
+    // SAFETY: HOST is set once at boot, before any driver exists.
+    unsafe { (*addr_of!(HOST)).cycles }.map(|f| unsafe { f() }).unwrap_or(0)
+}
+
+/// Where the driver task's poll cycles go, summed since the last
+/// [`lm_drv_prof_take`]: `[lm_drv_poll, run_poll, bus calls, staging, polls]`.
+/// Bus calls include the wire wait. Read by the LM_SENSOR_SIM bench only.
+static mut DRV_PROF: [u32; 5] = [0; 5];
+
+/// Copy out and reset the poll-cycle breakdown (5 words, see `DRV_PROF`).
+///
+/// # Safety
+/// `out` valid for 5 words; under the driver lock.
+#[no_mangle]
+pub unsafe extern "C" fn lm_drv_prof_take(out: *mut u32) {
+    let p = &mut *addr_of_mut!(DRV_PROF);
+    core::ptr::copy_nonoverlapping(p.as_ptr(), out, p.len());
+    *p = [0; 5];
 }
 
 impl ledmapper_fx_vm::I2cBus for DrvBus {
     fn write(&mut self, addr: u8, bytes: &[u8]) -> bool {
+        // 0x80 + a real 7-bit address (0x08 and up): 0x80..0x87 stay the pseudo devices
+        // (GPIO_DEV, UART_DEV, BLOB_DEV, PRESENT_DEV), below any device address.
+        if addr >= PREFETCH_DEV + 0x08 {
+            return self.prefetch(addr - PREFETCH_DEV, bytes);
+        }
+        if addr == self.win_dev {
+            self.win_dev = 0; // the write may change what the window holds
+        }
         self.ops += 1;
         // The pseudo devices: a refusal or timeout is the driver's answer (0 / -1),
         // never a bus error, like GPIO_DEV.
@@ -206,13 +369,18 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
                 _ => false,
             };
         }
+        let c0 = now_cyc();
         let ok = unsafe { sensor_ffi::bus_write(addr, bytes) };
+        self.cyc = self.cyc.wrapping_add(now_cyc().wrapping_sub(c0));
         self.errors += !ok as u32;
         ok
     }
     fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
-        self.ops += 1;
+        if self.from_window(addr, reg, out) {
+            return true;
+        }
         if addr == UART_DEV {
+            self.ops += 1;
             let v = match unsafe { (*addr_of!(HOST)).uart_read } {
                 Some(f) => unsafe { f(reg) },
                 None => -1,
@@ -220,6 +388,7 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
             return put_be(v, out);
         }
         if addr == PRESENT_DEV {
+            self.ops += 1;
             // i2c_present(addr): an address probe; absent is an answer (0), not a bus error.
             let host = unsafe { &*addr_of!(HOST) };
             let up = match (host.bus_ensure, host.probe) {
@@ -229,6 +398,7 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
             return put_be(up as i32, out);
         }
         if addr == BLOB_DEV {
+            self.ops += 1;
             let b = unsafe { &mut *addr_of_mut!(BLOB) };
             let v = match reg {
                 0 => b.total as i32,
@@ -245,6 +415,7 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
             return put_be(v, out);
         }
         if addr == GPIO_DEV {
+            self.ops += 1;
             // gpio_read(pin): one byte, 0 / 1; unavailable -> the VM's -1.
             let v = match unsafe { (*addr_of!(HOST)).gpio_read } {
                 Some(f) => unsafe { f(reg) },
@@ -259,9 +430,7 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
             }
             return true;
         }
-        let ok = unsafe { sensor_ffi::bus_write_read(addr, &[reg], out) };
-        self.errors += !ok as u32;
-        ok
+        self.xfer(addr, reg, out)
     }
 }
 
@@ -289,34 +458,43 @@ unsafe fn free_driver() {
     uniform_pool::clear_dynamic();
 }
 
-/// One loop-task step: run the driver's poll() if due, publish its exports.
+/// One driver-task step: run the driver's poll() if due and stage its exports
+/// (feed_imu: straight into the native fusion). Returns the microseconds from
+/// `now_us` until the next poll is due, or [`DRV_NONE`] when no driver is loaded.
+///
+/// The schedule is fixed-rate (`next += interval`, re-anchored only after a
+/// whole period was missed), so a late wake costs jitter, never rate. (The
+/// driver task rests at least as long as a poll took, so a runaway driver gets
+/// at most half the core whatever its priority: sensor_bus.cpp drv_task.)
 ///
 /// # Safety
-/// Loop task, under the player mutex.
+/// Driver task, holding the driver lock (host tests: the only thread).
 #[no_mangle]
-pub unsafe extern "C" fn lm_drv_poll(now_us: u64) {
+pub unsafe extern "C" fn lm_drv_poll(now_us: u64) -> u32 {
     if DRV.is_null() {
-        return;
+        return DRV_NONE;
     }
     let d = &mut *DRV;
+    let iv = d.interval_ms as u64 * 1000;
     if now_us < d.next_us {
-        return;
+        return us32((d.next_us - now_us).min(iv));
     }
-    // Lateness vs the schedule = the loop task's scheduling jitter.
-    let late = (now_us - d.next_us) as u32;
-    if d.polls > 0 && late > d.jitter_us_max {
-        d.jitter_us_max = late;
+    let p0 = now_cyc();
+    // Lateness vs the schedule = the driver task's wake-up jitter.
+    let late = now_us - d.next_us;
+    let late32 = late.min(u32::MAX as u64) as u32;
+    if d.polls > 0 && late32 > d.jitter_us_max {
+        d.jitter_us_max = late32;
     }
-    d.next_us = now_us + d.interval_ms as u64 * 1000;
-    let Ok(prog) = Program::parse(&d.bytes[..d.len]) else { return };
-    let mut bus = DrvBus { ops: 0, errors: 0 };
+    d.next_us = if d.next_us == 0 || late >= iv { now_us + iv } else { d.next_us + iv };
+    let Ok(prog) = Program::parse(&d.bytes[..d.len]) else { return us32(iv) };
+    let mut bus = DrvBus::new();
     let budget = Budget { instructions: DRV_BUDGET, deadline: None };
-    let cycles = (*addr_of!(HOST)).cycles;
-    let c0 = cycles.map(|f| f()).unwrap_or(0);
+    let c0 = now_cyc();
     // `time` (s) wraps every 1024 s so f32 keeps ~0.1 ms resolution for a
     // driver's debounce timers on any uptime; `dt` is the real gap since the
     // last poll (timers that accumulate dt never see the wrap).
-    let dt_us = if d.last_us == 0 { d.interval_ms as u64 * 1000 } else { now_us - d.last_us };
+    let dt_us = if d.last_us == 0 { iv } else { now_us - d.last_us };
     d.last_us = now_us;
     let frame = FxFrame {
         time: (now_us % 1_024_000_000) as f32 / 1e6,
@@ -325,7 +503,7 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) {
         ..Default::default()
     };
     let (outcome, counters) = d.vm.run_poll(&prog, &frame, &mut bus, &budget);
-    let c1 = cycles.map(|f| f()).unwrap_or(0);
+    let c1 = now_cyc();
     d.polls = d.polls.wrapping_add(1);
     d.bus_ops_last = bus.ops;
     d.bus_errors = d.bus_errors.wrapping_add(bus.errors);
@@ -347,13 +525,31 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) {
         d.instr_sum = 0;
         d.cyc_n = 0;
     }
-    // A poll with a bus error publishes nothing (a -1 read is a valid i16).
-    if d.last_outcome != 0 {
-        return;
+    // A poll with a bus error stages nothing (a -1 read is a valid i16).
+    if d.last_outcome == 0 {
+        stage_exports(d, now_us);
     }
+    let p1 = now_cyc();
+    let prof = &mut *addr_of_mut!(DRV_PROF);
+    for (w, v) in prof.iter_mut().zip([p1.wrapping_sub(p0), c, bus.cyc, p1.wrapping_sub(c1), 1]) {
+        *w = w.wrapping_add(v);
+    }
+    us32(d.next_us.saturating_sub(now_us).min(iv))
+}
+
+/// A wait in us as the u32 the C side takes (never [`DRV_NONE`]).
+fn us32(us: u64) -> u32 {
+    us.min(DRV_NONE as u64 - 1) as u32
+}
+
+/// Write the poll's exports into the stage (feed_imu samples go to the fusion).
+unsafe fn stage_exports(d: &mut Driver, now_us: u64) {
     let mut accel = None;
     let mut gyro = None;
-    for e in &d.exports[..d.n_exports] {
+    let seq = d.stage_seq.load(Ordering::Relaxed);
+    d.stage_seq.store(seq | 1, Ordering::Relaxed);
+    core::sync::atomic::fence(Ordering::Release);
+    for (i, e) in d.exports[..d.n_exports].iter().enumerate() {
         let mut v = [0.0f32; 4];
         d.vm.export(e.slot as usize, &mut v[..e.width as usize]);
         let name = &e.name[..e.name_len as usize];
@@ -361,13 +557,81 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) {
             accel = Some([v[0], v[1], v[2]]);
         } else if d.feed_imu && e.width == 3 && name == b"imu_raw_gyro" {
             gyro = Some([v[0], v[1], v[2]]);
-        } else {
-            uniform_pool::publish(name, &v[..e.width as usize]);
         }
+        core::ptr::write_volatile(addr_of_mut!(d.stage[i]), v);
     }
+    d.stage_seq.store((seq | 1).wrapping_add(1), Ordering::Release);
     if let (Some(a), Some(g)) = (accel, gyro) {
         let raw = |x: [f32; 3]| [x[0] as i16, x[1] as i16, x[2] as i16];
-        sensor_ffi::ingest_external(raw(a), raw(g), now_us);
+        let head = d.imu_head.load(Ordering::Relaxed);
+        if head.wrapping_sub(d.imu_tail.load(Ordering::Acquire)) < IMU_RING as u32 {
+            let slot = addr_of_mut!(d.imu_ring[head as usize % IMU_RING]);
+            core::ptr::write_volatile(slot, ImuSample { accel: raw(a), gyro: raw(g), t_us: now_us });
+            d.imu_head.store(head.wrapping_add(1), Ordering::Release);
+        }
+    }
+}
+
+/// Feed the queued `feed_imu` samples to the native fusion, oldest first.
+///
+/// # Safety
+/// Loop task, under the player mutex (the slot can't be freed meanwhile); the
+/// only consumer of the ring and, while the driver VM owns the IMU, the only
+/// context that touches the hub.
+#[no_mangle]
+pub unsafe extern "C" fn lm_drv_ingest() {
+    let d = DRV;
+    if d.is_null() {
+        return;
+    }
+    let head = (*d).imu_head.load(Ordering::Acquire);
+    let mut tail = (*d).imu_tail.load(Ordering::Relaxed);
+    while tail != head {
+        let s = core::ptr::read_volatile(addr_of!((*d).imu_ring[tail as usize % IMU_RING]));
+        tail = tail.wrapping_add(1);
+        (*d).imu_tail.store(tail, Ordering::Release);
+        sensor_ffi::ingest_external(s.accel, s.gyro, s.t_us);
+    }
+}
+
+/// Publish the latest staged exports into the uniform pool (no-op when nothing
+/// new was staged). Never blocks: a poll mid-write is simply picked up by the
+/// next call.
+///
+/// # Safety
+/// Under the player mutex (render frame start, the loop task).
+#[no_mangle]
+pub unsafe extern "C" fn lm_drv_publish() {
+    let d = DRV;
+    if d.is_null() {
+        return;
+    }
+    // Through the raw pointer (no `&mut Driver`): the driver task may be
+    // mid-poll on the same slot. Only the stage (seqlock, volatile) and the
+    // fields fixed at load (exports, feed_imu) are read here.
+    let s1 = (*d).stage_seq.load(Ordering::Acquire);
+    if s1 & 1 != 0 || s1 == (*d).published_seq {
+        return;
+    }
+    let n = (*d).n_exports;
+    let mut vals = [[0.0f32; 4]; DRV_MAX_EXPORTS];
+    // Volatile copy: the driver task may rewrite the stage under us (the seq
+    // check below then discards this copy).
+    for (i, v) in vals[..n].iter_mut().enumerate() {
+        *v = core::ptr::read_volatile(addr_of!((*d).stage[i]));
+    }
+    core::sync::atomic::fence(Ordering::Acquire);
+    if (*d).stage_seq.load(Ordering::Relaxed) != s1 {
+        return;
+    }
+    (*d).published_seq = s1;
+    let feed_imu = (*d).feed_imu;
+    for (e, v) in (*addr_of!((*d).exports))[..n].iter().zip(vals.iter()) {
+        let name = &e.name[..e.name_len as usize];
+        if feed_imu && e.width == 3 && (name == b"imu_raw_accel" || name == b"imu_raw_gyro") {
+            continue;
+        }
+        uniform_pool::publish(name, &v[..e.width as usize]);
     }
 }
 
@@ -434,6 +698,12 @@ unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), pb::S
         f.write(0);
     }
     addr_of_mut!((*p).last_outcome).write(0);
+    addr_of_mut!((*p).stage).write([[0.0; 4]; DRV_MAX_EXPORTS]);
+    addr_of_mut!((*p).stage_seq).write(AtomicU32::new(0));
+    addr_of_mut!((*p).published_seq).write(0);
+    addr_of_mut!((*p).imu_ring).write([ImuSample { accel: [0; 3], gyro: [0; 3], t_us: 0 }; IMU_RING]);
+    addr_of_mut!((*p).imu_head).write(AtomicU32::new(0));
+    addr_of_mut!((*p).imu_tail).write(AtomicU32::new(0));
     DRV = p;
     if feed_imu {
         // The VM driver now owns the IMU: stop the native sampler (if any) and
@@ -474,8 +744,14 @@ pub(crate) unsafe fn handle_submit_driver(frame: &[u8], out: *mut u8, out_cap: u
     let Some(CArm::SubmitDriver(m)) = client_arm(frame) else {
         return super::encode_reply(&fx_error("bad_fxb", "submit_driver is malformed"), out, out_cap);
     };
-    if let Err(e) = load(m.fxb(), m.poll_interval_ms(), m.feed_imu()) {
-        return super::encode_reply(&e, out, out_cap);
+    {
+        let _lock = DrvLock::take();
+        if let Err(e) = load(m.fxb(), m.poll_interval_ms(), m.feed_imu()) {
+            return super::encode_reply(&e, out, out_cap);
+        }
+        if let Some(f) = (*addr_of!(HOST)).started {
+            f();
+        }
     }
     handle_get_driver_state(out, out_cap)
 }
@@ -516,18 +792,27 @@ pub(crate) unsafe fn handle_driver_blob(frame: &[u8], out: *mut u8, out_cap: usi
     let Some(CArm::DriverBlob(m)) = client_arm(frame) else {
         return super::encode_reply(&fx_error("blob_offset", "driver_blob is malformed"), out, out_cap);
     };
-    if let Err(e) = blob_chunk(m.offset() as usize, m.data(), m.total() as usize) {
+    // Under the driver lock: the driver task's poll reads the blob (blob_next / blob_seek).
+    let r = {
+        let _lock = DrvLock::take();
+        blob_chunk(m.offset() as usize, m.data(), m.total() as usize)
+    };
+    if let Err(e) = r {
         return super::encode_reply(&e, out, out_cap);
     }
     handle_get_driver_state(out, out_cap)
 }
 
 pub(crate) unsafe fn handle_remove_driver(out: *mut u8, out_cap: usize) -> i32 {
-    free_driver();
+    {
+        let _lock = DrvLock::take();
+        free_driver();
+    }
     handle_get_driver_state(out, out_cap)
 }
 
 pub(crate) unsafe fn handle_get_driver_state(out: *mut u8, out_cap: usize) -> i32 {
+    let _lock = DrvLock::take();
     write_arm(out, out_cap, ARM_DRIVER_STATE, |w| {
         let blob = &*addr_of!(BLOB);
         if blob.total > 0 {

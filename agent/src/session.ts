@@ -3287,6 +3287,8 @@ export class DeviceSession {
       at?: Scheduled;
       sleep?: (ms: number) => Promise<void>;
       glide?: boolean;
+      /** EXPERIMENTAL (P4 lamps): blend the glide on the 2-D accelerator (SetCrossfade.ppa_blend; not bit-exact). */
+      ppaBlend?: boolean;
     } = {},
   ): Promise<{ from: number; to: number; seconds: number; steps: number; glide?: boolean; members: MeshResultInfo }> {
     this.assertUnlocked();
@@ -3301,7 +3303,12 @@ export class DeviceSession {
     const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     const curve = opts.curve ?? "ease";
     if (seconds > 0 && opts.glide) {
-      const r = await this.glideCrossfade(target, seconds, { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}) }, (m) => this.meshControl(m, targets));
+      const r = await this.glideCrossfade(
+        target,
+        seconds,
+        { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}), ...(opts.ppaBlend ? { ppaBlend: true } : {}) },
+        (m) => this.meshControl(m, targets),
+      );
       this.live = target >= 0.5 ? 1 : 0;
       return { from: +from.toFixed(3), to: target, seconds, steps: r.steps, glide: true, members: r.sent as MeshResultInfo };
     }
@@ -3680,7 +3687,7 @@ export class DeviceSession {
   private async glideCrossfade(
     target: number,
     seconds: number,
-    o: { curve: Curve; mode: number; from: number; t0: number; lead: number; at?: Scheduled; sleep: (ms: number) => Promise<void> },
+    o: { curve: Curve; mode: number; from: number; t0: number; lead: number; at?: Scheduled; sleep: (ms: number) => Promise<void>; ppaBlend?: boolean },
     send: (m: { type: string } & Record<string, unknown>) => Promise<unknown>,
   ): Promise<{ steps: number; sent: unknown }> {
     const ms = Math.round(seconds * 1000);
@@ -3693,6 +3700,7 @@ export class DeviceSession {
       durationMs: ms,
       curve: CURVE_CODE[o.curve],
       ...(startAt !== undefined ? { applyAtMs: startAt } : {}),
+      ...(o.ppaBlend ? { ppaBlend: true } : {}),
     });
     this.xfMode = o.mode;
     // Wait it out (progress at each quarter); the end goes a lead (at least 250 ms) early.
@@ -3747,6 +3755,9 @@ export class DeviceSession {
       /** As one glide the player advances every frame ("xf_ramp"; default: when both
        * ends can). False: steps at up to `hz`. */
       glide?: boolean;
+      /** EXPERIMENTAL (P4 lamps): blend the glide on the 2-D accelerator
+       * (SetCrossfade.ppa_blend): cheaper, NOT bit-exact. Glides only. */
+      ppaBlend?: boolean;
     } = {},
   ): Promise<{ from: number; to: number; seconds: number; steps: number; glide?: boolean }> {
     this.assertUnlocked();
@@ -3763,8 +3774,11 @@ export class DeviceSession {
     const curve = opts.curve ?? "ease";
     if (seconds > 0 && (opts.glide ?? this.canGlide())) {
       const c = this.client as unknown as { request(m: unknown, t: string): Promise<unknown> };
-      const r = await this.glideCrossfade(target, seconds, { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}) }, (m) =>
-        this.run(() => c.request(m, "welcome")),
+      const r = await this.glideCrossfade(
+        target,
+        seconds,
+        { curve, mode, from, t0, lead, sleep, ...(at ? { at } : {}), ...(opts.ppaBlend ? { ppaBlend: true } : {}) },
+        (m) => this.run(() => c.request(m, "welcome")),
       );
       this.live = target >= 0.5 ? 1 : 0;
       return { from: +from.toFixed(3), to: target, seconds, steps: r.steps, glide: true };

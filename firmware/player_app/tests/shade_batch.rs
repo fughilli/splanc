@@ -8,7 +8,8 @@
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_fx_lanes, lm_fx_shade, lm_fx_shade_batch, lm_fx_update, lm_player_handle, lm_player_init,
+    lm_fx_lanes, lm_fx_shade, lm_fx_shade_batch, lm_fx_shade_batch_decks, lm_fx_update,
+    lm_fx_xfade_cpu, lm_fx_xfade_ppa_alpha, lm_player_handle, lm_player_init,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -88,11 +89,52 @@ fn submit(deck: u32, id: &str, src: &str) {
 }
 
 fn crossfade(pos: f64, mode: u32) {
+    crossfade_ppa(pos, mode, false);
+}
+
+fn crossfade_ppa(pos: f64, mode: u32, ppa: bool) {
     handle(CMsg::SetCrossfade(pb::SetCrossfade {
         r#position: pos,
         r#mode: mode,
+        r#ppa_blend: ppa,
         ..Default::default()
     }));
+}
+
+/// The experimental PPA crossfade's CPU side: each deck shaded unblended
+/// (lm_fx_shade_batch_decks) and blended per LED by lm_fx_xfade_cpu (the path's
+/// fallback) is exactly lm_fx_shade's crossfade. The PPA blend itself only runs
+/// on the P4 (not bit-exact by design).
+fn check_frame_decks(f: u32, what: &str) {
+    assert!(unsafe { lm_fx_update(10.0 + f as f32 / 30.0, 1.0 / 30.0, f, N as u32) });
+    let mut i0 = 0;
+    while i0 < N {
+        let m = 16.min(N - i0);
+        let xyz: Vec<f32> = (i0..i0 + m).flat_map(pos).collect();
+        let (mut a, mut b) = (vec![0u8; 3 * m], vec![0u8; 3 * m]);
+        let ok = unsafe {
+            lm_fx_shade_batch_decks(i0 as u32, m as u32, xyz.as_ptr(), a.as_mut_ptr(), b.as_mut_ptr())
+        };
+        for j in 0..m {
+            let p = pos(i0 + j);
+            let mut want = [0u8; 3];
+            let have = unsafe { lm_fx_shade((i0 + j) as u32, p[0], p[1], p[2], want.as_mut_ptr()) };
+            let (ha, hb) = (ok & (1 << j) != 0, ok & (1 << (16 + j)) != 0);
+            assert_eq!(have, ha || hb, "{what}: frame {f} LED {}", i0 + j);
+            let got = match (ha, hb) {
+                (true, true) => {
+                    let mut c = [0u8; 3];
+                    unsafe { lm_fx_xfade_cpu(a[3 * j..].as_ptr(), b[3 * j..].as_ptr(), c.as_mut_ptr()) };
+                    c
+                }
+                (true, false) => [a[3 * j], a[3 * j + 1], a[3 * j + 2]],
+                (false, true) => [b[3 * j], b[3 * j + 1], b[3 * j + 2]],
+                (false, false) => continue,
+            };
+            assert_eq!(got, want, "{what}: frame {f} LED {}", i0 + j);
+        }
+        i0 += m;
+    }
 }
 
 fn pos(i: usize) -> [f32; 3] {
@@ -176,6 +218,20 @@ fn batch_shade_matches_per_led_shade() {
             check_frame(f, 16, "two decks");
             f += 1;
         }
+    }
+    // The experimental PPA crossfade: only a linear-RGB fade strictly between two
+    // rendering decks with ppa_blend set asks for it; its CPU side is exact.
+    crossfade_ppa(0.35, 0, true);
+    for _ in 0..2 {
+        check_frame_decks(f, "ppa decks");
+        assert_eq!(unsafe { lm_fx_xfade_ppa_alpha() }, 89);
+        f += 1;
+    }
+    for (x, mode, ppa) in [(0.35, 0, false), (0.35, 1, true), (0.0, 0, true), (1.0, 0, true)] {
+        crossfade_ppa(x, mode, ppa);
+        assert!(unsafe { lm_fx_update(10.0 + f as f32 / 30.0, 1.0 / 30.0, f, N as u32) });
+        assert_eq!(unsafe { lm_fx_xfade_ppa_alpha() }, -1, "x={x} mode={mode} ppa={ppa}");
+        f += 1;
     }
     // The diverging program alone (deck A at 1.0 → deck B only): the policy backs it
     // off to scalar and probes again, still exact throughout.
