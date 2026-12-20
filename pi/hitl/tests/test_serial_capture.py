@@ -66,6 +66,21 @@ class WrapTests(unittest.TestCase):
         )
 
 
+def _holds_open(d: str, tty: str, timeout: float) -> bool:
+    """The capture daemon (pid in d/pid) has `tty` open, read from /proc/<pid>/fd."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            pid = int(open(os.path.join(d, "pid")).read().strip())
+            fds = os.listdir(f"/proc/{pid}/fd")
+            if any(os.path.realpath(f"/proc/{pid}/fd/{fd}") == tty for fd in fds):
+                return True
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.05)
+    return False
+
+
 class LoggerTests(unittest.TestCase):
     """The shipped REMOTE_LOGGER, end to end, on a pty."""
 
@@ -83,7 +98,11 @@ class LoggerTests(unittest.TestCase):
                 [sys.executable, path, "start", d], env=env, capture_output=True, text=True
             )
             self.assertIn("serial-capture: " + os.ttyname(slave), start.stdout)
-            time.sleep(0.5)
+            # Write only once the logger holds the tty open: pyserial's open() flushes
+            # pending input (reset_input_buffer), so the old fixed 0.5 s sleep lost the
+            # boot lines whenever the logger started slowly (a loaded full-suite run,
+            # 2026-12-20). Bounded: 15 s, then the asserts below fail.
+            self.assertTrue(_holds_open(d, os.ttyname(slave), timeout=15))
             os.write(
                 master,
                 b'[boot] reset_reason=USB (11)\r\n[ble] advertising "HITL Test 1"\r\npartial',

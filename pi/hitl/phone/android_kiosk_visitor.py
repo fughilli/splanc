@@ -25,9 +25,19 @@ import sys
 import time
 from urllib.parse import quote
 
-from android_ble_provision import AndroidBleProvisioner, Node, find_chooser_row
+from android_ble_provision import (  # noqa: F401  (pick_page etc. re-exported for tests)
+    AndroidBleProvisioner,
+    Node,
+    find_chooser_row,
+    page_bottom,
+    pick_page,
+    web_to_screen,
+    webview_bounds,
+)
 
 PORT = 8765
+# The app server's pid. Pass --pidfile under the reservation's own dir where /tmp is
+# shared (a Mac bench runs two Android units as one user).
 PIDFILE = "/tmp/android-kiosk-http.pid"
 
 
@@ -63,6 +73,8 @@ CHROME = "com.android.chrome"
 
 
 class KioskPhone(AndroidBleProvisioner):
+    pidfile = PIDFILE
+
     def reset_browser(self) -> None:
         """Start the visitor from a clean Chrome: no tabs, no page state, no origin storage.
 
@@ -80,16 +92,20 @@ class KioskPhone(AndroidBleProvisioner):
     def visible_text(self, limit: int = 30) -> list[str]:
         """What is on screen (for a FAIL line), best-effort."""
         try:
-            return [(n.text or n.desc).strip() for n in self.dump() if (n.text or n.desc).strip()][
-                :limit
-            ]
+            seen = [(n.text or n.desc).strip() for n in self.dump() if (n.text or n.desc).strip()]
         except Exception:  # noqa: BLE001
-            return []
+            seen = []
+        page = self._devtools("document.body ? document.body.innerText.slice(0, 400) : ''")
+        if isinstance(page, str) and page.strip():
+            lines = " | ".join(x.strip() for x in page.splitlines() if x.strip())
+            seen.insert(0, "page: " + lines)
+        return seen[:limit]
 
     def wait_text(self, text: str, timeout: float) -> Node | None:
         deadline = time.time() + timeout
         while time.time() < deadline:
-            n = find_labelled(self.dump(), text)
+            nodes = self.dump()
+            n = find_labelled(nodes, text) or self.web_find(nodes, text)
             if n:
                 return n
             time.sleep(1.0)
@@ -103,16 +119,16 @@ class KioskPhone(AndroidBleProvisioner):
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-        with open(PIDFILE, "w") as f:
+        with open(self.pidfile, "w") as f:
             f.write(str(proc.pid))
         self._adb("reverse", f"tcp:{port}", f"tcp:{port}")
 
     def close(self, port: int, quiet: bool = False) -> None:
         try:
-            with open(PIDFILE) as f:
+            with open(self.pidfile) as f:
                 pid = int(f.read().strip())
             os.kill(pid, 15)  # our own http.server child, by its recorded pid
-            os.unlink(PIDFILE)
+            os.unlink(self.pidfile)
         except (OSError, ValueError):
             pass
         self._adb("reverse", "--remove", f"tcp:{port}")
@@ -168,10 +184,12 @@ def main() -> int:
     ap.add_argument("--text", default="")
     ap.add_argument("--web", default=os.environ.get("HITL_WEB_DIST", ""))
     ap.add_argument("--port", type=int, default=PORT)
+    ap.add_argument("--pidfile", default=PIDFILE, help="where the app server's pid is kept")
     ap.add_argument("--timeout", type=float, default=60.0)
     ap.add_argument("--shot", default="", help="save a phone screenshot here afterwards")
     a = ap.parse_args()
     phone = KioskPhone()
+    phone.pidfile = a.pidfile
     why = ""
     if a.mode == "open":
         phone.unlock()

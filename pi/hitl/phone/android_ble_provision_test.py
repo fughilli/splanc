@@ -35,6 +35,9 @@ class CertificateTests(unittest.TestCase):
             def dump(self):
                 return accepted if advances and self.taps else warning
 
+            def _devtools(self, expression, prefer=()):
+                return None  # an older Chrome: the dump carries the page
+
             def tap_node(self, node):
                 self.taps += 1
 
@@ -275,6 +278,24 @@ class UnlockTests(unittest.TestCase):
             self.assertTrue(phone.unlock(timeout=0.05))
         self.assertFalse(phone.locked)
 
+    def test_unlock_wakes_a_dozing_phone_with_no_lock_screen(self) -> None:
+        # hitl-rig-mac-2's Motorolas have no lock screen: after phone_target's teardown
+        # sleeps them, the keyguard reads "down" while the display is off, and a step
+        # that skipped the wake dumped a dark screen (no 'Tap to connect').
+        phone = _PhoneFake(locked=False, ssid_now="hitl-rig-mac-2")
+        sent: list[tuple[str, ...]] = []
+        real = phone._shell
+
+        def shell(*args, **kwargs):
+            sent.append(args)
+            return real(*args, **kwargs)
+
+        phone._shell = shell  # type: ignore[method-assign]
+        with patch("android_ble_provision.time.sleep"):
+            self.assertTrue(phone.unlock(timeout=0.05))
+        self.assertEqual(sent[0], ("input", "keyevent", "KEYCODE_WAKEUP"))
+        self.assertNotIn(("input", "text"), [a[:2] for a in sent])  # nothing typed
+
     def test_unlock_without_pin_reports_failure(self) -> None:
         phone = _PhoneFake(locked=True, ssid_now="CoolerKids")
         with patch("android_ble_provision.time.sleep"), patch.dict(
@@ -306,6 +327,57 @@ class UnlockTests(unittest.TestCase):
         with patch("android_ble_provision.time.sleep"):
             self.assertTrue(phone.join_wifi("amd-rig-ap", "pw"))
         self.assertTrue(phone.locked)
+
+
+class CertPageTests(unittest.TestCase):
+    """Chrome 158 keeps the interstitial out of the dump; the cert tab is read over
+    DevTools instead (hitl-rig-mac-2's moto-qr, 2026-12-20)."""
+
+    def test_the_landing_page_or_the_hosts_own_document_is_accepted(self) -> None:
+        from android_ble_provision import cert_page_accepted
+
+        self.assertTrue(
+            cert_page_accepted("192.168.2.12", "https://192.168.2.12/", "Certificate accepted ✓")
+        )
+        self.assertTrue(
+            cert_page_accepted("192.168.2.12", "https://192.168.2.12/", "Splanc player")
+        )
+
+    def test_the_interstitial_is_not_accepted(self) -> None:
+        from android_ble_provision import cert_page_accepted
+
+        self.assertFalse(
+            cert_page_accepted(
+                "192.168.2.12", "chrome-error://chromewebdata/", "Your connection is not private"
+            )
+        )
+        self.assertFalse(
+            cert_page_accepted(
+                "192.168.2.12", "https://192.168.2.12/", "Your connection is not private"
+            )
+        )
+        self.assertFalse(cert_page_accepted("192.168.2.12", "http://localhost:8765/#/", ""))
+
+    def test_the_cert_tab_is_picked_over_the_app(self) -> None:
+        from android_ble_provision import pick_page
+
+        tabs = [
+            {
+                "type": "page",
+                "url": "http://localhost:8765/#/devices",
+                "webSocketDebuggerUrl": "app",
+            },
+            {
+                "type": "page",
+                "url": "chrome-error://chromewebdata/",
+                "webSocketDebuggerUrl": "cert",
+            },
+        ]
+        self.assertEqual(
+            pick_page(tabs, ("https://192.168.2.12", "chrome-error://"))["webSocketDebuggerUrl"],
+            "cert",
+        )
+        self.assertEqual(pick_page(tabs)["webSocketDebuggerUrl"], "app")
 
 
 def _clock():

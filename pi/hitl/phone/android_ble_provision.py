@@ -26,11 +26,13 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import os
 import re
 import subprocess
 import sys
 import time
+import urllib.request
 from dataclasses import dataclass
 
 
@@ -202,6 +204,103 @@ def parse_keyguard_locked(dumpsys_window: str) -> bool | None:
     return "true" in states if states else None
 
 
+# Chrome 158 (hitl-rig-mac-2's moto-qr, 2026-12) no longer puts web content in a
+# `uiautomator dump`: the dump holds Chrome's toolbar and an empty "Web View", while the
+# page (checked over DevTools) shows "Tap to connect". Chrome 131 still exposes it, and
+# so do older builds. When the dump misses a label, find it in the page over the
+# DevTools socket instead (adb forward to chrome_devtools_remote, which USB debugging
+# already allows) and map its centre into the WebView's on-screen bounds, so the tap
+# stays a real `input tap`. The DOM side mirrors find_labelled: exact label first, then
+# contains; tappable first, then the smallest match (a wrapper's text contains its
+# button's).
+_FIND_JS = r"""(() => {
+  const key = %s.trim().toLowerCase();
+  const label = (e) => ((e.getAttribute('aria-label') || e.innerText || e.value || '') + '')
+    .trim().toLowerCase();
+  const shown = (e) => { const r = e.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const all = [...document.querySelectorAll('body *')].filter(shown);
+  let c = all.filter((e) => label(e) === key);
+  if (!c.length) c = all.filter((e) => label(e).includes(key));
+  if (!c.length) return null;
+  const tap = (e) => e.matches('button, a, input, label, [role=button], [tabindex], [onclick]') ? 1 : 0;
+  const area = (e) => { const r = e.getBoundingClientRect(); return r.width * r.height; };
+  c.sort((a, b) => (tap(b) - tap(a)) || (area(a) - area(b)));
+  const e = c[0];
+  e.scrollIntoView({block: 'center', inline: 'center'});
+  const r = e.getBoundingClientRect();
+  return {text: label(e).slice(0, 80), clickable: !!tap(e), x1: r.left, y1: r.top,
+          x2: r.right, y2: r.bottom, w: window.innerWidth, h: window.innerHeight,
+          dpr: window.devicePixelRatio};
+})()"""
+
+
+def page_bottom(nodes: list[Node], webview: tuple[int, int, int, int]) -> int:
+    """Where the page ends on screen: the top of Chrome's bottom toolbar when it shows
+    one (the topmost dump node in the lower half of the view; Chrome 158 A/B-tests a
+    bottom bar with Home / Gemini / New tab / tabs), else the view's bottom. With
+    web content kept out of the dump, every node there is Chrome's own UI."""
+    x1, y1, x2, y2 = webview
+    mid = (y1 + y2) // 2
+    below = [
+        n.bounds[1]
+        for n in nodes
+        if n.bounds != webview
+        and mid < n.bounds[1] < y2
+        and n.bounds[0] >= x1
+        and n.bounds[2] <= x2
+    ]
+    return min(below, default=y2)
+
+
+def web_to_screen(
+    webview: tuple[int, int, int, int], hit: dict, bottom: int | None = None
+) -> tuple[int, int, int, int]:
+    """The DOM rect `hit` (CSS px; the page's innerWidth x innerHeight viewport and
+    devicePixelRatio) in screen px. `webview` is the dump's "Web View" node, which on
+    Chrome 158 also holds Chrome's toolbars (always one above the page, sometimes one
+    below), so the page's origin is the top-left of a viewport-sized box ending at
+    `bottom` (page_bottom), not the node's top."""
+    x1, _y1, _x2, y2 = webview
+    s = float(hit.get("dpr") or 1.0)
+    top = (y2 if bottom is None else bottom) - hit["h"] * s
+    return (
+        round(x1 + hit["x1"] * s),
+        round(top + hit["y1"] * s),
+        round(x1 + hit["x2"] * s),
+        round(top + hit["y2"] * s),
+    )
+
+
+def pick_page(tabs: list[dict], prefer: tuple[str, ...] = ()) -> dict | None:
+    """The DevTools target to read: the first page whose URL starts with one of `prefer`
+    (in order), else one on the adb-reversed localhost app, else any page."""
+    pages = [t for t in tabs if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+    for p in (*prefer, "http://localhost:"):
+        hits = [t for t in pages if t.get("url", "").startswith(p)]
+        if hits:
+            return hits[0]
+    return pages[0] if pages else None
+
+
+def webview_bounds(nodes: list[Node]) -> tuple[int, int, int, int] | None:
+    """Screen bounds of Chrome's page view in a dump (the largest WebView node)."""
+    views = [n for n in nodes if n.cls.endswith("WebView") or n.desc == "Web View"]
+    views.sort(key=lambda n: -n.area)
+    return views[0].bounds if views else None
+
+
+def cert_page_accepted(host: str, href: str, text: str) -> bool:
+    """A DevTools read of the cert tab (location.href, body text) shows the host's own
+    page: its "Certificate accepted" landing, or any https://<host> document that isn't
+    Chrome's warning (which loads as chrome-error://chromewebdata/)."""
+    t = text.lower()
+    if "certificate accepted" in t:
+        return True
+    warning = "your connection is not private" in t or "net::err_cert" in t
+    return href.lower().startswith(f"https://{host.lower()}") and not warning
+
+
 class AndroidBleProvisioner:
     """Drives one real-BLE provisioning on a USB Android device via adb + uiautomator."""
 
@@ -269,6 +368,66 @@ class AndroidBleProvisioner:
                 continue
             return n
         return None
+
+    def _devtools(self, expression: str, prefer: tuple[str, ...] = ()) -> object:
+        """Evaluate `expression` in Chrome's page over DevTools (the first page whose URL
+        starts with one of `prefer`, else the localhost app, else any page); None if the
+        socket, the page or the websockets module isn't there."""
+        try:
+            from websockets.sync.client import connect
+        except ImportError:
+            return None
+        try:
+            port = self._adb(
+                "forward", "tcp:0", "localabstract:chrome_devtools_remote", capture=True
+            ).strip()
+        except Exception:  # noqa: BLE001  (no adb / no device: the dump path decides)
+            return None
+        if not port.isdigit():
+            return None
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=5) as r:
+                page = pick_page(json.load(r), prefer)
+            if not page:
+                return None
+            with connect(page["webSocketDebuggerUrl"], open_timeout=5, max_size=None) as ws:
+                ws.send(
+                    json.dumps(
+                        {
+                            "id": 1,
+                            "method": "Runtime.evaluate",
+                            "params": {"expression": expression, "returnByValue": True},
+                        }
+                    )
+                )
+                deadline = time.time() + 10
+                while time.time() < deadline:
+                    msg = json.loads(ws.recv(timeout=max(0.1, deadline - time.time())))
+                    if msg.get("id") == 1:
+                        return msg.get("result", {}).get("result", {}).get("value")
+        except Exception:  # noqa: BLE001  (best-effort fallback; the dump path decides)
+            return None
+        finally:
+            self._adb("forward", "--remove", f"tcp:{port}")
+        return None
+
+    def web_find(self, nodes: list[Node], text: str, prefer: tuple[str, ...] = ()) -> Node | None:
+        """`text` in the page itself, as a tappable on-screen Node (see _FIND_JS)."""
+        view = webview_bounds(nodes)
+        if not view:
+            return None
+        hit = self._devtools(_FIND_JS % json.dumps(text), prefer)
+        if not isinstance(hit, dict) or not hit.get("w") or not hit.get("h"):
+            return None
+        time.sleep(0.3)  # scrollIntoView may have moved it: the rect is post-scroll
+        return Node(
+            text=hit.get("text", text),
+            desc="",
+            cls="devtools",
+            clickable=bool(hit.get("clickable")),
+            password=False,
+            bounds=web_to_screen(view, hit, page_bottom(nodes, view)),
+        )
 
     def tap_node(self, n: Node) -> None:
         x, y = n.center
@@ -340,7 +499,14 @@ class AndroidBleProvisioner:
         def locked() -> bool | None:
             return parse_keyguard_locked(self._shell("dumpsys", "window", capture=True, timeout=25))
 
+        # Wake the display first, keyguard or not: phone_target's teardown sleeps the
+        # screen after every run (KEYCODE_SLEEP), and a phone with no lock screen (the
+        # hitl-rig-mac-2 Motorolas) reports the keyguard down while dozing, so without
+        # this the steps ran against a dark screen whose dump has no app text at all.
+        # KEYCODE_WAKEUP is a no-op on an awake screen (KEYCODE_POWER would toggle it).
+        self._shell("input", "keyevent", "KEYCODE_WAKEUP")
         if locked() is not True:
+            time.sleep(0.5)  # let the window come back before the caller's first dump
             return True
         pin = os.environ.get("HITL_ANDROID_PIN", "")
         for _attempt in range(2):
@@ -496,9 +662,18 @@ class AndroidBleProvisioner:
             f"https://{host}/",
         )
         time.sleep(8)
+        # The cert tab's DevTools page: the host's own document once trusted, Chrome's
+        # error page (the interstitial) before. Read when the dump can't see the page
+        # (Chrome 158; see _FIND_JS).
+        tab = (f"https://{host}", "chrome-error://")
+
+        def accepted() -> bool:
+            nodes = self.dump()
+            return self._cert_accepted(host, nodes) or self._cert_accepted_page(host, tab)
+
         # Already trusted? the landing page says "Certificate accepted" (netstack test
         # firmware), or Chrome is showing a production player's page past the warning.
-        if self._cert_accepted(host, self.dump()):
+        if accepted():
             return True
 
         # Chrome's interstitial renders "Advanced" then a "Proceed to <host> (unsafe)"
@@ -506,14 +681,15 @@ class AndroidBleProvisioner:
         # WebView), so match by TEXT and tap the node center. Expand Advanced only if the
         # Proceed link isn't already showing (the interstitial may open expanded).
         def by_text(prefix: str):
-            return next(
-                (
-                    n
-                    for n in self.dump()
-                    if n.area > 0 and n.text.strip().lower().startswith(prefix)
-                ),
+            nodes = self.dump()
+            hit = next(
+                (n for n in nodes if n.area > 0 and n.text.strip().lower().startswith(prefix)),
                 None,
             )
+            if hit:
+                return hit
+            web = self.web_find(nodes, prefix, tab)
+            return web if web and web.text.strip().lower().startswith(prefix) else None
 
         for _ in range(5):
             if by_text("proceed"):
@@ -531,13 +707,30 @@ class AndroidBleProvisioner:
         # on the interstitial, and a contended device can refuse the page load.
         for _ in range(12):
             time.sleep(1)
-            if self._cert_accepted(host, self.dump()):
+            if accepted():
                 return True
             proc = by_text("proceed")
             if proc:
                 self.tap_node(proc)
         print("[cert] certificate landing page did not confirm acceptance", file=sys.stderr)
         return False
+
+    def _cert_accepted_page(self, host: str, tab: tuple[str, ...]) -> bool:
+        """The cert tab's page over DevTools says Chrome is past the warning: the netstack
+        landing page's "Certificate accepted", or any document served from the host
+        itself (the interstitial is a chrome-error:// document)."""
+        page = self._devtools(
+            "JSON.stringify({href: location.href, text: (document.body ? "
+            "document.body.innerText : '').slice(0, 300)})",
+            tab,
+        )
+        if not isinstance(page, str):
+            return False
+        try:
+            info = json.loads(page)
+        except ValueError:
+            return False
+        return cert_page_accepted(host, info.get("href", ""), info.get("text", ""))
 
     @staticmethod
     def _cert_accepted(host: str, nodes) -> bool:

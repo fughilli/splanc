@@ -1622,10 +1622,15 @@ class Reservation:
         ports = tuple(dict.fromkeys(ports))  # de-dup (the forwarded port may be 443)
         portlist = " ".join(str(p) for p in ports)
         # POSIX sh (no `seq`); /dev/tcp is a bash feature, so the connect is bash -c.
+        # A darwin session (hitl-rig-mac-2) has no timeout(1): there BSD nc's -G
+        # (connect timeout) does the connect. Without the fallback every probe there
+        # failed and a joined DUT was reported unreachable.
         probe = (
+            "if command -v timeout >/dev/null 2>&1; then "
+            f'c() {{ timeout {connect_timeout} bash -c "exec 3<>/dev/tcp/$1/$2" 2>/dev/null; }}; '
+            f'else c() {{ nc -z -G {connect_timeout} "$1" "$2" >/dev/null 2>&1; }}; fi; '
             f"n=0; while [ $n -lt {tries} ]; do for p in {portlist}; do "
-            f'timeout {connect_timeout} bash -c "exec 3<>/dev/tcp/{host}/$p" 2>/dev/null '
-            f"&& exit 0; done; n=$((n+1)); sleep 2; done; exit 7"
+            f"c {host} $p && exit 0; done; n=$((n+1)); sleep 2; done; exit 7"
         )
         try:
             proc = self.ssh(

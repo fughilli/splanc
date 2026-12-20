@@ -6,18 +6,22 @@ green by hand (flash → provision the C6 → put the phone on the C6's network 
 user journeys over real Web Bluetooth + a real wss). It reserves a free unit of type
 `android-phone` on any rig (phone_pool.py): the tailnet-discovered rigs plus amd-rig's
 PHONE daemon on :8088 (a second hitl-reserved instance, which discovery doesn't reach;
-$HITL_EXTRA_SERVERS). The harness runs in-env in a Linux rig container (hitl-flash,
-/dev/ttyACM0), so a unit that gives a macOS session (hitl-rig-mac-2's android-qr /
-android-2m) is routed away from until the harness learns the darwin runner.
+$HITL_EXTRA_SERVERS), and hitl-rig-mac-2's android-qr / android-2m. The harness runs
+in-env: in a Linux rig container (hitl-flash, /dev/ttyACM0) on amd-rig, or in the Mac's
+darwin-runner session (no container: esptool + pyserial on the port HITL_ADAPTER_SERIAL
+names, mac_dut.py; the phones on the Mac's own adb server) on hitl-rig-mac-2. The CI
+runner itself stays Linux either way: it only orchestrates over ssh.
 
 Topology (why the journey runs IN the reservation env, not here):
   On amd-rig, the phone is driven by a HOST adb server (--net-host) and sits on the
   amd-rig controlled AP (`amd-rig-ap`, hitl-amd-ap.nix); the C6 is provisioned onto
   the same AP, so the phone reaches it at the IP in its self-signed cert (intra-BSS
-  forwarding is open). The app's http + driver-WS ports are `adb reverse`d to the
-  phone. All of that must be co-located with the phone — so `phone_e2e` runs in the
-  reservation env over ssh; THIS process only orchestrates (reserve, flash,
-  provision, kick the in-env run, parse, release).
+  forwarding is open). On hitl-rig-mac-2 the same holds for the Mac's bench AP
+  (`hitl-rig-mac-2`, hitl-darwin.nix benchAp; HITL_ANDROID_WIFI_* in the session env)
+  and the Mac's adb server (:5037, the phones on its USB). The app's http + driver-WS
+  ports are `adb reverse`d to the phone. All of that must be co-located with the
+  phone — so `phone_e2e` runs in the reservation env over ssh; THIS process only
+  orchestrates (reserve, flash, provision, kick the in-env run, parse, release).
 
 Flow:
   1. Reserve an `android-phone` unit (a phone + its C6), e.g. amd-rig's c6-a + Samsung.
@@ -43,12 +47,14 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 
 # The network the C6 and the phone share comes from the rig (phone_pool.resolve_wifi:
 # the session's HITL_WIFI_SSID/PASS, else the rig's lab AP, e.g. amd-rig-ap); these
@@ -62,6 +68,42 @@ DEFAULT_JOURNEYS = "connect,config,mapping_capture,mapping_renegotiate,mapping_s
 REMOTE_ROOT = "/tmp/hitl-android"  # where the shipped bundle lands in the env
 # The in-env DUT console capture taken while the journeys run (see _run_journeys).
 REMOTE_DUT_LOG = "/tmp/android-dut.log"
+# Longest the in-run DUT console capture runs (the journeys' own ssh bound is 600 s).
+DUT_CAPTURE_S = 590
+
+
+@dataclass(frozen=True)
+class Session:
+    """Where the in-env half runs. A Linux rig container (the default) has a private
+    /tmp, the console tools and /dev/ttyACM0. A Mac (darwin runner) session shares one
+    user and one /tmp across every unit on the bench (hitl-rig-mac-2 runs two Android
+    units at once), so it works under the reservation's own scratch dir and drives
+    the C6 through mac_dut.py."""
+
+    root: str = REMOTE_ROOT
+    darwin: bool = False
+
+    @property
+    def dut_log(self) -> str:
+        return f"{self.root}/android-dut.log" if self.darwin else REMOTE_DUT_LOG
+
+    @property
+    def phone_dir(self) -> str:
+        return f"{self.root}/phone"
+
+
+LINUX = Session()
+
+
+def session_for(res, facts: dict) -> Session:
+    """The Session for a reservation the phone pool probed (facts["os"])."""
+    import phone_pool
+
+    if phone_pool.darwin(facts):
+        return Session(root=f"{res.tmp}/android", darwin=True)
+    return LINUX
+
+
 # Inline DUT console excerpt: first/last lines of a passing run; on a failure the
 # last DUT_FAIL_LINES plus the DUT_FAIL_HEAD boot lines. The whole log always lands
 # in $TEST_UNDECLARED_OUTPUTS_DIR/android_dut_serial.log (CI: hitl-test-outputs).
@@ -106,6 +148,11 @@ def _stage_bundle(include_flash: bool) -> str:
     stage = tempfile.mkdtemp(prefix="hitl-android-stage-")
     # phone harness (all of pi/hitl/phone, including journeys/)
     shutil.copytree(_phone_src_dir(), os.path.join(stage, "phone"))
+    # mac_dut.py (the Mac session's C6 console tools) finds the reserved board's port
+    # with the harness's serial_discovery.
+    disc = _runfile("_main/pi/hitl/harness/serial_discovery.py")
+    if disc:
+        shutil.copy(disc, os.path.join(stage, "phone", "serial_discovery.py"))
     # web app + solver bundle (served to the phone's Chrome). The *_SRC env overrides
     # let the test run outside `bazel test` (point them at bazel-bin/… dirs) for a
     # local verification loop without building every data dep.
@@ -138,16 +185,19 @@ def _stage_bundle(include_flash: bool) -> str:
     return tar
 
 
-def _ship(res, include_flash: bool) -> None:
+def _ship(res, include_flash: bool, sess: Session = LINUX) -> None:
     tar = _stage_bundle(include_flash)
+    root = sess.root
     try:
-        _log(f"[ship] staging bundle -> {res.host}:{REMOTE_ROOT}")
-        res.ssh(f"rm -rf {REMOTE_ROOT} && mkdir -p {REMOTE_ROOT}")
+        _log(f"[ship] staging bundle -> {res.host}:{root}")
+        # chmod first: the bundle comes from read-only bazel runfiles, so an earlier
+        # extraction's dirs can't be emptied by a plain rm -rf.
+        res.ssh(f"chmod -R u+w {root} 2>/dev/null; rm -rf {root} && mkdir -p {root}")
         remote_tar = res.put(tar, "hitl-android-bundle.tar")
         # The phone image has python3 but no tar(1) — extract with python.
         res.ssh(
             'python3 -c "import tarfile; '
-            f"tarfile.open('{remote_tar}').extractall('{REMOTE_ROOT}')\""
+            f"tarfile.open('{remote_tar}').extractall('{root}')\" && chmod -R u+w {root}"
         )
     finally:
         try:
@@ -156,9 +206,11 @@ def _ship(res, include_flash: bool) -> None:
             pass
 
 
-def _flash(res, monitor_seconds: float, attempts: int = 3) -> None:
+def _flash(res, monitor_seconds: float, attempts: int = 3, sess: Session = LINUX) -> str:
     """hitl-flash the unit's C6 with the shipped netstack bundle, retrying the C6's GPIO9
-    USB_BOOT strap flake (mirrors reservation_backend._flash_dut)."""
+    USB_BOOT strap flake (mirrors reservation_backend._flash_dut). Returns the boot log."""
+    if sess.darwin:
+        return _flash_mac(res, monitor_seconds, sess)
     from provision import ensure_booted
 
     remote = f"{REMOTE_ROOT}/fw/bundle.tar"
@@ -172,9 +224,9 @@ def _flash(res, monitor_seconds: float, attempts: int = 3) -> None:
         log = (proc.stdout or "") + (proc.stderr or "")
         if proc.returncode == 0:
             try:
-                ensure_booted(res, log, monitor_seconds)
+                log = ensure_booted(res, log, monitor_seconds)
                 _log(f"[flash] the C6 booted the netstack player (attempt {attempt})")
-                return
+                return log
             except Exception as e:  # noqa: BLE001 — a boot flake is retryable
                 last = f"boot check: {e}"
         else:
@@ -184,7 +236,57 @@ def _flash(res, monitor_seconds: float, attempts: int = 3) -> None:
     raise SystemExit(f"hitl-flash failed after {attempts} attempts: {last}")
 
 
-def _join_wifi(res, ssid: str, psk: str, pin: str = "") -> None:
+def _flash_mac(res, monitor_seconds: float, sess: Session) -> str:
+    """The Mac session's flash (mac_dut.py flash: esptool full-chip erase + write, the
+    host's TX attenuation, then app resets until the boot log shows the app)."""
+    cmd = (
+        f"cd {sess.phone_dir} && python3 mac_dut.py flash {sess.root}/fw/bundle.tar "
+        f"--monitor-seconds {monitor_seconds:g} --workdir {sess.root}"
+    )
+    proc = res.ssh(cmd, capture=True, timeout=3 * monitor_seconds + 300)
+    log = (proc.stdout or "") + (proc.stderr or "")
+    for line in log.splitlines()[-60:]:
+        _log(f"[flash] {line}")
+    if proc.returncode != 0:
+        raise SystemExit(f"mac_dut flash failed (exit {proc.returncode}); see [flash] above")
+    _log("[flash] the C6 booted the netstack player")
+    return log
+
+
+def improv_name(boot_log: str) -> str:
+    """The board's advertised Improv name from its boot banner (`[ble] advertising
+    "<name>"`), the LAST one if it rebooted; "" if absent. Pins the phone's chooser
+    pick to the reserved board on a bench with several C6s in BLE range."""
+    names = re.findall(r'\[ble\] advertising "([^"]+)"', boot_log)
+    return names[-1] if names else ""
+
+
+def _provision(res, ssid: str, psk: str, timeout: float, sess: Session = LINUX) -> str:
+    """Wire-provision the C6 onto `ssid`; returns its redirect URL (provision's)."""
+    from provision import parse_wire_log, wire_provision_dut
+
+    if not sess.darwin:
+        return wire_provision_dut(res, ssid, psk, timeout=timeout)
+    # The PSK goes over as a file in the reservation's 0700 scratch dir, never on the
+    # command line: the always-on serial capture logs the start of every command that
+    # uses the port ("paused for: ..."), and that log is a CI artifact.
+    with tempfile.NamedTemporaryFile("w", prefix="hitl-psk-", delete=False) as f:
+        f.write(psk)
+    try:
+        remote_psk = res.put(f.name, "wifi.psk")
+    finally:
+        os.unlink(f.name)
+    cmd = (
+        f"cd {sess.phone_dir} && python3 mac_dut.py prov --ssid {shlex.quote(ssid)} "
+        f"--pass-file {remote_psk} --timeout {timeout:g}; rc=$?; rm -f {remote_psk}; exit $rc"
+    )
+    proc = res.ssh(cmd, capture=True, timeout=timeout + 60)
+    log = (proc.stdout or "") + (proc.stderr or "")
+    sys.stdout.write(log)
+    return parse_wire_log(log)
+
+
+def _join_wifi(res, ssid: str, psk: str, pin: str = "", sess: Session = LINUX) -> None:
     """Put the phone on the C6's AP (in-env where adb lives): ensure_phone_on_ap.
 
     It checks the current network first, so the usual case (the phone stayed on the
@@ -195,11 +297,11 @@ def _join_wifi(res, ssid: str, psk: str, pin: str = "") -> None:
     C6's cert IP from any other network, and continuing only surfaces later as a
     misleading "Chrome did not accept the device certificate"."""
     _log(f"[wifi] putting the phone on {ssid!r}")
-    env = f"PYTHONPATH={REMOTE_ROOT}/phone HITL_WIFI_PASS={shlex.quote(psk)} "
+    env = f"PYTHONPATH={sess.phone_dir} HITL_WIFI_PASS={shlex.quote(psk)} "
     if pin:
         env += f"HITL_ANDROID_PIN={shlex.quote(pin)} "
     cmd = (
-        f"cd {REMOTE_ROOT}/phone && {env}"
+        f"cd {sess.phone_dir} && {env}"
         f"python3 ensure_phone_on_ap.py --ensure --ssid {shlex.quote(ssid)} --wait 45"
     )
     proc = res.ssh(cmd, capture=True, timeout=360)
@@ -224,35 +326,64 @@ def joined(out: str, ssid: str) -> bool:
     return False
 
 
+def capture_start(sess: Session) -> str:
+    """Shell that starts the in-run DUT console capture in the background (its pid in
+    $serial_pid), without resetting the board."""
+    if sess.darwin:
+        # mac_dut opens the port DTR-first, which never resets the native-USB C6.
+        return (
+            f"rm -f {sess.dut_log}\n"
+            f"(cd {sess.phone_dir} && exec python3 mac_dut.py capture --out {sess.dut_log} "
+            f"--seconds {DUT_CAPTURE_S}) &\n"
+            "serial_pid=$!\n"
+        )
+    # Read the existing USB serial stream without toggling DTR/RTS (pyserial would
+    # reset the DUT).
+    return (
+        "stty -F /dev/ttyACM0 115200 raw -echo\n"
+        f"(timeout {DUT_CAPTURE_S} cat /dev/ttyACM0 > {sess.dut_log}) &\n"
+        "serial_pid=$!\n"
+    )
+
+
 def _run_journeys(
-    res, device_ws: str, journeys: str, ble_mode: str, pin: str, ssid: str, psk: str
+    res,
+    device_ws: str,
+    journeys: str,
+    ble_mode: str,
+    pin: str,
+    ssid: str,
+    psk: str,
+    sess: Session = LINUX,
+    improv: str = "",
 ) -> list[str]:
     """Run phone_e2e in-env; return the list of journeys that PASSED (parsed from its
     '[phone] PASS <name>' lines). Raises SystemExit if the run errored."""
     env = (
-        f"PYTHONPATH={REMOTE_ROOT}/phone "
-        f"HITL_WEB_DIST={REMOTE_ROOT}/web/dist "
-        f"HITL_SOLVER_WEB={REMOTE_ROOT}/solver/solver_web "
+        f"PYTHONPATH={sess.phone_dir} "
+        f"HITL_WEB_DIST={sess.root}/web/dist "
+        f"HITL_SOLVER_WEB={sess.root}/solver/solver_web "
         f"HITL_ANDROID_BROWSER={shlex.quote(DEFAULT_BROWSER)} "
     )
     if pin:
         env += f"HITL_ANDROID_PIN={shlex.quote(pin)} "
     cmd = (
-        f"cd {REMOTE_ROOT}/phone && {env}"
+        f"cd {sess.phone_dir} && {env}"
         f"python3 phone_e2e.py --phone-target android-phone --ble-mode {ble_mode} "
         f"--device-ws {shlex.quote(device_ws)} "
         f"--wifi-ssid {shlex.quote(ssid)} --wifi-pass {shlex.quote(psk)} "
         f"--journeys {shlex.quote(journeys)}"
     )
-    _log(f"[journeys] running in-env: {journeys} (ble={ble_mode}) against {device_ws}")
-    # Read the existing USB serial stream without toggling DTR/RTS (pyserial
-    # would reset the DUT). Keep firmware faults alongside the phone failure: the
-    # whole log is fetched afterwards (_fetch_dut_log), also when the run times out.
+    if improv:
+        cmd += f" --improv-name {shlex.quote(improv)}"
+    _log(
+        f"[journeys] running in-env: {journeys} (ble={ble_mode}) against {device_ws}"
+        + (f", Improv pick pinned to {improv!r}" if improv else "")
+    )
+    # Keep firmware faults alongside the phone failure: the whole log is fetched
+    # afterwards (_fetch_dut_log), also when the run times out.
     cmd = f"""
-stty -F /dev/ttyACM0 115200 raw -echo
-(timeout 590 cat /dev/ttyACM0 > {REMOTE_DUT_LOG}) &
-serial_pid=$!
-{cmd}
+{capture_start(sess)}{cmd}
 journey_status=$?
 kill "$serial_pid" 2>/dev/null || true
 exit "$journey_status"
@@ -262,7 +393,7 @@ exit "$journey_status"
         proc = res.ssh(cmd, capture=True, timeout=600)
     finally:
         failed = proc is None or proc.returncode != 0
-        _report_dut_log(_fetch_dut_log(res), failed)
+        _report_dut_log(_fetch_dut_log(res, sess), failed)
     assert proc is not None
     out = (proc.stdout or "") + (proc.stderr or "")
     passed: list[str] = []
@@ -289,16 +420,16 @@ def dut_excerpt(lines: list[str], failed: bool) -> list[str]:
     return lines[:head] + [note] + lines[-tail:]
 
 
-def _fetch_dut_log(res) -> str:
+def _fetch_dut_log(res, sess: Session = LINUX) -> str:
     """The in-env DUT console capture, read back over a fresh ssh (so a journey run
     that timed out or crashed still yields it)."""
     try:
-        proc = res.ssh(f"cat {REMOTE_DUT_LOG}", capture=True, timeout=120)
+        proc = res.ssh(f"cat {sess.dut_log}", capture=True, timeout=120)
     except Exception as e:  # noqa: BLE001 — the log is diagnostics, never the verdict
-        _log(f"[dut] could not read {REMOTE_DUT_LOG}: {e!r}")
+        _log(f"[dut] could not read {sess.dut_log}: {e!r}")
         return ""
     if proc.returncode != 0:
-        _log(f"[dut] could not read {REMOTE_DUT_LOG}: {(proc.stderr or '').strip()}")
+        _log(f"[dut] could not read {sess.dut_log}: {(proc.stderr or '').strip()}")
     return proc.stdout or ""
 
 
@@ -386,7 +517,7 @@ def main() -> int:
 
     import phone_pool
     from hitl_client import _host_of
-    from provision import dut_target, wire_provision_dut
+    from provision import dut_target
 
     kwargs = phone_pool.reservation_kwargs(
         phone_pool.ANDROID, dict(os.environ), server=args.server, unit=args.unit, owner=args.owner
@@ -405,12 +536,17 @@ def main() -> int:
             facts,
             args.wifi_ssid,
             args.wifi_pass,
-            lambda: res.ssh('printf %s "$HITL_WIFI_PASS"', capture=True, timeout=30).stdout or "",
+            phone_pool.read_session_psk(res),
+            lane=phone_pool.ANDROID,
         )
+        sess = session_for(res, facts)
+        if sess.darwin:
+            _log(f"[env] a Mac session: working under {sess.root}, the C6 via mac_dut.py")
         # --device-ws short-circuits flash + provision (the DUT is already reachable);
         # otherwise flash (unless --no-flash) and wire-provision the C6 onto the AP.
         include_flash = not args.no_flash and not args.device_ws
-        _ship(res, include_flash=include_flash)
+        _ship(res, include_flash=include_flash, sess=sess)
+        boot_log = ""
         if args.device_ws:
             device_ws = args.device_ws
             # A fixture unit (the `+coil` units carry HITL_FIXTURE_IMAGE): the fixture
@@ -423,7 +559,7 @@ def main() -> int:
             _log(f"[provision] skipped (--device-ws); using {device_ws}")
         else:
             if include_flash:
-                _flash(res, args.monitor_seconds)
+                boot_log = _flash(res, args.monitor_seconds, sess=sess)
             else:
                 _log("[flash] skipped (--no-flash); using the C6's current firmware")
             _log(f"[provision] wire-provisioning the C6 onto {ssid!r} over serial…")
@@ -432,17 +568,22 @@ def main() -> int:
             # two minutes). The lease line is the authoritative success signal, so give
             # it a generous window — a short timeout spuriously fails an otherwise-good
             # join that simply landed its lease late.
-            redirect = wire_provision_dut(res, ssid, psk, timeout=prov_timeout)
+            redirect = _provision(res, ssid, psk, prov_timeout, sess)
             host, _port = dut_target(redirect, "wss")
             device_ws = f"wss://{host}/ws"
             _log(f"[provision] the C6 reachable at {device_ws} (redirect {redirect})")
 
-        _join_wifi(res, ssid, psk, pin)
+        _join_wifi(res, ssid, psk, pin, sess)
         # A beat for the phone's association + DHCP before the app dials the C6.
         time.sleep(5)
 
+        # On a Mac bench several C6s are in the phone's BLE range (each unit's own and
+        # the COIL), so pin the chooser pick to the reserved board's advertised name.
+        improv = improv_name(boot_log) if sess.darwin else ""
         want = [j for j in args.journeys.split(",") if j]
-        passed = _run_journeys(res, device_ws, args.journeys, args.ble_mode, pin, ssid, psk)
+        passed = _run_journeys(
+            res, device_ws, args.journeys, args.ble_mode, pin, ssid, psk, sess, improv
+        )
         missing = [j for j in want if j not in passed]
         if missing:
             raise SystemExit(f"journeys did not all pass: missing {missing} (passed {passed})")
