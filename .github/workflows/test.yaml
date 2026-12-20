@@ -140,6 +140,9 @@ jobs:
           if grep -qa ns_mesh_dev_provision bazel-bin/firmware/player_app/esp32c6_netstack.elf; then
             echo "the shipping image carries the mesh dev key (ns_mesh_dev_provision)" >&2; exit 1
           fi
+          # Its OTA slot (the loader layout's `app`, 0x240000): a bigger image is refused.
+          python3 tools/image_slot_check.py \
+            bazel-bin/firmware/player_app/esp32c6_netstack.bin firmware/loader/partitions_ota.csv app
 
       # The mesh HITL images (//pi/hitl/harness:mesh_*): _meshdev (dev-only site key, never
       # published: release.yaml refuses it) and the M3a spike. Build-only, so a PR can't break
@@ -156,6 +159,9 @@ jobs:
         run: |
           bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             //firmware/player_app:esp32c6_frontend_flashbundle
+          # Its slot on a P4 board's C6 (the flasher layout's app0): the P4 installs it there.
+          python3 tools/image_slot_check.py \
+            bazel-bin/firmware/player_app/esp32c6_frontend.bin firmware/p4/c6flash/partitions_c6_frontend.csv app0
 
       # esp32c3 is a BUILD-ONLY target (see //MODULE.bazel + firmware/netstack
       # ccmp.rs): build-gate that the c3 flashbundle compiles + links on every PR
@@ -192,6 +198,23 @@ jobs:
             bazel-bin/firmware/player_app/esp32c3_netstack_flashbundle.tar
           retention-days: 3
           if-no-files-found: error
+
+      # The ESP32-P4 player exactly as release.yaml builds it (the tracker module, an agent
+      # bundle URL and hash of a release's length), against its A/B OTA slots: firmware-v1.19.2
+      # shipped 1,744 B over and every P4 lamp refused it (too_large). Its own invocation, last in
+      # the job: the tracker flag reconfigures the build (bazel-bin then points at it).
+      # REPORT-ONLY for now (--report-only: a warning annotation, never a failure): main is
+      # over the slot today; the PR that brings it back under drops the flag.
+      - name: ESP32-P4 player image fits its OTA slot (as released, report-only)
+        run: |
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            --//firmware/player_app:agent_bundle_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/firmware-v99.99.99/splanc-agent-99.99.99.tgz" \
+            --//firmware/player_app:agent_bundle_sha256="$(printf '0%.0s' $(seq 64))" \
+            --//firmware/p4:tracker \
+            //firmware/player_app:esp32p4_player_c6
+          python3 tools/image_slot_check.py --report-only \
+            bazel-bin/firmware/player_app/esp32p4_player_c6.bin firmware/p4/partitions_p4_ota.csv app0,app1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
   lint:
     if: github.event.action != 'closed'
