@@ -1,0 +1,41 @@
+.ELEC: @STD::Import {
+    .org     &= "atopile"
+    .project &= "electronics"
+}
+
+.PARTS := .ELEC::PARTS
+
+/// Two-pad chevron solder jumper, open by default (see build_assets.py).
+.SolderJumper: @type {
+    ._footprint: ELEC::Footprint { @getTrait(., PARTS::is_footprint).file &= "part/solder_jumper.pcb.hl" }
+    ._symbol:    ELEC::Symbol { @getTrait(., PARTS::is_symbol).file &= "part/solder_jumper.sch.hl" }
+
+    .'1': ELEC::Interfaces::Electrical {
+        @trait(_): PARTS::is_lead {
+            @trait(_): PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:1)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+    .'2': ELEC::Interfaces::Electrical {
+        @trait(_): PARTS::is_lead {
+            @trait(_): PARTS::can_attach_to_pad_by_name {
+                .regex          &= "\A(?:2)\Z"
+                .case_sensitive &= true
+                .by_number      &= true
+            }
+        }
+    }
+
+    @trait(_): PARTS::is_atomic_part {
+        .manufacturer &= "splanc"
+        .partnumber   &= "SOLDER-JUMPER-CHEVRON"
+        .footprint_ref :=: @getTrait(_footprint, PARTS::is_footprint)
+        .symbol_ref    :=: @getTrait(_symbol, PARTS::is_symbol)
+    }
+    @trait(_): ELEC::has_designator_prefix { .prefix &= "JP" }
+    /// Bare copper: nothing is placed, so it has no body, BOM line or placement.
+    @trait(._has_part_removed): ELEC::has_part_removed
+}

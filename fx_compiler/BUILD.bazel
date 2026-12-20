@@ -134,6 +134,7 @@ rust_test(
         "//firmware/sensor:drivers/mpu6050.fx",
         "//firmware/sensor:drivers/mpu6050_fifo.fx",
         "//firmware/sensor:drivers/ttp223_touch.fx",
+        "//peripherals:splanc.touch/driver.fx",
     ],
     edition = "2021",
     deps = [
