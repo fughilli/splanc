@@ -3,8 +3,12 @@
  * owner may want to look back on, kept on this phone and shown from the
  * device's card (ui/screens/deviceEventsSheet.ts). Today: restarts, with the
  * reason the lamp gives (welcome.last_reset) and how long it had been running.
- * The record is open for more kinds (a dropped connection, a failed join, an
- * OTA, a crash dump): add a kind, its `abnormal` rule and its sheet line.
+ * Also every lost connection to the lamp, with why (net/closeReason.ts): the
+ * close code and reason, who closed it, the timeout that fired. Repeats of the
+ * same kind of close coalesce into one entry ("5x in 2 min"), so a lamp that is
+ * off while the app keeps retrying doesn't flood the list.
+ * The record is open for more kinds (a failed join, an OTA, a crash dump): add
+ * a kind, its `abnormal` rule and its sheet line.
  *
  * Bounded per device ({@link MAX_EVENTS_PER_DEVICE}, newest kept) and deduped
  * by boot: every reconnection sees the same boot again, which must not add a
@@ -16,9 +20,10 @@
 
 import type { BootInfo, LastResetKind } from "../net/lastReset";
 import { abnormal as abnormalReset } from "../net/lastReset";
+import { closeSignature, isAbnormalClose, type SocketCloseInfo } from "../net/closeReason";
 
 /** Event kinds. Add new kinds here (and to {@link isAbnormal} and the sheet). */
-export type DeviceEventKind = "restart";
+export type DeviceEventKind = "restart" | "connection";
 
 interface DeviceEventBase {
   /** Unique per event (restart: the device + its boot). */
@@ -45,7 +50,26 @@ export interface RestartEvent extends DeviceEventBase {
   ranForS?: number;
 }
 
-export type DeviceEvent = RestartEvent;
+/** The app lost its connection to the lamp (or a connect attempt failed): `at` is the
+ * latest such close, `close` its record; `count` repeats of the same close (same cause,
+ * code and phase) within {@link COALESCE_MS} of each other are folded in. */
+export interface ConnectionEvent extends DeviceEventBase {
+  kind: "connection";
+  close: SocketCloseInfo;
+  /** The app was in the background (the phone suspends sockets there). */
+  background: boolean;
+  /** Unexpected (gets Report): see closeReason.isAbnormalClose. */
+  abnormal: boolean;
+  /** How many closes this entry stands for (1 = just this one). */
+  count: number;
+  /** The first of them (ms). */
+  firstAt: number;
+}
+
+export type DeviceEvent = RestartEvent | ConnectionEvent;
+
+/** Repeats of the same close this close together are one entry (sliding). */
+export const COALESCE_MS = 2 * 60_000;
 
 /** Kept per device: the newest. */
 export const MAX_EVENTS_PER_DEVICE = 50;
@@ -58,7 +82,32 @@ export function isAbnormal(e: DeviceEvent): boolean {
   switch (e.kind) {
     case "restart":
       return abnormalReset(e.reason);
+    case "connection":
+      return e.abnormal;
   }
+}
+
+/** The Events entry for a lost connection (close record from client.ts). */
+export function connectionEvent(
+  deviceId: string,
+  close: SocketCloseInfo,
+  nowMs: number,
+  opts: { background?: boolean; firmware?: { version: string | null; build: string | null } } = {},
+): ConnectionEvent {
+  const background = opts.background ?? false;
+  return {
+    id: `${deviceId}:conn:${nowMs}`,
+    deviceId,
+    kind: "connection",
+    at: nowMs,
+    seenAt: nowMs,
+    close,
+    background,
+    abnormal: isAbnormalClose(close, background),
+    count: 1,
+    firstAt: nowMs,
+    ...(opts.firmware ? { firmware: opts.firmware } : {}),
+  };
 }
 
 /** The restart a welcome describes, or null (older firmware). */
@@ -85,17 +134,41 @@ export function restartEvent(
  * known (the same boot seen again) only updates how long that boot has run.
  * Returns the new list and whether `e` was new. Pure.
  */
-export function mergeEvent(list: readonly DeviceEvent[], e: DeviceEvent): { events: DeviceEvent[]; added: boolean } {
+export function mergeEvent(
+  list: readonly DeviceEvent[],
+  e: DeviceEvent,
+): { events: DeviceEvent[]; added: boolean; changed?: boolean } {
   const events = list.map((x) => ({ ...x }));
   if (e.kind === "restart") {
-    const same = events.find((x) => x.kind === "restart" && Math.abs(x.at - e.at) <= SAME_BOOT_MS);
+    const restarts = events.filter((x): x is RestartEvent => x.kind === "restart");
+    const same = restarts.find((x) => Math.abs(x.at - e.at) <= SAME_BOOT_MS);
     if (same) {
       same.uptimeS = Math.max(same.uptimeS, e.uptimeS);
       return { events, added: false };
     }
     // The boot before this one ran until (at most) this restart.
-    const prev = events.filter((x) => x.kind === "restart" && x.at < e.at).sort((a, b) => b.at - a.at)[0];
+    const prev = restarts.filter((x) => x.at < e.at).sort((a, b) => b.at - a.at)[0];
     if (prev) prev.ranForS = Math.max(prev.uptimeS, Math.round((e.at - prev.at) / 1000));
+  } else {
+    // The same close again, soon after the last one: fold it in ("5x in 2 min").
+    const last = events
+      .filter((x): x is ConnectionEvent => x.kind === "connection")
+      .sort((a, b) => b.at - a.at)[0];
+    if (
+      last &&
+      last.abnormal === e.abnormal &&
+      closeSignature(last.close) === closeSignature(e.close) &&
+      e.at >= last.at &&
+      e.at - last.at <= COALESCE_MS
+    ) {
+      last.count += e.count;
+      last.at = e.at;
+      last.seenAt = e.seenAt;
+      last.close = e.close;
+      last.background = e.background;
+      events.sort((a, b) => b.at - a.at);
+      return { events, added: false, changed: true };
+    }
   }
   events.push({ ...e });
   events.sort((a, b) => b.at - a.at);
@@ -167,15 +240,16 @@ export class DeviceEventStore {
     }
   }
 
-  /** Record `e`; resolves true when it was new (not the same boot again). */
+  /** Record `e`; resolves true when it was new (not the same boot again, nor a repeat
+   * folded into the last connection entry). */
   record(e: DeviceEvent): Promise<boolean> {
     const prev = this.chains.get(e.deviceId) ?? Promise.resolve();
     const next = prev
       .catch(() => undefined)
       .then(async () => {
-        const { events, added } = mergeEvent(await this.backend.get(e.deviceId), e);
+        const { events, added, changed } = mergeEvent(await this.backend.get(e.deviceId), e);
         await this.backend.put(e.deviceId, events);
-        if (added) for (const l of this.listeners) l(e.deviceId);
+        if (added || changed) for (const l of this.listeners) l(e.deviceId);
         return added;
       })
       .catch(() => false);

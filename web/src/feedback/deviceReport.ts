@@ -31,7 +31,8 @@ import {
 } from "./agentTrace";
 import { agoLabel, resetCause } from "../net/lastReset";
 import type { AppLogEntry } from "../store/appLog";
-import type { DeviceEvent } from "../store/deviceEvents";
+import type { ConnectionEvent, DeviceEvent } from "../store/deviceEvents";
+import { closeTitle } from "../net/closeReason";
 
 export type DeviceSectionId = (typeof DEVICE_SECTIONS)[number]["id"];
 
@@ -69,7 +70,38 @@ export function eventSummary(e: DeviceEvent): string {
   switch (e.kind) {
     case "restart":
       return `Restarted because ${resetCause(e.reason)}`;
+    case "connection":
+      return closeTitle(e.close) + (e.count > 1 ? ` (${e.count}x)` : "");
   }
+}
+
+/** The event section's fields for a lost connection: the whole close record. */
+function connectionFields(e: ConnectionEvent): Record<string, unknown> {
+  const c = e.close;
+  return {
+    close_code: c.code,
+    close_reason: c.reason,
+    was_clean: c.wasClean,
+    closed_by: c.closedBy,
+    cause: c.cause,
+    timeout: c.timeout,
+    ...(c.timeoutDetail ? { timeout_detail: c.timeoutDetail } : {}),
+    phase: c.phase,
+    session_ms: c.sessionMs,
+    socket_ms: c.socketMs,
+    recent_sends: c.recent,
+    in_flight: c.inFlight,
+    buffered_bytes: c.bufferedAmount,
+    attempt: c.attempt,
+    retry_in_ms: c.retryInMs,
+    stopped: c.stopped,
+    app_in_background: e.background,
+    repeats: e.count,
+    first_at: new Date(e.firstAt).toISOString(),
+    ...(c.transport ? { transport: c.transport } : {}),
+    // The lamp's own account of the close (a later firmware query fills it in).
+    device_reason: c.deviceReason ?? null,
+  };
 }
 
 export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
@@ -80,7 +112,7 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
   const firmware = input.device?.firmware ?? e.firmware?.version ?? null;
   const signal: FeedbackSignal = {
     tool: `device:${e.kind}`,
-    error: e.kind === "restart" ? e.reason : e.kind,
+    error: e.kind === "restart" ? e.reason : e.close.cause,
     flags: "",
     firmware: firmware ?? "none",
   };
@@ -98,10 +130,10 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
             uptime_when_seen_s: e.uptimeS,
             ...(e.ranForS !== undefined ? { previous_boot_ran_s: e.ranForS } : {}),
           }
-        : {}),
+        : connectionFields(e)),
       firmware_then: e.firmware ?? null,
       // The firmware has no crash record to send (no core dump over the protocol).
-      crash_record: "not available from this firmware",
+      ...(e.kind === "restart" ? { crash_record: "not available from this firmware" } : {}),
     };
   }
   if (!omit.has("device")) {
