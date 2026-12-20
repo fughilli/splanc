@@ -1,8 +1,8 @@
 {
  "schema": 2,
  "repo": "fughilli/splanc",
- "generated_at": "2026-12-19T18:34:00Z",
- "digest": "sha256:0927feae3b07ea65767746cad44ec9796e6fd5dd78f6206ff39ef288c5868e64",
+ "generated_at": "2026-12-20T01:34:55Z",
+ "digest": "sha256:dddbc2473a9b33f8ab958e6e108ad22574d5f03e11f6a5d92ba6f0409818af8d",
  "products": [
   {
    "id": "app",
@@ -20,10 +20,10 @@
    "name": "Firmware",
    "label": "Firmware",
    "file": "firmware.json",
-   "count": 36,
+   "count": 37,
    "latest": {
-    "version": "1.19.1",
-    "date": "2026-12-19T13:18:13Z"
+    "version": "1.19.2",
+    "date": "2026-12-19T21:09:56Z"
    }
   },
   {
