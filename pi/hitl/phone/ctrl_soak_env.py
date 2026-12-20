@@ -400,6 +400,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--lamps", required=True, help="label=unit@MAC/kind,... (gateway candidates first)"
     )
+    ap.add_argument(
+        "--park",
+        default="",
+        help="label=unit@MAC,...: lamps held in download mode (off the AP) for the run",
+    )
     ap.add_argument("--phone-serial", default=os.environ.get("HITL_ANDROID_SERIAL", ""))
     ap.add_argument("--ssid", default=os.environ.get("HITL_ANDROID_WIFI_SSID", ""))
     ap.add_argument("--pass-env", default="HITL_ANDROID_WIFI_PASS")
@@ -435,12 +440,25 @@ def main(argv: list[str] | None = None) -> int:
     ev("start", args={k: v for k, v in vars(a).items()}, lamps=lamps)
 
     duts = {k: DutConsole(k, v["mac"], a.out).start() for k, v in lamps.items()}
+    # Lamps that are not in the soak but sit on the same AP: a provisioned lamp rejoins
+    # after its reservation ends, and the bench AP's station limit then turns one of
+    # ours away. Park them (ROM download loop: radio off) and boot them again at the end.
+    parked = {}
+    for part in filter(None, a.park.split(",")):
+        label, rest = part.split("=", 1)
+        parked[label] = DutConsole(f"parked-{label}", rest.partition("@")[2], a.out).start()
+    for k, d in parked.items():
+        d.park()
+        ev("parked", lamp=k)
+        log(f"{k}: parked (download mode) for the run")
     phone = SoakPhone(a.phone_serial, a.out, a.port)
     try:
         if a.no_prov:
             ips = dict(p.split("=", 1) for p in a.ips.split(","))
         else:
-            ips = provision_lamps(duts, a.ssid, psk, ev, 90.0)
+            # A parked lamp's station slot frees only when the AP ages it out (~1-2 min
+            # on the Mac host-AP); the lamps rejoin by themselves once it does.
+            ips = provision_lamps(duts, a.ssid, psk, ev, 240.0 if parked else 90.0)
         with open(os.path.join(a.out, "ips.json"), "w") as f:
             json.dump(ips, f)
         phone.unlock()
@@ -534,6 +552,9 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         phone.close()
         for d in duts.values():
+            d.close()
+        for d in parked.values():
+            d.reset()
             d.close()
 
 

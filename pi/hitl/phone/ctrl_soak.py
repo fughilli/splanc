@@ -49,6 +49,8 @@ DEFAULT_PHONE_UNIT = "android-qr"
 # Three lamps: hitl-rig-mac-2's host-AP takes 5 stations and both bench phones sit on
 # it, so a fourth lamp is refused (802.11 reason 5) until a phone leaves.
 DEFAULT_LAMPS = "a=c6-blue,b=c6-red,c=c6-green"
+# The bench's other C6 (provisioned onto the same AP by other runs): parked for the soak.
+DEFAULT_PARK = "c6-yellow"
 SHIP = (
     "ctrl_soak_env.py",
     "ctrl_soak_cdp.py",
@@ -141,6 +143,11 @@ def main(argv: list[str] | None = None) -> int:
         help="label=unit[:kind],...; the phone unit's C6 must be listed",
     )
     ap.add_argument(
+        "--park",
+        default=DEFAULT_PARK,
+        help="units on the bench AP that are not in the soak: reserved and held off the AP",
+    )
+    ap.add_argument(
         "--seed",
         type=int,
         default=int(os.environ.get("HITL_CTRL_SOAK_SEED") or time.time()) % 100000,
@@ -192,14 +199,14 @@ def main(argv: list[str] | None = None) -> int:
     os.environ.setdefault("HITL_SERIAL_CAPTURE", "0")  # ctrl_soak_dut owns every console
     from mesh_gang import acquire_gang
 
-    web = a.web or runfile("_main/web/dist")
+    web = a.web or runfile("_main/web/ios_payload")
     bundle = (
         ""
         if a.no_flash
         else (a.bundle or runfile("_main/firmware/player_app/esp32c6_netstack_flashbundle.tar"))
     )
     if not web:
-        raise SystemExit("[ctrl-soak] no web app (--web or the //web:dist runfile)")
+        raise SystemExit("[ctrl-soak] no web app (--web or the //web:ios_payload runfile)")
     tar = stage(web, bundle)
 
     lamp_units = [x.unit for x in lamp_list]
@@ -210,6 +217,8 @@ def main(argv: list[str] | None = None) -> int:
         comp = catalog_components(a.server)
         phone_c6 = next((c for c in comp.get(a.phone_unit, []) if c in lamp_units), None)
         units += [u for u in lamp_units if u != phone_c6]
+        park_units = [u for u in a.park.split(",") if u and u not in lamp_units]
+        units += park_units
         log(f"reserving {units} on {a.server} (phone unit's lamp: {phone_c6})")
         res = acquire_gang(stack, units, a.server, a.owner, sku=None)
         by_unit = {r._unit: r for r in res}
@@ -228,6 +237,10 @@ def main(argv: list[str] | None = None) -> int:
                 with open(os.path.join(run_dir, f"flash-{x.label}.log"), "w") as f:
                     f.write(fl)
         lamps_arg = ",".join(f"{x.label}={x.unit}@{macs[x.label]}/{x.kind}" for x in lamp_list)
+        park_arg = ",".join(
+            f"p{i}={u}@{unit_env(by_unit[u], 'HITL_ADAPTER_SERIAL')}"
+            for i, u in enumerate(park_units)
+        )
         remote_out = f"{pres.tmp}/ctrlsoak-out"
         pres.ssh(f"rm -rf {remote_out}; mkdir -p {remote_out}", timeout=60)
         remote_plan = f"{remote_out}/plan.json"
@@ -240,6 +253,7 @@ def main(argv: list[str] | None = None) -> int:
         cmd = (
             f"cd {root}/phone && python3 -u ctrl_soak_env.py --out {remote_out} --web {root}/web "
             f"--lamps {shlex.quote(lamps_arg)} --plan {remote_plan}"
+            + (f" --park {shlex.quote(park_arg)}" if park_arg else "")
             + (" --explore" if a.explore else "")
             + f" --deadline {time.time() + budget:.0f} --seed {a.seed}"
         )

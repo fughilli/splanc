@@ -178,6 +178,12 @@ class DutConsole:
         """Park the chip in the ROM download loop for `seconds` (radio dead), then
         reset into the app (a cold boot)."""
         self._note(f"[soak] ACTION hard_off {seconds:.1f}s")
+        self.park()
+        time.sleep(seconds)
+        self.reset()
+
+    def park(self) -> None:
+        """Hold the chip in the ROM download loop (app and radio stopped) until reset()."""
         with self.port_lock:
             sp = self.sp
             if sp is not None:
@@ -195,9 +201,7 @@ class DutConsole:
                     sp.setDTR(False)
                     sp.setRTS(False)
                 except Exception as e:  # noqa: BLE001
-                    self._note(f"[soak] hard_off toggle failed: {e}")
-        time.sleep(seconds)
-        self.reset()
+                    self._note(f"[soak] park toggle failed: {e}")
 
     def close(self) -> None:
         self.stop.set()
