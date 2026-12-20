@@ -39,6 +39,11 @@ struct Delivered {
 // C6's HELLO). True when the P4 reports the link up.
 bool boot();
 
+// The C6 runs a front-end image other than the one the P4 carries, and the P4's reflash
+// of it fails (a board whose C6 can't be put into its downloader, an older front end).
+// Set it before boot().
+void set_c6_runs_other_image(bool other);
+
 // Run both loops for `ms` simulated milliseconds.
 void run_ms(int ms);
 

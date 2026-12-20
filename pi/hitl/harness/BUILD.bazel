@@ -150,6 +150,7 @@ py_library(
         "ble_lock_core.py",
         "ble_rename_core.py",
         "board_caps.py",
+        "bridge_recovery.py",
         "clock_app_core.py",
         "clock_rtc_absent_core.py",
         "clock_sntp_core.py",
@@ -206,6 +207,7 @@ py_library(
         "osc_deck_follow_core.py",
         "ota_core.py",
         "phase_timer.py",
+        "poe_switch.py",
         "power_core.py",
         "provision.py",
         "rejoin_loop_core.py",
@@ -3126,6 +3128,19 @@ filegroup(
         "*.py",
         "probes/*.py",
     ]),
+)
+
+# Bring the bridge DUT (pi-bridge-1) back without hands: wait out its tryboot rollback, then a
+# recovery netboot from rig-1, then one PoE cycle of its switch port (poe_switch, port 1 only)
+# (docs/design/hitl-bridge-unit.md §4.4). --poe-now: one cycle and the wait, the hardware check.
+#   bazel run //pi/hitl/harness:bridge_recover -- --server http://hitl-rig-1:8087 --poe-now
+py_binary(
+    name = "bridge_recover",
+    srcs = ["bridge_recovery.py"],
+    imports = ["."],
+    main = "bridge_recovery.py",
+    tags = ["manual"],
+    deps = [":harness"],
 )
 
 # Sensor-core HP-cost bench (docs/design/lp-core.md §2): a plasma renders while the

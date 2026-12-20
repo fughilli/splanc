@@ -3044,6 +3044,8 @@ unsafe fn note_live_control(frame: &[u8], now_ms: i64) {
         Some(CArm::SetCrossfade(m)) => {
             LIVE_CONTROL = true;
             CONTROL_ACK_SEQ = m.seq();
+            // EXPERIMENTAL: the P4 blends this crossfade on its PPA (not bit-exact).
+            FX_XF_PPA = m.ppa_blend();
             // Before the session core applies it: which way the fade moves picks
             // the deck OSC drives mid-fade (the incoming one, #402). A scheduled
             // one decides that when it applies (sched_apply_frame).
@@ -3829,11 +3831,11 @@ pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_sto
 /// It also runs wide effects ("fx_wide"): 512 state and uniform slots (`.fxb` format
 /// 3) and up to 16 KiB of bytecode (led_caps.bzl), so a host compiles for it with
 /// fx_compiler `Limits::WIDE`. The C6 keeps 128 / 4 KiB and doesn't say it.
-/// "ota_pipeline": its C6 front end's big TCP windows take several OTA chunks in
-/// flight (the client keeps 4 out; into a standalone C6's 4 KB window they just queue).
+/// Not "ota_pipeline" (several OTA chunks in flight): its front end is back on the
+/// players' 4 KB TCP receive window, where chunks in flight just queue.
 /// "ota_deflate": it inflates compressed chunks (ota_chunk.inflated_len; the ROM's tinfl).
 #[cfg(lm_ota_inapp)]
-pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide", "ota_pipeline", "ota_deflate");
+pub const FEATURES: &[&str] = features!("ota_inapp", "fx_wide", "ota_deflate");
 #[cfg(lm_ota_inapp)]
 const _: () = assert!(
     ledmapper_fx_vm::MAX_UNIFORM_SLOTS == 512 && ledmapper_fx_vm::MAX_STATE == 512 && FX_MAX_BYTES >= 16 * 1024,
@@ -6749,6 +6751,9 @@ pub unsafe extern "C" fn lm_osc_drain() -> u32 {
 /// lm_fx_update so the per-LED blend reads two plain statics.
 static mut FX_XF_POS: f32 = 0.0;
 static mut FX_XF_MODE: u32 = 0;
+/// SetCrossfade.ppa_blend (EXPERIMENTAL, P4 only): blend a linear-RGB crossfade
+/// on the PPA. Sticky until the next set_crossfade.
+static mut FX_XF_PPA: bool = false;
 
 /// Run `update()` once for this frame (before the per-LED shade sweep) on EVERY
 /// active deck, first advancing any keypoint morph on that deck. Clears the
@@ -7222,6 +7227,74 @@ pub unsafe extern "C" fn lm_fx_shade_batch(idx0: u32, n: u32, xyz: *const f32, r
         mask |= 1 << j;
     }
     mask
+}
+
+/// EXPERIMENTAL (SetCrossfade.ppa_blend): the PPA's foreground alpha for this
+/// frame's crossfade (deck B over deck A, 0..255), or -1 when the frame is not a
+/// PPA crossfade: the flag is off, the mode is HSV, or not both decks render with
+/// the crossfade strictly between them. After lm_fx_update (which latches it).
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_xfade_ppa_alpha() -> i32 {
+    let t = FX_XF_POS;
+    if !FX_XF_PPA || FX_XF_MODE == kp::COLOR_HSV || FX_AUX_OWNER != AuxOwner::DeckB || !(t > 0.0 && t < 1.0) {
+        return -1;
+    }
+    if !(*addr_of!(DECK_A)).renders() || !deck_renders(DECK_B_IDX) {
+        return -1;
+    }
+    (t * 255.0 + 0.5) as i32
+}
+
+/// The PPA crossfade's batch: shade LEDs `idx0 .. idx0 + n` on deck A into
+/// `rgb_a` and on deck B into `rgb_b` (3 bytes per LED each), unblended. Returns
+/// bit j = deck A produced LED j, bit 16 + j = deck B did.
+///
+/// # Safety
+/// `xyz` must point to 3n floats, `rgb_a` and `rgb_b` to 3n writable bytes each.
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_shade_batch_decks(idx0: u32, n: u32, xyz: *const f32, rgb_a: *mut u8, rgb_b: *mut u8) -> u32 {
+    use fx_lanes::L;
+    let n = (n as usize).min(L);
+    let mut mask = 0u32;
+    let mut c: [Option<Rgb8>; L] = [None; L];
+    fx_lanes::shade_deck(addr_of_mut!(DECK_A), DECK_A_IDX, idx0, n, xyz, &mut c);
+    for (j, v) in c.iter().enumerate().take(n) {
+        if let Some((r, g, b)) = *v {
+            *rgb_a.add(3 * j) = r;
+            *rgb_a.add(3 * j + 1) = g;
+            *rgb_a.add(3 * j + 2) = b;
+            mask |= 1 << j;
+        }
+    }
+    if let Some(p) = deck(DECK_B_IDX) {
+        c = [None; L];
+        fx_lanes::shade_deck(p, DECK_B_IDX, idx0, n, xyz, &mut c);
+        for (j, v) in c.iter().enumerate().take(n) {
+            if let Some((r, g, b)) = *v {
+                *rgb_b.add(3 * j) = r;
+                *rgb_b.add(3 * j + 1) = g;
+                *rgb_b.add(3 * j + 2) = b;
+                mask |= 1 << (16 + j);
+            }
+        }
+    }
+    mask
+}
+
+/// The CPU crossfade of one LED (`blend_rgb8` at this frame's position and
+/// mode): the PPA crossfade's fallback when the PPA can't run.
+///
+/// # Safety
+/// `a`, `b` must point to 3 bytes, `out` to 3 writable bytes.
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_xfade_cpu(a: *const u8, b: *const u8, out: *mut u8) {
+    let (r, g, bl) = kp::blend_rgb8((*a, *a.add(1), *a.add(2)), (*b, *b.add(1), *b.add(2)), FX_XF_POS, FX_XF_MODE);
+    *out = r;
+    *out.add(1) = g;
+    *out.add(2) = bl;
 }
 
 /// Switch the P4's lane executor (`on` = 1 on, the default; 0 off: every LED on

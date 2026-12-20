@@ -395,12 +395,18 @@ let sheetTitleId = 0;
 const SHEET_LAYERS_CHANGED = "k-sheet-layers-changed";
 
 /** The desktop details column, when a details-capable sheet can go there now:
- * a wide layout with no modal sheet open (a stacked flow stays modal). */
-function detailsHost(ignore?: HTMLElement): HTMLElement | null {
+ * a wide layout with no modal sheet beneath it (a stacked flow stays modal).
+ * A new sheet (no `own` layer) goes on top of every open sheet; an open one
+ * (`own`) is blocked only by the sheets under it, so a details sheet with a
+ * rename stacked on it returns to the column as it would have opened there. */
+function detailsHost(own?: HTMLElement): HTMLElement | null {
   if (!window.matchMedia(WIDE_NAV_QUERY).matches) return null;
-  const modal = Array.from(document.querySelectorAll<HTMLElement>(".k-sheet-layer:not(.k-sheet-layer--closing)"))
-    .some((layer) => layer !== ignore);
-  return modal ? null : document.querySelector<HTMLElement>(".shell--desktop-nav .desktop-details-selection");
+  const layers = Array.from(document.querySelectorAll<HTMLElement>(".k-sheet-layer:not(.k-sheet-layer--closing)"));
+  const at = own ? layers.indexOf(own) : -1;
+  const beneath = at >= 0 ? layers.slice(0, at) : layers;
+  return beneath.length > 0
+    ? null
+    : document.querySelector<HTMLElement>(".shell--desktop-nav .desktop-details-selection");
 }
 
 /** Present a sheet, or place contextual content in the desktop details column.
@@ -506,7 +512,12 @@ export function Sheet(title: string, opts: { onClose?: () => void; desktop?: "de
     if (mode === "modal" && host) asPanel(host);
     else if (mode === "panel" && !window.matchMedia(WIDE_NAV_QUERY).matches) asModal(true);
     else return;
-    if (focused instanceof HTMLElement && sheet.contains(focused)) focused.focus({ preventScroll: true });
+    // Moving the element drops focus, and mounting a panel takes it: give it back,
+    // whether it was in this sheet or in a sheet stacked on it.
+    if (focused instanceof HTMLElement && focused !== document.body && focused.isConnected &&
+        document.activeElement !== focused) {
+      focused.focus({ preventScroll: true });
+    }
   }
 
   sheet.addEventListener("keydown", (event) => {

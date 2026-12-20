@@ -103,6 +103,8 @@ copy_to_bin(
         "src/feedback/agentTrace.ts",
         "src/feedback/feedbackClient.ts",
         "src/feedback/feedbackQueue.ts",
+        # Compile failures after agent edits (the hub reports them; the triage CLI ranks them).
+        "src/feedback/compileFailure.ts",
         "src/store/appLog.ts",
         # Capture profile + IMU extrinsic solve (types used by net/client.ts).
         "src/capture/captureProfile.ts",
@@ -126,6 +128,7 @@ copy_to_bin(
         "src/geom/groupSuggest.ts",
         "src/geom/groupTree.ts",
         "src/geom/ledGroups.ts",
+        "src/geom/fixtureSummary.ts",  # splanc://fixture/summary, shared with the in-app AI's FIXTURE block
         "src/net/ledGroupsWire.ts",
         "src/fx/preview.ts",
         "src/fx/wasmLoad.ts",  # preview.ts's retrying wasm loader

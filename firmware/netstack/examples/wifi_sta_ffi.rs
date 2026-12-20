@@ -818,6 +818,13 @@ pub extern "C" fn ns_mac_send_p2p(frame: *const u8, len: u32, queue: u32, rate: 
     }
 }
 
+/// Cap every transmit at `atten_db` dB below full power (`tx::set_tx_atten_db`; 0 = full
+/// power, about 25 dB at most). Returns the power byte now in force (0x14 = full).
+#[no_mangle]
+pub extern "C" fn ns_mac_set_tx_atten(atten_db: u32) -> u32 {
+    tx::set_tx_atten_db(atten_db.min(255) as u8) as u32
+}
+
 /// The MAC's µs clock for mesh time (M4). `which` = 0: the free-running counter at
 /// `0x600A_D000`, the RX vector's timestamp clock (`lmac::mac_us`); 1: the TSF counter
 /// after the vendor's latch sequence (`hal_mac_tsf_get_time`; reads frozen on our netstack).
