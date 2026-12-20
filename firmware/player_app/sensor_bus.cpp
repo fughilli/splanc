@@ -4,6 +4,9 @@
 #include <Arduino.h>
 #include <driver/gpio.h>
 #include <driver/i2c_master.h>
+#include <driver/uart.h>
+#include <esp_rom_gpio.h>
+#include <soc/uart_periph.h>
 #include <esp_cpu.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
@@ -469,6 +472,14 @@ bool drv_bus_ensure() {
   return true;
 }
 
+bool drv_probe(uint8_t addr) {
+  BusLock l;  // one transaction, like drv_scan (the driver task runs next to the sensor task)
+  if (!g_bus || addr < 0x08 || addr > 0x77) return false;
+  const esp_err_t e = i2c_master_probe(g_bus, addr, 5);
+  if (e != ESP_OK && e != ESP_ERR_NOT_FOUND) maybe_recover(2);
+  return e == ESP_OK;
+}
+
 size_t drv_scan(uint8_t *out, size_t cap) {
   size_t n = 0;
   BusLock l;
@@ -555,6 +566,116 @@ int32_t drv_gpio_read(uint8_t pin) {
   return gpio_get_level((gpio_num_t)pin) ? 1 : 0;
 }
 
+// -- the driver UART (uart_* intrinsics; fx_compiler UART_DEV) --------------------------------
+// A half-duplex 8E2 serial port for a driver that talks to a peripheral's single-wire
+// bootloader, e.g. UPDI (docs/design/sensor-core.md §8.3). One GPIO (TX = RX: open-drain with the
+// pull-up, both directions on the pin) or two (TX through ~1k to the target pin, RX on the
+// pin). Every sent byte comes back as an echo, which uart_tx reads and checks. The last HP
+// UART is used (UART1 on the C6, UART4 on the P4); UART0 is the console / player link.
+constexpr uart_port_t kDrvUart = (uart_port_t)(SOC_UART_HP_NUM - 1);
+int g_uart_tx = -1, g_uart_rx = -1;
+uint32_t g_uart_baud = 0;     // 0: closed
+uint32_t g_uart_timeout = 20;  // ms per received byte
+
+void uart_close() {
+  if (g_uart_baud == 0) return;
+  uart_driver_delete(kDrvUart);
+  if (g_uart_tx >= 0) gpio_reset_pin((gpio_num_t)g_uart_tx);
+  if (g_uart_rx >= 0 && g_uart_rx != g_uart_tx) gpio_reset_pin((gpio_num_t)g_uart_rx);
+  g_uart_baud = 0;
+  Log().printf("[drv] uart closed\n");
+}
+
+bool uart_open(uint32_t baud) {
+  uart_close();
+  if (baud == 0) return true;
+  const int rx = g_uart_rx >= 0 ? g_uart_rx : g_uart_tx;
+  if (!gpio_allowed(g_uart_tx) || !gpio_allowed(rx)) return false;
+  uart_config_t c = {};
+  c.baud_rate = (int)baud;
+  c.data_bits = UART_DATA_8_BITS;
+  c.parity = UART_PARITY_EVEN;
+  c.stop_bits = UART_STOP_BITS_2;
+  c.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+  c.source_clk = UART_SCLK_DEFAULT;
+  if (uart_driver_install(kDrvUart, 512, 0, 0, nullptr, 0) != ESP_OK) return false;
+  if (uart_param_config(kDrvUart, &c) != ESP_OK) {
+    uart_driver_delete(kDrvUart);
+    return false;
+  }
+  if (rx == g_uart_tx) {
+    // Single wire: route TX (open-drain) and RX through the same pad by hand, so it does
+    // not depend on the SDK's uart_set_pin accepting TX == RX.
+    const gpio_num_t g = (gpio_num_t)g_uart_tx;
+    gpio_reset_pin(g);
+    gpio_set_level(g, 1);
+    gpio_set_direction(g, GPIO_MODE_INPUT_OUTPUT_OD);
+    gpio_set_pull_mode(g, GPIO_PULLUP_ONLY);
+    esp_rom_gpio_connect_out_signal(g_uart_tx, UART_PERIPH_SIGNAL(kDrvUart, SOC_UART_TX_PIN_IDX), false, false);
+    esp_rom_gpio_connect_in_signal(g_uart_tx, UART_PERIPH_SIGNAL(kDrvUart, SOC_UART_RX_PIN_IDX), false);
+  } else if (uart_set_pin(kDrvUart, g_uart_tx, rx, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) {
+    uart_driver_delete(kDrvUart);
+    return false;
+  } else {
+    gpio_set_pull_mode((gpio_num_t)rx, GPIO_PULLUP_ONLY);
+  }
+  g_uart_baud = baud;
+  uart_flush_input(kDrvUart);
+  Log().printf("[drv] uart open: tx=%d rx=%d %u 8E2\n", g_uart_tx, rx, (unsigned)baud);
+  return true;
+}
+
+int32_t uart_get(uint32_t timeout_ms) {
+  uint8_t b;
+  return uart_read_bytes(kDrvUart, &b, 1, pdMS_TO_TICKS(timeout_ms ? timeout_ms : 1)) == 1 ? b : -1;
+}
+
+// A UPDI BREAK: a 0x00 at 300 baud, 8E1 (12 bit times, 40 ms low: longer than the
+// 24.6 ms the slowest UPDI clock needs), as pymcuprog's send_double_break does.
+bool uart_send_breaks(uint8_t n) {
+  if (g_uart_baud == 0) return false;
+  for (uint8_t i = 0; i < n; i++) {
+    uart_wait_tx_done(kDrvUart, pdMS_TO_TICKS(50));
+    uart_set_baudrate(kDrvUart, 300);
+    uart_set_stop_bits(kDrvUart, UART_STOP_BITS_1);
+    const uint8_t z = 0;
+    uart_write_bytes(kDrvUart, &z, 1);
+    uart_wait_tx_done(kDrvUart, pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(5));
+    uart_set_baudrate(kDrvUart, g_uart_baud);
+    uart_set_stop_bits(kDrvUart, UART_STOP_BITS_2);
+    uart_flush_input(kDrvUart);
+  }
+  return true;
+}
+
+bool drv_uart_write(uint8_t reg, uint8_t val) {
+  switch (reg) {
+    case 1: {  // send one byte, then read back its echo
+      if (g_uart_baud == 0) return false;
+      if (uart_write_bytes(kDrvUart, &val, 1) != 1) return false;
+      return uart_get(g_uart_timeout) == val;
+    }
+    case 2: return uart_send_breaks(val);
+    case 3: return uart_open((uint32_t)val * 1200u);
+    case 4: uart_close(); g_uart_tx = val; return gpio_allowed(val);
+    case 5: uart_close(); g_uart_rx = val; return gpio_allowed(val);
+    case 6: g_uart_timeout = val; return true;
+    default: return false;
+  }
+}
+
+int32_t drv_uart_read(uint8_t reg) {
+  if (g_uart_baud == 0) return -1;
+  if (reg == 1) return uart_get(g_uart_timeout);
+  if (reg == 2) {
+    size_t n = 0;
+    uart_get_buffered_data_len(kDrvUart, &n);
+    return n > 255 ? 255 : (int32_t)n;
+  }
+  return -1;
+}
+
 // -- the driver task ----------------------------------------------------------------
 // The driver VM's poll() runs here, not on the loop task: there it ran under a
 // try-lock of player_mutex, which a heavy render frame holds most of the time, so a
@@ -635,8 +756,9 @@ void drv_started() {
   }
 }
 
-const LmDrvHost kDrvHost = {drv_alloc,     drv_free,      drv_bus_ensure, drv_scan, cycles,
-                            drv_gpio_read, drv_gpio_mode, drv_lock,       drv_started};
+const LmDrvHost kDrvHost = {drv_alloc,     drv_free,      drv_bus_ensure, drv_scan,       cycles,
+                            drv_gpio_read, drv_gpio_mode, drv_lock,       drv_started,    drv_uart_write,
+                            drv_uart_read, drv_probe};
 
 }  // namespace
 

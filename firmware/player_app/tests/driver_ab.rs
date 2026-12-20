@@ -103,6 +103,9 @@ static HOST: LmDrvHost = LmDrvHost {
     gpio_mode: None,
     lock: Some(h_lock),
     started: Some(h_started),
+    uart_write: None,
+    uart_read: None,
+    probe: None,
 };
 
 /// The driver task's step on the device: lm_drv_poll under the driver lock.
