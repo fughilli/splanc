@@ -71,7 +71,7 @@ size_t lm_sntp_status_line(int64_t now_us, uint8_t *out, size_t cap) __attribute
 extern "C" {
 void ns_mac_rx_install();
 void ns_mac_rx_stats(uint32_t *out);  // [ring high-water, full-ring polls] (high-water resets)
-void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit, bad_csum]
+void ns_tcp_stats(uint32_t *out);     // [segs, ooo, dup, trunc, zero_wnd, rto, fast_rexmit, bad_csum, ack_deferred, ack_flushed]
 uint32_t ns_aes_selftest(uint8_t *out); // FIPS-197 AES-128: bit0=enc ok, bit1=dec ok; out=ciphertext
 uint32_t ns_mac_recv(uint8_t *out, uint32_t cap);
 uint32_t ns_mac_rx_pending(void);
@@ -126,6 +126,8 @@ uint32_t ns_tcp_tx_room(void);                                       // free sen
 uint32_t ns_tcp_tick(uint32_t now_ms, uint8_t *out, uint32_t cap); // stack RTO: emits a retransmit when it fires
 uint32_t ns_tcp_tx_pending(void);  // send side holds queued/unacked data (RTO + window live)
 uint32_t ns_tcp_window_ack(uint8_t *out, uint32_t cap); // window-update ACK after draining rx
+void ns_tcp_set_delay_ack(uint32_t on);                  // delayed ACKs (flush every pass)
+uint32_t ns_tcp_ack_flush(uint8_t *out, uint32_t cap);   // the selected slot's deferred ACK
 uint32_t ns_tcp_recv(uint8_t *out, uint32_t cap);
 uint32_t ns_tcp_rx_avail(void);  // received in-order bytes not yet read (ns_tcp_recv)
 void ns_tcp_listen(const uint8_t *src, uint16_t sport, uint32_t iss); // passive open (server)
@@ -1941,6 +1943,7 @@ static bool tls_setup_session() {
 
 void tls_init() {
   tls_region_install();  // mbedtls allocates from its own region from here on
+  ns_tcp_set_delay_ack(1);  // delayed ACKs: fewer bare ACK frames on a lossy link (tcp.rs)
   for (mbedtls_ssl_context &c : g_ssl) mbedtls_ssl_init(&c);
   mbedtls_ssl_config_init(&g_conf);
   mbedtls_x509_crt_init(&g_srvcert);
@@ -2009,6 +2012,18 @@ static void tcp_pump_all() {
   ns_tcp_select((uint32_t)sess_index(g_s));
 }
 
+// Send every slot's deferred ACK (ns_tcp_set_delay_ack) that no reply segment carried.
+// Called at the end of each serve pass and while tls_write_all spins, so an inbound
+// segment is never left unacknowledged past the pass that received it.
+static void tcp_ack_flush_all() {
+  for (int i = 0; i < kSessions; i++) {
+    ns_tcp_select((uint32_t)i);
+    uint32_t an = ns_tcp_ack_flush(tx_ip_slot(), kTxIpCap);
+    if (an > 0) send_ip(tx_ip_slot(), an);
+  }
+  ns_tcp_select((uint32_t)sess_index(g_s));
+}
+
 // Run every slot's retransmit timer (ns_tcp_tick), the same way.
 static void tcp_tick_all() {
   for (int i = 0; i < kSessions; i++) {
@@ -2036,6 +2051,7 @@ static void pump_link_once() {
   // TLS write-stall (snd_buf full) the only way it drains is ACKs freeing space + the RTO's
   // go-back-N resend; both need pump_tx to run every spin, not just when RX happens to land.
   tcp_pump_all();
+  tcp_ack_flush_all();  // a write stall must not hold back the ACKs of what we received
 }
 
 // Write all `len` bytes through TLS. On WANT_WRITE the send window is full — pump the link
@@ -2379,7 +2395,7 @@ static uint32_t g_loop_gap_max_us = 0;
 static uint32_t g_loop_last_us = 0;
 
 int netstack_net_stats(char *buf, size_t cap) {
-  uint32_t r[2] = {0, 0}, t[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  uint32_t r[2] = {0, 0}, t[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
   ns_mac_rx_stats(r);
   ns_tcp_stats(t);
   uint32_t gap = g_loop_gap_max_us;
@@ -2392,14 +2408,14 @@ int netstack_net_stats(char *buf, size_t cap) {
   const uint32_t shed = ns_mac_rx_shed_count(side);
   return snprintf(buf, cap,
                   "segs=%u ooo=%u dup=%u trunc=%u zwnd=%u rto=%u frx=%u csum=%u ring_hwm=%u ring_full=%u "
-                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u",
+                  "loop_gap_max=%uus txr=%u/%u/%u/%u/%u txr_max=%uus rate=%uk/%u%% shed=%u side=%u/%u head=%u/%u/%u/%u/%u hdr_hold=%u ack=%u/%u",
                   (unsigned)t[0], (unsigned)t[1], (unsigned)t[2], (unsigned)t[3], (unsigned)t[4],
                   (unsigned)t[5], (unsigned)t[6], (unsigned)t[7], (unsigned)r[0], (unsigned)r[1], (unsigned)gap,
                   (unsigned)g_txr_frames, (unsigned)g_txr_first, (unsigned)g_txr_retried,
                   (unsigned)g_txr_failed, (unsigned)g_txr_nocompl, (unsigned)txr_max,
                   (unsigned)(g_tx_rate_fixed ? 0 : lm_rate::kRates[g_rc.last_best()].kbps),
                   (unsigned)(g_rc.prob(g_rc.last_best()) / 100), (unsigned)shed, (unsigned)side[0], (unsigned)side[1], (unsigned)hk[0], (unsigned)hk[1],
-                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold);
+                  (unsigned)hk[2], (unsigned)hk[3], (unsigned)hk[4], (unsigned)g_bio_hdr_hold, (unsigned)t[8], (unsigned)t[9]);
 }
 
 // Bring up the heapless WiFi transport. Call from the app's setup() AFTER the shared player
@@ -3679,6 +3695,7 @@ void netstack_loop() {
           //   WIFI TXRATE <code>|auto  pin the data TX rate (wifi_phy_rate_t) / adapt (default)
           //   WIFI TXRC           print the rate controller's per-rate table
           //   WIFI TXTRIES <n>    data TX attempts per frame (1-15, default 7)
+          //   WIFI DELACK 0|1     delayed TCP ACKs (default on)
           //   WIFI SCANMISS <n>  the next n sweeps hear nothing (0 clears): the HITL
           //                improv_fresh_join gate's "AP not seen by the first sweeps"
           // Anything else goes to the app's console hook (Wi-Fi policy: WIFI MODE …).
@@ -3709,6 +3726,10 @@ void netstack_loop() {
               Serial.printf("[rc]   %5u kb/s  p=%3u.%02u%%  attempts=%u\n",
                             (unsigned)lm_rate::kRates[i].kbps, (unsigned)(g_rc.prob(i) / 100),
                             (unsigned)(g_rc.prob(i) % 100), (unsigned)g_rc.tried(i));
+          } else if (strncmp(arg, "DELACK ", 7) == 0) {
+            ns_tcp_set_delay_ack(arg[7] == '1' ? 1u : 0u);
+            Serial.printf("[t=%lu] [wifi] console: delayed ACK %s\n", (unsigned long)nowc,
+                          arg[7] == '1' ? "on" : "off");
           } else if (strncmp(arg, "TXTRIES ", 8) == 0) {
             uint32_t n = strtoul(arg + 8, nullptr, 10);
             g_tx_tries = (uint8_t)(n < 1 ? 1 : n > 15 ? 15 : n);
@@ -4341,6 +4362,7 @@ void netstack_loop() {
       serve_slot();
     }
     sess_select(&g_sess[0]);
+    tcp_ack_flush_all();  // after the replies: a deferred ACK rode one, or goes out bare now
   } else if (st == DONE && g_tcp_started) {
     // Client mode (original outbound echo test).
     if (ns_tcp_state() == 2 && !g_tcp_requested) {
