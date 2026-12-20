@@ -2696,6 +2696,12 @@ volatile bool g_coex_wifi_idle = false;
 // sweep running (a sweep wants every beacon on the channel). Recomputed every loop pass.
 volatile bool g_rx_shed_ok = false;
 static const uint32_t kImprovNotifyHoldMs = 1500;  // cap on BLE's radio priority per report
+// Cap on BLE's radio priority per player reply/push (a kiosk visitor, the app's offline link).
+// A small reply is LL-acked one or two connection events after it goes out; the cap bounds what
+// a burst (a sharded BLE upload) can take from Wi-Fi.
+static const uint32_t kPlayerNotifyHoldMs = 1000;
+// How often coex_timer_cb gives BLE one whole connection interval (see there).
+constexpr int64_t kBleSweepEveryUs = 1000000;
 static const uint32_t COEX_TICK_US = 4000;  // 4ms
 static void coex_timer_cb(void *) {
   static int mode = 0;  // 0 = MAC force-awake (WiFi), 1 = MAC asleep (BLE owns the slice)
@@ -2734,15 +2740,39 @@ static void coex_timer_cb(void *) {
     // queued mid-join (the wrong-password report during 4-way retries, the redirect right
     // after the lease) sat 0.5-3 s waiting for a serviced connection event (desk #75).
     want = 1;
+  } else if (player_ble_notify_hold(now, kPlayerNotifyHoldMs)) {
+    // The same for a player-service reply or push. A central waiting for a reply sends no
+    // data, so nothing re-anchors the event windows meanwhile; on the windows alone a kiosk
+    // visitor's replies (and the time-sync pongs) arrived later and later until the link hit
+    // its supervision timeout (disc 0x08) with every request answered in under 44 ms.
+    want = 1;
   } else if (g_creds_ready && !ns_pmk_ready()) {
     want = ((now % 20) < 16) ? 1 : 0;  // PMK derive (WiFi idle): ~80% to BLE, no alignment needed
   } else {
     uint32_t iv_u = improv_ble_conn_interval();  // 1.25ms units
-    uint32_t anchor = improv_ble_last_acl_ms();
-    if (iv_u >= 12 && anchor) {
-      uint32_t iv = iv_u + (iv_u >> 2);          // *1.25 -> ms (e.g. 40 units = 50ms)
-      uint32_t phase = (now - anchor) % iv;      // 0 == a predicted connection-event anchor
-      want = (phase <= 7 || (iv - phase) <= 7) ? 1 : 0;  // +-7ms window straddling the anchor
+    int64_t anchor_us = improv_ble_last_acl_us();
+    // Once a second, BLE gets one whole connection interval (plus margin) whatever the
+    // predicted phase. The windows below are anchored on the last INBOUND data packet;
+    // an idle central sends only empty packets, which never reach the host, so nothing
+    // re-anchors them and an error in the prediction is never corrected. One heard event
+    // a second keeps the link inside its supervision timeout (5-6 s on Android) instead
+    // of dropping an idle kiosk visitor (disc 0x08), for ~5% of the Wi-Fi airtime.
+    static int64_t sweep_at = 0, sweep_until = 0;
+    const int64_t now_us = esp_timer_get_time();
+    if (now_us - sweep_at >= kBleSweepEveryUs) {
+      sweep_at = now_us;
+      sweep_until = now_us + (iv_u ? (int64_t)iv_u * 1250 : 50000) + 4000;
+    }
+    if (now_us < sweep_until) {
+      want = 1;
+    } else if (iv_u >= 12 && anchor_us) {
+      // In microseconds with the EXACT interval: rounding it to whole ms (39 units = 48.75 ms
+      // -> 48 ms) moved the predicted anchors 0.75 ms per event, out of the +-7 ms window
+      // ~10 events (half a second) after the last inbound packet — exactly while a central
+      // waits for a reply and sends nothing to re-anchor them.
+      const int64_t iv = (int64_t)iv_u * 1250;
+      const int64_t phase = (now_us - anchor_us) % iv;  // 0 == a predicted anchor
+      want = (phase <= 7000 || (iv - phase) <= 7000) ? 1 : 0;  // +-7ms window straddling it
     } else {
       want = ((now % 16) < 4) ? 1 : 0;           // no phase lock yet: fine fixed duty-cycle
     }
@@ -3021,7 +3051,10 @@ __attribute__((always_inline)) static inline void serve_slot() {
   // Edge-triggered so we issue exactly one HCI_Disconnect per wss session; a no-op if the
   // central already dropped. The host re-advertises on EV_DISCONN, so BLE stays connectable.
   bool wss_active = (s == 2 || s == 6);
-  if (wss_active && !g_s->was_active && improv_ble_central_connected()) {
+  // Only a central that never used the player service: a kiosk visitor (or the app's offline
+  // BLE link) is a live session, and tearing it down here dropped the visitor whenever the
+  // owner or an app connected over Wi-Fi (disc 0x16 during the TLS handshake).
+  if (wss_active && !g_s->was_active && improv_ble_central_connected() && !improv_ble_player_used()) {
     improv_ble_request_disconnect();
   }
   g_s->was_active = wss_active;
@@ -3786,6 +3819,15 @@ void netstack_loop() {
       Console().printf("[t=%lu] [ble] improv notify acked in %lu ms\n", (unsigned long)millis(),
                     (unsigned long)ack_ms);
       g_reject_report_ms = 0;  // the central has the wrong-password report: join again
+    }
+    // The link's connection interval as the central applied it (the coex windows' period).
+    static uint32_t iv_last = 0;
+    uint32_t iv = improv_ble_conn_interval();
+    if (iv != iv_last) {
+      if (iv)
+        Serial.printf("[t=%lu] [ble] conn interval %lu units (%lu us)\n", (unsigned long)millis(),
+                      (unsigned long)iv, (unsigned long)iv * 1250);
+      iv_last = iv;
     }
     // The link's supervision timeout as the central applied it (connect, or a request).
     static uint32_t sup_last = 0;

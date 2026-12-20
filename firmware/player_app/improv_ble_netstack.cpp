@@ -21,6 +21,7 @@
 
 #include "esp_bt.h"
 #include "esp_mac.h"
+#include "esp_timer.h"
 #include "firmware/player_app/serial_log.h"
 
 extern "C" {
@@ -155,11 +156,15 @@ int on_evt(uint8_t *evt, void *) {
 // event, so this is a hard phase anchor: the coex arbiter predicts future connection-event
 // anchors as g_ble_last_acl_ms + n*interval and yields the radio to BLE only around them.
 volatile uint32_t g_ble_last_acl_ms = 0;
+// The same anchor in esp_timer microseconds: the arbiter's phase math needs sub-ms precision
+// (a 48.75 ms interval rounded to 48 ms walks 0.75 ms per event off the real anchors).
+volatile int64_t g_ble_last_acl_us = 0;
 
 // Controller -> host ACL (connection data, e.g. an ATT request): copy the packet out
 // of the mbuf chain, prepend the H4 ACL type, queue it, free the mbuf.
 int on_acl(void *om, void *) {
   g_ble_last_acl_ms = millis();  // connection-event phase anchor for the coex arbiter
+  g_ble_last_acl_us = esp_timer_get_time();
   uint8_t hdr[4];
   if (r_os_mbuf_copydata(om, 0, 4, hdr) != 0) {
     r_os_mbuf_free_chain(om);
@@ -309,7 +314,40 @@ bool improv_ble_take_notify_ack_ms(uint32_t *ms) {
 // compute its reply through the shared handler, and flush the reply as chunked
 // TX notifications before taking the next frame (one reply is in flight at a
 // time). Call every loop() after improv_ble_poll.
+// Player replies/pushes sent but not yet LL-acked by the central (the Improv notify hold's
+// twin, separate state so a player reply never clears an Improv report's delivery): the coex
+// arbiter gives BLE the radio meanwhile, so a reply goes out at the next connection event
+// instead of waiting for one that happens to fall inside a phase window.
+volatile bool g_pntf_pending = false;
+volatile uint32_t g_pntf_t0 = 0;
+uint32_t g_pntf_mark = 0;
+// The connected central has used the player service (a kiosk visitor, the app's offline
+// link): it is a live session, not the vestigial provisioning link a wss client may retire.
+volatile bool g_player_used = false;
+
+static void player_notify_sent() {
+  if (!g_pntf_pending) g_pntf_t0 = millis();
+  g_pntf_mark = g_acl_sent;
+  g_pntf_pending = true;
+}
+
+static void player_notify_track() {
+  if (!improv_ble_central_connected()) {
+    g_pntf_pending = false;  // the link is gone: nothing more will be acked
+    g_player_used = false;
+  } else if (g_pntf_pending && (int32_t)(g_acl_done + g_acl_flushed - g_pntf_mark) >= 0) {
+    g_pntf_pending = false;
+  }
+}
+
+bool player_ble_notify_hold(uint32_t now_ms, uint32_t cap_ms) {
+  return g_pntf_pending && now_ms - g_pntf_t0 < cap_ms;
+}
+
+bool improv_ble_player_used() { return g_player_used; }
+
 void player_ble_poll() {
+  player_notify_track();
   // The 1536-B reassembly scratch is heap-backed and held ONLY while a central is
   // connected — mirroring the Rust-side player buffers (ble_ffi.rs HeapBuf). During
   // a heavy wss streaming session no central is connected, so this frees ~1.5 KB of
@@ -330,11 +368,13 @@ void player_ble_poll() {
   uint32_t n;
   while ((n = ns_ble_player_take_frame(frame, 1536)) > 0) {
     const uint8_t *reply = nullptr;
+    g_player_used = true;
     int r = lm_player_ble_reply(frame, (size_t)n, &reply);
     if (r > 0 && reply) {
       ns_ble_player_notify(reply, (uint32_t)r);
       uint32_t m;
       while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
+      player_notify_sent();
     }
     // r == 0: fire-and-forget (no reply). r < 0: bad frame — already consumed.
   }
@@ -346,6 +386,7 @@ void player_ble_push(const uint8_t *data, size_t len) {
   uint8_t out[256];
   uint32_t m;
   while ((m = ns_ble_player_poll_notify(out, sizeof out)) > 0) hci_send(out, m);
+  player_notify_sent();
 }
 
 extern "C" bool lm_kiosk_enabled(void);  // kiosk_ffi.rs
@@ -390,6 +431,7 @@ void improv_ble_request_supervision_timeout(uint32_t ms) {
 // interval (1.25 ms units, 0 if unknown). Used by the coex arbiter to yield the radio to
 // BLE only in a tight window around each predicted connection event.
 uint32_t improv_ble_last_acl_ms() { return g_ble_last_acl_ms; }
+int64_t improv_ble_last_acl_us() { return g_ble_last_acl_us; }
 uint32_t improv_ble_conn_interval() { return ns_ble_conn_interval(); }
 
 // The heapless Improv service drives its own current-state/error characteristics
