@@ -1667,9 +1667,11 @@ static void gm_seed() {
   char path[48];
   int n = 0;
   for (struct dirent *e = readdir(d); e != nullptr; e = readdir(d)) {
-    unsigned long h = 0;
-    char tail[8] = {0};
-    if (sscanf(e->d_name, "%8lx.%4s", &h, tail) != 2 || strcmp(tail, "fxm") != 0 || h == 0) continue;
+    // <hash, up to 8 hex digits>.fxm (gm_path's names). strtoul, not sscanf: this was the
+    // only scanf on the P4, and scanf and strtod are ~17 KB of the P4's OTA slot.
+    char *end = nullptr;
+    const unsigned long h = strtoul(e->d_name, &end, 16);
+    if (end == e->d_name || end - e->d_name > 8 || strcmp(end, ".fxm") != 0 || h == 0) continue;
     const uint32_t gone = lm_gm_seed((uint32_t)h);
     n++;
     if (gone != 0) {
