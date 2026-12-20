@@ -1,0 +1,123 @@
+name: HITL control-link soak
+
+# The control-link soak (//pi/hitl/phone:ctrl_soak): a real phone drives the real app
+# against a gateway lamp and its mesh, >= 5 min per scenario, hammered the whole time,
+# while a seeded random walk changes the topology (mesh size, members added/removed,
+# power cuts, resets) and the phone's state (background, screen off, Chrome restart,
+# Wi-Fi toggle). Owner rule (2026-12-20): the phone -> gateway control link must never
+# drop. Every drop is a failure, recorded with the phone's logcat, the app console,
+# every lamp's serial log and a screenshot, and classified into a failure taxonomy
+# (TAXONOMY.md in the artifact).
+#
+# NOT a PR gate: it holds a phone and four lamps for (scenarios x ~8 min), so it runs
+# once a day at a quiet hour and on demand. A failing soak fails this workflow; a
+# replay of one scenario is `--seed <seed> --only <index>` (both in the log and the
+# artifact). Reservations use the dev class: CI's gating runs go first.
+
+on:
+  schedule:
+    # 09:40 UTC = 01:40 Pacific, after the overnight merge trains. GitHub may delay or
+    # drop a scheduled run on this repo; dispatch it by hand when it matters.
+    - cron: '40 9 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'Walk seed (empty = a new one; the same seed replays the same walk)'
+        required: false
+        default: ''
+      scenarios:
+        description: 'Scenarios in the pass'
+        required: false
+        default: '6'
+      duration:
+        description: 'Seconds of hammering per scenario (>= 300)'
+        required: false
+        default: '300'
+      only:
+        description: 'Replay only these scenario indices (comma list)'
+        required: false
+        default: ''
+      server:
+        description: 'Bench daemon'
+        required: false
+        default: 'http://hitl-rig-mac-2:8087'
+
+concurrency:
+  group: hitl-ctrl-soak
+  cancel-in-progress: false
+
+jobs:
+  ctrl_soak:
+    if: github.repository == 'fughilli/splanc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    environment: HITL
+    permissions:
+      contents: read
+    env:
+      HITL_PRIORITY: dev
+      HITL_OWNER: ctrl-soak-ci
+      HITL_CTRL_SOAK_SEED: ${{ github.event.inputs.seed }}
+      HITL_CTRL_SOAK_SCENARIOS: ${{ github.event.inputs.scenarios || '6' }}
+      HITL_CTRL_SOAK_DURATION: ${{ github.event.inputs.duration || '300' }}
+      HITL_CTRL_SOAK_SERVER: ${{ github.event.inputs.server || 'http://hitl-rig-mac-2:8087' }}
+      ONLY: ${{ github.event.inputs.only }}
+    steps:
+      - name: Setup repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        uses: justinthelaw/maximize-github-runner-space@v0.10.0
+
+      - name: Install Nix
+        uses: ./.github/actions/install-nix
+
+      - name: Cache /nix store
+        uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
+          gc-max-store-size-linux: 5G
+
+      - name: Setup Bazel
+        uses: bazel-contrib/setup-bazel@0.15.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+
+      - name: Cache Bazel disk cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
+          restore-keys: bazel-disk-${{ runner.os }}-
+
+      - name: Build the soak (app, firmware, harness)
+        run: |
+          bazel build -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
+            //pi/hitl/phone:ctrl_soak
+
+      - name: Join the tailnet
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          args: --accept-routes
+
+      - name: Soak
+        run: |
+          out="$RUNNER_TEMP/ctrl-soak"
+          mkdir -p "$out"
+          args=(--out "$out")
+          if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
+          bazel run -c opt --disk_cache="$HOME/.cache/bazel-disk" \
+            --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
+            //pi/hitl/phone:ctrl_soak -- "${args[@]}"
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctrl-soak-${{ github.run_id }}
+          path: ${{ runner.temp }}/ctrl-soak
+          retention-days: 30
