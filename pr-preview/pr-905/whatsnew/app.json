@@ -3,6 +3,759 @@
  "product": "app",
  "releases": [
   {
+   "version": "1.21.1",
+   "tag": "app-v1.21.1",
+   "name": "app-v1.21.1",
+   "date": "2026-12-19T18:17:59Z",
+   "url": "https://github.com/fughilli/splanc/releases/tag/app-v1.21.1",
+   "prerelease": false,
+   "body": [
+    {
+     "t": "h2",
+     "c": [
+      "What's Changed"
+     ]
+    },
+    {
+     "t": "ul",
+     "c": [
+      {
+       "t": "li",
+       "c": [
+        "mesh ranging: stray stamps no longer make a forced device's phase Mixed by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/910"
+         },
+         "c": [
+          "#910"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware/p4: flash the P4 boards at 4 Mbaud, not esptool's 115200 by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/893"
+         },
+         "c": [
+          "#893"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "web: CI site builds stamp a real version, never 0.0.0-dev by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/902"
+         },
+         "c": [
+          "#902"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware: Wi-Fi frame TX (encrypt + ACK wait) runs below render by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/897"
+         },
+         "c": [
+          "#897"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL: print per-phase timings and the reservation wait/hold by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/875"
+         },
+         "c": [
+          "#875"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL CI: run the phone lanes alongside the board pool, not after it by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/880"
+         },
+         "c": [
+          "#880"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL capacity recommender: which board to add, ranked by queue time saved by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/890"
+         },
+         "c": [
+          "#890"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "FX editor: explain the code with highlights (D-541 PR 7) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/682"
+         },
+         "c": [
+          "#682"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL iOS: UI-automation layer for bench iPhones + permission-prompt allowlist watcher by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/891"
+         },
+         "c": [
+          "#891"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/bridge/image: bake agent bundle 1.18.1 so the bridge's mesh member runs by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/917"
+         },
+         "c": [
+          "#917"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "HITL bridge DUT: pi3-hitl variant, rollback health check, recovery netboot from rig-1 by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/919"
+         },
+         "c": [
+          "#919"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "capture: stop held brightness steps restarting a rolling decoder every 10 s (D-815) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/903"
+         },
+         "c": [
+          "#903"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx_bench: re-baseline sweep16 from main's first post-",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/815"
+         },
+         "c": [
+          "#815"
+         ]
+        },
+        " HITL run by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/907"
+         },
+         "c": [
+          "#907"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "agent bridge: SPLANC_BRIDGE_PLAYERS, the only players a bridge may touch by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/918"
+         },
+         "c": [
+          "#918"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "hitl: an unresolved .local DUT name is the rig's mDNS, not the DUT by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/933"
+         },
+         "c": [
+          "#933"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/bridge: keep wlan0 on its own MAC (no NetworkManager scan randomisation) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/945"
+         },
+         "c": [
+          "#945"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pimesh: node id from the permanent MAC; the link address follows wlan0 by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/948"
+         },
+         "c": [
+          "#948"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "relay: call the Resend fetch unbound (billing emails never sent) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1023"
+         },
+         "c": [
+          "#1023"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "pi/hitl: :update keeps each rig's SBC_* build flags (build profile) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/780"
+         },
+         "c": [
+          "#780"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "agent tests: a busy FakePlayer keeps its port bound (busy_test EADDRINUSE) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/960"
+         },
+         "c": [
+          "#960"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "ci: per-PR preview concurrency + a gh-pages publisher safe under parallel deploys by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1001"
+         },
+         "c": [
+          "#1001"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "fx_vm: lane executor + PIE SIMD for the ESP32-P4 (shade x2.9, bit-exact) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/909"
+         },
+         "c": [
+          "#909"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "player (P4): shade 16 LEDs per call via the fx_vm lane executor (x2.9, bit-exact) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/912"
+         },
+         "c": [
+          "#912"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "LP-core study: can the C6's second core take fusion, the driver VM or FX? (measured; no product change) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/921"
+         },
+         "c": [
+          "#921"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "firmware (P4): build the P4's C/C++ with -Os (it compiled -O0) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/923"
+         },
+         "c": [
+          "#923"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "keypoint: bit-exact fast floorf (HSV crossfade 9x cheaper on the P4) by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/930"
+         },
+         "c": [
+          "#930"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "P4 OTA hotfix: front-end heap back to 1.18, health accepts a compatible C6, rollback reason reported by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1029"
+         },
+         "c": [
+          "#1029"
+         ]
+        }
+       ]
+      },
+      {
+       "t": "li",
+       "c": [
+        "OTA app: judge a P4 update on the P4's own replies, not its C6 front end's stand-in by ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli"
+         },
+         "c": [
+          "@fughilli"
+         ]
+        },
+        " in ",
+        {
+         "t": "a",
+         "a": {
+          "href": "https://github.com/fughilli/splanc/pull/1035"
+         },
+         "c": [
+          "#1035"
+         ]
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "t": "p",
+     "c": [
+      {
+       "t": "strong",
+       "c": [
+        "Full Changelog"
+       ]
+      },
+      ": ",
+      {
+       "t": "a",
+       "a": {
+        "href": "https://github.com/fughilli/splanc/compare/app-v1.21.0...app-v1.21.1"
+       },
+       "c": [
+        "app-v1.21.0...app-v1.21.1"
+       ]
+      }
+     ]
+    }
+   ],
+   "media": []
+  },
+  {
    "version": "1.21.0",
    "tag": "app-v1.21.0",
    "name": "app-v1.21.0",
@@ -1145,6 +1898,7 @@
     "media/3f1c4a12d74818a228cb.jpg",
     "media/4fc0f10da038bd5f75d1.webm",
     "media/5934692f2e11a9713364.mp4",
+    "media/6e4bdf659a69d4b9b8d2.jpg",
     "media/8348a5bd0cebbf8ac547.jpg",
     "media/99f02cc80257412107c8.webm",
     "media/a74da15f33af9334a029.webm",
@@ -1167,6 +1921,7 @@
        "framing": "phone",
        "mp4": "media/5934692f2e11a9713364.mp4",
        "webm": "media/383f1f7dc2233d942193.webm",
+       "poster": "media/6e4bdf659a69d4b9b8d2.jpg",
        "width": 780,
        "height": 1688
       }
