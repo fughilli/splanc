@@ -161,6 +161,7 @@ py_library(
         "ctrl_budget_probe.py",
         "deploy_sync_core.py",
         "device_cert_core.py",
+        "dut_park.py",
         "e2e_phases.py",
         "effect_store_core.py",
         "esptool_reset.py",
