@@ -23,7 +23,7 @@ def run(label, path):
     s = serial.Serial()
     s.port, s.baudrate, s.timeout = path, 115200, 0.2
     s.dtr = False
-    s.rts = False  # no reset on open
+    s.rts = False  # asks for no reset; the CH343 still resets the P4 on open
     s.open()
     cmdf = f"/tmp/ctrlsoak-p4/cmd-{label}"
     open(cmdf, "a").close()
@@ -44,7 +44,9 @@ def run(label, path):
             off = sz
             for c in new.splitlines():
                 if c.strip():
-                    s.write(c.strip() + b"\n")
+                    # A leading newline: the first byte after the port opens arrives garbled
+                    # (the CH343's reset on open), and a "\xffMESH LEAVE" is not a command.
+                    s.write(b"\n" + c.strip() + b"\n")
                     out(label, "[soak] > " + c.decode())
 
 
