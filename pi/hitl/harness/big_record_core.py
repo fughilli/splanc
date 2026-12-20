@@ -238,8 +238,10 @@ class HeapSummary:
 
 
 def heap_summary(serial: str, after: str | None = None) -> HeapSummary:
-    """Heap numbers from the DUT's status lines. `after`: only lines after the last
-    line containing it (e.g. the moment the device was loaded)."""
+    """Heap numbers from the DUT's status lines, over the device's last boot only: the
+    capture starts before the flash (lines from the image the board had) and min= (the
+    since-boot minimum) never rises within a boot, so a rise starts the numbers over.
+    `after`: only lines after the last line containing it."""
     lines = serial.splitlines()
     if after is not None:
         idx = max((i for i, ln in enumerate(lines) if after in ln), default=-1)
@@ -250,6 +252,8 @@ def heap_summary(serial: str, after: str | None = None) -> HeapSummary:
         if not m:
             continue
         free, largest, mn = (int(g) for g in m.groups())
+        if s.min_free is not None and mn > s.min_free:
+            s = HeapSummary()  # a reboot (the flash): this boot's numbers only
         s.lines += 1
         s.min_free = mn
         s.lowest_free = free if s.lowest_free is None else min(s.lowest_free, free)

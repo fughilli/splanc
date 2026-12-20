@@ -156,6 +156,18 @@ def test_heap_summary_after_a_marker_and_on_old_firmware():
     assert s.min_free == 88000 and s.rx16_borrows is None and "rx16=?/?" in s.line()
 
 
+def test_heap_summary_starts_over_at_a_reboot():
+    before_flash = (
+        "[player-netstack] map=2048 leds heap=34476 max=15092 min=20000 tls=1/2 fb=0 "
+        "rx16=3/1 rx16_low=9000 mode=0"
+    )
+    booted = "[player-netstack] map=0 leds heap=32464 max=14324 min=31636 tls=1/2 fb=0 mode=0"
+    loaded = "[player-netstack] map=512 leds heap=24964 max=13000 min=23984 tls=1/2 fb=0 mode=0"
+    s = heap_summary("\n".join([before_flash, booted, loaded]))
+    assert (s.lines, s.min_free, s.lowest_largest) == (2, 23984, 13000)
+    assert s.rx16_borrows is None  # the new image doesn't print rx16=
+
+
 def test_ping_record_is_exactly_one_full_record_of_pings():
     rec, pings = ping_record()
     assert len(rec) == MAX_RECORD and pings == PING_RECORD_PINGS
