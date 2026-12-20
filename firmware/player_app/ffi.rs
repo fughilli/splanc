@@ -3813,6 +3813,10 @@ macro_rules! features {
         // ...and links effects that query them: submit_module stores a group module and
         // binds it to the loaded decks; format-6 cores link on load (gm.rs).
         "fx_link",
+        // The device log (docs/design/device-log.md): get_device_log -> device_log, the
+        // retained log text and the wss session-close records + counters, answered by the
+        // firmware's C++ (devlog.h) ahead of this core.
+        "device_log",
         $($extra),*
     ] };
 }

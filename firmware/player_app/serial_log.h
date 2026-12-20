@@ -24,6 +24,7 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include "devlog_keep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -52,6 +53,7 @@ class RingLog : public Print {
   size_t write(uint8_t c) override {
     xSemaphoreTake(mux_, portMAX_DELAY);
     push(c);
+    if (keep_) keep_->tap(&c, 1, (uint32_t)millis());
     xSemaphoreGive(mux_);
     return 1;
   }
@@ -61,8 +63,24 @@ class RingLog : public Print {
     // call), not per byte — keeps the critical section short.
     xSemaphoreTake(mux_, portMAX_DELAY);
     for (size_t i = 0; i < size; i++) push(buf[i]);
+    if (keep_) keep_->tap(buf, size, (uint32_t)millis());
     xSemaphoreGive(mux_);
     return size;
+  }
+
+  // The device log's keep ring (devlog.h, docs/design/device-log.md): every line written
+  // here is also kept there (plain '\n', noisy status lines sampled), in RTC no-init RAM.
+  void keep_attach(lm_devlog::KeepRing *k) {
+    xSemaphoreTake(mux_, portMAX_DELAY);
+    keep_ = k;
+    xSemaphoreGive(mux_);
+  }
+  // Run f() with the ring's lock held (a reader of the keep ring: get_device_log).
+  template <class F>
+  void locked(F f) {
+    xSemaphoreTake(mux_, portMAX_DELAY);
+    f();
+    xSemaphoreGive(mux_);
   }
 
   // Drain-task body: copy a chunk out under the lock, then write it to Serial with
@@ -185,6 +203,7 @@ class RingLog : public Print {
   size_t pend_off_ = 0;
   volatile size_t head_ = 0;  // producer index
   volatile size_t tail_ = 0;  // consumer index
+  lm_devlog::KeepRing *keep_ = nullptr;
   SemaphoreHandle_t mux_;
 };
 

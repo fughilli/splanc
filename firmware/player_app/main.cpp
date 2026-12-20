@@ -91,6 +91,7 @@
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
+#include "firmware/player_app/devlog.h"  // the retained device log (get_device_log)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
@@ -2818,7 +2819,27 @@ __attribute__((noinline)) static int loop_message(const uint8_t *in, size_t len)
 // persistence + device-side polling all live here, so a message behaves identically on each.
 // The arms answered ahead of the player core (OTA, network outputs): true with the reply
 // length in *out when handled.
+// get_device_log (devlog.h, docs/design/device-log.md): this chip's retained log and session
+// closes, answered ahead of the player core (which has no arm for it). The P4 answers what
+// its front end forwards (source 1) from its own stores. noinline: its buffers stay off the
+// loop task's deeper dispatch paths (stack_bound).
+__attribute__((noinline)) static bool devlog_reply(const uint8_t *msg, size_t len, int *out) {
+  lm_devlog::Request q;
+  if (!lm_devlog::parse_request(msg, len, &q)) return false;
+#if defined(LM_LINK)
+  constexpr lm_devlog::Chip kChip = lm_devlog::Chip::kP4;
+#else
+  constexpr lm_devlog::Chip kChip = lm_devlog::Chip::kPlayer;
+#endif
+  const int n = lm_devlog::route(q, kChip) == lm_devlog::Route::kLocal
+                    ? lm_devlog::serve_local(q, tx, sizeof tx)
+                    : lm_devlog::encode_error(q, "unsupported_source", tx, sizeof tx);
+  *out = n > 0 ? n : -1;
+  return true;
+}
+
 static bool ws_reply_pre(const uint8_t *msg, size_t len, int *out) {
+  if (devlog_reply(msg, len, out)) return true;
   // Firmware update arms (ota_app.cpp): answered here, never by the player core.
   int ota = ota_app_dispatch(msg, len, tx, sizeof tx);
   if (ota != 0) return *out = ota, true;
@@ -6243,6 +6264,8 @@ static void boot_mark_poll() {
 void setup() {
   boot_step(lm_bootmark::kSetup);
   boot_step(lm_bootmark::kConsole);
+  // The device log's keep ring first (devlog.h): what the last reset left, this boot's marker.
+  lm_devlog::boot();
   Serial.begin(115200);
   // Logging is async (serial_log.h): Log() only appends to an in-RAM ring, and
   // the low-priority drain task started below does the actual Serial writes — so
