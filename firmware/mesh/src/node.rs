@@ -19,7 +19,7 @@
 use swarm_net::net::NetOf;
 use swarm_net::update::Flash;
 
-use crate::backhaul::{Backhaul, NodeId, RxMeta, TxClass};
+use crate::backhaul::{Backhaul, BackhaulId, NodeId, RxMeta, TxClass};
 use crate::envelope::Header;
 use crate::link::{self, Frame, Reject, MIN_MTU};
 use crate::security::{FrameGuard, Opened, Plain};
@@ -112,6 +112,8 @@ pub struct Node<B: Backhaul, const P: usize, G: FrameGuard = Plain> {
     mtu: usize,
     next_slot_us: Option<i64>,
     next_beacon_us: Option<i64>,
+    /// The leg the last received frame came on.
+    pub last_backhaul: BackhaulId,
 }
 
 impl<B: Backhaul, const P: usize> Node<B, P, Plain> {
@@ -183,6 +185,7 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
         addr_of_mut!((*dst).mtu).write(mtu);
         addr_of_mut!((*dst).next_slot_us).write(None);
         addr_of_mut!((*dst).next_beacon_us).write(None);
+        addr_of_mut!((*dst).last_backhaul).write(BackhaulId(0));
         Ok(())
     }
 
@@ -277,6 +280,7 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
     /// returned (its bytes in `scratch`). `scratch` must hold the backhaul's MTU.
     pub fn poll_rx<'s>(&mut self, now_us: i64, flash: &mut dyn Flash, scratch: &'s mut [u8]) -> Rx<'s> {
         let Some(meta) = self.backhaul.recv(scratch) else { return Rx::Idle };
+        self.last_backhaul = meta.backhaul;
         let len = meta.len.min(scratch.len());
         match self.on_rx(now_us, &mut scratch[..len], &meta, flash) {
             Some(Up::Plain(header, body)) => Rx::Plain { meta, header, body },
@@ -290,6 +294,11 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
     /// backhaul stamps its completion). `frame` and `sealed` are scratch for the link frame
     /// and the envelope.
     pub fn send_time(&mut self, now_us: i64, body: &[u8], frame: &mut [u8], sealed: &mut [u8]) -> bool {
+        self.send_time_to(now_us, None, body, frame, sealed)
+    }
+
+    /// [`Node::send_time`] to one neighbour (a BLE link's peer: the link carries it alone).
+    pub fn send_time_to(&mut self, now_us: i64, dst: Option<NodeId>, body: &[u8], frame: &mut [u8], sealed: &mut [u8]) -> bool {
         if !self.guard.can_seal() {
             return false;
         }
@@ -301,7 +310,7 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
             self.stats.tx_unsealed += 1;
             return false;
         };
-        match self.backhaul.send_class(&sealed[..k], None, TxClass::Time) {
+        match self.backhaul.send_class(&sealed[..k], dst, TxClass::Time) {
             Ok(()) => {
                 self.stats.tx += 1;
                 self.stats.time_tx += 1;

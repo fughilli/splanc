@@ -1,0 +1,864 @@
+//! The BLE leg of a lamp's backhaul (docs/design/mesh-discovery-invite.md §4, §7): one GATT
+//! connection to one other lamp, carrying the same mesh frames as the air and the IP leg.
+//!
+//! **Identical except for bandwidth** (owner requirement). A BLE link carries exactly the
+//! bytes a C6 puts on the air (`ledmapper_netstack::p2p`: the Splanc action-frame header and
+//! the envelope), like the IP leg. [`WithBle`] wraps any backhaul (the firmware's
+//! [`crate::ip_leg::WithIp`], meshsim's port) and gives the stack one [`Backhaul`]:
+//!
+//! - a broadcast goes on the inner backhaul and over the link;
+//! - a unicast to the link's peer goes over the link only;
+//! - a unicast to a node the inner backhaul does not know also goes over the link, so a
+//!   BLE-only member's whole mesh traffic goes through its parent;
+//! - frames from the link join the inner backhaul's receive queue with
+//!   [`BLE_BACKHAUL`], so everything above (envelope, membership, admin, time, scenes,
+//!   blobs, topology, log fetch) works unchanged.
+//!
+//! What differs is capacity, so the leg prioritises and budgets ([`Prio`]): time and
+//! discovery first, then data, then bulk (blob pages, which fill a frame). The budget is
+//! a token bucket of [`BUDGET_BPS`]. When the queue is full, the lowest class is dropped
+//! first, and the flood's redundancy and the page protocol's want-ack retries recover.
+//!
+//! **Links** ([`BleLeg::request`], [`Order`]): the firmware owns the radio and the
+//! connection. The stack decides when a link is worth having (`MeshStack::plan_ble`): to
+//! learn a BLE-only device's key hash for the app's Nearby list, to deliver an invite, or
+//! to be the parent of a member that hears no mesh on Wi-Fi. A lamp holds one BLE
+//! connection, so a linked lamp is neither linkable nor connectable for phones.
+//!
+//! **RAM.** The link state and a [`TXQ`]-frame TX ring (~1.1 KB) live in the mesh's heap
+//! block. Received frames share the inner backhaul's queue. The firmware's GATT buffers
+//! exist only while connected.
+
+use core::ops::{Deref, DerefMut};
+
+use ledmapper_netstack::p2p;
+
+use crate::backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass, TxStamp};
+use crate::envelope::Header;
+use crate::ranging::LinkRange;
+use crate::topo::Link;
+use crate::wifi_p2p::{node_id_from_mac, FRAME_MAX, MTU};
+
+/// The backhaul id frames from the BLE leg carry.
+pub const BLE_BACKHAUL: BackhaulId = BackhaulId(2);
+/// Frames waiting for [`WithBle::flush`].
+pub const TXQ: usize = 4;
+/// The leg's sustained budget (bytes/s) and burst (design §4: ~2 KB/s budgeted on a 50 ms
+/// connection interval; the raw link does 5-10 KB/s).
+pub const BUDGET_BPS: u32 = 2_000;
+pub const BURST_B: u32 = 1_200;
+/// Frames per second the peer may hand the mesh (sustained), and its burst.
+pub const RX_PER_S: u32 = 40;
+pub const RX_BURST: u32 = 16;
+/// Receive-queue slots BLE frames leave free for the air.
+pub const AIR_RESERVE: usize = 2;
+/// A Create Connection that has not completed by then is cancelled.
+pub const CONNECT_TIMEOUT_US: i64 = 4_000_000;
+/// A discovery link (to read a device's hello) lasts at most this long.
+pub const DISCOVER_LINK_US: i64 = 12_000_000;
+/// A device is not linked for discovery again for this long.
+pub const RETRY_US: i64 = 120_000_000;
+/// A link that carried nothing for this long closes when its peer has another path.
+pub const IDLE_CLOSE_US: i64 = 300_000_000;
+/// A member that opened no mesh frame from the air for this long wants a BLE parent.
+pub const ORPHAN_US: i64 = 30_000_000;
+/// The longest a parent candidate waits before linking (the weakest RSSI waits most, so
+/// the strongest eligible member links first; the peripheral takes only one).
+pub const PARENT_DELAY_MAX_US: i64 = 4_000_000;
+/// An orphan asks the same parent again after this (another, stronger one at once).
+pub const PARENT_RETRY_US: i64 = 10_000_000;
+/// A parent candidate's beacon counts this long.
+pub const PARENT_HEARD_US: i64 = 10_000_000;
+/// Data frames this long or longer are bulk (blob pages and catch-up fill a frame; control,
+/// status and replies are small).
+pub const BULK_MIN: usize = 180;
+/// The topology's `tx_pct` for a BLE link: `BLE_TX_BASE + pct`, or [`BLE_TX_UNKNOWN`].
+pub const BLE_TX_BASE: u8 = 128;
+pub const BLE_TX_UNKNOWN: u8 = 0xFE;
+
+/// A frame's priority on the link (design §4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Prio {
+    /// Time beacons, discovery and membership (plain frames).
+    High = 0,
+    /// Control, replies, status, scenes.
+    #[default]
+    Normal = 1,
+    /// Blob pages and catch-up.
+    Bulk = 2,
+}
+
+impl Prio {
+    /// The class of a frame (`None`: not for the link, a ranging exchange is radio-only).
+    pub fn of(class: TxClass, len: usize) -> Option<Prio> {
+        match class {
+            TxClass::Range => None,
+            TxClass::Time | TxClass::Discovery => Some(Prio::High),
+            TxClass::Data if len >= BULK_MIN => Some(Prio::Bulk),
+            TxClass::Data => Some(Prio::Normal),
+        }
+    }
+}
+
+/// This lamp's end of a link.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkRole {
+    #[default]
+    Central,
+    Peripheral,
+}
+
+/// Why a link exists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Why {
+    /// Read a nearby device's hello (its key hash, for the app's Nearby list).
+    #[default]
+    Discover,
+    /// Deliver an invite to a device heard only over BLE.
+    Deliver,
+    /// Carry a member that hears no mesh on Wi-Fi.
+    Parent,
+    /// Another lamp linked to this one (the peripheral's view).
+    Child,
+}
+
+/// What the firmware should do with the radio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// Connect as central to this advertiser.
+    Connect { addr: [u8; 6], node: NodeId },
+    /// Close the link, or cancel the connection attempt.
+    Disconnect,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BleLink {
+    pub role: LinkRole,
+    pub why: Why,
+    pub addr: [u8; 6],
+    /// The peer's node id: from its beacon (central), or its first frame (peripheral).
+    pub node: Option<NodeId>,
+    /// The peer's link address (the frames' source), bound by its first frame.
+    pub mac: Option<[u8; 6]>,
+    pub rssi: i8,
+    pub up_us: i64,
+    pub last_rx_us: i64,
+    pub last_tx_us: i64,
+    pub rx: u32,
+    pub tx: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BleStats {
+    pub rx: u32,
+    pub rx_taken: u32,
+    pub rx_no_link: u32,
+    pub rx_not_splanc: u32,
+    pub rx_bad_src: u32,
+    pub rx_limited: u32,
+    pub rx_full: u32,
+    pub tx: u32,
+    pub tx_err: u32,
+    /// A frame dropped for a higher-priority one, or because the queue held only higher ones.
+    pub tx_dropped: u32,
+    pub connects: u32,
+    pub connect_timeouts: u32,
+    pub links_up: u32,
+    pub links_down: u32,
+    pub closed_idle: u32,
+}
+
+/// Sends one link frame (the firmware's GATT write or notify, meshsim's link model).
+pub trait BleTx {
+    /// Whether a frame can go now (the firmware's GATT pipe still drains the last one).
+    fn ready(&self) -> bool {
+        true
+    }
+    fn send(&mut self, frame: &[u8]) -> bool;
+    /// When the frame just sent goes over the air (this lamp's clock, µs) and that
+    /// instant's error: the next connection event, as the firmware's coex predicts it
+    /// (meshsim knows it). `None`: unknown, so a time beacon sent over the link has no
+    /// usable stamp.
+    fn departs_us(&self) -> Option<(i64, i64)> {
+        None
+    }
+}
+
+/// What [`WithBle`] needs from the backhaul it wraps.
+pub trait LegHost {
+    /// Put a frame from another leg into the receive queue, leaving `keep_free` slots.
+    fn inject_rx(&mut self, meta: RxMeta, payload: &[u8], keep_free: usize) -> bool;
+    /// This lamp's link address.
+    fn own_mac(&self) -> [u8; 6];
+    /// The newest clock reading it has seen.
+    fn clock_us(&self) -> i64;
+    /// Whether it reaches `node` directly (a unicast to it needs no other leg).
+    fn reaches(&self, node: NodeId, now_us: i64) -> bool;
+}
+
+#[derive(Clone, Copy)]
+struct TxSlot {
+    used: bool,
+    /// A time beacon: its departure is stamped (two-step, [`crate::meshtime`]).
+    time: bool,
+    prio: Prio,
+    order: u32,
+    len: u16,
+    buf: [u8; FRAME_MAX],
+}
+
+const EMPTY: TxSlot = TxSlot { used: false, time: false, prio: Prio::Normal, order: 0, len: 0, buf: [0; FRAME_MAX] };
+
+/// The leg's own state (no radio of its own: see [`WithBle`]).
+pub struct BleLeg {
+    /// Off: no links are asked for, link frames are dropped (console `MESH BLE off`).
+    pub enabled: bool,
+    pub stats: BleStats,
+    pub link: Option<BleLink>,
+    /// A connection attempt: to whom, why, since when.
+    pub connecting: Option<(Order, Why, i64)>,
+    order: Option<Order>,
+    pub now_us: i64,
+    /// The last time this lamp opened a mesh frame that came from the air (the stack).
+    pub last_air_us: i64,
+    tried: [(NodeId, Why, i64); 4],
+    seq: u16,
+    next_order: u32,
+    txq: [TxSlot; TXQ],
+    /// The last time beacon's departure over the link (taken by the stack).
+    stamp: Option<TxStamp>,
+    tokens: u32,
+    refill_us: i64,
+    rx_tokens_m: u32,
+    rx_refill_us: i64,
+}
+
+impl Default for BleLeg {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BleLeg {
+    pub const fn new() -> BleLeg {
+        BleLeg {
+            enabled: true,
+            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0 },
+            link: None,
+            connecting: None,
+            order: None,
+            now_us: 0,
+            last_air_us: 0,
+            tried: [(0, Why::Discover, i64::MIN / 2); 4],
+            seq: 0,
+            next_order: 0,
+            txq: [EMPTY; TXQ],
+            stamp: None,
+            tokens: BURST_B,
+            refill_us: 0,
+            rx_tokens_m: RX_BURST * 1000,
+            rx_refill_us: 0,
+        }
+    }
+
+    /// The link's peer, once known.
+    pub fn peer(&self) -> Option<NodeId> {
+        self.link.and_then(|l| l.node)
+    }
+
+    /// Up, or being set up: no other link may be asked for.
+    pub fn busy(&self) -> bool {
+        self.link.is_some() || self.connecting.is_some()
+    }
+
+    /// This lamp accepts a link as peripheral now (the beacon's *linkable* bit).
+    pub fn linkable(&self) -> bool {
+        self.enabled && !self.busy()
+    }
+
+    /// The member hears no mesh on the air and has no link: it wants a BLE parent.
+    pub fn orphan(&self, now_us: i64, member: bool) -> bool {
+        self.enabled && member && self.link.is_none() && now_us - self.last_air_us > ORPHAN_US
+    }
+
+    /// Ask for a link as central (ignored if one is up or being made, or the leg is off).
+    pub fn request(&mut self, now_us: i64, addr: [u8; 6], node: NodeId, why: Why) -> bool {
+        if !self.enabled || self.busy() {
+            return false;
+        }
+        let o = Order::Connect { addr, node };
+        self.connecting = Some((o, why, now_us));
+        self.order = Some(o);
+        self.stats.connects += 1;
+        // A discovery or delivery link is tried once per RETRY_US: when another member won
+        // the race (the peripheral takes one connection), this one backs off. An orphan
+        // tries the same parent again after PARENT_RETRY_US (stack.rs).
+        self.note_tried(node, why, now_us);
+        true
+    }
+
+    /// Ask the firmware to close the link (or stop connecting).
+    pub fn close(&mut self) {
+        if self.busy() {
+            self.order = Some(Order::Disconnect);
+        }
+    }
+
+    /// The firmware's next order (taken once).
+    pub fn take_order(&mut self) -> Option<Order> {
+        self.order.take()
+    }
+
+    fn note_tried(&mut self, node: NodeId, why: Why, now_us: i64) {
+        let i = self.tried.iter().position(|t| t.0 == node && t.1 == why).unwrap_or_else(|| (0..self.tried.len()).min_by_key(|&i| self.tried[i].2).unwrap_or(0));
+        self.tried[i] = (node, why, now_us);
+    }
+
+    /// Whether `node` was linked for `why` within [`RETRY_US`].
+    pub fn tried_recently(&self, node: NodeId, why: Why, now_us: i64) -> bool {
+        self.tried_within(node, why, now_us, RETRY_US)
+    }
+
+    /// Whether `node` was linked for `why` within `within_us`.
+    pub fn tried_within(&self, node: NodeId, why: Why, now_us: i64, within_us: i64) -> bool {
+        self.tried.iter().any(|t| t.0 == node && t.1 == why && now_us - t.2 < within_us)
+    }
+
+    /// The firmware: a link came up (`addr`: the peer's BLE address).
+    pub fn link_up(&mut self, now_us: i64, role: LinkRole, addr: [u8; 6], rssi: i8) {
+        let (why, node) = match (role, self.connecting.take()) {
+            (LinkRole::Central, Some((Order::Connect { node, .. }, why, _))) => (why, Some(node)),
+            (LinkRole::Central, _) => (Why::Parent, None),
+            (LinkRole::Peripheral, _) => (Why::Child, None),
+        };
+        self.order = None;
+        self.link = Some(BleLink { role, why, addr, node, mac: None, rssi, up_us: now_us, last_rx_us: now_us, last_tx_us: now_us, rx: 0, tx: 0 });
+        self.tokens = BURST_B;
+        self.refill_us = now_us;
+        self.rx_tokens_m = RX_BURST * 1000;
+        self.rx_refill_us = now_us;
+        self.stats.links_up += 1;
+    }
+
+    /// The firmware: the link went down (or the connection attempt failed).
+    pub fn link_down(&mut self, _now_us: i64) {
+        if self.link.take().is_some() {
+            self.stats.links_down += 1;
+        }
+        self.connecting = None;
+        self.order = None;
+        self.txq = [EMPTY; TXQ];
+    }
+
+    /// Housekeeping: connection timeouts, and closing links that are no longer needed.
+    /// `peer_elsewhere`: the peer is reachable without the link.
+    pub fn poll(&mut self, now_us: i64, peer_elsewhere: bool, discovered: bool) {
+        self.now_us = self.now_us.max(now_us);
+        if let Some((_, _, since)) = self.connecting {
+            if now_us - since > CONNECT_TIMEOUT_US {
+                self.connecting = None;
+                self.order = Some(Order::Disconnect);
+                self.stats.connect_timeouts += 1;
+            }
+        }
+        let Some(l) = self.link else { return };
+        if l.role != LinkRole::Central || self.order.is_some() {
+            return;
+        }
+        let idle = now_us - l.last_rx_us.max(l.last_tx_us) > IDLE_CLOSE_US;
+        let done = match l.why {
+            Why::Discover => discovered || now_us - l.up_us > DISCOVER_LINK_US,
+            _ => peer_elsewhere && (idle || now_us - l.up_us > ORPHAN_US),
+        };
+        if done || (idle && peer_elsewhere) {
+            self.order = Some(Order::Disconnect);
+            self.stats.closed_idle += 1;
+        }
+    }
+
+    /// The last link time beacon's departure (taken once).
+    pub fn take_stamp(&mut self) -> Option<TxStamp> {
+        self.stamp.take()
+    }
+
+    /// Frames waiting for [`WithBle::flush`].
+    pub fn tx_pending(&self) -> usize {
+        self.txq.iter().filter(|s| s.used).count()
+    }
+
+    fn queue(&mut self, mac: &[u8; 6], da: &[u8; 6], frame: &[u8], prio: Prio, time: bool) -> bool {
+        let slot = match self.txq.iter().position(|s| !s.used) {
+            Some(i) => i,
+            None => {
+                // Full: the newest frame of the lowest class below this one gives way.
+                let worst = (0..TXQ).filter(|&i| self.txq[i].prio > prio).max_by_key(|&i| (self.txq[i].prio, self.txq[i].order));
+                match worst {
+                    Some(i) => {
+                        self.stats.tx_dropped += 1;
+                        i
+                    }
+                    None => {
+                        self.stats.tx_dropped += 1;
+                        return false;
+                    }
+                }
+            }
+        };
+        let seq = self.seq;
+        self.seq = (self.seq + 1) & 0x0fff;
+        let s = &mut self.txq[slot];
+        let Some(n) = p2p::encode(da, mac, seq, p2p::KIND_MESH_V1, frame, &mut s.buf) else {
+            self.stats.tx_err += 1;
+            s.used = false;
+            return false;
+        };
+        s.len = n as u16;
+        s.time = time;
+        s.prio = prio;
+        s.order = self.next_order;
+        s.used = true;
+        self.next_order = self.next_order.wrapping_add(1);
+        true
+    }
+
+    fn next(&self) -> Option<usize> {
+        (0..TXQ).filter(|&i| self.txq[i].used).min_by_key(|&i| (self.txq[i].prio, self.txq[i].order))
+    }
+
+    fn refill(&mut self, now_us: i64) {
+        let dt = (now_us - self.refill_us).clamp(0, 2_000_000) as u64;
+        self.refill_us = now_us;
+        self.tokens = (self.tokens as u64 + dt * BUDGET_BPS as u64 / 1_000_000).min(BURST_B as u64) as u32;
+    }
+
+    fn admit_rx(&mut self, now_us: i64) -> bool {
+        let dt = (now_us - self.rx_refill_us).clamp(0, 1_000_000) as u64;
+        self.rx_refill_us = now_us;
+        self.rx_tokens_m = (self.rx_tokens_m as u64 + dt * RX_PER_S as u64 / 1000).min(RX_BURST as u64 * 1000) as u32;
+        if self.rx_tokens_m < 1000 {
+            return false;
+        }
+        self.rx_tokens_m -= 1000;
+        true
+    }
+}
+
+/// A backhaul with the BLE leg beside it.
+pub struct WithBle<B> {
+    pub inner: B,
+    pub ble: BleLeg,
+}
+
+impl<B> Deref for WithBle<B> {
+    type Target = B;
+    fn deref(&self) -> &B {
+        &self.inner
+    }
+}
+
+impl<B> DerefMut for WithBle<B> {
+    fn deref_mut(&mut self) -> &mut B {
+        &mut self.inner
+    }
+}
+
+impl<B: Backhaul + LegHost> WithBle<B> {
+    pub fn new(inner: B) -> WithBle<B> {
+        WithBle { inner, ble: BleLeg::new() }
+    }
+
+    fn now(&self) -> i64 {
+        self.inner.clock_us().max(self.ble.now_us)
+    }
+
+    /// One frame from the link (a whole p2p frame), received at `now_us`. True if it went
+    /// to the mesh. Any Splanc frame of the link's peer is taken: the link is the peer
+    /// the stack chose (or that chose this lamp), and the stack decides as for the air
+    /// (sealed frames must open, plain ones are hellos, invites and joins).
+    pub fn on_ble(&mut self, now_us: i64, frame: &[u8]) -> bool {
+        let b = &mut self.ble;
+        b.now_us = b.now_us.max(now_us);
+        b.stats.rx += 1;
+        let Some(l) = b.link.filter(|_| b.enabled) else {
+            b.stats.rx_no_link += 1;
+            return false;
+        };
+        let Some(p) = p2p::parse(frame).filter(|p| p.kind == p2p::KIND_MESH_V1 && p.payload.len() <= MTU) else {
+            b.stats.rx_not_splanc += 1;
+            return false;
+        };
+        if Header::decode(p.payload).is_err() {
+            b.stats.rx_not_splanc += 1;
+            return false;
+        }
+        let me = self.inner.own_mac();
+        if p.sa == me || l.mac.is_some_and(|m| m != p.sa) {
+            b.stats.rx_bad_src += 1;
+            return false;
+        }
+        if !b.admit_rx(now_us) {
+            b.stats.rx_limited += 1;
+            return false;
+        }
+        let l = b.link.as_mut().unwrap();
+        l.mac = Some(p.sa);
+        l.node.get_or_insert(node_id_from_mac(&p.sa));
+        l.last_rx_us = now_us;
+        l.rx += 1;
+        let meta = RxMeta { len: p.payload.len(), rssi_dbm: l.rssi, rx_us: now_us, src_mac: p.sa, backhaul: BLE_BACKHAUL };
+        if !self.inner.inject_rx(meta, p.payload, AIR_RESERVE) {
+            self.ble.stats.rx_full += 1;
+            return false;
+        }
+        self.ble.stats.rx_taken += 1;
+        true
+    }
+
+    /// Send what the tick queued, within the budget (call outside the tick, from the task
+    /// that owns the connection). Returns how many frames went out.
+    pub fn flush_ble(&mut self, now_us: i64, tx: &mut dyn BleTx) -> usize {
+        let b = &mut self.ble;
+        b.now_us = b.now_us.max(now_us);
+        if b.link.is_none() || !b.enabled {
+            b.txq = [EMPTY; TXQ];
+            return 0;
+        }
+        b.refill(now_us);
+        let mut n = 0;
+        while let Some(i) = b.next() {
+            let len = b.txq[i].len as usize;
+            if (b.tokens as usize) < len || !tx.ready() {
+                break;
+            }
+            if !tx.send(&b.txq[i].buf[..len]) {
+                b.stats.tx_err += 1;
+                break;
+            }
+            b.tokens -= len as u32;
+            b.txq[i].used = false;
+            if b.txq[i].time {
+                let (done_us, err_us) = tx.departs_us().unwrap_or((now_us, i64::MAX / 4));
+                b.stamp = Some(TxStamp { armed_us: now_us, done_us, err_us });
+            }
+            b.stats.tx += 1;
+            if let Some(l) = b.link.as_mut() {
+                l.tx += 1;
+                l.last_tx_us = now_us;
+            }
+            n += 1;
+        }
+        n
+    }
+}
+
+impl<B: Backhaul + LegHost> Backhaul for WithBle<B> {
+    fn mtu(&self) -> usize {
+        self.inner.mtu().min(MTU)
+    }
+
+    fn send(&mut self, frame: &[u8], dst: Option<NodeId>) -> Result<(), Busy> {
+        self.send_class(frame, dst, TxClass::Data)
+    }
+
+    fn send_class(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass) -> Result<(), Busy> {
+        let now = self.now();
+        let up = self.ble.enabled && self.ble.link.is_some();
+        let peer = self.ble.peer();
+        let mac = self.inner.own_mac();
+        let prio = Prio::of(class, frame.len());
+        // A unicast to the link's peer: over the link only.
+        if up && dst.is_some() && dst == peer {
+            let Some(prio) = prio else { return self.inner.send_class(frame, dst, class) };
+            let da = self.ble.link.and_then(|l| l.mac).unwrap_or(p2p::BROADCAST);
+            return if self.ble.queue(&mac, &da, frame, prio, class == TxClass::Time) { Ok(()) } else { Err(Busy) };
+        }
+        let r = self.inner.send_class(frame, dst, class);
+        // Broadcasts, and unicasts the inner backhaul cannot reach, go over the link too
+        // (the link frame names the destination; the peer relays or drops it). Not the air's
+        // time beacon: its stamp is the air's; the link gets its own (`send_time_to`).
+        if let (true, Some(prio), false) = (up, prio, class == TxClass::Time) {
+            if dst.is_none_or(|d| !self.inner.reaches(d, now)) {
+                let _ = self.ble.queue(&mac, &p2p::BROADCAST, frame, prio, false);
+            }
+        }
+        r
+    }
+
+    fn take_tx_stamp(&mut self) -> Option<TxStamp> {
+        self.inner.take_tx_stamp()
+    }
+
+    fn links(&self, now_us: i64, out: &mut [Link]) -> usize {
+        let mut n = self.inner.links(now_us, out);
+        let Some((l, node)) = self.ble.link.and_then(|l| l.node.map(|n| (l, n))) else { return n };
+        let tx_pct = match Link::tx_pct_of(l.tx, self.ble.stats.tx_err) {
+            crate::topo::TX_UNKNOWN => BLE_TX_UNKNOWN,
+            p => BLE_TX_BASE + p,
+        };
+        let link = Link { node, rssi: l.rssi, tx_pct, range: None };
+        // The link replaces a radio entry for the same node, or the weakest when full.
+        if let Some(e) = out[..n].iter_mut().find(|e| e.node == node) {
+            *e = link;
+        } else if n < out.len() {
+            out[n] = link;
+            n += 1;
+        } else if let Some(last) = out.last_mut() {
+            *last = link;
+        }
+        n
+    }
+
+    fn range_out(&mut self, now_us: i64, out: &mut [u8]) -> Option<(NodeId, usize)> {
+        self.inner.range_out(now_us, out)
+    }
+
+    fn range_in(&mut self, now_us: i64, from: NodeId, body: &[u8]) {
+        self.inner.range_in(now_us, from, body)
+    }
+
+    fn link_range(&self, now_us: i64, node: NodeId) -> Option<LinkRange> {
+        self.inner.link_range(now_us, node)
+    }
+
+    fn recv(&mut self, buf: &mut [u8]) -> Option<RxMeta> {
+        self.inner.recv(buf)
+    }
+
+    fn may_send(&self, now_us: i64) -> bool {
+        self.inner.may_send(now_us)
+    }
+
+    fn ble_leg(&mut self) -> Option<&mut BleLeg> {
+        Some(&mut self.ble)
+    }
+
+    fn reaches_directly(&self, node: NodeId, now_us: i64) -> bool {
+        self.inner.reaches(node, now_us)
+    }
+}
+
+impl LegHost for crate::wifi_p2p::WifiP2p {
+    fn inject_rx(&mut self, meta: RxMeta, payload: &[u8], keep_free: usize) -> bool {
+        self.inject(meta, payload, keep_free)
+    }
+    fn own_mac(&self) -> [u8; 6] {
+        self.cfg.mac
+    }
+    fn clock_us(&self) -> i64 {
+        self.now_us()
+    }
+    fn reaches(&self, node: NodeId, _now_us: i64) -> bool {
+        self.neighbour(node).is_some()
+    }
+}
+
+impl LegHost for crate::ip_leg::WithIp {
+    fn inject_rx(&mut self, meta: RxMeta, payload: &[u8], keep_free: usize) -> bool {
+        self.air.inject(meta, payload, keep_free)
+    }
+    fn own_mac(&self) -> [u8; 6] {
+        self.air.cfg.mac
+    }
+    fn clock_us(&self) -> i64 {
+        self.air.now_us().max(self.ip.now_us)
+    }
+    fn reaches(&self, node: NodeId, now_us: i64) -> bool {
+        self.air.neighbour(node).is_some() || self.ip.peer_of(node, now_us).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wifi_p2p::{P2pConfig, WifiP2p};
+    use std::vec::Vec;
+
+    const A: [u8; 6] = [0x02, 0, 0, 0, 0x10, 0x01];
+    const B: [u8; 6] = [0x02, 0, 0, 0, 0x20, 0x02];
+    const MESH: u32 = 0x5350_4c42;
+
+    #[derive(Default)]
+    struct Sent(Vec<Vec<u8>>, bool);
+    impl BleTx for Sent {
+        fn send(&mut self, f: &[u8]) -> bool {
+            if self.1 {
+                return false;
+            }
+            self.0.push(f.to_vec());
+            true
+        }
+    }
+
+    fn lamp(mac: [u8; 6]) -> WithBle<WifiP2p> {
+        let mut cfg = P2pConfig::new(mac);
+        cfg.mesh_id = Some(MESH);
+        WithBle::new(WifiP2p::new(cfg, 6))
+    }
+
+    fn sealed(src: NodeId, len: usize) -> Vec<u8> {
+        let h = Header { mesh_id: MESH, epoch: 0, src, counter: 7, long: true };
+        let mut b = h.encode().to_vec();
+        let n = len.max(b.len());
+        b.resize(n, 0xAB);
+        b
+    }
+
+    #[test]
+    fn prio_classes() {
+        assert_eq!(Prio::of(TxClass::Range, 10), None);
+        assert_eq!(Prio::of(TxClass::Time, 40), Some(Prio::High));
+        assert_eq!(Prio::of(TxClass::Discovery, 40), Some(Prio::High));
+        assert_eq!(Prio::of(TxClass::Data, 60), Some(Prio::Normal));
+        assert_eq!(Prio::of(TxClass::Data, 200), Some(Prio::Bulk));
+    }
+
+    #[test]
+    fn frames_cross_a_link_both_ways_like_the_air() {
+        let (mut a, mut b) = (lamp(A), lamp(B));
+        assert!(a.ble.request(0, [9; 6], 0x2002, Why::Parent));
+        assert_eq!(a.ble.take_order(), Some(Order::Connect { addr: [9; 6], node: 0x2002 }));
+        assert!(!a.ble.linkable());
+        a.ble.link_up(1_000, LinkRole::Central, [9; 6], -60);
+        b.ble.link_up(1_000, LinkRole::Peripheral, [8; 6], -61);
+        assert_eq!(a.ble.peer(), Some(0x2002));
+        assert_eq!(b.ble.peer(), None, "the peripheral learns its peer from the first frame");
+        // A broadcast goes on the air and over the link.
+        let f = sealed(0x1001, 60);
+        a.send_class(&f, None, TxClass::Data).unwrap();
+        let mut s = Sent::default();
+        assert_eq!(a.flush_ble(2_000, &mut s), 1);
+        assert!(b.on_ble(2_100, &s.0[0]));
+        assert_eq!(b.ble.peer(), Some(0x1001));
+        let mut buf = [0u8; MTU];
+        let m = b.recv(&mut buf).unwrap();
+        assert_eq!((m.backhaul, m.len, m.src_mac, m.rx_us), (BLE_BACKHAUL, f.len(), A, 2_100));
+        assert_eq!(&buf[..m.len], &f[..]);
+        // A unicast to the peer goes over the link only (b's air queue stays empty).
+        let g = sealed(0x2002, 50);
+        b.send_class(&g, Some(0x1001), TxClass::Data).unwrap();
+        let mut s2 = Sent::default();
+        assert_eq!(b.flush_ble(3_000, &mut s2), 1);
+        assert_eq!(b.inner.tx_pending(), 0, "nothing on b's air");
+        assert!(a.on_ble(3_100, &s2.0[0]));
+        // Another source on the same link is refused.
+        let mut other = s2.0[0].clone();
+        other[10..16].copy_from_slice(&[0x02, 0, 0, 0, 0x30, 0x03]);
+        assert!(!a.on_ble(3_200, &other));
+        assert_eq!(a.ble.stats.rx_bad_src, 1);
+        // Ranging never crosses.
+        a.send_class(&sealed(0x1001, 30), None, TxClass::Range).unwrap();
+        assert_eq!(a.ble.tx_pending(), 0);
+        // The topology shows the link as BLE.
+        let mut out = [Link::EMPTY; 4];
+        let n = a.links(4_000, &mut out);
+        assert_eq!(n, 1);
+        assert_eq!((out[0].node, out[0].tx_pct), (0x2002, BLE_TX_BASE + 100));
+    }
+
+    #[test]
+    fn unknown_unicasts_go_over_the_link_known_ones_stay_on_the_air() {
+        let mut a = lamp(A);
+        a.ble.link_up(0, LinkRole::Peripheral, [9; 6], -60);
+        // A BLE-only member: the air knows nobody, so everything goes to its parent.
+        a.send_class(&sealed(0x1001, 40), Some(0x5555), TxClass::Data).unwrap();
+        assert_eq!(a.ble.tx_pending(), 1);
+    }
+
+    #[test]
+    fn budget_paces_and_the_lowest_class_drops_first() {
+        let mut a = lamp(A);
+        a.ble.request(0, [9; 6], 0x2002, Why::Parent);
+        a.ble.link_up(0, LinkRole::Central, [9; 6], -60);
+        let to = Some(0x2002);
+        for _ in 0..TXQ {
+            a.send_class(&sealed(0x1001, 200), to, TxClass::Data).unwrap();
+        }
+        assert_eq!(a.ble.tx_pending(), TXQ);
+        // A full queue of bulk: a time beacon still gets in; bulk drops.
+        a.send_class(&sealed(0x1001, 40), to, TxClass::Time).unwrap();
+        assert_eq!(a.ble.stats.tx_dropped, 1);
+        // Another bulk frame finds nothing lower: dropped (back-pressure).
+        assert_eq!(a.send_class(&sealed(0x1001, 200), to, TxClass::Data), Err(Busy));
+        assert_eq!(a.ble.stats.tx_dropped, 2);
+        let mut s = Sent::default();
+        // The time beacon goes first; the burst (1.2 KB) covers this queue.
+        assert_eq!(a.flush_ble(0, &mut s), TXQ);
+        assert!(s.0[0].len() < 100, "the time beacon goes first");
+        // A second queue of pages finds the burst spent: one more, the rest waits.
+        for _ in 0..TXQ {
+            a.send_class(&sealed(0x1001, 240), to, TxClass::Data).unwrap();
+        }
+        assert_eq!(a.flush_ble(1, &mut s), 1, "the budget is spent: {:?}", a.ble.stats);
+        assert_eq!(a.ble.tx_pending(), TXQ - 1);
+        // 2 KB/s: 300 ms buys about two pages; a second, the rest.
+        let n = a.flush_ble(300_000, &mut s);
+        assert!((1..TXQ - 1).contains(&n), "paced: {n}");
+        let left = a.ble.tx_pending();
+        assert_eq!(a.flush_ble(1_300_000, &mut s), left);
+        // A failing send keeps the frame.
+        a.send_class(&sealed(0x1001, 40), to, TxClass::Data).unwrap();
+        let mut bad = Sent(Vec::new(), true);
+        assert_eq!(a.flush_ble(2_000_000, &mut bad), 0);
+        assert_eq!(a.ble.tx_pending(), 1);
+    }
+
+    #[test]
+    fn rx_is_rate_limited_and_needs_a_link() {
+        let (mut a, mut b) = (lamp(A), lamp(B));
+        let mut s = Sent::default();
+        a.ble.link_up(0, LinkRole::Central, [9; 6], -60);
+        for _ in 0..3 {
+            a.send_class(&sealed(0x1001, 30), None, TxClass::Data).unwrap();
+        }
+        a.flush_ble(0, &mut s);
+        assert!(!b.on_ble(0, &s.0[0]), "no link");
+        assert_eq!(b.ble.stats.rx_no_link, 1);
+        b.ble.link_up(0, LinkRole::Peripheral, [8; 6], -60);
+        let mut taken = 0;
+        let mut buf = [0u8; MTU];
+        for i in 0..(RX_BURST + 4) {
+            if b.on_ble(10, &s.0[(i % 3) as usize]) {
+                taken += 1;
+            }
+            while b.recv(&mut buf).is_some() {}
+        }
+        assert_eq!(taken, RX_BURST);
+        assert_eq!(b.ble.stats.rx_limited, 4);
+    }
+
+    #[test]
+    fn links_time_out_and_close_when_done() {
+        let mut a = lamp(A);
+        assert!(a.ble.request(0, [9; 6], 0x2002, Why::Discover));
+        assert!(!a.ble.request(0, [7; 6], 0x3003, Why::Parent), "one at a time");
+        a.ble.take_order();
+        a.ble.poll(CONNECT_TIMEOUT_US + 1, false, false);
+        assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
+        assert!(!a.ble.busy());
+        assert!(a.ble.tried_recently(0x2002, Why::Discover, CONNECT_TIMEOUT_US + 1));
+        assert!(!a.ble.tried_recently(0x2002, Why::Deliver, CONNECT_TIMEOUT_US + 1), "per reason");
+        assert!(!a.ble.tried_recently(0x2002, Why::Discover, RETRY_US + 1));
+        // A discovery link closes once the hello arrived.
+        a.ble.request(RETRY_US + 2, [9; 6], 0x2002, Why::Discover);
+        a.ble.link_up(RETRY_US + 3, LinkRole::Central, [9; 6], -60);
+        a.ble.poll(RETRY_US + 4, false, false);
+        assert_eq!(a.ble.take_order(), None);
+        a.ble.poll(RETRY_US + 5, false, true);
+        assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
+        a.ble.link_down(RETRY_US + 6);
+        // A parent link stays while its peer has no other path.
+        let t = RETRY_US * 2;
+        a.ble.request(t, [7; 6], 0x3003, Why::Parent);
+        a.ble.link_up(t, LinkRole::Central, [7; 6], -60);
+        a.ble.poll(t + IDLE_CLOSE_US * 2, false, false);
+        assert_eq!(a.ble.take_order(), None);
+        a.ble.poll(t + IDLE_CLOSE_US * 2, true, false);
+        assert_eq!(a.ble.take_order(), Some(Order::Disconnect));
+        // Orphan: a member that opened nothing from the air for 30 s.
+        a.ble.link_down(t);
+        a.ble.last_air_us = t;
+        assert!(!a.ble.orphan(t + ORPHAN_US, true));
+        assert!(a.ble.orphan(t + ORPHAN_US + 1, true));
+        assert!(!a.ble.orphan(t + ORPHAN_US + 1, false));
+    }
+}

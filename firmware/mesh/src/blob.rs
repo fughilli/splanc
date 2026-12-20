@@ -150,6 +150,10 @@ struct Serve {
     missing: u64,
     /// The requester, or BROADCAST when more than one asked.
     to: NodeId,
+    /// The next chunk to consider: serving rotates through the missing ones, so a requester
+    /// that keeps asking for everything (one that cannot hear the answers) cannot pin the
+    /// low chunks and starve the others.
+    cursor: u8,
 }
 
 const SERVE_SLOTS: usize = 2;
@@ -302,7 +306,7 @@ impl Blobs {
                     return None;
                 }
                 if let Some(slot) = self.serve.iter_mut().find(|s| s.is_none()) {
-                    *slot = Some(Serve { id, size, missing, to: from });
+                    *slot = Some(Serve { id, size, missing, to: from, cursor: 0 });
                 }
                 None
             }
@@ -391,11 +395,14 @@ impl Blobs {
         if out.len() < BULK_MAX {
             return None;
         }
-        // 1. Serve: the lowest missing chunk of the first slot that still has one.
+        // 1. Serve: the next missing chunk (from the cursor, wrapping) of the first slot
+        // that still has one.
         while let Some(i) = self.serve.iter().position(|s| s.is_some()) {
             let mut s = self.serve[i].expect("some");
-            let idx = s.missing.trailing_zeros() as usize;
+            let ahead = if s.cursor >= 64 { 0 } else { s.missing & (u64::MAX << s.cursor) };
+            let idx = if ahead != 0 { ahead.trailing_zeros() } else { s.missing.trailing_zeros() } as usize;
             s.missing &= !(1u64 << idx);
+            s.cursor = idx as u8 + 1;
             self.serve[i] = (s.missing != 0).then_some(s);
             let Some(b) = store.find(&s.id).filter(|b| b.len() == s.size) else {
                 self.serve[i] = None;
@@ -426,8 +433,16 @@ impl Blobs {
         }
         let known: [NodeId; SERVERS] = r.servers;
         let n = known.iter().take_while(|&&s| s != BROADCAST).count();
-        // Rotate over the known holders (one may have gone), the origin among them.
-        let dest = if n == 0 || r.reqs % (n as u32 + 1) == n as u32 { r.hint } else { known[r.reqs as usize % n] };
+        // Rotate over the known holders (one may have gone), the origin among them. After
+        // unanswered requests every fourth asks any neighbour that holds it (a lost HAVE, or
+        // a member whose only path is a BLE parent: the origin is not its neighbour).
+        let dest = if r.reqs >= 4 && r.reqs % 4 == 3 {
+            BROADCAST
+        } else if n == 0 || r.reqs % (n as u32 + 1) == n as u32 {
+            r.hint
+        } else {
+            known[r.reqs as usize % n]
+        };
         r.reqs += 1;
         r.last_req_us = now_us;
         let missing = mask(r.size) & !r.have;
@@ -672,6 +687,44 @@ mod tests {
         let h = sha256(&blob(size));
         let (done, _) = run(size, 2, 5);
         assert!(done.iter().all(|d| *d == Some(BlobDone::Ok(h))), "{done:?}");
+    }
+
+    #[test]
+    fn serving_rotates_so_a_repeat_requester_cannot_starve_the_rest() {
+        let b = blob(19 * 160);
+        let h = sha256(&b);
+        let mut srv = Blobs::new();
+        let mut ss = VecStore { held: vec![(h, b.clone())], rx: None };
+        let mut out = [0u8; BULK_MAX];
+        let req = |missing: u64| {
+            let mut q = [0u8; REQ_LEN];
+            q[0] = T_REQ;
+            q[1..9].copy_from_slice(&id_of(&h));
+            q[9..11].copy_from_slice(&(b.len() as u16).to_be_bytes());
+            q[11..19].copy_from_slice(&missing.to_be_bytes());
+            q
+        };
+        let n = chunks(b.len());
+        let all = mask(b.len());
+        // Asked for everything; three chunks go out, then the same requester asks for
+        // everything again (it hears none of them): serving goes on from chunk 3.
+        srv.on_packet(0, 7, &req(all), &mut ss);
+        let mut served = std::vec::Vec::new();
+        for _ in 0..3 {
+            let (_, k) = srv.next(0, &mut ss, &mut out).unwrap();
+            served.push(out[11]);
+            assert!(k > DATA_HEAD);
+        }
+        for _ in 0..n {
+            srv.on_packet(0, 7, &req(all), &mut ss);
+            let _ = srv.next(0, &mut ss, &mut out).unwrap();
+            served.push(out[11]);
+        }
+        let mut seen = served.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), n, "every chunk served within one round: {served:?}");
+        assert_eq!(&served[..4], &[0, 1, 2, 3]);
     }
 
     #[test]

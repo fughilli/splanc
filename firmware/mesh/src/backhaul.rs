@@ -116,4 +116,15 @@ pub trait Backhaul {
     /// Whether this node may transmit now (its TDMA slot on UWB; on 802.11 whenever the TX
     /// queue has room).
     fn may_send(&self, now_us: i64) -> bool;
+    /// Whether a unicast to `node` reaches it without the BLE leg (it is heard on the air or
+    /// over IP). Backhauls that cannot tell keep the default.
+    fn reaches_directly(&self, node: NodeId, now_us: i64) -> bool {
+        let _ = (node, now_us);
+        false
+    }
+    /// The BLE leg beside this backhaul ([`crate::ble_leg::WithBle`]), for the stack's link
+    /// planning. Backhauls without one keep the default.
+    fn ble_leg(&mut self) -> Option<&mut crate::ble_leg::BleLeg> {
+        None
+    }
 }

@@ -1235,7 +1235,11 @@ fn core_once_modules_unicast() {
     // the data): never a second copy of the batched module, never the core per member.
     let dup: u32 = (1..5).map(|i| w.nodes[i].stack.blobs.stats.chunks_dup).sum();
     let st: Vec<_> = (0..5).map(|i| w.nodes[i].stack.blobs.stats).collect();
-    assert_eq!(chunks_out - dup, want, "relayed: the core + each distinct module, once: {st:?}");
+    // A re-request that crossed the data can be served again after its requester finished
+    // (the server rotates through missing chunks): such a resend is not counted as a
+    // duplicate by anyone. Never more than a couple, never a second copy.
+    let extra = chunks_out - dup - want;
+    assert!(chunks_out - dup >= want && extra <= 2, "relayed: the core + each distinct module, once (+{extra} crossings): {st:?}");
     assert!(dup < chunks(m_bc.len()), "retransmissions only, not a second copy: {dup}");
     eprintln!("core_once_modules_unicast: 3 module sends, {chunks_out} blob chunks (core {} + modules {}, {dup} retransmitted)", chunks(core.len()), want - chunks(core.len()));
 }
@@ -2909,4 +2913,172 @@ fn a_drag_with_interleaved_commits_over_a_lossy_link_loses_no_commit() {
         }
     }
     assert!(w.nodes[2].stack.sessions.stats.late > 0, "the scenario must deliver some controls late");
+}
+
+// ---- BLE legs (docs/design/mesh-discovery-invite.md §4, §7) ----
+
+/// A mesh of three on Wi-Fi (the gateway with the app's session), and a fresh lamp that no
+/// member hears on Wi-Fi (another channel), in BLE range of b (strong) and a (weak).
+fn ble_world(seed: u64) -> World {
+    let mut w = room(4, seed);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("members sync");
+    for i in 0..3 {
+        w.air.link(i, 3, None);
+    }
+    w.ble.session = vec![true, false, false, false];
+    w.ble_range(2, 3, -58);
+    w.ble_range(1, 3, -76);
+    w.nodes[3].stack.disco.hello = true;
+    w.power_on(3, None);
+    let t = w.local(3);
+    w.nodes[3].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    w
+}
+
+/// Mesh time skew of `i` against the gateway at this instant (µs).
+fn skew_us(w: &World, i: usize) -> i64 {
+    w.nodes[i].stack.time.mesh_us(w.local(i)) - w.nodes[GW].stack.time.mesh_us(w.local(GW))
+}
+
+/// Invite over BLE (HITL T1/T6's path, design §7.2): a lamp heard only by its beacon is
+/// linked by the member that hears it while the app's Nearby list is open, so its hello
+/// (key hash) reaches the list; the invite goes over a link; it joins and stays a BLE-only
+/// member that follows the mesh like any other: control, time, effects.
+#[test]
+fn a_ble_only_lamp_is_listed_invited_and_joins_over_ble() {
+    use splanc_mesh::ble_leg::Why;
+    use splanc_mesh::nearby::Via;
+    let mut w = ble_world(41);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    let listed = w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).unwrap_or_else(|| {
+        let b = &w.nodes[2].stack;
+        panic!(
+            "not listed: sim {:?}; b leg {:?} link {:?} connecting {:?}; b sees c {:?}; b asked {}; c leg {:?}; c disco {:?}; c node {:?}; gw list {:?}",
+            w.ble.stats,
+            b.node.backhaul.ble.stats,
+            b.node.backhaul.ble.link,
+            b.node.backhaul.ble.connecting,
+            b.nearby.get(id(3)),
+            b.nearby_asked(w.local(2)),
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.disco.stats,
+            w.nodes[3].stack.node.stats,
+            w.nodes[GW].stack.gw_nearby.get(id(3)),
+        )
+    });
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    assert_eq!((l.heard_by, l.e.via), (id(2), Via::Ble), "heard by b, over BLE");
+    assert_eq!(l.e.key_hash, w.nodes[3].stack.key_hash());
+    // The discovery link closes once the hello is in.
+    w.run_until(5_000, |w| !w.ble_linked(2, 3)).expect("discovery link closed");
+    assert!(w.nodes[2].stack.node.backhaul.ble.stats.links_up >= 1);
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    let joined = w.run_until(30_000, |w| is_member(w, 3)).unwrap_or_else(|| {
+        let b = &w.nodes[2].stack;
+        let c = &w.nodes[3].stack;
+        panic!(
+            "not joined: sim {:?}; b leg {:?} link {:?} conn {:?}; b inv {:?}; b sees c {:?}; c leg {:?}; c inv {:?} window {}; c phase {:?} state {:?}; c node {:?}",
+            w.ble.stats,
+            b.node.backhaul.ble.stats,
+            b.node.backhaul.ble.link,
+            b.node.backhaul.ble.connecting,
+            b.invite_rx.stats,
+            b.nearby.get(id(3)),
+            c.node.backhaul.ble.stats,
+            c.invite_rx.stats,
+            c.invite_rx.window_until_us - w.local(3),
+            c.membership.phase(),
+            c.membership.state.map(|s| s.source),
+            c.node.stats,
+        )
+    });
+    assert_eq!(w.nodes[3].stack.membership.state.unwrap().source, ProvisionSource::Invited);
+    assert!(w.nodes[2].stack.invite_rx.stats.delivered >= 1, "b delivered it");
+    assert!(w.ble_linked(2, 3), "b keeps the link: c has no other path");
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.link.map(|l| l.why), Some(Why::Deliver));
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs to the admin session over BLE");
+    // Control reaches it like any member (T4).
+    w.run_ms(10_000);
+    let sent = control(&mut w, 0x7a01, Targets::All);
+    w.run_until(3_000, |w| w.nodes[3].controls().iter().any(|c| c.2 == 0x7a01)).expect("control over BLE");
+    let got = w.nodes[3].controls().iter().find(|c| c.2 == 0x7a01).unwrap().0;
+    // Time over BLE (T5): within the apply_at budget of the gateway.
+    let mut worst = 0i64;
+    for _ in 0..20 {
+        w.run_ms(1_000);
+        assert!(w.nodes[3].stack.time.synced(), "c holds mesh time");
+        worst = worst.max(skew_us(&w, 3).abs());
+    }
+    // An effect reaches it too, slower (the leg's budget, design §4).
+    let effect = effect_bytes(3_000, 5);
+    w.share_effect(GW, 0x7a02, &effect, None).expect("share");
+    let fx = w.run_until(60_000, |w| (1..4).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 0x7a02))).unwrap_or_else(|| {
+        let who: Vec<bool> = (0..4).map(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 0x7a02)).collect();
+        panic!(
+            "not applied: {who:?}; b holds {:?} of {}; c showing {:?}; b credit {} clear {} neigh {:?}; linked b-c {} a-c {}; c blobs {:?}; b blobs {:?}; b leg {:?}; c leg {:?}; sim {:?}",
+            w.nodes[2].blobs.get(&sha256(&effect)).map(|b| b.len()),
+            effect.len(),
+            w.nodes[3].events.iter().filter(|e| matches!(e.1, Ev::Scene { .. })).count(),
+            w.nodes[2].stack.min_neighbour_credit(w.local(2)),
+            w.nodes[2].stack.bulk_clear_to_send(w.local(2)),
+            w.nodes[2].stack.neighbours.iter().flatten().map(|n| (n.id, n.capacity.credit, (w.local(2) - n.last_us) / 1000)).collect::<Vec<_>>(),
+            w.ble_linked(2, 3),
+            w.ble_linked(1, 3),
+            w.nodes[3].stack.blobs.stats,
+            w.nodes[2].stack.blobs.stats,
+            w.nodes[2].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.ble.stats
+        )
+    });
+    assert_eq!(w.nodes[3].blobs.get(&sha256(&effect)), Some(effect.as_slice()));
+    let st = w.ble.stats;
+    let leg = w.nodes[2].stack.node.backhaul.ble.stats;
+    eprintln!("ble: listed {listed} ms, joined {joined} ms, control {} ms, worst skew {worst} us, effect {fx} ms; sim {st:?}; b's leg {leg:?}", (got - sent) / 1_000);
+    assert!(worst <= 5_000, "BLE member within 5 ms of the gateway: {worst} us");
+}
+
+/// A BLE-only member whose link drops finds a parent again (design §7.2): it hears no mesh
+/// on Wi-Fi, so after 30 s its beacon asks for one; the strongest eligible member links
+/// first, and it follows the mesh again.
+#[test]
+fn a_ble_member_finds_a_new_parent() {
+    let mut w = ble_world(43);
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(15_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs");
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, false);
+    w.ble_drop(2);
+    assert!(!w.ble_linked(2, 3));
+    let back = w.run_until(45_000, |w| w.ble_linked(2, 3) || w.ble_linked(1, 3)).expect("a parent links again");
+    assert!(w.ble_linked(2, 3), "the strongest (b, -58 dBm) links first, not a (-76)");
+    // c never heard the mesh on Wi-Fi: it wants a parent as soon as the link drops.
+    assert!(back < 15_000, "re-parented in {back} ms");
+    w.run_ms(3_000);
+    control(&mut w, 0x7b01, Targets::All);
+    w.run_until(3_000, |w| w.nodes[3].controls().iter().any(|c| c.2 == 0x7b01)).unwrap_or_else(|| {
+        panic!(
+            "no control: b-c {} a-c {}; b leg {:?} link {:?}; c leg {:?} link {:?}; c member {}",
+            w.ble_linked(2, 3),
+            w.ble_linked(1, 3),
+            w.nodes[2].stack.node.backhaul.ble.stats,
+            w.nodes[2].stack.node.backhaul.ble.link,
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.node.backhaul.ble.link,
+            w.nodes[3].stack.membership.is_member()
+        )
+    });
+    eprintln!("ble re-parent: linked again {back} ms after the drop; {:?}", w.ble.stats);
 }
