@@ -810,11 +810,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let mut want: Option<([u8; 6], NodeId, i8, Why)> = None;
         if member && !session {
             // 1. Deliver an invite to a target heard only over BLE.
-            for d in self.deliveries.iter().flatten().filter(|d| !d.done()) {
+            for d in self.deliveries.iter().flatten().filter(|d| d.wants_link()) {
                 let live = d.cmd.not_after == 0 || mesh_s <= d.cmd.not_after;
                 let joined = self.neighbour_heard(d.cmd.target, now_us);
                 let tried = self.node.backhaul.ble_leg().is_some_and(|b| b.tried_recently(d.cmd.target, Why::Deliver, now_us));
-                if let Some(x) = self.nearby.get(d.cmd.target).filter(|x| live && !joined && !tried && x.linkable && x.ble_addr != [0; 6] && now_us - x.last_us < crate::invite::HEARD_US && !x.wifi_heard(now_us, crate::invite::HEARD_US)) {
+                if let Some(x) = self.nearby.get(d.cmd.target).filter(|x| live && !joined && !tried && x.linkable && x.ble_addr != [0; 6] && now_us - x.last_us < crate::invite::HEARD_US && !x.wifi_heard(now_us, crate::invite::WIFI_REACH_US)) {
                     want = Some((x.ble_addr, x.node, x.rssi, Why::Deliver));
                     break;
                 }
@@ -921,12 +921,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             let Some(mut d) = self.deliveries[i] else { continue };
             // Reachable: its hellos are heard on Wi-Fi, or a BLE link to it is up (a target
             // heard only by its beacon waits for plan_ble's link).
-            let heard = linked == Some(d.cmd.target) || self.nearby.get(d.cmd.target).is_some_and(|x| x.wifi_heard(now_us, crate::invite::HEARD_US));
+            let heard = linked == Some(d.cmd.target) || self.nearby.get(d.cmd.target).is_some_and(|x| x.wifi_heard(now_us, crate::invite::WIFI_REACH_US));
             let live = d.cmd.not_after == 0 || mesh_s <= d.cmd.not_after;
             // Expired, or delivered: the target is a member now (a neighbour of this mesh).
             if !live || self.neighbour_heard(d.cmd.target, now_us) {
                 self.deliveries[i] = None;
                 continue;
+            }
+            if linked == Some(d.cmd.target) {
+                d.link_up(now_us);
             }
             if heard && d.due(now_us) {
                 let inv = Invite { mesh_id: s.mesh_id, channel: s.channel, mode: s.mode, admin_key, cmd: d.cmd };

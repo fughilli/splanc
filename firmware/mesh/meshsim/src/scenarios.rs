@@ -2942,6 +2942,49 @@ fn ble_world(seed: u64) -> World {
     w
 }
 
+/// A lamp the members heard on Wi-Fi a moment ago, then only by its BLE beacon (it moved
+/// to another channel, or out of Wi-Fi range): an invite must not go out over the air to
+/// the stale hearing (three tries into the void, then given up) but over a BLE link.
+#[test]
+fn an_invite_to_a_lamp_lately_gone_from_wifi_goes_over_ble() {
+    use splanc_mesh::ble_leg::Why;
+    let mut w = room(4, 43);
+    let c = creds(&w);
+    form(&mut w, &[0, 1, 2], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 10_000).expect("members sync");
+    w.ble.session = vec![true, false, false, false];
+    w.ble_range(2, 3, -58);
+    w.ble_range(1, 3, -76);
+    w.nodes[3].stack.disco.hello = true;
+    w.power_on(3, None);
+    let t = w.local(3);
+    w.nodes[3].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(20_000, |w| w.nodes[GW].stack.gw_nearby.get(id(3)).is_some_and(|l| l.e.has_key) && w.nodes[2].stack.nearby.get(id(3)).is_some_and(|d| d.wifi_us != 0)).expect("heard on Wi-Fi");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(3)).unwrap();
+    // Gone from Wi-Fi: only its beacon is heard now.
+    for i in 0..3 {
+        w.air.link(i, 3, None);
+    }
+    // Invited at once: the members' air tries go to the stale hearing; a link still follows.
+    let cmd = sign_invite(&w, &w.admin, id(3), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(30_000, |w| is_member(w, 3)).unwrap_or_else(|| {
+        panic!(
+            "not joined: b inv {:?}; b sees c {:?}; b leg {:?}; c inv {:?}",
+            w.nodes[2].stack.invite_rx.stats,
+            w.nodes[2].stack.nearby.get(id(3)),
+            w.nodes[2].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.invite_rx.stats,
+        )
+    });
+    assert_eq!(w.nodes[3].stack.membership.state.unwrap().source, ProvisionSource::Invited);
+    assert_eq!(w.nodes[2].stack.node.backhaul.ble.link.map(|l| l.why), Some(Why::Deliver), "delivered over a link");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs over the link");
+}
+
 /// Mesh time skew of `i` against the gateway at this instant (µs).
 fn skew_us(w: &World, i: usize) -> i64 {
     w.nodes[i].stack.time.mesh_us(w.local(i)) - w.nodes[GW].stack.time.mesh_us(w.local(GW))
@@ -3093,7 +3136,18 @@ fn a_ble_member_finds_a_new_parent() {
     let t = w.local(GW);
     w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
     w.run_until(30_000, |w| is_member(w, 3)).expect("joined");
-    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).expect("c syncs");
+    w.run_until(20_000, |w| w.nodes[3].synced(SESSION)).unwrap_or_else(|| {
+        panic!(
+            "c syncs: linked b-c {} a-c {}; b link {:?} a link {:?}; c leg {:?}; c orphan parent {:?}; c state {:?}",
+            w.ble_linked(2, 3),
+            w.ble_linked(1, 3),
+            w.nodes[2].stack.node.backhaul.ble.link,
+            w.nodes[1].stack.node.backhaul.ble.link,
+            w.nodes[3].stack.node.backhaul.ble.stats,
+            w.nodes[3].stack.node.backhaul.ble.link,
+            w.nodes[3].stack.membership.phase(),
+        )
+    });
     let t = w.local(GW);
     w.nodes[GW].stack.watch_nearby(t, false);
     w.ble_drop(2);
