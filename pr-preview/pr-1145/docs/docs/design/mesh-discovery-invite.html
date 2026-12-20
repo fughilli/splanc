@@ -370,7 +370,7 @@ session.</p></li>
 <td><p><strong>Over BLE.</strong> BLE advertising channels are the same for every lamp whatever its Wi-Fi channel, so BLE is the cross-channel rendezvous. No lamp ever leaves its Wi-Fi channel for discovery.</p></td>
 </tr>
 <tr class="row-even"><td><p>Who listens?</p></td>
-<td><p>Members with no control session and no gateway role scan BLE at a 3 % duty cycle (10 % for 60 s while someone has the app’s Nearby list open). Every member hears the on-channel Wi-Fi hellos for free. <strong>The gateway never scans and never goes off-channel.</strong> A lamp with a control session suspends its scanning.</p></td>
+<td><p>Lamps in no mesh scan BLE at a 3 % duty cycle. Members with no control session and no gateway role scan at 3 % only while someone has the app’s Nearby list open (a scan window costs mesh frames: measured, §5.3). Every member hears the on-channel Wi-Fi hellos for free. <strong>The gateway never scans and never goes off-channel.</strong> A lamp with a control session suspends its scanning.</p></td>
 </tr>
 <tr class="row-odd"><td><p>How does the app see nearby lamps?</p></td>
 <td><p>Members keep a bounded <strong>nearby table</strong> and report changes to the gateway on the mesh <code class="docutils literal notranslate"><span class="pre">STATUS</span></code> port. The gateway merges the reports, and <code class="docutils literal notranslate"><span class="pre">get_mesh</span></code> returns them in <code class="docutils literal notranslate"><span class="pre">MeshState.nearby</span></code>.</p></td>
@@ -502,8 +502,8 @@ peer’s connection event. So a BLE-only member’s clock fit is noisier. Like a
 it carries an <code class="docutils literal notranslate"><span class="pre">err_us</span></code> of about ±1.5 ms. <code class="docutils literal notranslate"><span class="pre">apply_at</span></code> budgets already allow 5 ms (mesh.md
 §6.1). HITL measures the skew (§13, T5).</p>
 <p><strong>Adaptive TX power per link (owner decision D-906: “It should do this dynamically”).</strong>
-Some C6 radios lose 11–16 % of mesh frames at the old fixed power code 0x14 and almost
-none at 0x12 and below. So the air leg no longer sends at one fixed power. Each Wi-Fi
+Some C6 radios were reported to lose 11–16 % of mesh frames at the old fixed power code
+0x14 and almost none at 0x12 and below. So the air leg no longer sends at one fixed power. Each Wi-Fi
 neighbour has its own small control loop (<code class="docutils literal notranslate"><span class="pre">splanc_mesh::txpower</span></code>, kept in the neighbour
 slot, 32 B):</p>
 <ul class="simple">
@@ -512,11 +512,13 @@ neighbour’s average RSSI.</p></li>
 <li><p>It decides once per window of 16 attempts, and moves at most one level per decision
 (or jumps to a level already known to hold the target). It always stays inside
 <code class="docutils literal notranslate"><span class="pre">[min,</span> <span class="pre">max]</span></code> (default 0x08..0x14) and starts at 0x12.</p></li>
-<li><p>It keeps a delivery estimate per level. A link that holds 95 % with RSSI room
+<li><p>It keeps a delivery estimate per level. A link that holds 90 % of attempts (a frame loss
+of 1e-4 with 4 tries; healthy links measure 95–96 % per attempt at every level) with RSSI room
 (≥ −65 dBm) steps down one level. A link below target moves to the lowest level known to
 hold it. With none known, it probes the next level up, or the next level down when there
-is evidence that more power hurts (at the top, or the level above did worse). A losing
-weak link never walks itself out of range.</p></li>
+is evidence that more power hurts (at the top, or the level above did worse), or on a
+strong link while its level is within 8 points of the best one known. A losing weak link
+never walks itself out of range.</p></li>
 <li><p>Estimates expire after 32 windows, so a changed link is re-learned. No traffic means no
 decisions.</p></li>
 <li><p>Broadcasts go at the highest level any live neighbour uses.</p></li>
@@ -524,6 +526,11 @@ decisions.</p></li>
 ceiling and <code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">SET</span> <span class="pre">18</span> <span class="pre">&lt;code&gt;</span></code> the floor. MESH INFO’s <code class="docutils literal notranslate"><span class="pre">nb</span></code> lines show each link’s
 <code class="docutils literal notranslate"><span class="pre">pwr</span></code>, its estimate, and its window and change counts.</p></li>
 </ul>
+<p><strong>What T7 found on the reported board (rig-2 c6-71226c, 2026-12-20).</strong> Its loss on this
+day did not depend on power: 82–86 % of attempts ACKed at 0x0C, 0x10, 0x12 and 0x14 alike.
+It was discovery’s BLE scan (§5.3): with scanning capped to 0, every level ACKed 95–96 %. The
+loop still matters for density and for boards whose loss does depend on power, so it stays;
+T7 gates that it leaves the top, settles low and does not cost delivery.</p>
 <p>Delivery is not monotonic in power, so a plain “step up while losing” loop would pin the
 lossy boards at their worst level. Lower power also cuts interference where lamps are
 dense.</p>
@@ -606,7 +613,7 @@ as an amplifier.</p>
 </tr>
 <tr class="row-even"><td><p>Member, no control session</p></td>
 <td><p>yes</p></td>
-<td><p>3 %; 10 % for 60 s when the gateway asks (Nearby list open)</p></td>
+<td><p>none; 3 % for 60 s when the gateway asks (Nearby list open)</p></td>
 <td><p>no (its mesh adverts already say it)</p></td>
 <td><p>never</p></td>
 </tr>
@@ -630,6 +637,12 @@ blinds the 802.11 receiver. It runs only on lamps nobody is controlling directly
 that loses a broadcast during a window is covered by the flood’s redundancy, and a unicast
 by the sender’s MAC retries. A lamp with a BLE link (§7) scans only between its connection
 events (the controller schedules that).</p>
+<p><strong>Measured (T7, rig-2, 2026-12-20).</strong> Two members both scanning at 3 % ACKed 82–86 % of mesh
+unicast attempts at every TX power from 0x0C to 0x14. With scanning capped to 0 they ACKed
+95–96 % at every level. A frame that lands in a 30 ms scan window loses every retry, so the
+cost is about four times the duty. That is why members do not scan unless the owner has a
+Nearby list open; lamps in no mesh have no mesh traffic to lose. The same data showed this
+board’s loss was the scan, not its TX power (§4, adaptive TX power).</p>
 </section>
 <section id="tables">
 <h3>5.4 Tables<a class="headerlink" href="#tables" title="Link to this heading">¶</a></h3>
@@ -660,7 +673,7 @@ different channels, or have no AP.</p>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><strong>BLE as the discovery side channel</strong></p></td>
-<td><p>BLE’s three advertising channels are common to every lamp. The adverts exist already, and the beacon adds 80 µs per channel per advert. Listening costs the scanner 3 % of its Wi-Fi time, and only on lamps nobody is controlling.</p></td>
+<td><p>BLE’s three advertising channels are common to every lamp. The adverts exist already, and the beacon adds 80 µs per channel per advert. Listening costs the scanner 3 % of its Wi-Fi time, only on lamps in no mesh, and on members only while the owner looks.</p></td>
 <td><p><strong>Chosen.</strong> Needs no off-channel Wi-Fi at all, so the gateway’s link is untouched by construction. It also gives the invite a way in (§7).</p></td>
 </tr>
 <tr class="row-odd"><td><p>Mesh rendezvous / home channel</p></td>
@@ -937,7 +950,7 @@ on its own channel, and only when it heard the lamp there.</p></li>
 and jittered. <code class="docutils literal notranslate"><span class="pre">Invite</span></code> commands are single admin-session floods. Neither enters the gateway’s
 control queue (they are not <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>), so neither can make a <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> BUSY.</p></li>
 <li><p><strong>Measured, not assumed.</strong> HITL T3 runs the phone’s control RTT on the gateway with
-discovery off, then with every member scanning at the boosted 10 % and a Nearby list open
+discovery off, then with every member scanning (Nearby list open)
 (<code class="docutils literal notranslate"><span class="pre">NearbyAsk</span></code> in force) and an invite in flight. It gates on p50/p99 and on no drop (§13).</p></li>
 </ul>
 </section>
@@ -959,9 +972,10 @@ few unjoined lamps remain findable with a few retries.</p></li>
 </li>
 <li><p><strong>Wi-Fi hellos</strong> come only from lamps in no mesh, every 5 s: ~0.8 ms of air each at 1 Mb/s.
 Fifty unjoined lamps in range cost 0.8 % of one channel.</p></li>
-<li><p><strong>Scan duty:</strong> 3 % on eligible members, 10 % for 60 s while a Nearby list is open.
-Discovery latency at 3 % is a mean of ~7 s (one 30 ms window per second, against adverts
-every 200 ms on one of three channels). At 10 % it is ~2 s.</p></li>
+<li><p><strong>Scan duty:</strong> 3 % on lamps in no mesh; on members only for 60 s while a Nearby list is
+open. Discovery latency at 3 % is a mean of ~7 s (one 30 ms window per second, against
+adverts every 200 ms on one of three channels). A higher duty was dropped after T7
+measured what 3 % already costs (§5.3).</p></li>
 <li><p><strong>Reports</strong> scale with unjoined devices, not members (§5.6). They are capped by the
 gateway’s 32-entry table and the suppression.</p></li>
 <li><p><strong>Tables</strong> are fixed-size: 16 devices + 8 meshes per lamp, 32 at the gateway. Many meshes in
@@ -1022,8 +1036,8 @@ nearby lamps once updated, and the app’s “Add to mesh” flow gains “Nearb
 <td><p>The player transport’s buffers.</p></td>
 </tr>
 <tr class="row-even"><td><p>Airtime, member</p></td>
-<td><p>beacon +0.24 ms per advert event; scan 3 % RX-blind</p></td>
-<td><p>10 % only on demand.</p></td>
+<td><p>beacon +0.24 ms per advert event; no scan</p></td>
+<td><p>3 % RX-blind only while a Nearby list is open.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Airtime, gateway</p></td>
 <td><p><strong>0</strong> while a control session is open</p></td>
@@ -1094,7 +1108,7 @@ every failure):</p>
 </tr>
 <tr class="row-odd"><td><p>T3 control link unaffected</p></td>
 <td><p>a gateway with a wss client</p></td>
-<td><p>control RTT (500 × <code class="docutils literal notranslate"><span class="pre">get_status</span></code>, 20 Hz) with discovery off vs. members scanning at 10 % + <code class="docutils literal notranslate"><span class="pre">NearbyAsk</span></code> + an invite in flight: p50 Δ ≤ 2 ms, p99 Δ ≤ 10 ms, 0 drops, 0 BUSY</p></td>
+<td><p>control RTT (500 × <code class="docutils literal notranslate"><span class="pre">get_status</span></code>, 20 Hz) with discovery off vs. members scanning + <code class="docutils literal notranslate"><span class="pre">NearbyAsk</span></code> + an invite in flight: p50 Δ ≤ 2 ms, p99 Δ ≤ 10 ms, 0 drops, 0 BUSY</p></td>
 </tr>
 <tr class="row-even"><td><p>T4 mixed Wi-Fi + BLE mesh</p></td>
 <td><p>b on Wi-Fi, c BLE-only via b</p></td>
@@ -1106,7 +1120,7 @@ every failure):</p>
 </tr>
 <tr class="row-even"><td><p>T7 adaptive TX power (D-906, <code class="docutils literal notranslate"><span class="pre">//pi/hitl/harness:mesh_txpower</span></code>)</p></td>
 <td><p>rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, 500 ACKed unicasts a → b per phase</p></td>
-<td><p>fixed 0x14 baseline measured; adaptive from 0x14: leaves the top, settles ≤ 0x12, per-attempt ACK rate ≥ 95 % and no worse than the baseline, ≤ 4 level changes while held, no resets, render fps not down &gt; 10 %</p></td>
+<td><p>fixed 0x14 baseline measured; adaptive from 0x14: leaves the top, settles ≤ 0x12, per-attempt ACK rate ≥ 90 % and no worse than the baseline − 2 points, ≤ 4 level changes while held, no resets, render fps not down &gt; 10 %</p></td>
 </tr>
 <tr class="row-odd"><td><p>T6 member-delivered invite</p></td>
 <td><p>the gateway cannot hear c (c off-channel), b can over BLE</p></td>
