@@ -106,7 +106,8 @@ def session_for(res, facts: dict) -> Session:
 
 # Inline DUT console excerpt: first/last lines of a passing run; on a failure the
 # last DUT_FAIL_LINES plus the DUT_FAIL_HEAD boot lines. The whole log always lands
-# in $TEST_UNDECLARED_OUTPUTS_DIR/android_dut_serial.log (CI: hitl-test-outputs).
+# in $TEST_UNDECLARED_OUTPUTS_DIR/android_dut_serial.log (CI: hitl-test-outputs), the
+# phone's logcat for the run next to it (PHONE_LOGCAT).
 DUT_PASS_LINES = 100
 DUT_FAIL_HEAD = 200
 DUT_FAIL_LINES = 5000
@@ -447,6 +448,58 @@ def _report_dut_log(text: str, failed: bool) -> None:
         _log(f"[dut] {line}")
 
 
+# The phone's own log for the run, saved next to the DUT serial log (owner rule: every
+# HITL failure comes with the logs of every device in it, and the phone is a device).
+PHONE_LOGCAT = "android_phone_logcat.log"
+
+
+def phone_clock(res) -> str:
+    """The phone's clock as `logcat -T` takes it ('MM-DD hh:mm:ss.000'), read at the
+    start of the run so the dump covers this run only; '' if the phone can't be asked."""
+    try:
+        proc = res.ssh(
+            'adb -s "$HITL_ANDROID_SERIAL" shell "date \'+%m-%d %H:%M:%S.000\'"',
+            capture=True,
+            timeout=30,
+        )
+    except Exception:  # noqa: BLE001 — diagnostics, never the verdict
+        return ""
+    lines = (proc.stdout or "").strip().splitlines()
+    stamp = lines[-1].strip() if lines else ""
+    return stamp if re.fullmatch(r"\d\d-\d\d \d\d:\d\d:\d\d\.000", stamp) else ""
+
+
+def logcat_command(since: str) -> str:
+    """The in-env command dumping every logcat buffer since `since` (phone_clock), or
+    the last 20000 lines when the start time is unknown."""
+    window = f"-T {shlex.quote(since)}" if since else "-t 20000"
+    return f'adb -s "$HITL_ANDROID_SERIAL" logcat -d -b all -v threadtime {window}'
+
+
+def save_phone_logcat(res, since: str) -> str:
+    """Dump the phone's logcat for this run to $TEST_UNDECLARED_OUTPUTS_DIR/PHONE_LOGCAT
+    (CI: hitl-test-outputs). Call it before res.release(): the phone is only reachable
+    inside the reservation. Returns the path ('' if not saved). Best-effort."""
+    out_dir = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
+    if not out_dir:
+        return ""
+    try:
+        proc = res.ssh(logcat_command(since), capture=True, timeout=120)
+    except Exception as e:  # noqa: BLE001 — diagnostics, never the verdict
+        _log(f"[phone] could not dump logcat: {e!r}")
+        return ""
+    text = proc.stdout or ""
+    if proc.returncode != 0 and not text:
+        _log(f"[phone] could not dump logcat: {(proc.stderr or '').strip()}")
+        return ""
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, PHONE_LOGCAT)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    _log(f"[phone] logcat ({len(text.splitlines())} lines) saved to {path}")
+    return path
+
+
 def _dotenv_value(key: str) -> str:
     """`key` from the workspace's gitignored credentials/.env, for local `bazel run`s
     from a shell without it exported (CI sets the env from the HITL secret instead).
@@ -530,6 +583,7 @@ def main() -> int:
     res, facts = phone_pool.acquire(
         phone_pool.ANDROID, kwargs, needs_wifi=True, ssid=args.wifi_ssid
     )
+    since = phone_clock(res)
     try:
         ssid, psk = phone_pool.resolve_wifi(
             _host_of(res.server or ""),
@@ -589,6 +643,7 @@ def main() -> int:
             raise SystemExit(f"journeys did not all pass: missing {missing} (passed {passed})")
         _log(f"[android-journeys] ALL PASSED: {passed}")
     finally:
+        save_phone_logcat(res, since)
         res.release()
     return 0
 
