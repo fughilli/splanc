@@ -125,6 +125,8 @@ export class FakePlayer {
   storedMap: Uint8Array | null | "unsupported" = null;
   /** get_sensors status (null = never answers, like firmware without sensors). */
   sensorStatus: string | null = null;
+  /** The certificate SHA-256 get_tls_info reports (add "tls_info" to features). */
+  certSha256 = "";
 
   constructor(public identity: PlayerIdentity) {}
 
@@ -194,6 +196,9 @@ export class FakePlayer {
         } as unknown as ServerMessage);
         return;
       }
+      case "get_tls_info":
+        reply({ type: "tls_info", state: "ready", certSha256: this.certSha256, persisted: true } as unknown as ServerMessage);
+        return;
       case "get_sensors":
         if (this.sensorStatus !== null) {
           reply({ type: "sensor_state", status: this.sensorStatus, part: "MPU-6050" } as unknown as ServerMessage);
@@ -307,6 +312,8 @@ export class FakeLan {
   readonly sockets: FakeWebSocket[] = [];
   private readonly live = new Set<FakeWebSocket>();
   private readonly peak = new Map<string, number>();
+  /** The most sockets ever simultaneously alive, to any host. */
+  peakLive = 0;
 
   add(host: string, identity: PlayerIdentity): FakePlayer {
     const p = new FakePlayer(identity);
@@ -320,6 +327,7 @@ export class FakeLan {
     this.live.add(s);
     const n = this.liveTo(s.host);
     this.peak.set(s.host, Math.max(this.peak.get(s.host) ?? 0, n));
+    this.peakLive = Math.max(this.peakLive, this.live.size);
   }
 
   /** @internal */
