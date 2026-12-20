@@ -4,7 +4,8 @@
 # Every Pi rig runs one agent. It measures per-channel congestion while the rig is
 # idle (iw survey dump + iw scan, inside a short hitl-reserved cordon, because both
 # take the radio off-channel for seconds), keeps a time-decayed estimate, publishes
-# it on :8089/state over the tailnet, and computes the same fleet plan as its peers.
+# it on :8089/state over the rigs' shared LAN (mDNS <host>.local; the tailnet ACL
+# hides tagged rigs from each other), and computes the same fleet plan as its peers.
 # In mode "on" it moves the AP (nmcli on the hitl-ap profile) only while the rig has
 # 0 active + 0 queued reservations, one rig at a time, with hysteresis and a minimum
 # dwell, then checks the DUT stations re-associate and rolls back (and alerts) if
@@ -43,7 +44,7 @@ let
     mode = cfg.mode;
     channels = cfg.channels;
     peers = lib.genAttrs (lib.remove config.networking.hostName fleet)
-      (h: "http://${h}:${toString port}");
+      (h: "http://${h}.local:${toString port}");
     daemon_url = "http://127.0.0.1:8087";
     listen_port = port;
     state_dir = "/var/lib/hitl/autochan";
@@ -84,6 +85,10 @@ in
         StateDirectory = "hitl/autochan";
       };
     };
-    # :8089 is reachable from the peers over tailscale0 (already a trusted interface).
+    # Peers reach :8089 over the LAN (hitl-rig-N.local via avahi): the tailnet ACL
+    # does not let one tagged rig see another ("no matching peer"), so tailscale0
+    # alone is not enough. Same exposure as the daemon's :8087; the agent refuses
+    # POST /link-health from the DUT subnet and POST /reset from anything but loopback.
+    networking.firewall.allowedTCPPorts = [ port ];
   };
 }
