@@ -65,9 +65,73 @@ bool g_reply_reset = false;  // the P4 dropped the session instead of replying
 uint8_t g_push[kWsSendHeadroom + 2048];
 size_t g_push_len = 0;
 
+// Late answers. The P4 answers every forwarded message exactly once (a REPLY, or an
+// LK_OP_RESET of its session), in order, but it may answer after forward() gave up on it (an
+// effect load, a flash write, a busy P4). Each timed-out message is owed here until its
+// answer comes, so that answer is never taken for the NEXT message's: on 1.19.3 it was, and
+// the next message's own answer then arrived with nobody waiting and was dropped. Every
+// later message on that session got its predecessor's answer, so a slow P4 left that phone a
+// reply behind (or with one answer missing) until it reconnected. A late REPLY now goes
+// to its client as it arrives, as a push does, unless the client left since (a new client on
+// the same session id never gets the old one's answers). An answer the P4 never sent (it
+// restarted) expires.
+constexpr int kOwedMax = 4;              // per session; more timed out than this: oldest forgotten
+constexpr int64_t kOwedUs = 20 * 1000 * 1000;  // longer than any forward's wait (10 s)
+struct Owed {
+  uint16_t session;
+  bool gone;  // its client left: drop the answer
+  int64_t at_us;
+};
+Owed g_owed[2 * kOwedMax];
+int g_n_owed = 0;
+// A late REPLY is reassembled in g_push: the P4 sends each message's fragments back to back
+// (send_msg holds its send lock for the whole message), so a push and a reply never interleave.
+size_t g_late_len = 0;
+bool g_late_drop = false;
+bool g_late_open = false;      // a late REPLY's fragments are arriving
+bool g_late_this_wait = false;  // the forward being waited for saw a late answer of its session
+
 struct {
   uint32_t rx, tx, bad, tx_full, pushes, forwarded, timeouts, fwd_down, fwd_unsent, log_dropped;
+  uint32_t late, late_dropped, owed_expired;
 } g_stats;
+
+// The oldest answer owed on `session` (index into g_owed), -1 none. Expired ones go first.
+int owed_index(uint16_t session) {
+  const int64_t now = esp_timer_get_time();
+  for (int i = 0; i < g_n_owed;) {
+    if (now - g_owed[i].at_us > kOwedUs) {
+      g_stats.owed_expired++;
+      memmove(g_owed + i, g_owed + i + 1, (g_n_owed - i - 1) * sizeof g_owed[0]);
+      g_n_owed--;
+    } else {
+      i++;
+    }
+  }
+  for (int i = 0; i < g_n_owed; i++) {
+    if (g_owed[i].session == session) return i;
+  }
+  return -1;
+}
+
+void owed_remove(int i) {
+  memmove(g_owed + i, g_owed + i + 1, (g_n_owed - i - 1) * sizeof g_owed[0]);
+  g_n_owed--;
+}
+
+void owed_add(uint16_t session) {
+  int mine = 0;
+  for (int i = 0; i < g_n_owed; i++) mine += g_owed[i].session == session;
+  if (mine >= kOwedMax || g_n_owed == (int)(sizeof g_owed / sizeof g_owed[0])) {
+    for (int i = 0; i < g_n_owed; i++) {
+      if (mine < kOwedMax || g_owed[i].session == session) {
+        owed_remove(i);
+        break;
+      }
+    }
+  }
+  g_owed[g_n_owed++] = Owed{session, false, esp_timer_get_time()};
+}
 
 // Lines for the P4's console, batched: one LOG frame carries every line queued since the
 // last one went out. Sent line by line, a report burst (MESH INFO's lines, then [relay] and
@@ -205,13 +269,45 @@ void on_frame(const lk_header &h, const uint8_t *p) {
   g_stats.rx++;
   g_p4_seen_us = esp_timer_get_time();
   switch (h.type) {
-    case LK_REPLY:
+    case LK_REPLY: {
+      // The rest of a late answer, or the first fragment of one (an answer owed here).
+      // An answer nobody waits for (one not counted as owed: see forward()) goes the same way.
+      if (!g_late_open) {
+        const int owed = owed_index(h.session);
+        const bool waited = g_waiting && h.session == g_reply_session;
+        if (owed >= 0 || !waited) {
+          g_late_open = true;
+          // Nobody to give it to: the client left, or the mesh layer's own request.
+          g_late_drop = (owed >= 0 && g_owed[owed].gone) || h.session == LK_SESSION_MESH;
+          g_late_len = 0;
+          if (owed >= 0) {
+            if (waited) g_late_this_wait = true;
+            owed_remove(owed);
+          }
+        }
+      }
+      if (g_late_open) {
+        if (g_late_len + h.len <= sizeof g_push - kWsSendHeadroom) {
+          memcpy(g_push + kWsSendHeadroom + g_late_len, p, h.len);
+        }
+        g_late_len += h.len;
+        if (h.flags & LK_MORE) return;
+        g_late_open = false;
+        if (g_late_drop || g_late_len == 0 || g_late_len > sizeof g_push - kWsSendHeadroom ||
+            !netstack_ws_send_to(h.session, g_push + kWsSendHeadroom, g_late_len)) {
+          if (g_late_len) g_stats.late_dropped++;
+        } else {
+          g_stats.late++;
+        }
+        return;
+      }
       if (g_waiting && h.session == g_reply_session) {
         if (g_reply_len + h.len <= g_reply_cap) memcpy(g_reply + g_reply_len, p, h.len);
         g_reply_len += h.len;
         if (!(h.flags & LK_MORE)) g_reply_done = true;
       }
       return;
+    }
     case LK_PUSH:
       if (g_push_len + h.len <= sizeof g_push - kWsSendHeadroom) {
         memcpy(g_push + kWsSendHeadroom + g_push_len, p, h.len);
@@ -248,8 +344,14 @@ void on_frame(const lk_header &h, const uint8_t *p) {
         g_staged_ev[g_n_staged_ev].r = p[5];
         g_n_staged_ev++;
       }
-      if (h.len >= 3 && p[0] == LK_OP_RESET && g_waiting && (uint16_t)(p[1] | p[2] << 8) == g_reply_session) {
-        g_reply_reset = true;
+      if (h.len >= 3 && p[0] == LK_OP_RESET) {
+        const uint16_t s = (uint16_t)(p[1] | p[2] << 8);
+        const int owed = owed_index(s);
+        if (owed >= 0) {
+          owed_remove(owed);  // a timed-out message's answer, not the waiting one's
+        } else if (g_waiting && s == g_reply_session) {
+          g_reply_reset = true;
+        }
       }
       // A line typed on the P4's console (MESH …, WIFI …): run as if typed on this one.
       if (h.len >= 2 && p[0] == LK_OP_CONSOLE) netstack_console_inject(reinterpret_cast<const char *>(p + 1), h.len - 1);
@@ -463,6 +565,7 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
   g_reply_session = session;
   g_reply_done = false;
   g_reply_reset = false;
+  g_late_this_wait = false;
   g_waiting = true;
   size_t off = 0;
   bool sent = true;
@@ -486,6 +589,10 @@ int forward(uint8_t type, uint16_t session, const uint8_t *msg, size_t len, uint
   if (g_reply_reset) return -2;  // the P4 dropped the session (e.g. another's upload runs)
   if (!g_reply_done) {
     g_stats.timeouts++;
+    // Owed: its answer, when it comes, goes to the client, not to the next message. Not when
+    // an answer counted as late came instead (one the P4 never sent was still owed, e.g. it
+    // restarted): that was this message's own, already delivered, and the count is right again.
+    if (!g_late_this_wait) owed_add(session);
     if (len > 64) p4_log("[link] forward: no reply to %u B in %d ms\n", (unsigned)len, timeout_ms);
     return 0;  // nothing came back in time (fire-and-forget messages land here too)
   }
@@ -514,6 +621,9 @@ int frontend_forward_mesh(const uint8_t *msg, size_t len, uint32_t *code, int ti
 void frontend_link_set_features(uint8_t bits) { g_features = bits; }
 
 void frontend_link_session_closed(uint16_t session) {
+  for (int i = 0; i < g_n_owed; i++) {
+    if (g_owed[i].session == session) g_owed[i].gone = true;
+  }
   g_unlock_suppressed |= lk_unlock_bit(session);
   if (reset_pending(session)) return;
   if (g_n_reset_pending == (int)(sizeof g_reset_pending / sizeof g_reset_pending[0])) {
@@ -613,9 +723,9 @@ void frontend_link_log(const char *line) {
 }
 
 int frontend_link_stats(char *buf, size_t cap) {
-  return snprintf(buf, cap, "p4=%s v%u.%u rx=%u tx=%u bad=%u full=%u log_drop=%u fwd=%u to=%u push=%u",
+  return snprintf(buf, cap, "p4=%s v%u.%u rx=%u tx=%u bad=%u full=%u log_drop=%u fwd=%u to=%u push=%u late=%u/%u owed=%d",
                   frontend_p4_up() ? "up" : "down", g_p4_ver[0], g_p4_ver[1], (unsigned)g_stats.rx,
                   (unsigned)g_stats.tx, (unsigned)g_stats.bad, (unsigned)g_stats.tx_full,
                   (unsigned)g_stats.log_dropped, (unsigned)g_stats.forwarded, (unsigned)g_stats.timeouts,
-                  (unsigned)g_stats.pushes);
+                  (unsigned)g_stats.pushes, (unsigned)g_stats.late, (unsigned)g_stats.late_dropped, g_n_owed);
 }
