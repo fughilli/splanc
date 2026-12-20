@@ -618,14 +618,20 @@ test("a chunk lost mid-pipeline drains the rest and resumes from the device's of
   assert.deepEqual(dev.slot.subarray(0, image.length), image);
 });
 
-test("by default only a device whose welcome says ota_pipeline gets them pipelined", async () => {
+test("by default only a device whose welcome says ota_pipeline and tls_rx16k gets them pipelined", async () => {
   const image = new Uint8Array(100_000).map((_, i) => (i * 13) & 255);
   image[0] = 0xe9;
   const c6like = PipelinedDevice.make();
   await updateFirmware(c6like, pkg(image, 1_014_000, true, 16), fast);
   assert.equal(c6like.maxInFlight, 1, "no ota_pipeline: one at a time");
+  // ota_pipeline alone (a P4 whose C6 front end drops TLS records over 6 KB): a browser
+  // can merge chunks in flight into one record, so one at a time.
+  const p4old = PipelinedDevice.make();
+  (p4old.welcome as unknown as { features: string[] }).features.push("ota_pipeline");
+  await updateFirmware(p4old, pkg(image, 1_014_000, true, 16), fast);
+  assert.equal(p4old.maxInFlight, 1, "ota_pipeline without tls_rx16k: one at a time");
   const p4 = PipelinedDevice.make();
-  (p4.welcome as unknown as { features: string[] }).features.push("ota_pipeline");
+  (p4.welcome as unknown as { features: string[] }).features.push("ota_pipeline", "tls_rx16k");
   const r = await updateFirmware(p4, pkg(image, 1_014_000, true, 16), fast);
   assert.equal(r.outcome, "ok");
   assert.equal(p4.maxInFlight, 4, "ota_pipeline: four in flight");
@@ -646,7 +652,7 @@ function compressibleImage(n: number): Uint8Array {
 
 test("an ota_deflate device gets compressed chunks; the image lands intact in fewer bytes", async () => {
   const dev = PipelinedDevice.make();
-  (dev.welcome as unknown as { features: string[] }).features.push("ota_pipeline", "ota_deflate");
+  (dev.welcome as unknown as { features: string[] }).features.push("ota_pipeline", "tls_rx16k", "ota_deflate");
   const image = compressibleImage(150_000);
   const r = await updateFirmware(dev, pkg(image, 1_014_000, true, 16), fast);
   assert.equal(r.outcome, "ok");
