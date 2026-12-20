@@ -244,6 +244,7 @@ uint8_t g_ci_last[34];  // CONNECT_IND payload of the last one (InitA..Hop/SCA)
 uint8_t g_ci_last_hdr = 0;  // its PDU header byte (bit 5 = ChSel: CSA #2)
 volatile uint8_t g_ci_last_ok = 0;
 
+#if defined(LM_BLE_TRACE)
 // Per-connection-event RX accounting (D-907 residual: after Android's 7.5 ms update the
 // C6 kept hearing the phone while the phone heard nothing from the C6). At every
 // connection event's end the LLL reads the event's RX descriptor
@@ -275,6 +276,7 @@ volatile uint8_t g_upd_seen_ws = 0;
 volatile uint16_t g_upd_seen_wo = 0, g_upd_itvl = 0, g_upd_inst = 0;
 volatile uint32_t g_upd_count = 0;
 uint32_t g_ev_last_iv = 0;
+#endif  // LM_BLE_TRACE
 #endif
 
 int on_evt(uint8_t *evt, void *) {
@@ -484,6 +486,7 @@ void improv_ble_poll() {
                    used_chans(last));
     }
     last_h = sm ? h : 0xFFFF;
+#if defined(LM_BLE_TRACE)
     // The link's per-event RX record (see __wrap_r_ble_lll_current_rx_info_get), once it
     // has ended.
     static uint32_t dumped = 0;
@@ -508,7 +511,9 @@ void improv_ble_poll() {
                    (unsigned long)g_ev_cnt[1], (unsigned long)g_ev_errbits, (unsigned long)g_ev_cnt[2],
                    (unsigned long)g_ev_cnt[3], (unsigned long)head, runs);
     }
+#endif  // LM_BLE_TRACE
   }
+#if defined(LM_BLE_TRACE)
   {  // Each central connection update's transmit window, as the controller stored it.
     static uint32_t seen = 0;
     const uint32_t n = g_upd_count;
@@ -519,6 +524,7 @@ void improv_ble_poll() {
                    (unsigned)g_upd_seen_ws, (unsigned)g_upd_seen_wo);
     }
   }
+#endif  // LM_BLE_TRACE
   {  // Every CONNECT_IND the LL saw, and whether it started a link (see __wrap_ above).
     static uint32_t seen = 0;
     const uint32_t rx = g_ci_rx;
@@ -832,6 +838,7 @@ void __wrap_r_ble_ll_adv_rx_pkt_in(uint8_t ptype, uint8_t *rxbuf, void *hdr) {
   __real_r_ble_ll_adv_rx_pkt_in(ptype, rxbuf, hdr);
 }
 
+#if defined(LM_BLE_TRACE)
 void r_ble_lll_conn_recycle_sch_item(void *, void *, uint16_t);
 void __real_r_ble_lll_current_rx_info_get(void *ev, void **info, uint8_t *cnt);
 
@@ -921,6 +928,8 @@ int __wrap_r_ble_ll_ctrl_rx_pdu(uint8_t *sm, void *om) {
   g_upd_count = g_upd_count + 1;
   return r;
 }
+
+#endif  // LM_BLE_TRACE
 
 int __wrap_r_ble_ll_conn_slave_start(uint8_t *rxbuf, uint8_t pat, void *advsm, int flag) {
   const int r = __real_r_ble_ll_conn_slave_start(rxbuf, pat, advsm, flag);
