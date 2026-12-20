@@ -1406,6 +1406,7 @@ cc_library(
         "clock_watch.h",
         "systimer_guard.h",
         "main.cpp",
+        "boot_mark.h",
         "pdm.h",
         "unmapped_layout.h",
         "player_module.h",
@@ -2002,6 +2003,7 @@ P4_PLAYER_MODULES = select({
 [cc_binary(
     name = name,
     srcs = [
+        "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
         "device_cert.h",
@@ -2217,6 +2219,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_oscbench",
     srcs = [
+        "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
         "improv_ble.cpp",
@@ -2301,6 +2304,7 @@ c_resource_library(
 cc_binary(
     name = "player_app_fxjitbench",
     srcs = [
+        "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
         "improv_ble.cpp",
@@ -2542,6 +2546,22 @@ cc_test(
 cc_library(
     name = "join_guard",
     hdrs = ["join_guard.h"],
+)
+
+# The boot-progress mark (boot_mark.h): how far the last boot got, kept in RTC no-init RAM
+# for the next boot / the OTA loader to report. Header-only; main.cpp and the loader use it.
+cc_library(
+    name = "boot_mark",
+    hdrs = ["boot_mark.h"],
+)
+
+cc_test(
+    name = "boot_mark_test",
+    srcs = ["boot_mark_test.cc"],
+    deps = [
+        ":boot_mark",
+        "@rules_requirements//cc:case",
+    ],
 )
 
 cc_library(
@@ -2833,6 +2853,7 @@ py_test(
     name = "p4_stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
         "main.cpp",
@@ -2863,6 +2884,7 @@ py_test(
     name = "stack_bound_test",
     srcs = ["tests/test_stack_bound.py"],
     data = [
+        "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
         "main.cpp",
