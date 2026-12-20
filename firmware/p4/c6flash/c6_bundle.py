@@ -15,6 +15,8 @@ import struct
 import sys
 import zlib
 
+import zopfli.zlib
+
 APP_OFFSET = 0x10000
 # esp_image_header_t (24 B) + the first segment header (8 B), then esp_app_desc_t:
 # magic u32, secure_version u32, reserv1 u32[2], version[32], project_name[32], time[16],
@@ -44,7 +46,11 @@ def main() -> None:
     head = b"C6B1" + struct.pack("<I", len(images)) + elf_sha
     body = b""
     for off, data in images:
-        z = zlib.compress(data, 9)
+        # zopfli: a standard zlib stream (the stub's FLASH_DEFL_* inflates it like any other)
+        # about 1.6% smaller than zlib -9, which keeps the P4 image inside its 3 MiB slot.
+        z = zopfli.zlib.compress(data, numiterations=5)
+        if zlib.decompress(z) != data:
+            raise SystemExit("zopfli round-trip mismatch")
         head += struct.pack("<III", off, len(data), len(z)) + hashlib.md5(data).digest()
         body += z
     with open(out, "wb") as f:
