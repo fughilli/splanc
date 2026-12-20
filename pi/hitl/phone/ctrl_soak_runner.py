@@ -616,6 +616,12 @@ def remedy(ctx, j: Journeys, mon: Monitor, gw_label: str) -> None:
     the lamp; if the page itself is gone, reload. Recorded on the open incident."""
     mon.need_remedy.clear()
     inc = mon.open_inc
+    # The app is up but on another lamp (wrong_device): switching back to the gateway
+    # takes the link down on purpose. That reconnect is the remedy, not a drop.
+    switching = inc is None and mon.wrong_inc is not None
+    if switching:
+        inc = mon.wrong_inc
+        mon.expecting("remedy_switch")
     steps = []
     try:
         if ctx.app.cdp.closed.is_set():
@@ -632,6 +638,8 @@ def remedy(ctx, j: Journeys, mon: Monitor, gw_label: str) -> None:
             steps.append("reload")
         except Exception as e2:  # noqa: BLE001
             steps.append(f"reload failed: {str(e2)[:120]}")
+    if switching:
+        mon.cause_ended()
     if inc is not None:
         inc["user_action"] = steps
     log(f"remedy: {steps}")
