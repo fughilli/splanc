@@ -115,6 +115,8 @@ constexpr int32_t kArmMeshAdmin = 101;
 // get_device_log (docs/design/device-log.md): a mesh member's (`node` set) is this chip's
 // mesh layer's to read (L3); this fixture's own is the device-log server's.
 constexpr int32_t kArmGetDeviceLogMesh = 161;
+// Whether handle()'s reply may be dropped on a full send window (lm_ws_reply_droppable).
+bool g_reply_droppable = false;
 constexpr int32_t kArmMeshSend = 99;
 // ServerMessage arm of an error reply (a local part the P4 refused).
 constexpr int32_t kArmErrorReply = 9;
@@ -643,6 +645,9 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     const int n = mesh_app(session, msg, len);
     if (n >= 0) {
       g_stats.mesh_app++;
+      // The refusal is best-effort (lm_ws_reply_droppable): never block this task on a
+      // full send window while the app drags (the read times out and backs off instead).
+      g_reply_droppable = n > 0;
       return n;
     }
   }
@@ -971,18 +976,18 @@ void log_status() {
 // Whether `in` is a live move (live_move.rs): a seq'd uncommitted set_uniforms / seq'd
 // set_crossfade, alone or as a fire-and-forget mesh_send's inner.
 extern "C" bool lm_live_move(const uint8_t *data, size_t len);
-// Whether the reply lm_ws_dispatch just produced is best-effort.
-static bool g_reply_droppable = false;
 
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   *reply = tx;
+  g_reply_droppable = false;
   const int n = handle(netstack_ws_session(), in, len);
   // A reply to a live move (C8, ctrldrop) is best-effort: the P4's ControlAck, its error,
   // player_unavailable, and the mesh_send result of a whole-mesh slider batch including its
   // MESH_SEND_BUSY refusal. Nobody waits on one (the app frees its in-flight slot after
   // 100 ms); blocking loopTask on a send window the drag keeps full starves the mesh and the
-  // P4 link, and after 3 s with no ACK closes the phone's control socket.
-  g_reply_droppable = n > 0 && lm_live_move(in, len);
+  // P4 link, and after 3 s with no ACK closes the phone's control socket. So is a mesh
+  // member's device-log reply (L3: handle() sets the flag; the read times out and backs off).
+  g_reply_droppable = g_reply_droppable || (n > 0 && lm_live_move(in, len));
   return n;
 }
 
