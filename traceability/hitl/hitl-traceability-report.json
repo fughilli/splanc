@@ -19,7 +19,7 @@
     "mitigations": 12,
     "mitigations_verified": 3,
     "test_cases": 61,
-    "gaps": 47
+    "gaps": 45
   },
   "levels": [
     {
@@ -1696,18 +1696,6 @@
       "route": "human-gate",
       "demanded_level": "hitl",
       "provided_level": "simulation"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/phone:android_journeys",
-      "message": "//pi/hitl/phone:android_journeys pi/hitl/phone/android_journeys error and traces to no requirement",
-      "route": "autonomous"
-    },
-    {
-      "kind": "untraced-failure",
-      "entity": "//pi/hitl/phone:android_kiosk_journey",
-      "message": "//pi/hitl/phone:android_kiosk_journey pi/hitl/phone/android_kiosk_journey error and traces to no requirement",
-      "route": "autonomous"
     },
     {
       "kind": "high-risk-open",
