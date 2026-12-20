@@ -44,6 +44,8 @@ build_info_file(
 exports_files([
     # The generated language table, checked fresh by //fx_compiler:lang_test.
     "src/effects/editor/lang-table.gen.ts",
+    # The generated peripheral registry, checked fresh by //peripherals:registry_test.
+    "src/hardware/peripheralRegistry.gen.ts",
     # The logo the Pi bridge's OLED boot animation is rendered from
     # (//pi/bridge:boot_frames).
     "public/icons/splanc.svg",
