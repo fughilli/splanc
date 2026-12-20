@@ -1790,7 +1790,10 @@ cc_library(
     # rolled back in the field. The players' 4 KB / 2 KB windows, as in 1.18.
     (
         "_frontend",
-        ["LM_WSS_SESSIONS=2"],
+        [
+            "LM_WSS_SESSIONS=2",
+            "LM_MESH_FRONTEND=1",
+        ],
         "//firmware/netstack:wifi_sta_ffi_frontend",
     ),
 ]]
