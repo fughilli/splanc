@@ -654,6 +654,7 @@ void service(bool assoc) {
     if (lm_mesh_status_fill) lm_mesh_status_fill(&fps, &bright, &fw);
     ns_mesh_status(g_mesh, fps, (uint32_t)esp_get_free_heap_size(), (uint32_t)esp_get_minimum_free_heap_size(), bright,
                    (uint32_t)(snow / 1000000), fw);
+    if (lm_incident_busy_total) lm_incident_busy_total(ns_mesh_get(g_mesh, 15));  // a BUSY storm: a record
     // ... and the room pose for the topology (no pose source: none is reported).
     if (ns_mesh_pose && lm_mesh_pose_fill) {
       float t[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};
@@ -1016,6 +1017,7 @@ static inline uint32_t rx_stamped(uint32_t n, const uint8_t *v) {
   g_rx_hw_ok = v != nullptr;
   if (v) {
     g_rx_hw_us = (uint32_t)v[12] | ((uint32_t)v[13] << 8) | ((uint32_t)v[14] << 16) | ((uint32_t)v[15] << 24);
+    g_rx_rssi = (int8_t)v[0];  // p2p::RxVector: byte 0 is the RSSI
     if (g_sntp_stamp && lm_sntp_note_frame) lm_sntp_note_frame(g_rx_reap_us, g_rx_hw_us);
   }
   return n;

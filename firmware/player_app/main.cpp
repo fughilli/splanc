@@ -92,6 +92,7 @@
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/serial_log.h"
 #include "firmware/player_app/devlog.h"  // the retained device log (get_device_log)
+#include "firmware/player_app/incident.h"  // the incident ring (survives soft resets)
 #if defined(LM_FLASH_SUSPEND)
 #include "firmware/player_app/flash_suspend/lm_flash_suspend.h"
 #endif
@@ -6421,6 +6422,9 @@ void setup() {
   // serial is disconnected.
   Serial.setTxTimeoutMs(100);
   log_drain_start();
+  // The incident ring (incident.cpp): kept across a soft reset, cleared by a power-on. Before
+  // boot_mark_report(), which records a boot that died into it (its own call is then a no-op).
+  if (lm_incident_boot) lm_incident_boot();
   boot_mark_report();
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   // Keep esp_timer monotonic: a 1 kHz check that undoes a systimer step (clock_watch.h).
@@ -7010,6 +7014,12 @@ void loop() {
   boot_mark_poll();
   // loop() now only services the network stacks; the LEDs are driven by
   // render_task (started in setup), decoupled from this cooperative cycle.
+  {  // the incident ring's loop clock (incident.h): the gap since the previous pass began
+    static uint32_t s_pass_ms = 0;
+    const uint32_t now = millis();
+    if (s_pass_ms != 0 && lm_incident_loop_gap) lm_incident_loop_gap(now - s_pass_ms);
+    s_pass_ms = now;
+  }
   if (g_hw_reconfig_result != 0) {
     const int8_t r = g_hw_reconfig_result;
     g_hw_reconfig_result = 0;

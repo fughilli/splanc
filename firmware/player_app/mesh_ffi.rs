@@ -760,7 +760,8 @@ pub unsafe extern "C" fn ns_mesh_set_ap(m: *mut Mesh, bssid: *const u8) {
 }
 
 /// Read a setting: 5 = the TSF read mode, 6 = mesh time synced (1/0), 7 = the mesh wants
-/// to be turned off (it left, or was ejected; M7), 8 = session crypto is waiting.
+/// to be turned off (it left, or was ejected; M7), 8 = session crypto is waiting; 12..15:
+/// the incident ring's snapshot (role, neighbours, backhaul queue, BUSY refusals).
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
     let m = &*m;
@@ -774,6 +775,21 @@ pub unsafe extern "C" fn ns_mesh_get(m: *mut Mesh, what: u32) -> u32 {
         10 => m.stack.membership.discovering() as u32,
         // Holds a mesh state (provisioned, restored, or latched onto an open mesh).
         11 => m.stack.membership.state.is_some() as u32,
+        // The incident ring's snapshot (firmware/player_app/incident_ring.h): the role
+        // (1 listening, 2 member, 3 gateway), the neighbours heard, the backhaul frames
+        // waiting, and the BUSY refusals the gateway / a member has answered (cumulative).
+        12 => {
+            if m.stack.gateway.is_some() {
+                3
+            } else if m.stack.membership.state.is_some() {
+                2
+            } else {
+                1
+            }
+        }
+        13 => m.stack.neighbours.iter().flatten().count() as u32,
+        14 => m.stack.node.backhaul.air.tx_pending() as u32,
+        15 => m.gw.stats.busy.wrapping_add(m.gw.stats.ctl_busy),
         _ => 0,
     }
 }

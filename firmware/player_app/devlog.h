@@ -12,6 +12,7 @@
 
 #include "devlog_keep.h"
 #include "devlog_wire.h"
+#include "incident.h"  // DEVICE_LOG_INCIDENTS (L2)
 #include "serial_log.h"
 
 // The keep ring's size. The C6 images: 3 KB of LP SRAM (which is HP heap otherwise,
@@ -134,7 +135,8 @@ inline int serve_local(const Request &q, uint8_t *out, size_t cap) {
     return encode_reply(r, out, cap);
 #endif
   }
-  // DEVICE_LOG_INCIDENTS: the incident ring (L2).
+  // DEVICE_LOG_INCIDENTS: the incident ring (incident.h; weak: absent from an image without it).
+  if (q.part == kPartIncidents && lm_incident_serve) return lm_incident_serve(q, (uint32_t)max, out, cap);
   return encode_error(q, "unsupported", out, cap);
 }
 
