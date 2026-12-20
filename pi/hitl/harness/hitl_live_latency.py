@@ -639,7 +639,9 @@ def run_on_hardware(args) -> int:
                     (fp.stdout or "") + (fp.stderr or ""),
                 )
         try:
-            redirect = wire_provision_dut(r, ssid, pw, 60)
+            # The full 60 s capture, not the early stop at the join: measuring from
+            # ~3 s after the join skewed the first window (stop_when_joined).
+            redirect = wire_provision_dut(r, ssid, pw, 60, stop_when_joined=False)
         except HarnessError as e:
             _log(f"[live] wired provisioning failed ({e}); falling back to ImprovBLE")
             try:
