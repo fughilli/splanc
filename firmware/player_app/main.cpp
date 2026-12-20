@@ -39,6 +39,9 @@
 #include <esp_random.h>  // esp_fill_random: the kiosk's guest pass
 #include <esp_timer.h>
 #include <esp_freertos_hooks.h>
+#if CONFIG_IDF_TARGET_ESP32P4
+#include "driver/ppa.h"  // the experimental PPA crossfade (p4_ppa_xfade_*)
+#endif
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
 #include "firmware/player_app/clock_watch.h"  // systimer step repair + [mono]
 #endif
@@ -1545,6 +1548,112 @@ static inline Rgb cc_apply(const uint8_t rgb[3]) {
   if (g_frame_scale < 255) c.nscale8(g_frame_scale);
   return c;
 }
+
+#if CONFIG_IDF_TARGET_ESP32P4
+// EXPERIMENTAL PPA crossfade (SetCrossfade.ppa_blend, off unless a crossfade asks for
+// it). When both decks render mid-fade, render_once shades deck A and deck B into
+// their own frame buffers and the PPA blends the whole frame in one transaction
+// (~26 cycles/LED vs the CPU's ~186). NOT bit-exact: the PPA's fixed-point blend
+// differs from blend_rgb8 by up to 2 (of 255) on some channels, and no PPA setting
+// changes that (docs/design/p4-pie-simd.md §5). LEDs only one deck produced keep
+// that deck's colour, as the CPU path does.
+struct P4Xfade {
+  static constexpr uint8_t kNone = 0, kA = 1, kB = 2, kBoth = 3, kUnmapped = 4;
+  uint8_t *a = nullptr, *b = nullptr, *out = nullptr, *flags = nullptr;
+  uint32_t alpha = 0;
+};
+static ppa_client_handle_t s_xf_ppa = nullptr;
+static uint8_t *s_xf_buf[3] = {};
+static size_t s_xf_cap = 0;
+static uint8_t s_xf_flags[kMaxLeds];
+static bool s_xf_unavailable = false;  // registration/allocation failed once: CPU only
+
+// True (and `xf` set up) when this frame is a PPA crossfade. First use registers the
+// PPA client and allocates the three frame buffers (PSRAM, else internal DMA RAM).
+__attribute__((noinline)) static bool p4_ppa_xfade_begin(uint32_t n, P4Xfade *xf) {
+  int32_t alpha = lm_fx_xfade_ppa_alpha();
+  if (alpha < 0 || n == 0 || n > kMaxLeds || s_xf_unavailable) return false;
+  if (s_xf_ppa == nullptr) {
+    ppa_client_config_t cfg = {};
+    cfg.oper_type = PPA_OPERATION_BLEND;
+    cfg.max_pending_trans_num = 1;
+    // The PPA's DMA wants the buffers aligned and sized to the L1 and L2 cache
+    // line (128 B on the P4).
+    s_xf_cap = (kMaxLeds * 3 + 127) & ~size_t(127);
+    bool ok = ppa_register_client(&cfg, &s_xf_ppa) == ESP_OK;
+    for (auto &p : s_xf_buf) {
+      if (!ok) break;
+      p = static_cast<uint8_t *>(heap_caps_aligned_calloc(128, 1, s_xf_cap, MALLOC_CAP_SPIRAM));
+      if (p == nullptr)
+        p = static_cast<uint8_t *>(heap_caps_aligned_calloc(128, 1, s_xf_cap, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+      ok = p != nullptr;
+    }
+    if (!ok) {
+      s_xf_unavailable = true;
+      Log().printf("[fx] PPA crossfade unavailable (no PPA client or buffers): CPU blend\n");
+      return false;
+    }
+    Log().printf("[fx] PPA crossfade on (experimental, not bit-exact)\n");
+  }
+  xf->a = s_xf_buf[0];
+  xf->b = s_xf_buf[1];
+  xf->out = s_xf_buf[2];
+  xf->flags = s_xf_flags;
+  xf->alpha = static_cast<uint32_t>(alpha);
+  return true;
+}
+
+// Blend the frame (deck B over deck A at xf->alpha) and write leds[0, n) as the
+// per-LED path would. Returns the LEDs no deck produced (kept as they were).
+__attribute__((noinline)) static uint32_t p4_ppa_xfade_finish(uint32_t n, P4Xfade *xf, Rgb *out_leds) {
+  ppa_blend_oper_config_t cfg = {};
+  cfg.in_bg.buffer = xf->a;
+  cfg.in_bg.pic_w = n;
+  cfg.in_bg.pic_h = 1;
+  cfg.in_bg.block_w = n;
+  cfg.in_bg.block_h = 1;
+  cfg.in_bg.blend_cm = PPA_BLEND_COLOR_MODE_RGB888;
+  cfg.in_fg = cfg.in_bg;
+  cfg.in_fg.buffer = xf->b;
+  cfg.out.buffer = xf->out;
+  cfg.out.buffer_size = s_xf_cap;
+  cfg.out.pic_w = n;
+  cfg.out.pic_h = 1;
+  cfg.out.blend_cm = PPA_BLEND_COLOR_MODE_RGB888;
+  cfg.bg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+  cfg.bg_alpha_fix_val = 255;
+  cfg.fg_alpha_update_mode = PPA_ALPHA_FIX_VALUE;
+  cfg.fg_alpha_fix_val = xf->alpha;
+  cfg.mode = PPA_TRANS_MODE_BLOCKING;
+  bool hw = ppa_do_blend(s_xf_ppa, &cfg) == ESP_OK;
+  uint32_t bad = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    const uint8_t *pa = xf->a + 3 * i, *pb = xf->b + 3 * i;
+    switch (xf->flags[i]) {
+      case P4Xfade::kBoth:
+        if (hw) {
+          out_leds[i] = cc_apply(xf->out + 3 * i);
+        } else {
+          uint8_t c[3];
+          lm_fx_xfade_cpu(pa, pb, c);
+          out_leds[i] = cc_apply(c);
+        }
+        break;
+      case P4Xfade::kA:
+        out_leds[i] = cc_apply(pa);
+        break;
+      case P4Xfade::kB:
+        out_leds[i] = cc_apply(pb);
+        break;
+      case P4Xfade::kUnmapped:
+        break;  // already black
+      default:
+        bad++;  // cancelled on both decks: keep the LED's previous colour
+    }
+  }
+  return bad;
+}
+#endif
 
 // Stash the latest effect-control frame (set_effect / set_uniforms) to flush
 // once live tuning settles.
@@ -3338,6 +3447,10 @@ static uint32_t render_once() {
 
   xSemaphoreTake(player_mutex, portMAX_DELAY);
   g_render_in_frame = true;
+#if defined(LM_SENSORS)
+  // The driver task's latest exports into the uniform pool (seqlock; never blocks).
+  lm_drv_publish();
+#endif
   {
     // millis() was seen to step back ~230 s on a c6 mid-stream; keep the shared time
     // base and the queued video present times continuous across such a step.
@@ -3668,12 +3781,20 @@ static uint32_t render_once() {
       uint32_t shade_bad = 0;  // shades cancelled by the bounded-exec guard
       // The whole per-LED shade loop is timed as one span (never per LED — that
       // would add a counter read to the hottest inner loop 256x/frame).
+#if defined(LM_PDM)
+      bool pdm_direct = false;  // leds[] already final this frame (the P4's PPA crossfade)
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
       // The P4 shades 16 LEDs per call (the lane executor, bit-exact with
       // lm_fx_shade): batches of consecutive placed LEDs; with a map stored, an LED it
       // has no entry for ends the batch and goes black, exactly as the per-LED loop below.
       // LM_PDM: the shaded colour goes to the 16-bit frame (g_hp) through the 16-bit gamma
       // LUT, dithered to leds[] below, as in the per-LED loop.
+      // EXPERIMENTAL (SetCrossfade.ppa_blend): a crossfade between two rendering
+      // decks shades each deck into its own frame buffer and blends the frame on
+      // the PPA (p4_ppa_xfade; NOT bit-exact, see docs/design/p4-pie-simd.md §5).
+      P4Xfade xf;
+      bool ppa_xf = p4_ppa_xfade_begin(n, &xf);
       uint32_t i0 = 0;
       while (i0 < n) {
         float bxyz[16 * 3];
@@ -3683,12 +3804,21 @@ static uint32_t render_once() {
         uint32_t m = unmapped_gather_batch(
             i0, n, 16, unmapped, [&id](uint32_t i, float *p) { return lm_map_led(i, &id, p); }, bxyz);
         if (m == 0) {
+          if (ppa_xf) xf.flags[i0] = P4Xfade::kUnmapped;
 #if defined(LM_PDM)
-          g_hp[i0 * 3] = g_hp[i0 * 3 + 1] = g_hp[i0 * 3 + 2] = 0;  // no map entry
-          i0++;
-#else
-          leds[i0++] = Rgb::Black;  // no map entry
+          if (!ppa_xf) {
+            g_hp[i0 * 3] = g_hp[i0 * 3 + 1] = g_hp[i0 * 3 + 2] = 0;  // no map entry
+            i0++;
+            continue;
+          }
 #endif
+          leds[i0++] = Rgb::Black;  // no map entry
+          continue;
+        }
+        if (ppa_xf) {
+          uint32_t ok = lm_fx_shade_batch_decks(i0, m, bxyz, xf.a + 3 * i0, xf.b + 3 * i0);
+          for (uint32_t j = 0; j < m; j++) xf.flags[i0 + j] = ((ok >> j) & 1) | (((ok >> (16 + j)) & 1) << 1);
+          i0 += m;
           continue;
         }
         uint32_t ok = lm_fx_shade_batch(i0, m, bxyz, brgb);
@@ -3708,6 +3838,12 @@ static uint32_t render_once() {
         }
         i0 += m;
       }
+      if (ppa_xf) shade_bad += p4_ppa_xfade_finish(n, &xf, leds);
+#if defined(LM_PDM)
+      // The PPA crossfade wrote leds[] (8-bit, colour-corrected) itself: this frame goes out
+      // undithered, and there is no 16-bit frame to hold (below).
+      pdm_direct = ppa_xf;
+#endif
       (void)rgb;
       (void)xyz;
 #else
@@ -3746,9 +3882,13 @@ static uint32_t render_once() {
 #if defined(LM_PDM)
       // The 16-bit frame to the 8-bit output, dithered (pdm.h); kept for the still,
       // dim frames that only re-dither it.
-      pdm::quantize(g_hp, g_pdm_err, reinterpret_cast<uint8_t *>(leds), (size_t)n * 3, g_scale_q16,
-                    pdm_frame_min_frac());
-      g_hp_len = n;
+      if (pdm_direct) {
+        g_hp_len = 0;  // nothing to hold still: the next frame shades again
+      } else {
+        pdm::quantize(g_hp, g_pdm_err, reinterpret_cast<uint8_t *>(leds), (size_t)n * 3, g_scale_q16,
+                      pdm_frame_min_frac());
+        g_hp_len = n;
+      }
 #endif
       // Blank only the TRANSMITTED tail [n, xmit_len); LEDs past xmit_len are
       // never pushed (exact-count transmit), so blanking to kMaxLeds is dead
@@ -6482,9 +6622,9 @@ void loop() {
   // Until its outcome is taken the next held load can't come due (staged_due).
   poll_held_load();
 #if defined(LM_SENSORS)
-  // Driver VM (FUG-107): a submitted I2C driver's poll(), when due. Try-lock: a
-  // busy render frame just defers it to a later loop pass (its own schedule
-  // records the lateness as jitter).
+  // Driver VM (FUG-107): its poll() runs on the driver task (sensor_bus.cpp); this only
+  // publishes what it staged, for a lamp that isn't rendering (render publishes at each
+  // frame start). Try-lock: a busy render frame publishes it itself.
   if (xSemaphoreTake(player_mutex, 0) == pdTRUE) {
     sensor_loop();
     xSemaphoreGive(player_mutex);

@@ -482,6 +482,14 @@ bool lm_fx_shade(uint32_t idx, float x, float y, float z, uint8_t rgb[3]);
 uint32_t lm_fx_shade_batch(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb);
 // Lane executor switch: on = 1/0, < 0 report only; status line to out.
 size_t lm_fx_lanes(int32_t on, char *out, size_t cap);
+// EXPERIMENTAL PPA crossfade (SetCrossfade.ppa_blend; NOT bit-exact): this frame's
+// foreground (deck B) alpha 0..255, or -1 when the frame isn't a PPA crossfade.
+int32_t lm_fx_xfade_ppa_alpha(void);
+// Shade a batch on deck A into rgb_a and deck B into rgb_b, unblended. Returns bit j
+// = deck A produced LED j, bit 16 + j = deck B did.
+uint32_t lm_fx_shade_batch_decks(uint32_t idx0, uint32_t n, const float *xyz, uint8_t *rgb_a, uint8_t *rgb_b);
+// The CPU crossfade of one LED (the PPA path's fallback).
+void lm_fx_xfade_cpu(const uint8_t *a, const uint8_t *b, uint8_t *out);
 #endif
 // Copy deck A's uniform manifest into out (cap bytes). Returns the
 // length written, -1 when no effect is loaded, -2 when it doesn't fit cap.
@@ -662,10 +670,25 @@ typedef struct {
   // 2 pull-down -> applied).
   int32_t (*gpio_read)(uint8_t pin);
   bool (*gpio_mode)(uint8_t pin, uint8_t mode);
+  // The driver lock (take = true / give = false), held by the driver task across
+  // lm_drv_poll and by submit/remove/state around the driver slot.
+  void (*lock)(bool take);
+  // A driver was loaded (driver lock held): start the driver task if needed.
+  void (*started)(void);
 } LmDrvHost;
 void lm_drv_set_host(const LmDrvHost *host);
-// Run the loaded driver's poll() if due (loop task, player mutex held).
-void lm_drv_poll(uint64_t now_us);
+// lm_drv_poll's answer when no driver is loaded (the driver task then exits).
+#define LM_DRV_NONE 0xFFFFFFFFu
+// Run the loaded driver's poll() if due and stage its exports (driver task, driver
+// lock held; never the player mutex). Returns us until the next poll is due.
+uint32_t lm_drv_poll(uint64_t now_us);
+// Publish the staged exports into the uniform pool (player mutex held; never blocks).
+void lm_drv_publish(void);
+// Feed the driver's queued feed_imu samples to the fusion (loop task, player mutex held).
+void lm_drv_ingest(void);
+// Bench (LM_SENSOR_SIM): the driver polls' cycle breakdown since the last call,
+// {lm_drv_poll, run_poll, bus calls incl. the wire, staging, polls}; resets it.
+void lm_drv_prof_take(uint32_t out[5]);
 
 // -- FX debugger (fxdbg.rs, docs/design/fx-debugger.md) --------------------------
 // Boot: the output stage snapshots read back (the `leds` frame buffer of `cap`

@@ -5,6 +5,12 @@ re-resets and re-reads the serial a bounded number of times before declaring a
 boot failure. No hardware: a fake reservation feeds `ensure_booted` a scripted
 sequence of serial logs and records the `hitl-monitor --reset` calls it makes."""
 
+import shlex
+import subprocess
+import sys
+import time
+
+import provision
 import pytest
 from provision import (
     BOOT_ATTEMPTS,
@@ -14,6 +20,7 @@ from provision import (
     in_download_mode,
     provision_backoff,
     provision_dut,
+    stop_on_match,
 )
 
 BOOTED = "…\nSPI_FAST_FLASH_BOOT\n[ble] advertising …\n"
@@ -271,3 +278,77 @@ def test_ble_advertising_accepts_either_boot_marker():
     assert not ble_advertising("[t=1] [ble] link state=5 connected=0 leased=0")
     assert not ble_advertising("[t=1] [ble] link state=12 connected=0 leased=0")
     assert not ble_advertising("")
+
+
+# --- stop_on_match: the generated reader, run for real under sh --------------------
+
+# A console that keeps printing until its own 20 s bound (the fake DUT's periodic lines).
+_TICKS = "timeout 20 sh -c 'while :; do printf \"tick\\n\"; sleep 0.1; done'"
+
+
+def _run_wrapped(cmd: str, timeout: float = 30.0):
+    t0 = time.monotonic()
+    p = subprocess.run(
+        ["sh", "-c", cmd.replace("python3 ", sys.executable + " ", 1)],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    return p, time.monotonic() - t0
+
+
+def test_stop_on_match_ends_the_capture_after_the_grace():
+    # Leases at ~0.3 s, then keeps printing until the 20 s bound.
+    capture = (
+        "printf 'boot\\n'; sleep 0.3; printf '*** TCP LISTEN on 10.42.0.5:443 ***\\n'; " + _TICKS
+    )
+    p, took = _run_wrapped(stop_on_match(capture, provision._JOINED_LINE, 1.0))
+    assert p.returncode == 0
+    assert "TCP LISTEN on 10.42.0.5:443" in p.stdout and "tick" in p.stdout
+    assert took < 6.0  # not the 20 s bound
+
+
+def test_stop_on_match_without_a_match_runs_to_the_capture_bound_and_keeps_its_rc():
+    capture = "printf 'assoc\\n'; sleep 1.0; printf 'no lease\\n'; exit 7"
+    p, took = _run_wrapped(stop_on_match(capture, provision._JOINED_LINE, 0.5))
+    assert p.returncode == 7
+    assert p.stdout == "assoc\nno lease\n"
+    assert took >= 1.0
+
+
+def test_stop_on_match_ignores_matches_before_the_arm_line():
+    # A lease line left over from the previous boot must not end this boot's capture.
+    capture = (
+        "printf 'DHCP LEASE ACQUIRED old\\n'; sleep 1.2; printf 'SPI_FAST_FLASH_BOOT\\n'; "
+        "sleep 0.3; printf '[t=7000] *** DHCP LEASE ACQUIRED — IP 10.0.0.2 ***\\n'; " + _TICKS
+    )
+    p, took = _run_wrapped(
+        stop_on_match(capture, "DHCP LEASE ACQUIRED", 0.3, arm="SPI_FAST_FLASH_BOOT")
+    )
+    assert p.returncode == 0 and "IP 10.0.0.2" in p.stdout
+    assert 1.4 <= took < 6.0
+
+
+def test_stop_on_match_keeps_the_command_visible_to_serial_capture():
+    import serial_capture
+
+    wrapped = stop_on_match("hitl-monitor --reset --seconds 40", "LEASE", 2.0, arm="BOOT")
+    assert serial_capture.needs_port(wrapped)
+    assert shlex.split(wrapped)[3] == "hitl-monitor --reset --seconds 40"
+
+
+def test_wire_provision_stops_on_the_joined_line():
+    res = WireRes(LEASE_NO_ACK)
+    wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60)
+    argv = shlex.split(res.calls[0])
+    assert argv[:2] == ["python3", "-c"]
+    assert "timeout 60 cat /dev/ttyACM0" in argv[3] and argv[4] == provision._JOINED_LINE
+
+
+def test_wire_provision_can_keep_the_fixed_capture():
+    # live_latency keeps the whole window after the PROV (no early stop at the join).
+    res = WireRes(LEASE_NO_ACK)
+    url = wire_provision_dut(res, "amd-rig-ap", "pw", timeout=60, stop_when_joined=False)
+    assert url == "http://192.168.60.141/"
+    assert not res.calls[0].startswith("python3 ")
+    assert "timeout 60 cat /dev/ttyACM0" in res.calls[0]
