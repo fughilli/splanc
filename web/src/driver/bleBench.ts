@@ -105,7 +105,9 @@ async function run(st: BenchState, log: (m: string) => void): Promise<void> {
   const qs = new URLSearchParams(location.search);
   const sizes = (qs.get("maps") ?? "512,2048").split(",").map(Number).filter((n) => n > 0);
   st.state = "connecting";
-  const dev = await requestBleDevice(); // first await: consumes the tap's gesture
+  // `?name=` narrows the chooser to the DUT (a bench has many fixtures in range).
+  const name = qs.get("name") ?? "";
+  const dev = await requestBleDevice(name ? { name } : undefined); // first await: the tap's gesture
   let sock: BleSocket | null = null;
   const client = new LedMapperClient("ble://bench", {
     socketFactory: () => (sock = new BleSocket(dev)),

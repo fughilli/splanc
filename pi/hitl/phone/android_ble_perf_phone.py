@@ -15,6 +15,7 @@ import os
 import shutil
 import sys
 import time
+from urllib.parse import quote
 
 from android_ble_provision import find_chooser_row
 from android_kiosk_visitor import KioskPhone
@@ -39,7 +40,7 @@ class BenchPhone(KioskPhone):
             if not row:
                 time.sleep(1.5)
         if not row:
-            return f"{fixture!r} never appeared in the Bluetooth chooser"
+            return f"{fixture!r} never appeared in the Bluetooth chooser (screen: {self.visible_text()})"
         self.tap_node(row)
         time.sleep(1.5)
         confirm = next(
@@ -91,7 +92,7 @@ def main() -> int:
         phone.dismiss_dialogs()
         phone.serve(a.web, a.port)
         phone.open_kiosk(
-            f"http://localhost:{a.port}/?blebench&maps={a.maps}",
+            f"http://localhost:{a.port}/?blebench&maps={a.maps}&name={quote(a.fixture, safe='')}",
             os.environ.get("HITL_ANDROID_BROWSER", ""),
         )
         why = phone.start(a.fixture, 60)
