@@ -283,7 +283,7 @@ inline void wreg(uintptr_t a, uint32_t v) { *reinterpret_cast<volatile uint32_t 
 // is 0x600A_54E8+qid*0x74, dispatch on (s>>12)&0xf, low byte 0xC0 = TxSecKidErr).
 inline void dump_txstat(const char *tag) {
   auto rd = [](uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); };
-  Serial.printf("TXSTAT[%s] E0=%08x E4=%08x E8=%08x EC=%08x F0=%08x F4=%08x B8=%08x BC=%08x\n",
+  Console().printf("TXSTAT[%s] E0=%08x E4=%08x E8=%08x EC=%08x F0=%08x F4=%08x B8=%08x BC=%08x\n",
                 tag, rd(0x600A54E0), rd(0x600A54E4), rd(0x600A54E8), rd(0x600A54EC),
                 rd(0x600A54F0), rd(0x600A54F4), rd(0x600A54B8), rd(0x600A54BC));
 }
@@ -343,9 +343,9 @@ void wifi_scan_cache() {
   }
   free(recs);
   esp_wifi_clear_ap_list();  // and any list the driver still holds (a no-op if none)
-  Serial.printf("[scan] err=%d found=%u AP(s)\n", (int)e, (unsigned)g_scan_n);
+  Console().printf("[scan] err=%d found=%u AP(s)\n", (int)e, (unsigned)g_scan_n);
   for (uint8_t i = 0; i < g_scan_n; i++)
-    Serial.printf("[scan]   ssid=\"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u\n", g_scan[i].ssid,
+    Console().printf("[scan]   ssid=\"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u\n", g_scan[i].ssid,
                   g_scan[i].bssid[0], g_scan[i].bssid[1], g_scan[i].bssid[2], g_scan[i].bssid[3],
                   g_scan[i].bssid[4], g_scan[i].bssid[5], g_scan[i].chan);
 }
@@ -362,7 +362,7 @@ bool scan_latch_ap() {
       g_chan = g_scan[i].chan;
       esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
       mac_own_bssid();  // re-program the hardware BSSID register for the scanned AP
-      Serial.printf("[t=%lu] [scan] latched \"%s\" -> bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u\n", (unsigned long)millis(), g_ssid,
+      Console().printf("[t=%lu] [scan] latched \"%s\" -> bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%u\n", (unsigned long)millis(), g_ssid,
                     g_bssid[0], g_bssid[1], g_bssid[2], g_bssid[3], g_bssid[4], g_bssid[5], g_chan);
       g_scan_matched = true;
       g_latch_known = true;
@@ -370,7 +370,7 @@ bool scan_latch_ap() {
       return true;
     }
   }
-  Serial.printf("[scan] no scan match for \"%s\" — not joining until the background rescan "
+  Console().printf("[scan] no scan match for \"%s\" — not joining until the background rescan "
                 "finds it\n", g_ssid);
   g_scan_matched = false;
   g_latch_known = false;  // g_bssid is whatever the previous network left there
@@ -706,7 +706,7 @@ bool tx_hw_encrypt(const uint8_t *frame, int frame_len) {
     // After ppTxPkt: word0 bit29(0x20000000)=secure-branch-encrypt, bit30(0x40000000)=else
     // branch; word4[23:20]=HW queue (set by ppMapTxQueue, nonzero = mapped).
     auto rd = [](uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); };
-    Serial.printf("PPTX ret=%d w0 %08x->%08x w4=%08x hdrlen=%u qos24=%04x | hdrdesc0=%08x 54E8=%08x plcp[0..2]=%08x %08x %08x\n",
+    Console().printf("PPTX ret=%d w0 %08x->%08x w4=%08x hdrlen=%u qos24=%04x | hdrdesc0=%08x 54E8=%08x plcp[0..2]=%08x %08x %08x\n",
                   ret, w0_before, *reinterpret_cast<uint32_t *>(td + 0x00),
                   *reinterpret_cast<uint32_t *>(td + 0x10), *reinterpret_cast<uint16_t *>(e + 0x14),
                   *reinterpret_cast<uint16_t *>(e + 0x24), *reinterpret_cast<uint32_t *>(e + 0x3c),
@@ -902,7 +902,7 @@ static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, con
     frame[9] = 0x41;                     // ToDS + Protected
     frame[8 + 24] = 0x00; frame[8 + 25] = 0x00; // QoS control: TID 0, normal ack
     bool ok = tx_hw_encrypt(frame, 8 + 26 + plen);
-    if (label) Serial.printf("%s (HW-enc ppTxPkt %d B, ok=%d)\n", label, 8 + 26 + plen, ok);
+    if (label) Console().printf("%s (HW-enc ppTxPkt %d B, ok=%d)\n", label, 8 + 26 + plen, ok);
     return 8 + 26 + plen;
   }
   // Send as a QoS Data MPDU (subtype 0x88, 26-byte header + 2-byte QoS Control) so we
@@ -922,10 +922,10 @@ static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, con
     if (dbg++ < 4) {
       auto rd = [](uintptr_t a) { return *reinterpret_cast<volatile uint32_t *>(a); };
       delayMicroseconds(400);
-      Serial.printf("NSDBG(good-tx) desc.w0=%08x status(54E0)=%08x plcp0(4D6C)=%08x\n",
+      Console().printf("NSDBG(good-tx) desc.w0=%08x status(54E0)=%08x plcp0(4D6C)=%08x\n",
                     ns_tx_desc_word0(0), rd(0x600A54E0), rd(0x600A4D6C));
     }
-    if (label) Serial.printf("%s (SW-enc %u B)\n", label, el);
+    if (label) Console().printf("%s (SW-enc %u B)\n", label, el);
   }
   return el;
 }
@@ -1182,7 +1182,7 @@ static void send_mdns_goodbye() {
   int n = lm_mdns_goodbye_reply(g_offer_ip, tx_ip_slot() + kUdpPayloadOff, kTxIpCap - kUdpPayloadOff);
   if (n > 0) {
     send_udp_slot(kMdnsGroup, 5353, 5353, n, 255, kMdnsMac);
-    Serial.printf("[mdns] renamed: goodbye for the old name (%d B), re-announcing\n", n);
+    Console().printf("[mdns] renamed: goodbye for the old name (%d B), re-announcing\n", n);
   }
 }
 
@@ -1259,7 +1259,7 @@ void install_hw_key() {
   ic_rx_enable_bssid_check(0);
   g_trc = ic_get_trc(0, 0); // default TRC for the ppTxPkt HW-encrypt bridge (no assoc needed)
   g_hwkey = true;
-  Serial.printf("HW crypto (vendor enable): kv=%08x 4800=%08x 4810=%08x slot4w1=%08x trc=%p\n",
+  Console().printf("HW crypto (vendor enable): kv=%08x 4800=%08x 4810=%08x slot4w1=%08x trc=%p\n",
                 rd(0x600A4814), rd(0x600A4800), rd(0x600A4810), rd(0x600A5804 + SLOT * 40), g_trc);
 }
 
@@ -1276,7 +1276,7 @@ void handle_arp(const uint8_t *pt, int pl) {
   uint16_t oper = (arp[6] << 8) | arp[7];
   static uint32_t af = 0;
   if (af++ < 20)
-    Serial.printf("  ARP oper=%u who-has %u.%u.%u.%u (we=%u.%u.%u.%u) from %02x:%02x:%02x\n", oper,
+    Console().printf("  ARP oper=%u who-has %u.%u.%u.%u (we=%u.%u.%u.%u) from %02x:%02x:%02x\n", oper,
                   arp[24], arp[25], arp[26], arp[27], g_offer_ip[0], g_offer_ip[1], g_offer_ip[2],
                   g_offer_ip[3], arp[8], arp[9], arp[10]);
   // The router's MAC, from its reply to our who-has or from its own requests (wall-clock.md
@@ -1284,7 +1284,7 @@ void handle_arp(const uint8_t *pt, int pl) {
   if (g_router_known && (oper == 1 || oper == 2) && memcmp(arp + 14, g_router_ip, 4) == 0 &&
       (arp[8] | arp[9] | arp[10] | arp[11] | arp[12] | arp[13]) != 0 && !(arp[8] & 1)) {
     if (!g_router_mac_ok || memcmp(g_router_mac, arp + 8, 6) != 0)
-      Serial.printf("[arp] router %u.%u.%u.%u is at %02x:%02x:%02x:%02x:%02x:%02x (bssid %s)\n",
+      Console().printf("[arp] router %u.%u.%u.%u is at %02x:%02x:%02x:%02x:%02x:%02x (bssid %s)\n",
                     g_router_ip[0], g_router_ip[1], g_router_ip[2], g_router_ip[3], arp[8], arp[9],
                     arp[10], arp[11], arp[12], arp[13],
                     memcmp(arp + 8, g_bssid, 6) == 0 ? "same" : "differs");
@@ -1292,7 +1292,7 @@ void handle_arp(const uint8_t *pt, int pl) {
     g_router_mac_ok = true;
   }
   if (oper != 1 || memcmp(arp + 24, g_offer_ip, 4) != 0) return; // not a request for our IP
-  Serial.println("  ARP -> replying");
+  Console().println("  ARP -> replying");
   uint8_t payload[8 + 28];
   const uint8_t llc[] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x08, 0x06};
   memcpy(payload, llc, 8);
@@ -1348,7 +1348,7 @@ static void stale_rst_resend() {
 static void reclaim_rst() {
   uint32_t sq[3] = {0, 0, 0};
   if (ns_tcp_seq_diag(sq))
-    Serial.printf("[reclaim] RST at sent=%lu (acked=%lu, high=%lu) bytes\n",
+    Console().printf("[reclaim] RST at sent=%lu (acked=%lu, high=%lu) bytes\n",
                   (unsigned long)sq[1], (unsigned long)sq[0], (unsigned long)sq[2]);
   g_stale_rst_len = ns_tcp_abort(g_stale_rst, sizeof g_stale_rst);
   if (g_stale_rst_len > 0) {
@@ -1426,7 +1426,7 @@ static void answer_icmp_echo(const uint8_t *ip, int avail) {
       sent = true;
       if (g_icmp_replied++ < 4) {
         const uint8_t *ic = ip + (ip[0] & 0x0f) * 4;
-        Serial.printf("[icmp] echo reply -> %u.%u.%u.%u seq=%u (%u B)\n", ip[12], ip[13],
+        Console().printf("[icmp] echo reply -> %u.%u.%u.%u seq=%u (%u B)\n", ip[12], ip[13],
                       ip[14], ip[15], (ic[6] << 8) | ic[7], (unsigned)n);
       }
     }
@@ -1438,7 +1438,7 @@ static void answer_icmp_echo(const uint8_t *ip, int avail) {
   static uint32_t last_log = 0;
   if (millis() - last_log > 5000) {
     last_log = millis();
-    Serial.printf("[icmp] replied=%u rate_limited=%u dropped=%u (last verdict %u)\n",
+    Console().printf("[icmp] replied=%u rate_limited=%u dropped=%u (last verdict %u)\n",
                   (unsigned)g_icmp_replied, (unsigned)g_icmp_limited, (unsigned)g_icmp_dropped,
                   (unsigned)v);
   }
@@ -1459,7 +1459,7 @@ void handle_l3(const uint8_t *pt, int pl) {
       send_eapol_encrypted(reply, (int)rl);
       g_rekey_serviced++;
     }
-    Serial.printf("[t=%lu] *** group-key rekey serviced #%u (code=%u reply=%u) ***\n",
+    Console().printf("[t=%lu] *** group-key rekey serviced #%u (code=%u reply=%u) ***\n",
                   (unsigned long)millis(), (unsigned)g_rekey_serviced, code, rl);
     return;
   }
@@ -1482,7 +1482,7 @@ void handle_l3(const uint8_t *pt, int pl) {
         sp = (l4[0] << 8) | l4[1];
         dp = (l4[2] << 8) | l4[3];
       }
-      Serial.printf("  IP proto=%u %u.%u.%u.%u:%u -> %u.%u.%u.%u:%u len=%d(pl=%d)\n", ip[9],
+      Console().printf("  IP proto=%u %u.%u.%u.%u:%u -> %u.%u.%u.%u:%u len=%d(pl=%d)\n", ip[9],
                     ip[12], ip[13], ip[14], ip[15], sp, ip[16], ip[17], ip[18], ip[19], dp,
                     (ip[2] << 8) | ip[3], pl);
     }
@@ -1495,7 +1495,7 @@ void handle_l3(const uint8_t *pt, int pl) {
       int dlen = iplen - ((ip[0] & 0x0f) * 4) - doff;
       static uint32_t tf = 0;
       if (tf++ < 24)
-        Serial.printf("  TCP %u.%u.%u.%u:%u->:%u flags=%02x seq=%08x dlen=%d st=%u\n",
+        Console().printf("  TCP %u.%u.%u.%u:%u->:%u flags=%02x seq=%08x dlen=%d st=%u\n",
                       ip[12], ip[13], ip[14], ip[15], (tcp[0] << 8) | tcp[1],
                       (tcp[2] << 8) | tcp[3], tcp[13],
                       (uint32_t)((tcp[4] << 24) | (tcp[5] << 16) | (tcp[6] << 8) | tcp[7]), dlen,
@@ -1512,7 +1512,7 @@ void handle_l3(const uint8_t *pt, int pl) {
   if (pl > 8 + 28 && ip[9] == 1) { // ICMP
     const uint8_t *ic = ip + ((ip[0] & 0x0f) * 4);
     if (ic[0] == 0) // echo reply
-      Serial.printf("*** PING REPLY from %u.%u.%u.%u seq=%u — IP round-trip over heapless WiFi ***\n",
+      Console().printf("*** PING REPLY from %u.%u.%u.%u seq=%u — IP round-trip over heapless WiFi ***\n",
                     ip[12], ip[13], ip[14], ip[15], (ic[6] << 8) | ic[7]);
     else if (ic[0] == 8 && g_leased) // echo request: answer it (policy + cap in icmp_echo.h)
       answer_icmp_echo(ip, pl - 8);
@@ -1571,7 +1571,7 @@ void handle_l3(const uint8_t *pt, int pl) {
           send_udp_slot(src_ip, 5353, sport, n, 255, nullptr);
         }
         if (g_mdns_replies++ < 8)
-          Serial.printf("[mdns] answered %u.%u.%u.%u:%u (%s, %d B)\n", src_ip[0], src_ip[1],
+          Console().printf("[mdns] answered %u.%u.%u.%u:%u (%s, %d B)\n", src_ip[0], src_ip[1],
                         src_ip[2], src_ip[3], sport, group ? "multicast" : "unicast", n);
       }
       return;
@@ -1591,18 +1591,18 @@ void handle_l3(const uint8_t *pt, int pl) {
           g_lease_secs = ((uint32_t)o[2] << 24) | (o[3] << 16) | (o[4] << 8) | o[5];
         o += 2 + o[1];
       }
-      Serial.printf("DHCP reply: type=%u yiaddr=%u.%u.%u.%u\n", mt, dh[16], dh[17], dh[18], dh[19]);
+      Console().printf("DHCP reply: type=%u yiaddr=%u.%u.%u.%u\n", mt, dh[16], dh[17], dh[18], dh[19]);
       if (mt == 2 && !g_have_offer && !g_leased) {
         memcpy(g_offer_ip, dh + 16, 4);
         g_have_offer = true;
-        Serial.printf("[t=%lu] *** DHCP OFFER received — L3 over heapless CCMP link ***\n", (unsigned long)millis());
+        Console().printf("[t=%lu] *** DHCP OFFER received — L3 over heapless CCMP link ***\n", (unsigned long)millis());
         send_dhcp(3, g_offer_ip, g_server_id, "REQUEST");
       } else if (mt == 6 && !g_leased && g_have_offer) {
         // NAK for the address we REQUESTed (the stale one a deauth left in g_offer_ip, or
         // one the server gave away meanwhile): back to a fresh DISCOVER instead of
         // re-REQUESTing it forever.
         g_have_offer = false;
-        Serial.printf("[t=%lu] [dhcp] NAK -> re-DISCOVER\n", (unsigned long)millis());
+        Console().printf("[t=%lu] [dhcp] NAK -> re-DISCOVER\n", (unsigned long)millis());
       } else if (mt == 5) {
         bool first = !g_leased;
         g_leased = true;
@@ -1625,7 +1625,7 @@ void handle_l3(const uint8_t *pt, int pl) {
           g_router_known = lo.has_router;
           if (lo.has_router) memcpy(g_router_ip, lo.router, 4);
           if (first)
-            Serial.printf("[dhcp] opts mask=%u.%u.%u.%u router=%s%u.%u.%u.%u dns=%u ntp=%u%s%u.%u.%u.%u\n",
+            Console().printf("[dhcp] opts mask=%u.%u.%u.%u router=%s%u.%u.%u.%u dns=%u ntp=%u%s%u.%u.%u.%u\n",
                           g_mask[0], g_mask[1], g_mask[2], g_mask[3], lo.has_router ? "" : "none/",
                           g_router_ip[0], g_router_ip[1], g_router_ip[2], g_router_ip[3], lo.n_dns,
                           lo.n_ntp, lo.n_ntp ? " first=" : " ", lo.ntp[0][0], lo.ntp[0][1],
@@ -1646,17 +1646,17 @@ void handle_l3(const uint8_t *pt, int pl) {
         // above already advanced to the new IP before this ACK. Guarded so a same-IP renewal
         // never churns the listener or drops a live wss.
         if (g_tcp_started && memcmp(g_offer_ip, g_listen_ip, 4) != 0) {
-          Serial.printf("[dhcp] IP changed %u.%u.%u.%u -> %u.%u.%u.%u — re-arming TCP listener\n",
+          Console().printf("[dhcp] IP changed %u.%u.%u.%u -> %u.%u.%u.%u — re-arming TCP listener\n",
                         g_listen_ip[0], g_listen_ip[1], g_listen_ip[2], g_listen_ip[3],
                         g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
           g_tcp_started = false;    // bind site rebinds ns_tcp_listen on the NEW g_offer_ip
           g_relisten_new_ip = true; // and clears the stale TLS/WS session (globals not in scope here)
         }
         if (first)
-          Serial.printf("[t=%lu] *** DHCP LEASE ACQUIRED — IP %u.%u.%u.%u over heapless WiFi ***\n",
+          Console().printf("[t=%lu] *** DHCP LEASE ACQUIRED — IP %u.%u.%u.%u over heapless WiFi ***\n",
                         (unsigned long)millis(), dh[16], dh[17], dh[18], dh[19]);
         else {
-          Serial.printf("[dhcp] lease RENEWED %u.%u.%u.%u (lease=%us)\n", dh[16], dh[17], dh[18],
+          Console().printf("[dhcp] lease RENEWED %u.%u.%u.%u (lease=%us)\n", dh[16], dh[17], dh[18],
                         dh[19], (unsigned)g_lease_secs);
           g_mdns_renewed = true;
         }
@@ -1810,7 +1810,7 @@ static int bio_send(void *ctx, const unsigned char *buf, size_t len) {
   ns_tcp_select((uint32_t)sess_index(s));
   uint32_t acc = tcp_send_all(buf, (uint32_t)len);
   if (acc == 0) return MBEDTLS_ERR_SSL_WANT_WRITE;  // window full; ACKs drain it, record retried
-  if (s->bio_tx++ < 24) Serial.printf("  bio_send len=%u took=%u\n", (unsigned)len, (unsigned)acc);
+  if (s->bio_tx++ < 24) Console().printf("  bio_send len=%u took=%u\n", (unsigned)len, (unsigned)acc);
   return (int)acc;
 }
 // Reads of a record header's size are all-or-nothing (tls_bio_rx.h): the ESP-IDF dynamic
@@ -1828,7 +1828,7 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
   }
   uint32_t n = ns_tcp_recv(buf, (uint32_t)take);
   if (n == 0) return MBEDTLS_ERR_SSL_WANT_READ;
-  if (s->bio_rx++ < 24) Serial.printf("  bio_recv want=%u got=%u\n", (unsigned)len, n);
+  if (s->bio_rx++ < 24) Console().printf("  bio_recv want=%u got=%u\n", (unsigned)len, n);
   return (int)n;
 }
 
@@ -1900,7 +1900,7 @@ static bool tls_install_identity() {
   int r2 = key ? mbedtls_pk_parse_key(&g_pk, key, kl, nullptr, 0, tls_rng, nullptr) : -1;
   device_cert_release();
   if (r != 0 || r2 != 0) {
-    Serial.printf("[tls] device identity install failed: cert=%d key=%d\n", r, r2);
+    Console().printf("[tls] device identity install failed: cert=%d key=%d\n", r, r2);
     mbedtls_x509_crt_free(&g_srvcert);
     mbedtls_pk_free(&g_pk);
     mbedtls_x509_crt_init(&g_srvcert);
@@ -1923,7 +1923,7 @@ static bool tls_setup_session() {
     if (ss.setup) continue;
     int r3 = mbedtls_ssl_setup(ssl_of(&ss), &g_conf);
     if (r3 != 0) {
-      Serial.printf("[tls] mbedtls_ssl_setup failed -0x%04x; retrying\n", (unsigned)-r3);
+      Console().printf("[tls] mbedtls_ssl_setup failed -0x%04x; retrying\n", (unsigned)-r3);
       mbedtls_ssl_free(ssl_of(&ss));
       mbedtls_ssl_init(ssl_of(&ss));
       return false;
@@ -1936,7 +1936,7 @@ static bool tls_setup_session() {
   // TlsInfo's pin, so a client can pin this device's self-signed cert per device id.
   lm_publish_tls_info(device_cert_machine().state_name(), device_cert_sha256(),
                       device_cert_machine().persisted());
-  Serial.printf("TLS init: setup ok (per-device identity, sha256=%s, persisted=%d)\n",
+  Console().printf("TLS init: setup ok (per-device identity, sha256=%s, persisted=%d)\n",
                 device_cert_sha256(), device_cert_machine().persisted() ? 1 : 0);
   return true;
 }
@@ -1959,7 +1959,7 @@ void tls_init() {
     // ready: :443 opens with the lease
   } else if (!device_cert_ready()) {
     lm_publish_tls_info(device_cert_machine().state_name(), "", false);
-    Serial.printf("TLS init: device identity not ready (%s) — :443 held closed\n",
+    Console().printf("TLS init: device identity not ready (%s) — :443 held closed\n",
                   device_cert_machine().state_name());
   }
 }
@@ -2211,7 +2211,7 @@ static bool ws_pump() {
       g_s->ws_closing = false;
       g_s->takeover.on_session_start(millis());
       g_s->ws_rxlen = 0;  // the request body ends at the blank line; nothing after it yet
-      Serial.println("*** WS UPGRADED — LED Mapper protocol over heapless TLS ***");
+      Console().println("*** WS UPGRADED — LED Mapper protocol over heapless TLS ***");
       continue;  // keep draining: streamed frames may already be buffered behind the upgrade
     }
 
@@ -2370,7 +2370,7 @@ bool netstack_leased() { return g_leased; }
 
 void netstack_restore_credentials(const char *ssid, const char *pass) {
   if (!lm_wifi::valid(ssid, pass)) {
-    Serial.printf("[wifi] no stored credentials — waiting for Improv / wired PROV\n");
+    Console().printf("[wifi] no stored credentials — waiting for Improv / wired PROV\n");
     return;
   }
   strncpy(g_ssid, ssid, sizeof g_ssid - 1);
@@ -2382,7 +2382,7 @@ void netstack_restore_credentials(const char *ssid, const char *pass) {
   g_using_stored = true;
   g_persist.on_restored();
   g_last_good.remember(g_ssid, g_pass);  // stored = leased once: a fallback target
-  Serial.printf("[wifi] restored stored credentials (ssid=%s) -> joining\n", g_ssid);
+  Console().printf("[wifi] restored stored credentials (ssid=%s) -> joining\n", g_ssid);
 }
 // External linkage (g_rekey_serviced lives in the anonymous namespace above but is visible
 // in this TU): count of AP group-key rekeys serviced, surfaced in the status line.
@@ -2468,12 +2468,17 @@ void netstack_setup() {
   // NON-BLOCKING serial: on the C6 USB-Serial-JTAG, Serial.write BLOCKS when the TX FIFO
   // fills with no host draining the port, which would wedge loopTask mid-association during
   // the HITL provisioning phase (the harness monitors serial only during flash). 0ms TX
-  // timeout drops instead of blocks so the stack runs headless. (The app routes its own logs
-  // through the non-blocking Log() ring; this covers our direct Serial.printf diagnostics.)
+  // timeout drops instead of blocks so the stack runs headless. This file's own logs go
+  // through Console() (the Log() ring once the drain task runs), not straight to Serial:
+  // a direct write at this 0 ms timeout is dropped whole, or spliced mid-line, whenever
+  // the HWCDC ring is full or the drain task holds the tx lock. That lost the Improv
+  // not-found report line that improv_fresh_join's serial check keys on (train 1219-65,
+  // c6-fa0324: the app got the error, the console never showed the line), as it lost the
+  // MAC identity line before #380 and the offline-mode line before #954.
   Serial.setTxTimeoutMs(0);
   uint8_t aesct[16];
   uint32_t aes = ns_aes_selftest(aesct);
-  Serial.printf("[netstack] AES self-test: enc=%d dec=%d ct=%02x%02x%02x%02x (want 69c4e0d8)\n",
+  Console().printf("[netstack] AES self-test: enc=%d dec=%d ct=%02x%02x%02x%02x (want 69c4e0d8)\n",
                 aes & 1, (aes >> 1) & 1, aesct[0], aesct[1], aesct[2], aesct[3]);
   if (g_policy.mode == lm_wifi_scan::kModeOffline) {
     // Offline mode (a forward-deployed unit with no AP): the Wi-Fi radio is never started
@@ -2524,7 +2529,7 @@ static void radio_bringup(bool at_boot) {
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   cw::g_mac_ok = true;
 #endif
-  Serial.printf("[netstack] esp_wifi_init(min-bufs)=%d start=%d free=%u dma=%u\n", (int)werr,
+  Console().printf("[netstack] esp_wifi_init(min-bufs)=%d start=%d free=%u dma=%u\n", (int)werr,
                 (int)serr, (unsigned)esp_get_free_heap_size(),
                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA));
   // Station MAC: the chip's factory STA MAC (efuse), stable across reboots/updates so
@@ -2551,7 +2556,7 @@ static void radio_bringup(bool at_boot) {
   // so the netstack joins ANY rig's AP, not just the baked rig-3 one.
   wifi_scan_cache();
   esp_err_t lerr = esp_event_loop_delete_default();
-  Serial.printf("[netstack] vendor scan done; event loop released=%d free=%u\n", (int)lerr,
+  Console().printf("[netstack] vendor scan done; event loop released=%d free=%u\n", (int)lerr,
                 (unsigned)esp_get_free_heap_size());
   // Continuous STA RX with NO promiscuous, so the hardware crypto engine stays inline:
   // stop->start the MAC, configure the STA vif, and force it awake (pm_go_to_wake) so
@@ -2571,7 +2576,7 @@ static void radio_bringup(bool at_boot) {
   // netstack work (see the PR); until it lands, stop after the controller is up so the
   // image boots cleanly on real c3 silicon. The BLE/Improv path and the render loop
   // still run; only the WiFi DATA path is disabled on the C3.
-  Serial.printf("[netstack] esp32c3: heapless MAC hijack not yet ported (C6 WiFi MAC "
+  Console().printf("[netstack] esp32c3: heapless MAC hijack not yet ported (C6 WiFi MAC "
                 "register map @0x600A_xxxx); WiFi data path disabled on c3, controller "
                 "up, skipping hijack+TLS.\n");
   return;
@@ -2608,7 +2613,7 @@ static void radio_bringup(bool at_boot) {
   g_radio_up = true;
   if (!at_boot) {
     tls_init();
-    Serial.printf("[wifi] radio up (left offline mode)\n");
+    Console().printf("[wifi] radio up (left offline mode)\n");
     return;
   }
 
@@ -2620,7 +2625,7 @@ static void radio_bringup(bool at_boot) {
     if (n && rx[0] == 0x80) beacons++;
     delay(3);
   }
-  Serial.printf("[netstack] RX sanity (STA vif, promiscuous all-frames, SW CCMP): beacons=%u\n",
+  Console().printf("[netstack] RX sanity (STA vif, promiscuous all-frames, SW CCMP): beacons=%u\n",
                 beacons);
   tls_init();
 }
@@ -2781,7 +2786,7 @@ static void on_provisioned() {
   if (g_policy.mode == lm_wifi_scan::kModeOffline) {
     g_policy.mode = lm_wifi_scan::kModeAuto;
     g_policy_changed = true;
-    Serial.printf("[wifi] provisioned while offline -> mode auto\n");
+    Console().printf("[wifi] provisioned while offline -> mode auto\n");
   }
   if (g_silent) {
     g_silent = false;
@@ -2819,10 +2824,10 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
   } else if (from_offline && g_radio_up && g_silent) {
     g_silent = false;
     pm_go_to_wake();
-    Serial.printf("[wifi] leaving offline mode: rejoining\n");
+    Console().printf("[wifi] leaving offline mode: rejoining\n");
   } else if (from_offline && !g_radio_up) {
     // Booted offline (radio never started): bring it up in place now.
-    Serial.printf("[wifi] leaving offline mode: starting the radio\n");
+    Console().printf("[wifi] leaving offline mode: starting the radio\n");
     radio_bringup(false);
   }
   if (g_policy.mode != lm_wifi_scan::kModeManual) g_window_until = 0;
@@ -2830,7 +2835,7 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
 
 void netstack_wifi_rejoin() {
   if (g_policy.mode == lm_wifi_scan::kModeOffline) {
-    Serial.printf("[wifi] rejoin ignored: offline mode (switch the mode first)\n");
+    Console().printf("[wifi] rejoin ignored: offline mode (switch the mode first)\n");
     return;
   }
   if (g_policy.mode == lm_wifi_scan::kModeManual)
@@ -2838,7 +2843,7 @@ void netstack_wifi_rejoin() {
   if (!g_radio_up) radio_bringup(false);
   g_scan_sched.kick((uint32_t)millis());
   if (!g_scan_matched) g_force_sweep = true;
-  Serial.printf("[wifi] rejoin requested%s\n",
+  Console().printf("[wifi] rejoin requested%s\n",
                 g_policy.mode == lm_wifi_scan::kModeManual ? " (manual: 2 min join window)" : "");
 }
 
@@ -2925,7 +2930,7 @@ static void takeover_scan(bool live) {
   bool idle = g_s->takeover.idle(live, now, [] { return lm_ws_session_busy(); });
   ns_tcp_set_takeover_ok(idle ? 1u : 0u);
   if (!ns_tcp_take_takeover_request() || !idle) return;
-  Serial.printf("*** SERVER session %d idle %lus — taken over by a new client ***\n",
+  Console().printf("*** SERVER session %d idle %lus — taken over by a new client ***\n",
                 sess_index(g_s) + 1, (unsigned long)((now - g_s->takeover.last_msg_ms) / 1000));
   ns_tcp_set_serving_live(0u);
   ns_tcp_set_takeover_ok(0u);
@@ -2947,7 +2952,7 @@ static bool takeover_finish(bool slot_open) {
   g_s->ws_closing = false;
   g_s->bio_tx = g_s->bio_rx = 0;
   g_s->takeover.relistened();
-  Serial.println("*** SERVER re-listening for the new client ***");
+  Console().println("*** SERVER re-listening for the new client ***");
   return true;
 }
 
@@ -2962,7 +2967,7 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
   if (a == A::kNone) return;
   uint32_t now_ms = (uint32_t)millis();
   if (a == A::kAbandon) {
-    Serial.printf("[t=%lu] [join] 4-way: M2 refused (M1 re-sent), session %lu rejected\n",
+    Console().printf("[t=%lu] [join] 4-way: M2 refused (M1 re-sent), session %lu rejected\n",
                   (unsigned long)now_ms, (unsigned long)g_psk_watch.rejected_sessions());
     return;
   }
@@ -2973,7 +2978,7 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
   g_improv_join.forget();  // the corrected SendWifi is a fresh join, never a ride
   improv_supervision(kBleSupervisionMs);  // queued behind the error (the wait is over)
   g_reject_report_ms = g_fallback_pending ? 0 : (now_ms | 1);
-  Serial.printf("[t=%lu] [ble] \"%s\": password rejected (%lu sessions, %lu ms) — Improv "
+  Console().printf("[t=%lu] [ble] \"%s\": password rejected (%lu sessions, %lu ms) — Improv "
                 "UNABLE_TO_CONNECT\n", (unsigned long)now_ms, g_ssid,
                 (unsigned long)g_psk_watch.rejected_sessions(),
                 (unsigned long)(now_ms - g_psk_watch.started_ms()));
@@ -2985,7 +2990,7 @@ static void psk_reject_act(lm_join::PskRejectWatch::Action a) {
 // this boot), the Improv error stays (its lease is not the reported network joining), and
 // the caller drops the pending redirect. Effects keep running throughout.
 static void fall_back_to_last_good(uint32_t now_ms) {
-  Serial.printf("[t=%lu] [wifi] password for \"%s\" rejected -> back to \"%s\"\n",
+  Console().printf("[t=%lu] [wifi] password for \"%s\" rejected -> back to \"%s\"\n",
                 (unsigned long)now_ms, g_ssid, g_last_good.ssid());
   strncpy(g_ssid, g_last_good.ssid(), sizeof g_ssid - 1);
   strncpy(g_pass, g_last_good.pass(), sizeof g_pass - 1);
@@ -3020,7 +3025,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
     improv_ble_request_disconnect();
   }
   g_s->was_active = wss_active;
-  if (s != g_s->last_state) { Serial.printf("*** SERVER %d state -> %u ***\n", sess_index(g_s) + 1, s); g_s->last_state = s; }
+  if (s != g_s->last_state) { Console().printf("*** SERVER %d state -> %u ***\n", sess_index(g_s) + 1, s); g_s->last_state = s; }
   // Graceful load-shedding gate. Arm the tcp layer to fast-REJECT (RST|ACK) a SYN from a
   // DIFFERENT peer ONLY while this slot is a live, established, actively-serving session —
   // s==2 AND the WS/TLS session is up. Disarm otherwise (LISTEN, SynRcvd, pre-WS
@@ -3080,7 +3085,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->hs_since = millis() == 0 ? 1 : millis();
         g_s->hs_prog = prog;
       } else if (millis() - g_s->hs_since > 4000) {
-        Serial.println("*** SERVER handshake wedge (peer silent pre-WS) — reclaiming ***");
+        Console().println("*** SERVER handshake wedge (peer silent pre-WS) — reclaiming ***");
         // Reset the silent peer before taking its slot. A browser's preconnected socket
         // looks exactly like this (TLS done, no request yet); left alive on its side,
         // Chrome later sends the request into the dead connection, gets the listener's
@@ -3133,7 +3138,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->txstuck_since = millis() == 0 ? 1 : millis();
         g_s->last_una = una;
       } else if (millis() - g_s->txstuck_since > 6000) {
-        Serial.println("*** SERVER post-WS peer-gone (no ACK 6s) — reclaiming ***");
+        Console().println("*** SERVER post-WS peer-gone (no ACK 6s) — reclaiming ***");
         // Reset the peer before re-listening, as the pre-WS reclaim does. Re-listening alone
         // left the client's socket half-open: a reply it never received (the uplink lost it)
         // stranded the app at "syncing clock" on a connection the device had already
@@ -3193,7 +3198,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->close_since = millis() == 0 ? 1 : millis();
         g_s->close_prog = prog;
       } else if (millis() - g_s->close_since > 8000) {
-        Serial.println("*** SERVER served-and-closing, no FIN 8s — reclaiming ***");
+        Console().println("*** SERVER served-and-closing, no FIN 8s — reclaiming ***");
         static uint32_t ciss = 0x7000;
         ns_tcp_listen(g_offer_ip, SERVER_PORT, ciss + 0x100000u * (uint32_t)sess_index(g_s));
         ciss += 0x1000;
@@ -3210,7 +3215,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
   if (s == 2 && TLS_SERVER) { // Established: drive the TLS handshake, then read+echo
     if (!g_s->tls_hs) {
       int hs = cur_ssl()->MBEDTLS_PRIVATE(state);
-      if (hs != g_s->last_hstate) { Serial.printf("  TLS hs state -> %d\n", hs); g_s->last_hstate = hs; }
+      if (hs != g_s->last_hstate) { Console().printf("  TLS hs state -> %d\n", hs); g_s->last_hstate = hs; }
       // Strictly below render (D-460, as PR-40 did for the mesh's crypto): the server's
       // ECDHE + ECDSA steps (~0.5-0.8 s of CPU on a C6) shared render's priority while
       // netstack_data_plane_active() raised the loop for a new client, and time-sliced
@@ -3226,9 +3231,9 @@ __attribute__((always_inline)) static inline void serve_slot() {
       }
       if (r == 0) {
         g_s->tls_hs = true;
-        Serial.printf("*** TLS HANDSHAKE COMPLETE (%s) ***\n", mbedtls_ssl_get_ciphersuite(cur_ssl()));
+        Console().printf("*** TLS HANDSHAKE COMPLETE (%s) ***\n", mbedtls_ssl_get_ciphersuite(cur_ssl()));
       } else if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) {
-        Serial.printf("*** TLS handshake err -0x%04x ***\n", (unsigned)-r);
+        Console().printf("*** TLS handshake err -0x%04x ***\n", (unsigned)-r);
         tls_session_reset();
         g_s->bio_tx = g_s->bio_rx = 0;
       }
@@ -3269,7 +3274,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
       uint8_t rb[600];
       int r = mbedtls_ssl_read(cur_ssl(), rb, sizeof(rb));
       if (r > 0) {
-        Serial.printf("*** TLS RX %d B — echoing ***\n", r);
+        Console().printf("*** TLS RX %d B — echoing ***\n", r);
         int off = 0;
         while (off < r) {
           int w = mbedtls_ssl_write(cur_ssl(), rb + off, r - off);
@@ -3282,7 +3287,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
     uint8_t rb[600];
     uint32_t rn = ns_tcp_recv(rb, sizeof(rb));
     if (rn > 0) {
-      Serial.printf("*** SERVER RX %u B — echoing ***\n", rn);
+      Console().printf("*** SERVER RX %u B — echoing ***\n", rn);
       tcp_send_all(rb, rn);
     }
   } else if (s == 4 || s == 0) { // Done/Closed: re-arm the listener for the next client
@@ -3290,7 +3295,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
     ns_tcp_listen(g_offer_ip, SERVER_PORT, niss + 0x100000u * (uint32_t)sess_index(g_s));
     niss += 0x1000;
     if (TLS_SERVER) session_clear();
-    Serial.println("*** SERVER re-listening ***");
+    Console().println("*** SERVER re-listening ***");
   }
 }
 
@@ -3341,7 +3346,7 @@ __attribute__((noinline)) static void sntp_service(bool up) {
   if (lm_sntp_take_round()) {
     char line[320];
     if (lm_sntp_status_line(now, reinterpret_cast<uint8_t *>(line), sizeof line) > 0)
-      Serial.printf("[t=%lu] %s\n", (unsigned long)millis(), line);
+      Console().printf("[t=%lu] %s\n", (unsigned long)millis(), line);
   }
 }
 
@@ -3434,14 +3439,14 @@ void netstack_loop() {
   static uint32_t allf = 0;
   if (st == DONE && n >= 10 && allf < 30) {
     allf++;
-    Serial.printf("  rx fc=%02x%02x a1=%02x:%02x:%02x len=%u\n", rx[0], rx[1], rx[4], rx[5], rx[6], n);
+    Console().printf("  rx fc=%02x%02x a1=%02x:%02x:%02x len=%u\n", rx[0], rx[1], rx[4], rx[5], rx[6], n);
   }
   // Diagnostic: after we enter FOURWAY, log every frame from the AP addressed to us
   // (any FC), so we can see whether M3 (a data frame) actually reaches our ring.
   static uint32_t apf = 0;
   if (st == FOURWAY && n >= 16 && memcmp(rx + 4, OUR_MAC, 6) == 0 &&
       (memcmp(rx + 10, g_bssid, 6) == 0 || memcmp(rx + 16, g_bssid, 6) == 0)) {
-    if (apf++ < 12) Serial.printf("  AP->us fc=%02x%02x len=%u\n", rx[0], rx[1], n);
+    if (apf++ < 12) Console().printf("  AP->us fc=%02x%02x len=%u\n", rx[0], rx[1], n);
   }
   // Accept frames addressed to us (A1 == our MAC) OR group-addressed (A1 I/G bit set:
   // broadcast/multicast), as long as they come from our AP (A2 == BSSID) — or, for the
@@ -3470,21 +3475,21 @@ void netstack_loop() {
       }
       if (status == 0) {
         int a = build_assoc(f); ns_mac_send(f, a, 0); st = ASSOC; t = millis();
-        Serial.printf("[t=%lu] auth ok -> assoc\n", (unsigned long)millis());
+        Console().printf("[t=%lu] auth ok -> assoc\n", (unsigned long)millis());
       } else {
         static uint32_t arl = 0;
-        if (arl++ < 8) Serial.printf("[t=%lu] auth refused status=%u\n", (unsigned long)millis(), status);
+        if (arl++ < 8) Console().printf("[t=%lu] auth refused status=%u\n", (unsigned long)millis(), status);
       }
     } else if (rx[0] == 0x10 && st == ASSOC) { // assoc resp
       uint16_t status = rx[26] | (rx[27] << 8);
-      Serial.printf("assoc status=%u\n", status);
-      if (status == 0) { st = FOURWAY; t = millis(); Serial.println("ASSOCIATED -> 4-way"); }
+      Console().printf("assoc status=%u\n", status);
+      if (status == 0) { st = FOURWAY; t = millis(); Console().println("ASSOCIATED -> 4-way"); }
     } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st == AUTH) {
       // The AP tearing down (its view of) our old association while we try to re-auth:
       // log it (rate-limited) — it says the AP heard us and dropped the stale station.
       static uint32_t adl = 0;
       if (adl++ < 8)
-        Serial.printf("[t=%lu] [join] AP %s (reason=%u) while authenticating\n", (unsigned long)millis(),
+        Console().printf("[t=%lu] [join] AP %s (reason=%u) while authenticating\n", (unsigned long)millis(),
                       rx[0] == 0xc0 ? "deauth" : "disassoc",
                       (unsigned)((n >= 26) ? (rx[24] | (rx[25] << 8)) : 0));
     } else if ((rx[0] == 0xc0 || rx[0] == 0xa0) && st != AUTH) { // deauth / disassoc from our AP
@@ -3498,7 +3503,7 @@ void netstack_loop() {
       // re-auth/assoc/4-way is quick — and reset the now-dead lease + TCP/TLS/WS so the
       // server re-listens on the fresh link.
       uint16_t reason = (n >= 26) ? (uint16_t)(rx[24] | (rx[25] << 8)) : 0;
-      Serial.printf("[t=%lu] *** WiFi %s (reason=%u) — re-joining ***\n",
+      Console().printf("[t=%lu] *** WiFi %s (reason=%u) — re-joining ***\n",
                     (unsigned long)millis(), rx[0] == 0xc0 ? "DEAUTH" : "DISASSOC", reason);
       // Mid-4-way (reason 15 = handshake timeout, 2/23 = an AP that refuses outright):
       // evidence for the wrong-password watch (psk_reject.h). The re-join below is the
@@ -3523,7 +3528,7 @@ void netstack_loop() {
             // M1; the AP retransmits EAPOL-M1 until we answer, by which point the PMK is ready.
             static uint32_t waitlog = 0;
             if (millis() - waitlog > 500) { waitlog = millis();
-              Serial.printf("[t=%lu] 4-way: PMK deriving, deferring M2 (AP retransmits M1)\n", (unsigned long)millis()); }
+              Console().printf("[t=%lu] 4-way: PMK deriving, deferring M2 (AP retransmits M1)\n", (unsigned long)millis()); }
             continue;
           }
           uint8_t sn[32]; esp_fill_random(sn, 32);
@@ -3534,13 +3539,13 @@ void netstack_loop() {
         int exact = 4 + ((e[2] << 8) | e[3]); if (exact > 0 && exact <= elen) elen = exact;
         uint16_t kinfo = (e[5] << 8) | e[6]; // 802.1X(4) + desc_type(1) then key_info BE
         uint32_t dg = ns_wpa_diag(e, elen);
-        Serial.printf("4-way: diag=%02x (parse=%u mic=%u install=%u ack=%u secure=%u micok=%u)\n",
+        Console().printf("4-way: diag=%02x (parse=%u mic=%u install=%u ack=%u secure=%u micok=%u)\n",
                       dg & 0xff, dg & 1, (dg >> 1) & 1, (dg >> 2) & 1, (dg >> 3) & 1,
                       (dg >> 4) & 1, (dg >> 5) & 1);
         uint8_t reply[160];
         uint32_t r = ns_wpa_on_eapol(e, elen, reply, sizeof(reply));
         uint32_t code = r >> 16, rl = r & 0xffff;
-        Serial.printf("4-way: EAPOL %dB key_info=%04x -> code=%u reply=%u\n", elen, kinfo, code, rl);
+        Console().printf("4-way: EAPOL %dB key_info=%04x -> code=%u reply=%u\n", elen, kinfo, code, rl);
         if (code >= 1 && rl > 0) {
           int dl = build_eapol_data(f, reply, rl);
           ns_mac_send(f, dl, 0);
@@ -3569,7 +3574,7 @@ void netstack_loop() {
         if (code == 2) g_psk_watch.on_m3();  // the AP took our M2: the password is right
         if (code == 2) {
           st = DONE;
-          Serial.printf("[t=%lu] *** 4-WAY COMPLETE — CCMP KEYS INSTALLED, LINK UP ***\n", (unsigned long)millis());
+          Console().printf("[t=%lu] *** 4-WAY COMPLETE — CCMP KEYS INSTALLED, LINK UP ***\n", (unsigned long)millis());
           install_hw_key(); // program HW slot so auto-ACK + HW decrypt coexist
         }
       }
@@ -3590,7 +3595,7 @@ void netstack_loop() {
       }
       static uint32_t pf = 0;
       if (pf++ < 8)
-        Serial.printf("  prot AP->us fc=%02x%02x len=%u ccmp@24=[%02x %02x %02x %02x] decrypt=%u\n",
+        Console().printf("  prot AP->us fc=%02x%02x len=%u ccmp@24=[%02x %02x %02x %02x] decrypt=%u\n",
                       rx[0], rx[1], n, rx[24], rx[25], rx[26], rx[27], pl);
       note_rx_sa(rx);
       handle_l3(pt, pl);
@@ -3598,7 +3603,7 @@ void netstack_loop() {
       // HW-decrypted data frame from the AP (Protected bit cleared, CCMP header
       // stripped by hardware): the LLC/SNAP + L3 payload follows the 24-byte header.
       static uint32_t hwf = 0;
-      if (hwf++ < 6) Serial.printf("  HW-DECRYPTED fc=%02x%02x len=%u llc=[%02x %02x .. %02x %02x]\n",
+      if (hwf++ < 6) Console().printf("  HW-DECRYPTED fc=%02x%02x len=%u llc=[%02x %02x .. %02x %02x]\n",
                                    rx[0], rx[1], n, rx[24], rx[25], rx[30], rx[31]);
       note_rx_sa(rx);
       handle_l3(rx + 24, n - 24);
@@ -3645,11 +3650,11 @@ void netstack_loop() {
           lm_wifi::Provision pa = lm_wifi::on_provision(g_creds_ready, g_leased, g_ssid, g_pass,
                                                         nssid, npass);
           if (pa == lm_wifi::Provision::kKeepJoined) {
-            Serial.printf("[t=%lu] [wire] PROV received (ssid=%s) — already joined, link kept; "
+            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joined, link kept; "
                           "PROV re-received at IP %u.%u.%u.%u\n", (unsigned long)millis(),
                           nssid, g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
           } else if (pa == lm_wifi::Provision::kKeepJoining) {
-            Serial.printf("[t=%lu] [wire] PROV received (ssid=%s) — already joining that "
+            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) — already joining that "
                           "network, join continues\n", (unsigned long)millis(), nssid);
           } else {
             strncpy(g_ssid, nssid, sizeof g_ssid - 1);
@@ -3670,7 +3675,7 @@ void netstack_loop() {
             on_provisioned();
             ns_pmk_begin((const uint8_t *)g_ssid, strlen(g_ssid), (const uint8_t *)g_pass,
                          strlen(g_pass));
-            Serial.printf("[t=%lu] [wire] PROV received (ssid=%s) -> associating\n",
+            Console().printf("[t=%lu] [wire] PROV received (ssid=%s) -> associating\n",
                           (unsigned long)millis(), g_ssid);
           }
 #if defined(LM_MESH_SPIKE)
@@ -3703,27 +3708,27 @@ void netstack_loop() {
           uint32_t nowc = (uint32_t)millis();
           if (strcmp(arg, "SCAN") == 0) {
             g_force_sweep = true;
-            Serial.printf("[t=%lu] [wifi] console: sweep requested\n", (unsigned long)nowc);
+            Console().printf("[t=%lu] [wifi] console: sweep requested\n", (unsigned long)nowc);
           } else if (strcmp(arg, "DHCP") == 0) {
             drop_link_for_new_network();
-            Serial.printf("[t=%lu] [wifi] console: lease dropped -> re-DISCOVER\n",
+            Console().printf("[t=%lu] [wifi] console: lease dropped -> re-DISCOVER\n",
                           (unsigned long)nowc);
           } else if (strcmp(arg, "TXRATE auto") == 0) {
             g_tx_rate_fixed = false;
             g_rc.reset();
             g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = 0;
-            Serial.printf("[t=%lu] [wifi] console: data TX rate adaptive\n", (unsigned long)nowc);
+            Console().printf("[t=%lu] [wifi] console: data TX rate adaptive\n", (unsigned long)nowc);
           } else if (strncmp(arg, "TXRATE ", 7) == 0) {
             g_tx_rate = (uint8_t)strtoul(arg + 7, nullptr, 0);
             g_tx_rate_fixed = true;
             g_txr_frames = g_txr_first = g_txr_retried = g_txr_failed = g_txr_nocompl = 0;
-            Serial.printf("[t=%lu] [wifi] console: data TX rate code 0x%x\n", (unsigned long)nowc,
+            Console().printf("[t=%lu] [wifi] console: data TX rate code 0x%x\n", (unsigned long)nowc,
                           (unsigned)g_tx_rate);
           } else if (strcmp(arg, "TXRC") == 0) {
-            Serial.printf("[rc] %s, best %u kb/s\n", g_tx_rate_fixed ? "pinned" : "adaptive",
+            Console().printf("[rc] %s, best %u kb/s\n", g_tx_rate_fixed ? "pinned" : "adaptive",
                           (unsigned)lm_rate::kRates[g_rc.last_best()].kbps);
             for (int i = 0; i < lm_rate::kNumRates; i++)
-              Serial.printf("[rc]   %5u kb/s  p=%3u.%02u%%  attempts=%u\n",
+              Console().printf("[rc]   %5u kb/s  p=%3u.%02u%%  attempts=%u\n",
                             (unsigned)lm_rate::kRates[i].kbps, (unsigned)(g_rc.prob(i) / 100),
                             (unsigned)(g_rc.prob(i) % 100), (unsigned)g_rc.tried(i));
           } else if (strncmp(arg, "DELACK ", 7) == 0) {
@@ -3733,11 +3738,11 @@ void netstack_loop() {
           } else if (strncmp(arg, "TXTRIES ", 8) == 0) {
             uint32_t n = strtoul(arg + 8, nullptr, 10);
             g_tx_tries = (uint8_t)(n < 1 ? 1 : n > 15 ? 15 : n);
-            Serial.printf("[t=%lu] [wifi] console: data TX attempts %u\n", (unsigned long)nowc,
+            Console().printf("[t=%lu] [wifi] console: data TX attempts %u\n", (unsigned long)nowc,
                           (unsigned)g_tx_tries);
           } else if (strncmp(arg, "SCANMISS ", 9) == 0) {
             g_scan_blind = (uint32_t)strtoul(arg + 9, nullptr, 10);
-            Serial.printf("[t=%lu] [wifi] console: the next %lu sweep(s) hear nothing\n",
+            Console().printf("[t=%lu] [wifi] console: the next %lu sweep(s) hear nothing\n",
                           (unsigned long)nowc, (unsigned long)g_scan_blind);
           } else if (strcmp(arg, "GIVEUP") == 0) {
             st = AUTH;
@@ -3745,7 +3750,7 @@ void netstack_loop() {
             t = 0;
             drop_link_for_new_network();
             g_force_giveup = true;
-            Serial.printf("[t=%lu] [wifi] console: re-joining via the random-MAC fallback\n",
+            Console().printf("[t=%lu] [wifi] console: re-joining via the random-MAC fallback\n",
                           (unsigned long)nowc);
           } else {
             netstack_console_hook(pbuf, plen);
@@ -3768,7 +3773,7 @@ void netstack_loop() {
     if (st_now != diag_last_state) {
       // disc=0x.. : the HCI reason of the last disconnect (0x08 supervision timeout,
       // 0x13 central closed, 0x22 LL response timeout, 0x28 instant passed).
-      Serial.printf("[t=%lu] [ble] link state=%lu connected=%d leased=%d disc=0x%02lx\n",
+      Console().printf("[t=%lu] [ble] link state=%lu connected=%d leased=%d disc=0x%02lx\n",
                     (unsigned long)millis(), (unsigned long)st_now,
                     improv_ble_central_connected(), g_leased ? 1 : 0,
                     (unsigned long)ns_ble_last_disc_reason());
@@ -3778,7 +3783,7 @@ void netstack_loop() {
   {
     uint32_t ack_ms;
     if (improv_ble_take_notify_ack_ms(&ack_ms)) {  // HITL metric: send -> central has it
-      Serial.printf("[t=%lu] [ble] improv notify acked in %lu ms\n", (unsigned long)millis(),
+      Console().printf("[t=%lu] [ble] improv notify acked in %lu ms\n", (unsigned long)millis(),
                     (unsigned long)ack_ms);
       g_reject_report_ms = 0;  // the central has the wrong-password report: join again
     }
@@ -3787,7 +3792,7 @@ void netstack_loop() {
     uint32_t sup = ns_ble_supervision_10ms();
     if (sup != sup_last) {
       if (sup)
-        Serial.printf("[t=%lu] [ble] supervision timeout %lu ms\n", (unsigned long)millis(),
+        Console().printf("[t=%lu] [ble] supervision timeout %lu ms\n", (unsigned long)millis(),
                       (unsigned long)sup * 10);
       sup_last = sup;
     }
@@ -3812,9 +3817,9 @@ void netstack_loop() {
     bool ok = lm_store_wifi_credentials(g_ssid, g_pass);
     g_persist.on_written(ok, (uint32_t)millis());
     if (ok)
-      Serial.printf("[t=%lu] [wifi] credentials stored (ssid=%s)\n", (unsigned long)millis(), g_ssid);
+      Console().printf("[t=%lu] [wifi] credentials stored (ssid=%s)\n", (unsigned long)millis(), g_ssid);
     else
-      Serial.printf("[t=%lu] [wifi] storing credentials FAILED (ssid=%s) — will retry\n",
+      Console().printf("[t=%lu] [wifi] storing credentials FAILED (ssid=%s) — will retry\n",
                     (unsigned long)millis(), g_ssid);
   }
   // The committed network isn't reachable where we last looked: missing from the boot scan
@@ -3846,7 +3851,7 @@ void netstack_loop() {
     if (!g_hop.active() && g_radio_up && !g_silent && st == AUTH && !g_scan_matched &&
         g_improv_scan.take_retry(now_ms, retry_gap)) {
       g_force_sweep = true;
-      Serial.printf("[t=%lu] [ble] \"%s\" not seen yet — Improv retry sweep %lu (%lu s into "
+      Console().printf("[t=%lu] [ble] \"%s\" not seen yet — Improv retry sweep %lu (%lu s into "
                     "the join; reported unreachable after %lu s)%s\n", (unsigned long)now_ms,
                     g_ssid, (unsigned long)(g_improv_scan.misses() + 1),
                     (unsigned long)((now_ms - g_improv_scan.started_ms()) / 1000),
@@ -3864,7 +3869,7 @@ void netstack_loop() {
       // (A forced sweep is the Improv fresh join's live scan, its retries, or the console's
       // WIFI SCAN — not a verdict on the AP: the old label called the fresh join's first
       // sweep "not answering auth" before a single auth had gone out.)
-      Serial.printf("[t=%lu] [wifi] \"%s\" %s — background scan %u (effect keeps running)\n",
+      Console().printf("[t=%lu] [wifi] \"%s\" %s — background scan %u (effect keeps running)\n",
                     (unsigned long)now_ms, g_ssid,
                     forced                 ? "forced sweep"
                     : g_scan_matched       ? "not answering auth"
@@ -3878,7 +3883,7 @@ void netstack_loop() {
     } else if (hs == lm_wifi_scan::ChannelHop::Step::kDone && g_sweep_forced && st != AUTH) {
       // A diagnostic sweep while associated: report, change nothing about the link.
       if (g_scan_blind) g_scan_blind--;
-      Serial.printf("[t=%lu] [wifi] background scan (forced): \"%s\" %s\n", (unsigned long)now_ms,
+      Console().printf("[t=%lu] [wifi] background scan (forced): \"%s\" %s\n", (unsigned long)now_ms,
                     g_ssid, g_hop.found() ? "seen" : "not seen");
       esp_wifi_set_channel(g_chan, WIFI_SECOND_CHAN_NONE);
     } else if (hs == lm_wifi_scan::ChannelHop::Step::kDone) {
@@ -3900,13 +3905,13 @@ void netstack_loop() {
         mark_seen();
         mac_own_bssid();
         if (moved) g_authw.reset();  // a new AP/channel: its own unanswered-auth clock
-        Serial.printf("[t=%lu] [wifi] background scan found \"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x "
+        Console().printf("[t=%lu] [wifi] background scan found \"%s\" bssid=%02x:%02x:%02x:%02x:%02x:%02x "
                       "ch=%u%s — joining\n", (unsigned long)now_ms, g_ssid, g_bssid[0], g_bssid[1],
                       g_bssid[2], g_bssid[3], g_bssid[4], g_bssid[5], g_chan,
                       moved ? "" : " (unchanged)");
       } else {
         g_scan_matched = false;
-        Serial.printf("[t=%lu] [wifi] background scan: \"%s\" not found; next in %lu s%s (BLE "
+        Console().printf("[t=%lu] [wifi] background scan: \"%s\" not found; next in %lu s%s (BLE "
                       "Improv stays up to re-provision)\n", (unsigned long)now_ms, g_ssid,
                       g_scan_sched.armed()
                           ? (unsigned long)((g_scan_sched.next_ms() - now_ms) / 1000)
@@ -3935,7 +3940,7 @@ void netstack_loop() {
         improv_ble_set_join_error(IMPROV_JOIN_FAILURE_NOT_FOUND);
         improv_supervision(kBleSupervisionMs);  // queued behind the error
         g_improv_join.forget();  // the app's retry SendWifi is a fresh join, never a ride
-        Serial.printf("[t=%lu] [ble] \"%s\" not found in %lu sweeps over %lu s (directed probe "
+        Console().printf("[t=%lu] [ble] \"%s\" not found in %lu sweeps over %lu s (directed probe "
                       "incl.) — Improv error UNABLE_TO_CONNECT; creds kept, background rescan "
                       "continues\n", (unsigned long)now_ms, g_ssid,
                       (unsigned long)g_improv_scan.misses(),
@@ -3982,10 +3987,10 @@ void netstack_loop() {
       d = build_deauth(f);
       ns_mac_send(f, d, 0);
       if (!deauthed) {
-        Serial.printf("[t=%lu] deauth sent to clear any stale association for our MAC\n",
+        Console().printf("[t=%lu] deauth sent to clear any stale association for our MAC\n",
                       (unsigned long)now_ms);
       } else {
-        Serial.printf("[t=%lu] [join] no auth response after %lu tries (%lu ms) — re-sending "
+        Console().printf("[t=%lu] [join] no auth response after %lu tries (%lu ms) — re-sending "
                       "disassoc+deauth, seq -> %u\n", (unsigned long)now_ms,
                       (unsigned long)g_authw.tries(), (unsigned long)g_authw.waited_ms(now_ms),
                       (unsigned)((g_seq.peek() + 1024) & 0x0fff));
@@ -4004,7 +4009,7 @@ void netstack_loop() {
       g_mac_fallback = true;
       mac_own_bssid();
       g_authw.reset();
-      Serial.printf("[t=%lu] [join] no auth response for %lu ms — falling back to random MAC "
+      Console().printf("[t=%lu] [join] no auth response for %lu ms — falling back to random MAC "
                     "%02x:%02x:%02x:%02x:%02x:%02x for this boot\n", (unsigned long)now_ms,
                     (unsigned long)lm_join::kGiveUpMs, OUR_MAC[0], OUR_MAC[1], OUR_MAC[2],
                     OUR_MAC[3], OUR_MAC[4], OUR_MAC[5]);
@@ -4018,7 +4023,7 @@ void netstack_loop() {
   // Sharing AP: "auth ok -> assoc" then silence) or a stalled 4-way used to park the join in
   // ASSOC/FOURWAY forever. Re-drive it from AUTH (the PMK is cached, so it's quick).
   if ((st == ASSOC && millis() - t > 1000) || (st == FOURWAY && millis() - t > 4000)) {
-    Serial.printf("[t=%lu] join stalled in %s — re-joining from auth\n", (unsigned long)millis(),
+    Console().printf("[t=%lu] join stalled in %s — re-joining from auth\n", (unsigned long)millis(),
                   st == ASSOC ? "assoc" : "4-way");
     if (st == FOURWAY) psk_reject_act(g_psk_watch.on_session_end(false, (uint32_t)millis()));
     st = AUTH;
@@ -4069,7 +4074,7 @@ void netstack_loop() {
         redirect_last_ms = 0;
         ble_creds_pending = true;
         if (!g_leased) improv_ble_set_state(IMPROV_STATE_PROVISIONING);
-        Serial.printf("[t=%lu] [ble] wifi-settings re-received (ssid=%s) — riding the fresh join "
+        Console().printf("[t=%lu] [ble] wifi-settings re-received (ssid=%s) — riding the fresh join "
                       "started %lu ms ago (%s)\n", (unsigned long)now_ms, s,
                       (unsigned long)(now_ms - g_improv_join.started_ms()),
                       g_leased ? "leased: re-answering redirect" : "still joining");
@@ -4121,7 +4126,7 @@ void netstack_loop() {
         // 6 s back.
         improv_supervision(kImprovWaitSupervisionMs);
         g_reject_report_ms = 0;
-        Serial.printf("[t=%lu] [ble] wifi-settings received (ssid=%s%s) -> fresh join: %sscan "
+        Console().printf("[t=%lu] [ble] wifi-settings received (ssid=%s%s) -> fresh join: %sscan "
                       "now, associating + PROVISIONING\n", (unsigned long)now_ms, s,
                       same_creds ? ", same as committed" : "",
                       was_linked ? "link dropped, " : "");
@@ -4143,7 +4148,7 @@ void netstack_loop() {
       // The AP showed up after we reported it not found: clear the Improv error. With the
       // central still connected the redirect below does it (PROVISIONED + result); with
       // it gone, set the same state now so a central that reconnects reads success.
-      Serial.printf("[t=%lu] [ble] \"%s\" joined after a failure report — clearing the "
+      Console().printf("[t=%lu] [ble] \"%s\" joined after a failure report — clearing the "
                     "Improv error\n", (unsigned long)millis(), g_ssid);
       if (!improv_ble_central_connected()) {
         char url[40];
@@ -4173,7 +4178,7 @@ void netstack_loop() {
         improv_ble_send_redirect(url);
         improv_ble_set_state(IMPROV_STATE_PROVISIONED);
         if (redirect_last_ms == 0) {
-          Serial.printf("[t=%lu] [ble] PROVISIONED -> redirect %s (retrying until central acks)\n",
+          Console().printf("[t=%lu] [ble] PROVISIONED -> redirect %s (retrying until central acks)\n",
                         (unsigned long)now, url);
           // The join is over: 6 s again, queued behind the redirect (the central reads it
           // first), so a central that leaves without a disconnect the board hears does not
@@ -4199,7 +4204,7 @@ void netstack_loop() {
     t = millis();
     if (g_have_offer && ++s_req_tries > 8) {
       g_have_offer = false;
-      Serial.printf("[t=%lu] [dhcp] no ACK for the REQUEST -> re-DISCOVER\n",
+      Console().printf("[t=%lu] [dhcp] no ACK for the REQUEST -> re-DISCOVER\n",
                     (unsigned long)millis());
     }
     if (g_have_offer) send_dhcp(3, g_offer_ip, g_server_id, "REQUEST");
@@ -4222,11 +4227,11 @@ void netstack_loop() {
     // the renewal until the wss is idle is safe.
     if (age >= g_lease_secs / 2 && !any_ws_up() && millis() - g_last_renew_ms > 5000) {
       g_last_renew_ms = millis();
-      Serial.printf("[dhcp] T1 renew (age=%us/%us)\n", (unsigned)age, (unsigned)g_lease_secs);
+      Console().printf("[dhcp] T1 renew (age=%us/%us)\n", (unsigned)age, (unsigned)g_lease_secs);
       send_dhcp(3, g_offer_ip, g_server_id, "RENEW");
     }
     if (age >= g_lease_secs) { // expired with no ACK — fall back to a fresh DORA
-      Serial.println("[dhcp] lease EXPIRED — re-DISCOVER");
+      Console().println("[dhcp] lease EXPIRED — re-DISCOVER");
       g_leased = false;
       g_rx_shed_ok = false;  // no shedding until the next lease (coex_timer_cb)
       g_have_offer = false;
@@ -4255,7 +4260,7 @@ void netstack_loop() {
       // New address (first lease, or a re-DISCOVER / renewal that moved us): restart the
       // 3-announcement burst so browsers (the bridge) learn the new A record promptly.
       if (mdns_ip[0] != 0)
-        Serial.printf("[mdns] IP changed %u.%u.%u.%u -> %u.%u.%u.%u — re-announcing\n",
+        Console().printf("[mdns] IP changed %u.%u.%u.%u -> %u.%u.%u.%u — re-announcing\n",
                       mdns_ip[0], mdns_ip[1], mdns_ip[2], mdns_ip[3], g_offer_ip[0],
                       g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
       memcpy(mdns_ip, g_offer_ip, 4);
@@ -4286,7 +4291,7 @@ void netstack_loop() {
       if (renamed) send_mdns_goodbye();
       send_mdns_announce();
       if (mdns_sent++ == 0)
-        Serial.printf("[mdns] announcing _splanc._tcp on %u.%u.%u.%u\n", g_offer_ip[0],
+        Console().printf("[mdns] announcing _splanc._tcp on %u.%u.%u.%u\n", g_offer_ip[0],
                       g_offer_ip[1], g_offer_ip[2], g_offer_ip[3]);
     }
   }
@@ -4310,7 +4315,7 @@ void netstack_loop() {
     static uint32_t gate_log_ms = 0;
     if (st == DONE && g_leased && millis() - gate_log_ms > 5000) {
       gate_log_ms = millis();
-      Serial.printf("[tls] :443 held closed — device identity %s\n",
+      Console().printf("[tls] :443 held closed — device identity %s\n",
                     device_cert_machine().state_name());
     }
   }
@@ -4337,7 +4342,7 @@ void netstack_loop() {
         else g_s->bio_tx = g_s->bio_rx = 0;
         g_relisten_new_ip = false;
       }
-      Serial.printf("*** TCP LISTEN on %u.%u.%u.%u:%u — heapless server ***\n",
+      Console().printf("*** TCP LISTEN on %u.%u.%u.%u:%u — heapless server ***\n",
                     g_offer_ip[0], g_offer_ip[1], g_offer_ip[2], g_offer_ip[3], SERVER_PORT);
     } else {
       static int pc = 0;
@@ -4345,8 +4350,8 @@ void netstack_loop() {
       else {
         uint8_t syn[80];
         uint32_t n = ns_tcp_connect(g_offer_ip, GATEWAY, 5001, 7777, 0x2000, syn, sizeof(syn));
-        Serial.printf("TCP connect: pc=%d n=%u\n", pc, n);
-        if (n > 0) { send_ip(syn, n); g_tcp_started = true; Serial.println("TCP SYN -> 10.42.0.1:7777"); }
+        Console().printf("TCP connect: pc=%d n=%u\n", pc, n);
+        if (n > 0) { send_ip(syn, n); g_tcp_started = true; Console().println("TCP SYN -> 10.42.0.1:7777"); }
       }
     }
   }
@@ -4369,11 +4374,11 @@ void netstack_loop() {
       const char *req = "HELLO-FROM-HEAPLESS\n";
       if (tcp_send_all((const uint8_t *)req, strlen(req)) > 0) {
         g_tcp_requested = true;
-        Serial.println("TCP ESTABLISHED — request sent");
+        Console().println("TCP ESTABLISHED — request sent");
       }
     }
     uint8_t rb[256];
     uint32_t rn = ns_tcp_recv(rb, sizeof(rb) - 1);
-    if (rn > 0) { rb[rn] = 0; Serial.printf("*** TCP RX (%u B): %s ***\n", rn, (char *)rb); }
+    if (rn > 0) { rb[rn] = 0; Console().printf("*** TCP RX (%u B): %s ***\n", rn, (char *)rb); }
   }
 }
