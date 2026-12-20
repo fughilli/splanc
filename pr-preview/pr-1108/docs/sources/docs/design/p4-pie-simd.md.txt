@@ -116,6 +116,18 @@ runs scalar.
   vs lanes, FNV-1a over every LED of every frame) and prints the digests.
 - P4: for all 234 effects, the scalar, lanes and lanes+PIE digests are equal, and each
   one equals the host digest (234 of 234), on every bench run.
+- P4 player, real render path: `:esp32p4_player_c6_fxdg` (`-DLM_FXDG`, a test image) maps a
+  synthetic fixture at boot and plays the owner's four effects through `render_once`. It
+  then runs a two-deck crossfade on the CPU blend and on the PPA. Every frame logs a digest
+  of its colours with the exact time/dt it rendered at. `fxdg_replay` replays the log through
+  the host's scalar `lm_fx_shade`. Run it as `bazel run -c opt
+  //firmware/player_app:fxdg_replay -- <log> <name>=<fxb>...`; the board B log is
+  `player_app/tools/fxdg_board_b.log`.
+  - Board B, 512 LEDs, 90 frames per phase: 540 of 540 frames equal the host.
+  - The effects ran in lanes: 23036 batches, 4 of them scalar fallbacks.
+  - fire_helix_moving writes state per LED, so this covers the owned-write path.
+  - In the PPA phase the digest is of the CPU blend of the same two deck outputs (exact).
+    The PPA's own output was off by at most 1 on 18.7% of channels.
 
 ## 4. Speedups (ESP32-P4, `shade()` cycles per LED, 1024 LEDs)
 
