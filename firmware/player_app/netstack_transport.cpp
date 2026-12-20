@@ -49,6 +49,7 @@
 #include "psk_reject.h"     // Improv: report a password the AP rejects (4-way M2 refused)
 #include "rate_ctl.h"       // adaptive data TX rate (Minstrel-like, legacy rates)
 #include "serial_log.h"     // Console(): the ordered, lossless log ring (identity lines)
+#include "devlog_keep.h"    // the device log's session-close records (docs/design/device-log.md)
 
 // Network time (sntp_ffi.rs in the player, D-561). Weak: the OTA loader and the P4's front
 // end (relay_main.cpp) link no SNTP client, and then none of this runs.
@@ -134,6 +135,7 @@ void ns_tcp_listen(const uint8_t *src, uint16_t sport, uint32_t iss); // passive
 uint32_t ns_tcp_abort(uint8_t *out, uint32_t cap); // RST|ACK to the current peer (0 = none)
 uint32_t ns_tcp_seq_diag(uint32_t *out);           // bytes (acked, snd_nxt, high-water)
 uint32_t ns_tcp_state();
+uint32_t ns_tcp_done_why();  // why the selected connection went Done (tcp::DoneWhy)
 uint32_t ns_tcp_snd_una(); // oldest unacked seq — advances on peer ACK (TX forward progress)
 uint32_t ns_tcp_rcv_nxt(); // next expected seq — advances on peer data (RX forward progress)
 void ns_tcp_set_serving_live(uint32_t live); // arm graceful RST load-shedding (live WS session)
@@ -1742,6 +1744,14 @@ struct Session {
   // which the 4s gate must still reclaim). The post-WS 6s peer-gone gate covers a responding
   // connection instead. Cleared on every re-listen / reclaim (alongside ws_up).
   bool responding = false;
+  // Why this session is closing (lm_devlog::CloseReason, docs/design/device-log.md): named by
+  // the first site that decides to close it (close_note), recorded with the close
+  // (close_record, from session_clear) and cleared there. close_logged: its "[wss] closing"
+  // line is out already (log_ws_close, with the write details).
+  uint8_t close_why = 0;
+  bool close_logged = false;
+  bool close_derived = false;  // read off the TCP state (close_note_tcp), not named by a site
+  int32_t close_err = 0;
   // Session takeover (#444): an IDLE session is handed to a newcomer instead of refusing it
   // (policy, thresholds and rationale: session_takeover.h). One Policy per wss session.
   lm_takeover::Policy takeover;
@@ -1850,12 +1860,78 @@ static void tls_session_reset() {
 }  // namespace
 // netstack_transport.h: told when a session that had a client ends (the C6 front end).
 void (*netstack_session_closed)(uint16_t session) = nullptr;
+
+// The device log's session-close store (devlog_keep.h, the app's devlog.h): the last
+// kCloseRing close records and a counter per reason, in RTC no-init RAM (they survive a
+// reset; a power-on clears them). Written from the netstack loop only; get_device_log reads
+// it on the same task. Weak: the OTA loader links this file but keeps no device log (its RTC
+// layout is not the app's), and records nothing.
+extern "C" lm_devlog::CloseStore *lm_devlog_closes() __attribute__((weak));
+static lm_devlog::CloseStore *closes() { return lm_devlog_closes ? lm_devlog_closes() : nullptr; }
+
 namespace {
+
+// Name why the served session is closing: the first site wins, until the close is recorded.
+static void close_note(uint8_t why, int32_t err) {
+  if (g_s->close_why != lm_devlog::kCloseNone) return;
+  g_s->close_why = why;
+  g_s->close_err = err;
+}
+
+// No site named it: what the TCP layer saw (the peer's FIN / RST, or the peer gone silent).
+// Before a re-listen replaces the connection.
+static void close_note_tcp() {
+  switch (ns_tcp_done_why()) {
+    case 1: close_note(lm_devlog::kClosePeerGone, 0); break;
+    case 2: close_note(lm_devlog::kCloseTcpRst, 0); break;
+    case 3: close_note(lm_devlog::kCloseTcpFin, 0); break;
+    default: return;
+  }
+  g_s->close_derived = true;
+}
+
+// Record the served session's close (session_clear): counted always; its record kept in the
+// ring when the session had a client (TLS up, WS up or serving a GET) or a site named the
+// reason. Nothing for a slot that never held a connection. One log line per close.
+// noinline: its line buffer stays off serve_slot's stack (stack_bound).
+__attribute__((noinline)) static void close_record(bool existed) {
+  Session *s = g_s;
+  const bool had = s->tls_hs || s->ws_up || s->responding;
+  const bool derived = s->close_derived;
+  if (!had && !existed && s->close_why == lm_devlog::kCloseNone) return;
+  lm_devlog::CloseStore *st = closes();
+  const uint32_t boot = st ? st->boot_count : 0;
+  lm_devlog::CloseRec r{};
+  r.reason = s->close_why;
+  r.session = (uint8_t)(sess_index(s) + 1);
+  r.was_ws_up = s->ws_up ? 1 : 0;
+  r.flags = (uint8_t)((s->tls_hs ? lm_devlog::kCloseFlagTls : 0) | (s->responding ? lm_devlog::kCloseFlagServing : 0) |
+                      (s->ws_closing ? lm_devlog::kCloseFlagClosing : 0) | (derived ? lm_devlog::kCloseFlagDerived : 0) |
+                      (boot & 15) << 4);
+  r.err = s->close_err;
+  r.uptime_ms = (uint32_t)millis();
+  // A one-shot GET (the manifest, the cert page) is counted only: an agent polling the
+  // manifest would otherwise flush the sessions that matter out of the ring.
+  const bool keep = (had || !derived) && r.reason != lm_devlog::kCloseServed;
+  if (st) lm_devlog::closes_record(st, r, keep);
+  if (!s->close_logged)
+    Console().printf("[wss] closed: %s (%ld) session %u ws=%u tls=%u%s\n", lm_devlog::close_reason_name(r.reason),
+                     (long)r.err, (unsigned)r.session, (unsigned)r.was_ws_up, s->tls_hs ? 1u : 0u,
+                     keep ? "" : " (counted)");
+  s->close_why = lm_devlog::kCloseNone;
+  s->close_err = 0;
+  s->close_logged = false;
+  s->close_derived = false;
+}
 
 // Abandon the served session's TLS and WS state for a fresh listener: the reset every
 // re-listen / reclaim / deauth path does. A session that had a client is reported closed
 // (netstack_session_closed).
 static void session_clear() {
+  {
+    const uint32_t ts = ns_tcp_state();
+    close_record(ts == 2 || ts == 3 || ts == 4 || ts == 6);
+  }
   if (netstack_session_closed && (g_s->tls_hs || g_s->ws_up || g_s->responding))
     netstack_session_closed((uint16_t)(sess_index(g_s) + 1));
   tls_session_reset();
@@ -1883,9 +1959,12 @@ static bool any_client() {
 
 // session_clear() for every session (the link went away under all of them), leaving the
 // first selected.
-static void sessions_clear_all() {
+static void sessions_clear_all(uint8_t why, int32_t err) {
   for (int i = kSessions - 1; i >= 0; i--) {
     sess_select(&g_sess[i]);
+    const uint32_t ts = ns_tcp_state();
+    if (g_s->tls_hs || g_s->ws_up || g_s->responding || ts == 2 || ts == 3 || ts == 4 || ts == 6)
+      close_note(why, err);  // only a slot that held a connection had a close
     session_clear();
     g_s->bio_tx = g_s->bio_rx = 0;
   }
@@ -2126,18 +2205,24 @@ static bool ws_send(uint8_t opcode, uint8_t *payload, size_t len, size_t headroo
 
 // Drive the WS layer once: pull TLS bytes, complete the upgrade, then dispatch any
 // complete frames. Returns false if the connection should be torn down.
-// Why the last ws_pump() returned false (logged where the session is closed): the device
-// closing a live stream otherwise leaves no trace in the serial log.
-static const char *g_ws_close_why = "";
-static int g_ws_close_err = 0;
-#define WS_CLOSE(why, err) (g_ws_close_why = (why), g_ws_close_err = (err), false)
+// Why ws_pump() returned false: the session's close reason (close_note, recorded with the
+// close by session_clear; lm_devlog::CloseReason). The device closing a live stream
+// otherwise leaves no trace in the serial log, nor in the device log.
+#define WS_CLOSE(why, err) (close_note((why), (int32_t)(err)), false)
+// A write that failed (tls_write_all): no ACK for 3 s, or an mbedtls error.
+#define WS_CLOSE_WRITE(len)                                                                     \
+  (g_tls_write_fail == 1 ? WS_CLOSE(lm_devlog::kCloseWriteStall, (len)) \
+                         : WS_CLOSE(lm_devlog::kCloseWriteError, g_tls_write_fail))
 
+// The closing line of a live session, with the failed write's details.
 // noinline: its line buffer stays off serve_slot's stack (stack_bound).
 __attribute__((noinline)) static void log_ws_close() {
-  Serial.printf("[wss] closing: %s (%d) write_fail=%d at %u/%u tcp_tx_room=%u\n",
-                g_ws_close_why[0] ? g_ws_close_why : "one-shot", g_ws_close_err, g_tls_write_fail,
-                (unsigned)g_tls_write_off, (unsigned)g_tls_write_len, (unsigned)ns_tcp_tx_room());
+  Console().printf("[wss] closing: %s (%ld) session %d write_fail=%d at %u/%u tcp_tx_room=%u\n",
+                   lm_devlog::close_reason_name(g_s->close_why), (long)g_s->close_err, sess_index(g_s) + 1,
+                   g_tls_write_fail, (unsigned)g_tls_write_off, (unsigned)g_tls_write_len,
+                   (unsigned)ns_tcp_tx_room());
   g_tls_write_fail = 0;
+  g_s->close_logged = true;
 }
 
 static bool ws_pump() {
@@ -2148,9 +2233,16 @@ static bool ws_pump() {
   // cycle). Loop until WANT_READ (nothing buffered in mbedtls AND nothing new on ns_tcp) so a
   // burst of streamed frames is applied in one iteration and the per-loop overhead amortizes.
   for (int iter = 0; iter < 128; iter++) {
+    // A frame (or an HTTP request) that outgrew the reassembly buffer: mbedtls_ssl_read of 0
+    // bytes would return 0 and look like the peer's close_notify.
+    if (g_s->ws_rxlen >= sizeof(g_s->ws_rx)) return WS_CLOSE(lm_devlog::kCloseTooBig, g_s->ws_rxlen);
     int r = mbedtls_ssl_read(cur_ssl(), g_s->ws_rx + g_s->ws_rxlen, sizeof(g_s->ws_rx) - g_s->ws_rxlen);
     if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) return true;  // drained
-    if (r <= 0) return WS_CLOSE(r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ? "peer close_notify" : "tls read", r);  // close_notify or error
+    if (r <= 0)  // close_notify or error
+      return WS_CLOSE(r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ? lm_devlog::kClosePeerCloseNotify
+                      : r == MBEDTLS_ERR_SSL_ALLOC_FAILED                ? lm_devlog::kCloseAllocFail
+                                                                         : lm_devlog::kCloseTlsRead,
+                      r);
     g_s->ws_rxlen += r;
     NS_TRACE(g_ns_rx_stamps.decoded_us = ns_now_us());
 
@@ -2177,7 +2269,7 @@ static bool ws_pump() {
         g_s->responding = true;
         tls_write_all((const uint8_t *)hdr, hn);
         if (bn > 0) tls_write_all(body, (size_t)bn);
-        return false;
+        return WS_CLOSE(lm_devlog::kCloseServed, bn);
       }
       if (!ws_find_key((char *)g_s->ws_rx, key, sizeof key)) {
         // Not a WebSocket upgrade — this is the browser's plain GET / for the cert-trust
@@ -2204,7 +2296,8 @@ static bool ws_pump() {
         g_s->responding = true;  // serving a response now — exempt from the pre-WS 4s wedge gate
         tls_write_all((const uint8_t *)hdr, hn);
         tls_write_all((const uint8_t *)kCertPage, sizeof kCertPage - 1);
-        return false;  // one-shot: close after serving so the ~28 KB TLS session frees
+        // one-shot: close after serving so the ~28 KB TLS session frees
+        return WS_CLOSE(lm_devlog::kCloseServed, 0);
       }
       char accept[29];
       ws_accept_key(key, accept);
@@ -2212,7 +2305,7 @@ static bool ws_pump() {
       int n = snprintf(resp, sizeof resp,
                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
                        "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept);
-      if (!tls_write_all((const uint8_t *)resp, n)) return false;
+      if (!tls_write_all((const uint8_t *)resp, n)) return WS_CLOSE_WRITE(n);
       g_s->ws_up = true;
       g_s->ws_up_ms = millis();
       g_s->ws_closing = false;
@@ -2227,7 +2320,7 @@ static bool ws_pump() {
       ws_frame_header h;
       int pr = ws_parse_frame_header(g_s->ws_rx, g_s->ws_rxlen, &h);
       if (pr > 0) break;       // need more bytes
-      if (pr < 0) return WS_CLOSE("ws protocol", pr);  // protocol violation
+      if (pr < 0) return WS_CLOSE(lm_devlog::kCloseWsProtocol, pr);  // protocol violation
       size_t total = h.header_len + (size_t)h.payload_len;
       if (g_s->ws_rxlen < total) break;  // full payload not in yet
       uint8_t *payload = g_s->ws_rx + h.header_len;
@@ -2243,6 +2336,9 @@ static bool ws_pump() {
         // paths. Returns the reply length; reply bytes are in *reply (the app's tx buffer).
         const uint8_t *reply = nullptr;
         int tn = lm_ws_dispatch(payload, (size_t)h.payload_len, &reply);
+        // < 0: the app asks to drop the session (netstack_transport.h): an upload window it
+        // could not take, the P4's reply undelivered over the link. The client resumes.
+        if (tn < 0) return WS_CLOSE(lm_devlog::kCloseAppDrop, tn);
         // A reply that can't be delivered means the peer vanished mid-write: tear the
         // connection down (return false) so the poll loop re-listens and frees the slot,
         // rather than silently dropping the reply and holding a dead ESTABLISHED slot.
@@ -2262,13 +2358,16 @@ static bool ws_pump() {
         }
         if (tn > 0 && reply &&
             !ws_send(WS_OP_BINARY, const_cast<uint8_t *>(reply), (size_t)tn, kWsSendHeadroom))
-          return WS_CLOSE("reply write", (int)tn);
+          return WS_CLOSE_WRITE(tn);
         NS_TRACE(if (g_ns_reply_hook) g_ns_reply_hook(outcome));
         (void)outcome;
       } else if (h.opcode == WS_OP_PING) {
-        if (!ws_send(WS_OP_PONG, payload, h.payload_len, h.header_len)) return WS_CLOSE("pong write", 0);
+        if (!ws_send(WS_OP_PONG, payload, h.payload_len, h.header_len))
+          return WS_CLOSE(lm_devlog::kClosePongWrite, g_tls_write_fail);
       } else if (h.opcode == WS_OP_CLOSE) {
-        return WS_CLOSE("peer ws close", 0);
+        // The peer's close code (RFC 6455 §5.5.1: the first two payload bytes), if it sent one.
+        const int code = h.payload_len >= 2 ? (payload[0] << 8 | payload[1]) : 0;
+        return WS_CLOSE(lm_devlog::kClosePeerWsClose, code);
       }
       size_t rest = g_s->ws_rxlen - total;
       memmove(g_s->ws_rx, g_s->ws_rx + total, rest);
@@ -2472,6 +2571,9 @@ void netstack_prepare_restart() {
 static void radio_bringup(bool at_boot);
 
 void netstack_setup() {
+  // The device log's close store: what the last reset left (devlog_keep.h), this boot counted.
+  if (const lm_devlog::CloseStore *c = closes())
+    Console().printf("[devlog] closes: %u recorded, boot %u\n", (unsigned)c->count, (unsigned)c->boot_count);
   // NON-BLOCKING serial: on the C6 USB-Serial-JTAG, Serial.write BLOCKS when the TX FIFO
   // fills with no host draining the port, which would wedge loopTask mid-association during
   // the HITL provisioning phase (the harness monitors serial only during flash). 0ms TX
@@ -2812,7 +2914,7 @@ static void drop_link_for_new_network() {
   g_rx_shed_ok = false;  // no shedding until the next lease (coex_timer_cb)
   g_have_offer = false;
   g_tcp_started = false;
-  if (TLS_SERVER) sessions_clear_all();
+  if (TLS_SERVER) sessions_clear_all(lm_devlog::kCloseLinkLost, 0);
   else g_s->bio_tx = g_s->bio_rx = 0;
 }
 
@@ -2971,6 +3073,7 @@ static void takeover_scan(bool live) {
                 sess_index(g_s) + 1, (unsigned long)((now - g_s->takeover.last_msg_ms) / 1000));
   ns_tcp_set_serving_live(0u);
   ns_tcp_set_takeover_ok(0u);
+  close_note(lm_devlog::kCloseTakeover, 4001);
   uint8_t cf[kWsSendHeadroom + 2 + sizeof lm_takeover::kCloseReason];
   size_t n = lm_takeover::close_payload(cf + kWsSendHeadroom, sizeof cf - kWsSendHeadroom);
   ws_send(WS_OP_CLOSE, cf + kWsSendHeadroom, n, kWsSendHeadroom);  // best-effort
@@ -3126,6 +3229,8 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->hs_prog = prog;
       } else if (millis() - g_s->hs_since > 4000) {
         Console().println("*** SERVER handshake wedge (peer silent pre-WS) — reclaiming ***");
+        // err: -1 = no final ACK (SynRcvd), else the TLS handshake's state (its last step).
+        close_note(lm_devlog::kCloseHandshakeTimeout, s == 6 ? -1 : cur_ssl()->MBEDTLS_PRIVATE(state));
         // Reset the silent peer before taking its slot. A browser's preconnected socket
         // looks exactly like this (TLS done, no request yet); left alive on its side,
         // Chrome later sends the request into the dead connection, gets the listener's
@@ -3179,6 +3284,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->last_una = una;
       } else if (millis() - g_s->txstuck_since > 6000) {
         Console().println("*** SERVER post-WS peer-gone (no ACK 6s) — reclaiming ***");
+        close_note(lm_devlog::kClosePeerGone, (int32_t)(2048 - ns_tcp_tx_room()));  // err: bytes unacked
         // Reset the peer before re-listening, as the pre-WS reclaim does. Re-listening alone
         // left the client's socket half-open: a reply it never received (the uplink lost it)
         // stranded the app at "syncing clock" on a connection the device had already
@@ -3239,6 +3345,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
         g_s->close_prog = prog;
       } else if (millis() - g_s->close_since > 8000) {
         Console().println("*** SERVER served-and-closing, no FIN 8s — reclaiming ***");
+        close_note(lm_devlog::kCloseReclaim, 0);  // (a served GET was named kCloseServed already)
         static uint32_t ciss = 0x7000;
         ns_tcp_listen(g_offer_ip, SERVER_PORT, ciss + 0x100000u * (uint32_t)sess_index(g_s));
         ciss += 0x1000;
@@ -3274,13 +3381,13 @@ __attribute__((always_inline)) static inline void serve_slot() {
         Console().printf("*** TLS HANDSHAKE COMPLETE (%s) ***\n", mbedtls_ssl_get_ciphersuite(cur_ssl()));
       } else if (r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) {
         Console().printf("*** TLS handshake err -0x%04x ***\n", (unsigned)-r);
+        close_note(r == MBEDTLS_ERR_SSL_ALLOC_FAILED ? lm_devlog::kCloseAllocFail : lm_devlog::kCloseHandshakeFail, r);
         tls_session_reset();
         g_s->bio_tx = g_s->bio_rx = 0;
       }
     } else if (PLAYER_MODE && g_s->takeover.closing()) {
       // Taking over: the old session is closing; don't read or dispatch it any more.
     } else if (PLAYER_MODE) {
-      g_ws_close_why = "";
       if (!ws_pump()) {
         if (g_s->ws_up) log_ws_close();
         // Peer torn/ungraceful, OR a one-shot GET / (the cert-trust page) that ws_pump
@@ -3331,6 +3438,7 @@ __attribute__((always_inline)) static inline void serve_slot() {
       tcp_send_all(rb, rn);
     }
   } else if (s == 4 || s == 0) { // Done/Closed: re-arm the listener for the next client
+    close_note_tcp();  // unless a site named the close: the peer's FIN / RST, or it went silent
     static uint32_t niss = 0x4000;
     ns_tcp_listen(g_offer_ip, SERVER_PORT, niss + 0x100000u * (uint32_t)sess_index(g_s));
     niss += 0x1000;
@@ -3555,7 +3663,7 @@ void netstack_loop() {
       g_leased = false;
       g_rx_shed_ok = false;  // no shedding until the next lease (coex_timer_cb)
       g_tcp_started = false;
-      if (TLS_SERVER) sessions_clear_all();
+      if (TLS_SERVER) sessions_clear_all(lm_devlog::kCloseLinkLost, (int32_t)reason);
       else g_s->bio_tx = g_s->bio_rx = 0;
     } else if ((rx[0] & 0x0c) == 0x08 && st == FOURWAY) { // EAPOL data
       const uint8_t *eb; int el = eapol_body(rx, n, &eb);
@@ -3773,7 +3881,7 @@ void netstack_loop() {
                             (unsigned)(g_rc.prob(i) % 100), (unsigned)g_rc.tried(i));
           } else if (strncmp(arg, "DELACK ", 7) == 0) {
             ns_tcp_set_delay_ack(arg[7] == '1' ? 1u : 0u);
-            Serial.printf("[t=%lu] [wifi] console: delayed ACK %s\n", (unsigned long)nowc,
+            Console().printf("[t=%lu] [wifi] console: delayed ACK %s\n", (unsigned long)nowc,
                           arg[7] == '1' ? "on" : "off");
           } else if (strncmp(arg, "TXTRIES ", 8) == 0) {
             uint32_t n = strtoul(arg + 8, nullptr, 10);
@@ -3832,7 +3940,7 @@ void netstack_loop() {
     uint32_t iv = improv_ble_conn_interval();
     if (iv != iv_last) {
       if (iv)
-        Serial.printf("[t=%lu] [ble] conn interval %lu units (%lu us)\n", (unsigned long)millis(),
+        Console().printf("[t=%lu] [ble] conn interval %lu units (%lu us)\n", (unsigned long)millis(),
                       (unsigned long)iv, (unsigned long)iv * 1250);
       iv_last = iv;
     }
@@ -4387,7 +4495,7 @@ void netstack_loop() {
       // wss defers DHCP renewal (renewal is gated on !any_ws_up()), so an IP change with a
       // session still up is a realistic case, not just an edge one.
       if (g_relisten_new_ip) {
-        if (TLS_SERVER) sessions_clear_all();
+        if (TLS_SERVER) sessions_clear_all(lm_devlog::kCloseIpChanged, 0);
         else g_s->bio_tx = g_s->bio_rx = 0;
         g_relisten_new_ip = false;
       }

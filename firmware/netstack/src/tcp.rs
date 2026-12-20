@@ -30,6 +30,21 @@ const RST: u8 = 0x04;
 const PSH: u8 = 0x08;
 const ACK: u8 = 0x10;
 
+/// Why a connection reached `State::Done` (`TcpConn::done_why`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DoneWhy {
+    None = 0,
+    /// The peer stopped ACKing: MAX_RTO_RETRIES retransmit timeouts in a row.
+    RtoGiveUp = 1,
+    /// The peer's RST.
+    PeerRst = 2,
+    /// The peer's FIN.
+    PeerFin = 3,
+    /// We reset it (`abort`).
+    Aborted = 4,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Closed,
@@ -132,6 +147,9 @@ pub struct TcpConn {
     rcv_nxt: u32, // next sequence we expect
     ip_id: u16,
     pub state: State,
+    /// Why the connection went `Done` ([`DoneWhy`] as u8; 0 while it hasn't): the device
+    /// log's session-close reason when no layer above named one (a peer FIN / RST / gone).
+    pub done_why: u8,
     // Received application bytes, delivered to the caller via `take_rx`. Sized to hold several
     // ~1.2 KB TLS records in flight: a 1-record (1600 B) window forced a stop-and-wait cadence
     // (one inbound frame per window round-trip) that capped a wss video stream at ~one frame per
@@ -308,6 +326,7 @@ impl TcpConn {
             src, dst, sport, dport,
             snd_nxt: iss, iss, snd_una: iss, rcv_nxt: 0, ip_id: 1,
             state: State::Closed,
+            done_why: 0,
             rx: [0; RX_BUF], rx_len: 0,
             last_adv_wnd: 0,
             window_closed: false,
@@ -674,6 +693,7 @@ impl TcpConn {
         self.stats.rto = self.stats.rto.wrapping_add(1);
         if self.rto_count > MAX_RTO_RETRIES {
             self.state = State::Done;
+            self.done_why = DoneWhy::RtoGiveUp as u8;
             return 0;
         }
         // Otherwise go back N — rewind the window and resend from the oldest unacked byte.
@@ -731,6 +751,7 @@ impl TcpConn {
             State::SynRcvd | State::Established | State::FinWait => {
                 let n = self.build(RST | ACK, self.snd_nxt, &[], out);
                 self.state = State::Done;
+                self.done_why = DoneWhy::Aborted as u8;
                 n
             }
             _ => 0,
@@ -817,6 +838,7 @@ impl TcpConn {
                 return 0;
             }
             self.state = State::Done;
+            self.done_why = DoneWhy::PeerRst as u8;
             return 0;
         }
 
@@ -1010,6 +1032,7 @@ impl TcpConn {
                     self.rcv_nxt = self.rcv_nxt.wrapping_add(1); // FIN consumes a seq
                     reply = self.build(ACK, self.snd_nxt, &[], out);
                     self.state = State::Done;
+                    self.done_why = DoneWhy::PeerFin as u8;
                 }
                 reply
             }
@@ -1450,6 +1473,7 @@ mod tests {
             let _ = srv.tick(t, &mut b);
         }
         assert_eq!(srv.state, State::Done, "dead peer -> connection torn down");
+        assert_eq!(srv.done_why, DoneWhy::RtoGiveUp as u8, "the device log names it: peer gone");
 
         // A LIVE peer that keeps ACKing never trips it: the counter resets on each ACK.
         let mut srv2 = TcpConn::listen(srv_ip, 443, 7000);
@@ -1490,6 +1514,28 @@ mod tests {
         assert_eq!(srv.state, State::SynRcvd);
     }
 
+    // The device log's close reason when no layer above names one: the peer's FIN.
+    #[test]
+    fn a_peer_fin_is_named_done_why() {
+        let cli_ip = [10, 0, 0, 2];
+        let srv_ip = [10, 0, 0, 1];
+        let mut cli = TcpConn::new(cli_ip, srv_ip, 50000, 443, 1000);
+        let mut srv = TcpConn::listen(srv_ip, 443, 9000);
+        let mut a = [0u8; 1600];
+        let mut b = [0u8; 1600];
+        let n = cli.connect(&mut a);
+        let r = srv.on_ip(1, &a[..n], &mut b);
+        let n = cli.on_ip(1, &b[..r], &mut a);
+        let _ = srv.on_ip(1, &a[..n], &mut b);
+        assert_eq!(srv.state, State::Established);
+        assert_eq!(srv.done_why, DoneWhy::None as u8);
+        let n = cli.close(&mut a);
+        assert!(n > 0);
+        let _ = srv.on_ip(2, &a[..n], &mut b);
+        assert_eq!(srv.state, State::Done);
+        assert_eq!(srv.done_why, DoneWhy::PeerFin as u8);
+    }
+
     // A browser preconnect: the peer completes the handshake and then sits idle. When the
     // server reclaims the slot it must ABORT the connection (RST to the peer) so the peer's
     // pooled socket is dead before it is reused, instead of discovering it by sending a
@@ -1514,9 +1560,11 @@ mod tests {
         assert_eq!(&b[16..20], &cli_ip, "addressed to the idle peer");
         assert!(b[ihl + 13] & RST != 0, "carries RST");
         assert_eq!(srv.state, State::Done);
+        assert_eq!(srv.done_why, DoneWhy::Aborted as u8);
         // The client accepts it (in-window RST) and tears down without having sent a byte.
         let _ = cli.on_ip(2, &b[..r], &mut a);
         assert_eq!(cli.state, State::Done, "the idle client learns its socket is dead");
+        assert_eq!(cli.done_why, DoneWhy::PeerRst as u8, "the peer's RST, as the device log names it");
 
         // Nothing to abort on a listener or an already-dead slot.
         let mut lst = TcpConn::listen(srv_ip, 443, 1);
