@@ -35,6 +35,7 @@ import { CONTROL_DEADLINE_MS, Hub, SCHEDULE_OPEN_MS, shape, type EachOptions, ty
 import { localBugOptions, registerFileBug, type BugFilingOptions } from "./bugs";
 import { meshRelay, meshView, type BridgeMesh } from "./bridge/mesh";
 import { DEPLOY_LIBRARY_SHAPE, registerLibraryTools } from "./libraryLocal";
+import { agentPathOf, withCompileTelemetry, type CompileTelemetry } from "./compileTelemetry";
 import { progress, withCancel, withProgress, type ProgressSink } from "./progress";
 import { IDENTITY, bbox, normQuat, placeFixtures, summarizeRoom, yaw, type Quat, type Vec3 } from "./room";
 import {
@@ -235,6 +236,10 @@ export interface ServerOptions {
   bugs?: BugFilingOptions;
   /** The Pi bridge's own mesh membership (bridge/mesh.ts), when it runs pimesh. */
   mesh?: BridgeMesh | null;
+  /** Compile failures after agent edits, reported to the feedback ingest
+   * (compileTelemetry.ts). None by default: the CLI entry points pass one, so a
+   * test or an embedding never sends anything it didn't ask for. */
+  compileTelemetry?: CompileTelemetry | null;
 }
 
 /** Compile warnings tagged with their kind ("correctness": fix these; "perf":
@@ -257,6 +262,15 @@ export function createServer(target: DeviceSession | Hub, opts: ServerOptions = 
   withAnnotations(server);
   const journal = new ToolJournal();
   withJournal(server, journal);
+  if (opts.compileTelemetry) {
+    withCompileTelemetry(server, opts.compileTelemetry, () => {
+      const c = server.server.getClientVersion();
+      return {
+        path: agentPathOf(c?.name ?? null, opts.bugs?.surface),
+        provider: c ? `${c.name}${c.version ? ` ${c.version}` : ""}`.slice(0, 60) : null,
+      };
+    });
+  }
   if (library) registerLibraryTools(server, library);
   registerFileBug(server, hub, opts.root ?? "", opts.bugs ?? localBugOptions(), {
     journal,

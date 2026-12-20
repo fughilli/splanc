@@ -17,6 +17,7 @@
 
 import { scrubText, scrubValue } from "../bugs/bugReport";
 import { fnv1a, maskText, type AppLogEntry } from "../store/appLog";
+import type { CompileSection } from "./compileFailure";
 
 export const TRACE_SCHEMA = "splanc-agent-feedback/1";
 
@@ -31,8 +32,14 @@ export const FEEDBACK_REASONS = [
 /** The reason a device report (a lamp's own fault, device events) carries: the user
  * picks no chips there, the event says what went wrong. Not shown in the AI sheet. */
 export const DEVICE_REASONS = [{ id: "device_fault", label: "The lamp went wrong" }] as const;
-export type FeedbackReason = (typeof FEEDBACK_REASONS)[number]["id"] | (typeof DEVICE_REASONS)[number]["id"];
-const REASON_IDS = new Set<string>([...FEEDBACK_REASONS, ...DEVICE_REASONS].map((r) => r.id));
+/** The reason an automatic compile-failure report carries (compileFailure.ts): an
+ * agent's FX edit didn't compile. Not shown in the AI sheet. */
+export const COMPILE_REASONS = [{ id: "fx_compile_failure", label: "An AI edit to an effect didn't compile" }] as const;
+export type FeedbackReason =
+  | (typeof FEEDBACK_REASONS)[number]["id"]
+  | (typeof DEVICE_REASONS)[number]["id"]
+  | (typeof COMPILE_REASONS)[number]["id"];
+const REASON_IDS = new Set<string>([...FEEDBACK_REASONS, ...DEVICE_REASONS, ...COMPILE_REASONS].map((r) => r.id));
 
 /** Where the report came from. */
 export type FeedbackSurface = "web-editor" | "web-acid" | "mcp" | "bridge" | "web-device";
@@ -54,7 +61,15 @@ export const DEVICE_SECTIONS = [
   { id: "heap", label: "Lamp memory since this boot (free, lowest)" },
   { id: "applog", label: "Recent app events (connections, drops, errors)" },
 ] as const;
-export type FeedbackSectionId = (typeof FEEDBACK_SECTIONS)[number]["id"] | (typeof DEVICE_SECTIONS)[number]["id"];
+/** The sections of a compile-failure report (compileFailure.ts). "source" and
+ * "conversation" are the AI report's own, and are sent only when the user opted in. */
+export const COMPILE_SECTIONS = [
+  { id: "compile", label: "Compile failures: error kind and signature, retries, a short masked snippet" },
+] as const;
+export type FeedbackSectionId =
+  | (typeof FEEDBACK_SECTIONS)[number]["id"]
+  | (typeof DEVICE_SECTIONS)[number]["id"]
+  | (typeof COMPILE_SECTIONS)[number]["id"];
 
 /** Sections the report sheet starts with switched OFF (owner decision, #539):
  * they hold the user's own words and code, so the user opts in to each. */
@@ -322,6 +337,8 @@ export interface FeedbackReport {
     /** Device reports: the event reported and the lamp's memory (deviceReport.ts). */
     event?: Record<string, unknown>;
     heap?: Record<string, unknown>;
+    /** Compile-failure reports: the failures grouped by signature (compileFailure.ts). */
+    compile?: CompileSection;
   };
   /** Sections the user left out. */
   omitted: FeedbackSectionId[];
@@ -613,6 +630,11 @@ export function sectionSummary(r: FeedbackReport, id: FeedbackSectionId): string
       return s.event ? String(s.event["summary"] ?? "the event") : "left out";
     case "heap":
       return s.heap ? (s.heap["available"] === false ? "not available (lamp not connected)" : "free and lowest free memory") : "left out";
+    case "compile": {
+      if (!s.compile) return "left out";
+      const n = s.compile.groups.reduce((k, g) => k + g.count, 0);
+      return `${n} failure${n === 1 ? "" : "s"} in ${s.compile.groups.length} group${s.compile.groups.length === 1 ? "" : "s"}`;
+    }
   }
 }
 
@@ -642,7 +664,7 @@ export function validateFeedbackReport(text: string): ValidationResult {
   if (reasons.length === 0) return { ok: false, status: 400, message: "pick at least one reason" };
   const sections = j["sections"] && typeof j["sections"] === "object" ? (j["sections"] as Record<string, unknown>) : {};
   for (const k of Object.keys(sections)) {
-    if (![...FEEDBACK_SECTIONS, ...DEVICE_SECTIONS].some((s) => s.id === k)) return { ok: false, status: 400, message: `unknown section ${k}` };
+    if (![...FEEDBACK_SECTIONS, ...DEVICE_SECTIONS, ...COMPILE_SECTIONS].some((s) => s.id === k)) return { ok: false, status: 400, message: `unknown section ${k}` };
   }
   const scrubbed = scrubValue(j).value as FeedbackReport;
   const app = (scrubbed.app && typeof scrubbed.app === "object" ? scrubbed.app : {}) as Partial<FeedbackReport["app"]>;
