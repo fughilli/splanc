@@ -195,6 +195,13 @@ const REQUEST_TIMEOUT_MS = 8000;
 export const MESH_DIRECT_BACKOFF_MS = 15_000;
 /** Whole-mesh sends remembered for that fallback (they are answered in order, at once). */
 const MESH_SENT_KEEP = 32;
+/** A P4 lamp's C6 front end answers `hello` with error{player_unavailable} while its P4 is
+ * starting (a reboot, an update, reflashing the C6's image). The session is up and the front
+ * end is answering, so ask again on it this often instead of dropping it at the connect
+ * timeout and handshaking again. */
+export const HELLO_RETRY_MS = 1000;
+/** ...for at most this long (a P4 that never comes up falls back to the normal timeout). */
+export const HELLO_RETRY_MAX_MS = 180_000;
 /** How long after a whole-mesh send an error{unsupported} is taken as that fixture saying it
  * can't be the gateway (and the other mesh_sends' identical answers are dropped). */
 const MESH_NO_GATEWAY_WINDOW_MS = 3000;
@@ -471,8 +478,15 @@ export class LedMapperClient {
   private meshAll_ = false;
   private meshVisitor_ = false;
   /** Whole-mesh sends by the op id this client gave them: what to send the connected
-   * fixture alone if the gateway refuses one (MESH_DIRECT_FALLBACK). The newest few. */
-  private meshSent = new Map<number, ClientMessage>();
+   * fixture alone if the gateway refuses one (MESH_DIRECT_FALLBACK), and the reply type a
+   * request() awaits for it (null: fire-and-forget, e.g. a slider batch). The newest few. */
+  private meshSent = new Map<number, { msg: ClientMessage; awaits: string | null }>();
+  /** The reply type request() is sending for right now (see meshSent). */
+  private sendingFor: string | null = null;
+  /** The reply type awaited for the last mesh_send this client built itself (an effect or
+   * module share): the gateway numbers those ops, so a refusal of an op not in meshSent
+   * answers that one. */
+  private directMeshAwaits: string | null = null;
   private meshOp = 0;
   /** After such a refusal, live control goes to this fixture alone until then (this.now()),
    * then tries the mesh again (a member may be back). */
@@ -619,7 +633,22 @@ export class LedMapperClient {
       // waiting out the browser's tens-of-seconds TCP timeout. Guarded by
       // `welcomed` and scoped to this captured `sock`, so it's a no-op once
       // connected or once a newer socket has replaced this one.
-      this.schedule(() => {
+      // The front end's last "player_unavailable" answer before the welcome (this.now()), and
+      // the first: while it keeps answering, the session is alive (HELLO_RETRY_MS).
+      let answeredAt = -1;
+      let firstAnsweredAt = -1;
+      const onConnectTimeout = (): void => {
+        if (
+          !welcomed &&
+          this.sock === sock &&
+          sock.readyState === SOCKET_OPEN &&
+          answeredAt >= 0 &&
+          this.now() - answeredAt < this.connectTimeoutMs &&
+          this.now() - firstAnsweredAt < HELLO_RETRY_MAX_MS
+        ) {
+          this.schedule(onConnectTimeout, this.connectTimeoutMs);
+          return;
+        }
         if (!welcomed) {
           if (sock.readyState !== SOCKET_CLOSED) timedOut = true;
           try {
@@ -628,7 +657,8 @@ export class LedMapperClient {
             // already closing — fine
           }
         }
-      }, this.connectTimeoutMs);
+      };
+      this.schedule(onConnectTimeout, this.connectTimeoutMs);
       sock.onopen = () => {
         this.send({ type: "hello", client: this.clientName, appVersion: this.appVersion });
       };
@@ -664,6 +694,18 @@ export class LedMapperClient {
             settled = true;
             resolve(msg);
           }
+          return;
+        }
+        if (!welcomed && msg.type === "error" && msg.code === "player_unavailable") {
+          // A P4 lamp's front end, its P4 not up yet: keep this session, ask again.
+          const now = this.now();
+          if (firstAnsweredAt < 0) firstAnsweredAt = now;
+          answeredAt = now;
+          this.schedule(() => {
+            if (!welcomed && this.sock === sock && sock.readyState === SOCKET_OPEN) {
+              this.send({ type: "hello", client: this.clientName, appVersion: this.appVersion });
+            }
+          }, HELLO_RETRY_MS);
           return;
         }
         this.dispatch(msg);
@@ -2395,6 +2437,7 @@ export class LedMapperClient {
         this.noteNoGateway();
       }
       if (route.kind !== "direct") this.noteRecent(msg);
+      else if ((msg.type as string) === "mesh_send") this.directMeshAwaits = this.sendingFor;
       this.sock.send(encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg));
       if (route.kind === "large") meshLargeSender()?.share(this, msg, route.inner);
       if (KIOSK_ACTIVITY_TYPES.has(msg.type as string)) for (const fn of this.activitySubs) fn();
@@ -2417,7 +2460,7 @@ export class LedMapperClient {
    * it) and remember what it carried. */
   private tagMeshSend(wire: ClientMessage, msg: ClientMessage): ClientMessage {
     this.meshOp = (this.meshOp % 0x3fff_ffff) + 1; // below the gateway's own ids (0x4000_0000+)
-    this.meshSent.set(this.meshOp, msg);
+    this.meshSent.set(this.meshOp, { msg, awaits: this.sendingFor });
     if (this.meshSent.size > MESH_SENT_KEEP) this.meshSent.delete(this.meshSent.keys().next().value!);
     return { ...(wire as unknown as Record<string, unknown>), opId: this.meshOp } as unknown as ClientMessage;
   }
@@ -2473,8 +2516,9 @@ export class LedMapperClient {
         const err = meshResultError(info.result);
         const code = meshResultCode(info.result);
         const op = (info.result.opId ?? 0) >>> 0;
-        const sent = op ? this.meshSent.get(op) : undefined;
-        if (sent && err !== null) this.meshSent.delete(op);
+        const tagged = op ? this.meshSent.get(op) : undefined;
+        const sent = tagged?.msg;
+        if (tagged && err !== null) this.meshSent.delete(op);
         // A whole-mesh change the gateway refused without applying it anywhere, for a reason
         // that leaves this fixture reachable (alone in its mesh, or no session): send it here
         // directly. Its own reply then answers whoever waits for it; the user is told.
@@ -2487,12 +2531,18 @@ export class LedMapperClient {
             /* the socket went: fall through to the error */
           }
         }
-        // A mesh_send the gateway refused: the waiter for its inner's reply gets the error.
+        // A mesh_send the gateway refused: the waiter for its inner's reply gets the error,
+        // and only that one. A refused fire-and-forget send (a slider batch: nothing awaits
+        // it) must not fail an unrelated request in flight (a brightness, an OTA status
+        // poll, a uniforms read): that used to reject whichever waiter came first, and a
+        // refused slider move then failed, e.g., the update's get_ota_status, whose failure
+        // drops the socket. Unknown ops (sent before a reconnect) fail nothing either.
         if (err !== null && code !== null) {
-          const pending = [...this.waiters.entries()].find(([k]) => k !== "mesh");
-          if (pending) {
-            this.waiters.delete(pending[0]);
-            pending[1].reject(new MeshSendRefused(code, err));
+          const awaits = tagged ? tagged.awaits : this.directMeshAwaits;
+          const pending = awaits !== null ? this.waiters.get(awaits) : undefined;
+          if (awaits !== null && pending) {
+            this.waiters.delete(awaits);
+            pending.reject(new MeshSendRefused(code, err));
             return;
           }
           this.events.onServerError?.("mesh", err);
@@ -2654,7 +2704,14 @@ export class LedMapperClient {
         reject(new Error(`request already pending for ${replyType}`));
         return;
       }
-      if (!this.send(msg)) {
+      this.sendingFor = replyType;
+      let sent: boolean;
+      try {
+        sent = this.send(msg);
+      } finally {
+        this.sendingFor = null;
+      }
+      if (!sent) {
         reject(new Error("not connected"));
         return;
       }

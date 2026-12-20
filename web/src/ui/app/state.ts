@@ -50,6 +50,7 @@ import { deviceHasMesh, meshFallbackNotice } from "../../net/mesh";
 import { meshMemberName, onMeshResults, unlockMeshOnConnect } from "../../store/meshSession";
 import { meshResultSummary, nodeLabel } from "../screens/meshModel";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
+import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { deviceEvents, restartEvent } from "../../store/deviceEvents";
 
@@ -326,13 +327,13 @@ class AppState {
         if (this.client === client) this.watchReconnect(dev.id);
       },
       onServerError: (code, msg) => {
-        this.setStatus({ state: "error", text: "error", error: `server ${code}: ${msg}` });
-        // A refused whole-mesh change (a slider or brightness: nothing awaits its reply) did
-        // nothing anywhere: a toast, not only the pill.
-        if (code === "mesh" && Date.now() - meshErrorToastAt > 5000) {
-          meshErrorToastAt = Date.now();
-          toast(`That change didn't go through: ${msg}`, { error: true });
-        }
+        // An error nobody awaited (a refused slider batch, a busy front end): that change
+        // didn't apply, but the connection is fine. A toast, never the connection state
+        // (ui/app/strayError.ts: "error" hid every control until a reconnect).
+        logEvent("conn", `unawaited server error ${code}: ${msg}`, { device: opaqueDeviceId(dev.id) });
+        const n = strayErrorNotice(code, msg, Date.now(), strayErrorToastAt);
+        strayErrorToastAt = n.toastAt;
+        if (n.toast) toast(n.toast, { error: true });
       },
       // The client gave up auto-retrying because the cert isn't trusted — show
       // the trust affordance and STOP hammering; the user's "Trust & connect"
@@ -692,8 +693,8 @@ export function fpsAbortMessage(s: FpsStateMessage): string {
   return `Effect stopped by the device's older firmware: it couldn't hold ${s.auto ? `${s.minFps || 25}` : `the pinned ${s.targetFps}`} fps. Update the firmware (slow effects then keep playing) or simplify the effect.`;
 }
 
-/** When a refused whole-mesh change was last toasted (a drag can be refused 30 times a second). */
-let meshErrorToastAt = 0;
+/** When an unawaited server error was last toasted (a drag can be refused 30 times a second). */
+let strayErrorToastAt = 0;
 
 export const appState = new AppState();
 
