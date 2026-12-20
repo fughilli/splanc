@@ -10,6 +10,7 @@ from mesh_invite_core import (
     nearby_entry,
     rtt_summary,
     stat_delta,
+    t3_summary,
     verdict,
 )
 
@@ -65,12 +66,15 @@ def _phases(**over):
         "control": {"sent": 8, "ok": 8},
         "foreign": {"foreign": 1, "stayed": True},
         "held": {"held": 1, "joined_unconfirmed": False, "joined_confirmed": True},
-        "t3_quiet": {"rtt": rtt_summary([10.0] * 50, 0, 0)},
-        "t3_busy": {"rtt": rtt_summary([11.0] * 49 + [18.0], 0, 0)},
+        "t3": {"quiet": _t3([[10.0] * 50] * 3), "busy": _t3([[11.0] * 49 + [18.0]] * 3)},
     }
     for k, v in over.items():
         p[k] = {**p[k], **v}
     return p
+
+
+def _t3(blocks: list[list[float]]) -> dict:
+    return t3_summary([{**rtt_summary(b, 0, 0), "samples": b} for b in blocks])
 
 
 def test_verdict():
@@ -78,8 +82,16 @@ def test_verdict():
     assert ok, why
     ok, why = verdict(_phases(foreign={"stayed": False}), {}, {})
     assert not ok and any("foreign" in w for w in why)
-    ok, why = verdict(_phases(t3_busy={"rtt": rtt_summary([15.0] * 50, 0, 0)}), {}, {})
+    ok, why = verdict(_phases(t3={"busy": _t3([[15.0] * 50] * 3)}), {}, {})
     assert not ok and any("p50" in w for w in why)
+    # One retransmission timeout on the AP (one block's tail) does not fail T3; a busy
+    # condition that slows every block does.
+    rto = [10.0] * 44 + [300.0, 250.0, 200.0, 150.0, 100.0, 50.0]
+    ok, why = verdict(_phases(t3={"busy": _t3([[11.0] * 50, rto, [11.0] * 50])}), {}, {})
+    assert ok, why
+    slow = [10.0] * 47 + [40.0] * 3
+    ok, why = verdict(_phases(t3={"busy": _t3([slow] * 3)}), {}, {})
+    assert not ok and any("p99" in w for w in why)
     ok, why = verdict(_phases(held={"joined_unconfirmed": True}), {"c": ["boot"]}, {"x": "E"})
     assert not ok and len(why) == 3
     s = rtt_summary([], 3, 0)

@@ -9,11 +9,12 @@ Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE
 `mesh_admin`:
 
   form       a and b form a closed mesh (site secret), a is unlocked with a grant
-  t3_quiet   control RTT on a's wss (time_sync_ping at 20 Hz): BLE scans capped to 0, Nearby
-             off
   nearby     c (no mesh, pairing window open) shows up in a's MeshState.nearby with the key
              hash and nonce an invite names
-  t3_busy    the same RTT with members scanning (Nearby watched: 10 %) and an invite in flight
+  t3         control RTT on a's wss (time_sync_ping at 20 Hz), quiet (BLE scans capped to 0,
+             Nearby off) vs busy (members scanning, Nearby watched, an invite in flight), in
+             interleaved blocks so the shared AP's own hiccups (a TCP retransmission timeout)
+             land on both: p50 within 2 ms, the median block p99 within 10 ms, no drops
   invite     (T1b) the owner signs an invite for c; the members that hear c deliver it; c joins
              by itself, then answers mesh_send
   foreign    (T2) a second admin's mesh F invites c (now in A): refused as foreign, c stays
@@ -34,6 +35,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -54,6 +56,7 @@ from mesh_invite_core import (
     nearby_entry,
     rtt_summary,
     stat_delta,
+    t3_summary,
     verdict,
 )
 from mesh_join_admin_core import admin_error, member_status, membership
@@ -304,10 +307,18 @@ def run(args: argparse.Namespace) -> int:
             )
             p["ids"] = {k: f"{v:04x}" for k, v in st["ids"].items()}
 
-        async def rtt(p: dict) -> None:
+        def gw_rto() -> int:
+            """The gateway's TCP retransmission timeouts so far (its last `[net]` line)."""
+            for _, line in reversed(list(a.lines)):
+                if "[net] t=" in line and (m := re.search(r" rto=(\d+)", line)):
+                    return int(m.group(1))
+            return 0
+
+        async def rtt_block(n: int) -> dict:
             gw: Gw = st["gw"]
             samples, drops, busy = [], 0, 0
-            for _ in range(args.rtt_n):
+            r0 = gw_rto()
+            for _ in range(n):
                 t0 = time.monotonic()
                 try:
                     dt, rep = await gw.request(
@@ -318,13 +329,12 @@ def run(args: argparse.Namespace) -> int:
                 except asyncio.TimeoutError:
                     drops += 1
                 await asyncio.sleep(max(0.0, 0.05 - (time.monotonic() - t0)))
-            p["rtt"] = rtt_summary(samples, drops, busy)
-
-        async def t3_quiet(p: dict) -> None:
-            for d in duts:
-                d.cmd("MESH SCAN 0", "ok", 5.0)
-            await asyncio.sleep(2.0)
-            await rtt(p)
+            await asyncio.sleep(5.5)  # the next [net] line (every 5 s) covers the block
+            return {
+                **rtt_summary(samples, drops, busy),
+                "samples": [round(x, 2) for x in samples],
+                "rto": gw_rto() - r0,
+            }
 
         # ---- Nearby: c (no mesh, window open) listed by the gateway -----------------------
         async def wait_listed(p: dict, timeout: float) -> dict | None:
@@ -353,21 +363,45 @@ def run(args: argparse.Namespace) -> int:
             p["invitable"] = invitable(e) and bool(e and e["invitable"])
             st["c_entry"] = e
 
-        async def t3_busy(p: dict) -> None:
+        async def t3(p: dict) -> None:
             gw: Gw = st["gw"]
-            # Nearby watched (members at the boosted scan), and an invite in flight (to a node
-            # nobody hears: flooded, carried, never delivered).
-            await gw.request(admin_msg("nearby", on=True))
             mode, ch = _mode_name(st["state"].get("mode")), int(st["state"].get("channel", 0))
-            kh = secrets.token_hex(8)
-            sig = tool.invite(ch, mode, 0x7A7A, kh, 1234)["sig"]
-            _, rep = await gw.request(
-                admin_msg(
-                    "invite", node=0x7A7A, key_hash=_b64(kh), nonce=1234, not_after=0, sig=_b64(sig)
-                )
-            )
-            p["decoy_error"] = admin_error(rep)
-            await rtt(p)
+            blocks: dict[str, list[dict]] = {"quiet": [], "busy": []}
+            n = max(10, args.rtt_n // args.t3_blocks)
+            for i in range(args.t3_blocks):
+                for cond in ("quiet", "busy") if i % 2 == 0 else ("busy", "quiet"):
+                    if cond == "quiet":
+                        await gw.request(admin_msg("nearby", on=False))
+                        for d in duts:
+                            d.cmd("MESH SCAN 0", "ok", 5.0)
+                    else:
+                        for d in duts:
+                            d.cmd("MESH SCAN auto", "ok", 5.0)
+                        # Nearby watched (members at the boosted scan), and an invite in flight
+                        # (to a node nobody hears: flooded, carried, never delivered).
+                        await gw.request(admin_msg("nearby", on=True))
+                        kh = secrets.token_hex(8)
+                        sig = tool.invite(ch, mode, 0x7A7A, kh, 1234 + i)["sig"]
+                        _, rep = await gw.request(
+                            admin_msg(
+                                "invite",
+                                node=0x7A7A,
+                                key_hash=_b64(kh),
+                                nonce=1234 + i,
+                                not_after=0,
+                                sig=_b64(sig),
+                            )
+                        )
+                        p["decoy_error"] = admin_error(rep)
+                    await asyncio.sleep(2.0)
+                    blocks[cond].append(await rtt_block(n))
+            for cond, bl in blocks.items():
+                p[cond] = t3_summary(bl)
+                p[cond].pop("samples", None)
+            for bl in blocks.values():
+                for x in bl:
+                    x.pop("samples", None)
+            p["blocks"] = blocks
 
         # ---- T1b: the invite ------------------------------------------------------------
         async def invite(p: dict) -> None:
@@ -478,9 +512,8 @@ def run(args: argparse.Namespace) -> int:
         async def flow() -> None:
             try:
                 await phase("form", form)
-                await phase("t3_quiet", t3_quiet)
                 await phase("nearby", nearby)
-                await phase("t3_busy", t3_busy)
+                await phase("t3", t3)
                 await phase("invite", invite)
                 await phase("control", control)
                 await phase("foreign", foreign)
@@ -553,7 +586,8 @@ def main() -> int:
     ap.add_argument("--join-timeout", type=float, default=30.0)
     ap.add_argument("--window-ms", type=int, default=600_000)
     ap.add_argument("--held-wait", type=float, default=8.0)
-    ap.add_argument("--rtt-n", type=int, default=300)
+    ap.add_argument("--rtt-n", type=int, default=300, help="T3 pings per condition")
+    ap.add_argument("--t3-blocks", type=int, default=3, help="T3 blocks per condition")
     ap.add_argument("--rounds", type=int, default=8)
     ap.add_argument("--lease-timeout", type=float, default=90.0)
     ap.add_argument("--settle", type=float, default=4.0)
