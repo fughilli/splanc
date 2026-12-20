@@ -299,6 +299,47 @@ py_test(
     deps = [":phone"],
 )
 
+# A real phone's Web Bluetooth connecting to a busy (Wi-Fi + wss) player N times in one
+# reservation: the gate for the D-907 soak's first-connect 0x3E and 0x28 drops. Grades the
+# attempts against the DUT serial capture and the phone's logcat (link reasons, connection
+# update statuses). Manual: a repro + gate, run before/after BLE controller/coex changes.
+py_test(
+    name = "android_ble_connect_loop",
+    timeout = "eternal",
+    srcs = [
+        "android_ble_connect_loop.py",
+        "android_journeys.py",
+        "android_kiosk_journey.py",
+        "android_kiosk_visitor.py",
+    ],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compile",
+        "//web:dist",
+    ],
+    imports = ["."],
+    main = "android_ble_connect_loop.py",
+    tags = [
+        "hitl_android",
+        "manual",
+    ],
+    deps = [
+        ":phone",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+py_test(
+    name = "android_ble_connect_loop_test",
+    srcs = [
+        "android_ble_connect_loop.py",
+        "android_ble_connect_loop_test.py",
+    ],
+    imports = ["."],
+    main = "android_ble_connect_loop_test.py",
+    deps = [":phone"],
+)
+
 py_test(
     name = "android_kiosk_visitor_test",
     srcs = [

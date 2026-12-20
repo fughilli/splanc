@@ -85,6 +85,13 @@ uint32_t improv_ble_conn_interval();
 // The controller has handed the host HCI packets that improv_ble_poll hasn't drained yet:
 // the loop must run now (mid render frame too), or a stream of BLE writes overflows the ring.
 bool improv_ble_rx_pending();
+//  - improv_ble_llcp_pending(): the live link has a central-initiated connection-parameter
+//    or channel-map update scheduled (received, its instant not yet reached).
+bool improv_ble_llcp_pending();
+//  - improv_ble_link_young(now_us): the controller started a peripheral link (took a
+//    CONNECT_IND) less than `window_us` ago — before the host has even seen the LE
+//    Connection Complete. The first connection events are where the link syncs.
+bool improv_ble_link_young(int64_t now_us, int64_t window_us);
 
 // Player-service replies/pushes sent but not yet LL-acked by the central, for at most
 // cap_ms since the first went out: the coex arbiter gives BLE the radio meanwhile.

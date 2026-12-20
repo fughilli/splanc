@@ -1804,6 +1804,15 @@ cc_library(
     hdrs = ["improv_ble.h"],
     copts = ["-fno-rtti"],
     includes = ["."],
+    # CONNECT_IND accounting (improv_ble_netstack.cpp): cross-object calls inside the
+    # C6 controller blob, wrapped to count what reaches the LL and what starts a link.
+    linkopts = select({
+        "@embedded//platforms:is_esp32c3": [],
+        "//conditions:default": [
+            "-Wl,--wrap=r_ble_ll_adv_rx_pkt_in",
+            "-Wl,--wrap=r_ble_ll_conn_slave_start",
+        ],
+    }),
     local_defines = select({
         "@embedded//platforms:is_esp32c3": ["LM_CHIP_ESP32C3"],
         "//conditions:default": [],

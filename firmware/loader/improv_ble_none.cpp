@@ -21,6 +21,8 @@ int64_t improv_ble_last_acl_us() { return 0; }
 bool player_ble_notify_hold(uint32_t, uint32_t) { return false; }
 bool improv_ble_player_used() { return false; }
 uint32_t improv_ble_conn_interval() { return 0; }
+bool improv_ble_llcp_pending() { return false; }
+bool improv_ble_link_young(int64_t, int64_t) { return false; }
 void improv_ble_set_state(uint8_t) {}
 void improv_ble_set_error(uint8_t) {}
 void improv_ble_set_join_error(uint8_t) {}
