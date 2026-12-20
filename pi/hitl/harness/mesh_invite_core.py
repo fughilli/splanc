@@ -171,3 +171,14 @@ def verdict(
         )
         g.need(b["busy"] == 0, f"T3 BUSY replies: {b['busy']}")
     return not g.reasons, g.reasons
+
+
+# The firmware console takes lines of at most 127 characters; an invite frame is ~150
+# bytes, so `MESH FORGE INV+` parts go first and `MESH FORGE INV` with the last one forges it.
+FORGE_PART_HEX = 96
+
+
+def forge_parts(frame_hex: str) -> list[str]:
+    """The console lines that forge invite `frame_hex` on a dev image."""
+    parts = [frame_hex[i : i + FORGE_PART_HEX] for i in range(0, len(frame_hex), FORGE_PART_HEX)]
+    return [f"MESH FORGE INV+ {p}" for p in parts[:-1]] + [f"MESH FORGE INV {parts[-1]}"]

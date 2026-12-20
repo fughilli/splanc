@@ -56,6 +56,10 @@
 //   MESH DISCOVER [on|off]        open-mesh discovery (mesh.md §7.3a): a fixture in no mesh
 //                                 listens for an open mesh and joins it; on by default at boot
 //                                 (heap permitting); off lasts until the next boot
+//   MESH FORGE INV+ <hex> ... | MESH FORGE INV <hex> | MESH FORGE WINDOW <ms>
+//                                 (dev image) an invite frame as if heard over the air, in
+//                                 parts (a console line is at most 127 characters) / the
+//                                 pairing window's remaining ms (mesh-discovery-invite T2)
 //   MESH FORGE CTL <hex> | MESH FORGE EPOCH <ms>
 //                                 (dev image) what an insider could send: envelope-trust control
 //                                 (no grant) / a show epoch in our beacons; members of a mesh
@@ -778,6 +782,12 @@ void boot() {
   memset(probe, 0, sizeof probe);
 }
 
+#if defined(LM_MESH_DEVKEY)
+// `MESH FORGE INV+` parts of an invite frame (dev images only).
+static uint8_t g_forge[160];
+static uint32_t g_forge_n = 0;
+#endif
+
 bool parse_hex(const char *h, uint8_t *out, int n) {
   for (int i = 0; i < n; i++) {
     unsigned b;
@@ -980,9 +990,18 @@ bool console(const char *line) {
     }
 #endif
 #if defined(LM_MESH_DEVKEY)
+  } else if (!strncmp(a, "FORGE INV+ ", 11)) {
+    // Dev: a part of an invite frame. The console takes lines of at most 127 characters
+    // and an invite is ~150 bytes, so it comes as INV+ parts and a final INV.
+    const char *h = a + 11;
+    size_t hl = strlen(h);
+    uint32_t n = (uint32_t)(hl / 2);
+    bool ok = !(hl % 2) && n && g_forge_n + n <= sizeof g_forge && parse_hex(h, g_forge + g_forge_n, (int)n);
+    g_forge_n = ok ? g_forge_n + n : 0;
+    Console().printf("[mesh] %s forge+ n=%lu\n", ok ? "ok" : "fail", (unsigned long)g_forge_n);
   } else if (!strncmp(a, "FORGE INV ", 10) || !strncmp(a, "FORGE WINDOW ", 13)) {
-    // Dev (mesh-discovery-invite T2): an invite frame (hex) as if heard over the air, or
-    // the pairing window's remaining ms.
+    // Dev (mesh-discovery-invite T2): an invite frame (hex, after any INV+ parts) as if
+    // heard over the air, or the pairing window's remaining ms.
     uint32_t xcap = 0;
     uint8_t *d = ns_mesh_xfer(g_mesh, &xcap);
     uint32_t ok = 0;
@@ -990,7 +1009,12 @@ bool console(const char *line) {
       const char *h = a + 10;
       size_t hl = strlen(h);
       uint32_t n = (uint32_t)(hl / 2);
-      if (!(hl % 2) && n && n <= 160 && n <= xcap && parse_hex(h, d, (int)n)) ok = ns_mesh_dev_forge(g_mesh, 2, d, n, now);
+      uint32_t t = g_forge_n + n;
+      if (!(hl % 2) && n && t <= sizeof g_forge && t <= xcap && parse_hex(h, g_forge + g_forge_n, (int)n)) {
+        memcpy(d, g_forge, t);
+        ok = ns_mesh_dev_forge(g_mesh, 2, d, t, now);
+      }
+      g_forge_n = 0;
     } else {
       uint32_t ms = strtoul(a + 13, nullptr, 0);
       memcpy(d, &ms, 4);

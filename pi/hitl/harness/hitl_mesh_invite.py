@@ -47,6 +47,7 @@ from hitl_mesh_smoke import _load_effect, _wait_lease
 from hitl_mesh_spike import _flash, _runfile
 from mesh_gang import acquire_gang
 from mesh_invite_core import (
+    forge_parts,
     inv_stats,
     invitable,
     mesh_info,
@@ -121,6 +122,11 @@ class Tool:
             str(nonce),
             "0",
         )
+
+
+def forge_invite(d, frame_hex: str) -> None:
+    for line in forge_parts(frame_hex):
+        d.cmd(line, "ok", 5.0)
 
 
 def _mode_name(mode) -> str:
@@ -426,7 +432,7 @@ def run(args: argparse.Namespace) -> int:
                 int(st["state"].get("channel", 0)), "closed", e["node"], e["key_hash"], e["nonce"]
             )["frame"]
             before = info(c)[2]
-            c.cmd(f"MESH FORGE INV {frame}", "ok", 5.0)
+            forge_invite(c, frame)
             await asyncio.sleep(3.0)
             mm, mi, inv = info(c)
             p["foreign"] = stat_delta(before, inv, "foreign")
@@ -452,7 +458,7 @@ def run(args: argparse.Namespace) -> int:
                 e["nonce"],
             )["frame"]
             before = info(c)[2]
-            c.cmd(f"MESH FORGE INV {frame}", "ok", 5.0)
+            forge_invite(c, frame)
             await asyncio.sleep(args.held_wait)
             mm, mi, inv = info(c)
             p["held"] = stat_delta(before, inv, "held")

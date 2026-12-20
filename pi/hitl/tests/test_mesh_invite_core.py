@@ -3,6 +3,7 @@
 import base64
 
 from mesh_invite_core import (
+    forge_parts,
     inv_stats,
     invitable,
     mesh_info,
@@ -83,3 +84,14 @@ def test_verdict():
     assert not ok and len(why) == 3
     s = rtt_summary([], 3, 0)
     assert s["p50_ms"] is None and s["drops"] == 3
+
+
+def test_forge_parts_fit_the_console_line():
+    frame = "ab" * 154
+    lines = forge_parts(frame)
+    assert all(len(x) <= 127 for x in lines), [len(x) for x in lines]
+    assert lines[-1].startswith("MESH FORGE INV ") and all(
+        x.startswith("MESH FORGE INV+ ") for x in lines[:-1]
+    )
+    assert "".join(x.split(" ")[-1] for x in lines) == frame
+    assert forge_parts("ab" * 10) == ["MESH FORGE INV " + "ab" * 10]
