@@ -1387,6 +1387,39 @@ py_test(
     ],
 )
 
+# Session churn against the C6 front end (hitl_relay_churn.py): oversized TLS records,
+# coalesced OTA chunk bursts, abandoned handshakes, held sessions; after each, a fresh
+# client must get in. Manual: a field-bug repro, not in the tag-discovered lane.
+py_test(
+    name = "relay_churn",
+    timeout = "eternal",
+    srcs = [
+        "hitl_frontend_relay.py",
+        "hitl_relay_churn.py",
+    ],
+    data = [
+        "hitl_improv.py",
+        "improv.py",
+        "mesh_ble_hold.py",
+        "rig_ping.py",
+        "//firmware/player_app:esp32c6_frontend_flashbundle",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {
+        "HITL_BUNDLE_RUNFILE": "_main/firmware/player_app/esp32c6_frontend_flashbundle.tar",
+        "HITL_SKU": "esp32c6",
+    },
+    imports = ["."],
+    main = "hitl_relay_churn.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+        requirement("websockets"),
+    ],
+)
+
 # Heap-loaded wss:443 handshake gate (FUG-133 / the PR #114 OOM class) against the
 # esp32c6_netstack drop-in. Reserve, flash, provision, then LOAD the device to its
 # field worst case — a full 768-LED (kMaxLeds) map + an activated texture-sampling

@@ -18,7 +18,8 @@ struct TlsRegionStats {
   uint32_t small_peak;      // its high-water (size - minimum free)
   uint32_t slot_size;       // bytes per record slot
   uint8_t slots;            // record slots
-  uint8_t slots_peak;       // most slots in use at once
+  uint8_t slots_used;       // slots in use right now
+  uint8_t slots_peak;       // most slots in use at once (since boot: never goes down)
   uint32_t largest_request; // largest single mbedtls_calloc seen
   uint32_t fallbacks;       // requests served by the shared heap (region full / oversize)
   uint32_t fallback_live;   // bytes currently held on the shared heap via fallback
