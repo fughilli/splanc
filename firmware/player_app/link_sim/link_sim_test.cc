@@ -178,6 +178,75 @@ RR_CASE(osc_and_stalls_soak) {
   RR_CHECK(linksim::p4_stats().find("torn=0") != std::string::npos);
 }
 
+// A P4 that answers after the forward's deadline (a slow effect load, a flash write: the
+// relay waits 1 s for most arms). Its late answer must never be taken for the NEXT message's
+// on the same session: on 1.19.3 it was, and the next message's own answer then came with
+// nobody waiting and was dropped, leaving that client a reply behind until it reconnected.
+// The late answer goes to its client as it arrives; the next message gets its own.
+RR_CASE(late_reply_is_never_the_next_messages) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_busy_ms(1500);
+  const Bytes slow = message(100, 10);
+  RR_CHECK(forward(1, slow, 1000) == 0);  // no answer in time
+  const Bytes next = message(60, 11);
+  RR_CHECK(forward(1, next, 3000) > 0);  // forward() checks the answer is `next`'s own
+  RR_CHECK(linksim::delivered().size() == 2);
+  int late = 0;
+  for (const auto &w : linksim::ws_sends()) {
+    RR_CHECK(w.session == 1);
+    RR_CHECK(w.bytes == linksim::reply_for(slow.size()));
+    late++;
+  }
+  RR_CHECK(late == 1);  // the slow one's answer reached its client, once
+  RR_CHECK(forward(1, message(70, 12), 1000) > 0);  // and the session stays in step
+  RR_CHECK(linksim::ws_sends().size() == 1);
+}
+
+// The late answer lands while the front end waits on ANOTHER session: each answer reaches
+// only its own session.
+RR_CASE(late_reply_goes_to_its_own_session) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_busy_ms(1200);
+  const Bytes slow = message(90, 13);
+  RR_CHECK(forward(2, slow, 1000) == 0);
+  RR_CHECK(forward(1, message(50, 14), 2000) > 0);  // session 1 gets its own answer
+  RR_CHECK(linksim::ws_sends().size() == 1);
+  RR_CHECK(linksim::ws_sends()[0].session == 2);
+  RR_CHECK(linksim::ws_sends()[0].bytes == linksim::reply_for(slow.size()));
+}
+
+// A P4 silent past the forward's wait (kP4TimeoutUs: the relay answers the client's next
+// messages player_unavailable meanwhile): its answer, arriving with nobody waiting, still
+// reaches the client (on 1.19.3 it was dropped).
+RR_CASE(late_reply_with_nobody_waiting_reaches_the_client) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_stall_ms(1500);
+  const Bytes slow = message(110, 17);
+  RR_CHECK(forward(1, slow, 1000) == 0);
+  RR_CHECK(!frontend_p4_up());
+  linksim::run_ms(800);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(linksim::ws_sends().size() == 1);
+  RR_CHECK(linksim::ws_sends()[0].session == 1);
+  RR_CHECK(linksim::ws_sends()[0].bytes == linksim::reply_for(slow.size()));
+  RR_CHECK(forward(1, message(30, 18), 1000) > 0);
+}
+
+// A client that leaves with an answer still owed: that answer is dropped, never handed to the
+// next client the session id goes to, and the new client gets its own.
+RR_CASE(late_reply_of_a_closed_session_is_dropped) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_busy_ms(1500);
+  RR_CHECK(forward(1, message(80, 15), 1000) == 0);
+  frontend_link_session_closed(1);  // that client went away; a new one takes session 1
+  RR_CHECK(forward(1, message(40, 16), 3000) > 0);  // its own answer, not the old client's
+  RR_CHECK(linksim::ws_sends().empty());
+}
+
 // firmware-v1.19.0's field rollback: the C6 stays on another front end (the reflash fails).
 // The link still comes up to it (the 5 s retry), it speaks the link protocol, so a fresh
 // P4 image counts it as healthy and reports the C6 as stale, instead of rolling back.
