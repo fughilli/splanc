@@ -57,7 +57,7 @@ export class FakePlayer {
   /** Every crossfade change on the timeline it takes effect (hub ms: its apply_at's
    * instant, else arrival): a cut, or a glide ("xf_ramp": set_crossfade{durationMs},
    * advanced every frame from where the crossfade is). {@link crossfadeAt} replays it. */
-  readonly xfTimeline: { at: number; position: number; durationMs: number; curve: number }[] = [];
+  readonly xfTimeline: { at: number; position: number; durationMs: number; curve: number; ppaBlend?: boolean }[] = [];
   /** Values set_uniforms{effectId} ("fx_values_for") applied, and when they arrived. */
   readonly valuesFor: { effectId: string; deck: number; values: { slot: number; value: number[] }[]; applyAtMs?: number; applied: "now" | "after load" }[] = [];
   /** Scheduled values for an effect not loaded yet: applied right after its load (the
@@ -696,7 +696,13 @@ export class FakePlayer {
         const glideMs = this.features.includes("xf_ramp") ? ((m["durationMs"] as number) ?? 0) : 0;
         const due =
           typeof m["applyAtMs"] === "number" && this.timeBase !== null ? this.timeBase + (m["applyAtMs"] as number) - this.clockOffsetMs : performance.now();
-        this.xfTimeline.push({ at: due, position: Math.min(1, Math.max(0, m["position"] as number)), durationMs: glideMs, curve: (m["curve"] as number) ?? 0 });
+        this.xfTimeline.push({
+          at: due,
+          position: Math.min(1, Math.max(0, m["position"] as number)),
+          durationMs: glideMs,
+          curve: (m["curve"] as number) ?? 0,
+          ...(m["ppaBlend"] ? { ppaBlend: true } : {}),
+        });
         const apply = () => {
           this.crossfade = Math.min(1, Math.max(0, m["position"] as number));
           this.crossfadeMode = (m["mode"] as number) ?? 0;
