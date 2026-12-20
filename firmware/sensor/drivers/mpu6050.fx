@@ -30,6 +30,11 @@ void poll() {
       configured = 1.0;
     }
   }
+  // ACCEL_XOUT_H..GYRO_ZOUT_L (0x3B..0x48: accel xyz, temperature, gyro
+  // xyz) in ONE transaction (D-864); the six reads below come from it.
+  if (i2c_prefetch(a, 59, 14) != 1) {
+    return;                            // bus error: keep the last sample
+  }
   int ax = i2c_read16s(a, 59);         // ACCEL_XOUT_H (signed big-endian)
   int ay = i2c_read16s(a, 61);
   int az = i2c_read16s(a, 63);

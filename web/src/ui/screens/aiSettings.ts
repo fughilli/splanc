@@ -14,6 +14,7 @@
  * {@link set}.
  */
 
+import { compileTelemetryMode, setCompileTelemetryMode, takeSettingsFocus } from "../../feedback/appCompileTelemetry";
 import { Button, Card, PasswordReveal, icon, toast, type IconName } from "../kit";
 import type { Router } from "../app/router";
 import { installSettingsStyles } from "./settings.css";
@@ -168,6 +169,7 @@ export function aiSettingsPanel(router: Router): HTMLElement {
     // The credits account (balance, e-mail, activity, danger zone) is its own
     // card, whichever provider is active: it's the user's account, not a model.
     if (creditsVisible()) parts.push(creditsAccountCard(group));
+    parts.push(compileReportsGroup());
     body.replaceChildren(...parts);
   }
 
@@ -962,6 +964,57 @@ function creditsPanel(cfg: AiConfig, set: (p: Partial<AiConfig>) => void): HTMLE
       set({ credits: { model: m } }),
     ),
   );
+  return g;
+}
+
+// -- compile-error reports (feedback/compileFailure.ts) -----------------------
+
+/** Settings ▸ AI: what is sent when an AI edit to an effect doesn't compile. */
+export function compileReportsGroup(): HTMLElement {
+  const g = group("AI compile-error reports");
+  g.dataset.setting = "compile-telemetry";
+  const holder = document.createElement("div");
+  const paint = (): void => {
+    const mode = compileTelemetryMode();
+    const rows: HTMLElement[] = [
+      note(
+        "When the AI writes effect code that doesn't compile, Splanc can send the Splanc team a short private report: " +
+          "the kind of error, whether the AI's next try fixed it, app and compiler versions, and the three lines " +
+          "around the error with comments and text removed. It shows us which language features AIs trip over. " +
+          "Code you type yourself is never reported. Off unless you turn it on; reports are stored privately and kept for 90 days.",
+      ),
+      settingsRow(
+        "Send compile-error reports",
+        mode === "off" ? "Off: nothing is sent." : "For the effect editor's AI chat and Acid Mode.",
+        onOff(mode !== "off", (on) => {
+          setCompileTelemetryMode(on ? "minimal" : "off");
+          paint();
+        }),
+      ),
+    ];
+    if (mode !== "off") {
+      rows.push(
+        settingsRow(
+          "Include the effect code and conversation",
+          "Off by default. Including your conversation and the effect code helps us reproduce the problem.",
+          onOff(mode === "full", (on) => {
+            setCompileTelemetryMode(on ? "full" : "minimal");
+            paint();
+          }),
+        ),
+      );
+    }
+    holder.replaceChildren(...rows);
+  };
+  paint();
+  g.appendChild(holder);
+  // Arrived from the first-failure bubble's "Turn on automatic reports".
+  if (takeSettingsFocus() === "compile-telemetry") {
+    g.classList.add("settings-group--focus");
+    g.style.outline = "2px solid var(--accent)";
+    g.style.outlineOffset = "2px";
+    setTimeout(() => g.scrollIntoView?.({ block: "center", behavior: "smooth" }), 300);
+  }
   return g;
 }
 

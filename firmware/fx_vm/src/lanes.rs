@@ -139,6 +139,170 @@ pub struct LaneScratch {
     stack: [Row; MAX_STACK],
     locals: [Row; MAX_LOCALS],
     call_stack: [usize; 16],
+    /// Divergence (masked if/else) entries, innermost last; see `run_lanes`.
+    div: [Div; DIV_MAX],
+    /// Per entry: the operand stack at the branch (rows `0..sp0`) while the
+    /// fall-through path runs, then (swapped with the live stack) that path's
+    /// stack at the reconvergence point (rows `0..sp_t`).
+    snap: [[Row; SNAP_ROWS]; DIV_MAX],
+    /// Per lane: the deferred owned writes (state / buffer), committed in lane
+    /// order when the batch succeeds; see [`LaneW`].
+    wl: [[WEnt; WL_MAX]; L],
+    wl_n: [u8; L],
+}
+
+/// Nesting depth of divergent branches the lanes run masked (deeper bails).
+const DIV_MAX: usize = 6;
+/// Operand-stack rows a divergent branch may carry across (more bails).
+const SNAP_ROWS: usize = 12;
+/// Deferred writes per lane per batch (more bails).
+const WL_MAX: usize = 16;
+const FULL: u32 = (1u32 << L) - 1;
+const NO_PC: usize = usize::MAX;
+/// WEnt::addr bit: a state word (else an arena byte offset).
+const W_STATE: u32 = 1 << 31;
+
+#[derive(Clone, Copy)]
+struct Div {
+    reconv: usize,
+    csp: usize,
+    else_pc: usize,
+    then_mask: u32,
+    else_mask: u32,
+    outer: u32,
+    sp0: usize,
+    sp_t: usize,
+    else_phase: bool,
+}
+
+const DIV0: Div = Div {
+    reconv: NO_PC,
+    csp: 0,
+    else_pc: 0,
+    then_mask: 0,
+    else_mask: 0,
+    outer: 0,
+    sp0: 0,
+    sp_t: 0,
+    else_phase: false,
+};
+
+/// One deferred write: `len` bytes (`val`, little-endian) at `addr`.
+#[derive(Clone, Copy)]
+struct WEnt {
+    addr: u32,
+    len: u8,
+    val: u32,
+}
+
+const WENT0: WEnt = WEnt {
+    addr: 0,
+    len: 0,
+    val: 0,
+};
+
+/// What a program's `shade()` writes besides its colour, learned as the lanes
+/// meet it (per [`Vm`], reset when the program changes): the buffers and the
+/// state words. Writes and reads of these are **owned** when a lane indexes its
+/// own LED (`buf[led.idx]`, `arr[led.idx]`): then no other lane of the batch can
+/// touch that element, so each lane reads memory plus its own earlier writes,
+/// exactly what the scalar VM shows it, and the writes are committed after the
+/// batch in lane order. Any other access to a written region bails the batch.
+/// The first write to a region not yet learned also bails (that batch's earlier
+/// reads weren't checked); later batches run.
+#[derive(Clone, Copy)]
+pub struct LaneW {
+    key: (usize, usize),
+    bufs: u64,
+    any_state: bool,
+    /// Its branches split batches (two in a row): run the SIMT executor.
+    simt: bool,
+    streak: u8,
+    /// Bumped whenever something is learned (a retry is then worth it).
+    gen: u32,
+    state: [u32; MAX_STATE.div_ceil(32)],
+}
+
+impl LaneW {
+    pub const fn new() -> LaneW {
+        LaneW {
+            key: (0, 0),
+            bufs: 0,
+            any_state: false,
+            simt: false,
+            streak: 0,
+            gen: 0,
+            state: [0; MAX_STATE.div_ceil(32)],
+        }
+    }
+    #[inline(always)]
+    fn has_state(&self, slot: usize) -> bool {
+        self.any_state && slot < MAX_STATE && self.state[slot / 32] & (1 << (slot % 32)) != 0
+    }
+    /// Any of `[lo, hi)` written.
+    fn has_state_range(&self, lo: usize, hi: usize) -> bool {
+        self.any_state && (lo..hi.min(MAX_STATE)).any(|i| self.state[i / 32] & (1 << (i % 32)) != 0)
+    }
+    /// Any word of the array field `base + i*stride + off + [0, n)`, i < count.
+    fn has_state_arr(
+        &self,
+        base: usize,
+        stride: usize,
+        off: usize,
+        n: usize,
+        count: usize,
+    ) -> bool {
+        self.any_state
+            && (0..count)
+                .any(|i| self.has_state_range(base + i * stride + off, base + i * stride + off + n))
+    }
+    /// Mark that array field; true if anything was new.
+    fn mark_state_arr(
+        &mut self,
+        base: usize,
+        stride: usize,
+        off: usize,
+        n: usize,
+        count: usize,
+    ) -> bool {
+        let mut new = false;
+        for i in 0..count {
+            new |= self.mark_state(base + i * stride + off, base + i * stride + off + n);
+        }
+        new
+    }
+    /// Mark `[lo, hi)`; true if anything was new.
+    fn mark_state(&mut self, lo: usize, hi: usize) -> bool {
+        let mut new = false;
+        for i in lo..hi.min(MAX_STATE) {
+            if self.state[i / 32] & (1 << (i % 32)) == 0 {
+                self.state[i / 32] |= 1 << (i % 32);
+                new = true;
+            }
+        }
+        self.any_state |= new;
+        self.gen += new as u32;
+        new
+    }
+    /// Whether this program runs on the SIMT (masked divergence) executor.
+    pub fn simt(&self) -> bool {
+        self.simt
+    }
+    /// Whether shade() writes anything (else no write log is kept).
+    #[inline(always)]
+    fn writes(&self) -> bool {
+        self.bufs != 0 || self.any_state
+    }
+    #[inline(always)]
+    fn has_buf(&self, id: usize) -> bool {
+        id < 64 && self.bufs & (1 << id) != 0
+    }
+}
+
+impl Default for LaneW {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl LaneScratch {
@@ -147,6 +311,10 @@ impl LaneScratch {
             stack: [[0.0; L]; MAX_STACK],
             locals: [[0.0; L]; MAX_LOCALS],
             call_stack: [0; 16],
+            div: [DIV0; DIV_MAX],
+            snap: [[[0.0; L]; SNAP_ROWS]; DIV_MAX],
+            wl: [[WENT0; WL_MAX]; L],
+            wl_n: [0; L],
         }
     }
 }
@@ -437,6 +605,7 @@ pub mod k {
     }
 
     /// A deterministic xorshift for the self-test vectors.
+    #[cfg_attr(not(fx_pie), allow(dead_code))]
     fn next(s: &mut u32) -> u32 {
         *s ^= *s << 13;
         *s ^= *s >> 17;
@@ -446,6 +615,7 @@ pub mod k {
 
     /// Words the self-test feeds every kernel: the edges (0, ±1, i32 limits,
     /// float specials) then pseudo-random words, some small.
+    #[cfg_attr(not(fx_pie), allow(dead_code))]
     fn fill(r: &mut Row, s: &mut u32, round: u32) {
         const EDGE: [u32; 16] = [
             0,
@@ -639,6 +809,11 @@ fn import_word_direct(
 }
 
 impl Vm {
+    /// What the lane executor learned about the loaded program (see [`LaneW`]).
+    pub fn lane_w(&self) -> &LaneW {
+        &self.lane_w
+    }
+
     /// Shade `leds` (one per lane) in one pass and write their colours to `out`.
     /// `Ok` means every lane finished with `Outcome::Ok` and `out` holds exactly
     /// what [`Vm::run_shade_bounded`] returns for each LED; `Err` means nothing
@@ -658,10 +833,16 @@ impl Vm {
         if prog.flags & FLAG_MEMO != 0 {
             self.prep_if_stale(prog, frame, budget);
         }
+        let key = (prog.code.as_ptr() as usize, prog.code.len());
+        if self.lane_w.key != key {
+            self.lane_w = LaneW::new();
+            self.lane_w.key = key;
+        }
         let arena: &[u8] = if self.arena_ptr.is_null() || self.arena_len == 0 {
             &[]
         } else {
-            // SAFETY: bound via set_arena; read-only here (writers bail).
+            // SAFETY: bound via set_arena; read-only during the pass (writes
+            // are deferred to the commit below).
             unsafe { core::slice::from_raw_parts(self.arena_ptr, self.arena_len) }
         };
         let memo = if self.memo_ptr.is_null() {
@@ -698,7 +879,53 @@ impl Vm {
             link_ptr: self.link_ptr,
             link_len: self.link_len,
         };
-        run_lanes(&cx, sc, budget, out)
+        let w = &mut self.lane_w;
+        // A bail that taught `w` something (a newly written region, or the
+        // switch to SIMT) had no effects (writes commit only on success):
+        // rerun the batch with what it learned, so the caller's policy only
+        // sees real fallbacks. Bounded: each retry adds to `w`.
+        let mut tries = 0;
+        let r = loop {
+            let before = w.gen;
+            let r = if w.simt {
+                run_lanes::<true>(&cx, sc, w, budget, out)
+            } else {
+                let r = run_lanes::<false>(&cx, sc, w, budget, out);
+                if r.is_ok() {
+                    w.streak = 0;
+                }
+                r
+            };
+            match r {
+                Err(Bail::Diverged) if tries < 8 && w.gen != before => {
+                    tries += 1;
+                }
+                r => break r,
+            }
+        };
+        r?;
+        // Commit the owned writes in lane order (a padded lane repeats its twin's
+        // identical writes).
+        if !self.lane_w.writes() {
+            return Ok(());
+        }
+        for l in 0..L {
+            for e in &sc.wl[l][..sc.wl_n[l] as usize] {
+                if e.addr & W_STATE != 0 {
+                    self.state[(e.addr & !W_STATE) as usize] = f32::from_bits(e.val);
+                } else {
+                    let (o, n) = (e.addr as usize, e.len as usize);
+                    if !self.arena_ptr.is_null() && o + n <= self.arena_len {
+                        // SAFETY: in bounds of the bound arena.
+                        let a = unsafe {
+                            core::slice::from_raw_parts_mut(self.arena_ptr, self.arena_len)
+                        };
+                        a[o..o + n].copy_from_slice(&e.val.to_le_bytes()[..n]);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -718,9 +945,10 @@ struct Cx<'a> {
 }
 
 #[inline(never)]
-fn run_lanes(
+fn run_lanes<const SIMT: bool>(
     cx: &Cx,
     sc: &mut LaneScratch,
+    w: &mut LaneW,
     guard: &Budget,
     out: &mut [Rgb; L],
 ) -> Result<(), Bail> {
@@ -733,6 +961,33 @@ fn run_lanes(
     let mut pc: usize = prog.shade_entry as usize;
     let mut budget: u32 = guard.instructions;
     let mut csp: usize = 0;
+    // Divergence (SIMT): `active` = lanes executing now, `done` = lanes that
+    // returned (their colour is in `res`). A branch the active lanes disagree on
+    // pushes a `Div` entry and runs the fall-through lanes first, then the
+    // taken lanes from a stack snapshot, and merges the two at the
+    // reconvergence point (same pc and call depth: from there both groups run
+    // the same code, so running them together is exact). Every op still
+    // computes all 16 lanes; only lane-visible state is masked: locals, the
+    // memo cache, deferred writes, and the stack at the merge.
+    let mut active: u32 = FULL;
+    // The active mask: constant (all lanes) in the non-SIMT executor.
+    macro_rules! act {
+        () => {
+            if SIMT {
+                active
+            } else {
+                FULL
+            }
+        };
+    }
+    let mut done: u32 = 0;
+    let mut res: [Rgb; L] = [(0, 0, 0); L];
+    let mut depth: usize = 0;
+    let mut reconv: usize = NO_PC;
+    let mut rcsp: usize = 0;
+    if w.writes() {
+        sc.wl_n = [0; L];
+    }
 
     macro_rules! bail {
         () => {
@@ -866,11 +1121,222 @@ fn run_lanes(
         }};
     }
 
+    // A path ended (its lanes returned, or it reached the reconvergence
+    // point): run the next path, or merge, or finish. Leaves `active` != 0 and
+    // `pc` at the next instruction, or returns.
+    macro_rules! advance {
+        () => {{
+            loop {
+                if depth == 0 {
+                    if done == FULL {
+                        *out = res;
+                        return Ok(());
+                    }
+                    if active != 0 {
+                        break;
+                    }
+                    bail!();
+                }
+                let d = depth - 1;
+                let e = sc.div[d];
+                if !e.else_phase {
+                    // The fall-through path is over: swap its stack with the
+                    // snapshot (parking it), run the taken path from there.
+                    if sp > SNAP_ROWS {
+                        bail!(Bail::Diverged);
+                    }
+                    for i in 0..sp.max(e.sp0) {
+                        core::mem::swap(s!(i), &mut sc.snap[d][i]);
+                    }
+                    sc.div[d].sp_t = sp;
+                    sp = e.sp0;
+                    csp = e.csp;
+                    pc = e.else_pc;
+                    sc.div[d].else_phase = true;
+                    active = e.else_mask & !done;
+                    if active != 0 {
+                        break;
+                    }
+                } else {
+                    // Both paths over: merge at the reconvergence point.
+                    let tl = e.then_mask & !done;
+                    let el = e.else_mask & !done;
+                    if tl != 0 && el != 0 {
+                        if sp != e.sp_t {
+                            bail!();
+                        }
+                        for i in 0..sp {
+                            let (t, r) = (&sc.snap[d][i], s!(i));
+                            for l in 0..L {
+                                if tl >> l & 1 != 0 {
+                                    r[l] = t[l];
+                                }
+                            }
+                        }
+                    } else if tl != 0 {
+                        for i in 0..e.sp_t {
+                            *s!(i) = sc.snap[d][i];
+                        }
+                        sp = e.sp_t;
+                    }
+                    pc = e.reconv;
+                    csp = e.csp;
+                    active = e.outer & !done;
+                    depth -= 1;
+                    if depth > 0 {
+                        reconv = sc.div[depth - 1].reconv;
+                        rcsp = sc.div[depth - 1].csp;
+                    } else {
+                        reconv = NO_PC;
+                    }
+                    if active != 0 {
+                        break;
+                    }
+                }
+            }
+        }};
+    }
+    // The active lanes return `$e` (per lane `$l`). Not diverged: that's the
+    // batch. Else this path is over: go to its end (the loop top runs
+    // `advance!`, kept to one expansion: run_lanes is I-cache bound).
+    macro_rules! finish {
+        (|$l:ident| $e:expr) => {{
+            if !SIMT || depth == 0 {
+                for $l in 0..L {
+                    if !SIMT || done >> $l & 1 == 0 {
+                        out[$l] = $e;
+                    } else {
+                        out[$l] = res[$l];
+                    }
+                }
+                return Ok(());
+            }
+            for $l in 0..L {
+                if act!() >> $l & 1 != 0 {
+                    res[$l] = $e;
+                }
+            }
+            done |= active;
+            active = 0;
+            pc = reconv;
+            csp = rcsp;
+            continue;
+        }};
+    }
+    // A branch: `fall` lanes continue at pc, `jump` lanes go to `target`.
+    macro_rules! branch {
+        ($fall:expr, $jump:expr, $target:expr, $rel:expr) => {{
+            let (fall, jump, target): (u32, u32, usize) = ($fall, $jump, $target);
+            if fall == 0 {
+                if $rel < 0 {
+                    poll_deadline!();
+                }
+                pc = target;
+            } else if jump != 0 {
+                if !SIMT {
+                    // Split: the scalar VM runs this batch; two in a row and
+                    // this program gets the SIMT executor.
+                    w.streak += 1;
+                    if w.streak >= 2 {
+                        w.simt = true;
+                        w.gen += 1;
+                    }
+                    bail!(Bail::Diverged);
+                }
+                if depth == DIV_MAX || sp > SNAP_ROWS {
+                    bail!(Bail::Diverged);
+                }
+                let rc = if $rel > 0 {
+                    reconv_of(code, target)
+                } else {
+                    NO_PC
+                };
+                for i in 0..sp {
+                    sc.snap[depth][i] = *s!(i);
+                }
+                sc.div[depth] = Div {
+                    reconv: rc,
+                    csp,
+                    else_pc: target,
+                    then_mask: fall,
+                    else_mask: jump,
+                    outer: active,
+                    sp0: sp,
+                    sp_t: 0,
+                    else_phase: false,
+                };
+                depth += 1;
+                reconv = rc;
+                rcsp = csp;
+                active = fall;
+            }
+        }};
+    }
+    // Local row write `dst <- src` (rows), active lanes only.
+    macro_rules! mcopy {
+        ($dst:expr, $src:expr) => {{
+            let (d, sr): (*mut f32, *const f32) = ($dst, $src);
+            if act!() == FULL {
+                unsafe { k::copy(d, sr) };
+            } else {
+                for l in 0..L {
+                    if act!() >> l & 1 != 0 {
+                        unsafe { *d.add(l) = *sr.add(l) };
+                    }
+                }
+            }
+        }};
+    }
+    // Append a deferred write for lane `$l`.
+    macro_rules! wlog {
+        ($l:expr, $addr:expr, $len:expr, $val:expr) => {{
+            let n = sc.wl_n[$l] as usize;
+            if n >= WL_MAX {
+                bail!();
+            }
+            sc.wl[$l][n] = WEnt {
+                addr: $addr,
+                len: $len,
+                val: $val,
+            };
+            sc.wl_n[$l] += 1;
+        }};
+    }
+    // Lane `$l`'s view of `len` bytes at `addr`: its own latest write, or `$cur`.
+    macro_rules! fwd {
+        ($l:expr, $addr:expr, $len:expr, $cur:expr) => {{
+            let (a, n): (u32, u8) = ($addr, $len);
+            let mut v: u32 = $cur;
+            for e in sc.wl[$l][..sc.wl_n[$l] as usize].iter().rev() {
+                if e.addr == a && e.len == n {
+                    v = e.val;
+                    break;
+                }
+                if (e.addr as u64) < a as u64 + n as u64
+                    && (a as u64) < e.addr as u64 + e.len as u64
+                {
+                    bail!();
+                }
+            }
+            v
+        }};
+    }
+    // Lane `$l` indexes its own LED (`$i == led.idx`, in `[0, $count)`).
+    macro_rules! owned {
+        ($l:expr, $i:expr, $count:expr) => {{
+            let i: i32 = $i;
+            i >= 0 && (i as usize) < $count && i as u32 == cx.leds[$l].idx
+        }};
+    }
+
     loop {
+        if SIMT && pc == reconv && csp == rcsp {
+            advance!();
+            continue;
+        }
         if pc >= code.len() {
             // Fell off the code: the scalar VM returns black with Outcome::Ok.
-            *out = [(0, 0, 0); L];
-            return Ok(());
+            finish!(|_l| (0, 0, 0));
         }
         if budget == 0 {
             bail!();
@@ -900,6 +1366,10 @@ fn run_lanes(
                 let src: &[f32] = if matches!(op, Op::LoadUniform | Op::LoadUniformW) {
                     cx.uniforms
                 } else {
+                    // A word shade() writes, read without an owned index.
+                    if w.any_state && w.has_state_range(slot, slot + n) {
+                        bail!(Bail::Diverged);
+                    }
                     cx.state
                 };
                 for i in 0..n {
@@ -928,7 +1398,7 @@ fn run_lanes(
                 for i in (0..n).rev() {
                     sp -= 1;
                     if slot + i < MAX_LOCALS {
-                        unsafe { k::copy(lo.add(slot + i) as *mut f32, sp_!(sp)) };
+                        mcopy!(unsafe { lo.add(slot + i) as *mut f32 }, sp_!(sp));
                     }
                 }
             }
@@ -1021,6 +1491,9 @@ fn run_lanes(
                         a[l] = bin_arith(mode, a[l], b[l]);
                     }
                 } else {
+                    if src == 2 && w.has_state(i) {
+                        bail!(Bail::Diverged);
+                    }
                     let b = bin_src(src, i, prog, cx.uniforms, cx.state, &[]);
                     let a = s!(sp - 1);
                     bin_top_bcast(mode, a, b);
@@ -1033,6 +1506,9 @@ fn run_lanes(
                 pc += 5;
                 room!(1);
                 let (sa, sb) = ((mode >> 2) & 3, (mode >> 4) & 3);
+                if (sa == 2 && w.has_state(ia)) || (sb == 2 && w.has_state(ib)) {
+                    bail!(Bail::Diverged);
+                }
                 let row_of = |src: u8, i: usize| -> Row {
                     if src == 1 {
                         if i < MAX_LOCALS {
@@ -1140,9 +1616,20 @@ fn run_lanes(
                 sp -= 1;
                 let hi = count.saturating_sub(1) as i32;
                 let mut p = [0usize; L];
-                let ir = ri(s!(sp));
+                let ir = *ri(s!(sp));
                 for l in 0..L {
                     p[l] = base + ir[l].clamp(0, hi) as usize * stride + off;
+                }
+                // An array shade() writes: owned reads only, forwarded.
+                let wst = op != Op::LoadLocalIdx
+                    && w.any_state
+                    && w.has_state_arr(base, stride, off, n, count);
+                if wst {
+                    for l in 0..L {
+                        if act!() >> l & 1 != 0 && !owned!(l, ir[l], count) {
+                            bail!(Bail::Diverged);
+                        }
+                    }
                 }
                 room!(n);
                 for kq in 0..n {
@@ -1151,6 +1638,16 @@ fn run_lanes(
                         for l in 0..L {
                             let q = p[l] + kq;
                             r[l] = if q < MAX_LOCALS { loc!(q)[l] } else { 0.0 };
+                        }
+                    } else if wst {
+                        for l in 0..L {
+                            let q = p[l] + kq;
+                            let cur = cx.state.get(q).unwrap_or(&0.0).to_bits();
+                            r[l] = if q < MAX_STATE {
+                                f32::from_bits(fwd!(l, W_STATE | q as u32, 4, cur))
+                            } else {
+                                0.0
+                            };
                         }
                     } else {
                         for l in 0..L {
@@ -1171,6 +1668,9 @@ fn run_lanes(
                 let hi = count.saturating_sub(1) as i32;
                 let ir = *ri(s!(sp - n - 1));
                 for l in 0..L {
+                    if act!() >> l & 1 == 0 {
+                        continue;
+                    }
                     let p = base + ir[l].clamp(0, hi) as usize * stride + off;
                     for kq in 0..n {
                         if p + kq < MAX_LOCALS {
@@ -1449,18 +1949,18 @@ fn run_lanes(
                 need!(1);
                 sp -= 1;
                 let c = s!(sp);
-                let z0 = c[0] == 0.0;
-                for l in 1..L {
-                    if (c[l] == 0.0) != z0 {
-                        bail!(Bail::Diverged);
+                let mut nz = 0u32;
+                for l in 0..L {
+                    if c[l] != 0.0 {
+                        nz |= 1 << l;
                     }
                 }
-                if z0 {
-                    if rel < 0 {
-                        poll_deadline!();
-                    }
-                    pc = (pc as isize + rel as isize) as usize;
-                }
+                branch!(
+                    act!() & nz,
+                    act!() & !nz,
+                    (pc as isize + rel as isize) as usize,
+                    rel
+                );
             }
             Op::Jmp => {
                 let rel = rd16!(pc) as i16;
@@ -1485,19 +1985,19 @@ fn run_lanes(
                     4 => a[l] == b[l],
                     _ => a[l] != b[l],
                 };
-                let t0 = t(0);
-                for l in 1..L {
-                    if t(l) != t0 {
-                        bail!(Bail::Diverged);
+                let mut tm = 0u32;
+                for l in 0..L {
+                    if t(l) {
+                        tm |= 1 << l;
                     }
                 }
                 sp -= 2;
-                if !t0 {
-                    if rel < 0 {
-                        poll_deadline!();
-                    }
-                    pc = (pc as isize + rel as isize) as usize;
-                }
+                branch!(
+                    act!() & tm,
+                    act!() & !tm,
+                    (pc as isize + rel as isize) as usize,
+                    rel
+                );
             }
             Op::Hash1 => un_f!(|x| hash1(x)),
             Op::Hash3 => {
@@ -1541,19 +2041,13 @@ fn run_lanes(
                 let n = cb!(pc) as usize;
                 need!(n);
                 let base = sp - n;
-                for (l, o) in out.iter_mut().enumerate() {
-                    let c = |i: usize| if i < n.min(3) { s!(base + i)[l] } else { 0.0 };
-                    *o = (unit_u8(c(0)), unit_u8(c(1)), unit_u8(c(2)));
-                }
-                return Ok(());
+                let c = |i: usize, l: usize| if i < n.min(3) { s!(base + i)[l] } else { 0.0 };
+                finish!(|l| (unit_u8(c(0, l)), unit_u8(c(1, l)), unit_u8(c(2, l))));
             }
             Op::RetRgb8 => {
                 need!(3);
                 let ch = |v: f32| (v.to_bits() as i32).clamp(0, 255) as u8;
-                for (l, o) in out.iter_mut().enumerate() {
-                    *o = (ch(s!(sp - 3)[l]), ch(s!(sp - 2)[l]), ch(s!(sp - 1)[l]));
-                }
-                return Ok(());
+                finish!(|l| (ch(s!(sp - 3)[l]), ch(s!(sp - 2)[l]), ch(s!(sp - 1)[l])));
             }
             Op::RetRgbFix => {
                 let frac = frac!(cb!(pc));
@@ -1561,10 +2055,7 @@ fn run_lanes(
                 let to8 = |v: f32| {
                     ((v.to_bits() as i32 as i64).wrapping_mul(255) >> frac).clamp(0, 255) as u8
                 };
-                for (l, o) in out.iter_mut().enumerate() {
-                    *o = (to8(s!(sp - 3)[l]), to8(s!(sp - 2)[l]), to8(s!(sp - 1)[l]));
-                }
-                return Ok(());
+                finish!(|l| (to8(s!(sp - 3)[l]), to8(s!(sp - 2)[l]), to8(s!(sp - 1)[l])));
             }
             Op::Swap => {
                 let an = cb!(pc) as usize;
@@ -1697,8 +2188,7 @@ fn run_lanes(
             Op::RetFn => {
                 if csp == 0 {
                     // The scalar VM stops here: black, Outcome::Ok.
-                    *out = [(0, 0, 0); L];
-                    return Ok(());
+                    finish!(|_l| (0, 0, 0));
                 }
                 csp -= 1;
                 pc = sc.call_stack[csp];
@@ -1746,16 +2236,41 @@ fn run_lanes(
                     let ir = *ri(s!(sp));
                     room!(elem);
                     let bb = prog.buf_base(id, lc);
-                    for kq in 0..elem {
-                        let r = s!(sp + kq);
+                    if w.has_buf(id) {
+                        // A buffer shade() writes: owned reads only, forwarded.
                         for l in 0..L {
-                            let i = ir[l].clamp(0, count.saturating_sub(1) as i32) as usize;
-                            let o = bb + i * d.elem_bytes() + kq * cbs;
-                            r[l] = cx
-                                .arena
-                                .get(o..o + cbs)
-                                .map(|b| comp_load(d.comp, b))
-                                .unwrap_or(0.0);
+                            if act!() >> l & 1 != 0 && !owned!(l, ir[l], count) {
+                                bail!(Bail::Diverged);
+                            }
+                        }
+                        for kq in 0..elem {
+                            for l in 0..L {
+                                let i = ir[l].clamp(0, count.saturating_sub(1) as i32) as usize;
+                                let o = bb + i * d.elem_bytes() + kq * cbs;
+                                let v = match cx.arena.get(o..o + cbs) {
+                                    Some(b) => {
+                                        let mut q = [0u8; 4];
+                                        q[..cbs].copy_from_slice(b);
+                                        let x = fwd!(l, o as u32, cbs as u8, u32::from_le_bytes(q));
+                                        comp_load(d.comp, &x.to_le_bytes()[..cbs])
+                                    }
+                                    None => 0.0,
+                                };
+                                s!(sp + kq)[l] = v;
+                            }
+                        }
+                    } else {
+                        for kq in 0..elem {
+                            let r = s!(sp + kq);
+                            for l in 0..L {
+                                let i = ir[l].clamp(0, count.saturating_sub(1) as i32) as usize;
+                                let o = bb + i * d.elem_bytes() + kq * cbs;
+                                r[l] = cx
+                                    .arena
+                                    .get(o..o + cbs)
+                                    .map(|b| comp_load(d.comp, b))
+                                    .unwrap_or(0.0);
+                            }
                         }
                     }
                     sp += elem;
@@ -1764,6 +2279,9 @@ fn run_lanes(
             Op::SampleTex => {
                 let id = cb!(pc) as usize;
                 pc += 1;
+                if w.has_buf(id) {
+                    bail!(Bail::Diverged);
+                }
                 let d = prog.buf_desc(id).unwrap_or_default();
                 let elem = d.elem as usize;
                 let cbs = comp_bytes(d.comp);
@@ -2186,7 +2704,16 @@ fn run_lanes(
                 pc += 2;
                 for i in 0..n {
                     if slot + i < MAX_LOCALS {
-                        unsafe { k::bcast(lo.add(slot + i) as *mut f32, 0) };
+                        if act!() == FULL {
+                            unsafe { k::bcast(lo.add(slot + i) as *mut f32, 0) };
+                        } else {
+                            let r = loc!(slot + i);
+                            for l in 0..L {
+                                if act!() >> l & 1 != 0 {
+                                    r[l] = 0.0;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2197,7 +2724,7 @@ fn run_lanes(
                 need!(n);
                 for i in 0..n {
                     if slot + i < MAX_LOCALS {
-                        unsafe { k::copy(lo.add(slot + i) as *mut f32, sp_!(sp - n + i)) };
+                        mcopy!(unsafe { lo.add(slot + i) as *mut f32 }, sp_!(sp - n + i));
                     }
                 }
             }
@@ -2208,8 +2735,10 @@ fn run_lanes(
                 let kk = prog.const_f32(idx).to_bits() as i32;
                 if slot < MAX_LOCALS {
                     let r = ri_mut(loc!(slot));
-                    for x in r.iter_mut() {
-                        *x = x.wrapping_add(kk);
+                    for (l, x) in r.iter_mut().enumerate() {
+                        if act!() >> l & 1 != 0 {
+                            *x = x.wrapping_add(kk);
+                        }
                     }
                 }
             }
@@ -2246,6 +2775,9 @@ fn run_lanes(
                     if sp >= n {
                         let mem = m.mem();
                         for l in 0..L {
+                            if act!() >> l & 1 == 0 {
+                                continue;
+                            }
                             let Some(o) = m.record(cx.leds[l].idx, slot, n) else {
                                 continue;
                             };
@@ -2270,12 +2802,105 @@ fn run_lanes(
                     cx.link_len
                 ));
             }
+            // Owned element writes (`buf[led.idx] = v`): deferred, see LaneW.
+            Op::StoreBuf => {
+                let id = cb!(pc) as usize;
+                pc += 1;
+                if let Some(d) = prog.buf_desc(id) {
+                    let lc = cx.frame.led_count as usize;
+                    let elem = d.elem as usize;
+                    let cbs = comp_bytes(d.comp);
+                    let count = if d.kind == 0 {
+                        lc
+                    } else {
+                        d.w as usize * d.h as usize
+                    };
+                    #[allow(clippy::int_plus_one)]
+                    if sp >= elem + 1 {
+                        if id >= 64 {
+                            bail!(Bail::Unsupported);
+                        }
+                        if !w.has_buf(id) {
+                            w.bufs |= 1 << id;
+                            w.gen += 1;
+                            bail!(Bail::Diverged);
+                        }
+                        let ir = *ri(s!(sp - elem - 1));
+                        let bb = prog.buf_base(id, lc);
+                        for l in 0..L {
+                            if act!() >> l & 1 == 0 {
+                                continue;
+                            }
+                            if !owned!(l, ir[l], count) {
+                                bail!(Bail::Diverged);
+                            }
+                            let base = bb + ir[l] as usize * d.elem_bytes();
+                            for kq in 0..elem {
+                                let o = base + kq * cbs;
+                                if o + cbs <= cx.arena.len() {
+                                    let mut q = [0u8; 4];
+                                    comp_store(d.comp, s!(sp - elem + kq)[l], &mut q[..cbs]);
+                                    wlog!(l, o as u32, cbs as u8, u32::from_le_bytes(q));
+                                }
+                            }
+                        }
+                        sp -= elem + 1;
+                    }
+                }
+            }
+            Op::StoreStateIdx | Op::StoreStateIdxW => {
+                let (base, stride, off, n, count) = if op == Op::StoreStateIdxW {
+                    let r = (
+                        rd16!(pc) as usize,
+                        cb!(pc + 2) as usize,
+                        cb!(pc + 3) as usize,
+                        cb!(pc + 4) as usize,
+                        cb!(pc + 5) as usize,
+                    );
+                    pc += 6;
+                    r
+                } else {
+                    let r = (
+                        cb!(pc) as usize,
+                        cb!(pc + 1) as usize,
+                        cb!(pc + 2) as usize,
+                        cb!(pc + 3) as usize,
+                        cb!(pc + 4) as usize,
+                    );
+                    pc += 5;
+                    r
+                };
+                #[allow(clippy::int_plus_one)]
+                if sp >= n + 1 {
+                    if w.mark_state_arr(base, stride, off, n, count) {
+                        bail!(Bail::Diverged);
+                    }
+                    let ir = *ri(s!(sp - n - 1));
+                    for l in 0..L {
+                        if act!() >> l & 1 == 0 {
+                            continue;
+                        }
+                        if !owned!(l, ir[l], count) {
+                            bail!(Bail::Diverged);
+                        }
+                        let p = base + ir[l] as usize * stride + off;
+                        for kq in 0..n {
+                            if p + kq < MAX_STATE {
+                                wlog!(
+                                    l,
+                                    W_STATE | (p + kq) as u32,
+                                    4,
+                                    s!(sp - n + kq)[l].to_bits()
+                                );
+                            }
+                        }
+                    }
+                    sp -= n + 1;
+                }
+            }
             // Side effects outside the lane: never in lanes.
             Op::StoreState
             | Op::StoreStateW
-            | Op::StoreStateIdx
-            | Op::StoreStateIdxW
-            | Op::StoreBuf
             | Op::PaintTex
             | Op::FloodFrom
             | Op::PhaseStep
@@ -2285,6 +2910,21 @@ fn run_lanes(
             | Op::JitCall => bail!(Bail::Unsupported),
         }
     }
+}
+
+/// Where the two sides of a forward branch to `target` meet again: past the
+/// else-block when the then-block ends in a forward `Jmp` (if/else), else the
+/// target itself (if without else). Only a speed choice: a merge happens only
+/// when both groups actually reach this pc at the same call depth.
+fn reconv_of(code: &[u8], target: usize) -> usize {
+    if target >= 3 && target <= code.len() && code[target - 3] == Op::Jmp as u8 {
+        let rel = i16::from_le_bytes([code[target - 2], code[target - 1]]);
+        let e = target as isize + rel as isize;
+        if e > target as isize {
+            return e as usize;
+        }
+    }
+    target
 }
 
 /// Every lane's LED has `[slot, slot+n)` cached (see `memo_load`).
