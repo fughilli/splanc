@@ -3291,9 +3291,12 @@ __attribute__((always_inline)) static inline void serve_slot() {
     } else if (PLAYER_MODE && g_s->pump_done) {
       // Closing after ws_pump failed (pump_done): no more TLS reads, but drain and drop what
       // TCP holds (the rest of the record that failed, anything after it), so the peer's
-      // FIN, queued behind those bytes, lands and the s==4/0 path re-listens.
-      static uint8_t sink[256];
-      while (ns_tcp_recv(sink, sizeof sink) > 0) {
+      // FIN, queued behind those bytes, lands and the s==4/0 path re-listens. The bytes are
+      // dropped into this session's own ws_rx, which nothing reads again until
+      // session_clear: no static sink (every byte of .bss comes out of the boot heap that
+      // sizes the LED buffers, and 1024+1024 sits within ~350 B of its limit).
+      g_s->ws_rxlen = 0;
+      while (ns_tcp_recv(g_s->ws_rx, sizeof g_s->ws_rx) > 0) {
       }
       uint8_t wack[80];
       uint32_t wn = ns_tcp_window_ack(wack, sizeof wack);
