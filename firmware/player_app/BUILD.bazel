@@ -1811,6 +1811,8 @@ cc_library(
         "//conditions:default": [
             "-Wl,--wrap=r_ble_ll_adv_rx_pkt_in",
             "-Wl,--wrap=r_ble_ll_conn_slave_start",
+            "-Wl,--wrap=r_ble_lll_current_rx_info_get",
+            "-Wl,--wrap=r_ble_ll_ctrl_rx_pdu",
         ],
     }),
     local_defines = select({
