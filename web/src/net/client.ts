@@ -116,7 +116,12 @@ import {
   meshResultError,
   meshLargeSender,
   meshRoute,
+  deviceCanGateway,
+  deviceHasMesh,
   MESH_DIRECT_FALLBACK,
+  MESH_GATEWAY_LAMPS,
+  MESH_NO_GATEWAY,
+  MESH_RELAY_TYPES,
   MESH_INNER_MAX,
   MESH_VISITOR_EXTRA_TYPES,
   MESH_VISITOR_FALLBACK,
@@ -190,6 +195,9 @@ const REQUEST_TIMEOUT_MS = 8000;
 export const MESH_DIRECT_BACKOFF_MS = 15_000;
 /** Whole-mesh sends remembered for that fallback (they are answered in order, at once). */
 const MESH_SENT_KEEP = 32;
+/** How long after a whole-mesh send an error{unsupported} is taken as that fixture saying it
+ * can't be the gateway (and the other mesh_sends' identical answers are dropped). */
+const MESH_NO_GATEWAY_WINDOW_MS = 3000;
 
 /** Deadline for an OTA begin/chunk reply (see otaChunk). */
 export const OTA_TRANSFER_TIMEOUT_MS = 30_000;
@@ -470,6 +478,19 @@ export class LedMapperClient {
    * then tries the mesh again (a member may be back). */
   private meshDirectUntil = 0;
   private meshFallbackSubs = new Set<(code: string) => void>();
+  /** This connection's fixture answered a mesh_send with error{unsupported}: it can't be the
+   * gateway (an ESP32-P4 lamp whose firmware predates "mesh_gw"), so whole-mesh changes go
+   * to it alone until the next welcome. */
+  private meshNoGateway_ = false;
+  /** When that was found (this.now()): the other mesh_sends in flight answer the same, and
+   * those answers are dropped for a moment. */
+  private meshNoGatewayAt = -Infinity;
+  private meshNoGatewayToldAt = -Infinity;
+  /** The whole-mesh sends of the last moments, with when they went: re-sent to the fixture
+   * alone when it turns out it can't be the gateway. */
+  private meshRecent: { msg: ClientMessage; at: number }[] = [];
+  /** Effect shares (meshShareEffect) waiting on their reply. */
+  private meshSharing_ = 0;
   private meshOps_ = 0;
   private meshState_: MeshStateInfo | null = null;
   // Lamp power: power_state replies AND the device's unsolicited pushes.
@@ -609,6 +630,8 @@ export class LedMapperClient {
         const msg = this.parse(ev.data);
         if (msg === null) return;
         if (msg.type === "welcome") {
+          // A new welcome (a reconnect, or an update since) says afresh what it can relay.
+          if (!welcomed) this.meshNoGateway_ = false;
           this.welcome_ = msg;
           if (welcomed) {
             // A re-welcome on an already-connected socket: the device echoes a
@@ -1005,10 +1028,17 @@ export class LedMapperClient {
       try {
         return await this.meshShareEffect(effectId, fxb, { activate, deck });
       } catch (e) {
-        // The gateway refused it and loaded nothing (alone in its mesh, or this
-        // connection's session is gone): load it on this fixture, and say so.
-        if (!(e instanceof MeshSendRefused) || !this.meshFallbackCodes().has(e.reason)) throw e;
-        this.meshFellBack(e.reason);
+        // A fixture that can't be the gateway (an ESP32-P4 lamp on firmware before
+        // "mesh_gw": its player core answers mesh_send "unsupported") loaded nothing:
+        // load it here alone, and say so.
+        if (e instanceof ServerErrorReply && !(e instanceof MeshSendRefused) && e.code === "unsupported") {
+          this.noGatewayFound();
+        } else {
+          // The gateway refused it and loaded nothing (alone in its mesh, or this
+          // connection's session is gone): load it on this fixture, and say so.
+          if (!(e instanceof MeshSendRefused) || !this.meshFallbackCodes().has(e.reason)) throw e;
+          this.meshFellBack(e.reason);
+        }
       }
     }
     this.checkFxbFormat(fxb);
@@ -1036,7 +1066,13 @@ export class LedMapperClient {
     this.live.resetDeck(opts.deck ?? 0);
     for (const fn of this.activitySubs) fn();
     const inner = encodeClient(meshEffectMessage(effectId, fxb, opts));
-    return this.sendChunked("EFFECT", meshShareMessage(inner, opts));
+    // Its own error{unsupported} (a fixture that can't be the gateway) goes to its waiter.
+    this.meshSharing_++;
+    try {
+      return await this.sendChunked("EFFECT", meshShareMessage(inner, opts));
+    } finally {
+      this.meshSharing_--;
+    }
   }
 
   /** Send an LED group module to mesh members (docs/design/led-groups.md §5.2; members
@@ -1046,6 +1082,7 @@ export class LedMapperClient {
    * an effect share). Resolves with the members' answers (the pushed mesh.result: a member
    * whose groups changed answers code 0xb020, meshEffect.ts MESH_MEMBER_STALE_MODULE). */
   async meshShareModule(fxm: Uint8Array, o: MeshModuleOptions): Promise<MeshResultInfo> {
+    if (this.gatewayless()) throw this.noGatewayRefusal();
     const innerMsg = meshModuleMessage(fxm);
     const inner = encodeClient(innerMsg);
     const skipGateway = o.skipGateway ?? true;
@@ -1636,6 +1673,7 @@ export class LedMapperClient {
     inner: ClientMessage,
     opts: { nodes?: number[]; group?: number; skipGateway?: boolean; leadMs?: number; timeoutMs?: number } = {},
   ): Promise<MeshResultInfo> {
+    if (this.gatewayless()) throw this.noGatewayRefusal();
     const bytes = encodeClient(inner);
     const opId = ((Date.now() & 0xffff) << 12 | (this.meshOps_++ & 0xfff)) >>> 0 || 1;
     const wait = (opts.timeoutMs ?? 2000) + 3000;
@@ -1713,9 +1751,49 @@ export class LedMapperClient {
     return () => this.meshFallbackSubs.delete(fn);
   }
 
-  /** Whole-mesh control on, and not backing off after a refusal. */
+  /** Whole-mesh control on, through a fixture that can relay it, and not backing off after
+   * a refusal. */
   private meshRouting(): boolean {
-    return this.meshAll_ && this.now() >= this.meshDirectUntil;
+    return this.meshAll_ && this.now() >= this.meshDirectUntil && !this.gatewayless();
+  }
+
+  /** The connected fixture is in a mesh but can't be its gateway (net/mesh.ts
+   * deviceCanGateway, or it answered a mesh_send "unsupported"). */
+  private gatewayless(): boolean {
+    if (this.meshNoGateway_) return true;
+    const w = this.welcome_;
+    return w !== null && deviceHasMesh(w) && !deviceCanGateway(w);
+  }
+
+  /** Whether whole-mesh control is on AND reaches the other fixtures: off while the
+   * connected fixture can't be the gateway (its changes then go to it alone). */
+  get meshRelays(): boolean {
+    return this.meshAll_ && !this.gatewayless();
+  }
+
+  /** A whole-mesh change went to this fixture alone because it can't be the gateway: tell
+   * the subscribers (the app throttles the notice). */
+  private noteNoGateway(): void {
+    if (!this.meshAll_ || !this.gatewayless()) return;
+    // Once per change, not per frame of it (a share found out, then sent again direct).
+    const now = this.now();
+    if (now - this.meshNoGatewayToldAt < 1000) return;
+    this.meshNoGatewayToldAt = now;
+    for (const fn of this.meshFallbackSubs) fn(MESH_NO_GATEWAY);
+  }
+
+  /** What an explicit mesh send (group writes, a module share, the agent's mesh_send) fails
+   * with on a fixture that can't be the gateway. */
+  private noGatewayRefusal(): MeshSendRefused {
+    return new MeshSendRefused(MESH_NO_GATEWAY, `this lamp can't pass changes on to the rest of its mesh (${MESH_GATEWAY_LAMPS})`);
+  }
+
+  /** This fixture answered a mesh_send "unsupported": from now on (until the next welcome)
+   * whole-mesh changes go to it alone. */
+  private noGatewayFound(): void {
+    this.meshNoGateway_ = true;
+    this.meshNoGatewayAt = this.now();
+    this.noteNoGateway();
   }
 
   private meshFellBack(code: string): void {
@@ -2304,12 +2382,26 @@ export class LedMapperClient {
       // effect program) goes here directly and to the others through mesh effect sharing.
       const extra = this.meshVisitor_ ? MESH_VISITOR_EXTRA_TYPES : undefined;
       const route = this.meshRouting() ? meshRoute(msg, encodeClient, extra) : ({ kind: "direct" } as const);
+      // Whole-mesh control on a fixture that can't relay it: this fixture alone, and say so.
+      if (route.kind === "direct" && this.meshAll_ && (MESH_RELAY_TYPES.has(msg.type as string) || !!extra?.has(msg.type as string))) {
+        this.noteNoGateway();
+      }
+      if (route.kind !== "direct") this.noteRecent(msg);
       this.sock.send(encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg));
       if (route.kind === "large") meshLargeSender()?.share(this, msg, route.inner);
       if (KIOSK_ACTIVITY_TYPES.has(msg.type as string)) for (const fn of this.activitySubs) fn();
       return true;
     } catch {
       return false;
+    }
+  }
+
+  /** Remember a whole-mesh send for a moment (see {@link meshRecent}). */
+  private noteRecent(msg: ClientMessage): void {
+    const now = this.now();
+    this.meshRecent.push({ msg, at: now });
+    while (this.meshRecent.length > MESH_SENT_KEEP || (this.meshRecent.length > 0 && now - this.meshRecent[0]!.at > MESH_NO_GATEWAY_WINDOW_MS)) {
+      this.meshRecent.shift();
     }
   }
 
@@ -2420,6 +2512,7 @@ export class LedMapperClient {
       w.resolve(msg);
       return;
     }
+    if (msg.type === "error" && msg.code === "unsupported" && this.meshAll_ && this.unsupportedMeshSend()) return;
     if (msg.type === "error") {
       // An error can be the failure-reply to any single pending request
       // (e.g. stop_mapping -> reconstruction_failed). Fail the oldest waiter.
@@ -2432,6 +2525,27 @@ export class LedMapperClient {
       }
       this.events.onServerError?.(msg.code, msg.message);
     }
+  }
+
+  /** An error{unsupported} while whole-mesh sends are in flight: the fixture can't be the
+   * gateway (an ESP32-P4 lamp on firmware before "mesh_gw" answers every mesh_send so, and
+   * applies nothing). The first one re-sends the recent whole-mesh changes to it alone (their
+   * replies then answer whoever waits for them) and says so; the answers to the other
+   * mesh_sends in flight are dropped. True if it was handled here. */
+  private unsupportedMeshSend(): boolean {
+    const now = this.now();
+    if (this.meshSharing_ > 0) return false;
+    if (this.meshNoGateway_) return now - this.meshNoGatewayAt <= MESH_NO_GATEWAY_WINDOW_MS;
+    const recent = this.meshRecent.filter((r) => now - r.at <= MESH_NO_GATEWAY_WINDOW_MS);
+    if (recent.length === 0 || this.sock?.readyState !== SOCKET_OPEN) return false;
+    this.meshRecent = [];
+    this.noGatewayFound();
+    try {
+      for (const r of recent) this.sock.send(encodeClient(r.msg));
+    } catch {
+      /* the socket went: its waiters fail with it */
+    }
+    return true;
   }
 
   /** One time_sync_ping round trip as a liveness check (the clock is left alone):
