@@ -214,7 +214,10 @@ Grafana yet — it stays dormant until `seed_grafana` drops the creds in.
 `dashboards/*.json` are Grafana dashboard models, versioned and reviewed like
 code. `dashboards/hitl-rigs.json` covers the rig metrics above;
 `dashboards/hitl-fleet.json` is the fleet-inventory + live-status table (see
-[`fleet/README.md`](fleet/README.md)). Both carry **no template variables** (so
+[`fleet/README.md`](fleet/README.md)); `dashboards/hitl-autochan.json` shows
+each rig's AP channel, the per-channel congestion estimates and the switch
+events of hitl-autochan (`pi/hitl/autochan`, textfile metrics
+`hitl_autochan_*`). They carry **no template variables** (so
 they can be shared via Grafana's public/shared link — those reject
 `datasource`/`query` variables): every panel pins its datasource (`grafanacloud-prom`
 for Prometheus, `grafanacloud-infinity` for the catalog-inventory JSON), and each
