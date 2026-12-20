@@ -4,7 +4,7 @@
 //! MPU-6050 driver (//firmware/sensor:drivers/mpu6050.fx) is exercised against a
 //! fake register file the same way the native driver's tests do.
 
-use ledmapper_fx_compiler::{compile, disassemble, exports_manifest_json};
+use ledmapper_fx_compiler::{compile, disassemble, exports_manifest_json, I2C_PREFETCH_DEV};
 use ledmapper_fx_vm::{Budget, Frame, I2cBus, Outcome, Program, Vm, FLAG_DRIVER};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -20,11 +20,26 @@ struct RegBus {
     regs: HashMap<(u8, u8), u8>,
     present: Vec<u8>,
     writes: Vec<(u8, u8, u8)>,
+    /// Bus transactions (a prefetch is one; reads it answers are none).
     ops: usize,
+    /// The i2c_prefetch window, as the firmware's driver host keeps it:
+    /// (addr, first reg, len).
+    window: Option<(u8, u8, u8)>,
+    prefetches: Vec<(u8, u8, u8)>,
 }
 
 impl I2cBus for RegBus {
     fn write(&mut self, addr: u8, bytes: &[u8]) -> bool {
+        if addr > I2C_PREFETCH_DEV {
+            let dev = addr - I2C_PREFETCH_DEV;
+            self.prefetches.push((dev, bytes[0], bytes[1]));
+            self.ops += 1;
+            self.window = self.present.contains(&dev).then_some((dev, bytes[0], bytes[1]));
+            return self.window.is_some();
+        }
+        if self.window.map(|w| w.0) == Some(addr) {
+            self.window = None;
+        }
         self.ops += 1;
         if !self.present.contains(&addr) {
             return false;
@@ -34,6 +49,14 @@ impl I2cBus for RegBus {
         true
     }
     fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
+        if let Some((d, r, n)) = self.window {
+            if d == addr && reg >= r && (reg - r) as usize + out.len() <= n as usize {
+                for (i, o) in out.iter_mut().enumerate() {
+                    *o = *self.regs.get(&(addr, reg + i as u8)).unwrap_or(&0);
+                }
+                return true;
+            }
+        }
         self.ops += 1;
         if !self.present.contains(&addr) {
             return false;
@@ -120,6 +143,53 @@ void poll() {
     assert_eq!(get(&vm, "missing"), -1.0, "NACK reads -1");
 }
 
+/// D-864: `i2c_prefetch(addr, reg, n)` is an I2cWrite of [reg, n] to the
+/// pseudo device 0x80 | addr; reads inside the window come from it, a write to
+/// the device drops it, and anything outside still goes to the bus.
+#[test]
+fn prefetch_is_one_transaction_for_a_register_window() {
+    let _g = POLL.lock().unwrap();
+    let src = r#"
+export float ok;
+export float w;
+export float b;
+export float outside;
+export float after_write;
+void poll() {
+  ok = float(i2c_prefetch(64, 2, 3));
+  w = float(i2c_read16s(64, 2));
+  b = float(i2c_read8(64, 4));
+  outside = float(i2c_read16(64, 4));
+  int ack = i2c_write(64, 9, 1);
+  after_write = float(i2c_read8(64, 2));
+}
+"#;
+    let c = compile(src).unwrap();
+    let dis = disassemble(&c.fxb);
+    assert!(dis.contains("(i32 128)") && dis.contains("addi") && dis.contains("I2C_WRITE"), "0x80 + addr: {dis}");
+    let mut bus = RegBus { present: vec![64], ..Default::default() };
+    for (r, v) in [(2u8, 0xffu8), (3, 0x38), (4, 0x7f), (5, 0x01)] {
+        bus.regs.insert((64, r), v);
+    }
+    let mut vm = Vm::new();
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    let get = |vm: &Vm, n: &str| {
+        let e = c.exports.iter().find(|e| e.name == n).unwrap();
+        let mut v = [0.0f32];
+        vm.export(e.slot as usize, &mut v);
+        v[0]
+    };
+    assert_eq!(bus.prefetches, [(64, 2, 3)]);
+    assert_eq!(get(&vm, "ok"), 1.0);
+    assert_eq!(get(&vm, "w"), -200.0);
+    assert_eq!(get(&vm, "b"), 127.0);
+    assert_eq!(get(&vm, "outside"), 0x7f01 as f32, "a read past the window goes to the bus");
+    assert_eq!(get(&vm, "after_write"), 255.0);
+    // prefetch + the out-of-window read + the write + the read after the write.
+    assert_eq!(bus.ops, 4);
+    assert!(compile("export float o; void poll() { o = float(i2c_prefetch(64.0, 2, 3)); }").is_err(), "int args");
+}
+
 #[test]
 fn no_bus_outside_poll() {
     // An effect can't reach the bus: the intrinsics are driver-only at compile
@@ -164,12 +234,20 @@ fn mpu6050_driver_configures_and_reads() {
     };
     assert_eq!(ex(&vm, "imu_raw_accel"), [4096.0, -2048.0, 100.0]);
     assert_eq!(ex(&vm, "imu_raw_gyro"), [-328.0, 0.0, 32767.0]);
-    // Steady state: no reconfiguration, 6 register reads per poll.
+    // Steady state: no reconfiguration, ONE transaction per poll (D-864): the
+    // 14-byte prefetch of 0x3B..0x48 answers all six register reads.
     bus.writes.clear();
     bus.ops = 0;
+    bus.prefetches.clear();
     poll(&mut vm, &c.fxb, &mut bus);
     assert!(bus.writes.is_empty());
-    assert_eq!(bus.ops, 6, "one transaction per 16-bit register");
+    assert_eq!(bus.prefetches, [(0x68, 0x3B, 14)]);
+    assert_eq!(bus.ops, 1, "accel + temp + gyro in one transaction");
+    // A failed prefetch keeps the last sample.
+    bus.present.clear();
+    put(&mut bus, 0x43, 1);
+    poll(&mut vm, &c.fxb, &mut bus);
+    assert_eq!(ex(&vm, "imu_raw_gyro"), [-328.0, 0.0, 32767.0]);
     // A part that doesn't answer WHO_AM_I right is left alone.
     let mut other = RegBus { present: vec![0x68], ..Default::default() };
     other.regs.insert((0x68, 0x75), 0x12);
@@ -376,4 +454,22 @@ fn trigger_rules() {
     assert!(compile(fire_uniform).is_err(), "fire() bumps an export trigger, not a uniform");
     let fire_ok = "export trigger t; void poll() { fire(t); }";
     assert!(compile(fire_ok).is_ok());
+}
+
+/// The ternary is lazy: a bus write in the arm that isn't chosen never reaches the bus
+/// (drivers rely on it, e.g. `ok == 1 ? i2c_write(a, r, v) : 0`).
+#[test]
+fn ternary_runs_only_the_chosen_arm() {
+    let _g = POLL.lock().unwrap_or_else(|e| e.into_inner()); // the VM's poll bus is process-global
+    let src = "export float r;\nvoid poll() {\n  int sel = i2c_read8(16, 0);\n  r = float(sel == 1 ? i2c_write(16, 1, 7) : i2c_write(16, 2, 9));\n}\n";
+    let c = compile(src).expect("compiles");
+    let mut bus = RegBus { present: vec![16], ..Default::default() };
+    let mut vm = Vm::new();
+    bus.regs.insert((16, 0), 1);
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    assert_eq!(bus.writes, vec![(16, 1, 7)], "only the then arm wrote");
+    bus.writes.clear();
+    bus.regs.insert((16, 0), 0);
+    assert_eq!(poll(&mut vm, &c.fxb, &mut bus), Outcome::Ok);
+    assert_eq!(bus.writes, vec![(16, 2, 9)], "only the else arm wrote");
 }

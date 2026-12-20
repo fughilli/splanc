@@ -17,6 +17,8 @@ py_library(
         "android_ble_provision.py",
         "driver_server.py",
         "ensure_phone_on_ap.py",
+        "fixture_restore.py",
+        "ios_ui.py",
         "journey_runner.py",
         "launcher.py",
         "mock_device.py",
@@ -193,6 +195,15 @@ py_test(
     ],
 )
 
+# fixture_restore: the restore/reachability commands and the restore flow (no-op for
+# ordinary units, fail-loud when a due restore fails), on a fake reservation.
+py_test(
+    name = "fixture_restore_test",
+    srcs = ["fixture_restore_test.py"],
+    imports = ["."],
+    deps = [":phone"],
+)
+
 # ensure_phone_on_ap: parsing, join plans and the join flow, on a fake adb.
 py_test(
     name = "ensure_phone_on_ap_test",
@@ -277,6 +288,31 @@ py_test(
 # Dry-run tests for the reservation-driven iOS runner: payload manifest + the remote
 # phone_e2e command construction, WITHOUT a reservation or hardware (hitl_client is
 # imported lazily inside _run, so the pure planning surface tests offline).
+# iPhone UI automation (WebDriverAgent client + the permission-prompt allowlist).
+py_test(
+    name = "ios_ui_test",
+    srcs = [
+        "ios_ui.py",
+        "ios_ui_test.py",
+    ],
+    imports = ["."],
+    main = "ios_ui_test.py",
+)
+
+# Drive a bench iPhone's UI from the container (reserves the unit; see ios_ui_remote.py).
+py_binary(
+    name = "ios_ui_remote",
+    srcs = ["ios_ui_remote.py"],
+    data = ["ios_ui.py"],
+    imports = ["."],
+    main = "ios_ui_remote.py",
+    tags = [
+        "hitl",
+        "manual",
+    ],
+    deps = ["//pi/hitl/harness"],
+)
+
 py_test(
     name = "ios_reservation_test",
     srcs = [

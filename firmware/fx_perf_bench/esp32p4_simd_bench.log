@@ -1,0 +1,269 @@
+fxsb begin lanes=16 has_pie=1
+fxsb pie_selftest mask=0x6df3 of 0x7fff
+fxsb pie_mismatch add_i a=0x7fc00000 b=0x3ab14b11 portable=0xba714b11 pie=0x7fffffff sh=29 kind=0
+fxsb pie_mismatch sub_i a=0x7fffffff b=0x81b3ac98 portable=0xfe4c5367 pie=0x7fffffff sh=29 kind=0
+fxsb pie_mismatch neg_i a=0x80000000 b=0x703a0788 portable=0x80000000 pie=0x7fffffff sh=29 kind=0
+fxsb pie_mismatch shl a=0xffffffff b=0x4820f4c4 portable=0xe0000000 pie=0xffffffff sh=29 kind=0
+fxsb kernel copy portable_cyc=113 pie_cyc=57 pie_on=1
+fxsb kernel bcast portable_cyc=62 pie_cyc=57 pie_on=1
+fxsb kernel add_i portable_cyc=122 pie_cyc=120 pie_on=0
+fxsb kernel sub_i portable_cyc=123 pie_cyc=123 pie_on=0
+fxsb kernel min_i portable_cyc=123 pie_cyc=63 pie_on=1
+fxsb kernel max_i portable_cyc=110 pie_cyc=62 pie_on=1
+fxsb kernel cmp_i portable_cyc=162 pie_cyc=115 pie_on=1
+fxsb kernel neg_f portable_cyc=90 pie_cyc=61 pie_on=1
+fxsb kernel abs_f portable_cyc=91 pie_cyc=65 pie_on=1
+fxsb kernel neg_i portable_cyc=87 pie_cyc=86 pie_on=0
+fxsb kernel abs_i portable_cyc=119 pie_cyc=59 pie_on=1
+fxsb kernel and portable_cyc=85 pie_cyc=61 pie_on=1
+fxsb kernel shl portable_cyc=92 pie_cyc=93 pie_on=0
+fxsb kernel sar portable_cyc=92 pie_cyc=62 pie_on=1
+fxsb kernel clamp_i portable_cyc=155 pie_cyc=112 pie_on=1
+fxsb output leds=1024 cc_apply_cyc_per_led=25 bright_scalar_cyc_per_led=24 bright_pie_cyc_per_led=10 bright_pie_exact=1
+fxsb crossfade mode=rgb cpu_cyc_per_led=187
+fxsb crossfade mode=hsv cpu_cyc_per_led=5753
+fxsb ppa_blend leds=1024 alpha=0 rc=0 cyc=26770 cyc_per_led=26 channels_differ=0 max_diff=0
+fxsb ppa_blend leds=1024 alpha=64 rc=0 cyc=26450 cyc_per_led=25 channels_differ=1504 max_diff=1
+fxsb ppa_blend leds=1024 alpha=128 rc=0 cyc=26422 cyc_per_led=25 channels_differ=1585 max_diff=1
+fxsb ppa_blend leds=1024 alpha=200 rc=0 cyc=26422 cyc_per_led=25 channels_differ=1433 max_diff=1
+fxsb ppa_blend leds=1024 alpha=255 rc=0 cyc=26436 cyc_per_led=25 channels_differ=0 max_diff=0
+fxsb ppa_fill leds=1024 rc=0 ppa_cyc=14471 cpu_cyc=6754
+fxsb ppa_scale src=64x64 dst=32x32 rc=0 cyc=46116
+fxsb ppa_scale src=256x256 dst=32x32 rc=0 cyc=428330
+fxsb ppa_scale src=640x480 dst=64x48 rc=-2 cyc=0
+fxsb fx cylinder g=0 leds=1024 upd=132 scalar=3164 lanes=995 pie=973 dg=c0c0d5e0/c0c0d5e0/c0c0d5e0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx flood g=0 leds=1024 upd=2114 scalar=3779 lanes=1503 pie=1462 dg=c095e733/c095e733/c095e733 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx gradient g=0 leds=1024 upd=132 scalar=3318 lanes=981 pie=972 dg=0d42a10c/0d42a10c/0d42a10c exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx noise g=0 leds=1024 upd=915 scalar=10709 lanes=2713 pie=2336 dg=23433bab/23433bab/23433bab exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx particles g=0 leds=1024 upd=39708 scalar=14929 lanes=3370 pie=2996 dg=37dec65a/37dec65a/37dec65a exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx plasma g=0 leds=1024 upd=122 scalar=5821 lanes=1813 pie=1774 dg=add1ab99/add1ab99/add1ab99 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx pulses g=0 leds=1024 upd=132 scalar=2979 lanes=813 pie=776 dg=f1371b41/f1371b41/f1371b41 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx rain g=0 leds=1024 upd=102026 scalar=3734 lanes=3751 pie=3656 dg=0f491e3c/0f491e3c/0f491e3c exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx rain_naive g=0 leds=1024 upd=132 scalar=13502 lanes=3657 pie=3550 dg=9484d503/9484d503/9484d503 exact=1 batches=320 lane_ok=318 div=2 unusual=0 unsup=0 bad=0
+fxsb fx solid g=0 leds=1024 upd=1946 scalar=869 lanes=269 pie=269 dg=48c05dc5/48c05dc5/48c05dc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx sparkle g=0 leds=1024 upd=1165 scalar=2920 lanes=1091 pie=1075 dg=e87e4df9/e87e4df9/e87e4df9 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx sweep g=0 leds=1024 upd=132 scalar=2382 lanes=680 pie=659 dg=3dcd185b/3dcd185b/3dcd185b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx texture g=0 leds=1024 upd=43729 scalar=1928 lanes=1135 pie=1133 dg=ecc32f5a/ecc32f5a/ecc32f5a exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p01 g=1 leds=1024 upd=3861 scalar=6307 lanes=1678 pie=1607 dg=f3f04d1b/f3f04d1b/f3f04d1b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p02 g=1 leds=1024 upd=200075 scalar=14059 lanes=3665 pie=3391 dg=dc1a9402/dc1a9402/dc1a9402 exact=1 batches=320 lane_ok=318 div=2 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p03 g=1 leds=1024 upd=5764 scalar=8480 lanes=2164 pie=2087 dg=eca44d2c/eca44d2c/eca44d2c exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p04 g=1 leds=1024 upd=2315 scalar=2015 lanes=683 pie=669 dg=66571996/66571996/66571996 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p05 g=1 leds=1024 upd=2237 scalar=4093 lanes=1115 pie=1063 dg=5c56b465/5c56b465/5c56b465 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p06 g=1 leds=1024 upd=8683 scalar=8677 lanes=2257 pie=2182 dg=cf0998ab/cf0998ab/cf0998ab exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p07 g=1 leds=1024 upd=2849 scalar=4382 lanes=1142 pie=1098 dg=545372c1/545372c1/545372c1 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p08 g=1 leds=1024 upd=24124 scalar=14682 lanes=3150 pie=2883 dg=fa132ee1/fa132ee1/fa132ee1 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p09 g=1 leds=1024 upd=6463 scalar=5782 lanes=1444 pie=1377 dg=0402b2e4/0402b2e4/0402b2e4 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p10 g=1 leds=1024 upd=22322 scalar=3544 lanes=1208 pie=1142 dg=1f215c11/1f215c11/1f215c11 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p11 g=1 leds=1024 upd=6455 scalar=4210 lanes=1083 pie=1055 dg=6704c8f8/6704c8f8/6704c8f8 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p12 g=1 leds=1024 upd=7501 scalar=4175 lanes=1151 pie=1111 dg=b0ed7dc6/b0ed7dc6/b0ed7dc6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p13 g=1 leds=1024 upd=2687 scalar=4678 lanes=1228 pie=1159 dg=4f3eea0b/4f3eea0b/4f3eea0b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p14 g=1 leds=1024 upd=4493 scalar=2848 lanes=840 pie=803 dg=480e1df7/480e1df7/480e1df7 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__opus__p15 g=1 leds=1024 upd=4899 scalar=8007 lanes=2221 pie=2138 dg=8685027e/8685027e/8685027e exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p01 g=1 leds=1024 upd=3147 scalar=6424 lanes=1746 pie=1678 dg=69e0b4c8/69e0b4c8/69e0b4c8 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p02 g=1 leds=1024 upd=11766 scalar=9432 lanes=2544 pie=2436 dg=7bb96247/7bb96247/7bb96247 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p03 g=1 leds=1024 upd=4926 scalar=6179 lanes=1723 pie=1668 dg=d9b7f7cb/d9b7f7cb/d9b7f7cb exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p04 g=1 leds=1024 upd=1931 scalar=2040 lanes=645 pie=631 dg=1884f24a/1884f24a/1884f24a exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p05 g=1 leds=1024 upd=4224 scalar=4171 lanes=904 pie=856 dg=d72ab0f0/d72ab0f0/d72ab0f0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p06 g=1 leds=1024 upd=4424 scalar=8236 lanes=4077 pie=4011 dg=fcabe0e3/fcabe0e3/fcabe0e3 exact=1 batches=320 lane_ok=235 div=85 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p07 g=1 leds=1024 upd=50508 scalar=20178 lanes=5197 pie=4798 dg=a8083105/a8083105/a8083105 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p08 g=1 leds=1024 upd=20727 scalar=14797 lanes=3319 pie=3085 dg=4e55b620/4e55b620/4e55b620 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p09 g=1 leds=1024 upd=3214 scalar=4112 lanes=1140 pie=1099 dg=6b6e44c4/6b6e44c4/6b6e44c4 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p10 g=1 leds=1024 upd=20486 scalar=18753 lanes=4976 pie=4520 dg=eb12ab95/eb12ab95/eb12ab95 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p11 g=1 leds=1024 upd=3080 scalar=3724 lanes=902 pie=821 dg=535f411a/535f411a/535f411a exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p12 g=1 leds=1024 upd=3408 scalar=2052 lanes=620 pie=610 dg=b7db1524/b7db1524/b7db1524 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p13 g=1 leds=1024 upd=1796 scalar=4758 lanes=2506 pie=2468 dg=1f39dcb5/1f39dcb5/1f39dcb5 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p14 g=1 leds=1024 upd=2127 scalar=3322 lanes=815 pie=774 dg=28740b81/28740b81/28740b81 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2__sonnet__p15 g=1 leds=1024 upd=4000 scalar=6287 lanes=1781 pie=1712 dg=ff92b795/ff92b795/ff92b795 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p01 g=1 leds=1024 upd=3929 scalar=6319 lanes=1682 pie=1608 dg=f3f04d1b/f3f04d1b/f3f04d1b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p02 g=1 leds=1024 upd=403806 scalar=7590 lanes=2955 pie=2825 dg=bf9d3d04/bf9d3d04/bf9d3d04 exact=1 batches=320 lane_ok=271 div=49 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p03 g=1 leds=1024 upd=628936 scalar=4144 lanes=1237 pie=1197 dg=645723ca/645723ca/645723ca exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p04 g=1 leds=1024 upd=2336 scalar=2020 lanes=683 pie=670 dg=66571996/66571996/66571996 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p05 g=1 leds=1024 upd=2226 scalar=4074 lanes=1114 pie=1065 dg=5c56b465/5c56b465/5c56b465 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p06 g=1 leds=1024 upd=8853 scalar=4937 lanes=1988 pie=1955 dg=029df3d0/029df3d0/029df3d0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p07 g=1 leds=1024 upd=2836 scalar=4360 lanes=1142 pie=1101 dg=545372c1/545372c1/545372c1 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p08 g=1 leds=1024 upd=31921 scalar=7895 lanes=2326 pie=2226 dg=b704faac/b704faac/b704faac exact=1 batches=320 lane_ok=314 div=6 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p09 g=1 leds=1024 upd=6514 scalar=5780 lanes=1447 pie=1385 dg=0402b2e4/0402b2e4/0402b2e4 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p10 g=1 leds=1024 upd=22271 scalar=3516 lanes=1208 pie=1143 dg=1f215c11/1f215c11/1f215c11 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p11 g=1 leds=1024 upd=6466 scalar=4205 lanes=1083 pie=1056 dg=6704c8f8/6704c8f8/6704c8f8 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p12 g=1 leds=1024 upd=8167 scalar=4159 lanes=1154 pie=1113 dg=b0ed7dc6/b0ed7dc6/b0ed7dc6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p13 g=1 leds=1024 upd=2748 scalar=4671 lanes=1228 pie=1160 dg=4f3eea0b/4f3eea0b/4f3eea0b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p14 g=1 leds=1024 upd=5117 scalar=2853 lanes=840 pie=804 dg=480e1df7/480e1df7/480e1df7 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__opus__p15 g=1 leds=1024 upd=6278 scalar=8015 lanes=2241 pie=2124 dg=80e65613/80e65613/80e65613 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p01 g=1 leds=1024 upd=3147 scalar=6487 lanes=1744 pie=1678 dg=69e0b4c8/69e0b4c8/69e0b4c8 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p02 g=1 leds=1024 upd=12360 scalar=10107 lanes=2525 pie=2414 dg=9e01c6df/9e01c6df/9e01c6df exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p03 g=1 leds=1024 upd=4956 scalar=6184 lanes=1720 pie=1671 dg=d9b7f7cb/d9b7f7cb/d9b7f7cb exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p04 g=1 leds=1024 upd=1958 scalar=2055 lanes=646 pie=631 dg=1884f24a/1884f24a/1884f24a exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p05 g=1 leds=1024 upd=4188 scalar=4150 lanes=904 pie=855 dg=d72ab0f0/d72ab0f0/d72ab0f0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p06 g=1 leds=1024 upd=4368 scalar=7920 lanes=4287 pie=4208 dg=774a07f2/774a07f2/774a07f2 exact=1 batches=320 lane_ok=220 div=100 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p07 g=1 leds=1024 upd=21006 scalar=8642 lanes=2274 pie=2114 dg=9c596205/9c596205/9c596205 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p09 g=1 leds=1024 upd=3189 scalar=4111 lanes=1140 pie=1098 dg=6b6e44c4/6b6e44c4/6b6e44c4 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p10 g=1 leds=1024 upd=20389 scalar=3151 lanes=1097 pie=1024 dg=5f74cdc5/5f74cdc5/5f74cdc5 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p11 g=1 leds=1024 upd=3068 scalar=3739 lanes=902 pie=823 dg=535f411a/535f411a/535f411a exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p12 g=1 leds=1024 upd=3388 scalar=2047 lanes=621 pie=611 dg=b7db1524/b7db1524/b7db1524 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p13 g=1 leds=1024 upd=1832 scalar=4748 lanes=2512 pie=2471 dg=1f39dcb5/1f39dcb5/1f39dcb5 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p14 g=1 leds=1024 upd=2083 scalar=3343 lanes=815 pie=774 dg=28740b81/28740b81/28740b81 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app2_est__sonnet__p15 g=1 leds=1024 upd=4009 scalar=6279 lanes=1784 pie=1714 dg=ff92b795/ff92b795/ff92b795 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p01 g=1 leds=1024 upd=5136 scalar=4585 lanes=1389 pie=1353 dg=02f30265/02f30265/02f30265 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p02 g=1 leds=1024 upd=32741 scalar=22326 lanes=4820 pie=4519 dg=eac2cb41/eac2cb41/eac2cb41 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p03 g=1 leds=1024 upd=4120 scalar=9659 lanes=2784 pie=2683 dg=0a71cdd6/0a71cdd6/0a71cdd6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p04 g=1 leds=1024 upd=3163 scalar=8641 lanes=2809 pie=2679 dg=c1853fec/c1853fec/c1853fec exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p05 g=1 leds=1024 upd=5253 scalar=5154 lanes=1420 pie=1355 dg=a9346d65/a9346d65/a9346d65 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p06 g=1 leds=1024 upd=7072 scalar=18265 lanes=4796 pie=4274 dg=18f657f6/18f657f6/18f657f6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p07 g=1 leds=1024 upd=3459 scalar=8856 lanes=2255 pie=2063 dg=78d95268/78d95268/78d95268 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p08 g=1 leds=1024 upd=40852 scalar=22950 lanes=5484 pie=5058 dg=b1595441/b1595441/b1595441 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p09 g=1 leds=1024 upd=5955 scalar=4102 lanes=1178 pie=1129 dg=3c473d55/3c473d55/3c473d55 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p10 g=1 leds=1024 upd=67828 scalar=7644 lanes=1934 pie=1858 dg=4339a9e0/4339a9e0/4339a9e0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p11 g=1 leds=1024 upd=9134 scalar=4602 lanes=1161 pie=1116 dg=e56f48f2/e56f48f2/e56f48f2 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p12 g=1 leds=1024 upd=6029 scalar=2381 lanes=768 pie=722 dg=19619dc5/19619dc5/19619dc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p13 g=1 leds=1024 upd=2866 scalar=6832 lanes=1856 pie=1764 dg=97fa58f4/97fa58f4/97fa58f4 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p14 g=1 leds=1024 upd=6728 scalar=5313 lanes=1351 pie=1299 dg=c70d81ad/c70d81ad/c70d81ad exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__opus__p15 g=1 leds=1024 upd=5126 scalar=16827 lanes=4247 pie=3741 dg=2cdeff2b/2cdeff2b/2cdeff2b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p01 g=1 leds=1024 upd=3897 scalar=5444 lanes=1586 pie=1507 dg=42e81698/42e81698/42e81698 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p02 g=1 leds=1024 upd=43017 scalar=50224 lanes=10437 pie=9031 dg=d6bfd8a0/d6bfd8a0/d6bfd8a0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p03 g=1 leds=1024 upd=8110 scalar=9087 lanes=2217 pie=2089 dg=8a8f26ff/8a8f26ff/8a8f26ff exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p04 g=1 leds=1024 upd=1072 scalar=1582 lanes=489 pie=488 dg=eacc2411/eacc2411/eacc2411 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p05 g=1 leds=1024 upd=2738 scalar=4255 lanes=1006 pie=973 dg=74819b45/74819b45/74819b45 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p06 g=1 leds=1024 upd=6732 scalar=6676 lanes=1806 pie=1717 dg=9f5cba82/9f5cba82/9f5cba82 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p07 g=1 leds=1024 upd=65399 scalar=43421 lanes=9032 pie=8270 dg=ec031cc5/ec031cc5/ec031cc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p08 g=1 leds=1024 upd=53253 scalar=33211 lanes=7188 pie=6464 dg=b3b56514/b3b56514/b3b56514 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p09 g=1 leds=1024 upd=1870 scalar=4066 lanes=926 pie=899 dg=b6a30c4d/b6a30c4d/b6a30c4d exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p10 g=1 leds=1024 upd=55314 scalar=37758 lanes=30944 pie=28822 dg=746425d1/746425d1/746425d1 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p11 g=1 leds=1024 upd=3180 scalar=4548 lanes=1228 pie=1189 dg=8414c795/8414c795/8414c795 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p12 g=1 leds=1024 upd=3011 scalar=2856 lanes=680 pie=662 dg=5ec64807/5ec64807/5ec64807 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p13 g=1 leds=1024 upd=1202 scalar=2280 lanes=1201 pie=1174 dg=dcf78c24/dcf78c24/dcf78c24 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p14 g=1 leds=1024 upd=1557 scalar=3952 lanes=869 pie=820 dg=6f52c4a2/6f52c4a2/6f52c4a2 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app__sonnet__p15 g=1 leds=1024 upd=2752 scalar=7893 lanes=2169 pie=2064 dg=1c713be6/1c713be6/1c713be6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p01 g=1 leds=1024 upd=4750 scalar=4573 lanes=1395 pie=1357 dg=02f30265/02f30265/02f30265 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p02 g=1 leds=1024 upd=308908 scalar=11390 lanes=2838 pie=2665 dg=4fb5eee0/4fb5eee0/4fb5eee0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p03 g=1 leds=1024 upd=4169 scalar=9674 lanes=2775 pie=2676 dg=0a71cdd6/0a71cdd6/0a71cdd6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p04 g=1 leds=1024 upd=4547 scalar=5681 lanes=2057 pie=2005 dg=da16c70b/da16c70b/da16c70b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p05 g=1 leds=1024 upd=5257 scalar=4407 lanes=1182 pie=1109 dg=a9346d65/a9346d65/a9346d65 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p06 g=1 leds=1024 upd=10792 scalar=9767 lanes=2589 pie=2518 dg=dfec30cb/dfec30cb/dfec30cb exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p07 g=1 leds=1024 upd=6872 scalar=7639 lanes=1894 pie=1791 dg=ee4b33e1/ee4b33e1/ee4b33e1 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p08 g=1 leds=1024 upd=44379 scalar=23388 lanes=5671 pie=5259 dg=be997786/be997786/be997786 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p09 g=1 leds=1024 upd=6656 scalar=4131 lanes=1179 pie=1129 dg=3c473d55/3c473d55/3c473d55 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p10 g=1 leds=1024 upd=68541 scalar=9936 lanes=2472 pie=2278 dg=b6ad031d/b6ad031d/b6ad031d exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p11 g=1 leds=1024 upd=9142 scalar=4601 lanes=1162 pie=1116 dg=e56f48f2/e56f48f2/e56f48f2 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p12 g=1 leds=1024 upd=6327 scalar=2039 lanes=658 pie=651 dg=19619dc5/19619dc5/19619dc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p13 g=1 leds=1024 upd=2858 scalar=6838 lanes=1850 pie=1760 dg=97fa58f4/97fa58f4/97fa58f4 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p14 g=1 leds=1024 upd=7071 scalar=4881 lanes=1233 pie=1154 dg=c70d81ad/c70d81ad/c70d81ad exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_lint__opus__p15 g=1 leds=1024 upd=8934 scalar=8399 lanes=2252 pie=2185 dg=f54ef1ae/f54ef1ae/f54ef1ae exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p01 g=1 leds=1024 upd=6917 scalar=5715 lanes=1720 pie=1671 dg=f1a5351b/f1a5351b/f1a5351b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p02 g=1 leds=1024 upd=19896 scalar=18840 lanes=4665 pie=4366 dg=f4e31a6e/f4e31a6e/f4e31a6e exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p03 g=1 leds=1024 upd=6515 scalar=6929 lanes=2204 pie=2164 dg=89bd4f15/89bd4f15/89bd4f15 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p04 g=1 leds=1024 upd=3978 scalar=4151 lanes=1330 pie=1304 dg=e8b3806b/e8b3806b/e8b3806b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p05 g=1 leds=1024 upd=6388 scalar=4561 lanes=1356 pie=1305 dg=3d50df95/3d50df95/3d50df95 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p06 g=1 leds=1024 upd=8190 scalar=9494 lanes=2575 pie=2510 dg=c8c3a396/c8c3a396/c8c3a396 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p07 g=1 leds=1024 upd=2560 scalar=5277 lanes=1615 pie=1561 dg=f7b457b0/f7b457b0/f7b457b0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p08 g=1 leds=1024 upd=24807 scalar=13456 lanes=3322 pie=3095 dg=ca3f9ce6/ca3f9ce6/ca3f9ce6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p09 g=1 leds=1024 upd=4884 scalar=5728 lanes=1669 pie=1598 dg=f1539334/f1539334/f1539334 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p10 g=1 leds=1024 upd=4356 scalar=5212 lanes=1512 pie=1449 dg=a207beff/a207beff/a207beff exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p11 g=1 leds=1024 upd=5305 scalar=4735 lanes=1345 pie=1294 dg=8f5db374/8f5db374/8f5db374 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p12 g=1 leds=1024 upd=7500 scalar=4354 lanes=1348 pie=1310 dg=6d7fa794/6d7fa794/6d7fa794 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p13 g=1 leds=1024 upd=3029 scalar=6302 lanes=2206 pie=2143 dg=5bf15824/5bf15824/5bf15824 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p14 g=1 leds=1024 upd=5610 scalar=3503 lanes=799 pie=757 dg=5f74cdc5/5f74cdc5/5f74cdc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx app_perf__opus__p15 g=1 leds=1024 upd=4548 scalar=6842 lanes=2136 pie=2080 dg=a7dc8ff6/a7dc8ff6/a7dc8ff6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p01 g=1 leds=1024 upd=3627 scalar=4906 lanes=1405 pie=1360 dg=c1cf4809/c1cf4809/c1cf4809 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p02 g=1 leds=1024 upd=12847 scalar=9971 lanes=2358 pie=2194 dg=5dadb757/5dadb757/5dadb757 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p03 g=1 leds=1024 upd=5435 scalar=7409 lanes=1930 pie=1852 dg=10459b3e/10459b3e/10459b3e exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p04 g=1 leds=1024 upd=3165 scalar=2276 lanes=884 pie=884 dg=a19078f7/a19078f7/a19078f7 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p05 g=1 leds=1024 upd=7345 scalar=6643 lanes=1911 pie=1840 dg=d2899dc5/d2899dc5/d2899dc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p06 g=1 leds=1024 upd=5590 scalar=10505 lanes=2524 pie=2383 dg=40f99f99/40f99f99/40f99f99 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p07 g=1 leds=1024 upd=1804 scalar=3033 lanes=1559 pie=1525 dg=d87316df/d87316df/d87316df exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p08 g=1 leds=1024 upd=29270 scalar=15778 lanes=3470 pie=3230 dg=23da6de6/23da6de6/23da6de6 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p09 g=1 leds=1024 upd=5353 scalar=4877 lanes=1398 pie=1359 dg=fe8965c5/fe8965c5/fe8965c5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p10 g=1 leds=1024 upd=56899 scalar=6168 lanes=1639 pie=1570 dg=890eca38/890eca38/890eca38 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p11 g=1 leds=1024 upd=5729 scalar=5145 lanes=1469 pie=1413 dg=bc80dd80/bc80dd80/bc80dd80 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p12 g=1 leds=1024 upd=9515 scalar=2577 lanes=721 pie=697 dg=dbfb8644/dbfb8644/dbfb8644 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p13 g=1 leds=1024 upd=2864 scalar=2765 lanes=1924 pie=1891 dg=551d9ef0/551d9ef0/551d9ef0 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p14 g=1 leds=1024 upd=4013 scalar=3654 lanes=875 pie=830 dg=dcdf5dc5/dcdf5dc5/dcdf5dc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__opus__p15 g=1 leds=1024 upd=4885 scalar=7006 lanes=1952 pie=1873 dg=7a995ed3/7a995ed3/7a995ed3 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p01 g=1 leds=1024 upd=2701 scalar=6270 lanes=1690 pie=1616 dg=f70f2606/f70f2606/f70f2606 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p02 g=1 leds=1024 upd=13488 scalar=15294 lanes=4011 pie=3775 dg=a19875ca/a19875ca/a19875ca exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p03 g=1 leds=1024 upd=3802 scalar=4882 lanes=1348 pie=1297 dg=b7096d59/b7096d59/b7096d59 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p04 g=1 leds=1024 upd=2053 scalar=1724 lanes=582 pie=580 dg=091265b9/091265b9/091265b9 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p05 g=1 leds=1024 upd=2936 scalar=2764 lanes=637 pie=591 dg=5f74cdc5/5f74cdc5/5f74cdc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p06 g=1 leds=1024 upd=8657 scalar=13968 lanes=2979 pie=2721 dg=715b5029/715b5029/715b5029 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p07 g=1 leds=1024 upd=2152 scalar=4334 lanes=1185 pie=1124 dg=30a91a3c/30a91a3c/30a91a3c exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p08 g=1 leds=1024 upd=13172 scalar=15592 lanes=3399 pie=3187 dg=2cef4ba4/2cef4ba4/2cef4ba4 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p09 g=1 leds=1024 upd=2244 scalar=6043 lanes=1375 pie=1225 dg=15af730f/15af730f/15af730f exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p10 g=1 leds=1024 upd=3785 scalar=6048 lanes=1711 pie=1630 dg=1c76ae70/1c76ae70/1c76ae70 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p11 g=1 leds=1024 upd=3365 scalar=4489 lanes=1037 pie=989 dg=ca2a4c18/ca2a4c18/ca2a4c18 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p12 g=1 leds=1024 upd=3775 scalar=3640 lanes=998 pie=967 dg=c8a8a886/c8a8a886/c8a8a886 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p13 g=1 leds=1024 upd=1412 scalar=3631 lanes=1656 pie=1628 dg=c70f60c5/c70f60c5/c70f60c5 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p14 g=1 leds=1024 upd=2340 scalar=5222 lanes=1338 pie=1283 dg=f3de3013/f3de3013/f3de3013 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2__sonnet__p15 g=1 leds=1024 upd=3941 scalar=6144 lanes=1777 pie=1720 dg=78ed3955/78ed3955/78ed3955 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p01 g=1 leds=1024 upd=3614 scalar=4974 lanes=1410 pie=1366 dg=c1cf4809/c1cf4809/c1cf4809 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p02 g=1 leds=1024 upd=13771 scalar=9262 lanes=2778 pie=2644 dg=d8520b52/d8520b52/d8520b52 exact=1 batches=320 lane_ok=310 div=10 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p03 g=1 leds=1024 upd=5870 scalar=6753 lanes=2536 pie=2470 dg=74f3d3c1/74f3d3c1/74f3d3c1 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p04 g=1 leds=1024 upd=3126 scalar=2283 lanes=885 pie=886 dg=a19078f7/a19078f7/a19078f7 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p05 g=1 leds=1024 upd=9838 scalar=3718 lanes=1112 pie=1074 dg=d2899dc5/d2899dc5/d2899dc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p06 g=1 leds=1024 upd=6152 scalar=10063 lanes=2587 pie=2461 dg=7e9cd793/7e9cd793/7e9cd793 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p07 g=1 leds=1024 upd=1898 scalar=3039 lanes=1560 pie=1525 dg=d87316df/d87316df/d87316df exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p08 g=1 leds=1024 upd=36648 scalar=5250 lanes=1610 pie=1504 dg=23da6de6/23da6de6/23da6de6 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p09 g=1 leds=1024 upd=5334 scalar=4868 lanes=1399 pie=1359 dg=fe8965c5/fe8965c5/fe8965c5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p10 g=1 leds=1024 upd=57321 scalar=6187 lanes=1634 pie=1566 dg=890eca38/890eca38/890eca38 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p11 g=1 leds=1024 upd=5045 scalar=5163 lanes=1470 pie=1413 dg=bc80dd80/bc80dd80/bc80dd80 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p12 g=1 leds=1024 upd=9548 scalar=2569 lanes=722 pie=697 dg=dbfb8644/dbfb8644/dbfb8644 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p13 g=1 leds=1024 upd=2831 scalar=2761 lanes=1927 pie=1892 dg=551d9ef0/551d9ef0/551d9ef0 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p14 g=1 leds=1024 upd=4002 scalar=3657 lanes=875 pie=830 dg=dcdf5dc5/dcdf5dc5/dcdf5dc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__opus__p15 g=1 leds=1024 upd=5364 scalar=6776 lanes=2143 pie=2065 dg=7a995ed3/7a995ed3/7a995ed3 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p01 g=1 leds=1024 upd=6962 scalar=7858 lanes=1991 pie=1920 dg=a11c45f1/a11c45f1/a11c45f1 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p02 g=1 leds=1024 upd=10201 scalar=10596 lanes=2940 pie=2783 dg=e0f4064f/e0f4064f/e0f4064f exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p03 g=1 leds=1024 upd=3787 scalar=4866 lanes=1346 pie=1300 dg=b7096d59/b7096d59/b7096d59 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p04 g=1 leds=1024 upd=2066 scalar=1710 lanes=581 pie=581 dg=091265b9/091265b9/091265b9 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p05 g=1 leds=1024 upd=2943 scalar=2758 lanes=637 pie=590 dg=5f74cdc5/5f74cdc5/5f74cdc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p06 g=1 leds=1024 upd=7947 scalar=7010 lanes=1739 pie=1652 dg=715b5029/715b5029/715b5029 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p07 g=1 leds=1024 upd=2152 scalar=4301 lanes=1188 pie=1127 dg=30a91a3c/30a91a3c/30a91a3c exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p08 g=1 leds=1024 upd=9593 scalar=11890 lanes=2678 pie=2578 dg=3f8bae90/3f8bae90/3f8bae90 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p09 g=1 leds=1024 upd=2601 scalar=5966 lanes=1496 pie=1335 dg=761c500e/761c500e/761c500e exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p10 g=1 leds=1024 upd=3814 scalar=6017 lanes=1712 pie=1627 dg=1c76ae70/1c76ae70/1c76ae70 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p11 g=1 leds=1024 upd=3366 scalar=4471 lanes=1036 pie=989 dg=ca2a4c18/ca2a4c18/ca2a4c18 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p12 g=1 leds=1024 upd=3804 scalar=3638 lanes=998 pie=967 dg=c8a8a886/c8a8a886/c8a8a886 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p13 g=1 leds=1024 upd=1471 scalar=3629 lanes=1654 pie=1627 dg=c70f60c5/c70f60c5/c70f60c5 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p14 g=1 leds=1024 upd=2363 scalar=5228 lanes=1338 pie=1283 dg=f3de3013/f3de3013/f3de3013 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill2_est__sonnet__p15 g=1 leds=1024 upd=4879 scalar=5875 lanes=1674 pie=1616 dg=a99d07a3/a99d07a3/a99d07a3 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p01 g=1 leds=1024 upd=3599 scalar=10274 lanes=2930 pie=2856 dg=01987026/01987026/01987026 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p02 g=1 leds=1024 upd=12671 scalar=13209 lanes=3078 pie=2904 dg=8582c3ba/8582c3ba/8582c3ba exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p03 g=1 leds=1024 upd=2913 scalar=13756 lanes=3284 pie=3144 dg=348c5a77/348c5a77/348c5a77 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p04 g=1 leds=1024 upd=3475 scalar=2875 lanes=1037 pie=1038 dg=fb63253c/fb63253c/fb63253c exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p05 g=1 leds=1024 upd=5949 scalar=5771 lanes=1399 pie=1344 dg=d2899dc5/d2899dc5/d2899dc5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p06 g=1 leds=1024 upd=2906 scalar=11331 lanes=2874 pie=2736 dg=f0574b5c/f0574b5c/f0574b5c exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p07 g=1 leds=1024 upd=1419 scalar=3973 lanes=1863 pie=1824 dg=5c636207/5c636207/5c636207 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p08 g=1 leds=1024 upd=19450 scalar=11684 lanes=2421 pie=2100 dg=0bfdca78/0bfdca78/0bfdca78 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p09 g=1 leds=1024 upd=4031 scalar=7217 lanes=1763 pie=1682 dg=6d8fc1c7/6d8fc1c7/6d8fc1c7 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p10 g=1 leds=1024 upd=1243 scalar=16183 lanes=4073 pie=3903 dg=b082fc87/b082fc87/b082fc87 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p11 g=1 leds=1024 upd=4535 scalar=7225 lanes=3743 pie=3660 dg=d8d6829a/d8d6829a/d8d6829a exact=1 batches=320 lane_ok=225 div=95 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p12 g=1 leds=1024 upd=6637 scalar=5018 lanes=1294 pie=1274 dg=5dfe9b7b/5dfe9b7b/5dfe9b7b exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p13 g=1 leds=1024 upd=2187 scalar=7424 lanes=1990 pie=1909 dg=73788b51/73788b51/73788b51 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p14 g=1 leds=1024 upd=3633 scalar=4939 lanes=1107 pie=1067 dg=7e30bafb/7e30bafb/7e30bafb exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__opus__p15 g=1 leds=1024 upd=2676 scalar=13166 lanes=3333 pie=3201 dg=215d9a8a/215d9a8a/215d9a8a exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p01 g=1 leds=1024 upd=1653 scalar=11434 lanes=2927 pie=2684 dg=da630504/da630504/da630504 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p02 g=1 leds=1024 upd=142 scalar=48336 lanes=11458 pie=10615 dg=ac3efcdc/ac3efcdc/ac3efcdc exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p03 g=1 leds=1024 upd=1834 scalar=9088 lanes=2459 pie=2381 dg=1267171f/1267171f/1267171f exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p04 g=1 leds=1024 upd=2395 scalar=2527 lanes=865 pie=855 dg=9dbade65/9dbade65/9dbade65 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p05 g=1 leds=1024 upd=1383 scalar=4601 lanes=1160 pie=1105 dg=7085fbe5/7085fbe5/7085fbe5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p06 g=1 leds=1024 upd=6282 scalar=16541 lanes=4011 pie=3549 dg=4e2251e9/4e2251e9/4e2251e9 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p07 g=1 leds=1024 upd=134 scalar=7312 lanes=1825 pie=1733 dg=b374671f/b374671f/b374671f exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p08 g=1 leds=1024 upd=12075 scalar=11300 lanes=2780 pie=2619 dg=2a5564d9/2a5564d9/2a5564d9 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p09 g=1 leds=1024 upd=2624 scalar=10259 lanes=2485 pie=2263 dg=07c8c665/07c8c665/07c8c665 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p10 g=1 leds=1024 upd=132 scalar=15098 lanes=3254 pie=2989 dg=656d03e5/656d03e5/656d03e5 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p11 g=1 leds=1024 upd=2990 scalar=4722 lanes=1092 pie=1044 dg=f2549863/f2549863/f2549863 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p12 g=1 leds=1024 upd=2575 scalar=4766 lanes=1403 pie=1361 dg=9d9153d0/9d9153d0/9d9153d0 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p13 g=1 leds=1024 upd=134 scalar=5541 lanes=2088 pie=2030 dg=0bbcaa07/0bbcaa07/0bbcaa07 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p14 g=1 leds=1024 upd=2603 scalar=4908 lanes=1271 pie=1203 dg=e345fb6e/e345fb6e/e345fb6e exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx skill__sonnet__p15 g=1 leds=1024 upd=1863 scalar=7988 lanes=2007 pie=1948 dg=d4efa019/d4efa019/d4efa019 exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx fire_helix_moving_opt g=4 leds=1024 upd=2364 scalar=8242 lanes=1971 pie=1849 dg=85960bca/85960bca/85960bca exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx metaballs_sign_opt g=4 leds=1024 upd=54831 scalar=11906 lanes=3387 pie=3255 dg=dc07036e/dc07036e/dc07036e exact=1 batches=320 lane_ok=320 div=0 unusual=0 unsup=0 bad=0
+fxsb fx rainbow_overload_sign_2_opt g=4 leds=1024 upd=10535 scalar=13060 lanes=3794 pie=3586 dg=e964dba3/e964dba3/e964dba3 exact=1 batches=320 lane_ok=319 div=1 unusual=0 unsup=0 bad=0
+fxsb fx rainforest_opt g=4 leds=1024 upd=7395 scalar=8716 lanes=2774 pie=2707 dg=633e4534/633e4534/633e4534 exact=1 batches=320 lane_ok=318 div=2 unusual=0 unsup=0 bad=0
+fxsb fx addM g=2 leds=128 upd=126 scalar=11793 lanes=1960 pie=1660 dg=dc934445/dc934445/dc934445 exact=1 batches=40 lane_ok=40 div=0 unusual=0 unsup=0 bad=0
+fxsb fx atan2fM g=2 leds=128 upd=132 scalar=16497 lanes=5228 pie=4955 dg=728ab745/728ab745/728ab745 exact=1 batches=40 lane_ok=40 div=0 unusual=0 unsup=0 bad=0
+fxsb fx empty g=2 leds=128 upd=90 scalar=744 lanes=117 pie=117 dg=1681a3c5/1681a3c5/1681a3c5 exact=1 batches=40 lane_ok=40 div=0 unusual=0 unsup=0 bad=0
+fxsb fx lavalamp.heldout g=2 leds=200 upd=586 scalar=46948 lanes=9270 pie=8339 dg=cbb6f560/cbb6f560/cbb6f560 exact=1 batches=65 lane_ok=65 div=0 unusual=0 unsup=0 bad=0
+fxsb fx negM g=2 leds=128 upd=123 scalar=9234 lanes=1642 pie=1308 dg=4675a445/4675a445/4675a445 exact=1 batches=40 lane_ok=40 div=0 unusual=0 unsup=0 bad=0
+fxsb fx powfM g=2 leds=128 upd=132 scalar=21819 lanes=11007 pie=10745 dg=93114145/93114145/93114145 exact=1 batches=40 lane_ok=40 div=0 unusual=0 unsup=0 bad=0
+fxsb fx sinM g=2 leds=128 upd=132 scalar=14116 lanes=4568 pie=4289 dg=65ff2d45/65ff2d45/65ff2d45 exact=1 batches=40 lane_ok=40 div=0 unusual=0 unsup=0 bad=0
+fxsb fx sweep256 g=2 leds=256 upd=112 scalar=907 lanes=220 pie=212 dg=79964cc5/79964cc5/79964cc5 exact=1 batches=80 lane_ok=80 div=0 unusual=0 unsup=0 bad=0
+fxsb total scalar=7618 lanes=2159 pie=2043 (cycles per LED, all effects)
+fxsb done

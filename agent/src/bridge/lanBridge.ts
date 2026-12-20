@@ -32,6 +32,7 @@ import { trusted } from "../trust";
 import type { ProgressSink } from "../progress";
 import type { BugFilingOptions } from "../bugs";
 import { createServer } from "../server";
+import type { CompileTelemetry } from "../compileTelemetry";
 import { loadLanCert } from "./lanCert";
 import { LiveMux, type LiveConn } from "./live";
 import { DEFAULT_LIVE_PORT, LanTickets, LiveLan } from "./liveLan";
@@ -145,6 +146,8 @@ export interface LanBridgeOptions {
   live?: { stateDir?: string; port?: number; host?: string; advertise?: string };
   /** file_bug's direct filing (signed as this bridge; passed to createServer). */
   bugs?: BugFilingOptions;
+  /** Compile failures after agent edits (compileTelemetry.ts; passed to createServer). */
+  compileTelemetry?: CompileTelemetry;
   /** Read each connected player's LED count once for the display (default true). */
   details?: boolean;
   /** The Matter bridge, when enabled: its status goes into status.json, and the
@@ -883,6 +886,7 @@ export class LanBridge {
       ...(this.opts.echo ? { echo: this.opts.echo } : {}),
       ...(this.opts.bugs ? { bugs: this.opts.bugs } : {}),
       ...(this.opts.mesh ? { mesh: this.opts.mesh } : {}),
+      ...(this.opts.compileTelemetry ? { compileTelemetry: this.opts.compileTelemetry } : {}),
     });
     await server.connect(session.transport);
     return session;
