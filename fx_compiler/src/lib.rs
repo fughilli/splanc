@@ -3731,6 +3731,31 @@ impl Compiler {
         if name == "phase_step" || name == "phase_sync" {
             return self.phase_step_call(name == "phase_sync");
         }
+        // i2c_prefetch(addr, reg, n) (D-864): ONE bus transaction reads registers
+        // reg..reg+n of device `addr`; this poll's i2c_read8/16/16s of those
+        // registers are then answered from it, not the bus. An I2cWrite of
+        // [reg, n] to the pseudo device 0x80 | addr (no 7-bit address reaches
+        // it; 0x80 itself is GPIO_DEV), so the VM needs no new opcode: the
+        // driver host does the read and serves the window. -> 1 on success.
+        if name == "i2c_prefetch" {
+            for k in 0..3 {
+                let t = self.expr()?;
+                if t != Ty::Int {
+                    return self.err("i2c_prefetch(addr, reg, n): arguments must be int (wrap with int(...))");
+                }
+                if k == 0 {
+                    self.push_const(I2C_PREFETCH_DEV as u32);
+                    self.emit(fx_vm_op::ADD_I);
+                }
+                if k < 2 {
+                    self.expect_sym(',')?;
+                }
+            }
+            self.expect_sym(')')?;
+            self.lint.taint = self.lint.builtin(name);
+            self.emit(fx_vm_op::I2C_WRITE);
+            return Ok(Ty::Int);
+        }
         // GPIO driver intrinsics (docs/design/lamp-power.md): the I2C ops aimed at
         // the pseudo device GPIO_DEV (no 7-bit I2C address reaches 0x80), which
         // the driver host routes to the pins. gpio_read(pin) -> 0 / 1 (-1 when
@@ -5345,6 +5370,11 @@ pub fn exports_manifest_json(exports: &[ExportInfo]) -> String {
     s.push(']');
     s
 }
+
+/// `i2c_prefetch(addr, ...)` writes to the pseudo device `I2C_PREFETCH_DEV + addr`
+/// (0x81..=0xFF for a 7-bit address): the driver host reads the window in one
+/// transaction and answers the poll's reads of it (D-864).
+pub const I2C_PREFETCH_DEV: u8 = 0x80;
 
 /// The pseudo I2C address the GPIO driver intrinsics use (gpio_read /
 /// gpio_mode): outside the 7-bit range, so the driver host routes it to pins.
