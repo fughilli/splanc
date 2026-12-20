@@ -53,6 +53,12 @@ pub const REPORT_GAP_US: i64 = 200_000;
 pub const BURST: u8 = 8;
 /// Between two probes.
 pub const PROBE_GAP_US: i64 = 3_000;
+/// RX stamps (one burst) left out of this device's phase vote after a phase force. The
+/// baseband reset glitches the stamps that follow it: on hitl-rig-4 (c6-70d350, 2026-12-20)
+/// the first 8 stamps after the force held 5 strays (votes 0/3/5) and the next 10 none
+/// (0/13/5), which the stray rule ([`PhaseVote::state`]) read as Mixed: a device that forced
+/// cleanly reported state 0.
+pub const FORCE_SETTLE_RECS: u8 = BURST;
 /// A link is re-measured this often (a burst, unless data unicasts already did it).
 pub const PERIOD_US: i64 = 10_000_000;
 /// RTTs older than this leave the estimate (a fixture that moved re-converges).
@@ -520,11 +526,13 @@ pub struct Ranging {
     rng: u32,
     /// A phase force is wanted (the backhaul does it once its TX is idle).
     pub force_pending: bool,
+    /// RX stamps still to leave out of the vote after a force ([`FORCE_SETTLE_RECS`]).
+    settle: u8,
 }
 
 impl Ranging {
     pub fn new(seed: u32) -> Ranging {
-        Ranging { cfg: RangeConfig::default(), stats: RangeStats::default(), vote: PhaseVote::default(), table: None, rng: seed | 1, force_pending: false }
+        Ranging { cfg: RangeConfig::default(), stats: RangeStats::default(), vote: PhaseVote::default(), table: None, rng: seed | 1, force_pending: false, settle: 0 }
     }
 
     /// Ranging is on: enabled, with a table.
@@ -582,6 +590,7 @@ impl Ranging {
         self.force_pending = false;
         self.stats.forced += 1;
         self.vote = PhaseVote::default();
+        self.settle = FORCE_SETTLE_RECS;
         for p in self.peers_mut().iter_mut().flatten() {
             p.hist_n = 0;
             p.hist_head = 0;
@@ -649,7 +658,12 @@ impl Ranging {
             self.stats.rx_bad += 1;
             return;
         }
-        self.vote.add(r.phase);
+        if self.settle > 0 {
+            // Just after a force: the stamp still counts for the RTT, not for the vote.
+            self.settle -= 1;
+        } else {
+            self.vote.add(r.phase);
+        }
         self.stats.rx_recs += 1;
         let p = self.peer_mut(now_us, from);
         let i = p.rx_head as usize;
@@ -1236,6 +1250,39 @@ mod tests {
         p.a.on_forced();
         p.b.on_forced();
         assert_eq!((p.a.link(p.t_us, B), p.b.phase(), p.a.stats.forced), (None, Phase::Unknown, 1));
+    }
+
+    /// hitl-rig-4, c6-70d350 (mesh_range, merge train 1220-105): after a clean force to 41
+    /// the first burst's stamps held 5 strays among 8 (votes 0/3/5), the 10 after it none. Left
+    /// in the vote that is 0/13/5, Mixed ("phase 0 after the force"); the first burst after a
+    /// force does not vote, so it is High.
+    #[test]
+    fn the_burst_after_a_force_does_not_vote() {
+        const STRAY: u8 = 7; // neither PHASE_LOW nor PHASE_HIGH
+        let mut p = Pair::new(4, DEFAULT_K_RAW_X16 as i64 / 16 + 4);
+        p.b.on_forced();
+        // The settling burst, in the order the first snapshot allows: strays, then 41s.
+        for k in 0..FORCE_SETTLE_RECS {
+            p.phase_b = if k < 5 { STRAY } else { ftm::PHASE_HIGH };
+            p.exchange(200);
+        }
+        assert_eq!(p.b.vote, PhaseVote::default(), "the settling burst is not counted");
+        assert_eq!(p.b.stats.rx_recs, FORCE_SETTLE_RECS as u32, "but its stamps are kept");
+        p.phase_b = ftm::PHASE_HIGH;
+        for _ in 0..10 {
+            p.exchange(200);
+        }
+        assert_eq!(p.b.phase(), Phase::High);
+        // The old rule on the same stamps: 5 strays against 13 is Mixed.
+        assert_eq!(PhaseVote { low: 0, high: 13, other: 5 }.state(), Phase::Mixed);
+        // A later force settles again; a stray once settled still votes.
+        p.b.on_forced();
+        for _ in 0..FORCE_SETTLE_RECS {
+            p.exchange(200);
+        }
+        p.phase_b = STRAY;
+        p.exchange(200);
+        assert_eq!(p.b.vote, PhaseVote { low: 0, high: 0, other: 1 });
     }
 
     /// The table lives in the mesh's heap block (allocated on MESH ON only): keep it small.
