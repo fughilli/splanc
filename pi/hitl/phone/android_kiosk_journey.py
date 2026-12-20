@@ -18,7 +18,8 @@ on the REAL bench phone and plays with a REAL kiosk-v2 C6, no human.
 
 The DUT serial console is captured by the reservation (hitl_client's non-resetting
 serial capture) for the whole run, saved with the test outputs (or $HITL_SERIAL_LOG_DIR)
-at release, and its tail printed on a FAIL. A missing `kiosk_pass`
+at release, and its tail printed on a FAIL. The phone's logcat for the run (every
+buffer) lands next to it as android_phone_logcat.log. A missing `kiosk_pass`
 feature (firmware without kiosk v2) is a FAIL, never a skip.
 
     bazel run //pi/hitl/phone:android_kiosk_journey
@@ -389,6 +390,7 @@ def main() -> int:
         phone_pool.ANDROID, kwargs, needs_wifi=True, ssid=args.wifi_ssid
     )
     fails: list[str] = []
+    since = aj.phone_clock(res)
     try:
         args.wifi_ssid, args.wifi_pass = phone_pool.resolve_wifi(
             _host_of(res.server or ""),
@@ -412,6 +414,7 @@ def main() -> int:
         fails = [str(e)]
     finally:
         _save_shots(res, sess)
+        aj.save_phone_logcat(res, since)
         res.release()  # fetches + saves the DUT serial log
     if fails:
         tail = res.serial_tail()
