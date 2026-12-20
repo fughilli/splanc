@@ -91,7 +91,13 @@ class Owner:
         deadline = time.monotonic() + settle_s
         while True:
             try:
-                return cls(await websockets.connect(url, max_size=2**22, ssl=ctx, open_timeout=20))
+                # max_queue=None: held open across the visit, so unread pushes must never
+                # pause reading (which would also starve the keepalive pongs).
+                return cls(
+                    await websockets.connect(
+                        url, max_size=2**22, max_queue=None, ssl=ctx, open_timeout=20
+                    )
+                )
             except (OSError, asyncio.TimeoutError, websockets.exceptions.WebSocketException) as e:
                 if time.monotonic() >= deadline:
                     raise SystemExit(f"FAIL: the DUT wss never answered: {e!r}")
@@ -228,64 +234,74 @@ def phone(res, args: str, timeout: float = 240) -> str:
 
 def journey(res, owner_url: str, setup: dict) -> list[str]:
     """Steps 3-6; returns the failures (empty = PASS)."""
+    return asyncio.run(_journey(res, owner_url, setup))
+
+
+async def _journey(res, owner_url: str, setup: dict) -> list[str]:
     from android_kiosk_visitor import kiosk_url
 
     url = kiosk_url(8765, setup["fixture"], setup["mac"], setup["pass"], setup["gen"], "HITL kiosk")
     _log(f"[kiosk] visitor link for {setup['fixture']!r} (gen {setup['gen']}, pass not logged)")
-    why = phone(
-        res,
-        f"--mode open --fixture {shlex.quote(setup['fixture'])} --url {shlex.quote(url)} "
-        "--timeout 60 --shot /tmp/kiosk-open.png",
-    )
-    if why:
-        return [f"connect: {why}"]
 
-    async def checks() -> list[str]:
-        fails: list[str] = []
-        o = await Owner.open(owner_url)
-        try:
-            why = phone(res, "--mode tap --text __warm --timeout 30")
-            if why:
-                return [f"tile: {why}"]
+    async def step(args: str, timeout: float = 240) -> str:
+        # In a worker thread, so the owner's socket keeps being serviced meanwhile.
+        return await asyncio.to_thread(phone, res, args, timeout)
 
-            async def loaded() -> tuple[bool, str]:
-                eff, xf = await o.deck_effect(1), await o.crossfade()
-                return eff == "__warm" and xf > 0.95, f"deck B {eff!r}, crossfade {xf:.2f}"
+    # The owner's wss is opened BEFORE the visitor connects and held for the whole visit.
+    # Opening it mid-visit (it used to be dialled just before the tile tap) puts a TLS
+    # handshake on the C6 while the phone's BLE link is up, and the C6 drops that link
+    # (disc 0x16, or a 0x08 supervision timeout) during the handshake. The page then
+    # reconnects and re-runs its visitor hello (~10 s), and the tap landed late or not
+    # at all: "deck B '' / crossfade 0.00" with the 8 s window gone.
+    o = await Owner.open(owner_url)
+    fails: list[str] = []
+    try:
+        why = await step(
+            f"--mode open --fixture {shlex.quote(setup['fixture'])} --url {shlex.quote(url)} "
+            "--timeout 60 --shot /tmp/kiosk-open.png"
+        )
+        if why:
+            return [f"connect: {why}"]
+        why = await step("--mode tap --text __warm --timeout 30")
+        if why:
+            return [f"tile: {why}"]
 
-            miss = await wait_for(loaded, "deck B = __warm, crossfade at B", 8)
+        async def loaded() -> tuple[bool, str]:
+            eff, xf = await o.deck_effect(1), await o.crossfade()
+            return eff == "__warm" and xf > 0.95, f"deck B {eff!r}, crossfade {xf:.2f}"
+
+        miss = await wait_for(loaded, "deck B = __warm, crossfade at B", 8)
+        if miss:
+            fails.append(f"tile load + crossfade: {miss}")
+        else:
+            _log("[kiosk] PASS tile: deck B loaded __warm and the crossfade glided to B")
+        why = await step("--mode tap --text 'Back to the show' --timeout 20")
+        if why:
+            fails.append(f"back: {why}")
+        else:
+
+            async def back() -> tuple[bool, str]:
+                xf = await o.crossfade()
+                return xf < 0.05, f"crossfade {xf:.2f}"
+
+            miss = await wait_for(back, "crossfade back on the show deck", 8)
             if miss:
-                fails.append(f"tile load + crossfade: {miss}")
+                fails.append(f"back to the show: {miss}")
             else:
-                _log("[kiosk] PASS tile: deck B loaded __warm and the crossfade glided to B")
-            why = phone(res, "--mode tap --text 'Back to the show' --timeout 20")
-            if why:
-                fails.append(f"back: {why}")
-            else:
-
-                async def back() -> tuple[bool, str]:
-                    xf = await o.crossfade()
-                    return xf < 0.05, f"crossfade {xf:.2f}"
-
-                miss = await wait_for(back, "crossfade back on the show deck", 8)
-                if miss:
-                    fails.append(f"back to the show: {miss}")
-                else:
-                    _log("[kiosk] PASS back: the show is back on deck A")
-        finally:
-            try:
-                await asyncio.wait_for(o.sock.close(), 10)
-            except Exception:  # noqa: BLE001
-                pass
+                _log("[kiosk] PASS back: the show is back on deck A")
+        why = await step(
+            "--mode tap --text 'Exit to the full app' --timeout 20 --shot /tmp/kiosk-exit.png"
+        )
+        if why:
+            fails.append(f"exit: {why}")
         return fails
-
-    fails = asyncio.run(checks())
-    why = phone(
-        res, "--mode tap --text 'Exit to the full app' --timeout 20 --shot /tmp/kiosk-exit.png"
-    )
-    if why:
-        fails.append(f"exit: {why}")
-    phone(res, "--mode close", timeout=60)
-    return fails
+    finally:
+        # Always close (a failed open too): no live kiosk page left holding the DUT's link.
+        await step("--mode close", timeout=60)
+        try:
+            await asyncio.wait_for(o.sock.close(), 10)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def main() -> int:

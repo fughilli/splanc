@@ -147,7 +147,7 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     if (tab === "appearance") {
       panels = [themeGroup(), typeGroup(), viewGroup()];
       if (!usesPlatformLaunchScreen()) panels.push(startupGroup());
-      panels.push(experimentalGroup(), appearanceResetRow());
+      panels.push(effectsGroup(), appearanceResetRow());
     } else if (tab === "ai") {
       panels = [aiPanel()];
     } else if (tab === "debugging") {
@@ -275,20 +275,19 @@ export function SettingsScreen(router: Router, initialTab: SettingsTab = "appear
     return g;
   }
 
-  // -- Experimental (feature-flagged, off by default) ----------------------
-  function experimentalGroup(): HTMLElement {
-    const g = group("Experimental");
+  function effectsGroup(): HTMLElement {
+    const g = group("Effects");
     g.append(
       row(
-        "Render FX previews",
-        "Animated effect previews in the library. Slow on mobile, YMMV.",
+        "Animate thumbnails",
+        "Play effect previews while browsing the library.",
         segmented<"on" | "off">(
           [
             ["off", "Off"],
             ["on", "On"],
           ],
-          s.renderFxPreviews ? "on" : "off",
-          (v) => set({ renderFxPreviews: v === "on" }),
+          s.animateEffectThumbnails ? "on" : "off",
+          (v) => set({ animateEffectThumbnails: v === "on" }),
         ),
       ),
     );

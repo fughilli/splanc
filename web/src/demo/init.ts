@@ -37,6 +37,9 @@
  *                this app created, and Stair Rail asking to join (Admit, remove, block).
  *   meshall    — `meshadmin` without the joiner and with "Control the whole mesh" on: an
  *                effect change reports each member's answer (mesh M6 effect sharing).
+ *   meshp4     — (with `meshall`) the connected lamp is an ESP32-P4 on firmware that can't
+ *                be the mesh's gateway (no "mesh_gw"): the Mesh section says so instead of
+ *                offering "Control the whole mesh".
  *   meshjoinbridge — `meshadmin` without the joiner, plus a paired Splanc bridge in no mesh
  *                (simulated `mesh` live query): "Add bridge to mesh" (#/mesh/bridge/<id>,
  *                desk D-629) runs end to end. `meshjoinbridge-noradio`: its software has no
@@ -139,7 +142,7 @@ export function initDemoMode(scenarios: Set<string>): void {
   if (scenarios.has("meshsim") || scenarios.has("meshadmin") || scenarios.has("meshall") || joinBridge) {
     const admin = scenarios.has("meshadmin") || scenarios.has("meshall") || !!joinBridge;
     const bridge = joinBridge ? ((joinBridge.split("-")[1] ?? "ok") as "ok" | "noradio" | "deaf") : null;
-    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge }));
+    void import("./meshSim").then((m) => m.setupMeshSim({ admin, all: scenarios.has("meshall"), bridge, p4: scenarios.has("meshp4") }));
   }
 }
 

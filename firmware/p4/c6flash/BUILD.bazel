@@ -14,6 +14,7 @@ through ESP-Hosted's own OTA.
 load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@embedded//rules:resources.bzl", "c_resource_library")
+load("@pypi//:requirements.bzl", "requirement")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
@@ -29,6 +30,7 @@ _P4_ONLY = select({
 py_binary(
     name = "c6_bundle",
     srcs = ["c6_bundle.py"],
+    deps = [requirement("zopfli")],
 )
 
 py_binary(
@@ -134,6 +136,7 @@ py_library(
     name = "c6_bundle_lib",
     srcs = ["c6_bundle.py"],
     imports = ["."],
+    deps = [requirement("zopfli")],
 )
 
 # The C6 front end (Wi-Fi, BLE, TLS for the P4 player): what //firmware/player_app:

@@ -9,6 +9,7 @@ from mesh_spike_core import (
     Scenario,
     TxStat,
     discovery_state,
+    full_power_short,
     parse_line,
     rate_hist,
     retries_proven,
@@ -107,3 +108,17 @@ def test_discovery_state():
         discovery_state("[mesh] discovery: off (boot; largest free block 1, free 2; needs 3 and 4)")
         is None
     )
+
+
+def test_full_power_short_any_rssi():
+    hot = RxStat.from_kv(parse_line(RX.replace("rssi=-41/-38/-35", "rssi=1/2/4"))[1])
+    cool = RxStat.from_kv(parse_line(RX)[1])
+    # rig-2 c6-71226c -> c6-11f914 at +1..+4 dBm: 30 of 60 heard -> measured again.
+    assert full_power_short(Scenario("idle.bcast_1M_noadv.b_to_a", 60, None, hot))
+    # #1036: c6-71226c -> c6-003f08 at -19 dBm, 84 %: the board, not the receiver ->
+    # measured again too (the old RSSI gate never fired on it).
+    assert full_power_short(Scenario("idle.bcast_1M_noadv.b_to_a", 36, None, cool))
+    # Delivered: nothing to re-measure.
+    assert not full_power_short(Scenario("x", 30, None, hot))
+    # Nothing heard at all: not a power problem, judged as is.
+    assert not full_power_short(Scenario("x", 60, None, None))

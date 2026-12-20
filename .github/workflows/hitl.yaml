@@ -181,10 +181,13 @@ jobs:
       SERVER: ${{ github.event.inputs.server }}
       # Reservation scheduling class on the rigs (hitl-reserve priority classes;
       # reservations QUEUE and never preempt — a class only reorders the queue).
-      # merge-critical = the merge queue's merge_group runs and the post-merge run on
-      # main; everything else CI (labelled PRs, the Mac's periodic dispatch) = pr-ci.
-      # Humans/agents outside CI default to dev. Older rig daemons ignore it (FIFO).
-      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push') && 'merge-queue' || 'pr-ci' }}
+      # merge-critical = the merge queue's merge_group runs, the merge-train PRs
+      # (mergetrain/* heads: the queue runner's batches, which gate every merge) and
+      # the post-merge run on main; everything else CI (labelled PRs, the Mac's
+      # periodic dispatch) = pr-ci. Without the train arm, trains queued behind every
+      # labelled PR's run and sat 2 h in HITL. Humans/agents outside CI default to dev.
+      # Older rig daemons ignore it (FIFO).
+      HITL_PRIORITY: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' || startsWith(github.head_ref, 'mergetrain/')) && 'merge-queue' || 'pr-ci' }}
       # Max time ONE test may HOLD a unit once active (the harness SIGTERMs itself and
       # releases). Replaces the old per-test 3600 s Bazel bound on the hold, now that
       # the Bazel timeout is raised to let tests wait in a progressing queue.
@@ -838,6 +841,17 @@ jobs:
           path: hitl-serial-logs
           retention-days: 14
           if-no-files-found: ignore
+
+      # hitl-autochan (pi/hitl/autochan) weighs each rig's DUT link health in its
+      # channel plan: push this run's per-rig duplicate-segment and retry rates,
+      # parsed from the serial logs above, to every rig's agent (:8089). Main and
+      # merge-queue runs only, so an unlanded firmware change can't skew the plan.
+      # Best-effort: a rig without the agent just refuses the connection.
+      - name: Push DUT link health to hitl-autochan
+        if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group')
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python3 pi/hitl/autochan/linkhealth.py --serial-dir hitl-serial-logs --push
 
       # D-647: every flake (a test that passed only on a retry) is filed as a GitHub
       # issue, one per test (title "HITL flaky: <label>", label hitl-flaky); a repeat

@@ -46,6 +46,8 @@ from contextlib import ExitStack, contextmanager
 from hitl_mesh_spike import Dut, _flash, _runfile
 from mesh_gang import acquire_gang
 from mesh_smoke_core import (
+    BENCH_PWR,
+    REPLAY_BURSTS,
     STATS_ATTEMPTS,
     Delivery,
     Results,
@@ -335,6 +337,7 @@ def run(args: argparse.Namespace) -> int:
                     if len(w) > 3:
                         heap[w[2]] = dict(kv.split("=", 1) for kv in w[3:] if "=" in kv)
                 R.heap[d.label] = {"on": on, **heap}
+                d.cmd(f"MESH PWR {args.pwr}")
                 d.send(f"MESH KEY {mesh_id} {site}", secret=True)
                 key_t[d.label] = time.monotonic()
                 d.mesh("ok", m, 5.0, mesh_id=mesh_id)
@@ -484,18 +487,26 @@ def run(args: argparse.Namespace) -> int:
                 rx_before = {
                     r.label: r.test_rx().get((a.node_id, tag), {}).get("uniq", 0) for r in rest
                 }
-                rep = a.cmd(f"MESH REPLAY {args.replays}", "ok")
-                queued = int(rep.get("queued", "0"))
+                # Bursts of args.replays (the outbox queues 4 at a time) spread over the window,
+                # so the replays stand well clear of the background (REPLAY_BURSTS).
                 t1 = time.monotonic()
+                queued = 0
+                for _ in range(REPLAY_BURSTS):
+                    rep = a.cmd(f"MESH REPLAY {args.replays}", "ok")
+                    queued += int(rep.get("queued", "0"))
+                    time.sleep(0.3)
                 time.sleep(max(0.0, quiet_s - (time.monotonic() - t1)))
                 d2 = {r.label: dups(r) for r in rest}
+                # The replay window can run past quiet_s (console round trips): scale the
+                # background to its length.
+                scale = (time.monotonic() - t1) / quiet_s if quiet_s > 0 else 1.0
                 rx_after = {
                     r.label: r.test_rx().get((a.node_id, tag), {}).get("uniq", 0) for r in rest
                 }
                 R.replay = {
                     "replayed": queued,
                     "background": {k: d1[k] - d0[k] for k in d0},
-                    "dup_delta": {k: (d2[k] - d1[k]) - (d1[k] - d0[k]) for k in d0},
+                    "dup_delta": {k: round((d2[k] - d1[k]) - (d1[k] - d0[k]) * scale) for k in d0},
                     "extra_rx": sum(rx_after[k] - rx_before[k] for k in rx_after),
                 }
                 _log(f"replay: {R.replay}")
@@ -507,6 +518,7 @@ def run(args: argparse.Namespace) -> int:
                 before = {o.label: o.stats()["env"] for o in others}
                 c.cmd("MESH OFF")
                 c.cmd("MESH ON")
+                c.cmd(f"MESH PWR {args.pwr}")
                 m = c.mark()
                 c.send(f"MESH KEY {mesh_id} {secrets.token_hex(32)}", secret=True)
                 c.mesh("ok", m, 5.0, mesh_id=mesh_id)
@@ -530,6 +542,7 @@ def run(args: argparse.Namespace) -> int:
                 # Back with the right key: it re-forms.
                 c.cmd("MESH OFF")
                 c.cmd("MESH ON")
+                c.cmd(f"MESH PWR {args.pwr}")
                 m = c.mark()
                 c.send(f"MESH KEY {mesh_id} {site}", secret=True)
                 c.mesh("ok", m, 5.0, mesh_id=mesh_id)
@@ -689,7 +702,13 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=200)
     ap.add_argument("--interval-us", type=int, default=20000)
     ap.add_argument("--length", type=int, default=100, help="test packet bytes (<= 200)")
-    ap.add_argument("--replays", type=int, default=10)
+    ap.add_argument("--replays", type=int, default=10, help="MESH REPLAY n per burst")
+    ap.add_argument(
+        "--pwr",
+        type=lambda v: int(v, 0),
+        default=BENCH_PWR,
+        help="mesh TX power byte on every DUT (MESH PWR; mesh_smoke_core.BENCH_PWR)",
+    )
     ap.add_argument("--rejoin-frames", type=int, default=1500)
     ap.add_argument("--render-seconds", type=float, default=20.0)
     ap.add_argument("--wrong-key-seconds", type=float, default=12.0)

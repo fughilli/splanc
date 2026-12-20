@@ -1,0 +1,251 @@
+BSS 02:00:00:00:00:01(on ap0)
+	last seen: 330344.358s [boottime]
+	freq: 2412.0
+	signal: -47.00 dBm
+	last seen: 5368 ms ago
+	SSID: hitl-rig-5
+	DS Parameter set: channel 1
+BSS 02:00:00:00:00:02(on ap0)
+	last seen: 330344.367s [boottime]
+	freq: 2412.0
+	signal: -47.00 dBm
+	last seen: 5360 ms ago
+	SSID: hitl-rig-1
+	DS Parameter set: channel 1
+BSS 02:00:00:00:00:03(on ap0)
+	last seen: 330344.406s [boottime]
+	freq: 2417.0
+	signal: -75.00 dBm
+	last seen: 5320 ms ago
+	SSID: TP-Link_Extender
+	DS Parameter set: channel 2
+		 * station count: 0
+		 * channel utilisation: 0/255
+BSS 02:00:00:00:00:04(on ap0)
+	last seen: 330349.286s [boottime]
+	freq: 2462.0
+	signal: -71.00 dBm
+	last seen: 440 ms ago
+	DS Parameter set: channel 11
+BSS 02:00:00:00:00:05(on ap0)
+	last seen: 330349.286s [boottime]
+	freq: 2462.0
+	signal: -72.00 dBm
+	last seen: 440 ms ago
+	DS Parameter set: channel 11
+BSS 02:00:00:00:00:06(on ap0)
+	last seen: 330349.286s [boottime]
+	freq: 2462.0
+	signal: -71.00 dBm
+	last seen: 440 ms ago
+	SSID: neighbour-a
+	DS Parameter set: channel 11
+		 * station count: 2
+		 * channel utilisation: 118/255
+BSS 02:00:00:00:00:07(on ap0)
+	last seen: 330349.089s [boottime]
+	freq: 2442.0
+	signal: -45.00 dBm
+	last seen: 636 ms ago
+	SSID: house-mesh
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:08(on ap0)
+	last seen: 330349.096s [boottime]
+	freq: 2442.0
+	signal: -45.00 dBm
+	last seen: 628 ms ago
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:09(on ap0)
+	last seen: 330344.541s [boottime]
+	freq: 2427.0
+	signal: -58.00 dBm
+	last seen: 5184 ms ago
+	SSID: neighbour-b
+	DS Parameter set: channel 4
+BSS 02:00:00:00:00:0a(on ap0)
+	last seen: 330348.285s [boottime]
+	freq: 2462.0
+	signal: -55.00 dBm
+	last seen: 1440 ms ago
+	SSID: mac-mini-hitl
+	DS Parameter set: channel 11
+BSS 02:00:00:00:00:0b(on ap0)
+	last seen: 330344.643s [boottime]
+	freq: 2437.0
+	signal: -53.00 dBm
+	last seen: 5084 ms ago
+	SSID: amd-rig-ap
+	DS Parameter set: channel 6
+BSS 02:00:00:00:00:0c(on ap0)
+	last seen: 330349.092s [boottime]
+	freq: 2442.0
+	signal: -45.00 dBm
+	last seen: 632 ms ago
+	SSID: house-mesh_Guest
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:0d(on ap0)
+	last seen: 330349.656s [boottime]
+	freq: 2462.0
+	signal: -47.00 dBm
+	last seen: 68 ms ago
+	SSID: hitl-rig-2
+	DS Parameter set: channel 11
+BSS 02:00:00:00:00:0e(on ap0)
+	last seen: 330344.800s [boottime]
+	freq: 2442.0
+	signal: -56.00 dBm
+	last seen: 4928 ms ago
+	SSID: house-mesh
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:0f(on ap0)
+	last seen: 330344.785s [boottime]
+	freq: 2442.0
+	signal: -50.00 dBm
+	last seen: 4940 ms ago
+	SSID: house-mesh
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:10(on ap0)
+	last seen: 330344.813s [boottime]
+	freq: 2442.0
+	signal: -56.00 dBm
+	last seen: 4912 ms ago
+	SSID: house-mesh_Guest
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:11(on ap0)
+	last seen: 330344.806s [boottime]
+	freq: 2442.0
+	signal: -56.00 dBm
+	last seen: 4920 ms ago
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:12(on ap0)
+	last seen: 330344.823s [boottime]
+	freq: 2442.0
+	signal: -52.00 dBm
+	last seen: 4904 ms ago
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:13(on ap0)
+	last seen: 330344.826s [boottime]
+	freq: 2442.0
+	signal: -53.00 dBm
+	last seen: 4900 ms ago
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:14(on ap0)
+	last seen: 330344.839s [boottime]
+	freq: 2442.0
+	signal: -53.00 dBm
+	last seen: 4888 ms ago
+	SSID: house-mesh_Guest
+	DS Parameter set: channel 7
+BSS 02:00:00:00:00:15(on ap0)
+	last seen: 330345.713s [boottime]
+	freq: 5180.0
+	signal: -60.00 dBm
+	last seen: 4012 ms ago
+	SSID: neighbour-b
+	DS Parameter set: channel 36
+BSS 02:00:00:00:00:16(on ap0)
+	last seen: 330345.854s [boottime]
+	freq: 5200.0
+	signal: -27.00 dBm
+	last seen: 3872 ms ago
+	SSID: house-mesh
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:17(on ap0)
+	last seen: 330345.854s [boottime]
+	freq: 5200.0
+	signal: -27.00 dBm
+	last seen: 3872 ms ago
+	SSID: house-mesh_Guest
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:18(on ap0)
+	last seen: 330345.836s [boottime]
+	freq: 5200.0
+	signal: -27.00 dBm
+	last seen: 3888 ms ago
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:19(on ap0)
+	last seen: 330345.901s [boottime]
+	freq: 5200.0
+	signal: -54.00 dBm
+	last seen: 3824 ms ago
+	SSID: house-mesh
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:1a(on ap0)
+	last seen: 330345.859s [boottime]
+	freq: 5200.0
+	signal: -62.00 dBm
+	last seen: 3868 ms ago
+	SSID: house-mesh
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:1b(on ap0)
+	last seen: 330345.902s [boottime]
+	freq: 5200.0
+	signal: -54.00 dBm
+	last seen: 3824 ms ago
+	SSID: house-mesh_Guest
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:1c(on ap0)
+	last seen: 330345.859s [boottime]
+	freq: 5200.0
+	signal: -62.00 dBm
+	last seen: 3868 ms ago
+	SSID: house-mesh_Guest
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:1d(on ap0)
+	last seen: 330345.860s [boottime]
+	freq: 5200.0
+	signal: -62.00 dBm
+	last seen: 3864 ms ago
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:1e(on ap0)
+	last seen: 330345.902s [boottime]
+	freq: 5200.0
+	signal: -54.00 dBm
+	last seen: 3824 ms ago
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:1f(on ap0)
+	last seen: 330345.903s [boottime]
+	freq: 5200.0
+	signal: -54.00 dBm
+	last seen: 3824 ms ago
+	DS Parameter set: channel 40
+BSS 02:00:00:00:00:20(on ap0)
+	last seen: 330346.019s [boottime]
+	freq: 5220.0
+	signal: -72.00 dBm
+	last seen: 3708 ms ago
+	SSID: neighbour-b
+	DS Parameter set: channel 44
+BSS 02:00:00:00:00:21(on ap0)
+	last seen: 330349.019s [boottime]
+	freq: 5765.0
+	signal: -71.00 dBm
+	last seen: 708 ms ago
+	DS Parameter set: channel 153
+BSS 02:00:00:00:00:22(on ap0)
+	last seen: 330349.019s [boottime]
+	freq: 5765.0
+	signal: -71.00 dBm
+	last seen: 708 ms ago
+BSS 02:00:00:00:00:23(on ap0)
+	last seen: 330349.032s [boottime]
+	freq: 5765.0
+	signal: -72.00 dBm
+	last seen: 692 ms ago
+	SSID: Neighbour-5G
+		 * station count: 2
+		 * channel utilisation: 12/255
+BSS 02:00:00:00:00:24(on ap0)
+	last seen: 330349.244s [boottime]
+	freq: 5785.0
+	signal: -80.00 dBm
+	last seen: 480 ms ago
+	SSID: DIRECT-printer
+	DS Parameter set: channel 157
+BSS 02:00:00:00:00:25(on ap0)
+	last seen: 330349.193s [boottime]
+	freq: 5785.0
+	signal: -72.00 dBm
+	last seen: 532 ms ago
+	SSID: neighbour-b
+	DS Parameter set: channel 157

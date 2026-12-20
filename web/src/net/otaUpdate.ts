@@ -389,7 +389,12 @@ export async function updateFirmware(dev: OtaDevice, pkg: Uint8Array, opts: OtaO
       // ("ota_pipeline": a P4 behind its front end's big TCP windows; 4 in flight there:
       // 105 s -> 77 s for a P4 package). Into a standalone C6's 4 KB receive window,
       // chunks in flight just queue (measured: no faster, replies up to 6 s late).
-      const deflt = hasFeature(dev.welcome, "ota_pipeline") ? 4 : 1;
+      // ...and only where the lamp takes big TLS records ("tls_rx16k"). Chunks in flight
+      // are queued bytes, and a browser whose socket backs up (a slow or lossy link)
+      // merges queued messages into one TLS record of up to 16 KB. A C6 drops a record
+      // over 6 KB: four 4 KB chunks in one record wedged the session (the ota_status
+      // timeout) and two or three closed it ("socket closed"), on the P4's front end.
+      const deflt = hasFeature(dev.welcome, "ota_pipeline") && hasFeature(dev.welcome, "tls_rx16k") ? 4 : 1;
       const window = dev.otaPipelined ? Math.max(1, Math.floor(opts.window ?? deflt)) : 1;
       const flight: Promise<OtaStatusFlat>[] = [];
       let next = offset;

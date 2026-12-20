@@ -1064,6 +1064,24 @@ test("a lost sensor_state reply times out instead of wedging every later sensor 
   assert.equal((await next).status, "SENSOR_STATUS_RUNNING");
 });
 
+test("a timed-out effect poll releases the uniform reply slot for the editor", async () => {
+  const { client, sockets, scheduled } = makeClient();
+  void client.connect();
+  const socket = sockets[0]!;
+  socket.open();
+  socket.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+
+  const poll = client.getEffectUniforms(undefined, 0, 1500);
+  const timeout = assert.rejects(poll, RequestTimeoutError);
+  scheduled.at(-1)!();
+  await timeout;
+
+  const editor = client.getEffectUniforms("fx-editor");
+  assert.equal(socket.lastSent().type, "get_effect_uniforms");
+  socket.receive({ type: "effect_uniforms", effectId: "fx-editor", manifest: new Uint8Array(), current: [] });
+  assert.equal((await editor).effectId, "fx-editor");
+});
+
 // -- reconnecting while a caller waits for the device (OTA handoff / install) ----------
 
 /** A warm cert-trust client (cross-origin wss) with recorded backoff delays. */

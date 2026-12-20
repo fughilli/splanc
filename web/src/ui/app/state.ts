@@ -412,6 +412,28 @@ class AppState {
         // anyway (the live GATT object is gone; there's nothing to retry). An
         // already-identified device (has a MAC) and every wss entry (stable host
         // key, retryable) are kept.
+        // …unless the client is still retrying over its socket factory (BLE keeps the live
+        // GATT device, coldRetryLimit > 1): its retry can still reach `welcome`. Forgetting
+        // the record and returning here left nothing to run the post-welcome chain, so a
+        // kiosk visitor whose first GATT attempt failed sat at "Connecting…" on a live,
+        // answered link (only the 2.5 s wall-clock push ran). Watch for the retry instead.
+        // A retry that never gets through within the grace still drops the provisional record.
+        if (wssUrl.startsWith("ble:") && factory && this.client === client && client.retrying) {
+          this.setStatus({ state: "connecting", text: "retrying…", certUrl: null, error: null });
+          this.watchReconnect(dev.id);
+          window.setTimeout(() => {
+            if (this.client !== client || client.everConnected || deviceStore.get(dev.id)?.bleMac) return;
+            this.detach();
+            deviceStore.forget(dev.id);
+            this.setStatus({
+              state: "error",
+              text: "connection failed",
+              certUrl: null,
+              error: "Bluetooth connection failed — re-scan to try again",
+            });
+          }, BLE_RETRY_GRACE_MS);
+          return;
+        }
         if (wssUrl.startsWith("ble:") && !deviceStore.get(dev.id)?.bleMac) {
           deviceStore.forget(dev.id);
           this.setStatus({
@@ -613,6 +635,10 @@ class AppState {
     return this.client?.welcome ?? null;
   }
 }
+
+/** How long a provisional Bluetooth entry whose first connect failed may keep retrying
+ * (the client's backoff: 1 + 2 + 4 + 8 s) before it is dropped as unreachable. */
+const BLE_RETRY_GRACE_MS = 20_000;
 
 function pageVisible(): boolean {
   return typeof document === "undefined" || document.visibilityState !== "hidden";

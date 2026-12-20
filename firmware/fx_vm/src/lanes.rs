@@ -175,8 +175,10 @@ struct Div {
     else_phase: bool,
 }
 
+// All zero, so a static LaneScratch is .bss, not 24 KB of initialised data in the image
+// (the P4's fx_lanes SC). An entry is read only below `depth`, after a push wrote it whole.
 const DIV0: Div = Div {
-    reconv: NO_PC,
+    reconv: 0,
     csp: 0,
     else_pc: 0,
     then_mask: 0,
@@ -1107,6 +1109,22 @@ fn run_lanes<const SIMT: bool>(
             }
         }};
     }
+    // The same, through an out-of-line row function (`row_*` below): for the long
+    // math ops, so their 16-lane bodies exist once in flash, not once per expansion.
+    macro_rules! un_i_out {
+        ($f:ident, $($arg:expr),*) => {{
+            need!(1);
+            $f(ri_mut(s!(sp - 1)), $($arg),*);
+        }};
+    }
+    macro_rules! bin_i_out {
+        ($f:ident, $($arg:expr),*) => {{
+            need!(2);
+            let b = *ri(s!(sp - 1));
+            $f(ri_mut(s!(sp - 2)), &b, $($arg),*);
+            sp -= 1;
+        }};
+    }
     // Binary: pop b, a; push f(a, b). i32 view.
     macro_rules! bin_i {
         (|$a:ident, $b:ident| $e:expr) => {{
@@ -1711,29 +1729,7 @@ fn run_lanes<const SIMT: bool>(
                         unsafe { k::abs_f(sp_!(i)) };
                         continue;
                     }
-                    let a = s!(i);
-                    match f {
-                        F_SIN => {
-                            for l in 0..L {
-                                a[l] = sinf(a[l]);
-                            }
-                        }
-                        F_FLOOR => {
-                            for l in 0..L {
-                                a[l] = floorf(a[l]);
-                            }
-                        }
-                        F_FRACT => {
-                            for l in 0..L {
-                                a[l] = fractf(a[l]);
-                            }
-                        }
-                        _ => {
-                            for l in 0..L {
-                                a[l] = un_math(f, a[l]);
-                            }
-                        }
-                    }
+                    row_un_math(f, s!(i));
                 }
             }
             Op::BinMath => {
@@ -2024,12 +2020,7 @@ fn run_lanes<const SIMT: bool>(
                 pc += 1;
                 need!(1);
                 room!(2);
-                for l in 0..L {
-                    let (r, g, b) = palette(id, s!(sp - 1)[l]);
-                    s!(sp - 1)[l] = r;
-                    s!(sp)[l] = g;
-                    s!(sp + 1)[l] = b;
-                }
+                row_palette(id, s!(sp - 1), s!(sp), s!(sp + 1));
                 sp += 2;
             }
             Op::Pop => {
@@ -2341,20 +2332,17 @@ fn run_lanes<const SIMT: bool>(
             Op::SinFix => {
                 let frac = frac!(cb!(pc));
                 pc += 1;
-                un_i!(|a| sin_fix(a, frac));
+                un_i_out!(row_sin_fix, frac, 0);
             }
             Op::CosFix => {
                 let frac = frac!(cb!(pc));
                 pc += 1;
-                un_i!(|a| sin_fix(
-                    a.wrapping_add(1i32.wrapping_shl(frac.wrapping_sub(2))),
-                    frac
-                ));
+                un_i_out!(row_sin_fix, frac, 1i32.wrapping_shl(frac.wrapping_sub(2)));
             }
             Op::ExpFix => {
                 let frac = frac!(cb!(pc));
                 pc += 1;
-                un_i!(|a| exp_fix(a, frac));
+                un_i_out!(row_exp_fix, frac);
             }
             Op::AbsI => {
                 need!(1);
@@ -2606,27 +2594,27 @@ fn run_lanes<const SIMT: bool>(
             Op::Atan2Fix => {
                 let frac = frac!(cb!(pc));
                 pc += 1;
-                bin_i!(|y, x| atan2_fix(y, x, frac));
+                bin_i_out!(row_atan2_fix, frac);
             }
             Op::LogFix => {
                 let frac = frac!(cb!(pc));
                 pc += 1;
-                un_i!(|a| log_fix(a, frac));
+                un_i_out!(row_log_fix, frac);
             }
             Op::TanFix => {
                 let frac = frac!(cb!(pc));
                 pc += 1;
-                un_i!(|a| tan_fix(a, frac));
+                un_i_out!(row_tan_fix, frac);
             }
             Op::PowFix => {
                 let frac = frac!(cb!(pc));
                 pc += 1;
-                bin_i!(|a, b| pow_fix(a, b, frac));
+                bin_i_out!(row_pow_fix, frac);
             }
             Op::HashFix => {
                 let frac = frac!(cb!(pc));
                 pc += 1;
-                un_i!(|x| hash_fix(x as u32, frac));
+                un_i_out!(row_hash_fix, frac);
             }
             Op::Hash3Fix => {
                 let frac = frac!(cb!(pc));
@@ -2928,6 +2916,122 @@ fn reconv_of(code: &[u8], target: usize) -> usize {
 }
 
 /// Every lane's LED has `[slot, slot+n)` cached (see `memo_load`).
+// Out-of-line row bodies for the long math opcodes (see `un_i_out!`): one copy
+// each in flash, called once per 16 LEDs, the per-lane loop unchanged.
+// One out-of-line copy of each long scalar body for the row loops above: a call
+// per lane costs little next to these (log, exp, atan2, palette), and the row
+// loops no longer unroll 16 copies of them.
+#[inline(never)]
+fn un_math1(f: u8, x: f32) -> f32 {
+    un_math(f, x)
+}
+
+#[inline(never)]
+fn palette1(id: u8, t: f32) -> (f32, f32, f32) {
+    palette(id, t)
+}
+
+#[inline(never)]
+fn pow_fix1(a: i32, b: i32, frac: u32) -> i32 {
+    pow_fix(a, b, frac)
+}
+
+#[inline(never)]
+fn atan2_fix1(y: i32, x: i32, frac: u32) -> i32 {
+    atan2_fix(y, x, frac)
+}
+
+#[inline(never)]
+fn log_fix1(x: i32, frac: u32) -> i32 {
+    log_fix(x, frac)
+}
+
+#[inline(never)]
+fn row_un_math(f: u8, a: &mut Row) {
+    match f {
+        F_SIN => {
+            for x in a.iter_mut() {
+                *x = sinf(*x);
+            }
+        }
+        F_FLOOR => {
+            for x in a.iter_mut() {
+                *x = floorf(*x);
+            }
+        }
+        F_FRACT => {
+            for x in a.iter_mut() {
+                *x = fractf(*x);
+            }
+        }
+        _ => {
+            for x in a.iter_mut() {
+                *x = un_math1(f, *x);
+            }
+        }
+    }
+}
+
+#[inline(never)]
+fn row_palette(id: u8, t: &mut Row, g: &mut Row, b: &mut Row) {
+    for l in 0..L {
+        let (r, gg, bb) = palette1(id, t[l]);
+        t[l] = r;
+        g[l] = gg;
+        b[l] = bb;
+    }
+}
+
+#[inline(never)]
+fn row_pow_fix(r: &mut [i32; L], b: &[i32; L], frac: u32) {
+    for l in 0..L {
+        r[l] = pow_fix1(r[l], b[l], frac);
+    }
+}
+
+#[inline(never)]
+fn row_atan2_fix(r: &mut [i32; L], b: &[i32; L], frac: u32) {
+    for l in 0..L {
+        r[l] = atan2_fix1(r[l], b[l], frac);
+    }
+}
+
+/// sin of each lane plus `phase` (0 for sin, a quarter turn for cos).
+#[inline(never)]
+fn row_sin_fix(r: &mut [i32; L], frac: u32, phase: i32) {
+    for x in r.iter_mut() {
+        *x = sin_fix(x.wrapping_add(phase), frac);
+    }
+}
+
+#[inline(never)]
+fn row_log_fix(r: &mut [i32; L], frac: u32) {
+    for x in r.iter_mut() {
+        *x = log_fix1(*x, frac);
+    }
+}
+
+#[inline(never)]
+fn row_tan_fix(r: &mut [i32; L], frac: u32) {
+    for x in r.iter_mut() {
+        *x = tan_fix(*x, frac);
+    }
+}
+
+#[inline(never)]
+fn row_exp_fix(r: &mut [i32; L], frac: u32) {
+    for x in r.iter_mut() {
+        *x = exp_fix(*x, frac);
+    }
+}
+
+#[inline(never)]
+fn row_hash_fix(r: &mut [i32; L], frac: u32) {
+    for x in r.iter_mut() {
+        *x = hash_fix(*x as u32, frac);
+    }
+}
+
 #[inline(never)]
 fn memo_all_hit(m: &Memo, leds: &[Led; L], slot: usize, n: usize) -> bool {
     let mem = m.mem();
