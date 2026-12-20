@@ -194,5 +194,51 @@ class MacSessionTests(unittest.TestCase):
         self.assertEqual(aj.improv_name("no banner"), "")
 
 
+class PhoneLogcatTests(unittest.TestCase):
+    """The phone's logcat for the run is saved next to the DUT serial log."""
+
+    def _res(self, replies: dict[str, tuple[int, str]]):
+        def journey(cmd, _timeout):
+            for key, (rc, out) in replies.items():
+                if key in cmd:
+                    return subprocess.CompletedProcess(cmd, rc, out, "")
+            raise AssertionError(f"unexpected ssh: {cmd}")
+
+        return _FakeRes(journey, "")
+
+    def test_clock_is_read_from_the_phone_and_validated(self) -> None:
+        res = self._res({"shell": (0, "12-20 06:38:07.000\n")})
+        self.assertEqual(aj.phone_clock(res), "12-20 06:38:07.000")
+        self.assertIn('adb -s "$HITL_ANDROID_SERIAL"', res.cmds[0])
+        bad = self._res({"shell": (1, "error: device not found\n")})
+        self.assertEqual(aj.phone_clock(bad), "")
+
+    def test_dump_covers_the_run_or_falls_back_to_a_line_count(self) -> None:
+        self.assertIn("-T '12-20 06:38:07.000'", aj.logcat_command("12-20 06:38:07.000"))
+        self.assertIn("-b all", aj.logcat_command(""))
+        self.assertIn("-t 20000", aj.logcat_command(""))
+
+    def test_saved_to_the_test_outputs(self) -> None:
+        res = self._res({"logcat": (0, "line1\nline2\n")})
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
+            os.environ, {"TEST_UNDECLARED_OUTPUTS_DIR": d}
+        ):
+            path = aj.save_phone_logcat(res, "12-20 06:38:07.000")
+            self.assertEqual(path, os.path.join(d, aj.PHONE_LOGCAT))
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "line1\nline2\n")
+
+    def test_a_dead_ssh_never_raises(self) -> None:
+        def journey(cmd, _timeout):
+            raise OSError("ssh: connection refused")
+
+        res = _FakeRes(journey, "")
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(
+            os.environ, {"TEST_UNDECLARED_OUTPUTS_DIR": d}
+        ):
+            self.assertEqual(aj.save_phone_logcat(res, ""), "")
+        self.assertEqual(aj.phone_clock(res), "")
+
+
 if __name__ == "__main__":
     unittest.main()
