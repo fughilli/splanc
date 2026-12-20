@@ -1060,13 +1060,14 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
-    /// May this node originate the next bulk packet now? Room in its outbox, and (capacity-
+    /// May this node originate the next bulk packet now? Room in its outbox and on its BLE
+    /// link (paced to the link), and (capacity-
     /// aware) every constrained neighbour advertising at least two free relay slots: a source
     /// holds bulk back (in its own deep store, on a custodian) instead of overrunning the C6s
     /// that must relay it.
     pub fn bulk_clear_to_send(&self, now_us: i64) -> bool {
         let paced = self.last_bulk_us.is_none_or(|t| now_us - t >= BULK_GAP_US);
-        self.node.net.mesh.can_send() && (!self.cfg.capacity_aware || (paced && self.min_neighbour_credit(now_us) >= 2))
+        self.node.net.mesh.can_send() && self.node.backhaul.bulk_room() && (!self.cfg.capacity_aware || (paced && self.min_neighbour_credit(now_us) >= 2))
     }
 
     /// Originate one bulk packet (broadcast on `BULK`) if [`MeshStack::bulk_clear_to_send`].
@@ -1492,8 +1493,15 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// The member's scene: fetch the first blob it lacks; once all are held, hand it over.
     fn scene_step(&mut self, now_us: i64, store: &mut dyn BlobStore, on: &mut dyn FnMut(Event<'_>)) {
         let Some(p) = self.scene else { return };
+        // A member that reaches the origin only through its BLE link asks the link's peer
+        // (one hop, paced to the link) instead of pulling every chunk across the mesh.
+        let parent = self.node.backhaul.ble_leg().filter(|b| b.link.is_some()).and_then(|b| b.peer());
+        let hint = match parent {
+            Some(peer) if !self.node.backhaul.reaches_directly(p.origin, now_us) => peer,
+            _ => p.origin,
+        };
         for &(h, size) in p.msg.blobs() {
-            match self.blobs.fetch(now_us, &h, size as usize, p.origin, store) {
+            match self.blobs.fetch(now_us, &h, size as usize, hint, store) {
                 Fetch::Have => continue,
                 Fetch::Started => return,
                 Fetch::TooBig => return self.fail_scene(SceneFail::TOO_BIG, on),

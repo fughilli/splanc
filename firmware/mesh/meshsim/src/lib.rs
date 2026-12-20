@@ -762,8 +762,12 @@ impl LegHost for SimPort {
     fn clock_us(&self) -> i64 {
         0
     }
-    fn reaches(&self, _node: NodeId, _now_us: i64) -> bool {
-        false
+    /// Whether `node` is on the air within this device's hearing (the firmware: a neighbour
+    /// heard recently), so a unicast to it needs no BLE link.
+    fn reaches(&self, node: NodeId, _now_us: i64) -> bool {
+        let m = self.air.0.borrow();
+        let Some(j) = m.st.iter().position(|s| s.id == node) else { return false };
+        j != self.index && m.st[j].online && m.extra[j][self.index].is_some() && m.rssi(j, self.index).is_some_and(|r| r >= Rate::Dsss1.sensitivity_dbm())
     }
 }
 
@@ -1028,9 +1032,14 @@ pub struct BleSimStats {
     pub bytes: u64,
 }
 
-/// The connection interval and the link's raw rate (design §7.2: 50 ms, ~10 KB/s raw).
+/// The connection interval when idle, and the link's raw rate while busy (design §4: PR
+/// #1156's transport, measured at 14 KB/s without DLE/2M and 23-25 KB/s with them; the
+/// sim takes the low end). A link idle for an interval starts on the next connection
+/// event; a busy one streams.
 pub const BLE_INTERVAL_US: i64 = 50_000;
-pub const BLE_RAW_BPS: i64 = 10_000;
+pub const BLE_RAW_BPS: i64 = 14_000;
+/// The credit window: the sender queues at most this far ahead of the air.
+pub const BLE_WINDOW_US: i64 = 50_000;
 
 /// A device's BLE address in the sim (static random: top bits set).
 pub fn ble_addr(i: usize) -> [u8; 6] {
@@ -1049,12 +1058,14 @@ struct Frames {
     depart: Option<i64>,
 }
 impl BleTx for Frames {
+    fn ready(&self) -> bool {
+        self.busy_until - self.now < BLE_WINDOW_US
+    }
     fn send(&mut self, f: &[u8]) -> bool {
-        let ready = self.now.max(self.busy_until);
-        let event = ready + (self.phase - ready).rem_euclid(BLE_INTERVAL_US);
-        let done = event + f.len() as i64 * 1_000_000 / BLE_RAW_BPS;
+        let start = if self.busy_until >= self.now { self.busy_until } else { self.now + (self.phase - self.now).rem_euclid(BLE_INTERVAL_US) };
+        let done = start + f.len() as i64 * 1_000_000 / BLE_RAW_BPS;
         self.busy_until = done;
-        self.depart = Some(self.air.0.borrow().local(self.index, event));
+        self.depart = Some(self.air.0.borrow().local(self.index, start));
         self.out.push((done, f.to_vec()));
         true
     }

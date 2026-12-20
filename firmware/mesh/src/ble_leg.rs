@@ -14,10 +14,20 @@
 //!   [`BLE_BACKHAUL`], so everything above (envelope, membership, admin, time, scenes,
 //!   blobs, topology, log fetch) works unchanged.
 //!
-//! What differs is capacity, so the leg prioritises and budgets ([`Prio`]): time and
-//! discovery first, then data, then bulk (blob pages, which fill a frame). The budget is
-//! a token bucket of [`BUDGET_BPS`]. When the queue is full, the lowest class is dropped
-//! first, and the flood's redundancy and the page protocol's want-ack retries recover.
+//! What differs is capacity, so the leg prioritises, paces and sends each packet once:
+//!
+//! - **Classes** ([`Prio`]): time, discovery and the swarm's high ports (control, acks)
+//!   first, then other data, then bulk (blob chunks). Each class leaves room for the ones
+//!   above it: bulk holds at most [`BULK_SLOTS`] of the [`TXQ`] slots, and a frame of a
+//!   higher class takes the newest lower one's slot, so control is never dropped for an
+//!   effect ([`BleStats::dropped`] counts per class).
+//! - **Pacing.** The budget is a token bucket of [`BUDGET_BPS`] on top of the link's own
+//!   flow control ([`BleTx::ready`]: the firmware's credit window). A node holds its own
+//!   bulk back while the link's bulk slots are full ([`Backhaul::bulk_room`]), so an effect
+//!   goes over the link at the link's pace instead of being dropped and asked for again.
+//! - **Once per link.** A mesh packet ([`Flood`]) crosses a link at most once: a copy that
+//!   came over the link never goes back over it, and one already sent is not sent again
+//!   ([`SEEN`] recent packets per link).
 //!
 //! **Links** ([`BleLeg::request`], [`Order`]): the firmware owns the radio and the
 //! connection. The stack decides when a link is worth having (`MeshStack::plan_ble`): to
@@ -33,7 +43,7 @@ use core::ops::{Deref, DerefMut};
 
 use ledmapper_netstack::p2p;
 
-use crate::backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass, TxStamp};
+use crate::backhaul::{Backhaul, BackhaulId, Busy, Flood, NodeId, RxMeta, TxClass, TxStamp};
 use crate::envelope::Header;
 use crate::ranging::LinkRange;
 use crate::topo::Link;
@@ -41,12 +51,17 @@ use crate::wifi_p2p::{node_id_from_mac, FRAME_MAX, MTU};
 
 /// The backhaul id frames from the BLE leg carry.
 pub const BLE_BACKHAUL: BackhaulId = BackhaulId(2);
-/// Frames waiting for [`WithBle::flush`].
+/// Frames waiting for [`WithBle::flush_ble`].
 pub const TXQ: usize = 4;
-/// The leg's sustained budget (bytes/s) and burst (design §4: ~2 KB/s budgeted on a 50 ms
-/// connection interval; the raw link does 5-10 KB/s).
-pub const BUDGET_BPS: u32 = 2_000;
-pub const BURST_B: u32 = 1_200;
+/// The most of them bulk may hold (the rest stay free for control and time).
+pub const BULK_SLOTS: usize = 2;
+/// Mesh packets a link remembers (came over it, or sent over it).
+pub const SEEN: usize = 24;
+/// The leg's sustained budget (bytes/s) and burst (design §4). The link runs on PR #1156's
+/// transport (DLE, 2M PHY, credit flow control, a short interval while busy), measured at
+/// 14-25 KB/s; the leg budgets a quarter of the low end, leaving the radio to Wi-Fi.
+pub const BUDGET_BPS: u32 = 4_000;
+pub const BURST_B: u32 = 2_400;
 /// Frames per second the peer may hand the mesh (sustained), and its burst.
 pub const RX_PER_S: u32 = 40;
 pub const RX_BURST: u32 = 16;
@@ -89,6 +104,15 @@ pub enum Prio {
 }
 
 impl Prio {
+    /// The class of a mesh packet, from the swarm's relay class (`swarm_net::mesh::PRIO_*`).
+    pub fn of_flood(prio: usize) -> Prio {
+        match prio {
+            swarm_net::mesh::PRIO_HIGH => Prio::High,
+            swarm_net::mesh::PRIO_BULK => Prio::Bulk,
+            _ => Prio::Normal,
+        }
+    }
+
     /// The class of a frame (`None`: not for the link, a ranging exchange is radio-only).
     pub fn of(class: TxClass, len: usize) -> Option<Prio> {
         match class {
@@ -161,6 +185,10 @@ pub struct BleStats {
     pub tx_err: u32,
     /// A frame dropped for a higher-priority one, or because the queue held only higher ones.
     pub tx_dropped: u32,
+    /// The same, per class ([`Prio`] as index): control and time must stay at 0.
+    pub dropped: [u32; 3],
+    /// Mesh packets not sent because they came over the link, or already went.
+    pub tx_once: u32,
     pub connects: u32,
     pub connect_timeouts: u32,
     pub links_up: u32,
@@ -229,6 +257,9 @@ pub struct BleLeg {
     stamp: Option<TxStamp>,
     tokens: u32,
     refill_us: i64,
+    /// Mesh packets this link carried (either way), newest at `seen_at`.
+    seen: [u64; SEEN],
+    seen_at: usize,
     rx_tokens_m: u32,
     rx_refill_us: i64,
 }
@@ -243,7 +274,7 @@ impl BleLeg {
     pub const fn new() -> BleLeg {
         BleLeg {
             enabled: true,
-            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0 },
+            stats: BleStats { rx: 0, rx_taken: 0, rx_no_link: 0, rx_not_splanc: 0, rx_bad_src: 0, rx_limited: 0, rx_full: 0, tx: 0, tx_err: 0, tx_dropped: 0, dropped: [0; 3], tx_once: 0, connects: 0, connect_timeouts: 0, links_up: 0, links_down: 0, closed_idle: 0 },
             link: None,
             connecting: None,
             order: None,
@@ -256,6 +287,8 @@ impl BleLeg {
             stamp: None,
             tokens: BURST_B,
             refill_us: 0,
+            seen: [u64::MAX; SEEN],
+            seen_at: 0,
             rx_tokens_m: RX_BURST * 1000,
             rx_refill_us: 0,
         }
@@ -335,6 +368,7 @@ impl BleLeg {
         self.link = Some(BleLink { role, why, addr, node, mac: None, rssi, up_us: now_us, last_rx_us: now_us, last_tx_us: now_us, rx: 0, tx: 0 });
         self.tokens = BURST_B;
         self.refill_us = now_us;
+        self.seen = [u64::MAX; SEEN];
         self.rx_tokens_m = RX_BURST * 1000;
         self.rx_refill_us = now_us;
         self.stats.links_up += 1;
@@ -348,6 +382,31 @@ impl BleLeg {
         self.connecting = None;
         self.order = None;
         self.txq = [EMPTY; TXQ];
+        self.seen = [u64::MAX; SEEN];
+    }
+
+    /// A mesh packet came over the link (the node, once it opened it): it never goes back.
+    pub fn note_from_link(&mut self, key: u64) {
+        if self.link.is_some() {
+            self.note(key);
+        }
+    }
+
+    fn note(&mut self, key: u64) {
+        if !self.carried(key) {
+            self.seen[self.seen_at] = key;
+            self.seen_at = (self.seen_at + 1) % SEEN;
+        }
+    }
+
+    /// Whether the link carried this mesh packet already (either way).
+    pub fn carried(&self, key: u64) -> bool {
+        self.seen.contains(&key)
+    }
+
+    /// Room for another bulk frame (no link: always).
+    pub fn bulk_room(&self) -> bool {
+        self.link.is_none() || !self.enabled || self.txq.iter().filter(|s| s.used && s.prio == Prio::Bulk).count() < BULK_SLOTS
     }
 
     /// Housekeeping: connection timeouts, and closing links that are no longer needed.
@@ -387,18 +446,21 @@ impl BleLeg {
     }
 
     fn queue(&mut self, mac: &[u8; 6], da: &[u8; 6], frame: &[u8], prio: Prio, time: bool) -> bool {
-        let slot = match self.txq.iter().position(|s| !s.used) {
-            Some(i) => i,
-            None => {
-                // Full: the newest frame of the lowest class below this one gives way.
-                let worst = (0..TXQ).filter(|&i| self.txq[i].prio > prio).max_by_key(|&i| (self.txq[i].prio, self.txq[i].order));
+        let free = self.txq.iter().position(|s| !s.used);
+        let slot = match free {
+            Some(i) if prio != Prio::Bulk || self.bulk_room() => i,
+            _ => {
+                // Full (or bulk's share is): the newest frame of the lowest class below this
+                // one gives way; else this one is dropped.
+                let worst = (0..TXQ).filter(|&i| self.txq[i].used && self.txq[i].prio > prio).max_by_key(|&i| (self.txq[i].prio, self.txq[i].order));
+                self.stats.tx_dropped += 1;
                 match worst {
                     Some(i) => {
-                        self.stats.tx_dropped += 1;
+                        self.stats.dropped[self.txq[i].prio as usize] += 1;
                         i
                     }
                     None => {
-                        self.stats.tx_dropped += 1;
+                        self.stats.dropped[prio as usize] += 1;
                         return false;
                     }
                 }
@@ -514,6 +576,52 @@ impl<B: Backhaul + LegHost> WithBle<B> {
         true
     }
 
+    /// A frame to the inner backhaul and, where the link is its way, over the link: once
+    /// per mesh packet ([`Flood`]), in its class.
+    fn send_leg(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass, flood: Option<Flood>) -> Result<(), Busy> {
+        let now = self.now();
+        let up = self.ble.enabled && self.ble.link.is_some();
+        let peer = self.ble.peer();
+        let mac = self.inner.own_mac();
+        let prio = match flood {
+            Some(f) if class == TxClass::Data => Some(Prio::of_flood(f.prio)),
+            _ => Prio::of(class, frame.len()),
+        };
+        // Came over the link, or went already: not again.
+        let once = up && flood.is_some_and(|f| self.ble.carried(f.key));
+        if once {
+            self.ble.stats.tx_once += 1;
+        }
+        // A unicast to the link's peer: over the link only.
+        if up && dst.is_some() && dst == peer {
+            let Some(prio) = prio else { return self.inner.send_class(frame, dst, class) };
+            if once {
+                return Ok(());
+            }
+            let da = self.ble.link.and_then(|l| l.mac).unwrap_or(p2p::BROADCAST);
+            return if self.ble.queue(&mac, &da, frame, prio, class == TxClass::Time) {
+                if let Some(f) = flood {
+                    self.ble.note(f.key);
+                }
+                Ok(())
+            } else {
+                Err(Busy)
+            };
+        }
+        let r = self.inner.send_class(frame, dst, class);
+        // Broadcasts, and unicasts the inner backhaul cannot reach, go over the link too
+        // (the link frame names the destination; the peer relays or drops it). Not the air's
+        // time beacon: its stamp is the air's; the link gets its own (`send_time_to`).
+        if let (true, Some(prio), false, false) = (up, prio, class == TxClass::Time, once) {
+            if dst.is_none_or(|d| !self.inner.reaches(d, now)) && self.ble.queue(&mac, &p2p::BROADCAST, frame, prio, false) {
+                if let Some(f) = flood {
+                    self.ble.note(f.key);
+                }
+            }
+        }
+        r
+    }
+
     /// Send what the tick queued, within the budget (call outside the tick, from the task
     /// that owns the connection). Returns how many frames went out.
     pub fn flush_ble(&mut self, now_us: i64, tx: &mut dyn BleTx) -> usize {
@@ -561,27 +669,15 @@ impl<B: Backhaul + LegHost> Backhaul for WithBle<B> {
     }
 
     fn send_class(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass) -> Result<(), Busy> {
-        let now = self.now();
-        let up = self.ble.enabled && self.ble.link.is_some();
-        let peer = self.ble.peer();
-        let mac = self.inner.own_mac();
-        let prio = Prio::of(class, frame.len());
-        // A unicast to the link's peer: over the link only.
-        if up && dst.is_some() && dst == peer {
-            let Some(prio) = prio else { return self.inner.send_class(frame, dst, class) };
-            let da = self.ble.link.and_then(|l| l.mac).unwrap_or(p2p::BROADCAST);
-            return if self.ble.queue(&mac, &da, frame, prio, class == TxClass::Time) { Ok(()) } else { Err(Busy) };
-        }
-        let r = self.inner.send_class(frame, dst, class);
-        // Broadcasts, and unicasts the inner backhaul cannot reach, go over the link too
-        // (the link frame names the destination; the peer relays or drops it). Not the air's
-        // time beacon: its stamp is the air's; the link gets its own (`send_time_to`).
-        if let (true, Some(prio), false) = (up, prio, class == TxClass::Time) {
-            if dst.is_none_or(|d| !self.inner.reaches(d, now)) {
-                let _ = self.ble.queue(&mac, &p2p::BROADCAST, frame, prio, false);
-            }
-        }
-        r
+        self.send_leg(frame, dst, class, None)
+    }
+
+    fn send_flood(&mut self, frame: &[u8], dst: Option<NodeId>, class: TxClass, flood: Flood) -> Result<(), Busy> {
+        self.send_leg(frame, dst, class, Some(flood))
+    }
+
+    fn bulk_room(&self) -> bool {
+        self.inner.bulk_room() && self.ble.bulk_room()
     }
 
     fn take_tx_stamp(&mut self) -> Option<TxStamp> {
@@ -765,41 +861,93 @@ mod tests {
     }
 
     #[test]
-    fn budget_paces_and_the_lowest_class_drops_first() {
+    fn budget_paces_and_bulk_leaves_room_for_control_and_time() {
         let mut a = lamp(A);
         a.ble.request(0, [9; 6], 0x2002, Why::Parent);
         a.ble.link_up(0, LinkRole::Central, [9; 6], -60);
         let to = Some(0x2002);
-        for _ in 0..TXQ {
-            a.send_class(&sealed(0x1001, 200), to, TxClass::Data).unwrap();
+        let bulk = |a: &mut WithBle<WifiP2p>, len| a.send_class(&sealed(0x1001, len), to, TxClass::Data);
+        // Bulk takes at most its share of the queue; the node holds its own bulk back then.
+        for _ in 0..BULK_SLOTS {
+            bulk(&mut a, 200).unwrap();
         }
-        assert_eq!(a.ble.tx_pending(), TXQ);
-        // A full queue of bulk: a time beacon still gets in; bulk drops.
+        assert!(!a.bulk_room() && !a.ble.bulk_room());
+        assert_eq!(bulk(&mut a, 200), Err(Busy), "bulk beyond its share is refused");
+        assert_eq!(a.ble.stats.dropped, [0, 0, 1]);
+        // Control and time still get in, and the queue fills with them.
+        a.send_class(&sealed(0x1001, 60), to, TxClass::Data).unwrap();
         a.send_class(&sealed(0x1001, 40), to, TxClass::Time).unwrap();
-        assert_eq!(a.ble.stats.tx_dropped, 1);
-        // Another bulk frame finds nothing lower: dropped (back-pressure).
-        assert_eq!(a.send_class(&sealed(0x1001, 200), to, TxClass::Data), Err(Busy));
-        assert_eq!(a.ble.stats.tx_dropped, 2);
+        assert_eq!(a.ble.tx_pending(), TXQ);
+        // A full queue: control takes the newest bulk frame's slot.
+        a.send_class(&sealed(0x1001, 60), to, TxClass::Data).unwrap();
+        assert_eq!(a.ble.stats.dropped, [0, 0, 2]);
         let mut s = Sent::default();
-        // The time beacon goes first; the burst (1.2 KB) covers this queue.
+        // Time first, then control, then bulk; the burst covers this queue.
         assert_eq!(a.flush_ble(0, &mut s), TXQ);
-        assert!(s.0[0].len() < 100, "the time beacon goes first");
-        // A second queue of pages finds the burst spent: one more, the rest waits.
-        for _ in 0..TXQ {
-            a.send_class(&sealed(0x1001, 240), to, TxClass::Data).unwrap();
+        assert!(s.0[0].len() < 100 && s.0[1].len() < 120 && s.0[3].len() > 200, "{:?}", s.0.iter().map(|f| f.len()).collect::<Vec<_>>());
+        assert!(a.bulk_room());
+        // Paced: a burst's worth of pages goes at once, then the budget's rate.
+        let (mut sent, mut t, first) = (0, 1, s.0.len());
+        while sent < 30 {
+            if a.bulk_room() {
+                bulk(&mut a, 240).unwrap();
+            }
+            sent += a.flush_ble(t, &mut s);
+            t += 10_000;
         }
-        assert_eq!(a.flush_ble(1, &mut s), 1, "the budget is spent: {:?}", a.ble.stats);
-        assert_eq!(a.ble.tx_pending(), TXQ - 1);
-        // 2 KB/s: 300 ms buys about two pages; a second, the rest.
-        let n = a.flush_ble(300_000, &mut s);
-        assert!((1..TXQ - 1).contains(&n), "paced: {n}");
-        let left = a.ble.tx_pending();
-        assert_eq!(a.flush_ble(1_300_000, &mut s), left);
-        // A failing send keeps the frame.
+        let bytes: usize = s.0[first..].iter().map(|f| f.len()).sum();
+        let rate = (bytes as i64 - BURST_B as i64) * 1_000_000 / t;
+        assert!(rate <= BUDGET_BPS as i64 * 11 / 10, "paced at {rate} B/s");
+        assert_eq!(a.ble.stats.dropped, [0, 0, 2], "paced, not dropped");
+        // A link that cannot take a frame now (its credit window) keeps it.
+        struct Full;
+        impl BleTx for Full {
+            fn ready(&self) -> bool {
+                false
+            }
+            fn send(&mut self, _: &[u8]) -> bool {
+                unreachable!()
+            }
+        }
         a.send_class(&sealed(0x1001, 40), to, TxClass::Data).unwrap();
+        let before = a.ble.tx_pending();
+        assert_eq!(a.flush_ble(t + 2_000_000, &mut Full), 0);
+        assert_eq!(a.ble.tx_pending(), before);
+        // A failing send keeps the frame.
         let mut bad = Sent(Vec::new(), true);
-        assert_eq!(a.flush_ble(2_000_000, &mut bad), 0);
-        assert_eq!(a.ble.tx_pending(), 1);
+        assert_eq!(a.flush_ble(t + 3_000_000, &mut bad), 0);
+        assert_eq!(a.ble.tx_pending(), before);
+    }
+
+    #[test]
+    fn a_mesh_packet_crosses_a_link_once() {
+        let (mut a, mut b) = (lamp(A), lamp(B));
+        a.ble.link_up(0, LinkRole::Central, [9; 6], -60);
+        b.ble.link_up(0, LinkRole::Peripheral, [8; 6], -60);
+        let f = sealed(0x1001, 60);
+        let p = Flood { key: 0x1001_0007_00, prio: swarm_net::mesh::PRIO_NORMAL };
+        // Sent once over the link; the same packet again (another relay of it) is not.
+        a.send_flood(&f, None, TxClass::Data, p).unwrap();
+        a.send_flood(&f, None, TxClass::Data, p).unwrap();
+        assert_eq!((a.ble.tx_pending(), a.ble.stats.tx_once), (1, 1));
+        // A retry is another attempt: it goes.
+        a.send_flood(&f, None, TxClass::Data, Flood { key: p.key + 1, ..p }).unwrap();
+        assert_eq!(a.ble.tx_pending(), 2);
+        // b got it over the link: its relay goes to its air, never back over the link.
+        b.ble.note_from_link(p.key);
+        b.send_flood(&f, None, TxClass::Data, p).unwrap();
+        assert_eq!((b.ble.tx_pending(), b.ble.stats.tx_once), (0, 1));
+        assert_eq!(b.inner.tx_pending(), 1, "still on b's air");
+        // Nor as a unicast to the peer it came from.
+        b.send_flood(&f, Some(0x1001), TxClass::Data, p).unwrap();
+        assert_eq!(b.ble.tx_pending(), 0);
+        // The swarm's classes map onto the link's: bulk is bulk, high is time's class.
+        assert_eq!(Prio::of_flood(swarm_net::mesh::PRIO_BULK), Prio::Bulk);
+        assert_eq!(Prio::of_flood(swarm_net::mesh::PRIO_HIGH), Prio::High);
+        // A new link forgets what the last one carried.
+        b.ble.link_down(1);
+        b.ble.link_up(2, LinkRole::Peripheral, [8; 6], -60);
+        assert!(!b.ble.carried(p.key));
     }
 
     #[test]

@@ -2927,6 +2927,11 @@ fn ble_world(seed: u64) -> World {
     for i in 0..3 {
         w.air.link(i, 3, None);
     }
+    // Members report status, as the firmware does: the gateway's roster (who a share waits
+    // for) holds members it hears only through others, the BLE one too.
+    for (i, n) in w.nodes.iter_mut().enumerate() {
+        n.stack.set_status(splanc_mesh::gateway::StatusMsg { firmware: 9, fps: 80, heap_free: 50_000 + i as u32, sync: 2, ..splanc_mesh::gateway::StatusMsg::default() });
+    }
     w.ble.session = vec![true, false, false, false];
     w.ble_range(2, 3, -58);
     w.ble_range(1, 3, -76);
@@ -3014,10 +3019,19 @@ fn a_ble_only_lamp_is_listed_invited_and_joins_over_ble() {
         assert!(w.nodes[3].stack.time.synced(), "c holds mesh time");
         worst = worst.max(skew_us(&w, 3).abs());
     }
-    // An effect reaches it too, slower (the leg's budget, design §4).
+    // An effect reaches it like any member, on the same show-clock instant, within 2 s of
+    // the share; control sent while the effect streams over the link all arrives, none
+    // dropped (owner: effect sends are fast, control never loses to mesh traffic).
     let effect = effect_bytes(3_000, 5);
+    let t0 = w.now();
+    let mesh0 = w.nodes[GW].stack.time.mesh_us(w.local(GW)) / 1_000;
     w.share_effect(GW, 0x7a02, &effect, None).expect("share");
-    let fx = w.run_until(60_000, |w| (1..4).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 0x7a02))).unwrap_or_else(|| {
+    let mut ctl = Vec::new();
+    for k in 0..4u32 {
+        w.run_ms(150);
+        ctl.push((0x7a10 + k, control(&mut w, 0x7a10 + k, Targets::All)));
+    }
+    w.run_until(5_000, |w| (0..4).all(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 0x7a02))).unwrap_or_else(|| {
         let who: Vec<bool> = (0..4).map(|i| w.nodes[i].applied.iter().any(|a| a.op_id == 0x7a02)).collect();
         panic!(
             "not applied: {who:?}; b holds {:?} of {}; c showing {:?}; b credit {} clear {} neigh {:?}; linked b-c {} a-c {}; c blobs {:?}; b blobs {:?}; b leg {:?}; c leg {:?}; sim {:?}",
@@ -3037,10 +3051,32 @@ fn a_ble_only_lamp_is_listed_invited_and_joins_over_ble() {
         )
     });
     assert_eq!(w.nodes[3].blobs.get(&sha256(&effect)), Some(effect.as_slice()));
+    let apps: Vec<&Applied> = (0..4).map(|i| w.nodes[i].applied.iter().rev().find(|a| a.op_id == 0x7a02).unwrap()).collect();
+    for (i, a) in apps.iter().enumerate() {
+        assert_eq!(a.mesh_ms, apps[GW].mesh_ms, "node {i}: the same show-clock instant");
+        assert!(!a.late, "node {i}: had it in time");
+    }
+    let apply_ms = apps[3].mesh_ms - mesh0;
+    let held_ms = (apps[3].at - t0) / 1_000;
+    let mut ctl_ms = 0;
+    for &(op, sent) in &ctl {
+        let got = w.nodes[3].controls().iter().find(|c| c.2 == op).map(|c| c.0).unwrap_or_else(|| panic!("control {op:#x} sent during the effect never reached the BLE member"));
+        ctl_ms = ctl_ms.max((got - sent) / 1_000);
+    }
+    let (lb, lc) = (w.nodes[2].stack.node.backhaul.ble.stats, w.nodes[3].stack.node.backhaul.ble.stats);
     let st = w.ble.stats;
-    let leg = w.nodes[2].stack.node.backhaul.ble.stats;
-    eprintln!("ble: listed {listed} ms, joined {joined} ms, control {} ms, worst skew {worst} us, effect {fx} ms; sim {st:?}; b's leg {leg:?}", (got - sent) / 1_000);
+    eprintln!(
+        "ble: listed {listed} ms, joined {joined} ms, control {} ms, worst skew {worst} us; effect: the BLE member held it {held_ms} ms after the share, all applied at {apply_ms} ms, control during it {ctl_ms} ms worst; dropped per class b {:?} c {:?}, not sent twice b {} c {}; sim {st:?}; b's leg {lb:?}",
+        (got - sent) / 1_000,
+        lb.dropped,
+        lc.dropped,
+        lb.tx_once,
+        lc.tx_once
+    );
     assert!(worst <= 5_000, "BLE member within 5 ms of the gateway: {worst} us");
+    assert_eq!((lb.dropped[0], lb.dropped[1], lc.dropped[0], lc.dropped[1]), (0, 0, 0, 0), "no time or control frame dropped on the link: b {:?} c {:?}", lb.dropped, lc.dropped);
+    assert!(apply_ms <= 2_000, "the BLE member applies the effect within 2 s of the share: {apply_ms} ms");
+    assert!(ctl_ms <= 500, "control during the effect: {ctl_ms} ms");
 }
 
 /// A BLE-only member whose link drops finds a parent again (design §7.2): it hears no mesh

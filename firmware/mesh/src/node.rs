@@ -19,7 +19,7 @@
 use swarm_net::net::NetOf;
 use swarm_net::update::Flash;
 
-use crate::backhaul::{Backhaul, BackhaulId, NodeId, RxMeta, TxClass};
+use crate::backhaul::{Backhaul, BackhaulId, Flood, NodeId, RxMeta, TxClass};
 use crate::envelope::Header;
 use crate::link::{self, Frame, Reject, MIN_MTU};
 use crate::security::{FrameGuard, Opened, Plain};
@@ -254,7 +254,15 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
         self.stats.rx += 1;
         let t = meta.rx_us;
         match r.frame {
-            Frame::Mesh(b) => self.net.on_mesh(t, b, meta.rssi_dbm as f32, flash),
+            Frame::Mesh(b) => {
+                // A packet that came over a BLE link never goes back over it.
+                if meta.backhaul == crate::ble_leg::BLE_BACKHAUL {
+                    if let (Some(h), Some(leg)) = (swarm_net::mesh::Header::peek(b), self.backhaul.ble_leg()) {
+                        leg.note_from_link(Flood::of(&h, 0).key);
+                    }
+                }
+                self.net.on_mesh(t, b, meta.rssi_dbm as f32, flash)
+            }
             Frame::FwRequest { dest, payload } => {
                 if dest == me {
                     self.net.on_fw_request(t, payload);
@@ -432,7 +440,16 @@ impl<B: Backhaul, const P: usize, G: FrameGuard> Node<B, P, G> {
                 self.stats.tx_unsealed += 1;
                 continue;
             };
-            match self.backhaul.send_class(&sealed[..k], f.dst(), TxClass::Data) {
+            // A mesh packet says which packet it is, so a BLE link carries each once.
+            let flood = match f {
+                Frame::Mesh(b) => swarm_net::mesh::Header::peek(b).map(|h| Flood::of(&h, self.net.mesh.cfg.priority(h.port))),
+                _ => None,
+            };
+            let r = match flood {
+                Some(fl) => self.backhaul.send_flood(&sealed[..k], f.dst(), TxClass::Data, fl),
+                None => self.backhaul.send_class(&sealed[..k], f.dst(), TxClass::Data),
+            };
+            match r {
                 Ok(()) => self.stats.tx += 1,
                 Err(_) => self.stats.tx_busy += 1,
             }
