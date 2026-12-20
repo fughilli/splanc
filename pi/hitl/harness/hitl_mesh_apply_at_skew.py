@@ -20,7 +20,8 @@ console of every DUT is saved under --out, so a failure comes with its firmware 
   coex      the same while DUT b holds a BLE central connection (mesh_ble_hold.py)
   rejoin    DUT b leaves the AP and joins it again: agreement during and after, then rounds
   reboot    DUT c resets (USB reset): it rejoins the running mesh time (never founds a new
-            one); time to synced, then rounds
+            one); time to synced, then rounds. Gated: after the settle its MESH TIME
+            (`[mt] time st=`) must say synced
   off       MESH OFF
 
 **The reference.** Every member hears each beacon of the rig AP at the same instant and logs
@@ -146,9 +147,6 @@ class TimeDut(MeshDut):
             elif "[mt] peer " in t:
                 out["peers"].append(kv)
         return out
-
-    def state(self) -> str:
-        return self.time_report().get("time", {}).get("st", "?")
 
 
 def _ssl() -> ssl.SSLContext:
@@ -570,16 +568,21 @@ def run(args: argparse.Namespace) -> int:
                 mk = c.mark()
                 t_key = mesh_on(c)
                 p["synced_s"] = wait_synced([c], {c.label: (mk, t_key)}, args.sync_timeout)
-                tr = c.time_report().get("time", {})
+                time.sleep(args.settle_time)
+                t0 = time.monotonic()
+                time.sleep(10.0)
+                p["agreement"] = agree(t0, time.monotonic())
+                # Gated (verdict): by now, well past the joiner's Forming window (FORM_US,
+                # 10 s), its MESH TIME must report synced.
+                try:
+                    tr = c.time_report().get("time", {})
+                except TimeoutError:
+                    tr = {}
                 p["rejoined"] = {
                     "joined": tr.get("joined"),
                     "founded": tr.get("founded"),
                     "state": tr.get("st"),
                 }
-                time.sleep(args.settle_time)
-                t0 = time.monotonic()
-                time.sleep(10.0)
-                p["agreement"] = agree(t0, time.monotonic())
                 do_rounds(p, args.rejoin_rounds)
 
             if args.scan:
