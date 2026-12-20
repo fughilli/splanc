@@ -37,6 +37,59 @@ _FIND_TEXT_JS = """((sel, text, exact) => { const k = text.trim().toLowerCase();
           x1: r.left, x2: r.right, y1: r.top, y2: r.bottom, covered}; })"""
 
 
+def big_effect_source(variant: int = 0, bands: int = 23) -> str:
+    """A user-style effect that compiles to ~10.5 KB of bytecode (the size of the owner's
+    shared effect): drifting coloured bands over a dark base. The work is in update()
+    (once a frame), so shade() stays cheap on a C6. `variant` changes the colours' phases,
+    so every share sends new bytes (a member never already holds it)."""
+    v = 0.013 * variant
+    out = [
+        f"// Storm bands (ctrl soak share #{variant}): drifting coloured bands over a dark base.",
+        "uniform float speed : 0.0 .. 2.0 = 0.4;",
+        "uniform float glow  : 0.0 .. 1.0 = 0.6;",
+        "uniform vec3  base  : color = 0.05, 0.07, 0.12;",
+        f"state float pos[{bands}]; state float wid[{bands}];",
+        f"state float cr[{bands}]; state float cg[{bands}]; state float cb[{bands}];",
+        "state float ph;  // integrated phase: moving the speed slider never jumps",
+        "void update() {",
+        "  ph = mod(ph + dt * speed, 6283.0);",
+        "  float t = ph;",
+    ]
+    for k in range(bands):
+        a, b = 0.11 + 0.037 * k, 0.29 + 0.023 * ((k * 7) % 11)
+        c = 0.5 + 0.13 * ((k * 5) % 7)
+        out += [
+            f"  pos[{k}] = 0.5 + 0.3 * sin(t * {a:.3f} + {0.1 * k:.2f}) * cos(t * {b:.3f} - {0.07 * k:.2f})"
+            f" + 0.1 * sin(t * {a * 2.3:.3f} - {0.2 * k:.2f}) + 0.05 * cos(t * {b * 3.1:.3f} + {0.4 * k:.2f})"
+            f" + 0.04 * sin(t * {c * 1.7:.3f} + {0.5 * k:.2f}) * sin(t * {a * 0.4:.3f});",
+            f"  pos[{k}] = pos[{k}] - floor(pos[{k}]);",
+            f"  wid[{k}] = 0.04 + 0.03 * (0.5 + 0.5 * sin(t * {c:.3f} + {0.3 * k:.2f}));",
+            f"  cr[{k}] = glow * (0.5 + 0.5 * sin(t * {a * 0.7:.3f} + {k * 0.9 + v:.3f}));",
+            f"  cg[{k}] = glow * (0.5 + 0.5 * sin(t * {b * 0.6:.3f} + {k * 1.7 + v:.3f}));",
+            f"  cb[{k}] = glow * (0.5 + 0.5 * sin(t * {c * 0.5:.3f} + {k * 2.3 + v:.3f}));",
+            f"  cr[{k}] = cr[{k}] * (0.8 + 0.2 * cos(t * {b * 1.3:.3f} + {k * 0.4:.2f}))"
+            f" + 0.05 * cg[{k}] * sin(t * {a:.3f});",
+            f"  cg[{k}] = cg[{k}] * (0.8 + 0.2 * cos(t * {c * 1.1:.3f} - {k * 0.6:.2f}))"
+            f" + 0.05 * cb[{k}] * sin(t * {b:.3f});",
+            f"  cb[{k}] = cb[{k}] * (0.8 + 0.2 * cos(t * {a * 1.9:.3f} + {k * 0.8:.2f}))"
+            f" + 0.05 * cr[{k}] * sin(t * {c:.3f});",
+        ]
+    out += [
+        "}",
+        "vec3 shade(Led led) {",
+        "  float y = led.uv.y;",
+        "  vec3 c = base;",
+        f"  for (int k = 0; k < {bands}; k = k + 1) {{",
+        "    float d = abs(y - pos[k]);",
+        "    if (d < wid[k]) { float f = 1.0 - d / wid[k];"
+        " c = c + vec3(cr[k], cg[k], cb[k]) * (f * f * 0.5); }",
+        "  }",
+        "  return clamp(c, vec3(0.0), vec3(1.0));",
+        "}",
+    ]
+    return "\n".join(out) + "\n"
+
+
 class JourneyError(RuntimeError):
     """A journey could not complete (a control never appeared, a result never came)."""
 
@@ -203,7 +256,7 @@ class Journeys:
     def open_device_sheet(self, gateway_label: str) -> None:
         self.close_sheets()
         self.app.go("#/devices")
-        self.tap_text("button.device-row", gateway_label, timeout=15)
+        self.device_row(gateway_label)
         self.tap_text(".k-sheet button", "Open device details", timeout=10)
         self.app.wait(".k-sheet .mesh-section, .k-sheet button.k-switch", 20)
 
@@ -216,6 +269,17 @@ class Journeys:
         self.open_device_sheet(gateway_label)
         self.tap_text(".k-sheet button", "Firmware", timeout=10)
         self.wait_text(".k-sheet button", "over Wi-Fi", timeout=60)
+        # The sheet starts on "GitHub releases"; the package the soak staged (signed for
+        # the lamps' loader) is "This build (dev)". A user switches the same selector.
+        switched = self.app.eval(
+            "(() => { const s = [...document.querySelectorAll('.k-sheet select')].find(s =>"
+            " [...s.options].some(o => o.value === 'bundled'));"
+            " if (!s || s.value === 'bundled') return false; s.value = 'bundled';"
+            " s.dispatchEvent(new Event('change', {bubbles: true})); return true; })()"
+        )
+        if switched:
+            time.sleep(1.0)
+            self.wait_text(".k-sheet button", "over Wi-Fi", timeout=60)
         r = self.app.eval(
             "(() => { const b = [...document.querySelectorAll('.k-sheet button')]"
             ".filter(b => /^Update .+ over Wi-Fi$/.test(b.textContent.trim())"
@@ -277,6 +341,85 @@ class Journeys:
         choices = [k for k in range(min(6, n or 6)) if k != self.effect_index]
         self.open_tune(self.rng.choice(choices))
 
+    def share_effect(self, variant: int, deadline_s: float = 120.0) -> dict:
+        """Write a new effect and push it, the way a user does: Effects > New effect, the
+        source into the editor, then Push (or auto-push on compile). With "Control the
+        whole mesh" on, the app shares it with every member through the gateway; at
+        ~10.5 KB it is too big for one wss window, so it goes as upload_chunk windows the
+        gateway reassembles. Returns the editor's status trail; a failed push, a compile
+        error or no answer by the deadline is a JourneyError."""
+        src = big_effect_source(variant)
+        self.close_sheets()
+        self.app.go("#/effects")
+        self.tap_text("button", "New effect", timeout=15)
+        # On a phone the Code pane can sit behind another tab (Uniforms): front it.
+        end = time.monotonic() + 20
+        while time.monotonic() < end and not self.app.rect("textarea.fxedit-code"):
+            r = self.find_text("button.fxlayout-tab, .fxlayout-tab", "Code", exact=True)
+            if r:
+                self.app.cdp.tap(r["x"], r["y"])
+            time.sleep(0.6)
+        self.app.wait("textarea.fxedit-code", 5)
+        time.sleep(0.8)
+        # The textarea's own setter + an input event: what typing or a paste ends in
+        # (several KB of typed keys would take minutes on a phone).
+        self.app.eval(
+            "(() => { const t = document.querySelector('textarea.fxedit-code');"
+            " const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"
+            " 'value').set; set.call(t, " + json.dumps(src) + ");"
+            " t.dispatchEvent(new Event('input', {bubbles: true})); return true; })()"
+        )
+        t0 = time.time()
+        trail: list[tuple[float, str]] = []
+        pushed_by_hand = False
+        outcome = "deadline"
+        while time.time() - t0 < deadline_s:
+            st = self.app.eval(
+                "(() => { const s = document.querySelector('.fxedit-status');"
+                " const d = [...document.querySelectorAll('.fxedit-muted')].map(e =>"
+                " e.textContent.trim()).filter(x => /Pushed|push failed|Uploading/.test(x));"
+                " return [s ? s.className : '', s ? s.textContent.trim() : '', d[0] || '']; })()"
+            ) or ["", "", ""]
+            cls, comp, dev = st
+            for text in (comp, dev):
+                if text and (not trail or trail[-1][1] != text):
+                    trail.append((round(time.time() - t0, 1), text[:160]))
+            if "fxedit-status--err" in cls:
+                outcome = "compile_error"
+                break
+            if dev.startswith("Pushed"):
+                outcome = "ok"
+                break
+            if dev.startswith("push failed"):
+                outcome = "failed"
+                break
+            # Auto-push is on by default; if it is off (or never fired), press Push.
+            if (
+                "fxedit-status--ok" in cls
+                and not dev
+                and not pushed_by_hand
+                and time.time() - t0 > 8
+            ):
+                # Push lives on the editor's Device tab (a phone shows one tab at a time).
+                r = self.find_text("button.fxlayout-tab, .fxlayout-tab", "Device", exact=True)
+                if r:
+                    self.app.cdp.tap(r["x"], r["y"])
+                    time.sleep(0.8)
+                self.tap_text("button.k-actiontile", "Push", timeout=10, exact=True)
+                pushed_by_hand = True
+            time.sleep(0.4)
+        res = {
+            "outcome": outcome,
+            "s": round(time.time() - t0, 1),
+            "src_bytes": len(src),
+            "pushed_by_hand": pushed_by_hand,
+            "trail": trail,
+        }
+        if outcome != "ok":
+            last = trail[-1][1] if trail else "no status"
+            raise JourneyError(f"share {outcome} after {res['s']}s: {last!r}; trail={trail[-6:]}")
+        return res
+
     def device_sheet(self, gateway_label: str) -> None:
         self.open_device_sheet(gateway_label)
         time.sleep(2.5)
@@ -300,11 +443,36 @@ class Journeys:
 
     # -- connecting and the mesh ------------------------------------------------------
 
+    def device_row(self, label: str, timeout: float = 15.0) -> None:
+        """Tap the lamp's row on the Devices tab. A lamp the app knows as a mesh member sits
+        in its gateway's collapsed "Mesh members" section (the app keeps the mesh after
+        the lamps leave it): open the collapsed sections first, as a user looking for it
+        would."""
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.find_text("button.device-row", label):
+                break
+            heads = (
+                self.app.eval(
+                    "[...document.querySelectorAll('.device-mesh-group .device-collapse-head"
+                    "[aria-expanded=false]')].filter(e => e.getClientRects().length).map(e => {"
+                    " e.scrollIntoView({block: 'center'}); const r = e.getBoundingClientRect();"
+                    " return [r.x + r.width / 2, r.y + r.height / 2]; })"
+                )
+                or []
+            )
+            if heads:
+                self.app.cdp.tap(*heads[0])
+                time.sleep(0.6)
+                continue
+            time.sleep(0.4)
+        self.tap_text("button.device-row", label, timeout=max(1.0, end - time.monotonic()))
+
     def connect_to(self, label: str, timeout: float = 30.0, ip: str = "") -> None:
         """Devices tab, the lamp's row, Connect (what a user does to pick a fixture)."""
         self.close_sheets()
         self.app.go("#/devices")
-        self.tap_text("button.device-row", label, timeout=15)
+        self.device_row(label)
         r = self.find_text(".k-sheet button", "Connect", exact=True)
         if r:
             self.app.cdp.tap(r["x"], r["y"])

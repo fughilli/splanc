@@ -162,6 +162,8 @@ SEVERITY = {  # how bad one occurrence is (owner: the control link must never dr
     "stall": 2,
     "journey_failed": 2,
     "ota_failed": 4,  # an update from the app that failed or never finished
+    "share_failed": 4,  # a written effect the app could not push to the mesh
+    "ota_member_failed": 3,  # a member update pushed while the phone drove the gateway
     "setup_failed": 1,
     "wrong_device": 3,
 }

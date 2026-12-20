@@ -22,6 +22,7 @@ import re
 import threading
 import time
 
+import ctrl_soak_member_ota as member_ota
 import ctrl_soak_plan as plan_mod
 from ctrl_soak_cdp import CdpClosed, CdpError
 from ctrl_soak_journeys import JourneyError, Journeys
@@ -735,6 +736,16 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
                 mon.cause_ended()
             log(f"ota: {rec['ota']['outcome']} in {rec['ota']['s']}s")
             j.open_tune()
+        elif e.kind == "share_effect":
+            ctx.shares = getattr(ctx, "shares", 0) + 1
+            rec["share"] = j.share_effect(ctx.shares)
+            log(f"share: {rec['share']['outcome']} in {rec['share']['s']}s")
+            j.open_tune()
+        elif e.kind == "ota_member":
+            # The orchestrator pushes it (it has the proto): ask, and keep hammering.
+            ctx.ota_members = getattr(ctx, "ota_members", 0) + 1
+            rec["ota_member"] = ctx.ota_members
+            log(member_ota.request_line(ctx.ota_members, scen.index, e.target, ctx.ips[e.target]))
         elif e.kind == "member_remove":
             j.member_remove(gw, labels[e.target])
             j.open_tune()
@@ -747,7 +758,9 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
         rec["ok"] = False
         rec["error"] = f"{type(ex).__name__}: {str(ex)[:300]}"
         log(f"event {e.kind} FAILED: {rec['error']}")
-        kind = "ota_failed" if e.kind == "ota_gateway" else "journey_failed"
+        kind = {"ota_gateway": "ota_failed", "share_effect": "share_failed"}.get(
+            e.kind, "journey_failed"
+        )
         inc = {
             "kind": kind,
             "t": time.time(),

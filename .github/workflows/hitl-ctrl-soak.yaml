@@ -42,7 +42,12 @@ on:
         required: false
         default: 'http://hitl-rig-mac-2:8087'
       ota:
-        description: 'Also update the gateway over Wi-Fi from the app (test-key loader on the lamps)'
+        description: 'Also update the gateway from the app and members over the air meanwhile (test-key loader on the lamps)'
+        type: boolean
+        required: false
+        default: false
+      share:
+        description: 'Also write a ~10 KB effect in the editor and share it with the mesh (chunked upload)'
         type: boolean
         required: false
         default: false
@@ -116,6 +121,7 @@ jobs:
           args=(--out "$out")
           if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
           if [ "${{ github.event.inputs.ota }}" = "true" ]; then args+=(--ota); fi
+          if [ "${{ github.event.inputs.share }}" = "true" ]; then args+=(--share); fi
           bazel run -c opt --disk_cache="$HOME/.cache/bazel-disk" \
             --experimental_worker_for_repo_fetching=off --loading_phase_threads=1 \
             //pi/hitl/phone:ctrl_soak -- "${args[@]}"

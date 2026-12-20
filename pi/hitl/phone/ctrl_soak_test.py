@@ -74,6 +74,39 @@ class PlanTest(unittest.TestCase):
             if i + 1 < len(x.events):
                 self.assertGreaterEqual(x.events[i + 1].t - x.events[i].t, plan.OTA_BUSY_S)
 
+    def test_new_kinds_are_opt_in_and_member_ota_targets_a_member(self):
+        default = plan.plan(5, LAMPS, ["p"], 8)
+        kinds = {e.kind for x in default for e in x.events}
+        self.assertFalse(kinds & {"share_effect", "ota_member"})
+        both = plan.plan(5, LAMPS, ["p"], 8, allowed=set(plan.EVENT_KINDS))
+        evs = [(x, e) for x in both for e in x.events]
+        self.assertTrue(any(e.kind == "share_effect" for _, e in evs))
+        om = [(x, e) for x, e in evs if e.kind == "ota_member"]
+        self.assertTrue(om)
+        for x, e in om:
+            self.assertIn(e.target, x.members)
+
+
+class MemberOtaTest(unittest.TestCase):
+    def test_request_line_round_trip(self):
+        import ctrl_soak_member_ota as mo
+
+        ln = "[ctrl-soak] 13:01:02 " + mo.request_line(3, 1, "b", "192.168.2.14")
+        self.assertEqual(
+            mo.parse_request(ln), {"n": 3, "scenario": 1, "target": "b", "ip": "192.168.2.14"}
+        )
+        self.assertIsNone(mo.parse_request("[ctrl-soak] event slider_flick"))
+
+
+class BigEffectTest(unittest.TestCase):
+    def test_source_is_deterministic_and_varies(self):
+        from ctrl_soak_journeys import big_effect_source
+
+        self.assertEqual(big_effect_source(1), big_effect_source(1))
+        self.assertNotEqual(big_effect_source(1), big_effect_source(2))
+        # ~18 KB of source -> ~10.5 KB of bytecode (checked with the app's compiler).
+        self.assertGreater(len(big_effect_source(0)), 16000)
+
 
 def inc(kind="drop", gw="a", serial=None, app=None, logcat=None, cause_event=""):
     return {

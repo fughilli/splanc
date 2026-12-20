@@ -490,6 +490,7 @@ py_library(
         "ctrl_soak_dut.py",
         "ctrl_soak_env.py",
         "ctrl_soak_journeys.py",
+        "ctrl_soak_member_ota.py",
         "ctrl_soak_plan.py",
         "ctrl_soak_runner.py",
         "ctrl_soak_taxonomy.py",

@@ -45,6 +45,7 @@ JOURNEYS = (
     "device_sheet",  # open the device details sheet, read the mesh section, close
     "reload",  # the page reloads (a pull-to-refresh)
     "ota_gateway",  # Devices > details > Firmware > "Update <lamp> over Wi-Fi" (opt-in: --ota)
+    "share_effect",  # write a ~10 KB effect in the editor and push it (chunked mesh share; --share)
 )
 PHONE_EVENTS = (
     "background",  # home button, N s away, back to Chrome
@@ -59,6 +60,7 @@ TOPOLOGY_EVENTS = (
     "gateway_power_cut",  # the gateway goes dark N s
     "member_remove",  # Remove from mesh, in the app
     "member_add",  # Add a fixture to this mesh, in the app (a removed one)
+    "ota_member",  # a member updates over the air while the phone drives the gateway (--ota)
 )
 EVENT_KINDS = JOURNEYS + PHONE_EVENTS + TOPOLOGY_EVENTS
 
@@ -86,12 +88,14 @@ WEIGHTS = {
     "member_remove": 1,
     "member_add": 2,
     "ota_gateway": 4,
+    "share_effect": 3,
+    "ota_member": 3,
 }
 
 # Kinds a pass draws only when asked (they need extra artifacts, here a test-key OTA
 # loader on the lamps and a signed package staged with the app). Kept out of the
 # default set so an existing seed's walk is unchanged.
-OPT_IN = {"ota_gateway"}
+OPT_IN = {"ota_gateway", "ota_member", "share_effect"}
 # How long an over-the-air update keeps the gateway busy (handoff into the loader,
 # 1.6 MB transfer, boot into the new image, health check): nothing else is drawn
 # against the gateway meanwhile.
@@ -104,7 +108,13 @@ LINK_TAKING = {"background", "screen_off", "chrome_restart", "wifi_toggle", "rel
 GATEWAY_TAKING = {"gateway_reset", "gateway_power_cut"}
 
 # Events that need a mesh (at least one member, or a removed lamp to add back).
-NEEDS_MEMBER = {"member_reset", "member_power_cut", "member_remove", "mesh_control_toggle"}
+NEEDS_MEMBER = {
+    "member_reset",
+    "member_power_cut",
+    "member_remove",
+    "mesh_control_toggle",
+    "ota_member",
+}
 
 
 @dataclass(frozen=True)
@@ -195,7 +205,7 @@ def walk(
                 continue
             if k == "member_power_cut" and any(v > t for v in dark_until.values()):
                 continue
-            if k == "ota_gateway" and any(v > t for v in dark_until.values()):
+            if k in ("ota_gateway", "ota_member") and any(v > t for v in dark_until.values()):
                 continue
             ok.append(k)
         if not ok:
@@ -203,7 +213,7 @@ def walk(
             continue
         kind = rng.choices(ok, weights=[WEIGHTS[k] for k in ok])[0]
         ev = Event(t=round(t, 1), kind=kind)
-        if kind in ("member_reset", "member_power_cut", "member_remove"):
+        if kind in ("member_reset", "member_power_cut", "member_remove", "ota_member"):
             ev.target = rng.choice(live_members)
         elif kind == "member_add":
             ev.target = rng.choice(removed)
@@ -227,6 +237,9 @@ def walk(
             dark_until[ev.target] = t + 20.0
         elif kind == "ota_gateway":
             dark_until[gateway] = t + OTA_BUSY_S
+        elif kind == "ota_member":
+            # The phone keeps driving the gateway meanwhile: only the member is busy.
+            dark_until[ev.target] = t + OTA_BUSY_S
         events.append(ev)
         # The next event comes after this one's own hold (an update: until it is through),
         # plus the gap.
@@ -244,8 +257,10 @@ def plan(
     transports: tuple[str, ...] = ("wss",),
     allowed: set[str] | None = None,
     max_size: int = 0,
+    full_mesh: bool = False,
 ) -> list[Scenario]:
-    """The pass: `scenarios` scenarios from `seed` (pure)."""
+    """The pass: `scenarios` scenarios from `seed` (pure). `full_mesh`: every scenario is
+    the whole inventory in one mesh, the gateway rotating (a field installation's shape)."""
     if duration_s < MIN_DURATION_S:
         raise ValueError(f"scenario duration {duration_s}s < the {MIN_DURATION_S:.0f}s floor")
     if not lamps or not phones:
@@ -254,7 +269,15 @@ def plan(
     pool = lamps if not max_size else lamps[: max(1, max_size)]
     allowed = set(EVENT_KINDS) - OPT_IN if allowed is None else set(allowed)
     out = []
-    for i, (gw, members) in enumerate(topologies(pool, rng, scenarios)):
+    if full_mesh:
+        labels = [x.label for x in pool]
+        topo = [
+            (labels[i % len(labels)], [x for x in labels if x != labels[i % len(labels)]])
+            for i in range(scenarios)
+        ]
+    else:
+        topo = topologies(pool, rng, scenarios)
+    for i, (gw, members) in enumerate(topo):
         s_seed = rng.randrange(1 << 31)
         srng = random.Random(s_seed)
         phone = phones[i % len(phones)]

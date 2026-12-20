@@ -38,6 +38,7 @@ import tempfile
 import time
 from contextlib import ExitStack
 
+import ctrl_soak_member_ota as member_ota
 import ctrl_soak_plan as plan_mod
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,6 +62,7 @@ SHIP = (
     "ctrl_soak_plan.py",
     "ctrl_soak_journeys.py",
     "ctrl_soak_runner.py",
+    "ctrl_soak_member_ota.py",
     "android_ble_provision.py",
     "ensure_phone_on_ap.py",
     "mac_dut.py",
@@ -215,6 +217,18 @@ def main(argv: list[str] | None = None) -> int:
         help="also draw 'Update <gateway> over Wi-Fi' from the app: the lamps get the test-key "
         "OTA loader bundle and the app build a test-signed package as its bundled firmware",
     )
+    ap.add_argument(
+        "--full-mesh",
+        action="store_true",
+        help="every scenario meshes all the lamps (gateway rotating) instead of sweeping sizes",
+    )
+    ap.add_argument(
+        "--share",
+        action="store_true",
+        default=bool(os.environ.get("HITL_CTRL_SOAK_SHARE")),
+        help="also draw 'share_effect': a ~10 KB effect written in the editor and pushed to "
+        "the whole mesh (the chunked upload_chunk path)",
+    )
     ap.add_argument("--ota-bundle", default=os.environ.get("HITL_OTA_BUNDLE_SRC", ""))
     ap.add_argument("--ota-pkg", default=os.environ.get("HITL_OTA_PKG_SRC", ""))
     ap.add_argument("--plan-only", action="store_true")
@@ -231,10 +245,20 @@ def main(argv: list[str] | None = None) -> int:
 
     lamp_list = plan_mod.parse_lamps(a.lamps)
     allowed = set(a.events.split(",")) if a.events else None
-    if a.ota and allowed is None:
-        allowed = (set(plan_mod.EVENT_KINDS) - plan_mod.OPT_IN) | {"ota_gateway"}
+    if (a.ota or a.share) and allowed is None:
+        allowed = set(plan_mod.EVENT_KINDS) - plan_mod.OPT_IN
+        if a.ota:
+            allowed |= {"ota_gateway", "ota_member"}
+        if a.share:
+            allowed.add("share_effect")
     scen = plan_mod.plan(
-        a.seed, lamp_list, [a.phone_unit], a.scenarios, a.duration, allowed=allowed
+        a.seed,
+        lamp_list,
+        [a.phone_unit],
+        a.scenarios,
+        a.duration,
+        allowed=allowed,
+        full_mesh=a.full_mesh,
     )
     if a.only:
         keep = {int(x) for x in a.only.split(",")}
@@ -334,7 +358,18 @@ def main(argv: list[str] | None = None) -> int:
             + (" --explore" if a.explore else "")
             + f" --deadline {time.time() + budget:.0f} --seed {a.seed}"
         )
-        rc = run_detached(pres, cmd, remote_out, budget_s=budget)
+        pusher = None
+        if a.ota:
+            # ota_member: the runner asks, this side pushes (it has the proto).
+            with open(ota_pkg, "rb") as f:
+                pusher = member_ota.Pusher(
+                    f.read(), lambda ip: pres.forward(ip.split(":")[0], 443), run_dir, log
+                )
+        rc = run_detached(
+            pres, cmd, remote_out, budget_s=budget, on_line=pusher.feed if pusher else None
+        )
+        if pusher:
+            pusher.join(timeout=400)
         fetch(pres, remote_out, run_dir)
     log(f"env runner exit {rc}; results in {run_dir}")
     try:
@@ -369,7 +404,7 @@ def flash_with(res, root: str, label: str) -> str:
     return flash(res, root, label)
 
 
-def run_detached(res, cmd: str, remote_out: str, budget_s: float) -> int:
+def run_detached(res, cmd: str, remote_out: str, budget_s: float, on_line=None) -> int:
     """Start the env runner detached from this ssh session (a tailnet blip must not kill
     a long soak), follow its log, and return its exit code. Bounded by `budget_s` and by
     the runner's own liveness (its pid): never an unbounded wait."""
@@ -398,6 +433,9 @@ def run_detached(res, cmd: str, remote_out: str, budget_s: float) -> int:
             if body:
                 sys.stdout.write(body if body.endswith("\n") else body + "\n")
                 sys.stdout.flush()
+                if on_line:
+                    for ln in body.splitlines():
+                        on_line(ln)
                 off += len(body.encode())
             parts = tail.split()
             if parts and parts[0] == "0" and len(parts) < 2 and no_exit < 5:
