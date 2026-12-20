@@ -146,6 +146,7 @@ py_test(
 py_library(
     name = "harness",
     srcs = [
+        "big_record_core.py",
         "ble_link_core.py",
         "ble_lock_core.py",
         "ble_rename_core.py",

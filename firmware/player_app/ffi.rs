@@ -3736,6 +3736,11 @@ macro_rules! features {
         "crossfade",
         "keypoints",
         "tls_info",
+        // The device takes incoming TLS records up to 16 KB (desk D-889; was 6 KB, and a
+        // bigger record closed the connection): a client may let its socket coalesce
+        // queued messages, e.g. keep several OTA chunks in flight (web otaUpdate.ts).
+        // On the P4 the TLS is its C6 front end's, whose image the P4 image carries.
+        "tls_rx16k",
         "fps",
         "sensors",
         "drivers",
