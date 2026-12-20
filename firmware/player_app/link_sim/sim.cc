@@ -300,8 +300,12 @@ bool c6_netstack_console_inject(const char *, size_t) { return true; }
 
 // -- the P4 player behind link_transport.cpp --------------------------------------------
 
+static int g_dispatch_ms = 0;
+static size_t g_refuse_len = 0;
 extern "C" int lm_link_dispatch(uint32_t src, const uint8_t *in, size_t len, const uint8_t **reply) {
   g_delivered.push_back(linksim::Delivered{src, std::vector<uint8_t>(in, in + len)});
+  g_now += g_dispatch_ms * 1000LL;  // the P4's loop is busy with it: nothing else runs
+  if (g_refuse_len != 0 && len == g_refuse_len) return -1;
   const std::vector<uint8_t> r = linksim::reply_for(len);
   memcpy(g_reply, r.data(), r.size());
   *reply = g_reply;
@@ -368,6 +372,8 @@ void p4_busy_ms(int ms) {
   g_p4_stall_until = g_now + ms * 1000LL;
   g_p4_stall_chatty = true;
 }
+void p4_dispatch_ms(int ms) { g_dispatch_ms = ms; }
+void p4_refuse_len(size_t len) { g_refuse_len = len; }
 int64_t now_us() { return g_now; }
 const std::vector<Delivered> &delivered() { return g_delivered; }
 const std::vector<std::vector<uint8_t>> &osc_received() { return g_osc; }

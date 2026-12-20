@@ -7,7 +7,9 @@
 // fragment in front of it.
 #include <string.h>
 
+#include <algorithm>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "frontend_link.h"
@@ -114,7 +116,7 @@ RR_CASE(full_send_queue_and_stalled_p4_never_splice) {
 }
 
 // A P4 that stays away past the forward's deadline: the message is refused whole (-2, the
-// relay drops the session and the client retries), and nothing of it reaches the P4.
+// relay answers it error{busy} and the client retries), and nothing of it reaches the P4.
 RR_CASE(stall_past_deadline_sends_nothing) {
   RR_CHECK(linksim::boot());
   linksim::p4_stall_ms(2000);
@@ -245,6 +247,155 @@ RR_CASE(late_reply_of_a_closed_session_is_dropped) {
   frontend_link_session_closed(1);  // that client went away; a new one takes session 1
   RR_CHECK(forward(1, message(40, 16), 3000) > 0);  // its own answer, not the old client's
   RR_CHECK(linksim::ws_sends().empty());
+}
+
+// -- C10 (ctrldrop): a forward that fails answers that request, never drops the session ----
+
+// relay_main.cpp's answer to a failed forward, with error{code, message} encoded as
+// "E:<code>" (the chip's encoder is ota_encode_error).
+std::string relay_answer(int fwd) {
+  uint8_t out[64];
+  const int n = frontend_unsent_reply(
+      fwd,
+      [](const char *code, const char *, uint8_t *o, size_t cap) {
+        return snprintf(reinterpret_cast<char *>(o), cap, "E:%s", code);
+      },
+      out, sizeof out);
+  RR_CHECK(n >= 0);  // never -1: the relay closes nothing
+  return std::string(reinterpret_cast<const char *>(out), n > 0 ? (size_t)n : 0);
+}
+
+// A slow P4 with the link's send queue full (slider traffic, OSC, its log): a control finds no
+// room within its 1 s. Nothing of it was sent, so nothing is owed, and the client gets
+// error{busy} for that one request. The relay used to turn it into "drop the session" (-1):
+// the phone lost its control link because the P4 was slow for a second.
+RR_CASE(full_link_queue_answers_busy_and_keeps_the_session) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_busy_ms(1500);  // the P4 reads nothing, but still talks: it counts as up
+  osc(4);
+  RR_CHECK(linksim::c6_slots_busy() == 4);
+  const int n = forward(1, message(40, 30), 1000);
+  RR_CHECK(n == kFwdUnsent);
+  RR_CHECK(relay_answer(n) == "E:busy");
+  RR_CHECK(linksim::c6_stats().find("owed=0") != std::string::npos);  // nothing sent, nothing owed
+  linksim::run_ms(800);  // the P4 is back
+  const Bytes next = message(50, 31);
+  RR_CHECK(forward(1, next, 1000) > 0);  // its own answer
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == next);
+  RR_CHECK(linksim::ws_sends().empty());
+}
+
+// A message of more fragments than the send queue holds (> 4 x 4080 B) whose tail misses its
+// deadline: the P4 holds its first fragments. The front end tells it to drop them (a fragment
+// of another session tears a message, link_transport.cpp) before anything else goes, so the
+// session's next message is not decoded behind them; the client gets error{busy}.
+RR_CASE(mid_message_send_failure_answers_busy_and_drops_the_partial) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_busy_ms(1500);
+  const Bytes big = message(4 * 4080 + 100, 32);  // five fragments: four go, the fifth can't
+  const int n = forward(1, big, 300);
+  RR_CHECK(n == kFwdUnsent);
+  RR_CHECK(relay_answer(n) == "E:busy");
+  linksim::run_ms(1500);  // the P4 reads the four fragments, then the abort
+  const Bytes next = message(60, 33);
+  RR_CHECK(forward(1, next, 1000) > 0);  // its own answer (forward() checks)
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == next);
+  RR_CHECK(linksim::p4_stats().find("torn=1") != std::string::npos);
+  RR_CHECK(forward(1, message(70, 34), 1000) > 0);  // and stays in step
+  RR_CHECK(linksim::delivered().size() == 2);
+  RR_CHECK(linksim::ws_sends().empty());
+}
+
+// The same failure with the P4 back before the next message is forwarded from ANOTHER
+// session, then this one: each gets its own answer.
+RR_CASE(partial_abort_then_other_sessions) {
+  RR_CHECK(linksim::boot());
+  linksim::p4_busy_ms(1500);
+  RR_CHECK(forward(2, message(4 * 4080 + 200, 35), 300) == kFwdUnsent);
+  linksim::p4_busy_ms(0);
+  const Bytes a = message(45, 36), b = message(55, 37);
+  RR_CHECK(forward(1, a, 2000) > 0);
+  RR_CHECK(forward(2, b, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 2);
+  RR_CHECK(linksim::delivered()[0].bytes == a);
+  RR_CHECK(linksim::delivered()[1].bytes == b);
+}
+
+// The P4 refuses a message in place of a reply (LK_OP_RESET of its session: another session's
+// upload holds the player, a window out of order, too big). Only that request failed: the P4
+// keeps the session (its kiosk unlock, its pushes), so the client gets error{refused} and keeps
+// its socket. Dropping it would only make the client reconnect and resend.
+RR_CASE(p4_refusal_is_an_error_reply_not_a_drop) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_refuse_len(77);
+  const int n = forward(1, message(77, 38), 1000);
+  RR_CHECK(n == kFwdRefused);
+  RR_CHECK(relay_answer(n) == "E:refused");
+  RR_CHECK(linksim::c6_stats().find("owed=0") != std::string::npos);
+  const Bytes next = message(40, 39);
+  RR_CHECK(forward(1, next, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 2);
+  RR_CHECK(linksim::delivered()[1].bytes == next);
+  RR_CHECK(linksim::ws_sends().empty());
+}
+
+// A session reset still owed (its client left; the queue was full) holds that session's next
+// message back until it goes. A full queue past the deadline: error{busy}, nothing sent; once
+// the P4 reads again the reset goes first and the new client's message gets its own answer.
+RR_CASE(unflushable_reset_answers_busy) {
+  RR_CHECK(linksim::boot());
+  linksim::p4_busy_ms(1500);
+  osc(4);
+  frontend_link_session_closed(1);  // its LK_OP_RESET can't go out yet
+  const int n = forward(1, message(40, 40), 500);
+  RR_CHECK(n == kFwdUnsent);
+  RR_CHECK(relay_answer(n) == "E:busy");
+  RR_CHECK(linksim::delivered().empty());
+  linksim::run_ms(1200);
+  const Bytes next = message(41, 41);
+  RR_CHECK(forward(1, next, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == next);
+}
+
+// Measurement (printed, ctrldrop C10): how long the relay's loopTask blocks in frontend_forward
+// per slider move at 30 Hz on the gateway's own P4, for a P4 that takes `ms` per message, and for
+// one stalled past the 1 s wait. The bus itself is instant here: these are the P4's share.
+RR_CASE(measure_slider_move_block_at_30hz) {
+  RR_CHECK(linksim::boot());
+  struct Run {
+    const char *what;
+    int dispatch_ms, busy_ms;
+  } runs[] = {{"P4 instant", 0, 0}, {"P4 5 ms/msg", 5, 0}, {"P4 30 ms/msg", 30, 0},
+              {"P4 60 ms/msg", 60, 0}, {"P4 busy 400 ms once", 0, 400}, {"P4 busy 3 s", 0, 3000}};
+  for (const Run &r : runs) {
+    linksim::p4_dispatch_ms(r.dispatch_ms);
+    if (r.busy_ms) linksim::p4_busy_ms(r.busy_ms);
+    std::vector<int64_t> block;
+    int64_t busy_total = 0;
+    const int64_t t_start = linksim::now_us();
+    for (int i = 0; i < 90; i++) {  // 3 s of moves
+      const int64_t t0 = linksim::now_us();
+      forward(1, message(48, (uint8_t)i), 1000);
+      const int64_t dt = linksim::now_us() - t0;
+      block.push_back(dt);
+      busy_total += dt;
+      const int64_t gap = 33333 - dt;
+      if (gap > 1000) linksim::run_ms((int)(gap / 1000));
+    }
+    std::sort(block.begin(), block.end());
+    const int64_t span = linksim::now_us() - t_start;
+    printf("C10 measure: %-20s per move p50 %5.1f ms p90 %6.1f ms max %6.1f ms; loopTask in forward %3d%% of %.1f s\n",
+           r.what, block[45] / 1000.0, block[81] / 1000.0, block.back() / 1000.0, (int)(100 * busy_total / span),
+           span / 1e6);
+    linksim::p4_dispatch_ms(0);
+    linksim::run_ms(1500);  // late answers in, the next run starts clean
+  }
 }
 
 // firmware-v1.19.0's field rollback: the C6 stays on another front end (the reflash fails).

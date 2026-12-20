@@ -7,6 +7,7 @@ import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { test } from "node:test";
 import type { WelcomeMessage } from "@ledmapper/protocol";
 import type { OtaStatusFlat } from "../src/net/proto";
+import { ServerErrorReply } from "../src/net/client";
 import {
   chunker,
   inLoader,
@@ -86,6 +87,12 @@ class FakeDevice implements OtaDevice {
   neverBack = false;
   /** The chunk at/after this offset gets no answer (the link stalls, socket open). */
   stallChunkAt = -1;
+  /** The chunk at/after this offset (and `busyBegins` ota_begins after it) are answered
+   * error{busy}: a P4 lamp's C6 front end whose link to the P4 had no room for them in time
+   * (relay_main.cpp). Nothing of them reaches the updater; the socket stays up. */
+  busyChunkAt = -1;
+  busyBeginsAfterChunk = 0;
+  private busyBegins = 0;
   private stalled = false;
   private owed = false; // a restart happened that the client hasn't noticed (halfOpen)
   restartsExpected = 0;
@@ -227,6 +234,10 @@ class FakeDevice implements OtaDevice {
       setTimeout(() => this.reboot(), 1);
       return this.status("STATE_REBOOTING");
     }
+    if (this.busyBegins > 0) {
+      this.busyBegins--;
+      throw new ServerErrorReply("busy", "the player is busy; try again");
+    }
     if (manifest[44] === 0xee) return this.status("STATE_FAILED", "bad_signature");
     const same = this.job && this.job.manifest.every((b, i) => b === manifest[i]);
     const off = same ? Math.floor(this.job!.offset / 4096) * 4096 : 0;
@@ -249,6 +260,11 @@ class FakeDevice implements OtaDevice {
     this.live();
     const s = this.session!;
     if (offset !== s.next) return this.status("STATE_FAILED", "out_of_order");
+    if (this.busyChunkAt >= 0 && offset >= this.busyChunkAt) {
+      this.busyChunkAt = -1;
+      this.busyBegins = this.busyBeginsAfterChunk;
+      throw new ServerErrorReply("busy", "the player is busy; try again");
+    }
     if (this.stallChunkAt >= 0 && offset >= this.stallChunkAt) {
       this.stallChunkAt = -1;
       this.stalled = true; // no reply; the socket stays open
@@ -535,6 +551,22 @@ test("a stalled chunk (no reply, socket open) resumes on a fresh connection", as
   assert.equal(r.outcome, "ok");
   assert.equal(r.resumes, 1);
   assert.ok(dev.restartsExpected >= 1);
+  assert.deepEqual(dev.slot.subarray(0, img.length), img);
+});
+
+test("a P4 front end's error{busy} for a chunk resumes on the same connection, not a failure", async () => {
+  const dev = FakeDevice.inAppDevice();
+  dev.busyChunkAt = 40_000;
+  dev.busyBeginsAfterChunk = 1; // the resume's first ota_begin finds the link busy too
+  const img = image(100_000, 12);
+  img[0] = 0xe9;
+  const r = await updateFirmware(dev, pkg(img, 9, true, 16), fast);
+  assert.equal(r.outcome, "ok");
+  assert.equal(r.resumes, 2);
+  // The connection was kept: no more restarts expected than a clean update's (its reboot).
+  const clean = FakeDevice.inAppDevice();
+  await updateFirmware(clean, pkg(img, 9, true, 16), fast);
+  assert.equal(dev.restartsExpected, clean.restartsExpected, "the connection was kept");
   assert.deepEqual(dev.slot.subarray(0, img.length), img);
 });
 
