@@ -136,6 +136,7 @@ py_library(
     name = "c6_bundle_lib",
     srcs = ["c6_bundle.py"],
     imports = ["."],
+    deps = [requirement("zopfli")],
 )
 
 # The C6 front end (Wi-Fi, BLE, TLS for the P4 player): what //firmware/player_app:
