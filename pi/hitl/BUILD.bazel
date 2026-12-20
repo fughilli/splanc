@@ -64,7 +64,12 @@ filegroup(
     ] + glob([
         "nix/**",
         "observability/**",
-    ]),
+    ]) + [
+        # hitl-autochan's agent, copied into the rig by nix/hitl-autochan.nix.
+        "//pi/hitl/autochan:agent.py",
+        "//pi/hitl/autochan:iwparse.py",
+        "//pi/hitl/autochan:model.py",
+    ],
 )
 
 # Default to the tracked placeholder so a fresh checkout / CI builds; a local

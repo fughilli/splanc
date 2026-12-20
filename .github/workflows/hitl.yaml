@@ -842,6 +842,17 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # hitl-autochan (pi/hitl/autochan) weighs each rig's DUT link health in its
+      # channel plan: push this run's per-rig duplicate-segment and retry rates,
+      # parsed from the serial logs above, to every rig's agent (:8089). Main and
+      # merge-queue runs only, so an unlanded firmware change can't skew the plan.
+      # Best-effort: a rig without the agent just refuses the connection.
+      - name: Push DUT link health to hitl-autochan
+        if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'merge_group')
+        continue-on-error: true
+        timeout-minutes: 3
+        run: python3 pi/hitl/autochan/linkhealth.py --serial-dir hitl-serial-logs --push
+
       # D-647: every flake (a test that passed only on a retry) is filed as a GitHub
       # issue, one per test (title "HITL flaky: <label>", label hitl-flaky); a repeat
       # is a comment on the open issue. Only main and merge-queue runs file
