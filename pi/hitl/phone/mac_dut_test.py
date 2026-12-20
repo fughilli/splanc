@@ -19,6 +19,15 @@ MANIFEST = {
 
 
 class EsptoolCmdTests(unittest.TestCase):
+    def test_port_holders_parse_and_logger_match(self) -> None:
+        self.assertEqual(mac_dut.parse_holders("p93037\nf5\np101\n"), [(93037, ""), (101, "")])
+        self.assertEqual(mac_dut.parse_holders(""), [])
+        d = "/tmp/hitl-serial-f2386315a73eadad"
+        lg = f"/nix/store/x-python3/bin/python3 {d}/logger.py start {d}"
+        self.assertTrue(mac_dut.LOGGER_CMD.search(lg))
+        self.assertFalse(mac_dut.LOGGER_CMD.search("python3 -u ctrl_soak_env.py --lamps a=c6-blue"))
+        self.assertFalse(mac_dut.LOGGER_CMD.search("esptool.py --port /dev/cu.usbmodem31101"))
+
     def test_v4_full_erase_native_usb_reset_and_every_image(self) -> None:
         cmd = mac_dut.esptool_cmd(MANIFEST, "/w", "/dev/cu.usbmodem1101", "4.8.1")
         self.assertEqual(cmd[:4], ["esptool.py", "--chip", "esp32c6", "--port"])
