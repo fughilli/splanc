@@ -2,7 +2,7 @@
  * Tune sheet (docs/ux/oobe-review.md): tapping an effect on the Effects tab
  * plays it on the connected fixture and opens this sheet with its adjustments
  * (the effect's sliders and colours, with readable names). The code editor is
- * available from the "Open editor" action at the bottom of the sheet.
+ * available from the Open or Edit action at the bottom of the sheet.
  *
  * Not connected: the sheet says so and offers "Connect a fixture" (the device
  * drawer). If a fixture connects while the sheet is open, the effect starts.
@@ -33,6 +33,12 @@ type Compile = (source: string) => Promise<FxCompiled>;
 let compileFx: Compile | null = null;
 export function setTuneCompiler(fn: Compile): void {
   compileFx = fn;
+}
+
+export function compileEffectForPlayback(source: string): Promise<FxCompiled> {
+  return compileFx
+    ? compileFx(source)
+    : Promise.resolve({ ok: false, bytecode: new Uint8Array(), uniforms: [], diagnostics: [] });
 }
 
 function msg(e: unknown): string {
@@ -171,7 +177,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
 
   sheet.body.append(actionSlot, adjust);
   sheet.footer.append(Button({
-    label: "Open editor",
+    label: builtin ? "Open" : "Edit",
     icon: "code",
     block: true,
     onClick: () => {
@@ -187,13 +193,10 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
 
   let compiled: Promise<FxCompiled> | null = null;
   const compile = (): Promise<FxCompiled> => {
-    compiled ??= compileFx
-      ? compileFx(e.source).catch((error: unknown) => {
-          compiled = null;
-          throw error;
-        })
-      : Promise.resolve({ ok: false, bytecode: new Uint8Array(), uniforms: [], diagnostics: [] });
-    return compiled;
+    return (compiled ??= compileEffectForPlayback(e.source).catch((error: unknown) => {
+      compiled = null;
+      throw error;
+    }));
   };
 
   type Playback = { client: LedMapperClient; pending: boolean };
@@ -203,6 +206,7 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
     const c = attempt.client;
     const current = (): boolean => !disposed && playback === attempt && appState.client === c && c.isConnected;
     if (!current() || attempt.pending) return;
+    const devId = deviceStore.activeId();
     attempt.pending = true;
     actionSlot.replaceChildren();
     setStatus("connecting", `Starting on ${fixtureName()}…`);
@@ -223,12 +227,11 @@ export function openEffectTune(router: Router, e: StoredEffect, onChange: () => 
         if (!current()) return;
         const values = panel.values();
         if (values.length > 0) c.setUniforms(values);
+        deviceEffects.markSent(devId, e.id);
+        nowPlaying.set(devId, e.id);
       });
       if (!current()) return;
       toastGroupWarnings(groupWarns);
-      const devId = deviceStore.activeId();
-      deviceEffects.markSent(devId, e.id);
-      nowPlaying.set(devId, e.id);
       adjust.hidden = false;
       // Whole-mesh control (mesh M6): every member switched with it.
       const peers = c.meshRelays ? meshPeers(c.meshState).length : 0;
