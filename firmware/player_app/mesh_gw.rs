@@ -1310,7 +1310,10 @@ fn gateway_send(m: &mut Mesh, conn: usize, op: u32, s: &Send<'_>, now_us: i64) -
         let timeout = if s.timeout_ms == 0 { REPLY_TIMEOUT_US } else { i64::from(s.timeout_ms.min(30_000)) * 1000 };
         m.stack.send_control_collect(now_us, conn, op, targets, body, a as u8, timeout).map(|_| ())
     } else {
-        m.stack.send_control(now_us, conn, op, targets, body).map(|_| ())
+        // A live move (an uncommitted slider batch) merges into the pending one of its
+        // stream and goes out when the outbox has room: never refused BUSY for a full
+        // outbox (ctrldrop C9). The app gets the gateway's own answer, as for any send.
+        m.stack.relay_control(now_us, conn, op, targets, body).map(|_| ())
     };
     match r {
         // Nobody else in the session (every other member is off, or none has joined it yet):
@@ -1624,7 +1627,7 @@ pub(crate) fn report(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
     let r = &m.stack.router.stats;
     write!(
         w,
-        "[mesh] gw sends={} send_refused={} send_failed={} results={} opened={} sessions={} ops={} complete={} timed_out={} replies_in={} stray={} statuses={} ctl_in={} ctl_refused={} ctl_busy={} ctl_ok={} ctl_failed={} replies={} reply_fail={} envelope={} untrusted={} not_targeted={} epochs_refused={} members={} max_payload={}",
+        "[mesh] gw sends={} send_refused={} send_failed={} results={} opened={} sessions={} ops={} complete={} timed_out={} replies_in={} stray={} statuses={} ctl_in={} ctl_refused={} ctl_busy={} ctl_ok={} ctl_failed={} replies={} reply_fail={} envelope={} untrusted={} not_targeted={} epochs_refused={} members={} max_payload={} live_sent={} live_coalesced={} live_dropped={}",
         g.sends,
         g.send_refused,
         g.send_failed,
@@ -1650,6 +1653,9 @@ pub(crate) fn report(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
         m.stack.epochs_refused,
         m.stack.fanout.live(m.last_tick_us).count(),
         m.stack.node.max_payload(),
+        m.stack.live_sent,
+        m.stack.live_coalesced,
+        m.stack.live_dropped(),
     )
 }
 
