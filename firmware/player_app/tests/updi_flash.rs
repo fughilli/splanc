@@ -361,6 +361,8 @@ static HOST: LmDrvHost = LmDrvHost {
     cycles: None,
     gpio_read: None,
     gpio_mode: None,
+    lock: None, // one thread: no driver task here
+    started: None,
     uart_write: Some(uart_write),
     uart_read: Some(uart_read),
     probe: None,
