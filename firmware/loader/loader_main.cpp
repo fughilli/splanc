@@ -45,6 +45,9 @@
 #include "improv_codec.h"
 #include "netstack_transport.h"
 #include "firmware/loader/ota_kat.h"
+#include "firmware/player_app/boot_mark.h"
+
+extern "C" uint32_t g_saved_pc __attribute__((weak));  // esp32c6.rom.ld: the ROM sets it at boot
 
 extern "C" {
 void loader_set_identity(const char *mac, const char *name, const char *version);
@@ -96,6 +99,24 @@ void log_line(const char *fmt, ...) {
   vsnprintf(buf, sizeof buf, fmt, ap);
   va_end(ap);
   Serial.printf("[t=%lu] [loader] %s\n", (unsigned long)millis(), buf);
+}
+
+// The app's RTC no-init block (its clock carry, crash counter, boot mark, incident ring):
+// both images start .rtc_noinit at the bottom of LP RAM, and this image has nothing else
+// there, so this array covers the app's block and keeps it out of the loader's heap (which
+// otherwise takes all of LP RAM and writes its control structures over the app's records on
+// every loader boot). Never written here, except the boot mark's stamp.
+RTC_NOINIT_ATTR __attribute__((used, aligned(4))) uint8_t g_app_rtc_keep[lm_bootmark::kKeepBytes];
+
+// A boot of the app that died before finishing (boot_mark.h): stamp what this reset says
+// (reason, the ROM's saved PC) and log it once; the app's next boot reports it again.
+void report_app_boot_mark() {
+  lm_bootmark::Mark *m = lm_bootmark::find(g_app_rtc_keep, sizeof g_app_rtc_keep);
+  if (m == nullptr) return;
+  if (!lm_bootmark::loader_stamp(m, (uint8_t)esp_reset_reason(), &g_saved_pc ? g_saved_pc : 0)) return;
+  char line[160];
+  lm_bootmark::format(*m, line, sizeof line);
+  log_line("app boot %s", line);
 }
 
 uint8_t reset_class() {
@@ -735,6 +756,7 @@ void setup() {
            in.update_incomplete, in.handoff, in.reset, (unsigned long)ota_key::kRingMask,
            ota_key::kRing[0].name, (unsigned long)g_keys.epoch, (unsigned long)g_keys.revoked,
            g_keys.security_floor, kat ? "ok" : "FAILED");
+  report_app_boot_mark();
 
   uint32_t idle = 0;
   const char *reason = "";

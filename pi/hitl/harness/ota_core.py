@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 import struct
 import time
 from dataclasses import dataclass, field
@@ -567,3 +568,49 @@ def render_window(samples: list[RenderSample], old_boot: str) -> RenderWindow:
         w.start_uptime_s = s.uptime - s.up_ms / 1000.0
         w.first_frame_uptime_s = s.uptime
     return w
+
+
+# -- the boot-progress mark (firmware/player_app/boot_mark.h) ------------------------------
+# The loader logs "[loader] app boot died at step 5 (ota_boot) reset=4 pc=0x40800128 exc=0
+# boots=3 fw=3f8dfdec pc_from=rom" when the app's last boot died before finishing (it rolled
+# back); the app's next boot logs "[boot] previous boot died at step ...". The gate prints
+# them beside a rollback, so a CI hit says where the boot died.
+
+_BOOT_MARK_RE = re.compile(
+    r"\[(?P<who>loader|boot)\] (?:app boot|previous boot) died at step (?P<step>\d+) "
+    r"\((?P<name>[a-z_?]+)\) reset=(?P<reset>\d+) pc=(?P<pc>0x[0-9a-f]+) exc=(?P<exc>\d+) "
+    r"boots=(?P<boots>\d+) fw=(?P<fw>[0-9a-f]+) pc_from=(?P<pc_from>\w+)"
+)
+
+
+@dataclass
+class BootMark:
+    who: str  # "loader" (seen at the rollback) or "app" (the next app boot's report)
+    step: int
+    name: str
+    reset: int  # esp_reset_reason_t: 1 power-on, 3 sw, 4 panic, 5 int wdt, 6 task wdt, 7 wdt
+    pc: int
+    exc: int
+    pc_from: str  # "rom" (the ROM's saved PC at the reset) or "panic" (the panic handler's)
+    line: str
+
+
+def parse_boot_marks(text: str) -> list[BootMark]:
+    """Every boot-mark report in a serial log, in order."""
+    out = []
+    for line in text.splitlines():
+        m = _BOOT_MARK_RE.search(line)
+        if m:
+            out.append(
+                BootMark(
+                    who="loader" if m["who"] == "loader" else "app",
+                    step=int(m["step"]),
+                    name=m["name"],
+                    reset=int(m["reset"]),
+                    pc=int(m["pc"], 16),
+                    exc=int(m["exc"]),
+                    pc_from=m["pc_from"],
+                    line=line.strip(),
+                )
+            )
+    return out

@@ -36,6 +36,7 @@
 #include <esp_expression_with_stack.h>  // a held direct load runs on its own stack (D-680)
 #include <esp_memory_utils.h>  // esp_ptr_executable — validate scanned stack words are code
 #include <esp_system.h>
+#include <soc/soc.h>  // SOC_RTC_DRAM_LOW (the boot mark's RTC block check)
 #include <esp_random.h>  // esp_fill_random: the kiosk's guest pass
 #include <esp_timer.h>
 #include <esp_freertos_hooks.h>
@@ -77,6 +78,7 @@
 #include "selfsigned.h"  // @embedded//libs/tls: on-device keygen + cert re-issuance
 #endif
 #include "firmware/player_app/build_info.h"  // generated: LM_GIT_COMMIT / LM_GIT_DIRTY
+#include "boot_mark.h"  // how far the last boot got (RTC no-init; the loader reads it too)
 #if defined(LM_NETSTACK)
 #include "firmware/player_app/agent_bundle.h"  // generated: LM_AGENT_BUNDLE_URL / _SHA256
 #endif
@@ -6100,7 +6102,77 @@ static uint32_t g_flash_jedec = 0;
 static bool g_flash_suspend = false;
 #endif
 
+// -- the boot-progress mark (boot_mark.h) ---------------------------------------------------
+// This boot's mark lives in RTC no-init RAM (the OTA loader keeps that block out of its heap).
+// A constructor starts it before app_main, so a boot that dies before setup() says "startup".
+RTC_NOINIT_ATTR static lm_bootmark::Mark g_boot_mark;
+static lm_bootmark::Mark g_boot_prev;  // the previous boot's, as found
+static uint32_t g_boot_rom_pc;         // the ROM's saved PC for the reset that started this boot
+static uint32_t g_boot_setup_done_ms;  // millis() when setup() returned (0 = not yet / done)
+extern "C" uint32_t g_saved_pc __attribute__((weak));  // rom.ld (C6/P4; not the C3): set at boot
+// The incident ring (incident.h, when linked): weak, so images without one skip the record.
+extern "C" void lm_incident_boot(void) __attribute__((weak));
+extern "C" bool lm_incident_capture(uint8_t kind, const char *tag, int32_t arg, uint8_t code)
+    __attribute__((weak));
+
+__attribute__((constructor)) static void boot_mark_start() {
+  g_boot_rom_pc = &g_saved_pc ? g_saved_pc : 0;
+  lm_bootmark::begin(&g_boot_mark, &g_boot_prev, lm_bootmark::fw_id(LM_GIT_COMMIT_SHORT));
+}
+
+static inline void boot_step(uint16_t s) { lm_bootmark::step(&g_boot_mark, s); }
+
+// esp_restart (an OTA handoff, a rename, a reboot request): a planned end, nothing to report.
+// The panic path restarts without the shutdown handlers, so a crash keeps its step.
+static void boot_mark_on_restart() { boot_step(lm_bootmark::kClean); }
+
+// The panic handler's hook (incident.cpp's esp_panic_handler wrap calls it when linked): the
+// faulting PC, kept for the next boot's report. Plain stores only.
+extern "C" void lm_bootmark_on_panic(uint32_t pc, uint16_t exception) {
+  lm_bootmark::panic_pc(&g_boot_mark, pc, exception);
+}
+
+// Once, early in setup(): say how the previous boot ended if it died before finishing (a log
+// line + an incident record), and check the loader still keeps all of our RTC block.
+static void boot_mark_report() {
+  esp_register_shutdown_handler(boot_mark_on_restart);
+#if defined(SOC_RTC_DRAM_LOW)
+  extern char _rtc_noinit_end[];
+  const uintptr_t used = (uintptr_t)_rtc_noinit_end - (uintptr_t)SOC_RTC_DRAM_LOW;
+  if (used > lm_bootmark::kKeepBytes)
+    Log().printf("[boot] WARNING: .rtc_noinit is %u B but the loader keeps %u: lost across it\n",
+                 (unsigned)used, (unsigned)lm_bootmark::kKeepBytes);
+#endif
+  if (!lm_bootmark::died(g_boot_prev)) return;
+  lm_bootmark::Mark m = g_boot_prev;
+  // Not seen by the loader (an app -> app reset, no rollback): what this boot can see itself.
+  if (!(m.flags & lm_bootmark::kFlagLoaderSeen)) {
+    m.rst = (uint8_t)esp_reset_reason();
+    if (!(m.flags & lm_bootmark::kFlagPanicPc)) m.pc = g_boot_rom_pc;
+  }
+  char line[160];
+  lm_bootmark::format(m, line, sizeof line);
+  Log().printf("[boot] previous boot %s%s\n", line,
+               (m.flags & lm_bootmark::kFlagLoaderSeen) ? " (rolled back; seen by the loader)" : "");
+  if (lm_incident_boot) lm_incident_boot();  // idempotent: the ring must be up to take a record
+  if (lm_incident_capture) {
+    char tag[12];
+    snprintf(tag, sizeof tag, "boot@%s", lm_bootmark::step_name(m.step));
+    lm_incident_capture(lm_bootmark::kIncidentKind, tag, (int32_t)m.pc, m.rst);
+  }
+}
+
+// loopTask, every pass: kStableMs after setup() returned, the boot counts as finished.
+static void boot_mark_poll() {
+  if (g_boot_setup_done_ms != 0 && millis() - g_boot_setup_done_ms >= lm_bootmark::kStableMs) {
+    g_boot_setup_done_ms = 0;
+    boot_step(lm_bootmark::kClean);
+  }
+}
+
 void setup() {
+  boot_step(lm_bootmark::kSetup);
+  boot_step(lm_bootmark::kConsole);
   Serial.begin(115200);
   // Logging is async (serial_log.h): Log() only appends to an in-RAM ring, and
   // the low-priority drain task started below does the actual Serial writes — so
@@ -6112,6 +6184,7 @@ void setup() {
   // serial is disconnected.
   Serial.setTxTimeoutMs(100);
   log_drain_start();
+  boot_mark_report();
 #if defined(CONFIG_IDF_TARGET_ESP32C6)
   // Keep esp_timer monotonic: a 1 kHz check that undoes a systimer step (clock_watch.h).
   esp_register_freertos_tick_hook(cw::tick_hook);
@@ -6122,6 +6195,7 @@ void setup() {
   // controller suspends the erase). Only on the flash it was measured on (C6FH4's XMC).
   {
     uint32_t jedec = 0;
+    boot_step(lm_bootmark::kFlashSuspend);
     const int fs = lm_flash_auto_suspend_enable(&jedec);
     g_flash_jedec = jedec;
     g_flash_suspend = fs == LM_FLASH_SUSPEND_ON;
@@ -6154,6 +6228,7 @@ void setup() {
     Log().printf("[boot] reset_reason=%s (%d)\n", n, (int)rr);
   }
   // OTA (docs/design/ota.md): crash-loop guard + the health deadline of a fresh install.
+  boot_step(lm_bootmark::kOtaBoot);
   ota_app_boot();
 #if LM_OTA_FAULT == 1
   // Fault-injection build (HITL OTA gate): crash at boot, every boot.
@@ -6168,10 +6243,12 @@ void setup() {
   // WS2812 driver on LED_DATA_PIN (replaces FastLED's blocking clockless driver).
   // Frames are staged into its own buffer (the transmit snapshot), so the async
   // transmit task never reads `leds` while the render task fills it.
+  boot_step(lm_bootmark::kLedStore);
   led_store_begin();
   // FX debugger (fxdbg.rs): the output stage its snapshots read back.
   lm_fxdbg_bind_output(reinterpret_cast<const uint8_t *>(leds), g_led_cap,
                        reinterpret_cast<const uint8_t *const *>(&g_lut), &g_brightness);
+  boot_step(lm_bootmark::kLedInit);
   if (!ws2812_init(LED_DATA_PIN, LED_DATA_PIN_2, g_led_dma)) {
     Log().printf("[led] ws2812 RMT init FAILED (backend=%s)\n", ws2812_backend());
   }
@@ -6196,6 +6273,7 @@ void setup() {
   // Bring up the async transmit task + its completion gate (starts "available"
   // so the first led_show_async proceeds without waiting). Priority one above
   // the render task so a kick preempts, starts the DMA, and yields right back.
+  boot_step(lm_bootmark::kPlayerInit);
   xmit_done = xSemaphoreCreateBinary();
   xSemaphoreGive(xmit_done);
   // Static stack + TCB (never the shared heap): sized from the static bound above.
@@ -6225,12 +6303,14 @@ void setup() {
   run_fx_jit_bench();
 #endif
   // Restore a previously-mapped fixture from flash (LittleFS) before serving.
+  boot_step(lm_bootmark::kFsRestore);
   fs_begin_and_restore();
 #if defined(LM_NETSTACK)
   lm_mode_boot();  // memory-mode tracking starts from what the replay restored
 #endif
   // Bring up the color-correction LUT (from flash if present, else the default)
   // before the render task starts, so the first frame is already corrected.
+  boot_step(lm_bootmark::kColorClock);
   color_correction_begin();
 
   prefs.begin("ledmapper");
@@ -6242,6 +6322,7 @@ void setup() {
   // + a display/BLE name. The default name "Led Widget <6-hex>" comes from an
   // FNV-1a hash of the MAC; a user-set name persisted in NVS overrides it.
   // Resolved BEFORE WiFi comes up so the AP SSID + hostname derive from it.
+  boot_step(lm_bootmark::kIdentity);
   uint8_t macb[6] = {0};
 #if defined(LM_LINK)
   esp_read_mac(macb, ESP_MAC_EFUSE_FACTORY);  // the P4 has no BT MAC (its radio is the C6's)
@@ -6320,12 +6401,14 @@ void setup() {
   // the first welcome echoes the real hardware and the first frame uses the
   // configured color order. Runs synchronously — the transmit task is idle until
   // render_task starts, so a GPIO reconfigure here can't race a push.
+  boot_step(lm_bootmark::kHardwareConfig);
   hardware_config_begin();
 #if defined(LM_NETOUT)
   // Ethernet + network outputs: after the hardware config (its LED pins and the
   // network channels' counts), before the render task.
   netout_app_begin(g_led_cap, player_mutex);
 #endif
+  boot_step(lm_bootmark::kSensors);
 #if defined(LM_SENSORS)
   // Sensor core (docs/design/sensor-core.md): probe the I2C IMU pins (compile-time
   // defaults, NVS-overridable) and start the sensor task only if one answers.
@@ -6358,6 +6441,7 @@ void setup() {
 
   // BLE Improv onboarding. On the netstack build this MUST run before netstack_setup()
   // (the BT controller has to init before we hijack the MAC so our radio config wins).
+  boot_step(lm_bootmark::kBle);
   improv_ble_begin(g_device_name,
                    ssid.length() > 0 ? IMPROV_STATE_PROVISIONING : IMPROV_STATE_AUTHORIZED);
 
@@ -6384,6 +6468,7 @@ void setup() {
   // render task hasn't started, and the radio is already on (improv_ble_begin above), so
   // the HW RNG is a true RNG. Measured on the C6 (HW ECC): see device_cert's log line.
   // A failure here leaves :443 closed and netstack_loop retries on a backoff.
+  boot_step(lm_bootmark::kTls);
   device_cert_begin(macstr, fs_ok ? &kTlsStore : nullptr);
   // The WiFi credentials a previous provision stored (lm_store_wifi_credentials, once that
   // network leased): rejoin on our own after a reboot or a firmware update. Before this the
@@ -6392,6 +6477,7 @@ void setup() {
   // The Wi-Fi rejoin policy (wifi_ffi.rs): applied before the transport starts, so an
   // offline-mode unit never starts its radio. Plus how long the network had already gone
   // unseen before this boot (the auto policy's decay clock survives power cycles).
+  boot_step(lm_bootmark::kNetwork);
   wifi_policy_begin();
   tx_atten_begin();  // the TX power cap (a HITL rig's close-range DUT), before the radio starts
   // Heapless transport: our own MAC/WPA2/CCMP/DHCP/TCP + the per-device TLS server on :443.
@@ -6400,6 +6486,7 @@ void setup() {
 
   // Drive the LEDs from a dedicated high-priority task so the pattern cadence
   // no longer rides on loop()'s cooperative WiFi/HTTP/BLE servicing.
+  boot_step(lm_bootmark::kTasks);
   static StackType_t render_stack[kRenderTaskStack / sizeof(StackType_t)];
   static StaticTask_t render_tcb;
 #if LM_OTA_FAULT == 2
@@ -6451,6 +6538,8 @@ void setup() {
   // Boot is done: from here on every heap allocation is attributed to its call site
   // (heap_census.cpp; read over JTAG, never reported by the DUT).
   lm_heap_freeze();
+  boot_step(lm_bootmark::kLoop);  // clean after kStableMs of loop() (boot_mark_poll)
+  g_boot_setup_done_ms = millis() | 1;
 }
 
 #if !defined(LM_NETSTACK)
@@ -6653,6 +6742,7 @@ static void modules_publish() {
 
 
 void loop() {
+  boot_mark_poll();
   // loop() now only services the network stacks; the LEDs are driven by
   // render_task (started in setup), decoupled from this cooperative cycle.
   if (g_hw_reconfig_result != 0) {

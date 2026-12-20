@@ -47,6 +47,7 @@ import io
 import json
 import os
 import re
+import shlex
 import ssl
 import sys
 import tarfile
@@ -368,8 +369,39 @@ def run(args) -> int:
                 tunnel_ports[ip] = tunnels.enter_context(res.forward(ip, 443))
             return tunnel_ports[ip]
 
+        def serial_size() -> int:
+            """Bytes in the Reservation's always-on DUT capture so far (0 if none)."""
+            try:
+                log = shlex.quote(res._serial_dir() + "/dut0.log")
+                p = res.ssh(f"wc -c < {log} 2>/dev/null || echo 0", capture=True, timeout=30)
+                return int((p.stdout or "0").strip() or 0)
+            except Exception:  # noqa: BLE001 — evidence only: never fails the phase
+                return 0
+
+        def boot_marks_since(name: str, off: int) -> list[oc.BootMark]:
+            """The boot-mark reports (boot_mark.h) the DUT logged since byte `off`: where
+            a boot that rolled back died. Printed into the test log beside the phase."""
+            try:
+                log = shlex.quote(res._serial_dir() + "/dut0.log")
+                p = res.ssh(f"tail -c +{off + 1} {log}", capture=True, timeout=60)
+                marks = oc.parse_boot_marks(p.stdout or "")
+            except Exception as e:  # noqa: BLE001 — evidence only: never fails the phase
+                _log(f"[bootmark] {name}: could not read the serial capture: {e}")
+                return []
+            for m in marks:
+                _log(f"[bootmark] {name}: {m.line}")
+            if marks:
+                report.setdefault("boot_marks", []).extend(
+                    {"phase": name, **{k: v for k, v in m.__dict__.items() if k != "line"}}
+                    for m in marks
+                )
+            return marks
+
+        phase_marks: dict[str, list[oc.BootMark]] = {}
+
         def ota_phase(name: str, pkg: bytes, expect: str, **kw) -> oc.PushResult | None:
             _log(f"[{name}] pushing v{oc.split_package(pkg)[2].version} expecting {expect}")
+            off = serial_size()
             r = None
             t0 = time.monotonic()
             if True:
@@ -393,6 +425,7 @@ def run(args) -> int:
             )
             report["phases"][name] = {"outcome": outcome, "result": r.__dict__ if r else None}
             checks.append(oc.Check(f"{name}.{expect}", outcome == expect, outcome))
+            phase_marks[name] = boot_marks_since(name, off)
             return r
 
         # -- 2. A -> B -------------------------------------------------------------
@@ -417,6 +450,17 @@ def run(args) -> int:
         for name, key in (("crash", "pkg_crash"), ("unhealthy", "pkg_unhealthy")):
             if name in args.phases:
                 ota_phase(name, pkgs[key], "rolled_back", health_s=300.0)
+                if name == "crash":
+                    # The image aborts in setup() right after ota_app_boot: the loader must
+                    # name that step (the boot mark survives the rollback into the loader).
+                    seen = [m for m in phase_marks.get(name, []) if m.who == "loader"]
+                    checks.append(
+                        oc.Check(
+                            "crash.boot_mark_reported",
+                            any(m.name == "ota_boot" for m in seen),
+                            "; ".join(m.line for m in seen) or "no [loader] app boot died line",
+                        )
+                    )
                 ota_phase(f"{name}_recover", pkgs["pkg_b"], "ok")
         # -- 5. a reset half way through the transfer ------------------------------
         if "powercut" in args.phases:
@@ -441,26 +485,30 @@ def run(args) -> int:
             )
         # -- 6. a bad signature is refused ------------------------------------------
         if "badsig" in args.phases:
-            ota_phase("badsig", pkgs["badsig"], "bad_signature")
-            # Nothing was written: the device returns to the app it had (A after the
-            # powercut phase, else B), within the loader's refusal grace.
-            back = None
-            deadline = time.monotonic() + 120
-            while time.monotonic() < deadline:
-                try:
-                    back = asyncio.run(_device_state(current_port(), pull_map=False))
-                except Exception as e:  # noqa: BLE001
-                    back = {"error": str(e)}
-                if back.get("loader") is False:
+            for rep_i in range(max(1, args.badsig_repeat)):
+                name = "badsig" if args.badsig_repeat <= 1 else f"badsig{rep_i + 1}"
+                off = serial_size()
+                ota_phase(name, pkgs["badsig"], "bad_signature")
+                # Nothing was written: the device returns to the app it had (A after the
+                # powercut phase, else B), within the loader's refusal grace.
+                back = None
+                deadline = time.monotonic() + 120
+                while time.monotonic() < deadline:
+                    try:
+                        back = asyncio.run(_device_state(current_port(), pull_map=False))
+                    except Exception as e:  # noqa: BLE001
+                        back = {"error": str(e)}
+                    if back.get("loader") is False:
+                        break
+                    time.sleep(10)
+                ok = bool(back) and back.get("loader") is False
+                checks.append(oc.Check(f"{name}.back_in_the_app", ok, json.dumps(back)))
+                if not ok:
+                    # The return rolled back: say where the app's boot died (boot_mark.h).
+                    marks = boot_marks_since(f"{name}.return", off)
+                    if not marks:
+                        _log(f"[bootmark] {name}: no boot-mark report in the capture")
                     break
-                time.sleep(10)
-            checks.append(
-                oc.Check(
-                    "badsig.back_in_the_app",
-                    bool(back) and back.get("loader") is False,
-                    json.dumps(back),
-                )
-            )
         # -- 7. key rotation after a compromise -------------------------------------
         if "keyrot" in args.phases:
             ota_phase("keyrot_backup", pkgs["pkg_b_backup"], "ok", key_epoch=epoch_rec)
@@ -538,6 +586,13 @@ def main() -> None:
     ap.add_argument("--map-leds", type=int, default=120)
     ap.add_argument("--migrate-seconds", type=float, default=25.0)
     ap.add_argument("--boot-seconds", type=float, default=45.0)
+    ap.add_argument(
+        "--badsig-repeat",
+        type=int,
+        default=1,
+        help="run the badsig phase (refusal + return to the app) N times: a repro probe "
+        "for a return that rolls back (stops at the first failure)",
+    )
     ap.add_argument("--log-dir", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR"))
     for k, env in RUNFILES.items():
         ap.add_argument("--" + k.replace("_", "-"), default=_runfile(env))
