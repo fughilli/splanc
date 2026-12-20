@@ -257,9 +257,30 @@ class App:
         except CdpError:
             return False
 
+    TABS = {"#/devices": "Devices", "#/effects": "Effects", "#/maps": "Maps"}
+
     def go(self, route: str) -> None:
+        """Navigate, and check it took: the app can hold its route (an open sheet,
+        a toast), in which case do what a user does and tap the tab."""
         self.eval(f"location.hash = {json.dumps(route)}")
         time.sleep(1.2)
+        if (self.eval("location.hash") or "").startswith(route):
+            return
+        tab = self.TABS.get(route)
+        if tab:
+            r = self.eval(
+                "((t) => { const b = [...document.querySelectorAll('button.tab')]"
+                ".find(x => x.innerText.trim() === t); if (!b) return null;"
+                " const r = b.getBoundingClientRect();"
+                " return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })"
+                f"({json.dumps(tab)})"
+            )
+            if r:
+                self.cdp.tap(r["x"], r["y"])
+                time.sleep(1.2)
+        now = self.eval("location.hash") or ""
+        if not now.startswith(route):
+            raise RuntimeError(f"go: still on {now!r}, not {route!r}")
 
     def survey(self) -> dict:
         return self.eval(_SURVEY_JS) or {}

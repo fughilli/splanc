@@ -29,6 +29,9 @@ from ctrl_soak_journeys import JourneyError, Journeys
 POLL_S = 0.5
 STALL_S = 3.0
 RECOVER_S = 45.0
+# A new control socket this soon after a phone-side cause ended (screen back on, app
+# back in front) is the app re-opening its link for that cause, not an unexplained drop.
+RECONNECT_GRACE_S = 30.0
 EVIDENCE_PRE_S = 30.0
 EVIDENCE_POST_S = 10.0
 MAX_RTT_SAMPLES = 20000
@@ -60,6 +63,8 @@ class Monitor(threading.Thread):
         self.need_remedy = threading.Event()
         self.seen_socks: int | None = None
         self.away = threading.Event()
+        self.last_cause: tuple[str, float] = ("", 0.0)  # (kind, when it ended)
+        self.socks_at_expect = 0
 
     def n_gw_socks(self) -> int:
         links = self.ctx.phone.links
@@ -73,11 +78,13 @@ class Monitor(threading.Thread):
         with self.lock:
             self.expect = kind
             self.expect_end = None
+            self.socks_at_expect = self.n_gw_socks()
 
     def cause_ended(self) -> None:
         with self.lock:
             if self.expect:
                 self.expect_end = time.time()
+                self.last_cause = (self.expect, self.expect_end)
 
     def connected(self) -> bool:
         return self.last_pill.startswith("connected")
@@ -116,8 +123,12 @@ class Monitor(threading.Thread):
                 self.seen_socks = n_socks
             elif n_socks > self.seen_socks:
                 self.seen_socks = n_socks
+                cause, ended = self.last_cause
+                recent = cause if now - ended < RECONNECT_GRACE_S else ""
                 if up and self.open_inc is None and not self.expect:
-                    inc = self._new("drop", now, p, sock, cause_event="")
+                    inc = self._new(
+                        "expected" if recent else "drop", now, p, sock, cause_event=recent
+                    )
                     inc["silent_reconnect"] = True
                     inc["recovered_s"] = 0.0
                     inc["auto_recovered"] = True
@@ -143,6 +154,7 @@ class Monitor(threading.Thread):
                         if self.expect and self.expect_end:
                             self.expect = ""
                             self.expect_end = None
+                            self.last_cause = (inc.get("cause_event") or "", now)
                 else:
                     # A drop with no cause: give it RECOVER_S to come back by itself, then
                     # ask the scenario loop to do what a user does (tap Connect).
@@ -154,22 +166,32 @@ class Monitor(threading.Thread):
                         self.need_remedy.set()
             # A silent link: open, the phone sending, nothing back.
             if up and sock and not sock.get("closed") and not expect:
-                lt, lr = sock.get("last_tx"), sock.get("last_rx")
-                silent = lt and (lr is None or lr < now - STALL_S) and lt > now - STALL_S
+                # Silent = a frame has gone STALL_S without anything coming back. (Not
+                # "nothing received for STALL_S while sending": a debounced control
+                # sends its next frame >STALL_S after the last reply, which is fine.)
+                since = sock.get("unanswered_since")
+                # ...and the phone kept sending (a lone fire-and-forget frame is not a stall).
+                silent = (
+                    bool(since) and now - since >= STALL_S and (sock.get("last_tx") or 0) > since
+                )
                 if silent and self.stall_inc is None:
                     self.stall_inc = self._new("stall", now, p, sock)
+                    self.stall_inc["unanswered_since"] = since
                 elif not silent and self.stall_inc is not None:
                     self.stall_inc["recovered_s"] = round(now - self.stall_inc["t"], 2)
                     self.stall_inc["auto_recovered"] = True
-                    self.stall_inc["silent_s"] = round(
-                        (lr or now) - (self.stall_inc["t"] - STALL_S), 2
-                    )
+                    self.stall_inc["silent_s"] = round(now - self.stall_inc["unanswered_since"], 2)
                     self._close(self.stall_inc, now)
                     self.stall_inc = None
+            # The cause is over once the app is back on a fresh socket, or has stayed up
+            # through the grace window (a cause the link rode through, e.g. a short
+            # background). A pill still showing "connected" just after a gateway reset is
+            # the app not having noticed yet, not recovery.
             if expect and expect_end and up and self.open_inc is None:
-                with self.lock:
-                    self.expect = ""
-                    self.expect_end = None
+                if n_socks > self.socks_at_expect or now - expect_end > RECONNECT_GRACE_S:
+                    with self.lock:
+                        self.expect = ""
+                        self.expect_end = None
             self.stop_ev.wait(POLL_S)
 
     def _new(

@@ -108,6 +108,18 @@ class TaxonomyTest(unittest.TestCase):
         )
         self.assertEqual(c[0], "phone_network")
 
+    def test_mesh_busy_refusal_is_c1(self):
+        x = inc(serial={"a": [(-0.2, "[mesh] gw send op=1239 refused err=4")]})
+        x["pill"] = "error error"
+        self.assertEqual(
+            tax.classify(x)[:2], ("gateway_refused_mesh_send", "BUSY=4 -> app 'error' state")
+        )
+
+    def test_rules_respect_their_window(self):
+        # A TLS line 20 s after the drop is the reconnect, not the cause.
+        x = inc(serial={"a": [(20.0, "[wss] handshake error -0x7780")]})
+        self.assertEqual(tax.classify(x)[0], "unattributed")
+
     def test_summary_ranks_by_severity(self):
         res = {
             "seed": 1,

@@ -244,10 +244,14 @@ class LinkLog:
                 if method.endswith("Sent"):
                     s["tx"] += 1
                     s["last_tx"] = t
+                    # The oldest frame sent since the gateway last said anything.
+                    if s.get("unanswered_since") is None:
+                        s["unanswered_since"] = t
                     self.frames_tx.append((t, s["url"], n))
                 else:
                     s["rx"] += 1
                     s["last_rx"] = t
+                    s["unanswered_since"] = None
                     self.frames_rx.append((t, s["url"], n))
             # Frames are too many to log one per line; the per-second roll-up is
             # written by the scenario loop (frame_rollup).

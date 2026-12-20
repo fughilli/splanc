@@ -96,14 +96,19 @@ class Journeys:
             self.app.cdp.tap(r["x"], r["y"])
             time.sleep(0.5)
 
+    CLOSE_SEL = (
+        ".k-sheet .k-sheet-head button[title=Close], .k-sheet button[aria-label=Close],"
+        " .k-sheet button[title=Close]"
+    )
+
     def close_sheets(self) -> None:
-        for _ in range(4):
-            r = self.app.rect(".k-sheet .k-sheet-head button[title=Close]")
+        for _ in range(5):
+            r = self.app.rect(self.CLOSE_SEL)
             if not r:
                 return
             # The top sheet's close button is the last one in the DOM.
             n = r.get("n", 1)
-            r = self.app.rect(".k-sheet .k-sheet-head button[title=Close]", n - 1) or r
+            r = self.app.rect(self.CLOSE_SEL, n - 1) or r
             self.app.cdp.tap(r["x"], r["y"])
             time.sleep(0.6)
 

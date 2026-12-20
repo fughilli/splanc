@@ -31,9 +31,12 @@ import os
 import re
 from collections import Counter, defaultdict
 
-# (cause, sub-cause, where, regex). `where` = "gw" (the gateway's serial), "any_lamp",
-# "app" (the app console + socket log), "phone" (logcat).
-RULES: list[tuple[str, str, str, re.Pattern]] = [
+# (cause, sub-cause, where, regex, window). `where` = "gw" (the gateway's serial),
+# "any_lamp", "app" (the app console), "phone" (logcat); `window` = seconds around the
+# incident's start the line must fall in (evidence is cut wider than that).
+NEAR = (-5.0, 1.5)
+BEFORE = (-30.0, 1.5)
+RULES: list[tuple[str, str, str, re.Pattern, tuple[float, float]]] = [
     (
         "gateway_crash",
         "panic",
@@ -41,15 +44,27 @@ RULES: list[tuple[str, str, str, re.Pattern]] = [
         re.compile(
             r"Guru Meditation|abort\(\) was called|assert failed|Stack protection fault|panic'ed"
         ),
+        BEFORE,
     ),
     (
         "gateway_crash",
         "watchdog",
         "gw",
         re.compile(r"task_wdt|TG\d?WDT|rst:0x(7|8|10|11)\b|Interrupt wdt"),
+        BEFORE,
     ),
-    ("gateway_crash", "brownout", "gw", re.compile(r"[Bb]rownout")),
-    ("gateway_crash", "reboot", "gw", re.compile(r"SPI_FAST_FLASH_BOOT|rst:0x[0-9a-f]+ \(")),
+    ("gateway_crash", "brownout", "gw", re.compile(r"[Bb]rownout"), BEFORE),
+    ("gateway_crash", "reboot", "gw", re.compile(r"SPI_FAST_FLASH_BOOT"), BEFORE),
+    # The gateway turned a mesh send away (mesh_gw.rs `[mesh] gw send op=N refused
+    # err=E`, E = MeshSendError). Unawaited, the refusal reaches the app as a server
+    # error: ctrldrop C1.
+    (
+        "gateway_refused_mesh_send",
+        "{err}",
+        "gw",
+        re.compile(r"\[mesh\] gw (?:send|share) op=\d+ (?:module=\d+ )?refused err=(?P<err>\d+)"),
+        (-3.0, 1.0),
+    ),
     (
         "gateway_heap",
         "alloc_failed",
@@ -58,32 +73,43 @@ RULES: list[tuple[str, str, str, re.Pattern]] = [
             r"alloc(ation)? fail|out of memory|heap.*(low|exhaust)|-0x7F00|MBEDTLS_ERR_SSL_ALLOC_FAILED",
             re.I,
         ),
+        NEAR,
     ),
     (
         "gateway_session",
         "taken_over",
         "gw",
         re.compile(r"taken over|another client|single.?client|evict", re.I),
-    ),
-    (
-        "gateway_wifi",
-        "deauth",
-        "gw",
-        re.compile(r"DEAUTH|DISASSOC|disassoc|beacon (loss|lost)|link lost", re.I),
+        NEAR,
     ),
     (
         "gateway_wifi",
         "rejoin",
         "gw",
-        re.compile(r"DHCP LEASE ACQUIRED|re-?join|ASSOC (start|ok)", re.I),
+        re.compile(r"DHCP LEASE ACQUIRED|AP deauth|beacon (loss|lost)|link lost", re.I),
+        (-15.0, 1.5),
+    ),
+    (
+        "phone_closed_socket",
+        "peer ws close",
+        "gw",
+        re.compile(r"\[wss\] closing: peer ws close"),
+        (-3.0, 3.0),
     ),
     (
         "gateway_tls",
         "tls_error",
         "gw",
-        re.compile(r"\[wss\].*(fail|error|reset|timeout)|ssl.*(fail|error)|handshake", re.I),
+        re.compile(r"\[wss\].*(?<!write_)(fail(?!=0)|error|reset|timeout)|ssl.*(fail|error)", re.I),
+        NEAR,
     ),
-    ("gateway_server_close", "closed", "gw", re.compile(r"\[wss\].*(clos|idle|drop|kick)", re.I)),
+    (
+        "gateway_server_close",
+        "closed",
+        "gw",
+        re.compile(r"\[wss\].*(clos|idle|drop|kick)", re.I),
+        NEAR,
+    ),
     (
         "phone_network",
         "wifi_lost",
@@ -93,6 +119,7 @@ RULES: list[tuple[str, str, str, re.Pattern]] = [
             r"|NetworkAgent.*(lost|disconnect)",
             re.I,
         ),
+        (-15.0, 1.5),
     ),
     (
         "phone_browser",
@@ -103,20 +130,27 @@ RULES: list[tuple[str, str, str, re.Pattern]] = [
             r"|Process com\.android\.chrome.*has died",
             re.I,
         ),
-    ),
-    (
-        "app_closed",
-        "client_close",
-        "app",
-        re.compile(r"close\(|closing (the )?(socket|connection)|disconnect\(", re.I),
+        BEFORE,
     ),
     (
         "app_timeout",
         "keepalive",
         "app",
         re.compile(r"(ping|keepalive|heartbeat|reply).*(timeout|timed out|missed)", re.I),
+        NEAR,
     ),
 ]
+
+# MeshSendError (shared/protocol/proto/ledmapper.proto; mesh_gw.rs `err`).
+MESH_SEND_ERR = {
+    "1": "NO_MESH",
+    "2": "NOT_ALLOWED",
+    "3": "TOO_BIG",
+    "4": "BUSY",
+    "5": "LOCKED",
+    "6": "BAD_REQUEST",
+    "7": "NO_MEMBERS",
+}
 
 SEVERITY = {  # how bad one occurrence is (owner: the control link must never drop)
     "drop": 3,
@@ -131,24 +165,29 @@ def classify(inc: dict) -> tuple[str, str, str]:
     """(cause, sub-cause, the evidence line that decided it) for one incident."""
     ev = inc.get("evidence") or {}
     gw = inc.get("gateway", "")
+    t0 = inc.get("t", 0.0)
     lamps = ev.get("serial") or {}
     sources = {
-        "gw": [s for _t, s in lamps.get(gw, [])],
-        "any_lamp": [s for k, v in lamps.items() for _t, s in v],
-        "app": [s for _t, s in ev.get("app", [])],
-        "phone": [s for _t, s in ev.get("logcat", [])],
+        "gw": lamps.get(gw, []),
+        "any_lamp": [x for v in lamps.values() for x in v],
+        "app": ev.get("app", []),
+        "phone": ev.get("logcat", []),
     }
     caused = inc.get("cause_event") or ""
-    for cause, sub, where, rx in RULES:
+    for cause, sub, where, rx, (lo, hi) in RULES:
         # A reboot the harness itself caused (gateway_reset / power cut) is not a crash.
-        if (
-            cause == "gateway_crash"
-            and sub == "reboot"
-            and caused in ("gateway_reset", "gateway_power_cut")
-        ):
+        if cause == "gateway_crash" and caused in ("gateway_reset", "gateway_power_cut"):
             continue
-        for line in sources.get(where, []):
-            if rx.search(line):
+        for t, line in sources.get(where, []):
+            if not (lo <= t - t0 <= hi):
+                continue
+            m = rx.search(line)
+            if m:
+                if "{err}" in sub:
+                    code = m.group("err")
+                    sub = f"{MESH_SEND_ERR.get(code, 'err')}={code}"
+                    if str(inc.get("pill", "")).startswith("error"):
+                        sub += " -> app 'error' state"
                 return cause, sub, line[:200]
     if caused:
         return "expected_disconnect", caused, ""
