@@ -109,6 +109,44 @@ unaffected. On firmware without `control_ack` the channel paces on the legacy re
   live controls (committed or not) have also been quiet for 1.5 s, so a littlefs
   write never lands mid-turn.
 
+### Whole mesh: the gateway coalesces live moves (ctrldrop C9)
+
+With "Control the whole mesh" on, each batch is a fire-and-forget
+`mesh_send{set_uniforms{commit: false, seq}}` to the gateway, which relays it as a mesh
+control. The mesh outbox drains at radio pace (4 slots on a C6). Relayed one packet per
+batch, a 60 Hz drag overran it, and the gateway refused the overflow `MESH_SEND_BUSY`.
+Each refusal cost the app about 0.5 s (a soak counted 166 in one drag).
+
+The gateway now coalesces live moves latest-wins (`firmware/mesh/src/live.rs`,
+`MeshStack::relay_control`):
+
+- **What is a live move:** the `set_uniforms` arm with `commit` present and false, a
+  non-zero `seq`, and no `apply_at_ms`. Committed, awaited (`want_reply`), scheduled or
+  legacy sets are relayed as before. They are never merged or dropped.
+- **Staged, not queued.** A live move waits in a small table (2 entries), one per
+  (connection, targets, deck, effect). It is not put in the outbox as a packet. A newer move
+  of the same stream merges into the waiting one: the newer value of every slot wins, and
+  slots only the older move carried are kept, so two sliders dragged at once lose neither.
+  The merge happens before sealing. A packet already in the outbox (counter and MACs taken,
+  maybe on the air) is never touched.
+- **Room for everything else.** A waiting move goes into the outbox only while that leaves
+  2 slots free (`LIVE_RESERVE`). A commit, an ack or a reply that arrives mid-drag finds
+  room.
+- **Order.** A non-live control first removes what it supersedes: a `set_uniforms` removes
+  the slots it carries from the waiting moves of its deck, and an effect change (or an
+  effect share) drops them all. A move sent later can then never undo it. The outbox sends
+  the oldest packet first, not the lowest slot: members refuse an admin command whose
+  sequence is not above the last one they accepted.
+- **The answer.** A staged move is not refused for room. The gateway applies the move
+  itself as before, and the app gets the gateway's own answer (its `ControlAck`).
+- **Dropped moves.** A third stream with no outbox room pushes the oldest waiting move out,
+  and that move is counted as dropped. Its values come back with the app's commit.
+- `MESH INFO`'s `[mesh] gw` line reports `live_sent`, `live_coalesced` and `live_dropped`.
+- meshsim `a_60hz_drag_through_a_slow_radio_is_never_refused`: 2 sliders at 60 Hz for 6 s
+  through a gateway radio limited to 30 frames/s. Main's path gives 186 BUSY of 360 batches
+  (both commits refused). Coalesced: 0 BUSY, the members end on the final values of both
+  sliders, and every commit arrives.
+
 ### Agent and bridge
 
 `DeviceSession.sendLiveUniforms` and `liveCrossfade` push into the session client's

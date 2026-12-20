@@ -429,6 +429,16 @@ impl<const P: usize> MeshOf<P> {
         self.outbox_slot().is_some()
     }
 
+    /// Splanc: the outbox's size at run time ([`MeshOf::set_caps`]).
+    pub fn outbox_cap(&self) -> usize {
+        self.outbox_cap
+    }
+
+    /// Splanc: outbox slots free within `outbox_cap`.
+    pub fn outbox_free(&self) -> usize {
+        self.outbox_cap.saturating_sub(self.outbox.iter().filter(|o| o.is_some()).count())
+    }
+
     /// A mesh frame heard off the air.
     pub fn on_rx(&mut self, bytes: &[u8], rssi: f32) {
         let Some(p) = PacketOf::<P>::decode(bytes) else { return };
@@ -499,11 +509,16 @@ impl<const P: usize> MeshOf<P> {
             self.stats.relayed += 1;
             return r.packet.encode(out);
         }
-        for i in 0..OUTBOX_LEN {
-            let Some(mut o) = self.outbox[i] else { continue };
-            if o.next_us > t_us {
-                continue;
-            }
+        // Splanc: the oldest due packet first (sealed order), not the lowest slot: a slot
+        // freed and refilled must not let a newer packet overtake an older one, because a
+        // member refuses an admin command whose sequence is not above the last it accepted
+        // (a committed control behind a live move was lost that way).
+        let next_id = self.next_id;
+        let due = (0..OUTBOX_LEN)
+            .filter_map(|i| self.outbox[i].filter(|o| o.next_us <= t_us).map(|o| (i, next_id.wrapping_sub(o.packet.header.id))))
+            .max_by_key(|&(_, age)| age);
+        if let Some((i, _)) = due {
+            let mut o = self.outbox[i].expect("due");
             o.packet.header.attempt = o.tries.min(MAX_ATTEMPT);
             let h = o.packet.header;
             self.remember(h.origin, h.id, h.attempt);
@@ -781,6 +796,28 @@ pub(crate) mod tests {
                 .filter(|e| matches!(e, Event::Deliver { packet, .. } if packet.header.origin == origin && packet.header.port == port))
                 .count()
         }
+    }
+
+    /// Splanc: the outbox sends in the order packets were originated, not slot order: a slot
+    /// freed by a sent packet and refilled must not let the newer packet overtake an older
+    /// one still waiting (members refuse an admin command whose sequence is not above the
+    /// last they accepted).
+    #[test]
+    fn outbox_sends_oldest_first_whatever_the_slot() {
+        let mut m = Mesh::new(1, MeshConfig::default(), 7);
+        let mut out = [0u8; MAX_PACKET];
+        let a = m.send(BROADCAST, 16, b"a", false).unwrap();
+        let b = m.send(BROADCAST, 16, b"b", false).unwrap();
+        let n = m.next_tx(0, &mut out).unwrap();
+        assert_eq!(Packet::decode(&out[..n]).unwrap().header.id, a);
+        // `a`'s slot (0) is free again: `c` takes it, `b` (slot 1) is still older.
+        let c = m.send(BROADCAST, 16, b"c", false).unwrap();
+        let n = m.next_tx(0, &mut out).unwrap();
+        assert_eq!(Packet::decode(&out[..n]).unwrap().header.id, b, "the older packet first");
+        let n = m.next_tx(0, &mut out).unwrap();
+        assert_eq!(Packet::decode(&out[..n]).unwrap().header.id, c);
+        assert!(m.next_tx(0, &mut out).is_none());
+        assert_eq!((m.outbox_cap(), m.outbox_free()), (OUTBOX_LEN, OUTBOX_LEN));
     }
 
     #[test]
