@@ -768,6 +768,9 @@ The intrinsics all take and return `int`:
   export→slot `DriverBinding` table is gone: an effect just declares a uniform
   with the export's name, exactly as for the native `imu_*` values. A new name
   triggers a rebind off the render path.
+- **Persistence:** the running driver's `submit_driver` frame is stored in LittleFS
+  (`/lfs/driver.pb`, `main.cpp` `persist_if_upload`) and replayed once the sensor bus is up at
+  boot, so a lamp keeps its driver across a reboot; `remove_driver` deletes it.
 - **Protocol:**
   - `scan_i2c` (client 50) → `i2c_scan_result` (server 28).
   - `submit_driver {fxb, poll_interval_ms, feed_imu}` (51), `remove_driver`
