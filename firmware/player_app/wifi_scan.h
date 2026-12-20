@@ -261,7 +261,8 @@ inline size_t build_probe_req(uint8_t *f, size_t cap, const uint8_t mac[6], cons
   f[k++] = (uint8_t)sl;
   if (sl) memcpy(f + k, ssid, sl);
   k += sl;
-  // Supported rates: the set build_assoc offers (1, 2, 5.5, 11 basic + 9, 18, 36, 54).
+  // Supported rates: 1, 2, 5.5, 11 basic + 9, 18, 36, 54 (build_assoc offers the full
+  // 11g set; a probe only has to be answered).
   const uint8_t rates[] = {0x01, 0x08, 0x82, 0x84, 0x8b, 0x96, 0x12, 0x24, 0x48, 0x6c};
   memcpy(f + k, rates, sizeof rates);
   k += sizeof rates;
