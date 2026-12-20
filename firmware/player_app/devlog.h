@@ -141,6 +141,20 @@ inline int serve_local(const Request &q, uint8_t *out, size_t cap) {
 }  // namespace lm_devlog
 
 #if !defined(LM_LINK)
+// A mesh member's answer to a device-log read the gateway relayed (mesh_glue.h serve_devlog,
+// docs/design/device-log.md "Mesh"): `msg` is a ClientMessage{get_device_log} for THIS chip,
+// answered into out[0..cap) from its own stores. Source 1 (a front end's P4) is not relayed
+// over the mesh: "unsupported_source". The ServerMessage length, or <= 0.
+extern "C" int32_t lm_devlog_serve(const uint8_t *msg, uint32_t len, uint8_t *out, uint32_t cap) {
+  lm_devlog::Request q;
+  if (!lm_devlog::parse_request(msg, len, &q)) return -1;
+  q.node = 0;  // this chip: the gateway addressed it
+  if (q.source != 0) return lm_devlog::encode_error(q, "unsupported_source", out, cap);
+  return lm_devlog::serve_local(q, out, cap);
+}
+#endif
+
+#if !defined(LM_LINK)
 // The close store for netstack_transport.cpp (its weak reference; the OTA loader has none).
 extern "C" lm_devlog::CloseStore *lm_devlog_closes() { return &lm_devlog::g_close_store; }
 #endif
