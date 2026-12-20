@@ -7,7 +7,15 @@ import unittest
 from urllib.parse import parse_qs
 
 from android_ble_provision import Node
-from android_kiosk_visitor import find_labelled, kiosk_url
+from android_kiosk_visitor import (
+    KioskPhone,
+    find_labelled,
+    kiosk_url,
+    page_bottom,
+    pick_page,
+    web_to_screen,
+    webview_bounds,
+)
 
 PASS = bytes(range(16))
 
@@ -62,6 +70,103 @@ class FindLabelledTest(unittest.TestCase):
 
     def test_missing(self) -> None:
         self.assertIsNone(find_labelled([node("Aurora")], "Embers"))
+
+
+def _n(text="", desc="", cls="android.view.View", bounds=(0, 0, 10, 10)) -> Node:
+    return Node(text=text, desc=desc, cls=cls, clickable=False, password=False, bounds=bounds)
+
+
+class DevtoolsFallbackTests(unittest.TestCase):
+    """Chrome 158 keeps web content out of the uiautomator dump: the label is found in
+    the page over DevTools and mapped into the WebView's screen bounds."""
+
+    def test_css_rect_maps_into_the_page_under_the_toolbar(self) -> None:
+        # moto-qr (measured): the "Web View" node is (0,80)-(720,1600) and includes
+        # Chrome's toolbar; the page is 360x710 CSS px at dpr 2, so it starts at y=180.
+        # "Tap to connect" sat at y 418-530 in the screenshot.
+        view = (0, 80, 720, 1600)
+        hit = {"x1": 28.5, "y1": 119, "x2": 331.5, "y2": 175, "w": 360, "h": 710, "dpr": 2}
+        self.assertEqual(web_to_screen(view, hit), (57, 418, 663, 530))
+
+    def test_a_bottom_toolbar_moves_the_page_up(self) -> None:
+        # moto-qr run 9: Chrome showed its bottom bar (y 1460-1600); the page was
+        # 180-1460 (640 CSS px at dpr 2) and "Tap to connect" sat at y 418-530 again.
+        view = (0, 80, 720, 1600)
+        nodes = [
+            _n(desc="Web View", bounds=view),
+            _n(desc="Go back", bounds=(0, 90, 84, 170)),
+            _n(text="localhost:51499/#/kiosk", bounds=(84, 94, 636, 164)),
+            _n(desc="Home", bounds=(30, 1470, 150, 1550)),
+            _n(desc="See 1 tab", bounds=(570, 1470, 690, 1550)),
+        ]
+        self.assertEqual(page_bottom(nodes, view), 1470)
+        hit = {"x1": 28.5, "y1": 119, "x2": 331.5, "y2": 175, "w": 360, "h": 645, "dpr": 2}
+        self.assertEqual(web_to_screen(view, hit, page_bottom(nodes, view)), (57, 418, 663, 530))
+        # No bottom bar (runs 6-8): the page runs to the view's bottom.
+        self.assertEqual(page_bottom(nodes[:3], view), 1600)
+
+    def test_the_localhost_app_page_is_picked(self) -> None:
+        tabs = [
+            {
+                "type": "service_worker",
+                "url": "http://localhost:1/sw.js",
+                "webSocketDebuggerUrl": "a",
+            },
+            {"type": "page", "url": "chrome://newtab/", "webSocketDebuggerUrl": "b"},
+            {
+                "type": "page",
+                "url": "http://localhost:63767/#/kiosk?v=1",
+                "webSocketDebuggerUrl": "c",
+            },
+        ]
+        self.assertEqual(pick_page(tabs)["webSocketDebuggerUrl"], "c")
+        self.assertEqual(pick_page(tabs[:2])["webSocketDebuggerUrl"], "b")
+        self.assertIsNone(pick_page([]))
+
+    def test_the_webview_is_the_largest_web_view_node(self) -> None:
+        nodes = [
+            _n(text="localhost:8765/#/kiosk", bounds=(80, 90, 460, 170)),
+            _n(desc="Web View", cls="android.webkit.WebView", bounds=(0, 180, 720, 1600)),
+            _n(cls="android.webkit.WebView", bounds=(0, 0, 10, 10)),
+        ]
+        self.assertEqual(webview_bounds(nodes), (0, 180, 720, 1600))
+        self.assertIsNone(webview_bounds([_n(text="Chrome")]))
+
+    def test_wait_text_taps_through_devtools_when_the_dump_has_no_page(self) -> None:
+        phone = KioskPhone.__new__(KioskPhone)
+        phone.serial = ""
+        phone.dump = lambda: [_n(desc="Web View", bounds=(0, 80, 720, 1600))]  # type: ignore[method-assign]
+        hit = {
+            "text": "tap to connect",
+            "clickable": True,
+            "dpr": 2,
+            "x1": 30,
+            "y1": 120,
+            "x2": 330,
+            "y2": 170,
+            "w": 360,
+            "h": 710,
+        }
+        phone._devtools = (  # type: ignore[method-assign]
+            lambda expr, prefer=(): hit if "Tap to connect" in expr else None
+        )
+        from unittest import mock
+
+        with mock.patch("android_kiosk_visitor.time.sleep"):
+            n = phone.wait_text("Tap to connect", 5)
+        self.assertIsNotNone(n)
+        self.assertEqual(n.center, (360, 470))
+        self.assertTrue(n.clickable)
+
+    def test_a_dump_hit_never_asks_devtools(self) -> None:
+        phone = KioskPhone.__new__(KioskPhone)
+        phone.dump = lambda: [_n(text="Tap to connect", bounds=(0, 0, 100, 50))]  # type: ignore[method-assign]
+
+        def boom(expr, prefer=()):
+            raise AssertionError("devtools used although the dump had the label")
+
+        phone._devtools = boom  # type: ignore[method-assign]
+        self.assertEqual(phone.wait_text("Tap to connect", 5).center, (50, 25))
 
 
 if __name__ == "__main__":

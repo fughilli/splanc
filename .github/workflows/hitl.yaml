@@ -624,8 +624,9 @@ jobs:
               # --flaky_test_attempts=2: one re-flash/re-provision retry absorbs a per-boot
               #   wedge or a transient BLE-chooser / WiFi-join hiccup; a real regression
               #   still fails both attempts and gates.
-              # The lane's one Linux Android unit (amd-rig:8088) is shared by every train
-              # and main push, so a test can queue behind a dozen others. Like the pool
+              # The lane's Android units (amd-rig:8088's Samsung, hitl-rig-mac-2's two
+              # Motorolas, run in the Mac's session from this Linux runner) are shared
+              # by every train and main push, so a test can queue behind others. Like the pool
               # lane, the wait is progress-driven (hitl_client gives up when its queue
               # position stops dropping, or at HITL_DEADLINE), so the eternal Bazel
               # timeout is raised to 5 h and HITL_HOLD_MAX bounds the hold instead.

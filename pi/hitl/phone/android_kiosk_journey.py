@@ -1,9 +1,10 @@
 """Android kiosk visitor journey (loop/kiosk spec PR 6): a visitor scans the kiosk QR
 on the REAL bench phone and plays with a REAL kiosk-v2 C6, no human.
 
-  1. Reserve `android-phone` on the amd-rig phone daemon (c6-a + the Samsung phone),
-     ship the phone harness + web app (+ the netstack flash bundle), flash c6-a and
-     wire-provision it onto the rig AP (android_journeys.py's steps).
+  1. Reserve any `android-phone` unit (amd-rig's c6-a + Samsung, or a hitl-rig-mac-2
+     Motorola + its C6), ship the phone harness + web app (+ the netstack flash
+     bundle), flash the C6 and wire-provision it onto the rig's AP (android_journeys.py's
+     steps, in a Linux rig container or a Mac session).
   2. Owner side, over a tunnelled wss from here: two stored effects (__calm, __warm),
      the attract effect on deck A, then set_kiosk_config{enabled, rotate_guest_pass,
      kiosk_effects [__calm, __warm]}: the reply carries the guest pass + generation.
@@ -209,17 +210,17 @@ async def wait_for(check, want: str, timeout: float) -> str:
     return f"{want} (last seen: {seen})"
 
 
-def phone(res, args: str, timeout: float = 240) -> str:
+def phone(res, args: str, timeout: float = 240, sess: aj.Session = aj.LINUX) -> str:
     """One android_kiosk_visitor.py step in-env; '' or why it failed."""
     env = (
-        f"PYTHONPATH={aj.REMOTE_ROOT}/phone HITL_WEB_DIST={aj.REMOTE_ROOT}/web/dist "
+        f"PYTHONPATH={sess.phone_dir} HITL_WEB_DIST={sess.root}/web/dist "
         f"HITL_ANDROID_BROWSER={shlex.quote(aj.DEFAULT_BROWSER)} "
     )
     pin = os.environ.get("HITL_ANDROID_PIN", "") or aj._dotenv_value("HITL_ANDROID_PIN")
     if pin:
         env += f"HITL_ANDROID_PIN={shlex.quote(pin)} "
     proc = res.ssh(
-        f"cd {aj.REMOTE_ROOT}/phone && {env}python3 android_kiosk_visitor.py {args}",
+        f"cd {sess.phone_dir} && {env}python3 android_kiosk_visitor.py {args}",
         capture=True,
         timeout=timeout,
     )
@@ -232,20 +233,36 @@ def phone(res, args: str, timeout: float = 240) -> str:
     return ""
 
 
-def journey(res, owner_url: str, setup: dict) -> list[str]:
+def journey(
+    res, owner_url: str, setup: dict, sess: aj.Session = aj.LINUX, port: int = 8765
+) -> list[str]:
     """Steps 3-6; returns the failures (empty = PASS)."""
-    return asyncio.run(_journey(res, owner_url, setup))
+    return asyncio.run(_journey(res, owner_url, setup, sess, port))
 
 
-async def _journey(res, owner_url: str, setup: dict) -> list[str]:
+def app_port(res, sess: aj.Session) -> int:
+    """The local port the visitor's app is served (and adb-reversed) on. A container
+    rig has its own loopback; a Mac session shares the host's with the bench's other
+    Android unit, so it takes a free one."""
+    if not sess.darwin:
+        return 8765
+    py = "import socket; s = socket.socket(); s.bind(('127.0.0.1', 0)); print(s.getsockname()[1])"
+    out = res.ssh(f"python3 -c {shlex.quote(py)}", capture=True, timeout=30).stdout or ""
+    return int(out.strip().splitlines()[-1])
+
+
+async def _journey(res, owner_url: str, setup: dict, sess: aj.Session, port: int) -> list[str]:
     from android_kiosk_visitor import kiosk_url
 
-    url = kiosk_url(8765, setup["fixture"], setup["mac"], setup["pass"], setup["gen"], "HITL kiosk")
+    url = kiosk_url(port, setup["fixture"], setup["mac"], setup["pass"], setup["gen"], "HITL kiosk")
     _log(f"[kiosk] visitor link for {setup['fixture']!r} (gen {setup['gen']}, pass not logged)")
+    # The app server's port + pidfile, under this reservation's own dir (shared /tmp
+    # on a Mac bench).
+    where = f"--port {port} --pidfile {sess.root}/kiosk-http.pid"
 
     async def step(args: str, timeout: float = 240) -> str:
         # In a worker thread, so the owner's socket keeps being serviced meanwhile.
-        return await asyncio.to_thread(phone, res, args, timeout)
+        return await asyncio.to_thread(phone, res, f"{args} {where}", timeout, sess)
 
     # The owner's wss is opened BEFORE the visitor connects and held for the whole visit.
     # Opening it mid-visit (it used to be dialled just before the tile tap) puts a TLS
@@ -258,7 +275,7 @@ async def _journey(res, owner_url: str, setup: dict) -> list[str]:
     try:
         why = await step(
             f"--mode open --fixture {shlex.quote(setup['fixture'])} --url {shlex.quote(url)} "
-            "--timeout 60 --shot /tmp/kiosk-open.png"
+            f"--timeout 60 --shot {sess.root}/kiosk-open.png"
         )
         if why:
             return [f"connect: {why}"]
@@ -290,7 +307,8 @@ async def _journey(res, owner_url: str, setup: dict) -> list[str]:
             else:
                 _log("[kiosk] PASS back: the show is back on deck A")
         why = await step(
-            "--mode tap --text 'Exit to the full app' --timeout 20 --shot /tmp/kiosk-exit.png"
+            "--mode tap --text 'Exit to the full app' --timeout 20 "
+            f"--shot {sess.root}/kiosk-exit.png"
         )
         if why:
             fails.append(f"exit: {why}")
@@ -302,6 +320,32 @@ async def _journey(res, owner_url: str, setup: dict) -> list[str]:
             await asyncio.wait_for(o.sock.close(), 10)
         except Exception:  # noqa: BLE001
             pass
+
+
+SHOTS = ("kiosk-open.png", "kiosk-exit.png")
+
+
+def _save_shots(res, sess: aj.Session) -> None:
+    """Copy the phone screenshots the steps took (--shot) to $TEST_UNDECLARED_OUTPUTS_DIR,
+    so a FAIL comes with what the phone showed. Best-effort, before the release wipes
+    the reservation's dir."""
+    out_dir = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR")
+    if not out_dir:
+        return
+    for name in SHOTS:
+        try:
+            proc = subprocess.run(
+                res._ssh_base() + [f"{res.user}@{res.host}", f"cat {sess.root}/{name}"],
+                capture_output=True,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if proc.returncode == 0 and proc.stdout.startswith(b"\x89PNG"):
+            path = os.path.join(out_dir, f"{res.id}-{name}")
+            with open(path, "wb") as f:
+                f.write(proc.stdout)
+            _log(f"[kiosk] phone screenshot -> {path}")
 
 
 def main() -> int:
@@ -331,7 +375,7 @@ def main() -> int:
 
     import phone_pool
     from hitl_client import _host_of
-    from provision import dut_target, wire_provision_dut
+    from provision import dut_target
 
     kwargs = phone_pool.reservation_kwargs(
         phone_pool.ANDROID, dict(os.environ), server=args.server, unit=args.unit, owner=args.owner
@@ -351,22 +395,23 @@ def main() -> int:
             facts,
             args.wifi_ssid,
             args.wifi_pass,
-            lambda: res.ssh('printf %s "$HITL_WIFI_PASS"', capture=True, timeout=30).stdout or "",
+            phone_pool.read_session_psk(res),
+            lane=phone_pool.ANDROID,
         )
-        aj._ship(res, include_flash=not args.no_flash)
+        sess = aj.session_for(res, facts)
+        aj._ship(res, include_flash=not args.no_flash, sess=sess)
         if not args.no_flash:
-            aj._flash(res, args.monitor_seconds)
-        redirect = wire_provision_dut(
-            res, args.wifi_ssid, args.wifi_pass, timeout=args.prov_timeout
-        )
+            aj._flash(res, args.monitor_seconds, sess=sess)
+        redirect = aj._provision(res, args.wifi_ssid, args.wifi_pass, args.prov_timeout, sess)
         host, _port = dut_target(redirect, "wss")
         with res.forward(host, 443) as port:
             owner_url = f"wss://127.0.0.1:{port}/ws"
             setup = asyncio.run(owner_setup(owner_url, fxb))
-            fails = journey(res, owner_url, setup)
+            fails = journey(res, owner_url, setup, sess, app_port(res, sess))
     except SystemExit as e:
         fails = [str(e)]
     finally:
+        _save_shots(res, sess)
         res.release()  # fetches + saves the DUT serial log
     if fails:
         tail = res.serial_tail()

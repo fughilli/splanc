@@ -648,6 +648,48 @@ pub mod k {
         }
     }
 
+    /// Kernel `id` on its portable body into `x` and on PIE into `y` (both hold
+    /// the same input row), with the self-test's operands. One copy of each body
+    /// for the self-test and the mismatch report.
+    #[cfg(fx_pie)]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn run_pair(
+        id: u32,
+        x: *mut f32,
+        y: *mut f32,
+        bp: *const f32,
+        cp: *const f32,
+        v: u32,
+        kind: u32,
+        m: u32,
+        sh: u32,
+    ) {
+        match id {
+            COPY => (portable::copy(x, bp), pie::fxl_copy(y, bp)),
+            BCAST => (portable::bcast(x, v), pie::fxl_bcast(y, &v)),
+            ADD_I => (portable::add_i(x, bp), pie::fxl_add_i(y, bp)),
+            SUB_I => (portable::sub_i(x, bp), pie::fxl_sub_i(y, bp)),
+            MIN_I => (portable::min_i(x, bp), pie::fxl_min_i(y, bp)),
+            MAX_I => (portable::max_i(x, bp), pie::fxl_max_i(y, bp)),
+            CMP_I => (portable::cmp_i(x, bp, kind), pie::fxl_cmp_i(y, bp, kind)),
+            NEG_F => (
+                portable::xor_c(x, 0x8000_0000),
+                pie::fxl_xor_c(y, 0x8000_0000),
+            ),
+            ABS_F => (
+                portable::and_c(x, 0x7fff_ffff),
+                pie::fxl_and_c(y, 0x7fff_ffff),
+            ),
+            NEG_I => (portable::neg_i(x), pie::fxl_neg_i(y)),
+            ABS_I => (portable::abs_i(x), pie::fxl_abs_i(y)),
+            AND => (portable::and_c(x, m), pie::fxl_and_c(y, m)),
+            SHL => (portable::shl(x, sh), pie::fxl_shl(y, sh)),
+            SAR => (portable::sar(x, sh), pie::fxl_sar(y, sh)),
+            _ => (portable::clamp_i(x, bp, cp), pie::fxl_clamp_i(y, bp, cp)),
+        };
+    }
+
     /// Run every PIE kernel against its portable body over `rounds` batches of
     /// test vectors (edges + random), on this chip. Returns the mask of kernels
     /// that matched bit for bit every time; the caller installs it with
@@ -661,65 +703,29 @@ pub mod k {
         #[cfg(fx_pie)]
         {
             #[repr(C, align(64))]
-            struct T([Row; 6]);
-            let mut t = T([[0.0; L]; 6]);
+            struct T([Row; 5]);
+            let mut t = T([[0.0; L]; 5]);
             let mut ok = (1u32 << N_KERNELS) - 1;
             let mut s = 0x1234_5678u32;
             for round in 0..rounds {
-                let (a, rest) = t.0.split_at_mut(1);
-                let (b, rest) = rest.split_at_mut(1);
-                let (c, rest) = rest.split_at_mut(1);
-                let (pa, pb) = rest.split_at_mut(1);
-                let (a, b, c, pa, pb) = (&mut a[0], &mut b[0], &mut c[0], &mut pa[0], &mut pb[0]);
+                let [a, b, c, pa, pb] = &mut t.0;
                 fill(a, &mut s, round);
                 fill(b, &mut s, round + 1);
                 fill(c, &mut s, round + 2);
                 let sh = next(&mut s) & 31;
                 let kind = next(&mut s) % 6;
                 let m = next(&mut s);
-                let eq = |x: &Row, y: &Row| {
-                    x.iter()
-                        .zip(y.iter())
-                        .all(|(p, q)| p.to_bits() == q.to_bits())
-                };
-                macro_rules! check {
-                    ($id:expr, $port:expr, $pie:expr) => {{
-                        *pa = *a;
-                        *pb = *a;
-                        unsafe {
-                            $port(pa.as_mut_ptr());
-                            $pie(pb.as_mut_ptr());
-                        }
-                        if !eq(pa, pb) {
-                            ok &= !(1 << $id);
-                        }
-                    }};
-                }
-                let (bp, cp) = (b.as_ptr(), c.as_ptr());
                 let v = next(&mut s);
-                check!(COPY, |d| portable::copy(d, bp), |d| pie::fxl_copy(d, bp));
-                check!(BCAST, |d| portable::bcast(d, v), |d| pie::fxl_bcast(d, &v));
-                check!(ADD_I, |d| portable::add_i(d, bp), |d| pie::fxl_add_i(d, bp));
-                check!(SUB_I, |d| portable::sub_i(d, bp), |d| pie::fxl_sub_i(d, bp));
-                check!(MIN_I, |d| portable::min_i(d, bp), |d| pie::fxl_min_i(d, bp));
-                check!(MAX_I, |d| portable::max_i(d, bp), |d| pie::fxl_max_i(d, bp));
-                check!(CMP_I, |d| portable::cmp_i(d, bp, kind), |d| pie::fxl_cmp_i(
-                    d, bp, kind
-                ));
-                check!(NEG_F, |d| portable::xor_c(d, 0x8000_0000), |d| {
-                    pie::fxl_xor_c(d, 0x8000_0000)
-                });
-                check!(ABS_F, |d| portable::and_c(d, 0x7fff_ffff), |d| {
-                    pie::fxl_and_c(d, 0x7fff_ffff)
-                });
-                check!(NEG_I, |d| portable::neg_i(d), |d| pie::fxl_neg_i(d));
-                check!(ABS_I, |d| portable::abs_i(d), |d| pie::fxl_abs_i(d));
-                check!(AND, |d| portable::and_c(d, m), |d| pie::fxl_and_c(d, m));
-                check!(SHL, |d| portable::shl(d, sh), |d| pie::fxl_shl(d, sh));
-                check!(SAR, |d| portable::sar(d, sh), |d| pie::fxl_sar(d, sh));
-                check!(CLAMP_I, |d| portable::clamp_i(d, bp, cp), |d| {
-                    pie::fxl_clamp_i(d, bp, cp)
-                });
+                for id in 0..N_KERNELS {
+                    *pa = *a;
+                    *pb = *a;
+                    unsafe {
+                        run_pair(id, pa.as_mut_ptr(), pb.as_mut_ptr(), b.as_ptr(), c.as_ptr(), v, kind, m, sh);
+                    }
+                    if pa.iter().zip(pb.iter()).any(|(p, q)| p.to_bits() != q.to_bits()) {
+                        ok &= !(1 << id);
+                    }
+                }
             }
             ok
         }
@@ -745,32 +751,8 @@ pub mod k {
             let v = next(&mut s);
             *pa = *a;
             *pb = *a;
-            let (bp, cp) = (b.as_ptr(), c.as_ptr());
-            let (x, y) = (pa.as_mut_ptr(), pb.as_mut_ptr());
             unsafe {
-                match id {
-                    COPY => (portable::copy(x, bp), pie::fxl_copy(y, bp)),
-                    BCAST => (portable::bcast(x, v), pie::fxl_bcast(y, &v)),
-                    ADD_I => (portable::add_i(x, bp), pie::fxl_add_i(y, bp)),
-                    SUB_I => (portable::sub_i(x, bp), pie::fxl_sub_i(y, bp)),
-                    MIN_I => (portable::min_i(x, bp), pie::fxl_min_i(y, bp)),
-                    MAX_I => (portable::max_i(x, bp), pie::fxl_max_i(y, bp)),
-                    CMP_I => (portable::cmp_i(x, bp, kind), pie::fxl_cmp_i(y, bp, kind)),
-                    NEG_F => (
-                        portable::xor_c(x, 0x8000_0000),
-                        pie::fxl_xor_c(y, 0x8000_0000),
-                    ),
-                    ABS_F => (
-                        portable::and_c(x, 0x7fff_ffff),
-                        pie::fxl_and_c(y, 0x7fff_ffff),
-                    ),
-                    NEG_I => (portable::neg_i(x), pie::fxl_neg_i(y)),
-                    ABS_I => (portable::abs_i(x), pie::fxl_abs_i(y)),
-                    AND => (portable::and_c(x, m), pie::fxl_and_c(y, m)),
-                    SHL => (portable::shl(x, sh), pie::fxl_shl(y, sh)),
-                    SAR => (portable::sar(x, sh), pie::fxl_sar(y, sh)),
-                    _ => (portable::clamp_i(x, bp, cp), pie::fxl_clamp_i(y, bp, cp)),
-                };
+                run_pair(id, pa.as_mut_ptr(), pb.as_mut_ptr(), b.as_ptr(), c.as_ptr(), v, kind, m, sh);
             }
             for l in 0..L {
                 if pa[l].to_bits() != pb[l].to_bits() {
@@ -1995,7 +1977,10 @@ fn run_lanes<const SIMT: bool>(
                     rel
                 );
             }
-            Op::Hash1 => un_f!(|x| hash1(x)),
+            Op::Hash1 => {
+                need!(1);
+                row_hash1(s!(sp - 1));
+            }
             Op::Hash3 => {
                 need!(3);
                 let z = *s!(sp - 1);
@@ -2008,12 +1993,7 @@ fn run_lanes<const SIMT: bool>(
             }
             Op::Hsv2Rgb => {
                 need!(3);
-                for l in 0..L {
-                    let (r, g, b) = hsv2rgb(s!(sp - 3)[l], s!(sp - 2)[l], s!(sp - 1)[l]);
-                    s!(sp - 3)[l] = r;
-                    s!(sp - 2)[l] = g;
-                    s!(sp - 1)[l] = b;
-                }
+                row_hsv2rgb(s!(sp - 3), s!(sp - 2), s!(sp - 1));
             }
             Op::Palette => {
                 let id = cb!(pc);
@@ -2401,11 +2381,7 @@ fn run_lanes<const SIMT: bool>(
                 need!(3);
                 let t = *ri(s!(sp - 1));
                 let b = *ri(s!(sp - 2));
-                let a = ri_mut(s!(sp - 3));
-                for l in 0..L {
-                    let (x, y, tt) = (a[l] as i64, b[l] as i64, t[l] as i64);
-                    a[l] = x.wrapping_add((y - x).wrapping_mul(tt) >> frac) as i32;
-                }
+                row_mix_fix(ri_mut(s!(sp - 3)), &b, &t, frac);
                 sp -= 2;
             }
             Op::SqrtFix => {
@@ -2421,10 +2397,7 @@ fn run_lanes<const SIMT: bool>(
                 sp -= 1;
                 let sv = *ri(s!(sp));
                 for i in sp - n..sp {
-                    let a = ri_mut(s!(i));
-                    for l in 0..L {
-                        a[l] = (a[l] as i64).wrapping_mul(sv[l] as i64).wrapping_shr(frac) as i32;
-                    }
+                    row_scale_fix(ri_mut(s!(i)), &sv, frac);
                 }
             }
             Op::DotFix | Op::LengthFix | Op::DistanceFix => {
@@ -2434,40 +2407,13 @@ fn run_lanes<const SIMT: bool>(
                 let w = if op == Op::LengthFix { n } else { 2 * n };
                 need!(w);
                 let base = sp - w;
-                let mut acc = [0i64; L];
-                for i in 0..n {
-                    let a = *ri(s!(base + i));
-                    match op {
-                        Op::DotFix => {
-                            let b = ri(s!(base + n + i));
-                            for l in 0..L {
-                                acc[l] = acc[l]
-                                    .wrapping_add((a[l] as i64).wrapping_mul(b[l] as i64) >> frac);
-                            }
-                        }
-                        Op::LengthFix => {
-                            for l in 0..L {
-                                let x = a[l] as i64;
-                                acc[l] = acc[l].wrapping_add(x.wrapping_mul(x) >> frac);
-                            }
-                        }
-                        _ => {
-                            let b = ri(s!(base + n + i));
-                            for l in 0..L {
-                                let d = (a[l] as i64) - (b[l] as i64);
-                                acc[l] = acc[l].wrapping_add(d.wrapping_mul(d) >> frac);
-                            }
-                        }
-                    }
-                }
-                let r = ri_mut(s!(base));
-                for l in 0..L {
-                    r[l] = if op == Op::DotFix {
-                        acc[l] as i32
-                    } else {
-                        sqrt_fix_i64(acc[l], frac) as i32
-                    };
-                }
+                let kind = match op {
+                    Op::DotFix => 0,
+                    Op::LengthFix => 1,
+                    _ => 2,
+                };
+                // SAFETY: rows base .. base + w are on the stack (need! above).
+                unsafe { row_dot_fix(st.add(base), n, frac, kind) };
                 sp = base + 1;
             }
             Op::NormalizeFix => {
@@ -2518,20 +2464,7 @@ fn run_lanes<const SIMT: bool>(
                 for i in 0..n {
                     let e1 = *ri(s!(base + n + i));
                     let x = *ri(s!(base + 2 * n + i));
-                    let e0 = ri_mut(s!(base + i));
-                    for l in 0..L {
-                        let (a0, a1, xx) = (e0[l] as i64, e1[l] as i64, x[l] as i64);
-                        let t = if a1 == a0 {
-                            0
-                        } else {
-                            (xx - a0)
-                                .wrapping_shl(frac)
-                                .wrapping_div(a1 - a0)
-                                .clamp(0, one)
-                        };
-                        let t2 = t.wrapping_mul(t) >> frac;
-                        e0[l] = (t2.wrapping_mul(3 * one - 2 * t) >> frac) as i32;
-                    }
+                    row_smoothstep_fix(ri_mut(s!(base + i)), &e1, &x, frac, one);
                 }
                 sp = base + n;
             }
@@ -2557,11 +2490,7 @@ fn run_lanes<const SIMT: bool>(
                 let base = sp - 2 * n;
                 for i in 0..n {
                     let b = *ri(s!(base + n + i));
-                    let a = ri_mut(s!(base + i));
-                    for l in 0..L {
-                        let (x, y) = (a[l] as i64, b[l] as i64);
-                        a[l] = x.wrapping_add((y - x).wrapping_mul(t[l] as i64) >> frac) as i32;
-                    }
+                    row_mix_fix(ri_mut(s!(base + i)), &b, &t, frac);
                 }
                 sp = base + n;
             }
@@ -2569,13 +2498,7 @@ fn run_lanes<const SIMT: bool>(
                 let frac = frac!(cb!(pc));
                 pc += 1;
                 need!(3);
-                for l in 0..L {
-                    let g = |i: usize| ri(s!(sp - 3 + i))[l];
-                    let (r, gg, b) = hsv2rgb_fix(g(0), g(1), g(2), frac);
-                    ri_mut(s!(sp - 3))[l] = r;
-                    ri_mut(s!(sp - 2))[l] = gg;
-                    ri_mut(s!(sp - 1))[l] = b;
-                }
+                row_hsv2rgb_fix(frac, ri_mut(s!(sp - 3)), ri_mut(s!(sp - 2)), ri_mut(s!(sp - 1)));
             }
             Op::PaletteFix => {
                 let id = cb!(pc);
@@ -2583,12 +2506,7 @@ fn run_lanes<const SIMT: bool>(
                 pc += 2;
                 need!(1);
                 room!(2);
-                for l in 0..L {
-                    let (r, g, b) = palette_fix(id, ri(s!(sp - 1))[l], frac);
-                    ri_mut(s!(sp - 1))[l] = r;
-                    ri_mut(s!(sp))[l] = g;
-                    ri_mut(s!(sp + 1))[l] = b;
-                }
+                row_palette_fix(id, frac, ri_mut(s!(sp - 1)), ri_mut(s!(sp)), ri_mut(s!(sp + 1)));
                 sp += 2;
             }
             Op::Atan2Fix => {
@@ -2944,6 +2862,123 @@ fn atan2_fix1(y: i32, x: i32, frac: u32) -> i32 {
 #[inline(never)]
 fn log_fix1(x: i32, frac: u32) -> i32 {
     log_fix(x, frac)
+}
+
+#[inline(never)]
+fn row_palette_fix(id: u8, frac: u32, t: &mut [i32; L], g: &mut [i32; L], b: &mut [i32; L]) {
+    for l in 0..L {
+        let (r, gg, bb) = palette_fix(id, t[l], frac);
+        t[l] = r;
+        g[l] = gg;
+        b[l] = bb;
+    }
+}
+
+#[inline(never)]
+fn row_hsv2rgb(h: &mut Row, s: &mut Row, v: &mut Row) {
+    for l in 0..L {
+        let (r, g, b) = hsv2rgb(h[l], s[l], v[l]);
+        h[l] = r;
+        s[l] = g;
+        v[l] = b;
+    }
+}
+
+#[inline(never)]
+fn row_hsv2rgb_fix(frac: u32, h: &mut [i32; L], s: &mut [i32; L], v: &mut [i32; L]) {
+    for l in 0..L {
+        let (r, g, b) = hsv2rgb_fix(h[l], s[l], v[l], frac);
+        h[l] = r;
+        s[l] = g;
+        v[l] = b;
+    }
+}
+
+#[inline(never)]
+fn row_hash1(r: &mut Row) {
+    for x in r.iter_mut() {
+        *x = hash1(*x);
+    }
+}
+
+/// a + (b - a) * t, per lane (MixFix and each component of MixVFix).
+#[inline(never)]
+fn row_mix_fix(a: &mut [i32; L], b: &[i32; L], t: &[i32; L], frac: u32) {
+    for l in 0..L {
+        let (x, y, tt) = (a[l] as i64, b[l] as i64, t[l] as i64);
+        a[l] = x.wrapping_add((y - x).wrapping_mul(tt) >> frac) as i32;
+    }
+}
+
+#[inline(never)]
+fn row_scale_fix(a: &mut [i32; L], sv: &[i32; L], frac: u32) {
+    for l in 0..L {
+        a[l] = (a[l] as i64).wrapping_mul(sv[l] as i64).wrapping_shr(frac) as i32;
+    }
+}
+
+#[inline(never)]
+fn row_smoothstep_fix(e0: &mut [i32; L], e1: &[i32; L], x: &[i32; L], frac: u32, one: i64) {
+    for l in 0..L {
+        let (a0, a1, xx) = (e0[l] as i64, e1[l] as i64, x[l] as i64);
+        let t = if a1 == a0 {
+            0
+        } else {
+            (xx - a0)
+                .wrapping_shl(frac)
+                .wrapping_div(a1 - a0)
+                .clamp(0, one)
+        };
+        let t2 = t.wrapping_mul(t) >> frac;
+        e0[l] = (t2.wrapping_mul(3 * one - 2 * t) >> frac) as i32;
+    }
+}
+
+/// DotFix (kind 0), LengthFix (1), DistanceFix (2) over the `n`-wide vectors at
+/// `rows` (a, then b for dot and distance); the result goes to `rows[0]`.
+///
+/// # Safety
+/// `rows` points at `n` (length) or `2 * n` stack rows.
+#[inline(never)]
+unsafe fn row_dot_fix(rows: *mut Row, n: usize, frac: u32, kind: u8) {
+    let mut acc = [0i64; L];
+    for i in 0..n {
+        let a = *ri(&*rows.add(i));
+        match kind {
+            0 => {
+                let b = ri(&*rows.add(n + i));
+                for l in 0..L {
+                    acc[l] = acc[l].wrapping_add((a[l] as i64).wrapping_mul(b[l] as i64) >> frac);
+                }
+            }
+            1 => {
+                for l in 0..L {
+                    let x = a[l] as i64;
+                    acc[l] = acc[l].wrapping_add(x.wrapping_mul(x) >> frac);
+                }
+            }
+            _ => {
+                let b = ri(&*rows.add(n + i));
+                for l in 0..L {
+                    let d = (a[l] as i64) - (b[l] as i64);
+                    acc[l] = acc[l].wrapping_add(d.wrapping_mul(d) >> frac);
+                }
+            }
+        }
+    }
+    let r = ri_mut(&mut *rows);
+    for l in 0..L {
+        r[l] = if kind == 0 {
+            acc[l] as i32
+        } else {
+            sqrt_fix_i64_1(acc[l], frac) as i32
+        };
+    }
+}
+
+#[inline(never)]
+fn sqrt_fix_i64_1(x: i64, frac: u32) -> i64 {
+    sqrt_fix_i64(x, frac)
 }
 
 #[inline(never)]
