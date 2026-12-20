@@ -743,8 +743,8 @@ impl LegHost for crate::wifi_p2p::WifiP2p {
     fn clock_us(&self) -> i64 {
         self.now_us()
     }
-    fn reaches(&self, node: NodeId, _now_us: i64) -> bool {
-        self.neighbour(node).is_some()
+    fn reaches(&self, node: NodeId, now_us: i64) -> bool {
+        self.hears(node, now_us)
     }
 }
 
@@ -759,7 +759,7 @@ impl LegHost for crate::ip_leg::WithIp {
         self.air.now_us().max(self.ip.now_us)
     }
     fn reaches(&self, node: NodeId, now_us: i64) -> bool {
-        self.air.neighbour(node).is_some() || self.ip.peer_of(node, now_us).is_some()
+        self.air.hears(node, now_us) || self.ip.peer_of(node, now_us).is_some()
     }
 }
 
