@@ -46,7 +46,9 @@ DEFAULT_SERVER = "http://hitl-rig-mac-2:8087"
 # The bench's phone unit (a phone + its C6) and the other lamps, label order = the
 # gateway rotation. hitl-rig-mac-2: android-qr = moto-qr + c6-blue.
 DEFAULT_PHONE_UNIT = "android-qr"
-DEFAULT_LAMPS = "a=c6-blue,b=c6-red,c=c6-green,d=c6-yellow"
+# Three lamps: hitl-rig-mac-2's host-AP takes 5 stations and both bench phones sit on
+# it, so a fourth lamp is refused (802.11 reason 5) until a phone leaves.
+DEFAULT_LAMPS = "a=c6-blue,b=c6-red,c=c6-green"
 SHIP = (
     "ctrl_soak_env.py",
     "ctrl_soak_cdp.py",

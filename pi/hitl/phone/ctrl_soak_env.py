@@ -302,7 +302,18 @@ def provision_lamps(
         time.sleep(0.5)
     missing = sorted(set(duts) - set(ips))
     if missing:
-        raise RuntimeError(f"no DHCP lease from {missing} within {timeout:.0f}s")
+        why = []
+        for k in missing:
+            lines = [x for _t, x in duts[k].since(marks[k])]
+            if any("AP deauth (reason=5)" in x for x in lines):
+                # 802.11 reason 5: "AP unable to handle all associated STAs". The Mac's
+                # CoreWLAN host-AP (hitl-rig-mac-2) takes 5 stations, and both bench
+                # phones hold one each: at most 3 lamps fit next to them.
+                why.append(f"{k}: the AP refused it (reason 5, station limit reached)")
+        raise RuntimeError(
+            f"no DHCP lease from {missing} within {timeout:.0f}s"
+            + (f" ({'; '.join(why)})" if why else "")
+        )
     return ips
 
 
