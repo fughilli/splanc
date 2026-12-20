@@ -65,6 +65,31 @@ class Monitor(threading.Thread):
         self.away = threading.Event()
         self.last_cause: tuple[str, float] = ("", 0.0)  # (kind, when it ended)
         self.socks_at_expect = 0
+        self.ctl: dict | None = None
+        self.wrong_inc: dict | None = None
+        self.polls = 0
+
+    def control_socket(self) -> dict | None:
+        links = self.ctx.phone.links
+        if not links:
+            return None
+        socks = [
+            s
+            for s in list(links.sockets.values())
+            if s["url"].startswith(self.gw_url) and s.get("tx", 0) > 0
+        ]
+        return max(socks, key=lambda s: s["created"]) if socks else None
+
+    def active_is_gateway(self) -> bool | None:
+        """Is the app's active device still the scenario's gateway? (None: unknown)"""
+        try:
+            act = self.ctx.app.eval("localStorage.getItem('ledmapper.activeDevice') || ''") or ""
+        except Exception:  # noqa: BLE001
+            return None
+        slug = re.sub(
+            r"[^a-z0-9]+", "-", self.gw_url.split("//", 1)[1].split("/", 1)[0], flags=re.I
+        )
+        return f"-{slug}-" in act + "-"
 
     def n_gw_socks(self) -> int:
         links = self.ctx.phone.links
@@ -119,10 +144,15 @@ class Monitor(threading.Thread):
             # A new control socket the app opened while the pill never left "connected":
             # a sub-second drop and reconnect, still a drop of the control link.
             n_socks = self.n_gw_socks()
-            if self.seen_socks is None:
-                self.seen_socks = n_socks
-            elif n_socks > self.seen_socks:
-                self.seen_socks = n_socks
+            # The control socket = the newest gateway socket that has carried frames.
+            # A new one taking over while the old one closed and the pill never left
+            # "connected" is a silent drop + reconnect. A socket that never carries a
+            # frame (the app probing a lamp from Devices) is not the control link.
+            ctl = self.control_socket()
+            if self.ctl is None:
+                self.ctl = ctl
+            elif ctl is not None and ctl is not self.ctl and self.ctl.get("closed"):
+                self.ctl = ctl
                 cause, ended = self.last_cause
                 recent = cause if now - ended < RECONNECT_GRACE_S else ""
                 if up and self.open_inc is None and not self.expect:
@@ -163,6 +193,22 @@ class Monitor(threading.Thread):
                         if inc["kind"] == "expected":
                             inc["kind"] = "no_recovery"
                         inc["user_action"] = "pending"
+                        self.need_remedy.set()
+            # The app switched to another lamp by itself (e.g. after Chrome restarted):
+            # the user's slider now drives the wrong fixture.
+            self.polls += 1
+            if self.polls % 10 == 0 and up and not expect and not self.away.is_set():
+                on_gw = self.active_is_gateway()
+                if on_gw is False and self.wrong_inc is None:
+                    self.wrong_inc = self._new("wrong_device", now, p, sock)
+                elif on_gw and self.wrong_inc is not None:
+                    self.wrong_inc["recovered_s"] = round(now - self.wrong_inc["t"], 2)
+                    self.wrong_inc["auto_recovered"] = not self.wrong_inc.get("user_action")
+                    self._close(self.wrong_inc, now)
+                    self.wrong_inc = None
+                elif on_gw is False and now - self.wrong_inc["t"] > RECOVER_S:
+                    if not self.wrong_inc.get("user_action"):
+                        self.wrong_inc["user_action"] = "pending"
                         self.need_remedy.set()
             # A silent link: open, the phone sending, nothing back.
             if up and sock and not sock.get("closed") and not expect:
@@ -247,7 +293,7 @@ class Monitor(threading.Thread):
         self.stop_ev.set()
         self.join(timeout=5)
         now = time.time()
-        for inc in (self.open_inc, self.stall_inc):
+        for inc in (self.open_inc, self.stall_inc, self.wrong_inc):
             if inc is not None:
                 inc["recovered_s"] = None
                 inc["auto_recovered"] = False

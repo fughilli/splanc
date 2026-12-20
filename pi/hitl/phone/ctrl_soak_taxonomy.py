@@ -158,6 +158,7 @@ SEVERITY = {  # how bad one occurrence is (owner: the control link must never dr
     "stall": 2,
     "journey_failed": 2,
     "setup_failed": 1,
+    "wrong_device": 3,
 }
 
 
