@@ -725,6 +725,16 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
             if e.kind == "gateway_power_cut":
                 th.join(timeout=e.hold_s + 10)
                 mon.cause_ended()
+        elif e.kind == "ota_gateway":
+            # The app restarts the lamp into its loader, streams the image, and waits
+            # for the new app to prove healthy: the link is down on purpose throughout,
+            # and must be back (on its own) once the sheet says done.
+            try:
+                rec["ota"] = j.ota_update(gw)
+            finally:
+                mon.cause_ended()
+            log(f"ota: {rec['ota']['outcome']} in {rec['ota']['s']}s")
+            j.open_tune()
         elif e.kind == "member_remove":
             j.member_remove(gw, labels[e.target])
             j.open_tune()
@@ -737,8 +747,9 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
         rec["ok"] = False
         rec["error"] = f"{type(ex).__name__}: {str(ex)[:300]}"
         log(f"event {e.kind} FAILED: {rec['error']}")
+        kind = "ota_failed" if e.kind == "ota_gateway" else "journey_failed"
         inc = {
-            "kind": "journey_failed",
+            "kind": kind,
             "t": time.time(),
             "t_into": round(time.time() - mon.t0, 1),
             "gateway": scen.gateway,
@@ -749,7 +760,7 @@ def run_event(ctx, j: Journeys, mon: Monitor, e, labels: dict, scen, on_move) ->
             "pill": mon.last_pill,
             "n": len(mon.incidents) + 1,
         }
-        d = os.path.join(mon.out_dir, f"inc{inc['n']:03d}-journey_failed")
+        d = os.path.join(mon.out_dir, f"inc{inc['n']:03d}-{kind}")
         os.makedirs(d, exist_ok=True)
         inc["evidence_dir"] = os.path.relpath(d, ctx.out)
         inc["t_end"] = inc["t"]

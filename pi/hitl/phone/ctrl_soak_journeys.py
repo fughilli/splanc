@@ -207,6 +207,54 @@ class Journeys:
         self.tap_text(".k-sheet button", "Open device details", timeout=10)
         self.app.wait(".k-sheet .mesh-section, .k-sheet button.k-switch", 20)
 
+    def ota_update(self, gateway_label: str, deadline_s: float = 300.0) -> dict:
+        """Update the gateway over Wi-Fi the way a user does: Devices > its details >
+        Firmware > "Update <lamp> over Wi-Fi" with the firmware this app build bundles
+        (the soak stages a test-signed package, --ota). Watches the sheet's status until
+        it says done or failed, and returns the status trail with times. A failure or a
+        sheet still busy at the deadline is a JourneyError."""
+        self.open_device_sheet(gateway_label)
+        self.tap_text(".k-sheet button", "Firmware", timeout=10)
+        self.wait_text(".k-sheet button", "over Wi-Fi", timeout=60)
+        r = self.app.eval(
+            "(() => { const b = [...document.querySelectorAll('.k-sheet button')]"
+            ".filter(b => /^Update .+ over Wi-Fi$/.test(b.textContent.trim())"
+            " && b.getClientRects().length)[0];"
+            " if (!b) return null; b.scrollIntoView({block: 'center'});"
+            " const r = b.getBoundingClientRect();"
+            " return {x: r.x + r.width / 2, y: r.y + r.height / 2,"
+            " text: b.textContent.trim()}; })()"
+        )
+        if not r:
+            raise JourneyError("no 'Update <lamp> over Wi-Fi' button in the firmware sheet")
+        time.sleep(0.3)
+        self.app.cdp.tap(r["x"], r["y"])
+        t0 = time.time()
+        trail: list[tuple[float, str]] = []
+        outcome = "deadline"
+        while time.time() - t0 < deadline_s:
+            st = self.app.eval(
+                "(() => { const s = document.querySelector('.flash-status');"
+                " return s ? [s.className, s.textContent.trim()] : null; })()"
+            )
+            if st:
+                cls, text = st
+                if not trail or trail[-1][1] != text:
+                    trail.append((round(time.time() - t0, 1), text[:160]))
+                if "flash-status--ok" in cls:
+                    outcome = "ok"
+                    break
+                if "flash-status--err" in cls:
+                    outcome = "failed"
+                    break
+            time.sleep(0.5)
+        res = {"outcome": outcome, "s": round(time.time() - t0, 1), "trail": trail}
+        self.close_sheets()
+        if outcome != "ok":
+            last = trail[-1][1] if trail else "no status"
+            raise JourneyError(f"update {outcome} after {res['s']}s: {last!r}; trail={trail[-6:]}")
+        return res
+
     def power_toggle(self, gateway_label: str) -> None:
         self.open_device_sheet(gateway_label)
         self.app.tap(POWER_SWITCH, timeout=10)

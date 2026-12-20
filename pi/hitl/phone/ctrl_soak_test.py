@@ -62,6 +62,18 @@ class PlanTest(unittest.TestCase):
         s = plan.plan(2, LAMPS, ["p"], 3, allowed={"slider_flick", "background"})
         self.assertTrue(all(e.kind in ("slider_flick", "background") for x in s for e in x.events))
 
+    def test_ota_is_opt_in(self):
+        default = plan.plan(5, LAMPS, ["p"], 8)
+        self.assertFalse(any(e.kind == "ota_gateway" for x in default for e in x.events))
+        ota = plan.plan(
+            5, LAMPS, ["p"], 8, allowed=(set(plan.EVENT_KINDS) - plan.OPT_IN) | {"ota_gateway"}
+        )
+        evs = [(x, i) for x in ota for i, e in enumerate(x.events) if e.kind == "ota_gateway"]
+        self.assertTrue(evs)
+        for x, i in evs:  # nothing else until the update is through
+            if i + 1 < len(x.events):
+                self.assertGreaterEqual(x.events[i + 1].t - x.events[i].t, plan.OTA_BUSY_S)
+
 
 def inc(kind="drop", gw="a", serial=None, app=None, logcat=None, cause_event=""):
     return {
