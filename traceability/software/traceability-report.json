@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4739,
+    "test_cases": 4743,
     "gaps": 41
   },
   "levels": [
@@ -4155,6 +4155,24 @@
         },
         {
           "name": "pi.hitl.tests.test_reach_preflight::test_reachable_dut_passes_and_actually_probes_the_target",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_reach_preflight::test_the_probe_falls_back_to_nc_on_a_mac_without_timeout",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_reach_preflight::test_the_probe_still_says_unreachable_when_nothing_answers",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_reach_preflight::test_the_probe_uses_timeout_where_the_rig_has_it",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
