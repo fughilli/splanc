@@ -50,6 +50,9 @@ void run_ms(int ms);
 // The P4 stops reading the link for `ms` from now (a busy loop task: a flash erase, a
 // starved core). Its bus side keeps what the C6 queued; the C6's send slots stay taken.
 void p4_stall_ms(int ms);
+// The same, but the P4's other tasks keep sending (LOG frames every 50 ms), so the front end
+// still counts it as up (frontend_p4_up) and forwards to it: a slow dispatch.
+void p4_busy_ms(int ms);
 
 // The current virtual time, in microseconds.
 int64_t now_us();
@@ -65,6 +68,14 @@ std::vector<uint8_t> reply_for(size_t len);
 // taking one of its send slots: for the P4's reassembly in situations the current C6
 // firmware no longer produces (an older front end, a frame lost on the bus).
 void inject_to_p4(const lk_header &h, const uint8_t *payload);
+
+// What the C6 sent to its wss sessions (netstack_ws_send_to): pushes, and late replies.
+struct WsSend {
+  uint16_t session;
+  std::vector<uint8_t> bytes;
+};
+const std::vector<WsSend> &ws_sends();
+void clear_ws_sends();
 
 // C6 send slots in use right now (queued, not yet read by the P4).
 int c6_slots_busy();
