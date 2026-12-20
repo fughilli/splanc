@@ -153,6 +153,7 @@ fn sensors() -> pb::SensorState {
 }
 
 const MPU_DRIVER: &str = include_str!("../../sensor/drivers/mpu6050.fx");
+const MPU_FIFO_DRIVER: &str = include_str!("../../sensor/drivers/mpu6050_fifo.fx");
 
 /// A lamp swinging about x then y: (accel, gyro) raw counts at 100 Hz.
 fn motion(i: usize) -> ([i16; 3], [i16; 3]) {
@@ -189,6 +190,7 @@ fn driver_vm_and_the_mpu6050_ab() {
     assert!(!unsafe { lm_fx_load(drv.as_ptr(), drv.len()) }, "a driver is refused as an effect");
 
     // -- (B) the VM backend feeding the native fusion -------------------------
+    // The default driver: 10 ms polls, one sample (one prefetch) each.
     let st = submit(MPU_DRIVER, 10, true);
     assert!(st.r#running && st.r#feed_imu);
     assert_eq!(st.r#poll_interval_ms, 10);
@@ -207,38 +209,111 @@ fn driver_vm_and_the_mpu6050_ab() {
         native.ingest(&Raw { accel: a, gyro: g, temp: None }, 0.01);
         t += 10_000;
     }
-    let vm = sensors();
-    assert_eq!(vm.r#status, pb::SensorStatus::Running);
-    assert_eq!(vm.r#samples as usize, N);
-    let nat = native.snapshot();
-    // Same samples, dt 10 ms on both sides (the VM side's dt comes from the poll
-    // clock): the fused attitude agrees to float rounding.
-    for k in 0..4 {
-        assert!((vm.r#quat[k] - nat.quat[k]).abs() < 1e-4, "quat {:?} vs {:?}", vm.r#quat, nat.quat);
-    }
-    for k in 0..3 {
-        assert!((vm.r#accel[k] - nat.accel[k]).abs() < 1e-4);
-        assert!((vm.r#gyro[k] - nat.gyro[k]).abs() < 1e-4);
-    }
+    let agree = |what: &str, native: &Hub| {
+        let vm = sensors();
+        assert_eq!(vm.r#status, pb::SensorStatus::Running);
+        let nat = native.snapshot();
+        // Same samples, dt 10 ms on both sides (the VM side's dt comes from
+        // each sample's time): the fused attitude agrees to float rounding.
+        for k in 0..4 {
+            assert!((vm.r#quat[k] - nat.quat[k]).abs() < 1e-4, "{what}: quat {:?} vs {:?}", vm.r#quat, nat.quat);
+        }
+        for k in 0..3 {
+            assert!((vm.r#accel[k] - nat.accel[k]).abs() < 1e-4, "{what}");
+            assert!((vm.r#gyro[k] - nat.gyro[k]).abs() < 1e-4, "{what}");
+        }
+    };
+    agree("10 ms", &native);
+    assert_eq!(sensors().r#samples as usize, N);
     let ds = driver_state();
     assert_eq!(ds.r#polls as usize, N);
     assert_eq!(ds.r#bus_errors, 0);
     assert_eq!(ds.r#last_poll.as_str(), "ok");
-    assert_eq!(ds.r#bus_ops, 1, "one block read per sample (D-864; native FIFO: ~1 transaction per sample)");
+    assert_eq!(ds.r#bus_ops, 1, "one block read per sample (D-864)");
     let names: Vec<&str> = ds.r#exports.iter().map(|e| e.r#name.as_str()).collect();
     assert_eq!(names, ["imu_raw_accel", "imu_raw_gyro", "imu_ok"]);
     println!(
-        "A/B: VM driver poll = {} VM instrs, {} bus ops/sample, driver slot {} B heap",
+        "A/B 10 ms: {} VM instrs/poll, {} bus ops/sample, driver slot {} B heap",
         ds.r#poll_instrs_mean, ds.r#bus_ops, ds.r#heap_bytes
     );
+
+    // -- the fused-poll variant: 20 ms, 2 FIFO samples per poll (D-869) --------
+    // It replaces the default on the same hub, which keeps fusing: the native
+    // reference just carries on, so the two still agree sample for sample.
+    let st = submit(MPU_FIFO_DRIVER, 20, true);
+    assert!(st.r#running && st.r#feed_imu);
+    assert_eq!(st.r#poll_interval_ms, 20);
+    poll(t - 10_000); // configures the part and resets its FIFO: no sample
+    const M: usize = 200;
+    for i in N..N + M {
+        let (a, g) = motion(i);
+        bus().dev().produce(a, g, 0); // the IMU clock: 100 Hz into the FIFO
+        native.ingest(&Raw { accel: a, gyro: g, temp: None }, 0.01);
+        if (i - N) % 2 == 1 {
+            poll(t); // 2 frames, stamped t - 10 ms and t
+            unsafe { lm_drv_ingest() };
+        }
+        t += 10_000;
+    }
+    agree("FIFO 20 ms", &native);
+    assert_eq!(sensors().r#samples as usize, N + M, "100 samples/s at 50 polls/s");
+    let ds = driver_state();
+    assert_eq!(ds.r#polls as usize, M / 2 + 1);
+    assert_eq!(ds.r#bus_errors, 0);
+    assert_eq!(ds.r#last_poll.as_str(), "ok");
+    assert_eq!(ds.r#bus_ops, 2, "count + one prefetch per 2 samples (native FIFO: the same)");
+    let names: Vec<&str> = ds.r#exports.iter().map(|e| e.r#name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "imu_raw_accel",
+            "imu_raw_gyro",
+            "imu_raw_accel_1",
+            "imu_raw_gyro_1",
+            "imu_raw_accel_2",
+            "imu_raw_gyro_2",
+            "imu_fifo",
+            "imu_ok"
+        ]
+    );
+    println!(
+        "A/B FIFO 20 ms: {} VM instrs/poll, {} bus ops/poll, driver slot {} B heap",
+        ds.r#poll_instrs_mean, ds.r#bus_ops, ds.r#heap_bytes
+    );
+    let n0 = N + M; // samples produced so far (motion() index)
+
+    // A late poll catches up: a poll takes up to 3 frames, so a backlog drains
+    // by one frame per poll and nothing is lost.
+    let s0 = sensors().r#samples;
+    for i in 0..4 {
+        let (a, g) = motion(n0 + i);
+        bus().dev().produce(a, g, 0);
+        t += 10_000;
+    }
+    poll(t); // 20 ms late: 4 frames waiting, 3 taken
+    unsafe { lm_drv_ingest() };
+    assert_eq!(sensors().r#samples, s0 + 3);
+    assert_eq!(bus().dev().fifo.len(), 12, "one frame left for the next poll");
+    for i in 4..6 {
+        let (a, g) = motion(n0 + i);
+        bus().dev().produce(a, g, 0);
+        t += 10_000;
+    }
+    poll(t); // 3 waiting: all taken
+    unsafe { lm_drv_ingest() };
+    assert_eq!(sensors().r#samples, s0 + 6);
+    assert!(bus().dev().fifo.is_empty());
+    assert_eq!(driver_state().r#bus_errors, 0);
 
     // The fusion runs on the loop task, not in the poll: samples queue (up to
     // IMU_RING, then the newest drop) and land in order with their own times.
     let before = sensors().r#samples;
     for i in 0..20 {
-        let (a, g) = motion(N + i);
+        let (a, g) = motion(n0 + i);
         bus().dev().produce(a, g, 0);
-        poll(t);
+        if i % 2 == 1 {
+            poll(t);
+        }
         t += 10_000;
     }
     assert_eq!(sensors().r#samples, before, "nothing fused until the loop ingests");
@@ -295,7 +370,7 @@ fn driver_vm_and_the_mpu6050_ab() {
     assert_eq!(poll(t0 + 200_000), u32::MAX, "no driver: LM_DRV_NONE");
     unsafe { lm_drv_publish() }; // no driver: a no-op
     // Every submit started the driver task under the lock; every take was given back.
-    assert_eq!(STARTS.load(Ordering::SeqCst), 2, "one start per successful submit");
+    assert_eq!(STARTS.load(Ordering::SeqCst), 3, "one start per successful submit");
     assert_eq!(LOCK_DEPTH.load(Ordering::SeqCst), 0);
     assert!(LOCK_TAKES.load(Ordering::SeqCst) > 0);
 }
