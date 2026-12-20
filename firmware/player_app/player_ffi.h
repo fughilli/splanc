@@ -716,6 +716,8 @@ void lm_fxdbg_poll(uint32_t now_ms, bool session_open);
 bool lm_power_seed(const uint8_t *rec, size_t len, int32_t last_on, bool on_stored, bool off_stored);
 // Render task, frame start, player mutex held: bit 1 = render, bit 2 = settled.
 uint32_t lm_power_frame(uint32_t now_ms, uint16_t *level_q8);
+// The last lm_power_frame's output scale in Q16 (65536 = full, 0 = off).
+uint32_t lm_power_level_q16(void);
 bool lm_power_poll_trigger(uint32_t now_ms);
 uint32_t lm_power_take_load(void);
 void lm_power_set_loading(bool on);
