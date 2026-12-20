@@ -23,7 +23,9 @@ disconnect, `--count` times. Every attempt is one connectGatt = one CONNECT_IND.
 
     bazel run //pi/hitl/phone:android_ble_connect_loop -- --count 40
 
-Exit 0 when every attempt connected and no link dropped (or within --max-failures).
+Exit 0 when no attempt was rejected by the firmware, no link dropped (DUT or phone side),
+and over-the-air losses (`air`) stay under the bench's ceiling (--air-ceiling, default
+per bench: ble_connect_core.AIR_CEILING_BY_RIG; the app's connect retry covers them).
 """
 
 from __future__ import annotations
@@ -335,7 +337,7 @@ async def _dut_offline(url: str) -> None:
     await asyncio.sleep(3)
 
 
-def grade(result: dict, serial_log: str, max_failures: int) -> dict:
+def grade(result: dict, serial_log: str, air_ceiling: float = 0.0) -> dict:
     import ble_connect_core as core
 
     loop = result.get("loop") or {}
@@ -351,7 +353,7 @@ def grade(result: dict, serial_log: str, max_failures: int) -> dict:
         for x in loop.get("attempts") or []
     ]
     cl = core.classify(attempts, serial_log)
-    g = core.grade(cl, max_failures)
+    g = core.grade(cl, air_ceiling)
     lc = logcat_summary(result.get("logcat") or [])
     g["phone"] = lc
     # Established links the phone lost (0x08 supervision, 0x28 instant passed, 0x22 LL
@@ -363,7 +365,7 @@ def grade(result: dict, serial_log: str, max_failures: int) -> dict:
     g["phone_drops"] = drops
     bad_updates = {k: n for k, n in lc["conn_updates"].items() if not k.endswith("status=0")}
     g["bad_updates"] = bad_updates
-    if sum(drops.values()) > max_failures:
+    if drops:
         g["problems"].append(
             f"phone lost established links {drops} (0x28 = instant passed, 0x08 = supervision)"
         )
@@ -457,7 +459,10 @@ def orchestrate(a) -> int:
     finally:
         res.release()
     log = "\n".join(res.serial_logs.values()) if res.serial_logs else ""
-    g = grade(result, log, a.max_failures)
+    import ble_connect_core as core
+
+    ceiling = core.air_ceiling_for(_host_of(res.server or ""), a.air_ceiling)
+    g = grade(result, log, ceiling)
     out_dir = os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR") or os.environ.get("HITL_SERIAL_LOG_DIR")
     if out_dir:
         with open(os.path.join(out_dir, "phone_ble_loop_logcat.txt"), "w") as f:
@@ -473,6 +478,7 @@ def orchestrate(a) -> int:
     )
     _log(
         f"RESULT unit={res._unit} attempts={g['attempts']} ok={g['ok']} air={g['air']} "
+        f"(ceiling {g['air_ceiling']:.0%}) "
         f"rejected={g['rejected']} dropped={g['dropped']} phone_drops={g['phone_drops']} "
         f"discovery_max_s={g['discovery_max_s']} updates={g['phone']['conn_updates']} "
         f"verdict={g['verdict']}"
@@ -505,7 +511,17 @@ def main() -> int:
         default="on",
         help="diagnostic: the DUT's Wi-Fi offline (BLE owns the radio) for the loop",
     )
-    ap.add_argument("--max-failures", type=int, default=0)
+    ap.add_argument(
+        "--air-ceiling",
+        type=float,
+        default=(
+            float(os.environ["HITL_BLE_AIR_CEILING"])
+            if os.environ.get("HITL_BLE_AIR_CEILING")
+            else None
+        ),
+        help="max fraction of attempts lost over the air (default: per bench, "
+        "harness/ble_connect_core.AIR_CEILING_BY_RIG)",
+    )
     ap.add_argument("--fixture", default="", help="(loop mode) the chooser row name")
     ap.add_argument(
         "--phone-wifi",

@@ -74,10 +74,23 @@ def test_window_straddling_midnight():
     assert core.classify([a], log)[0]["cls"] == "dropped"
 
 
-def test_grade_zero_budget():
-    cl = [{"cls": "ok"}, {"cls": "air"}]
-    g = core.grade(cl)
-    assert g["verdict"] == "FAIL" and g["air"] == 1 and g["ok"] == 1
+def test_grade_air_under_ceiling_passes():
+    cl = [{"cls": "ok"}] * 4 + [{"cls": "air"}]
+    g = core.grade(cl, air_ceiling=0.2)
+    assert g["verdict"] == "PASS" and g["air"] == 1 and g["air_rate"] == 0.2
+    assert core.grade(cl, air_ceiling=0.1)["verdict"] == "FAIL"
     assert core.grade([{"cls": "ok"}] * 5)["verdict"] == "PASS"
     assert core.grade([])["verdict"] == "FAIL"
-    assert core.grade(cl, max_failures=1)["verdict"] == "PASS"
+
+
+def test_grade_rejected_dropped_other_always_fail():
+    for k in ("rejected", "dropped", "other"):
+        g = core.grade([{"cls": "ok"}] * 99 + [{"cls": k}], air_ceiling=1.0)
+        assert g["verdict"] == "FAIL", k
+
+
+def test_air_ceiling_per_bench():
+    assert core.air_ceiling_for("amd-rig") == 0.2
+    assert core.air_ceiling_for("amd-rig.local") == 0.2
+    assert core.air_ceiling_for("rig-1") == core.AIR_CEILING_DEFAULT
+    assert core.air_ceiling_for("amd-rig", 0.05) == 0.05

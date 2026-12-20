@@ -69,6 +69,7 @@ class GradeTest(unittest.TestCase):
     def test_failed_connect_fails(self):
         g = loop.grade(self._result([True, False]), "", 0)
         self.assertEqual(g["verdict"], "FAIL")
+        self.assertEqual(loop.grade(self._result([True, False]), "", 0.5)["verdict"], "PASS")
         self.assertEqual(g["air"], 1)
 
     def test_phone_side_drop_or_failed_update_fails(self):

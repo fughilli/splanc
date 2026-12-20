@@ -90,21 +90,44 @@ def classify(attempts: list[dict], log: str, slack: float = 1.5) -> list[dict]:
 CLASSES = ("ok", "air", "rejected", "dropped", "other")
 
 
-def grade(classified: list[dict], max_failures: int = 0) -> dict:
+# Ceiling on `air` (the central's CONNECT_IND never reached the C6 link layer: an
+# over-the-air loss, D-907 follow-up / SDR-proven collision on a crowded advertising
+# channel) as a fraction of attempts, per bench. The app's connect retry covers these;
+# a bench above its ceiling has gotten noisier (or our advertising regressed).
+# amd-rig's ch37 carries 24+ advertisers + a constant scanner: ~8-17% measured.
+AIR_CEILING_BY_RIG = {"amd-rig": 0.20}
+AIR_CEILING_DEFAULT = 0.10
+
+
+def air_ceiling_for(rig: str, override: float | None = None) -> float:
+    """The `air` ceiling for a bench: an explicit override, else the per-rig table."""
+    if override is not None:
+        return override
+    return AIR_CEILING_BY_RIG.get((rig or "").split(".")[0], AIR_CEILING_DEFAULT)
+
+
+def grade(classified: list[dict], air_ceiling: float = 0.0) -> dict:
+    """Owner gate: no firmware rejections, no dropped links, no unexplained failures;
+    over-the-air losses (`air`) reported and held under the bench's ceiling."""
     n = len(classified)
     counts = {k: sum(1 for a in classified if a["cls"] == k) for k in CLASSES}
-    fails = n - counts["ok"]
     problems = []
     if n == 0:
         problems.append("no connect attempts ran")
-    if fails > max_failures:
+    for k in ("rejected", "dropped", "other"):
+        if counts[k]:
+            problems.append(f"{counts[k]}/{n} connects {k} (must be 0)")
+    air_rate = counts["air"] / n if n else 0.0
+    if air_rate > air_ceiling:
         problems.append(
-            f"{fails}/{n} connects failed (air={counts['air']} rejected={counts['rejected']} "
-            f"dropped={counts['dropped']} other={counts['other']}), budget {max_failures}"
+            f"{counts['air']}/{n} connects lost over the air ({air_rate:.0%}), "
+            f"bench ceiling {air_ceiling:.0%}"
         )
     return {
         "verdict": "FAIL" if problems else "PASS",
         "attempts": n,
         **counts,
+        "air_rate": round(air_rate, 3),
+        "air_ceiling": air_ceiling,
         "problems": problems,
     }
