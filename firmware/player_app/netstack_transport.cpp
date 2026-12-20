@@ -1689,7 +1689,7 @@ constexpr bool TLS_SERVER = true;
 // mbedTLS ABI: these are declared with the from-source mbedtls's own headers and config
 // (@embedded's mbedtls_src propagates MBEDTLS_CONFIG_FILE to every consumer, and the
 // prebuilt SDK's mbedtls headers are off the include path:
-// patches/embedded-mbedtls-propagate-config.patch). Before that this file silently got
+// @embedded nix/mbedtls_src.BUILD + nix/arduino_esp32.BUILD). Before that this file silently got
 // upstream's default config: a 344 B mbedtls_ssl_context against the library's 552 B, so
 // every init / setup / session reset overran g_ssl by 208 B into the next global (#444,
 // found by #440; root cause #468). //firmware/player_app:tls_abi_test reads each type's
@@ -2440,7 +2440,10 @@ void netstack_setup() {
     // Offline mode (a forward-deployed unit with no AP): the Wi-Fi radio is never started
     // — no scans, no RF, no TLS server heap. BLE + the console stay up; switching the mode
     // back (or provisioning) brings the radio up in place (radio_bringup from the loop).
-    Serial.printf("[wifi] offline mode: radio off (BLE + console stay up for reconfiguration)\n");
+    // Through the Console() ring, not a direct Serial.printf (like the MAC identity line
+    // below): the wifi_cadence policy gate keys on this line, and a direct write at the
+    // 0 ms TX timeout set above is dropped whole while the boot log burst is draining.
+    Console().printf("[wifi] offline mode: radio off (BLE + console stay up for reconfiguration)\n");
     return;
   }
   radio_bringup(true);
@@ -2771,8 +2774,9 @@ void netstack_set_wifi_policy(const NetstackWifiPolicy *p) {
     bgscan_cancel();
     g_silent = true;
     pm_go_to_sleep();
-    Serial.printf("[wifi] offline mode: Wi-Fi silent now (no scans, no TX), radio off from the "
-                  "next boot; credentials kept\n");
+    // Console() ring (the policy gate keys on this line too; see netstack_setup).
+    Console().printf("[wifi] offline mode: Wi-Fi silent now (no scans, no TX), radio off from the "
+                     "next boot; credentials kept\n");
   } else if (from_offline && g_radio_up && g_silent) {
     g_silent = false;
     pm_go_to_wake();

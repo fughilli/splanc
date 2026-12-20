@@ -29,7 +29,10 @@ conditional on `config.networking.hostName`), else→6. WiFi APs don't channel-h
 tree is the flake source `:update` stages).
 
 - USE `:update`, NOT raw `:hitl.deploy_live`. `:update` autodetects each rig's
-  board + committed `/var/lib/sbc/profile` and preserves it. **rig-2 has
+  board + capability flags (committed `/var/lib/sbc/profile`, else the running
+  system's `/etc/sbc/build-profile`, else an inference from its running config —
+  so rig-3 keeps `SBC_AP_DONGLE=1 SBC_SERIALIZE_FLASH=1`) and preserves them;
+  both refuse to switch to a build that changes a flag you didn't export. **rig-2 has
   `SBC_ANALYZER=1`** (verified: Saleae FX2 `0925:3881` present) — a raw
   `deploy_live` without that flag would strip the FX2 logic-analyzer and break
   `led_capture`. `:update` avoids that footgun.

@@ -57,7 +57,7 @@ export class FakePlayer {
   /** Every crossfade change on the timeline it takes effect (hub ms: its apply_at's
    * instant, else arrival): a cut, or a glide ("xf_ramp": set_crossfade{durationMs},
    * advanced every frame from where the crossfade is). {@link crossfadeAt} replays it. */
-  readonly xfTimeline: { at: number; position: number; durationMs: number; curve: number }[] = [];
+  readonly xfTimeline: { at: number; position: number; durationMs: number; curve: number; ppaBlend?: boolean }[] = [];
   /** Values set_uniforms{effectId} ("fx_values_for") applied, and when they arrived. */
   readonly valuesFor: { effectId: string; deck: number; values: { slot: number; value: number[] }[]; applyAtMs?: number; applied: "now" | "after load" }[] = [];
   /** Scheduled values for an effect not loaded yet: applied right after its load (the
@@ -280,19 +280,54 @@ export class FakePlayer {
   private hole: net.Server | null = null;
 
   /** Refuse new connections (TCP reset), as a netstack player does while another client
-   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it. */
+   * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it.
+   *
+   * Refusing means nothing listens on 127.0.0.1:port, and an ephemeral port nobody holds
+   * can be taken by any loopback connect on the machine as its source port; {@link free}
+   * then fails with EADDRINUSE. So the port stays held while busy: a listener on the
+   * same port at another loopback address (::1, IPv6-only). Connects to 127.0.0.1:port
+   * are still refused, but the kernel never hands the port out as a source port while a
+   * socket is bound to it. */
   busy(): void {
+    this.holdPort();
     this.server.close();
   }
 
   /** Accept connections again (the other client let the session go). */
   async free(): Promise<void> {
     await new Promise<void>((r) => this.server.listen(this.port, "127.0.0.1", r));
+    this.releasePort();
+  }
+
+  private holder: net.Server | null = null;
+
+  /** Keep `port` bound while nothing listens on 127.0.0.1:port (see {@link busy}): on
+   * ::1, else 127.0.0.2 (no IPv6 loopback), else not at all (as before this existed). */
+  private holdPort(): void {
+    this.releasePort();
+    const tryOn = (hosts: { host: string; ipv6Only?: boolean }[]): void => {
+      const [at, ...rest] = hosts;
+      if (!at) return;
+      const h = net.createServer((sock) => sock.destroy());
+      h.once("error", () => {
+        if (this.holder === h) this.holder = null;
+        tryOn(rest);
+      });
+      h.listen({ port: this.port, ...at });
+      this.holder = h;
+    };
+    tryOn([{ host: "::1", ipv6Only: true }, { host: "127.0.0.2" }]);
+  }
+
+  private releasePort(): void {
+    this.holder?.close();
+    this.holder = null;
   }
 
   async stop(): Promise<void> {
     this.hole?.close();
     this.hole = null;
+    this.releasePort();
     for (const c of this.wss.clients) c.terminate();
     await new Promise<void>((r) => this.wss.close(() => r()));
     await new Promise<void>((r) => this.server.close(() => r()));
@@ -661,7 +696,13 @@ export class FakePlayer {
         const glideMs = this.features.includes("xf_ramp") ? ((m["durationMs"] as number) ?? 0) : 0;
         const due =
           typeof m["applyAtMs"] === "number" && this.timeBase !== null ? this.timeBase + (m["applyAtMs"] as number) - this.clockOffsetMs : performance.now();
-        this.xfTimeline.push({ at: due, position: Math.min(1, Math.max(0, m["position"] as number)), durationMs: glideMs, curve: (m["curve"] as number) ?? 0 });
+        this.xfTimeline.push({
+          at: due,
+          position: Math.min(1, Math.max(0, m["position"] as number)),
+          durationMs: glideMs,
+          curve: (m["curve"] as number) ?? 0,
+          ...(m["ppaBlend"] ? { ppaBlend: true } : {}),
+        });
         const apply = () => {
           this.crossfade = Math.min(1, Math.max(0, m["position"] as number));
           this.crossfadeMode = (m["mode"] as number) ?? 0;

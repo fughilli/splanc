@@ -148,6 +148,26 @@ def test_legacy_daemon_keeps_the_fixed_timeout():
     assert w.verdict(2400) == "within 2400s"
 
 
+def test_legacy_daemon_waits_past_2400s_while_its_position_drops():
+    # amd-rig's :8088 phone daemon is FIFO with no progress fields: a waiter moving
+    # up a long queue (position 12 -> 1 over 40 min) must not give up at 2400 s.
+    w = QueueWatch(WaitPolicy(), now=0)
+    for i, t in enumerate(range(0, 3000, 200)):
+        w.observe({"state": "queued", "position": 15 - i}, now=t)
+        assert w.verdict(t) is None, t
+    assert not w.aware
+    assert w.verdict(2800 + 2399) is None
+    assert "position stalled" in w.verdict(2800 + 2400)
+
+
+def test_legacy_daemon_still_bounded_by_the_safety_cap():
+    w = QueueWatch(WaitPolicy(max_wait=1000), now=0)
+    w.observe({"state": "queued", "position": 3}, now=0)
+    w.observe({"state": "queued", "position": 2}, now=900)
+    assert w.verdict(999) is None
+    assert "HITL_ACTIVATE_MAX" in w.verdict(1000)
+
+
 def test_aware_daemon_waits_past_2400s_while_the_queue_progresses():
     w = QueueWatch(WaitPolicy(stall_timeout=3600), now=0)
     for t in range(0, 4 * 3600, 600):  # 4 h, the queue draining every 10 min

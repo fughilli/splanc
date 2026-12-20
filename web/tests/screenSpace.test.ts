@@ -846,6 +846,52 @@ test("an open details panel survives crossing the wide breakpoint both ways", ()
   }
 });
 
+test("a details panel with a sheet stacked on it is back in the column after a narrow-and-wide round trip", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  let wide = true;
+  dom.window.mediaMatcher = (query) => wide && query === WIDE_NAV_QUERY;
+  const shell = new Shell();
+  const root = asFake(shell.root);
+  shell.setChrome({ title: "Devices", view: "tab", activeTab: "device", search: document.createElement("input") });
+  document.body.append(shell.root);
+  const closed: string[] = [];
+  let details: ReturnType<typeof Sheet> | undefined;
+  try {
+    details = Sheet("Lamp", { desktop: "details", onClose: () => closed.push("lamp") });
+    const panel = root.querySelector(".desktop-details-selection .desktop-detail-panel")!;
+    const member = Sheet("Fixture 0324");
+    const remove = document.createElement("button");
+    member.body.append(remove);
+    remove.focus();
+
+    wide = false;
+    dom.mediaChanged();
+    const layers = () => [...document.querySelectorAll(".k-sheet-layer")].map((l) => textOf(l.querySelector("h2")!));
+    assert.deepEqual(layers(), ["Lamp", "Fixture 0324"], "the details go beneath the stacked sheet");
+
+    wide = true;
+    dom.mediaChanged();
+    assert.ok(root.querySelector(".desktop-details-selection .desktop-detail-panel") === panel,
+      "the panel is back in the column, not a second modal");
+    assert.deepEqual(layers(), ["Fixture 0324"]);
+    assert.ok(document.activeElement === remove, "focus stays in the stacked sheet");
+    assert.deepEqual(closed, []);
+
+    member.close();
+    mock.timers.tick(320);
+    assert.ok(root.querySelector(".desktop-details-selection .desktop-detail-panel") === panel);
+    assert.deepEqual(closed, []);
+  } finally {
+    details?.close();
+    mock.timers.tick(320);
+    mock.timers.reset();
+    shell.root.remove();
+    document.querySelectorAll(".k-sheet-layer").forEach((l) => l.remove());
+    viewport(1280);
+    dom.mediaChanged();
+  }
+});
+
 test("a details sheet opened on a phone moves into the column when the window widens", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   let wide = false;
@@ -865,19 +911,44 @@ test("a details sheet opened on a phone moves into the column when the window wi
     details.close();
     assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 0);
 
-    // A stacked flow stays modal: a details sheet under another sheet keeps its layer.
+    // A sheet stacked on the details (a rename) stays on top as a modal while the
+    // details go to the column, as they would have opened there on a wide screen.
     wide = false;
     dom.mediaChanged();
     kitchen = Sheet("Kitchen map", { desktop: "details" });
+    const kitchenSheet = asFake(document.querySelector(".k-sheet-layer .k-sheet")!);
     const rename = Sheet("Rename");
+    const field = document.createElement("input");
+    rename.body.append(field);
+    field.focus();
+    wide = true;
+    dom.mediaChanged();
+    assert.ok(root.querySelector(".desktop-details-selection .desktop-detail-panel") === kitchenSheet,
+      "the details are back in the column");
+    assert.equal(document.querySelectorAll(".k-sheet-layer").length, 1);
+    assert.equal(textOf(document.querySelector(".k-sheet-layer h2")!), "Rename", "the rename stays on top");
+    assert.ok(document.activeElement === field, "focus stays in the stacked sheet");
+    rename.close();
+    mock.timers.tick(320);
+    assert.equal(document.querySelectorAll(".k-sheet-layer").length, 0);
+    assert.ok(root.querySelector(".desktop-details-selection .desktop-detail-panel") === kitchenSheet);
+    kitchen.close();
+    kitchen = undefined;
+
+    // A stacked flow stays modal: a details sheet opened over another sheet keeps
+    // its layer until the sheet under it is gone.
+    wide = false;
+    dom.mediaChanged();
+    const flow = Sheet("Set up");
+    kitchen = Sheet("Kitchen map", { desktop: "details" });
     wide = true;
     dom.mediaChanged();
     assert.equal(document.querySelectorAll(".k-sheet-layer").length, 2);
-    assert.equal(textOf([...document.querySelectorAll(".k-sheet-layer")].at(-1)!.querySelector("h2")!), "Rename",
-      "a new sheet opens on top");
+    assert.equal(textOf([...document.querySelectorAll(".k-sheet-layer")].at(-1)!.querySelector("h2")!), "Kitchen map",
+      "the details stay on top of the flow they were opened from");
     assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 0);
-    // Once the stacked sheet is gone, the details return to the column.
-    rename.close();
+    // Once the sheet under it is gone, the details return to the column.
+    flow.close();
     mock.timers.tick(320);
     assert.equal(document.querySelectorAll(".k-sheet-layer").length, 0);
     assert.equal(root.querySelector(".desktop-details-selection")!.childElementCount, 1);
