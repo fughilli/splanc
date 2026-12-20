@@ -102,6 +102,14 @@ async function main(): Promise<void> {
     });
   }
 
+  // HITL BLE upload benchmark (pi/hitl/phone/android_ble_perf.py): `?blebench` replaces
+  // the app with one tap-to-start page (driver/bleBench.ts). No-op in every normal load.
+  if (new URLSearchParams(location.search).has("blebench")) {
+    const { initBleBench } = await import("../../driver/bleBench");
+    initBleBench();
+    return;
+  }
+
   installIconSprite();
 
   const mount = document.getElementById("app") ?? document.body;

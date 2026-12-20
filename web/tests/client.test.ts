@@ -1249,3 +1249,97 @@ test("pipelined otaChunk calls are answered first-in first-out", async () => {
     [1, 2, 3],
   );
 });
+
+test("a flow-controlled transport's uploads keep several windows in flight, acked in order", async () => {
+  // SocketLike.uploadWindow (BLE writes without response): `depth` windows of `bytes` go
+  // out before the first ack; each ack lets one more go; the last waits for every ack.
+  const tick = () => new Promise((r) => setImmediate(r));
+  class WindowedSocket extends FakeSocket {
+    uploadWindow = { bytes: 300, depth: 3 };
+  }
+  const sockets: WindowedSocket[] = [];
+  const client = new LedMapperClient("ble://dev", {
+    socketFactory: () => {
+      const s = new WindowedSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: () => {},
+    coldRetryLimit: 1_000_000,
+    uploadChunkBytes: 1024, // the legacy size: ignored on a windowed transport
+  });
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+
+  const fxb = Uint8Array.from({ length: 1400 }, (_, i) => (i * 7) & 0xff);
+  const submitP = client.submitEffect("fx-pipe", fxb, true);
+  const chunks = () =>
+    s.allSent().filter((m) => m.type === "upload_chunk") as unknown as Array<{
+      uploadId: number;
+      seq: number;
+      last: boolean;
+      payload: string;
+    }>;
+  await tick();
+  assert.equal(chunks().length, 3, "three windows before any ack");
+  for (const w of chunks()) assert.ok(atob(w.payload).length <= 300);
+  const id = chunks()[0]!.uploadId;
+  s.receive({ type: "chunk_ack", uploadId: id, seq: 0 });
+  await tick();
+  assert.equal(chunks().length, 4, "one ack, one more window");
+  // Ack the rest as they come; the last window waits until every earlier one is acked.
+  for (let guard = 0; ; guard++) {
+    assert.ok(guard < 50, "runaway");
+    const all = chunks();
+    const lastSent = all[all.length - 1]!;
+    if (lastSent.last) break;
+    const acked = new Set<number>([0]);
+    for (let seq = 1; seq <= lastSent.seq; seq++) {
+      if (acked.has(seq)) continue;
+      s.receive({ type: "chunk_ack", uploadId: id, seq });
+      acked.add(seq);
+      await tick();
+    }
+  }
+  s.receive({ type: "result_ready", mapId: "fx-pipe" });
+  assert.equal((await submitP).mapId, "fx-pipe");
+  const all = chunks();
+  all.forEach((w, i) => assert.equal(w.seq, i));
+});
+
+test("a pipelined upload fails on an out-of-order ack and on a device error", async () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  class WindowedSocket extends FakeSocket {
+    uploadWindow = { bytes: 200, depth: 4 };
+  }
+  const sockets: WindowedSocket[] = [];
+  const client = new LedMapperClient("ble://dev", {
+    socketFactory: () => {
+      const s = new WindowedSocket();
+      sockets.push(s);
+      return s;
+    },
+    now: () => 1000,
+    schedule: () => {},
+    coldRetryLimit: 1_000_000,
+  });
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const fxb = new Uint8Array(1500);
+  const a = client.submitEffect("fx-a", fxb, true);
+  await tick();
+  const first = s.allSent().find((m) => m.type === "upload_chunk") as unknown as { uploadId: number };
+  s.receive({ type: "chunk_ack", uploadId: first.uploadId, seq: 1 }); // seq 0 expected
+  await assert.rejects(a, /chunk_ack mismatch/);
+  const b = client.submitEffect("fx-b", fxb, true);
+  await tick();
+  s.receive({ type: "error", code: "upload_failed", message: "no room" });
+  await assert.rejects(b, /upload_failed/);
+});
