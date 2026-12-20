@@ -120,6 +120,20 @@ inline bool parse_request(const uint8_t *msg, size_t len, Request *out) {
   return true;
 }
 
+// Where a request is answered (GetDeviceLog.source): 0 = the chip the client talks to, 1 =
+// the P4 behind a C6 front end. A front end forwards source 1 over the link; the P4 answers
+// both from its own stores (source 1 is what reaches it); a plain player has no source 1.
+enum class Route { kLocal, kForwardP4, kBadSource };
+enum class Chip { kPlayer, kFrontEnd, kP4 };
+inline Route route(const Request &q, Chip chip) {
+  if (q.source == 0) return Route::kLocal;
+  if (q.source == 1) {
+    if (chip == Chip::kFrontEnd) return Route::kForwardP4;
+    if (chip == Chip::kP4) return Route::kLocal;
+  }
+  return Route::kBadSource;
+}
+
 // The request's max_bytes, capped (0 = the cap).
 inline uint32_t clamp_max_bytes(uint32_t asked, uint32_t cap) { return asked == 0 || asked > cap ? cap : asked; }
 

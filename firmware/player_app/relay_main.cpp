@@ -51,6 +51,7 @@
 #include "firmware/player_app/ota_app.h"
 #include "firmware/player_app/player_ffi.h"  // the Wi-Fi policy types (wifi_ffi.rs)
 #include "firmware/player_app/serial_log.h"
+#include "firmware/player_app/devlog.h"  // the retained device log (get_device_log)
 #include "firmware/c6dfu/c6dfu.h"
 #include "firmware/p4/link/link_codec.h"
 #include "flash_suspend/lm_flash_suspend.h"
@@ -148,6 +149,35 @@ uint32_t g_heap_window_min = UINT32_MAX;
 int reply_error(const char *code, const char *msg) {
   const int32_t n = ota_encode_error(code, msg, tx, sizeof tx);
   return n > 0 ? (int)n : -1;
+}
+
+// get_device_log (devlog.h, docs/design/device-log.md): -2 = not that arm. source 0 is this
+// chip's log and session closes, answered here whether the P4 is up or not (like
+// get_tls_info); source 1 is the P4's own, forwarded (-3: forward it). Owner only on a
+// kiosk, as the P4 gates it. noinline: its buffers stay off handle()'s frame.
+__attribute__((noinline)) int devlog_reply(uint16_t session, const uint8_t *msg, size_t len) {
+  lm_devlog::Request q;
+  if (!lm_devlog::parse_request(msg, len, &q)) return -2;
+  g_stats.local++;
+  if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
+    g_stats.kiosk_refused++;
+    return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
+  }
+  int n = -1;
+  switch (lm_devlog::route(q, lm_devlog::Chip::kFrontEnd)) {
+    case lm_devlog::Route::kLocal:
+      n = lm_devlog::serve_local(q, tx, sizeof tx);
+      break;
+    case lm_devlog::Route::kForwardP4:
+      g_stats.local--;
+      if (frontend_p4_up()) return -3;
+      n = lm_devlog::encode_error(q, "player_unavailable", tx, sizeof tx);
+      break;
+    case lm_devlog::Route::kBadSource:
+      n = lm_devlog::encode_error(q, "unsupported_source", tx, sizeof tx);
+      break;
+  }
+  return n > 0 ? n : -1;
 }
 
 // A rename: persisted, advertised over BLE and mDNS, and handed to the P4 (LK_OP_NAME).
@@ -569,6 +599,10 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     g_stats.local++;
     const int32_t n = ota_encode_tls_info(g_tls_state, g_cert_sha, g_tls_persisted, tx, sizeof tx);
     return n > 0 ? (int)n : -1;
+  }
+  {
+    const int n = devlog_reply(session, msg, len);
+    if (n != -2 && n != -3) return n;
   }
   {
     const int32_t n = lm_relay_local(msg, len, tx, sizeof tx);
@@ -1049,6 +1083,8 @@ void frontend_dfu_requested(void) {
 }
 
 void setup() {
+  // The device log's keep ring first (devlog.h): what the last reset left, this boot's marker.
+  lm_devlog::boot();
   Serial.begin(115200);
   // The console's TX is non-blocking (the log drain task writes it): a disconnected
   // console never stalls the loop.

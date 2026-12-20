@@ -177,6 +177,21 @@ void test_full_page_fits_the_relay_buffer() {
   assert(b + bl == out + n);
 }
 
+void test_route_by_source() {
+  Request q;
+  q.source = 0;
+  assert(route(q, Chip::kPlayer) == Route::kLocal);
+  assert(route(q, Chip::kFrontEnd) == Route::kLocal);  // the front end's own ring, P4 up or not
+  assert(route(q, Chip::kP4) == Route::kLocal);
+  q.source = 1;
+  assert(route(q, Chip::kFrontEnd) == Route::kForwardP4);
+  assert(route(q, Chip::kP4) == Route::kLocal);  // what the front end forwarded
+  assert(route(q, Chip::kPlayer) == Route::kBadSource);
+  q.source = 2;
+  assert(route(q, Chip::kFrontEnd) == Route::kBadSource);
+  assert(route(q, Chip::kP4) == Route::kBadSource);
+}
+
 void test_clamp() {
   assert(clamp_max_bytes(0, 1024) == 1024);
   assert(clamp_max_bytes(100, 1024) == 100);
@@ -195,6 +210,7 @@ int main(int argc, char **argv) {
                           {"encode_golden_closes", test_encode_golden_closes},
                           {"encode_golden_error", test_encode_golden_error},
                           {"full_page_fits_the_relay_buffer", test_full_page_fits_the_relay_buffer},
+                          {"route_by_source", test_route_by_source},
                           {"clamp", test_clamp},
                       });
 }
