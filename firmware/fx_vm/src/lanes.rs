@@ -646,6 +646,48 @@ pub mod k {
         }
     }
 
+    /// Kernel `id` on its portable body into `x` and on PIE into `y` (both hold
+    /// the same input row), with the self-test's operands. One copy of each body
+    /// for the self-test and the mismatch report.
+    #[cfg(fx_pie)]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn run_pair(
+        id: u32,
+        x: *mut f32,
+        y: *mut f32,
+        bp: *const f32,
+        cp: *const f32,
+        v: u32,
+        kind: u32,
+        m: u32,
+        sh: u32,
+    ) {
+        match id {
+            COPY => (portable::copy(x, bp), pie::fxl_copy(y, bp)),
+            BCAST => (portable::bcast(x, v), pie::fxl_bcast(y, &v)),
+            ADD_I => (portable::add_i(x, bp), pie::fxl_add_i(y, bp)),
+            SUB_I => (portable::sub_i(x, bp), pie::fxl_sub_i(y, bp)),
+            MIN_I => (portable::min_i(x, bp), pie::fxl_min_i(y, bp)),
+            MAX_I => (portable::max_i(x, bp), pie::fxl_max_i(y, bp)),
+            CMP_I => (portable::cmp_i(x, bp, kind), pie::fxl_cmp_i(y, bp, kind)),
+            NEG_F => (
+                portable::xor_c(x, 0x8000_0000),
+                pie::fxl_xor_c(y, 0x8000_0000),
+            ),
+            ABS_F => (
+                portable::and_c(x, 0x7fff_ffff),
+                pie::fxl_and_c(y, 0x7fff_ffff),
+            ),
+            NEG_I => (portable::neg_i(x), pie::fxl_neg_i(y)),
+            ABS_I => (portable::abs_i(x), pie::fxl_abs_i(y)),
+            AND => (portable::and_c(x, m), pie::fxl_and_c(y, m)),
+            SHL => (portable::shl(x, sh), pie::fxl_shl(y, sh)),
+            SAR => (portable::sar(x, sh), pie::fxl_sar(y, sh)),
+            _ => (portable::clamp_i(x, bp, cp), pie::fxl_clamp_i(y, bp, cp)),
+        };
+    }
+
     /// Run every PIE kernel against its portable body over `rounds` batches of
     /// test vectors (edges + random), on this chip. Returns the mask of kernels
     /// that matched bit for bit every time; the caller installs it with
@@ -659,65 +701,29 @@ pub mod k {
         #[cfg(fx_pie)]
         {
             #[repr(C, align(64))]
-            struct T([Row; 6]);
-            let mut t = T([[0.0; L]; 6]);
+            struct T([Row; 5]);
+            let mut t = T([[0.0; L]; 5]);
             let mut ok = (1u32 << N_KERNELS) - 1;
             let mut s = 0x1234_5678u32;
             for round in 0..rounds {
-                let (a, rest) = t.0.split_at_mut(1);
-                let (b, rest) = rest.split_at_mut(1);
-                let (c, rest) = rest.split_at_mut(1);
-                let (pa, pb) = rest.split_at_mut(1);
-                let (a, b, c, pa, pb) = (&mut a[0], &mut b[0], &mut c[0], &mut pa[0], &mut pb[0]);
+                let [a, b, c, pa, pb] = &mut t.0;
                 fill(a, &mut s, round);
                 fill(b, &mut s, round + 1);
                 fill(c, &mut s, round + 2);
                 let sh = next(&mut s) & 31;
                 let kind = next(&mut s) % 6;
                 let m = next(&mut s);
-                let eq = |x: &Row, y: &Row| {
-                    x.iter()
-                        .zip(y.iter())
-                        .all(|(p, q)| p.to_bits() == q.to_bits())
-                };
-                macro_rules! check {
-                    ($id:expr, $port:expr, $pie:expr) => {{
-                        *pa = *a;
-                        *pb = *a;
-                        unsafe {
-                            $port(pa.as_mut_ptr());
-                            $pie(pb.as_mut_ptr());
-                        }
-                        if !eq(pa, pb) {
-                            ok &= !(1 << $id);
-                        }
-                    }};
-                }
-                let (bp, cp) = (b.as_ptr(), c.as_ptr());
                 let v = next(&mut s);
-                check!(COPY, |d| portable::copy(d, bp), |d| pie::fxl_copy(d, bp));
-                check!(BCAST, |d| portable::bcast(d, v), |d| pie::fxl_bcast(d, &v));
-                check!(ADD_I, |d| portable::add_i(d, bp), |d| pie::fxl_add_i(d, bp));
-                check!(SUB_I, |d| portable::sub_i(d, bp), |d| pie::fxl_sub_i(d, bp));
-                check!(MIN_I, |d| portable::min_i(d, bp), |d| pie::fxl_min_i(d, bp));
-                check!(MAX_I, |d| portable::max_i(d, bp), |d| pie::fxl_max_i(d, bp));
-                check!(CMP_I, |d| portable::cmp_i(d, bp, kind), |d| pie::fxl_cmp_i(
-                    d, bp, kind
-                ));
-                check!(NEG_F, |d| portable::xor_c(d, 0x8000_0000), |d| {
-                    pie::fxl_xor_c(d, 0x8000_0000)
-                });
-                check!(ABS_F, |d| portable::and_c(d, 0x7fff_ffff), |d| {
-                    pie::fxl_and_c(d, 0x7fff_ffff)
-                });
-                check!(NEG_I, |d| portable::neg_i(d), |d| pie::fxl_neg_i(d));
-                check!(ABS_I, |d| portable::abs_i(d), |d| pie::fxl_abs_i(d));
-                check!(AND, |d| portable::and_c(d, m), |d| pie::fxl_and_c(d, m));
-                check!(SHL, |d| portable::shl(d, sh), |d| pie::fxl_shl(d, sh));
-                check!(SAR, |d| portable::sar(d, sh), |d| pie::fxl_sar(d, sh));
-                check!(CLAMP_I, |d| portable::clamp_i(d, bp, cp), |d| {
-                    pie::fxl_clamp_i(d, bp, cp)
-                });
+                for id in 0..N_KERNELS {
+                    *pa = *a;
+                    *pb = *a;
+                    unsafe {
+                        run_pair(id, pa.as_mut_ptr(), pb.as_mut_ptr(), b.as_ptr(), c.as_ptr(), v, kind, m, sh);
+                    }
+                    if pa.iter().zip(pb.iter()).any(|(p, q)| p.to_bits() != q.to_bits()) {
+                        ok &= !(1 << id);
+                    }
+                }
             }
             ok
         }
@@ -743,32 +749,8 @@ pub mod k {
             let v = next(&mut s);
             *pa = *a;
             *pb = *a;
-            let (bp, cp) = (b.as_ptr(), c.as_ptr());
-            let (x, y) = (pa.as_mut_ptr(), pb.as_mut_ptr());
             unsafe {
-                match id {
-                    COPY => (portable::copy(x, bp), pie::fxl_copy(y, bp)),
-                    BCAST => (portable::bcast(x, v), pie::fxl_bcast(y, &v)),
-                    ADD_I => (portable::add_i(x, bp), pie::fxl_add_i(y, bp)),
-                    SUB_I => (portable::sub_i(x, bp), pie::fxl_sub_i(y, bp)),
-                    MIN_I => (portable::min_i(x, bp), pie::fxl_min_i(y, bp)),
-                    MAX_I => (portable::max_i(x, bp), pie::fxl_max_i(y, bp)),
-                    CMP_I => (portable::cmp_i(x, bp, kind), pie::fxl_cmp_i(y, bp, kind)),
-                    NEG_F => (
-                        portable::xor_c(x, 0x8000_0000),
-                        pie::fxl_xor_c(y, 0x8000_0000),
-                    ),
-                    ABS_F => (
-                        portable::and_c(x, 0x7fff_ffff),
-                        pie::fxl_and_c(y, 0x7fff_ffff),
-                    ),
-                    NEG_I => (portable::neg_i(x), pie::fxl_neg_i(y)),
-                    ABS_I => (portable::abs_i(x), pie::fxl_abs_i(y)),
-                    AND => (portable::and_c(x, m), pie::fxl_and_c(y, m)),
-                    SHL => (portable::shl(x, sh), pie::fxl_shl(y, sh)),
-                    SAR => (portable::sar(x, sh), pie::fxl_sar(y, sh)),
-                    _ => (portable::clamp_i(x, bp, cp), pie::fxl_clamp_i(y, bp, cp)),
-                };
+                run_pair(id, pa.as_mut_ptr(), pb.as_mut_ptr(), b.as_ptr(), c.as_ptr(), v, kind, m, sh);
             }
             for l in 0..L {
                 if pa[l].to_bits() != pb[l].to_bits() {
