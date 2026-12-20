@@ -2883,7 +2883,25 @@ extern "C" bool lm_mesh_on();
 // The group's return goes this far ahead on the show clock: every member fades on one frame.
 static const uint32_t kKioskReturnLeadMs = 300;
 
+// Whether `in` is a live move (live_move.rs): a seq'd uncommitted set_uniforms / seq'd
+// set_crossfade, alone or as a fire-and-forget mesh_send's inner.
+extern "C" bool lm_live_move(const uint8_t *data, size_t len);
+static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply);
+
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
+  int n = ws_dispatch(in, len, reply);
+  // Every reply to a live move is best-effort (C8, ctrldrop): its ControlAck, an error, and
+  // as a gateway its mesh_send result, including the MESH_SEND_BUSY refusal of a slider
+  // batch. Nobody waits on one (the app frees its in-flight slot after 100 ms), and a
+  // must-deliver reply on a send window a drag keeps full blocks loopTask in tls_write_all:
+  // the mesh RX ring and outbox overflow (more BUSY), and after 3 s with no ACK the phone's
+  // control socket closes. Replies to anything awaited (a commit, an effect load, a
+  // mesh_send that wants its result) stay must-deliver.
+  if (n > 0 && !g_reply_droppable && lm_live_move(in, len)) g_reply_droppable = true;
+  return n;
+}
+
+static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   g_reply_droppable = false;
 #if defined(LM_CTRL_TRACE)
   {

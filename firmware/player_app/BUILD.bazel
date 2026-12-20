@@ -112,6 +112,7 @@ rust_static_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "live_move.rs",
         "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -184,6 +185,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "live_move.rs",
         "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -243,6 +245,7 @@ rust_library(
         "fxdbg.rs",
         "gm.rs",
         "kiosk_ffi.rs",
+        "live_move.rs",
         "loop_ffi.rs",
         "power_ffi.rs",
         "rtc_ffi.rs",
@@ -1501,6 +1504,7 @@ cc_library(
 rust_static_library(
     name = "relay_ffi",
     srcs = [
+        "live_move.rs",
         "pb_out.rs",
         "relay_ffi.rs",
         "wifi_ffi.rs",
@@ -1524,6 +1528,7 @@ rust_static_library(
 rust_library(
     name = "relay_ffi_host",
     srcs = [
+        "live_move.rs",
         "pb_out.rs",
         "relay_ffi.rs",
         "wifi_ffi.rs",
@@ -1551,6 +1556,26 @@ rust_test(
         "//shared/protocol/rust:ledmapper_pb",
         "@crates//:micropb",
     ],
+)
+
+# Which replies a gateway may drop on a full send window (live_move.rs, C8): the same
+# test against both gateways' crates, the C6 player and the P4 front end.
+rust_test(
+    name = "live_move_player_test",
+    srcs = ["tests/live_move.rs"],
+    aliases = {":player_ffi_host": "ffi"},
+    crate_root = "tests/live_move.rs",
+    edition = "2021",
+    deps = [":player_ffi_host"],
+)
+
+rust_test(
+    name = "live_move_relay_test",
+    srcs = ["tests/live_move.rs"],
+    aliases = {":relay_ffi_host": "ffi"},
+    crate_root = "tests/live_move.rs",
+    edition = "2021",
+    deps = [":relay_ffi_host"],
 )
 
 cc_binary(

@@ -25,6 +25,9 @@ use pb_out::{write_arm, PbOut};
 // The Wi-Fi rejoin policy (auto / fixed / manual / offline): config + protocol arms.
 mod wifi_ffi;
 pub use wifi_ffi::*;
+// Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
+pub mod live_move;
+pub use live_move::lm_live_move;
 
 /// The frame's `ClientMessage` arm, read in place.
 fn client_arm(frame: &[u8]) -> Option<CArm<'_>> {
