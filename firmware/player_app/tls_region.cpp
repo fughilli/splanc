@@ -20,16 +20,23 @@ namespace {
 //
 // With several wss sessions (LM_WSS_SESSIONS, the P4's C6 front end) the dynamic buffers
 // keep an idle session's records freed, and the loop serves one session at a time, so the
-// slots cover one partly received record per session plus one being written: N + 1 (2 at
-// N = 1). Each further session's handshake state takes ~4 KB more of the small region:
-// measured on the front end with two sessions and churn, 2 of 3 slots and 10,948 of
-// 14,336 B at peak, no fallbacks (docs/design/p4-c6-split.md §4.3.1).
+// slots cover one partly received record per session plus one being written: N + 1.
+// Each further session's handshake state takes ~4 KB more of the small region: measured
+// on the front end with two sessions and churn, 2 of 3 slots and 10,948 of 14,336 B at
+// peak, no fallbacks (docs/design/p4-c6-split.md §4.3.1).
+//
+// A single-session player has ONE slot. Its second slot only ever held the
+// connection-reset RX buffer, a full-size record buffer until #1108 made it ~45 B in the
+// small region. Since then, across a full HITL merge-train run (57 tests, 2,700+ status
+// lines, train 1220-119), no player has had two record buffers live at once
+// (slots_peak=1). Two at once still works: the second falls back to the heap (fb=).
+// The 6,912 B is boot heap, which sizes the LED buffers (boot_heap_budget_test).
 #ifndef LM_WSS_SESSIONS
 #define LM_WSS_SESSIONS 1
 #endif
 using lm_tls::kSlotMin;
 using lm_tls::kSlotSize;
-constexpr int kSlots = LM_WSS_SESSIONS + 1;
+constexpr int kSlots = LM_WSS_SESSIONS == 1 ? 1 : LM_WSS_SESSIONS + 1;
 constexpr size_t kSmallSize = (10 + 4 * (LM_WSS_SESSIONS - 1)) * 1024;
 
 alignas(16) uint8_t g_slot_mem[kSlots][kSlotSize];
