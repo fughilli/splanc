@@ -202,6 +202,9 @@ const MESH_SENT_KEEP = 32;
 export const HELLO_RETRY_MS = 1000;
 /** ...for at most this long (a P4 that never comes up falls back to the normal timeout). */
 export const HELLO_RETRY_MAX_MS = 180_000;
+/** How long {@link LedMapperClient.checkAlive} waits for any answer from the lamp. Generous:
+ * a P4 lamp's front end answers a ping only after its P4 (up to 1 s), and a lamp may be busy. */
+export const ALIVE_CHECK_TIMEOUT_MS = 6000;
 /** How long after a whole-mesh send an error{unsupported} is taken as that fixture saying it
  * can't be the gateway (and the other mesh_sends' identical answers are dropped). */
 const MESH_NO_GATEWAY_WINDOW_MS = 3000;
@@ -459,6 +462,8 @@ export class LedMapperClient {
   readonly otaPipelined = true;
   // One-shot listeners for the next handshake's welcome (waitForWelcome).
   private welcomeListeners = new Set<(w: WelcomeMessage) => void>();
+  /** Messages received on the current socket (checkAlive: any answer proves the link). */
+  private rxCount = 0;
   private pingWaiters = new Map<number, { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }>();
 
   // Perf-report subscribers: perf_report arrives both as a reply to
@@ -663,6 +668,7 @@ export class LedMapperClient {
         this.send({ type: "hello", client: this.clientName, appVersion: this.appVersion });
       };
       sock.onmessage = (ev) => {
+        if (this.sock === sock) this.rxCount++;
         const msg = this.parse(ev.data);
         if (msg === null) return;
         if (msg.type === "welcome") {
@@ -2604,6 +2610,36 @@ export class LedMapperClient {
       /* the socket went: its waiters fail with it */
     }
     return true;
+  }
+
+  /**
+   * Is the link still carrying anything? For when the app comes back to the foreground or
+   * the network changes: a phone that slept, or roamed, can hold a socket that looks open
+   * but reaches nothing (no FIN or RST ever arrived). Sliders then do nothing, silently, while
+   * the app shows the lamp as connected, until TCP gives up minutes later.
+   *
+   * Sends one ping. Any message from the lamp within `timeoutMs` (the pong, or anything
+   * else: a P4 front end may answer player_unavailable) proves the link, and so does a
+   * request in flight, whose own deadline governs. Only silence recycles the socket (the
+   * normal reconnect follows). Resolves true while the link is alive.
+   */
+  async checkAlive(timeoutMs = ALIVE_CHECK_TIMEOUT_MS): Promise<boolean> {
+    if (!this.isConnected) return false;
+    if (this.waiters.size > 0 || this.otaFifo.length > 0) return true;
+    const sock = this.sock;
+    const rx = this.rxCount;
+    try {
+      await this.ping(timeoutMs);
+      return true;
+    } catch (e) {
+      if (this.sock !== sock || !this.isConnected) return false;
+      if (this.rxCount !== rx) return true;
+      if (e instanceof RequestTimeoutError) {
+        this.recycleStalledSocket();
+        return false;
+      }
+      return true;
+    }
   }
 
   /** One time_sync_ping round trip as a liveness check (the clock is left alone):

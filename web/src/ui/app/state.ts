@@ -121,6 +121,26 @@ class AppState {
     };
   }
 
+  private foregroundHooked = false;
+  /** Coming back to the foreground, or back online: check the lamp's link (client.ts
+   * checkAlive). A phone that slept or roamed can hold a dead socket the app still shows
+   * as connected, with every slider silently doing nothing. */
+  private hookForeground(): void {
+    if (this.foregroundHooked || typeof document === "undefined") return;
+    this.foregroundHooked = true;
+    const check = (): void => {
+      const c = this.client;
+      if (!pageVisible() || !c?.isConnected) return;
+      void c.checkAlive().then((alive) => {
+        if (!alive) logEvent("conn", "foreground check: the link was silent, reconnecting", {});
+      });
+    };
+    document.addEventListener("visibilitychange", check);
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("online", check);
+    }
+  }
+
   private flowTick(): void {
     const c = this.client;
     if (!c?.isConnected || !this.flows.shouldKeepAlive(Date.now(), pageVisible())) return;
@@ -180,6 +200,7 @@ class AppState {
       expect?: { name?: string; bleId?: string };
     },
   ): void {
+    this.hookForeground();
     // Release the current connection without probing the device it frees yet: when it
     // is the device we are about to connect to (every reload: restoreActive), that probe
     // opened a second wss next to this one, the player's one TLS slot took one of them
