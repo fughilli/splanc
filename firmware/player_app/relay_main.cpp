@@ -915,13 +915,26 @@ void log_status() {
 
 // -- the transport's lm_* seam (netstack_transport.h) ----------------------------------
 
+// Whether `in` is a live move (live_move.rs): a seq'd uncommitted set_uniforms / seq'd
+// set_crossfade, alone or as a fire-and-forget mesh_send's inner.
+extern "C" bool lm_live_move(const uint8_t *data, size_t len);
+// Whether the reply lm_ws_dispatch just produced is best-effort.
+static bool g_reply_droppable = false;
+
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   *reply = tx;
-  return handle(netstack_ws_session(), in, len);
+  const int n = handle(netstack_ws_session(), in, len);
+  // A reply to a live move (C8, ctrldrop) is best-effort: the P4's ControlAck, its error,
+  // player_unavailable, and the mesh_send result of a whole-mesh slider batch including its
+  // MESH_SEND_BUSY refusal. Nobody waits on one (the app frees its in-flight slot after
+  // 100 ms); blocking loopTask on a send window the drag keeps full starves the mesh and the
+  // P4 link, and after 3 s with no ACK closes the phone's control socket.
+  g_reply_droppable = n > 0 && lm_live_move(in, len);
+  return n;
 }
 
-// Every reply is the P4's or a must-deliver of ours: none may be dropped on a full window.
-bool lm_ws_reply_droppable() { return false; }
+// Everything else is the P4's or a must-deliver of ours: never dropped on a full window.
+bool lm_ws_reply_droppable() { return g_reply_droppable; }
 // A newcomer may take the session over (#444): the uploads and updates that make a session
 // busy are the P4's, and it refuses a second client's window itself (link_transport.cpp).
 bool lm_ws_session_busy() { return false; }

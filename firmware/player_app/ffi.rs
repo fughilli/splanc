@@ -93,6 +93,9 @@ pub mod gm;
 pub use gm::*;
 // Loop mode (loop_ffi.rs, docs/design/loop-mode.md).
 pub mod loop_ffi;
+// Live moves: replies the transport may drop on a full send window (live_move.rs, C8).
+pub mod live_move;
+pub use live_move::lm_live_move;
 
 /// The frame's `ClientMessage` arm, read IN PLACE (pbview: no by-value
 /// envelope, no capacity profile). None when the frame isn't a valid encoding.
