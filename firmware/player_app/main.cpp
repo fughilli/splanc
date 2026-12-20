@@ -1485,6 +1485,73 @@ static inline Rgb cc_apply(const uint8_t rgb[3]) {
   return c;
 }
 
+#ifdef LM_FXDG
+#include "firmware/player_app/fxdg_fxb_res.h"
+// TEST IMAGE (:esp32p4_player_c6_fxdg): the real-render digest check. At boot it maps a
+// synthetic fixture (lm_fxdg_map) and runs phases of kFxdgFrames frames each through
+// the normal render loop:
+//   phases 0..3: each of the owner's four effects alone (deck A);
+//   phase 4: effect 0 crossfading into effect 1 at 0.37, linear RGB, CPU blend;
+//   phase 5: the same with the experimental PPA blend.
+// Every frame logs `[fxdg] f=<seq> t=<bits> dt=<bits> n=<leds> h=<fnv>` over the
+// colours before colour correction. In phase 5 the digest is of the CPU blend of the
+// same two deck outputs, and the PPA's difference from it is counted (ppa=<channels
+// off>/<max>). tools/fxdg_replay.rs replays the log on the host and checks every frame.
+static constexpr uint32_t kFxdgLeds = 1024, kFxdgFrames = 90;
+static const struct {
+  const char *name;
+  const char *fxb;
+  const size_t *len;
+} kFxdgFx[] = {
+    {"fire_helix_moving_opt", fire_helix_moving_opt_fxb, &fire_helix_moving_opt_fxb_len},
+    {"metaballs_sign_opt", metaballs_sign_opt_fxb, &metaballs_sign_opt_fxb_len},
+    {"rainbow_overload_sign_2_opt", rainbow_overload_sign_2_opt_fxb, &rainbow_overload_sign_2_opt_fxb_len},
+    {"rainforest_opt", rainforest_opt_fxb, &rainforest_opt_fxb_len},
+};
+static int g_fxdg_phase = -1;
+static uint32_t g_fxdg_left = 0;
+static uint32_t g_fxdg_h = 0, g_fxdg_ppa_off = 0, g_fxdg_ppa_max = 0;
+static inline void fxdg_hash(const uint8_t *p, size_t k) {
+  for (size_t i = 0; i < k; i++) g_fxdg_h = (g_fxdg_h ^ p[i]) * 16777619u;
+}
+
+// Before each frame, under the player lock: move to the next phase when this one is done.
+static void fxdg_sequence() {
+  if (g_fxdg_phase >= 6) return;
+  if (g_fxdg_left == 0) {
+    if (g_fxdg_phase >= 0) {
+      char st[160];
+      size_t k = lm_fx_lanes(-1, st, sizeof st - 1);
+      st[k] = 0;
+      Log().printf("[fxdg] end phase=%d %s\n", g_fxdg_phase, st);
+    }
+    g_fxdg_phase++;
+    bool ok = true;
+    if (g_fxdg_phase == 0) {
+      uint8_t po[96];
+      lm_power_console((const uint8_t *)"ON INSTANT", 10, millis(), po, sizeof po);
+      Log().printf("[fxdg] map n=%u\n", (unsigned)lm_fxdg_map(kFxdgLeds));
+    }
+    if (g_fxdg_phase < 6) {
+      int a = g_fxdg_phase < 4 ? g_fxdg_phase : 0;
+      ok = lm_fxdg_deck_b(nullptr, 0, 0.0f, false) && lm_fx_load((const uint8_t *)kFxdgFx[a].fxb, *kFxdgFx[a].len);
+      lm_fx_set_active(true);
+      if (g_fxdg_phase >= 4) ok = ok && lm_fxdg_deck_b((const uint8_t *)kFxdgFx[1].fxb, *kFxdgFx[1].len, 0.37f, g_fxdg_phase == 5);
+      Log().printf("[fxdg] phase=%d a=%s b=%s xf=%s ok=%d\n", g_fxdg_phase, kFxdgFx[a].name,
+                   g_fxdg_phase >= 4 ? kFxdgFx[1].name : "-",
+                   g_fxdg_phase == 5 ? "ppa" : g_fxdg_phase == 4 ? "cpu" : "-", (int)ok);
+      g_fxdg_left = kFxdgFrames;
+    } else {
+      Log().printf("[fxdg] done\n");
+      return;
+    }
+  }
+  g_fxdg_left--;
+  g_fxdg_h = 2166136261u;
+  g_fxdg_ppa_off = g_fxdg_ppa_max = 0;
+}
+#endif
+
 #if CONFIG_IDF_TARGET_ESP32P4
 // EXPERIMENTAL PPA crossfade (SetCrossfade.ppa_blend, off unless a crossfade asks for
 // it). When both decks render mid-fade, render_once shades deck A and deck B into
@@ -1567,6 +1634,18 @@ __attribute__((noinline)) static uint32_t p4_ppa_xfade_finish(uint32_t n, P4Xfad
     const uint8_t *pa = xf->a + 3 * i, *pb = xf->b + 3 * i;
     switch (xf->flags[i]) {
       case P4Xfade::kBoth:
+#ifdef LM_FXDG
+        {
+          uint8_t c[3];
+          lm_fx_xfade_cpu(pa, pb, c);
+          fxdg_hash(c, 3);
+          for (int k = 0; k < 3 && hw; k++) {
+            int d = abs((int)xf->out[3 * i + k] - (int)c[k]);
+            if (d) g_fxdg_ppa_off++;
+            if ((uint32_t)d > g_fxdg_ppa_max) g_fxdg_ppa_max = (uint32_t)d;
+          }
+        }
+#endif
         if (hw) {
           out_leds[i] = cc_apply(xf->out + 3 * i);
         } else {
@@ -1576,14 +1655,23 @@ __attribute__((noinline)) static uint32_t p4_ppa_xfade_finish(uint32_t n, P4Xfad
         }
         break;
       case P4Xfade::kA:
+#ifdef LM_FXDG
+        fxdg_hash(pa, 3);
+#endif
         out_leds[i] = cc_apply(pa);
         break;
       case P4Xfade::kB:
+#ifdef LM_FXDG
+        fxdg_hash(pb, 3);
+#endif
         out_leds[i] = cc_apply(pb);
         break;
       case P4Xfade::kUnmapped:
         break;  // already black
       default:
+#ifdef LM_FXDG
+        fxdg_hash((const uint8_t *)"\xee", 1);
+#endif
         bad++;  // cancelled on both decks: keep the LED's previous colour
     }
   }
@@ -3440,6 +3528,9 @@ static uint32_t render_once() {
   // effect / idle branches below.
   // A group-capture pattern with stop_after_ms ends by itself (a phone that
   // died mid-capture must not leave the fixture flashing).
+#ifdef LM_FXDG
+  fxdg_sequence();
+#endif
   lm_pattern_expire((int64_t)millis());
   if (lm_pattern_timing(&epoch_ms, &bit_period_us, &cycle_frames, &led_count)) {
     // Integer pattern clock — no f64. Elapsed ms since the epoch, then frames =
@@ -3690,6 +3781,10 @@ static uint32_t render_once() {
         }
         uint32_t ok = lm_fx_shade_batch(i0, m, bxyz, brgb);
         for (uint32_t j = 0; j < m; j++) {
+#ifdef LM_FXDG
+          if (ok & (1u << j)) fxdg_hash(&brgb[3 * j], 3);
+          else fxdg_hash((const uint8_t *)"\xee", 1);
+#endif
           if (ok & (1u << j)) {
             leds[i0 + j] = cc_apply(&brgb[3 * j]);
           } else {
@@ -3699,6 +3794,17 @@ static uint32_t render_once() {
         i0 += m;
       }
       if (ppa_xf) shade_bad += p4_ppa_xfade_finish(n, &xf, leds);
+#ifdef LM_FXDG
+      if (g_fxdg_phase >= 0 && g_fxdg_phase < 6) {
+        uint32_t tb, db;
+        memcpy(&tb, &fx_time_s, 4);
+        memcpy(&db, &dt_s, 4);
+        Log().printf("[fxdg] f=%u t=%08x dt=%08x n=%u h=%08x cyc=%u ppa=%u/%u\n", (unsigned)this_seq,
+                     (unsigned)tb, (unsigned)db, (unsigned)n, (unsigned)g_fxdg_h,
+                     (unsigned)(esp_cpu_get_cycle_count() - c_update_end), (unsigned)g_fxdg_ppa_off,
+                     (unsigned)g_fxdg_ppa_max);
+      }
+#endif
       (void)rgb;
       (void)xyz;
 #else

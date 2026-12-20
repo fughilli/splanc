@@ -1933,8 +1933,8 @@ P4_PLAYER_MODULES = select({
 # never migrates a factory C6: c6migrate does that once, by hand.
 #
 #   bazel run -c opt //firmware/player_app:flash_esp32p4_player_c6 -- --port /dev/cu.usbmodem…
-cc_binary(
-    name = "player_app_link_sdio",
+[cc_binary(
+    name = name,
     srcs = [
         "clock_watch.h",
         "console_watch.h",
@@ -1983,7 +1983,7 @@ cc_binary(
         "LM_SENSOR_SDA=7",
         "LM_SENSOR_SCL=8",
         "LM_SENSOR_INT=-1",
-    ] + led_cap_defines(),
+    ] + led_cap_defines() + extra_defines,
     target_compatible_with = select({
         "@embedded//platforms:is_esp32p4": [],
         "//conditions:default": ["@platforms//:incompatible"],
@@ -2009,8 +2009,16 @@ cc_binary(
         "//firmware/p4/link:link_mesh",
         "@embedded//libs/board:arduino_core",
         "@embedded//libs/vendor:preferences",
-    ] + P4_PLAYER_MODULES,
-)
+    ] + P4_PLAYER_MODULES + extra_deps,
+) for name, extra_defines, extra_deps in [
+    ("player_app_link_sdio", [], []),
+    # The LM_FXDG test image (below).
+    (
+        "player_app_link_sdio_fxdg",
+        ["LM_FXDG"],
+        [":fxdg_fxb_res"],
+    ),
+]]
 
 firmware_binary(
     name = "esp32p4_player_c6",
@@ -2019,6 +2027,52 @@ firmware_binary(
     flash_size = "16MB",
     opt_mode = "opt",
     tags = ["manual"],
+)
+
+# TEST IMAGE (-DLM_FXDG): the P4 player that, at boot, maps a synthetic 1024-LED
+# fixture (lm_fxdg_map), plays the owner's four effects (fx_perf_bench/optimized)
+# through the real render loop (lanes + PIE) and logs a digest of every frame's
+# colours with the exact time/dt it rendered (`[fxdg]` lines), then a two-deck
+# crossfade with the PPA blend off and on. `fxdg_replay` replays the log through
+# lm_fx_shade on the host and checks every frame. Never shipped.
+FXDG_EFFECTS = [
+    "fire_helix_moving_opt",
+    "metaballs_sign_opt",
+    "rainbow_overload_sign_2_opt",
+    "rainforest_opt",
+]
+
+[genrule(
+    name = "fxdg_%s_fxb" % e,
+    srcs = ["//firmware/fx_perf_bench:optimized/%s.fx" % e],
+    outs = ["fxdg/%s.fxb" % e],
+    cmd = "$(execpath //fx_compiler:fx_compile) $(SRCS) $@",
+    tools = ["//fx_compiler:fx_compile"],
+) for e in FXDG_EFFECTS]
+
+# -> fire_helix_moving_opt_fxb[] / _len, ...
+c_resource_library(
+    name = "fxdg_fxb_res",
+    srcs = [":fxdg_%s_fxb" % e for e in FXDG_EFFECTS],
+)
+
+firmware_binary(
+    name = "esp32p4_player_c6_fxdg",
+    binary = ":player_app_link_sdio_fxdg",
+    board = "esp32p4",
+    flash_size = "16MB",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+# The host side of the LM_FXDG check: fxdg_replay <log> <fxb>... (the same four, in
+# FXDG_EFFECTS order).
+rust_binary(
+    name = "fxdg_replay",
+    srcs = ["tools/fxdg_replay.rs"],
+    data = [":fxdg_%s_fxb" % e for e in FXDG_EFFECTS],
+    edition = "2021",
+    deps = [":player_ffi_host"],
 )
 
 esptool_flash(
