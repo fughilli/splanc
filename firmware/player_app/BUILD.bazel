@@ -974,6 +974,19 @@ cc_test(
     deps = [":unmapped_layout"],
 )
 
+# Low-brightness temporal dithering (pulse-density modulation) for the strip output,
+# used by main.cpp's render loop under LM_PDM.
+cc_library(
+    name = "pdm",
+    hdrs = ["pdm.h"],
+)
+
+cc_test(
+    name = "pdm_test",
+    srcs = ["pdm_test.cc"],
+    deps = [":pdm"],
+)
+
 cc_test(
     name = "heap_census_core_test",
     srcs = ["heap_census_core_test.cc"],
@@ -1358,6 +1371,7 @@ cc_library(
         "clock_watch.h",
         "systimer_guard.h",
         "main.cpp",
+        "pdm.h",
         "unmapped_layout.h",
         "player_module.h",
         "player_ffi.h",
@@ -1971,6 +1985,7 @@ P4_PLAYER_MODULES = select({
         "ota_app.h",
         "ota_p4.cpp",
         "p4_health.h",
+        "pdm.h",
         "player_ffi.h",
         "player_module.h",
         "sensor_bus.cpp",
@@ -1991,6 +2006,8 @@ P4_PLAYER_MODULES = select({
     linkopts = ["-Wl,--allow-multiple-definition"],
     local_defines = [
         "LM_NETSTACK",
+        # Low-brightness temporal dithering on the strip output (pdm.h).
+        "LM_PDM",
         "LM_LINK",
         # Ethernet + network LED outputs (docs/design/p4-ethernet-ddp.md).
         "LM_NETOUT",
@@ -2171,6 +2188,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "pdm.h",
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
@@ -2254,6 +2272,7 @@ cc_binary(
         "improv_ble.h",
         "led_config.h",
         "main.cpp",
+        "pdm.h",
         "player_ffi.h",
         "player_module.h",
         "serial_log.h",
@@ -2783,6 +2802,7 @@ py_test(
         "console_watch.h",
         "main.cpp",
         "net_output.cpp",
+        "pdm.h",
         "serial_log.h",
         "stack_bound.json",
         "stack_bound_p4.json",
@@ -2811,6 +2831,7 @@ py_test(
         "clock_watch.h",
         "console_watch.h",
         "main.cpp",
+        "pdm.h",
         "player_module.h",
         "sensor_bus.cpp",
         "serial_log.h",

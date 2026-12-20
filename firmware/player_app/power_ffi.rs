@@ -352,6 +352,19 @@ pub unsafe extern "C" fn lm_power_seed(rec: *const u8, len: usize, last_on: i32,
     on
 }
 
+/// The last lm_power_frame's output scale in Q16 (65536 = full).
+static mut LEVEL_Q16: u32 = 65536;
+
+/// The output scale of the last lm_power_frame in Q16 (65536 = full; 0 = off): the
+/// fine power level for the player's low-brightness temporal dithering.
+///
+/// # Safety
+/// Render task (after lm_power_frame).
+#[no_mangle]
+pub unsafe extern "C" fn lm_power_level_q16() -> u32 {
+    LEVEL_Q16
+}
+
 /// One render frame (render task, under the player mutex, before lm_fx_update):
 /// returns bit 1 = render, bit 2 = a transition settled this frame; `level_q8`
 /// gets the output scale (256 = full). Drives the transition effect's deck-B
@@ -365,6 +378,7 @@ pub unsafe extern "C" fn lm_power_frame(now: u32, level_q8: *mut u16) -> u32 {
     if !level_q8.is_null() {
         *level_q8 = f.level_q8;
     }
+    LEVEL_Q16 = f.level_q16;
     XF_OVERRIDE = f.crossfade;
     if machine().owns_deck_b() {
         if SLOT_POWER < u16::MAX - 1 {
