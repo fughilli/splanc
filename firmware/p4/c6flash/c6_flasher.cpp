@@ -536,6 +536,69 @@ int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*,
   return rc;
 }
 
+// The MD5 of huge_app's five entries (the first 160 B of its table at 0x8000; the same
+// digest the table's own MD5 row carries): nvs, otadata, app0 at 0x10000 (3 MB), spiffs,
+// coredump. layout_test.py checks it against @embedded//libs/vendor:partitions_huge_app.
+static const uint8_t kHugeAppEntriesMd5[16] = {0x98, 0xf4, 0x92, 0xa4, 0x71, 0xb5, 0x42, 0xa1,
+                                               0x57, 0x2d, 0x58, 0xe3, 0x3e, 0x61, 0x4d, 0xc8};
+static constexpr uint32_t kTableOffset = 0x8000, kHugeAppEntriesLen = 5 * 32;
+
+int c6_flash_huge_app(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char*, ...), uint8_t* dma,
+                      size_t dma_cap, void (*rom_answered)()) {
+  Ctx c = {};
+  c.log = log;
+  if (!c6_bundle_app_sha(bundle)) {
+    LOG(c, "c6flash: not a C6 bundle\n");
+    return -1;
+  }
+  if (pins.boot < 0) {
+    LOG(c, "c6flash: this board has no IO9 wire: the ROM downloader is out of reach\n");
+    return C6_FLASH_NO_CARD;
+  }
+  // The front end: the bundle's image at C6_APP0_OFFSET, written at huge_app's app0.
+  Image im = {};
+  {
+    const uint32_t count = le32(bundle.data + 4);
+    const uint8_t* entry = bundle.data + 40;
+    const uint8_t* z = entry + count * 28;
+    for (uint32_t i = 0; i < count; i++, entry += 28) {
+      if (le32(entry) == C6_APP0_OFFSET) {
+        im = {C6_HUGE_APP_APP0, le32(entry + 4), le32(entry + 8), entry + 12, z};
+        break;
+      }
+      z += le32(entry + 8);
+    }
+  }
+  if (!im.z) {
+    LOG(c, "c6flash: the bundle has no front end at 0x%x\n", (unsigned)C6_APP0_OFFSET);
+    return -1;
+  }
+  const int64_t t0 = esp_timer_get_time();
+  int rc = rom_open(c, pins, dma, dma_cap);
+  if (rc == 0) {
+    if (rom_answered) rom_answered();
+    uint8_t md5[16];
+    rc = flash_md5(c, kTableOffset, kHugeAppEntriesLen, md5);
+    if (rc == 0 && memcmp(md5, kHugeAppEntriesMd5, 16) != 0) {
+      LOG(c, "c6flash: the C6's partition table isn't huge_app: not writing\n");
+      rc = C6_FLASH_WRONG_LAYOUT;
+    } else if (rc == 0) {
+      const int64_t t = esp_timer_get_time();
+      rc = write_image(c, im);
+      LOG(c, "c6flash: huge_app app0 0x%06x %u B (%u compressed): %s, %u ms\n", (unsigned)im.offset,
+          (unsigned)im.size, (unsigned)im.zsize,
+          rc == 1 ? "already there (MD5), not written" : rc == 0 ? "written, MD5 ok" : "FAILED",
+          (unsigned)((esp_timer_get_time() - t) / 1000));
+      rc = rc == 1 ? 0 : rc ? -100 + rc : 0;
+    } else {
+      rc = -100 + rc;
+    }
+  }
+  rom_close(c, pins);
+  LOG(c, "c6flash: %s in %u ms\n", rc == 0 ? "done" : "failed", (unsigned)((esp_timer_get_time() - t0) / 1000));
+  return rc;
+}
+
 int c6_rom_erase(const C6Pins& pins, uint32_t offset, uint32_t len, int (*log)(const char*, ...)) {
   Ctx c = {};
   c.log = log;

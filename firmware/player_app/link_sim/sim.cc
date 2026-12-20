@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <deque>
+#include <map>
+#include <string>
 
 #include "fake_idf.h"
 #include "firmware/p4/c6flash/c6_bundle_frontend_res.h"
@@ -77,8 +79,16 @@ bool g_p4_up = false;  // netstack_setup has returned
 bool g_in_c6 = false, g_in_p4 = false;
 int64_t g_p4_stall_until = 0;
 
+// The C6 board behind the bus (set_c6_board) and what the P4 did to it (c6_updates).
+linksim::C6Board g_board;
+linksim::C6Updates g_updates;
+bool g_c6_torn = false;     // its front end is torn (a cut write): nothing answers on SDIO
+bool g_in_flasher = false;  // the strap put it into its flasher (c6dfu_open answers)
+bool g_cut_next_rom_write = false;
+std::map<std::string, uint32_t> g_nvs;
+
 void run_c6_once() {
-  if (g_in_c6) return;
+  if (g_in_c6 || g_c6_torn) return;
   g_in_c6 = true;
   frontend_link_poll();
   g_in_c6 = false;
@@ -237,33 +247,73 @@ esp_err_t essl_send_packet(essl_handle_t, const void *start, size_t len, uint32_
 }
 
 // -- c6_flasher.h / the bundle: the simulated C6 runs the image the P4 carries, unless a
-// test says otherwise (set_c6_runs_other_image); flashing it always fails ---------------
+// test says otherwise (set_c6_runs_other_image). Its ways in follow set_c6_board: the
+// flasher (our layout, its strap hook) and the ROM through the IO9 wire (huge_app or not);
+// none by default, so a reflash fails --------------------------------------------------
 
 const unsigned char c6_bundle_bin[] = {0};
 const size_t c6_bundle_bin_len = sizeof c6_bundle_bin;
 const uint8_t *c6_bundle_app_sha(const C6Bundle &) { return kSha; }
 int c6_flash(const C6Pins &, const C6Bundle &, int (*)(const char *, ...), uint8_t *, size_t) { return -1; }
 int c6_migrate_hosted(const C6Pins &, const C6Bundle &, int (*)(const char *, ...)) { return C6_MIGRATE_NOT_HOSTED; }
-void c6_reset_normal(const C6Pins &) {}
+int c6_flash_huge_app(const C6Pins &pins, const C6Bundle &, int (*)(const char *, ...), uint8_t *, size_t,
+                      void (*rom_answered)()) {
+  g_updates.rom_tries++;
+  if (pins.boot < 0 || !g_board.io9_wire) return C6_FLASH_NO_CARD;
+  if (rom_answered) rom_answered();
+  if (!g_board.huge_app) return C6_FLASH_WRONG_LAYOUT;
+  if (g_cut_next_rom_write) {
+    // The power goes in the middle of writing app0: the C6 has no front end left.
+    g_cut_next_rom_write = false;
+    g_c6_torn = true;
+    return -120;
+  }
+  g_updates.rom_writes++;
+  g_c6_other = false;
+  g_c6_torn = false;
+  return 0;
+}
+void c6_reset_normal(const C6Pins &) { g_in_flasher = false; }
 bool c6_card_answers(const C6Pins &) { return true; }
-// c6dfu_client.h: never reached (the simulated C6 always runs the carried image).
-void c6dfu_strap_reset(const C6Pins &) {}
-int c6dfu_open(const C6Pins &, int, C6DfuInfo *, C6Log) { return C6DFU_R_NO_FLASHER; }
-void c6dfu_close() {}
+// c6dfu_client.h: the flasher answers after the strap on our layout with a strap hook.
+void c6dfu_strap_reset(const C6Pins &) {
+  g_updates.straps++;
+  g_in_flasher = g_board.flasher_layout && (g_board.strap_hook || g_c6_torn);
+}
+int c6dfu_open(const C6Pins &, int, C6DfuInfo *, C6Log) { return g_in_flasher ? C6DFU_R_OK : C6DFU_R_NO_FLASHER; }
+void c6dfu_close() { g_in_flasher = false; }
 void c6dfu_lend_buffers(uint8_t *, size_t, uint8_t *, size_t) {}
-int c6dfu_install(const C6Bundle &, C6Log) { return C6DFU_R_NO_FLASHER; }
-// nvs.h: in memory.
+int c6dfu_install(const C6Bundle &, C6Log) {
+  if (!g_in_flasher) return C6DFU_R_NO_FLASHER;
+  g_updates.flasher_installs++;
+  g_in_flasher = false;
+  g_c6_other = false;
+  g_c6_torn = false;
+  return C6DFU_R_OK;
+}
+// nvs.h: in memory, by key (one namespace: link_transport.cpp uses "c6dfu" only).
 esp_err_t nvs_open(const char *, nvs_open_mode_t, nvs_handle_t *out) {
   *out = 1;
   return ESP_OK;
 }
-static uint8_t g_nvs_ours = 0;
-esp_err_t nvs_get_u8(nvs_handle_t, const char *, uint8_t *out) {
-  *out = g_nvs_ours;
+esp_err_t nvs_get_u8(nvs_handle_t, const char *key, uint8_t *out) {
+  const auto it = g_nvs.find(key);
+  if (it == g_nvs.end()) return ESP_ERR_NOT_FOUND;
+  *out = (uint8_t)it->second;
   return ESP_OK;
 }
-esp_err_t nvs_set_u8(nvs_handle_t, const char *, uint8_t v) {
-  g_nvs_ours = v;
+esp_err_t nvs_set_u8(nvs_handle_t, const char *key, uint8_t v) {
+  g_nvs[key] = v;
+  return ESP_OK;
+}
+esp_err_t nvs_get_u32(nvs_handle_t, const char *key, uint32_t *out) {
+  const auto it = g_nvs.find(key);
+  if (it == g_nvs.end()) return ESP_ERR_NOT_FOUND;
+  *out = it->second;
+  return ESP_OK;
+}
+esp_err_t nvs_set_u32(nvs_handle_t, const char *key, uint32_t v) {
+  g_nvs[key] = v;
   return ESP_OK;
 }
 esp_err_t nvs_commit(nvs_handle_t) { return ESP_OK; }
@@ -294,6 +344,7 @@ void lm_netstack_osc_rx(const uint8_t *data, size_t len) { g_osc.emplace_back(da
 void netstack_console_hook(const char *, size_t) {}
 extern "C" void lm_link_identity(const char *, const char *) {}
 extern "C" void lm_link_frontend_features(uint32_t) {}
+extern "C" void lm_link_frontend_image(const uint8_t *, int) {}
 extern "C" void lm_link_timebase(bool, int64_t, int32_t, bool) {}
 extern "C" uint32_t lm_link_fx_gen() { return 0; }
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *, uint32_t, uint32_t *code) {
@@ -342,6 +393,17 @@ void run_ms(int ms) {
 }
 
 void set_c6_runs_other_image(bool other) { g_c6_other = other; }
+void set_c6_board(const C6Board &b) { g_board = b; }
+void cut_power_in_next_rom_write() { g_cut_next_rom_write = true; }
+bool c6_runs_carried_image() { return !g_c6_other && !g_c6_torn; }
+const C6Updates &c6_updates() { return g_updates; }
+bool nvs_has(const char *key, uint32_t *v) {
+  const auto it = g_nvs.find(key);
+  if (it == g_nvs.end()) return false;
+  if (v) *v = it->second;
+  return true;
+}
+void nvs_put(const char *key, uint32_t v) { g_nvs[key] = v; }
 
 void p4_stall_ms(int ms) { g_p4_stall_until = g_now + ms * 1000LL; }
 int64_t now_us() { return g_now; }

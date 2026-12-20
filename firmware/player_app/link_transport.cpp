@@ -45,6 +45,10 @@
 extern "C" void lm_link_identity(const char *mac, const char *name);  // main.cpp
 // main.cpp: the front end's LK_FE_* features (its HELLO), for the Welcome's features.
 extern "C" void lm_link_frontend_features(uint32_t bits);
+// main.cpp: the front end's image (the first 4 bytes of its ELF SHA-256) and whether it is
+// the one this P4 carries, for the Welcome's features ("fe:<hex>", "fe_stale"): the app says
+// when a lamp's C6 front end is out of date instead of failing quietly.
+extern "C" void lm_link_frontend_image(const uint8_t *sha4, int current);
 // main.cpp (mesh_glue.h's contract): a control the mesh relayed to this fixture, dispatched
 // as the member's (0 ok, else *code), and the status a member broadcasts.
 extern "C" int32_t lm_mesh_member_dispatch(const uint8_t *in, uint32_t len, uint32_t *code);
@@ -587,6 +591,11 @@ void on_frame(const lk_header &h, const uint8_t *p) {
           g_c6_features = h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0;
           // Its features (older front ends send none): the Welcome names them.
           lm_link_frontend_features(h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0);
+          {
+            const uint8_t *want =
+                c6_bundle_app_sha({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
+            lm_link_frontend_image(g_c6_sha, want && memcmp(g_c6_sha, want, 32) == 0);
+          }
         }
         // Answer it: the front end counts the P4 as up only while it hears from it
         // (frontend_p4_up, 350 ms), and answers player messages itself otherwise. A
@@ -664,8 +673,9 @@ bool netstack_osc_send(const uint8_t *data, size_t len) {
 // Whether this board's C6 is ours (it has said HELLO as the flasher, or as a front end
 // that takes LK_OP_DFU): only then may the P4 reset it again after boot, strap it or write
 // it (one plain reset at boot is for any C6). Kept in NVS, so a C6 that hangs after a P4
-// reboot is still recovered. A factory ESP-Hosted C6 or an old front end never sets it: the
-// P4 leaves those alone (c6migrate migrates them).
+// reboot is still recovered. A factory ESP-Hosted C6 never sets it: the P4 leaves it alone
+// (c6migrate migrates it). An older front end (no LK_FE_DFU) is updated the way its board
+// allows (c6_update_older); after that its HELLO sets it, or c6_is_bodged() covers it.
 // Read once from NVS; c6_mark_ours() updates it, so a C6 learned during this boot gets the
 // recovery below (resets, the strap) without waiting for the next one.
 static int g_c6_ours = -1;
@@ -682,26 +692,97 @@ static bool c6_is_ours() {
   return v != 0;
 }
 
-static void c6_mark_ours() {
-  if (c6_is_ours()) return;
-  g_c6_ours = 1;
+static void c6dfu_nvs_set_u8(const char *key, uint8_t v) {
   nvs_handle_t h;
   if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
-    nvs_set_u8(h, "ours", 1);
+    nvs_set_u8(h, key, v);
     nvs_commit(h);
     nvs_close(h);
   }
+}
+
+static void c6_mark_ours() {
+  if (c6_is_ours()) return;
+  g_c6_ours = 1;
+  c6dfu_nvs_set_u8("ours", 1);
   printf("[link] this C6 runs our flasher layout: the P4 may update and recover it from now on\n");
+}
+
+// Whether this board has the IO9 wire to its C6 (the bodge: C6 IO9 -> P4 GPIO4), learned when
+// the C6's ROM downloader answered through it. Firmware 1.18/1.19 updated the C6 only that
+// way, so every P4 lamp in the field that ran our front end has the wire, on Arduino's
+// huge_app layout (no flasher). Kept in NVS from before the first write, so a C6 whose app0
+// a power cut tore is written again through the ROM at the next boot (c6_flash_huge_app).
+static int g_c6_bodged = -1;
+static bool c6_is_bodged() {
+  if (g_c6_bodged >= 0) return g_c6_bodged != 0;
+  nvs_handle_t h;
+  uint8_t v = 0;
+  if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u8(h, "bodged", &v);
+    nvs_close(h);
+  }
+  g_c6_bodged = v;
+  return v != 0;
+}
+
+static void c6_mark_bodged() {
+  if (c6_is_bodged()) return;
+  g_c6_bodged = 1;
+  c6dfu_nvs_set_u8("bodged", 1);
+  printf("[link] this board has the C6's IO9 wire: the P4 may update and recover its C6 through the ROM\n");
+}
+
+// An older front end (no LK_FE_DFU) that this P4 already tried to update and couldn't, by
+// its image and the one this P4 carries: tried once per pair, so a board with no way in
+// (no flasher, no IO9 wire) isn't strapped and reset at every boot. A new P4 image tries
+// again.
+static uint32_t older_key(const uint8_t *running, const uint8_t *want) {
+  return (uint32_t)running[0] << 24 | (uint32_t)running[1] << 16 | (uint32_t)want[0] << 8 | want[1];
+}
+static bool older_tried(uint32_t key) {
+  nvs_handle_t h;
+  uint32_t v = 0;
+  if (nvs_open("c6dfu", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u32(h, "older", &v);
+    nvs_close(h);
+  }
+  return v == key;
+}
+static void older_mark_tried(uint32_t key) {
+  nvs_handle_t h;
+  if (nvs_open("c6dfu", NVS_READWRITE, &h) == ESP_OK) {
+    nvs_set_u32(h, "older", key);
+    nvs_commit(h);
+    nvs_close(h);
+  }
 }
 
 // Bring a C6 of ours onto the front end this P4 carries, through its flasher app (§2):
 //   C6_VIA_FLASHER   the flasher already runs (its HELLO);
 //   C6_VIA_COMMAND   the front end (LK_FE_DFU) is told to restart into it, on the open link;
 //   C6_VIA_STRAP     no front end answers: SDIO D2 held across an EN pulse (a stuck app).
-// The link is closed on return; 0 once the flasher has booted the new front end.
-enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP };
+// Or, on a bodged board on the 1.18/1.19 layout (c6_is_bodged), without the flasher:
+//   C6_VIA_ROM       the IO9 strap into the C6's ROM downloader; the front end into
+//                    huge_app's app0 (c6_flash_huge_app), as firmware 1.18/1.19 did.
+// The link is closed on return; 0 once the new front end has been booted.
+enum C6Via { C6_VIA_FLASHER, C6_VIA_COMMAND, C6_VIA_STRAP, C6_VIA_ROM };
 static int c6_update(C6Via via) {
   const C6Bundle bundle = {reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len};
+  if (via == C6_VIA_ROM) {
+    g_up = false;
+    sdio_close();
+    const size_t free0 = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    // The link's idle receive buffer is the bounce buffer (no internal allocation mid-boot).
+    // The wire is remembered as soon as the ROM answers, before anything is written, so a
+    // write a power cut tears is done again at the next boot.
+    const int rc = c6_flash_huge_app(kWaveshareP4Wifi6Bodged, bundle, printf, g_rx_wire, kStreamCap, c6_mark_bodged);
+    g_stream_len = 0;
+    if (c6_flash_no_downloader(rc)) printf("[link] no ROM downloader through IO9: this board has no wire\n");
+    printf("[link] C6 update through the ROM %s (%d); internal RAM free %u -> %u\n", rc == 0 ? "done" : "failed", rc,
+           (unsigned)free0, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    return rc;
+  }
   if (via == C6_VIA_COMMAND && g_essl) {
     // send_msg sends nothing on a link that isn't up, and a front end about to be replaced
     // never got that far (rig-5 board B: the command was silently dropped).
@@ -735,6 +816,29 @@ static int c6_update(C6Via via) {
          (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)big0,
          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   return rc;
+}
+
+// An older front end (no LK_FE_DFU) runs another image than this P4 carries: update it the
+// way this board allows. True when the C6 was (or may have been) changed, so the caller
+// looks again; false when this pair was already tried at an earlier boot (leave it as is).
+static bool c6_update_older(const uint8_t *want) {
+  if (c6_is_bodged()) {
+    // Every release, as 1.18/1.19 did: the ROM path is always there on these boards.
+    if (c6_update(C6_VIA_ROM) != C6_FLASH_WRONG_LAYOUT) return true;
+    // The wire, but not huge_app (a bodged board c6migrate moved onto ours): its flasher.
+  }
+  const uint32_t key = older_key(g_c6_sha, want);
+  if (older_tried(key)) return false;
+  older_mark_tried(key);  // before trying: a reset in the middle can't make a boot loop
+  printf("[link] C6 runs an older front end %02x%02x%02x%02x (no LK_FE_DFU), this P4 carries %02x%02x%02x%02x:\n"
+         "[link] looking for a way to update it (its flasher, then the IO9 wire)\n",
+         g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want[0], want[1], want[2], want[3]);
+  // Our layout, with a front end from before the flasher's command (its boot hook still
+  // takes the SDIO D2 strap): the flasher, as for a stuck front end.
+  if (c6_update(C6_VIA_STRAP) == 0) return true;
+  // 1.18/1.19's layout (huge_app): only the C6's ROM downloader, through the IO9 wire.
+  if (!c6_is_bodged()) c6_update(C6_VIA_ROM);
+  return true;
 }
 
 void netstack_prepare_restart(void) {}
@@ -783,12 +887,17 @@ void netstack_setup(void) {
       return;
     }
     if (g_c6_sha_valid && !flasher && !dfu_capable) {
-      // A front end from before the flasher layout (a bodged board's): it runs, but this P4
-      // can't update it without the IO9 wire. c6migrate's "C6 BRINGUP" moves it over.
+      // An older front end, one that doesn't take LK_OP_DFU: firmware 1.18/1.19's on a
+      // bodged board (huge_app layout, the IO9 wire), or a bench image from before the
+      // flasher's command on our layout. Update it the way its board allows, once per image
+      // pair (c6_update_older), then take what answers.
+      if (attempt == 0 && want && c6_update_older(want)) continue;
       g_up = true;
-      printf("[link] C6 runs an older front end %02x%02x%02x%02x (no flasher on its layout): using it as is;\n"
-             "[link] update it once with c6migrate (docs/design/c6-sdio-dfu.md §5.3)\n",
-             g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3]);
+      printf("[link] C6 runs an older front end %02x%02x%02x%02x, this P4 carries %02x%02x%02x%02x, and it can't be\n"
+             "[link] updated from here (no flasher on its layout, no IO9 wire): using it as is. The app says so;\n"
+             "[link] c6migrate updates it once over USB (docs/design/c6-sdio-dfu.md §5)\n",
+             g_c6_sha[0], g_c6_sha[1], g_c6_sha[2], g_c6_sha[3], want ? want[0] : 0, want ? want[1] : 0,
+             want ? want[2] : 0, want ? want[3] : 0);
       send_hello();
       return;
     }
@@ -803,6 +912,10 @@ void netstack_setup(void) {
       c6_update(C6_VIA_COMMAND);
     } else if (c6_is_ours()) {
       c6_update(C6_VIA_STRAP);
+    } else if (c6_is_bodged()) {
+      // A bodged board whose front end doesn't answer (a write a power cut tore): the ROM.
+      printf("[link] no front end on SDIO: writing it again through the ROM (IO9)\n");
+      c6_update(C6_VIA_ROM);
     } else {
       printf("[link] no front end on SDIO, and this C6 was never ours (a factory ESP-Hosted C6?): leaving it\n"
              "[link] alone. Migrate it once with c6migrate's C6 MIGRATE (docs/design/c6-sdio-dfu.md §5)\n");
@@ -830,7 +943,10 @@ static void sdio_retry() {
   if (c6_is_ours() && misses % 6 == 0) {
     printf("[link] front end still not answering: recovering the C6 through its flasher\n");
     c6_update(C6_VIA_STRAP);
-  } else if (c6_is_ours() && misses % 3 == 0) {
+  } else if (!c6_is_ours() && c6_is_bodged() && misses % 6 == 0) {
+    printf("[link] front end still not answering: writing it again through the ROM (IO9)\n");
+    c6_update(C6_VIA_ROM);
+  } else if ((c6_is_ours() || c6_is_bodged()) && misses % 3 == 0) {
     printf("[link] front end still not answering: resetting the C6\n");
     c6_reset_normal(kWaveshareP4Wifi6);
   }
