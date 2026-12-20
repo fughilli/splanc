@@ -461,6 +461,20 @@ program must land on the expected executor (fast or SIMT).
 vs lanes, FNV-1a over every LED of every frame) and prints the digests.</p></li>
 <li><p>P4: for all 234 effects, the scalar, lanes and lanes+PIE digests are equal, and each
 one equals the host digest (234 of 234), on every bench run.</p></li>
+<li><p>P4 player, real render path: <code class="docutils literal notranslate"><span class="pre">:esp32p4_player_c6_fxdg</span></code> (<code class="docutils literal notranslate"><span class="pre">-DLM_FXDG</span></code>, a test image) maps a
+synthetic fixture at boot and plays the owner’s four effects through <code class="docutils literal notranslate"><span class="pre">render_once</span></code>. It
+then runs a two-deck crossfade on the CPU blend and on the PPA. Every frame logs a digest
+of its colours with the exact time/dt it rendered at. <code class="docutils literal notranslate"><span class="pre">fxdg_replay</span></code> replays the log through
+the host’s scalar <code class="docutils literal notranslate"><span class="pre">lm_fx_shade</span></code>. Run it as <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span> <span class="pre">-c</span> <span class="pre">opt</span> <span class="pre">//firmware/player_app:fxdg_replay</span> <span class="pre">--</span> <span class="pre">&lt;log&gt;</span> <span class="pre">&lt;name&gt;=&lt;fxb&gt;...</span></code>; the board B log is
+<code class="docutils literal notranslate"><span class="pre">player_app/tools/fxdg_board_b.log</span></code>.</p>
+<ul>
+<li><p>Board B, 512 LEDs, 90 frames per phase: 540 of 540 frames equal the host.</p></li>
+<li><p>The effects ran in lanes: 23036 batches, 4 of them scalar fallbacks.</p></li>
+<li><p>fire_helix_moving writes state per LED, so this covers the owned-write path.</p></li>
+<li><p>In the PPA phase the digest is of the CPU blend of the same two deck outputs (exact).
+The PPA’s own output was off by at most 1 on 18.7% of channels.</p></li>
+</ul>
+</li>
 </ul>
 </section>
 <section id="speedups-esp32-p4-shade-cycles-per-led-1024-leds">
