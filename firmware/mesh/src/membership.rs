@@ -175,6 +175,8 @@ pub enum ProvisionSource {
     App = 1,
     /// Learned by discovery: an open mesh's advert, then its join (§7.3a).
     Discovered = 2,
+    /// Invited by the mesh (docs/design/mesh-discovery-invite.md §6): accepted a signed invite.
+    Invited = 3,
 }
 
 impl ProvisionSource {
@@ -182,6 +184,7 @@ impl ProvisionSource {
         match v {
             1 => ProvisionSource::App,
             2 => ProvisionSource::Discovered,
+            3 => ProvisionSource::Invited,
             _ => ProvisionSource::Factory,
         }
     }
@@ -991,7 +994,7 @@ impl Membership {
     pub fn on_command(&mut self, now_us: i64, c: &Command) -> Note {
         let Some(s) = self.state.as_mut() else { return Note::None };
         match *c {
-            Command::Admit { node: _, key_hash } => {
+            Command::Admit { node: _, key_hash } | Command::Invite(crate::invite::InviteCmd { key_hash, .. }) => {
                 if s.mode == Mode::Locked {
                     s.allow.add(key_hash);
                 }

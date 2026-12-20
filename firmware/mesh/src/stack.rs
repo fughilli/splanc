@@ -39,6 +39,7 @@ use crate::meshtime::{MeshTime, ShowEpoch, TimeBeacon, BEACON_MAX};
 #[cfg(feature = "open_mode")]
 use crate::msg::GuestHello;
 use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
+use crate::invite::{Decide, Delivery, Invite, InviteCmd, InviteRx, T_INVITE};
 use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, T_NEARBY, T_NEARBY_ASK};
 
 /// Nearby table sizes (design §5.4): a lamp's own view, other meshes, a gateway's merge.
@@ -366,6 +367,11 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// Session crypto waiting for [`MeshStack::run_crypto`]: the newest grant needing a
     /// verify, and member Acks needing an ECDH (gateway).
     pending_grant: Option<Grant>,
+    /// An invite this lamp decided to verify (a crypto job), and its invite state (§6.3).
+    pending_invite: Option<Invite>,
+    pub invite_rx: InviteRx,
+    /// Invites this member carries to lamps it hears (§6.2).
+    deliveries: [Option<Delivery>; 2],
     /// A delegation certificate waiting for its verify (verified before the grant it
     /// precedes).
     pending_deleg: Option<Delegation>,
@@ -528,6 +534,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(next_time_us, None);
         w!(next_probe_us, None);
         w!(pending_grant, None);
+        w!(pending_invite, None);
+        w!(invite_rx, InviteRx::default());
+        w!(deliveries, [None; 2]);
         w!(pending_deleg, None);
         w!(pending_acks, [None; CRYPTO_ACKS]);
         w!(renewal_asked, None);
@@ -711,6 +720,87 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         }
     }
 
+    /// Invite a nearby lamp (design §6): the admin's signed command to every member, which
+    /// admits the lamp's key and has members that hear it deliver the invite.
+    pub fn invite(&mut self, now_us: i64, conn: usize, c: InviteCmd) -> Result<usize, SendError> {
+        self.command(now_us, conn, &MemberCommand::Invite(c))
+    }
+
+    /// A physical confirmation on this lamp (touch, button, console `MESH CONFIRM`): opens the
+    /// pairing window and releases a held invite to verification (§6.4).
+    pub fn confirm_invite(&mut self, now_us: i64) -> bool {
+        match self.invite_rx.confirm(now_us) {
+            Some(inv) => {
+                self.pending_invite = Some(inv);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A member: carry an invite command to its target (once per nonce).
+    fn carry(&mut self, now_us: i64, c: &MemberCommand) {
+        let MemberCommand::Invite(cmd) = *c else { return };
+        self.invite_rx.stats.carried += 1;
+        if self.deliveries.iter().flatten().any(|d| d.cmd.nonce == cmd.nonce && d.cmd.target == cmd.target) {
+            return;
+        }
+        let jitter = (self.rng.u32() % 300_000) as i64;
+        let slot = self.deliveries.iter().position(|d| d.is_none_or(|d| d.done())).unwrap_or(0);
+        self.deliveries[slot] = Some(Delivery::new(cmd, now_us, jitter));
+    }
+
+    /// Deliver carried invites to targets this lamp hears (plain frames, a few tries).
+    fn deliver_invites(&mut self, now_us: i64) {
+        let Some(s) = self.membership.state else { return };
+        let Some(admin_key) = s.admin_key else { return };
+        let mesh_s = self.mesh_s(now_us);
+        for i in 0..self.deliveries.len() {
+            let Some(mut d) = self.deliveries[i] else { continue };
+            let heard = self.nearby.get(d.cmd.target).is_some_and(|x| now_us - x.last_us < crate::invite::HEARD_US);
+            let live = d.cmd.not_after == 0 || mesh_s <= d.cmd.not_after;
+            if !live {
+                self.deliveries[i] = None;
+                continue;
+            }
+            if heard && d.due(now_us) {
+                let inv = Invite { mesh_id: s.mesh_id, channel: s.channel, mode: s.mode, admin_key, cmd: d.cmd };
+                let mut b = [0u8; Invite::LEN];
+                if let Some(n) = inv.encode(&mut b) {
+                    if self.node.send_plain(&b[..n], &mut self.plain_sealed) {
+                        self.invite_rx.stats.delivered += 1;
+                    }
+                }
+            }
+            self.deliveries[i] = Some(d);
+        }
+    }
+
+    /// X: an invite frame arrived (design §6.3; the plain-frame path, and a BLE leg later).
+    pub fn on_invite(&mut self, now_us: i64, inv: &Invite) {
+        let me = self.me();
+        let kh = self.key_hash();
+        let mine = self.membership.state.map(|s| (s.mesh_id, s.admin_key));
+        let nonces = self.disco.nonces;
+        if self.invite_rx.decide(now_us, inv, me, &kh, |n| nonces.honours(n), mine) == Decide::Verify && self.pending_invite.is_none() {
+            self.pending_invite = Some(*inv);
+        }
+    }
+
+    /// X: verify a decided invite and join (a crypto job).
+    fn accept_invite(&mut self, now_us: i64, inv: &Invite) {
+        if self.membership.state.is_some() {
+            return; // joined meanwhile (another invite, the app)
+        }
+        if !inv.verify() {
+            self.invite_rx.stats.bad_sig += 1;
+            return;
+        }
+        self.invite_rx.stats.accepted += 1;
+        let c = Credentials { mesh_id: inv.mesh_id, channel: inv.channel, mode: inv.mode, admin_key: Some(inv.admin_key), ..Credentials::default() };
+        self.provision(now_us, &c, ProvisionSource::Invited);
+    }
+
     /// A gateway's app opened (`on`) or closed its Nearby list: while open, the gateway asks
     /// members for reports and merges them (design §5.6).
     pub fn watch_nearby(&mut self, now_us: i64, on: bool) {
@@ -879,6 +969,13 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                                 self.nearby.hear_hello(now_us, meta.rssi_dbm, Via::Wifi, &h);
                             }
                             None => self.disco.stats.bad += 1,
+                        }
+                        continue;
+                    }
+                    if body.first() == Some(&T_INVITE) {
+                        match Invite::decode(body) {
+                            Some(inv) => self.on_invite(now_us, &inv),
+                            None => self.invite_rx.stats.not_mine += 1,
                         }
                         continue;
                     }
@@ -1093,6 +1190,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 }
             }
         }
+        // 6f. Invites this member carries (design §6.2).
+        if self.membership.is_member() && self.deliveries.iter().any(|d| d.is_some()) {
+            self.deliver_invites(now_us);
+        }
         // 6e. Nearby (design §5.6): a watched gateway asks and merges its own view; a member
         // answers an ask (jittered, suppressed) or, unasked, reports a new lamp rarely.
         if self.membership.is_member() && self.node.net.mesh.can_send() {
@@ -1101,6 +1202,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 if let Some(n) = a.encode(&mut b) {
                     let _ = self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false);
                 }
+            }
+            // While watched, the gateway's own view goes into the list as it changes.
+            if now_us < self.gw_nearby.watch_until_us && self.nearby.changed() {
                 self.merge_own_nearby(now_us);
             }
             if !sent_status {
@@ -1507,7 +1611,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             Port::Membership => {
                 if let Some(c) = MemberCommand::decode(body) {
-                    if let MemberCommand::SetMode { .. } = c {
+                    if let MemberCommand::SetMode { .. } | MemberCommand::Invite(_) = c {
                         // Admin-only (§7.3a): a session the admin key itself granted, never a
                         // delegate's (share links). Envelope trust (a dev mesh) has neither.
                         let delegated = admin && admin::Command::parse(payload).is_none_or(|sc| self.sessions.get(sc.session).is_none_or(|s| s.by.is_some()));
@@ -1526,6 +1630,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                         return None;
                     }
                     let note = self.membership.on_command(now_us, &c);
+                    self.carry(now_us, &c);
                     self.handle_note(now_us, note, on);
                 }
             }
@@ -1732,7 +1837,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// Session crypto waiting (a grant to verify, Acks to check).
     pub fn crypto_pending(&self) -> bool {
-        self.pending_grant.is_some() || self.pending_deleg.is_some() || self.pending_acks.iter().any(|a| a.is_some())
+        self.pending_invite.is_some() || self.pending_grant.is_some() || self.pending_deleg.is_some() || self.pending_acks.iter().any(|a| a.is_some())
     }
 
     /// Run one session crypto job (an ECDSA verify plus an ECDH, or one ECDH). Firmware
@@ -1743,6 +1848,11 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     pub fn run_crypto(&mut self, now_us: i64) -> bool {
         let me = self.me();
         let mesh_id = self.node.guard.mesh_id;
+        if let Some(inv) = self.pending_invite.take() {
+            self.crypto_jobs += 1;
+            self.accept_invite(now_us, &inv);
+            return true;
+        }
         if let Some(d) = self.pending_deleg.take() {
             self.crypto_jobs += 1;
             let admin_key = self.membership.admin_key().copied();
@@ -1851,6 +1961,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if port == Port::Membership {
                 if let Some(c) = MemberCommand::decode(body) {
                     self.membership.on_command(now_us, &c);
+                    self.carry(now_us, &c);
                 }
             }
             return Ok(1);
@@ -1869,6 +1980,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             if port == Port::Membership {
                 if let Some(c) = MemberCommand::decode(body) {
                     self.membership.on_command(now_us, &c);
+                    self.carry(now_us, &c);
                     return Ok(0);
                 }
             }
@@ -1890,6 +2002,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if port == Port::Membership {
             if let Some(c) = MemberCommand::decode(body) {
                 self.membership.on_command(now_us, &c);
+                self.carry(now_us, &c);
             }
         }
         Ok(packets)

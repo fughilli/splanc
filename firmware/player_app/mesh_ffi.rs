@@ -486,6 +486,8 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).bs), mesh_blob::BlobState::new);
     put(f!((*p).disc_scan), || 0);
     put(f!((*p).disc_scan_cap), || u16::MAX);
+    // The pairing window (design §6.4) runs from power-on: now_us is uptime.
+    (*p).stack.invite_rx.window_until_us = splanc_mesh::invite::PAIRING_WINDOW_US;
     p
 }
 
@@ -1473,7 +1475,8 @@ fn phase(p: Phase) -> &'static str {
 const INFO_DEVLOG: u32 = 5;
 const INFO_IP: u32 = 6;
 const INFO_DISC: u32 = 7;
-const INFO_IP_PEER0: u32 = 8;
+const INFO_INVITE: u32 = 8;
+const INFO_IP_PEER0: u32 = 9;
 /// The most lines any group prints (mesh_glue.h `report`, relay_main.cpp's MESH INFO copy).
 pub const REPORT_MAX_LINES: u32 = 16;
 const _: () = assert!(INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32 <= REPORT_MAX_LINES);
@@ -1538,6 +1541,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             )
         }
         (0, INFO_DISC) => return mesh_disc::report(m, now, w),
+        (0, INFO_INVITE) => return mesh_disc::report_invite(m, now, w),
         (0, i) if (INFO_IP_PEER0..INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
             let Some(q) = b.ip.peers.iter().flatten().nth((i - INFO_IP_PEER0) as usize) else { return false };
             let a = q.addr.ip;

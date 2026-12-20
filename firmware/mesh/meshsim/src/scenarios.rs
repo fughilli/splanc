@@ -2106,3 +2106,111 @@ fn other_meshes_in_range_are_listed() {
     assert_eq!(seen, vec![(Some(w.mesh_id + 3), splanc_mesh::membership::derived_channel(w.mesh_id))]);
     assert!(w.nodes[2].stack.nearby_meshes.iter(w.local(2)).any(|m| m.mesh_id == Some(w.mesh_id)), "and it sees ours");
 }
+
+/// The app's side of an invite (design §6.1): sign the command for `x`, as listed by the
+/// gateway's Nearby list (its key hash and a nonce it gave out).
+fn sign_invite(w: &World, admin: &splanc_mesh::host_keys::AdminSigner, x: NodeId, key_hash: splanc_mesh::crypto::KeyHash, nonce: u32) -> splanc_mesh::invite::InviteCmd {
+    use splanc_mesh::invite::{signed, InviteCmd, DOMAIN};
+    let s = w.nodes[GW].stack.membership.state.unwrap();
+    let mut cmd = InviteCmd { target: x, key_hash, nonce, not_after: 0, sig: [0; 64] };
+    let mut msg = DOMAIN.to_vec();
+    msg.extend_from_slice(&signed(s.mesh_id, s.channel, s.mode, &cmd));
+    cmd.sig = admin.sign(&msg);
+    cmd
+}
+
+/// Invite via a member (design §6, HITL T1/T6's path): a fresh lamp only a member hears is
+/// listed by the watching gateway, invited with the admin's signature, delivered by that
+/// member, verifies it and joins through JoinRequest/JoinAccept, never touched by the app.
+#[test]
+fn invite_delivered_by_a_member_joins_a_fresh_lamp() {
+    let mut w = room(3, 27);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.air.link(GW, 2, None);
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    let t = w.local(2);
+    w.nodes[2].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    let ms = w.run_until(20_000, |w| is_member(w, 2)).expect("joined");
+    let x = &w.nodes[2].stack;
+    assert_eq!(x.membership.state.unwrap().source, ProvisionSource::Invited);
+    assert_eq!(x.membership.admin_key(), Some(&w.admin.public()));
+    assert_eq!(x.invite_rx.stats.accepted, 1);
+    assert!(w.nodes[1].stack.invite_rx.stats.delivered >= 1, "b delivered it");
+    assert_eq!(w.nodes[GW].stack.invite_rx.stats.delivered, 0, "the gateway cannot hear c");
+    assert!(ms < 10_000, "joined in {ms} ms");
+    // It is a member like any other: it syncs to the admin session.
+    w.run_until(15_000, |w| w.nodes[2].synced(SESSION)).expect("c syncs");
+}
+
+/// Outside its pairing window a fresh lamp holds an invite for a confirmation; a lamp in a
+/// mesh never takes another mesh's invite; a forged or altered invite is refused (§6.4).
+#[test]
+fn invite_trust_rules() {
+    use splanc_mesh::invite::{Invite, CONFIRM_US};
+    let mut w = room(3, 29);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None); // window closed (0): outside the pairing window
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_ms(5_000);
+    assert!(!is_member(&w, 2), "held, not joined");
+    assert!(w.nodes[2].stack.invite_rx.stats.held >= 1);
+    // The confirmation (touch, button, MESH CONFIRM) within 60 s releases it.
+    let t = w.local(2);
+    assert!(w.nodes[2].stack.confirm_invite(t));
+    w.run_until(15_000, |w| is_member(w, 2)).expect("joined after the confirmation");
+    assert!(CONFIRM_US > 5_000_000);
+
+    // A member of mesh A is offered mesh F's invite (F's own admin, a valid signature): refused.
+    let f = splanc_mesh::host_keys::AdminSigner::from_secret(&[0x77; 16], w.mesh_id + 3);
+    let me = w.nodes[1].stack.me();
+    let kh = w.nodes[1].stack.key_hash();
+    let mut fcmd = splanc_mesh::invite::InviteCmd { target: me, key_hash: kh, nonce: 1, not_after: 0, sig: [0; 64] };
+    let mut msg = splanc_mesh::invite::DOMAIN.to_vec();
+    msg.extend_from_slice(&splanc_mesh::invite::signed(w.mesh_id + 3, 6, Mode::Open, &fcmd));
+    fcmd.sig = f.sign(&msg);
+    let finv = Invite { mesh_id: w.mesh_id + 3, channel: 6, mode: Mode::Open, admin_key: f.public(), cmd: fcmd };
+    assert!(finv.verify());
+    let t = w.local(1);
+    w.nodes[1].stack.on_invite(t, &finv);
+    w.run_ms(2_000);
+    assert_eq!(w.nodes[1].stack.invite_rx.stats.foreign, 1);
+    assert_eq!(w.nodes[1].stack.membership.mesh_id(), Some(w.mesh_id), "stays in A");
+
+    // A fresh lamp in its window, given an invite whose signature a deliverer altered.
+    w.add(id(3), Placement::at(0.5, 0.5));
+    w.nodes[3].stack.disco.hello = true;
+    w.power_on(3, None);
+    let t = w.local(3);
+    w.nodes[3].stack.invite_rx.window_until_us = t + splanc_mesh::invite::PAIRING_WINDOW_US;
+    w.run_ms(6_000);
+    let x = &mut w.nodes[3].stack;
+    let nonce = x.disco.nonces.current(t, &mut || 1);
+    let kh = x.key_hash();
+    let s = w.nodes[GW].stack.membership.state.unwrap();
+    let good = Invite { mesh_id: s.mesh_id, channel: s.channel, mode: s.mode, admin_key: w.admin.public(), cmd: sign_invite(&w, &w.admin, id(3), kh, nonce) };
+    let forged = Invite { cmd: splanc_mesh::invite::InviteCmd { sig: [0x11; 64], ..good.cmd }, ..good };
+    let t = w.local(3);
+    w.nodes[3].stack.on_invite(t, &forged);
+    w.run_ms(1_000);
+    assert_eq!(w.nodes[3].stack.invite_rx.stats.bad_sig, 1);
+    assert!(w.nodes[3].stack.membership.state.is_none(), "not provisioned by a forgery");
+}

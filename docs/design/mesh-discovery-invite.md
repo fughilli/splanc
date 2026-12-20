@@ -371,9 +371,9 @@ wrap to the device key X itself announced.
 | Lamp state | Accepts an invite from |
 | --- | --- |
 | In a mesh | Only its own mesh's admin key. A lamp in your mesh cannot be adopted by anyone else. |
-| Ejected / left (holds a "former mesh" record) | Its former mesh's admin key, at any time. Any other mesh only under the factory-fresh rule. |
+| Ejected / left (holds a "former mesh" record) | Its former mesh's admin key, at any time. Any other mesh only under the factory-fresh rule. *Follow-up:* the first implementation keeps no former-mesh record, so an ejected lamp is treated as factory-fresh. |
 | Revoked | Nobody until the owner re-invites: members refuse revoked keys (M7). Re-inviting removes the key from the revocation list in the next rotation. |
-| Factory-fresh | The first valid invite **during its pairing window**. That is the first 10 minutes after power-on, extended to 10 minutes after a confirmation. Outside the window: on a physical confirmation (touch sensor, or the board's button) within 60 s of the invite, while the lamp blinks. |
+| Factory-fresh | The first valid invite **during its pairing window**. That is the first 10 minutes after power-on, extended to 10 minutes after a confirmation. Outside the window: on a physical confirmation (touch sensor, or the board's button) within 60 s of the invite, while the lamp blinks. The first implementation's confirmation is the console's `MESH CONFIRM`; touch and button wiring (and the blink) are a follow-up. |
 
 **Why the pairing window.** Physical access is the only trust anchor a factory-fresh lamp
 has. Powering it on is a physical act every lamp supports, including lamps without a touch
