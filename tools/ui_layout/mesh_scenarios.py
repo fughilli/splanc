@@ -192,3 +192,23 @@ SCENARIOS += [
         expect=".mf-step--err",
     ),
 ]
+
+# Nearby fixtures (docs/design/mesh-discovery-invite.md, `meshnearby`): the owner's Mesh
+# section lists the fixtures in no mesh the mesh hears, one row and one Join button each
+# (one heard over Bluetooth, one that must be power-cycled first), and other meshes in range.
+SCENARIOS += [
+    Scenario(
+        "mesh-40-nearby",
+        "#/maps",
+        search="?demo=device,meshnearby",
+        steps=[
+            *DEVICE_DETAILS,
+            ("wait_for", '.mesh-nearby button:has-text("Join")', 20000),
+            # Scroll the sheet to the list (hover scrolls it into view).
+            ("hover", ".mesh-nearby .mesh-nearby-row >> nth=1"),
+            ("wait", 400),
+        ],
+        root=".device-detail",
+        expect=".mesh-nearby",
+    ),
+]

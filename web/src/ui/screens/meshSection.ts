@@ -17,7 +17,7 @@
 
 import { Button, Sheet, Switch, confirmDialog, toast } from "../kit";
 import { deviceCanGateway, isBridgeFirmware, MESH_GATEWAY_LAMPS, type MeshAdminOp, type MeshAdminResultInfo, type MeshStateInfo } from "../../net/mesh";
-import { admitPending, ejectMember, ensureUnlocked, leaveMesh, revokeMembers, setMeshMode, MeshAdminFailure } from "../../net/meshAdmin";
+import { admitPending, ejectMember, ensureUnlocked, inviteNearby, leaveMesh, revokeMembers, setMeshMode, watchNearby, MeshAdminFailure } from "../../net/meshAdmin";
 import { keepRevoked, meshStore, type MeshRecord } from "../../store/meshStore";
 import { lastMeshResult, meshSignerLookup, onMeshResults, rememberMeshAll } from "../../store/meshSession";
 import { meshModeLine, meshResultSummary, meshSectionModel, nodeLabel, pendingLabel, type MeshMemberRow, type MeshResultSummary, type MeshSectionModel } from "./meshModel";
@@ -53,6 +53,8 @@ export interface MeshSectionOpts {
 
 /** How often the open section re-reads the mesh (joiners, sync, members). */
 const POLL_MS = 3000;
+/** How often the open section renews the gateway's Nearby watch (it lapses after 60 s). */
+const WATCH_MS = 30_000;
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -68,6 +70,9 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
   const go = (hash: string): void => (opts.navigate ? opts.navigate(hash) : void (location.hash = hash));
   let lastKey = "";
   let busy = false;
+  // The gateway's last state (what an invite is signed against) and the Nearby watch.
+  let lastState: MeshStateInfo | null = null;
+  let watchedAt = 0;
 
   const render = (
     m: MeshSectionModel,
@@ -149,6 +154,8 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
       }
       el.append(box);
     }
+
+    if (m.kind === "admin" && rec?.role === "admin") el.append(nearbyBox(m, rec));
 
     if (m.kind === "foreign") {
       el.append(
@@ -442,6 +449,40 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
     return box;
   };
 
+  // Fixtures in no mesh that the mesh hears (docs/design/mesh-discovery-invite.md): one row
+  // each, its own Join button. The invite goes out from the mesh, not from this phone.
+  const nearbyBox = (m: MeshSectionModel, rec: MeshRecord): HTMLElement => {
+    const box = h("div", "mesh-nearby");
+    box.append(h("div", "mesh-sub", "Nearby fixtures"));
+    if (!m.nearby.length) {
+      box.append(h("div", "mesh-row-hint", "Looking for Splanc fixtures nearby that are in no mesh. New ones show up here within a minute."));
+    }
+    for (const n of m.nearby) {
+      const row = h("div", "mesh-nearby-row");
+      const text = h("div", "mesh-row-text");
+      text.append(h("span", "mesh-row-title", n.title), h("span", "mesh-row-hint", n.detail), h("span", "mesh-row-hint", n.hint));
+      const join = Button({
+        label: "Join",
+        variant: n.canJoin ? "primary" : "quiet",
+        onClick: () =>
+          void act(join, async () => {
+            if (!lastState) throw new Error("the mesh is not ready yet");
+            const signer = await meshStore.signer(rec.meshId);
+            await inviteNearby(client, signer, lastState, n.info);
+            toast(`Invited ${n.title}. It joins by itself in a few seconds.`);
+          }),
+      });
+      join.disabled = !n.canJoin;
+      join.setAttribute("aria-label", `Join ${n.title} to this mesh`);
+      row.append(text, join);
+      box.append(row);
+    }
+    if (m.nearbyMeshes) {
+      box.append(h("div", "mesh-row-hint", m.nearbyMeshes === 1 ? "One other mesh is in range." : `${m.nearbyMeshes} other meshes are in range.`));
+    }
+    return box;
+  };
+
   const controlRow = (others: number): HTMLElement => {
     const row = h("div", "mesh-row");
     const text = h("div", "mesh-row-text");
@@ -641,6 +682,12 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
         s = await client.getMesh();
       }
     }
+    // Keep the gateway's Nearby list open while the owner looks at this section.
+    if (rec?.role === "admin" && s.session && Date.now() - watchedAt > WATCH_MS) {
+      watchedAt = Date.now();
+      await watchNearby(client, true).catch(() => undefined);
+    }
+    lastState = s;
     const lr = lastMeshResult(client);
     const last = lr ? meshResultSummary(lr, (n) => rec?.members.find((x) => x.node === n)?.label ?? nodeLabel(n), s.node ? { node: s.node, name: opts.deviceName } : undefined) : null;
     let held: { meshId: number; node: number } | null = null;
