@@ -24,6 +24,12 @@ const OP_LE_SET_EVENT_MASK: u16 = 0x2001;
 const OP_LE_READ_BUF_SIZE: u16 = 0x2002;
 const OP_LE_READ_LOCAL_FEAT: u16 = 0x2003;
 const OP_LE_SET_RANDOM_ADDR: u16 = 0x2005;
+const OP_LE_SET_DATA_LEN: u16 = 0x2022;
+const OP_LE_SET_PHY: u16 = 0x2032;
+
+/// Link upgrades the host asks the controller for on a live connection (BleHost::link_cmds).
+pub const LINK_DLE: u8 = 1; // LE Set Data Length: 251-octet LL PDUs (no LL instant)
+pub const LINK_2M: u8 = 2; // LE Set PHY: prefer 2M both ways (an LL instant; only when needed)
 
 // Event codes.
 const EV_CMD_COMPLETE: u8 = 0x0E;
@@ -32,6 +38,8 @@ const EV_DISCONN: u8 = 0x05;
 const EV_LE_META: u8 = 0x3E;
 const LE_CONN_COMPLETE: u8 = 0x01;
 const LE_CONN_UPDATE_COMPLETE: u8 = 0x03;
+const LE_DATA_LEN_CHANGE: u8 = 0x07;
+const LE_PHY_UPDATE_COMPLETE: u8 = 0x0C;
 
 fn cmd(op: u16, params: &[u8], out: &mut Buf<64>) -> usize {
     out.clear();
@@ -88,6 +96,20 @@ pub struct BleHost {
     /// A live-refresh LE Set Scan Response Data is outstanding (its Command Complete
     /// is consumed here, not by the bring-up sequencer).
     scan_rsp_inflight: bool,
+    /// Link-layer data length of the current link (LE Data Length Change: max TX / RX
+    /// octets per LL PDU; 27 until DLE is negotiated, 0 when not connected). Telemetry.
+    dle_tx: u16,
+    dle_rx: u16,
+    /// PHY of the current link (LE PHY Update Complete: 1 = 1M, 2 = 2M, 3 = Coded; 1
+    /// until an update, 0 when not connected). Telemetry.
+    phy_tx: u8,
+    phy_rx: u8,
+    /// Link upgrades still to send (LINK_* bits) on the current connection, one HCI
+    /// command at a time (`link_cmd_inflight` until its Command Complete / Status).
+    link_cmds: u8,
+    link_cmd_inflight: bool,
+    /// The last link-upgrade command's outcome: (LINK_* bit << 8) | HCI status. Telemetry.
+    link_status: u16,
 }
 
 impl BleHost {
@@ -103,7 +125,37 @@ impl BleHost {
             last_disc_reason: 0,
             scan_rsp_dirty: false,
             scan_rsp_inflight: false,
+            dle_tx: 0,
+            dle_rx: 0,
+            phy_tx: 0,
+            phy_rx: 0,
+            link_cmds: 0,
+            link_cmd_inflight: false,
+            link_status: 0,
         }
+    }
+
+    /// The last DLE / PHY command's outcome, (LINK_* bit << 8) | HCI status (0 = none yet).
+    pub fn link_cmd_status(&self) -> u16 {
+        self.link_status
+    }
+
+    /// Ask for link upgrades (LINK_* bits) on the current connection; `poll_cmd` sends
+    /// them. Ignored when not connected (a new connection starts with none queued).
+    pub fn request_link(&mut self, bits: u8) {
+        if matches!(self.state, HostState::Connected(_)) {
+            self.link_cmds |= bits;
+        }
+    }
+
+    /// (max TX octets, max RX octets) per LL PDU on the current link (0s if not connected).
+    pub fn data_len(&self) -> (u16, u16) {
+        (self.dle_tx, self.dle_rx)
+    }
+
+    /// (TX PHY, RX PHY) of the current link: 1 = 1M, 2 = 2M, 3 = Coded (0s if not connected).
+    pub fn phy(&self) -> (u8, u8) {
+        (self.phy_tx, self.phy_rx)
     }
 
     /// Negotiated connection interval in 1.25 ms units (0 if not connected).
@@ -187,6 +239,19 @@ impl BleHost {
                 self.scan_rsp_inflight = true;
                 cmd(OP_LE_SET_SCAN_RSP, &self.scan_rsp[..32], out)
             }
+            HostState::Connected(h) if self.link_cmds != 0 && !self.link_cmd_inflight => {
+                let hb = h.to_le_bytes();
+                self.link_cmd_inflight = true;
+                if self.link_cmds & LINK_DLE != 0 {
+                    self.link_cmds &= !LINK_DLE;
+                    // 251 octets, 2120 us (the 1M airtime of 251 octets; the LL scales it on 2M).
+                    cmd(OP_LE_SET_DATA_LEN, &[hb[0], hb[1], 251, 0, 0x48, 0x08], out)
+                } else {
+                    self.link_cmds &= !LINK_2M;
+                    // all_phys 0 (we state both), TX + RX prefer 2M, no coded options.
+                    cmd(OP_LE_SET_PHY, &[hb[0], hb[1], 0x00, 0x02, 0x02, 0x00, 0x00], out)
+                }
+            }
             _ => 0,
         }
     }
@@ -207,7 +272,24 @@ impl BleHost {
                     self.scan_rsp_inflight = false;
                     return 0;
                 }
+                if op == OP_LE_SET_DATA_LEN || op == OP_LE_SET_PHY {
+                    self.link_cmd_inflight = false;
+                    let st = params.get(3).copied().unwrap_or(0xff) as u16;
+                    self.link_status = (if op == OP_LE_SET_DATA_LEN { LINK_DLE } else { LINK_2M } as u16) << 8 | st;
+                    return 0;
+                }
                 self.after_complete(op, out)
+            }
+            // [status][num_cmds][opcode:2]: LE Set PHY answers with a status (the PHY Update
+            // Complete event follows when the LL procedure ends).
+            EV_CMD_STATUS if params.len() >= 4 => {
+                let op = u16::from_le_bytes([params[2], params[3]]);
+                if op == OP_LE_SET_DATA_LEN || op == OP_LE_SET_PHY {
+                    self.link_cmd_inflight = false;
+                    let which = if op == OP_LE_SET_DATA_LEN { LINK_DLE } else { LINK_2M };
+                    self.link_status = (which as u16) << 8 | params[0] as u16;
+                }
+                0
             }
             EV_CMD_STATUS => 0,
             EV_LE_META if !params.is_empty() && params[0] == LE_CONN_COMPLETE && params.len() >= 4 => {
@@ -230,6 +312,30 @@ impl BleHost {
                 if params.len() >= 18 {
                     self.conn_supervision = u16::from_le_bytes([params[16], params[17]]);
                 }
+                // A new link starts at the spec defaults until the LL negotiates more. Ask for
+                // 251-octet PDUs at once: a data-length update has no LL instant, so unlike a
+                // connection or PHY update it can't fail under coex (a 244-byte ATT write then
+                // rides one LL PDU instead of ten).
+                (self.dle_tx, self.dle_rx, self.phy_tx, self.phy_rx) = (27, 27, 1, 1);
+                self.link_cmds = LINK_DLE;
+                self.link_cmd_inflight = false;
+                0
+            }
+            EV_LE_META
+                if !params.is_empty() && params[0] == LE_DATA_LEN_CHANGE && params.len() >= 11 =>
+            {
+                // [sub][handle:2][max_tx_octets:2][max_tx_time:2][max_rx_octets:2][max_rx_time:2]
+                self.dle_tx = u16::from_le_bytes([params[3], params[4]]);
+                self.dle_rx = u16::from_le_bytes([params[7], params[8]]);
+                0
+            }
+            EV_LE_META
+                if !params.is_empty() && params[0] == LE_PHY_UPDATE_COMPLETE && params.len() >= 6 =>
+            {
+                // [sub][status][handle:2][tx_phy][rx_phy]
+                if params[1] == 0 {
+                    (self.phy_tx, self.phy_rx) = (params[4], params[5]);
+                }
                 0
             }
             EV_LE_META
@@ -250,6 +356,9 @@ impl BleHost {
                 }
                 self.conn_interval = 0;
                 self.conn_supervision = 0;
+                (self.dle_tx, self.dle_rx, self.phy_tx, self.phy_rx) = (0, 0, 0, 0);
+                self.link_cmds = 0;
+                self.link_cmd_inflight = false;
                 if self.scan_rsp_dirty {
                     // Renamed while connected: load the new scan response first, then
                     // the bring-up tail (ScanRspSent -> Adv Enable) resumes advertising.
@@ -277,8 +386,10 @@ impl BleHost {
             }
             (HostState::EvtMaskSent, _) => {
                 self.state = HostState::LeMaskSent;
-                // LE event mask: Connection Complete (bit0) .. LTK Request (bit4).
-                cmd(OP_LE_SET_EVENT_MASK, &[0x1f, 0, 0, 0, 0, 0, 0, 0], out)
+                // LE event mask: Connection Complete (bit0) .. LTK Request (bit4), Data
+                // Length Change (bit6) and PHY Update Complete (bit11): what the link
+                // negotiated (DLE, 2M) is logged with the upload throughput.
+                cmd(OP_LE_SET_EVENT_MASK, &[0x5f, 0x08, 0, 0, 0, 0, 0, 0], out)
             }
             (HostState::LeMaskSent, _) => {
                 // Read the controller's ACL buffer sizes + LE features, as the
@@ -627,6 +738,10 @@ mod tests {
         let conn = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x00, 0x40, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         h.on_event(&conn, &mut out);
         assert_eq!(h.conn_handle(), Some(0x40));
+        // The connection's data-length upgrade goes first.
+        assert!(h.poll_cmd(&mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_DATA_LEN);
+        h.on_event(&cmd_complete(OP_LE_SET_DATA_LEN), &mut out);
         let (ad, n) = name_rsp(b"Renamed");
         h.set_scan_rsp(&ad[..n]);
         // Connected: nothing is sent, the link is untouched.
@@ -660,6 +775,41 @@ mod tests {
         let disc = [H4_EVT, EV_DISCONN, 0x04, 0x00, 0x40, 0x00, 0x13];
         h.on_event(&disc, &mut out);
         assert_eq!((h.conn_interval(), h.conn_supervision()), (0, 0));
+    }
+
+    #[test]
+    fn link_upgrades_one_command_at_a_time() {
+        let mut h = BleHost::new();
+        bring_up(&mut h);
+        let mut out: Buf<64> = Buf::new();
+        // 2M is never asked for before a connection.
+        h.request_link(LINK_2M);
+        assert_eq!(h.poll_cmd(&mut out), 0);
+        let conn = [H4_EVT, EV_LE_META, 0x13, LE_CONN_COMPLETE, 0x00, 0x41, 0x00, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        h.on_event(&conn, &mut out);
+        assert_eq!((h.data_len(), h.phy()), ((27, 27), (1, 1)));
+        // DLE on connect: handle 0x41, 251 octets, 2120 us.
+        assert!(h.poll_cmd(&mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_DATA_LEN);
+        assert_eq!(&out.as_slice()[4..], &[0x41, 0x00, 251, 0, 0x48, 0x08]);
+        h.request_link(LINK_2M);
+        assert_eq!(h.poll_cmd(&mut out), 0); // waits for the DLE command's completion
+        h.on_event(&cmd_complete(OP_LE_SET_DATA_LEN), &mut out);
+        assert!(h.poll_cmd(&mut out) > 0);
+        assert_eq!(opcode(&out), OP_LE_SET_PHY);
+        assert_eq!(&out.as_slice()[4..], &[0x41, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00]);
+        let status = [H4_EVT, EV_CMD_STATUS, 0x04, 0x00, 0x01, 0x32, 0x20];
+        h.on_event(&status, &mut out);
+        assert_eq!(h.poll_cmd(&mut out), 0);
+        // The controller reports what the LL negotiated.
+        let dle = [H4_EVT, EV_LE_META, 0x0b, LE_DATA_LEN_CHANGE, 0x41, 0x00, 251, 0, 0x48, 0x08, 251, 0, 0x48, 0x08];
+        h.on_event(&dle, &mut out);
+        let phy = [H4_EVT, EV_LE_META, 0x06, LE_PHY_UPDATE_COMPLETE, 0x00, 0x41, 0x00, 2, 2];
+        h.on_event(&phy, &mut out);
+        assert_eq!((h.data_len(), h.phy()), ((251, 251), (2, 2)));
+        let disc = [H4_EVT, EV_DISCONN, 0x04, 0x00, 0x41, 0x00, 0x13];
+        h.on_event(&disc, &mut out);
+        assert_eq!((h.data_len(), h.phy()), ((0, 0), (0, 0)));
     }
 
     #[test]
