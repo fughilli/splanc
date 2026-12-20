@@ -539,10 +539,10 @@ every failure):
 
 ## 15. Owner decisions (Review Desk, one per item)
 
-- **D-A: physical confirmation for a lamp's first adoption.** Options: (a) pairing window
+- **D-A (desk D-911): physical confirmation for a lamp's first adoption.** Options: (a) pairing window
   plus touch/button confirmation *(recommended)*, (b) TOFU at any time, (c) a touch/button
   press always. Implementation proceeds with (a).
-- **D-B: the app offers to move an invited lamp onto the mesh's Wi-Fi.** Options: (a) offer
+- **D-B (desk D-912): the app offers to move an invited lamp onto the mesh's Wi-Fi.** Options: (a) offer
   it after the join, default on, through `mesh_send` *(recommended)*, (b) never: BLE-only
   members stay on BLE, (c) only on request. Implementation proceeds with (a).
 
