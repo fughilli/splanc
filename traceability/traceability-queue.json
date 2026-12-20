@@ -240,8 +240,8 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:mesh_spike",
-      "message": "//pi/hitl/harness:mesh_spike pi/hitl/harness/mesh_spike error and traces to no requirement",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {
