@@ -980,6 +980,23 @@ bool console(const char *line) {
     }
 #endif
 #if defined(LM_MESH_DEVKEY)
+  } else if (!strncmp(a, "FORGE INV ", 10) || !strncmp(a, "FORGE WINDOW ", 13)) {
+    // Dev (mesh-discovery-invite T2): an invite frame (hex) as if heard over the air, or
+    // the pairing window's remaining ms.
+    uint32_t xcap = 0;
+    uint8_t *d = ns_mesh_xfer(g_mesh, &xcap);
+    uint32_t ok = 0;
+    if (a[6] == 'I') {
+      const char *h = a + 10;
+      size_t hl = strlen(h);
+      uint32_t n = (uint32_t)(hl / 2);
+      if (!(hl % 2) && n && n <= 160 && n <= xcap && parse_hex(h, d, (int)n)) ok = ns_mesh_dev_forge(g_mesh, 2, d, n, now);
+    } else {
+      uint32_t ms = strtoul(a + 13, nullptr, 0);
+      memcpy(d, &ms, 4);
+      ok = ns_mesh_dev_forge(g_mesh, 3, d, 4, now);
+    }
+    Console().printf("[mesh] %s forge\n", ok ? "ok" : "fail");
   } else if (!strncmp(a, "FORGE CTL ", 10) || !strncmp(a, "FORGE EPOCH ", 12)) {
     // Dev: an insider's traffic (M7): members of a mesh with an admin key refuse it.
     uint32_t xcap = 0;

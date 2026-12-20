@@ -104,9 +104,15 @@ fn main() {
             };
             let target = u16::from_str_radix(a[5].trim_start_matches("0x"), 16).expect("node");
             let c = InviteCmd { target, key_hash: arr::<8>(&a[6]), nonce: a[7].parse().expect("nonce"), not_after: a[8].parse().expect("not_after"), sig: [0; 64] };
+            let channel: u8 = a[3].parse().expect("channel");
             let mut msg = DOMAIN.to_vec();
-            msg.extend_from_slice(&signed(mesh_id, a[3].parse().expect("channel"), mode, &c));
-            println!(r#"{{"sig":"{}"}}"#, hex(&s.sign(&msg)));
+            msg.extend_from_slice(&signed(mesh_id, channel, mode, &c));
+            let sig = s.sign(&msg);
+            // The plain frame a member would deliver (for the console's FORGE INV).
+            let inv = splanc_mesh::invite::Invite { mesh_id, channel, mode, admin_key: s.public(), cmd: InviteCmd { sig, ..c } };
+            let mut b = [0u8; splanc_mesh::invite::Invite::LEN];
+            let n = inv.encode(&mut b).expect("encode");
+            println!(r#"{{"sig":"{}","frame":"{}"}}"#, hex(&sig), hex(&b[..n]));
         }
         "keyhash" if a.len() == 2 => println!(r#"{{"key_hash":"{}"}}"#, hex(&key_hash(&arr::<65>(&a[1])))),
         _ => {
