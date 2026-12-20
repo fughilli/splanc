@@ -50,6 +50,7 @@ import { deviceHasMesh, meshFallbackNotice } from "../../net/mesh";
 import { meshMemberName, onMeshResults, unlockMeshOnConnect } from "../../store/meshSession";
 import { meshResultSummary, nodeLabel } from "../screens/meshModel";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
+import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { deviceEvents, restartEvent } from "../../store/deviceEvents";
 
@@ -120,6 +121,26 @@ class AppState {
     };
   }
 
+  private foregroundHooked = false;
+  /** Coming back to the foreground, or back online: check the lamp's link (client.ts
+   * checkAlive). A phone that slept or roamed can hold a dead socket the app still shows
+   * as connected, with every slider silently doing nothing. */
+  private hookForeground(): void {
+    if (this.foregroundHooked || typeof document === "undefined") return;
+    this.foregroundHooked = true;
+    const check = (): void => {
+      const c = this.client;
+      if (!pageVisible() || !c?.isConnected) return;
+      void c.checkAlive().then((alive) => {
+        if (!alive) logEvent("conn", "foreground check: the link was silent, reconnecting", {});
+      });
+    };
+    document.addEventListener("visibilitychange", check);
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("online", check);
+    }
+  }
+
   private flowTick(): void {
     const c = this.client;
     if (!c?.isConnected || !this.flows.shouldKeepAlive(Date.now(), pageVisible())) return;
@@ -179,6 +200,7 @@ class AppState {
       expect?: { name?: string; bleId?: string };
     },
   ): void {
+    this.hookForeground();
     // Release the current connection without probing the device it frees yet: when it
     // is the device we are about to connect to (every reload: restoreActive), that probe
     // opened a second wss next to this one, the player's one TLS slot took one of them
@@ -326,13 +348,13 @@ class AppState {
         if (this.client === client) this.watchReconnect(dev.id);
       },
       onServerError: (code, msg) => {
-        this.setStatus({ state: "error", text: "error", error: `server ${code}: ${msg}` });
-        // A refused whole-mesh change (a slider or brightness: nothing awaits its reply) did
-        // nothing anywhere: a toast, not only the pill.
-        if (code === "mesh" && Date.now() - meshErrorToastAt > 5000) {
-          meshErrorToastAt = Date.now();
-          toast(`That change didn't go through: ${msg}`, { error: true });
-        }
+        // An error nobody awaited (a refused slider batch, a busy front end): that change
+        // didn't apply, but the connection is fine. A toast, never the connection state
+        // (ui/app/strayError.ts: "error" hid every control until a reconnect).
+        logEvent("conn", `unawaited server error ${code}: ${msg}`, { device: opaqueDeviceId(dev.id) });
+        const n = strayErrorNotice(code, msg, Date.now(), strayErrorToastAt);
+        strayErrorToastAt = n.toastAt;
+        if (n.toast) toast(n.toast, { error: true });
       },
       // The client gave up auto-retrying because the cert isn't trusted — show
       // the trust affordance and STOP hammering; the user's "Trust & connect"
@@ -692,8 +714,8 @@ export function fpsAbortMessage(s: FpsStateMessage): string {
   return `Effect stopped by the device's older firmware: it couldn't hold ${s.auto ? `${s.minFps || 25}` : `the pinned ${s.targetFps}`} fps. Update the firmware (slow effects then keep playing) or simplify the effect.`;
 }
 
-/** When a refused whole-mesh change was last toasted (a drag can be refused 30 times a second). */
-let meshErrorToastAt = 0;
+/** When an unawaited server error was last toasted (a drag can be refused 30 times a second). */
+let strayErrorToastAt = 0;
 
 export const appState = new AppState();
 
