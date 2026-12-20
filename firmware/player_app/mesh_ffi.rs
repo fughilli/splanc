@@ -353,6 +353,8 @@ pub struct Mesh {
     // ---- discovery (mesh_disc.rs) ----
     /// The BLE scan duty (per mille) this pass's duties asked for.
     disc_scan: u16,
+    /// The BLE scan duty's ceiling (permille; console `MESH SCAN`, diagnostics): u16::MAX none.
+    disc_scan_cap: u16,
 }
 
 /// Bytes of the provisioner token (D-324).
@@ -483,6 +485,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).blobs), mesh_blob::Slots::new);
     put(f!((*p).bs), mesh_blob::BlobState::new);
     put(f!((*p).disc_scan), || 0);
+    put(f!((*p).disc_scan_cap), || u16::MAX);
     p
 }
 
@@ -1368,6 +1371,8 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         // name it, to pair them with its beacon), and its kind (0 C6, 1 P4 front end, 2 Pi).
         15 => m.stack.disco.ble_suffix = v as u16,
         16 if v <= 7 => m.stack.disco.kind = splanc_mesh::discovery::Kind::from_u8(v as u8),
+        // 20: the BLE scan duty's ceiling (permille; >= 1000: none). Diagnostics (T7 A/B).
+        20 => m.disc_scan_cap = if v >= 1000 { u16::MAX } else { v as u16 },
         _ => return 0,
     }
     1

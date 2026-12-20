@@ -88,6 +88,37 @@ def run(args: argparse.Namespace) -> int:
                 time.sleep(args.settle)
             record["ids"] = ids
             b_id = ids["b"]
+            if args.sweep:
+                # Diagnostics: the per-attempt ACK rate at fixed levels, with discovery's
+                # BLE scan as it is and capped to 0 on both DUTs (is the loss the power, or
+                # the radio time BLE takes?).
+                a.cmd("MESH TXP fixed", "ok", 5.0)
+                rows = []
+                for scan in ("auto", "0"):
+                    for d in duts:
+                        d.cmd(f"MESH SCAN {scan}", "ok", 5.0)
+                    time.sleep(2.0)
+                    for k, pwr in enumerate((0x14, 0x12, 0x10, 0x0C)):
+                        a.cmd(f"MESH PWR {pwr}", "ok", 5.0)
+                        p = _phase(
+                            f"sweep scan={scan} pwr=0x{pwr:02x}",
+                            a,
+                            b_id,
+                            args.sweep_frames,
+                            args.iv_us,
+                            80 + k + (10 if scan == "0" else 0),
+                        )
+                        rows.append(
+                            {
+                                "scan": scan,
+                                "pwr": f"0x{pwr:02x}",
+                                "ack_rate": p.rate,
+                                "attempts": p.attempts,
+                            }
+                        )
+                for d in duts:
+                    d.cmd("MESH SCAN auto", "ok", 5.0)
+                record["sweep"] = rows
             # Baseline: adaptive off, every frame at the top level.
             a.cmd("MESH TXP fixed", "ok", 5.0)
             a.cmd(f"MESH PWR {0x14}", "ok", 5.0)
@@ -123,6 +154,13 @@ def run(args: argparse.Namespace) -> int:
     with open(os.path.join(args.out, "results.json"), "w") as f:
         json.dump(record, f, indent=1, default=str)
     md = markdown(R, ok, why)
+    if record.get("sweep"):
+        md += "\n### Diagnostic sweep (fixed power, a -> b)\n\n"
+        md += "| BLE scan | pwr | ACK rate | attempts |\n| --- | --- | --- | --- |\n"
+        md += "".join(
+            f"| {r['scan']} | {r['pwr']} | {r['ack_rate']} | {r['attempts']} |\n"
+            for r in record["sweep"]
+        )
     with open(os.path.join(args.out, "results.md"), "w") as f:
         f.write(md)
     print(md)
@@ -154,6 +192,10 @@ def main() -> int:
     ap.add_argument("--leds", type=int, default=60)
     ap.add_argument("--frames", type=int, default=500, help="unicasts per measured phase")
     ap.add_argument("--converge-frames", type=int, default=400)
+    ap.add_argument(
+        "--sweep", action="store_true", help="first, a fixed-power x BLE-scan A/B table"
+    )
+    ap.add_argument("--sweep-frames", type=int, default=300)
     ap.add_argument("--iv-us", type=int, default=20_000)
     ap.add_argument("--form-timeout", type=float, default=30.0)
     ap.add_argument("--lease-timeout", type=float, default=90.0)

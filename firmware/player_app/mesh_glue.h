@@ -811,6 +811,11 @@ bool console(const char *line) {
     Console().printf("[mesh] %s tries\n", ns_mesh_set(g_mesh, 3, strtoul(a + 6, nullptr, 0)) ? "ok" : "?");
   } else if (!strncmp(a, "PWR ", 4)) {
     Console().printf("[mesh] %s pwr\n", ns_mesh_set(g_mesh, 4, strtoul(a + 4, nullptr, 0)) ? "ok" : "?");
+  } else if (!strncmp(a, "SCAN ", 5)) {
+    // MESH SCAN <permille>|auto: cap the discovery BLE scan duty (diagnostics).
+    const char *v = a + 5;
+    bool ok = ns_mesh_set(g_mesh, 20, !strcmp(v, "auto") ? 1000 : strtoul(v, nullptr, 0));
+    Console().printf("[mesh] %s scan\n", ok ? "ok" : "fail");
   } else if (!strncmp(a, "TXP ", 4)) {
     const char *v = a + 4;
     uint32_t ok = 0;
