@@ -591,7 +591,7 @@ void on_frame(const lk_header &h, const uint8_t *p) {
           g_c6_features = h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0;
           // Its features (older front ends send none): the Welcome names them.
           lm_link_frontend_features(h.len > LK_HELLO_FEATURES_AT ? p[LK_HELLO_FEATURES_AT] : 0);
-          {
+          if (!(g_c6_features & LK_FE_FLASHER)) {  // the flasher isn't a front end: not reported
             const uint8_t *want =
                 c6_bundle_app_sha({reinterpret_cast<const uint8_t *>(c6_bundle_bin), c6_bundle_bin_len});
             lm_link_frontend_image(g_c6_sha, want && memcmp(g_c6_sha, want, 32) == 0);
