@@ -1287,8 +1287,8 @@ VM preempted mid-poll, or preempting it, can never reach the bus.</p></li>
 <li><p>It uses the same <code class="docutils literal notranslate"><span class="pre">LmI2cOps</span></code> bus as the native core. If no native sensor
 brought the bus up at boot, it starts on the configured pins
 (<code class="docutils literal notranslate"><span class="pre">LmDrvHost.bus_ensure</span></code>).</p></li>
-<li><p><strong>Memory</strong> is a heap slot of <strong>7,520 B</strong> (<code class="docutils literal notranslate"><span class="pre">.fxb</span></code> buffer 1.5 KiB, VM ~5 KiB,
-export table). It is allocated on <code class="docutils literal notranslate"><span class="pre">submit_driver</span></code> and freed on
+<li><p><strong>Memory</strong> is a heap slot of <strong>10,080 B</strong> (<code class="docutils literal notranslate"><span class="pre">.fxb</span></code> buffer 4 KiB since the UPDI flasher
+driver, §8.3, was 1.5 KiB; VM ~5 KiB, export table). It is allocated on <code class="docutils literal notranslate"><span class="pre">submit_driver</span></code> and freed on
 <code class="docutils literal notranslate"><span class="pre">remove_driver</span></code>, so the driver VM costs nothing until it is used.</p></li>
 <li><p>Statics: about 400 B. That is the dynamic pool’s 8 entries (352 B), plus the
 host callbacks, the slot pointer and the VM’s bus slot.</p></li>
@@ -1379,7 +1379,7 @@ exports (it uses all 8) and a 1.5 KiB program (it is 1.1 KB).</p></li>
 <td><p>50 Hz (still 100 samples/s)</p></td>
 </tr>
 <tr class="row-odd"><td><p>Heap</p></td>
-<td><p>7,520 B slot</p></td>
+<td><p>10,080 B slot</p></td>
 <td><p>same</p></td>
 </tr>
 </tbody>
@@ -1425,7 +1425,7 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-odd"><td><p>RAM</p></td>
 <td><p>720 B static (PR #315) + ~3.3 KB heap (task)</p></td>
-<td><p>+~400 B static; while loaded +7,520 B heap slot and the driver task (3,328 B stack + TCB); no sensor task</p></td>
+<td><p>+~400 B static; while loaded +10,080 B heap slot and the driver task (3,328 B stack + TCB); no sensor task</p></td>
 </tr>
 <tr class="row-even"><td><p>Effect frame time / TLS</p></td>
 <td><p>none: separate priority-5 task, no mutex</p></td>
@@ -1480,6 +1480,93 @@ intrinsic (<code class="docutils literal notranslate"><span class="pre">i2c_read
 drain a FIFO in one transaction. Run VM polls without the player mutex by
 double-buffering the exports, as the native core does.</p></li>
 </ul>
+</section>
+<section id="pseudo-device-intrinsics-uart-blob-presence">
+<h3>8.3 Pseudo-device intrinsics: UART, blob, presence<a class="headerlink" href="#pseudo-device-intrinsics-uart-blob-presence" title="Link to this heading">¶</a></h3>
+<p>Some drivers need more than register reads: a flasher that programs a module’s MCU from
+the lamp (no programmer), or a driver that must notice its module being unplugged. These
+intrinsics ride the same <code class="docutils literal notranslate"><span class="pre">I2cWrite</span></code> / <code class="docutils literal notranslate"><span class="pre">I2cRead</span></code> ops as the GPIO ones, aimed at pseudo
+addresses outside the 7-bit range that the host routes elsewhere, so the VM didn’t change
+(<code class="docutils literal notranslate"><span class="pre">fx_compiler</span></code> <code class="docutils literal notranslate"><span class="pre">PSEUDO_DEV_INTRINSICS</span></code>; host: <code class="docutils literal notranslate"><span class="pre">driver_ffi.rs</span></code>, <code class="docutils literal notranslate"><span class="pre">sensor_bus.cpp</span></code>):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>intrinsic</p></th>
+<th class="head"><p>pseudo device</p></th>
+<th class="head"><p>does</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">uart_cfg(reg,</span> <span class="pre">val)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">UART_DEV</span></code> 0x81</p></td>
+<td><p>reg 3: open at <code class="docutils literal notranslate"><span class="pre">val</span></code> × 1200 baud, 8E2 (0 closes); 4: TX pin; 5: RX pin (default = TX: single-wire); 6: RX timeout ms</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">uart_tx(b)</span></code></p></td>
+<td><p>0x81</p></td>
+<td><p>send a byte and check its echo (1 = matched)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">uart_rx()</span></code></p></td>
+<td><p>0x81</p></td>
+<td><p>the next received byte, or −1 after the timeout</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">uart_avail()</span></code></p></td>
+<td><p>0x81</p></td>
+<td><p>bytes waiting</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">uart_break(n)</span></code></p></td>
+<td><p>0x81</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">n</span></code> UPDI BREAKs (a 0x00 at 300 baud each)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">blob_len()</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">BLOB_DEV</span></code> 0x82</p></td>
+<td><p>the uploaded blob’s size</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">blob_seek(p)</span></code></p></td>
+<td><p>0x82</p></td>
+<td><p>move the cursor to byte <code class="docutils literal notranslate"><span class="pre">p</span></code> × 64</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">blob_next()</span></code></p></td>
+<td><p>0x82</p></td>
+<td><p>the byte at the cursor (then advance), −1 past the end</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">blob_pos()</span></code></p></td>
+<td><p>0x82</p></td>
+<td><p>the cursor</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">i2c_present(addr)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">PRESENT_DEV</span></code> 0x83</p></td>
+<td><p>1 if <code class="docutils literal notranslate"><span class="pre">addr</span></code> ACKs an address-only probe, else 0; never a bus error</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>The driver UART</strong> is a half-duplex 8E2 port on one GPIO (open-drain, TX = RX, the
+peripheral’s pull-up idles it) or two. The host opens it only on pins with no other
+duty (the same allowlist as <code class="docutils literal notranslate"><span class="pre">gpio_*</span></code>; on the P4 dev kit the 40-pin header’s
+RECOMMENDED GPIOs) and reads back each sent byte as its echo.</p></li>
+<li><p><strong>The driver blob</strong> is a payload for the driver: up to 16 KB in RAM, uploaded with
+<code class="docutils literal notranslate"><span class="pre">driver_blob</span> <span class="pre">{offset,</span> <span class="pre">data</span> <span class="pre">≤</span> <span class="pre">4</span> <span class="pre">KB,</span> <span class="pre">total}</span></code> (client 160, stop-and-wait, in order;
+reply <code class="docutils literal notranslate"><span class="pre">driver_state</span></code>, which carries <code class="docutils literal notranslate"><span class="pre">blob_bytes</span></code> / <code class="docutils literal notranslate"><span class="pre">blob_received</span></code>). It is freed with
+the driver. Feature <code class="docutils literal notranslate"><span class="pre">driver_blob</span></code>.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">i2c_present</span></code></strong> lets a driver survive hot-plug: it gates its register reads on it,
+so an unplugged module reads as “absent” while its exports keep publishing, rather
+than as a poll full of bus errors.</p></li>
+<li><p><strong>The <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> cap</strong> is 4 KiB (was 1 KiB): the UPDI flasher is ~2.5 KB.</p></li>
+</ul>
+<p><strong>Flashing a module’s MCU from the lamp.</strong> Two drivers in <code class="docutils literal notranslate"><span class="pre">firmware/sensor/drivers/</span></code>:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">updi_flash.fx</span></code> programs a tinyAVR over UPDI through the driver UART: link, enter
+programming mode (key, reset, wait out the transient LOCKSTATUS), check the signature,
+chip erase, write the blob page by page, verify, optionally set BOOTEND, release. Its
+<code class="docutils literal notranslate"><span class="pre">cfg_*</span></code> functions take the pin, baud, signature, flash base and page size; its
+<code class="docutils literal notranslate"><span class="pre">updi_phase</span></code> / <code class="docutils literal notranslate"><span class="pre">updi_progress</span></code> / <code class="docutils literal notranslate"><span class="pre">updi_error</span></code> exports report progress.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">i2c_dfu.fx</span></code> updates a module that has an I2C bootloader: it asks the app to reboot
+into it, writes the blob a page at a time (waiting out each page write’s busy time),
+verifies, and boots the new app.</p></li>
+</ul>
+<p>Both are host-tested against simulated targets (<code class="docutils literal notranslate"><span class="pre">firmware/player_app/tests/updi_flash.rs</span></code>,
+<code class="docutils literal notranslate"><span class="pre">i2c_dfu.rs</span></code>: a UPDI tinyAVR behind the UART hooks, an I2C app + bootloader on the bus).</p>
 </section>
 </section>
 <section id="protocol-and-agent">
@@ -1675,6 +1762,7 @@ fake player; <code class="docutils literal notranslate"><span class="pre">imu_ti
 <li><a class="reference internal" href="#the-driver-vm-backend-fug-107-and-the-native-vs-vm-a-b">8. The driver VM backend (FUG-107) and the native-vs-VM A/B</a><ul>
 <li><a class="reference internal" href="#drivers">8.1 Drivers</a></li>
 <li><a class="reference internal" href="#the-mpu-6050-as-a-vm-driver-the-a-b">8.2 The MPU-6050 as a VM driver (the A/B)</a></li>
+<li><a class="reference internal" href="#pseudo-device-intrinsics-uart-blob-presence">8.3 Pseudo-device intrinsics: UART, blob, presence</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#protocol-and-agent">9. Protocol and agent</a></li>
