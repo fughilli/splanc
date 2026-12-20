@@ -10,7 +10,8 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
-export type ProgressSink = (message: string) => void;
+/** `fraction` (0..1), when the work has a measurable size, lets an MCP client draw a bar. */
+export type ProgressSink = (message: string, fraction?: number) => void;
 
 const scope = new AsyncLocalStorage<ProgressSink>();
 let fallback: ProgressSink | null = null;
@@ -20,11 +21,14 @@ export function setProgressSink(sink: ProgressSink | null): void {
   fallback = sink;
 }
 
-/** Report one phase message to the current call's sink. Never throws. */
-export function progress(message: string): void {
+/** Report one phase message (and, optionally, the fraction done) to the current call's
+ * sink. Never throws. */
+export function progress(message: string, fraction?: number): void {
   const sink = scope.getStore() ?? fallback;
   try {
-    sink?.(message);
+    // Only pass a fraction that exists: plain sinks (the CLI's stderr log) print every arg.
+    if (fraction === undefined) sink?.(message);
+    else sink?.(message, fraction);
   } catch {
     // progress is best effort
   }

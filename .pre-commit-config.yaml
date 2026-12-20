@@ -6,6 +6,9 @@
 # docs/design/ are long-form specs (like led-mapper-design.md, already exempt in
 # .markdownlintignore) — kept out of the auto-reflow/line-length hooks.
 # The approved splash JSON is byte-pinned by pi/bridge/tests/test_splash_source.py.
+# peripherals/<id>/hardware/ is an atopile hand-off bundle (generated layout records,
+# fab outputs, the design tool's own scripts), kept byte-identical to its snapshot, and
+# third_party/ptc_touch's sources are vendored unmodified (LGPL).
 exclude: |
   (?x)^(
     \.claude-container-overlay/skills/.*|
@@ -20,7 +23,9 @@ exclude: |
     pi/provisioning/nix/brcmfmac-actframe/.*\.patch|
     pi/hitl/nix/.*\.patch|
     pnpm-lock\.yaml|
-    requirements\.lock
+    requirements\.lock|
+    peripherals/[^/]+/hardware/.*|
+    third_party/ptc_touch/ptc_touch[^/]*\.[ch]
   )$
 
 repos:

@@ -592,12 +592,100 @@ def run(args: argparse.Namespace) -> int:
                     await asyncio.sleep(max(0.0, 0.05 - (time.monotonic() - t0)))
                 p["acks"] = acks
 
+            async def drag_phase(p: dict, seconds: float, hz: float) -> None:
+                """The app's live sender (web/src/net/liveControl.ts) through the gateway: a
+                set_uniforms batch (commit=false) every 1/hz, up to two in flight, each
+                released by its reply or after 100 ms; a slider release (commit=true) every
+                2 s. The phone's link to the gateway must never drop: every reply is counted
+                by kind, refusals by code, and the socket's end (if any) is recorded."""
+                gw: Gw = loop_state["gw"]
+                slot = loop_state["gain_slot"]
+                start = len(gw.replies)
+                t_end = time.monotonic() + seconds
+                inflight: list[float] = []
+                seen = start
+                sent = commits = 0
+                rtt: list[float] = []
+                kinds: dict[str, int] = {}
+                codes: dict[str, int] = {}
+                closed_at = None
+                next_commit = time.monotonic() + 2.0
+                seq = 0
+                while time.monotonic() < t_end:
+                    now = time.monotonic()
+                    if gw.task.done():
+                        closed_at = round(now - (t_end - seconds), 2)
+                        break
+                    while seen < len(gw.replies):
+                        t, m = gw.replies[seen]
+                        seen += 1
+                        k = m.get("type", "?")
+                        r = m.get("result") if k == "mesh" else None
+                        if r is not None and r.get("error"):
+                            k = "mesh_refused"
+                            codes[r["error"]] = codes.get(r["error"], 0) + 1
+                        if k == "error":
+                            codes[m.get("code", "?")] = codes.get(m.get("code", "?"), 0) + 1
+                        kinds[k] = kinds.get(k, 0) + 1
+                        if inflight:
+                            rtt.append((t - inflight.pop(0)) * 1000)
+                    inflight = [t0 for t0 in inflight if now - t0 < 0.1]
+                    if len(inflight) < 2:
+                        seq += 1
+                        commit = now >= next_commit
+                        if commit:
+                            next_commit = now + 2.0
+                            commits += 1
+                        v = 0.2 + 0.6 * (seq % 40) / 39
+                        inner = {
+                            "type": "set_uniforms",
+                            "deck": 0,
+                            "values": [{"slot": slot, "value": [v]}],
+                            "seq": seq,
+                            "commit": commit,
+                        }
+                        try:
+                            await gw.sock.send(
+                                _enc(mesh_send(inner, 20000 + seq, want_reply=False))
+                            )
+                        except Exception as e:  # noqa: BLE001 — the socket ended
+                            closed_at = round(now - (t_end - seconds), 2)
+                            p["send_error"] = repr(e)
+                            break
+                        sent += 1
+                        inflight.append(now)
+                    await asyncio.sleep(1.0 / hz)
+                await asyncio.sleep(1.0)
+                for t, m in gw.replies[seen:]:
+                    kinds[m.get("type", "?")] = kinds.get(m.get("type", "?"), 0) + 1
+                rtt.sort()
+                p["drag"] = {
+                    "seconds": seconds,
+                    "hz": hz,
+                    "sent": sent,
+                    "commits": commits,
+                    "replies": kinds,
+                    "refusals": codes,
+                    "closed_at_s": (
+                        closed_at
+                        if closed_at is not None
+                        else (None if not gw.task.done() else "after")
+                    ),
+                    "rtt_ms_p50": round(rtt[len(rtt) // 2], 1) if rtt else None,
+                    "rtt_ms_p99": round(rtt[int(len(rtt) * 0.99)], 1) if rtt else None,
+                    "rtt_ms_max": round(rtt[-1], 1) if rtt else None,
+                }
+
             async def refused_phase(p: dict) -> None:
                 gw: Gw = loop_state["gw"]
                 _, rep = await gw.request(mesh_send(DISALLOWED[27], 950))
                 err = (rep.get("result") or {}).get("error") if rep.get("type") == "mesh" else None
                 p["gateway_refused"] = err == "MESH_SEND_NOT_ALLOWED"
                 p["gateway_error"] = err
+
+            def gw_closed() -> bool:
+                gw = loop_state.get("gw")
+                return gw is not None and gw.task.done()
 
             async def close_gw() -> None:
                 gw = loop_state.pop("gw", None)
@@ -629,6 +717,16 @@ def run(args: argparse.Namespace) -> int:
                             k: after[k].get("ctl_ok", 0) - before[k].get("ctl_ok", 0) for k in after
                         },
                     }
+                if args.drag_seconds > 0:
+                    with phase("drag") as p:
+                        before = {d.label: gw_counters(d) for d in duts}
+                        await drag_phase(p, args.drag_seconds, args.drag_hz)
+                        after = {d.label: gw_counters(d) for d in duts}
+                        p["gw_counters"] = {"before": before, "after": after}
+                        if gw_closed():
+                            raise RuntimeError(
+                                "the control socket to the gateway closed during the drag"
+                            )
                 with phase("refused") as p:
                     await refused_phase(p)
                     before = {d.label: gw_counters(d) for d in duts[1:]}
@@ -662,11 +760,20 @@ def run(args: argparse.Namespace) -> int:
                         "gateway_results": {
                             str(op): gw_results(a.since(marks["a"])).get(op) for op in ops.values()
                         },
+                        # A MESH INFO read that timed out ({}) is unknown, not zero: it
+                        # read as -5909 "dispatched" after a long drag once.
                         "dispatched": {
-                            k: after[k].get("ctl_ok", 0) - before[k].get("ctl_ok", 0)
+                            k: after[k]["ctl_ok"] - before[k]["ctl_ok"]
                             for k in after
-                            if after[k].get("ctl_ok", 0) != before[k].get("ctl_ok", 0)
+                            if "ctl_ok" in after[k]
+                            and "ctl_ok" in before.get(k, {})
+                            and after[k]["ctl_ok"] != before[k]["ctl_ok"]
                         },
+                        "counters_unread": sorted(
+                            k
+                            for k in after
+                            if "ctl_ok" not in after[k] or "ctl_ok" not in before.get(k, {})
+                        ),
                         "gateway_refused": p.get("gateway_refused"),
                         "console_relay_refused": relay_refused,
                     }
@@ -845,6 +952,13 @@ def main() -> int:
     ap.add_argument("--rounds", type=int, default=24)
     ap.add_argument("--ble-rounds", type=int, default=12)
     ap.add_argument("--live-moves", type=int, default=60)
+    ap.add_argument(
+        "--drag-seconds",
+        type=float,
+        default=0.0,
+        help="an app-rate whole-mesh slider drag through the gateway for this long (0: off)",
+    )
+    ap.add_argument("--drag-hz", type=float, default=60.0)
     ap.add_argument("--after-load-s", type=float, default=9.0)
     ap.add_argument("--gain-slot", type=int, default=0, help="meshTint's `gain` uniform slot")
     ap.add_argument("--round-gap", type=float, default=1.5)

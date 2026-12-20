@@ -44,6 +44,8 @@ build_info_file(
 exports_files([
     # The generated language table, checked fresh by //fx_compiler:lang_test.
     "src/effects/editor/lang-table.gen.ts",
+    # The generated peripheral registry, checked fresh by //peripherals:registry_test.
+    "src/hardware/peripheralRegistry.gen.ts",
     # The logo the Pi bridge's OLED boot animation is rendered from
     # (//pi/bridge:boot_frames).
     "public/icons/splanc.svg",
@@ -134,6 +136,10 @@ copy_to_bin(
         "src/fx/wasmLoad.ts",  # preview.ts's retrying wasm loader
         "src/gen/ledmapper_pb.ts",
         "src/hardware/sensorDb.ts",  # scan_i2c's labels (known parts per address)
+        # The peripheral registry (peripherals/README.md): find_peripheral,
+        # deploy_peripheral_driver, flash_peripheral.
+        "src/hardware/peripheralRegistry.ts",
+        "src/hardware/peripheralRegistry.gen.ts",
         "src/geom/mapExport.ts",  # export_map (TouchDesigner CSV / Chromatik .lxf)
         "src/net/bridgeLive.ts",  # the app's live-VJ client (the bridge's live e2e test drives it)
         "src/net/client.ts",
