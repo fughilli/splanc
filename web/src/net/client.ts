@@ -150,6 +150,15 @@ import {
   type EthernetState,
   type NetworkOutput,
 } from "./ethernet";
+import {
+  peerCause,
+  RECENT_SENDS,
+  timeoutOf,
+  type AppCloseCause,
+  type CloseCause,
+  type SocketCloseInfo,
+} from "./closeReason";
+export type { SocketCloseInfo } from "./closeReason";
 
 /** The subset of the WebSocket API the client uses (fakeable in tests). */
 export interface SocketLike {
@@ -337,6 +346,11 @@ export interface ClientEvents {
    * The client does NOT reconnect by itself — that would take the session straight back
    * and the two would fight. A fresh {@link LedMapperClient.connect} resumes. */
   onTakenOver?: (reason: string) => void;
+  /** Every socket this client loses, with why (net/closeReason.ts): the close code,
+   * reason and wasClean, who closed it and on which path, the timeout that fired, how
+   * long the session was up, what was sent last and still awaited, and what the client
+   * does next. Exactly once per socket. */
+  onSocketClosed?: (info: SocketCloseInfo) => void;
 }
 
 /** WS close code a player sends when a new client took over its idle session (#444;
@@ -464,6 +478,13 @@ export class LedMapperClient {
   private welcomeListeners = new Set<(w: WelcomeMessage) => void>();
   /** Messages received on the current socket (checkAlive: any answer proves the link). */
   private rxCount = 0;
+  /** Why the app is closing a socket (set just before it closes it; absent: the peer did). */
+  private closeIntent = new WeakMap<SocketLike, { cause: CloseCause; detail?: string }>();
+  /** Per socket: report its close now (close() reports at once; the browser's onclose
+   * may come much later, or never, from a peer that stopped answering). */
+  private closeReporters = new WeakMap<SocketLike, () => void>();
+  /** The messages sent last (type, this.now()), for the close record. */
+  private sentLog: { type: string; at: number }[] = [];
   private pingWaiters = new Map<number, { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }>();
 
   // Perf-report subscribers: perf_report arrives both as a reply to
@@ -625,7 +646,9 @@ export class LedMapperClient {
     this.takenOver_ = false;
     this.reconnectScheduled = false;
     this.reconnectGen++; // cancels a backoff reconnect still pending
-    this.events.onConnecting?.(++this.attempt, this.url);
+    // Counted outside the optional call: `?.(++x)` skips the increment with no listener.
+    const myAttempt = ++this.attempt;
+    this.events.onConnecting?.(myAttempt, this.url);
     return new Promise((resolve, reject) => {
       let settled = false;
       let welcomed = false;
@@ -633,6 +656,59 @@ export class LedMapperClient {
       const sock = this.factory(this.url);
       sock.binaryType = "arraybuffer"; // binary protobuf frames (proto-comms)
       this.sock = sock;
+      // The close record (net/closeReason.ts): when this socket was made, opened, welcomed.
+      const createdAt = this.now();
+      let openedAt = -1;
+      let welcomedAt = -1;
+      let reported = false;
+      const closeInfo = (
+        ev: unknown,
+        retryInMs: number | null,
+        stopped: SocketCloseInfo["stopped"],
+      ): SocketCloseInfo => {
+        const now = this.now();
+        const e = (ev ?? {}) as { code?: unknown; reason?: unknown; wasClean?: unknown };
+        const code = typeof e.code === "number" ? e.code : null;
+        const intent = this.closeIntent.get(sock);
+        const opened = openedAt >= 0;
+        const cause: CloseCause = intent?.cause ?? peerCause(code, opened, WS_CLOSE_TAKEN_OVER);
+        const inFlight = [...this.waiters.keys()];
+        if (this.otaFifo.length > 0) inFlight.push(`ota_status x${this.otaFifo.length}`);
+        if (this.pingWaiters.size > 0) inFlight.push("time_sync_pong");
+        const info: SocketCloseInfo = {
+          code,
+          reason: typeof e.reason === "string" ? e.reason : "",
+          wasClean: typeof e.wasClean === "boolean" ? e.wasClean : null,
+          closedBy: intent ? "app" : "peer",
+          cause,
+          timeout: timeoutOf(cause),
+          phase: welcomedAt >= 0 ? "session" : opened ? "handshake" : "connecting",
+          sessionMs: welcomedAt >= 0 ? now - welcomedAt : null,
+          socketMs: now - createdAt,
+          recent: this.sentLog
+            .filter((r) => r.at >= createdAt)
+            .slice(-RECENT_SENDS)
+            .map((r) => ({ type: r.type, agoMs: now - r.at })),
+          inFlight,
+          bufferedAmount: typeof sock.bufferedAmount === "number" ? sock.bufferedAmount : null,
+          attempt: myAttempt,
+          retryInMs,
+          stopped,
+        };
+        if (intent?.detail) info.timeoutDetail = intent.detail;
+        return info;
+      };
+      const reportClose = (info: SocketCloseInfo): void => {
+        if (reported) return;
+        reported = true;
+        this.closeReporters.delete(sock);
+        try {
+          this.events.onSocketClosed?.(info);
+        } catch {
+          /* a listener never breaks the close path */
+        }
+      };
+      this.closeReporters.set(sock, () => reportClose(closeInfo(undefined, null, "closed")));
       // Bounded open timeout: if this socket hasn't reached `welcome` in time,
       // force it closed so onclose runs the (short) backoff retry instead of
       // waiting out the browser's tens-of-seconds TCP timeout. Guarded by
@@ -655,7 +731,12 @@ export class LedMapperClient {
           return;
         }
         if (!welcomed) {
-          if (sock.readyState !== SOCKET_CLOSED) timedOut = true;
+          if (sock.readyState !== SOCKET_CLOSED) {
+            timedOut = true;
+            // Opened but no welcome: the lamp never finished the hello handshake.
+            const cause = sock.readyState === SOCKET_OPEN ? "hello_timeout" : "connect_timeout";
+            if (!this.closeIntent.has(sock)) this.closeIntent.set(sock, { cause });
+          }
           try {
             sock.close();
           } catch {
@@ -665,6 +746,7 @@ export class LedMapperClient {
       };
       this.schedule(onConnectTimeout, this.connectTimeoutMs);
       sock.onopen = () => {
+        openedAt = this.now();
         this.send({ type: "hello", client: this.clientName, appVersion: this.appVersion });
       };
       sock.onmessage = (ev) => {
@@ -692,6 +774,7 @@ export class LedMapperClient {
           this.failsSinceWelcome = 0;
           this.trustSurfaced = false;
           welcomed = true;
+          welcomedAt = this.now();
           this.redeliverOwedStop();
           this.flushBatches();
           this.events.onConnected?.(msg);
@@ -720,6 +803,8 @@ export class LedMapperClient {
         // onclose always follows; reconnect handled there.
       };
       sock.onclose = (ev?: unknown) => {
+        // Snapshot what was in flight before the waiters are failed below.
+        const pre = reported ? null : closeInfo(ev, null, null);
         const hadWelcome = this.welcome_ !== null;
         const code = (ev as { code?: unknown } | undefined)?.code;
         if (code === WS_CLOSE_TAKEN_OVER && this.sock === sock && !this.closed) {
@@ -734,6 +819,7 @@ export class LedMapperClient {
           this.failWaiters(new Error(`the player was ${reason}`));
           if (hadWelcome) this.events.onDisconnected?.();
           this.events.onTakenOver?.(reason);
+          reportClose(closeInfo(ev, null, "taken_over"));
           if (!settled) {
             settled = true;
             reject(new ConnectFailedError("failed"));
@@ -793,12 +879,20 @@ export class LedMapperClient {
             if (!this.trustSurfaced) this.events.onCertTrustNeeded?.(this.url);
             this.trustSurfaced = true;
             if (warm) this.scheduleReconnect(GAVE_UP_RETRY_MS);
+            if (pre) {
+              pre.stopped = "cert_trust";
+              pre.retryInMs = warm ? GAVE_UP_RETRY_MS : null;
+            }
           } else {
             let delay = this.backoffMs[Math.min(this.backoffIdx++, this.backoffMs.length - 1)]!;
             if (awaited) delay = Math.min(delay, AWAITED_RECONNECT_MAX_MS);
             this.scheduleReconnect(delay);
+            if (pre) pre.retryInMs = delay;
           }
+        } else if (pre) {
+          pre.stopped = "closed";
         }
+        if (pre) reportClose(pre);
         if (!settled) {
           settled = true;
           reject(new ConnectFailedError(kind));
@@ -839,6 +933,7 @@ export class LedMapperClient {
     const sock = this.sock;
     if (this.closed) return;
     if (sock !== null && sock.readyState !== SOCKET_CLOSED) {
+      this.closeIntent.set(sock, { cause: "expect_restart" });
       this.abandonSocket(sock);
       return;
     }
@@ -846,8 +941,15 @@ export class LedMapperClient {
     if (this.gaveUp) this.reconnectNow();
   }
 
-  close(): void {
+  /** Close for good (no reconnect). `why` names the caller's path in the close record
+   * (net/closeReason.ts): the user disconnecting, switching lamps, or another flow. */
+  close(why: AppCloseCause = "closed"): void {
     this.closed = true;
+    const sock = this.sock;
+    if (sock) {
+      if (!this.closeIntent.has(sock)) this.closeIntent.set(sock, { cause: why });
+      this.closeReporters.get(sock)?.();
+    }
     this.sock?.close();
     this.sock = null;
     this.welcome_ = null;
@@ -954,7 +1056,7 @@ export class LedMapperClient {
       return reply as MappingStoppedMessage;
     } catch (e) {
       this.settleOwedStop(e);
-      if (e instanceof RequestTimeoutError) this.recycleStalledSocket();
+      if (e instanceof RequestTimeoutError) this.recycleStalledSocket("request_timeout", e.replyType);
       throw e;
     }
   }
@@ -968,9 +1070,10 @@ export class LedMapperClient {
 
   /** Close a socket that stopped answering so the reconnect path replaces it
    * (onclose fails the remaining waiters and schedules the backoff retry). */
-  private recycleStalledSocket(): void {
+  private recycleStalledSocket(cause: "request_timeout" | "liveness_check", detail?: string): void {
     const sock = this.sock;
     if (sock === null || sock.readyState !== SOCKET_OPEN) return;
+    this.closeIntent.set(sock, detail ? { cause, detail } : { cause });
     this.abandonSocket(sock);
   }
 
@@ -2445,12 +2548,19 @@ export class LedMapperClient {
       if (route.kind !== "direct") this.noteRecent(msg);
       else if ((msg.type as string) === "mesh_send") this.directMeshAwaits = this.sendingFor;
       this.sock.send(encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg));
+      this.noteSent(msg.type as string);
       if (route.kind === "large") meshLargeSender()?.share(this, msg, route.inner);
       if (KIOSK_ACTIVITY_TYPES.has(msg.type as string)) for (const fn of this.activitySubs) fn();
       return true;
     } catch {
       return false;
     }
+  }
+
+  /** Remember what was sent last, for the close record (see sentLog). */
+  private noteSent(type: string): void {
+    this.sentLog.push({ type, at: this.now() });
+    if (this.sentLog.length > RECENT_SENDS * 2) this.sentLog.splice(0, this.sentLog.length - RECENT_SENDS);
   }
 
   /** Remember a whole-mesh send for a moment (see {@link meshRecent}). */
@@ -2635,7 +2745,7 @@ export class LedMapperClient {
       if (this.sock !== sock || !this.isConnected) return false;
       if (this.rxCount !== rx) return true;
       if (e instanceof RequestTimeoutError) {
-        this.recycleStalledSocket();
+        this.recycleStalledSocket("liveness_check");
         return false;
       }
       return true;

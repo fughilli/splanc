@@ -52,7 +52,8 @@ import { meshResultSummary, nodeLabel } from "../screens/meshModel";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
-import { deviceEvents, restartEvent } from "../../store/deviceEvents";
+import { connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
+import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
 export interface ConnStatus {
   state: PillState;
@@ -205,7 +206,7 @@ class AppState {
     // is the device we are about to connect to (every reload: restoreActive), that probe
     // opened a second wss next to this one, the player's one TLS slot took one of them
     // and reset the other, and the app sat at "retrying…" for ~3 s.
-    const freed = this.detach();
+    const freed = this.detach("switch_device");
     // A Bluetooth device is only reachable through its BLE socket factory (made by
     // the connect flow from a live GATT device). Without one, the fallback below
     // would hand `ble:<id>` to the native WssBridge, which crashes iOS. Keep it
@@ -269,6 +270,8 @@ class AppState {
       fallbackToastAt = now;
       toast(meshFallbackNotice(code));
     });
+    // The firmware the lamp last welcomed with (the close record outlives the welcome).
+    let fw: { version: string | null; build: string | null } | undefined;
     let wasLagging = false;
     client.onFpsState((s) => {
       if (s.aborted) toast(fpsAbortMessage(s), { error: true });
@@ -321,10 +324,8 @@ class AppState {
         // (the device card's Events; deduped by boot, so a reconnect adds nothing).
         const boot = bootInfo(w as never, Date.now());
         if (this.client === client) this.boot = boot;
-        if (boot) {
-          const fw = { version: w.fwVersion || null, build: w.fwGitCommit ? w.fwGitCommit.slice(0, 12) : null };
-          void deviceEvents.record(restartEvent(dev.id, boot, Date.now(), fw));
-        }
+        fw = { version: w.fwVersion || null, build: w.fwGitCommit ? w.fwGitCommit.slice(0, 12) : null };
+        if (boot) void deviceEvents.record(restartEvent(dev.id, boot, Date.now(), fw));
         // A Calibrate IMU solve that never reached this device (it dropped
         // mid-write): push it now, on every (re)connection, until confirmed.
         void pushPendingOnConnect(client, {
@@ -347,6 +348,10 @@ class AppState {
         // reconnect, and a device back in its updater wasn't called out.
         if (this.client === client) this.watchReconnect(dev.id);
       },
+      // Every socket lost, with why (net/closeReason.ts): the app log always, and the
+      // lamp's Events unless the user (or a flow) closed it on purpose.
+      onSocketClosed: (info) =>
+        recordClose(dev.id, { ...info, transport: factory ? (isBleUrl(wssUrl) ? "ble" : "bridge") : "wss" }, fw),
       onServerError: (code, msg) => {
         // An error nobody awaited (a refused slider batch, a busy front end): that change
         // didn't apply, but the connection is fine. A toast, never the connection state
@@ -571,7 +576,7 @@ class AppState {
   }
 
   disconnect(): void {
-    const wasActive = this.detach();
+    const wasActive = this.detach("user");
     // While connected the prober skips the active device; now that it's freed,
     // probe it immediately so its row flips to reachable/offline right away
     // instead of after up to a full poll interval.
@@ -579,7 +584,7 @@ class AppState {
   }
 
   /** Close the connection and clear the active device; returns the device it freed. */
-  private detach(): string | null {
+  private detach(why: AppCloseCause = "closed"): string | null {
     this.clearReconnectWatch();
     const old = this.client;
     this.boot = null;
@@ -587,7 +592,7 @@ class AppState {
     // deliberate close as a drop to watch for a reconnect.
     this.client = null;
     if (old) connectionRegistry.unregister(old);
-    old?.close();
+    old?.close(why);
     const wasActive = deviceStore.activeId();
     deviceStore.setActive(null);
     this.setStatus({ state: "offline", text: "offline", certUrl: null, error: null });
@@ -655,6 +660,32 @@ class AppState {
   /** Expose the raw welcome (LED count seed etc.) when connected. */
   welcome(): WelcomeMessage | null {
     return this.client?.welcome ?? null;
+  }
+}
+
+/**
+ * Record a lost socket (client.ts onSocketClosed): one app-log line with the whole close
+ * record (the diagnostics export and every Report carry the app log), and an entry in the
+ * lamp's Events, unless the user or a flow closed it on purpose. Repeats of the same close
+ * coalesce there (deviceEvents.mergeEvent). Never throws.
+ */
+export function recordClose(
+  deviceId: string,
+  info: SocketCloseInfo,
+  firmware?: { version: string | null; build: string | null },
+  nowMs = Date.now(),
+): void {
+  try {
+    const background = !pageVisible();
+    logEvent("conn", `socket closed: ${closeSummary(info)}`, {
+      device: opaqueDeviceId(deviceId),
+      background,
+      ...closeLogData(info),
+    });
+    if (isDeliberate(info)) return;
+    void deviceEvents.record(connectionEvent(deviceId, info, nowMs, { background, ...(firmware ? { firmware } : {}) }));
+  } catch {
+    /* logging never breaks the connection */
   }
 }
 

@@ -1,7 +1,9 @@
 /**
  * A lamp's events (owner request on #801), opened from the device's card: what
- * happened to it, newest first — today its restarts with the reason, when, how
- * long it had run and the firmware — kept on this phone (store/deviceEvents.ts).
+ * happened to it, newest first — its restarts with the reason, when, how long it
+ * had run and the firmware, and every lost connection with why (close code and
+ * reason, who closed it, the timeout) — kept on this phone (store/deviceEvents.ts).
+ * "Copy events" puts the whole list on the clipboard as text.
  *
  * Anything abnormal (a crash, a hang the watchdog caught, a power dip) has a
  * Report button: its own sheet, with every part of the report switchable, a
@@ -14,6 +16,7 @@ import { buildAppDeviceReport, sendOrQueue } from "../../feedback/appFeedback";
 import { feedbackFile } from "../../feedback/feedbackClient";
 import { eventSummary, type DeviceSectionId } from "../../feedback/deviceReport";
 import { agoLabel, resetCause } from "../../net/lastReset";
+import { closeDetailParts, closeTitle, durationLabel } from "../../net/closeReason";
 import type { LedMapperClient } from "../../net/client";
 import { deviceEvents, isAbnormal, type DeviceEvent } from "../../store/deviceEvents";
 import { Button, Sheet, Switch, toast } from "../kit";
@@ -79,6 +82,10 @@ export function eventTitle(e: DeviceEvent): string {
         deep_sleep: "Woke from sleep",
         unknown: "Restarted",
       }[e.reason];
+    case "connection": {
+      const title = closeTitle(e.close);
+      return e.count > 1 ? `${title} (${e.count}x in ${durationLabel(e.at - e.firstAt)})` : title;
+    }
   }
 }
 
@@ -89,8 +96,21 @@ export function eventMeta(e: DeviceEvent, nowMs: number): string {
     if (e.reason !== "unknown") parts.push(`Because ${resetCause(e.reason)}`);
     if (e.ranForS !== undefined) parts.push(`Then ran ${agoLabel(e.ranForS)}`);
   }
+  if (e.kind === "connection") {
+    parts.push(...closeDetailParts(e.close));
+    if (e.background) parts.push("App was in the background");
+  }
   if (e.firmware?.version) parts.push(`Firmware ${e.firmware.version}${e.firmware.build ? ` (${e.firmware.build.slice(0, 7)})` : ""}`);
   return parts.join(" · ");
+}
+
+/** The whole list as plain text ("Copy events"): one entry per event, title then detail. */
+export function eventsText(name: string, list: readonly DeviceEvent[], nowMs: number): string {
+  const lines = [`Events: ${name} (copied ${new Date(nowMs).toISOString()})`];
+  for (const e of list) {
+    lines.push(`${isAbnormal(e) ? "!" : "-"} ${eventTitle(e)}`, `  ${eventMeta(e, nowMs)}`);
+  }
+  return lines.join("\n");
 }
 
 export interface EventsSheetDeps {
@@ -108,16 +128,33 @@ export function openDeviceEventsSheet(deviceId: string, name: string, deps: Even
   const root = document.createElement("div");
   root.className = "dev-events";
   sheet.body.appendChild(root);
+  let shown: DeviceEvent[] = [];
+  const copyBtn = Button({
+    label: "Copy events",
+    icon: "duplicate",
+    variant: "quiet",
+    onClick: () => {
+      const text = eventsText(name, shown, now());
+      void (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error("no clipboard"))).then(
+        () => toast("Events copied."),
+        () => toast("Couldn't copy the events.", { error: true }),
+      );
+    },
+  });
+  copyBtn.disabled = true;
+  sheet.footer.append(copyBtn);
 
   const render = async (): Promise<void> => {
     const list = await deviceEvents.list(deviceId);
+    shown = list;
+    copyBtn.disabled = list.length === 0;
     root.replaceChildren();
     if (list.length === 0) {
       const p = document.createElement("p");
       p.className = "dev-events-empty";
       p.textContent =
         "Nothing yet. Restarts show up here, with the reason the lamp gives, each time this phone connects to it " +
-        "(lamps on older firmware don't report them).";
+        "(lamps on older firmware don't report them), and so does every lost connection, with why.";
       root.append(p);
       return;
     }
