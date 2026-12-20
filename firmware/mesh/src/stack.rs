@@ -38,6 +38,12 @@ use crate::meshtime::{MeshTime, ShowEpoch, TimeBeacon, BEACON_MAX};
 #[cfg(feature = "open_mode")]
 use crate::msg::GuestHello;
 use crate::discovery::{mesh_tag, Beacon, Disco, Hello, Kind, Role as LampRole, T_HELLO};
+use crate::nearby::{GatewayNearby, NearbyAsk, NearbyDevices, NearbyEntry, NearbyMeshes, NearbyReport, Reporter, Via, T_NEARBY, T_NEARBY_ASK};
+
+/// Nearby table sizes (design §5.4): a lamp's own view, other meshes, a gateway's merge.
+pub const NEARBY_DEVICES: usize = 8;
+pub const NEARBY_MESHES: usize = 4;
+pub const GATEWAY_NEARBY: usize = 16;
 use crate::msg::{Advert, Capacity, Class, Command as MemberCommand, PendingJoin, T_ADVERT, T_PENDING_JOIN, T_PROBE};
 use crate::node::{MtuTooSmall, Node, NodeConfig, Rx};
 use crate::ports::{ControlHeader, Inbound, Port, Role, RouteCtx, RouteReject, Router, Targets, SESSION_ENVELOPE};
@@ -398,6 +404,12 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     pub visitor_in: u32,
     /// Discovery (docs/design/mesh-discovery-invite.md §5): presence hellos and what was heard.
     pub disco: Disco,
+    /// Nearby tables (design §5.4–5.6): lamps in no mesh this lamp hears, other meshes it
+    /// hears, its reporting state, and (on a gateway whose app watches) the merged list.
+    pub nearby: NearbyDevices<NEARBY_DEVICES>,
+    pub nearby_meshes: NearbyMeshes<NEARBY_MESHES>,
+    pub reporter: Reporter,
+    pub gw_nearby: GatewayNearby<GATEWAY_NEARBY>,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -528,6 +540,10 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(visitor_out, 0);
         w!(visitor_in, 0);
         w!(disco, Disco::new());
+        w!(nearby, NearbyDevices::new());
+        w!(nearby_meshes, NearbyMeshes::new());
+        w!(reporter, Reporter::new());
+        w!(gw_nearby, GatewayNearby::new());
         Ok(())
     }
 
@@ -666,8 +682,35 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// A presence beacon a BLE scan heard (design §5.1), from the firmware.
     pub fn hear_beacon(&mut self, now_us: i64, addr: [u8; 6], rssi: i8, b: &Beacon) {
-        let _ = addr;
         self.disco.on_beacon(now_us, rssi, b);
+        let mine = self.membership.state.map(|s| mesh_tag(s.mesh_id));
+        if b.role == LampRole::None {
+            self.nearby.hear_beacon(now_us, addr, rssi, b);
+        } else if Some(b.mesh_tag) != mine {
+            self.nearby_meshes.hear_beacon(now_us, rssi, b);
+        }
+    }
+
+    /// A gateway's app opened (`on`) or closed its Nearby list: while open, the gateway asks
+    /// members for reports and merges them (design §5.6).
+    pub fn watch_nearby(&mut self, now_us: i64, on: bool) {
+        self.gw_nearby.watch(now_us, on);
+    }
+
+    /// Whether a gateway's `NearbyAsk` is in force here (members boost their scan, §5.3).
+    pub fn nearby_asked(&self, now_us: i64) -> bool {
+        self.reporter.asked(now_us)
+    }
+
+    fn merge_own_nearby(&mut self, now_us: i64) {
+        let me = self.me();
+        let mut tmp = [None; NEARBY_DEVICES];
+        for (i, d) in self.nearby.iter(now_us).filter(|d| d.role == LampRole::None).take(NEARBY_DEVICES).enumerate() {
+            tmp[i] = Some(NearbyEntry::of(d, now_us));
+        }
+        for e in tmp.into_iter().flatten() {
+            self.gw_nearby.merge(now_us, me, e);
+        }
     }
 
     /// This device's presence beacon now (design §5.1): its role, the mesh tag, its node id.
@@ -811,10 +854,19 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     if body.first() == Some(&T_HELLO) {
                         // Presence (design §5.2): never answered, never membership's.
                         match Hello::decode(body) {
-                            Some(h) => self.disco.on_hello(now_us, meta.rssi_dbm, &h),
+                            Some(h) => {
+                                self.disco.on_hello(now_us, meta.rssi_dbm, &h);
+                                self.nearby.hear_hello(now_us, meta.rssi_dbm, Via::Wifi, &h);
+                            }
                             None => self.disco.stats.bad += 1,
                         }
                         continue;
+                    }
+                    // Another mesh's advert: it is nearby (design §5.4), whatever else happens.
+                    if body.first() == Some(&T_ADVERT) && Some(header.mesh_id) != self.membership.mesh_id() {
+                        if let Some(a) = Advert::decode(body) {
+                            self.nearby_meshes.hear_advert(now_us, meta.rssi_dbm, header.mesh_id, header.src, a.channel, a.mode);
+                        }
                     }
                     let mut buf = [0u8; PLAIN_MAX];
                     let n = body.len().min(PLAIN_MAX);
@@ -1018,6 +1070,25 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                     let jitter = (self.rng.u32() as i64).rem_euclid(topo::TOPO_EVERY_US / 4);
                     self.topo.sent(now_us, &m, topo::TOPO_EVERY_US - jitter);
                     sent_status = true;
+                }
+            }
+        }
+        // 6e. Nearby (design §5.6): a watched gateway asks and merges its own view; a member
+        // answers an ask (jittered, suppressed) or, unasked, reports a new lamp rarely.
+        if self.membership.is_member() && self.node.net.mesh.can_send() {
+            if let Some(a) = self.gw_nearby.poll_ask(now_us) {
+                let mut b = [0u8; 4];
+                if let Some(n) = a.encode(&mut b) {
+                    let _ = self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false);
+                }
+                self.merge_own_nearby(now_us);
+            }
+            if !sent_status {
+                if let Some(r) = self.reporter.poll(now_us, &mut self.nearby) {
+                    let mut b = [0u8; NearbyReport::MAX_LEN];
+                    if let Some(n) = r.encode(&mut b) {
+                        sent_status = self.node.net.send(BROADCAST, Port::Status as u8, &b[..n], false).is_some();
+                    }
                 }
             }
         }
@@ -1455,6 +1526,22 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
                 None => self.wall.stats.bad += 1,
             },
             Port::Status if body.first() == Some(&T_PROBE) => {}
+            Port::Status if body.first() == Some(&T_NEARBY_ASK) => {
+                if let Some(a) = NearbyAsk::decode(body) {
+                    let jitter = (self.rng.u32() % 2_000_000) as i64;
+                    self.reporter.on_ask(now_us, &a, jitter);
+                }
+            }
+            Port::Status if body.first() == Some(&T_NEARBY) => {
+                if let Some(r) = NearbyReport::decode(body) {
+                    self.reporter.overheard(&r, &self.nearby);
+                    if now_us < self.gw_nearby.watch_until_us {
+                        for e in r.entries() {
+                            self.gw_nearby.merge(now_us, origin, *e);
+                        }
+                    }
+                }
+            }
             Port::Status if body.first() == Some(&T_PENDING_JOIN) => {
                 if let Some(p) = PendingJoin::decode(body) {
                     let note = self.membership.on_pending(&p);
