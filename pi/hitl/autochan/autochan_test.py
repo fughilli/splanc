@@ -935,5 +935,49 @@ class IngestTest(unittest.TestCase):
         self.assertAlmostEqual(a.link.get(6, "retry", io.t)[0], 0.2)
 
 
+class ResolveLocalTest(unittest.TestCase):
+    """Peers are <host>.local; each lookup runs in a fresh getent process because
+    nss-mdns returns EBUSY for every later lookup in a process once one fails."""
+
+    def io(self, results):
+        io = agent.Io(agent.Config(host="hitl-rig-4", getent="/bin/getent"))
+        calls = []
+
+        def run(argv, timeout=30.0):
+            calls.append(argv)
+            return results.get(argv[-1], (2, ""))
+
+        io.run = run
+        return io, calls
+
+    def test_local_host_rewritten_to_ipv4(self):
+        io, calls = self.io({"hitl-rig-5.local": (0, "192.168.68.84   STREAM hitl-rig-5.local\n")})
+        self.assertEqual(
+            io.resolve_local("http://hitl-rig-5.local:8089/state"),
+            "http://192.168.68.84:8089/state",
+        )
+        self.assertEqual(calls, [["/bin/getent", "ahostsv4", "hitl-rig-5.local"]])
+
+    def test_dead_peer_does_not_poison_the_next(self):
+        io, _ = self.io({"hitl-rig-5.local": (0, "192.168.68.84 STREAM hitl-rig-5.local\n")})
+        # hitl-rig-3 is offline: getent fails, the URL is left alone (the fetch then fails)
+        self.assertEqual(
+            io.resolve_local("http://hitl-rig-3.local:8089/state"),
+            "http://hitl-rig-3.local:8089/state",
+        )
+        self.assertEqual(
+            io.resolve_local("http://hitl-rig-5.local:8089/state"),
+            "http://192.168.68.84:8089/state",
+        )
+
+    def test_non_local_untouched(self):
+        io, calls = self.io({})
+        self.assertEqual(
+            io.resolve_local("http://127.0.0.1:8087/maintenance"),
+            "http://127.0.0.1:8087/maintenance",
+        )
+        self.assertEqual(calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

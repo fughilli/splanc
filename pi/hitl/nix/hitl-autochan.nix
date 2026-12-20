@@ -52,6 +52,7 @@ let
     ap_lock_dir = "/run/hitl-ap-lock";
     iw = "${pkgs.iw}/bin/iw";
     nmcli = "${pkgs.networkmanager}/bin/nmcli";
+    getent = "${pkgs.getent}/bin/getent";
   });
 in
 {
