@@ -175,6 +175,40 @@ export interface MeshStateInfo {
   poseState?: string | number;
   neighbours?: MeshNeighbourInfo[];
   topologyNext?: number;
+  /** Nearby (docs/design/mesh-discovery-invite.md §5.4; while `mesh_admin.nearby{on}`). */
+  nearby?: MeshNearbyInfo[];
+  nearbyMeshes?: MeshNearbyMeshInfo[];
+}
+
+/** A fixture in no mesh this mesh hears (MeshNearby). */
+export interface MeshNearbyInfo {
+  node: number;
+  /** Its device-key hash and a nonce it gave out: what an invite names (absent until a hello
+   * or a link gave them; such a fixture cannot be invited yet). */
+  keyHash?: Uint8Array;
+  nonce?: number;
+  firmware?: number;
+  /** The member that hears it best, and how (1 Wi-Fi, 2 Bluetooth). */
+  heardBy?: number;
+  rssi?: number;
+  via?: number;
+  /** 0 C6, 1 P4, 2 Pi. */
+  kind?: number;
+  /** In its pairing window: joins without a touch. */
+  invitable?: boolean;
+  /** An app controls it right now. */
+  busy?: boolean;
+  ageS?: number;
+}
+
+/** Another mesh in range (MeshNearbyMesh). */
+export interface MeshNearbyMeshInfo {
+  /** 0 until a Wi-Fi advert of it was heard. */
+  meshId?: number;
+  tag?: number;
+  channel?: number;
+  members?: number;
+  rssi?: number;
 }
 
 const POSE_STATES = ["MESH_POSE_UNKNOWN", "MESH_POSE_NONE", "MESH_POSE_SET"];
@@ -266,7 +300,9 @@ export type MeshAdminOp =
   | { leave: { provisionerToken?: Uint8Array } }
   | { groups: { node: number; groups: number[] } }
   | { eject: { node: number; keyHash: Uint8Array } }
-  | { setMode: { mode: number } };
+  | { setMode: { mode: number } }
+  | { invite: { node: number; keyHash: Uint8Array; nonce: number; notAfter?: number; sig: Uint8Array } }
+  | { nearby: { on: boolean } };
 
 /** MeshMode values (ledmapper.proto). */
 export const MESH_MODE = { closed: 0, locked: 1, open: 2 } as const;
