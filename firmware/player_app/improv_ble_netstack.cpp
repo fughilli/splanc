@@ -33,6 +33,7 @@ uint32_t ns_ble_disconnect(uint8_t *out, uint32_t cap);
 uint32_t ns_ble_supervision_timeout_req(uint32_t timeout_10ms, uint8_t *out, uint32_t cap);
 uint32_t ns_ble_state();
 uint32_t ns_ble_conn_interval();
+void ns_ble_link_info(uint16_t *out);
 uint32_t ns_ble_poll_notify(uint8_t *out, uint32_t cap);
 // Player-protocol transport (the second GATT service): take a reassembled
 // inbound frame, notify a reply back (chunked), flush queued TX chunks.
@@ -125,6 +126,9 @@ struct Pkt {
 };
 Pkt s_ring[8];
 volatile uint8_t s_head = 0, s_tail = 0;
+// Controller -> host packets lost because the ring was full (telemetry: an inbound ATT
+// write lost here is a corrupt upload stream).
+volatile uint32_t g_ring_drops = 0;
 bool g_up = false;
 
 // Controller -> host EVENT: raw [code][len][params...]; prepend the H4 EVT type and
@@ -198,6 +202,8 @@ int on_evt(uint8_t *evt, void *) {
     memcpy(s_ring[s_head].data + 1, evt, n);
     s_ring[s_head].len = n + 1;
     s_head = next;
+  } else {
+    g_ring_drops++;
   }
   r_ble_hci_trans_buf_free(evt);
   return 0;
@@ -228,6 +234,8 @@ int on_acl(void *om, void *) {
     s_ring[s_head].data[0] = 0x02;  // H4 ACL
     s_ring[s_head].len = total + 1;
     s_head = next;
+  } else {
+    g_ring_drops++;
   }
   r_os_mbuf_free_chain(om);
   return 0;
@@ -324,6 +332,23 @@ void improv_ble_poll() {
     last_h = sm ? h : 0xFFFF;
   }
 #endif
+  {  // What the link negotiated (interval, MTU, DLE, PHY), logged on change: the
+     // inputs to the BLE upload throughput.
+    static uint16_t last[7];
+    static uint32_t last_drops = 0;
+    uint16_t li[7];
+    ns_ble_link_info(li);
+    if (memcmp(li, last, sizeof li) != 0 || g_ring_drops != last_drops) {
+      memcpy(last, li, sizeof li);
+      last_drops = g_ring_drops;
+      if (li[0] != 0)
+        Log().printf("[t=%lu] [ble] link interval %u.%02u ms supervision %u ms mtu %u dle tx %u rx %u "
+                     "phy tx %u rx %u ring drops %lu\n",
+                     (unsigned long)millis(), (unsigned)(li[0] * 125 / 100), (unsigned)(li[0] * 125 % 100),
+                     (unsigned)li[1] * 10, (unsigned)li[2], (unsigned)li[3], (unsigned)li[4], (unsigned)li[5],
+                     (unsigned)li[6], (unsigned long)g_ring_drops);
+    }
+  }
   uint8_t out[268];
   while (s_tail != s_head) {
     Pkt &p = s_ring[s_tail];

@@ -778,6 +778,34 @@ pub extern "C" fn ns_ble_conn_interval() -> u32 {
     unsafe { HOST.conn_interval() as u32 }
 }
 
+/// The current link's parameters for telemetry, into `out[0..7]`: connection interval
+/// (1.25 ms units), supervision timeout (10 ms units), ATT MTU, LL max TX / RX octets
+/// (DLE), TX / RX PHY (1 = 1M, 2 = 2M, 3 = Coded). All 0 when not connected.
+#[no_mangle]
+pub extern "C" fn ns_ble_link_info(out: *mut u16) {
+    if out.is_null() {
+        return;
+    }
+    let o = unsafe { core::slice::from_raw_parts_mut(out, 7) };
+    let host = unsafe { &*core::ptr::addr_of!(HOST) };
+    if host.conn_handle().is_none() {
+        o.fill(0);
+        return;
+    }
+    let mtu = unsafe { IMPROV.as_ref() }.map(|s| s.db.att_mtu()).unwrap_or(23);
+    let (dt, dr) = host.data_len();
+    let (pt, pr) = host.phy();
+    o.copy_from_slice(&[
+        host.conn_interval(),
+        host.conn_supervision(),
+        mtu,
+        dt,
+        dr,
+        pt as u16,
+        pr as u16,
+    ]);
+}
+
 // Keep the Wi-Fi buffer bound referenced (documents the FFI contract for callers).
 const _: () = assert!(MAX_SSID <= GATT_VAL_MAX && MAX_PASS <= GATT_VAL_MAX);
 

@@ -32,6 +32,8 @@ const EV_DISCONN: u8 = 0x05;
 const EV_LE_META: u8 = 0x3E;
 const LE_CONN_COMPLETE: u8 = 0x01;
 const LE_CONN_UPDATE_COMPLETE: u8 = 0x03;
+const LE_DATA_LEN_CHANGE: u8 = 0x07;
+const LE_PHY_UPDATE_COMPLETE: u8 = 0x0C;
 
 fn cmd(op: u16, params: &[u8], out: &mut Buf<64>) -> usize {
     out.clear();
@@ -88,6 +90,14 @@ pub struct BleHost {
     /// A live-refresh LE Set Scan Response Data is outstanding (its Command Complete
     /// is consumed here, not by the bring-up sequencer).
     scan_rsp_inflight: bool,
+    /// Link-layer data length of the current link (LE Data Length Change: max TX / RX
+    /// octets per LL PDU; 27 until DLE is negotiated, 0 when not connected). Telemetry.
+    dle_tx: u16,
+    dle_rx: u16,
+    /// PHY of the current link (LE PHY Update Complete: 1 = 1M, 2 = 2M, 3 = Coded; 1
+    /// until an update, 0 when not connected). Telemetry.
+    phy_tx: u8,
+    phy_rx: u8,
 }
 
 impl BleHost {
@@ -103,7 +113,21 @@ impl BleHost {
             last_disc_reason: 0,
             scan_rsp_dirty: false,
             scan_rsp_inflight: false,
+            dle_tx: 0,
+            dle_rx: 0,
+            phy_tx: 0,
+            phy_rx: 0,
         }
+    }
+
+    /// (max TX octets, max RX octets) per LL PDU on the current link (0s if not connected).
+    pub fn data_len(&self) -> (u16, u16) {
+        (self.dle_tx, self.dle_rx)
+    }
+
+    /// (TX PHY, RX PHY) of the current link: 1 = 1M, 2 = 2M, 3 = Coded (0s if not connected).
+    pub fn phy(&self) -> (u8, u8) {
+        (self.phy_tx, self.phy_rx)
     }
 
     /// Negotiated connection interval in 1.25 ms units (0 if not connected).
@@ -230,6 +254,25 @@ impl BleHost {
                 if params.len() >= 18 {
                     self.conn_supervision = u16::from_le_bytes([params[16], params[17]]);
                 }
+                // A new link starts at the spec defaults until the LL negotiates more.
+                (self.dle_tx, self.dle_rx, self.phy_tx, self.phy_rx) = (27, 27, 1, 1);
+                0
+            }
+            EV_LE_META
+                if !params.is_empty() && params[0] == LE_DATA_LEN_CHANGE && params.len() >= 11 =>
+            {
+                // [sub][handle:2][max_tx_octets:2][max_tx_time:2][max_rx_octets:2][max_rx_time:2]
+                self.dle_tx = u16::from_le_bytes([params[3], params[4]]);
+                self.dle_rx = u16::from_le_bytes([params[7], params[8]]);
+                0
+            }
+            EV_LE_META
+                if !params.is_empty() && params[0] == LE_PHY_UPDATE_COMPLETE && params.len() >= 6 =>
+            {
+                // [sub][status][handle:2][tx_phy][rx_phy]
+                if params[1] == 0 {
+                    (self.phy_tx, self.phy_rx) = (params[4], params[5]);
+                }
                 0
             }
             EV_LE_META
@@ -250,6 +293,7 @@ impl BleHost {
                 }
                 self.conn_interval = 0;
                 self.conn_supervision = 0;
+                (self.dle_tx, self.dle_rx, self.phy_tx, self.phy_rx) = (0, 0, 0, 0);
                 if self.scan_rsp_dirty {
                     // Renamed while connected: load the new scan response first, then
                     // the bring-up tail (ScanRspSent -> Adv Enable) resumes advertising.
@@ -277,8 +321,10 @@ impl BleHost {
             }
             (HostState::EvtMaskSent, _) => {
                 self.state = HostState::LeMaskSent;
-                // LE event mask: Connection Complete (bit0) .. LTK Request (bit4).
-                cmd(OP_LE_SET_EVENT_MASK, &[0x1f, 0, 0, 0, 0, 0, 0, 0], out)
+                // LE event mask: Connection Complete (bit0) .. LTK Request (bit4), Data
+                // Length Change (bit6) and PHY Update Complete (bit11): what the link
+                // negotiated (DLE, 2M) is logged with the upload throughput.
+                cmd(OP_LE_SET_EVENT_MASK, &[0x5f, 0x08, 0, 0, 0, 0, 0, 0], out)
             }
             (HostState::LeMaskSent, _) => {
                 // Read the controller's ACL buffer sizes + LE features, as the

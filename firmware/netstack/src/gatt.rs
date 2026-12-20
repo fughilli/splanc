@@ -253,6 +253,11 @@ impl<const N: usize> GattDb<N> {
         out.extend(&ATT_MTU.to_le_bytes())
     }
 
+    /// The negotiated ATT MTU (23 until the client's Exchange MTU Request).
+    pub fn att_mtu(&self) -> u16 {
+        self.mtu
+    }
+
     /// Response byte budget = the negotiated MTU (a response PDU must fit in it).
     fn budget(&self) -> usize {
         self.mtu as usize

@@ -2466,9 +2466,29 @@ static int32_t process_upload_chunk_(const LmUploadChunk *ch, const uint8_t *pay
 // persists it; at render's priority (loopTask's while a client is on a settled link, #371)
 // that work took turns with frames (the mesh gateway lost 2-7 frames of up to 31 ms per
 // 3-window upload before effect windows moved to RAM).
+// Upload timing (telemetry, one line per upload): wall time from the first window to the
+// last one's reply, and how much of it the device spent handling the windows (flash
+// appends, the final decode / load) - the rest is the transport.
+static uint32_t g_upl_t0_ms = 0, g_upl_busy_us = 0, g_upl_windows = 0, g_upl_bytes = 0;
 static int32_t process_upload_chunk(const LmUploadChunk *ch, const uint8_t *payload) {
   const uint32_t prio = lm_prio_below_render();
+  const uint32_t t0 = (uint32_t)micros();
+  if (ch->seq == 0) {
+    g_upl_t0_ms = millis();
+    g_upl_busy_us = g_upl_windows = g_upl_bytes = 0;
+  }
   const int32_t n = process_upload_chunk_(ch, payload);
+  const uint32_t dt = (uint32_t)micros() - t0;
+  g_upl_busy_us += dt;
+  g_upl_windows++;
+  g_upl_bytes += ch->payload_len;
+  if (ch->last || n < 0) {
+    Log().printf("[t=%lu] [upload] kind %d id %u %s: %lu windows %lu B in %lu ms (device %lu ms, last window %lu ms)\n",
+                 (unsigned long)millis(), (int)ch->kind, (unsigned)ch->upload_id, n < 0 ? "FAILED" : "done",
+                 (unsigned long)g_upl_windows, (unsigned long)g_upl_bytes,
+                 (unsigned long)(millis() - g_upl_t0_ms), (unsigned long)(g_upl_busy_us / 1000),
+                 (unsigned long)(dt / 1000));
+  }
   lm_prio_restore(prio);
   return n;
 }

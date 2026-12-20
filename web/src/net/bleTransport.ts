@@ -175,6 +175,9 @@ export class BleSocket implements SocketLike {
   onerror: ((ev?: unknown) => void) | null = null;
   onmessage: ((ev: { data: unknown }) => void) | null = null;
 
+  /** Transport counters (the BLE upload benchmark, driver/bleBench.ts, reads them). */
+  readonly stats = { writes: 0, bytesOut: 0, writeMs: 0, notifies: 0, bytesIn: 0 };
+
   private readonly device: BleDevice;
   private rx: BleGattChar | null = null;
   private readonly reasm = new FrameReassembler();
@@ -203,6 +206,8 @@ export class BleSocket implements SocketLike {
         const dv = (ev.target as BleGattChar).value;
         if (!dv) return;
         const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+        this.stats.notifies++;
+        this.stats.bytesIn += bytes.length;
         for (const frame of this.reasm.push(bytes)) this.onmessage?.({ data: frame });
       });
       await tx.startNotifications();
@@ -226,8 +231,12 @@ export class BleSocket implements SocketLike {
           // A subarray view's backing buffer is larger than the chunk; copy so
           // the GATT write sees exactly the chunk bytes.
           const buf = c.slice();
+          const t0 = performance.now();
           if (rx.writeValueWithResponse) await rx.writeValueWithResponse(buf);
           else await rx.writeValue(buf);
+          this.stats.writeMs += performance.now() - t0;
+          this.stats.writes++;
+          this.stats.bytesOut += buf.length;
         }
       } catch {
         this.fail();
