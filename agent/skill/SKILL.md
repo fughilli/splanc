@@ -223,6 +223,26 @@ effect:
   `driver_state` shows its live exports and errors; `remove_driver` stops it.
 - An IMU (MPU-6050) is driven natively — don't write a driver for it.
 
+## Known modules: the peripheral registry
+
+- Before writing a driver, `find_peripheral` (by `i2c_address` from `scan_i2c`, by
+  USB vid/pid, by `query`, or with `players` to scan and check ID registers). A hit
+  has a reference driver: `deploy_peripheral_driver {id, i2c_address}`.
+- A module with its own MCU (splanc.touch: ATtiny1616) is programmed from the lamp:
+  `flash_peripheral {id, image_path, tx_pin}`. First have the user wire the module's
+  UPDI pad to a free header GPIO (P4 dev kit: 22) plus 3V3 and GND, and unplug it
+  from the I2C bus. Then reconnect it on I2C and deploy its driver.
+- Updating a module that has a bootloader (splanc.touch from end-of-line image 1.1 on):
+  `update_peripheral {id, image_path: <app .bin>, i2c_address}` over the Qwiic bus, no
+  probe. A failed or cut update leaves it in its bootloader at the same address: rerun.
+- Several identical modules on one chain (splanc.touch, firmware 1.1+): no soldering.
+  Have the user plug in ONE new module (it answers at 0x30), then
+  `set_peripheral_address {id, from: 0x30, to: <free>}`, then the next. Deploy one driver
+  per address.
+- No hit: write the driver with `deploy_driver`, keep every setting in an
+  `int cfg_<name>() { return N; }` function, and once it works offer to propose it
+  upstream (peripherals/CONTRIBUTING.md in the splanc repository).
+
 ## Wi-Fi rejoin policy / forward-deployed units (feature `wifi_policy`)
 
 - `get_wifi_policy` reports the mode, whether the player is joined or searching
