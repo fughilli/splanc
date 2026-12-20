@@ -33,6 +33,10 @@ const fn uuid128(n: u8) -> [u8; 16] {
 pub const PLAYER_SVC_UUID: [u8; 16] = player_uuid128(0x00);
 pub const PLAYER_RX_UUID: [u8; 16] = player_uuid128(0x01); // app -> device (write)
 pub const PLAYER_TX_UUID: [u8; 16] = player_uuid128(0x02); // device -> app (notify)
+/// Flow control for write-without-response uploads (read + notify): the device's count
+/// of RX writes consumed, how many may be in flight, and the ATT MTU (ble_ffi.rs
+/// player_credit_value). An app that finds it streams RX writes without response.
+pub const PLAYER_CREDIT_UUID: [u8; 16] = player_uuid128(0x03);
 
 /// Build a player-transport 128-bit UUID (the `9f5b00{sub}` byte varies) in
 /// on-air little-endian order: 9f5b00{sub}-8a2e-4c1d-9b3a-1f0e2d3c4b5a reversed.
@@ -318,6 +322,7 @@ pub struct ImprovService {
     h_rpc_result: u16,
     h_player_rx: u16,
     h_player_tx: u16,
+    h_player_credit: u16,
 }
 
 /// Fallback GAP Device Name until the firmware calls `set_device_name` with the
@@ -339,6 +344,7 @@ impl ImprovService {
             h_rpc_result: 0,
             h_player_rx: 0,
             h_player_tx: 0,
+            h_player_credit: 0,
         }
     }
 
@@ -368,6 +374,7 @@ impl ImprovService {
         addr_of_mut!((*p).h_rpc_result).write(0);
         addr_of_mut!((*p).h_player_rx).write(0);
         addr_of_mut!((*p).h_player_tx).write(0);
+        addr_of_mut!((*p).h_player_credit).write(0);
     }
 
     /// Rebuild the service IN PLACE: a fresh Improv state machine and GATT table
@@ -425,6 +432,10 @@ impl ImprovService {
         let h_player_tx = db
             .add_characteristic(Uuid::U128(PLAYER_TX_UUID), PROP_READ | PROP_NOTIFY, &[])
             .unwrap_or(0);
+        // Read + notify; ble_ffi answers its reads and builds its notifications live.
+        let h_player_credit = db
+            .add_characteristic(Uuid::U128(PLAYER_CREDIT_UUID), PROP_READ | PROP_NOTIFY, &[0; 8])
+            .unwrap_or(0);
         self.h_device_name = h_device_name;
         self.h_current = h_current;
         self.h_error = h_error;
@@ -432,6 +443,7 @@ impl ImprovService {
         self.h_rpc_result = h_rpc_result;
         self.h_player_rx = h_player_rx;
         self.h_player_tx = h_player_tx;
+        self.h_player_credit = h_player_credit;
     }
 
     /// Set the GAP Device Name (0x2A00) value so a central reading it over GATT
@@ -504,6 +516,11 @@ impl ImprovService {
     /// Value handle of the player-transport TX characteristic (device->app notify).
     pub fn player_tx_handle(&self) -> u16 {
         self.h_player_tx
+    }
+
+    /// Value handle of the player-transport flow-control characteristic (read + notify).
+    pub fn player_credit_handle(&self) -> u16 {
+        self.h_player_credit
     }
 
     /// Value handles for the notify characteristics.
@@ -697,6 +714,16 @@ mod tests {
     }
 
     #[test]
+    fn player_service_has_the_credit_characteristic() {
+        // The GATT table (GattDb<32>) must still fit every attribute: a full table
+        // silently drops the tail, and the app would fall back to the slow transport.
+        let svc = ImprovService::new();
+        let (rx, tx, cr) = (svc.player_rx_handle(), svc.player_tx_handle(), svc.player_credit_handle());
+        assert!(rx != 0 && tx > rx && cr > tx, "{rx} {tx} {cr}");
+        assert_eq!(svc.db.value_of(cr), Some(&[0u8; 8][..]));
+    }
+
+    #[test]
     fn service_exposes_the_reason_byte() {
         let mut svc = ImprovService::new();
         svc.finish_provisioning_detail(false, join_failure::PASSWORD_REJECTED, &[]);
@@ -771,7 +798,7 @@ mod tests {
                 off += elem;
             }
         }
-        assert_eq!(char_count, 7, "5 Improv + 2 player-transport characteristics discoverable");
+        assert_eq!(char_count, 8, "5 Improv + 3 player-transport characteristics discoverable");
     }
 
     #[test]

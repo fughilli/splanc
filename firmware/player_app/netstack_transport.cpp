@@ -2912,6 +2912,10 @@ bool netstack_take_policy_change(NetstackWifiPolicy *out) {
 bool netstack_wifi_wants_network() { return autonomous((uint32_t)millis()) && g_seen_this_boot; }
 
 bool netstack_service_due() {
+  // BLE first (offline mode too): the HCI ring holds only a few packets, and an upload's
+  // writes without response arrive every connection event (credit flow control bounds them
+  // to what the ring holds, so a drain every kMidFramePollMs keeps the stream moving).
+  if (improv_ble_rx_pending()) return true;
   if (!g_radio_up) return false;
   bool rx = ns_mac_rx_pending() != 0;
   // An empty poll here is an empty-ring observation like netstack_loop's own (the trace
