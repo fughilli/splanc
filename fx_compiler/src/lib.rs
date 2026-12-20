@@ -3735,7 +3735,8 @@ impl Compiler {
         // reg..reg+n of device `addr`; this poll's i2c_read8/16/16s of those
         // registers are then answered from it, not the bus. An I2cWrite of
         // [reg, n] to the pseudo device 0x80 | addr (no 7-bit address reaches
-        // it; 0x80 itself is GPIO_DEV), so the VM needs no new opcode: the
+        // it; 0x80..0x83 are GPIO_DEV / UART_DEV / BLOB_DEV / PRESENT_DEV, below
+        // 0x80 | 0x08, the first real address), so the VM needs no new opcode: the
         // driver host does the read and serves the window. -> 1 on success.
         if name == "i2c_prefetch" {
             for k in 0..3 {
@@ -3778,6 +3779,32 @@ impl Compiler {
                 self.need(&args, 2)?;
                 // reg = pin, val = mode.
                 self.emit(fx_vm_op::I2C_WRITE);
+            }
+            return Ok(Ty::Int);
+        }
+        // UART and blob driver intrinsics (docs/design/sensor-core.md §8.3): like the GPIO ones, I2C
+        // ops aimed at pseudo devices outside the 7-bit range (UART_DEV, BLOB_DEV) that the
+        // driver host routes to a half-duplex UART and to a payload uploaded with
+        // driver_blob. A fixed register, when the intrinsic has one, is pushed before the
+        // arguments, so `uart_tx(b)` is `i2c_write(UART_DEV, 1, b)`.
+        if let Some(&(_, dev, reg, nargs, read_mode)) = PSEUDO_DEV_INTRINSICS.iter().find(|p| p.0 == name) {
+            self.push_const(dev as u32);
+            if let Some(r) = reg {
+                self.push_const(r as u32);
+            }
+            let args = self.call_args()?;
+            self.expect_sym(')')?;
+            self.lint.taint = self.lint.builtin(name);
+            if args.iter().any(|a| !matches!(a, Ty::Int)) {
+                return self.err(format!("{name}() arguments must be int (wrap with int(...))"));
+            }
+            self.need(&args, nargs)?;
+            match read_mode {
+                Some(m) => {
+                    self.emit(fx_vm_op::I2C_READ);
+                    self.emit(m);
+                }
+                None => self.emit(fx_vm_op::I2C_WRITE),
             }
             return Ok(Ty::Int);
         }
@@ -5379,6 +5406,41 @@ pub const I2C_PREFETCH_DEV: u8 = 0x80;
 /// The pseudo I2C address the GPIO driver intrinsics use (gpio_read /
 /// gpio_mode): outside the 7-bit range, so the driver host routes it to pins.
 pub const GPIO_DEV: u8 = 0x80;
+
+/// The pseudo I2C address of the driver UART (uart_* intrinsics): a half-duplex,
+/// 8E2 serial port on one or two GPIOs that the host opens on request. Registers:
+/// write 1 = send a byte (the host reads back and checks its echo; 1 on a match),
+/// 2 = send `val` UPDI BREAKs, 3 = open at `val` x 1200 baud (0 closes), 4 = TX pin,
+/// 5 = RX pin (default: the TX pin, single-wire), 6 = RX timeout in ms (default 20);
+/// read 1 = the next received byte (-1 on timeout), 2 = bytes waiting.
+pub const UART_DEV: u8 = 0x81;
+
+/// The pseudo I2C address of the driver blob (blob_* intrinsics): a payload uploaded
+/// with `driver_blob`, read through a cursor. Registers: read 0 = length (u16),
+/// 1 = the byte at the cursor, which then advances (-1 past the end), 2 = the cursor
+/// (u16); write 1 = move the cursor to `val` x 64 (a 64-byte page; up to 16 KB).
+pub const BLOB_DEV: u8 = 0x82;
+
+/// The pseudo I2C address of `i2c_present(addr)`: read "register" `addr` = 1 when a
+/// device ACKs that 7-bit address, 0 when none does. An address probe only, and never a
+/// bus error, so a driver can notice a module unplugged (and plugged back) while its
+/// exports keep publishing.
+pub const PRESENT_DEV: u8 = 0x83;
+
+/// (name, pseudo device, fixed register pushed before the args, int args, I2C_READ mode
+/// byte, or None for an I2C_WRITE). See UART_DEV / BLOB_DEV for the registers.
+const PSEUDO_DEV_INTRINSICS: &[(&str, u8, Option<u8>, usize, Option<u8>)] = &[
+    ("uart_cfg", UART_DEV, None, 2, None),
+    ("uart_tx", UART_DEV, Some(1), 1, None),
+    ("uart_break", UART_DEV, Some(2), 1, None),
+    ("uart_rx", UART_DEV, Some(1), 0, Some(1)),
+    ("uart_avail", UART_DEV, Some(2), 0, Some(1)),
+    ("blob_len", BLOB_DEV, Some(0), 0, Some(2)),
+    ("blob_next", BLOB_DEV, Some(1), 0, Some(1)),
+    ("blob_pos", BLOB_DEV, Some(2), 0, Some(2)),
+    ("blob_seek", BLOB_DEV, Some(1), 1, None),
+    ("i2c_present", PRESENT_DEV, None, 1, Some(1)),
+];
 
 pub fn manifest_json(uniforms: &[UniformInfo]) -> String {
     let mut s = String::from("[");

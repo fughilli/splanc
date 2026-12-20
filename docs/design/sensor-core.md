@@ -759,8 +759,8 @@ The intrinsics all take and return `int`:
 - It uses the same `LmI2cOps` bus as the native core. If no native sensor
   brought the bus up at boot, it starts on the configured pins
   (`LmDrvHost.bus_ensure`).
-- **Memory** is a heap slot of **7,520 B** (`.fxb` buffer 1.5 KiB, VM ~5 KiB,
-  export table). It is allocated on `submit_driver` and freed on
+- **Memory** is a heap slot of **10,080 B** (`.fxb` buffer 4 KiB since the UPDI flasher
+  driver, §8.3, was 1.5 KiB; VM ~5 KiB, export table). It is allocated on `submit_driver` and freed on
   `remove_driver`, so the driver VM costs nothing until it is used.
 - Statics: about 400 B. That is the dynamic pool's 8 entries (352 B), plus the
   host callbacks, the slot pointer and the VM's bus slot.
@@ -825,7 +825,7 @@ Measured on HITL (real bus, simulated MPU-6050, 300-LED plasma, one session;
 | Driver CPU | 2.7% of the core (43 k per poll) | 2.7% (87 k per poll) |
 | Latency to the fusion | **next poll: 5 ms average, 10 ms worst** | +5 ms average, +10 ms worst |
 | Fusion updates | **100 Hz** | 50 Hz (still 100 samples/s) |
-| Heap | 7,520 B slot | same |
+| Heap | 10,080 B slot | same |
 
 Pick the FIFO variant when steady render fps matters more than the freshest
 motion (ambient effects); keep 10 ms for fast gestures and taps.
@@ -842,7 +842,7 @@ motion (ambient effects); keep 10 ms for fast gestures and taps.
 | Bus operations per sample | ~1 (2 samples per 20 ms drain: count + 24 B burst) | **1** (a 14-byte `i2c_prefetch`; 6 before D-864). The FIFO variant: the native drain, a count read + a 24-byte prefetch per 2 samples |
 | Driver CPU per sample | Rust driver: a few hundred cycles plus bus waits | **52 VM ops** per 10 ms poll and 1 transaction; **~43 k cycles** of driver-task CPU per poll on HITL (bus wait excluded), 2.7% of the core, mostly flash-cache refills. The FIFO variant: 136 ops and ~87 k per 20 ms poll, the same 2.7% |
 | Fusion CPU | identical (`Hub::ingest`, ~25–35 k cycles) | identical |
-| RAM | 720 B static (PR #315) + ~3.3 KB heap (task) | +~400 B static; while loaded +7,520 B heap slot and the driver task (3,328 B stack + TCB); no sensor task |
+| RAM | 720 B static (PR #315) + ~3.3 KB heap (task) | +~400 B static; while loaded +10,080 B heap slot and the driver task (3,328 B stack + TCB); no sensor task |
 | Effect frame time / TLS | none: separate priority-5 task, no mutex | The driver task preempts render at each poll: **+6.0 to +6.8% mean render frame cycles** at 10 ms under a 300-LED plasma, fps 35 in 5 of 10 windows (HITL, real bus, simulated IMU; +8 to +9% with 6 transactions per poll). The FIFO variant at 20 ms: +5.5 to +6.3%, fps 35 in 10 of 10, for +5 ms average (+10 ms worst) latency. Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack's task (`lp-core.md` §4.5, §4.6) |
 
 **On-device numbers.** The firmware measures both paths: `fusion_cycles`
@@ -881,6 +881,54 @@ motion (ambient effects); keep 10 ms for fast gestures and taps.
   intrinsic (`i2c_read_block(addr, reg, n)` into a state array) so a poll can
   drain a FIFO in one transaction. Run VM polls without the player mutex by
   double-buffering the exports, as the native core does.
+
+### 8.3 Pseudo-device intrinsics: UART, blob, presence
+
+Some drivers need more than register reads: a flasher that programs a module's MCU from
+the lamp (no programmer), or a driver that must notice its module being unplugged. These
+intrinsics ride the same `I2cWrite` / `I2cRead` ops as the GPIO ones, aimed at pseudo
+addresses outside the 7-bit range that the host routes elsewhere, so the VM didn't change
+(`fx_compiler` `PSEUDO_DEV_INTRINSICS`; host: `driver_ffi.rs`, `sensor_bus.cpp`):
+
+| intrinsic | pseudo device | does |
+| --- | --- | --- |
+| `uart_cfg(reg, val)` | `UART_DEV` 0x81 | reg 3: open at `val` × 1200 baud, 8E2 (0 closes); 4: TX pin; 5: RX pin (default = TX: single-wire); 6: RX timeout ms |
+| `uart_tx(b)` | 0x81 | send a byte and check its echo (1 = matched) |
+| `uart_rx()` | 0x81 | the next received byte, or −1 after the timeout |
+| `uart_avail()` | 0x81 | bytes waiting |
+| `uart_break(n)` | 0x81 | `n` UPDI BREAKs (a 0x00 at 300 baud each) |
+| `blob_len()` | `BLOB_DEV` 0x82 | the uploaded blob's size |
+| `blob_seek(p)` | 0x82 | move the cursor to byte `p` × 64 |
+| `blob_next()` | 0x82 | the byte at the cursor (then advance), −1 past the end |
+| `blob_pos()` | 0x82 | the cursor |
+| `i2c_present(addr)` | `PRESENT_DEV` 0x83 | 1 if `addr` ACKs an address-only probe, else 0; never a bus error |
+
+- **The driver UART** is a half-duplex 8E2 port on one GPIO (open-drain, TX = RX, the
+  peripheral's pull-up idles it) or two. The host opens it only on pins with no other
+  duty (the same allowlist as `gpio_*`; on the P4 dev kit the 40-pin header's
+  RECOMMENDED GPIOs) and reads back each sent byte as its echo.
+- **The driver blob** is a payload for the driver: up to 16 KB in RAM, uploaded with
+  `driver_blob {offset, data ≤ 4 KB, total}` (client 160, stop-and-wait, in order;
+  reply `driver_state`, which carries `blob_bytes` / `blob_received`). It is freed with
+  the driver. Feature `driver_blob`.
+- **`i2c_present`** lets a driver survive hot-plug: it gates its register reads on it,
+  so an unplugged module reads as "absent" while its exports keep publishing, rather
+  than as a poll full of bus errors.
+- **The `.fxb` cap** is 4 KiB (was 1 KiB): the UPDI flasher is ~2.5 KB.
+
+**Flashing a module's MCU from the lamp.** Two drivers in `firmware/sensor/drivers/`:
+
+- `updi_flash.fx` programs a tinyAVR over UPDI through the driver UART: link, enter
+  programming mode (key, reset, wait out the transient LOCKSTATUS), check the signature,
+  chip erase, write the blob page by page, verify, optionally set BOOTEND, release. Its
+  `cfg_*` functions take the pin, baud, signature, flash base and page size; its
+  `updi_phase` / `updi_progress` / `updi_error` exports report progress.
+- `i2c_dfu.fx` updates a module that has an I2C bootloader: it asks the app to reboot
+  into it, writes the blob a page at a time (waiting out each page write's busy time),
+  verifies, and boots the new app.
+
+Both are host-tested against simulated targets (`firmware/player_app/tests/updi_flash.rs`,
+`i2c_dfu.rs`: a UPDI tinyAVR behind the UART hooks, an I2C app + bootloader on the bus).
 
 ## 9. Protocol and agent
 

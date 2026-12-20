@@ -678,6 +678,12 @@ typedef struct {
   void (*lock)(bool take);
   // A driver was loaded (driver lock held): start the driver task if needed.
   void (*started)(void);
+  // The driver UART (uart_* intrinsics; fx_compiler UART_DEV's registers): write
+  // -> the register write's result; read -> a byte / count, or -1. NULL: no UART.
+  bool (*uart_write)(uint8_t reg, uint8_t val);
+  int32_t (*uart_read)(uint8_t reg);
+  // i2c_present(addr): an address-only probe on the sensor bus (true = ACK). NULL: none.
+  bool (*probe)(uint8_t addr);
 } LmDrvHost;
 void lm_drv_set_host(const LmDrvHost *host);
 // lm_drv_poll's answer when no driver is loaded (the driver task then exits).
