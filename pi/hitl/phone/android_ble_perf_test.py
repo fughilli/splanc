@@ -5,11 +5,11 @@ import unittest
 import android_ble_perf as bp
 
 
-def _r(name, kbps, probes=None):
+def _r(name, kbps, probes=None, ms=100):
     r = {
         "name": name,
         "bytes": 1000,
-        "ms": 100,
+        "ms": ms,
         "kBps": kbps,
         "writes": 5,
         "writeMs": 1,
@@ -23,11 +23,13 @@ def _r(name, kbps, probes=None):
 class CheckTest(unittest.TestCase):
     def test_pass(self):
         st = {"results": [_r("map512", 40, [30, 60]), _r("effect#0", 20)]}
-        self.assertEqual(bp.check(st, 15, 5, 1500), [])
+        # An effect's kB/s doesn't matter (its time is round trips), only its time.
+        st["results"].append(_r("effect#1", 0.5, ms=900))
+        self.assertEqual(bp.check(st, 15, 1500, 1500), [])
 
     def test_slow_map_and_starved_control(self):
-        st = {"results": [_r("map2048", 2.0, [30, 4000, -1]), _r("effect#0", 1.0)]}
-        fails = bp.check(st, 15, 5, 1500)
+        st = {"results": [_r("map2048", 2.0, [30, 4000, -1]), _r("effect#0", 1.0, ms=2400)]}
+        fails = bp.check(st, 15, 1500, 1500)
         self.assertEqual(len(fails), 3, fails)
         self.assertIn("map2048", fails[0])
         self.assertIn("[4000, -1]", fails[1])

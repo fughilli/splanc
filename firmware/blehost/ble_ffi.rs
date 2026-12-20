@@ -12,7 +12,7 @@ use core::mem::MaybeUninit;
 use ledmapper_netstack::ble::att::AttPdu;
 use ledmapper_netstack::gatt::{GATT_RSP_MAX, GATT_VAL_MAX};
 use ledmapper_netstack::ble::{AclPacket, L2capReassembler};
-use ledmapper_netstack::hci::{self, acl, BleHost, HostState, H4_ACL, H4_EVT};
+use ledmapper_netstack::hci::{self, acl, BleHost, HostState, H4_ACL, H4_EVT, LINK_2M};
 use ledmapper_netstack::improv::{Action, ImprovService, IMPROV_SVC_UUID, MAX_PASS, MAX_SSID};
 use ledmapper_netstack::rx::Buf;
 
@@ -78,16 +78,84 @@ static mut L2CAP: L2capReassembler = L2capReassembler::new();
 /// frame is one window + envelope; this also bounds a non-sharded control
 /// message (rename/set_effect/…). A frame past this is dropped (use WS instead).
 const PLAYER_FRAME_MAX: usize = 1536;
-const PLAYER_RX_CAP: usize = PLAYER_FRAME_MAX + 256;
+/// A partial frame plus everything one ring drain can push before the next take: the
+/// HCI ring (improv_ble_netstack.cpp s_rbuf) holds at most RING_BYTES of packets.
+const PLAYER_RX_CAP: usize = PLAYER_FRAME_MAX + 4 + RING_BYTES as usize;
 /// Largest reply (matches the firmware's tx buffer); notified back in MTU chunks.
 const PLAYER_REPLY_MAX: usize = 2048;
 const PLAYER_TX_BUF_CAP: usize = PLAYER_REPLY_MAX + 4;
-/// Notify chunk (<= ATT_MTU 185 - 3), matches the vendor + app write unit.
+/// Notify chunk on a link that never exchanged MTUs (the vendor + legacy app write unit);
+/// otherwise the negotiated ATT MTU - 3 (up to 244, one 251-octet LL PDU).
 const PLAYER_TX_CHUNK: usize = 180;
 const ATT_HANDLE_VALUE_NTF: u8 = 0x1b;
 const ATT_WRITE_REQ: u8 = 0x12;
 const ATT_WRITE_CMD: u8 = 0x52;
 const ATT_WRITE_RSP: u8 = 0x13;
+const ATT_READ_REQ: u8 = 0x0a;
+const ATT_READ_RSP: u8 = 0x0b;
+
+// --- Flow control for write-without-response uploads (the credit characteristic) ----
+// An app that finds the credit characteristic streams RX writes WITHOUT response (no ATT
+// round trip per write, so several ride each connection event) and keeps at most
+// `window` writes beyond the device's consumed count in flight. Consumed = moved out of
+// the controller->host HCI ring into the reassembler, which is the buffer that must not
+// overflow: the ring (improv_ble_netstack.cpp s_rbuf, RING_BYTES of packed [u16 len]
+// [H4 packet] records) is only drained by the app loop, and a packet arriving to a full
+// ring is lost - for a write without response, a silently corrupt upload. RING_FOR_WRITES
+// bytes are the writes' share; the rest covers the wrap and the controller's events
+// (completed-packet counts, connection events).
+const RING_BYTES: u32 = 2304; // improv_ble_netstack.cpp kRingBytes
+const RING_FOR_WRITES: u32 = 1536;
+/// Ring bytes per HCI ACL packet besides its L2CAP payload: record length, H4 type, ACL header.
+const RING_PKT_OVERHEAD: u32 = 2 + 1 + 4;
+/// Player RX writes consumed on this link (wraps).
+static mut PLAYER_WRITES: u32 = 0;
+/// The (consumed, window) last notified, so a credit update is sent only on change.
+static mut CREDIT_SENT: Option<(u32, u8)> = None;
+/// Player RX writes seen, for the firmware's activity tracking (ns_ble_player_activity).
+static mut PLAYER_ACTIVITY: u32 = 0;
+/// The central's answer to our last L2CAP Connection Parameter Update Request: 0 none
+/// yet, 1 accepted, 2 rejected (taken by ns_ble_take_conn_param_result).
+static mut CONN_PARAM_RESULT: u8 = 0;
+/// The supervision timeout we last asked for (10 ms units), kept by later interval requests.
+static mut SUPERVISION_REQ: u16 = 600;
+
+/// Writes the app may have in flight past the consumed count: the ring share divided by
+/// the ring bytes one full-MTU write takes (an L2CAP PDU of MTU + 4 octets, cut into
+/// DLE-sized LL PDUs, each its own HCI packet with RING_PKT_OVERHEAD). 0 (the app then
+/// waits for each write's response) before an MTU exchange or with no link.
+fn player_window() -> u8 {
+    player_window_for(
+        unsafe { IMPROV.as_ref() }.map(|s| s.db.att_mtu()).unwrap_or(23),
+        unsafe { (*core::ptr::addr_of!(HOST)).data_len() }.1,
+    )
+}
+
+fn player_window_for(mtu: u16, dle_rx: u16) -> u8 {
+    if mtu < 64 || dle_rx < 27 {
+        return 0;
+    }
+    let l2 = mtu as u32 + 4;
+    let per_write = l2 + l2.div_ceil(dle_rx as u32) * RING_PKT_OVERHEAD;
+    (RING_FOR_WRITES / per_write).min(255) as u8
+}
+
+/// The credit characteristic's value: [consumed u32 LE][window u8][0][ATT MTU u16 LE].
+fn player_credit_value() -> [u8; 8] {
+    let c = unsafe { PLAYER_WRITES }.to_le_bytes();
+    let mtu = unsafe { IMPROV.as_ref() }.map(|s| s.db.att_mtu()).unwrap_or(23).to_le_bytes();
+    [c[0], c[1], c[2], c[3], player_window(), 0, mtu[0], mtu[1]]
+}
+
+/// The notify chunk for the current link (see PLAYER_TX_CHUNK).
+fn player_tx_chunk() -> usize {
+    let mtu = unsafe { IMPROV.as_ref() }.map(|s| s.db.att_mtu()).unwrap_or(23) as usize;
+    if mtu <= 23 {
+        PLAYER_TX_CHUNK
+    } else {
+        (mtu - 3).min(GATT_RSP_MAX - 3)
+    }
+}
 
 extern "C" {
     fn malloc(size: usize) -> *mut u8;
@@ -302,7 +370,9 @@ fn wrap_att_acl(handle: u16, att: &[u8], out: *mut u8, cap: u32) -> u32 {
     let _ = l2buf.extend(&(att.len() as u16).to_le_bytes());
     let _ = l2buf.extend(&[0x04, 0x00]);
     let _ = l2buf.extend(att);
-    let mut aclb: Buf<{ GATT_RSP_MAX + 8 }> = Buf::new();
+    // [H4 type][handle:2][len:2] + the L2CAP header and PDU: a full-MTU PDU needs all
+    // nine header bytes (8 dropped every notification of exactly ATT_MTU bytes).
+    let mut aclb: Buf<{ GATT_RSP_MAX + 9 }> = Buf::new();
     if acl(handle, l2buf.as_slice(), &mut aclb).is_err() {
         return 0;
     }
@@ -328,10 +398,28 @@ fn conn_param_update_req_acl(handle: u16, out: *mut u8, cap: u32) -> u32 {
     conn_param_req_acl(handle, 600, out, cap)
 }
 
-/// The request itself, with supervision timeout `timeout_10ms` (10 ms units). Each
-/// request carries a fresh signaling identifier (1..=255).
+/// Connection intervals (1.25 ms units, min..max) we ask the central for. SLOW is the
+/// connect-time request (provisioning: the Wi-Fi join shares the radio). FAST, while the
+/// player service moves data, is what an upload needs: each connection event carries a
+/// few LL PDUs each way, so the event rate bounds throughput (Android otherwise keeps the
+/// 30-50 ms it was asked for). FAST_IOS is the same within Apple's rules (min >= 15 ms,
+/// max >= min + 15 ms), sent when a central rejects FAST.
+pub const INTERVAL_SLOW: (u16, u16) = (24, 40); // 30-50 ms
+pub const INTERVAL_FAST: (u16, u16) = (6, 12); // 7.5-15 ms
+pub const INTERVAL_FAST_IOS: (u16, u16) = (12, 24); // 15-30 ms
+
+/// The request itself, with supervision timeout `timeout_10ms` (10 ms units), at the
+/// SLOW interval. Each request carries a fresh signaling identifier (1..=255).
 fn conn_param_req_acl(handle: u16, timeout_10ms: u16, out: *mut u8, cap: u32) -> u32 {
+    conn_interval_req_acl(handle, INTERVAL_SLOW, timeout_10ms, out, cap)
+}
+
+fn conn_interval_req_acl(handle: u16, iv: (u16, u16), timeout_10ms: u16, out: *mut u8, cap: u32) -> u32 {
     static mut SIG_ID: u8 = 0;
+    unsafe {
+        SUPERVISION_REQ = timeout_10ms;
+        CONN_PARAM_RESULT = 0;
+    }
     let id = unsafe {
         SIG_ID = SIG_ID.wrapping_add(1).max(1);
         SIG_ID
@@ -340,8 +428,8 @@ fn conn_param_req_acl(handle: u16, timeout_10ms: u16, out: *mut u8, cap: u32) ->
     let _ = l2.extend(&12u16.to_le_bytes()); // L2CAP basic length = 12 (the C-frame below)
     let _ = l2.extend(&[0x05, 0x00]); // CID = 0x0005 (LE signaling)
     let _ = l2.extend(&[0x12, id, 0x08, 0x00]); // Code=Conn Param Update Req, Id, CmdLen=8
-    let _ = l2.extend(&24u16.to_le_bytes()); // interval min = 24 * 1.25ms = 30ms
-    let _ = l2.extend(&40u16.to_le_bytes()); // interval max = 40 * 1.25ms = 50ms
+    let _ = l2.extend(&iv.0.to_le_bytes()); // interval min (1.25 ms units)
+    let _ = l2.extend(&iv.1.to_le_bytes()); // interval max
     let _ = l2.extend(&0u16.to_le_bytes()); // slave latency = 0 (answer every event when we can)
     let _ = l2.extend(&timeout_10ms.to_le_bytes()); // supervision timeout (600 = 6 s on connect)
     let mut aclb: Buf<24> = Buf::new();
@@ -408,6 +496,9 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     PLAYER_RX.alloc();
                     PLAYER_TX_BUF.alloc(PLAYER_TX_BUF_CAP);
                     PLAYER_TX_OFF = 0;
+                    PLAYER_WRITES = 0;
+                    CREDIT_SENT = None;
+                    CONN_PARAM_RESULT = 0;
                 }
                 // On the fresh connection, ask the central to raise the supervision timeout so the
                 // link survives the multi-second WiFi-active join (see conn_param_update_req_acl).
@@ -450,6 +541,12 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                     return 0;
                 }
             };
+            if l2.len() >= 10 && u16::from_le_bytes([l2[2], l2[3]]) == 0x0005 && l2[4] == 0x13 {
+                // LE signaling: Connection Parameter Update Response [code][id][len:2][result:2].
+                let result = u16::from_le_bytes([l2[8], l2[9]]);
+                unsafe { CONN_PARAM_RESULT = if result == 0 { 1 } else { 2 } };
+                return 0;
+            }
             if l2.len() < 4 || u16::from_le_bytes([l2[2], l2[3]]) != 0x0004 {
                 return 0; // only the ATT channel
             }
@@ -466,13 +563,29 @@ pub extern "C" fn ns_ble_on_hci(pkt: *const u8, len: u32, out: *mut u8, cap: u32
                 && pdu.params.len() >= 2
                 && u16::from_le_bytes([pdu.params[0], pdu.params[1]]) == svc.player_rx_handle()
             {
-                unsafe { PLAYER_RX.push(&pdu.params[2..]) };
+                unsafe {
+                    PLAYER_RX.push(&pdu.params[2..]);
+                    PLAYER_WRITES = PLAYER_WRITES.wrapping_add(1);
+                    PLAYER_ACTIVITY = PLAYER_ACTIVITY.wrapping_add(1);
+                }
                 if pdu.opcode == ATT_WRITE_REQ {
                     let mut att: Buf<GATT_RSP_MAX> = Buf::new();
                     let _ = att.extend(&[ATT_WRITE_RSP]);
                     return wrap_att_acl(handle, att.as_slice(), out, cap);
                 }
                 return 0;
+            }
+            // The credit characteristic's value is live (player_credit_value), not stored.
+            if pdu.opcode == ATT_READ_REQ
+                && pdu.params.len() >= 2
+                && u16::from_le_bytes([pdu.params[0], pdu.params[1]]) == svc.player_credit_handle()
+            {
+                let v = player_credit_value();
+                let mut att: Buf<GATT_RSP_MAX> = Buf::new();
+                let _ = att.extend(&[ATT_READ_RSP]);
+                let _ = att.extend(&v);
+                unsafe { CREDIT_SENT = Some((PLAYER_WRITES, v[4])) };
+                return wrap_att_acl(handle, att.as_slice(), out, cap);
             }
             let mut att: Buf<GATT_RSP_MAX> = Buf::new();
             let outcome = svc.handle_att(pdu.opcode, pdu.params, &mut att);
@@ -580,7 +693,7 @@ pub extern "C" fn ns_ble_player_poll_notify(out: *mut u8, cap: u32) -> u32 {
             return 0;
         };
         let Some(svc) = IMPROV.as_ref() else { return 0 };
-        let end = (PLAYER_TX_OFF + PLAYER_TX_CHUNK).min(total);
+        let end = (PLAYER_TX_OFF + player_tx_chunk()).min(total);
         let mut att: Buf<GATT_RSP_MAX> = Buf::new();
         if att.extend(&[ATT_HANDLE_VALUE_NTF]).is_err()
             || att.extend(&svc.player_tx_handle().to_le_bytes()).is_err()
@@ -786,7 +899,7 @@ pub extern "C" fn ns_ble_link_info(out: *mut u16) {
     if out.is_null() {
         return;
     }
-    let o = unsafe { core::slice::from_raw_parts_mut(out, 7) };
+    let o = unsafe { core::slice::from_raw_parts_mut(out, 8) };
     let host = unsafe { &*core::ptr::addr_of!(HOST) };
     if host.conn_handle().is_none() {
         o.fill(0);
@@ -803,7 +916,73 @@ pub extern "C" fn ns_ble_link_info(out: *mut u16) {
         dr,
         pt as u16,
         pr as u16,
+        host.link_cmd_status(),
     ]);
+}
+
+/// The credit characteristic's notification when the consumed count or the window moved
+/// since the last one the central saw (and it subscribed), as a ready-to-send ACL; 0 bytes
+/// otherwise. The firmware calls it after each drain of the HCI ring.
+#[no_mangle]
+pub extern "C" fn ns_ble_player_credit_poll(out: *mut u8, cap: u32) -> u32 {
+    unsafe {
+        let Some(conn) = HOST.conn_handle() else { return 0 };
+        let Some(svc) = IMPROV.as_ref() else { return 0 };
+        let h = svc.player_credit_handle();
+        // The CCCD follows the value attribute; notifications only once it's enabled.
+        let subscribed = svc.db.value_of(h + 1).map(|v| !v.is_empty() && v[0] & 1 != 0).unwrap_or(false);
+        if h == 0 || !subscribed {
+            return 0;
+        }
+        let v = player_credit_value();
+        if CREDIT_SENT == Some((PLAYER_WRITES, v[4])) {
+            return 0;
+        }
+        let mut ntf: Buf<GATT_RSP_MAX> = Buf::new();
+        let _ = ntf.extend(&[ATT_HANDLE_VALUE_NTF]);
+        let _ = ntf.extend(&h.to_le_bytes());
+        let _ = ntf.extend(&v);
+        CREDIT_SENT = Some((PLAYER_WRITES, v[4]));
+        wrap_att_acl(conn, ntf.as_slice(), out, cap)
+    }
+}
+
+/// Player RX writes seen so far (wraps): the firmware compares successive values to tell
+/// an active transfer from an idle link (ns_ble_conn_interval_req, ns_ble_request_2m).
+#[no_mangle]
+pub extern "C" fn ns_ble_player_activity() -> u32 {
+    unsafe { PLAYER_ACTIVITY }
+}
+
+/// Ask the central for a connection interval: `mode` 0 = SLOW (30-50 ms), 1 = FAST
+/// (7.5-15 ms), 2 = FAST_IOS (15-30 ms), keeping the last requested supervision timeout,
+/// as a ready-to-send L2CAP request ACL; 0 bytes if not connected.
+#[no_mangle]
+pub extern "C" fn ns_ble_conn_interval_req(mode: u32, out: *mut u8, cap: u32) -> u32 {
+    let Some(h) = (unsafe { HOST.conn_handle() }) else { return 0 };
+    let iv = match mode {
+        1 => INTERVAL_FAST,
+        2 => INTERVAL_FAST_IOS,
+        _ => INTERVAL_SLOW,
+    };
+    conn_interval_req_acl(h, iv, unsafe { SUPERVISION_REQ }, out, cap)
+}
+
+/// The central's answer to the last Connection Parameter Update Request, once: 0 none
+/// yet, 1 accepted, 2 rejected.
+#[no_mangle]
+pub extern "C" fn ns_ble_take_conn_param_result() -> u32 {
+    unsafe {
+        let r = CONN_PARAM_RESULT;
+        CONN_PARAM_RESULT = 0;
+        r as u32
+    }
+}
+
+/// Queue an LE Set PHY (prefer 2M) on the current link; ns_ble_poll_cmd sends it.
+#[no_mangle]
+pub extern "C" fn ns_ble_request_2m() {
+    unsafe { HOST.request_link(LINK_2M) };
 }
 
 // Keep the Wi-Fi buffer bound referenced (documents the FFI contract for callers).

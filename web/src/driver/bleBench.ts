@@ -116,7 +116,14 @@ async function run(st: BenchState, log: (m: string) => void): Promise<void> {
     clientName: "blebench",
   });
   const t0 = performance.now();
-  const w = await client.connect();
+  // Like the app (addDevice: coldRetryLimit 6), ride out a failed first GATT connect:
+  // Android's "Connection attempt failed" right after the chooser is common, and the
+  // client's backoff makes a fresh socket. A first-attempt failure is logged, not fatal.
+  const welcomed = client.waitForWelcome(() => true, 45_000);
+  void client.connect().catch((e: unknown) => {
+    log(`connect attempt failed: ${e instanceof Error ? e.message : String(e)} (socket: ${(sock as BleSocket | null)?.lastError ?? "?"}); retrying`);
+  });
+  const w = await welcomed;
   st.welcomeMs = Math.round(performance.now() - t0);
   st.features = w.features ?? [];
   st.firmware = `${w.fwVersion} ${w.fwGitCommit.slice(0, 9)}${w.fwGitDirty ? "+" : ""}`;

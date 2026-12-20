@@ -24,16 +24,31 @@ import { IMPROV_SERVICE } from "./improv";
 export const PLAYER_SERVICE_UUID = "9f5b0000-8a2e-4c1d-9b3a-1f0e2d3c4b5a";
 const PLAYER_RX_UUID = "9f5b0001-8a2e-4c1d-9b3a-1f0e2d3c4b5a"; // app→device (write)
 const PLAYER_TX_UUID = "9f5b0002-8a2e-4c1d-9b3a-1f0e2d3c4b5a"; // device→app (notify)
+// Flow control (read + notify; firmware ble_ffi.rs player_credit_value): present on
+// firmware that takes RX writes WITHOUT response. Value: [consumed u32 LE][window u8][0]
+// [ATT MTU u16 LE] — how many RX writes the device has taken, how many may be in flight
+// past that, and the MTU the link negotiated (a write without response must fit it).
+const PLAYER_CREDIT_UUID = "9f5b0003-8a2e-4c1d-9b3a-1f0e2d3c4b5a";
 
-// GATT write unit. The device negotiates MTU 247 (ATT payload 244), but stacks
-// vary — 180 leaves comfortable headroom and matches the firmware notify chunk.
+// GATT write unit without flow control. The device negotiates MTU 247 (ATT payload 244), but
+// stacks vary — 180 leaves comfortable headroom and matches the firmware notify chunk.
+// With flow control the device states the MTU, and writes fill it.
 const WRITE_CHUNK = 180;
+// A flow-controlled link that hands back no credit this long has stopped taking writes
+// (a firmware that lost one would otherwise hang the upload forever): close, so the client
+// reconnects and the caller's request fails instead.
+const CREDIT_STALL_MS = 8000;
 
 // Upload window for the BLE transport (LedMapperClient.uploadChunkBytes). Kept
 // small so each sharded map/topology/effect window — hence each length-prefixed
 // GATT frame — fits the device's bounded BLE reassembly buffer, which is tight
 // on the heapless-netstack build. 1 KB is a good round-trip/RAM balance.
 export const BLE_UPLOAD_CHUNK_BYTES = 1024;
+// The same on a flow-controlled link (BleSocket.uploadWindow): the device's frame cap
+// (firmware ble_ffi.rs PLAYER_FRAME_MAX = 1536) minus the UploadChunk envelope, and how
+// many windows may be in flight.
+export const BLE_FAST_UPLOAD_BYTES = 1408;
+export const BLE_FAST_UPLOAD_DEPTH = 4;
 
 // WebSocket.readyState values (SocketLike mirrors them).
 const SOCK_CONNECTING = 0;
@@ -47,7 +62,15 @@ interface BleGattChar {
   startNotifications(): Promise<unknown>;
   addEventListener(type: string, cb: (ev: { target: unknown }) => void): void;
   writeValueWithResponse?(data: BufferSource): Promise<void>;
+  writeValueWithoutResponse?(data: BufferSource): Promise<void>;
   writeValue(data: BufferSource): Promise<void>;
+  readValue?(): Promise<DataView>;
+}
+
+/** The credit characteristic's value (see PLAYER_CREDIT_UUID); null if malformed. */
+export function parseCredit(dv: DataView): { consumed: number; window: number; mtu: number } | null {
+  if (dv.byteLength < 8) return null;
+  return { consumed: dv.getUint32(0, true), window: dv.getUint8(4), mtu: dv.getUint16(6, true) };
 }
 interface BleGattService {
   getCharacteristic(uuid: string): Promise<BleGattChar>;
@@ -176,7 +199,28 @@ export class BleSocket implements SocketLike {
   onmessage: ((ev: { data: unknown }) => void) | null = null;
 
   /** Transport counters (the BLE upload benchmark, driver/bleBench.ts, reads them). */
-  readonly stats = { writes: 0, bytesOut: 0, writeMs: 0, notifies: 0, bytesIn: 0 };
+  /** Why the socket failed, first cause only (diagnostics: the benchmark page logs it). */
+  lastError: string | null = null;
+  readonly stats = { writes: 0, bytesOut: 0, writeMs: 0, notifies: 0, bytesIn: 0, creditWaitMs: 0 };
+
+  /** Flow-controlled (writes without response) — the device has the credit
+   * characteristic. Uploads may then keep more than one window in flight. */
+  get flowControlled(): boolean {
+    return this.credit !== null;
+  }
+
+  /** SocketLike.uploadWindow: on a flow-controlled link, bigger upload windows (still
+   * inside the device's 1536-byte frame cap with the UploadChunk envelope) and several
+   * in flight. Undefined on the legacy path (one window per ack round trip). */
+  get uploadWindow(): { bytes: number; depth: number } | undefined {
+    return this.credit ? { bytes: BLE_FAST_UPLOAD_BYTES, depth: BLE_FAST_UPLOAD_DEPTH } : undefined;
+  }
+
+  // Flow control state (null: the legacy write-with-response path). `sent` counts RX
+  // writes like the device's `consumed` (both wrap at 2^32).
+  private credit: { consumed: number; window: number; mtu: number } | null = null;
+  private sent = 0;
+  private creditWake: (() => void) | null = null;
 
   private readonly device: BleDevice;
   private rx: BleGattChar | null = null;
@@ -195,7 +239,10 @@ export class BleSocket implements SocketLike {
       if (!gatt) throw new Error("device has no GATT server");
       // The device drops the link when the user leaves range / powers off; the
       // client's backoff makes a fresh BleSocket, so just report the close.
-      this.device.addEventListener("gattserverdisconnected", () => this.fail());
+      this.device.addEventListener("gattserverdisconnected", () => {
+        this.lastError ??= "gattserverdisconnected";
+        this.fail();
+      });
       const server = await gatt.connect();
       // Some stacks resolve connect() before the link is usable (see improv.ts).
       await sleep(200);
@@ -211,34 +258,102 @@ export class BleSocket implements SocketLike {
         for (const frame of this.reasm.push(bytes)) this.onmessage?.({ data: frame });
       });
       await tx.startNotifications();
+      await this.openCredit(svc);
       if (this.readyState !== SOCK_CONNECTING) return; // closed while opening
       this.readyState = SOCK_OPEN;
       this.onopen?.();
-    } catch {
+    } catch (e) {
+      this.lastError ??= `open: ${e instanceof Error ? e.message : String(e)}`;
       this.fail();
     }
+  }
+
+  /** Subscribe to the credit characteristic if the firmware has one (else stay on the
+   * legacy path: an older firmware, or a native adapter without reads / writes without
+   * response). */
+  private async openCredit(svc: { getCharacteristic(uuid: string): Promise<BleGattChar> }): Promise<void> {
+    if (!this.rx?.writeValueWithoutResponse) return;
+    let ch: BleGattChar;
+    try {
+      ch = await svc.getCharacteristic(PLAYER_CREDIT_UUID);
+      if (!ch.readValue) return;
+      ch.addEventListener("characteristicvaluechanged", (ev) => {
+        const dv = (ev.target as BleGattChar).value;
+        const c = dv ? parseCredit(dv) : null;
+        if (c) this.onCredit(c);
+      });
+      await ch.startNotifications();
+      const c = parseCredit(await ch.readValue());
+      if (!c) return;
+      // Writes counted before this read (none yet: the socket isn't open) are in `consumed`.
+      this.sent = c.consumed;
+      this.credit = c;
+    } catch {
+      this.credit = null; // no such characteristic: the legacy path
+    }
+  }
+
+  private onCredit(c: { consumed: number; window: number; mtu: number }): void {
+    if (!this.credit) return;
+    this.credit = c;
+    const wake = this.creditWake;
+    this.creditWake = null;
+    wake?.();
+  }
+
+  /** Writes in flight past what the device has consumed (u32 wrap-safe). */
+  private inFlight(): number {
+    return (this.sent - (this.credit?.consumed ?? this.sent)) >>> 0;
+  }
+
+  /** Resolve once another write may go out (or the link stalled: throws). */
+  private async awaitCredit(): Promise<void> {
+    const t0 = performance.now();
+    while (this.credit && this.credit.window > 0 && this.inFlight() >= this.credit.window) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const woke = await new Promise<boolean>((resolve) => {
+        this.creditWake = () => resolve(true);
+        timer = setTimeout(() => resolve(false), CREDIT_STALL_MS);
+      });
+      clearTimeout(timer);
+      if (!woke && this.inFlight() >= (this.credit?.window ?? 0)) throw new Error("BLE flow control stalled");
+    }
+    this.stats.creditWaitMs += performance.now() - t0;
   }
 
   send(data: string | Uint8Array): void {
     // The player protocol is binary framing only; strings are never sent.
     if (typeof data === "string" || !this.rx || this.readyState !== SOCK_OPEN) return;
     const rx = this.rx;
-    const chunks = chunkBytes(frameWithLength(data), WRITE_CHUNK);
+    const framed = frameWithLength(data);
     this.writeChain = this.writeChain.then(async () => {
       if (this.readyState !== SOCK_OPEN) return;
       try {
-        for (const c of chunks) {
+        // Chunked at write time: the MTU the device reports can change between sends.
+        const unit = this.credit ? Math.max(20, this.credit.mtu - 3) : WRITE_CHUNK;
+        for (const c of chunkBytes(framed, unit)) {
           // A subarray view's backing buffer is larger than the chunk; copy so
           // the GATT write sees exactly the chunk bytes.
           const buf = c.slice();
           const t0 = performance.now();
-          if (rx.writeValueWithResponse) await rx.writeValueWithResponse(buf);
-          else await rx.writeValue(buf);
+          if (this.credit && this.credit.window > 0 && rx.writeValueWithoutResponse) {
+            // Flow-controlled: no ATT round trip per write, so several writes ride each
+            // connection event; the device's credits keep its receive ring from overflowing.
+            await this.awaitCredit();
+            this.sent = (this.sent + 1) >>> 0;
+            await rx.writeValueWithoutResponse(buf);
+          } else {
+            // The device counts these too (window 0: a link still at 27-octet PDUs).
+            if (this.credit) this.sent = (this.sent + 1) >>> 0;
+            if (rx.writeValueWithResponse) await rx.writeValueWithResponse(buf);
+            else await rx.writeValue(buf);
+          }
           this.stats.writeMs += performance.now() - t0;
           this.stats.writes++;
           this.stats.bytesOut += buf.length;
         }
-      } catch {
+      } catch (e) {
+        this.lastError ??= `write: ${e instanceof Error ? e.message : String(e)}`;
         this.fail();
       }
     });

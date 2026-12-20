@@ -14,8 +14,10 @@ use crate::rx::{Buf, Overflow};
 
 /// Max stored value per attribute (Improv SendWifi RPC ≈ 100 bytes).
 pub const GATT_VAL_MAX: usize = 100;
-/// ATT server MTU we advertise (data is still bounded by our buffers).
-pub const ATT_MTU: u16 = 185;
+/// ATT server MTU we advertise (data is still bounded by our buffers). 247 = one
+/// 251-octet LL PDU (DLE) minus the 4-byte L2CAP header: a full write or notification
+/// rides a single LL packet.
+pub const ATT_MTU: u16 = 247;
 /// Response buffer bound (fits one MTU worth of discovery/read payload).
 pub const GATT_RSP_MAX: usize = ATT_MTU as usize;
 

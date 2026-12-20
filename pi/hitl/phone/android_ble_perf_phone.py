@@ -30,7 +30,7 @@ class BenchPhone(KioskPhone):
         """Tap the start button and pick `fixture` in the chooser. '' or why it failed."""
         btn = self.wait_text("Start BLE benchmark", 40)
         if not btn:
-            return "no 'Start BLE benchmark' button on the page"
+            return f"no 'Start BLE benchmark' button on the page (screen: {self.visible_text()})"
         self.tap_node(btn)
         time.sleep(5)  # the chooser populates as it scans
         deadline = time.time() + timeout

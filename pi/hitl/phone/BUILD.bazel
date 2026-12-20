@@ -272,6 +272,7 @@ py_test(
     data = [
         "//agent:skill/examples/noise_field.fx",
         "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compiler_web",
         "//web:dist",
     ],
     imports = ["."],

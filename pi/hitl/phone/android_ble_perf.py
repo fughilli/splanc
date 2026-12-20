@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import sys
 import tempfile
 
@@ -45,10 +46,13 @@ def effect_source() -> str:
         return f.read()
 
 
-# Floors (kB/s of encoded upload frame per wall-clock second). Defaults are the
-# post-fix floor with headroom for a busy bench; --min-* override.
-MIN_MAP_KBPS = 15.0
-MIN_EFFECT_KBPS = 5.0
+# Floors. Maps: kB/s of encoded upload frame per wall-clock second (before the fix ~1.2;
+# after, 14-17 on the slowest bench phone, a BT 4.2 one with no DLE or 2M PHY). An
+# effect is a few hundred bytes to a few KB, so its time is round trips, not bandwidth:
+# the floor is a wall-clock ceiling. Headroom for a busy bench; --min-map-kbps /
+# --max-effect-ms override.
+MIN_MAP_KBPS = 8.0
+MAX_EFFECT_MS = 1500
 # A control round trip during an upload slower than this means uploads starve control.
 MAX_PROBE_MS = 1500
 
@@ -104,7 +108,7 @@ def device_lines(serial: str) -> list[str]:
     return [ln.strip() for ln in serial.splitlines() if keep.search(ln)]
 
 
-def check(st: dict, min_map: float, min_effect: float, max_probe_ms: int) -> list[str]:
+def check(st: dict, min_map: float, max_effect_ms: int, max_probe_ms: int) -> list[str]:
     """The floors (pure; unit-tested). Returns the failures."""
     fails = []
     results = st.get("results") or []
@@ -113,11 +117,12 @@ def check(st: dict, min_map: float, min_effect: float, max_probe_ms: int) -> lis
     if not any(r["name"].startswith("effect") for r in results):
         fails.append("no effect upload result")
     for r in results:
-        floor = min_map if r["name"].startswith("map") else min_effect
-        if r["kBps"] < floor:
+        if r["name"].startswith("map") and r["kBps"] < min_map:
             fails.append(
-                f"{r['name']}: {r['bytes']} B in {r['ms']} ms = {r['kBps']} kB/s < floor {floor}"
+                f"{r['name']}: {r['bytes']} B in {r['ms']} ms = {r['kBps']} kB/s < floor {min_map}"
             )
+        if r["name"].startswith("effect") and r["ms"] > max_effect_ms:
+            fails.append(f"{r['name']}: {r['bytes']} B took {r['ms']} ms > {max_effect_ms} ms")
         probes = r.get("probeMs") or []
         bad = [p for p in probes if p < 0 or p > max_probe_ms]
         if bad:
@@ -143,6 +148,20 @@ def summary(st: dict) -> list[str]:
     return out
 
 
+def _web_with_compiler() -> None:
+    """The page compiles the effect on the phone, with the wasm compiler the app loads
+    from <root>/fx-compiler/ (staged there in a deploy, not in //web:dist): stage the
+    dist plus //fx_compiler:fx_compiler_web into one tree and point the shipper at it."""
+    web = os.environ.get("HITL_WEB_DIST_SRC") or aj._runfile("_main/web/dist")
+    fxc = os.environ.get("HITL_FX_COMPILER_SRC") or aj._runfile("_main/fx_compiler/fx_compiler_web")
+    if not web or not fxc or os.path.isdir(os.path.join(web, "fx-compiler")):
+        return
+    tree = os.path.join(tempfile.mkdtemp(prefix="blebench-web-"), "dist")
+    shutil.copytree(web, tree)
+    shutil.copytree(fxc, os.path.join(tree, "fx-compiler"))
+    os.environ["HITL_WEB_DIST_SRC"] = tree
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
@@ -156,7 +175,7 @@ def main() -> int:
     ap.add_argument("--no-flash", action="store_true", help="keep the C6's firmware")
     ap.add_argument("--maps", default="512,2048", help="map sizes (LED counts) to upload")
     ap.add_argument("--min-map-kbps", type=float, default=MIN_MAP_KBPS)
-    ap.add_argument("--min-effect-kbps", type=float, default=MIN_EFFECT_KBPS)
+    ap.add_argument("--max-effect-ms", type=int, default=MAX_EFFECT_MS)
     ap.add_argument("--max-probe-ms", type=int, default=MAX_PROBE_MS)
     ap.add_argument("--no-assert", action="store_true", help="measure only (the 'before' numbers)")
     ap.add_argument("--monitor-seconds", type=float, default=8.0)
@@ -182,6 +201,7 @@ def main() -> int:
     sess = aj.LINUX
     try:
         sess = aj.session_for(res, facts)
+        _web_with_compiler()
         aj._ship(res, include_flash=not args.no_flash, sess=sess)
         boot = aj._flash(res, args.monitor_seconds, sess=sess) if not args.no_flash else ""
         fixture = aj.improv_name(boot)
@@ -216,7 +236,7 @@ def main() -> int:
     st["device"] = dev
     st["unit"] = getattr(res, "unit", "") or args.unit
     if not fails and not args.no_assert:
-        fails = check(st, args.min_map_kbps, args.min_effect_kbps, args.max_probe_ms)
+        fails = check(st, args.min_map_kbps, args.max_effect_ms, args.max_probe_ms)
     for line in summary(st):
         _log(f"[bench] {line}")
     for line in dev:

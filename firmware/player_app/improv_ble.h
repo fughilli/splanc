@@ -82,6 +82,9 @@ uint32_t improv_ble_last_acl_ms();
 //  - improv_ble_last_acl_us(): the same anchor in esp_timer microseconds (phase math).
 int64_t improv_ble_last_acl_us();
 uint32_t improv_ble_conn_interval();
+// The controller has handed the host HCI packets that improv_ble_poll hasn't drained yet:
+// the loop must run now (mid render frame too), or a stream of BLE writes overflows the ring.
+bool improv_ble_rx_pending();
 
 // Player-service replies/pushes sent but not yet LL-acked by the central, for at most
 // cap_ms since the first went out: the coex arbiter gives BLE the radio meanwhile.
