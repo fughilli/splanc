@@ -256,6 +256,49 @@ py_test(
     ],
 )
 
+# BLE upload throughput on a real phone (android_ble_perf.py): the app's ?blebench page
+# uploads maps + an effect to a real C6 over Web Bluetooth; asserts kB/s floors and that
+# control round trips stay answered meanwhile. Same lane as the journeys above.
+py_test(
+    name = "android_ble_perf",
+    timeout = "eternal",
+    srcs = [
+        "android_ble_perf.py",
+        "android_ble_perf_phone.py",
+        "android_journeys.py",
+        "android_kiosk_journey.py",
+        "android_kiosk_visitor.py",
+    ],
+    data = [
+        "//agent:skill/examples/noise_field.fx",
+        "//firmware/player_app:esp32c6_netstack_flashbundle",
+        "//fx_compiler:fx_compiler_web",
+        "//web:dist",
+    ],
+    imports = ["."],
+    main = "android_ble_perf.py",
+    tags = [
+        "hitl_android",
+        "manual",
+    ],
+    deps = [
+        ":phone",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+py_test(
+    name = "android_ble_perf_test",
+    srcs = [
+        "android_ble_perf.py",
+        "android_ble_perf_test.py",
+        "android_journeys.py",
+    ],
+    imports = ["."],
+    main = "android_ble_perf_test.py",
+    deps = [":phone"],
+)
+
 py_test(
     name = "android_kiosk_visitor_test",
     srcs = [

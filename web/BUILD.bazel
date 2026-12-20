@@ -284,6 +284,8 @@ ts_project(
             "src/ui/screens/driverCompile.ts",
             "src/ui/screens/sensors.ts",
             "src/ui/screens/kitOnboarding.ts",
+            # The HITL BLE upload benchmark page compiles its effect with it too.
+            "src/driver/bleBench.ts",
             "src/ui/app/main.ts",
             "src/ui/main.ts",
             # The JIT fx-bench golden lives here only for the shared

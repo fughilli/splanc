@@ -33,6 +33,12 @@ uint32_t ns_ble_disconnect(uint8_t *out, uint32_t cap);
 uint32_t ns_ble_supervision_timeout_req(uint32_t timeout_10ms, uint8_t *out, uint32_t cap);
 uint32_t ns_ble_state();
 uint32_t ns_ble_conn_interval();
+void ns_ble_link_info(uint16_t *out);  // 8 values (see ble_ffi.rs)
+uint32_t ns_ble_player_credit_poll(uint8_t *out, uint32_t cap);
+uint32_t ns_ble_player_activity();
+uint32_t ns_ble_conn_interval_req(uint32_t mode, uint8_t *out, uint32_t cap);
+uint32_t ns_ble_take_conn_param_result();
+void ns_ble_request_2m();
 uint32_t ns_ble_poll_notify(uint8_t *out, uint32_t cap);
 // Player-protocol transport (the second GATT service): take a reassembled
 // inbound frame, notify a reply back (chunked), flush queued TX chunks.
@@ -118,13 +124,53 @@ void *r_ble_ll_conn_find_active_conn(uint8_t handle);
 namespace {
 
 // Controller -> host HCI ring (filled in the controller callback context, drained
-// by improv_ble_poll on the app loop — single-producer/single-consumer).
-struct Pkt {
-  uint16_t len;
-  uint8_t data[268];
-};
-Pkt s_ring[8];
-volatile uint8_t s_head = 0, s_tail = 0;
+// by improv_ble_poll on the app loop — single-producer/single-consumer). Packed
+// records [u16 len][H4 packet], not fixed slots: on a link at 27-octet LL PDUs one
+// full-MTU ATT write arrives as ten small ACL fragments, which overflowed the old
+// eight 268-byte slots (about the same RAM) whenever the loop was mid-frame. A len of
+// kRingWrap (or fewer than 2 bytes left) sends the reader back to offset 0. Keep
+// kRingBytes in step with ble_ffi.rs RING_BYTES (the upload credit window).
+constexpr uint32_t kRingBytes = 2304;
+constexpr uint16_t kRingWrap = 0xFFFF;
+alignas(4) uint8_t s_rbuf[kRingBytes];
+volatile uint32_t s_head = 0, s_tail = 0;  // byte offsets
+
+// Producer: room for a record of `n` packet bytes; returns where the packet goes, or
+// null (full). Commit with ring_commit.
+uint8_t *ring_reserve(uint32_t n, uint32_t *at) {
+  const uint32_t need = 2 + n;
+  const uint32_t h = s_head, t = s_tail;
+  if (h >= t) {
+    if (kRingBytes - h >= need && (h + need) % kRingBytes != t) {
+      *at = h;
+      return s_rbuf + h + 2;
+    }
+    if (t > need) {  // wrap: the record goes at 0 (the head then stays short of the tail)
+      if (kRingBytes - h >= 2) {
+        s_rbuf[h] = kRingWrap & 0xff;
+        s_rbuf[h + 1] = kRingWrap >> 8;
+      }
+      *at = 0;
+      return s_rbuf + 2;
+    }
+    return nullptr;
+  }
+  if (t - h > need) {
+    *at = h;
+    return s_rbuf + h + 2;
+  }
+  return nullptr;
+}
+
+void ring_commit(uint32_t at, uint32_t n) {
+  s_rbuf[at] = n & 0xff;
+  s_rbuf[at + 1] = n >> 8;
+  __atomic_signal_fence(__ATOMIC_SEQ_CST);
+  s_head = (at + 2 + n) % kRingBytes;
+}
+// Controller -> host packets lost because the ring was full (telemetry: an inbound ATT
+// write lost here is a corrupt upload stream).
+volatile uint32_t g_ring_drops = 0;
 bool g_up = false;
 
 // Controller -> host EVENT: raw [code][len][params...]; prepend the H4 EVT type and
@@ -192,12 +238,13 @@ int on_evt(uint8_t *evt, void *) {
       g_acl_done += (uint32_t)(evt[3 + 4 * i + 2] | (evt[3 + 4 * i + 3] << 8));
   }
   uint16_t n = (uint16_t)evt[1] + 2;
-  uint8_t next = (s_head + 1) & 7;
-  if (next != s_tail && (uint32_t)n + 1 <= sizeof(s_ring[0].data)) {
-    s_ring[s_head].data[0] = 0x04;  // H4 EVT
-    memcpy(s_ring[s_head].data + 1, evt, n);
-    s_ring[s_head].len = n + 1;
-    s_head = next;
+  uint32_t at;
+  if (uint8_t *d = ring_reserve(n + 1, &at)) {
+    d[0] = 0x04;  // H4 EVT
+    memcpy(d + 1, evt, n);
+    ring_commit(at, n + 1);
+  } else {
+    g_ring_drops++;
   }
   r_ble_hci_trans_buf_free(evt);
   return 0;
@@ -222,12 +269,13 @@ int on_acl(void *om, void *) {
     return 0;
   }
   uint16_t total = 4 + (uint16_t)(hdr[2] | (hdr[3] << 8));
-  uint8_t next = (s_head + 1) & 7;
-  if (next != s_tail && (uint32_t)total + 1 <= sizeof(s_ring[0].data) &&
-      r_os_mbuf_copydata(om, 0, total, s_ring[s_head].data + 1) == 0) {
-    s_ring[s_head].data[0] = 0x02;  // H4 ACL
-    s_ring[s_head].len = total + 1;
-    s_head = next;
+  uint32_t at;
+  uint8_t *d = total <= 268 ? ring_reserve((uint32_t)total + 1, &at) : nullptr;
+  if (d != nullptr && r_os_mbuf_copydata(om, 0, total, d + 1) == 0) {
+    d[0] = 0x02;  // H4 ACL
+    ring_commit(at, (uint32_t)total + 1);
+  } else {
+    g_ring_drops++;
   }
   r_os_mbuf_free_chain(om);
   return 0;
@@ -304,6 +352,53 @@ volatile uint32_t g_ntf_t0 = 0;
 uint32_t g_ntf_mark = 0, g_ntf_ack_ms = 0;
 bool g_ntf_ack_ready = false;
 
+// The link's speed follows the player service (an upload, a visitor's taps): on the first
+// RX write ask the central for a 7.5-15 ms interval (15-30 ms if it rejects that, as iOS
+// does) and the 2M PHY; after kLinkIdleMs without writes go back to the 30-50 ms the link
+// started with, which leaves Wi-Fi more of the shared radio. Provisioning never writes the
+// player service, so the Wi-Fi join keeps the slow interval it needs.
+static constexpr uint32_t kLinkIdleMs = 4000;
+static void player_link_tune() {
+  static int mode = 0;  // 0 slow, 1 fast, 2 fast (iOS rules)
+  static bool asked_2m = false;
+  static uint32_t seen = 0, seen_ms = 0;
+  uint8_t buf[32];
+  if (!improv_ble_central_connected()) {
+    mode = 0;
+    asked_2m = false;
+    seen = ns_ble_player_activity();
+    return;
+  }
+  const uint32_t now = millis();
+  const uint32_t act = ns_ble_player_activity();
+  const uint32_t res = ns_ble_take_conn_param_result();
+  if (act != seen) {
+    seen = act;
+    seen_ms = now;
+    if (mode == 0) {
+      mode = 1;
+      if (uint32_t n = ns_ble_conn_interval_req(1, buf, sizeof buf)) hci_send(buf, n);
+      Log().printf("[t=%lu] [ble] player active: asking for a 7.5-15 ms interval\n", (unsigned long)now);
+    }
+    if (!asked_2m) {
+      asked_2m = true;
+      ns_ble_request_2m();
+    }
+  } else if (mode != 0 && now - seen_ms > kLinkIdleMs) {
+    mode = 0;
+    if (uint32_t n = ns_ble_conn_interval_req(0, buf, sizeof buf)) hci_send(buf, n);
+    Log().printf("[t=%lu] [ble] player idle: back to a 30-50 ms interval\n", (unsigned long)now);
+    return;
+  }
+  if (res == 2 && mode == 1) {
+    mode = 2;
+    if (uint32_t n = ns_ble_conn_interval_req(2, buf, sizeof buf)) hci_send(buf, n);
+    Log().printf("[t=%lu] [ble] central rejected 7.5-15 ms: asking for 15-30 ms\n", (unsigned long)now);
+  }
+}
+
+bool improv_ble_rx_pending() { return g_up && s_head != s_tail; }
+
 void improv_ble_poll() {
   if (!g_up) return;
 #if !defined(LM_CHIP_ESP32C3)
@@ -324,13 +419,39 @@ void improv_ble_poll() {
     last_h = sm ? h : 0xFFFF;
   }
 #endif
+  {  // What the link negotiated (interval, MTU, DLE, PHY), logged on change: the
+     // inputs to the BLE upload throughput.
+    static uint16_t last[8];
+    static uint32_t last_drops = 0;
+    uint16_t li[8];
+    ns_ble_link_info(li);
+    if (memcmp(li, last, sizeof li) != 0 || g_ring_drops != last_drops) {
+      memcpy(last, li, sizeof li);
+      last_drops = g_ring_drops;
+      if (li[0] != 0)
+        Log().printf("[t=%lu] [ble] link interval %u.%02u ms supervision %u ms mtu %u dle tx %u rx %u "
+                     "phy tx %u rx %u ring drops %lu cmd %u/0x%02x\n",
+                     (unsigned long)millis(), (unsigned)(li[0] * 125 / 100), (unsigned)(li[0] * 125 % 100),
+                     (unsigned)li[1] * 10, (unsigned)li[2], (unsigned)li[3], (unsigned)li[4], (unsigned)li[5],
+                     (unsigned)li[6], (unsigned long)g_ring_drops, (unsigned)(li[7] >> 8), (unsigned)(li[7] & 0xff));
+    }
+  }
   uint8_t out[268];
   while (s_tail != s_head) {
-    Pkt &p = s_ring[s_tail];
-    uint32_t n = ns_ble_on_hci(p.data, p.len, out, sizeof out);
+    uint32_t t = s_tail;
+    uint16_t len = kRingBytes - t < 2 ? kRingWrap : (uint16_t)(s_rbuf[t] | (s_rbuf[t + 1] << 8));
+    if (len == kRingWrap) {
+      s_tail = 0;
+      continue;
+    }
+    uint32_t n = ns_ble_on_hci(s_rbuf + t + 2, len, out, sizeof out);
     if (n) hci_send(out, n);
-    s_tail = (s_tail + 1) & 7;
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    s_tail = (t + 2 + len) % kRingBytes;
   }
+  // Writes just moved out of the ring: tell a streaming central it may send more.
+  if (uint32_t cn = ns_ble_player_credit_poll(out, sizeof out)) hci_send(out, cn);
+  player_link_tune();
   // A host-initiated command the state machine has queued: a live rename's scan-response
   // refresh that had to wait for the previous one to complete (ns_ble_poll_cmd is idle
   // otherwise — it never emits mid-bring-up or while a central is connected).

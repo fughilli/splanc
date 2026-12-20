@@ -2462,15 +2462,55 @@ static void upload_ram_gc() {
 }
 #endif
 
+// The map/topology upload's temp file, open from its first window to its last.
+static FILE *g_upload_f = nullptr;
+static uint32_t g_upload_f_ms = 0;
+static void upload_file_close() {
+  if (g_upload_f != nullptr) {
+    fclose(g_upload_f);
+    g_upload_f = nullptr;
+  }
+}
+// Each loop pass: an upload abandoned mid-way (the client went away) closes its file after
+// 15 s, like an effect upload's RAM (upload_ram_gc).
+static void upload_file_gc() {
+  if (g_upload_f != nullptr && millis() - g_upload_f_ms > 15000) {
+    Log().printf("[upload] upload idle: temp file closed\n");
+    upload_active = false;
+    upload_file_close();
+    remove(kUploadTmp);
+  }
+}
+
 static int32_t process_upload_chunk_(const LmUploadChunk *ch, const uint8_t *payload);
 // Below the render task (PR-41, desk D-464): a map/topology window is a littlefs
 // open/append/close (the last a decode off flash), and an effect's last window loads and
 // persists it; at render's priority (loopTask's while a client is on a settled link, #371)
 // that work took turns with frames (the mesh gateway lost 2-7 frames of up to 31 ms per
 // 3-window upload before effect windows moved to RAM).
+// Upload timing (telemetry, one line per upload): wall time from the first window to the
+// last one's reply, and how much of it the device spent handling the windows (flash
+// appends, the final decode / load) - the rest is the transport.
+static uint32_t g_upl_t0_ms = 0, g_upl_busy_us = 0, g_upl_windows = 0, g_upl_bytes = 0;
 static int32_t process_upload_chunk(const LmUploadChunk *ch, const uint8_t *payload) {
   const uint32_t prio = lm_prio_below_render();
+  const uint32_t t0 = (uint32_t)micros();
+  if (ch->seq == 0) {
+    g_upl_t0_ms = millis();
+    g_upl_busy_us = g_upl_windows = g_upl_bytes = 0;
+  }
   const int32_t n = process_upload_chunk_(ch, payload);
+  const uint32_t dt = (uint32_t)micros() - t0;
+  g_upl_busy_us += dt;
+  g_upl_windows++;
+  g_upl_bytes += ch->payload_len;
+  if (ch->last || n < 0) {
+    Log().printf("[t=%lu] [upload] kind %d id %u %s: %lu windows %lu B in %lu ms (device %lu ms, last window %lu ms)\n",
+                 (unsigned long)millis(), (int)ch->kind, (unsigned)ch->upload_id, n < 0 ? "FAILED" : "done",
+                 (unsigned long)g_upl_windows, (unsigned long)g_upl_bytes,
+                 (unsigned long)(millis() - g_upl_t0_ms), (unsigned long)(g_upl_busy_us / 1000),
+                 (unsigned long)(dt / 1000));
+  }
   lm_prio_restore(prio);
   return n;
 }
@@ -2486,11 +2526,20 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
     Log().printf("[upload] kind %d id %u: first window %u B%s\n", (int)ch->kind, (unsigned)ch->upload_id,
                  (unsigned)ch->payload_len, ch->last ? " (the only one)" : "");
     upload_active = false;
+    upload_file_close();
     FILE *f = fs_open(kUploadTmp, "wb");
     if (f == nullptr) return -1;
     size_t w = fwrite(payload, 1, ch->payload_len, f);
-    fclose(f);
-    if (w != ch->payload_len) return -1;
+    if (w != ch->payload_len) {
+      fclose(f);
+      return -1;
+    }
+    // Held open across the windows: an open + append + close per window cost a metadata
+    // commit each (most of a map upload's device time). The file is only renamed into
+    // place after the last window decodes, so a reset mid-upload still leaves the stored
+    // map whole (power-loss safety: the rename is the commit).
+    g_upload_f = f;
+    g_upload_f_ms = millis();
     upload_active = true;
     upload_kind = (int)ch->kind;
     upload_total = ch->payload_len;
@@ -2500,17 +2549,19 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
       Log().printf("[upload] window %u out of order (expected %u, active %d): dropped\n", (unsigned)ch->seq,
                    (unsigned)upload_next_seq, (int)upload_active);
       upload_active = false;
+      upload_file_close();
       return -1;  // out-of-order / stale window → drop; the client retries
     }
-    FILE *f = fs_open(kUploadTmp, "ab");
+    FILE *f = g_upload_f;
     if (f == nullptr) {
       upload_active = false;
       return -1;
     }
     size_t w = fwrite(payload, 1, ch->payload_len, f);
-    fclose(f);
+    g_upload_f_ms = millis();
     if (w != ch->payload_len) {
       upload_active = false;
+      upload_file_close();
       return -1;
     }
     upload_total += ch->payload_len;
@@ -2521,8 +2572,9 @@ static __attribute__((noinline)) int32_t process_upload_chunk_(const LmUploadChu
     return lm_encode_chunk_ack(ch->upload_id, ch->seq, tx, sizeof tx);
   }
 
-  // Final window.
+  // Final window: close (commits the temp file) before it is read back.
   upload_active = false;
+  upload_file_close();
 
   // EFFECT (kind 2): the reassembled frame is an ordinary submit_effect message,
   // not a stream-decode-to-file target like map/topology. Load it back into one buffer
@@ -6868,6 +6920,7 @@ void loop() {
   poll_mesh_sessions();
   upload_ram_gc();
 #endif
+  upload_file_gc();
   poll_power();
 #if defined(LM_SENSORS)
   // The hardware RTC: I2C without the mutex, before the clock tick that consumes its
