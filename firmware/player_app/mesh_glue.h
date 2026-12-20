@@ -28,6 +28,9 @@
 //   MESH POLICY bcast|ucast       data to everyone: one broadcast, or ACKed unicasts (desk #70)
 //   MESH IP on|off                the IP leg: host members (UDP 47811) through this fixture (on)
 //   MESH RATE b|u <code>  MESH TRIES <n>  MESH PWR <byte>   TX rate codes (p2p::RATE_*), retries, power
+//   MESH TXP auto|fixed | min <code> | start <code>
+//                                 adaptive per-link TX power (D-906; on by default): on/off (off:
+//                                 every frame at MESH PWR), its floor, the level new links start at
 //   MESH TEST dst=<id hex>|all port=17|18 n=<count> iv=<us> len=<bytes> ack=0|1 tag=<n>
 //   MESH TESTRX | MESH TESTRESET  test-stream receive counters / clear them
 //   MESH REPLAY <n>               re-send the last data frame verbatim (the replay check)
@@ -808,6 +811,13 @@ bool console(const char *line) {
     Console().printf("[mesh] %s tries\n", ns_mesh_set(g_mesh, 3, strtoul(a + 6, nullptr, 0)) ? "ok" : "?");
   } else if (!strncmp(a, "PWR ", 4)) {
     Console().printf("[mesh] %s pwr\n", ns_mesh_set(g_mesh, 4, strtoul(a + 4, nullptr, 0)) ? "ok" : "?");
+  } else if (!strncmp(a, "TXP ", 4)) {
+    const char *v = a + 4;
+    uint32_t ok = 0;
+    if (!strcmp(v, "auto") || !strcmp(v, "fixed")) ok = ns_mesh_set(g_mesh, 17, !strcmp(v, "auto"));
+    else if (!strncmp(v, "min ", 4)) ok = ns_mesh_set(g_mesh, 18, strtoul(v + 4, nullptr, 0));
+    else if (!strncmp(v, "start ", 6)) ok = ns_mesh_set(g_mesh, 19, strtoul(v + 6, nullptr, 0));
+    Console().printf("[mesh] %s txp\n", ok ? "ok" : "?");
   } else if (!strncmp(a, "TEST ", 5)) {
     const char *v;
     uint16_t dst = 0xFFFF;

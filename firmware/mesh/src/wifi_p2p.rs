@@ -117,6 +117,9 @@ pub trait Radio {
     /// Arm `frame` at TX rate code `rate`, expecting an ACK or not; `retry`: the same MPDU
     /// again (keep its sequence number; the Retry bit is already set). False if refused.
     fn arm(&mut self, frame: &mut [u8], rate: u8, ack: bool, retry: bool) -> bool;
+    /// The TX power code for the next [`Radio::arm`] (adaptive per-link power,
+    /// [`crate::txpower`]). A MAC without power control ignores it.
+    fn set_power(&mut self, _code: u8) {}
     /// The armed frame's outcome, once the MAC reports it.
     fn tx_done(&mut self) -> Option<TxResult>;
     /// Tell the other TX paths the radio is ours for `us` from `now_us` (their pacing).
@@ -150,6 +153,8 @@ pub struct P2pConfig {
     pub policy: GroupPolicy,
     /// Learn neighbours only from frames of this mesh (None: any).
     pub mesh_id: Option<u32>,
+    /// TX power: adaptive per link, inside these bounds (D-906).
+    pub power: crate::txpower::PowerCfg,
 }
 
 impl P2pConfig {
@@ -157,7 +162,7 @@ impl P2pConfig {
         // Unicasts at 6 Mb/s OFDM: ~6x less airtime than 1 Mb/s, and M3a delivered every
         // ACKed unicast at every rate; a neighbour that keeps failing drops to 1 Mb/s
         // (SLOW_AFTER). Broadcasts (discovery) stay at 1 Mb/s: robust, longest range.
-        P2pConfig { mac, rate_bcast: p2p::RATE_1M, rate_ucast: p2p::RATE_6M, tries: 4, policy: GroupPolicy::default(), mesh_id: None }
+        P2pConfig { mac, rate_bcast: p2p::RATE_1M, rate_ucast: p2p::RATE_6M, tries: 4, policy: GroupPolicy::default(), mesh_id: None, power: crate::txpower::PowerCfg::default() }
     }
 }
 
@@ -180,6 +185,8 @@ pub struct P2pNeighbour {
     /// Unicasts given up in a row, and until when it gets 1 Mb/s (see [`SLOW_AFTER`]).
     pub fail_run: u8,
     pub slow_until_us: i64,
+    /// Its adaptive TX power loop (D-906).
+    pub power: crate::txpower::LinkPower,
     last_seq: u16,
 }
 
@@ -197,6 +204,8 @@ pub struct P2pStats {
     /// Frames too big for the MTU.
     pub tx_oversize: u32,
     pub tx_bcast: u32,
+    /// Adaptive TX power level changes, all links.
+    pub power_moves: u32,
     pub tx_ucast_ok: u32,
     pub tx_ucast_fail: u32,
     /// Attempts on air, retries among them, ACK timeouts, other failure codes, attempts
@@ -738,17 +747,22 @@ impl WifiP2p {
             }
             let h = self.tx_head;
             let len = self.txq[h].len as usize;
-            let (ack, rate) = match c.target {
+            let pc = self.cfg.power;
+            let (ack, rate, power) = match c.target {
                 Target::Broadcast => {
                     self.txq[h].buf[4..10].copy_from_slice(&p2p::BROADCAST);
-                    (false, self.cfg.rate_bcast)
+                    let live = self.neighbours.iter().flatten().filter(|n| now_us - n.last_us < LIVE_US);
+                    (false, self.cfg.rate_bcast, crate::txpower::broadcast_level(&pc, live.map(|n| &n.power)))
                 }
                 Target::Mac { mac, nb } => {
                     self.txq[h].buf[4..10].copy_from_slice(&mac);
-                    let slow = nb.or_else(|| self.nb_index(&mac)).and_then(|i| self.neighbours[i]).is_some_and(|n| now_us < n.slow_until_us);
-                    (true, if slow { p2p::RATE_1M } else { self.cfg.rate_ucast })
+                    let n = nb.or_else(|| self.nb_index(&mac)).and_then(|i| self.neighbours[i]);
+                    let slow = n.is_some_and(|n| now_us < n.slow_until_us);
+                    let power = n.map_or(crate::txpower::broadcast_level(&pc, core::iter::empty()), |n| n.power.level(&pc));
+                    (true, if slow { p2p::RATE_1M } else { self.cfg.rate_ucast }, power)
                 }
             };
+            radio.set_power(power);
             let retry = c.attempt > 1;
             if retry {
                 self.txq[h].buf[1] |= p2p::FC1_RETRY;
@@ -844,6 +858,18 @@ impl WifiP2p {
             }
             Target::Mac { mac, nb } => {
                 let nb = nb.or_else(|| self.nb_index(&mac));
+                // Every attempt with an outcome is a sample for the link's power loop (no
+                // completion at all says nothing about the link).
+                if let (Some(o), Some(n)) = (outcome, nb.and_then(|i| self.neighbours[i].as_mut())) {
+                    if !matches!(o, TxResult::Other(_)) {
+                        let rssi = n.rssi_avg();
+                        if let Some(m) = n.power.on_attempt(&self.cfg.power, o == TxResult::Ok, rssi) {
+                            if m != crate::txpower::Move::Hold {
+                                self.stats.power_moves += 1;
+                            }
+                        }
+                    }
+                }
                 if outcome == Some(TxResult::Ok) {
                     self.stats.tx_ucast_ok += 1;
                     if let Some(n) = nb.and_then(|i| self.neighbours[i].as_mut()) {
@@ -1094,6 +1120,11 @@ mod tests {
         refuse: bool,
         /// Hold completions back (the frame is still on air).
         defer: bool,
+        /// The power of each arm, and a radio that loses every 5th frame above this power
+        /// (the c6-71226c shape, D-906).
+        powers: Vec<u8>,
+        power: u8,
+        lossy_above: Option<u8>,
     }
 
     impl Radio for Fake {
@@ -1105,8 +1136,14 @@ mod tests {
                 return false;
             }
             self.armed.push((frame.to_vec(), rate, ack, retry));
-            self.pending = Some(self.outcomes.pop_front().unwrap_or(Some(TxResult::Ok)));
+            self.powers.push(self.power);
+            let lossy = self.lossy_above.is_some_and(|p| self.power > p) && self.armed.len() % 5 == 0;
+            let default = if lossy { Some(TxResult::AckTimeout) } else { Some(TxResult::Ok) };
+            self.pending = Some(self.outcomes.pop_front().unwrap_or(default));
             true
+        }
+        fn set_power(&mut self, code: u8) {
+            self.power = code;
         }
         fn tx_done(&mut self) -> Option<TxResult> {
             if self.defer {
@@ -1223,6 +1260,37 @@ mod tests {
 
     /// A unicast that misses its ACK is retried (Retry bit, same sequence number) after a
     /// growing backoff, up to `tries` attempts, then given up and counted.
+    #[test]
+    fn tx_power_adapts_per_link_and_leaves_a_lossy_top_level() {
+        use crate::txpower::{PowerCfg, TARGET_PCT};
+        let mut cfg = P2pConfig::new(A);
+        cfg.power = PowerCfg { start: 0x14, ..PowerCfg::default() };
+        let mut w = WifiP2p::new(cfg, 1);
+        let mut r = Fake { lossy_above: Some(0x12), ..Fake::default() };
+        let mut t = 0;
+        for _ in 0..400 {
+            hear(&mut w, t, B, 0x1130); // keep it live, RSSI -40 (room to step down)
+            w.queue(t, &[7; 40], Some(0x1130), TxClass::Data).unwrap();
+            t = run(&mut w, &mut r, t, 20);
+        }
+        assert_eq!(r.powers[0], 0x14, "starts where told");
+        let n = w.neighbour(0x1130).unwrap();
+        let lvl = n.power.level(&w.cfg.power);
+        assert!(lvl <= 0x12 && lvl >= w.cfg.power.min, "off the lossy top: {lvl:#x}");
+        assert!(n.power.estimate(&w.cfg.power, 0x14).is_some_and(|e| e < TARGET_PCT));
+        assert!(w.stats.power_moves >= 2);
+        // The last 100 frames: all at clean levels, all delivered first time.
+        assert!(r.powers[r.powers.len() - 100..].iter().all(|&p| p <= 0x12), "{:x?}", &r.powers[r.powers.len() - 100..]);
+        // A broadcast goes at the highest level a live link uses; fixed power when off.
+        w.queue(t, &[7; 40], None, TxClass::Data).unwrap();
+        t = run(&mut w, &mut r, t, 20);
+        assert_eq!(*r.powers.last().unwrap(), lvl);
+        w.cfg.power.adaptive = false;
+        w.queue(t, &[7; 40], Some(0x1130), TxClass::Data).unwrap();
+        run(&mut w, &mut r, t, 20);
+        assert_eq!(*r.powers.last().unwrap(), 0x14);
+    }
+
     #[test]
     fn unicast_retries_with_backoff_then_gives_up() {
         let mut w = WifiP2p::new(P2pConfig::new(A), 1);

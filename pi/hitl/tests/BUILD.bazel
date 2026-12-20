@@ -94,6 +94,7 @@ py_test(
         "test_mesh_range_core.py",
         "test_mesh_smoke_core.py",
         "test_mesh_spike_core.py",
+        "test_mesh_txpower_core.py",
         "test_no_reboot_no_park_core.py",
         "test_osc_deck_follow_core.py",
         "test_ota_core.py",

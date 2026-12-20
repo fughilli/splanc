@@ -552,7 +552,7 @@ every failure):
 | T3 control link unaffected | a gateway with a wss client | control RTT (500 × `get_status`, 20 Hz) with discovery off vs. members scanning at 10 % + `NearbyAsk` + an invite in flight: p50 Δ ≤ 2 ms, p99 Δ ≤ 10 ms, 0 drops, 0 BUSY |
 | T4 mixed Wi-Fi + BLE mesh | b on Wi-Fi, c BLE-only via b | `mesh_send{set_brightness}` to all: b and c OK in 8/8; topology shows c's leg as ble |
 | T5 BLE member's time | as T4 | `apply_at` skew c vs. a over the BLE leg: report; gate ≤ 5 ms |
-| T7 adaptive TX power (D-906) | rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, unicast `MESH TEST` traffic | from 0x14 with adaptive off: loss measured (baseline); adaptive on: `nb pwr` leaves 0x14 within 10 windows, settles ≤ 0x12, delivery ≥ 95 % over 500 unicasts; the AP link's RSSI and the control RTT unchanged |
+| T7 adaptive TX power (D-906, `//pi/hitl/harness:mesh_txpower`) | rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, effect running, 500 ACKed unicasts a → b per phase | fixed 0x14 baseline measured; adaptive from 0x14: leaves the top, settles ≤ 0x12, per-attempt ACK rate ≥ 95 % and no worse than the baseline, ≤ 4 level changes while held, no resets, render fps not down > 10 % |
 | T6 member-delivered invite | the gateway cannot hear c (c off-channel), b can over BLE | delivered by b, `heard_by = b` (this is T1's path, asserted explicitly) |
 
 ## 14. PR plan (stacked)
