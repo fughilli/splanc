@@ -82,6 +82,22 @@ unsafe fn stamp_tx_seq(f: &mut [u8]) {
         TX_SEQ = (TX_SEQ + 1) & 0x0fff;
     }
 }
+
+/// The sequence number the next stamped frame gets (0..4095).
+#[no_mangle]
+pub extern "C" fn ns_mac_tx_seq() -> u32 {
+    unsafe { TX_SEQ as u32 }
+}
+
+/// Move the sequence counter (mod 4096). The transport owns its position: a per-boot
+/// random start, carried across a soft reset, and jumped while an AP still holding our
+/// previous boot's station ignores us (player_app/join_guard.h). Every mgmt/data frame
+/// is stamped here, so a number written into a header by the caller never reaches the
+/// air; this is the only way to set it.
+#[no_mangle]
+pub extern "C" fn ns_mac_set_tx_seq(seq: u32) {
+    unsafe { TX_SEQ = (seq & 0x0fff) as u16 }
+}
 // BssOption (not Option): its empty state is all-zero, so these statics are .bss rather
 // than .data (which the image would also carry in flash; see //firmware/bss).
 static mut SUP: BssOption<Sta> = BssOption::NONE;
