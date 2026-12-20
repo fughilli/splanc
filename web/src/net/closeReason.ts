@@ -22,6 +22,9 @@ export type CloseBy = "app" | "peer";
  *   the lamp never answered `hello` with a welcome in time;
  * - `request_timeout`: a request with a deadline got no answer, the stalled socket was
  *   recycled; `liveness_check`: the foreground / back-online ping got no answer;
+ * - `reply_watchdog`: while the app was in use, frames that expect an answer got none and
+ *   nothing else came in either, and a confirming ping went unanswered (client.ts
+ *   REPLY_WATCHDOG_SILENCE_MS); the detail says how many frames over how long;
  * - `expect_restart`: the lamp said it is restarting (an update), or an update step
  *   timed out, so the app dropped the half-open socket.
  * Peer-side causes:
@@ -39,6 +42,7 @@ export type CloseCause =
   | "hello_timeout"
   | "request_timeout"
   | "liveness_check"
+  | "reply_watchdog"
   | "expect_restart"
   | "taken_over"
   | "server_closed"
@@ -49,7 +53,7 @@ export type CloseCause =
 export type AppCloseCause = "user" | "switch_device" | "closed";
 
 /** The timeout that fired, if any. */
-export type CloseTimeout = "connect" | "hello" | "request" | "liveness";
+export type CloseTimeout = "connect" | "hello" | "request" | "liveness" | "reply_watchdog";
 
 /** How far the socket got: never opened, opened but no welcome, or a live session. */
 export type ClosePhase = "connecting" | "handshake" | "session";
@@ -71,7 +75,8 @@ export interface SocketCloseInfo {
   closedBy: CloseBy;
   cause: CloseCause;
   timeout: CloseTimeout | null;
-  /** For a request timeout: the reply it waited for (e.g. "mapping_stopped"). */
+  /** For a request timeout: the reply it waited for (e.g. "mapping_stopped"); for the reply
+   * watchdog: what went unanswered ("no reply to 12 frames in 3.0 s, ping unanswered..."). */
   timeoutDetail?: string;
   phase: ClosePhase;
   /** How long the session had been up (since welcome), ms; null when it never got one. */
@@ -122,6 +127,8 @@ export function timeoutOf(cause: CloseCause): CloseTimeout | null {
       return "request";
     case "liveness_check":
       return "liveness";
+    case "reply_watchdog":
+      return "reply_watchdog";
     default:
       return null;
   }
@@ -163,6 +170,8 @@ export function closeTitle(info: Pick<SocketCloseInfo, "cause" | "phase">): stri
       return "The lamp stopped answering (a request timed out)";
     case "liveness_check":
       return "The link was dead when the app came back";
+    case "reply_watchdog":
+      return "The lamp stopped answering while in use";
     case "expect_restart":
       return "Dropped for the lamp's restart (update)";
     case "taken_over":
@@ -204,7 +213,8 @@ export function closeDetailParts(info: SocketCloseInfo): string[] {
     parts.push("No close code (dropped by the app)");
   }
   parts.push(closedByLabel(info));
-  if (info.timeout) parts.push(`${info.timeout} timeout${info.timeoutDetail ? ` (${info.timeoutDetail})` : ""}`);
+  if (info.timeout === "reply_watchdog") parts.push(`reply watchdog: ${info.timeoutDetail ?? "no reply"}`);
+  else if (info.timeout) parts.push(`${info.timeout} timeout${info.timeoutDetail ? ` (${info.timeoutDetail})` : ""}`);
   if (info.deviceReason) parts.push(`Lamp says: ${info.deviceReason}`);
   parts.push(info.sessionMs !== null ? `Up ${durationLabel(info.sessionMs)}` : `No session (socket ${durationLabel(info.socketMs)})`);
   if (info.recent.length) parts.push(`Last sent: ${info.recent.map((r) => `${r.type} ${durationLabel(r.agoMs)} before`).join(", ")}`);

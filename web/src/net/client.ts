@@ -218,6 +218,83 @@ export const ALIVE_CHECK_TIMEOUT_MS = 6000;
  * can't be the gateway (and the other mesh_sends' identical answers are dropped). */
 const MESH_NO_GATEWAY_WINDOW_MS = 3000;
 
+/**
+ * The in-use reply watchdog (soak finding F2). A lamp that reboots or loses Wi-Fi sends no
+ * FIN or RST: the phone's socket stays "open", the pill stays "connected", and every slider
+ * goes nowhere until TCP gives up, minutes later (the soak measured 115 s and 664 frames with
+ * no reply). checkAlive only runs on foreground/online; this watches while the app is in use.
+ *
+ * Suspect the link when, while the app is sending frames that expect an answer:
+ *  - A: nothing at all came in for REPLY_WATCHDOG_SILENCE_MS and the oldest such frame
+ *    sent since the last inbound frame is at least that old; or
+ *  - B: REPLY_WATCHDOG_FRAMES such frames in a row got nothing back, with at least
+ *    REPLY_WATCHDOG_MIN_SILENCE_MS of silence.
+ * A suspect link is not dropped yet: one ping (REPLY_WATCHDOG_PING_MS) confirms. Only
+ * silence through the ping too recycles the socket, and the normal fast reconnect follows.
+ * Worst case from the first unanswered frame to the recycle: 3 s + 1.5 s (+ timer slack).
+ *
+ * Why these bounds are tight but not flaky:
+ *  - ANY inbound frame proves the link, not just the reply awaited. Firmware may drop a
+ *    live-control control_ack when its send window is full (SetUniforms.seq in
+ *    ledmapper.proto), so missing acks alone never count; a P4 front end whose P4 is down
+ *    answers error{player_unavailable}, which is inbound traffic and so means alive.
+ *  - A healthy C6 answers a ping within ~100 ms; a P4 lamp's front end within ~1 s (it
+ *    waits on its P4, and says player_unavailable after 350 ms of not hearing it). 1.5 s
+ *    clears both; 3 s of total silence while frames await answers never happens on a live
+ *    lamp that is not doing long work (debounced controls that send >3 s apart are fine:
+ *    the clock runs from the oldest UNANSWERED frame, and nothing is unanswered between them).
+ *  - Long server-side work does not count until its own deadline passes (or
+ *    LONG_WORK_GRACE_MS when it has none), and suspends the watchdog meanwhile: a P4 loads
+ *    an effect for up to 10 s (submit_effect / result_ready), OTA steps erase and verify
+ *    flash (ota_status, 30-60 s deadlines), a mesh forward takes ~1 s per hop, a rename
+ *    regenerates the TLS certificate. See {@link longWorkAllowance}.
+ *  - Not while the page is hidden: the phone suspends sockets and timers in the background;
+ *    the foreground check (checkAlive) covers the resume.
+ */
+export const REPLY_WATCHDOG_SILENCE_MS = 3000;
+/** Condition B: this many reply-expecting frames in a row with nothing back. A live-control
+ * stream with no acks sends ~2.5 batches/s (400 ms ack timeout), so B only fires sooner than
+ * A on a burst of requests. */
+export const REPLY_WATCHDOG_FRAMES = 16;
+/** Condition B also needs this much silence (a burst sent in one go is not "no reply"). */
+export const REPLY_WATCHDOG_MIN_SILENCE_MS = 1000;
+/** The confirming ping's deadline (see above). */
+export const REPLY_WATCHDOG_PING_MS = 1500;
+/** Long work with no deadline of its own suspends the watchdog at most this long (1.5x a
+ * P4's slowest effect load). Not much longer: a dead socket under a pending long request
+ * (an effect switch, say) stays unnoticed this long. */
+export const LONG_WORK_GRACE_MS = 15_000;
+/** ...except an on-device map solve (stop_mapping -> result_ready), which can run longer. */
+const SOLVE_GRACE_MS = 120_000;
+/** Replies whose request may keep the lamp busy (and possibly silent) for seconds. */
+const LONG_WORK_REPLIES = new Set([
+  "result_ready", // submit/store/load effect or module, map, topology, groups; on-device solve
+  "chunk_ack", // sharded upload windows streamed to flash
+  "ota_status", // OTA begin/finish/abort/reboot (otaChunk is tracked through otaFifo)
+  "mapping_stopped", // stop_mapping (its own 3 s deadline recycles a stalled socket)
+  "playback_state", // set_effect: a P4 loads the effect before it answers
+  "stored_effect_list", // delete_stored_effect: a flash erase
+  "keypoint_list", // save/delete keypoint: a flash write
+  "driver_state", // submit/remove driver: compile + flash
+  "hardware_config_state",
+  "ethernet_state",
+  "wifi_policy_state",
+  "color_correction_state",
+  "sensor_state", // calibration runs for seconds
+  "mesh", // mesh admin / topology: forwarded over the mesh
+  "fx_debug",
+]);
+/** Sent frames that expect no answer (or that the watchdog tracks another way). */
+const NO_REPLY_TYPES = new Set([
+  "hello", // the handshake has its own connect/hello timeouts
+  "time_sync_ping", // pings have their own deadlines (and confirm the watchdog)
+  "detections",
+  "exposure_report",
+  "imu_batch",
+  "set_texture", // video frames: fire-and-forget
+  "ota_chunk", // tracked through otaFifo (30 s deadline each)
+]);
+
 /** Deadline for an OTA begin/chunk reply (see otaChunk). */
 export const OTA_TRANSFER_TIMEOUT_MS = 30_000;
 
@@ -320,6 +397,11 @@ export interface ClientOptions {
    * config). Callers that may legitimately run long (map solve) never pass it.
    * Default {@link REQUEST_TIMEOUT_MS}. */
   requestTimeoutMs?: number;
+  /** Is the page hidden (backgrounded)? The reply watchdog does not run then. Default:
+   * document.visibilityState === "hidden" (never hidden outside a browser). */
+  pageHidden?: () => boolean;
+  /** The in-use reply watchdog (see {@link REPLY_WATCHDOG_SILENCE_MS}). Default true. */
+  replyWatchdog?: boolean;
 }
 
 export interface ClientEvents {
@@ -417,6 +499,18 @@ const KIOSK_ACTIVITY_TYPES = new Set([
   "set_playback",
 ]);
 
+/** Does a request keep the lamp busy long enough that the reply watchdog must wait? Returns
+ * how long it suspends the watchdog (its own deadline, else a grace), or 0 for an ordinary
+ * request. Long: the replies in LONG_WORK_REPLIES, and a rename (set_device_name: the lamp
+ * regenerates its TLS certificate before it answers with a welcome). Not every welcome reply
+ * is long: a brightness change answers at once. */
+export function longWorkAllowance(msgType: string, replyType: string, timeoutMs = 0): number {
+  const long = LONG_WORK_REPLIES.has(replyType) || msgType === "set_device_name";
+  if (!long) return 0;
+  if (timeoutMs > 0 && Number.isFinite(timeoutMs)) return timeoutMs;
+  return msgType === "stop_mapping" && replyType === "result_ready" ? SOLVE_GRACE_MS : LONG_WORK_GRACE_MS;
+}
+
 export class LedMapperClient {
   private sock: SocketLike | null = null;
   private readonly factory: SocketFactory;
@@ -486,6 +580,24 @@ export class LedMapperClient {
   /** The messages sent last (type, this.now()), for the close record. */
   private sentLog: { type: string; at: number }[] = [];
   private pingWaiters = new Map<number, { resolve: (m: ServerMessage) => void; reject: (e: Error) => void }>();
+
+  // -- In-use reply watchdog (REPLY_WATCHDOG_SILENCE_MS) --
+  private readonly pageHidden: () => boolean;
+  private readonly watchdogOn: boolean;
+  /** When the current socket last received anything (this.now()). */
+  private lastRxAt = 0;
+  /** Reply-expecting frames sent since the last inbound frame: when the oldest went, how many. */
+  private unansweredSince: number | null = null;
+  private unansweredCount = 0;
+  /** Long work in flight (longWorkAllowance): the time until which each suspends the watchdog and
+   * when it was sent. Removed when the request settles. */
+  private longWork = new Set<{ sentAt: number; until: number }>();
+  /** send() is writing a long-work frame (set by request() / meshSend around it). */
+  private sendingLong = false;
+  /** The armed watchdog check (a token: a stale timer finds another one here and stops). */
+  private watchdogTimer: { at: number } | null = null;
+  /** A confirming ping is out. */
+  private watchdogPinging = false;
 
   // Perf-report subscribers: perf_report arrives both as a reply to
   // set_perf/get_perf_report AND unsolicited while a stream is active, so it
@@ -578,6 +690,8 @@ export class LedMapperClient {
     this.trustedBefore = opts.trustedBefore ?? false;
     this.appVersion = opts.appVersion ?? "0.1.0";
     this.clientName = opts.clientName ?? "android-web";
+    this.pageHidden = opts.pageHidden ?? (() => typeof document !== "undefined" && document.visibilityState === "hidden");
+    this.watchdogOn = opts.replyWatchdog ?? true;
     this.clock = new ServerClock({ offsetMs: 0, rttMs: Infinity }, this.now);
     this.live = new LiveControl(
       {
@@ -750,7 +864,10 @@ export class LedMapperClient {
         this.send({ type: "hello", client: this.clientName, appVersion: this.appVersion });
       };
       sock.onmessage = (ev) => {
-        if (this.sock === sock) this.rxCount++;
+        if (this.sock === sock) {
+          this.rxCount++;
+          this.noteRx();
+        }
         const msg = this.parse(ev.data);
         if (msg === null) return;
         if (msg.type === "welcome") {
@@ -775,6 +892,7 @@ export class LedMapperClient {
           this.trustSurfaced = false;
           welcomed = true;
           welcomedAt = this.now();
+          this.resetWatchdog();
           this.redeliverOwedStop();
           this.flushBatches();
           this.events.onConnected?.(msg);
@@ -1070,7 +1188,7 @@ export class LedMapperClient {
 
   /** Close a socket that stopped answering so the reconnect path replaces it
    * (onclose fails the remaining waiters and schedules the backoff retry). */
-  private recycleStalledSocket(cause: "request_timeout" | "liveness_check", detail?: string): void {
+  private recycleStalledSocket(cause: "request_timeout" | "liveness_check" | "reply_watchdog", detail?: string): void {
     const sock = this.sock;
     if (sock === null || sock.readyState !== SOCKET_OPEN) return;
     this.closeIntent.set(sock, detail ? { cause, detail } : { cause });
@@ -1850,19 +1968,32 @@ export class LedMapperClient {
     return new Promise<MeshResultInfo>((resolve, reject) => {
       const t = setTimeout(() => {
         off();
+        endLong?.();
         reject(new Error(`no mesh result for op ${opId} in ${wait} ms`));
       }, wait);
+      let endLong: (() => void) | null = null;
       const off = this.onMeshResult((r) => {
         if ((r.opId ?? 0) >>> 0 !== opId && meshResultError(r) === null) return;
         clearTimeout(t);
         off();
+        endLong?.();
         resolve(r);
       });
-      if (!this.send(wire)) {
+      // A mesh forward: long work for the reply watchdog, until its own deadline.
+      this.sendingLong = true;
+      let sent: boolean;
+      try {
+        sent = this.send(wire);
+      } finally {
+        this.sendingLong = false;
+      }
+      if (!sent) {
         clearTimeout(t);
         off();
         reject(new Error("not connected"));
+        return;
       }
+      endLong = this.beginLongWork(wait);
     });
   }
 
@@ -2549,6 +2680,7 @@ export class LedMapperClient {
       else if ((msg.type as string) === "mesh_send") this.directMeshAwaits = this.sendingFor;
       this.sock.send(encodeClient(route.kind === "wrap" ? this.tagMeshSend(route.wire, msg) : msg));
       this.noteSent(msg.type as string);
+      this.noteAwaitingReply(msg.type as string);
       if (route.kind === "large") meshLargeSender()?.share(this, msg, route.inner);
       if (KIOSK_ACTIVITY_TYPES.has(msg.type as string)) for (const fn of this.activitySubs) fn();
       return true;
@@ -2722,6 +2854,128 @@ export class LedMapperClient {
     return true;
   }
 
+  // -- In-use reply watchdog (see REPLY_WATCHDOG_SILENCE_MS for the bounds and why) --
+
+  /** Anything arrived on the current socket: the link is alive, nothing is unanswered. */
+  private noteRx(): void {
+    this.lastRxAt = this.now();
+    this.unansweredSince = null;
+    this.unansweredCount = 0;
+  }
+
+  /** A new session (welcome): start the watchdog afresh. */
+  private resetWatchdog(): void {
+    this.noteRx();
+    this.longWork.clear();
+    this.watchdogTimer = null;
+    this.watchdogPinging = false;
+  }
+
+  /** send() wrote `type` on a live session: if it expects an answer, the watchdog waits for
+   * one (any inbound frame will do). Long work is tracked by {@link beginLongWork} instead. */
+  private noteAwaitingReply(type: string): void {
+    if (!this.watchdogOn || this.welcome_ === null || this.sendingLong || NO_REPLY_TYPES.has(type)) return;
+    const now = this.now();
+    if (this.unansweredSince === null) this.unansweredSince = now;
+    this.unansweredCount++;
+    this.armWatchdog(
+      this.unansweredCount >= REPLY_WATCHDOG_FRAMES
+        ? Math.max(now, this.lastRxAt + REPLY_WATCHDOG_MIN_SILENCE_MS)
+        : this.unansweredSince + REPLY_WATCHDOG_SILENCE_MS,
+    );
+  }
+
+  /** Long work went out: it suspends the watchdog for `allowanceMs` or until the returned
+   * function is called (its reply, its failure). Past its allowance, unanswered, it counts
+   * as an unanswered frame like any other. It arms no check of its own: the watchdog runs
+   * while the app sends (a long request alone has its own deadline, or is a caller's wait). */
+  private beginLongWork(allowanceMs: number): () => void {
+    const sentAt = this.now();
+    const w = { sentAt, until: sentAt + allowanceMs };
+    this.longWork.add(w);
+    return () => {
+      this.longWork.delete(w);
+    };
+  }
+
+  /** Make sure a check runs by `at` (this.now() time). */
+  private armWatchdog(at: number): void {
+    if (this.watchdogTimer !== null && this.watchdogTimer.at <= at) return;
+    const token = { at };
+    this.watchdogTimer = token;
+    this.schedule(() => {
+      if (this.watchdogTimer !== token) return;
+      this.watchdogTimer = null;
+      this.watchdogCheck();
+    }, Math.max(0, at - this.now()));
+  }
+
+  /** Is the link suspect? Re-arms itself while frames still await an answer. */
+  private watchdogCheck(): void {
+    if (!this.isConnected || this.watchdogPinging) return;
+    const now = this.now();
+    if (this.pageHidden()) {
+      // Backgrounded: the phone may suspend the socket; the foreground check covers it.
+      this.unansweredSince = null;
+      this.unansweredCount = 0;
+      return;
+    }
+    // Long work in progress (or an OTA chunk awaiting its ota_status): the lamp may be
+    // silent while it works. Check again when the earliest allowance ends.
+    let suspendUntil = -Infinity;
+    let oldest = this.unansweredSince ?? Infinity;
+    let expired = 0;
+    for (const w of this.longWork) {
+      if (w.until > now) suspendUntil = Math.max(suspendUntil, w.until);
+      // Past its allowance with nothing heard since it went out: it counts.
+      else if (w.sentAt >= this.lastRxAt) {
+        oldest = Math.min(oldest, w.until - REPLY_WATCHDOG_SILENCE_MS);
+        expired++;
+      }
+    }
+    if (this.otaFifo.length > 0) return; // each chunk has its own 30 s deadline
+    if (suspendUntil > now) {
+      this.armWatchdog(suspendUntil);
+      return;
+    }
+    if (oldest === Infinity) return; // nothing awaits an answer
+    const silentMs = now - this.lastRxAt;
+    const byAge = silentMs >= REPLY_WATCHDOG_SILENCE_MS && now - oldest >= REPLY_WATCHDOG_SILENCE_MS;
+    const byCount = this.unansweredCount >= REPLY_WATCHDOG_FRAMES && silentMs >= REPLY_WATCHDOG_MIN_SILENCE_MS;
+    if (!byAge && !byCount) {
+      this.armWatchdog(Math.max(oldest, this.lastRxAt) + REPLY_WATCHDOG_SILENCE_MS);
+      return;
+    }
+    const frames = this.unansweredCount + expired;
+    const detail = byAge
+      ? `no reply to ${frames} frame${frames === 1 ? "" : "s"} in ${((now - oldest) / 1000).toFixed(1)} s`
+      : `no reply to ${frames} frames in a row (${(silentMs / 1000).toFixed(1)} s silent)`;
+    void this.watchdogConfirm(detail);
+  }
+
+  /** One ping before dropping a suspect link: any answer (the pong, or anything else) keeps
+   * it; silence recycles the socket ("reply watchdog: ..." in the close record). */
+  private async watchdogConfirm(detail: string): Promise<void> {
+    const sock = this.sock;
+    const rx = this.rxCount;
+    this.watchdogPinging = true;
+    let timedOut = false;
+    try {
+      await this.ping(REPLY_WATCHDOG_PING_MS);
+    } catch (e) {
+      timedOut = e instanceof RequestTimeoutError;
+    } finally {
+      if (this.sock === sock) this.watchdogPinging = false;
+    }
+    if (this.sock !== sock || !this.isConnected) return;
+    if (!timedOut || this.rxCount !== rx || this.pageHidden()) {
+      // Alive (or hidden meanwhile): keep watching whatever is still unanswered.
+      if (this.unansweredSince !== null) this.armWatchdog(this.unansweredSince + REPLY_WATCHDOG_SILENCE_MS);
+      return;
+    }
+    this.recycleStalledSocket("reply_watchdog", `${detail}, ping unanswered in ${(REPLY_WATCHDOG_PING_MS / 1000).toFixed(1)} s`);
+  }
+
   /**
    * Is the link still carrying anything? For when the app comes back to the foreground or
    * the network changes: a phone that slept, or roamed, can hold a socket that looks open
@@ -2851,16 +3105,21 @@ export class LedMapperClient {
         return;
       }
       this.sendingFor = replyType;
+      const longMs = longWorkAllowance(msg.type as string, replyType, timeoutMs);
+      this.sendingLong = longMs > 0;
       let sent: boolean;
       try {
         sent = this.send(msg);
       } finally {
         this.sendingFor = null;
+        this.sendingLong = false;
       }
       if (!sent) {
         reject(new Error("not connected"));
         return;
       }
+      // Long work suspends the reply watchdog until it settles or its allowance passes.
+      const endLong = longMs > 0 ? this.beginLongWork(longMs) : null;
       // Wrap resolve/reject so the first of {reply, timeout, disconnect} wins and
       // the timer firing after a resolve is a harmless no-op.
       let settled = false;
@@ -2868,11 +3127,13 @@ export class LedMapperClient {
         resolve: (m: ServerMessage) => {
           if (settled) return;
           settled = true;
+          endLong?.();
           resolve(m);
         },
         reject: (e: Error) => {
           if (settled) return;
           settled = true;
+          endLong?.();
           reject(e);
         },
       };

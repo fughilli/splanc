@@ -58,7 +58,7 @@ const close = (over: Partial<SocketCloseInfo> = {}): SocketCloseInfo => ({
 test("unexpected closes get Report: a drop in the foreground, any timeout, a takeover", () => {
   assert.equal(isAbnormalClose(close(), false), true, "the lamp / network dropped a link in view");
   assert.equal(isAbnormalClose(close(), true), false, "the phone suspends sockets in the background");
-  for (const cause of ["connect_timeout", "hello_timeout", "request_timeout", "liveness_check"] as const) {
+  for (const cause of ["connect_timeout", "hello_timeout", "request_timeout", "liveness_check", "reply_watchdog"] as const) {
     assert.equal(isAbnormalClose(close({ cause, closedBy: "app" }), true), true, cause);
   }
   assert.equal(isAbnormalClose(close({ cause: "taken_over", code: 4001 }), true), true);
