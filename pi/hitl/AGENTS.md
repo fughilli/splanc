@@ -222,8 +222,8 @@ download`, the BOOT button is held/stuck — this needs a human to release it an
   AP instead of holding a station slot (hitl-rig-mac-2's bench AP admits only 5). The
   next flash or reset boots the app again. A dev loop that reuses a running board
   across reservations (`--no-flash`, `--device-ws`) sets `HITL_PARK_ON_RELEASE=0`;
-  an always-on fixture is exempted in the catalog (`HITL_PARK_ON_RELEASE=0` in its
-  component env).
+  a fixture is never parked (a unit named or typed `coil`/`fixture`, or with
+  `HITL_FIXTURE_IMAGE`; per DUT, `HITL_PARK_ON_RELEASE=0` in the component env).
 
 ## Queue etiquette: priorities, ETA and back-off
 

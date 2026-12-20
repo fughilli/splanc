@@ -1155,7 +1155,10 @@ class Reservation:
         if not dut_park.enabled(os.environ):
             print(f"[park] skipped ({dut_park.ENV_OPT_OUT}=0)", flush=True)
             return
-        indexes = dut_park.park_indexes(self._unit_env)
+        if dut_park.is_fixture(self._unit_env, self._unit or ""):
+            print(f"[park] skipped: {self._unit} is a fixture (left running)", flush=True)
+            return
+        indexes = dut_park.park_indexes(self._unit_env, self._unit or "")
         if not indexes:
             return
         try:

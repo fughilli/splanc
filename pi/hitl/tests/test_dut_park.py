@@ -41,21 +41,36 @@ class WhichDutsTests(unittest.TestCase):
         }
         self.assertEqual(dut_park.park_indexes(env), [0, 2])
 
-    def test_fixtures_and_catalog_opt_outs_are_never_parked(self) -> None:
-        coil = {"HITL_UNIT_TYPE": "android-phone-coil", "HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8"}
-        self.assertEqual(dut_park.park_indexes(coil), [0])
-        fixture = dict(coil, HITL_FIXTURE_IMAGE="/var/lib/hitl/fixtures/coil.bin")
-        self.assertEqual(dut_park.park_indexes(fixture), [])
-        # The plain `coil` unit carries no image: its component env opts out instead.
-        plain = {"HITL_UNIT_TYPE": "coil", "HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8"}
-        self.assertEqual(dut_park.park_indexes(dict(plain, HITL_PARK_ON_RELEASE="0")), [])
+    def test_fixtures_are_never_parked_whatever_the_catalog_says(self) -> None:
+        mac = {"HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8"}
+        # By name or type alone: no HITL_FIXTURE_IMAGE, no opt-out in the env.
+        for name, utype in (
+            ("coil", "coil"),
+            ("coil", "esp32c6"),  # the mirror catalog types it as a plain pool board
+            ("android-2m+coil", "android-phone-coil"),
+            ("ios-15+coil", "ios-phone-coil"),
+            ("lamp-1", "fixture"),
+        ):
+            env = dict(mac, HITL_UNIT_TYPE=utype)
+            self.assertTrue(dut_park.is_fixture(env, name), (name, utype))
+            self.assertEqual(dut_park.park_indexes(env, name), [], (name, utype))
+        image = dict(mac, HITL_UNIT_TYPE="android-phone", HITL_FIXTURE_IMAGE="/x/coil.bin")
+        self.assertEqual(dut_park.park_indexes(image, "android-2m"), [])
+        # An ordinary lamp is parked.
+        plain = dict(mac, HITL_UNIT_TYPE="android-phone")
+        self.assertFalse(dut_park.is_fixture(plain, "android-2m"))
+        self.assertEqual(dut_park.park_indexes(plain, "android-2m"), [0])
+
+    def test_catalog_opt_out_per_dut(self) -> None:
+        one = {"HITL_UNIT_TYPE": "esp32c6", "HITL_PARK_ON_RELEASE": "0"}
+        self.assertEqual(dut_park.park_indexes(one, "c6-red"), [])
         two = {
             "HITL_TTY": "/dev/ttyACM0",
             "HITL_TTY_1": "/dev/ttyACM1",
             "HITL_UNIT_TYPE": "esp32c6",
             "HITL_PARK_ON_RELEASE_1": "0",
         }
-        self.assertEqual(dut_park.park_indexes(two), [0])
+        self.assertEqual(dut_park.park_indexes(two, "pair"), [0])
 
     def test_opt_out(self) -> None:
         self.assertTrue(dut_park.enabled({}))
@@ -130,6 +145,7 @@ class ReleaseTests(unittest.TestCase):
     def _res(self, unit_env):
         r = hitl_client.Reservation.__new__(hitl_client.Reservation)
         r.user, r.id, r.server, r._unit_env = "hitl", "abc123", "", unit_env
+        r._unit = "c6-red"
         r.cmds = []
 
         def ssh(cmd, capture=False, timeout=None, _raw=False):
@@ -155,6 +171,10 @@ class ReleaseTests(unittest.TestCase):
             r._park_duts()
         self.assertEqual(r.cmds, [])
         r = self._res({"HITL_UNIT_TYPE": "esp32p4"})
+        r._park_duts()
+        self.assertEqual(r.cmds, [])
+        r = self._res({"HITL_UNIT_TYPE": "esp32c6", "HITL_ADAPTER_SERIAL": "98:88:E0:71:5F:C8"})
+        r._unit = "coil"  # mac-2's COIL, even where its catalog entry lacks the opt-out
         r._park_duts()
         self.assertEqual(r.cmds, [])
         r = self._res(None)  # the acquire-time probe never ran

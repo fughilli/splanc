@@ -16,8 +16,9 @@ native USB-Serial-JTAG reset are parked: a UART-bridge board (P4, CH343) is left
 Opt out with HITL_PARK_ON_RELEASE=0 in the client's environment (a dev loop that
 reuses a running board with --no-flash / --device-ws across reservations), or per DUT
 in the catalog (HITL_PARK_ON_RELEASE[_N]=0 in the component env, for an always-on
-fixture); a unit with HITL_FIXTURE_IMAGE is never parked. The park is best-effort and bounded: it
-never changes a test's verdict. It runs in hitl_client.Reservation.release(), after the
+fixture). A fixture unit is never parked, whatever its env says: HITL_FIXTURE_IMAGE
+set, or a unit named or typed `coil`/`fixture` (is_fixture). The park is best-effort
+and bounded: it never changes a test's verdict. It runs in hitl_client.Reservation.release(), after the
 serial capture has let go of the port and before the reservation (and, on a Linux rig,
 its container) goes away. A client that dies without releasing does not park.
 
@@ -46,15 +47,32 @@ def enabled(env: Mapping[str, str]) -> bool:
     return (env.get(ENV_OPT_OUT) or "1").strip().lower() not in ("0", "false", "no", "off")
 
 
-def park_indexes(unit_env: Mapping[str, str]) -> list[int]:
+# Never parked, whatever the catalog env says: an always-on fixture. mac-2's COIL
+# ("SilviasLamp") is the lamp the bench's station keeper keeps lit on the house LAN;
+# parking it took it dark (2026-12-20). Matched on the unit's name and type, so a
+# catalog that misses HITL_PARK_ON_RELEASE / HITL_FIXTURE_IMAGE is still covered.
+FIXTURE_WORDS = ("coil", "fixture")
+
+
+def is_fixture(unit_env: Mapping[str, str], unit_name: str = "") -> bool:
+    """A fixture unit: HITL_FIXTURE_IMAGE set, or a unit name/type naming a fixture."""
+    if (unit_env.get("HITL_FIXTURE_IMAGE") or "").strip():
+        return True
+    names = (
+        unit_name or "",
+        unit_env.get("HITL_UNIT_NAME") or "",
+        unit_env.get("HITL_UNIT_TYPE") or "",
+    )
+    return any(w in n.lower() for n in names for w in FIXTURE_WORDS)
+
+
+def park_indexes(unit_env: Mapping[str, str], unit_name: str = "") -> list[int]:
     """The reservation's DUT indexes to park: those esptool_reset gives the native
     USB-Serial-JTAG reset (C6/C3). The unit env is the reservation's HITL_* env.
 
-    Never parked: a fixture (HITL_FIXTURE_IMAGE: an always-on lamp such as mac-2's
-    COIL, which the bench's station keeper keeps lit on the house LAN), or a DUT whose
-    catalog env opts out (HITL_PARK_ON_RELEASE[_N]=0, set on the fixture's component
-    so its plain unit is covered too)."""
-    if (unit_env.get("HITL_FIXTURE_IMAGE") or "").strip():
+    Never parked: a fixture unit (is_fixture), or a DUT whose catalog env opts out
+    (HITL_PARK_ON_RELEASE[_N]=0)."""
+    if is_fixture(unit_env, unit_name):
         return []
     return [
         n
