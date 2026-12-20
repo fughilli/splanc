@@ -166,7 +166,16 @@ class Conn:
         return perf_summary(r)
 
 
-async def phases(url: str, fx: dict, leds: int, settle: float, window: float, windows: int) -> dict:
+async def phases(
+    url: str,
+    fx: dict,
+    leds: int,
+    settle: float,
+    window: float,
+    windows: int,
+    interval_ms: int = 10,
+    also: tuple = (),
+) -> dict:
     from hitl_led_capture import _connect_ws
 
     ctx = ssl.create_default_context()
@@ -199,7 +208,7 @@ async def phases(url: str, fx: dict, leds: int, settle: float, window: float, wi
             {
                 "type": "submit_driver",
                 "fxb": _b64(fx["driver"]),
-                "poll_interval_ms": 10,
+                "poll_interval_ms": interval_ms,
                 "feed_imu": True,
             },
             "driver_state",
@@ -210,7 +219,30 @@ async def phases(url: str, fx: dict, leds: int, settle: float, window: float, wi
         out["driver"]["state"] = await c.call({"type": "get_driver_state"}, "driver_state")
         out["driver"]["sensors"] = await c.call({"type": "get_sensors"}, "sensor_state")
         _log(f"[sensorcost] driver: {json.dumps(out['driver'])}")
+        # More driver configurations in the same session (same flash, same unit):
+        # each submit replaces the running driver.
+        out["also"] = []
+        for name, fxb, iv in also:
+            await c.call(
+                {
+                    "type": "submit_driver",
+                    "fxb": _b64(fxb),
+                    "poll_interval_ms": iv,
+                    "feed_imu": True,
+                },
+                "driver_state",
+            )
+            await asyncio.sleep(settle)
+            ph = {"driver": name, "interval_ms": iv}
+            ph["perf"] = [await c.perf(window) for _ in range(windows)]
+            ph["state"] = await c.call({"type": "get_driver_state"}, "driver_state")
+            ph["sensors"] = await c.call({"type": "get_sensors"}, "sensor_state")
+            _log(f"[sensorcost] also: {json.dumps(ph)}")
+            out["also"].append(ph)
         await c.call({"type": "remove_driver"}, "driver_state")
+        # Native again: the reference at the end of the session too.
+        await asyncio.sleep(settle)
+        out["native_after"] = {"perf": [await c.perf(window) for _ in range(windows)]}
     finally:
         try:
             await asyncio.wait_for(c.sock.close(), 10)
@@ -240,15 +272,32 @@ def main() -> int:
         or "firmware/fx_perf_bench/effects/plasma.fx",
     )
     ap.add_argument(
+        "--interval-ms",
+        type=int,
+        default=10,
+        help="driver poll interval (mpu6050_fifo.fx: 20 ms, 2 FIFO samples per poll)",
+    )
+    ap.add_argument(
         "--driver",
         default=_rlocation("_main/firmware/sensor/drivers/mpu6050.fx")
         or "firmware/sensor/drivers/mpu6050.fx",
+    )
+    ap.add_argument(
+        "--also",
+        action="append",
+        default=[],
+        metavar="DRIVER.fx@MS",
+        help="another driver phase in the same session (repeatable), e.g. old.fx@10",
     )
     args = ap.parse_args()
     fx = {
         "plasma": compile_file(args.fx_compile, args.plasma),
         "driver": compile_file(args.fx_compile, args.driver),
     }
+    also = []
+    for spec in args.also:
+        path, _, ms = spec.rpartition("@")
+        also.append((os.path.basename(path), compile_file(args.fx_compile, path), int(ms)))
 
     from hitl_client import Reservation, ReserveError
     from provision import HarnessError, dut_target, provision_dut, wire_provision_dut
@@ -263,6 +312,7 @@ def main() -> int:
     rc = 0
     try:
         ssid, pw = r.wifi() or (None, None)
+        result["unit"] = getattr(r, "_unit", None)
         r.scp_to([args.bundle])
         fp = r.ssh_serialized(
             f"hitl-flash {r.tmp}/{os.path.basename(args.bundle)} --erase-fs --monitor --monitor-seconds 8",
@@ -286,6 +336,8 @@ def main() -> int:
                         args.settle,
                         args.window,
                         args.windows,
+                        args.interval_ms,
+                        tuple(also),
                     )
                 )
             )

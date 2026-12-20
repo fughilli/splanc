@@ -78,3 +78,21 @@ def test_unsynced_beacons_and_missing_applies_are_not_counted():
     s = skew_summary(rs)
     assert s["missing"] == 1 and s["measured"] == 0
     assert verdict({"apply": {"skew": s}})[0] is False
+
+
+def test_a_rebooted_device_must_report_synced_mesh_time():
+    # The reboot phase records the rejoined device's MESH TIME state after its settle. Before
+    # #999 MESH TIME printed no `[mt] time` line and every run recorded state None, unjudged.
+    good = {"joined": "1", "founded": "0", "state": "synced"}
+    assert verdict({"reboot": {"rejoined": good}}) == (True, [])
+    for st, said in (("forming", "forming"), ("unsynced", "unsynced"), (None, "not reported")):
+        ok, why = verdict({"reboot": {"rejoined": {**good, "state": st}}})
+        assert ok is False
+        assert why == [f"reboot: the rejoined device's mesh time is {said}, not synced"]
+    # The record every CI run carried while [mt] time was hidden.
+    assert (
+        verdict({"reboot": {"rejoined": {"joined": None, "founded": None, "state": None}}})[0]
+        is False
+    )
+    # Phases without a rejoined device are not judged on it.
+    assert verdict({"apply": {}})[0] is True

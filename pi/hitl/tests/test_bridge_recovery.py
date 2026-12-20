@@ -57,6 +57,13 @@ class FakeRes:
 
 
 @pytest.fixture
+def key(tmp_path):
+    k = tmp_path / "deploy_key"
+    k.write_text("not a real key\n")
+    return str(k)
+
+
+@pytest.fixture
 def fake(monkeypatch):
     def install(states, ladder_steps=()):
         res = FakeRes(states)
@@ -87,44 +94,44 @@ def fake(monkeypatch):
     return install
 
 
-def test_healthy_bridge_goes_straight_to_the_test(fake) -> None:
+def test_healthy_bridge_goes_straight_to_the_test(fake, key) -> None:
     res = fake([(True, ALL_UP)])
-    rec = br.ensure_healthy(res, "a", "k")
+    rec = br.ensure_healthy(res, "a", key)
     assert rec["initial"] == "healthy" and rec["recovered_by"] is None
     assert "LADDER" not in res.cmds and "systemctl reboot" not in res.cmds
 
 
-def test_unreachable_bridge_runs_the_ladder_and_logs_the_rung(fake) -> None:
+def test_unreachable_bridge_runs_the_ladder_and_logs_the_rung(fake, key) -> None:
     res = fake(
         [(False, None), (True, ALL_UP)],
         [{"step": "rollback", "ssh": False}, {"step": "poe", "ssh": True}],
     )
-    rec = br.ensure_healthy(res, "a", "k")
+    rec = br.ensure_healthy(res, "a", key)
     assert res.cmds.count("LADDER") == 1 and "systemctl reboot" not in res.cmds
     assert (rec["initial"], rec["final"], rec["recovered_by"]) == ("unreachable", "healthy", "poe")
 
 
-def test_unhealthy_bridge_is_rebooted_then_laddered(fake) -> None:
+def test_unhealthy_bridge_is_rebooted_then_laddered(fake, key) -> None:
     sick = {**ALL_UP, "splanc-mesh.service": "failed"}
     # Healthy after the reboot: the ladder never runs, and the reboot gets the credit.
     res = fake([(True, sick), (True, ALL_UP)])
-    rec = br.ensure_healthy(res, "a", "k")
+    rec = br.ensure_healthy(res, "a", key)
     assert "systemctl reboot" in res.cmds and "LADDER" not in res.cmds
     assert (rec["initial"], rec["recovered_by"]) == ("unhealthy", "reboot")
 
 
-def test_unhealthy_after_the_reboot_goes_on_to_the_ladder(fake) -> None:
+def test_unhealthy_after_the_reboot_goes_on_to_the_ladder(fake, key) -> None:
     sick = {**ALL_UP, "splanc-mesh.service": "failed"}
     res = fake([(True, sick), (True, sick), (True, ALL_UP)], [{"step": "netboot", "ssh": True}])
-    rec = br.ensure_healthy(res, "a", "k")
+    rec = br.ensure_healthy(res, "a", key)
     assert res.cmds.index("systemctl reboot") < res.cmds.index("LADDER")
     assert rec["recovered_by"] == "netboot"
 
 
-def test_still_down_after_the_ladder_is_rig_down(fake) -> None:
+def test_still_down_after_the_ladder_is_rig_down(fake, key) -> None:
     res = fake([(False, None)], [{"step": "rollback", "ssh": False}, {"step": "poe", "ssh": False}])
     with pytest.raises(br.BridgeDown) as e:
-        br.ensure_healthy(res, "a", "k", unit="pi-bridge-1")
+        br.ensure_healthy(res, "a", key, unit="pi-bridge-1")
     msg = str(e.value.code)
     assert "bridge DUT pi-bridge-1 is down after its recovery ladder" in msg
     # The CI verdict reads it as a rig-availability failure, not a test failure.
@@ -132,8 +139,27 @@ def test_still_down_after_the_ladder_is_rig_down(fake) -> None:
     assert verdict_core.classify_attempt(log)[0] == "rig"
 
 
-def test_still_unhealthy_after_the_ladder_is_rig_down(fake) -> None:
+def test_still_unhealthy_after_the_ladder_is_rig_down(fake, key) -> None:
     sick = {**ALL_UP, "splanc-bridge.service": "failed"}
     res = fake([(True, sick)])
     with pytest.raises(br.BridgeDown):
-        br.ensure_healthy(res, "a", "k")
+        br.ensure_healthy(res, "a", key)
+
+
+def test_missing_key_fails_fast_without_recovery(fake, tmp_path) -> None:
+    # A run without the (gitignored) deploy key can't read the units or reboot the bridge;
+    # it must say so, not reboot, ladder and report a healthy bridge RIG DOWN.
+    res = fake([(True, ALL_UP)])
+    missing = str(tmp_path / "nope")
+    with pytest.raises(br.BridgeKeyMissing) as e:
+        br.ensure_healthy(res, "a", missing)
+    msg = str(e.value.code)
+    assert missing in msg and "BRIDGE_DEPLOY_KEY" in msg and "RIG DOWN" not in msg
+    assert res.cmds == [], "no ssh, no reboot, no ladder"
+    log = "reserved: id=abc on http://hitl-rig-1:8087 unit=pi-bridge-1 class=ci\n" + msg + "\n"
+    assert verdict_core.classify_attempt(log)[0] != "rig"
+
+
+def test_key_problem() -> None:
+    assert "not at" in br.key_problem("")
+    assert "not at" in br.key_problem("/nonexistent/deploy_key")

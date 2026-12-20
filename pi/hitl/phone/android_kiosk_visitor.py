@@ -59,7 +59,33 @@ def find_labelled(nodes: list[Node], text: str) -> Node | None:
     return cands[0] if cands else None
 
 
+CHROME = "com.android.chrome"
+
+
 class KioskPhone(AndroidBleProvisioner):
+    def reset_browser(self) -> None:
+        """Start the visitor from a clean Chrome: no tabs, no page state, no origin storage.
+
+        Every kiosk link opens as a VIEW intent, and Chrome puts each one in a NEW tab,
+        so the bench phone piled up hundreds of tabs over the runs (217 when measured).
+        Old kiosk pages on the same localhost:8765 origin (and android_journeys' Improv
+        pages) kept or re-took Web Bluetooth links to the same c6-a, which Chrome shares
+        across tabs, so the new visitor's session was contested: the visitor controls
+        never showed, the __warm tile was missing, or a tap never reached the DUT. The
+        tab pile also left Chrome slow to render the new tab at all. `pm clear` drops all
+        of it; open_kiosk's dismiss_chrome_first_run handles the first-run walls after."""
+        self._shell("am", "force-stop", CHROME)
+        self._shell("pm", "clear", CHROME)
+
+    def visible_text(self, limit: int = 30) -> list[str]:
+        """What is on screen (for a FAIL line), best-effort."""
+        try:
+            return [(n.text or n.desc).strip() for n in self.dump() if (n.text or n.desc).strip()][
+                :limit
+            ]
+        except Exception:  # noqa: BLE001
+            return []
+
     def wait_text(self, text: str, timeout: float) -> Node | None:
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -92,6 +118,8 @@ class KioskPhone(AndroidBleProvisioner):
         self._adb("reverse", "--remove", f"tcp:{port}")
         if not quiet:
             self._shell("input", "keyevent", "3")
+            # Leave no live kiosk page behind holding a BLE link to the DUT.
+            self._shell("am", "force-stop", CHROME)
 
     def open_kiosk(self, url: str, browser: str) -> None:
         argv = ["am", "start", "-a", "android.intent.action.VIEW", "-d", f"'{url}'"]
@@ -147,6 +175,7 @@ def main() -> int:
     why = ""
     if a.mode == "open":
         phone.unlock()
+        phone.reset_browser()
         phone.grant_scan_permissions()
         phone.ensure_bluetooth()
         phone.dismiss_dialogs()
@@ -169,6 +198,7 @@ def main() -> int:
     if a.shot:
         phone.screenshot(a.shot)
     if why:
+        print(f"[kiosk-ui] screen: {phone.visible_text()}", flush=True)
         print(f"[kiosk-ui] FAIL {a.mode}: {why}", flush=True)
         return 1
     print(f"[kiosk-ui] OK {a.mode}", flush=True)

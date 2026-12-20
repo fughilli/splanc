@@ -138,6 +138,22 @@ py_test(
     deps = [":p4_link"],
 )
 
+# CI's image-size gate (test.yaml firmware job): every shipped image against its slot.
+py_binary(
+    name = "image_slot_check",
+    srcs = ["image_slot_check.py"],
+)
+
+py_test(
+    name = "image_slot_check_test",
+    size = "small",
+    srcs = [
+        "image_slot_check.py",
+        "image_slot_check_test.py",
+    ],
+    imports = ["."],
+)
+
 # The build server's workspace lock: a Mac bench's iPhone units share one server
 # and one checkout, so their build/install steps must not interleave.
 py_test(

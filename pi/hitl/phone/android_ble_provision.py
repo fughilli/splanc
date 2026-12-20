@@ -286,6 +286,10 @@ class AndroidBleProvisioner:
         for perm in (
             "android.permission.ACCESS_FINE_LOCATION",
             "android.permission.ACCESS_COARSE_LOCATION",
+            # Android 12+ "Nearby devices" (no-ops that fail harmlessly on older
+            # releases). Re-granted here because a browser reset (pm clear) drops them.
+            "android.permission.BLUETOOTH_SCAN",
+            "android.permission.BLUETOOTH_CONNECT",
         ):
             try:
                 self._shell("pm", "grant", package, perm)

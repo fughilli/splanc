@@ -195,7 +195,7 @@ function simClient(f: SimFixture): MeshFlowClient {
  * already in a mesh this app created ("Home mesh"), and Stair Rail is asking to join it.
  * `meshall`: those three only (no joiner), with "Control the whole mesh" on: effect changes
  * report every member's answer. Both answer the mesh map's topology read. */
-export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null }): Promise<void> {
+export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?: "ok" | "noradio" | "deaf" | null; p4?: boolean }): Promise<void> {
   const client = appState.client;
   if (!client) return;
   for (const [name, , node, rssi, at] of FIXTURES) sims.push(await makeSim(name, node, rssi, at));
@@ -214,9 +214,12 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
 
   // The connected controller is the first simulated fixture.
   const base = client.welcome;
-  const welcome = { ...base, features: [...(base?.features ?? []), "mesh"] };
+  // `p4`: an ESP32-P4 lamp on firmware before its front end was the gateway (1.19): "mesh"
+  // without "mesh_gw", so it can't pass whole-mesh control on (net/mesh.ts deviceCanGateway).
+  const welcome = { ...base, features: [...(base?.features ?? []), ...(opts.p4 ? ["ota_inapp"] : []), "mesh"] };
   Object.defineProperty(client, "welcome", { configurable: true, get: () => welcome });
   const c = client as unknown as Record<string, unknown>;
+  if (opts.p4) c["welcome_"] = welcome;
   c["getMesh"] = async () => {
     await sleep(60);
     const s = stateOf(gw);

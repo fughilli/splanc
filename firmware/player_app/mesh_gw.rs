@@ -33,7 +33,7 @@ use splanc_mesh::msg::PendingJoin;
 use splanc_mesh::ports::Targets;
 use splanc_mesh::rekey::RekeyOrder;
 use splanc_mesh::stack::{EpochSource, Event, SendError, REPLY_TIMEOUT_US};
-use splanc_mesh::topo::{self, Link, PoseC, PoseKnown, RangeC, Topo, TX_UNKNOWN};
+use splanc_mesh::topo::{self, Link, PoseC, PoseKnown, Topo, TX_UNKNOWN};
 use splanc_mesh::NodeId;
 
 use crate::{Mesh, P};
@@ -545,7 +545,7 @@ fn encode_state_page(m: &Mesh, conn: usize, now_us: i64, out: &mut [u8], topo: O
             st.u(6, s.gate.is_unlocked(conn) as u64);
             st.u(7, s.envelope_trust() as u64);
             st.u(8, sync_code(t.state));
-            st.u(9, (t.err_us as i64).clamp(0, u32::MAX as i64) as u64);
+            st.u(9, t.err_us.clamp(0, u32::MAX as i64) as u64);
             st.u(10, t.epoch.map_or(0, |e| e.gen).into());
             let mut next = 0usize;
             for (k, mb) in s.fanout.live(now_us).filter(|mb| mb.node != s.me()).enumerate() {
@@ -1563,7 +1563,7 @@ pub unsafe extern "C" fn ns_mesh_status(m: *mut Mesh, fps: u32, heap_free: u32, 
         fps: fps.min(u16::MAX as u32) as u16,
         brightness: brightness.min(255) as u8,
         sync: sync_code(t.state) as u8,
-        time_err_us: (t.err_us as i64).clamp(0, u16::MAX as i64) as u16,
+        time_err_us: t.err_us.clamp(0, u16::MAX as i64) as u16,
         last_error: m.gw.last_error,
         last_error_op: m.gw.last_error_op,
     };
@@ -1617,7 +1617,7 @@ pub unsafe extern "C" fn ns_mesh_dev_ctl(m: *mut Mesh, inner: *const u8, len: u3
 }
 
 /// `[mesh] gw ...` counters for `MESH INFO`.
-pub fn report(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
+pub(crate) fn report(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
     use core::fmt::Write;
     let g = &m.gw.stats;
     let f = &m.stack.fanout.stats;
@@ -1734,6 +1734,7 @@ pub(crate) fn report_admin(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use splanc_mesh::topo::RangeC;
 
     /// mesh_admin (M7): the hand parser reads what protobuf writes, per op; the answer is the
     /// golden web/tests/meshGateway.test.ts decodes.

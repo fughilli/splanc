@@ -117,11 +117,18 @@ let
   # both DUTs (30 fps, p50 15-17 ms). It shares 11 with rig-2.
   # amd-rig's provisioning AP is already pinned to ch1 in hitl-amd-ap.nix; it
   # doesn't run the netstack suite, so its overlap with rig-1 is benign.
+  # D-887 (owner-approved, live via nmcli 2026-12-19): rig-4 11->1 at 18:20Z, rig-5
+  # 1->6 at 18:27Z then ->11 at 19:03Z (ch6, next to the house mesh on 7, was much
+  # worse). Each dongle rig (rig-4/5) now shares with a brcmfmac rig, never with the
+  # other dongle rig; pinned here so a reboot or redeploy keeps it.
+  # This is the BOOT channel. hitl-autochan (nix/hitl-autochan.nix) measures the
+  # air and, on a rig in mode "on", moves the AP while the rig is idle; its choice
+  # persists in /var/lib/hitl/autochan and is re-applied after a reboot/redeploy.
   apChannel =
     if config.networking.hostName == "hitl-rig-1" then 1
     else if config.networking.hostName == "hitl-rig-2" then 11
-    else if config.networking.hostName == "hitl-rig-4" then 11
-    else if config.networking.hostName == "hitl-rig-5" then 1
+    else if config.networking.hostName == "hitl-rig-4" then 1
+    else if config.networking.hostName == "hitl-rig-5" then 11
     else 6;
   # Per-rig fixed AP transmit power in mBm (100 mBm = 1 dBm); null = driver auto.
   # Lowered fleet-wide (owner, 2026-12-17) to cut SAR and 2.4 GHz congestion in the
@@ -321,7 +328,14 @@ let
   };
 in
 {
-  imports = [ concurrencyOptions ./hitl-planner.nix ./build-profile.nix ];
+  imports = [
+    concurrencyOptions
+    ./hitl-planner.nix
+    ./build-profile.nix
+    # Automatic, fleet-coordinated AP channel selection (apChannel above is its boot
+    # default); see nix/hitl-autochan.nix.
+    (import ./hitl-autochan.nix { inherit apIface apConn; })
+  ];
 
   # The env flags read above, recorded into the closure so `:update` carries them
   # (see build-profile.nix). Normalized: exporting these reproduces this build.
