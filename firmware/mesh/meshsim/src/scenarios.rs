@@ -2351,6 +2351,264 @@ fn invite_trust_rules() {
     w.run_ms(1_000);
     assert_eq!(w.nodes[3].stack.invite_rx.stats.bad_sig, 1);
     assert!(w.nodes[3].stack.membership.state.is_none(), "not provisioned by a forgery");
+// ---- ctrldrop C11: a member goes away (an update, a power cut) while the app drives the mesh ----
+
+/// Every member that is on the air answers the awaited controls (op ids >= 9000, the commits)
+/// it received since the last call, as the player does; `upto` remembers where each stopped.
+fn answer_commits(w: &mut World, upto: &mut [usize], muted: u8) {
+    use splanc_mesh::gateway::{ReplyMsg, Status};
+    for i in 1..w.nodes.len() {
+        if !w.air.0.borrow().st[i].online || muted & (1 << i) != 0 {
+            continue;
+        }
+        let cs = w.nodes[i].controls();
+        for (_, origin, op, _) in &cs[upto[i]..] {
+            if *op >= 9_000 {
+                let _ = w.nodes[i].stack.reply(*origin, &ReplyMsg { op_id: *op, status: Status::Ok, arm: 23, code: 0 });
+            }
+        }
+        upto[i] = cs.len();
+    }
+}
+
+/// Members report their status (as the firmware does every 10 s), so the gateway lists them.
+fn report_status(w: &mut World, i: usize) {
+    use splanc_mesh::gateway::StatusMsg;
+    w.nodes[i].stack.set_status(StatusMsg { firmware: 9, fps: 60, heap_free: 50_000, sync: 2, ..StatusMsg::default() });
+}
+
+/// The slow-radio mesh of [`slow_gateway_mesh`], every member listed at the gateway.
+fn listed_mesh(seed: u64) -> World {
+    let mut w = slow_gateway_mesh(seed);
+    for i in 1..3 {
+        report_status(&mut w, i);
+    }
+    w.run_until(5_000, |w| (1..3).all(|i| w.nodes[GW].stack.fanout.live(w.local(GW)).any(|m| m.node == id(i)))).expect("listed");
+    w
+}
+
+/// One finished awaited control: sent and finished (global µs), complete, per-member status.
+#[derive(Debug)]
+struct Done {
+    op: u32,
+    sent: i64,
+    took_ms: i64,
+    complete: bool,
+    status: Vec<(NodeId, splanc_mesh::gateway::Status)>,
+}
+
+#[derive(Default)]
+struct Run {
+    batches: u32,
+    busy: u32,
+    done: Vec<Done>,
+    sent: Vec<(u32, i64)>,
+}
+
+/// Drive the gateway as the app does: two sliders dragged at `hz` through the gateway's relay
+/// path (live moves) and a committed value (awaited, 2 s timeout) every `commit_ms`, for
+/// `secs`, members answering the commits (but those in the `muted` bitmask); `at(w, ms)` runs
+/// once per batch (the test's events: a member leaving, losing power, coming back).
+fn drive(w: &mut World, hz: u32, secs: u32, commit_ms: i64, upto: &mut [usize], muted: &std::cell::Cell<u8>, at: impl FnMut(&mut World, i64)) -> Run {
+    drive_via(w, hz, secs, commit_ms, upto, muted, true, at)
+}
+
+/// [`drive`]; `relay` false: main's relay path before ctrldrop C9 (each batch its own control).
+#[allow(clippy::too_many_arguments)]
+fn drive_via(w: &mut World, hz: u32, secs: u32, commit_ms: i64, upto: &mut [usize], muted: &std::cell::Cell<u8>, relay: bool, mut at: impl FnMut(&mut World, i64)) -> Run {
+    // `Done::sent` and `at`'s ms are from here.
+    let start = w.now();
+    let mut r = Run::default();
+    let period_us = 1_000_000 / hz as i64;
+    let mut next = start;
+    let mut next_commit = start + commit_ms * 1_000;
+    let mut op = 9_000u32;
+    for i in 0..hz * secs {
+        at(w, (w.now() - start) / 1_000);
+        let slot = 1 + (i % 2);
+        let inner = set_uniforms_msg(&[(slot, i as f32 / 100.0)], false, i + 1);
+        let t = w.local(GW);
+        r.batches += 1;
+        let sent = if relay {
+            w.nodes[GW].stack.relay_control(t, CONN, 5_000 + i, Targets::All, &inner).map(|_| ())
+        } else {
+            w.nodes[GW].stack.send_control(t, CONN, 5_000 + i, Targets::All, &inner).map(|_| ())
+        };
+        match sent {
+            Ok(()) | Err(SendError::NoRecipients) => {}
+            Err(SendError::QueueFull | SendError::Counter) => r.busy += 1,
+            Err(e) => panic!("batch {i}: {e:?}"),
+        }
+        if w.now() >= next_commit {
+            next_commit += commit_ms * 1_000;
+            op += 1;
+            let c = set_uniforms_msg(&[(1, 0.25), (2, 0.75)], true, 0);
+            let t = w.local(GW);
+            r.batches += 1;
+            match w.nodes[GW].stack.send_control_collect(t, CONN, op, Targets::All, &c, 23, 2_000_000) {
+                Ok(_) => r.sent.push((op, w.now() - start)),
+                Err(SendError::QueueFull | SendError::Counter) => r.busy += 1,
+                Err(e) => panic!("commit {op}: {e:?}"),
+            }
+        }
+        next += period_us;
+        let wait = ((next - w.now()) / 1_000).max(1);
+        for _ in 0..wait {
+            w.run_ms(1);
+            answer_commits(w, upto, muted.get());
+            while let Some(d) = w.nodes[GW].stack.fanout.take_done() {
+                let sent = r.sent.iter().find(|s| s.0 == d.op_id).map_or(0, |s| s.1);
+                r.done.push(Done {
+                    op: d.op_id,
+                    sent,
+                    took_ms: (w.now() - start - sent) / 1_000,
+                    complete: d.complete,
+                    status: (0..d.n).map(|k| (d.nodes[k], d.status[k])).collect(),
+                });
+            }
+        }
+    }
+    r
+}
+
+fn status_of(d: &Done, node: NodeId) -> Option<splanc_mesh::gateway::Status> {
+    d.status.iter().find(|s| s.0 == node).map(|s| s.1)
+}
+
+/// ctrldrop C11 (the owner's field report, seed 4018): a member goes silent without a word (a
+/// power cut) while the app drags two sliders at 60 Hz through the gateway and commits every
+/// second. No batch is ever refused BUSY; every commit's result tells the truth (the silent
+/// member missed it); and after SILENT_MISSES timeouts the gateway stops holding an operation
+/// slot for the silent member for the whole 2 s timeout: commits finish on the others' answers.
+#[test]
+fn a_60hz_drag_while_a_member_goes_silent_is_never_refused() {
+    use splanc_mesh::gateway::{Status, SILENT_MISSES};
+    const CUT_US: i64 = 3_000_000;
+    let cut = |w: &mut World, ms: i64| {
+        if ms >= CUT_US / 1_000 && w.air.0.borrow().st[2].online {
+            w.power_off(2);
+        }
+    };
+    let muted = std::cell::Cell::new(0);
+    // Main's relay path (before C9): the same drag is refused.
+    let mut w = listed_mesh(43);
+    let mut upto = vec![0usize; 3];
+    let main = drive_via(&mut w, 60, 12, 1_000, &mut upto, &muted, false, cut);
+    eprintln!("silent member, main's relay path: {} batches, {} BUSY", main.batches, main.busy);
+    assert!(main.busy > 0, "the scenario must overrun the outbox on main's path");
+
+    let mut w = listed_mesh(43);
+    let mut upto = vec![0usize; 3];
+    let r = drive(&mut w, 60, 12, 1_000, &mut upto, &muted, cut);
+    let gw = &w.nodes[GW].stack;
+    for d in &r.done {
+        eprintln!("commit {} sent +{} ms took {} ms complete={} {:?}", d.op, d.sent / 1_000, d.took_ms, d.complete, d.status);
+    }
+    eprintln!(
+        "silent member: {} batches, {} BUSY, {} commits finished, evicted={} timed_out={} silent={} settled_away={}",
+        r.batches,
+        r.busy,
+        r.done.len(),
+        gw.fanout.stats.evicted,
+        gw.fanout.stats.timed_out,
+        gw.fanout.stats.silent,
+        gw.fanout.stats.settled_away
+    );
+    assert_eq!(r.busy, 0, "no batch or commit refused BUSY");
+    assert!(gw.fanout.is_away(id(2)), "the silent member is counted away");
+    assert_eq!(gw.fanout.stats.evicted, 0, "no operation finished early for want of a slot");
+    // Before the cut: complete. After: never claimed complete, the silent member reported missing.
+    for d in r.done.iter().filter(|d| d.sent + 100_000 < CUT_US) {
+        assert!(d.complete, "{d:?}");
+    }
+    let after: Vec<&Done> = r.done.iter().filter(|d| d.sent > CUT_US).collect();
+    assert!(after.len() >= 6, "{} commits after the cut", after.len());
+    for d in &after {
+        assert!(!d.complete, "{d:?}");
+        assert_eq!(status_of(d, id(2)), Some(Status::Missing), "{d:?}");
+        assert_eq!(status_of(d, id(1)), Some(Status::Ok), "{d:?}");
+    }
+    // Exactly SILENT_MISSES commits waited out the timeout (the bounded detection); the one in
+    // flight then finished as the member was counted away; every later one on member 1's answer.
+    let slow = after.iter().filter(|d| d.took_ms >= 1_900).count();
+    assert_eq!(slow, SILENT_MISSES as usize, "commits that waited the full timeout");
+    let fast = after.iter().filter(|d| d.took_ms < 300).count();
+    assert!(fast + 1 >= after.len() - slow && fast >= 4, "{fast} of {} commits settled at once", after.len());
+}
+
+/// ctrldrop C11: a member that is about to update says so first (the OTA handoff): the
+/// gateway stops waiting for it at once, including the commit already waiting for it; the
+/// commits that follow report it missing at once (not complete), the drag is never refused.
+#[test]
+fn an_announced_leave_is_excluded_at_once() {
+    use splanc_mesh::gateway::Status;
+    let mut w = listed_mesh(44);
+    let mut upto = vec![0usize; 3];
+    let muted = std::cell::Cell::new(0u8);
+    let mut left_at = 0;
+    let r = drive(&mut w, 60, 6, 1_000, &mut upto, &muted, |w, ms| {
+        // Member 2 stops answering (its update is starting: the app's ota_begin), says it is
+        // leaving 300 ms later, and is gone 400 ms after that (the handoff's restart).
+        if ms >= 2_100 {
+            muted.set(1 << 2);
+        }
+        if ms >= 2_400 && left_at == 0 {
+            assert!(w.nodes[2].stack.announce_leaving());
+            left_at = ms * 1_000;
+        }
+        if ms >= 2_800 && w.air.0.borrow().st[2].online {
+            w.power_off(2);
+        }
+    });
+    let gw = &w.nodes[GW].stack;
+    for d in &r.done {
+        eprintln!("commit {} sent +{} ms took {} ms complete={} {:?}", d.op, d.sent / 1_000, d.took_ms, d.complete, d.status);
+    }
+    eprintln!("announced leave: {} batches, {} BUSY, leaving={} settled_away={} timed_out={}", r.batches, r.busy, gw.fanout.stats.leaving, gw.fanout.stats.settled_away, gw.fanout.stats.timed_out);
+    assert_eq!(r.busy, 0);
+    assert_eq!(gw.fanout.stats.leaving, 1);
+    assert_eq!(gw.fanout.stats.timed_out, 0, "nothing waited out its timeout");
+    // The commit sent at ~2.0 s (member 2 not answering) finished when the note arrived.
+    let pending = r.done.iter().find(|d| d.sent < left_at && d.sent + 2_000_000 > left_at && status_of(d, id(2)) == Some(Status::Missing)).expect("the commit waiting for member 2");
+    assert!(!pending.complete);
+    assert!(pending.sent + pending.took_ms * 1_000 - left_at < 200_000, "settled {} ms after the note", (pending.sent + pending.took_ms * 1_000 - left_at) / 1_000);
+    for d in r.done.iter().filter(|d| d.sent > left_at) {
+        assert!(!d.complete && d.took_ms < 300, "{d:?}");
+        assert_eq!((status_of(d, id(1)), status_of(d, id(2))), (Some(Status::Ok), Some(Status::Missing)), "{d:?}");
+    }
+}
+
+/// ctrldrop C11: a member back from its update (rebooted with its saved membership, heard
+/// again) is waited for again: commits are complete again, its answer included.
+#[test]
+fn a_member_back_from_its_update_is_waited_for_again() {
+    use splanc_mesh::gateway::Status;
+    let mut w = listed_mesh(45);
+    let mut upto = vec![0usize; 3];
+    assert!(w.nodes[2].stack.announce_leaving());
+    w.run_ms(300);
+    w.power_off(2);
+    w.run_ms(500);
+    assert!(w.nodes[GW].stack.fanout.is_away(id(2)));
+    let muted = std::cell::Cell::new(0u8);
+    let r = drive(&mut w, 30, 3, 1_000, &mut upto, &muted, |_, _| {});
+    assert!(!r.done.is_empty());
+    assert!(r.done.iter().all(|d| !d.complete && status_of(d, id(2)) == Some(Status::Missing)));
+    // Back: it reboots into the mesh it saved, re-syncs the session and reports its status.
+    w.reboot(2);
+    report_status(&mut w, 2);
+    w.run_until(20_000, |w| w.nodes[2].synced(SESSION) && !w.nodes[GW].stack.fanout.is_away(id(2))).expect("back and heard");
+    upto[2] = w.nodes[2].controls().len();
+    let r = drive(&mut w, 30, 4, 1_000, &mut upto, &muted, |_, _| {});
+    for d in &r.done {
+        eprintln!("back: commit {} took {} ms complete={} {:?}", d.op, d.took_ms, d.complete, d.status);
+    }
+    assert!(r.done.len() >= 3);
+    for d in &r.done {
+        assert!(d.complete, "{d:?}");
+        assert_eq!(status_of(d, id(2)), Some(Status::Ok));
+    }
+    assert_eq!(r.busy, 0);
 }
 
 /// What a member's player holds after applying its relayed set_uniforms in arrival order:

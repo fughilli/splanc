@@ -47,6 +47,14 @@ pub const COMPLETION_SLACK_US: i64 = 12_000;
 /// [`SLOW_US`], then the configured unicast rate again (a probe).
 pub const SLOW_AFTER: u8 = 3;
 pub const SLOW_US: i64 = 10_000_000;
+/// A neighbour whose unicasts were given up this many times in a row (at the unicast rate,
+/// then at 1 Mb/s: [`SLOW_AFTER`] each) is off the air (a power cut, out of range): no
+/// fan-out target until it is heard again, so a dead peer does not cost every frame its
+/// retries and backoff (ctrldrop C11).
+pub const AWAY_AFTER: u8 = 2 * SLOW_AFTER;
+/// What a neighbour that said it is leaving still had on its way does not bring it back for
+/// this long ([`crate::gateway::LEAVING_GUARD_US`]).
+pub const AWAY_GUARD_US: i64 = 2_000_000;
 /// SIFS before an ACK.
 pub const SIFS_US: u32 = 10;
 /// Window over which the RX-timestamp offset is the minimum lag seen (follows drift).
@@ -187,6 +195,12 @@ pub struct P2pNeighbour {
     pub slow_until_us: i64,
     /// Its adaptive TX power loop (D-906).
     pub power: crate::txpower::LinkPower,
+    /// Unicasts given up in a row (not reset by the slow-down), and whether it is counted off
+    /// the air ([`AWAY_AFTER`], or it said it is leaving: [`Backhaul::peer_away`]); a frame
+    /// from it after `away_guard_us` clears that.
+    pub lost_run: u8,
+    pub away: bool,
+    pub away_guard_us: i64,
     last_seq: u16,
 }
 
@@ -236,6 +250,9 @@ pub struct P2pStats {
     pub rx_trimmed: u32,
     /// Neighbours dropped to 1 Mb/s after repeated unicast failures.
     pub slowed: u32,
+    /// Neighbours counted off the air: unicasts given up [`AWAY_AFTER`] times in a row, or it
+    /// said it is leaving (ctrldrop C11).
+    pub peers_away: u32,
     pub channel_changes: u32,
     /// Time beacons (M4): completions stamped, and lost (no completion reported).
     pub time_stamped: u32,
@@ -574,7 +591,7 @@ impl WifiP2p {
     pub fn live_mask(&self, now_us: i64) -> u8 {
         let mut m = 0u8;
         for (i, n) in self.neighbours.iter().enumerate() {
-            if n.is_some_and(|n| now_us - n.last_us < LIVE_US) {
+            if n.is_some_and(|n| now_us - n.last_us < LIVE_US && !n.away) {
                 m |= 1 << i;
             }
         }
@@ -876,6 +893,7 @@ impl WifiP2p {
                         n.tx_ok += 1;
                         n.retries += (c.attempt - 1) as u32;
                         n.fail_run = 0;
+                        n.lost_run = 0;
                     }
                     self.target_done();
                 } else if c.attempt < self.cfg.tries.max(1) {
@@ -892,6 +910,11 @@ impl WifiP2p {
                     if let Some(n) = nb.and_then(|i| self.neighbours[i].as_mut()) {
                         n.tx_fail += 1;
                         n.fail_run = n.fail_run.saturating_add(1);
+                        n.lost_run = n.lost_run.saturating_add(1);
+                        if n.lost_run >= AWAY_AFTER && !n.away {
+                            n.away = true;
+                            self.stats.peers_away += 1;
+                        }
                         if n.fail_run >= SLOW_AFTER {
                             n.fail_run = 0;
                             n.slow_until_us = now_us + SLOW_US;
@@ -1013,6 +1036,10 @@ impl WifiP2p {
         n.last_us = now_us;
         n.rx += 1;
         n.channel = ch;
+        if n.away && now_us >= n.away_guard_us {
+            n.away = false;
+            n.lost_run = 0;
+        }
         if p.da == self.cfg.mac || p.da == p2p::BROADCAST {
             n.last_seq = p.seq;
         }
@@ -1035,6 +1062,16 @@ impl Backhaul for WifiP2p {
 
     fn take_tx_stamp(&mut self) -> Option<TxStamp> {
         self.stamp.take()
+    }
+
+    fn peer_away(&mut self, now_us: i64, node: NodeId) {
+        if let Some(n) = self.neighbours.iter_mut().flatten().find(|n| n.id == node) {
+            if !n.away {
+                self.stats.peers_away += 1;
+            }
+            n.away = true;
+            n.away_guard_us = now_us + AWAY_GUARD_US;
+        }
     }
 
     fn recv(&mut self, buf: &mut [u8]) -> Option<RxMeta> {
@@ -1549,6 +1586,61 @@ mod tests {
         w.queue(later, &[3; 20], Some(0x1130), TxClass::Data).unwrap();
         run(&mut w, &mut r, later, 10);
         assert_eq!(r.armed[0].1, p2p::RATE_6M);
+    }
+
+    /// ctrldrop C11: a neighbour off the air (a power cut: its unicasts given up AWAY_AFTER
+    /// times in a row) is no fan-out target until it is heard again, so it stops costing
+    /// every frame four attempts and their backoff; one that says it is leaving drops out at
+    /// once, and a frame it still had on its way does not bring it back before the guard.
+    #[test]
+    fn a_dead_or_leaving_neighbour_is_no_fanout_target_until_heard() {
+        let mut w = WifiP2p::new(P2pConfig::new(A), 1);
+        let mut r = Fake::default();
+        hear(&mut w, 0, B, 0x1130);
+        hear(&mut w, 0, C, 0x1f48);
+        let das = |r: &Fake| r.armed.iter().map(|a| p2p::parse(&a.0).unwrap().da).collect::<Vec<_>>();
+        let mut t = 0;
+        // B went dark: every attempt to it times out; C answers and keeps talking.
+        for i in 0..AWAY_AFTER {
+            assert_eq!(w.stats.peers_away, 0, "frame {i}");
+            r.outcomes.extend([Some(TxResult::AckTimeout); 4]);
+            r.outcomes.push_back(Some(TxResult::Ok));
+            w.queue(t, &[i; 20], None, TxClass::Data).unwrap();
+            t = run(&mut w, &mut r, t, 60);
+            hear(&mut w, t, C, 0x1f48);
+        }
+        assert_eq!(w.stats.peers_away, 1);
+        assert_eq!(r.armed.len(), AWAY_AFTER as usize * 5, "4 attempts to B + 1 to C per frame");
+        r.armed.clear();
+        w.queue(t, &[9; 20], None, TxClass::Data).unwrap();
+        t = run(&mut w, &mut r, t, 20);
+        assert_eq!(das(&r), vec![C], "B is skipped");
+        // B is heard again: a target again.
+        hear(&mut w, t, B, 0x1130);
+        r.armed.clear();
+        w.queue(t, &[10; 20], None, TxClass::Data).unwrap();
+        t = run(&mut w, &mut r, t, 20);
+        assert_eq!(das(&r), vec![B, C]);
+        // C says it is leaving: dropped at once.
+        w.peer_away(t, 0x1f48);
+        r.armed.clear();
+        w.queue(t, &[11; 20], None, TxClass::Data).unwrap();
+        let t2 = run(&mut w, &mut r, t, 20);
+        assert_eq!(das(&r), vec![B]);
+        // A frame it had on its way does not bring it back; one after the guard does.
+        hear(&mut w, t2, C, 0x1f48);
+        r.armed.clear();
+        w.queue(t2, &[12; 20], None, TxClass::Data).unwrap();
+        let t3 = run(&mut w, &mut r, t2, 20);
+        assert_eq!(das(&r), vec![B]);
+        hear(&mut w, t + AWAY_GUARD_US, B, 0x1130);
+        hear(&mut w, t + AWAY_GUARD_US, C, 0x1f48);
+        r.armed.clear();
+        let t4 = (t + AWAY_GUARD_US).max(t3);
+        w.queue(t4, &[13; 20], None, TxClass::Data).unwrap();
+        run(&mut w, &mut r, t4, 20);
+        assert_eq!(das(&r), vec![B, C]);
+        assert_eq!(w.stats.peers_away, 2);
     }
 
     /// The replay check's frame is the last DATA frame byte for byte (same envelope, so the

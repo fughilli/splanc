@@ -135,6 +135,8 @@ int32_t ns_mesh_persist(void *m, uint8_t *out, uint32_t cap) __attribute__((weak
 uint32_t ns_mesh_state_len() __attribute__((weak));
 void ns_mesh_crypto_staged(void *m) __attribute__((weak));
 void ns_mesh_leave(void *m) __attribute__((weak));
+// A member about to restart says it is leaving (ctrldrop C11): 1 if it is a member.
+uint32_t ns_mesh_leaving(void *m) __attribute__((weak));
 uint32_t ns_mesh_dev_forge(void *m, uint32_t kind, const uint8_t *data, uint32_t len, int64_t now_us)
     __attribute__((weak));
 // main.cpp: the persisted membership (/lfs/mesh.bin); store(nullptr, 0) erases it.
