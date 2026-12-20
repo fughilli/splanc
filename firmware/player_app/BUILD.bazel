@@ -1016,6 +1016,19 @@ cc_library(
     hdrs = ["pdm.h"],
 )
 
+# When the lamp ends the BLE link provisioning left behind (header-only;
+# improv_ble_netstack.cpp includes it).
+cc_library(
+    name = "ble_retire",
+    hdrs = ["ble_retire.h"],
+)
+
+cc_test(
+    name = "ble_retire_test",
+    srcs = ["ble_retire_test.cc"],
+    deps = [":ble_retire"],
+)
+
 cc_test(
     name = "pdm_test",
     srcs = ["pdm_test.cc"],
@@ -1744,6 +1757,7 @@ cc_library(
     name = "improv_ble_netstack",
     srcs = [
         "ble_address.h",
+        "ble_retire.h",
         "console_watch.h",
         "improv_ble_netstack.cpp",
         "serial_log.h",
