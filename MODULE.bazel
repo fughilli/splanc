@@ -587,6 +587,11 @@ archive_override(
         # ends (a peer could write ~6.7 KB past a small heap buffer), plus a host
         # ASan build of the patched tree (//firmware/tls_host:prehs_overflow_test).
         "//patches:embedded-mbedtls-prehs-overflow.patch",
+        # mbedtls-rx16k (desk D-889): take incoming TLS records up to 16 KB (was 6 KB;
+        # outgoing stays 6 KB), cap the RX sizing before the handshake ends at 6 KB (our
+        # deviation from the esp-idf fix above), and give Espressif's connection-reset RX
+        # buffer the record header only instead of a full 16.7 KB. Upstream next.
+        "//patches:embedded-mbedtls-rx16k.patch",
     ],
     strip_prefix = "embedded-ef9ba302d1c2def669eed62e42664945e7514cf2",
     urls = ["https://github.com/fughilli/embedded/archive/ef9ba302d1c2def669eed62e42664945e7514cf2.tar.gz"],

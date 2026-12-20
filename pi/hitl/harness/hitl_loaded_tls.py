@@ -21,7 +21,15 @@ like the sibling netstack drivers, then:
      cert-page HTTPS GET / (the netstack TLS server is SINGLE-connection — it
      RST-sheds concurrent SYNs, so a *concurrent* second session is untestable;
      the load, not concurrency, is what starves the heap), then a recovery probe.
-  3. GATEs on RECOVERY, reusing tls_churn_core's verdict: the run PASSes iff a
+  3. (desk D-889) re-uploads the map over one session in TLS records of exactly
+     16 KB (big_record_core), then a fresh handshake must work within
+     --big-recover seconds. If the welcome says `tls_rx16k` (or --big-records on),
+     every chunk must be acked and the session must survive (strict). A C6 player
+     doesn't say it (its heap has no block for a 16 KB record's buffer), so there the
+     records may be refused, as every record over 6 KB was before, but the device must
+     recover at once (graceful). The DUT's heap over the run (min free, lowest largest
+     block, the rx16= borrows) is printed from its serial log.
+  4. GATEs on RECOVERY, reusing tls_churn_core's verdict: the run PASSes iff a
      clean handshake works again after the final round within --recover-window
      (the anti-wedge gate — the #114 bug is a TLS endpoint that never serves again
      until reboot). Shedding a transient handshake that recovers is graceful, not
@@ -59,6 +67,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import hitl_ws
+from big_record_core import MAX_RECORD, BigResult, heap_summary, plan_records
 from loaded_tls_core import (
     PER_CHANNEL_CAP,
     bars_effect_src,
@@ -71,6 +80,7 @@ from loaded_tls_core import (
     texture_frame_fits,
 )
 from map_upload_core import window_plan
+from raw_wss import RawWss
 from tls_churn_core import (
     FAIL,
     PASS,
@@ -288,7 +298,7 @@ async def _load_device(sock, args, fxb: bytes) -> None:
     # buffers are sized at boot for the persisted counts, so outgrowing them
     # persists + reboots the device: reconnect (the retry loop) and go on.
     reboot = False
-    for ch, n in enumerate(channel_split(args.led_count)):
+    for ch, n in enumerate(channel_split(args.led_count, args.per_channel)):
         st = await _rpc(
             sock, {"type": "set_led_count", "led_count": n, "channel": ch}, "led_count_state"
         )
@@ -379,6 +389,70 @@ async def _load_with_retry(ws_url: str, insecure: bool, args, fxb: bytes, settle
     raise SystemExit(f"FAIL: device load never completed after retries: {last}")
 
 
+# -- 16 KB TLS records on the loaded heap (desk D-889) --------------------------
+
+
+def _big_record_phase(host: str, port: int, insecure: bool, args) -> BigResult:
+    """Re-upload the resident map over one wss session in TLS records of exactly 16 KB
+    (three upload windows + a ping each; big_record_core.plan_records), each written
+    with ONE SSL_write so it is one record (raw_wss). Every chunk must be acked and
+    every ping ponged, and the session must still answer an RPC after the last record
+    (strict: the welcome says `tls_rx16k`, or --big-records on). Otherwise the result
+    is only reported, and the caller gates on the device recovering at once."""
+    from server import proto_wire
+
+    res = BigResult()
+    ws = None
+    try:
+        ws = RawWss(host, port, insecure, timeout=20.0)
+        welcome = ws.rpc(
+            {"type": "hello", "client": "hitl_loaded_tls_big", "app_version": "1"}, "welcome"
+        )
+        res.strict = args.big_records == "on" or "tls_rx16k" in (welcome.get("features") or [])
+        res.ran = True
+
+        def enc(seq: int, win: bytes, last: bool) -> bytes:
+            return proto_wire.encode_client(
+                {
+                    "type": "upload_chunk",
+                    "upload_id": 2,
+                    "seq": seq,
+                    "last": last,
+                    "kind": "MAP",
+                    "payload": base64.b64encode(win).decode("ascii"),
+                }
+            )
+
+        frame = proto_wire.encode_client(synth_output_map(args.led_count, "__fug133"))
+        records = plan_records(frame, enc)
+        _log(f"[big] map {len(frame)} B -> {len(records)} TLS record(s) of up to {MAX_RECORD} B")
+        for i, rec in enumerate(records):
+            ws.send_record(rec.data)
+            res.records_sent += 1
+            res.max_record = max(res.max_record, len(rec.data))
+            res.full_records += len(rec.data) == MAX_RECORD
+            acks = pongs = 0
+            while acks < rec.chunks or pongs < rec.pings:
+                msg = ws.message()
+                t = msg.get("type")
+                if t == "_pong":
+                    pongs += 1
+                elif t in ("chunk_ack", "result_ready"):
+                    acks += 1
+                elif t == "error":
+                    raise RuntimeError(f"record {i}: device error {msg}")
+            res.records_answered += 1
+        ws.rpc({"type": "get_wifi_policy"}, "wifi_policy_state")
+        res.session_alive = True
+    except BaseException as e:  # noqa: BLE001 — every failure kind is the phase's error
+        res.ran = True  # a reachable board that couldn't take the phase fails it
+        res.error = f"{type(e).__name__}: {e}"
+    finally:
+        if ws is not None:
+            ws.close()
+    return res
+
+
 # -- The gate: sequential handshake + cert GET on the loaded heap --------------
 
 
@@ -456,6 +530,8 @@ async def _drive(
 
     round_results: list[Round] = []
     load_error: str | None = None
+    big = BigResult(skipped="--big-records off" if args.big_records == "off" else "no rounds ran")
+    big_recovered: bool | None = None
     if baseline_ok:
         # LOAD the heap over its own connection, then drop it (its TLS session
         # frees; the map/effect/texture stay resident), settle, then probe the
@@ -470,6 +546,19 @@ async def _drive(
                         i, ws_url, host, port, insecure, args.open_timeout, args.recover_window
                     )
                 )
+            # 16 KB TLS records on the same loaded heap (desk D-889), then a fresh
+            # handshake must still work (a big record that failed may close its own
+            # session, never wedge the endpoint).
+            if args.big_records != "off":
+                _log(f"[big] 16 KB TLS records on the loaded heap ({args.big_records})")
+                big = await asyncio.to_thread(_big_record_phase, host, port, insecure, args)
+                _log(f"[big] {big.line()}")
+                if big.ran:
+                    big_recovered, rs = await _recover(ws_url, insecure, args.big_recover)
+                    _log(
+                        f"[big] fresh handshake after: {'ok' if big_recovered else 'NONE'}"
+                        + (f" in {rs:.1f}s" if rs is not None else "")
+                    )
         except SystemExit as e:
             load_error = str(e)
             _log(f"[load] {load_error}")
@@ -486,7 +575,23 @@ async def _drive(
     if baseline_ok and load_error and not round_results:
         status = FAIL
         reasons = [f"device LOAD never completed on a reachable board: {load_error}", *reasons]
+    if big.ran and not big.ok:
+        status = FAIL
+        reasons = [f"16 KB TLS records: {big.line()}", *reasons]
+    if big.ran and big_recovered is False:
+        status = FAIL
+        reasons = [
+            f"no fresh wss handshake within {args.big_recover:g}s after the 16 KB records",
+            *reasons,
+        ]
     line = result_line(baseline_ok, round_results, crashed, status)
+    if status == FAIL and "verdict=PASS" in line:
+        line = line.replace("verdict=PASS", "verdict=FAIL")
+    if not big.ran:
+        line += " big=skipped"
+    else:
+        line += " big=" + ("accepted" if big.accepted else "refused" if big.ok else "FAIL")
+        line += "" if big_recovered else "+no_recovery"
     _log(line)
     if status == FAIL:
         for reason in reasons:
@@ -499,6 +604,7 @@ async def _drive(
         "reasons": reasons if status == FAIL else [],
         "result_line": line,
         "load_error": load_error,
+        "big": big.line(),
         "ok": status == PASS,
     }
 
@@ -636,6 +742,11 @@ def run_on_hardware(args) -> int:
         return 0 if result.get("ok") else 1
     finally:
         res.release()
+        # The DUT's heap over the run (its 5 s status lines in the serial log fetched at
+        # release): min_free is the since-boot minimum, so it includes any big-record
+        # borrow (rx16=/rx16_low=).
+        for name, text in res.serial_logs.items():
+            _log(f"[heap] {name}: {heap_summary(text).line()}")
 
 
 def main() -> None:
@@ -663,6 +774,27 @@ def main() -> None:
         help="LEDs in the resident map + strip length, split over the two channels (2048 = "
         "LM_MAX_LEDS, 1024 per channel: the worst case; a larger count exceeds the firmware "
         "cap and the LOAD is rejected)",
+    )
+    ap.add_argument(
+        "--per-channel",
+        type=int,
+        default=PER_CHANNEL_CAP,
+        help="LEDs on channel 0 before the rest go to channel 1 (e.g. --led-count 512 "
+        "--per-channel 256 for the typical 256+256 lamp)",
+    )
+    ap.add_argument(
+        "--big-records",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="after the rounds, re-upload the map in 16 KB TLS records (desk D-889). auto: "
+        "strict (every record answered) if the welcome says tls_rx16k, else graceful (the "
+        "device must only recover within --big-recover); on: always strict",
+    )
+    ap.add_argument(
+        "--big-recover",
+        type=float,
+        default=15.0,
+        help="seconds a fresh handshake may take after the 16 KB records (about 2 s normally)",
     )
     ap.add_argument("--effect-id", dest="effect_id", default="__fug133")
     ap.add_argument("--tex-index", type=int, default=0)

@@ -1,5 +1,7 @@
 #include "tls_region.h"
 
+#include "tls_region_policy.h"
+
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <mbedtls/platform.h>  // mbedtls_platform_set_calloc_free (MBEDTLS_PLATFORM_MEMORY)
@@ -9,10 +11,12 @@
 namespace {
 
 // Sizes from the HITL worst case (ram_audit, rig-2 2026-10-19; the status line's
-// tls=/slots=/big=/fb= fields): the record buffers are MBEDTLS_SSL_{IN,OUT}_CONTENT_LEN
-// (6 KB, @embedded's nix/mbedtls_src.BUILD) + header/MAC/IV overhead, 6,818 B
-// at most, both live at once; everything else peaked at 7,644 B, so 10 KB is ~1.3x.
-// Re-measure before shrinking; a miss falls back to the heap (fb=), never fails.
+// tls=/slots=/big=/fb= fields): the record buffers for records up to 6 KB
+// (MBEDTLS_SSL_OUT_CONTENT_LEN, and the incoming records clients send today) + header/
+// MAC/IV overhead are 6,818 B at most, both live at once; everything else peaked at
+// 7,644 B, so 10 KB is ~1.3x. Re-measure before shrinking; a miss falls back to the heap
+// (fb=), never fails. Incoming records over ~6.5 KB (up to 16 KB) borrow the heap
+// (tls_region_policy.h, rx16= on the status line).
 //
 // With several wss sessions (LM_WSS_SESSIONS, the P4's C6 front end) the dynamic buffers
 // keep an idle session's records freed, and the loop serves one session at a time, so the
@@ -23,16 +27,16 @@ namespace {
 #ifndef LM_WSS_SESSIONS
 #define LM_WSS_SESSIONS 1
 #endif
-constexpr size_t kSlotSize = 6912;
+using lm_tls::kSlotMin;
+using lm_tls::kSlotSize;
 constexpr int kSlots = LM_WSS_SESSIONS + 1;
-constexpr size_t kSlotMin = 4096;  // requests at least this big are record buffers
 constexpr size_t kSmallSize = (10 + 4 * (LM_WSS_SESSIONS - 1)) * 1024;
 
 alignas(16) uint8_t g_slot_mem[kSlots][kSlotSize];
 bool g_slot_used[kSlots];
 alignas(16) uint8_t g_small_mem[kSmallSize];
 multi_heap_handle_t g_small = nullptr;
-TlsRegionStats g_stats = {kSmallSize, 0, kSlotSize, kSlots, 0, 0, 0, 0, 0};
+TlsRegionStats g_stats = {kSmallSize, 0, kSlotSize, kSlots, 0, 0, 0, 0, 0, 0, 0, 0};
 portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;
 
 bool in(const void *p, const void *base, size_t len) {
@@ -45,7 +49,24 @@ void *tls_calloc(size_t n, size_t size) {
   const size_t bytes = n * size;
   if (bytes > g_stats.largest_request) g_stats.largest_request = bytes;
   void *p = nullptr;
-  if (bytes >= kSlotMin && bytes <= kSlotSize) {
+  const lm_tls::Route route = lm_tls::route(bytes);
+  if (route == lm_tls::Route::kBig) {
+    // A big incoming record (tls_region_policy.h): the heap, while it is read, if that
+    // leaves the reserve. Refused, mbedtls fails the read and the connection closes.
+    if (lm_tls::big_may_borrow(bytes, heap_caps_get_free_size(MALLOC_CAP_INTERNAL)))
+      p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (p == nullptr) {
+      g_stats.big_refused++;
+      return nullptr;
+    }
+    g_stats.big_borrows++;
+    g_stats.fallback_live += (uint32_t)heap_caps_get_allocated_size(p);
+    const uint32_t left = (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    if (g_stats.big_low == 0 || left < g_stats.big_low) g_stats.big_low = left;
+    memset(p, 0, bytes);
+    return p;
+  }
+  if (route == lm_tls::Route::kSlot) {
     portENTER_CRITICAL(&g_mux);
     int used = 0;
     for (int i = 0; i < kSlots; i++) {
@@ -58,7 +79,7 @@ void *tls_calloc(size_t n, size_t size) {
     g_stats.slots_used = (uint8_t)used;
     if (used > g_stats.slots_peak) g_stats.slots_peak = (uint8_t)used;
     portEXIT_CRITICAL(&g_mux);
-  } else if (bytes < kSlotMin && g_small != nullptr) {
+  } else if (g_small != nullptr) {
     p = multi_heap_malloc(g_small, bytes);  // the multi_heap has its own lock
     if (p != nullptr) {
       const uint32_t peak = kSmallSize - (uint32_t)multi_heap_minimum_free_size(g_small);
