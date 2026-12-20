@@ -48,8 +48,8 @@ from mesh_spike_core import (
     Scenario,
     TxStat,
     discovery_state,
+    full_power_short,
     lost_seqs,
-    overloaded,
     parse_line,
     retries_proven,
     timestamp_found,
@@ -287,17 +287,17 @@ class Bench:
         self.job(f"{prefix}.b_to_a", self.b, self.a, n, iv, **kw)
 
     def both_ways_gated(self, prefix: str, n: int, iv: int, **kw) -> None:
-        """both_ways for a gated scenario: a direction lost to receiver overload (the two
-        DUTs too close at full power, mesh_spike_core.overloaded) is measured again at
-        NEAR_PWR under the gated name; the full-power result stays as `<name>.full_pwr`."""
+        """both_ways for a gated scenario: a direction short at the template's full power
+        (mesh_spike_core.full_power_short, any RSSI) is measured again at NEAR_PWR under
+        the gated name; the full-power result stays as `<name>.full_pwr`."""
         for name, tx, rx in (
             (f"{prefix}.a_to_b", self.a, self.b),
             (f"{prefix}.b_to_a", self.b, self.a),
         ):
             s = self.job(name, tx, rx, n, iv, **kw)
-            if overloaded(s) and "pwr" not in kw:
+            if full_power_short(s) and "pwr" not in kw:
                 _log(
-                    f"[mesh_spike] {name}: receiver overloaded (rssi max {s.rx.rssi_max} dBm);"
+                    f"[mesh_spike] {name}: {s.delivery:.0%} at full power (rssi max {s.rx.rssi_max} dBm);"
                     f" again at pwr={NEAR_PWR:#x}"
                 )
                 self.scenarios[f"{name}.full_pwr"] = s

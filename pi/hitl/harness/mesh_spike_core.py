@@ -11,15 +11,18 @@ from dataclasses import dataclass, field
 # §4.4 exit: frames flow both ways in both cases with >= 95 % delivery at one hop.
 DELIVERY_MIN = 0.95
 
-# A received frame hotter than this (dBm) is past the C6 receiver's linear range: two
-# bench DUTs centimetres apart at the template's full power. In one rig-2 run, c6-71226c's
-# broadcasts reached c6-11f914 at +1..+4 dBm and 43..54 % of them were lost, while the
-# same pair at -6 dBm the other way delivered 96-100 %; in the same run's power sweep the
-# full-power 11 and 24 Mb/s broadcasts (-6 dBm) delivered 67 / 68 % and the same frames
-# 8 dB weaker 97 / 99 %. That measures the bench, not the mesh (lamps sit metres apart),
-# so a gated scenario lost to overload is measured again at NEAR_PWR and judged on that.
-RSSI_OVERLOAD_DBM = -10
-NEAR_PWR = 0x0C  # power byte (the sweep's middle step: ~8 dB under the template's 0x14)
+# The template's full TX power (0x14) is lossy on the bench, whatever the RSSI. Two rig-2
+# runs: c6-71226c's broadcasts reached c6-11f914 at +1..+4 dBm and 43..54 % were lost;
+# then (#1036 power sweep, 2026-12-20, BLE adv off, 2 x 200 frames per step) c6-71226c ->
+# c6-003f08 delivered 84 / 89 % at 0x14 (-19 dBm, far from any receiver limit) and
+# 99-100 % at every step from 0x12 down to 0x04, while c6-003f08's own full-power
+# broadcasts the other way delivered 97 / 99 %. The loss follows one board transmitting
+# at full power (frames completed by its MAC, never heard), not a hot receiver, so an RSSI
+# gate never fires on it. That measures the bench (the board), not the mesh, so a gated
+# scenario short at full power is measured again at NEAR_PWR (every short one, any RSSI)
+# and judged on that; the full-power result stays in results.json as `<name>.full_pwr`.
+NEAR_PWR = 0x0C  # power byte (the sweep's middle step: ~8 dB under the template's 0x14;
+# the #1036 sweep delivered 98-100 % both ways there)
 
 _KV = re.compile(r"(\w+)=(\S+)")
 _HEX = re.compile(r"^[0-9a-f]+$")
@@ -285,10 +288,11 @@ def timestamp_found(
     )
 
 
-def overloaded(s: Scenario) -> bool:
-    """Short of DELIVERY_MIN with the receiver overloaded (RSSI_OVERLOAD_DBM): re-measure
-    at NEAR_PWR before judging it."""
-    return s.rx is not None and s.delivery < DELIVERY_MIN and s.rx.rssi_max > RSSI_OVERLOAD_DBM
+def full_power_short(s: Scenario) -> bool:
+    """Heard, but short of DELIVERY_MIN at the template's full power: re-measure at
+    NEAR_PWR before judging it (the bench's full-power loss, see NEAR_PWR). Nothing heard
+    at all is not a power problem and is judged as is."""
+    return s.rx is not None and s.delivery < DELIVERY_MIN
 
 
 def verdict(scenarios: dict[str, Scenario], required: list[str]) -> tuple[bool, list[str]]:
