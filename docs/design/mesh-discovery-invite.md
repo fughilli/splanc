@@ -126,6 +126,38 @@ peer's connection event. So a BLE-only member's clock fit is noisier. Like an IP
 it carries an `err_us` of about ±1.5 ms. `apply_at` budgets already allow 5 ms (mesh.md
 §6.1). HITL measures the skew (§13, T5).
 
+**Adaptive TX power per link (owner decision D-906: "It should do this dynamically").**
+Some C6 radios lose 11–16 % of mesh frames at the old fixed power code 0x14 and almost
+none at 0x12 and below. So the air leg no longer sends at one fixed power. Each Wi-Fi
+neighbour has its own small control loop (`splanc_mesh::txpower`, kept in the neighbour
+slot, 32 B):
+
+- Its input is every unicast attempt to that neighbour (ACKed or not) plus the
+  neighbour's average RSSI.
+- It decides once per window of 16 attempts, and moves at most one level per decision
+  (or jumps to a level already known to hold the target). It always stays inside
+  `[min, max]` (default 0x08..0x14) and starts at 0x12.
+- It keeps a delivery estimate per level. A link that holds 95 % with RSSI room
+  (≥ −65 dBm) steps down one level. A link below target moves to the lowest level known to
+  hold it. With none known, it probes the next level up, or the next level down when there
+  is evidence that more power hurts (at the top, or the level above did worse). A losing
+  weak link never walks itself out of range.
+- Estimates expire after 32 windows, so a changed link is re-learned. No traffic means no
+  decisions.
+- Broadcasts go at the highest level any live neighbour uses.
+- `MESH SET 17 0` turns it off (every frame at `max`). `MESH SET 4 <code>` sets the
+  ceiling and `MESH SET 18 <code>` the floor. MESH INFO's `nb` lines show each link's
+  `pwr`, its estimate, and its window and change counts.
+
+Delivery is not monotonic in power, so a plain "step up while losing" loop would pin the
+lossy boards at their worst level. Lower power also cuts interference where lamps are
+dense.
+
+Only the mesh's own frames (`ns_mac_send_p2p`) are affected. The station link to the AP,
+and so the gateway's link to the phone, keeps the netstack's power: the control-link rule
+(§8). BLE legs keep the controller's default power; per-link BLE power is a follow-up if
+HITL shows a need.
+
 **Routing.** swarm_net is a flood with dedup, not a routing protocol. "Routing" here means
 two things: which legs a frame goes on (all live peers for broadcasts, the peer's leg for
 unicasts), and admission by capacity. Leg cost feeds the topology report, which the app's
@@ -286,9 +318,10 @@ T_INVITE (0x06), plain, ~150 B:
   The gateway refuses `invite` on a connection that is not unlocked, and on a delegate's
   connection (`ADMIN_ONLY`), as it refuses `set_mode`. Delegated invites are a follow-up:
   they would need a delegation chain in the invite.
-- Members check the signature before delivering. So a member, or an outsider who sends
-  plain frames, cannot make members carry anything that was not signed. A forged
-  `Command::Invite` would need the admin session's MAC anyway.
+- Members carry only what arrives as `Command::Invite` under the admin session's MAC, so an
+  outsider sending plain frames cannot make them deliver anything. Members do not verify
+  the ECDSA signature themselves (that would cost every deliverer ~150 ms of crypto); X
+  does, before it acts, so a member that alters an invite only gets it refused.
 - The nonce is X's own. An old invite captured on the air cannot be replayed to X later, or
   to another lamp.
 
@@ -519,6 +552,7 @@ every failure):
 | T3 control link unaffected | a gateway with a wss client | control RTT (500 × `get_status`, 20 Hz) with discovery off vs. members scanning at 10 % + `NearbyAsk` + an invite in flight: p50 Δ ≤ 2 ms, p99 Δ ≤ 10 ms, 0 drops, 0 BUSY |
 | T4 mixed Wi-Fi + BLE mesh | b on Wi-Fi, c BLE-only via b | `mesh_send{set_brightness}` to all: b and c OK in 8/8; topology shows c's leg as ble |
 | T5 BLE member's time | as T4 | `apply_at` skew c vs. a over the BLE leg: report; gate ≤ 5 ms |
+| T7 adaptive TX power (D-906) | rig-2: c6-71226c (the board that loses frames at 0x14) and a peer, mesh formed, unicast `MESH TEST` traffic | from 0x14 with adaptive off: loss measured (baseline); adaptive on: `nb pwr` leaves 0x14 within 10 windows, settles ≤ 0x12, delivery ≥ 95 % over 500 unicasts; the AP link's RSSI and the control RTT unchanged |
 | T6 member-delivered invite | the gateway cannot hear c (c off-channel), b can over BLE | delivered by b, `heard_by = b` (this is T1's path, asserted explicitly) |
 
 ## 14. PR plan (stacked)
@@ -534,6 +568,8 @@ every failure):
    priority and budget, time over BLE. Host tests.
 5. **Gateway arms + HITL**: `mesh_admin.invite` / `nearby`, the proto, the app's TS types,
    `//pi/hitl/harness:mesh_invite` (T1–T6).
+1b. **Adaptive TX power per link** (D-906): `txpower`, the air leg's per-attempt samples
+   and per-frame power, console and MESH INFO. Host tests and HITL T7.
 6. **App**: Nearby devices with a Join button per row; screenshots on phone and desktop, dark
    and light.
 
