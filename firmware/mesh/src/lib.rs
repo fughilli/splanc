@@ -38,6 +38,7 @@ pub mod backhaul;
 pub mod blob;
 pub mod codec;
 pub mod crypto;
+pub mod devlog;
 pub mod envelope;
 pub mod gateway;
 pub mod groups;

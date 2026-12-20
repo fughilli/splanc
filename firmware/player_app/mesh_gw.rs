@@ -26,6 +26,7 @@
 
 use splanc_mesh::admin::{Delegation, SessionMsg, UnlockError};
 use splanc_mesh::crypto::{ct_eq, DeviceKey};
+use splanc_mesh::devlog::{self, InFlight};
 use splanc_mesh::gateway::{self, client_arm, relay_arm, with_apply_at, OpResult, ReplyMsg, Status, StatusMsg};
 use splanc_mesh::membership::{Credentials, Groups, Mode, Phase, ProvisionSource};
 use splanc_mesh::meshtime::SyncState;
@@ -46,6 +47,10 @@ pub const CONSOLE_CONN: usize = 7;
 pub const XFER: usize = 512;
 /// How often the transport hands over the status inputs ([`ns_mesh_status_due`]).
 const STATUS_INPUT_US: i64 = 1_000_000;
+/// The largest `get_device_log` a member keeps for its handler (the gateway's request is ~20 B).
+pub const LOG_REQ: usize = 40;
+/// The app's `device_log` reply from a member: its one-frame answer plus the node field.
+pub const LOG_OUT: usize = P + 8;
 
 /// One relayed control waiting to be dispatched.
 #[derive(Clone, Copy)]
@@ -75,6 +80,26 @@ pub struct Gw {
     pub last_error: u16,
     pub last_error_op: u32,
     pub stats: GwStats,
+    /// Device-log reads (docs/design/device-log.md, L3). Gateway: the app's `device_log`
+    /// reply to push (connection, length, bytes). Member: the request waiting for the
+    /// transport's handler, and the one it took (gateway, request id).
+    pub log_out: Option<(u8, u16, [u8; LOG_OUT])>,
+    pub log_in: Option<(NodeId, u16, u8, [u8; LOG_REQ])>,
+    pub log_taken: Option<(NodeId, u16)>,
+    pub log_stats: LogStats,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct LogStats {
+    /// Gateway: replies pushed to the app (answers, timeouts) and refused at once.
+    pub pushed: u32,
+    pub refused: u32,
+    /// Member: requests taken by the handler, answered, not answered (handler or send).
+    pub taken: u32,
+    pub answered: u32,
+    pub answer_fail: u32,
+    /// Member: a request arrived while one was still waiting (dropped).
+    pub overrun: u32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -108,6 +133,10 @@ impl Gw {
         f!((*g).last_error).write(0);
         f!((*g).last_error_op).write(0);
         f!((*g).stats).write(GwStats::default());
+        f!((*g).log_out).write(None);
+        f!((*g).log_in).write(None);
+        f!((*g).log_taken).write(None);
+        f!((*g).log_stats).write(LogStats::default());
     }
 
     fn note_local(&mut self, op: u32, status: u32, apply_at: Option<u32>) {
@@ -682,7 +711,13 @@ pub unsafe extern "C" fn ns_mesh_app(m: *mut Mesh, conn: u32, frame: *const u8, 
     let out = core::slice::from_raw_parts_mut(out, cap as usize);
     let conn = (conn as usize).min(CONSOLE_CONN - 1);
     let Some((a, _)) = client_arm(frame) else { return -2 };
+    // The phone's control link owns the radio: a look control straight to this fixture (or
+    // through it) holds device-log reads off for a while, as a relayed one does.
+    if a == gateway::arm::MESH_SEND || gateway::RELAYED.contains(&a) {
+        m.stack.devlog.note_control(now_us);
+    }
     match a {
+        gateway::arm::GET_DEVICE_LOG => devlog_read(m, conn, frame, now_us, out),
         gateway::arm::GET_MESH => {
             if m.stack.membership.is_member() && !m.stack.gate.is_unlocked(conn) && m.stack.open_gateway(conn).is_ok() {
                 m.gw.stats.opened += 1;
@@ -1434,6 +1469,9 @@ pub unsafe extern "C" fn ns_mesh_conn_closed(m: *mut Mesh, conn: u32) {
         ));
     }
     m.stack.connection_changed(c);
+    if m.gw.log_out.is_some_and(|o| usize::from(o.0) == c) {
+        m.gw.log_out = None;
+    }
 }
 
 /// A finished `mesh_send` (want_reply) to push: its `ServerMessage` in `out`, the connection
@@ -1441,6 +1479,15 @@ pub unsafe extern "C" fn ns_mesh_conn_closed(m: *mut Mesh, conn: u32) {
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_take_result(m: *mut Mesh, out: *mut u8, cap: u32, conn: *mut u32) -> u32 {
     let m = &mut *m;
+    // A member's device log (or its timeout) for the app's get_device_log.
+    if let Some((c, n, b)) = m.gw.log_out.take() {
+        if u32::from(n) <= cap && usize::from(c) != CONSOLE_CONN {
+            m.gw.log_stats.pushed += 1;
+            core::ptr::copy_nonoverlapping(b.as_ptr(), out, n as usize);
+            *conn = u32::from(c);
+            return u32::from(n);
+        }
+    }
     let Some(r) = m.stack.fanout.take_done() else { return 0 };
     m.gw.stats.results += 1;
     // A share's second phase (M6): a member that did not switch gets a catch-up.
@@ -1474,6 +1521,133 @@ pub unsafe extern "C" fn ns_mesh_take_result(m: *mut Mesh, out: *mut u8, cap: u3
     }
     let out = core::slice::from_raw_parts_mut(out, cap as usize);
     encode_result(out, r.op_id, err::OK, Some(&r), at, gs) as u32
+}
+
+/// The app's `get_device_log` (docs/design/device-log.md, L3): a mesh member's log
+/// (`node` another member) is read through the mesh at the lowest priority
+/// ([`splanc_mesh::devlog`]); this fixture's own (`node` 0 or this node) is the transport's
+/// (-2). The reply now is a refusal (`busy`, `unknown_node`, `not_allowed`, `no_mesh`,
+/// `locked`), or nothing: the member's answer (or `timeout`) is pushed later
+/// ([`ns_mesh_take_result`]).
+fn devlog_read(m: &mut Mesh, conn: usize, frame: &[u8], now_us: i64, out: &mut [u8]) -> i32 {
+    let Some(ask) = devlog::parse_get(frame) else { return -2 };
+    if ask.node == 0 || ask.node == u32::from(m.stack.me()) {
+        return -2;
+    }
+    let refuse = |m: &mut Mesh, out: &mut [u8], e: &str| {
+        m.gw.log_stats.refused += 1;
+        devlog::error_reply(&ask, e, out).map_or(0, |n| n as i32)
+    };
+    // The owner's diagnostics: never a kiosk visitor's.
+    if unsafe { lm_kiosk_visitor_group() } >= 0 {
+        return refuse(m, out, "not_allowed");
+    }
+    if let Err(e) = gate(m, conn) {
+        return refuse(m, out, if e == err::LOCKED { "locked" } else { "no_mesh" });
+    }
+    match m.stack.request_log(now_us, conn as u8, &ask) {
+        Ok(id) => {
+            m.log(format_args!("[mesh] devlog read node={:04x} part={} offset={} req={id}", ask.node, ask.part, ask.offset));
+            0
+        }
+        Err(Ok(_)) => refuse(m, out, "busy"),
+        Err(Err(SendError::NoRecipients)) => refuse(m, out, "unknown_node"),
+        Err(Err(SendError::NotMember)) => refuse(m, out, "no_mesh"),
+        Err(Err(_)) => refuse(m, out, "busy"),
+    }
+}
+
+/// The tick's device-log events, into the gateway's reply to push or the member's request
+/// for the transport (called inside the tick: no logging, fixed copies only).
+pub fn on_devlog_answer(gw: &mut Gw, read: &InFlight, msg: &[u8]) {
+    let mut b = [0u8; LOG_OUT];
+    let n = devlog::with_node(msg, read.node, &mut b).or_else(|| devlog::error_reply(&read.ask, "bad_answer", &mut b));
+    if let Some(n) = n {
+        gw.log_out = Some((read.conn, n as u16, b));
+    }
+}
+
+pub fn on_devlog_timeout(gw: &mut Gw, read: &InFlight) {
+    let mut b = [0u8; LOG_OUT];
+    if let Some(n) = devlog::error_reply(&read.ask, "timeout", &mut b) {
+        gw.log_out = Some((read.conn, n as u16, b));
+    }
+}
+
+pub fn on_devlog_request(gw: &mut Gw, origin: NodeId, req_id: u16, inner: &[u8]) {
+    if gw.log_in.is_some() || inner.len() > LOG_REQ {
+        gw.log_stats.overrun += 1;
+        return;
+    }
+    let mut b = [0u8; LOG_REQ];
+    b[..inner.len()].copy_from_slice(inner);
+    gw.log_in = Some((origin, req_id, inner.len() as u8, b));
+}
+
+/// Member: the device-log request waiting for the transport's handler (after its relayed
+/// controls): its `ClientMessage{get_device_log}` in `out` (returns the length; 0: none) and
+/// in `*answer_cap` the most `ServerMessage{device_log}` bytes the answer may have (one mesh
+/// frame). Answer with [`ns_mesh_devlog_answer`] (or not at all).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_take_devlog(m: *mut Mesh, out: *mut u8, cap: u32, answer_cap: *mut u32) -> u32 {
+    let m = &mut *m;
+    let Some((origin, req_id, n, b)) = m.gw.log_in else { return 0 };
+    if n as u32 > cap {
+        return 0;
+    }
+    m.gw.log_in = None;
+    core::ptr::copy_nonoverlapping(b.as_ptr(), out, n as usize);
+    *answer_cap = m.stack.log_answer_cap() as u32;
+    m.gw.log_taken = Some((origin, req_id));
+    m.gw.log_stats.taken += 1;
+    n as u32
+}
+
+/// Member: the handler's `ServerMessage{device_log}` for the request [`ns_mesh_take_devlog`]
+/// handed out: one unACKed frame back to the gateway (dropped if it does not fit one).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_devlog_answer(m: *mut Mesh, msg: *const u8, len: u32) {
+    let m = &mut *m;
+    let Some((origin, req_id)) = m.gw.log_taken.take() else { return };
+    let msg = core::slice::from_raw_parts(msg, len as usize);
+    match m.stack.answer_log(origin, req_id, msg) {
+        Ok(_) => m.gw.log_stats.answered += 1,
+        Err(e) => {
+            m.gw.log_stats.answer_fail += 1;
+            m.log(format_args!("[mesh] devlog answer to {origin:04x} req={req_id} failed len={len} err={e:?}"));
+        }
+    }
+}
+
+/// `[mesh] devlog ...` for `MESH INFO`: the gateway's admission and the member's answers.
+pub(crate) fn report_devlog(m: &Mesh, w: &mut crate::Buf<'_>) -> core::fmt::Result {
+    use core::fmt::Write;
+    let g = &m.stack.devlog.stats;
+    let l = &m.gw.log_stats;
+    let ml = &m.stack.devlog_member;
+    write!(
+        w,
+        "[mesh] devlog sent={} answered={} timed_out={} stray={} pushed={} refused={} busy_ctl={} busy_queue={} busy_rate={} busy_inflight={} controls={} taken={} answers={} answer_fail={} overrun={} served={} member_dropped={} not_allowed={} evicted={}",
+        g.sent,
+        g.answered,
+        g.timed_out,
+        g.stray,
+        l.pushed,
+        l.refused,
+        g.refused_control,
+        g.refused_queue,
+        g.refused_rate,
+        g.refused_inflight,
+        g.controls,
+        l.taken,
+        l.answered,
+        l.answer_fail,
+        l.overrun,
+        ml.served,
+        ml.dropped,
+        m.stack.devlog_refused,
+        m.stack.node.net.mesh.stats.outbox_evicted,
+    )
 }
 
 // ---- member side ----
@@ -2021,5 +2195,91 @@ mod tests {
         assert_eq!(hex(&out[..n]), MESH_RESULT_GOLDEN);
         // Too small: nothing.
         assert_eq!(encode_result(&mut [0u8; 8], 9, err::OK, Some(&r), None, 0), 0);
+    }
+
+    /// get_device_log through the gateway (L3): this fixture's own log is the transport's
+    /// (-2); a member's is refused at once when it can't be read (no mesh, a visitor, not a
+    /// listed member), else sent and answered later by the push; the member hands the request
+    /// to its handler with one frame's answer budget. A direct look control holds reads off.
+    #[test]
+    fn device_log_read_through_the_gateway() {
+        use crate::{ns_mesh_create, ns_mesh_destroy, ns_mesh_dev_provision, ns_mesh_size};
+        // ClientMessage{get_device_log{part, node}}.
+        fn get(part: u8, node: u16) -> std::vec::Vec<u8> {
+            let mut b = [0u8; 32];
+            let n = {
+                let mut w = Pb::new(&mut b);
+                w.msg(devlog::GET_DEVICE_LOG, |g| {
+                    g.u(1, part.into());
+                    g.u(3, 1024);
+                    g.u(5, node.into());
+                });
+                w.n
+            };
+            b[..n].to_vec()
+        }
+        fn app(m: *mut Mesh, conn: u32, f: &[u8], now_us: i64) -> (i32, std::vec::Vec<u8>) {
+            let mut out = [0u8; 256];
+            let (mut ip, mut il) = (core::ptr::null(), 0u32);
+            let n = unsafe { ns_mesh_app(m, conn, f.as_ptr(), f.len() as u32, now_us, out.as_mut_ptr(), out.len() as u32, &mut ip, &mut il) };
+            (n, out[..n.max(0) as usize].to_vec())
+        }
+        fn err_of(r: &[u8]) -> std::string::String {
+            let body = &r[3..];
+            let i = body.windows(1).position(|w| w[0] == 0x72).expect("error field");
+            std::string::String::from_utf8(body[i + 2..i + 2 + body[i + 1] as usize].to_vec()).unwrap()
+        }
+        let mac = [0x8c, 0xfd, 0x49, 0x12, 0x31, 0x70];
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        let m = unsafe { ns_mesh_create(block.as_mut_ptr(), block.len() as u32, mac.as_ptr(), 1, 0, 0) };
+        let me = unsafe { (*m).stack.me() };
+        // This fixture's own log: not the mesh's.
+        assert_eq!(app(m, 0, &get(0, 0), 0).0, -2);
+        assert_eq!(app(m, 0, &get(0, me), 0).0, -2);
+        // Not in a mesh.
+        let (n, r) = app(m, 0, &get(0, 0x1002), 0);
+        assert!(n > 0);
+        assert_eq!(err_of(&r), "no_mesh");
+        // A kiosk visitor's connection never reads logs.
+        crate::test_kiosk::GROUP.with(|c| c.set(0));
+        assert_eq!(err_of(&app(m, 0, &get(1, 0x1002), 0).1), "not_allowed");
+        crate::test_kiosk::GROUP.with(|c| c.set(-1));
+        unsafe { ns_mesh_dev_provision(m, 0x5350_4c39, [0x53u8; 32].as_ptr(), 1, 0) };
+        let mm = unsafe { &mut *m };
+        if mm.stack.membership.is_member() {
+            assert_eq!(err_of(&app(m, 0, &get(0, 0x7777), 0).1), "unknown_node");
+        }
+        // A direct set_uniforms (or a mesh_send) is a control: reads wait QUIET_US after it.
+        let c0 = mm.stack.devlog.stats.controls;
+        assert_eq!(app(m, 0, &[0xba, 0x01, 0], 5_000_000).0, -2, "the player core answers it");
+        assert_eq!(mm.stack.devlog.stats.controls, c0 + 1);
+        assert!(mm.stack.devlog.admit(5_000_000 + devlog::QUIET_US - 1, true).is_err());
+        // Gateway: the member's answer is pushed (with the node) to the connection that asked,
+        // ahead of mesh results; a closed connection drops it.
+        let read = InFlight { node: 0x1002, req_id: 3, conn: 1, ask: devlog::Ask { node: 0x1002, ..Default::default() }, deadline_us: 0 };
+        on_devlog_answer(&mut mm.gw, &read, &[0xea, 0x04, 2, 0x42, 0]);
+        let mut out = [0u8; 64];
+        let mut conn = 9u32;
+        let n = unsafe { ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn) };
+        assert_eq!((&out[..n as usize], conn), (&[0xea, 0x04, 5, 0x42, 0, 0x18, 0x82, 0x20][..], 1));
+        on_devlog_timeout(&mut mm.gw, &read);
+        unsafe { ns_mesh_conn_closed(m, 1) };
+        assert_eq!(unsafe { ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn) }, 0);
+        on_devlog_timeout(&mut mm.gw, &read);
+        let n = unsafe { ns_mesh_take_result(m, out.as_mut_ptr(), out.len() as u32, &mut conn) };
+        assert_eq!(err_of(&out[..n as usize]), "timeout");
+        // Member: one request waits for the handler (a second is an overrun), with one frame's
+        // answer budget.
+        let req = get(0, 0);
+        on_devlog_request(&mut mm.gw, 0x1001, 7, &req);
+        on_devlog_request(&mut mm.gw, 0x1001, 8, &req);
+        assert_eq!(mm.gw.log_stats.overrun, 1);
+        let mut cap = 0u32;
+        let n = unsafe { ns_mesh_take_devlog(m, out.as_mut_ptr(), out.len() as u32, &mut cap) };
+        assert_eq!(&out[..n as usize], &req[..]);
+        assert!(cap as usize >= 150 && cap as usize <= P, "answer cap {cap}");
+        assert_eq!(mm.gw.log_taken, Some((0x1001, 7)));
+        assert_eq!(unsafe { ns_mesh_take_devlog(m, out.as_mut_ptr(), out.len() as u32, &mut cap) }, 0);
+        unsafe { ns_mesh_destroy(m) };
     }
 }

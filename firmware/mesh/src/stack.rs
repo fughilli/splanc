@@ -26,6 +26,7 @@ use crate::admin::{self, AdminGate, Delegation, GatewaySession, Grant, GrantReje
 use crate::backhaul::{Backhaul, NodeId};
 use crate::blob::{BlobDone, BlobStore, Blobs, Fetch, Hash, NoBlobs, SceneMsg};
 use crate::crypto::{key_hash, DeviceKey, Entropy, KeyHash};
+use crate::devlog::{self, Ask, InFlight, MemberLimit};
 use crate::envelope::{Header, MicLen};
 use crate::gateway::{self, Fanout, ReplyMsg, StatusMsg, STATUS_EVERY_US, T_STATUS};
 use crate::topo::{self, Link, PoseKnown, Topo, TopoLocal, TopoMsg, T_TOPO};
@@ -208,6 +209,16 @@ pub enum Event<'a> {
     Discovered { mesh_id: u32 },
     /// Discovery gave up on open mesh `mesh_id` (not admitted in time) and listens again.
     DiscoveryLost { mesh_id: u32 },
+    /// Member: gateway `origin` reads this device's log ([`crate::devlog`]): `inner` is a
+    /// `ClientMessage{get_device_log}` (on the read-only list; within this member's rate cap).
+    /// The device answers it after its relayed controls, with [`MeshStack::answer_log`]
+    /// (one frame: at most [`MeshStack::log_answer_cap`] bytes), or not at all.
+    DevLogRequest { origin: NodeId, req_id: u16, inner: &'a [u8] },
+    /// Gateway: the member's answer to the read in flight (`msg`: its
+    /// `ServerMessage{device_log}`), for the app connection `read.conn`.
+    DevLogAnswer { read: InFlight, msg: &'a [u8] },
+    /// Gateway: the read in flight got no answer in [`devlog::TIMEOUT_US`].
+    DevLogTimeout { read: InFlight },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -395,6 +406,12 @@ pub struct MeshStack<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, cons
     /// Kiosk visitor packets sent / received (D-720, the `VISITOR` port).
     pub visitor_out: u32,
     pub visitor_in: u32,
+    /// Device-log reads (docs/design/device-log.md): the gateway's admission and read in
+    /// flight, and the member's own answer rate cap.
+    pub devlog: devlog::Gate,
+    pub devlog_member: MemberLimit,
+    /// Member: requests refused by the read-only list.
+    pub devlog_refused: u32,
 }
 
 impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> MeshStack<B, P, K, E, R> {
@@ -524,6 +541,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         w!(catchups, 0);
         w!(visitor_out, 0);
         w!(visitor_in, 0);
+        w!(devlog, devlog::Gate::new());
+        w!(devlog_member, MemberLimit::new());
+        w!(devlog_refused, 0);
         Ok(())
     }
 
@@ -972,6 +992,9 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
         }
         self.fanout.poll(now_us);
+        if let Some(read) = self.devlog.poll(now_us) {
+            on(Event::DevLogTimeout { read });
+        }
         // 7. Deliver application packets through the port policy.
         while let Some(pkt) = self.node.net.next_app() {
             if pkt.hops >= self.hops_seen.0 || now_us - self.hops_seen.1 >= DIAMETER_WINDOW_US {
@@ -1431,6 +1454,21 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
             }
             // Kiosk visitor play (D-720): the device checks its own kiosk before acting on it.
             Port::Visitor => self.on_visitor(now_us, origin, body, on),
+            // Device-log reads: the member's side (read-only list, its rate cap) and the
+            // gateway's (only the answer to the read in flight).
+            Port::DevLog => {
+                if let Some((req_id, inner)) = devlog::decode_request(body) {
+                    if gateway::read_arm(inner).is_err() {
+                        self.devlog_refused += 1;
+                    } else if self.devlog_member.allow(now_us) {
+                        on(Event::DevLogRequest { origin, req_id, inner });
+                    }
+                } else if let Some((req_id, msg)) = devlog::decode_answer(body) {
+                    if let Some(read) = self.devlog.on_answer(origin, req_id) {
+                        on(Event::DevLogAnswer { read, msg });
+                    }
+                }
+            }
             _ => on(Event::Packet { origin, port, body, admin }),
         }
         None
@@ -1635,6 +1673,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// in the session roster (all of it, or `only`), split over as many packets as needed.
     /// `MEMBERSHIP` commands also apply here. Returns the number of packets sent.
     pub fn send_admin(&mut self, now_us: i64, conn: usize, port: Port, body: &[u8], only: Option<&[NodeId]>) -> Result<usize, SendError> {
+        // Commands own the air: no device-log read for a while (sent or refused for room).
+        self.devlog.note_control(now_us);
         let session = self.gate.session(conn).ok_or(SendError::Locked)?;
         if !self.membership.is_member() {
             return Err(SendError::NotMember);
@@ -1724,6 +1764,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     #[allow(clippy::too_many_arguments)]
     pub fn send_visitor_control(&mut self, now_us: i64, conn: usize, op_id: u32, targets: Targets, inner: &[u8], want_reply: (bool, u8, i64)) -> Result<usize, SendError> {
         let (want, arm, timeout_us) = want_reply;
+        self.devlog.note_control(now_us);
         let h = ControlHeader { op_id, flags: if want { ControlHeader::WANT_REPLY } else { 0 }, targets };
         let mut b = [0u8; 256];
         let n = h.encode(inner, &mut b).ok_or(SendError::TooBig)?;
@@ -1738,6 +1779,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
     /// Kiosk visitor scene (D-720): the visitor's own effect (`msg`'s blob, in this device's
     /// store) to `msg.targets` on the `VISITOR` port; each target fetches and loads it.
     pub fn send_visitor_scene(&mut self, now_us: i64, conn: usize, msg: &SceneMsg, timeout_us: i64) -> Result<usize, SendError> {
+        self.devlog.note_control(now_us);
         let mut b = [0u8; SceneMsg::MAX_LEN];
         let n = msg.encode(&mut b).ok_or(SendError::TooBig)?;
         self.send_visitor(crate::gateway::visitor::SCENE, &b[..n])?;
@@ -1805,6 +1847,8 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
 
     /// Connection `conn` opened or closed: whatever session it held is gone.
     pub fn connection_changed(&mut self, conn: usize) {
+        // Its device-log read (if any) answers nobody now.
+        self.devlog.conn_closed(conn.min(u8::MAX as usize) as u8);
         // The app went away, but the grant it unlocked is still good (members keep its
         // session until it expires). Keep it on the detached slot so this gateway still
         // catches up a member that reboots or rejoins, and re-announces its show epoch,
@@ -1879,6 +1923,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if inner.len() > LIVE_MAX {
             return Err(SendError::TooBig);
         }
+        self.devlog.note_control(now_us);
         // An opaque body (not a set_uniforms live move) is one stream of its own.
         let key = crate::live::classify(inner).unwrap_or(crate::live::Key { deck: u32::MAX, effect: 0 });
         self.stage_live(now_us, conn, op_id, targets, key, inner);
@@ -1903,6 +1948,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         if need > self.node.net.mesh.outbox_cap() {
             return Err(SendError::TooBig);
         }
+        self.devlog.note_control(now_us);
         let staged = self.stage_live(now_us, conn, op_id, targets, key, inner);
         self.flush_live(now_us);
         Ok(Some(staged))
@@ -2054,6 +2100,51 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         let keys = NewKeys { epoch: order.epoch, mesh_key: *mesh_key, site_secret: *site_secret, rev_version: order.rev_version, revoked: order.revoked, n_revoked: order.n_revoked };
         self.install(now_us, &keys, on);
         Ok(())
+    }
+
+    /// Gateway: is the mesh's control queue empty? Nothing originated waits in the outbox
+    /// (controls, replies, acks, status), no live update is pending, no relayed control or
+    /// share still collects answers.
+    pub fn control_queue_idle(&self) -> bool {
+        self.node.net.mesh.outbox_used() == 0 && self.live.is_empty() && self.fanout.pending() == 0 && self.dist.is_none()
+    }
+
+    /// Gateway: read member `ask.node`'s device log for app connection `conn`
+    /// ([`crate::devlog`]): admitted by [`devlog::Gate::admit`], one unACKed unicast on the
+    /// `DEVLOG` port; the answer comes as [`Event::DevLogAnswer`] (or [`Event::DevLogTimeout`]).
+    /// `Err(Ok(r))`: refused (`busy`), nothing sent; `Err(Err(e))`: the mesh could not send it.
+    pub fn request_log(&mut self, now_us: i64, conn: u8, ask: &Ask) -> Result<u16, Result<devlog::Refusal, SendError>> {
+        if !self.membership.is_member() {
+            return Err(Err(SendError::NotMember));
+        }
+        let node = ask.node as NodeId;
+        if ask.node > u32::from(NodeId::MAX) || node == self.me() || self.fanout.member(now_us, node).is_none() {
+            return Err(Err(SendError::NoRecipients));
+        }
+        let idle = self.control_queue_idle();
+        self.devlog.admit(now_us, idle).map_err(Ok)?;
+        let req_id = self.devlog.begin(now_us, conn, node, *ask);
+        let mut b = [0u8; 48];
+        let n = devlog::member_request(req_id, ask, &mut b).ok_or(Err(SendError::TooBig))?;
+        if let Err(e) = self.send(node, Port::DevLog, &b[..n], false) {
+            self.devlog.abort();
+            return Err(Err(e));
+        }
+        Ok(req_id)
+    }
+
+    /// Member: the most `ServerMessage{device_log}` bytes one answer carries (one frame).
+    pub fn log_answer_cap(&self) -> usize {
+        self.node.max_payload().saturating_sub(devlog::HDR)
+    }
+
+    /// Member: answer gateway `origin`'s read `req_id` ([`Event::DevLogRequest`]) with `msg`
+    /// (a `ServerMessage{device_log}` of at most [`MeshStack::log_answer_cap`] bytes): one
+    /// unACKed unicast at the lowest priority.
+    pub fn answer_log(&mut self, origin: NodeId, req_id: u16, msg: &[u8]) -> Result<u16, SendError> {
+        let mut b = [0u8; PLAIN_MAX];
+        let n = devlog::encode_answer(req_id, msg, &mut b).ok_or(SendError::TooBig)?;
+        self.send(origin, Port::DevLog, &b[..n], false)
     }
 
     /// A non-admin packet (reply, status, bulk) to `dest` (BROADCAST for all).

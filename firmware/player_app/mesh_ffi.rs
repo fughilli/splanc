@@ -1069,7 +1069,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut discovered: Option<u32> = None;
     let mut lost: Option<u32> = None;
     {
-        let Mesh { stack, scratch, test_rx, blobs, bs, .. } = m;
+        let Mesh { stack, scratch, test_rx, blobs, bs, gw, .. } = m;
         blobs.now_us = now_us;
         stack.tick_blobs(now_us, &mut NoFlash, blobs, scratch, &mut |e| match e {
             Event::Control { origin, header, inner } => {
@@ -1115,6 +1115,10 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             Event::SceneFailed { origin, op_id, code } => blob_log = Some((origin, op_id, code)),
             Event::Discovered { mesh_id } => discovered = Some(mesh_id),
             Event::DiscoveryLost { mesh_id } => lost = Some(mesh_id),
+            // Device-log reads (L3): fixed copies for the transport, after the tick.
+            Event::DevLogRequest { origin, req_id, inner } => mesh_gw::on_devlog_request(gw, origin, req_id, inner),
+            Event::DevLogAnswer { read, msg } => mesh_gw::on_devlog_answer(gw, &read, msg),
+            Event::DevLogTimeout { read } => mesh_gw::on_devlog_timeout(gw, &read),
             _ => {}
         });
     }
@@ -1483,7 +1487,8 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 bl.fetched, bl.bad_hash, bl.stalled, bl.no_room, bl.chunks_in, bl.chunks_out, st.applied, st.loaded, st.catchups_sent, m.blobs.stats.peak,
             )
         }
-        (0, 5) => {
+        (0, 5) => mesh_gw::report_devlog(m, w),
+        (0, 6) => {
             // The IP leg (host members through this fixture).
             let (ip, st) = (&b.ip, &b.ip.stats);
             write!(
@@ -1494,8 +1499,8 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 st.rx, st.rx_taken, st.rx_off, st.rx_not_splanc, st.rx_other_mesh, st.rx_bad_src, st.rx_no_slot, st.rx_limited, st.rx_full, st.tx, st.tx_full, st.tx_err,
             )
         }
-        (0, i) if (6..6 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
-            let Some(q) = b.ip.peers.iter().flatten().nth((i - 6) as usize) else { return false };
+        (0, i) if (7..7 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
+            let Some(q) = b.ip.peers.iter().flatten().nth((i - 7) as usize) else { return false };
             let a = q.addr.ip;
             write!(
                 w,
