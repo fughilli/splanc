@@ -1,0 +1,562 @@
+"""Mesh invitations on hardware (docs/design/mesh-discovery-invite.md §13): a lamp in no mesh
+is discovered by the mesh and joins on the owner's invite, delivered by the mesh (not the
+phone); a foreign mesh cannot adopt a member; the gateway's control link is unaffected.
+
+Three C6s on one rig (`:esp32c6_netstack_meshdev`; the dev console's `MESH FORGE INV` /
+`FORGE WINDOW` stand in for a foreign mesh's member and for time passing), all on the rig AP
+(T1b is the on-channel case: T1/T4-T6 need the BLE link leg). The admin side is
+//firmware/mesh:mesh_admin_tool; everything reaches the gateway over wss as the app's
+`mesh_admin`:
+
+  form       a and b form a closed mesh (site secret), a is unlocked with a grant
+  t3_quiet   control RTT on a's wss (time_sync_ping at 20 Hz): BLE scans capped to 0, Nearby
+             off
+  nearby     c (no mesh, pairing window open) shows up in a's MeshState.nearby with the key
+             hash and nonce an invite names
+  t3_busy    the same RTT with members scanning (Nearby watched: 10 %) and an invite in flight
+  invite     (T1b) the owner signs an invite for c; the members that hear c deliver it; c joins
+             by itself, then answers mesh_send
+  foreign    (T2) a second admin's mesh F invites c (now in A): refused as foreign, c stays
+  held       (T2) c leaves; with its pairing window closed, A's invite is held, not taken;
+             MESH CONFIRM (the touch) lets it in
+
+The effect keeps running throughout; every DUT's serial log is under --out. Writes
+results.json + results.md; exit 0 iff mesh_invite_core.verdict passes.
+
+    bazel run //pi/hitl/harness:mesh_invite -- --server http://<rig>:8087 \\
+        --units c6-123170 c6-711130 c6-711f48 --out /tmp/mesh_invite
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from contextlib import ExitStack
+
+from hitl_mesh_apply_at_skew import TimeDut, _hello
+from hitl_mesh_gateway import Gw, mesh_send
+from hitl_mesh_smoke import _load_effect, _wait_lease
+from hitl_mesh_spike import _flash, _runfile
+from mesh_gang import acquire_gang
+from mesh_invite_core import (
+    inv_stats,
+    invitable,
+    mesh_info,
+    nearby_entry,
+    rtt_summary,
+    stat_delta,
+    verdict,
+)
+from mesh_join_admin_core import admin_error, member_status, membership
+from mesh_smoke_core import is_reset, render
+from provision import ble_advertising
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+LABELS = "abc"
+BRIGHT = (
+    {"type": "set_brightness", "brightness": 0.55},
+    {"type": "set_brightness", "brightness": 0.45},
+)
+
+
+def _log(msg: str) -> None:
+    print(f"[mesh_invite] {msg}", flush=True)
+
+
+def _b64(h: str | bytes) -> str:
+    return base64.b64encode(bytes.fromhex(h) if isinstance(h, str) else h).decode("ascii")
+
+
+def _unb64(s: str | None) -> bytes:
+    return base64.b64decode(s) if s else b""
+
+
+def admin_msg(op: str, **body) -> dict:
+    return {"type": "mesh_admin", op: body}
+
+
+class Tool:
+    """mesh_admin_tool with this run's throwaway admin secret."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.new = self._run("new")
+        self.mesh_id = int(self.new["mesh_id"], 16)
+
+    def _run(self, *argv: str) -> dict:
+        p = subprocess.run([self.path, *argv], capture_output=True, text=True, timeout=30)
+        if p.returncode != 0:
+            raise RuntimeError(f"mesh_admin_tool {argv[0]}: {p.stderr.strip()}")
+        return json.loads(p.stdout)
+
+    def grant(self, session: int, node: int, device_key: bytes, not_after: int) -> bytes:
+        g = self._run(
+            "grant",
+            self.new["admin_secret"],
+            self.new["mesh_id"],
+            str(session),
+            f"{node:04x}",
+            device_key.hex(),
+            str(not_after),
+        )
+        return bytes.fromhex(g["grant"])
+
+    def invite(self, channel: int, mode: str, node: int, key_hash: str, nonce: int) -> dict:
+        return self._run(
+            "invite",
+            self.new["admin_secret"],
+            self.new["mesh_id"],
+            str(channel),
+            mode,
+            f"{node:04x}",
+            key_hash,
+            str(nonce),
+            "0",
+        )
+
+
+def _mode_name(mode) -> str:
+    if mode in (2, "MESH_MODE_OPEN"):
+        return "open"
+    if mode in (1, "MESH_MODE_LOCKED"):
+        return "locked"
+    return "closed"
+
+
+def run(args: argparse.Namespace) -> int:
+    os.makedirs(args.out, exist_ok=True)
+    os.environ["HITL_SERIAL_CAPTURE"] = "0"  # the bridge owns the tty and logs every line
+    bundle = _runfile(args.bundle)
+    tool_path = _runfile(args.tool)
+    tool = Tool(tool_path)
+    with open(_runfile(args.fxb), "rb") as fh:
+        fxb = fh.read()
+    shipped = [os.path.join(_HERE, "mesh_serial_bridge.py")]
+    record: dict = {"args": dict(vars(args)), "units": {}, "mesh_id": tool.new["mesh_id"]}
+    phases: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    duts: list[TimeDut] = []
+
+    async def phase(name: str, fn) -> None:
+        """One phase, in the run's single event loop (the gateway's wss lives across them)."""
+        t0 = time.monotonic()
+        marks = {d.label: d.mark() for d in duts}
+        p = phases.setdefault(name, {})
+        try:
+            await fn(p)
+        except Exception as e:  # noqa: BLE001 — recorded, judged by verdict()
+            errors[name] = repr(e)
+            _log(f"{name}: FAILED {e!r}")
+        p["seconds"] = round(time.monotonic() - t0, 1)
+        p["render"] = {d.label: render(d.since(marks[d.label])) for d in duts}
+        _log(f"{name}: {json.dumps(p, default=str)[:1500]}")
+
+    def info(d: TimeDut) -> tuple[dict, dict, dict]:
+        """(membership, [mesh] info, [inv]) from one MESH INFO."""
+        for attempt in (1, 2):
+            m = d.mark()
+            d.send("MESH INFO")
+            try:
+                d.wait_raw(r"\[mesh\] infoend", 8.0, m)
+                lines = d.since(m)
+                return membership(lines), mesh_info(lines), inv_stats(lines)
+            except TimeoutError:
+                if attempt == 2:
+                    return {}, {}, {}
+        return {}, {}, {}
+
+    with ExitStack() as stack:
+        units = args.units or [None] * 3
+        for i, r in enumerate(acquire_gang(stack, units, args.server, args.owner)):
+            _log(f"reserved {r._unit} ({r.id})")
+            d = TimeDut(r, LABELS[i], args.out)
+            d.url = ""
+            stack.callback(d.close)
+            duts.append(d)
+        a, b, c = duts
+        wifi = a.res.wifi()
+        if not wifi:
+            raise SystemExit("[mesh_invite] the rig serves no AP")
+        ssid, psk = wifi
+
+        # ---- flash (littlefs erased: no mesh state) + boot + the rig AP + the effect -------
+        boot: dict[str, str] = {}
+
+        def flash(d: TimeDut) -> None:
+            boot[d.label] = _flash(d.res, bundle, d.label)
+
+        ts = [threading.Thread(target=flash, args=(d,)) for d in duts]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        for d in duts:
+            if d.label not in boot:
+                raise SystemExit(f"[mesh_invite] {d.label}: flash did not complete")
+            if not ble_advertising(boot[d.label]):
+                p = d.res.ssh("hitl-monitor --reset --seconds 12", capture=True, timeout=90)
+                boot[d.label] = (p.stdout or "") + (p.stderr or "")
+            with open(os.path.join(args.out, f"flash-{d.label}.log"), "w") as f:
+                f.write(boot[d.label])
+            if not ble_advertising(boot[d.label]):
+                raise SystemExit(f"[mesh_invite] {d.label}: app never came up")
+            d.res.scp_to(shipped)
+            d.proc = None
+            d.start(args.bridge_seconds)
+
+        fwd: dict[str, ExitStack] = {}
+
+        def lease(d: TimeDut, since: int) -> None:
+            d.ip = _wait_lease(d, since, args.lease_timeout)
+            if d.label in fwd:
+                fwd.pop(d.label).close()
+            es = ExitStack()
+            port = es.enter_context(d.res.forward(d.ip, 443))
+            fwd[d.label] = es
+            stack.callback(es.close)
+            d.url = f"wss://localhost:{port}/ws"
+            _log(f"{d.label} ({d.res._unit}) leased {d.ip}")
+
+        for d in duts:
+            m = d.mark()
+            d.send(f"PROV {ssid} {psk}", secret=True)
+            lease(d, m)
+        for d in duts:
+            asyncio.run(_load_effect(d.url, fxb, args.leds))
+            if not d.alive():  # resized its LED buffers: a reboot before any mesh state
+                m0 = d.mark()
+                d.proc = None
+                d.start(args.bridge_seconds)
+                d.send(f"PROV {ssid} {psk}", secret=True)
+                lease(d, m0)
+        time.sleep(args.settle)
+        record["units"] = {d.label: {"unit": d.res._unit, "ip": d.ip} for d in duts}
+        start = {d.label: d.mark() for d in duts}
+        st: dict = {"session": secrets.randbits(31) | 1}
+
+        async def get_state(gw: Gw) -> dict:
+            _, msg = await gw.request({"type": "get_mesh"})
+            return msg.get("state") or {}
+
+        def node_of(d: TimeDut) -> int:
+            return int(mesh_info_of(d).get("id", 0))
+
+        def mesh_info_of(d: TimeDut) -> dict:
+            return info(d)[1]
+
+        # ---- form + unlock --------------------------------------------------------------
+        async def form(p: dict) -> None:
+            for d in (a, b):
+                gw = Gw(await _hello(d.url))
+                _, rep = await gw.request(
+                    admin_msg(
+                        "provision",
+                        mesh_id=tool.mesh_id,
+                        site_secret=_b64(tool.new["site_secret"]),
+                        admin_key=_b64(tool.new["admin_key"]),
+                    )
+                )
+                p[f"{d.label}_error"] = admin_error(rep)
+                await gw.close()
+            end = time.monotonic() + args.form_timeout
+            while time.monotonic() < end:
+                ma, mb = info(a)[0], info(b)[0]
+                if ma.get("phase") == mb.get("phase") == "member":
+                    break
+                await asyncio.sleep(1.0)
+            st["ids"] = {d.label: node_of(d) for d in duts}
+            gw = Gw(await _hello(a.url))
+            st["gw"] = gw
+            s = {}
+            while time.monotonic() < end + args.form_timeout:
+                s = await get_state(gw)
+                if st["ids"]["b"] in {int(x.get("node", 0)) for x in s.get("members", [])}:
+                    break
+                await asyncio.sleep(1.0)
+            g = tool.grant(
+                st["session"],
+                int(s.get("node", 0)),
+                _unb64(s.get("deviceKey")),
+                int(s.get("meshS", 0)) + 3600,
+            )
+            _, rep = await gw.request(admin_msg("unlock", grant=base64.b64encode(g).decode()))
+            p["unlock_error"] = admin_error(rep)
+            st["state"] = await get_state(gw)
+            p["formed"] = (
+                p.get("a_error") == p.get("b_error") == "MESH_ADMIN_OK"
+                and p["unlock_error"] in ("MESH_ADMIN_OK", None)
+                and st["ids"]["b"]
+                in {int(x.get("node", 0)) for x in st["state"].get("members", [])}
+            )
+            p["ids"] = {k: f"{v:04x}" for k, v in st["ids"].items()}
+
+        async def rtt(p: dict) -> None:
+            gw: Gw = st["gw"]
+            samples, drops, busy = [], 0, 0
+            for _ in range(args.rtt_n):
+                t0 = time.monotonic()
+                try:
+                    dt, rep = await gw.request(
+                        {"type": "time_sync_ping", "t0": time.time() * 1000.0}, 2.0
+                    )
+                    samples.append(dt * 1000.0)
+                    busy += "BUSY" in json.dumps(rep)
+                except asyncio.TimeoutError:
+                    drops += 1
+                await asyncio.sleep(max(0.0, 0.05 - (time.monotonic() - t0)))
+            p["rtt"] = rtt_summary(samples, drops, busy)
+
+        async def t3_quiet(p: dict) -> None:
+            for d in duts:
+                d.cmd("MESH SCAN 0", "ok", 5.0)
+            await asyncio.sleep(2.0)
+            await rtt(p)
+
+        # ---- Nearby: c (no mesh, window open) listed by the gateway -----------------------
+        async def wait_listed(p: dict, timeout: float) -> dict | None:
+            gw: Gw = st["gw"]
+            _, rep = await gw.request(admin_msg("nearby", on=True))
+            p["watch_error"] = admin_error(rep)
+            t0, e = time.monotonic(), None
+            while time.monotonic() - t0 < timeout:
+                s = await get_state(gw)
+                e = nearby_entry(s, st["ids"]["c"])
+                if invitable(e):
+                    p["listed_s"] = round(time.monotonic() - t0, 1)
+                    p["nearby_meshes"] = s.get("nearbyMeshes", [])
+                    break
+                await asyncio.sleep(2.0)
+            p["entry"] = e
+            return e
+
+        async def nearby(p: dict) -> None:
+            for d in duts:
+                d.cmd("MESH SCAN auto", "ok", 5.0)
+            c.send("MESH DISCOVER on")
+            c.cmd(f"MESH FORGE WINDOW {args.window_ms}", "ok", 5.0)
+            e = await wait_listed(p, args.listed_timeout)
+            p["listed"] = e is not None
+            p["invitable"] = invitable(e) and bool(e and e["invitable"])
+            st["c_entry"] = e
+
+        async def t3_busy(p: dict) -> None:
+            gw: Gw = st["gw"]
+            # Nearby watched (members at the boosted scan), and an invite in flight (to a node
+            # nobody hears: flooded, carried, never delivered).
+            await gw.request(admin_msg("nearby", on=True))
+            mode, ch = _mode_name(st["state"].get("mode")), int(st["state"].get("channel", 0))
+            kh = secrets.token_hex(8)
+            sig = tool.invite(ch, mode, 0x7A7A, kh, 1234)["sig"]
+            _, rep = await gw.request(
+                admin_msg(
+                    "invite", node=0x7A7A, key_hash=_b64(kh), nonce=1234, not_after=0, sig=_b64(sig)
+                )
+            )
+            p["decoy_error"] = admin_error(rep)
+            await rtt(p)
+
+        # ---- T1b: the invite ------------------------------------------------------------
+        async def invite(p: dict) -> None:
+            gw: Gw = st["gw"]
+            e = st["c_entry"]
+            s = st["state"]
+            mode, ch = _mode_name(s.get("mode")), int(s.get("channel", 0))
+            p["mesh_id"] = tool.mesh_id
+            before = {d.label: info(d)[2] for d in duts}
+            sig = tool.invite(ch, mode, e["node"], e["key_hash"], e["nonce"])["sig"]
+            mc = c.mark()
+            t0 = time.monotonic()
+            _, rep = await gw.request(
+                admin_msg(
+                    "invite",
+                    node=e["node"],
+                    key_hash=_b64(e["key_hash"]),
+                    nonce=e["nonce"],
+                    not_after=0,
+                    sig=_b64(sig),
+                )
+            )
+            p["error"] = admin_error(rep)
+            joined = False
+            while time.monotonic() - t0 < args.join_timeout:
+                mm, mi, _ = info(c)
+                if mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id:
+                    joined = True
+                    break
+                await asyncio.sleep(1.0)
+            p["joined"] = joined
+            p["join_s"] = round(time.monotonic() - t0, 1)
+            p["c_joined_line"] = any("[mesh] joined" in t for t in c.since(mc))
+            after = {d.label: info(d) for d in duts}
+            p["c_mesh_id"] = after["c"][1].get("mesh_id")
+            p["accepted"] = stat_delta(before["c"], after["c"][2], "accepted")
+            p["delivered"] = sum(stat_delta(before[x], after[x][2], "delivered") for x in "ab")
+            p["delivered_by"] = {x: stat_delta(before[x], after[x][2], "delivered") for x in "ab"}
+            p["heard_by"] = f"{e['heard_by']:04x}"
+            p["via"] = e["via"]
+
+        async def control(p: dict) -> None:
+            gw: Gw = st["gw"]
+            await asyncio.sleep(args.settle)
+            sent, ok = 0, 0
+            cid = st["ids"]["c"]
+            for r in range(args.rounds):
+                op = 500 + r
+                t0 = time.monotonic()
+                await gw.request(mesh_send(BRIGHT[r % 2], op, timeout_ms=3000))
+                res = await gw.result(op, 6.0)
+                sent += 1
+                ok += member_status(res[1] if res else None).get(cid) == "MESH_MEMBER_OK"
+                await asyncio.sleep(max(0.0, 1.2 - (time.monotonic() - t0)))
+            p["sent"], p["ok"] = sent, ok
+
+        # ---- T2: a foreign mesh, and outside the pairing window -------------------------
+        async def foreign(p: dict) -> None:
+            e = st["c_entry"]
+            f = Tool(tool_path)
+            frame = f.invite(
+                int(st["state"].get("channel", 0)), "closed", e["node"], e["key_hash"], e["nonce"]
+            )["frame"]
+            before = info(c)[2]
+            c.cmd(f"MESH FORGE INV {frame}", "ok", 5.0)
+            await asyncio.sleep(3.0)
+            mm, mi, inv = info(c)
+            p["foreign"] = stat_delta(before, inv, "foreign")
+            p["stayed"] = mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id
+            p["c_mesh_id"] = mi.get("mesh_id")
+
+        async def held(p: dict) -> None:
+            c.cmd("MESH LEAVE", "ok", 6.0)
+            await asyncio.sleep(3.0)
+            c.send("MESH DISCOVER on")
+            await asyncio.sleep(2.0)
+            c.cmd("MESH FORGE WINDOW 0", "ok", 5.0)
+            e = await wait_listed(p, args.listed_timeout)
+            if not invitable(e):
+                raise RuntimeError("c not listed again after leaving")
+            p["invitable_flag_closed"] = e["invitable"]
+            s = st["state"]
+            frame = tool.invite(
+                int(s.get("channel", 0)),
+                _mode_name(s.get("mode")),
+                e["node"],
+                e["key_hash"],
+                e["nonce"],
+            )["frame"]
+            before = info(c)[2]
+            c.cmd(f"MESH FORGE INV {frame}", "ok", 5.0)
+            await asyncio.sleep(args.held_wait)
+            mm, mi, inv = info(c)
+            p["held"] = stat_delta(before, inv, "held")
+            p["joined_unconfirmed"] = mm.get("phase") == "member"
+            c.cmd("MESH CONFIRM", "ok", 5.0)
+            t0 = time.monotonic()
+            joined = False
+            while time.monotonic() - t0 < args.join_timeout:
+                mm, mi, _ = info(c)
+                if mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id:
+                    joined = True
+                    break
+                await asyncio.sleep(1.0)
+            p["joined_confirmed"] = joined
+            p["confirm_join_s"] = round(time.monotonic() - t0, 1)
+
+        async def flow() -> None:
+            try:
+                await phase("form", form)
+                await phase("t3_quiet", t3_quiet)
+                await phase("nearby", nearby)
+                await phase("t3_busy", t3_busy)
+                await phase("invite", invite)
+                await phase("control", control)
+                await phase("foreign", foreign)
+                await phase("held", held)
+            finally:
+                gw = st.get("gw")
+                if gw is not None:
+                    try:
+                        await gw.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        try:
+            asyncio.run(flow())
+        finally:
+            for d in duts:
+                try:
+                    d.cmd("MESH SCAN auto", "ok", 5.0)
+                    d.cmd("MESH LEAVE", "ok", 6.0)
+                except Exception as e:  # noqa: BLE001
+                    _log(f"{d.label}: cleanup {e!r}")
+
+        resets = {d.label: [t for t in d.since(start[d.label]) if is_reset(t)] for d in duts}
+        ok, why = verdict(phases, resets, errors)
+        record.update(
+            {
+                "phases": phases,
+                "resets": resets,
+                "errors": errors,
+                "verdict": {"pass": ok, "reasons": why},
+            }
+        )
+        with open(os.path.join(args.out, "results.json"), "w") as f:
+            json.dump(record, f, indent=1, default=str)
+        lines = ["# mesh_invite", "", f"**{'PASS' if ok else 'FAIL'}** {why}", ""]
+        for name, p in phases.items():
+            q = {k: v for k, v in p.items() if k not in ("render", "nearby_meshes")}
+            lines.append(f"- **{name}**: `{json.dumps(q, default=str)}`")
+        with open(os.path.join(args.out, "results.md"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        print("\n".join(lines))
+        if not ok:
+            for d in duts:
+                _log(f"serial log ({d.label}, {d.res._unit}): {d.log.name}")
+        return 0 if ok else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--server", default=os.environ.get("HITL_SERVER"))
+    ap.add_argument("--owner", default=os.environ.get("HITL_OWNER", "mesh_invite"))
+    ap.add_argument("--units", nargs=3, default=None, help="3 C6 unit names (a, b, c)")
+    ap.add_argument(
+        "--bundle",
+        default=os.environ.get(
+            "MESH_BUNDLE_RUNFILE",
+            "_main/firmware/player_app/esp32c6_netstack_meshdev_flashbundle.tar",
+        ),
+    )
+    ap.add_argument(
+        "--tool",
+        default=os.environ.get("MESH_ADMIN_TOOL_RUNFILE", "_main/firmware/mesh/mesh_admin_tool"),
+    )
+    ap.add_argument(
+        "--fxb", default=os.environ.get("MESH_FXB_RUNFILE", "_main/pi/hitl/harness/meshTint.fxb")
+    )
+    ap.add_argument("--leds", type=int, default=60)
+    ap.add_argument("--form-timeout", type=float, default=40.0)
+    ap.add_argument("--listed-timeout", type=float, default=60.0)
+    ap.add_argument("--join-timeout", type=float, default=30.0)
+    ap.add_argument("--window-ms", type=int, default=600_000)
+    ap.add_argument("--held-wait", type=float, default=8.0)
+    ap.add_argument("--rtt-n", type=int, default=300)
+    ap.add_argument("--rounds", type=int, default=8)
+    ap.add_argument("--lease-timeout", type=float, default=90.0)
+    ap.add_argument("--settle", type=float, default=4.0)
+    ap.add_argument("--bridge-seconds", type=float, default=3000.0)
+    ap.add_argument(
+        "--out", default=os.environ.get("TEST_UNDECLARED_OUTPUTS_DIR", "/tmp/mesh_invite")
+    )
+    return run(ap.parse_args())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

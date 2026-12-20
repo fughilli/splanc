@@ -1,0 +1,173 @@
+"""Pure logic for the `mesh_invite` HITL (docs/design/mesh-discovery-invite.md §13): parsing
+the firmware's `[inv]` and `[mesh] info` lines, the Nearby list, control-RTT statistics and
+the gate. No hardware here; unit-tested in //pi/hitl/tests:hitl_test
+(test_mesh_invite_core.py).
+"""
+
+from __future__ import annotations
+
+import base64
+import re
+from dataclasses import dataclass, field
+
+_KV = re.compile(r"(\w+)=(\S+)")
+
+# T3 (design §8, §13): the gateway's control link with discovery quiet vs. busy.
+GATE_P50_DELTA_MS = 2.0
+GATE_P99_DELTA_MS = 10.0
+
+
+def _kv(line: str) -> dict[str, str]:
+    return dict(_KV.findall(line))
+
+
+def _ints(d: dict[str, str], hex_keys: tuple[str, ...] = ()) -> dict[str, int | str]:
+    out: dict[str, int | str] = {}
+    for k, v in d.items():
+        if k in hex_keys:
+            try:
+                out[k] = int(v, 16)
+            except ValueError:
+                out[k] = v
+        elif re.fullmatch(r"-?\d+", v):
+            out[k] = int(v)
+        else:
+            out[k] = v
+    return out
+
+
+def inv_stats(lines: list[str]) -> dict[str, int | str]:
+    """The newest `[inv] window_ms=... accepted=...` line (MESH INFO), numbers as ints."""
+    for t in reversed(lines):
+        i = t.find("[inv] window_ms=")
+        if i >= 0:
+            return _ints(_kv(t[i:]))
+    return {}
+
+
+def mesh_info(lines: list[str]) -> dict[str, int | str]:
+    """The newest `[mesh] info id=.. phase=.. mesh_id=..` line: id and mesh_id as ints."""
+    for t in reversed(lines):
+        i = t.find("[mesh] info id=")
+        if i >= 0:
+            return _ints(_kv(t[i:]), ("id", "mesh_id"))
+    return {}
+
+
+def stat_delta(before: dict, after: dict, key: str) -> int:
+    a, b = after.get(key, 0), before.get(key, 0)
+    return (a if isinstance(a, int) else 0) - (b if isinstance(b, int) else 0)
+
+
+def _b(v) -> bytes:
+    if isinstance(v, (bytes, bytearray)):
+        return bytes(v)
+    if isinstance(v, str) and v:
+        return base64.b64decode(v)
+    return b""
+
+
+def nearby_entry(state: dict, node: int) -> dict | None:
+    """MeshState.nearby's entry for `node` (flat JSON from proto_wire), with `key_hash` as
+    hex and ints filled; None when not listed."""
+    for e in state.get("nearby", []) or []:
+        if int(e.get("node", 0)) == node:
+            kh = _b(e.get("keyHash") or e.get("key_hash"))
+            return {
+                "node": node,
+                "key_hash": kh.hex(),
+                "nonce": int(e.get("nonce", 0)),
+                "heard_by": int(e.get("heardBy", e.get("heard_by", 0))),
+                "rssi": int(e.get("rssi", 0)),
+                "via": int(e.get("via", 0)),
+                "kind": int(e.get("kind", 0)),
+                "invitable": bool(e.get("invitable", False)),
+                "busy": bool(e.get("busy", False)),
+            }
+    return None
+
+
+def invitable(e: dict | None) -> bool:
+    return bool(e) and len(e["key_hash"]) == 16 and e["nonce"] != 0
+
+
+def percentile(xs: list[float], q: float) -> float | None:
+    if not xs:
+        return None
+    s = sorted(xs)
+    k = min(len(s) - 1, max(0, int(round(q / 100.0 * (len(s) - 1)))))
+    return s[k]
+
+
+def rtt_summary(samples_ms: list[float], drops: int, busy: int) -> dict:
+    return {
+        "n": len(samples_ms),
+        "p50_ms": round(percentile(samples_ms, 50), 2) if samples_ms else None,
+        "p99_ms": round(percentile(samples_ms, 99), 2) if samples_ms else None,
+        "max_ms": round(max(samples_ms), 2) if samples_ms else None,
+        "drops": drops,
+        "busy": busy,
+    }
+
+
+@dataclass
+class Gate:
+    reasons: list[str] = field(default_factory=list)
+
+    def need(self, cond: bool, why: str) -> None:
+        if not cond:
+            self.reasons.append(why)
+
+
+def verdict(
+    phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
+) -> tuple[bool, list[str]]:
+    """The gate (design §13: T1b, T2, T3; T1/T4/T5/T6 need the BLE link leg)."""
+    g = Gate()
+    for k, v in errors.items():
+        g.reasons.append(f"phase {k} raised {v}")
+    for d, r in resets.items():
+        g.need(not r, f"{d} reset: {r[:2]}")
+    f = phases.get("form", {})
+    g.need(bool(f.get("formed")), "a and b did not form the mesh")
+    n = phases.get("nearby", {})
+    g.need(bool(n.get("listed")), "c never appeared in the gateway's Nearby list")
+    g.need(bool(n.get("invitable")), "c's Nearby entry has no key hash / nonce / invitable flag")
+    i = phases.get("invite", {})
+    g.need(i.get("error") == "MESH_ADMIN_OK", f"invite refused by the gateway: {i.get('error')}")
+    g.need(bool(i.get("joined")), "c did not join after the invite")
+    g.need(i.get("c_mesh_id") == i.get("mesh_id"), "c joined another mesh")
+    g.need(int(i.get("accepted", 0)) >= 1, "c's [inv] accepted did not count the invite")
+    g.need(int(i.get("delivered", 0)) >= 1, "no member counted a delivery")
+    c = phases.get("control", {})
+    g.need(
+        c.get("ok", 0) == c.get("sent", -1) and c.get("sent", 0) > 0,
+        f"control to c: {c.get('ok')}/{c.get('sent')}",
+    )
+    t2 = phases.get("foreign", {})
+    g.need(int(t2.get("foreign", 0)) >= 1, "c did not count the foreign mesh's invite as foreign")
+    g.need(bool(t2.get("stayed")), "a foreign mesh's invite moved c")
+    h = phases.get("held", {})
+    g.need(
+        int(h.get("held", 0)) >= 1,
+        "outside its pairing window c did not hold the invite for confirmation",
+    )
+    g.need(not h.get("joined_unconfirmed"), "c joined without confirmation outside its window")
+    g.need(bool(h.get("joined_confirmed")), "MESH CONFIRM did not let the held invite in")
+    q, b = phases.get("t3_quiet", {}).get("rtt", {}), phases.get("t3_busy", {}).get("rtt", {})
+    if q.get("p50_ms") is None or b.get("p50_ms") is None:
+        g.reasons.append("T3 measured nothing")
+    else:
+        g.need(
+            b["p50_ms"] - q["p50_ms"] <= GATE_P50_DELTA_MS,
+            f"T3 p50 {q['p50_ms']} -> {b['p50_ms']} ms",
+        )
+        g.need(
+            b["p99_ms"] - q["p99_ms"] <= GATE_P99_DELTA_MS,
+            f"T3 p99 {q['p99_ms']} -> {b['p99_ms']} ms",
+        )
+        g.need(
+            b["drops"] == 0 and q["drops"] == 0, f"T3 drops quiet={q['drops']} busy={b['drops']}"
+        )
+        g.need(b["busy"] == 0, f"T3 BUSY replies: {b['busy']}")
+    return not g.reasons, g.reasons
