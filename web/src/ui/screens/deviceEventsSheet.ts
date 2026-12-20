@@ -86,6 +86,8 @@ export function eventTitle(e: DeviceEvent): string {
       const title = closeTitle(e.close);
       return e.count > 1 ? `${title} (${e.count}x in ${durationLabel(e.at - e.firstAt)})` : title;
     }
+    case "address":
+      return "Found at a new address";
   }
 }
 
@@ -100,6 +102,7 @@ export function eventMeta(e: DeviceEvent, nowMs: number): string {
     parts.push(...closeDetailParts(e.close));
     if (e.background) parts.push("App was in the background");
   }
+  if (e.kind === "address") parts.push(`Now at ${e.to} (was ${e.from})`, `Found via ${e.via}`);
   if (e.firmware?.version) parts.push(`Firmware ${e.firmware.version}${e.firmware.build ? ` (${e.firmware.build.slice(0, 7)})` : ""}`);
   return parts.join(" · ");
 }

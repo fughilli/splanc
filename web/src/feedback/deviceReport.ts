@@ -72,6 +72,8 @@ export function eventSummary(e: DeviceEvent): string {
       return `Restarted because ${resetCause(e.reason)}`;
     case "connection":
       return closeTitle(e.close) + (e.count > 1 ? ` (${e.count}x)` : "");
+    case "address":
+      return `Found at a new address (${e.to}, was ${e.from})`;
   }
 }
 
@@ -112,7 +114,7 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
   const firmware = input.device?.firmware ?? e.firmware?.version ?? null;
   const signal: FeedbackSignal = {
     tool: `device:${e.kind}`,
-    error: e.kind === "restart" ? e.reason : e.close.cause,
+    error: e.kind === "restart" ? e.reason : e.kind === "address" ? "readdressed" : e.close.cause,
     flags: "",
     firmware: firmware ?? "none",
   };
@@ -130,7 +132,9 @@ export function buildDeviceReport(input: DeviceReportInput): FeedbackReport {
             uptime_when_seen_s: e.uptimeS,
             ...(e.ranForS !== undefined ? { previous_boot_ran_s: e.ranForS } : {}),
           }
-        : connectionFields(e)),
+        : e.kind === "address"
+          ? { from: e.from, to: e.to, via: e.via }
+          : connectionFields(e)),
       firmware_then: e.firmware ?? null,
       // The firmware has no crash record to send (no core dump over the protocol).
       ...(e.kind === "restart" ? { crash_record: "not available from this firmware" } : {}),

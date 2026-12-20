@@ -23,7 +23,7 @@ import { abnormal as abnormalReset } from "../net/lastReset";
 import { closeSignature, isAbnormalClose, type SocketCloseInfo } from "../net/closeReason";
 
 /** Event kinds. Add new kinds here (and to {@link isAbnormal} and the sheet). */
-export type DeviceEventKind = "restart" | "connection";
+export type DeviceEventKind = "restart" | "connection" | "address";
 
 interface DeviceEventBase {
   /** Unique per event (restart: the device + its boot). */
@@ -66,7 +66,19 @@ export interface ConnectionEvent extends DeviceEventBase {
   firstAt: number;
 }
 
-export type DeviceEvent = RestartEvent | ConnectionEvent;
+/** The lamp stopped answering at its saved address and was found, by its MAC, at
+ * another one (a new DHCP lease after a power cut, F3): the app now dials `to`. */
+export interface AddressEvent extends DeviceEventBase {
+  kind: "address";
+  /** The address it had (host[:port]). */
+  from: string;
+  /** Where it answered (host[:port]). */
+  to: string;
+  /** How it was found (net/redial.ts RedialSource). */
+  via: string;
+}
+
+export type DeviceEvent = RestartEvent | ConnectionEvent | AddressEvent;
 
 /** Repeats of the same close this close together are one entry (sliding). */
 export const COALESCE_MS = 2 * 60_000;
@@ -84,7 +96,14 @@ export function isAbnormal(e: DeviceEvent): boolean {
       return abnormalReset(e.reason);
     case "connection":
       return e.abnormal;
+    case "address":
+      return false;
   }
+}
+
+/** The Events entry for a lamp found at a new address. */
+export function addressEvent(deviceId: string, from: string, to: string, via: string, nowMs: number): AddressEvent {
+  return { id: `${deviceId}:addr:${nowMs}`, deviceId, kind: "address", at: nowMs, seenAt: nowMs, from, to, via };
 }
 
 /** The Events entry for a lost connection (close record from client.ts). */
@@ -149,7 +168,7 @@ export function mergeEvent(
     // The boot before this one ran until (at most) this restart.
     const prev = restarts.filter((x) => x.at < e.at).sort((a, b) => b.at - a.at)[0];
     if (prev) prev.ranForS = Math.max(prev.uptimeS, Math.round((e.at - prev.at) / 1000));
-  } else {
+  } else if (e.kind === "connection") {
     // The same close again, soon after the last one: fold it in ("5x in 2 min").
     const last = events
       .filter((x): x is ConnectionEvent => x.kind === "connection")
@@ -254,6 +273,29 @@ export class DeviceEventStore {
       })
       .catch(() => false);
     this.chains.set(e.deviceId, next);
+    return next;
+  }
+
+  /** Carry a device's events to its new id (deviceStore.readdress moved its record). */
+  move(from: string, to: string): Promise<void> {
+    if (from === to) return Promise.resolve();
+    const prev = Promise.all([this.chains.get(from), this.chains.get(to)]);
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        const moved = (await this.backend.get(from)).map((e) => ({ ...e, deviceId: to }));
+        if (moved.length === 0) return;
+        const merged = [...(await this.backend.get(to)), ...moved].sort((a, b) => b.at - a.at);
+        await this.backend.put(to, merged.slice(0, MAX_EVENTS_PER_DEVICE));
+        await this.backend.remove(from);
+        for (const l of this.listeners) {
+          l(from);
+          l(to);
+        }
+      })
+      .catch(() => undefined);
+    this.chains.set(from, next);
+    this.chains.set(to, next);
     return next;
   }
 

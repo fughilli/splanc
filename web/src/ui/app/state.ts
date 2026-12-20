@@ -52,7 +52,9 @@ import { meshResultSummary, nodeLabel } from "../screens/meshModel";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
-import { connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
+import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
+import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
+import { discovery, type FoundFixture } from "../../net/discovery";
 import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
 export interface ConnStatus {
@@ -65,7 +67,7 @@ export interface ConnStatus {
    * it), so the failure is far likelier the device being busy with another client
    * (it serves one Wi-Fi session) or unreachable — the sheet says so and the client
    * keeps retrying by itself (#444). */
-  trustKind?: "first" | "again";
+  trustKind?: "first" | "again" | "moved";
   /** Last server/connection error detail (surfaced in the device sheet). */
   error: string | null;
   /** The connected device reported a DIFFERENT certificate than the one first seen
@@ -89,6 +91,15 @@ class AppState {
   boot: BootInfo | null = null;
 
   private connTimer: number | null = null;
+
+  /** The client whose lamp is being looked for at a new address (redial), if any. */
+  private redialing: { devId: string; client: LedMapperClient | null; beside: boolean } | null = null;
+  /** When each device was last looked for (ms), for {@link REDIAL_COOLDOWN_MS}. */
+  private readonly redialAt = new Map<string, number>();
+  /** Per device: the https origin of its mDNS name, when a search found that name
+   * answering with a certificate this browser doesn't trust yet (the trust prompt then
+   * points there, so the trust survives later address changes). */
+  private readonly redialTrust = new Map<string, string>();
 
   /** Multi-step flows that keep the lamp's session (flowHold.ts). */
   readonly flows = new FlowHoldPolicy();
@@ -244,6 +255,14 @@ class AppState {
     const trustedBefore = !factory && (opts?.trustedBefore === true || deviceStore.wssTrusted(wssUrl));
     if (trustedBefore) clientOpts.trustedBefore = true;
     const name = (): string => deviceStore.get(dev.id)?.label || label || hostOf(wssUrl);
+    // Attempts nothing answered since the last welcome: past REDIAL_AFTER_TIMEOUTS a
+    // saved lamp is looked for at a new address (F3), as it is when the retries end at
+    // "trust needed". Not over Bluetooth (no address to move).
+    let timeouts = 0;
+    // The retries ended at "trust needed" (reset on welcome): a refused attempt after
+    // that may also start a search (at most once a minute), beside the slow retries.
+    let gaveUp = false;
+    const redialable = !opts?.socketFactory && !isBleUrl(wssUrl);
     if (factory) {
       clientOpts.socketFactory = factory;
       // …and tell the client the trust affordance is meaningless on this
@@ -289,9 +308,13 @@ class AppState {
       // Say WHY an attempt failed while the client keeps retrying, so a device that
       // is off the network or busy isn't left at a bare "connecting (n)…" (#444).
       onAttemptFailed: (kind) => {
+        if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
+          if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
+        }
+        if (kind === "failed" && gaveUp && redialable) this.maybeRedial(dev.id, client, "still refused", true);
         if (this.client !== client || factory) return;
         if (kind === "timeout") {
-          this.setStatus({ certUrl: null, error: notAnsweringMessage(name(), hostOf(wssUrl)) });
+          this.setStatus({ ...this.movedTrust(dev.id), error: notAnsweringMessage(name(), hostOf(wssUrl)) });
         } else if ((trustedBefore || client.everConnected) && !this.status.certUrl) {
           this.setStatus({ error: refusedMessage(name()) });
         }
@@ -318,6 +341,9 @@ class AppState {
         this.setStatus({ state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name()) });
       },
       onConnected: (w) => {
+        timeouts = 0;
+        gaveUp = false;
+        this.redialTrust.delete(dev.id);
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
         // The lamp's boot (when + why it last restarted, welcome.uptime_s + last_reset):
         // the device sheet shows it, and every boot seen goes into the lamp's events
@@ -364,14 +390,23 @@ class AppState {
       // The client gave up auto-retrying because the cert isn't trusted — show
       // the trust affordance and STOP hammering; the user's "Trust & connect"
       // does a fresh connect() once the cert is accepted.
-      onCertTrustNeeded: (url) =>
+      // A once-trusted lamp that keeps failing may be at a new address (F3): look for it
+      // by its MAC. A search that found its mDNS name untrusted points the prompt there.
+      onCertTrustNeeded: (url) => {
+        const warm = client.everConnected || trustedBefore;
+        const moved = warm ? this.redialTrust.get(dev.id) : undefined;
         this.setStatus({
           state: "connecting",
           text: "trust needed",
-          certUrl: certApprovalUrl(url),
-          trustKind: client.everConnected || trustedBefore ? "again" : "first",
+          certUrl: moved ?? certApprovalUrl(url),
+          trustKind: moved ? "moved" : warm ? "again" : "first",
           error: null,
-        }),
+        });
+        if (warm && redialable) {
+          gaveUp = true;
+          this.maybeRedial(dev.id, client, "trust needed at its saved address", true);
+        }
+      },
     };
     void (async () => {
       try {
@@ -487,12 +522,12 @@ class AppState {
         // to a cert page that can't load either (#444). Likewise a device this browser
         // has reached before that the client is still retrying: no trust card yet.
         const timedOut = !factory && e instanceof ConnectFailedError && e.kind === "timeout";
-        if (this.client !== client) return;
+        if (this.client !== client || (this.redialing?.client === client && !this.redialing.beside)) return;
         if (timedOut || (trustedBefore && !client.hasGivenUp)) {
           this.setStatus({
             state: "connecting",
             text: "retrying…",
-            certUrl: null,
+            ...this.movedTrust(dev.id),
             error: timedOut ? notAnsweringMessage(name(), hostOf(wssUrl)) : refusedMessage(name()),
           });
           this.watchReconnect(dev.id);
@@ -573,6 +608,132 @@ class AppState {
       clearInterval(this.connTimer);
       this.connTimer = null;
     }
+  }
+
+  /**
+   * Look for the lamp `client` is failing to reach at a new address (soak finding F3:
+   * a power cut, a new DHCP lease, and the app dialed the old IP forever), unless it
+   * has no MAC to recognise it by, a search is running, or it was looked for within
+   * {@link REDIAL_COOLDOWN_MS}. Returns whether a search started.
+   *
+   * `beside`: the client's retries ended at "trust needed" and go on slowly (one refused
+   * handshake per GAVE_UP_RETRY_MS: a busy lamp, a rotated certificate, or a lamp that
+   * moved). The search then runs beside them, quietly: the trust card stays, the saved
+   * address is not dialed. Otherwise (nothing answers at the saved address) the
+   * client's retries pause while the search runs, the saved address is tried too, and
+   * the search owns the connection status.
+   */
+  private maybeRedial(devId: string, client: LedMapperClient, why: string, beside: boolean): boolean {
+    if (this.client !== client || this.redialing !== null || client.isConnected) return false;
+    const dev = deviceStore.get(devId);
+    if (!dev?.bleMac || isBleUrl(dev.wssUrl)) return false;
+    const now = Date.now();
+    if (now - (this.redialAt.get(devId) ?? -Infinity) < REDIAL_COOLDOWN_MS) return false;
+    this.redialAt.set(devId, now);
+    void this.redial(devId, client, why, beside);
+    return true;
+  }
+
+  /** The search itself (see net/redial.ts), then reconnect: at the address where the
+   * lamp's welcome carried its MAC (the record follows it there), else at the saved one. */
+  private async redial(devId: string, client: LedMapperClient | null, why: string, beside = false): Promise<void> {
+    const dev = deviceStore.get(devId)!;
+    this.redialing = { devId, client, beside };
+    const from = hostOf(dev.wssUrl);
+    const opaque = opaqueDeviceId(devId);
+    logEvent("conn", `${why}: looking for it by its MAC`, { device: opaque });
+    // Stop the saved address's retries first: they and the probes can reach the same
+    // lamp, which has one or two TLS slots.
+    if (client && !beside) {
+      connectionRegistry.unregister(client);
+      client.close("closed");
+    }
+    if (!beside) this.setStatus({ state: "connecting", text: "looking for it…", certUrl: null, error: lookingMessage(dev.label) });
+    const factory = nativeSocketFactory();
+    let result: RedialResult = { kind: "not_found", tried: [], nameUntrusted: null };
+    try {
+      const found = await discoverySnapshot();
+      result = await findDevice(dev, {
+        probe: (url) => probeIdentity(url, factory ? { socketFactory: factory } : {}),
+        found: () => found,
+        pinFor: (mac) => certPins.get(mac),
+        skipSaved: beside,
+        onAttempt: (a) =>
+          logEvent("conn", `looked at ${hostOf(a.url)} (${a.source}): ${a.outcome}${a.rejected ? `, ${a.rejected}` : ""}`, {
+            device: opaque,
+            ...(a.mac ? { answered: a.mac } : {}),
+          }),
+      });
+    } catch {
+      /* not found */
+    } finally {
+      this.redialing = null;
+    }
+    // The user connected elsewhere or disconnected meanwhile.
+    if (this.client !== client || deviceStore.activeId() !== devId) return;
+    if (result.kind === "found") {
+      this.redialTrust.delete(devId);
+      let url = dev.wssUrl;
+      if (result.url !== dev.wssUrl) {
+        const moved = deviceStore.readdress(devId, result.url, !factory);
+        if (moved) {
+          url = moved.wssUrl;
+          const to = hostOf(result.url);
+          logEvent("conn", `re-resolved ${dev.label} at ${to} (was ${from})`, { device: opaqueDeviceId(moved.id), via: result.source });
+          void deviceEvents.move(devId, moved.id);
+          void deviceEvents.record(addressEvent(moved.id, from, to, result.source, Date.now()));
+        }
+      }
+      if (client && url === client.url && !beside) this.resume(devId, client);
+      else this.connect(url, undefined, { coldRetryLimit: 6, ...(factory ? {} : { trustedBefore: true }) });
+      return;
+    }
+    logEvent("conn", `not found at a new address (tried ${result.tried.length}): retrying ${from}`, { device: opaque });
+    if (result.nameUntrusted && !factory) this.redialTrust.set(devId, `https://${result.nameUntrusted}/`);
+    if (beside) {
+      // The client is still retrying slowly: point its standing trust card at the name.
+      if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
+        this.setStatus(this.movedTrust(devId));
+      }
+      return;
+    }
+    // Keep retrying the saved address (a lamp that was only busy or slow comes back
+    // there), with the prompt to trust it under its name standing meanwhile.
+    if (client) this.resume(devId, client);
+    else this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
+    if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: "trust needed", ...this.movedTrust(devId) });
+  }
+
+  /** Reopen the client a search paused (the lamp is at, or only reachable at, its saved
+   * address): the same session object, so its listeners carry on; the reconnect watch
+   * runs the post-welcome chain, as after any background reconnect. */
+  private resume(devId: string, client: LedMapperClient): void {
+    connectionRegistry.register(client);
+    this.setStatus({ state: "connecting", text: "reconnecting…", certUrl: null, error: null });
+    void client.connect().catch(() => undefined);
+    this.watchReconnect(devId);
+  }
+
+  /** The status fields of the "moved" trust prompt for `devId`, while one stands (a
+   * search found its mDNS name with a certificate not trusted yet); else no prompt. */
+  private movedTrust(devId: string): Pick<ConnStatus, "certUrl" | "trustKind"> | { certUrl: null } {
+    const url = this.redialTrust.get(devId);
+    return url ? { certUrl: url, trustKind: "moved" } : { certUrl: null };
+  }
+
+  /** The user trusted lamp `devId`'s certificate under its mDNS name (the "moved" trust
+   * prompt, which disconnected to free the lamp's TLS slot): look for it now, instead
+   * of redialing the saved address it stopped answering at. */
+  redialDevice(devId: string): void {
+    const dev = deviceStore.get(devId);
+    if (!dev) return;
+    if (!dev.bleMac || isBleUrl(dev.wssUrl) || this.redialing !== null || this.client !== null) {
+      if (!this.client) this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
+      return;
+    }
+    deviceStore.setActive(devId);
+    this.redialAt.set(devId, Date.now());
+    void this.redial(devId, null, "trusted under its name", false);
   }
 
   disconnect(): void {
@@ -703,6 +864,31 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** Attempts nothing answered at a saved lamp's address (each bounded at 10 s) before it
+ * is looked for elsewhere (F3). Refused attempts don't count here (a busy or rebooting
+ * lamp refuses); those end at "trust needed", which starts a search too. The saved
+ * address is tried first, so a lamp that was only slow costs one extra handshake. */
+export const REDIAL_AFTER_TIMEOUTS = 2;
+/** A lamp is looked for at most this often (ms) while it stays unreachable. */
+export const REDIAL_COOLDOWN_MS = 60_000;
+/** How long discovery (a paired bridge, the iOS app's Bonjour browse) gets to report. */
+const DISCOVERY_SETTLE_MS = 3_000;
+
+/** What discovery knows now; it first listens a moment where it has a source. */
+async function discoverySnapshot(): Promise<FoundFixture[]> {
+  if (discovery.reach() === "browser") return discovery.list();
+  const stop = discovery.start();
+  await new Promise<void>((r) => setTimeout(r, DISCOVERY_SETTLE_MS));
+  const list = discovery.list();
+  stop();
+  return list;
+}
+
+/** Status detail while a lamp is looked for at a new address. */
+export function lookingMessage(name: string): string {
+  return `${name} isn't answering at its saved address. Looking for it on this network (it may have a new address)…`;
 }
 
 /** Status detail while nothing answers a connect attempt (the client keeps retrying). */
