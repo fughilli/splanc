@@ -159,6 +159,107 @@ DRAG_REPLY_OK = ("control_ack", "mesh_refused")
 DRAG_BUSY_MAX = 0.02
 
 
+# The device-log phase (docs/design/device-log.md L3): get_device_log / device_log by hand, so
+# the harness reads a member's log through the gateway whatever the server's proto knows.
+DEVLOG_ARM = 161  # ClientMessage.get_device_log
+DEVLOG_REPLY = 77  # ServerMessage.device_log
+# Extra drag batches refused busy, with reads asked during the drag, over the baseline drag
+# without them, that the gate allows: the drag's own refusals are a Poisson count (7/5895 on
+# 3 C6s at 60 Hz), so two drags differ by a few for no reason. The cause is gated exactly
+# instead: not one read may go out while controls flow (`sent_during_drag`).
+DEVLOG_BUSY_NOISE = 3
+
+
+def _varint(v: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        out.append(b | (0x80 if v else 0))
+        if not v:
+            return bytes(out)
+
+
+def get_device_log_frame(node: int, part: int = 0, offset: int = 0, max_bytes: int = 1024) -> bytes:
+    """`ClientMessage{get_device_log{part, offset, max_bytes, node}}` (proto3: zeros left out)."""
+    body = b""
+    for f, v in ((1, part), (2, offset), (3, max_bytes), (5, node)):
+        if v:
+            body += _varint(f << 3) + _varint(v)
+    return _varint(DEVLOG_ARM << 3 | 2) + _varint(len(body)) + body
+
+
+def _read_varint(b: bytes, i: int) -> tuple[int, int]:
+    v = shift = 0
+    while True:
+        x = b[i]
+        i += 1
+        v |= (x & 0x7F) << shift
+        shift += 7
+        if not x & 0x80:
+            return v, i
+
+
+def parse_device_log(raw: bytes) -> dict | None:
+    """A `ServerMessage{device_log}` frame as a dict (ints, `data` / `counters` bytes, `error`
+    str); None for any other frame. Repeated scalars: the last wins (the gateway appends node)."""
+    try:
+        key, i = _read_varint(raw, 0)
+        if key != (DEVLOG_REPLY << 3 | 2):
+            return None
+        n, i = _read_varint(raw, i)
+        if i + n != len(raw):
+            return None
+        names = {1: "part", 2: "source", 3: "node", 4: "start", 5: "end", 6: "offset", 7: "next"}
+        names.update({9: "layout", 10: "record_size", 11: "boot_count", 12: "boot_start"})
+        out: dict = {"data": b"", "error": ""}
+        while i < len(raw):
+            key, i = _read_varint(raw, i)
+            f, wt = key >> 3, key & 7
+            if wt == 0:
+                v, i = _read_varint(raw, i)
+                if f in names:
+                    out[names[f]] = v
+            elif wt == 2:
+                ln, i = _read_varint(raw, i)
+                v = raw[i : i + ln]
+                i += ln
+                if f == 8:
+                    out["data"] = bytes(v)
+                elif f == 13:
+                    out["counters"] = bytes(v)
+                elif f == 14:
+                    out["error"] = v.decode("utf-8", "replace")
+            else:
+                return None
+        return out
+    except IndexError:
+        return None
+
+
+def devlog_verdict(name: str, dl: dict) -> list[str]:
+    """The device-log phase: a member's TEXT log arrives through the gateway when the mesh is
+    quiet (before and after the drag), no read goes out while the drag's controls flow, and
+    the drag with reads asked is refused busy no more than the drag without them."""
+    why: list[str] = []
+    for k in ("quiet", "after"):
+        r = dl.get(k) or {}
+        if not r.get("bytes"):
+            why.append(f"{name}: no device log from member {dl.get('node')} ({k}): {r}")
+        elif r.get("node") != dl.get("node"):
+            why.append(f"{name}: the {k} read answered for node {r.get('node')}")
+    if dl.get("sent_during_drag", 1) != 0:
+        why.append(f"{name}: {dl.get('sent_during_drag')} log read(s) went out during the drag")
+    if dl.get("asked_during_drag", 0) < 5:
+        why.append(f"{name}: only {dl.get('asked_during_drag', 0)} reads asked during the drag")
+    base, with_log = dl.get("busy_baseline"), dl.get("busy_with_log")
+    if base is None or with_log is None:
+        why.append(f"{name}: the drags did not run")
+    elif with_log > base + DEVLOG_BUSY_NOISE:
+        why.append(f"{name}: drag refused busy {with_log} times with reads vs {base} without")
+    return why
+
+
 def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
     """The gate:
     - every phase with scheduled rounds: >= 90 % of rounds applied on every DUT, worst skew
@@ -169,6 +270,8 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
     - live moves: every member dispatched >= 90 % of them;
     - drag (when run): the control socket never closes, no reply other than an ack or a
       mesh refusal, <= 2 % of the batches refused busy;
+    - device log (when run, `devlog_verdict`): a member's log arrives through the gateway, and
+      no read goes out while a drag's controls flow;
     - the show clock: a member's own set_time_base was refused (desk #79);
     - render fps with the mesh on not below the baseline - 2 (except a phase that loads an
       effect: the autoscaler restarts its search, `fps_exempt`), no resets.
@@ -211,6 +314,9 @@ def verdict(phases: dict[str, dict], members: int) -> tuple[bool, list[str]]:
             busy = drag.get("refusals", {}).get("MESH_SEND_BUSY", 0)
             if drag.get("sent") and busy > DRAG_BUSY_MAX * drag["sent"]:
                 why.append(f"{name}: {busy}/{drag['sent']} drag batches refused busy")
+        dl = p.get("devlog")
+        if dl is not None:
+            why.extend(devlog_verdict(name, dl))
         live = p.get("live")
         if live is not None:
             for k, d in live.get("dispatched", {}).items():
