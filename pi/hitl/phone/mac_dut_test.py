@@ -1,0 +1,77 @@
+"""Offline tests for mac_dut.py, the Mac bench's C6 console tools (no board, no port)."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+
+import mac_dut
+
+MANIFEST = {
+    "chip": "esp32c6",
+    "flash_mode": "dio",
+    "images": [
+        {"offset": "0x0", "file": "boot.bin"},
+        {"offset": "0x10000", "file": "app.bin"},
+    ],
+}
+
+
+class EsptoolCmdTests(unittest.TestCase):
+    def test_v4_full_erase_native_usb_reset_and_every_image(self) -> None:
+        cmd = mac_dut.esptool_cmd(MANIFEST, "/w", "/dev/cu.usbmodem1101", "4.8.1")
+        self.assertEqual(cmd[:4], ["esptool.py", "--chip", "esp32c6", "--port"])
+        self.assertIn("/dev/cu.usbmodem1101", cmd)
+        self.assertEqual(cmd[cmd.index("--before") + 1], "usb_reset")
+        self.assertEqual(cmd[cmd.index("--after") + 1], "hard_reset")
+        self.assertIn("write_flash", cmd)
+        self.assertIn("--erase-all", cmd)  # hitl-flash --erase-fs: the HITL clean slate
+        self.assertEqual(cmd[cmd.index("--flash_mode") + 1], "dio")
+        self.assertEqual(cmd[cmd.index("--flash_size") + 1], "keep")
+        self.assertEqual(cmd[-4:], ["0x0", "/w/boot.bin", "0x10000", "/w/app.bin"])
+
+    def test_v5_spells_everything_with_dashes(self) -> None:
+        cmd = mac_dut.esptool_cmd(MANIFEST, "/w", "/dev/x", "5.0.2")
+        for want in ("write-flash", "--flash-mode", "--flash-size", "usb-reset", "hard-reset"):
+            self.assertIn(want, cmd)
+        self.assertNotIn("write_flash", cmd)
+
+
+class BootTests(unittest.TestCase):
+    def test_rom_line_or_app_banner_proves_the_boot(self) -> None:
+        self.assertTrue(mac_dut.booted("rst:0x15 (USB_UART_HPSYS),boot:0xc (SPI_FAST_FLASH_BOOT)"))
+        self.assertTrue(mac_dut.booted('[ble] advertising "Led Widget 4F56" as 98:88:E0'))
+        self.assertFalse(mac_dut.booted("rst:0x15,boot:0x0 (USB_BOOT)\nwaiting for download"))
+
+    def test_joined_lines_match_provisions(self) -> None:
+        for line in (
+            "[netstack] DHCP LEASE ACQUIRED — IP 192.168.2.23",
+            "[netstack] TCP LISTEN on 192.168.2.23:443",
+            "[wire] PROV re-received at IP 192.168.2.23",
+        ):
+            self.assertTrue(mac_dut.JOINED.search(line), line)
+
+
+class TxattenTests(unittest.TestCase):
+    def test_absent_empty_capped(self) -> None:
+        self.assertEqual(mac_dut.txatten_db("/nonexistent/txatten"), 0)
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "db")
+            for text, want in (("", 0), ("20\n", 20), ("40", 25)):
+                with open(p, "w") as f:
+                    f.write(text)
+                self.assertEqual(mac_dut.txatten_db(p), want)
+
+
+class ArgsTests(unittest.TestCase):
+    def test_prov_takes_the_psk_from_a_file_never_argv(self) -> None:
+        # Commands that use the port are logged by the serial capture: no PSK in argv.
+        with self.assertRaises(SystemExit):
+            mac_dut.main(["prov", "--ssid", "ap", "--pass", "x"])
+        with self.assertRaises(SystemExit):
+            mac_dut.main(["prov", "--ssid", "ap"])  # --pass-file is required
+
+
+if __name__ == "__main__":
+    unittest.main()

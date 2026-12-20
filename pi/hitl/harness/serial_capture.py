@@ -45,7 +45,7 @@ def remote_dir(res_id: str) -> str:
 # string a test hands to Reservation.ssh(); a match pauses the capture around it.
 PORT_USER = re.compile(
     r"\b(hitl-flash|hitl-monitor|hitl-jtag|hitl-gdb|esptool(\.py)?|openocd"
-    r"|ios_serial_diag\.py|led_freeze_probe\.py)\b"
+    r"|ios_serial_diag\.py|mac_dut\.py|led_freeze_probe\.py)\b"
     r"|/dev/tty(ACM|USB)\d|/dev/cu\.|\$\{?HITL_(TTY|ESP_PORT)"
 )
 

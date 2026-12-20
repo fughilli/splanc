@@ -540,7 +540,14 @@ int build_assoc(uint8_t *f) {
   // committed (fallback or BLE) before we ever reach ASSOC, so it's always populated here.
   int sl = strlen(g_ssid); f[n++] = 0x00; f[n++] = (uint8_t)sl;
   memcpy(f + n, g_ssid, sl); n += sl;
-  const uint8_t r[] = {0x01, 0x08, 0x82, 0x84, 0x8b, 0x96, 0x12, 0x24, 0x48, 0x6c};
+  // Supported Rates + Extended Supported Rates: the full 802.11g set (1, 2, 5.5, 11, 6,
+  // 9, 12, 18 | 24, 36, 48, 54 Mb/s). An AP refuses a STA that lacks any rate in its
+  // BSSBasicRateSet with status 18 (ASSOC_DENIED_RATES), and an AP with 802.11b off
+  // makes 6/12/24 basic: macOS's host-AP mode (hitl-rig-mac-2's bench AP) did exactly
+  // that, "assoc status=18" on every try, while the old set (11b + 9/18/36/54) still
+  // passed on APs whose basic set is the 11b rates.
+  const uint8_t r[] = {0x01, 0x08, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
+                       0x32, 0x04, 0x30, 0x48, 0x60, 0x6c};
   memcpy(f + n, r, sizeof(r)); n += sizeof(r);
   // RSN IE: group=CCMP, pairwise=CCMP, AKM=PSK, caps=0 (no PMF). The group cipher
   // (bytes 00-0f-ac-04) MUST be one this stack actually implements — it is CCMP-only,

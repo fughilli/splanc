@@ -506,6 +506,13 @@ def _wire_provision_dut(
     proc = res.ssh_serialized(cmd, capture=True, timeout=timeout + 30)
     log = (proc.stdout or "") + (proc.stderr or "")
     sys.stdout.write(log)
+    return parse_wire_log(log)
+
+
+def parse_wire_log(log: str) -> str:
+    """The redirect URL from a wired-provisioning console capture, or HarnessError
+    saying why there is none. Shared by the rig-container path above and the Mac
+    bench's (pi/hitl/phone/mac_dut.py prov), which captures the same console."""
     # The DHCP lease line is the AUTHORITATIVE success signal: the heapless stack only
     # prints it after it received the PROV creds, associated, did the 4-way, and got a
     # lease — so a lease proves the PROV was received and acted on. The `[wire] PROV

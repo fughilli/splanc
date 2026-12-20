@@ -250,7 +250,13 @@ class AndroidDeviceTarget(PhoneTarget):
         return plan
 
     def setup(self, ports: StationPorts) -> None:
-        for argv in self._unlock_argv():
+        # Swipe + PIN only on a phone that shows its keyguard: on one that is already
+        # unlocked (hitl-rig-mac-2's Motorolas have no lock) the swipe opens the app
+        # drawer and the PIN is typed into whatever has focus.
+        unlock = self._unlock_argv()
+        if self._locked_now() is False:
+            unlock = unlock[:1]  # wake only
+        for argv in unlock:
             subprocess.run(_adb_prefix() + argv, check=False)
         self._wait_unlocked()
         for p in (ports.http, ports.driver, ports.device):
@@ -267,6 +273,20 @@ class AndroidDeviceTarget(PhoneTarget):
             window_state,
         )
         return "true" in states if states else None
+
+    def _locked_now(self) -> bool | None:
+        """Whether the keyguard shows now (None: unknown, e.g. adb failed)."""
+        try:
+            proc = subprocess.run(
+                _adb_prefix() + ["shell", "dumpsys", "window"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return self._keyguard_locked(proc.stdout or "")
 
     def _wait_unlocked(self, timeout: float = 10.0) -> None:
         deadline = time.monotonic() + timeout

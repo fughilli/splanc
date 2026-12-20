@@ -59,8 +59,15 @@ int main(int argc, const char **argv) {
       fprintf(stderr, "hitl-bench-ap: PSK file unreadable or not 8..63 chars\n");
       return 2;
     }
-    // Already serving this SSID on this channel: nothing to do.
-    if ([i interfaceMode] == kCWInterfaceModeHostAP && [[i ssid] isEqualToString:ssid] &&
+    // Already serving on this channel: nothing to do. macOS 27 reports no SSID for a
+    // host-AP interface (`status` prints `mode=3 ssid= channel=1`), so an SSID match
+    // alone never held and the 60 s keeper tore the AP down and restarted it on every
+    // run, each time under a new random BSSID. Phones re-joined; a C6 that missed the
+    // teardown kept sending to the vanished BSSID (0% TX success, its wss reclaimed for
+    // "no ACK 6s") until the next provision (hitl-rig-mac-2, 2026-12-20). An SSID that IS
+    // reported must still match; an empty one counts as ours (only this tool starts it).
+    NSString *cur = [i ssid];
+    if ([i interfaceMode] == kCWInterfaceModeHostAP && (cur.length == 0 || [cur isEqualToString:ssid]) &&
         [[i wlanChannel] channelNumber] == want) {
       status(i);
       return 0;
