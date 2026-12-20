@@ -1,7 +1,7 @@
 {
-  "comment": "amd-rig PHONE HITL bench catalog — read by a SECOND hitl-reserved instance on amd-rig (the phone daemon, //pi/hitl:hitl_sdr's hitl-phone-daemon.nix), separate from the SDR daemon (catalog-sdr.json). Unlike the SDR bench (one privileged, --net-host composite unit), this daemon runs the ISOLATED multi-DUT model (--raw-usb, per-unit sshd ports, bridge networking) so the two phone units run CONCURRENTLY without colliding on adb's fixed port 5037 / the emulator console ports (each reservation gets its own network namespace). Two independent units, each with its OWN C6 (user decision: two C6s/location). host/workspace + the unit sshd port range are passed as flags by hitl-phone-daemon.nix, not baked here.",
+  "comment": "amd-rig PHONE HITL bench catalog — read by a SECOND hitl-reserved instance on amd-rig (the phone daemon, //pi/hitl:hitl_sdr's hitl-phone-daemon.nix), separate from the SDR daemon (catalog-sdr.json). Unlike the SDR bench (one privileged, --net-host composite unit), this daemon runs the ISOLATED multi-DUT model (--raw-usb, per-unit sshd ports, bridge networking) so the two phone units run CONCURRENTLY without colliding on adb's fixed port 5037 / the emulator console ports (each reservation gets its own network namespace). Two independent units, each with its OWN C6 (user decision: two C6s/location). host/workspace + the unit sshd port range are passed as flags by hitl-phone-daemon.nix, not baked here. lease_seconds is the dead-client timeout, as in catalog.json: clients heartbeat every 20 s, so 300 s rides out a tailnet blip while a killed CI job frees the phone in <=5 min instead of 30 (D-897, 2026-12-20).",
   "workspace": "splanc",
-  "lease_seconds": 1800,
+  "lease_seconds": 300,
   "ssh_port_base": 2300,
 
   "resource_types": {
