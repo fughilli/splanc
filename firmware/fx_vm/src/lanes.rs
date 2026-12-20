@@ -175,8 +175,10 @@ struct Div {
     else_phase: bool,
 }
 
+// All zero, so a static LaneScratch is .bss, not 24 KB of initialised data in the image
+// (the P4's fx_lanes SC). An entry is read only below `depth`, after a push wrote it whole.
 const DIV0: Div = Div {
-    reconv: NO_PC,
+    reconv: 0,
     csp: 0,
     else_pc: 0,
     then_mask: 0,
