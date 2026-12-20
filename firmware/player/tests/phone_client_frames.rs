@@ -138,6 +138,7 @@ fn reply_allowed(req: &CMsg, reply: &Option<SMsg>) -> bool {
         | CMsg::GetLoops(_)
         | CMsg::LoopControl(_)
         | CMsg::KioskVisitorHello(_)
+        | CMsg::GetDeviceLog(_)
         | CMsg::OtaBegin(_)
         | CMsg::OtaChunk(_)
         | CMsg::OtaFinish(_)
@@ -258,6 +259,7 @@ fn arm_name(req: &CMsg) -> &'static str {
         CMsg::GetLoops(_) => "get_loops",
         CMsg::LoopControl(_) => "loop_control",
         CMsg::KioskVisitorHello(_) => "kiosk_visitor_hello",
+        CMsg::GetDeviceLog(_) => "get_device_log",
         CMsg::OtaBegin(_) => "ota_begin",
         CMsg::OtaChunk(_) => "ota_chunk",
         CMsg::OtaFinish(_) => "ota_finish",
