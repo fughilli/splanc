@@ -42,7 +42,7 @@ def test_verdict_fails_each_way():
     r.converge.pwr_end = 0x14
     assert "never left the top" in " ".join(verdict(r)[1])
     r = _ok()
-    r.held.rate = 0.9
+    r.held.rate = 0.85
     assert not verdict(r)[0]
     r = _ok()
     r.held.pwr_end = 0x13

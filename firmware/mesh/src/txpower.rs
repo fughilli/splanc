@@ -21,8 +21,11 @@
 
 /// Unicast attempts per decision.
 pub const WINDOW: u8 = 16;
-/// The delivery target, per cent of first and retried attempts ACKed.
-pub const TARGET_PCT: u8 = 95;
+/// The delivery target, per cent of first and retried attempts ACKed. 90 % per attempt is a
+/// frame loss of 1e-4 with 4 tries. Measured on rig-2 (T7, 2026-12-20): healthy links sit at
+/// 95-96 % per attempt at every level, a power-independent floor, so a 95 % target would chase
+/// window noise (one window is 16 attempts: 15/16 = 93.75 %).
+pub const TARGET_PCT: u8 = 90;
 /// Windows before a level that missed the target may be probed again, and before any
 /// estimate is forgotten.
 pub const RETRY_WINDOWS: u8 = 32;
@@ -238,10 +241,10 @@ mod tests {
     /// then falling off with range.
     fn lossy_top(l: u8) -> u8 {
         match l {
-            0x14 => 85,
-            0x13 => 92,
+            0x14 => 80,
+            0x13 => 86,
             0x0B..=0x12 => 100,
-            0x0A => 90,
+            0x0A => 85,
             _ => 60,
         }
     }

@@ -14,9 +14,12 @@ from mesh_spike_core import parse_line
 
 TOP = 0x14
 CLEAN_MAX = 0x12
-TARGET = 0.95
-# The adaptive phase may not deliver worse than the fixed-power baseline by more than this.
-SLACK = 0.01
+# Per-attempt ACK rate (txpower::TARGET_PCT): healthy links sit at 0.95-0.96 per attempt,
+# a power-independent floor (rig-2, 2026-12-20).
+TARGET = 0.90
+# The adaptive phase may not deliver worse than the fixed-power baseline by more than this
+# (two 500-frame phases differ by ~1 point at the same power).
+SLACK = 0.02
 
 
 @dataclass
