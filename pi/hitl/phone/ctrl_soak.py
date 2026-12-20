@@ -49,8 +49,11 @@ DEFAULT_PHONE_UNIT = "android-qr"
 # Three lamps: hitl-rig-mac-2's host-AP takes 5 stations and both bench phones sit on
 # it, so a fourth lamp is refused (802.11 reason 5) until a phone leaves.
 DEFAULT_LAMPS = "a=c6-blue,b=c6-red,c=c6-green"
-# The bench's other C6 (provisioned onto the same AP by other runs): parked for the soak.
-DEFAULT_PARK = "c6-yellow"
+# No parked lamp by default: the bench daemon admits 3 concurrent reservations
+# (--max-concurrent 3), which the phone unit and two lamps already use, and the bench
+# wipes Wi-Fi credentials on unreserved lamps so they no longer take an AP slot.
+# (--park c6-yellow still parks it where the daemon allows a 4th reservation.)
+DEFAULT_PARK = ""
 SHIP = (
     "ctrl_soak_env.py",
     "ctrl_soak_cdp.py",
