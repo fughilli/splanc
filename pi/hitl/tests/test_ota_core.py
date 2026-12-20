@@ -261,3 +261,20 @@ def test_gate_verdicts():
         {**good, "migrated_files": 0},
     ):
         assert oc.verdict(oc.migration_checks(before, broken)) == "FAIL", broken
+
+
+def test_boot_marks_parse_from_the_serial_log():
+    log = (
+        "12:43:25.752Z [t=345] [loader] boot 0.0.0-dev (3f8dfdec) flash=4096K app=2\n"
+        "12:43:25.752Z [t=345] [loader] app boot died at step 5 (ota_boot) reset=5 "
+        "pc=0x40800128 exc=0 boots=3 fw=3f8dfdec pc_from=rom\n"
+        "12:43:25.752Z [t=346] [loader] recovery: reason=rolled_back last=ok\n"
+        "12:46:01.100Z [boot] previous boot died at step 5 (ota_boot) reset=5 pc=0x40800128 "
+        "exc=0 boots=3 fw=3f8dfdec pc_from=rom (rolled back; seen by the loader)\n"
+    )
+    marks = oc.parse_boot_marks(log)
+    assert [(m.who, m.step, m.name, m.reset, m.pc, m.pc_from) for m in marks] == [
+        ("loader", 5, "ota_boot", 5, 0x40800128, "rom"),
+        ("app", 5, "ota_boot", 5, 0x40800128, "rom"),
+    ]
+    assert oc.parse_boot_marks("[loader] recovery: reason=rolled_back last=ok\n") == []
