@@ -30,7 +30,9 @@ struct RegBus {
 
 impl I2cBus for RegBus {
     fn write(&mut self, addr: u8, bytes: &[u8]) -> bool {
-        if addr > I2C_PREFETCH_DEV {
+        // As the firmware's DrvBus: 0x80 + a real address (0x08 and up) is a prefetch;
+        // 0x80..0x87 are the pseudo devices (GPIO_DEV, UART_DEV, BLOB_DEV, PRESENT_DEV).
+        if addr >= I2C_PREFETCH_DEV + 0x08 {
             let dev = addr - I2C_PREFETCH_DEV;
             self.prefetches.push((dev, bytes[0], bytes[1]));
             self.ops += 1;
