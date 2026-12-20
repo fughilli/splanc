@@ -38,8 +38,9 @@ use ledmapper_osc as osc;
 
 use super::{client_arm, fx_error, pb, sensor_ffi, uniform_pool, write_arm, CArm};
 
-/// Largest driver `.fxb` (MPU-6050 driver: ~400 B).
-pub const DRV_MAX_BYTES: usize = 1024;
+/// Largest driver `.fxb` (the MPU-6050 FIFO driver: ~1.1 KB, mostly its
+/// export manifest). Part of the driver's heap slot, so only while one runs.
+pub const DRV_MAX_BYTES: usize = 1536;
 /// Exports a driver may publish.
 pub const DRV_MAX_EXPORTS: usize = 8;
 /// Opcode budget per poll (a driver is a few dozen bus ops + arithmetic).
@@ -418,10 +419,34 @@ fn us32(us: u64) -> u32 {
     us.min(DRV_NONE as u64 - 1) as u32
 }
 
-/// Write the poll's exports into the stage (feed_imu samples go to the fusion).
+/// The `feed_imu` sample an export carries: `(age, is_gyro)`, where age 0 is
+/// the poll's newest sample (`imu_raw_accel` / `imu_raw_gyro`) and 1, 2 the
+/// older FIFO frames (`imu_raw_*_1`, `imu_raw_*_2`).
+fn imu_export(name: &[u8], width: u8) -> Option<(usize, bool)> {
+    if width != 3 {
+        return None;
+    }
+    Some(match name {
+        b"imu_raw_accel" => (0, false),
+        b"imu_raw_gyro" => (0, true),
+        b"imu_raw_accel_1" => (1, false),
+        b"imu_raw_gyro_1" => (1, true),
+        b"imu_raw_accel_2" => (2, false),
+        b"imu_raw_gyro_2" => (2, true),
+        _ => return None,
+    })
+}
+
+/// Write the poll's exports into the stage; `feed_imu` samples go to the ring.
+///
+/// A driver that drains a FIFO (D-869) also exports `imu_fifo` = (samples this
+/// poll, sample period s): its n samples are queued oldest first, the newest at
+/// the poll time and each older one a period before. Without it, one sample
+/// per poll at the poll time.
 unsafe fn stage_exports(d: &mut Driver, now_us: u64) {
-    let mut accel = None;
-    let mut gyro = None;
+    let mut acc = [None; 3];
+    let mut gyr = [None; 3];
+    let mut fifo: Option<(usize, u64)> = None;
     let seq = d.stage_seq.load(Ordering::Relaxed);
     d.stage_seq.store(seq | 1, Ordering::Relaxed);
     core::sync::atomic::fence(Ordering::Release);
@@ -429,22 +454,33 @@ unsafe fn stage_exports(d: &mut Driver, now_us: u64) {
         let mut v = [0.0f32; 4];
         d.vm.export(e.slot as usize, &mut v[..e.width as usize]);
         let name = &e.name[..e.name_len as usize];
-        if d.feed_imu && e.width == 3 && name == b"imu_raw_accel" {
-            accel = Some([v[0], v[1], v[2]]);
-        } else if d.feed_imu && e.width == 3 && name == b"imu_raw_gyro" {
-            gyro = Some([v[0], v[1], v[2]]);
+        if d.feed_imu {
+            if let Some((age, is_gyro)) = imu_export(name, e.width) {
+                let xyz = Some([v[0] as i16, v[1] as i16, v[2] as i16]);
+                if is_gyro {
+                    gyr[age] = xyz;
+                } else {
+                    acc[age] = xyz;
+                }
+            } else if e.width == 2 && name == b"imu_fifo" {
+                let n = (v[0].max(0.0) as usize).min(3);
+                fifo = Some((n, (v[1].clamp(0.0, 1.0) * 1e6) as u64));
+            }
         }
         core::ptr::write_volatile(addr_of_mut!(d.stage[i]), v);
     }
     d.stage_seq.store((seq | 1).wrapping_add(1), Ordering::Release);
-    if let (Some(a), Some(g)) = (accel, gyro) {
-        let raw = |x: [f32; 3]| [x[0] as i16, x[1] as i16, x[2] as i16];
+    let (n, period_us) = fifo.unwrap_or((1, 0));
+    for age in (0..n).rev() {
+        let (Some(a), Some(g)) = (acc[age], gyr[age]) else { continue };
         let head = d.imu_head.load(Ordering::Relaxed);
-        if head.wrapping_sub(d.imu_tail.load(Ordering::Acquire)) < IMU_RING as u32 {
-            let slot = addr_of_mut!(d.imu_ring[head as usize % IMU_RING]);
-            core::ptr::write_volatile(slot, ImuSample { accel: raw(a), gyro: raw(g), t_us: now_us });
-            d.imu_head.store(head.wrapping_add(1), Ordering::Release);
+        if head.wrapping_sub(d.imu_tail.load(Ordering::Acquire)) >= IMU_RING as u32 {
+            break; // full: drop the newest
         }
+        let t_us = now_us.saturating_sub(age as u64 * period_us);
+        let slot = addr_of_mut!(d.imu_ring[head as usize % IMU_RING]);
+        core::ptr::write_volatile(slot, ImuSample { accel: a, gyro: g, t_us });
+        d.imu_head.store(head.wrapping_add(1), Ordering::Release);
     }
 }
 
@@ -504,8 +540,8 @@ pub unsafe extern "C" fn lm_drv_publish() {
     let feed_imu = (*d).feed_imu;
     for (e, v) in (*addr_of!((*d).exports))[..n].iter().zip(vals.iter()) {
         let name = &e.name[..e.name_len as usize];
-        if feed_imu && e.width == 3 && (name == b"imu_raw_accel" || name == b"imu_raw_gyro") {
-            continue;
+        if feed_imu && (imu_export(name, e.width).is_some() || name == b"imu_fifo") {
+            continue; // the fusion's input, not a uniform
         }
         uniform_pool::publish(name, &v[..e.width as usize]);
     }
@@ -514,7 +550,7 @@ pub unsafe extern "C" fn lm_drv_publish() {
 /// Load a driver (replacing any running one). Returns an error reply or None.
 unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), pb::ServerMessage> {
     if fxb.len() > DRV_MAX_BYTES {
-        return Err(fx_error("driver_too_large", "driver fxb exceeds the 1 KiB driver buffer"));
+        return Err(fx_error("driver_too_large", "driver fxb exceeds the 1.5 KiB driver buffer"));
     }
     let prog = Program::parse(fxb).map_err(|_| fx_error("bad_fxb", "driver fxb failed to parse"))?;
     if prog.flags & FLAG_DRIVER == 0 {

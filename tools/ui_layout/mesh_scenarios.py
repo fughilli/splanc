@@ -116,6 +116,20 @@ SCENARIOS += [
     ),
 ]
 
+# A lamp that can't be the mesh's gateway (an ESP32-P4 on 1.19 firmware, `meshp4`): the
+# Mesh section says why "Control the whole mesh" isn't offered, and which lamps can.
+NO_GW = 'span:has-text("Not from this lamp")'
+SCENARIOS += [
+    Scenario(
+        "mesh-30-p4-no-gateway",
+        "#/maps",
+        search="?demo=device,meshall,meshp4",
+        steps=[*DEVICE_DETAILS, ("wait_for", NO_GW, 15000), ("hover", NO_GW), ("wait", 300)],
+        root=".device-detail",
+        expect=NO_GW,
+    ),
+]
+
 # "Add bridge to mesh" (desk D-629): `?demo=device,meshjoinbridge` is the admin demo mesh
 # (Living Room, Kitchen, Porch Arch) plus a paired Splanc bridge in no mesh; the flow runs
 # end to end on the simulated bridge and gateway. `-noradio`: the bridge's software has no

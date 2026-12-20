@@ -114,6 +114,17 @@ def test_verdict_passes_and_names_each_failure():
         assert word in text, (word, text)
 
 
+def test_replay_needs_half_the_replays_above_background():
+    # 782ae09c attempt 3 (rig-2): 4 replays against a 9-10 dup background came out at
+    # {'b': -2, 'c': -1} with extra_rx 0; with 20 replays the excess must reach 10.
+    r = _passing()
+    r.replay = {"replayed": 20, "dup_delta": {"b": 10, "c": 9}, "extra_rx": 0}
+    ok, why = verdict(r)
+    assert not ok and "need >= 10 of 20" in " | ".join(why), why
+    r.replay["dup_delta"]["c"] = 31
+    assert verdict(r)[0]
+
+
 def test_stats_reply_needs_every_counter_line():
     # rig-2 c6-71226c, #895's mesh_smoke attempt 2: the console dropped the `env` line while
     # `statsend` arrived; read as zeros, the replay check's dup delta came out at -4125.

@@ -327,14 +327,98 @@ register file answering over real `i2c_master` transfers
   path, not instructions. Render then refills its own lines after each poll.
 - **What would get to ≤ 2%** (not built; decision for the owner):
   - Poll half as often with the same samples: read the MPU-6050 FIFO at 50 Hz
-    (2 samples per 26-byte prefetch) and feed both to the fusion. That halves
-    the per-poll refills, the dominant cost. It needs a multi-sample export
-    for `feed_imu`.
+    and feed both samples to the fusion. Built and measured in §4.6: fps
+    holds at 35, but the frame cost only drops ~1 point, because a FIFO poll
+    costs twice the CPU.
   - Keep the driver path's host code in IRAM (~5 KB of `lm_drv_poll`, the bus
     layer and the task loop). IRAM comes out of the heap, and the interpreter
     itself (34 KB) would still run from flash.
   - Or accept it: the native IMU driver stays the default for the MPU-6050 at
     no frame cost, and slow QWIIC drivers cost ~0.1 to 0.3%.
+
+### 4.6 Two samples per poll: the MPU-6050 FIFO at 50 Hz (D-869)
+
+The cost in §4.5 is per poll, not per byte: a poll's wakes and the flash-cache
+refills on both sides of it. So a fused-poll variant of the VM MPU-6050 driver
+(`mpu6050_fifo.fx`) polls at 20 ms and drains the IMU's FIFO, which keeps
+sampling at 100 Hz. The owner made it the driver author's choice (D-869): the
+10 ms driver stays the default example, and the primitives (FIFO prefetch,
+batched `feed_imu`, the poll interval) are open to any driver.
+
+- Each poll reads FIFO_COUNT (2 bytes), then one 24-byte `i2c_prefetch` of
+  FIFO_R_W: 2 frames of accel + gyro. That is 2 transactions per 2 samples,
+  the same as the native driver's drain.
+- It takes up to 3 frames when 3 are waiting (a late poll, or an IMU clock a
+  little fast), so a backlog shrinks instead of growing. An overflowed or
+  misaligned FIFO is reset.
+- `feed_imu` takes the batch: `imu_raw_*` (newest), `imu_raw_*_1` / `_2`
+  (older) and `imu_fifo` = (count, sample period). They are queued oldest
+  first, each one period before the next, so the fusion still steps at 10 ms.
+- The driver's `.fxb` is ~1.1 KB (eight exports' names), so the driver buffer
+  grows from 1 to 1.5 KiB: +512 B of heap while a driver runs.
+
+**Measured** (one reservation, unit c6-70dba8, real-bus sim image, 300-LED plasma,
+5 × 4 s windows per phase; render frame cycles vs the native phases):
+
+| Phase (same session, in this order) | Poll | Bus ops / poll | Driver CPU / poll | Driver CPU, % of core | Frame mean / min vs native | fps (5 windows) |
+|---|---|---|---|---|---|---|
+| native | - | - | - | - | 3.318 M / 3.210 M | 35 ×5 |
+| FIFO, 2 samples per poll | 20 ms | 2 | 87 k | 2.7% | **+6.3% / +3.6%** | **35 ×5** |
+| prefetch, 1 sample per poll (#929) | 10 ms | 1 | 43 k | 2.7% | +6.8% / +5.0% | 35 ×1, 30 ×4 |
+| FIFO again | 20 ms | 2 | 87 k | 2.7% | **+5.5% / +4.9%** | **35 ×5** |
+| native again | - | - | - | - | 3.280 M / 3.198 M | 35 ×5 |
+
+All three driver phases: 100 Hz into the fusion, 0 bus errors, 0 FIFO
+overflows, ≤ 2 ms lateness. The prefetch driver's earlier run on this unit
+(§4.5) was +6.0% / +4.9% with 35 fps in 4 of 5 windows.
+
+- **fps holds at 35** in all 10 FIFO windows, against 5 of 10 for the prefetch
+  driver over its two sessions.
+- **The frame cost barely moves**: about 0.5 to 1.3 points of the mean, not
+  the ~3% D-869 estimated. The ≤ 2% target is still not met.
+- **Why:** the driver's CPU per second did not drop. A FIFO poll costs about
+  twice a prefetch poll (87 k against 43 k cycles: 2 transactions, 136 VM
+  instructions against 52, 8 exports staged against 3), so half the polls cost
+  the same 2.7% of the core. What halved is the number of times the driver
+  task preempts render and evicts its cache lines. That is the ~1 point gained,
+  and probably the steadier fps.
+- So the remaining cost is about **2.7 points of driver CPU** (mostly cold
+  flash-cache misses in the VM and the bus layer) **plus ~3 points of render
+  refills** after each poll.
+
+**Latency.** Data stays at 100 Hz, but it reaches the fusion in pairs:
+
+- An IMU sample now waits for the next 20 ms poll instead of the next 10 ms
+  one: **+5 ms on average, +10 ms worst case** before the fusion sees it.
+- The fused attitude updates 50 times a second instead of 100. Render runs at
+  30 to 35 fps (one frame every 29 to 33 ms), so an effect still sees a new
+  attitude almost every frame. A fast gesture shows up at most one 20 ms poll
+  later.
+- Timestamps: the newest frame is stamped with the poll time and the older one
+  10 ms before it. The true sample time is up to 10 ms before the poll, the
+  same approximation as before (a register read was stamped with the poll time
+  too). dt between samples is the IMU's 10 ms.
+
+**Cache lock (D-841).** D-841's option (a) locks the frame's working set in
+the flash cache after each effect load (`Cache_Lock_Addr`). It is approved but
+not landed (it waits on a soak). The two changes interact like this:
+
+- The lock protects render's lines from the driver task's evictions, which is
+  the render-side half of the cost here. With it, a poll should no longer cost
+  render a refill.
+- It does not make the driver's own path warm. Locked lines leave fewer ways
+  for everything else, so the driver's own cold misses stay the same or rise a
+  little. That cost lands on the driver task, not on render.
+- Polling half as often halves those refills either way. The two are
+  complementary: FIFO batching cuts the number of poll-time eviction events,
+  and the lock cuts what each event costs render.
+- Expected together: about the driver's own 2.7% of CPU plus a small residual,
+  so ~3%, not ≤ 2%. Getting below that means cutting the driver's CPU: its
+  host path in IRAM (D-869's second option), or fewer VM instructions per
+  sample.
+- Measure again once the lock lands. If it removes most of the render-side
+  cost, 10 ms polling of the data registers may be close enough to keep the
+  lower latency.
 
 ## 5. FX on the LP core
 

@@ -115,6 +115,122 @@ pub unsafe extern "C" fn lm_relay_local(frame: *const u8, len: usize, out: *mut 
     }
 }
 
+// -- the mesh gateway (relay_main.cpp: the app's mesh_send into this chip's mesh layer) --
+
+/// The `UploadChunk.Kind` of a sharded effect upload: a whole-mesh effect share (mesh M6)
+/// goes as `mesh_send` windows of this kind.
+pub const UPLOAD_KIND_EFFECT: u32 = 2;
+/// The ServerMessage arm of a chunk_ack.
+const ARM_CHUNK_ACK: u32 = 18;
+
+/// One sharded-upload window, as [`lm_relay_upload_chunk`] reads it: the payload is
+/// `frame[payload_off .. payload_off + payload_len]` (no copy).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LmRelayChunk {
+    pub upload_id: u32,
+    pub seq: u32,
+    pub payload_off: u32,
+    pub payload_len: u32,
+    pub kind: u32,
+    pub last: u8,
+}
+
+/// Read an `upload_chunk` frame into `out`: 1 when it is one, 0 when it is another message
+/// (or malformed: the P4 answers it).
+///
+/// # Safety
+/// `frame` points to `len` readable bytes, `out` to a writable [`LmRelayChunk`].
+#[no_mangle]
+pub unsafe extern "C" fn lm_relay_upload_chunk(frame: *const u8, len: usize, out: *mut LmRelayChunk) -> i32 {
+    if frame.is_null() || out.is_null() || len == 0 {
+        return 0;
+    }
+    let f = core::slice::from_raw_parts(frame, len);
+    let Some(CArm::UploadChunk(m)) = client_arm(f) else { return 0 };
+    let p = m.payload();
+    *out = LmRelayChunk {
+        upload_id: m.upload_id(),
+        seq: m.seq(),
+        payload_off: (p.as_ptr() as usize).wrapping_sub(f.as_ptr() as usize) as u32,
+        payload_len: p.len() as u32,
+        kind: m.kind() as u32,
+        last: m.last() as u8,
+    };
+    1
+}
+
+/// The whole length of the encoded `ClientMessage` whose first bytes are `head` (its arm's
+/// key, its length, then the body): what a sharded upload reassembles to. 0 when `head`
+/// doesn't hold the key and length, or the arm is not length-delimited.
+///
+/// # Safety
+/// `head` points to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_relay_frame_len(head: *const u8, len: usize) -> u32 {
+    if head.is_null() {
+        return 0;
+    }
+    let h = core::slice::from_raw_parts(head, len);
+    let varint = |at: usize| -> Option<(u64, usize)> {
+        let mut v = 0u64;
+        for i in 0..10 {
+            let b = *h.get(at + i)?;
+            v |= u64::from(b & 0x7f) << (7 * i);
+            if b & 0x80 == 0 {
+                return Some((v, at + i + 1));
+            }
+        }
+        None
+    };
+    let Some((key, at)) = varint(0) else { return 0 };
+    if key & 7 != 2 {
+        return 0;
+    }
+    let Some((n, at)) = varint(at) else { return 0 };
+    u32::try_from(n + at as u64).unwrap_or(0)
+}
+
+/// A `chunk_ack{upload_id, seq}` reply into `out`: its length, or -2 when it doesn't fit.
+///
+/// # Safety
+/// `out` points to `cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_relay_chunk_ack(upload_id: u32, seq: u32, out: *mut u8, cap: usize) -> i32 {
+    if out.is_null() {
+        return -2;
+    }
+    write_arm(out, cap, ARM_CHUNK_ACK, |w| {
+        w.uint(1, u64::from(upload_id));
+        w.uint(2, u64::from(seq));
+    })
+}
+
+/// The P4's effect buffer (fx_wide: up to 16 KiB of bytecode, led_caps.bzl).
+const P4_FX_MAX_BYTES: usize = 16 * 1024;
+
+/// The gateway's check of a shared effect (mesh_blob.rs share): 0 it would load, 1 bad_fxb,
+/// 2 effect_too_large, as the player's own (ffi.rs). The program itself is the P4's to
+/// parse (no effects engine here): one it refuses at its switch is reported by the share as
+/// this member's refusal.
+///
+/// # Safety
+/// `frame` points to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_check_effect(frame: *const u8, len: usize, store_ok: bool) -> u32 {
+    if frame.is_null() {
+        return 1;
+    }
+    let Some(CArm::SubmitEffect(m)) = client_arm(core::slice::from_raw_parts(frame, len)) else { return 1 };
+    if (m.store() && !store_ok) || !pbview::has_field(m.as_bytes(), pv::SubmitEffectView::FIELD_FXB) || m.fxb().is_empty() {
+        return 1;
+    }
+    if m.fxb().len() > P4_FX_MAX_BYTES {
+        return 2;
+    }
+    0
+}
+
 // -- mDNS ------------------------------------------------------------------------------
 
 struct Ident {

@@ -77,15 +77,15 @@ def fill(selector, value):
 
 
 welcome, connect, wifi, direct, address, bridge_setup, flash = FIRST_RUN
-drawer = tuple(connect_scenarios.DRAWER)
+devices = tuple(connect_scenarios.DEVICES)
 maps_demo = "devmap-unsaved"
 mesh_demo = "device,meshtopo"
 editor_route = "/effects/edit/builtin-rainbow-sweep"
-map_open = click(".map-row")
-device_detail = (*drawer, click(".device-row [aria-label=Options]"))
-mesh_details = (*drawer, click(".device-row:has-text('Living Room') [aria-label=Options]"))
+map_open = (click(".library-card.map-row"), click(button("Open map details")))
+device_summary = tuple(connect_scenarios.DEVICE_SUMMARY)
+device_detail = tuple(connect_scenarios.DEVICE_DETAILS)
 mesh_create_demo = (
-    *mesh_details,
+    *device_detail,
     click(".mesh-section button:has-text('Create a mesh')"),
     click(".cf-actions button:has-text('Get started')"),
     click(".mf-pick-row:has-text('Kitchen')"),
@@ -372,14 +372,10 @@ GROUPS = (
                     capture(
                         "effects-manage",
                         "Effect actions",
-                        "Rename, tag, move, duplicate or delete a custom effect from its row.",
+                        "Open an effect card to find its rename, move and duplicate actions.",
                         "/effects",
-                        'text="Rename"',
-                        steps=(
-                            click('.map-row [aria-label="More"]'),
-                            click('text="Duplicate"'),
-                            click('.map-row:has-text("(copy)") [aria-label="More"]'),
-                        ),
+                        'button[aria-label="Duplicate effect"]',
+                        steps=(click(".library-card.fxhome-row--builtin"),),
                     ),
                 ),
             ),
@@ -608,23 +604,23 @@ GROUPS = (
                         "Open a map to inspect LED geometry and map actions.",
                         "/maps",
                         ".detail-stage",
-                        steps=(map_open,),
+                        steps=map_open,
                     ),
                     capture(
                         "maps-topology",
                         "Topology panel",
                         "Inspect the logical order of points and strips.",
                         "/maps",
-                        ".detail-topo.detail-panel--show",
-                        steps=(map_open, click(button("Topology"))),
+                        "#map-panel-topo.detail-panel--show",
+                        steps=(*map_open, click("#map-tool-topo")),
                     ),
                     capture(
                         "maps-transform",
                         "Transform panel",
                         "Control the map’s orientation, position and scale.",
                         "/maps",
-                        ".detail-xform.detail-panel--show",
-                        steps=(map_open, click(button("Transform"))),
+                        "#map-panel-xform.detail-panel--show",
+                        steps=(*map_open, click("#map-tool-xform")),
                     ),
                 ),
             ),
@@ -692,7 +688,7 @@ GROUPS = (
         (
             page(
                 "device-drawer",
-                "Device drawer",
+                "Devices library",
                 "Discover fixtures, choose an active fixture and inspect its connection.",
                 section(
                     "discovery",
@@ -700,10 +696,10 @@ GROUPS = (
                     capture(
                         "fixtures-drawer-empty",
                         "No fixtures",
-                        "The empty drawer leads to Connect a fixture.",
+                        "The library explains how to connect when it has no fixtures.",
                         "/maps",
-                        ".device-empty",
-                        steps=drawer,
+                        ".device-browser-empty",
+                        steps=devices,
                     ),
                     reuse(
                         connect_scenarios,
@@ -717,14 +713,13 @@ GROUPS = (
                         "Known but unreachable",
                         "Expand Inactive to see recovery instructions for saved fixtures.",
                         "Caveat",
-                        steps=[*drawer, click(".device-inactive .device-collapse-head")],
                     ),
                     reuse(
                         connect_scenarios,
                         "connect-4-drawer-offline",
                         "Offline with choices",
                         "Discovered and saved fixtures remain accessible with none connected.",
-                        expect=".device-found-label",
+                        expect='.screen--devices-lib :text-is("On this network")',
                     ),
                 ),
                 section(
@@ -733,11 +728,11 @@ GROUPS = (
                     capture(
                         "fixtures-rename",
                         "Rename a fixture",
-                        "Edit the saved display name inline in the device detail.",
+                        "Open Rename device from the fixture summary to edit its display name.",
                         "/maps",
-                        ".device-name-input",
+                        '.k-sheet:has-text("Rename device") input',
                         demo="device",
-                        steps=(*device_detail, click("[aria-label=Rename]")),
+                        steps=(*device_summary, click('button[aria-label="Rename device"]')),
                     ),
                     capture(
                         "fixtures-detail",
@@ -1021,7 +1016,7 @@ GROUPS = (
             page(
                 "mesh-members",
                 "Create & manage a mesh",
-                "Select and name fixtures, then inspect the group from the device drawer.",
+                "Select and name fixtures, then inspect the group from fixture details.",
                 section(
                     "create",
                     "Create a mesh",
@@ -1079,7 +1074,7 @@ GROUPS = (
                         "/maps",
                         ".mesh-pending-row button:has-text('Admit')",
                         demo="device,meshadmin",
-                        steps=(("wait", 950), *mesh_details),
+                        steps=(("wait", 950), *device_detail),
                     ),
                     capture(
                         "mesh-admin-member",
@@ -1088,12 +1083,12 @@ GROUPS = (
                         "/maps",
                         ".mesh-sheet button:has-text('Block it for good')",
                         demo="device,meshadmin",
-                        steps=(*mesh_details, click(".mesh-member:has-text('Kitchen')")),
+                        steps=(*device_detail, click(".mesh-member:has-text('Kitchen')")),
                     ),
                     reuse(
                         mesh_scenarios,
                         "mesh-13-section-map-entry",
-                        "Mesh in the drawer",
+                        "Mesh in fixture details",
                         "The current mesh exposes member information and a link to its map.",
                     ),
                 ),
@@ -1151,7 +1146,7 @@ GROUPS = (
                         "/maps",
                         '.k-sheet:has-text("Share “Living Room”")',
                         demo="device",
-                        steps=(*device_detail, click(button("Share"))),
+                        steps=(*device_summary, click('[aria-label="Share device"]')),
                     ),
                     capture(
                         "mesh-share-invalid",

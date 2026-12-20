@@ -1669,15 +1669,16 @@ impl Player {
         self.fxb_format = fxb_format;
     }
 
-    /// A feature known only at run time, served after the static ones (empty: none).
+    /// Features known only at run time, served after the static ones: comma-separated
+    /// (empty: none).
     pub fn set_extra_feature(&mut self, f: &str) {
         self.extra_feature.clear();
         let _ = self.extra_feature.push_str(f);
     }
 
-    /// The static features, then the run-time one.
+    /// The static features, then the run-time ones.
     fn all_features(&self) -> impl Iterator<Item = &str> {
-        self.features.iter().copied().chain(Some(self.extra_feature.as_str()).filter(|f| !f.is_empty()))
+        self.features.iter().copied().chain(self.extra_feature.as_str().split(',').filter(|f| !f.is_empty()))
     }
 
     /// The features declared by [`Player::set_features`].

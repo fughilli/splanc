@@ -173,6 +173,8 @@ def test_ci_reserves_with_a_priority_class_from_the_event():
     # of CI is pr-ci. (dev is the default outside CI, never set here.)
     assert "merge_group" in expr and "push" in expr and "'merge-queue'" in expr, expr
     assert "'pr-ci'" in expr, expr
+    # Merge-train PRs gate merges: they reserve as merge-queue, not pr-ci.
+    assert "startsWith(github.head_ref, 'mergetrain/')" in expr, expr
     assert "--test_env=HITL_PRIORITY" in _gating_command(), "HITL_PRIORITY not forwarded to tests"
     assert re.search(r"(?m)^\s*merge_group:\s*$", _text()), "no merge_group trigger"
 

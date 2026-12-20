@@ -158,6 +158,22 @@ class BridgeDown(SystemExit):
     rule), named so the CI verdict reports RIG_DOWN (verdict_core `bridge_down`)."""
 
 
+class BridgeKeyMissing(SystemExit):
+    """The bridge's deploy key isn't where this run looks for it: a setup error in the
+    run, not a down bridge. Raised before any recovery step, which would all need the key."""
+
+
+def key_problem(key: str) -> str:
+    """Why `key` can't be used to log in to the bridge, or "" if it can (it is a readable
+    file). The default is pi/provisioning/secrets/deploy_key under the workspace, which is
+    gitignored: a fresh worktree has none."""
+    if not key or not os.path.isfile(key):
+        return f"the bridge deploy key is not at {key or '(empty path)'}"
+    if not os.access(key, os.R_OK):
+        return f"the bridge deploy key at {key} is not readable"
+    return ""
+
+
 def health(ssh_up: bool, units: dict[str, str] | None) -> tuple[str, list[str]]:
     """'healthy' | 'unhealthy' (SSH answers, a required unit isn't active, or its state
     couldn't be read) | 'unreachable' (no SSH), with the reasons."""
@@ -243,7 +259,17 @@ def ensure_healthy(
 ) -> dict:
     """The precheck every bridge HITL test starts with: healthy, go on; else recover it
     (precheck_plan) and check again. Still not healthy: BridgeDown, a rig-down failure.
-    Logs which rung recovered it."""
+    Logs which rung recovered it.
+
+    A missing deploy key fails at once (BridgeKeyMissing), with no recovery: without it
+    every unit check, and the reboot, fail, so the bridge would look unhealthy and end up
+    reported RIG DOWN while it was fine (a run from a worktree, 2026-12-19)."""
+    problem = key_problem(key)
+    if problem:
+        raise BridgeKeyMissing(
+            f"[bridge_recovery] FAIL: {problem}; set BRIDGE_DEPLOY_KEY (or --key) to the "
+            f"deploy key. Not checking or recovering {unit}: every step needs the key."
+        )
     state, why = check(res, addr, key)
     plan = precheck_plan(state)
     rec: dict = {"initial": state, "reasons": why, "plan": plan}

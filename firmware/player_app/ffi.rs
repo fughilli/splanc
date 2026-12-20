@@ -7297,6 +7297,66 @@ pub unsafe extern "C" fn lm_fx_xfade_cpu(a: *const u8, b: *const u8, out: *mut u
     *out.add(2) = bl;
 }
 
+/// TEST IMAGES ONLY (`LM_FXDG`, the real-render digest check; docs/design/p4-pie-simd.md
+/// §3): install a synthetic `n`-LED map, every LED mapped, at positions from integer
+/// arithmetic and IEEE basic ops only, so the host replay (`fxdg_replay`) builds the
+/// same map bit for bit.
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+#[no_mangle]
+pub unsafe extern "C" fn lm_fxdg_map(n: u32) -> u32 {
+    *addr_of_mut!(MAP_META) = None;
+    groups_forget();
+    gm::groups_changed();
+    reset_topo_cache();
+    FX_UV_READY = false;
+    FX_ROOM_READY = false;
+    pos_store().fill([F24::ZERO; 3]);
+    mapped_store().fill(0);
+    let n = (n as usize).min(fx_cap());
+    for i in 0..n {
+        pos_set(i, fxdg_pos(i, n));
+        mapped_store()[i / 32] |= 1 << (i % 32);
+    }
+    let mut id = Str64::new();
+    let _ = id.push_str("fxdg");
+    *addr_of_mut!(MAP_META) = Some((id, n as u32));
+    n as u32
+}
+
+/// LED `i` of the synthetic `n`-LED map (metres, about a 1 m cube).
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+fn fxdg_pos(i: usize, n: usize) -> [f32; 3] {
+    [
+        ((i * 37) % 101) as f32 / 101.0 - 0.5,
+        i as f32 / n as f32 - 0.5,
+        ((i * 13) % 29) as f32 / 29.0 * 0.3 - 0.15,
+    ]
+}
+
+/// TEST IMAGES ONLY (`LM_FXDG`): load `fxb` onto deck B, make it render and set the
+/// crossfade to `pos` in linear RGB, the PPA blend on or off (SetCrossfade.ppa_blend).
+/// `len` 0 just clears deck B and parks the crossfade at deck A.
+///
+/// # Safety
+/// `fxb` must point to `len` readable bytes.
+#[cfg(any(lm_cpu_400m, not(target_arch = "riscv32")))]
+#[no_mangle]
+pub unsafe extern "C" fn lm_fxdg_deck_b(fxb: *const u8, len: usize, pos: f32, ppa: bool) -> bool {
+    if fxb.is_null() || len == 0 {
+        fx_clear(DECK_B_IDX);
+        player().set_crossfade(0.0, kp::COLOR_RGB);
+        FX_XF_PPA = false;
+        return true;
+    }
+    if fx_load(DECK_B_IDX, core::slice::from_raw_parts(fxb, len)).is_err() {
+        return false;
+    }
+    fx_set_active(DECK_B_IDX, true);
+    player().set_crossfade(pos as f64, kp::COLOR_RGB);
+    FX_XF_PPA = ppa;
+    true
+}
+
 /// Switch the P4's lane executor (`on` = 1 on, the default; 0 off: every LED on
 /// the scalar VM), or with `on` < 0 just report. Writes a status line to `out`.
 ///
