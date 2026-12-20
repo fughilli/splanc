@@ -83,6 +83,17 @@ Agent feedback triage, for the Splanc team (docs/design/agent-feedback.md):
                                        diverge (exit 3: the failure didn't come back)
   feedback status <id> <received|reproduced|not_reproduced|fixed|wontfix> [--fixed-in X] [--message m]
   feedback fixture <id> | --file f --out f.json --expect ok/ok/sent   a regression fixture
+  feedback compile [--file f ...] [--limit 200] [--examples 2] [--json]
+                                       compile failures after agent edits: signatures ranked by
+                                       the agent-retry cost they caused, with example snippets
+
+Compile-failure reports (docs/design/agent-feedback.md):
+  telemetry [off|minimal|full]         show or set compile-error reports, sent when an agent's
+                                       effect edit doesn't compile. Default off: nothing is sent
+                                       (counts stay local). Opt in with "telemetry minimal"
+                                       (signature, retries, versions, a 3-line masked snippet) or
+                                       "telemetry full" (adds the program); SPLANC_COMPILE_TELEMETRY
+                                       overrides
 
 Demo night (docs/guides/demo-stage.md):
   stage [--port 7420] [--effort low|medium|high] [--lan] [--no-open]
