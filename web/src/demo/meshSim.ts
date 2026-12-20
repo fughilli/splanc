@@ -44,7 +44,7 @@ interface SimFixture {
   /** Not heard by the gateway before this (ms; a join takes a moment to go out). */
   heardFrom?: number;
   /** In no mesh (`meshnearby`): how the mesh hears it, and whether it can be invited. */
-  nearby?: { heardBy: number; via: number; rssi: number; invitable: boolean; nonce: number; kind: number };
+  nearby?: { heardBy: number; via: number; rssi: number; invitable: boolean; nonce: number; kind: number; touch?: boolean };
 }
 
 const FIXTURES: [string, string, number, number, [number, number, number]][] = [
@@ -103,7 +103,7 @@ function stateOf(f: SimFixture): MeshStateInfo {
       ? {
           nearby: sims
             .filter((o) => !o.on && o.nearby)
-            .map((o) => ({ node: o.node, keyHash: o.keyHash, nonce: o.nearby!.nonce, heardBy: o.nearby!.heardBy, rssi: o.nearby!.rssi, via: o.nearby!.via, kind: o.nearby!.kind, invitable: o.nearby!.invitable, ageS: 2 })),
+            .map((o) => ({ node: o.node, keyHash: o.keyHash, nonce: o.nearby!.nonce, heardBy: o.nearby!.heardBy, rssi: o.nearby!.rssi, via: o.nearby!.via, kind: o.nearby!.kind, invitable: o.nearby!.invitable, touch: !!o.nearby!.touch, ageS: 2 })),
           nearbyMeshes: [{ meshId: 0x2c91d004, tag: 0xd004, channel: 11, members: 3, rssi: -71 }],
         }
       : {}),
@@ -310,7 +310,10 @@ export async function setupMeshSim(opts: { admin: boolean; all: boolean; bridge?
     ble.nearby = { heardBy: sims[2]!.node, via: 2, rssi: -74, invitable: true, nonce: 0x6d10a002, kind: 1 };
     const late = await makeSim("", 0x2b77, -61, [-2.6, 0.9, 1.2]);
     late.nearby = { heardBy: sims[0]!.node, via: 1, rssi: -61, invitable: false, nonce: 0x2b77a003, kind: 0 };
-    sims.push(ble, late);
+    // A sealed lamp with a touch sensor, also on too long: a touch confirms instead.
+    const touch = await makeSim("", 0x4e05, -58, [1.6, 1.0, 2.2]);
+    touch.nearby = { heardBy: sims[1]!.node, via: 1, rssi: -58, invitable: false, nonce: 0x4e05a004, kind: 0, touch: true };
+    sims.push(ble, late, touch);
   }
   if (opts.bridge) await setupBridge(opts.bridge);
   // The app's view of the connection's mesh (the device card, the effect sheet's status).

@@ -150,6 +150,9 @@ uint32_t ns_mesh_dev_forge(void *m, uint32_t kind, const uint8_t *data, uint32_t
 uint32_t ns_mesh_discovery(void *m, int64_t now_us, uint8_t *beacon) __attribute__((weak));
 void ns_mesh_ble_beacon(void *m, const uint8_t *rec, int64_t now_us) __attribute__((weak));
 uint32_t ns_mesh_confirm(void *m, int64_t now_us) __attribute__((weak));
+uint32_t ns_mesh_invite_held(void *m, int64_t now_us) __attribute__((weak));
+// Lamp power (power_ffi.rs): a touch sensor is bound as the toggle trigger.
+bool lm_power_has_trigger() __attribute__((weak));
 void lm_ble_mesh_beacon(const uint8_t *b) __attribute__((weak));
 void lm_ble_mesh_scan(uint32_t permille) __attribute__((weak));
 uint32_t lm_ble_mesh_take_beacon(uint8_t *out) __attribute__((weak));
@@ -594,6 +597,8 @@ void discovery_pass() {
   uint8_t rec[12];
   for (int i = 0; i < 8 && lm_ble_mesh_take_beacon && lm_ble_mesh_take_beacon(rec); i++)
     ns_mesh_ble_beacon(g_mesh, rec, now);
+  // A lamp with a touch sensor says so: a held invite then waits for a touch (HELLO_TOUCH).
+  ns_mesh_set(g_mesh, 21, lm_power_has_trigger && lm_power_has_trigger() ? 1 : 0);
   uint8_t b[5] = {0};
   const uint32_t d = ns_mesh_discovery(g_mesh, now, b);
   lm_ble_mesh_beacon((d & 1) ? b : nullptr);  // unchanged data: no HCI traffic
@@ -1129,6 +1134,18 @@ bool console(const char *line) {
 }
 
 }  // namespace lm_mesh
+
+// main.cpp poll_power: an invite held for a physical confirm claims the next touch (the lamp
+// does not toggle) and the touch confirms it (docs/design/mesh-discovery-invite.md §6.3).
+extern "C" uint32_t lm_mesh_invite_held() {
+  return g_mesh && ns_mesh_invite_held ? ns_mesh_invite_held(g_mesh, esp_timer_get_time()) : 0;
+}
+extern "C" uint32_t lm_mesh_confirm_touch() {
+  if (!g_mesh || !ns_mesh_confirm) return 0;
+  const uint32_t r = ns_mesh_confirm(g_mesh, esp_timer_get_time());
+  Console().printf("[inv] touch confirm held=%lu\n", (unsigned long)r);
+  return r;
+}
 
 // RX: while the mesh is on, reap with the RX vector and offer every frame to the mesh
 // before the STA path (§4.1). Bounded: a flood of mesh frames can't pin the drain.

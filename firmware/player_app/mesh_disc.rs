@@ -10,7 +10,7 @@
 
 use core::fmt::Write;
 
-use splanc_mesh::discovery::{duties, Beacon, Situation, HELLO_BUSY, HELLO_INVITABLE};
+use splanc_mesh::discovery::{duties, Beacon, Situation, HELLO_BUSY, HELLO_INVITABLE, HELLO_TOUCH};
 
 use crate::{Buf, Mesh};
 
@@ -30,7 +30,7 @@ pub unsafe extern "C" fn ns_mesh_discovery(m: *mut Mesh, now_us: i64, beacon: *m
     let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked: false, asked: m.stack.nearby_asked(now_us), invitable });
     let s = &mut m.stack;
     s.disco.hello = d.hello;
-    s.disco.flags = (invitable as u8 * HELLO_INVITABLE) | (d.busy as u8 * HELLO_BUSY);
+    s.disco.flags = (invitable as u8 * HELLO_INVITABLE) | (d.busy as u8 * HELLO_BUSY) | (m.touch as u8 * HELLO_TOUCH);
     let scan = d.scan_permille.min(m.disc_scan_cap);
     m.disc_scan = scan;
     if d.beacon && !beacon.is_null() {
@@ -75,7 +75,14 @@ pub(crate) fn report_invite(m: &Mesh, now: i64, w: &mut Buf<'_>) -> bool {
     .is_ok()
 }
 
-/// A physical confirmation (console `MESH CONFIRM`, later a touch or the button): 1 if it
+/// An invite is held for a physical confirmation (outside the pairing window, in time): the
+/// lamp's touch sensor confirms it instead of toggling the lamp (main.cpp poll_power).
+#[no_mangle]
+pub unsafe extern "C" fn ns_mesh_invite_held(m: *mut Mesh, now_us: i64) -> u32 {
+    (*m).stack.invite_rx.held.is_some_and(|(_, until)| now_us < until) as u32
+}
+
+/// A physical confirmation (console `MESH CONFIRM`, a touch on a lamp with a sensor): 1 if it
 /// released a held invite.
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_confirm(m: *mut Mesh, now_us: i64) -> u32 {
