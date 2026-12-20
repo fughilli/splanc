@@ -67,6 +67,15 @@ def test_gate_passes_a_symmetric_flagged_pair():
     assert ok, why
 
 
+def test_gate_passes_rig1_noise():
+    # #1029's three hitl-rig-1 runs (2026-12-19): sigmas 0.351 / 0.234 m, A->B vs B->A
+    # 3.103 / 2.869 m. Ordinary rig-1 noise (main has 0.468), failed at the old 0.30.
+    ok, why = verdict(_pair(3103, 351, 2869, 234))
+    assert ok, why
+    ok, why = verdict(_pair(1639, 351, 878, 234))
+    assert ok, why
+
+
 def test_gate_failures():
     # B->A missing.
     r = _gate(PEER, BA)
@@ -76,7 +85,7 @@ def test_gate_failures():
     ok, why = verdict(_gate(PEER, BA.replace("phase_self=39", "phase_self=41")))
     assert not ok and any("disagree" in w for w in why)
     # A wide estimate, too few exchanges, A->B vs B->A apart, "calibrated".
-    for bad in ("sigma_mm=400", "n=3", "range_mm=1500", "cal=1"):
+    for bad in ("sigma_mm=600", "n=3", "range_mm=1500", "cal=1"):
         key = bad.split("=")[0]
         line = " ".join(bad if t.startswith(key + "=") else t for t in BA.split())
         assert not verdict(_gate(PEER, line))[0], bad

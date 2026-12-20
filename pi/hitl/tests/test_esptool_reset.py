@@ -89,6 +89,7 @@ def test_every_catalog_esp_dut_is_native_usb():
         "catalog-sdr.json",
         "catalog-phone.json",
         "catalog-mac.json",
+        "catalog-mac-2.json",
         "catalog-meshbench.json",
     ):
         path = _repo_file("pi/hitl/reserve/" + name)

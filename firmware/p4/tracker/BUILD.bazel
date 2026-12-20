@@ -11,6 +11,7 @@ load("@embedded//rules:firmware.bzl", "firmware_binary")
 load("@embedded//rules:flash.bzl", "esptool_flash")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_static_library", "rust_test")
 load("//firmware/p4:flash_baud.bzl", "P4_FLASH_BAUD")
 
@@ -74,6 +75,7 @@ cc_library(
     srcs = [
         "lh_p4.h",
         "tracker_service.cpp",
+        "tracker_start.h",
         "usb_tracker.cpp",
         "usb_tracker.h",
     ],
@@ -85,11 +87,24 @@ cc_library(
     ],
 )
 
+# The start policy and all-or-nothing queue creation (tracker_start.h), on the host.
+cc_test(
+    name = "tracker_start_test",
+    srcs = [
+        "tracker_start.h",
+        "tracker_start_test.cc",
+    ],
+    deps = ["@rules_requirements//cc:case"],
+)
+
 # The tracker as a player module (player_module.h): link it and it registers itself.
 # The P4 player images take it with --//firmware/p4:tracker.
 cc_library(
     name = "tracker_module",
-    srcs = ["tracker_module.cpp"],
+    srcs = [
+        "tracker_module.cpp",
+        "tracker_start.h",
+    ],
     target_compatible_with = _P4_ONLY,
     deps = [
         ":tracker_service",

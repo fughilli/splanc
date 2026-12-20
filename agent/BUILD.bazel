@@ -70,6 +70,8 @@ LIGHT_TESTS = [
     # The ops (Grafana) events + the dashboards / alert rules that read them.
     "tests/ops.test.ts",
     "tests/billing_email.test.ts",
+    # The agent's WebSocket send backpressure (src/sendPacer.ts): pure logic.
+    "tests/send_pacer.test.ts",
 ]
 
 TESTS = glob(

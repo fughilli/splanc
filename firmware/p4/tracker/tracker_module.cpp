@@ -52,6 +52,7 @@
 #include <string.h>
 
 #include "firmware/p4/tracker/tracker_service.h"
+#include "firmware/p4/tracker/tracker_start.h"
 #include "firmware/player_app/player_ffi.h"
 #include "firmware/player_app/player_module.h"
 
@@ -63,6 +64,10 @@ uint32_t g_out = 0, g_out_fail = 0;
 int64_t g_poll_last_us = 0, g_poll_gap_max_us = 0, g_send_gap_max_us = 0;
 float g_mount[16];
 bool g_mount_valid = false;
+// The service's start (start_when_wanted, tracker_start.h).
+bool g_started = false, g_start_failed = false;
+volatile bool g_lh_heard = false;  // /lh/* OSC arrived: the host's lighthouse service is there
+bool g_seen = false;               // a tracker ran on this lamp before (NVS "seen", read at begin)
 // The mount is written by the network task (OSC) and read by the render task (frame()).
 portMUX_TYPE g_mount_mux = portMUX_INITIALIZER_UNLOCKED;
 // Prediction (OSC /lh/predict, /lh/lead), written by the network task.
@@ -218,6 +223,7 @@ bool osc_mat(const Osc &o, float m[16]) {
 
 bool on_osc(const uint8_t *data, size_t len) {
   if (len < 4 || memcmp(data, "/lh/", 4) != 0) return false;
+  g_lh_heard = true;
   Osc o;
   if (!osc_parse(data, len, &o)) return true;  // ours, malformed: drop
   if (strcmp(o.addr, "/lh/station") == 0) {
@@ -313,16 +319,51 @@ size_t osc_floats(uint8_t *out, const char *addr, const float *v, int n) {
 }
 
 // --- hooks ---------------------------------------------------------------------------
+// The service starts from poll() (tracker_start.h): once the running image is confirmed,
+// and only on a lamp with a tracker set up. Every P4 release image carries this module;
+// in v1.19.0 it started at boot on every lamp, and its unchecked 80 KB internal-RAM queue
+// crashed 1620-LED lamps in the OTA trial boot (rolled back).
+
+bool tracker_seen() {
+  nvs_handle_t h;
+  if (nvs_open(kNvsNs, NVS_READONLY, &h) != ESP_OK) return false;
+  uint8_t v = 0;
+  const bool seen = nvs_get_u8(h, "seen", &v) == ESP_OK && v;
+  nvs_close(h);
+  return seen;
+}
+
 void begin() {
   load_mount();
-  lm_module_log("[tracker] Vive tracker on the USB OTG port; mount %s\n", g_mount_valid ? "loaded" : "not set");
+  g_seen = tracker_seen();
+  lm_module_log("[tracker] Vive tracker module; mount %s, %s; starts once the boot is confirmed\n",
+                g_mount_valid ? "loaded" : "not set", g_seen ? "a tracker was seen before" : "no tracker seen yet");
+}
+
+void start_when_wanted() {
+  const bool configured = g_mount_valid || g_lh_heard || g_seen;
+  if (!trk::want_start(g_started, g_start_failed, lm_module_boot_confirmed(), configured)) return;
+  lm_module_log("[tracker] starting: Vive tracker on the USB OTG port\n");
   // Until the tracker is configured: below render (10) and the loop (9). Configured (tracking
   // or not): above render and the transmit task (11), so light goes into the kernel at once
   // (tens of µs a report). The slow solves run on a worker below render (tracker_service.cpp):
   // a bootstrap may take a while, but the light it needs keeps coming in meanwhile. The
   // USB host tasks above render too: they stamp each report's arrival, which the tracker's
   // clock mapping and latency figures rest on.
-  tracker_service_start(7, 12, 13, 1);
+  if (tracker_service_start(7, 12, 13, 1)) {
+    g_started = true;
+    nvs_handle_t h;
+    if (nvs_open(kNvsNs, NVS_READWRITE, &h) == ESP_OK) {
+      uint8_t v = 0;
+      if (nvs_get_u8(h, "seen", &v) != ESP_OK || !v) {
+        nvs_set_u8(h, "seen", 1);
+        nvs_commit(h);
+      }
+      nvs_close(h);
+    }
+  } else {
+    g_start_failed = true;  // logged by the service; off until the next boot
+  }
 }
 
 // The head pose `dt_s` after the pose: constant acceleration and angular rate (world).
@@ -413,6 +454,7 @@ void frame(const LmFrameTiming *t) {
 }
 
 void status() {
+  if (!g_started) return;
   static TrackerPose prev = {};
   static int64_t prev_us = 0;
   TrackerPose p;
@@ -482,6 +524,8 @@ void status() {
 
 // The pose out to the host that drives us (it draws the tracker and the fixture).
 void poll() {
+  start_when_wanted();
+  if (!g_started) return;
   static int64_t last_us = 0;
   static uint32_t last_seq = 0;
   static uint8_t last_state = LH_LOST;

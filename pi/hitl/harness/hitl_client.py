@@ -43,6 +43,7 @@ from typing import NamedTuple
 
 import esptool_reset
 import hitl_metrics
+import phase_timer
 import serial_capture
 
 
@@ -213,7 +214,11 @@ class WaitPolicy:
     """When a queued client stops waiting for activation. Pure (see QueueWatch).
 
     * legacy_timeout — against a daemon that predates priorities (no queue-progress
-      fields): the old fixed timeout (2400 s), unchanged behaviour.
+      fields, e.g. amd-rig's :8088 phone daemon): give up once our queue position
+      has not dropped for this long (2400 s). It used to be a fixed cap on the whole
+      wait, which failed a waiter still moving up a long FIFO (main's
+      android_kiosk_journey went from position 12 to 1, then gave up at 2400 s). A
+      daemon that reports no position still gives up at 2400 s, as before.
     * stall_timeout ($HITL_QUEUE_STALL_TIMEOUT, default 3600 s) — against a
       priority-aware daemon: give up only after the queue made NO progress for this
       long (progress = our position dropped, or a unit we can use was freed). Default
@@ -357,8 +362,15 @@ class QueueWatch:
         if p.hard_cap is not None and waited >= p.hard_cap:
             return f"within {p.hard_cap:.0f}s"
         if not self.aware:
-            if waited >= p.legacy_timeout:
-                return f"within {p.legacy_timeout:.0f}s"
+            if waited >= p.max_wait:
+                return f"within the {p.max_wait:.0f}s safety cap (HITL_ACTIVATE_MAX)"
+            if now - self.progress_at >= p.legacy_timeout:
+                if self.progress_at == self.start:
+                    return f"within {p.legacy_timeout:.0f}s"
+                return (
+                    f"(queue position stalled for {now - self.progress_at:.0f}s; "
+                    f"waited {waited:.0f}s)"
+                )
             return None
         if waited >= p.max_wait:
             return f"within the {p.max_wait:.0f}s safety cap (HITL_ACTIVATE_MAX)"
@@ -610,6 +622,7 @@ class Reservation:
     # --- lifecycle -------------------------------------------------------
     def acquire(self) -> None:
         """Reserve a matching free rig and hold it with a heartbeat thread."""
+        t_req = time.monotonic()
         self._gen_key()
         if self.priority == "dev":
             self._dev_backoff()
@@ -641,8 +654,11 @@ class Reservation:
         # (see WaitPolicy), and an old daemon for the legacy fixed 2400 s.
         env = os.environ.get("HITL_ACTIVATE_TIMEOUT")
         self._await_active(float(env) if env else None)
+        self._t_active = time.monotonic()
+        phase_timer.record("reserve-wait", t_req, self._t_active)
         print(
-            f"reserved: id={self.id} on {self.server} unit={self._unit} class={self.priority}",
+            f"reserved: id={self.id} on {self.server} unit={self._unit} class={self.priority}"
+            f" waited={self._t_active - t_req:.0f}s",
             flush=True,
         )
         # Default the gate's HITL_METRIC records to this rig + DUT.
@@ -1087,7 +1103,11 @@ class Reservation:
             q = "?outcome=cancelled" if outcome == "cancelled" else ""
             try:
                 _post(f"{self.server}/reservation/{self.id}/release{q}")
-                print("released", flush=True)
+                held = getattr(self, "_t_active", None)
+                print(
+                    "released" + (f" held={time.monotonic() - held:.0f}s" if held else ""),
+                    flush=True,
+                )
             except Exception as e:  # noqa: BLE001
                 print(f"release: {e}", flush=True)
         self.id = None
@@ -1286,6 +1306,15 @@ class Reservation:
         lock_dir = lock_dir or self.SERIALIZE_LOCK_DIR
         if isinstance(remote_cmd, list):
             remote_cmd = shlex.join(remote_cmd)
+        kind = phase_timer.classify_remote(remote_cmd)
+        if kind:
+            with phase_timer.phase(kind):
+                return self._ssh_serialized(remote_cmd, capture, timeout, lock_dir)
+        return self._ssh_serialized(remote_cmd, capture, timeout, lock_dir)
+
+    def _ssh_serialized(
+        self, remote_cmd: str, capture: bool, timeout: float | None, lock_dir: str
+    ) -> subprocess.CompletedProcess:
         # Pause the serial capture INSIDE the base64'd command (ssh() can't see it).
         if self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
@@ -1578,6 +1607,18 @@ class Reservation:
         AP" on every subnet. The forwarded port is the one that actually matters —
         if the rig can open it, the tunnel works.
         """
+        if host.rstrip(".").lower().endswith(".local"):
+            # A network DUT is seeded by its mDNS name and the rig's daemon resolves it
+            # host-side before injecting it (the reservation container has no mDNS). A
+            # name still ending in .local here means the RIG could not resolve it: its
+            # mDNS (avahi) is down, which is rig trouble, not the DUT. hitl-rig-1's avahi
+            # failed at boot on 2026-12-15 (stale PID file) and fpga_ws281x reported a
+            # "foreign AP" for two days while the board sat on the LAN, resolvable from
+            # rig-2.
+            raise ReserveError(
+                f"rig could not resolve DUT name {host} (the rig's mDNS is down: check "
+                f"`systemctl status avahi-daemon` on the rig)"
+            )
         ports = tuple(dict.fromkeys(ports))  # de-dup (the forwarded port may be 443)
         portlist = " ".join(str(p) for p in ports)
         # POSIX sh (no `seq`); /dev/tcp is a bash feature, so the connect is bash -c.

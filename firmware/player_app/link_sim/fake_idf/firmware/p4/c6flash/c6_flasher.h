@@ -1,6 +1,21 @@
-// Host link simulation: the declarations of firmware/p4/c6flash/c6_flasher.h (that
-// library builds for the chip only). sim.cc implements them: the simulated C6 always
+// Host link simulation: a copy of firmware/p4/c6flash/c6_flasher.h (that library builds
+// for the chip only; keep the two in step). sim.cc implements it: the simulated C6 always
 // runs the image the P4 carries, so nothing is ever flashed.
+// Flash the on-board ESP32-C6 from the P4 over SDIO (docs/design/p4-c6-split.md §5.1,
+// docs/design/c6-sdio-dfu.md).
+//
+// The C6 ROM's SDIO downloader only loads RAM and jumps (the SIP protocol), so the P4
+// uploads Espressif's flasher stub (esp-flasher-stub, pinned) through it and then drives
+// the stub with esptool commands over the SDIO packet registers. The images come from a
+// bundle built by c6_bundle.py, zlib-compressed, each checked by MD5 after writing; an
+// image whose region already holds it (by MD5) is not written at all, so the bootloader and
+// partition table are written only when they change.
+//
+// This ROM path needs the IO9 bodge wire: the C6 ROM starts its SDIO downloader only for
+// the GPIO9 strap (c6-sdio-dfu.md §7). Bodge-free boards go through our flasher app instead
+// (c6dfu_client.h); this path stays for boards with the wire and for their one-time move to
+// the flasher layout. The SDIO pins are slot 1 through the GPIO matrix. The SDMMC host must
+// be free.
 #pragma once
 
 #include <stddef.h>
@@ -8,12 +23,16 @@
 
 struct C6Pins {
   int en;    // C6 EN (CHIP_PU), active high
-  int boot;  // C6 IO9: low at reset = ROM downloader
-  int clk, cmd, d0, d1, d2, d3;
+  int boot;  // C6 IO9 if a bodge wire brings it to the P4 (low at reset = ROM downloader), else -1
+  int clk, cmd, d0, d1, d2, d3;  // P4 GPIOs of the SDIO slot; d2 doubles as the DFU strap
 };
 
-// The Waveshare ESP32-P4-WIFI6 (the C6's IO9 / BOOT, pad 4 of J2 next to the C6, jumpered to P4 GPIO4).
-constexpr C6Pins kWaveshareP4Wifi6 = {54, 4, 18, 19, 14, 15, 16, 17};
+// The Waveshare ESP32-P4-WIFI6 / Espressif P4 boards: EN on GPIO54, SDIO slot 1 on
+// 18/19/14..17. GPIO4 is where bring-up boards jumpered the C6's IO9 (pad 4 of J2); on a
+// bodge-free board it is an unconnected header pin, and c6_flash simply finds no ROM.
+constexpr C6Pins kWaveshareP4Wifi6 = {54, -1, 18, 19, 14, 15, 16, 17};
+// The same board with the bodge wire (C6 IO9 -> P4 GPIO4): only c6migrate's "C6 BRINGUP".
+constexpr C6Pins kWaveshareP4Wifi6Bodged = {54, 4, 18, 19, 14, 15, 16, 17};
 
 // A c6_bundle.py blob: its images and the app's ELF SHA-256.
 struct C6Bundle {
@@ -24,10 +43,44 @@ struct C6Bundle {
 // The app ELF SHA-256 the bundle carries (32 bytes), or nullptr if it isn't a bundle.
 const uint8_t* c6_bundle_app_sha(const C6Bundle& b);
 
-// Reset the C6 into its ROM downloader, upload the stub, write and verify every image,
-// then reset it into its new firmware. Progress goes to `log` (printf-like; may be null).
-// Returns 0 on success, else a negative step number (logged).
-int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
+// The image the bundle writes at `offset` (uncompressed size, zlib stream), or false.
+bool c6_bundle_image(const C6Bundle& b, uint32_t offset, uint32_t* size, const uint8_t** z, uint32_t* zsize);
+// Its images in write order: how many, the i-th one's offset, an offset's MD5 (16 bytes).
+uint32_t c6_bundle_count(const C6Bundle& b);
+uint32_t c6_bundle_offset(const C6Bundle& b, uint32_t i);
+bool c6_bundle_md5(const C6Bundle& b, uint32_t offset, const uint8_t** md5);
 
-// Reset the C6 into its own firmware (BOOT released).
+// c6_flash's results. Negative = failed; the "no downloader" ones mean the C6 never reached
+// its ROM downloader (or isn't listening on SDIO there), so nothing was written.
+enum {
+  C6_FLASH_OK = 0,
+  C6_FLASH_NO_CARD = -3,      // no SDIO answer
+  C6_FLASH_NO_LINK = -4,      // card, but the SLC setup didn't take
+  C6_FLASH_NO_SIP = -5,       // the stub upload failed: not the ROM downloader
+  C6_FLASH_NO_STUB = -6,      // the stub didn't start: not the ROM downloader
+};
+inline bool c6_flash_no_downloader(int rc) { return rc <= C6_FLASH_NO_CARD && rc >= C6_FLASH_NO_STUB; }
+
+// Get the C6 into its ROM downloader (IO9 low across EN: needs pins.boot, the bodge), upload
+// the stub, write and verify every image that differs, then reset it into its new firmware
+// (EN pulse). Progress goes to `log` (printf-like; may be null).
+int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...), uint8_t* dma = nullptr,
+             size_t dma_cap = 0);
+
+// The one-time migration of a factory C6 (Espressif's ESP-Hosted slave, c6-sdio-dfu.md §5):
+// install the full bundle's flasher (the image at C6_FLASHER_OFFSET) through ESP-Hosted's
+// own OTA; from that foreign slot the flasher writes itself into our factory slot and our
+// partition table, restarts on our layout and writes the front end. Never called by the
+// player: c6migrate's "C6 MIGRATE" only, until the path is proven on hardware. Returns 0
+// when the C6 runs the front end; C6_MIGRATE_NOT_HOSTED when no ESP-Hosted slave answered
+// (nothing was changed); another negative on failure (logged with what state it left).
+enum { C6_MIGRATE_NOT_HOSTED = -200 };
+constexpr uint32_t C6_FLASHER_OFFSET = 0x10000;  // the factory slot (partitions_c6_frontend.csv)
+int c6_migrate_hosted(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...));
+
+// Whether anything on the C6 answers SDIO card init right now (the ROM downloader, our
+// front end, ESP-Hosted). Takes and frees the SDMMC host.
+bool c6_card_answers(const C6Pins& pins);
+
+// Reset the C6 into its own firmware (no strap: EN pulsed, D2 and IO9 released).
 void c6_reset_normal(const C6Pins& pins);

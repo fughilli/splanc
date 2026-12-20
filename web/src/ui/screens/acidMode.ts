@@ -58,7 +58,13 @@ import {
   withDeviceLock,
 } from "../../effects/devicePerf";
 import { isAutoBindable, MidiRouter } from "../../midi/router";
-import { ColorSwatch } from "../kit/hsvPicker";
+import { ColorSwatch, type ColorSwatchHandle } from "../kit/hsvPicker";
+import {
+  describeLiveUniformResult,
+  liveDeviceSink,
+  planLiveUniformChange,
+  type LiveUniformCall,
+} from "../../effects/ai/liveUniforms";
 import {
   midiListSummary as sharedMidiListSummary,
   validateMidiMappings,
@@ -69,13 +75,17 @@ import { effectStore } from "../../store/effectStore";
 import { chatLogStore, newChatLogSessionId } from "../../store/chatLogStore";
 import { registerChatDriver } from "../../net/remoteChat";
 import { mapStore } from "../../store/mapStore";
-import { deviceMaps } from "./deviceMapCard";
+import { deviceMapTitle, deviceMaps } from "./deviceMapCard";
 import { appState } from "../app/state";
+import { aiFixtureTurnOpts, deviceConnected, type AiFixtureView } from "./aiFixture";
 import { deviceStore } from "../../store/deviceStore";
 import { shouldPushOnConnect } from "../../effects/editor/autoPush";
 import { StatusPill, confirmDialog, icon, toast, type PillState } from "../kit";
 import { aiSummary, appFileBugHook, confirmFilingText } from "../../bugs/appBugReport";
 import { TurnHistory, TurnRecorder } from "../../feedback/agentTrace";
+import { recordEditorCompile } from "../../feedback/appCompileTelemetry";
+import type { CompileDiagnostic } from "../../feedback/compileFailure";
+import { compileFailureNote, maybeCompileFailureBubble } from "./compileFailureBubble";
 import type { FeedbackScreenContext } from "../../feedback/appFeedback";
 import { openAgentFeedbackSheet, reportButton } from "./agentFeedbackSheet";
 import { installAcidStyles } from "./acidMode.css";
@@ -155,9 +165,15 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   const scrim = document.createElement("div");
   scrim.className = "acid-scrim";
 
+  /** Live uniform values by slot for the current program (lastUniforms), as moved by
+   * the colour swatches, MIDI and set_live_uniforms; cleared on each new effect. */
+  const liveVals = new Map<number, number[]>();
+  const swatches = new Map<number, ColorSwatchHandle>();
+
   // MIDI: turn knobs into live uniform moves (preview + device), just like the
   // editor, but with no on-screen panel to reflect.
   const midiRouter = new MidiRouter((u) => {
+    liveVals.set(u.slot, u.value);
     preview?.setUniform(u.slot, u.value);
     const c = appState.client;
     if (c?.isConnected) c.live.setUniform(u.slot, u.value);
@@ -196,7 +212,8 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   const unsubPill = appState.subscribe(() => {
     syncPill();
     if (!disposed) pushOnConnect();
-    if (play && !playMapIsFixture) void loadFixtureMap();
+    // Follow the connected fixture's map (as the effect editor does).
+    if (!playMapIsFixture) void loadFixtureMap();
   });
   syncPill();
 
@@ -299,10 +316,9 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   const colorsRow = document.createElement("div");
   colorsRow.className = "acid-colors";
   colorsRow.hidden = true;
-  /** Live colour values by slot, for the current program (lastUniforms). */
-  const colorVals = new Map<number, number[]>();
   function renderColors(uniforms: FxUniform[]): void {
-    colorVals.clear();
+    liveVals.clear();
+    swatches.clear();
     const colors = uniforms.filter((u) => u.ui.kind === "color");
     colorsRow.replaceChildren(
       ...colors.map((u) => {
@@ -313,12 +329,13 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
           alpha: u.width >= 4,
           title: u.name.replace(/_/g, " "),
           onInput: (v) => {
-            colorVals.set(u.slot, v);
+            liveVals.set(u.slot, v);
             preview?.setUniform(u.slot, v);
             const c = appState.client;
             if (c?.isConnected) c.live.setUniform(u.slot, v);
           },
         });
+        swatches.set(u.slot, swatch);
         const name = document.createElement("span");
         name.textContent = u.name.replace(/_/g, " ");
         item.append(swatch.el, name);
@@ -447,6 +464,9 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   // is for visitors on their own phones, who don't report on the owner's setup.
   const turnHistory = new TurnHistory();
   const feedLog: { role: "user" | "assistant"; text: string }[] = [];
+  let agentProvider: string | null = null;
+  /** This turn's first AI compile failure: the one-time bubble's subject. */
+  let turnCompileFailure: CompileDiagnostic | null = null;
   const feedbackCtx: FeedbackScreenContext = {
     surface: "web-acid",
     history: turnHistory,
@@ -556,7 +576,10 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
             appendMsg("think", narrateTool(name));
           },
           onSetScript: (source) => onSetScript(source),
-          onPrompt: (info) => recorder.onPrompt(info),
+          onPrompt: (info) => {
+            agentProvider = info.provider;
+            recorder.onPrompt(info);
+          },
           onTrace: (ev) => recorder.onTrace(ev),
           onCapturePreview: async () => capturePreviewPng(provider !== undefined),
           // Tool groups. The free relay allows only set_script, capture_preview,
@@ -571,6 +594,11 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
                 onSetMidiMapping: async (mappings: MidiMappingCall[]) => applyMidiMappings(mappings),
                 onEstimatePerformance: async () => estimateFleetReport(),
               }),
+          // set_live_uniforms, as in the effect editor (not on the free relay: it
+          // accepts only its five DEMO_TOOLS; not in play mode: set_script only).
+          ...(provider === undefined && !play
+            ? { onSetLiveUniforms: async (call: LiveUniformCall) => applyLiveUniforms(call) }
+            : {}),
           ...(provider === undefined && canMeasure(perfDeviceFromClient(appState.client))
             ? { onMeasureOnDevice: async (args: MeasureOnDeviceCall) => measureOnFixture(args) }
             : {}),
@@ -589,7 +617,11 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
         deviceCosts,
         play ? ACID_PLAY_SYSTEM : ACID_SYSTEM,
         provider,
-        play ? { ...ACID_PLAY_TURN, finishAfterScript: scriptAccepted } : {},
+        {
+          ...(play ? { ...ACID_PLAY_TURN, finishAfterScript: scriptAccepted } : {}),
+          // The same FIXTURE context and LED groups as the effect editor's agent.
+          ...(await aiFixtureTurnOpts(aiView)),
+        },
       );
       clearThinking();
       turnOutcome = result.outcome;
@@ -640,6 +672,19 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       const trace = recorder.finish({ reply, outcome: turnOutcome ?? "complete", error: turnError, sourceAfter: currentSource });
       turnHistory.push(trace);
       if (replyEl && !play && provider === undefined) attachReport(replyEl, trace.turn);
+      // Automatic compile-error reports are opt-in (D-867): the first AI compile
+      // failure on this install offers them, once.
+      const cf = turnCompileFailure;
+      turnCompileFailure = null;
+      if (cf && !play) {
+        const bubble = maybeCompileFailureBubble({
+          diagnostic: cf,
+          ...(provider === undefined
+            ? { onSend: () => void openAgentFeedbackSheet(feedbackCtx, trace.turn, { initialReasons: ["stuck"], initialNote: compileFailureNote(cf) }) }
+            : {}),
+        });
+        if (bubble) feed.appendChild(bubble);
+      }
       scrollFeed();
       // Snapshot the transcript for off-device debugging. Best-effort.
       void chatLogStore.record({
@@ -660,6 +705,19 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   async function onSetScript(source: string): Promise<string> {
     currentSource = source;
     const r = await worker.compile(source);
+    // Compile failures after AI edits (feedback/compileFailure.ts). Every compile
+    // here is the AI's; play mode is a visitor's phone, which never chose this.
+    if (!play) {
+      turnCompileFailure ??= recordEditorCompile("web-acid", {
+        source,
+        ok: r.ok,
+        diagnostics: r.diagnostics,
+        origin: "agent",
+        ...(r.compilerUnavailable !== undefined ? { unavailable: true } : {}),
+        provider: agentProvider,
+        conversation: () => feedLog,
+      });
+    }
     if (!r.ok && r.compilerUnavailable !== undefined) {
       // The compiler bundle couldn't be downloaded (a network problem, retried
       // in the background): not the script's fault. Keep the last good effect,
@@ -709,6 +767,33 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     return `Compiled OK — ${r.uniforms.length} uniforms, ${r.bytecode.length} bytes; ${deviceNote}.${warningsFeedback(r.warnings)}`;
   }
 
+  /** set_live_uniforms (#452), as in the effect editor: change only the named live
+   * values — preview, the colour swatches, and the fixture when it plays this effect. */
+  function applyLiveUniforms(call: LiveUniformCall): string {
+    const live = lastUniforms.map((u) => ({ slot: u.slot, value: liveVals.get(u.slot) ?? u.default }));
+    const plan = planLiveUniformChange(lastUniforms, live, call);
+    const c = appState.client;
+    const playing = uploadedFxb !== null && uploadedTo === deviceStore.activeId();
+    const device = liveDeviceSink({
+      demo: false,
+      connected: c?.isConnected ?? false,
+      runningEffectId: playing ? ACID_EFFECT_ID : null,
+      effectId: ACID_EFFECT_ID,
+      pushedCurrent: lastBytecode !== null && uploadedFxb === lastBytecode,
+    });
+    for (const ch of plan.changes) {
+      liveVals.set(ch.slot, ch.to);
+      swatches.get(ch.slot)?.set(ch.to);
+      preview?.setUniform(ch.slot, ch.to);
+      if (c?.isConnected && (device === "sent" || device === "sent-maybe-stale")) c.live.setUniform(ch.slot, ch.to);
+    }
+    return describeLiveUniformResult(plan, {
+      preview: preview !== null,
+      device,
+      midiBound: midiStore.bindings(ACID_EFFECT_ID),
+    });
+  }
+
   /** Upload a compiled program + its default uniforms; null on success, else the
    * error. Shared by set_script and the push-on-connect path. */
   async function uploadToDevice(c: NonNullable<typeof appState.client>, bytecode: Uint8Array, uniforms: FxUniform[]): Promise<string | null> {
@@ -717,7 +802,7 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
       uploadedFxb = bytecode;
       uploadedTo = deviceStore.activeId();
       // Defaults, except colours the user has picked live since (same program).
-      const defaults = uniforms.map((u) => ({ slot: u.slot, value: colorVals.get(u.slot) ?? u.default }));
+      const defaults = uniforms.map((u) => ({ slot: u.slot, value: liveVals.get(u.slot) ?? u.default }));
       if (defaults.length > 0) c.setUniforms(defaults);
       appendMsg("think", "📤 Sent it to your lights");
       return null;
@@ -937,22 +1022,49 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
     mapView.setLedColors(preview.shadeAll(positions));
   }
 
-  /** Play mode: show the connected Halloween fixture's own layout (the map it
-   * stores; play mode's screen fetched it already, else fetch it now). Keeps the
-   * stand-in grid when there's no fixture or it has no map. */
+  /** Show the connected fixture's own layout (the map it stores; play mode's screen
+   * fetched it already, else fetch it now), so the preview and the AI's FIXTURE context
+   * are the lights the effect goes to. Keeps the current backdrop when there's no
+   * fixture or it has no map. */
   let playMapIsFixture = false;
+  // The map the preview shows, as the AI turn's target fixture (aiFixture.ts).
+  let aiView: AiFixtureView | null = null;
   let fixtureMapClient: unknown = null;
   async function loadFixtureMap(): Promise<void> {
     const c = appState.client;
-    if (!c || c === fixtureMapClient) return;
+    // Only once connected: a client still connecting has no map to read yet, and
+    // claiming it here would stop the retry when it connects.
+    if (!c?.isConnected || c === fixtureMapClient) return;
     fixtureMapClient = c;
     try {
-      const id = await deviceMaps.ensureLocal(c);
-      const rec = await mapStore.get(id);
+      // Play mode imports the fixture's map (its screen needs it); otherwise only
+      // read it, as the effect editor does (deviceMaps.probe): a map already in the
+      // library, or a small unsaved one the probe pulled.
+      let id: string | null = null;
+      let unsaved: { map: OutputMap; topology?: Topology; name: string } | null = null;
+      if (play) id = await deviceMaps.ensureLocal(c);
+      else {
+        const state = await deviceMaps.probe(c);
+        if (state.kind === "saved") id = state.local.id;
+        else if (state.kind === "unsaved" && state.bundle?.map) {
+          unsaved = { map: state.bundle.map, name: deviceMapTitle(state.info) };
+          if (state.bundle.topology) unsaved.topology = state.bundle.topology;
+        }
+      }
+      if (unsaved) {
+        if (disposed || appState.client !== c) return;
+        loadMap(unsaved.map, unsaved.topology);
+        mapView?.setMesh(null);
+        playMapIsFixture = true;
+        aiView = { map: unsaved.map, topology: unsaved.topology ?? null, source: { kind: "device", name: unsaved.name } };
+        return;
+      }
+      const rec = id ? await mapStore.get(id) : undefined;
       if (disposed || appState.client !== c || !rec) return;
       loadMap(rec.map, rec.topology);
       mapView?.setMesh(rec.mesh ?? null);
       playMapIsFixture = true;
+      aiView = { map: rec.map, topology: rec.topology ?? null, groups: rec.groups ?? null, source: { kind: "device", name: rec.name } };
     } catch {
       // No stored map / older firmware / link dropped: the grid stays.
     }
@@ -962,23 +1074,39 @@ export function AcidModeScreen(router: Router, opts: AcidModeOptions = {}): Scre
   async function initMap(): Promise<void> {
     // Play mode: a serpentine grid reads like the curtain (and doubles as the
     // darkness probe's positions) until the connected fixture's own layout loads.
+    const sample = (kind: "grid" | "tree"): void => {
+      const m =
+        kind === "grid"
+          ? generateFixture("grid", { count: 240, seed: 31, jitterFrac: 0.04 })
+          : generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 });
+      loadMap(m);
+      aiView = { map: m, source: { kind: "sample" } };
+    };
     if (play) {
-      loadMap(generateFixture("grid", { count: 240, seed: 31, jitterFrac: 0.04 }));
+      sample("grid");
       void loadFixtureMap();
       return;
     }
+    // Otherwise the selected (or most recent) library map until the connected
+    // fixture's own map loads.
     try {
       const id = appState.selectedMapId ?? (await mapStore.list({ sort: "updated" }))[0]?.id ?? null;
       const rec = id ? await mapStore.get(id) : undefined;
       if (disposed) return;
-      if (rec) {
+      if (rec && !playMapIsFixture) {
         loadMap(rec.map, rec.topology);
         mapView?.setMesh(rec.mesh ?? null);
-      }
-      else loadMap(generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 }));
+        aiView = {
+          map: rec.map,
+          topology: rec.topology ?? null,
+          groups: rec.groups ?? null,
+          source: { kind: "library", name: rec.name, deviceConnected: deviceConnected() },
+        };
+      } else if (!rec && !playMapIsFixture) sample("tree");
     } catch {
-      if (!disposed) loadMap(generateFixture("tree", { count: 160, seed: 3, jitterFrac: 0.06 }));
+      if (!disposed && !playMapIsFixture) sample("tree");
     }
+    void loadFixtureMap();
   }
 
   // The effect compiler's download (fx/wasmLoad.ts): fetch it as soon as Acid Mode

@@ -27,6 +27,20 @@
       "discovery_chips": ["esp32c6"]
     },
     {
+      "host": "hitl-rig-4",
+      "board": "Radxa ROCK Pi 4A+",
+      "role": "Pi rig (4 auto-discovered ESP32-C6 DUTs)",
+      "catalogs": ["catalog.json"],
+      "discovery_chips": ["esp32c6"]
+    },
+    {
+      "host": "hitl-rig-5",
+      "board": "Radxa ROCK Pi 4A+",
+      "role": "Pi rig (4 auto-discovered ESP32-C6 DUTs; its two ESP32-P4 serial boards are not HITL units)",
+      "catalogs": ["catalog.json"],
+      "discovery_chips": ["esp32c6"]
+    },
+    {
       "host": "amd-rig",
       "board": "x86_64 (SDR + phone bench)",
       "role": "SDR RE bench (composite C6+HackRF) + Android phone bench (two daemons)",
@@ -35,8 +49,14 @@
     {
       "host": "mac-mini",
       "board": "Mac mini (darwin runner)",
-      "role": "iOS bench (two real iPhones, each with a C6)",
+      "role": "iOS bench (two real iPhones, each with a C6) + 3 pool C6s",
       "catalogs": ["catalog-mac.json"]
+    },
+    {
+      "host": "hitl-rig-mac-2",
+      "board": "Mac mini (darwin runner)",
+      "role": "Phone bench (2 iPhones, 2 Android phones, each with a C6) + the COIL lamp; 4 pool C6s",
+      "catalogs": ["catalog-mac-2.json"]
     }
   ]
 }

@@ -13,6 +13,12 @@ pub type Rgb = (u8, u8, u8);
 
 /// The import linker (LED groups): IMPORTS table, FXM1 modules, link regions.
 pub mod link;
+
+/// Lane (batch) execution of shade() for wide cores (the P4's PIE tier). Only
+/// with `--cfg fx_lanes` (fx_wide.bzl FX_VM_FLAGS: on for the P4 and the host,
+/// off on the C6/C3 players). docs/design/p4-pie-simd.md.
+#[cfg(fx_lanes)]
+pub mod lanes;
 pub use link::{
     decode as import_decode, fnv1a32, link as link_module, link_bytes_all_lanes, Import, LinkReport, LinkState,
     ModErr, Module, MAX_IMPORTS,
@@ -405,10 +411,23 @@ pub trait I2cBus {
     fn read_reg(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool;
 }
 
-/// The bus a running `poll()` sees. Set only for the duration of
-/// [`Vm::run_poll`] (single-threaded VM use; never set during shade/update, so
-/// the effect hot path is unchanged apart from two unreachable match arms).
-static mut POLL_BUS: Option<*mut dyn I2cBus> = None;
+/// The bus a running `poll()` sees, and the polling VM that may use it (its
+/// operand stack's address, like the memo's `owner`). Set only for the duration
+/// of [`Vm::run_poll`], never during shade/update. On the device the driver VM
+/// polls on its own task, which can preempt a render frame mid-shade (and vice
+/// versa): the owner check keeps every other VM's `i2c_*` ops inert (write -> 0,
+/// read -> -1) even while a poll is in flight, so only the driver reaches the bus.
+static mut POLL_BUS: Option<(*mut dyn I2cBus, *const f32)> = None;
+
+/// The bus installed for the VM whose operand stack is `stack`, if any.
+#[inline(always)]
+fn poll_bus(stack: &[f32; MAX_STACK]) -> Option<*mut dyn I2cBus> {
+    // SAFETY: a plain copy of the slot; run_poll sets/clears it around the poll.
+    match unsafe { POLL_BUS } {
+        Some((bus, owner)) if owner == stack.as_ptr() => Some(bus),
+        _ => None,
+    }
+}
 
 /// Graph-query kinds (the `GraphQuery` opcode operand).
 pub mod gq {
@@ -1389,6 +1408,9 @@ pub struct Vm {
     // identified by `prep_key`, since the last update()/set_uniform/set_graph?
     prep_valid: bool,
     prep_key: [u32; PREP_KEY_WORDS],
+    /// What shade() writes, as the lane executor has learned it (lanes::LaneW).
+    #[cfg(fx_lanes)]
+    lane_w: lanes::LaneW,
 }
 
 const PREP_KEY_WORDS: usize = 3;
@@ -1575,6 +1597,8 @@ impl Default for Vm {
             bind_shade: false,
             prep_valid: false,
             prep_key: [0; PREP_KEY_WORDS],
+            #[cfg(fx_lanes)]
+            lane_w: lanes::LaneW::new(),
         }
     }
 }
@@ -2165,11 +2189,15 @@ impl Vm {
             node_seg: &self.node_seg,
             node_side: &self.node_side,
         };
-        // SAFETY: cleared before returning; the VM is single-threaded and `bus`
-        // outlives this call. The lifetime is erased only for the static slot.
+        // SAFETY: cleared before returning, and `bus` outlives this call (the
+        // lifetime is erased only for the static slot). Only this VM's run()
+        // (matched by its stack address) uses it; one poll runs at a time.
         unsafe {
             let raw: *mut (dyn I2cBus + '_) = bus;
-            POLL_BUS = Some(core::mem::transmute::<*mut (dyn I2cBus + '_), *mut dyn I2cBus>(raw));
+            POLL_BUS = Some((
+                core::mem::transmute::<*mut (dyn I2cBus + '_), *mut dyn I2cBus>(raw),
+                self.stack.as_ptr(),
+            ));
         }
         let (_out, _rgb, outcome, counters) = run(
             prog,
@@ -4141,7 +4169,7 @@ fn run(
                 let reg = popi!();
                 let addr = popi!();
                 // SAFETY: POLL_BUS is set only inside run_poll, which outlives this.
-                let ok = match unsafe { POLL_BUS } {
+                let ok = match poll_bus(stack) {
                     Some(bus) => unsafe { (*bus).write(addr as u8, &[reg as u8, val as u8]) },
                     None => false,
                 };
@@ -4154,7 +4182,7 @@ fn run(
                 let reg = popi!();
                 let addr = popi!();
                 let mut buf = [0u8; 2];
-                let ok = match unsafe { POLL_BUS } {
+                let ok = match poll_bus(stack) {
                     Some(bus) => unsafe { (*bus).read_reg(addr as u8, reg as u8, &mut buf[..n]) },
                     None => false,
                 };

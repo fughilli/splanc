@@ -311,9 +311,10 @@ rust_static_library(
     ],
 )
 
-# The same FFI with two TCP server slots (concurrent wss clients) and the stack's bigger
-# TCP windows (12 KB receive / 4 KB send, :netstack_big_windows): the P4's C6 front end,
-# which has the RAM the players don't (docs/design/p4-c6-split.md §4.3.1).
+# The same FFI with two TCP server slots (concurrent wss clients): the P4's C6 front end
+# (docs/design/p4-c6-split.md §4.3.1). On the players' TCP windows, not
+# :netstack_big_windows: with the front end's mesh on, the big windows left too little
+# heap (firmware-v1.19.0's P4 updates rolled back).
 rust_static_library(
     name = "wifi_sta_ffi_frontend",
     srcs = ["examples/wifi_sta_ffi.rs"],
@@ -324,7 +325,7 @@ rust_static_library(
     edition = "2021",
     target_compatible_with = _C6,
     deps = [
-        ":netstack_big_windows",
+        ":netstack",
         "//firmware/bss",
     ],
 )

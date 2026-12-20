@@ -173,6 +173,23 @@ export class StaggerDecoder implements CodeDecoder {
     return this.subShift + k * this.bp;
   }
 
+  /**
+   * Start locked on `latencyMs` (CodeDecoder.seedLatency). The sub-frame part
+   * still refines every cycle (alignment) and the phase votes still count: the
+   * seed weighs as kMinVotes votes, so if the latency really moved, a handful
+   * of disagreeing decodes takes the lock over.
+   */
+  seedLatency(latencyMs: number): void {
+    if (!Number.isFinite(latencyMs)) return;
+    const k = Math.round(latencyMs / this.bp);
+    this.subShift = latencyMs - k * this.bp;
+    this.alignInitialized = true;
+    this.kHist.fill(0);
+    const km = mod(k, this.C);
+    this.kHist[km] = this.kMinVotes;
+    this.kLocked = km;
+  }
+
   get lastCycle(): number | null {
     return this.lastE === null ? null : Math.floor(this.lastE / this.C);
   }

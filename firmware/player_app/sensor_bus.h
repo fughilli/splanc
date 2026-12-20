@@ -42,8 +42,9 @@
 void sensor_begin(bool enabled, int sda, int scl, int int_gpio, int led_gpio0, int led_gpio1,
                   const uint8_t *cal, size_t cal_len);
 
-// Loop-task step for the driver VM (FUG-107): run a submitted driver's poll()
-// when due and persist a calibration it led to. Call with the player mutex held.
+// Loop-task step for the driver VM (FUG-107): publish the exports the driver task
+// staged into the uniform pool (the poll itself runs on its own task). Call with the
+// player mutex held; never blocks.
 void sensor_loop();
 
 // HITL test hook (SetPowerConfig.sim_gpio/sim_pull): override GPIO `pin`'s

@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "firmware/p4/tracker/lh_p4.h"
+#include "firmware/p4/tracker/tracker_start.h"
 #include "firmware/p4/tracker/usb_tracker.h"
 
 
@@ -383,13 +384,42 @@ void task(void*) {
 
 }  // namespace
 
-void tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) {
+bool tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) {
   g_prio = prio;
   g_tracking_prio = tracking_prio;
-  g_reports = xQueueCreate(1024, sizeof(TrackerReport));
-  g_adopt = xQueueCreate(8, sizeof(Adopt));
-  g_jobs = xQueueCreate(8, sizeof(void*));
-  g_results = xQueueCreate(8, sizeof(void*));
+  // All four in PSRAM (only tasks use them, never an ISR or a flash operation): the
+  // reports queue is 80 KB (~1 s of reports at the full rate; the backlog guard drops to
+  // the newest at 900), and in internal RAM it left a 1620-LED lamp without the room it
+  // needed (tracker_start.h). Checked: a failure turns the tracker off.
+  const trk::QueueSpec spec[] = {{"reports", 1024, sizeof(TrackerReport)},
+                                 {"adopt", 8, sizeof(Adopt)},
+                                 {"jobs", 8, sizeof(void *)},
+                                 {"results", 8, sizeof(void *)}};
+  void *q[4];
+  const char *failed = trk::make_queues(
+      spec, 4, q,
+      [](unsigned depth, unsigned size) -> void * {
+        return xQueueCreateWithCaps(depth, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      },
+      [](void *h) { vQueueDeleteWithCaps(static_cast<QueueHandle_t>(h)); });
+  if (failed) {
+    printf("[tracker] no memory for the %s queue (PSRAM free %u): tracker off\n", failed,
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    return false;
+  }
+  // The tracker task's 32 KB stack stays internal (it may reach flash: NVS); check there
+  // is room for it and the USB host's tasks and endpoints before anything starts.
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) < 40 * 1024) {
+    printf("[tracker] internal RAM short (largest block %u, free %u): tracker off\n",
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    for (void *h : q) vQueueDeleteWithCaps(static_cast<QueueHandle_t>(h));
+    return false;
+  }
+  g_reports = static_cast<QueueHandle_t>(q[0]);
+  g_adopt = static_cast<QueueHandle_t>(q[1]);
+  g_jobs = static_cast<QueueHandle_t>(q[2]);
+  g_results = static_cast<QueueHandle_t>(q[3]);
   // The kernel's EKF runs on the tracker task, its solves on the worker: big stacks for
   // both (the calibration's least squares). The worker first: without it the kernel solves
   // on the tracker task as before.
@@ -408,8 +438,15 @@ void tracker_service_start(int prio, int tracking_prio, int usb_prio, int core) 
   } else {
     printf("[tracker] no memory for the solve worker; solving on the tracker task\n");
   }
-  tracker_usb_start(g_reports, usb_prio);
-  xTaskCreatePinnedToCore(task, "tracker", 32 * 1024, nullptr, prio, nullptr, core);
+  if (!tracker_usb_start(g_reports, usb_prio)) {
+    printf("[tracker] USB host tasks not started (no memory): tracker off\n");
+    return false;
+  }
+  if (xTaskCreatePinnedToCore(task, "tracker", 32 * 1024, nullptr, prio, nullptr, core) != pdPASS) {
+    printf("[tracker] no memory for the tracker task: tracker off\n");
+    return false;
+  }
+  return true;
 }
 
 void tracker_service_get(TrackerPose* out) {

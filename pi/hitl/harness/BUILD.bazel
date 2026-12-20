@@ -150,6 +150,7 @@ py_library(
         "ble_lock_core.py",
         "ble_rename_core.py",
         "board_caps.py",
+        "bridge_recovery.py",
         "clock_app_core.py",
         "clock_rtc_absent_core.py",
         "clock_sntp_core.py",
@@ -205,6 +206,8 @@ py_library(
         "no_reboot_no_park_core.py",
         "osc_deck_follow_core.py",
         "ota_core.py",
+        "phase_timer.py",
+        "poe_switch.py",
         "power_core.py",
         "provision.py",
         "rejoin_loop_core.py",
@@ -716,7 +719,7 @@ py_test(
 # A client TLS record that fails its MAC must not crash the C6: mbedTLS sends its
 # BAD_RECORD_MAC alert from inside mbedtls_ssl_read, past the dynamic-buffer --wrap
 # shims, and that alert used to overrun the 37-byte idle TX buffer (CORRUPT HEAP at
-# the next close_notify; patches/embedded-mbedtls-dynamic-idle-alert.patch). Each
+# the next close_notify; fixed in @embedded nix/mbedtls_src.nix, embedded#15). Each
 # attempt sends one tampered record, then requires a clean handshake; the DUT serial
 # log must show no crash. Verdict in tls_badmac_core (//pi/hitl/tests:test_tls_badmac).
 py_test(
@@ -3125,4 +3128,44 @@ filegroup(
         "*.py",
         "probes/*.py",
     ]),
+)
+
+# Bring the bridge DUT (pi-bridge-1) back without hands: wait out its tryboot rollback, then a
+# recovery netboot from rig-1, then one PoE cycle of its switch port (poe_switch, port 1 only)
+# (docs/design/hitl-bridge-unit.md §4.4). --poe-now: one cycle and the wait, the hardware check.
+#   bazel run //pi/hitl/harness:bridge_recover -- --server http://hitl-rig-1:8087 --poe-now
+py_binary(
+    name = "bridge_recover",
+    srcs = ["bridge_recovery.py"],
+    imports = ["."],
+    main = "bridge_recovery.py",
+    tags = ["manual"],
+    deps = [":harness"],
+)
+
+# Sensor-core HP-cost bench (docs/design/lp-core.md §2): a plasma renders while the
+# native IMU path, then the driver-VM path, run against the simulated IMU of a
+# `--per_file_copt=firmware/player_app/sensor_bus.cpp@-DLM_SENSOR_SIM` image.
+# Measurement tool (bazel run), not a gate.
+py_binary(
+    name = "sensor_cost_bench",
+    srcs = [
+        "hitl_led_capture.py",
+        "sensor_cost_bench.py",
+    ],
+    data = [
+        "//firmware/fx_perf_bench:effects/plasma.fx",
+        "//firmware/sensor:drivers/mpu6050.fx",
+        "//fx_compiler:fx_compile",
+        "@hitl_reserve//cmd/hitl",
+    ],
+    env = {"HITL_SKU": "esp32c6"},
+    imports = ["."],
+    main = "sensor_cost_bench.py",
+    tags = ["manual"],
+    deps = [
+        ":harness",
+        "//pi/server",
+        "@rules_python//python/runfiles",
+    ],
 )

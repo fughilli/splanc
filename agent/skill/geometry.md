@@ -13,6 +13,11 @@ What makes Splanc different: the effect knows where every LED is.
 - For absolute measures (a 30 cm wave, "the top half metre") use `led.pos`
   with sizes from `splanc://fixture/summary` (`bounding_box_m`). Uniform ranges
   can't have negative bounds, so expose sizes/offsets as positive uniforms.
+- `radius_m` in the same summary is how far the LEDs sit from their centroid
+  (min, p10, median, p90, max). A shell has min ≈ max; a core with outer tips
+  or arms has a wide spread. **Pick out parts of a fixture with LED groups**
+  (`get_groups`) rather than radius thresholds when it has them: a map's scale
+  comes from the capture and can be off, but groups are exact.
 
 ## Topology: the fixture as a graph
 
