@@ -433,3 +433,51 @@ filegroup(
     name = "py_sources",
     srcs = glob(["*.py"]),
 )
+
+# Control-link soak (owner rule 2026-12-20: the phone -> gateway control link must never
+# drop). A real phone drives the real app against a gateway lamp and its mesh, >= 5 min
+# per scenario, hammered, while a seeded random walk changes the topology and the phone's
+# state; every drop is recorded with full evidence and classified (ctrl_soak_taxonomy).
+# Periodic/on-demand only (tag hitl_ctrl_soak), never a PR gate: it holds a phone and
+# several lamps for (scenarios x duration).
+py_library(
+    name = "ctrl_soak_lib",
+    srcs = [
+        "ctrl_soak_cdp.py",
+        "ctrl_soak_dut.py",
+        "ctrl_soak_env.py",
+        "ctrl_soak_journeys.py",
+        "ctrl_soak_plan.py",
+        "ctrl_soak_runner.py",
+        "ctrl_soak_taxonomy.py",
+    ],
+    imports = ["."],
+    deps = [":phone"],
+)
+
+py_binary(
+    name = "ctrl_soak",
+    srcs = ["ctrl_soak.py"],
+    data = [
+        "//firmware/player_app:esp32c6_netstack_flashbundle",  # flashed onto every lamp
+        "//web:ios_payload",  # the app + the effect compiler's wasm, served to the phone
+    ],
+    env = {
+        "HITL_WEB_DIST": "$(rootpath //web:ios_payload)",
+        "HITL_BUNDLE_SRC": "$(rootpath //firmware/player_app:esp32c6_netstack_flashbundle)",
+    },
+    imports = ["."],
+    main = "ctrl_soak.py",
+    tags = ["manual"],
+    deps = [
+        ":ctrl_soak_lib",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+py_test(
+    name = "ctrl_soak_test",
+    srcs = ["ctrl_soak_test.py"],
+    imports = ["."],
+    deps = [":ctrl_soak_lib"],
+)
