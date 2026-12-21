@@ -488,9 +488,12 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # 0aa5c98 (main): #36 the daemon suggests a host cap from measured rig
-    # health (GET /limits "suggested", hitl_limit_suggested_*; advisory, never
-    # applied; D-935); #35 --check-catalog. Prior ed87b9f: #34 a restarted daemon lists its discovered boards before it
+    # a58f5bc (main): #37 a redeploy no longer kills an in-flight podman run
+    # (which leaked a netavark DNAT and broke ssh on that unit's port, rig-1
+    # c6-123170 :2223 2026-12-21), and Start purges such stale forwards; #36 the
+    # daemon suggests a host cap from measured rig health (GET /limits
+    # "suggested", hitl_limit_suggested_*; advisory, never applied; D-935); #35
+    # --check-catalog. Prior ed87b9f: #34 a restarted daemon lists its discovered boards before it
     # serves; #33 the first deploy re-adopts actives an older daemon
     # persisted; #32 port keying for discovered boards (inert until the catalog
     # opts in). #31 concurrency limits change at runtime (PUT /admin/limits
@@ -544,7 +547,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "0aa5c98f399057d14724d9aef5e696e1c24e67d6",
+    commit = "a58f5bc9af6536922002f0e4412bf8a242edccec",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
