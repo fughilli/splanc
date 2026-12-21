@@ -506,6 +506,11 @@ link picks the first reason that applies:
    meanwhile, and members never scan to look for orphans, so the members' scan budget stays
    "only while the app asks". On an orphan's beacon the *invitable* bit means "wants a BLE
    parent" (informational, and it keeps orphans from choosing each other).
+   A lamp still joining over Wi-Fi is no orphan, even though it opens no frame before it
+   holds the key: while it searches, and while it joins a mesh it heard on the air, the
+   parent scan waits, for up to 20 s (`WIFI_JOIN_US`). The scan would take the shared radio
+   and the BLE controller's heap from the join (HITL touch-r1). A search that heard no mesh
+   on Wi-Fi has already failed, so a BLE-only lamp looks for a parent at once.
 3. **Discover.** The app's Nearby list is open, and a linkable lamp in no mesh is heard
    only by its beacon, so its key hash is unknown. The link reads its hello, then closes.
 
