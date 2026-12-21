@@ -24,6 +24,39 @@ DELIVERY_MIN = 0.95
 NEAR_PWR = 0x0C  # power byte (the sweep's middle step: ~8 dB under the template's 0x14;
 # the #1036 sweep delivered 98-100 % both ways there)
 
+# The idle (AP-less) phase's channel when the rig's hitl-autochan estimate can't be read:
+# the firmware's AP-less mesh default. It is NOT a good bench channel (see
+# pick_idle_channel), only the last resort.
+IDLE_CHANNEL_FALLBACK = 6
+AUTOCHAN_PORT = 8089  # pi/hitl/nix/hitl-autochan.nix: every rig serves GET /state here
+
+
+def pick_idle_channel(state: dict | None, fallback: int = IDLE_CHANNEL_FALLBACK) -> tuple[int, str]:
+    """The idle phase's channel: the least interfered 2.4 GHz channel at THIS rig, read
+    from its hitl-autochan GET /state (`estimates[ch].interference.mean`: a time-decayed
+    scan index of external BSSes weighted by RSSI and overlap). Returns (channel, why).
+
+    Why not a fixed channel: the idle gate is broadcast without ACK or retry, so any
+    collision is a lost frame, and the old fixed channel 6 is the most interfered channel
+    at every rig (2026-12-21: ch6 3.8-5.4 vs ch1/ch11 0.3-2.4) and the AP-less channel of
+    every mesh DUT in the building. On ch6, idle.bcast_1M_noadv fell short in 13 of 72
+    directions over 37 CI attempts (rig-4/rig-5 boards: 92/49/70 %) while the same boards
+    associated on their rig's channel (1 or 11) fell short in 3, and rig-1, the least
+    interfered at ch6, never did. Ties go to the lower channel; no usable estimate falls
+    back to `fallback`."""
+    scored = []
+    for ch, m in ((state or {}).get("estimates") or {}).items():
+        try:
+            scored.append((float(m["interference"]["mean"]), int(ch)))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not scored:
+        return fallback, f"no autochan interference estimate; fallback ch{fallback}"
+    v, ch = min(scored)
+    table = " ".join(f"ch{c}={x:.2f}" for x, c in sorted(scored, key=lambda t: t[1]))
+    return ch, f"least interfered at this rig (autochan: {table})"
+
+
 _KV = re.compile(r"(\w+)=(\S+)")
 _HEX = re.compile(r"^[0-9a-f]+$")
 
