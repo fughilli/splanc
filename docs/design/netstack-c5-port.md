@@ -144,7 +144,15 @@ The AES block is at the same base with the same register offsets (`aes_reg.h`, 0
 `ccmp.rs` `hw_aes` is selected by `target_feature = "a"`, which is true on the C5 too. It
 already **compiles for the C5 with the C6's PCR offsets**. `//firmware/c5mesh` links the crate
 but never calls CCMP, so nothing breaks today. Before M3 the chip has to be an explicit cfg
-(see §4), not an ISA feature.
+(see §4), not an ISA feature. **Done in M3 (#1327)**: `--cfg esp32c5` selects 0xCC/0xE4, and
+the FIPS-197 self-test passes on the C5's hardware block.
+
+One more crypto register matters for a software-CCMP station: `CRYPTO_CTRL0` (0x600A_4800,
+the same address on both chips, `hal_crypto_init`). The vendor leaves it on (0x0003_0000). With
+it on and no key installed, the C5 MAC never puts protected unicast to us into the ring:
+broadcast under the group key still arrives, so DHCP works, but ARP and ping replies don't. The
+C6 transport clears it after the 4-way handshake for the same reason. M3 clears it at the
+hijack.
 
 ### 2.6 PHY: stays vendor
 
@@ -202,7 +210,7 @@ result. M1–M4 are on 2.4 GHz against the rig's own AP; M5–M6 add 5 GHz.
 | --- | --- | --- | --- |
 | **M1** RX sniff, 2.4 GHz | C5 build of the unchanged `RxRing` + `lmac::datapath`; vendor PHY; ISR detach on CLIC | `netstack_c5_rx_sniff`: (a) `RX_DSCR_NEXT` moves into our ring; (b) ≥10 beacons land in it; (c) one stable RX-vector offset, and it is 64 B; (d) ≥90 % of good beacons (rx_state 0) arrive whole, with their IEs tiling exactly to the MPDU end (the MAC strips the FCS, so it can't be checked); (e) the BSSIDs match a vendor promiscuous reference on the same channel; (f) the vendor sees zero frames after the hijack. **Done: 6/6 PASS (#1319)** | #1242 |
 | **M2** TX + ACK | Re-derive the C5 TX PHY block: per-field diff of `mac_tx_set_*` plus a vendor-TX register capture, as the C6's M1a did. Per-chip `mac_txrx_init`. Own-MAC auto-ACK | `netstack_c5_txrx`: probe requests from our TX ring get probe responses addressed to our MAC; frames to a non-existent station end in ACK timeout 20/20 (so the completion status is real); the RX hand-over fix takes 30/30. The AP ACK rate is measured, not gated (rig-4's C5s have a weak 2.4 GHz path: best AP -62 to -78 dBm, a second C5 a metre away at -101 dBm). **Done: 3/3 PASS (#1325)**: AP ACKed 18/20 at -62 dBm (1 Mb/s 10/10), 5–7/20 at -70 to -78 dBm | M1 |
-| **M3** Association + WPA2 | Chip cfg (§3), PCR offsets for HW AES, ioctl/STA vif path, the transport on the C5 (still in a test app) | Auth, assoc, then the 4-way to DONE on the rig AP. A group rekey is serviced (`rekeys=` counter). CCMP round trip (ping). HW AES self-test passes on the C5 | M2 |
+| **M3** Association + WPA2 | Chip cfg (§3), PCR offsets for HW AES, ioctl/STA vif path, the transport on the C5 (still in a test app) | Auth, assoc, then the 4-way to DONE on the rig AP. A group rekey is serviced (`rekeys=` counter). CCMP round trip (ping). HW AES self-test passes on the C5. **Done: 4/4 PASS (#1327)** on all three units. Auth and assoc took the first try. Join took 82–578 ms. DHCP ran under the group key, and 4–5/5 pings ran under the pairwise key. The vendor's STA-mode start gives own-MAC auto-ACK, with no ioctl needed. A group rekey was **not** seen: the rig AP doesn't rekey within a 40 s run. That path is software, the same as on the C6. ACK rate against signal: see "M3 results" below | M2 |
 | **M4** DHCP, TCP, TLS: the player | Arduino core wiring for the C5; `esp32c5_netstack` player image; boot-heap budget gate for the C5 (`boot_heap_budget_test` calibration) | `e2e_netstack` and `loaded_tls` with `sku=esp32c5`: BLE Improv provisioning, DHCP, wss :443, a session. Boot heap measured against the C6's 151,864 B for 1024+1024 LEDs | M3 |
 | **M5** 5 GHz | Band mode, 5 GHz channel list (UNII-1/3 active, DFS passive), OFDM rates for 5 GHz TX, country code, coex re-measure | Join a 5 GHz AP and run `e2e_netstack` over it. The AP is a **second C5 unit running a vendor softAP** (a DUT, so this needs no rig-host change; their 5 GHz link was fine in #1242, but at 2.4 GHz they hear each other at -101 dBm, M2). A real 5 GHz rig AP is a host change and goes to the owner | M4 |
 | **M6** Mesh on 5 GHz | Netstack raw p2p frames (`p2p.rs`) on the C5 backhaul in place of `c5raw`'s `esp_wifi_80211_tx` | Re-run the #1242 suite on our TX/RX path. Delivery, RTT (vendor 0.47 ms at 24M) and clock-offset SD (vendor 0.7–3 µs) no worse than the vendor numbers. Then `mesh_*` HITL on C5 units | M2, M5 |
@@ -210,6 +218,44 @@ result. M1–M4 are on 2.4 GHz against the rig's own AP; M5–M6 add 5 GHz.
 
 M1 is tractable now and is in its own PR. M2 is the first milestone with real reverse
 engineering in it (the TX block). M4 is the first one a user would see.
+
+### M3 results: ACK rate against signal
+
+The M3 probe sends blocks of 40 encrypted frames to the AP, one attempt each, with no MAC
+retry. Each block uses one TX rate, one gap and one power. Before and after each block, the
+harness reads the AP's own counters for our station. The counters give the signal of our
+frames at the AP and how many frames the AP received. Results are at full power, on rig-4's
+AP (channel 1, 5 dBm):
+
+| Unit | AP at the C5 | C5 at the AP | 1/2/11 Mb/s (5 blocks) | 6 Mb/s | 24 Mb/s |
+| --- | --- | --- | --- | --- | --- |
+| c5-f9317c | -69 dBm | -59 dBm | 166/200 (83 %) | 29/40 (AP got 31) | 25/40 (AP got 32) |
+| c5-f930d0 | -85 dBm | -70 to -78 dBm | 138/200 and 151/200 (two runs) | 28–33/40 | 19/40 |
+| c5-f92f80 | -92 dBm | -73 to -80 dBm | 132/200 (66 %) | 30/40 | 2/40 |
+
+Lower TX power at 1 Mb/s moved the C5's signal at the AP down. f92f80 got 21/40 at -83 dBm,
+9/40 at -84 dBm and 0/40 at the lowest power byte. f930d0 got 24–25/40 at -82 to -86 dBm and
+3/40 at the lowest power byte.
+
+What the numbers say:
+
+- **At DSSS rates, every frame we saw no ACK for is a frame the AP never received.** The AP's
+  receive count equals our ACK count in all 15 DSSS blocks. At OFDM rates, the AP received 1–7
+  more frames than we saw ACKs for. So a small share of ACKs is lost on our side, where the
+  C5's receive path is weak.
+- **About 17 % of frames are lost even on a strong uplink, and the weak link is not the
+  cause.** At -59 dBm at the AP, 17 % of single attempts are still lost. The share is about the
+  same at 1, 2 and 11 Mb/s and with 2, 15 or 50 ms between frames. Lost frames go out on time:
+  arm to done is the frame's airtime plus the ACK timeout (1166 µs at 1 Mb/s), the same as for
+  ACKed frames. So the loss is not a TX timing problem either. The likely cause is the shared
+  channel 1 (rig-1's AP is also on channel 1, plus the house). A C5 that hears other stations
+  only at about -96 dBm also defers to few of them, so hidden-node collisions are likely too.
+- **The weak link adds loss only near the bottom.** 24 Mb/s fails at -80 dBm at the AP (2/40),
+  and 1 Mb/s falls off below about -83 dBm.
+- **For the product**, MAC retries hide the floor: every join frame went through within its 8
+  attempts. The open question for M4 is throughput under that loss. A C6 on the same AP with
+  the same single-attempt probe would show whether the floor is the channel or the C5. That is
+  a cheap follow-up, and it would reuse the probe.
 
 ## 5a. Early RAM-fit estimate for the C5 player (before M4)
 
@@ -263,8 +309,8 @@ the heap cost of `esp_wifi_init` with the player's minimal config on the C5: **3
 | R1 | **128 KB less SRAM** (313 vs 441 KB usable). The C6 player needs 151,864 B of boot heap for 1024+1024 LEDs. §5a estimates about 15.6 KB of boot heap on a C5 for the same app, which does not even boot | Cut static RAM about 136 KB (§5a lists candidates) before M4. M4 measures it. The boot-heap gate gets a C5 calibration. The C5 SKU may ship a lower `max_leds`. That is a product call and would come to the owner with numbers |
 | R2 | TX PHY block re-layout: a wrong rate word transmits silently at the wrong rate, or not at all | M2 derives it field by field from the blob and checks it over the air (probe responses, AP retry counters) |
 | R3 | Vendor functions now in ROM (`ppTxPkt`, `esf_buf_alloc`, `wDev_AppendRxBlocks`) can't be patched | The production path doesn't call them. Only the dormant HW-encrypt bridge does |
-| R4 | `hw_aes` compiles for the C5 with the C6's PCR offsets (§2.5) | Chip cfg lands in M3, before any C5 code calls CCMP |
-| R5 | Reversed C6 ABI (ioctl 23, `ic_set_vif` args) may differ on the C5 | M3 checks it. Fallback: promiscuous all-frames RX (already the C6 production mode) plus our own-MAC registers |
+| R4 | `hw_aes` compiles for the C5 with the C6's PCR offsets (§2.5) | Closed in M3 (#1327): chip cfg, C5 PCR words, self-test on silicon |
+| R5 | Reversed C6 ABI (ioctl 23, `ic_set_vif` args) may differ on the C5 | M3 did not need it: the vendor's STA-mode start plus promiscuous all-frames RX gives own-MAC auto-ACK on the C5 (protected unicast arrives once `CRYPTO_CTRL0` is cleared, §2.5) |
 | R6 | One RF chain: 5 GHz Wi-Fi and BLE provisioning time-share it | M5 re-measures the coex yield. Provisioning can complete on 2.4 GHz before the move to 5 GHz |
 | R7 | No 5 GHz AP on the rigs | A second C5 DUT as the AP (M5). A rig AP is a host change and goes to the owner |
 | R8 | Only 3 C5 units, all on rig-4 | C5 tests reserve by `sku=esp32c5`. A down unit is a CI failure, never a skip |
