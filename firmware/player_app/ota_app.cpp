@@ -286,6 +286,26 @@ void ota_app_poll(bool render_alive, bool tls_ready, bool leased) {
   }
 }
 
+// A mesh member's update (docs/design/mesh-discovery-invite.md §19.1): the admin's handoff
+// over the mesh. The offer checks of ota_begin; the loader's tunnel record (ota_ffi.h
+// OTA_MESH_HO_LEN) next to the handoff note; the loader takes it from the proxy. A camped
+// member wants no network, so its health after the install is judged on rendering.
+extern "C" const char *lm_mesh_ota_handoff(const uint8_t *manifest, uint32_t len, const uint8_t *record,
+                                           uint32_t rlen) {
+  if (!ota_layout()) return "legacy_layout";
+  if (rlen != OTA_MESH_HO_LEN) return "bad_record";
+  const char *err = ota_check_offer(manifest, len, true, g_slot->size, app_version(), false);
+  if (err != nullptr) return err;
+  Preferences p;
+  if (!p.begin(kOtaNs, false)) return "nvs";
+  const bool ok = p.putBytes("mesh_ho", record, rlen) == rlen;
+  p.end();
+  if (!ok) return "nvs";
+  Log().printf("[ota] mesh update offered: handing over to the loader (tunnel)\n");
+  schedule_handoff(OTA_HANDOFF_UPDATE);
+  return nullptr;
+}
+
 int ota_app_dispatch(const uint8_t *msg, size_t len, uint8_t *out, size_t cap) {
   OtaClientMsg m;
   if (ota_parse_client(msg, len, &m) != 0) return 0;  // let the player answer it
