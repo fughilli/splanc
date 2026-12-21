@@ -282,15 +282,14 @@ export class FakePlayer {
   /** Refuse new connections (TCP reset), as a netstack player does while another client
    * is using its one Wi-Fi session; open sessions are left alone. {@link free} ends it.
    *
-   * Refusing means nothing listens on 127.0.0.1:port, and an ephemeral port nobody holds
-   * can be taken by any loopback connect on the machine as its source port; {@link free}
-   * then fails with EADDRINUSE. So the port stays held while busy: a listener on the
-   * same port at another loopback address (::1, IPv6-only). Connects to 127.0.0.1:port
-   * are still refused, but the kernel never hands the port out as a source port while a
-   * socket is bound to it. */
+   * Refusing means nothing listens on 127.0.0.1:port. If nothing were bound there either,
+   * the kernel could hand the port to any other socket on the machine (a parallel test's
+   * listen(0), or a loopback connect's source port) and {@link free} would fail with
+   * EADDRINUSE. So the port stays bound on 127.0.0.1 itself, by a socket that does not
+   * listen (see {@link holdPort}). */
   busy(): void {
-    this.holdPort();
     this.server.close();
+    this.holdPort();
   }
 
   /** Accept connections again (the other client let the session go). */
@@ -299,28 +298,27 @@ export class FakePlayer {
     this.releasePort();
   }
 
-  private holder: net.Server | null = null;
+  private holder: net.Socket | null = null;
 
-  /** Keep `port` bound while nothing listens on 127.0.0.1:port (see {@link busy}): on
-   * ::1, else 127.0.0.2 (no IPv6 loopback), else not at all (as before this existed). */
+  /** Keep 127.0.0.1:port bound while nothing listens on it (see {@link busy}): a TCP
+   * socket bound to the port and connected to itself (a simultaneous open). Connects
+   * from anyone else find no listener and are refused. Both listen(0) and source-port
+   * selection skip a port with a socket bound at the same address. A holder on another
+   * address (::1 or 127.0.0.2, #960) stops only the second: another process's listen(0)
+   * on 127.0.0.1 can still be given the port. That was the remaining busy_test
+   * EADDRINUSE. The holder sets SO_REUSEADDR (libuv), so free() can listen beside it
+   * before dropping it. */
   private holdPort(): void {
     this.releasePort();
-    const tryOn = (hosts: { host: string; ipv6Only?: boolean }[]): void => {
-      const [at, ...rest] = hosts;
-      if (!at) return;
-      const h = net.createServer((sock) => sock.destroy());
-      h.once("error", () => {
-        if (this.holder === h) this.holder = null;
-        tryOn(rest);
-      });
-      h.listen({ port: this.port, ...at });
-      this.holder = h;
-    };
-    tryOn([{ host: "::1", ipv6Only: true }, { host: "127.0.0.2" }]);
+    const h = net.connect({ host: "127.0.0.1", port: this.port, localAddress: "127.0.0.1", localPort: this.port });
+    h.on("error", () => {
+      if (this.holder === h) this.holder = null;
+    });
+    this.holder = h;
   }
 
   private releasePort(): void {
-    this.holder?.close();
+    this.holder?.destroy();
     this.holder = null;
   }
 
