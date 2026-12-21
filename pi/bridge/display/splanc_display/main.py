@@ -187,6 +187,7 @@ class App:
         )
         self.ui.update_action = self._update_action
         self.inputs: "queue.Queue" = queue.Queue()  # (kind, key, at) from the button thread
+        self._pressed_at: dict = {}  # key -> when it went down (for the release log line)
         self.wake = threading.Event()
         self.frames = boot.load() if boot_frames == "auto" else boot_frames
         self._booted = False
@@ -417,8 +418,17 @@ class App:
             self.ui.set_update_progress([t.checked_at for t in u.tracks], u.busy)
 
     def _input(self, kind: str, key: str) -> None:
-        """A button event (gpiozero's thread): queued for the UI thread, which wakes."""
-        self.inputs.put((kind, key, self.clock()))
+        """A button event (gpiozero's thread): queued for the UI thread, which wakes.
+        Logged too (a person presses a few keys a day), so `splanc-bridge logs`
+        shows whether the HAT's keys reach the service."""
+        now = self.clock()
+        if kind == "press":
+            self._pressed_at[key] = now
+            log(f"key {key} pressed")
+        else:
+            t0 = self._pressed_at.pop(key, None)
+            log(f"key {key} released" + (f" after {now - t0:.1f} s" if t0 is not None else ""))
+        self.inputs.put((kind, key, now))
         self.wake.set()
 
     def _oled_frame(self) -> Optional[object]:
