@@ -19,6 +19,10 @@ Incident kinds (ctrl_soak_env):
   journey_failed  a UI journey could not complete (the control it needed never
                   appeared or its result never arrived) while the link looked up
   setup_failed    the topology could not be built (mesh create/add/remove failed)
+  ota_failed      "Update <lamp> over Wi-Fi" from the app failed, or was still busy at
+                  its deadline (the link it takes down is otherwise an expected one)
+  wrong_device    the app is connected, but to another lamp than the one the user
+                  picked (the slider drives the wrong fixture)
 
 Causes are decided by ordered rules over the evidence (first match wins), so a new
 pattern is one rule here plus a unit test.
@@ -157,7 +161,9 @@ SEVERITY = {  # how bad one occurrence is (owner: the control link must never dr
     "no_recovery": 4,
     "stall": 2,
     "journey_failed": 2,
+    "ota_failed": 4,  # an update from the app that failed or never finished
     "setup_failed": 1,
+    "wrong_device": 3,
 }
 
 
