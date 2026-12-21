@@ -132,7 +132,7 @@ def main() -> int:
             continue
         try:
             flash_blink(res, args.bundle)
-            _log(f">>> {name} is now BREATHING cyan on its onboard LED (GPIO8). Find that board.")
+            _log(f">>> {name} is now BREATHING blue on its onboard LED (GPIO8). Find that board.")
             cur = mapping.get(name, {})
             cur_str = ",".join(cur.get("channels", [])) if cur else ""
             try:
