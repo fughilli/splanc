@@ -1,0 +1,1183 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html">
+        <link rel="prefetch" href="../../static/splanc-icon.svg" as="image">
+
+    <link rel="shortcut icon" href="../../static/splanc-icon.svg"><!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
+        <title>A Splanc bridge on the HITL rig - splanc developer docs</title>
+      <link rel="stylesheet" type="text/css" href="../../static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../../static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../../static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../../static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../../static/custom.css?v=36188834" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  --color-brand-primary: #084de7;
+  --color-brand-content: #084de7;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  --color-brand-primary: #5b9bff;
+  --color-brand-content: #5b9bff;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../../index.html"><div class="brand">splanc developer docs</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../../static/splanc-icon.svg" alt="Logo"/>
+  </div>
+  
+  <span class="sidebar-brand-text">splanc developer docs</span>
+  
+</a><form class="sidebar-search-container" method="get" action="../../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/firmware.html">The firmware (<code class="docutils literal notranslate"><span class="pre">firmware/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/fx-compiler.html">The effects compiler (<code class="docutils literal notranslate"><span class="pre">fx_compiler/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/solver.html">The solver (<code class="docutils literal notranslate"><span class="pre">solver/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/reconstruction.html">Reconstruction (<code class="docutils literal notranslate"><span class="pre">pi/reconstruction/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/protocol.html">The wire protocol (<code class="docutils literal notranslate"><span class="pre">shared/protocol/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/simulator.html">The simulator (<code class="docutils literal notranslate"><span class="pre">shared/simulator/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/agent.html">The agent bridge (<code class="docutils literal notranslate"><span class="pre">agent/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Guides</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../DEVELOPERS.html">Developing splanc</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#hardware">Hardware</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#how-it-works">How it works</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../README.html#learn-more">Learn more</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../release-clips.html">Feature-preview clips</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html">APP</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#firmware">FIRMWARE</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../next_steps.html#performance-monitoring">PERFORMANCE MONITORING</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Effects</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../EFFECTS.html">The splanc effects engine</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../fx-vm-performance.html">FX-VM performance</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Reference</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../led-mapper-design.html">LED Mapper — Design Doc (Android-first)</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../design/index.html">Design notes</a><input aria-label="Toggle navigation of Design notes" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="effects-runtime.html">The effects runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-compiler.html">The effects compiler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="perf-monitoring.html">Performance monitoring</a></li>
+<li class="toctree-l2"><a class="reference internal" href="uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effect-store.html">On-device effect store</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../vio-exploration.html">VIO solver exploration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="strided-capture.html">Strided (diffuse) capture</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../blob-detection-playbook.html">Blob-detection playbook</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../esp32-led-mapping-plan.html">ESP32 LED-mapping plan</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ram-budget.html">RAM budget</a></li>
+<li class="toctree-l2"><a class="reference internal" href="memory-regions.html">Memory regions &amp; the mode model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="heap-census.html">Post-boot heap census</a></li>
+<li class="toctree-l2"><a class="reference internal" href="kani-bazel.html">Kani under Bazel</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="agent-multi-fixture.html">Multi-fixture agent hub</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cloud-relay.html">Cloud relay + LAN bridge</a></li>
+<li class="toctree-l2"><a class="reference internal" href="app-ux-overhaul.html">App UX overhaul</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ai-tiers.html">AI tiers (free / paid / self-serve)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../requirements-driven-development.html">Requirements-driven development</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Meta</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about-these-docs.html">How these docs are built</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/blob/main/docs/_sphinx/docs/design/hitl-bridge-unit.md?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/fughilli/splanc/edit/main/docs/_sphinx/docs/design/hitl-bridge-unit.md" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="a-splanc-bridge-on-the-hitl-rig">
+<h1>A Splanc bridge on the HITL rig<a class="headerlink" href="#a-splanc-bridge-on-the-hitl-rig" title="Link to this heading">¶</a></h1>
+<p>Status: being built (desk D-629, D-839). Revised for hitl-rig-3 as the bridge DUT, which the
+owner chose when the SD card mux went out of stock. Recovery is automatic rollback plus a
+network boot from rig-1; there is no relay or mux.</p>
+<section id="summary">
+<h2>1. Summary<a class="headerlink" href="#summary" title="Link to this heading">¶</a></h2>
+<p>The bridge-as-mesh-node work (#704 pimesh service, #705 agent mesh, #706 map, #709 app flow) has
+never run on hardware. Today the only way to check it is the owner’s bench in D-629: update the
+home Pi 3A+ bridge, <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">mesh</span> <span class="pre">join</span></code> over SSH, admit it in the app, look at the map.
+This spec puts a dedicated bridge on a HITL rig as a reservable DUT, so agents can run those
+steps, and the other bridge checks, themselves.</p>
+<ul class="simple">
+<li><p><strong>Hardware:</strong> hitl-rig-3, a Pi 3B+ (the field board’s SoC and Wi-Fi chip, 1 GB, PoE Ethernet),
+recommissioned from rig host to bridge DUT. No relay, mux or serial console; its PoE port
+on the rack switch can be power-cycled from the harness (§2, §2.5).</p></li>
+<li><p><strong>Recovery without hands:</strong> every system change is a tryboot trial with a health check that
+includes SSH and LAN reachability, so a bad system rolls back by itself. A card that no longer
+boots network-boots from rig-1, which rewrites it with the known-good image, and a hang that
+neither catches gets a PoE power cycle (§2.4, §2.5, §4.4).</p></li>
+<li><p><strong>Placement:</strong> already in the shared rack near rig-1’s C6 hub, on rig-1’s provisioning AP for
+Wi-Fi and the rack LAN for management (§2.3).</p></li>
+<li><p><strong>Registry:</strong> a seeded, pin-only network unit <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> of a new resource type <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code>.
+It gets rig-1’s <code class="docutils literal notranslate"><span class="pre">ap:hitl-rig-1</span></code> colocation domain by default. Mesh tests reserve it with C6s
+as one shaped request (<code class="docutils literal notranslate"><span class="pre">within:</span> <span class="pre">&quot;rf&quot;</span></code>) (§3).</p></li>
+<li><p><strong>Per reservation:</strong> reset the bridge’s state in place (pairing, mesh, Wi-Fi, agent bundle),
+boot a known-good or the candidate system as a NixOS generation, and rewrite the SD card only
+when the bridge can’t be recovered otherwise (§4).</p></li>
+<li><p><strong>Tests:</strong> D-629 end to end (§5.1), the system OTA from 1.3.x and its rollback and power-cut
+cases, the agent bundle update, Improv, and the cloud relay link against a relay in the
+reservation container (§5).</p></li>
+<li><p><strong>Prerequisite:</strong> every released bridge image still bakes agent bundle 1.8.2
+(<code class="docutils literal notranslate"><span class="pre">pi/bridge/image/agent-pin.json</span></code>), which has no pimesh, so <code class="docutils literal notranslate"><span class="pre">splanc-mesh.service</span></code> is skipped
+on every released image, the owner’s bridge included. #917 bakes 1.18.1; <code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code>
+then ships it once the owner approves the release.</p></li>
+</ul>
+</section>
+<section id="hardware-hitl-rig-3-becomes-the-bridge">
+<h2>2. Hardware: hitl-rig-3 becomes the bridge<a class="headerlink" href="#hardware-hitl-rig-3-becomes-the-bridge" title="Link to this heading">¶</a></h2>
+<p>The SD card mux is out of stock, and the owner has a spare board: <strong>hitl-rig-3</strong>, a Pi 3B+ that is
+too slow to be a rig host. It is recommissioned as the bridge DUT. It is cordoned out of the
+reservation pool, its rig state is backed up, and it runs the bridge image. There is no relay
+and no mux. Hands-free recovery comes from two things that already exist or are cheap: the
+bridge’s automatic rollback (§4.4), and network boot from rig-1 when the card no longer boots
+at all (§2.4).</p>
+<section id="board-pi-3b-hitl-rig-3">
+<h3>2.1 Board: Pi 3B+ (hitl-rig-3)<a class="headerlink" href="#board-pi-3b-hitl-rig-3" title="Link to this heading">¶</a></h3>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>Pi 3B+ (hitl-rig-3)</p></th>
+<th class="head"><p>Field bridge (Pi 3A+)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>SoC, Wi-Fi/BT chip</p></td>
+<td><p>BCM2837B0, CYW43455</p></td>
+<td><p>same</p></td>
+</tr>
+<tr class="row-odd"><td><p>RAM</p></td>
+<td><p>1 GB</p></td>
+<td><p>512 MB</p></td>
+</tr>
+<tr class="row-even"><td><p>Ethernet</p></td>
+<td><p>built in (LAN7515 on USB), powered over PoE</p></td>
+<td><p>none</p></td>
+</tr>
+<tr class="row-odd"><td><p>Image</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">image-pi3</span></code> / <code class="docutils literal notranslate"><span class="pre">toplevel-pi3-hitl</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">image-pi3</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>Boot ROM</p></td>
+<td><p>SD, then USB, then network (OTP 17 = <code class="docutils literal notranslate"><span class="pre">3020000a</span></code>: enabled)</p></td>
+<td><p>SD, then USB</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The radio, its firmware, the patched brcmfmac and the image are the field’s. What it doesn’t
+exercise is the 3A+’s 512 MB. The memory-tight cases (OTA download, Node) are checked by reading
+peak memory in the tests and comparing it with 512 MB, not by running out.</p>
+</section>
+<section id="what-it-has-and-what-it-lacks">
+<h3>2.2 What it has, and what it lacks<a class="headerlink" href="#what-it-has-and-what-it-lacks" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p><strong>Power:</strong> PoE from the rack switch (port 1). It always has Ethernet. The harness can
+power-cycle that one port (§2.5), so a hard hang that the watchdogs don’t catch gets a cold
+boot without hands (§4.4).</p></li>
+<li><p><strong>Management link:</strong> its own Ethernet (<code class="docutils literal notranslate"><span class="pre">enu1u1u1</span></code>, 192.168.68.0/22, the rack LAN that rig-1’s
+<code class="docutils literal notranslate"><span class="pre">end0</span></code> is on). SSH, the health check and recovery all use it. In the field the bridge has no
+Ethernet; here it stays a normal link, because until a test gives the bridge the rig AP it is
+the only one. A test that needs the field’s Wi-Fi egress sets the wired profile
+<code class="docutils literal notranslate"><span class="pre">never-default</span></code> for its run (§6).</p></li>
+<li><p><strong>No Tailscale.</strong> Its tailnet node was tagged <code class="docutils literal notranslate"><span class="pre">tag:splanc-hitl</span></code> with the rig auth key. The
+<code class="docutils literal notranslate"><span class="pre">hitl</span></code> client takes every online node with that tag for a reservation rig, so a bridge on the
+tailnet would be queried on <code class="docutils literal notranslate"><span class="pre">:8087</span></code>, show no daemon and fail CI as a rig that’s down. With
+tailscaled gone, the node goes offline and discovery skips it. The bridge is reached over the
+rack LAN from rig-1: from a reservation container on rig-1, or with <code class="docutils literal notranslate"><span class="pre">ssh</span> <span class="pre">-J</span></code> through rig-1.</p></li>
+<li><p><strong>No serial console.</strong> None is needed for recovery, which uses SSH and network boot. After a
+rollback, the updater’s <code class="docutils literal notranslate"><span class="pre">state.json</span></code> says why (<code class="docutils literal notranslate"><span class="pre">last_result</span></code>, for example “health check
+failed: splanc-hitl-reach.service not up”). The failed trial’s own journal is lost, because
+the bridge keeps its journal in RAM to spare the card. A boot that fails before Linux leaves
+no trace at all.</p></li>
+<li><p><strong>No OLED HAT</strong>, as before. The display’s confirm flow goes through
+<code class="docutils literal notranslate"><span class="pre">/run/splanc-update-request/&lt;action&gt;</span></code> files, which the tests write directly.</p></li>
+</ul>
+</section>
+<section id="where-it-sits-on-the-radio">
+<h3>2.3 Where it sits on the radio<a class="headerlink" href="#where-it-sits-on-the-radio" title="Link to this heading">¶</a></h3>
+<p>All rigs share one 12U rack. rig-3 sits in it a short distance from rig-1’s C6 hub, which is the
+same geometry the C6 mesh tests already use. The bridge meshes on its AP’s channel
+(AP-anchored, mesh.md §4.2). rig-1’s C6s join the same AP, rig-1’s provisioning AP, so they share
+one channel by construction. C6s on other rigs are on other APs and other mesh ids, and a mesh
+member ignores other meshes’ frames. rig-3’s onboard Wi-Fi was unused as a rig (its rig AP was
+never brought up), so nothing else on the rack depended on it.</p>
+</section>
+<section id="recovery-netboot-from-rig-1">
+<h3>2.4 Recovery netboot from rig-1<a class="headerlink" href="#recovery-netboot-from-rig-1" title="Link to this heading">¶</a></h3>
+<p>The Pi 3B+ boot ROM reads <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> from the card. When it can’t (no card, no FAT, no
+<code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>), it tries USB and then network boot. rig-3’s OTP has network boot enabled, as
+every 3B+ ships, so no OTP change is needed. rig-1 serves a recovery boot to rig-3’s MAC only
+(<code class="docutils literal notranslate"><span class="pre">pi/hitl/nix/hitl-bridge-netboot.nix</span></code>, active on <code class="docutils literal notranslate"><span class="pre">hitl-rig-1</span></code> only):</p>
+<ul class="simple">
+<li><p><strong>Proxy DHCP and TFTP:</strong> dnsmasq on rig-1’s <code class="docutils literal notranslate"><span class="pre">end0</span></code> in proxy mode. It answers only rig-3’s
+PXE request, hands out no addresses (the LAN’s DHCP server still does that) and serves no DNS.
+It binds <code class="docutils literal notranslate"><span class="pre">end0</span></code> only; NetworkManager’s dnsmasq for the provisioning AP on <code class="docutils literal notranslate"><span class="pre">wlan0</span></code> is untouched.</p></li>
+<li><p><strong>Payload</strong> (<code class="docutils literal notranslate"><span class="pre">pi/bridge/image#hitl-recovery-pi3</span></code>): the Pi firmware, the bridge’s own pi3
+kernel and its stage 1 with a hook. The hook takes the image URL from the kernel command
+line, streams the known-good image from rig-1 over HTTP onto the card, checks it against its
+sha256 and reboots. It never mounts a root. The card then boots by itself, as <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code>.</p></li>
+<li><p><strong>Known-good image:</strong> the <code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> CI artifact, served by a small HTTP server on rig-1’s
+<code class="docutils literal notranslate"><span class="pre">end0</span></code>. Both are seeded as data, not baked into rig-1’s system
+(<code class="docutils literal notranslate"><span class="pre">pi/hitl/scripts/seed-bridge-recovery.sh</span></code>), so moving to a newer golden image needs no rig
+redeploy.</p></li>
+<li><p><strong>Limit:</strong> the ROM only falls back when it can’t read <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>. If <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> is
+readable but corrupt, or a later file is bad (<code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, the kernel, the
+initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
+but not a bad file on a readable card: that still needs hands.</p></li>
+</ul>
+</section>
+<section id="poe-power-control">
+<h3>2.5 PoE power control<a class="headerlink" href="#poe-power-control" title="Link to this heading">¶</a></h3>
+<p>The rack switch is a TP-Link TL-SG1428PE (Easy Smart: a web UI, no API), at 192.168.68.75 on the
+rack LAN. <code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/poe_switch.py</span></code> drives its web UI over HTTP: log in, read
+<code class="docutils literal notranslate"><span class="pre">PoeConfigRpm.htm</span></code>, post <code class="docutils literal notranslate"><span class="pre">poe_port_config.cgi</span></code>, log out.</p>
+<ul class="simple">
+<li><p><strong>One port only.</strong> rig-3 is on port 1, found read-only from the switch’s port counters: a
+3000-packet burst from rig-1 to rig-3 showed only on ports 1 and 10 (rig-1), and a burst to
+the gateway did not touch port 1. Port 1 is also the PoE port drawing a Pi 3B+’s 3.7 W. The
+port is a constant, not an argument, and the form builder refuses any other port. The form
+changes only the PoE state; priority and power limit are sent as the UI’s “no change”.</p></li>
+<li><p><strong>Guard:</strong> it won’t turn port 1 off when port 1 powers nothing (a recabled rack), and it
+always turns the port back on, even when the off step fails.</p></li>
+<li><p><strong>No flash save:</strong> a cycle ends with the port enabled, which is what the saved config says.</p></li>
+<li><p><strong>Reach:</strong> through a forward from a reservation on rig-1 (<code class="docutils literal notranslate"><span class="pre">Reservation.forward(switch,</span> <span class="pre">80)</span></code>).</p></li>
+<li><p><strong>Credentials:</strong> <code class="docutils literal notranslate"><span class="pre">TPLINK_USER</span></code>/<code class="docutils literal notranslate"><span class="pre">TPLINK_PASS</span></code>, or the env file in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials</span></code>
+(<code class="docutils literal notranslate"><span class="pre">tplink_switch.env</span></code>). A refused login raises at once and is never retried: the web UI locks
+out after repeated failures. In CI they are the repo secrets <code class="docutils literal notranslate"><span class="pre">TPLINK_USER</span></code>/<code class="docutils literal notranslate"><span class="pre">TPLINK_PASS</span></code>, forwarded into the tests
+by name (<code class="docutils literal notranslate"><span class="pre">--test_env</span></code>, never a value on the command line); unset, the PoE step records an
+error and the ladder ends rig-down.</p></li>
+<li><p><strong>Security follow-up (owner):</strong> the switch ran on its factory-default admin login until
+2026-12-17, when it was rotated to a random password (with the one approved config save).
+The new one is in <code class="docutils literal notranslate"><span class="pre">/workspace/credentials/tplink_switch.env</span></code> and the repo secrets. Its web UI is plain HTTP on
+the rack LAN; restrict who can reach it if the LAN ever carries untrusted devices.</p></li>
+<li><p><strong>Checked on rig-3 (2026-12-17):</strong> <code class="docutils literal notranslate"><span class="pre">bridge_recover</span> <span class="pre">--poe-now</span></code> turned port 1 off for 10 s
+(the port read back disabled) and on again. The bridge dropped off SSH, cold-booted (uptime
+0:01) and answered SSH 34 s after the port came back, 55 s for the whole cycle, with
+<code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> and <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code> active. No config save.</p></li>
+</ul>
+</section>
+</section>
+<section id="registry">
+<h2>3. Registry<a class="headerlink" href="#registry" title="Link to this heading">¶</a></h2>
+<section id="the-unit">
+<h3>3.1 The unit<a class="headerlink" href="#the-unit" title="Link to this heading">¶</a></h3>
+<p>The bridge is a network DUT like the LED-Mapper Pis: seeded at runtime into
+<code class="docutils literal notranslate"><span class="pre">/var/lib/hitl/seeded-units.json</span></code> on <strong>rig-1</strong>, with no image rebuild. rig-1’s reservations reach
+it over the rack LAN, and its C6s share rig-1’s AP with it. With no relay, mux or console there
+are no USB components, so it’s a plain single-component unit like <code class="docutils literal notranslate"><span class="pre">pi-ledmapper-*</span></code>:</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span>
+<span class="w">  </span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge-1&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;network&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;address&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;192.168.68.52&quot;</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">&quot;env&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">&quot;HITL_DUT_ADDR&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;192.168.68.52&quot;</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">&quot;HITL_DUT_SSH_USER&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;root&quot;</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">&quot;HITL_DUT_SSH_PORT&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;22&quot;</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">&quot;HITL_DUT_BLE_MAC&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;&lt;rig-3&#39;s onboard BT MAC&gt;&quot;</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">&quot;HITL_DUT_ETH_MAC&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;b8:27:eb:ee:d8:ad&quot;</span><span class="p">,</span>
+<span class="w">    </span><span class="nt">&quot;HITL_BRIDGE_BOARD&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi3&quot;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">seed-network-dut.sh</span> <span class="pre">--name</span> <span class="pre">pi-bridge-1</span> <span class="pre">--addr</span> <span class="pre">192.168.68.52</span> <span class="pre">--sku</span> <span class="pre">pi-bridge</span></code> writes it.
+The address is its Ethernet address. If DHCP moves it, as after a card rewrite, it is found
+again by its MAC and re-seeded.</p></li>
+<li><p>Seeded units default to <strong>pin-only</strong>: only a request for type <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code> or unit
+<code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> lands on it, never a caps-only C6 job.</p></li>
+</ul>
+</section>
+<section id="catalog">
+<h3>3.2 Catalog<a class="headerlink" href="#catalog" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">pi/hitl/reserve/catalog.json</span></code> (fleet-identical, baked into every rig image) gains:</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="nt">&quot;pi-bridge&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;kind&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;network&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;capabilities&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;pi-bridge&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;mesh-radio&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;improv&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;board:pi3&quot;</span><span class="p">]}</span>
+</pre></div>
+</div>
+<p>and rig-1’s host cap rises by one (6 to 7) with a <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code> class cap of 1. This ships with the
+idle-gated rig-1 redeploy that also brings the recovery netboot (§2.4) and the hitl-reserve pin
+bump (#889).</p>
+</section>
+<section id="colocation-and-the-scheduler">
+<h3>3.3 Colocation and the scheduler<a class="headerlink" href="#colocation-and-the-scheduler" title="Link to this heading">¶</a></h3>
+<p>hitl-reserve #25 gives every unit without explicit domains the catalog’s default domains. The
+fleet catalog has no <code class="docutils literal notranslate"><span class="pre">domains</span></code> block yet, and on a host without one, #26 treats the whole host as
+one colocation scope. That already puts <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> with rig-1’s C6s. Step 3 of the rollout
+adds <code class="docutils literal notranslate"><span class="pre">&quot;domains&quot;:</span> <span class="pre">{&quot;ap:{host}&quot;:</span> <span class="pre">{&quot;kind&quot;:</span> <span class="pre">&quot;rf&quot;}}</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;default_domains&quot;:</span> <span class="pre">[&quot;ap:{host}&quot;]</span></code>, so the
+scope has a name (<code class="docutils literal notranslate"><span class="pre">ap:hitl-rig-1</span></code>) on the schedule view and in <code class="docutils literal notranslate"><span class="pre">/status</span></code>. A mesh test asks for
+one shape (#26, client in #885):</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span><span class="nt">&quot;owner&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;bridge_mesh_join@runner&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;priority&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pr-ci&quot;</span><span class="p">,</span>
+<span class="w"> </span><span class="nt">&quot;shape&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;members&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">&quot;unit_type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pi-bridge&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;count&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">},</span>
+<span class="w">                       </span><span class="p">{</span><span class="nt">&quot;unit_type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;esp32c6&quot;</span><span class="p">,</span><span class="w">   </span><span class="nt">&quot;count&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">}],</span>
+<span class="w">           </span><span class="nt">&quot;colocation&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">&quot;within&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;rf&quot;</span><span class="p">},</span>
+<span class="w">           </span><span class="nt">&quot;expected_seconds&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">900</span><span class="p">},</span>
+<span class="w"> </span><span class="nt">&quot;estimate_key&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;//pi/hitl/harness:bridge_mesh_join&quot;</span><span class="p">}</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p>The grant is all or nothing, so a bridge is never held idle while C6s gather (<code class="docutils literal notranslate"><span class="pre">mesh_gang.py</span></code>’s
+problem).</p></li>
+<li><p>A single bridge holds a scarce capability (#25: at most 3 units). With <code class="docutils literal notranslate"><span class="pre">--planner=on</span></code> (#27),
+bridge shapes are planned first, and work that doesn’t need the bridge can’t take it while a
+bridge shape waits.</p></li>
+<li><p>Single-unit bridge tests (Improv, OTA, relay) ask for <code class="docutils literal notranslate"><span class="pre">{&quot;unit_type&quot;:</span> <span class="pre">&quot;pi-bridge&quot;}</span></code> alone.</p></li>
+<li><p>Until #885/#889 are live on rig-1, the first tests use <code class="docutils literal notranslate"><span class="pre">mesh_gang.acquire_gang</span></code> with the bridge
+pinned (<code class="docutils literal notranslate"><span class="pre">--unit</span> <span class="pre">pi-bridge-1</span></code>) plus N C6s on the same server. That’s the path the mesh tests
+use today.</p></li>
+</ul>
+</section>
+</section>
+<section id="provisioning-per-reservation">
+<h2>4. Provisioning per reservation<a class="headerlink" href="#provisioning-per-reservation" title="Link to this heading">¶</a></h2>
+<section id="images-and-generations">
+<h3>4.1 Images and generations<a class="headerlink" href="#images-and-generations" title="Link to this heading">¶</a></h3>
+<p>Three systems, all for <code class="docutils literal notranslate"><span class="pre">pi3</span></code>, built by <code class="docutils literal notranslate"><span class="pre">pi/bridge/image</span></code> (Nix, not Bazel, like
+<code class="docutils literal notranslate"><span class="pre">max_ota_images.sh</span></code>):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Name</p></th>
+<th class="head"><p>What</p></th>
+<th class="head"><p>Trusts</p></th>
+<th class="head"><p>Kept as</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><strong>golden</strong></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> at the newest <code class="docutils literal notranslate"><span class="pre">pi-bridge-v*</span></code> tag</p></td>
+<td><p>release key + TEST key</p></td>
+<td><p>the committed system; also the <code class="docutils literal notranslate"><span class="pre">.img.zst</span></code> rig-1’s recovery netboot writes (§2.4)</p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>old</strong></p></td>
+<td><p>the stock <code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.3.2</span></code> pi3 system (released, release key only)</p></td>
+<td><p>release key</p></td>
+<td><p>GC root <code class="docutils literal notranslate"><span class="pre">hitl/old</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><strong>candidate</strong></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> from the change under test (its agent bundle built from the same tree)</p></td>
+<td><p>release key + TEST key</p></td>
+<td><p>per run, dropped at release</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">toplevel-pi3-hitl</span></code> / <code class="docutils literal notranslate"><span class="pre">image-pi3-hitl</span></code> is the field pi3 system plus one module
+(<code class="docutils literal notranslate"><span class="pre">pi/bridge/image/nix/hitl.nix</span></code>, only in the <code class="docutils literal notranslate"><span class="pre">-hitl</span></code> flake outputs):</p>
+<ul class="simple">
+<li><p><strong>SSH always on</strong> for the rig’s deploy key (<code class="docutils literal notranslate"><span class="pre">hitl/deploy_key.pub</span></code>). The field image runs sshd
+only when the flasher left an <code class="docutils literal notranslate"><span class="pre">authorized_keys</span></code> file on the card.</p></li>
+<li><p><strong>Updates trust the checked-in TEST key too</strong> (<code class="docutils literal notranslate"><span class="pre">hitl/test-signing-key.pub</span></code>) and may come over
+http. This mirrors <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code>, which signs with a TEST key for a TEST-trust updater, never
+the release key. The update timers are off, so background checks never race a test.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">splanc-hitl-ota</span> <span class="pre">&lt;toplevel&gt;</span></code></strong> installs a system through the real updater (§4.4).</p></li>
+<li><p><strong>A stricter health check:</strong> <code class="docutils literal notranslate"><span class="pre">sshd</span></code> and <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code> join the health units, so the
+trial also has to be reachable: the rack LAN gateway answers a ping, and sshd answers on the
+LAN address.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">SPLANC_BRIDGE_PLAYERS=&#64;/var/lib/splanc-hitl/players</span></code></strong> (agent #918): the bridge only touches
+the reservation’s C6s (§6).</p></li>
+<li><p><strong>No Tailscale</strong> (§2.2).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">pi3-hitl-bad-{bridge-unit,kernel-panic,ssh-unreachable}</span></code>: deliberately broken twins for the
+rollback checks.</p></li>
+</ul>
+<p>Later, for the per-change lane: the agent bundle built from the tree (<code class="docutils literal notranslate"><span class="pre">//agent:bundle</span></code>) instead of
+<code class="docutils literal notranslate"><span class="pre">agent-pin.json</span></code>, so pimesh and agent changes under test are what runs.</p>
+<p>Nothing else differs. The field image never trusts the TEST key.</p>
+</section>
+<section id="start-of-a-reservation-bridge-dut-prepare">
+<h3>4.2 Start of a reservation (<code class="docutils literal notranslate"><span class="pre">bridge_dut.prepare</span></code>)<a class="headerlink" href="#start-of-a-reservation-bridge-dut-prepare" title="Link to this heading">¶</a></h3>
+<p>All over SSH on Ethernet, all on the DUT. Target: under 2 min when the bridge is already on
+golden.</p>
+<ol class="arabic simple">
+<li><p><strong>Reach it.</strong> If SSH doesn’t answer in 60 s, run the recovery ladder (§4.4).</p></li>
+<li><p><strong>Pick the system.</strong> If the running system isn’t the one the test asks for (golden by
+default), install it with <code class="docutils literal notranslate"><span class="pre">splanc-hitl-ota</span> <span class="pre">&lt;toplevel&gt;</span></code>: it fetches the closure from Cachix,
+TEST-signs it into a local channel and applies it through the updater, so the switch is a
+trial with rollback (§4.4). Never <code class="docutils literal notranslate"><span class="pre">switch-to-configuration</span> <span class="pre">boot</span></code> directly. The closure differs
+from golden by a few MB unless nixpkgs moved.</p></li>
+<li><p><strong>Reset state</strong> (services stopped, then started again):</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-bridge</span></code>: bridge identity and hub config. Deleted, so pairing starts fresh.
+The test can ask to keep it (the OTA test checks that it survives).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-mesh</span></code>: device key, mesh state, provisioner token. Deleted, so the bridge
+isn’t a member of any earlier run’s mesh. A new device key also means no admit from an
+earlier run can match it.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-agent</span></code>: the installed bundles and update status. Reset to the baked one.</p></li>
+<li><p>NetworkManager: every <code class="docutils literal notranslate"><span class="pre">splanc-wifi*</span></code> profile is removed except <code class="docutils literal notranslate"><span class="pre">hitl-ap</span></code> (rig-1’s AP,
+written by <code class="docutils literal notranslate"><span class="pre">prepare</span></code> from <code class="docutils literal notranslate"><span class="pre">hitl</span> <span class="pre">wifi</span></code>). Improv tests remove that one too.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-ssh</span></code> and the SSH host key are kept, so access survives.</p></li>
+</ul>
+</li>
+<li><p><strong>Health:</strong> <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-display</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> and NetworkManager are active,
+<code class="docutils literal notranslate"><span class="pre">status.json</span></code> reads <code class="docutils literal notranslate"><span class="pre">unpaired</span></code>, <code class="docutils literal notranslate"><span class="pre">wlan0</span></code> is associated to <code class="docutils literal notranslate"><span class="pre">hitl-ap</span></code>, and <code class="docutils literal notranslate"><span class="pre">pimesh</span> <span class="pre">status</span></code>
+answers with no mesh.</p></li>
+</ol>
+<p><code class="docutils literal notranslate"><span class="pre">prepare</span></code> never writes the SD card. Generations plus deleting state cover every test in §5
+except T7, which uses the recovery netboot to put an old card image in place.</p>
+</section>
+<section id="end-of-a-reservation">
+<h3>4.3 End of a reservation<a class="headerlink" href="#end-of-a-reservation" title="Link to this heading">¶</a></h3>
+<p>The bridge leaves any mesh (<code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">mesh</span> <span class="pre">leave</span></code>), and the C6s leave theirs (as
+<code class="docutils literal notranslate"><span class="pre">mesh_join_admin</span></code> does). The bridge then goes back to golden if a test changed the system. The
+journals (<code class="docutils literal notranslate"><span class="pre">journalctl</span> <span class="pre">-b</span> <span class="pre">-1</span></code> too, after a reboot) go to <code class="docutils literal notranslate"><span class="pre">$HITL_SERIAL_LOG_DIR</span></code>
+whatever the verdict. The next reservation’s <code class="docutils literal notranslate"><span class="pre">prepare</span></code> doesn’t trust any of this; it checks
+again.</p>
+</section>
+<section id="recovery-ladder">
+<h3>4.4 Recovery ladder<a class="headerlink" href="#recovery-ladder" title="Link to this heading">¶</a></h3>
+<p>D-405 (no boot experiments on HITL Pis) protects rig hosts. rig-3 is no longer a rig host: it is a
+DUT. Deliberately broken systems, trial boots and card rewrites are what this DUT is for, so
+D-405 doesn’t apply to it.</p>
+<p><strong>Every system change goes through the updater</strong> (<code class="docutils literal notranslate"><span class="pre">splanc-hitl-ota</span> <span class="pre">&lt;toplevel&gt;</span></code> on the bridge).
+The tool builds a TEST-signed channel on the bridge from the closure, serves it on <code class="docutils literal notranslate"><span class="pre">127.0.0.1</span></code>
+and runs <code class="docutils literal notranslate"><span class="pre">splanc-system-update</span> <span class="pre">apply</span></code> against it. So every deploy is a one-shot tryboot trial:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Failure in the new system</p></th>
+<th class="head"><p>What happens</p></th>
+<th class="head"><p>Hands?</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Kernel, initrd or cmdline won’t boot; stage-1 panic or hang</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">panic=10</span></code>, the stage-1 watchdog (180 s); tryboot falls back to the committed system</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-odd"><td><p>Userspace hang</p></td>
+<td><p>systemd’s 15 s hardware watchdog resets; same fallback</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-display</span></code>, NetworkManager, <code class="docutils literal notranslate"><span class="pre">sshd</span></code> or <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code> not up and stable for 30 s within 300 s; default route lost</p></td>
+<td><p>health check fails; rollback</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-odd"><td><p>Reachable from nowhere (sshd up but the LAN or port 22 gone)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code> fails (LAN gateway ping plus the sshd banner on the LAN address); rollback</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-even"><td><p>Power cut during the trial</p></td>
+<td><p>the next boot is the committed system</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-odd"><td><p>The card no longer boots (no FAT, no <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code>)</p></td>
+<td><p>recovery netboot from rig-1 rewrites the card (§2.4)</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-even"><td><p>A hard hang the watchdogs miss</p></td>
+<td><p>PoE cycle (§2.5): a cold boot</p></td>
+<td><p>no</p></td>
+</tr>
+<tr class="row-odd"><td><p>A system that passes the health check and breaks later</p></td>
+<td><p>committed, so it stays</p></td>
+<td><p><strong>yes</strong>, unless SSH still works</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> readable but corrupt, or a bad <code class="docutils literal notranslate"><span class="pre">start.elf</span></code>, <code class="docutils literal notranslate"><span class="pre">config.txt</span></code>, kernel or initrd</p></td>
+<td><p>firmware hang before Linux; a PoE cycle only retries it</p></td>
+<td><p><strong>yes</strong></p></td>
+</tr>
+<tr class="row-odd"><td><p>Card dead or write-protected</p></td>
+<td><p>netboot rewrites it again and again</p></td>
+<td><p><strong>yes</strong> (new card)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Checked on rig-3 (2026-12-17)</strong>, each case deployed with <code class="docutils literal notranslate"><span class="pre">splanc-hitl-ota</span></code> from the committed
+<code class="docutils literal notranslate"><span class="pre">pi3-hitl</span></code> system:</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Broken twin</p></th>
+<th class="head"><p>Updater’s verdict (<code class="docutils literal notranslate"><span class="pre">state.json</span></code>)</p></th>
+<th class="head"><p>Back on the committed system</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bad-bridge-unit</span></code> (<code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> never starts)</p></td>
+<td><p>“health check failed: splanc-bridge.service not up”, <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code></p></td>
+<td><p>about 7 min after the trial reboot (300 s health timeout, then a reboot)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">bad-ssh-unreachable</span></code> (sshd on 2222)</p></td>
+<td><p>“health check failed: splanc-hitl-reach.service not up”, <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code></p></td>
+<td><p>about 7 min</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bad-kernel-panic</span></code> (stage-1 crash)</p></td>
+<td><p>“the new system did not come up (tryboot fell back to the old one)”, <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code></p></td>
+<td><p>under 2 min</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>All three systems are now on the updater’s <code class="docutils literal notranslate"><span class="pre">bad</span></code> list, so it won’t offer them again.</p>
+<p><strong>Never</strong> deploy with a plain <code class="docutils literal notranslate"><span class="pre">switch-to-configuration</span> <span class="pre">boot</span></code>: on a kernel-loader card that makes
+the new system the default at once, with no trial.</p>
+<p>Agent-bundle updates have no health check. The tests check the bridge after one and reinstall the
+baked bundle if it fails.</p>
+<p><strong>Every bridge test starts with a precheck</strong> (<code class="docutils literal notranslate"><span class="pre">bridge_recovery.ensure_healthy</span></code>): SSH, and
+<code class="docutils literal notranslate"><span class="pre">sshd</span></code>, <code class="docutils literal notranslate"><span class="pre">NetworkManager</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-hitl-reach</span></code>, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> and <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> active. A
+healthy bridge goes straight to the test. An unreachable one gets the ladder below; a
+reachable but unhealthy one gets a reboot, then the ladder. Then it is checked again: still not
+healthy is a rig-down failure (CI verdict <code class="docutils literal notranslate"><span class="pre">bridge_down</span></code>, RIG_DOWN). The log names the rung that
+recovered it (rollback, netboot, poe, reboot or transient).</p>
+<p>When SSH doesn’t come back, <code class="docutils literal notranslate"><span class="pre">pi/hitl/harness/bridge_recovery.py</span></code> walks the ladder, cheapest first
+(<code class="docutils literal notranslate"><span class="pre">recover()</span></code>; <code class="docutils literal notranslate"><span class="pre">bazel</span> <span class="pre">run</span> <span class="pre">//pi/hitl/harness:bridge_recover</span></code>):</p>
+<ol class="arabic simple">
+<li><p><strong>Rollback:</strong> wait up to 8 minutes for SSH (a full trial, the 300 s health timeout and the
+rollback reboot).</p></li>
+<li><p><strong>Netboot:</strong> if the bridge answers a closed port with a reset but has no SSH, the recovery
+stage 1 is probably rewriting the card (§2.4). It has an address and no firewall; the booted
+bridge’s firewall drops such probes. Wait up to 15 minutes while that holds. To force this
+path from a working system, <code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">/boot/firmware/bootcode.bin</span> <span class="pre">&amp;&amp;</span> <span class="pre">reboot</span></code>.</p></li>
+<li><p><strong>PoE cycle:</strong> power port 1 off for 10 s and on again (§2.5), then wait for steps 1 and 2 to
+play out again after the cold boot. Never more than one cycle per recovery.</p></li>
+<li><p><strong>Hands:</strong> still down, the test <strong>fails</strong> and names the unit (owner rule: a broken rig is a CI
+failure, never a skip). The harness cordons <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> and files one desk TODO. DHCP can
+hand it a new address after a rewrite: look for its MAC on the LAN from rig-1 first.</p></li>
+</ol>
+</section>
+</section>
+<section id="tests">
+<h2>5. Tests<a class="headerlink" href="#tests" title="Link to this heading">¶</a></h2>
+<p>Every test is a harness <code class="docutils literal notranslate"><span class="pre">py_binary</span></code> like <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code> (its systems are Nix-built, passed with
+<code class="docutils literal notranslate"><span class="pre">--images</span></code>), tagged <code class="docutils literal notranslate"><span class="pre">hitl</span></code> + <code class="docutils literal notranslate"><span class="pre">manual</span></code> and run by a bridge lane (§5.5). Results go out as
+<code class="docutils literal notranslate"><span class="pre">HITL_METRIC</span></code> lines; each prints <code class="docutils literal notranslate"><span class="pre">RESULT</span> <span class="pre">...</span> <span class="pre">verdict=PASS|FAIL</span></code>.</p>
+<section id="t1-bridge-mesh-join-d-629-automated">
+<h3>5.1 T1 <code class="docutils literal notranslate"><span class="pre">bridge_mesh_join</span></code>: D-629, automated<a class="headerlink" href="#t1-bridge-mesh-join-d-629-automated" title="Link to this heading">¶</a></h3>
+<p>Shape: bridge + 2 C6 on rig-1 (<code class="docutils literal notranslate"><span class="pre">within:</span> <span class="pre">rf</span></code>).</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>D-629 step</p></th>
+<th class="head"><p>Automated as</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>1. Update the bridge (OTA from 1.3.x)</p></td>
+<td><p>T2 covers the OTA itself. Here <code class="docutils literal notranslate"><span class="pre">prepare</span></code> boots the candidate as a generation.</p></td>
+</tr>
+<tr class="row-odd"><td><p>2. <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">mesh</span> <span class="pre">join</span></code></p></td>
+<td><p>Flash both C6s with <code class="docutils literal notranslate"><span class="pre">:esp32c6_netstack_meshdev</span></code>, wire-provision them onto rig-1’s AP, form a mesh on C6 #0 with <code class="docutils literal notranslate"><span class="pre">mesh_admin_tool</span></code> (as <code class="docutils literal notranslate"><span class="pre">mesh_join_admin</span></code>). Then <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">mesh</span> <span class="pre">join</span></code> over SSH: the agent reads the mesh id from a fixture’s <code class="docutils literal notranslate"><span class="pre">get_mesh</span></code> and pimesh asks to join.</p></td>
+</tr>
+<tr class="row-even"><td><p>3. Admit it</p></td>
+<td><p>Two variants. <strong>Protocol:</strong> <code class="docutils literal notranslate"><span class="pre">mesh_admin_tool</span></code> admits the pending member whose key hash matches the bridge’s (<code class="docutils literal notranslate"><span class="pre">pimesh</span> <span class="pre">status</span></code>). <strong>App:</strong> the <code class="docutils literal notranslate"><span class="pre">mesh_app_e2e</span></code> Playwright driver taps “Add bridge to mesh” (#709) and walks its five stages. The protocol variant runs on every bridge-lane run, the app variant nightly.</p></td>
+</tr>
+<tr class="row-odd"><td><p>4. Map and neighbours</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">mesh</span></code> and <code class="docutils literal notranslate"><span class="pre">get_mesh</span></code> (#705): the bridge is a member of kind <code class="docutils literal notranslate"><span class="pre">bridge</span></code> (firmware marker <code class="docutils literal notranslate"><span class="pre">0x18d4bfec</span></code>, fps 0). It lists both C6s as radio neighbours with RSSI and delivery above a floor. The gateway’s topology lists the bridge with links both ways. App variant: a screenshot of <code class="docutils literal notranslate"><span class="pre">#/mesh/topology</span></code> with the bridge’s square, attached to the result.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>It then checks what the owner would only see by accident:</p>
+<ul class="simple">
+<li><p><strong>Control:</strong> the app certifies the bridge’s delegate key, then <code class="docutils literal notranslate"><span class="pre">mesh_send</span> <span class="pre">set_brightness</span></code> from
+the bridge reaches both C6s with an OK each (#705’s delegate path).</p></li>
+<li><p><strong>Effects keep running:</strong> both C6s render through the whole join and admit (their frame
+counters advance every second). Admitting a member must not cut an effect.</p></li>
+<li><p><strong>Channel mismatch:</strong> move the bridge to a second AP profile on another channel. <code class="docutils literal notranslate"><span class="pre">pimesh</span> <span class="pre">status</span></code> must report <code class="docutils literal notranslate"><span class="pre">channel_ok:</span> <span class="pre">false</span></code> with the hint text, and the bridge must not hop.</p></li>
+<li><p><strong>Leave:</strong> <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">mesh</span> <span class="pre">leave</span></code>; the gateway drops it within <code class="docutils literal notranslate"><span class="pre">MEMBER_STALE_US</span></code>.</p></li>
+</ul>
+</section>
+<section id="t2-to-t7-system-ota-single-unit-like-max-ota-gate">
+<h3>5.2 T2 to T7: system OTA (single unit, like <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code>)<a class="headerlink" href="#t2-to-t7-system-ota-single-unit-like-max-ota-gate" title="Link to this heading">¶</a></h3>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Test</p></th>
+<th class="head"><p>What</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>T2 <code class="docutils literal notranslate"><span class="pre">upgrade</span></code></p></td>
+<td><p>Boot <strong>old</strong> (1.3.2), plant a sentinel in <code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-bridge</span></code>, pair once with a sandbox relay (§5.4) so <code class="docutils literal notranslate"><span class="pre">bridge.json</span></code> is real, then OTA to the target with <code class="docutils literal notranslate"><span class="pre">splanc-system-update</span> <span class="pre">install</span> <span class="pre">--channel</span> <span class="pre">&lt;pointer&gt;</span></code>. Checks: boots the new system through tryboot, health check commits, identity, pairing, Wi-Fi profiles, SSH host key and sentinel unchanged by hash, <code class="docutils literal notranslate"><span class="pre">splanc-mesh</span></code> now active.</p></td>
+</tr>
+<tr class="row-odd"><td><p>T3 <code class="docutils literal notranslate"><span class="pre">badsig</span></code></p></td>
+<td><p>A pointer whose manifest has one flipped signature bit: refused before any NAR is fetched.</p></td>
+</tr>
+<tr class="row-even"><td><p>T4 <code class="docutils literal notranslate"><span class="pre">unhealthy</span></code></p></td>
+<td><p>A candidate whose <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> never stays up: tryboot trial, health check fails, old system back by itself.</p></td>
+</tr>
+<tr class="row-odd"><td><p>T5 <code class="docutils literal notranslate"><span class="pre">crash</span></code></p></td>
+<td><p>A forced reset (<code class="docutils literal notranslate"><span class="pre">sysrq</span></code> <code class="docutils literal notranslate"><span class="pre">b</span></code>, as <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code>) half way through the NAR download, and again during the trial boot: comes back on the old system, resumes or rolls back. No real power cuts: nothing switches rig-3’s PoE.</p></td>
+</tr>
+<tr class="row-even"><td><p>T6 <code class="docutils literal notranslate"><span class="pre">boot</span></code></p></td>
+<td><p>Reboot to splash and to <code class="docutils literal notranslate"><span class="pre">splanc-bridge</span></code> active, timed from the journal. Catches boot-time regressions that rpi.nix’s measurements assume (the 3B+ boots slightly faster than the 3A+: more RAM, same SD path).</p></td>
+</tr>
+<tr class="row-odd"><td><p>T7 <code class="docutils literal notranslate"><span class="pre">card-migration</span></code></p></td>
+<td><p>Seed rig-1’s recovery server with the 1.2.0 card image (U-Boot), force a netboot rewrite (<code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">bootcode.bin</span></code>, reboot), boot it, OTA to the target: the one-way U-Boot to tryboot migration (<code class="docutils literal notranslate"><span class="pre">system-update-rpi.nix</span></code>). Then put golden back the same way. Nightly or at release only: it writes the card twice.</p></td>
+</tr>
+<tr class="row-even"><td><p>T8 <code class="docutils literal notranslate"><span class="pre">recovery</span></code></p></td>
+<td><p>Force the netboot path (<code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">bootcode.bin</span></code>, reboot): rig-1 rewrites the card and <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> comes back on golden. Nightly.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Two signing cases:</p>
+<ul class="simple">
+<li><p><strong>Per change:</strong> the candidate is signed with the TEST key, and the channel pointer and NARs are
+served from the reservation container through an SSH reverse tunnel (<code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code>’s
+pattern). T2 then runs from golden, not 1.3.2, because stock 1.3.2 trusts only the release
+key.</p></li>
+<li><p><strong>Per release (the real “OTA from 1.3.x”):</strong> <code class="docutils literal notranslate"><span class="pre">pi-bridge-image.yml</span></code> publishes a tag’s signed
+OTA to a <strong>staging</strong> pointer first (<code class="docutils literal notranslate"><span class="pre">pi-bridge-ota-rc</span></code>). T2 runs from stock 1.3.2 against that
+pointer, and only a pass moves the public <code class="docutils literal notranslate"><span class="pre">pi-bridge-ota</span></code> pointer. This gates every bridge
+release on the board users have. It’s a workflow change; the signing job is unchanged.</p></li>
+</ul>
+</section>
+<section id="agent-bundle-update">
+<h3>5.3 Agent bundle update<a class="headerlink" href="#agent-bundle-update" title="Link to this heading">¶</a></h3>
+<p>The container serves a <code class="docutils literal notranslate"><span class="pre">latest.json</span></code> for the bundle under test. The test runs <code class="docutils literal notranslate"><span class="pre">selfupdate.py</span> <span class="pre">check</span> <span class="pre">--latest</span> <span class="pre">&lt;tunnelled</span> <span class="pre">url&gt;</span></code> and checks the offer in <code class="docutils literal notranslate"><span class="pre">update-status.json</span></code>. It then confirms the
+way the OLED does, by touching <code class="docutils literal notranslate"><span class="pre">/run/splanc-update-request/install-agent</span></code> as user <code class="docutils literal notranslate"><span class="pre">splanc</span></code>.
+Checks: the bundle is swapped, the previous one is kept, the bridge restarts, and the pairing is
+kept. A bad sha256 is refused.</p>
+</section>
+<section id="improv-and-the-relay">
+<h3>5.4 Improv and the relay<a class="headerlink" href="#improv-and-the-relay" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p><strong>Improv</strong> (single unit): remove every Wi-Fi profile. Over BLE from the rig’s adapter
+(<code class="docutils literal notranslate"><span class="pre">hitl_improv.py</span></code>, pinned by <code class="docutils literal notranslate"><span class="pre">HITL_DUT_BLE_MAC</span></code>, like the LED-Mapper Pis), provision the
+bridge onto rig-1’s AP. Checks: the stored keyfile matches the flasher’s rendering, the URL
+returned ends in <code class="docutils literal notranslate"><span class="pre">#splanc-bridge</span></code>, and a second provision with the same SSID replaces the
+profile in place. A wrong password restores the previous network and returns
+<code class="docutils literal notranslate"><span class="pre">UNABLE_TO_CONNECT</span></code>. A fresh scan is done every time (#698’s flow).</p></li>
+<li><p><strong>Relay link in a sandbox:</strong> <code class="docutils literal notranslate"><span class="pre">splanc-agent</span> <span class="pre">relay</span></code> runs in the reservation container (the
+relay Worker on Node, <code class="docutils literal notranslate"><span class="pre">src/relayHost.ts</span></code>) and is reverse-tunnelled to the bridge’s
+<code class="docutils literal notranslate"><span class="pre">localhost</span></code>. <code class="docutils literal notranslate"><span class="pre">SPLANC_RELAY</span></code> points at it, so no traffic goes to splanc.pages.dev. Checks:
+the pairing code in <code class="docutils literal notranslate"><span class="pre">status.json</span></code>, redeem, a cloud MCP <code class="docutils literal notranslate"><span class="pre">list_players</span></code> through the relay that
+returns the gang’s C6s, <code class="docutils literal notranslate"><span class="pre">revoke-all</span></code>, and the bridge reconnecting after the relay restarts.
+Run as a gang (bridge + 1 C6) so there’s a player to list.</p></li>
+</ul>
+</section>
+<section id="lane-and-selection">
+<h3>5.5 Lane and selection<a class="headerlink" href="#lane-and-selection" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p><strong>Bridge lane:</strong> opt-in and path-selected, like the phone lanes. An <code class="docutils literal notranslate"><span class="pre">overrides.toml</span></code> rule
+turns it on for changes under <code class="docutils literal notranslate"><span class="pre">pi/bridge/**</span></code>, <code class="docutils literal notranslate"><span class="pre">pi/mesh_radio/**</span></code>, <code class="docutils literal notranslate"><span class="pre">agent/src/bridge/**</span></code>,
+<code class="docutils literal notranslate"><span class="pre">web/src/net/bridgeMeshJoin.ts</span></code> and the mesh crates pimesh links. The candidate closure is
+built on the existing aarch64 runner (<code class="docutils literal notranslate"><span class="pre">pi-bridge-image.yml</span></code> gains a PR-time <code class="docutils literal notranslate"><span class="pre">pi3-hitl</span></code> build
+of the closure only, no image or flasher) and pushed to Cachix.</p></li>
+<li><p><strong>Per change:</strong> T1 (protocol variant), T2 to T4, 5.3, Improv.</p></li>
+<li><p><strong>Nightly and at release:</strong> everything, including T1’s app variant, T5 to T7 and the relay test.</p></li>
+<li><p>A change that touches none of those paths never reserves the bridge.</p></li>
+</ul>
+</section>
+</section>
+<section id="network">
+<h2>6. Network<a class="headerlink" href="#network" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><strong>Rig AP.</strong> The bridge joins rig-1’s provisioning AP (<code class="docutils literal notranslate"><span class="pre">hitl-rig-1</span></code>, NetworkManager shared mode:
+DHCP and NAT to the rack uplink), the AP every rig-1 C6 joins. The AP is brought up for
+reservations. The bridge’s <code class="docutils literal notranslate"><span class="pre">hitl-ap</span></code> profile autoconnects, so the bridge rejoins whenever the
+AP comes back. The AP is 2.4 GHz, as the C6s and the mesh need.</p></li>
+<li><p><strong>Containers are routed, not bridged.</strong> A reservation container reaches the AP subnet routed
+(10.88.x to 10.42.0.x), so multicast never reaches it (hitl-rig2-multicast note; true on
+every rig). The tests never need mDNS from the container:</p>
+<ul>
+<li><p>they reach the bridge at its seeded Ethernet address (resolved host-side, as for
+<code class="docutils literal notranslate"><span class="pre">pi-ledmapper-*</span></code>) or its unicast Wi-Fi address;</p></li>
+<li><p>they read what the bridge sees from its side (<code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">status</span></code>, <code class="docutils literal notranslate"><span class="pre">get_mesh</span></code>).</p></li>
+</ul>
+</li>
+<li><p><strong>The bridge’s own discovery</strong> runs on <code class="docutils literal notranslate"><span class="pre">wlan0</span></code>, at layer 2 on the AP with the C6s, so it’s the
+field’s mDNS path. The AP must forward multicast between stations; NetworkManager’s AP mode
+does by default. Rollout step 5 verifies it once. If it doesn’t, the fallback is
+<code class="docutils literal notranslate"><span class="pre">add-player</span> <span class="pre">&lt;ip&gt;</span></code> per C6, and that becomes a finding to report.</p></li>
+<li><p><strong>Isolation: the main open risk.</strong> rig-1’s AP is shared by every reservation on rig-1. The
+bridge agent opens a session to every fixture it discovers (#705), and that would include
+other reservations’ C6s. On a heap-starved C6, an unexpected TLS session can fail someone
+else’s test. The agent’s players allow-list (#918, <code class="docutils literal notranslate"><span class="pre">SPLANC_BRIDGE_PLAYERS</span></code>; unset = discover
+all as today) closes this: the HITL image points it at <code class="docutils literal notranslate"><span class="pre">/var/lib/splanc-hitl/players</span></code>, which
+<code class="docutils literal notranslate"><span class="pre">prepare</span></code> fills with the reservation’s C6 addresses. A missing file allows none. It ships in
+the agent, but only the HITL image sets it. Mesh frames need no such fix: a member ignores other
+mesh ids.</p></li>
+<li><p><strong>Egress.</strong> In the field the default route is <code class="docutils literal notranslate"><span class="pre">wlan0</span></code>, through the AP’s NAT. On rig-3, Ethernet
+stays a normal link (§2.2), so by default its traffic leaves over the rack LAN. Tests that check
+the field’s path (relay, OTA download, fixtures) set the wired profile <code class="docutils literal notranslate"><span class="pre">never-default</span></code> for
+their run. Management and the health check’s reachability probe keep working over the LAN
+subnet route either way.</p></li>
+<li><p><strong>Recovery netboot.</strong> rig-1’s proxy DHCP and TFTP answer only rig-3’s MAC on the rack LAN
+(§2.4). Nothing on the AP side changes.</p></li>
+</ul>
+</section>
+<section id="rollout">
+<h2>7. Rollout<a class="headerlink" href="#rollout" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>#</p></th>
+<th class="head"><p>Step</p></th>
+<th class="head"><p>Who</p></th>
+<th class="head"><p>Status</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>0</p></td>
+<td><p>Bake agent bundle 1.18.1 (it ships pimesh) into the image (#917); <code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code> after owner preview approval</p></td>
+<td><p>agent, <strong>owner approves the release</strong></p></td>
+<td><p>PR open</p></td>
+</tr>
+<tr class="row-odd"><td><p>0b</p></td>
+<td><p>Agent players allow-list, <code class="docutils literal notranslate"><span class="pre">SPLANC_BRIDGE_PLAYERS</span></code> (#918)</p></td>
+<td><p>agent</p></td>
+<td><p>PR open</p></td>
+</tr>
+<tr class="row-even"><td><p>1</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nix/hitl.nix</span></code> + <code class="docutils literal notranslate"><span class="pre">toplevel-pi3-hitl</span></code> and the broken twins; recovery payload; rig-1 netboot module</p></td>
+<td><p>agent</p></td>
+<td><p>PR open</p></td>
+</tr>
+<tr class="row-odd"><td><p>2</p></td>
+<td><p>rig-3: cordon (0 active, 0 queued, no DUTs), back up its rig state, install the bridge system as a one-shot trial and commit it by hand once it’s up (its card is U-Boot; the migration’s trial falls back to the rig system on any failure)</p></td>
+<td><p>agent</p></td>
+<td><p>in progress</p></td>
+</tr>
+<tr class="row-even"><td><p>3</p></td>
+<td><p>Rollback checks on rig-3: broken bridge unit, kernel panic, unreachable sshd. Each must come back on the committed system by itself</p></td>
+<td><p>agent</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>4</p></td>
+<td><p>Idle-gated rig-1 redeploy: recovery netboot, <code class="docutils literal notranslate"><span class="pre">pi-bridge</span></code> catalog type and caps, with #889 if it has merged. Seed the payload and golden image; prove the netboot once by removing <code class="docutils literal notranslate"><span class="pre">bootcode.bin</span></code> on rig-3</p></td>
+<td><p>agent (owner approved the host change)</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>5</p></td>
+<td><p>Seed <code class="docutils literal notranslate"><span class="pre">pi-bridge-1</span></code> on rig-1 (§3.1). Smoke: reserve it, <code class="docutils literal notranslate"><span class="pre">prepare</span></code> from cold, check multicast between AP stations (§6)</p></td>
+<td><p>agent</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>6</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">bridge_dut.py</span></code> (prepare / restore / recovery, with pure, unit-tested verdicts), then T1</p></td>
+<td><p>agent</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>7</p></td>
+<td><p>T2–T8 + the staging-pointer release gate in <code class="docutils literal notranslate"><span class="pre">pi-bridge-image.yml</span></code></p></td>
+<td><p>agent</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-odd"><td><p>8</p></td>
+<td><p>5.3, Improv, relay; the bridge lane rule; nightly schedule</p></td>
+<td><p>agent</p></td>
+<td><p></p></td>
+</tr>
+<tr class="row-even"><td><p>9</p></td>
+<td><p>Reply on D-629 with T1’s results and the map screenshot; close it</p></td>
+<td><p>agent</p></td>
+<td><p></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>About 8 agent-days in all. The owner’s part is approving the release and the rig-1 redeploy, both
+already asked on the desk. Nothing needs buying.</p>
+<section id="host-changes-and-why-they-re-allowed">
+<h3>7.1 Host changes, and why they’re allowed<a class="headerlink" href="#host-changes-and-why-they-re-allowed" title="Link to this heading">¶</a></h3>
+<p>Everything the tests change is on the DUT: rig-3 and its card. rig-3 stopped being a rig host
+when it was cordoned and recommissioned. D-405 (no boot experiments on HITL Pis) protects rig
+hosts, so it doesn’t apply to rig-3 any more: broken systems, trial boots and card rewrites are
+what this DUT is for.</p>
+<p>On rig-1 the changes are the seeded-unit entry, the catalog’s new resource type and caps, and
+the recovery netboot module. The owner approved the netboot as a host change. It goes in through
+<code class="docutils literal notranslate"><span class="pre">pi/hitl</span></code> and the normal deploy (no idle gate needed since hitl-reserve #31), never by hand. It’s inert on every other rig
+(<code class="docutils literal notranslate"><span class="pre">hostName</span> <span class="pre">==</span> <span class="pre">&quot;hitl-rig-1&quot;</span></code>) and until it’s seeded. It touches neither <code class="docutils literal notranslate"><span class="pre">hitl-reserved</span></code> nor the
+provisioning AP. No hitl-reserve change is needed: seeded units, default domains, shapes and the
+planner all exist.</p>
+</section>
+</section>
+<section id="risks">
+<h2>8. Risks<a class="headerlink" href="#risks" title="Link to this heading">¶</a></h2>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Risk</p></th>
+<th class="head"><p>Mitigation</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>The bridge agent opens sessions to other reservations’ C6s on the shared AP</p></td>
+<td><p>Players allow-list (#918, §6) before the lane goes live; until then bridge tests run as a full-rig shape (all of rig-1’s C6s)</p></td>
+</tr>
+<tr class="row-odd"><td><p>A committed system that breaks later, or a firmware-stage hang</p></td>
+<td><p>A PoE cycle (§2.5) covers transient hangs; a bad file on a readable card is still out of reach (§4.4), and the test fails as rig-down</p></td>
+</tr>
+<tr class="row-even"><td><p>The PoE tool hits the wrong port</p></td>
+<td><p>Port 1 is a constant; the form builder refuses any other port and changes only the PoE state; it won’t cut a port that powers nothing</p></td>
+</tr>
+<tr class="row-odd"><td><p>rig-3 still shows up as a rig</p></td>
+<td><p>Tailscale is off in the HITL image, so its tagged node goes offline; its rig daemon is gone</p></td>
+</tr>
+<tr class="row-even"><td><p>The proxy DHCP disturbs the LAN</p></td>
+<td><p>Proxy mode hands out no addresses, answers only rig-3’s MAC and only PXE requests, binds <code class="docutils literal notranslate"><span class="pre">end0</span></code> only</p></td>
+</tr>
+<tr class="row-odd"><td><p>One scarce unit becomes a queue bottleneck</p></td>
+<td><p>Path-selected lane, scarce-first planner, nightly for the slow tests; a second bridge later if the queue says so (the capacity model, #890, can price it)</p></td>
+</tr>
+<tr class="row-even"><td><p>SD card wear</p></td>
+<td><p>Generations instead of image writes; the journal in RAM (already); the netboot rewrites a dead card</p></td>
+</tr>
+<tr class="row-odd"><td><p>The HITL image differs from the field image</p></td>
+<td><p>The delta is one module (§4.1); T2 at release runs from the <strong>stock</strong> 1.3.2 system against the release-signed OTA</p></td>
+</tr>
+<tr class="row-even"><td><p>1 GB hides the field’s 512 MB limits</p></td>
+<td><p>The tests record peak memory and compare it with 512 MB</p></td>
+</tr>
+<tr class="row-odd"><td><p>A rig-1 redeploy drops queued reservations</p></td>
+<td><p>Fixed by hitl-reserve #31: queue.json keeps the queue and active leases, and running containers survive the switch and are re-adopted. No idle gate.</p></td>
+</tr>
+<tr class="row-even"><td><p>rig-1 down = bridge tests and netboot down</p></td>
+<td><p>They fail as RIG_DOWN (owner rule)</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="what-the-owner-does">
+<h2>9. What the owner does<a class="headerlink" href="#what-the-owner-does" title="Link to this heading">¶</a></h2>
+<p>Nothing at the rack. The owner approves:</p>
+<ol class="arabic simple">
+<li><p>the rig-1 redeploy that brings the recovery netboot (approved);</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">pi-bridge-v1.5.0</span></code> once its preview is ready (desk item).</p></li>
+</ol>
+<p>Hands are needed only in the cases §4.4 still marks as needing them. Security follow-up: the
+switch’s admin login was factory default until 2026-12-17 and is now rotated (§2.5).</p>
+<p>After that, D-629’s four steps are a reservation an agent runs.</p>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          
+          
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; Kevin Balke and the splanc contributors — AGPL-3.0-or-later
+            </div>
+            Made with <a href="https://www.sphinx-doc.org/">Sphinx</a> and <a class="muted-link" href="https://pradyunsg.me">@pradyunsg</a>'s
+            
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">A Splanc bridge on the HITL rig</a><ul>
+<li><a class="reference internal" href="#summary">1. Summary</a></li>
+<li><a class="reference internal" href="#hardware-hitl-rig-3-becomes-the-bridge">2. Hardware: hitl-rig-3 becomes the bridge</a><ul>
+<li><a class="reference internal" href="#board-pi-3b-hitl-rig-3">2.1 Board: Pi 3B+ (hitl-rig-3)</a></li>
+<li><a class="reference internal" href="#what-it-has-and-what-it-lacks">2.2 What it has, and what it lacks</a></li>
+<li><a class="reference internal" href="#where-it-sits-on-the-radio">2.3 Where it sits on the radio</a></li>
+<li><a class="reference internal" href="#recovery-netboot-from-rig-1">2.4 Recovery netboot from rig-1</a></li>
+<li><a class="reference internal" href="#poe-power-control">2.5 PoE power control</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#registry">3. Registry</a><ul>
+<li><a class="reference internal" href="#the-unit">3.1 The unit</a></li>
+<li><a class="reference internal" href="#catalog">3.2 Catalog</a></li>
+<li><a class="reference internal" href="#colocation-and-the-scheduler">3.3 Colocation and the scheduler</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#provisioning-per-reservation">4. Provisioning per reservation</a><ul>
+<li><a class="reference internal" href="#images-and-generations">4.1 Images and generations</a></li>
+<li><a class="reference internal" href="#start-of-a-reservation-bridge-dut-prepare">4.2 Start of a reservation (<code class="docutils literal notranslate"><span class="pre">bridge_dut.prepare</span></code>)</a></li>
+<li><a class="reference internal" href="#end-of-a-reservation">4.3 End of a reservation</a></li>
+<li><a class="reference internal" href="#recovery-ladder">4.4 Recovery ladder</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#tests">5. Tests</a><ul>
+<li><a class="reference internal" href="#t1-bridge-mesh-join-d-629-automated">5.1 T1 <code class="docutils literal notranslate"><span class="pre">bridge_mesh_join</span></code>: D-629, automated</a></li>
+<li><a class="reference internal" href="#t2-to-t7-system-ota-single-unit-like-max-ota-gate">5.2 T2 to T7: system OTA (single unit, like <code class="docutils literal notranslate"><span class="pre">max_ota_gate</span></code>)</a></li>
+<li><a class="reference internal" href="#agent-bundle-update">5.3 Agent bundle update</a></li>
+<li><a class="reference internal" href="#improv-and-the-relay">5.4 Improv and the relay</a></li>
+<li><a class="reference internal" href="#lane-and-selection">5.5 Lane and selection</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#network">6. Network</a></li>
+<li><a class="reference internal" href="#rollout">7. Rollout</a><ul>
+<li><a class="reference internal" href="#host-changes-and-why-they-re-allowed">7.1 Host changes, and why they’re allowed</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#risks">8. Risks</a></li>
+<li><a class="reference internal" href="#what-the-owner-does">9. What the owner does</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../../static/documentation_options.js?v=8a448e45"></script>
+    <script src="../../static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../static/scripts/furo.js?v=46bd48cc"></script>
+    <script src="../../static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../../static/copybutton.js?v=fd10adb8"></script>
+    <script src="../../static/design-tabs.js?v=f930bc37"></script>
+    </body>
+</html>
