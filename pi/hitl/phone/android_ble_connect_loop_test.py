@@ -121,6 +121,14 @@ class TargetLogTest(unittest.TestCase):
             os.unlink(f.name)
         self.assertEqual(loop.target_serial_log("/nonexistent/target.log"), "")
 
+    def test_advertised_name_from_the_boot_log(self):
+        boot = (
+            '[ble] advertising "Led Widget CE0824" as cc:fd:49:11:32:1a (Improv service)\n'
+            "[t=4277] [ble] link state=6 connected=0 leased=0 disc=0x00\n"
+        )
+        self.assertEqual(loop.advertised_name(boot), "Led Widget CE0824")
+        self.assertEqual(loop.advertised_name("no ble here"), "")
+
 
 class PageTest(unittest.TestCase):
     def test_page_filters_by_name_and_lists_services(self):

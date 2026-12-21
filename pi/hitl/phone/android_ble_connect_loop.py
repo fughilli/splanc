@@ -449,7 +449,16 @@ def orchestrate(a) -> int:
             result = _phone_loop(res, sess, a, a.target_name)
             return _finish(res, result, a)
         aj._ship(res, include_flash=True, sess=sess)
-        aj._flash(res, a.monitor_seconds, sess=sess)
+        boot = aj._flash(res, a.monitor_seconds, sess=sess)
+        if a.dut_wifi == "unprovisioned":
+            # Diagnostic: the unit's own C6 freshly erased, never provisioned (Improv
+            # advertising, no Wi-Fi), the same state as a --target-name board.
+            name = advertised_name(boot)
+            if not name:
+                raise SystemExit("the DUT's boot log names no BLE advertisement")
+            _log(f"[loop] DUT unprovisioned, advertising {name!r}; no owner session")
+            result = _phone_loop(res, sess, a, name)
+            return _finish(res, result, a)
         redirect = aj._provision(res, a.wifi_ssid, a.wifi_pass, a.prov_timeout, sess)
         host, _ = dut_target(redirect, "wss")
         with res.forward(host, 443) as port:
@@ -501,6 +510,15 @@ def _phone_loop(res, sess, a, name: str) -> dict:
             _log(ln[:600])
     line = next((x for x in reversed(out.splitlines()) if x.startswith("LOOP_JSON ")), "")
     return json.loads(line[len("LOOP_JSON ") :]) if line else {"ok": False, "error": out[-600:]}
+
+
+_ADVERTISING = re.compile(r'\[ble\] advertising "([^"]+)"')
+
+
+def advertised_name(boot_log: str) -> str:
+    """The BLE name the DUT's boot log says it advertises ('' when none)."""
+    m = _ADVERTISING.findall(boot_log or "")
+    return m[-1] if m else ""
 
 
 def target_serial_log(path: str) -> str:
@@ -573,9 +591,10 @@ def main() -> int:
     ap.add_argument("--wss-period", type=float, default=0.5)
     ap.add_argument(
         "--dut-wifi",
-        choices=("on", "offline"),
+        choices=("on", "offline", "unprovisioned"),
         default="on",
-        help="diagnostic: the DUT's Wi-Fi offline (BLE owns the radio) for the loop",
+        help="diagnostic: the DUT's Wi-Fi offline (BLE owns the radio) for the loop; "
+        "unprovisioned: never provisioned (erased, Improv advertising, no owner session)",
     )
     ap.add_argument(
         "--air-ceiling",
