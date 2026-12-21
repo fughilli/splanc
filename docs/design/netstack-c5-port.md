@@ -204,15 +204,16 @@ product path. They don't port, and nothing here asks them to.
 
 Each milestone ends with a HITL test on a rig-4 C5 unit (`sku=esp32c5`, units `c5-f930d0`,
 `c5-f92f80`, `c5-f9317c`) that asserts on the DUT's serial log. The log is attached to the
-result. M1–M4 are on 2.4 GHz against the rig's own AP; M5–M6 add 5 GHz.
+result. M1–M4 are on 2.4 GHz against the rig's own AP; M5–M6 add 5 GHz. M5 is radio-only
+and runs before M4: M4 waits for the RAM refactor (§5a, D-940).
 
 | M | Scope | What the HITL test proves | Depends on |
 | --- | --- | --- | --- |
 | **M1** RX sniff, 2.4 GHz | C5 build of the unchanged `RxRing` + `lmac::datapath`; vendor PHY; ISR detach on CLIC | `netstack_c5_rx_sniff`: (a) `RX_DSCR_NEXT` moves into our ring; (b) ≥10 beacons land in it; (c) one stable RX-vector offset, and it is 64 B; (d) ≥90 % of good beacons (rx_state 0) arrive whole, with their IEs tiling exactly to the MPDU end (the MAC strips the FCS, so it can't be checked); (e) the BSSIDs match a vendor promiscuous reference on the same channel; (f) the vendor sees zero frames after the hijack. **Done: 6/6 PASS (#1319)** | #1242 |
 | **M2** TX + ACK | Re-derive the C5 TX PHY block: per-field diff of `mac_tx_set_*` plus a vendor-TX register capture, as the C6's M1a did. Per-chip `mac_txrx_init`. Own-MAC auto-ACK | `netstack_c5_txrx`: probe requests from our TX ring get probe responses addressed to our MAC; frames to a non-existent station end in ACK timeout 20/20 (so the completion status is real); the RX hand-over fix takes 30/30. The AP ACK rate is measured, not gated (rig-4's C5s have a weak 2.4 GHz path: best AP -62 to -78 dBm, a second C5 a metre away at -101 dBm). **Done: 3/3 PASS (#1325)**: AP ACKed 18/20 at -62 dBm (1 Mb/s 10/10), 5–7/20 at -70 to -78 dBm | M1 |
 | **M3** Association + WPA2 | Chip cfg (§3), PCR offsets for HW AES, ioctl/STA vif path, the transport on the C5 (still in a test app) | Auth, assoc, then the 4-way to DONE on the rig AP. A group rekey is serviced (`rekeys=` counter). CCMP round trip (ping). HW AES self-test passes on the C5. **Done: 4/4 PASS (#1327)** on all three units. Auth and assoc took the first try. Join took 82–578 ms. DHCP ran under the group key, and 4–5/5 pings ran under the pairwise key. The vendor's STA-mode start gives own-MAC auto-ACK, with no ioctl needed. A group rekey was **not** seen: the rig AP doesn't rekey within a 40 s run. That path is software, the same as on the C6. ACK rate against signal: see "M3 results" below | M2 |
-| **M4** DHCP, TCP, TLS: the player | Arduino core wiring for the C5; `esp32c5_netstack` player image; boot-heap budget gate for the C5 (`boot_heap_budget_test` calibration) | `e2e_netstack` and `loaded_tls` with `sku=esp32c5`: BLE Improv provisioning, DHCP, wss :443, a session. Boot heap measured against the C6's 151,864 B for 1024+1024 LEDs | M3 |
-| **M5** 5 GHz | Band mode, 5 GHz channel list (UNII-1/3 active, DFS passive), OFDM rates for 5 GHz TX, country code, coex re-measure | Join a 5 GHz AP and run `e2e_netstack` over it. The AP is a **second C5 unit running a vendor softAP** (a DUT, so this needs no rig-host change; their 5 GHz link was fine in #1242, but at 2.4 GHz they hear each other at -101 dBm, M2). A real 5 GHz rig AP is a host change and goes to the owner | M4 |
+| **M4** DHCP, TCP, TLS: the player | Arduino core wiring for the C5; one `player_app` image for both chips (D-940: full parity); boot-heap budget gate for the C5 (`boot_heap_budget_test` calibration). See "M4 plan" in §5a | `e2e_netstack` and `loaded_tls` with `sku=esp32c5`, on 2.4 GHz and on the M5 5 GHz AP: BLE Improv provisioning, DHCP, wss :443, a session. Boot heap ≥ 151,864 B for 1024+1024 LEDs, measured | M3, M5, the RAM refactor's cuts (docs/design/ram-refactor.md) |
+| **M5** 5 GHz | Band mode, 5 GHz channel list (UNII-1/3 active, DFS passive), OFDM rates for 5 GHz TX, country code, coex re-measure | Join a 5 GHz AP: the M3 checks (WPA2, DHCP, ARP, pings, the ACK study at 6–54 Mb/s with the AP's own receive counts) plus a serviced group rekey. `e2e_netstack` over it moves to M4, which brings the player. The AP is a **second C5 unit running a vendor softAP** (a DUT, so this needs no rig-host change; their 5 GHz link was fine in #1242, but at 2.4 GHz they hear each other at -101 dBm, M2). A real 5 GHz rig AP is a host change and goes to the owner | M3 |
 | **M6** Mesh on 5 GHz | Netstack raw p2p frames (`p2p.rs`) on the C5 backhaul in place of `c5raw`'s `esp_wifi_80211_tx` | Re-run the #1242 suite on our TX/RX path. Delivery, RTT (vendor 0.47 ms at 24M) and clock-offset SD (vendor 0.7–3 µs) no worse than the vendor numbers. Then `mesh_*` HITL on C5 units | M2, M5 |
 | **M7** (owner decision) Less vendor | Measured RAM of what is left (§5) | Heap delta per option | M4 |
 
@@ -257,7 +258,18 @@ What the numbers say:
   the same single-attempt probe would show whether the floor is the channel or the C5. That is
   a cheap follow-up, and it would reuse the probe.
 
-## 5a. Early RAM-fit estimate for the C5 player (before M4)
+## 5a. RAM fit for the C5 player (tracked for the RAM refactor)
+
+**Decision (D-940, owner, 2026-12-21): full parity.** One player app for both chips at
+1024+1024 LEDs, reached by a RAM refactor on both chips (docs/design/ram-refactor.md, run
+by its own program). This section is the C5's number for that program to track the gap
+against. It is kept current as the netstack-side numbers change.
+
+**Gap tracker** (C5, 1024+1024 LEDs, the current C6 player unchanged):
+
+| Date | C5 boot heap | Needed | Gap | Basis |
+| --- | ---: | ---: | ---: | --- |
+| 2026-12-21 | ≈ 15,600 | 151,864 | **≈ 136,300** | arithmetic below (±10 KB); replaced by a measured number at M4's first link |
 
 A link-only build of the player for the C5 needs the Arduino core wired for the C5, which is
 M4 work. So this estimate is arithmetic from measured pieces, accurate to about ±10 KB:
@@ -285,9 +297,33 @@ Where 136 KB could come from (C6 `reference` symbols, all bytes):
 - The runtime reserve. `kRuntimeHeapReserve` was re-measured at 61.5–61.9 KB of real use,
   mostly the TLS session.
 
-Choosing the cuts (fewer slots, smaller FX arena, a lower LED cap) is a product trade-off. It
-goes to the owner as its own decision with this table. M4's link build replaces the estimate
-with a measured number, and the C5 calibration of `boot_heap_budget_test` gates it from then on.
+The owner chose the cuts (D-940): a refactor that fits both chips, not a lower cap. M4's link
+build replaces the estimate with a measured number, and the C5 calibration of
+`boot_heap_budget_test` gates it from then on.
+
+Netstack-side terms the refactor can count on (measured in M1–M5):
+- The RX ring is chip-independent: 16 slots of 1,700 B on both (27,524 B with the ring
+  header). The C5's RX vector is 28 B smaller (64 vs 92 B), which does not change the slot.
+- The C5 needs no CCMP software fallback: the HW AES block is the same (§2.5), so no extra
+  table RAM.
+- The vendor's static growth on the C5 (≈ 5.7 KB, above) is in libphy/libnet80211, which the
+  netstack keeps (PHY, channel, scan). It is not reclaimable from our side before M7.
+
+### M4 plan (after the refactor's cuts land)
+
+1. **Arduino core for the C5.** The core is wired for the C6 only. Add the C5 variant the
+   way #1242 added the IDF-only target, then a link-only `player_app` build for the C5.
+2. **Measure.** The link build's boot heap replaces the ≈ 15.6 KB estimate in the gap
+   tracker above. The C5 calibration of `boot_heap_budget_test` goes in from then on, so
+   each refactor PR shows its C5 effect.
+3. **Transport.** The player's netstack transport takes the per-chip constants already
+   proven in M1–M3 (RX vector, TX block map, PCR offsets, CRYPTO_CTRL0) and M5's band and
+   OFDM-rate selection.
+4. **HITL.** `e2e_netstack` and `loaded_tls` with `sku=esp32c5`, on the rig AP (2.4 GHz)
+   and on the M5 test AP (5 GHz). BLE Improv, DHCP, wss :443, a session.
+5. **Gate.** M4 lands when the C5 boots with ≥ 151,864 B of heap at 1024+1024 LEDs.
+   Until then the link build and the measured gap are useful on their own, so step 1–2 can
+   land before the refactor finishes.
 
 ## 5. Pushing the vendor out further (M7, for later)
 
