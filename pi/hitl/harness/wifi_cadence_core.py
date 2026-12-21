@@ -120,8 +120,21 @@ def device_view(log: str) -> dict:
     }
 
 
-def baseline(steady_periods: list[float]) -> dict:
-    """Median period and deviation spread of the steady phase."""
+def capture_short(la: dict | None) -> str | None:
+    """Why an analyzer capture stopped early (its notes), or None when it ran its full
+    window. The fx2lafw analyzer shares rig-2's USB2 hub with three DUTs and can overrun:
+    a 24.5 s steady capture once returned 0.79 s (4 frames, all inside the warm-up), so
+    the steady phase had no wire periods at all (#786, run 50623268839)."""
+    cap = (la or {}).get("capture") or {}
+    if not cap.get("short_capture"):
+        return None
+    return "; ".join(cap.get("notes") or []) or "short capture"
+
+
+def baseline(steady_periods: list[float]) -> dict | None:
+    """Median period and deviation spread of the steady phase (None without periods)."""
+    if not steady_periods:
+        return None
     med = statistics.median(steady_periods)
     dev = [abs(p - med) for p in steady_periods]
     return {
