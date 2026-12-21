@@ -252,12 +252,15 @@ RR_CASE(late_reply_of_a_closed_session_is_dropped) {
 // -- C10 (ctrldrop): a forward that fails answers that request, never drops the session ----
 
 // relay_main.cpp's answer to a failed forward, with error{code, message} encoded as
-// "E:<code>" (the chip's encoder is ota_encode_error).
-std::string relay_answer(int fwd) {
+// "E:<code>" (the chip's encoder is ota_encode_error). `live`: the message was a live move
+// (relay_main.cpp asks lm_live_move). g_errors_encoded counts the errors it encoded.
+int g_errors_encoded = 0;
+std::string relay_answer(int fwd, bool live = false) {
   uint8_t out[64];
   const int n = frontend_unsent_reply(
-      fwd,
+      fwd, live,
       [](const char *code, const char *, uint8_t *o, size_t cap) {
+        g_errors_encoded++;
         return snprintf(reinterpret_cast<char *>(o), cap, "E:%s", code);
       },
       out, sizeof out);
@@ -285,6 +288,36 @@ RR_CASE(full_link_queue_answers_busy_and_keeps_the_session) {
   RR_CHECK(linksim::delivered().size() == 1);
   RR_CHECK(linksim::delivered()[0].bytes == next);
   RR_CHECK(linksim::ws_sends().empty());
+}
+
+// The same full queue under a drag: an unsent LIVE move (a seq'd uncommitted set_uniforms /
+// set_crossfade) gets no reply at all, not error{busy}: nobody awaits it (the app frees its
+// live slot after 100 ms, the next move supersedes it) and a busy is only noise, a toast on an
+// app before #1126. An awaited request in the same stall (a commit, a get) still gets busy,
+// and a live move the P4 refused still gets error{refused}.
+RR_CASE(unsent_live_move_gets_no_reply_awaited_request_gets_busy) {
+  RR_CHECK(linksim::boot());
+  linksim::clear_ws_sends();
+  linksim::p4_busy_ms(3000);  // both forwards below fall in it
+  osc(4);
+  RR_CHECK(linksim::c6_slots_busy() == 4);
+  const int live = forward(1, message(40, 50), 1000);
+  RR_CHECK(live == kFwdUnsent);
+  g_errors_encoded = 0;
+  RR_CHECK(relay_answer(live, /*live=*/true).empty());  // 0 bytes: no reply
+  RR_CHECK(g_errors_encoded == 0);                      // and no error encoded
+  const int commit = forward(1, message(45, 51), 1000);
+  RR_CHECK(commit == kFwdUnsent);
+  RR_CHECK(relay_answer(commit, /*live=*/false) == "E:busy");
+  RR_CHECK(g_errors_encoded == 1);
+  RR_CHECK(linksim::c6_stats().find("owed=0") != std::string::npos);  // neither is owed
+  linksim::run_ms(1500);  // the P4 is back: the session is in step
+  const Bytes next = message(50, 52);
+  RR_CHECK(forward(1, next, 1000) > 0);
+  RR_CHECK(linksim::delivered().size() == 1);
+  RR_CHECK(linksim::delivered()[0].bytes == next);
+  RR_CHECK(linksim::ws_sends().empty());
+  RR_CHECK(relay_answer(kFwdRefused, /*live=*/true) == "E:refused");
 }
 
 // A message of more fragments than the send queue holds (> 4 x 4080 B) whose tail misses its

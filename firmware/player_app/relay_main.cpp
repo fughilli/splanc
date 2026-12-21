@@ -82,6 +82,9 @@ extern "C" void lm_mesh_sessions(uint32_t ws, uint32_t ble);
 extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, uint32_t cap);
 extern "C" uint32_t lm_mesh_on_now();
 extern "C" void lm_mesh_app_done(uint32_t status);
+// Whether a client message is a live move (live_move.rs): a seq'd uncommitted set_uniforms /
+// seq'd set_crossfade, alone or as a fire-and-forget mesh_send's inner.
+extern "C" bool lm_live_move(const uint8_t *data, size_t len);
 
 // The netstack's loop with mbedtls nested inside a TLS write, plus the relay's own frames
 // (none large: no player core). The player's 12 KB bound holds with room to spare.
@@ -155,9 +158,11 @@ int reply_error(const char *code, const char *msg) {
 // a P4 that is slow for a second (its link send queue full under slider traffic) or refuses
 // one message must not cost the phone its control link (ctrldrop C10). The client retries
 // the request; the P4 holds nothing of it (frontend_link.cpp) and the session stays its.
-int reply_unsent(int fwd) {
+// An unsent live move (lm_live_move: `msg` is the client's whole message, a mesh_send's
+// included) gets no reply: nobody awaits it, and a busy would only be noise.
+int reply_unsent(int fwd, const uint8_t *msg, size_t len) {
   return frontend_unsent_reply(
-      fwd, [](const char *code, const char *msg, uint8_t *out, size_t cap) { return (int)ota_encode_error(code, msg, out, cap); },
+      fwd, fwd == kFwdUnsent && lm_live_move(msg, len), [](const char *code, const char *msg, uint8_t *out, size_t cap) { return (int)ota_encode_error(code, msg, out, cap); },
       tx, sizeof tx);
 }
 
@@ -276,7 +281,7 @@ int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
   lm_mesh_app_done(failed ? 1 : 0);
   if (failed) g_stats.mesh_local_failed++;
   if (n >= 0) return n;
-  if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n);
+  if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n, msg, len);
   return reply_error("player_unavailable", "the player (P4) did not answer");
 }
 
@@ -629,7 +634,7 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     if (n > 0) return n;
     if (n == 0) return 0;
     if (arm == kArmGetOtaStatus) return ota_app_stand_in_status(tx, sizeof tx);
-    return n == kFwdUnsent || n == kFwdRefused ? reply_unsent(n) : 0;
+    return n == kFwdUnsent || n == kFwdRefused ? reply_unsent(n, msg, len) : 0;
   }
   const bool p4_up = frontend_p4_up();
   // A rename is applied here too (BLE and mDNS advertise the name), then forwarded: the
@@ -640,7 +645,7 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     g_stats.forwarded++;
     if (n >= 0) return n;
     // The P4's, not taken: error{busy} / error{refused} for this request; the session stays.
-    if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n);
+    if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n, msg, len);
     if (frontend_p4_up()) return reply_error("reply_too_large", "the player's reply did not fit");
   }
   g_stats.unavailable++;
@@ -930,9 +935,6 @@ void log_status() {
 
 // -- the transport's lm_* seam (netstack_transport.h) ----------------------------------
 
-// Whether `in` is a live move (live_move.rs): a seq'd uncommitted set_uniforms / seq'd
-// set_crossfade, alone or as a fire-and-forget mesh_send's inner.
-extern "C" bool lm_live_move(const uint8_t *data, size_t len);
 // Whether the reply lm_ws_dispatch just produced is best-effort.
 static bool g_reply_droppable = false;
 
