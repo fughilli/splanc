@@ -18,8 +18,8 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4950,
-    "gaps": 42
+    "test_cases": 4952,
+    "gaps": 43
   },
   "levels": [
     {
@@ -7919,6 +7919,12 @@
       "kind": "no-implementation",
       "entity": "PR-42",
       "message": "no source annotation implements it",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:bridge_mesh_join",
+      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
       "route": "autonomous"
     },
     {
