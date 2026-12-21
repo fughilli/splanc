@@ -7961,6 +7961,15 @@ pub unsafe extern "C" fn lm_fps_reserved() -> bool {
     (*addr_of!(FPS)).reserved()
 }
 
+/// The render generation (FPS_GEN): bumped by every change to what renders.
+///
+/// # Safety
+/// Under the player_mutex.
+#[no_mangle]
+pub unsafe extern "C" fn lm_fx_render_gen() -> u32 {
+    FPS_GEN
+}
+
 /// The rate the effect runs at now: the autoscaler's rung, or the rate it
 /// really achieves while lagging below it.
 ///
