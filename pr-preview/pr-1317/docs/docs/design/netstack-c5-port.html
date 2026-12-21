@@ -631,7 +631,14 @@ C5 (M5).</p></li>
 <p><code class="docutils literal notranslate"><span class="pre">ccmp.rs</span></code> <code class="docutils literal notranslate"><span class="pre">hw_aes</span></code> is selected by <code class="docutils literal notranslate"><span class="pre">target_feature</span> <span class="pre">=</span> <span class="pre">&quot;a&quot;</span></code>, which is true on the C5 too. It
 already <strong>compiles for the C5 with the C6’s PCR offsets</strong>. <code class="docutils literal notranslate"><span class="pre">//firmware/c5mesh</span></code> links the crate
 but never calls CCMP, so nothing breaks today. Before M3 the chip has to be an explicit cfg
-(see §4), not an ISA feature.</p>
+(see §4), not an ISA feature. <strong>Done in M3 (#1327)</strong>: <code class="docutils literal notranslate"><span class="pre">--cfg</span> <span class="pre">esp32c5</span></code> selects 0xCC/0xE4, and
+the FIPS-197 self-test passes on the C5’s hardware block.</p>
+<p>One more crypto register matters for a software-CCMP station: <code class="docutils literal notranslate"><span class="pre">CRYPTO_CTRL0</span></code> (0x600A_4800,
+the same address on both chips, <code class="docutils literal notranslate"><span class="pre">hal_crypto_init</span></code>). The vendor leaves it on (0x0003_0000). With
+it on and no key installed, the C5 MAC never puts protected unicast to us into the ring:
+broadcast under the group key still arrives, so DHCP works, but ARP and ping replies don’t. The
+C6 transport clears it after the 4-way handshake for the same reason. M3 clears it at the
+hijack.</p>
 </section>
 <section id="phy-stays-vendor">
 <h3>2.6 PHY: stays vendor<a class="headerlink" href="#phy-stays-vendor" title="Link to this heading">¶</a></h3>
@@ -713,7 +720,7 @@ result. M1–M4 are on 2.4 GHz against the rig’s own AP; M5–M6 add 5 GHz.</p
 </tr>
 <tr class="row-even"><td><p><strong>M3</strong> Association + WPA2</p></td>
 <td><p>Chip cfg (§3), PCR offsets for HW AES, ioctl/STA vif path, the transport on the C5 (still in a test app)</p></td>
-<td><p>Auth, assoc, then the 4-way to DONE on the rig AP. A group rekey is serviced (<code class="docutils literal notranslate"><span class="pre">rekeys=</span></code> counter). CCMP round trip (ping). HW AES self-test passes on the C5</p></td>
+<td><p>Auth, assoc, then the 4-way to DONE on the rig AP. A group rekey is serviced (<code class="docutils literal notranslate"><span class="pre">rekeys=</span></code> counter). CCMP round trip (ping). HW AES self-test passes on the C5. <strong>Done: 4/4 PASS (#1327)</strong> on all three units. Auth and assoc took the first try. Join took 82–578 ms. DHCP ran under the group key, and 4–5/5 pings ran under the pairwise key. The vendor’s STA-mode start gives own-MAC auto-ACK, with no ioctl needed. A group rekey was <strong>not</strong> seen: the rig AP doesn’t rekey within a 40 s run. That path is software, the same as on the C6. ACK rate against signal: see “M3 results” below</p></td>
 <td><p>M2</p></td>
 </tr>
 <tr class="row-odd"><td><p><strong>M4</strong> DHCP, TCP, TLS: the player</p></td>
@@ -741,6 +748,73 @@ result. M1–M4 are on 2.4 GHz against the rig’s own AP; M5–M6 add 5 GHz.</p
 </div>
 <p>M1 is tractable now and is in its own PR. M2 is the first milestone with real reverse
 engineering in it (the TX block). M4 is the first one a user would see.</p>
+<section id="m3-results-ack-rate-against-signal">
+<h3>M3 results: ACK rate against signal<a class="headerlink" href="#m3-results-ack-rate-against-signal" title="Link to this heading">¶</a></h3>
+<p>The M3 probe sends blocks of 40 encrypted frames to the AP, one attempt each, with no MAC
+retry. Each block uses one TX rate, one gap and one power. Before and after each block, the
+harness reads the AP’s own counters for our station. The counters give the signal of our
+frames at the AP and how many frames the AP received. Results are at full power, on rig-4’s
+AP (channel 1, 5 dBm):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Unit</p></th>
+<th class="head"><p>AP at the C5</p></th>
+<th class="head"><p>C5 at the AP</p></th>
+<th class="head"><p>1/2/11 Mb/s (5 blocks)</p></th>
+<th class="head"><p>6 Mb/s</p></th>
+<th class="head"><p>24 Mb/s</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>c5-f9317c</p></td>
+<td><p>-69 dBm</p></td>
+<td><p>-59 dBm</p></td>
+<td><p>166/200 (83 %)</p></td>
+<td><p>29/40 (AP got 31)</p></td>
+<td><p>25/40 (AP got 32)</p></td>
+</tr>
+<tr class="row-odd"><td><p>c5-f930d0</p></td>
+<td><p>-85 dBm</p></td>
+<td><p>-70 to -78 dBm</p></td>
+<td><p>138/200 and 151/200 (two runs)</p></td>
+<td><p>28–33/40</p></td>
+<td><p>19/40</p></td>
+</tr>
+<tr class="row-even"><td><p>c5-f92f80</p></td>
+<td><p>-92 dBm</p></td>
+<td><p>-73 to -80 dBm</p></td>
+<td><p>132/200 (66 %)</p></td>
+<td><p>30/40</p></td>
+<td><p>2/40</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Lower TX power at 1 Mb/s moved the C5’s signal at the AP down. f92f80 got 21/40 at -83 dBm,
+9/40 at -84 dBm and 0/40 at the lowest power byte. f930d0 got 24–25/40 at -82 to -86 dBm and
+3/40 at the lowest power byte.</p>
+<p>What the numbers say:</p>
+<ul class="simple">
+<li><p><strong>At DSSS rates, every frame we saw no ACK for is a frame the AP never received.</strong> The AP’s
+receive count equals our ACK count in all 15 DSSS blocks. At OFDM rates, the AP received 1–7
+more frames than we saw ACKs for. So a small share of ACKs is lost on our side, where the
+C5’s receive path is weak.</p></li>
+<li><p><strong>About 17 % of frames are lost even on a strong uplink, and the weak link is not the
+cause.</strong> At -59 dBm at the AP, 17 % of single attempts are still lost. The share is about the
+same at 1, 2 and 11 Mb/s and with 2, 15 or 50 ms between frames. Lost frames go out on time:
+arm to done is the frame’s airtime plus the ACK timeout (1166 µs at 1 Mb/s), the same as for
+ACKed frames. So the loss is not a TX timing problem either. The likely cause is the shared
+channel 1 (rig-1’s AP is also on channel 1, plus the house). A C5 that hears other stations
+only at about -96 dBm also defers to few of them, so hidden-node collisions are likely too.</p></li>
+<li><p><strong>The weak link adds loss only near the bottom.</strong> 24 Mb/s fails at -80 dBm at the AP (2/40),
+and 1 Mb/s falls off below about -83 dBm.</p></li>
+<li><p><strong>For the product</strong>, MAC retries hide the floor: every join frame went through within its 8
+attempts. The open question for M4 is throughput under that loss. A C6 on the same AP with
+the same single-attempt probe would show whether the floor is the channel or the C5. That is
+a cheap follow-up, and it would reuse the probe.</p></li>
+</ul>
+</section>
 </section>
 <section id="a-early-ram-fit-estimate-for-the-c5-player-before-m4">
 <h2>5a. Early RAM-fit estimate for the C5 player (before M4)<a class="headerlink" href="#a-early-ram-fit-estimate-for-the-c5-player-before-m4" title="Link to this heading">¶</a></h2>
@@ -842,11 +916,11 @@ registers are already identified in §2.2.</p></li>
 </tr>
 <tr class="row-odd"><td><p>R4</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">hw_aes</span></code> compiles for the C5 with the C6’s PCR offsets (§2.5)</p></td>
-<td><p>Chip cfg lands in M3, before any C5 code calls CCMP</p></td>
+<td><p>Closed in M3 (#1327): chip cfg, C5 PCR words, self-test on silicon</p></td>
 </tr>
 <tr class="row-even"><td><p>R5</p></td>
 <td><p>Reversed C6 ABI (ioctl 23, <code class="docutils literal notranslate"><span class="pre">ic_set_vif</span></code> args) may differ on the C5</p></td>
-<td><p>M3 checks it. Fallback: promiscuous all-frames RX (already the C6 production mode) plus our own-MAC registers</p></td>
+<td><p>M3 did not need it: the vendor’s STA-mode start plus promiscuous all-frames RX gives own-MAC auto-ACK on the C5 (protected unicast arrives once <code class="docutils literal notranslate"><span class="pre">CRYPTO_CTRL0</span></code> is cleared, §2.5)</p></td>
 </tr>
 <tr class="row-odd"><td><p>R6</p></td>
 <td><p>One RF chain: 5 GHz Wi-Fi and BLE provisioning time-share it</p></td>
@@ -924,7 +998,10 @@ registers are already identified in §2.2.</p></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#code-structure">3. Code structure</a></li>
-<li><a class="reference internal" href="#milestones">4. Milestones</a></li>
+<li><a class="reference internal" href="#milestones">4. Milestones</a><ul>
+<li><a class="reference internal" href="#m3-results-ack-rate-against-signal">M3 results: ACK rate against signal</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#a-early-ram-fit-estimate-for-the-c5-player-before-m4">5a. Early RAM-fit estimate for the C5 player (before M4)</a></li>
 <li><a class="reference internal" href="#pushing-the-vendor-out-further-m7-for-later">5. Pushing the vendor out further (M7, for later)</a></li>
 <li><a class="reference internal" href="#risks">6. Risks</a></li>
