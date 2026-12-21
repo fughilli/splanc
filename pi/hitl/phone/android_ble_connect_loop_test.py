@@ -1,5 +1,6 @@
 """Offline tests for android_ble_connect_loop's pure parts (no phone, no rig)."""
 
+import os
 import time
 import unittest
 
@@ -106,6 +107,27 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(g["dropped"], 1)
         self.assertEqual(g["phone_drops"], {"0x28": 1})
         self.assertEqual(g["verdict"], "FAIL")
+
+
+class TargetLogTest(unittest.TestCase):
+    def test_reads_the_target_capture_and_tolerates_a_missing_one(self):
+        import tempfile
+
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as f:
+            f.write("02:20:06.071Z [t=1] [ble] link state=7 connected=1 leased=1 disc=0x00\n")
+        try:
+            self.assertIn("link state=7", loop.target_serial_log(f.name))
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(loop.target_serial_log("/nonexistent/target.log"), "")
+
+    def test_advertised_name_from_the_boot_log(self):
+        boot = (
+            '[ble] advertising "Led Widget CE0824" as cc:fd:49:11:32:1a (Improv service)\n'
+            "[t=4277] [ble] link state=6 connected=0 leased=0 disc=0x00\n"
+        )
+        self.assertEqual(loop.advertised_name(boot), "Led Widget CE0824")
+        self.assertEqual(loop.advertised_name("no ble here"), "")
 
 
 class PageTest(unittest.TestCase):
