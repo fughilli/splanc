@@ -38,7 +38,9 @@ RTC_NOINIT_ATTR static KeepStore g_keep_store;
 // The netstack's session-close store (netstack_transport.cpp records into it through
 // lm_devlog_closes). The P4 has no wss sessions of its own (its front end's are the C6's):
 // no store, and CLOSES answers "unsupported".
-RTC_NOINIT_ATTR static CloseStore g_close_store;
+// Kept across an OTA-loader stay (.rtc_noinit.lm_kept.*, ld/esp32c6_iram_to_flash.txt); the
+// keep ring above is too big for the loader-kept prefix and is not.
+__attribute__((section(".rtc_noinit.lm_kept.4_closes"))) static CloseStore g_close_store;
 #endif
 
 inline KeepRing &keep() {

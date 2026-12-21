@@ -4873,7 +4873,8 @@ static void power_push_all(int32_t n) {
 // -- Wall clock (clock_ffi.rs, docs/design/wall-clock.md) -------------------------------
 // The carried time survives a soft reset (OTA, panic, watchdog, restart) in RTC no-init
 // RAM (D-568); a power loss clears it (the CRC never matches random RAM).
-RTC_NOINIT_ATTR static uint8_t g_clock_carry[LM_CLOCK_CARRY_BYTES];
+// Kept across an OTA-loader stay (.rtc_noinit.lm_kept.*, ld/esp32c6_iram_to_flash.txt).
+__attribute__((section(".rtc_noinit.lm_kept.3_clock"))) static uint8_t g_clock_carry[LM_CLOCK_CARRY_BYTES];
 
 static void clock_log_status() {
   char line[240];
@@ -6341,7 +6342,8 @@ static bool g_flash_suspend = false;
 // -- the boot-progress mark (boot_mark.h) ---------------------------------------------------
 // This boot's mark lives in RTC no-init RAM (the OTA loader keeps that block out of its heap).
 // A constructor starts it before app_main, so a boot that dies before setup() says "startup".
-RTC_NOINIT_ATTR static lm_bootmark::Mark g_boot_mark;
+// .rtc_noinit.lm_kept.*: inside the prefix the OTA loader keeps (ld/esp32c6_iram_to_flash.txt).
+__attribute__((section(".rtc_noinit.lm_kept.0_boot_mark"))) static lm_bootmark::Mark g_boot_mark;
 static lm_bootmark::Mark g_boot_prev;  // the previous boot's, as found
 static uint32_t g_boot_rom_pc;         // the ROM's saved PC for the reset that started this boot
 static uint32_t g_boot_setup_done_ms;  // millis() when setup() returned (0 = not yet / done)
@@ -6374,9 +6376,15 @@ static void boot_mark_report() {
   esp_register_shutdown_handler(boot_mark_on_restart);
 #if defined(SOC_RTC_DRAM_LOW)
   extern char _rtc_noinit_end[];
-  const uintptr_t used = (uintptr_t)_rtc_noinit_end - (uintptr_t)SOC_RTC_DRAM_LOW;
+  // The retained device log goes last on purpose (too big for the kept prefix; it is lost
+  // across a loader stay): everything before it must fit (tests/test_rtc_keep.py).
+  const uintptr_t log_at = (uintptr_t)&lm_devlog::g_keep_store;
+  const uintptr_t end = log_at + sizeof lm_devlog::g_keep_store == (uintptr_t)_rtc_noinit_end
+                            ? log_at
+                            : (uintptr_t)_rtc_noinit_end;
+  const uintptr_t used = end - (uintptr_t)SOC_RTC_DRAM_LOW;
   if (used > lm_bootmark::kKeepBytes)
-    Log().printf("[boot] WARNING: .rtc_noinit is %u B but the loader keeps %u: lost across it\n",
+    Log().printf("[boot] WARNING: .rtc_noinit records end at %u B but the loader keeps %u: lost across it\n",
                  (unsigned)used, (unsigned)lm_bootmark::kKeepBytes);
 #endif
   if (!lm_bootmark::died(g_boot_prev)) return;

@@ -28,7 +28,10 @@ using namespace lm_incident;
 
 namespace {
 
-RTC_NOINIT_ATTR Store g_store;
+// RTC no-init, inside the prefix the OTA loader keeps out of its heap (boot_mark.h
+// kKeepBytes; ld/esp32c6_iram_to_flash.txt pins .rtc_noinit.lm_kept.* there): a rollback to
+// the loader must not lose the records of the crash that caused it.
+__attribute__((section(".rtc_noinit.lm_kept.1_incident"))) Store g_store;
 Ring g_ring(&g_store);  // the claim counter (ordinary RAM: rebuilt at boot)
 RateLimit g_rate;
 Storm g_busy(kBusyStorm, kBusyWindowMs);

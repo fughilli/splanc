@@ -310,6 +310,27 @@ On the USB console, `INCIDENT` (or `INCIDENT LIST`) prints every record kept, on
 each. `INCIDENT TEST` takes a test record. `INCIDENT PANIC` aborts, which checks the
 panic hook on the bench.
 
+### Placement: inside what the OTA loader keeps
+
+The OTA loader keeps only the first 2048 B of the app's RTC no-init block out of its heap
+(`boot_mark.h` `kKeepBytes`). Anything past that is overwritten on every loader boot: an
+update, a crash-loop recovery, a rollback. The records that must survive one are therefore
+pinned at the start of `.rtc_noinit`, in this order, by an `.rtc_noinit.lm_kept.N` section
+and the `rtc-first:` rule in `firmware/player_app/ld/esp32c6_iram_to_flash.txt`:
+
+| Offset (C6 player) | Object |
+|---|---|
+| 0 | boot mark (24 B) |
+| 24 | incident ring (976 B) |
+| 1000 | crash counter (8 B) |
+| 1008 | clock carry (28 B) |
+| 1036 | close store (176 B) |
+| 1216 .. 4312 | retained device log (3096 B): not kept across a loader stay |
+
+The retained device log is too big for the kept prefix, so it comes back cold after a
+loader stay (its CRC rejects it). `//firmware/player_app:rtc_keep_test` reads the player
+and loader ELFs and fails if any other RTC no-init object ends past the prefix.
+
 ### Cost
 
 Measured on the `-c opt` ELFs, on top of L1:

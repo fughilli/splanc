@@ -2972,6 +2972,28 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# The app's RTC no-init records (boot mark, incident ring, crash counter, clock carry, close
+# store) lie inside the prefix the OTA loader keeps out of its heap (boot_mark.h kKeepBytes):
+# the incident ring at offset 3336 lost every record across a loader stay.
+py_test(
+    name = "rtc_keep_test",
+    srcs = ["tests/test_rtc_keep.py"],
+    data = [
+        "boot_mark.h",
+        ":esp32c6_loader_elf",
+        ":esp32c6_netstack_elf",
+    ],
+    env = {
+        "BOOT_MARK_H": "$(rlocationpath boot_mark.h)",
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "LOADER_ELF": "$(rlocationpath :esp32c6_loader_elf)",
+    },
+    main = "tests/test_rtc_keep.py",
+    # Builds the firmware images, like data_bss_test (Linux CI).
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # The per-frame render path stays pinned at the start of .flash.text (ld/
 # esp32c6_iram_to_flash.txt flash-first:): every flash function the pinned frame code calls
 # is pinned too, or listed as off the frame path. An unpinned per-frame callee floats with

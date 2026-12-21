@@ -104,6 +104,24 @@ class RewriteTest(unittest.TestCase):
         for sec in ("render_once", "render_task", "lm_fx_update", "ledmapper_fx_vm2Vm"):
             self.assertTrue(any(sec in x for _, secs in pins for x in secs), sec)
 
+    def test_rtc_first_pins_open_rtc_noinit(self):
+        # Rule kind 6: each `rtc-first:` rule is one `*(...)` statement right after
+        # `_rtc_noinit_start`, ahead of the SDK's `*(.rtc_noinit .rtc_noinit.*)` catch-all, so
+        # the loader-kept records sit at the start of the block (tests/test_rtc_keep.py).
+        pins = [r for r in self.rules if r[0] == "rtc-first:"]
+        self.assertTrue(pins)
+        lines = self.ours.splitlines()
+        start = next(i for i, ln in enumerate(lines) if iram_to_flash.RTC_NOINIT_START.match(ln))
+        catch_all = next(
+            i for i, ln in enumerate(lines) if ln.strip() == "*(.rtc_noinit .rtc_noinit.*)"
+        )
+        for k, (_, secs) in enumerate(pins):
+            stmt = "*(" + " ".join(secs) + ")"
+            self.assertEqual(
+                [i for i, ln in enumerate(lines) if ln.strip() == stmt], [start + 1 + k], stmt
+            )
+        self.assertEqual(catch_all, start + 1 + len(pins))
+
 
 if __name__ == "__main__":
     unittest.main()
