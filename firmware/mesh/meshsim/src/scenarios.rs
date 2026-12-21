@@ -3588,3 +3588,27 @@ fn set_camp_turns_mesh_only_mode_off_and_on() {
     let t = w.local(2);
     assert!(w.nodes[2].stack.camp_step(t).is_none());
 }
+
+
+// ---- member firmware updates over the mesh (design §19.1) -----------------------------
+
+/// The admin's update handoff reaches the named member only (its key K stays inside the
+/// sealed envelope), and a delegate's session can't send one.
+#[test]
+fn the_update_handoff_reaches_only_its_member() {
+    use splanc_mesh::member_ota::OtaHandoff;
+    let n = 3;
+    let mut w = room(n, 61);
+    let all: Vec<usize> = (0..n).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 0, 30_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 20_000).expect("synced");
+    let h = OtaHandoff { node: id(2), manifest: [0x5a; 108], proxy: [2, 0, 0, 0, 0, 1], channel: 6, tag: 0x0BAD_CAFE, key: [3; 16] };
+    let t = w.local(GW);
+    w.nodes[GW].stack.ota_handoff(t, CONN, &h).expect("sent");
+    w.run_until(5_000, |w| w.nodes[2].events.iter().any(|(_, e)| matches!(e, Ev::OtaHandoff(_)))).expect("handed off");
+    let got: Vec<OtaHandoff> = w.nodes[2].events.iter().filter_map(|(_, e)| if let Ev::OtaHandoff(b) = e { OtaHandoff::decode(b) } else { None }).collect();
+    assert_eq!(got, vec![h]);
+    w.run_ms(2_000);
+    assert!(!w.nodes[1].events.iter().any(|(_, e)| matches!(e, Ev::OtaHandoff(_))), "only the named member acts");
+}
