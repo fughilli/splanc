@@ -591,7 +591,7 @@ uint16_t ip_csum(const uint8_t *d, int len) {
 // UDP + BOOTP/DHCP. For REQUEST, `req_ip`/`server_id` (4 bytes each, else nullptr)
 // add the Requested-IP (50) and Server-Id (54) options. Returns the payload length.
 int build_dhcp(uint8_t *p, const uint8_t *mac, uint32_t xid, uint8_t msg_type,
-               const uint8_t *req_ip, const uint8_t *server_id) {
+               const uint8_t *req_ip, const uint8_t *server_id, uint16_t flags) {
   int n = 0;
   const uint8_t llc[] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x08, 0x00};
   memcpy(p + n, llc, 8); n += 8;           // LLC/SNAP, EtherType IPv4
@@ -601,13 +601,13 @@ int build_dhcp(uint8_t *p, const uint8_t *mac, uint32_t xid, uint8_t msg_type,
   dhcp[d++] = 1; dhcp[d++] = 1; dhcp[d++] = 6; dhcp[d++] = 0; // op/htype/hlen/hops
   dhcp[d++] = xid >> 24; dhcp[d++] = xid >> 16; dhcp[d++] = xid >> 8; dhcp[d++] = xid;
   dhcp[d++] = 0; dhcp[d++] = 0;             // secs
-  // flags: request a BROADCAST reply (0x8000). Unleased, we have no configured IP, so a
-  // server that honors a unicast-reply request (RFC 2131 §4.1) would ARP for the offered
-  // yiaddr and unicast the OFFER — which we can't answer ARP for yet, so it never arrives
-  // (our ARP responder only knows g_offer_ip, still 0 at DISCOVER). Broadcast comes back
-  // group-addressed and is decrypted via the GTK path. lenient servers (dnsmasq) broadcast
-  // regardless, which is why unicast "worked" on the rig.
-  dhcp[d++] = 0x80; dhcp[d++] = 0x00;       // flags: broadcast reply
+  // flags (dhcp_request_flags): 0x8000 asks for a BROADCAST reply. Unleased, we have no
+  // configured IP; a server that honors a unicast-reply request (RFC 2131 §4.1) sends it
+  // to chaddr + yiaddr (dnsmasq injects the ARP entry), but one that ARPs for yiaddr first
+  // never gets an answer (our ARP responder only knows g_offer_ip, 0 at DISCOVER), so the
+  // broadcast request stays on every other try. A broadcast reply comes back
+  // group-addressed (GTK path, no MAC retries); a unicast one is ACKed and retried.
+  dhcp[d++] = flags >> 8; dhcp[d++] = flags & 0xff;
   memset(dhcp + d, 0, 16); d += 16;         // ciaddr/yiaddr/siaddr/giaddr
   memcpy(dhcp + d, mac, 6); memset(dhcp + d + 6, 0, 10); d += 16; // chaddr
   memset(dhcp + d, 0, 64 + 128); d += 192;  // sname + file
@@ -938,6 +938,9 @@ static uint32_t tx_l2_(const uint8_t *hdr, const uint8_t *payload, int plen, con
 }
 
 uint32_t g_dhcp_xid = 0;  // per-DORA transaction id (random; reused DISCOVER->REQUEST)
+// DHCP client messages sent since the last lease: picks each one's flags
+// (dhcp_request_flags: broadcast, then unicast, alternating). Reset on a lease.
+uint32_t g_dhcp_attempt = 0;
 void send_dhcp(uint8_t msg_type, const uint8_t *req_ip, const uint8_t *server_id, const char *what) {
   // One transaction id for the whole DORA so the REQUEST correlates to the OFFER. It
   // MUST be random (RFC 2131 §4.4.1): a fixed constant, identical on every boot and
@@ -946,7 +949,9 @@ void send_dhcp(uint8_t msg_type, const uint8_t *req_ip, const uint8_t *server_id
   if (msg_type == 1 || g_dhcp_xid == 0) esp_fill_random(&g_dhcp_xid, 4);
   const uint32_t xid = g_dhcp_xid;
   uint8_t payload[400];
-  int pn = build_dhcp(payload, OUR_MAC, xid, msg_type, req_ip, server_id);
+  // A RENEW (leased) keeps the broadcast request; an unleased DISCOVER/REQUEST alternates.
+  const uint16_t flags = g_leased ? 0x8000 : dhcp_request_flags(g_dhcp_attempt++);
+  int pn = build_dhcp(payload, OUR_MAC, xid, msg_type, req_ip, server_id, flags);
   uint8_t hdr[24]; // 802.11 data: ToDS=1 + Protected=1; a1=g_bssid a2=us a3=broadcast
   hdr[0] = 0x08; hdr[1] = 0x41; hdr[2] = 0x00; hdr[3] = 0x00;
   // a3 (the L2 destination in a ToDS frame) MUST be the real broadcast address for a DHCP
@@ -958,7 +963,8 @@ void send_dhcp(uint8_t msg_type, const uint8_t *req_ip, const uint8_t *server_id
   const uint8_t bcast[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
   memcpy(hdr + 4, g_bssid, 6); memcpy(hdr + 10, OUR_MAC, 6); memcpy(hdr + 16, bcast, 6);
   put_seq(hdr);
-  char lbl[32]; snprintf(lbl, sizeof(lbl), "DHCP %s sent", what);
+  char lbl[40];
+  snprintf(lbl, sizeof(lbl), "DHCP %s sent%s", what, flags ? "" : " (unicast reply)");
   tx_l2(hdr, payload, pn, lbl);
 }
 
@@ -4289,7 +4295,10 @@ void netstack_loop() {
       send_dhcp(1, nullptr, nullptr, "DISCOVER");
     }
   }
-  if (g_leased) s_req_tries = 0;
+  if (g_leased) {
+    s_req_tries = 0;
+    g_dhcp_attempt = 0;  // the next unleased run starts with a broadcast request again
+  }
   // DHCP T1 renewal: once leased, renew at half the lease so a short-lease commercial AP
   // never lets our binding lapse — otherwise the AP reclaims the IP and we go silently
   // unreachable a lease-time after provisioning (the CoolerKids drop). Reuse the broadcast
