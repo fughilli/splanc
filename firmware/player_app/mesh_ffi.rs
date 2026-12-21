@@ -426,6 +426,9 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
         core::ptr::drop_in_place(core::ptr::addr_of_mut!((*p).stack));
         return core::ptr::null_mut();
     }
+    if let Some(n) = kept_nonces(me) {
+        (*p).stack.disco.nonces = n;
+    }
     use core::ptr::addr_of_mut as f;
     put(f!((*p).radio), || Mac { pwr: 0x14 });
     put(f!((*p).rule), ChannelRule::default);
@@ -684,12 +687,32 @@ pub unsafe extern "C" fn ns_mesh_tick_staged(m: *mut Mesh) {
     ns_mesh_tick(m, t, r, a);
 }
 
+/// The discovery nonces a destroyed mesh block gave out (with its node id), for the next
+/// block to honour: leaving a mesh (`MESH LEAVE`, the app's leave) restarts the block, and
+/// the Nearby lists may still offer the nonce of the lamp's hello from before it joined.
+/// They rotate every minute and the last four are honoured, as within one block; a reboot
+/// (RAM lost) starts afresh.
+/// A few slots, by node id: a device has one; host tests run several meshes at once.
+static mut KEPT_NONCES: [Option<(splanc_mesh::NodeId, splanc_mesh::discovery::Nonces)>; 4] = [None; 4];
+
+unsafe fn keep_nonces(id: splanc_mesh::NodeId, n: splanc_mesh::discovery::Nonces) {
+    let k = &mut *core::ptr::addr_of_mut!(KEPT_NONCES);
+    let i = k.iter().position(|s| s.is_none_or(|(x, _)| x == id)).unwrap_or(0);
+    k[i] = Some((id, n));
+}
+
+unsafe fn kept_nonces(id: splanc_mesh::NodeId) -> Option<splanc_mesh::discovery::Nonces> {
+    let k = &mut *core::ptr::addr_of_mut!(KEPT_NONCES);
+    k.iter_mut().find(|s| s.is_some_and(|(x, _)| x == id)).and_then(|s| s.take()).map(|(_, n)| n)
+}
+
 /// The raw block to free after [`ns_mesh_destroy`].
 #[no_mangle]
 pub unsafe extern "C" fn ns_mesh_destroy(m: *mut Mesh) -> *mut u8 {
     if m.is_null() {
         return core::ptr::null_mut();
     }
+    keep_nonces((*m).stack.me(), (*m).stack.disco.nonces);
     let b = (*m).block;
     if (*m).wall_linked {
         lm_clock_mesh_clear();
@@ -2057,6 +2080,23 @@ mod tests {
             assert_eq!(ns_mesh_restore(m2, st.as_ptr(), st.len() as u32, 0), 1);
             let s = (*m2).stack.membership.state.unwrap();
             assert_eq!((s.mesh_id, s.admin_key, s.site_secret), (MESH, Some(pk), Some([0x51; 32])));
+            ns_mesh_destroy(m2);
+        }
+    }
+
+    /// A mesh block restarted (a leave) honours the nonces the last one gave out: the
+    /// Nearby lists may still name one (HITL inv-r3/r4: a held invite dropped as stale).
+    #[test]
+    fn a_restarted_block_honours_the_last_ones_nonces() {
+        let mac = [0x02, 0, 0, 0, 0x5e, 0x11];
+        let mut block = vec![0u8; ns_mesh_size() as usize];
+        unsafe {
+            let m = ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            let n = (*m).stack.disco.nonces.current(1_000, &mut || 0x1234_5678);
+            assert!((*m).stack.disco.nonces.honours(n));
+            ns_mesh_destroy(m);
+            let m2 = ns_mesh_create(block.as_mut_ptr(), ns_mesh_size(), mac.as_ptr(), 1, 0, 0);
+            assert!((*m2).stack.disco.nonces.honours(n), "the old block's nonce is honoured");
             ns_mesh_destroy(m2);
         }
     }
