@@ -80,6 +80,15 @@ unaffected. On firmware without `control_ack` the channel paces on the legacy re
   or a legacy `set_uniforms`' `playback_state`, which no client awaits) is dropped
   when the TCP send window can't take it, like an unsolicited PerfReport, instead of
   blocking every frame behind it in `tls_write_all`.
+- **Every reply to a live move is best-effort, on both mesh gateways** (C6 player and
+  P4 front end; `live_move.rs` `lm_live_move`). A live move is a seq'd `set_uniforms`
+  with `commit: false` or a seq'd `set_crossfade`, sent directly or as the inner of a
+  fire-and-forget `mesh_send` (`want_reply: false`, as the app wraps a whole-mesh
+  drag). Its ControlAck, its error, and the gateway's `MESH_SEND_BUSY` refusal may all
+  be dropped: nobody waits on them, and a must-deliver write on a window the drag
+  keeps full stalls the gateway's loopTask (mesh RX overflow, more BUSY) and after 3 s
+  without an ACK closes the phone's control socket. Commits, effect loads and a
+  `mesh_send` that wants its result stay must-deliver.
 - **The live mailbox (feature `live_mailbox`).** A seq'd, `commit: false`
   `set_uniforms` — a live move — is not handled under the player mutex: the network
   task stashes it (latest value per deck+slot, 16 keys, all-or-nothing; overflow falls
