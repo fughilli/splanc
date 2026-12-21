@@ -50,6 +50,7 @@ py_test(
         "test_esptool_reset.py",
         "test_flake_issues_core.py",
         "test_flash_render_core.py",
+        "test_fpga_ws281x_core.py",
         "test_frontend_relay_core.py",
         "test_fx_bench.py",
         "test_fx_debug_core.py",
