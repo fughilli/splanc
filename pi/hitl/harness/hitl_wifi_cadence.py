@@ -43,6 +43,7 @@ import time
 import uuid
 from urllib.parse import urlparse
 
+import la_timing
 import wifi_cadence_core as core
 from phase_timer import phase
 
@@ -99,7 +100,7 @@ def _console_window(res, seconds: float, line: str | None) -> str:
 def _la(server: str, unit: str, duration_ms: int) -> dict:
     import urllib.request
 
-    body = {"op": "timing", "unit": unit, "duration_ms": duration_ms, "include_frames": True}
+    body = la_timing.timing_request(unit, duration_ms, include_frames=True)
     req = urllib.request.Request(
         server.rstrip("/") + "/shared/logic-analyzer",
         data=json.dumps(body).encode(),
