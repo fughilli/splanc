@@ -3,8 +3,10 @@
 // address or the DHCP server of a private LED network. The config comes from
 // //firmware/netout (validated there); this file only drives the IDF.
 //
-// Call everything from one task (the player's loop task). Status reads are
-// safe from any task.
+// eth_p4_apply returns at once: a short-lived task does the bring-up (seconds: the
+// PHY reset, the driver install), so the caller (the player's loop task, which also
+// services the link to the C6 front end) never waits on it. Status reads are safe
+// from any task and never block; Ethernet reads as down while a bring-up runs.
 #ifndef FIRMWARE_PLAYER_APP_ETH_P4_H_
 #define FIRMWARE_PLAYER_APP_ETH_P4_H_
 
@@ -36,10 +38,11 @@ static inline uint16_t eth_to_nbo16(uint16_t v) {
   return r;
 }
 
-// Bring Ethernet to `cfg`: stop it when cfg.enabled == 0, otherwise (re)start
-// the driver with the new PHY, pins and addressing. Returns NULL on success or
-// a machine code ("phy_not_found", "emac_init", "netif", "bad_phy").
-const char *eth_p4_apply(const NetoutEthConfig &cfg);
+// Bring Ethernet to `cfg`, in the background: stop it when cfg.enabled == 0,
+// otherwise (re)start the driver with the new PHY, pins and addressing. A newer
+// config replaces one still waiting. A failure shows in eth_p4_error() once the
+// bring-up has run ("phy_not_found", "emac_init", "netif", "bad_phy").
+void eth_p4_apply(const NetoutEthConfig &cfg);
 
 // The running state: link, speed, duplex, the address in use, the MAC.
 // tx_frames / tx_errors are left 0 (net_output fills them).

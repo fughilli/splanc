@@ -611,9 +611,29 @@ async function applyEthernet(d: NetworkDeps, c: EthernetConfig): Promise<void> {
     else toast(c.enabled ? "Ethernet settings applied" : "Ethernet off");
     ethDraft = null;
     d.onState(st);
+    if (c.enabled && !st.error) await followBringUp(d, client, st);
   } catch {
     toast("Failed to apply the Ethernet settings", { error: true });
   }
+}
+
+/**
+ * The player brings Ethernet up in the background (the PHY reset and driver install take
+ * seconds, and its link to the network chip must keep running meanwhile), so the set's
+ * reply is the state before that. Follow it for a while: until it has a link and an
+ * address, or a bring-up error, which is then shown.
+ */
+async function followBringUp(d: NetworkDeps, client: LedMapperClient, st: EthernetState): Promise<void> {
+  for (let i = 0; i < 10 && !st.error && !(st.linkUp && st.ip !== 0); i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try {
+      st = await client.getEthernetState();
+    } catch {
+      return;
+    }
+    d.onState(st);
+  }
+  if (st.error) toast(errorText(st.error), { error: true });
 }
 
 // -- builders -------------------------------------------------------------------

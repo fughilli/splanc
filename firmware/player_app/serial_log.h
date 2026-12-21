@@ -216,8 +216,16 @@ inline bool &log_drain_running() {
 // there silences HWCDC for good (console_watch.h). Lines logged from an ISR or with the
 // scheduler suspended (the ring's mutex can't be taken there) are dropped; ESP-IDF logs
 // those with ESP_EARLY_LOG / ESP_DRAM_LOG, which never come through here.
+inline TaskHandle_t &log_drain_handle() {
+  static TaskHandle_t h = nullptr;
+  return h;
+}
+// Not on the drain task itself either: its stack (1.5 KB) has no room for vsnprintf, and
+// what it logs is about its own write (on the P4, an SDIO error sending a LOG frame while
+// the C6 restarts: that overflowed its stack, a P4 panic in the middle of a C6 update).
 inline int idf_log_vprintf(const char *fmt, va_list ap) {
   if (xPortInIsrContext() || xTaskGetSchedulerState() != taskSCHEDULER_RUNNING) return 0;
+  if (xTaskGetCurrentTaskHandle() == log_drain_handle()) return 0;
   char line[128];
   const int n = vsnprintf(line, sizeof line, fmt, ap);
   if (n > 0) Log().write(reinterpret_cast<const uint8_t *>(line), (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
@@ -227,8 +235,8 @@ inline int idf_log_vprintf(const char *fmt, va_list ap) {
 inline void log_drain_start() {
   static StackType_t stack[1536 / sizeof(StackType_t)];
   static StaticTask_t tcb;
-  xTaskCreateStatic(log_drain_task, "logdrain", sizeof stack, nullptr, tskIDLE_PRIORITY + 1,
-                    stack, &tcb);
+  log_drain_handle() = xTaskCreateStatic(log_drain_task, "logdrain", sizeof stack, nullptr,
+                                         tskIDLE_PRIORITY + 1, stack, &tcb);
   log_drain_running() = true;
   esp_log_set_vprintf(idf_log_vprintf);
 }
