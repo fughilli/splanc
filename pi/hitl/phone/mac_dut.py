@@ -172,6 +172,63 @@ def booted(text: str) -> bool:
     return BOOT_MARKER in text or bool(APP_MARKER.search(text))
 
 
+# A hitl serial logger (serial_capture.py's REMOTE_LOGGER) runs as
+# <py> /tmp/hitl-serial-<reservation>/logger.py ...
+LOGGER_CMD = re.compile(r"/hitl-serial[^ ]*/logger\.py\b")
+
+
+def parse_holders(lsof_out: str) -> list[tuple[int, str]]:
+    """(pid, command line) per process in `lsof -F pc` output (one `p<pid>` line per process)."""
+    out, pid = [], None
+    for line in lsof_out.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pid = int(line[1:])
+            out.append((pid, ""))
+    return out
+
+
+def port_holders(port: str) -> list[tuple[int, str]]:
+    """Every process with `port` open, with its full command line (macOS lsof + ps)."""
+    try:
+        lsof = "/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else "lsof"
+        r = subprocess.run([lsof, "-F", "p", port], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    held = []
+    for pid, _ in parse_holders(r.stdout):
+        if pid == os.getpid():
+            continue
+        ps = subprocess.run(
+            ["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True
+        )
+        held.append((pid, ps.stdout.strip()))
+    return held
+
+
+def free_port(port: str) -> None:
+    """Before esptool: nobody else may hold the port. This session's own capture is paused
+    around `flash` (serial_capture.wrap_port_cmd) and units are exclusive, so a hitl
+    serial logger still on the port belongs to a reservation that is over (a killed or
+    cancelled client never stops its logger on a Mac: the host's one /tmp, no container).
+    Stop those; name any other holder, so a "multiple access on port" failure says who."""
+    for pid, cmd in port_holders(port):
+        if LOGGER_CMD.search(cmd):
+            _log(f"{port} held by a leftover serial logger pid {pid} ({cmd[:160]}): stopping it")
+            try:
+                os.kill(pid, 15)
+            except OSError as e:
+                _log(f"could not stop pid {pid}: {e}")
+                continue
+            for _ in range(40):
+                try:
+                    os.kill(pid, 0)
+                except OSError:
+                    break
+                time.sleep(0.05)
+        else:
+            _log(f"{port} is held by pid {pid}: {cmd[:200]}")
+
+
 def cmd_flash(a: argparse.Namespace) -> int:
     port = resolve_port()
     _log(f"C6 port {port}")
@@ -184,10 +241,13 @@ def cmd_flash(a: argparse.Namespace) -> int:
     with open(os.path.join(work, "flash.json")) as f:
         manifest = json.load(f)
     cmd = esptool_cmd(manifest, work, port, _esptool_version())
+    free_port(port)
     print("+ " + " ".join(cmd), flush=True)
     rc = subprocess.call(cmd)
     if rc:
         _log(f"esptool failed (exit {rc})")
+        for pid, holder in port_holders(port):
+            _log(f"{port} is held by pid {pid}: {holder[:200]}")
         return rc
     time.sleep(1.5)  # the post-flash reset re-enumerates the native USB port
     from ios_serial_diag import app_reset
