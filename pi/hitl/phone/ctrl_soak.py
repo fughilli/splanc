@@ -86,6 +86,49 @@ def runfile(rel: str) -> str:
     return ""
 
 
+def stage_ota_site(web: str, bundle: str, pkg: bytes) -> str:
+    """A copy of the app with `bundle` staged under /firmware/ as its own ("This build")
+    firmware and `pkg` as that entry's over-the-air package (as hitl_web_ota does), so
+    Devices > details > Firmware offers "Update <lamp> over Wi-Fi" with it."""
+    site = os.path.join(tempfile.mkdtemp(prefix="ctrlsoak-ota-"), "web")
+    shutil.copytree(web, site)
+    os.chmod(site, 0o755)  # a bazel-output copy is read-only
+    for root, dirs, files in os.walk(site):
+        for n in dirs + files:
+            os.chmod(os.path.join(root, n), 0o755 if n in dirs else 0o644)
+    eid = "ctrl_soak_ota"
+    dest = os.path.join(site, "firmware", eid)
+    os.makedirs(dest, exist_ok=True)
+    with tarfile.open(bundle) as t:
+        man = json.load(t.extractfile("flash.json"))
+        for m in t.getmembers():
+            if m.isfile():
+                with open(os.path.join(dest, os.path.basename(m.name)), "wb") as f:
+                    f.write(t.extractfile(m).read())
+    name = (man.get("ota") or {}).get("package") or "esp32c6-netstack.ota"
+    man.setdefault("ota", {})["package"] = name
+    with open(os.path.join(dest, name), "wb") as f:
+        f.write(pkg)
+    with open(os.path.join(dest, "flash.json"), "w") as f:
+        json.dump(man, f)
+    index = {
+        "revision": "ctrl-soak",
+        "builtAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "entries": [
+            {
+                "id": eid,
+                "label": f"{man.get('chip', 'esp32c6')} firmware (ctrl soak)",
+                "chip": man.get("chip", "esp32c6"),
+                "family": "esp",
+                "manifest": "flash.json",
+            }
+        ],
+    }
+    with open(os.path.join(site, "firmware", "manifest.json"), "w") as f:
+        json.dump(index, f)
+    return site
+
+
 def stage(web: str, bundle: str) -> str:
     d = tempfile.mkdtemp(prefix="ctrlsoak-stage-")
     os.makedirs(os.path.join(d, "phone"))
@@ -165,6 +208,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--events", default="", help="restrict the walk to these event kinds (comma list)"
     )
+    ap.add_argument(
+        "--ota",
+        action="store_true",
+        default=bool(os.environ.get("HITL_CTRL_SOAK_OTA")),
+        help="also draw 'Update <gateway> over Wi-Fi' from the app: the lamps get the test-key "
+        "OTA loader bundle and the app build a test-signed package as its bundled firmware",
+    )
+    ap.add_argument("--ota-bundle", default=os.environ.get("HITL_OTA_BUNDLE_SRC", ""))
+    ap.add_argument("--ota-pkg", default=os.environ.get("HITL_OTA_PKG_SRC", ""))
     ap.add_argument("--plan-only", action="store_true")
     ap.add_argument("--explore", action="store_true")
     ap.add_argument("--no-flash", action="store_true")
@@ -179,6 +231,8 @@ def main(argv: list[str] | None = None) -> int:
 
     lamp_list = plan_mod.parse_lamps(a.lamps)
     allowed = set(a.events.split(",")) if a.events else None
+    if a.ota and allowed is None:
+        allowed = (set(plan_mod.EVENT_KINDS) - plan_mod.OPT_IN) | {"ota_gateway"}
     scen = plan_mod.plan(
         a.seed, lamp_list, [a.phone_unit], a.scenarios, a.duration, allowed=allowed
     )
@@ -200,6 +254,9 @@ def main(argv: list[str] | None = None) -> int:
 
     sys.path.insert(0, HARNESS)
     os.environ.setdefault("HITL_SERIAL_CAPTURE", "0")  # ctrl_soak_dut owns every console
+    # A partial gang (the phone held while a lamp is still queued) blocks merge-queue
+    # jobs that want the phone: let go after 2 min, not the default 15, and retry.
+    os.environ.setdefault("HITL_GANG_GATHER_S", "120")
     from mesh_gang import acquire_gang
 
     web = a.web or runfile("_main/web/ios_payload")
@@ -210,6 +267,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     if not web:
         raise SystemExit("[ctrl-soak] no web app (--web or the //web:ios_payload runfile)")
+    if a.ota:
+        ota_bundle = a.ota_bundle or runfile(
+            "_main/firmware/player_app/esp32c6_ota_testkey_flashbundle.tar"
+        )
+        ota_pkg = a.ota_pkg or runfile(
+            "_main/firmware/player_app/esp32c6_netstack_ota_b_testsigned.ota"
+        )
+        if not (ota_bundle and ota_pkg):
+            raise SystemExit("[ctrl-soak] --ota needs --ota-bundle and --ota-pkg (or the runfiles)")
+        # The lamps run the test-key loader (A); the app offers B as "This build".
+        if not a.no_flash:
+            bundle = ota_bundle
+        with open(ota_pkg, "rb") as f:
+            web = stage_ota_site(web, ota_bundle, f.read())
+        log(
+            f"ota: lamps get {os.path.basename(ota_bundle)}, app offers {os.path.basename(ota_pkg)}"
+        )
     tar = stage(web, bundle)
 
     lamp_units = [x.unit for x in lamp_list]
