@@ -56,6 +56,8 @@ import { bootInfo, type BootInfo } from "../../net/lastReset";
 import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
 import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
 import { discovery, type FoundFixture } from "../../net/discovery";
+import { SYNC_DELAY_MS, syncDeviceLogEvents } from "../../store/deviceLogEvents";
+import { deviceHasLog } from "../../net/deviceLog";
 import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
 export interface ConnStatus {
@@ -364,6 +366,23 @@ class AppState {
         if (this.client === client) this.boot = boot;
         fw = { version: w.fwVersion || null, build: w.fwGitCommit ? w.fwGitCommit.slice(0, 12) : null };
         if (boot) void deviceEvents.record(restartEvent(dev.id, boot, Date.now(), fw));
+        // The lamp's own side (feature "device_log"): why it closed the last session (onto
+        // the latest connection entry) and its new incidents, as Events. After the connect's
+        // own requests; a newer welcome or a disconnect cancels it.
+        if (deviceHasLog(w)) {
+          const fwNow = fw;
+          setTimeout(() => {
+            if (this.client !== client || client.welcome !== w) return;
+            void syncDeviceLogEvents(client, {
+              deviceId: dev.id,
+              boot,
+              firmware: fwNow,
+              events: deviceEvents,
+              isCurrent: () => this.client === client && client.welcome === w,
+              log: (msg, data) => logEvent("conn", msg, { device: opaqueDeviceId(dev.id), ...(data ?? {}) }),
+            });
+          }, SYNC_DELAY_MS);
+        }
         // A Calibrate IMU solve that never reached this device (it dropped
         // mid-write): push it now, on every (re)connection, until confirmed.
         void pushPendingOnConnect(client, {
