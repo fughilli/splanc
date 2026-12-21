@@ -496,7 +496,12 @@ bazel<span class="w"> </span>run<span class="w"> </span>@rules_requirements//pyt
 <span class="w">  </span>--model<span class="w"> </span>requirements<span class="w"> </span>--evidence<span class="w"> </span><span class="s2">&quot;</span><span class="k">$(</span>readlink<span class="w"> </span>-f<span class="w"> </span>bazel-testlogs<span class="k">)</span><span class="s2">&quot;</span><span class="w"> </span>--write<span class="w">   </span><span class="c1"># updates the lock</span>
 </pre></div>
 </div>
-<p>Review the lock diff like a golden file. HITL cases can only be re-locked from
+<p>Review the lock diff like a golden file. Lock drift never turns <code class="docutils literal notranslate"><span class="pre">main</span></code> red
+(that would pause the merge queue for every PR): on <code class="docutils literal notranslate"><span class="pre">main</span></code> the Test run’s
+traceability-report job reports it as a warning and in its job summary, and on a
+pull request it fails that job, which is not a required check. Until 2026-12-28
+(<code class="docutils literal notranslate"><span class="pre">RR_LOCK_GRACE_UNTIL</span></code> in test.yaml) it only warns everywhere, so PRs written
+before the lock existed are not flagged. HITL cases can only be re-locked from
 a HITL run’s <code class="docutils literal notranslate"><span class="pre">hitl-traceability-evidence</span></code> (pass both evidence directories);
 never pass <code class="docutils literal notranslate"><span class="pre">--allow-removals</span></code> with one lane’s evidence only. The history of
 the migration (the per-case ownership worksheet,
