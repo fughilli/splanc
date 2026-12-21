@@ -108,6 +108,7 @@ import {
 } from "./loop";
 import { LiveControl, applyAt } from "./liveControl";
 import { fxbFormatProblem } from "./fxbFormat";
+import { fxbSizeProblem } from "./fxbSize";
 import {
   meshAdminMessage,
   meshTopologyRequest,
@@ -727,6 +728,15 @@ export class LedMapperClient {
     if (why !== null) throw new ServerErrorReply("fxb_too_new", why);
   }
 
+  /** An effect bigger than this device holds is refused here, as the device would
+   * (effect_too_large), before any of it is sent. Through a gateway it is the gateway
+   * that must hold the whole effect to share it; a member that holds less answers
+   * its own refusal in the mesh result. */
+  private checkFxbSize(fxb: Uint8Array): void {
+    const why = fxbSizeProblem(fxb, this.welcome_?.features ?? []);
+    if (why !== null) throw new ServerErrorReply("effect_too_large", why);
+  }
+
   /** Bytes the socket hasn't put on the wire yet (0 when closed or unknown): the
    * per-connection backpressure signal the live-control channel gates on — reuse
    * it (with LatestWinsSender) for other paced streams. */
@@ -1306,6 +1316,7 @@ export class LedMapperClient {
     deck = 0,
     hold = false,
   ): Promise<ResultReadyMessage> {
+    this.checkFxbSize(fxb);
     // Sharded like submit_map: a compiled effect can exceed one window, and on
     // the BLE transport a whole-frame send would blow the small per-frame cap.
     // Small effects still take the single-window fast path inside sendChunked.
@@ -1349,6 +1360,7 @@ export class LedMapperClient {
    * With `wantReply` (the default) the per-member outcome is pushed to
    * {@link onMeshResult} subscribers. Only for players in a mesh (see {@link getMesh}). */
   async meshShareEffect(effectId: string, fxb: Uint8Array, opts: MeshShareOptions = {}): Promise<ResultReadyMessage> {
+    this.checkFxbSize(fxb);
     this.live.resetDeck(opts.deck ?? 0);
     for (const fn of this.activitySubs) fn();
     const inner = encodeClient(meshEffectMessage(effectId, fxb, opts));
