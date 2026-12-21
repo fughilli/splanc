@@ -1033,6 +1033,17 @@ cc_test(
     deps = [":ble_retire"],
 )
 
+# The pending littlefs writes (ctrldrop C13): latest wins per path, read-through, order, the
+# drain before a planned reboot. Header-only; main.cpp includes it.
+cc_test(
+    name = "fs_write_queue_test",
+    srcs = [
+        "fs_write_queue.h",
+        "fs_write_queue_test.cc",
+    ],
+    copts = ["-UNDEBUG"],
+)
+
 cc_test(
     name = "pdm_test",
     srcs = ["pdm_test.cc"],
@@ -1443,6 +1454,7 @@ cc_library(
         "boot_mark.h",
         "pdm.h",
         "unmapped_layout.h",
+        "fs_write_queue.h",
         "player_module.h",
         "player_ffi.h",
         "sensor_bus.cpp",
@@ -2067,6 +2079,7 @@ P4_PLAYER_MODULES = select({
         "device_cert.h",
         "eth_p4.cpp",
         "eth_p4.h",
+        "fs_write_queue.h",
         "improv_ble.h",
         "led_config.h",
         "link_stubs.cpp",
@@ -2280,6 +2293,7 @@ cc_binary(
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
+        "fs_write_queue.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2365,6 +2379,7 @@ cc_binary(
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
+        "fs_write_queue.h",
         "improv_ble.cpp",
         "improv_ble.h",
         "led_config.h",
@@ -2937,6 +2952,7 @@ py_test(
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
+        "fs_write_queue.h",
         "main.cpp",
         "net_output.cpp",
         "pdm.h",
@@ -2968,6 +2984,7 @@ py_test(
         "boot_mark.h",
         "clock_watch.h",
         "console_watch.h",
+        "fs_write_queue.h",
         "main.cpp",
         "pdm.h",
         "player_module.h",
