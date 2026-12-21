@@ -2788,6 +2788,32 @@ void wifi_camp(uint8_t ch) {
 }
 }  // namespace
 
+void netstack_camp_before_setup(uint8_t ch) {
+  if (ch < 1 || ch > 14) return;
+  g_chan = ch;
+  g_camp_ch = ch;
+}
+
+bool netstack_tunnel_send(const uint8_t peer[6], const uint8_t *payload, uint32_t n) {
+  static uint8_t f[30 + 1500];
+  if (n > sizeof f - 30) return false;
+  f[0] = 0xd0;
+  f[1] = 0;
+  f[2] = f[3] = 0;
+  memcpy(f + 4, peer, 6);
+  memcpy(f + 10, OUR_MAC, 6);
+  memset(f + 16, 0xff, 6);
+  put_seq(f);
+  f[24] = 4;  // Public Action, vendor-specific, the Splanc CID (netstack p2p.rs), kind 2
+  f[25] = 9;
+  f[26] = 0x0A;
+  f[27] = 0x5C;
+  f[28] = 0x4D;
+  f[29] = 0x02;
+  memcpy(f + 30, payload, n);
+  return ns_mac_send(f, 30 + n, 0) != 0;
+}
+
 void netstack_setup() {
   // The device log's close store: what the last reset left (devlog_keep.h), this boot counted.
   if (const lm_devlog::CloseStore *c = closes())

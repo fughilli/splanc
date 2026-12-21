@@ -661,7 +661,58 @@ void identity() {
   }
 }
 
+// -- mesh-handoff mode (docs/design/mesh-discovery-invite.md §19) -------------------------
+// A mesh member's update: the app left a tunnel record next to handoff UPDATE; the loader
+// camps on the mesh channel (no AP) and runs the unchanged OTA dispatch on what the proxy
+// (the gateway) sends over the tunnel, answering each message the same way.
+bool g_tunnel = false;
+uint8_t g_peer[6];
+uint8_t g_tunnel_frame[1500];
+
+bool mesh_handoff_begin() {
+  uint8_t r[OTA_MESH_HO_LEN];
+  size_t n = g_ota.getBytes("mesh_ho", r, sizeof r);
+  if (n) g_ota.remove("mesh_ho");  // one-shot, like the handoff byte
+  if (n != sizeof r || r[0] != 'M' || r[1] != 'H' || r[2] != 1 || r[3] < 1 || r[3] > 13) return false;
+  memcpy(g_peer, r + 4, 6);
+  uint32_t tag = (uint32_t)r[10] | (uint32_t)r[11] << 8 | (uint32_t)r[12] << 16 | (uint32_t)r[13] << 24;
+  const uint8_t ch = r[3];
+  ota_tunnel_open(r + 14, tag);
+  memset(r, 0, sizeof r);  // the session key
+  netstack_camp_before_setup(ch);
+  return true;
+}
+
 }  // namespace
+
+// A Splanc tunnel frame from the transport's RX drain (only while in mesh-handoff mode).
+bool lm_tunnel_frame(const uint8_t *f, uint32_t n) {
+  if (!g_tunnel || memcmp(f + 10, g_peer, 6) != 0) return false;
+  const uint8_t *p = f + 30;
+  uint32_t pl = n - 30;
+  // The RX MPDU may be padded or carry an FCS: the tunnel header says its own length.
+  if (pl >= 12) {
+    uint32_t want = 12 + ((uint32_t)p[10] | (uint32_t)p[11] << 8) + 8;
+    if (want <= pl) pl = want;
+  }
+  const uint8_t *msg = nullptr;
+  uint32_t len = 0;
+  uint32_t k = 0;
+  switch (ota_tunnel_rx(p, pl, &msg, &len)) {
+    case 1: {
+      int rn = dispatch(msg, len);
+      if (rn > 0) k = ota_tunnel_reply(g_tx.data, (uint32_t)rn, g_tunnel_frame, sizeof g_tunnel_frame);
+      break;
+    }
+    case 2:
+      k = ota_tunnel_resend(g_tunnel_frame, sizeof g_tunnel_frame);
+      break;
+    default:
+      break;
+  }
+  if (k) netstack_tunnel_send(g_peer, g_tunnel_frame, k);
+  return true;
+}
 
 // -- the transport's lm_* seam (netstack_transport.h) ----------------------------------
 
@@ -784,7 +835,12 @@ void setup() {
   loader_set_identity(g_mac, g_name, ver);
   Preferences p;
   String ssid, pass;
-  if (p.begin("ledmapper", true)) {
+  // A mesh member's update (§19): the tunnel, never the stored network.
+  g_tunnel = in.handoff == OTA_HANDOFF_UPDATE && mesh_handoff_begin();
+  if (g_tunnel) {
+    log_line("mesh handoff: tunnel from %02x:%02x:%02x:%02x:%02x:%02x", g_peer[0], g_peer[1], g_peer[2],
+             g_peer[3], g_peer[4], g_peer[5]);
+  } else if (p.begin("ledmapper", true)) {
     ssid = p.getString("ssid", "");
     pass = p.getString("pass", "");
     p.end();
@@ -821,5 +877,11 @@ void loop() {
              g_reason, ota_session_active(), (unsigned long)ota_session_offset(),
              (unsigned long)ota_session_size(), netstack_leased(), netstack_ws_open(),
              (unsigned)ESP.getFreeHeap());
+    if (g_tunnel) {
+      uint32_t t[4];
+      ota_tunnel_stats(t);
+      log_line("tunnel msgs=%lu dup=%lu replayed=%lu rejected=%lu", (unsigned long)t[0], (unsigned long)t[1],
+               (unsigned long)t[2], (unsigned long)t[3]);
+    }
   }
 }

@@ -211,4 +211,14 @@ void netstack_console_hook(const char *line, size_t len);
 // line at a time: false while the previous one is unread.
 bool netstack_console_inject(const char *line, size_t len);
 
+// The loader's mesh-handoff tunnel (docs/design/mesh-discovery-invite.md §19): a member
+// takes its update from the mesh proxy over one-hop Splanc action frames of kind 0x02.
+// lm_tunnel_frame (weak; the loader defines it) gets each such frame whole; true: taken.
+bool lm_tunnel_frame(const uint8_t *frame, uint32_t len) __attribute__((weak));
+// Before netstack_setup: camp the radio on `ch` and never join an AP (the loader in
+// mesh-handoff mode, which has no AP to rejoin).
+void netstack_camp_before_setup(uint8_t ch);
+// One tunnel frame (`payload`, the kind payload) to `peer`, unicast (MAC-acked).
+bool netstack_tunnel_send(const uint8_t peer[6], const uint8_t *payload, uint32_t n);
+
 #endif  // FIRMWARE_PLAYER_APP_NETSTACK_TRANSPORT_H_
