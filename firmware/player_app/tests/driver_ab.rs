@@ -51,7 +51,11 @@ unsafe impl Sync for SyncOps {}
 static OPS: SyncOps = SyncOps(LmI2cOps { ctx: core::ptr::null_mut(), write_read: Some(wr), write: Some(w), cycles: None });
 
 const ALIGN: usize = 16;
+/// Heap bytes the driver host holds now, and bus_ensure calls (the I2C bus brought up).
+static LIVE: AtomicI32 = AtomicI32::new(0);
+static ENSURES: AtomicI32 = AtomicI32::new(0);
 unsafe extern "C" fn h_alloc(n: usize) -> *mut c_void {
+    LIVE.fetch_add(n as i32, Ordering::SeqCst);
     // Size header in front so free knows the layout.
     let p = alloc_zeroed(Layout::from_size_align(n + ALIGN, ALIGN).unwrap());
     *(p as *mut usize) = n;
@@ -60,9 +64,11 @@ unsafe extern "C" fn h_alloc(n: usize) -> *mut c_void {
 unsafe extern "C" fn h_free(p: *mut c_void) {
     let base = (p as *mut u8).sub(ALIGN);
     let n = *(base as *mut usize);
+    LIVE.fetch_sub(n as i32, Ordering::SeqCst);
     dealloc(base, Layout::from_size_align(n + ALIGN, ALIGN).unwrap());
 }
 unsafe extern "C" fn h_bus_ensure() -> bool {
+    ENSURES.fetch_add(1, Ordering::SeqCst);
     lm_sensor_set_ops(&OPS.0);
     true
 }
@@ -157,6 +163,7 @@ fn sensors() -> pb::SensorState {
 
 const MPU_DRIVER: &str = include_str!("../../sensor/drivers/mpu6050.fx");
 const MPU_FIFO_DRIVER: &str = include_str!("../../sensor/drivers/mpu6050_fifo.fx");
+const TOUCH_DRIVER: &str = include_str!("../../sensor/drivers/ttp223_touch.fx");
 
 /// A lamp swinging about x then y: (accel, gyro) raw counts at 100 Hz.
 fn motion(i: usize) -> ([i16; 3], [i16; 3]) {
@@ -194,10 +201,13 @@ fn driver_vm_and_the_mpu6050_ab() {
 
     // -- (B) the VM backend feeding the native fusion -------------------------
     // The default driver: 10 ms polls, one sample (one prefetch) each.
+    let live0 = LIVE.load(Ordering::SeqCst);
     let st = submit(MPU_DRIVER, 10, true);
     assert!(st.r#running && st.r#feed_imu);
     assert_eq!(st.r#poll_interval_ms, 10);
     assert!(st.r#heap_bytes > 0);
+    assert_eq!(LIVE.load(Ordering::SeqCst) - live0, st.r#heap_bytes as i32, "heap_bytes is what the driver holds");
+    let mpu_heap = (st.r#heap_bytes, drv.len());
     // (A) the native path, as a reference hub fed the identical samples at the
     // IMU clock (exactly what the native FIFO drain does).
     let mut native = Hub::new(Config::default());
@@ -376,4 +386,30 @@ fn driver_vm_and_the_mpu6050_ab() {
     assert_eq!(STARTS.load(Ordering::SeqCst), 3, "one start per successful submit");
     assert_eq!(LOCK_DEPTH.load(Ordering::SeqCst), 0);
     assert!(LOCK_TAKES.load(Ordering::SeqCst) > 0);
+
+    // A GPIO-only driver (the TTP223 touch module of a touch lamp) costs its slot and its
+    // program, sized to the program (no fixed 4 KiB buffer), and never brings the I2C
+    // bus up (HITL touch-r1: binding touch took ~12 KB of a C6's heap).
+    let (live0, ens0) = (LIVE.load(Ordering::SeqCst), ENSURES.load(Ordering::SeqCst));
+    let touch = ledmapper_fx_compiler::compile(TOUCH_DRIVER).unwrap().fxb;
+    let st = submit(TOUCH_DRIVER, 10, false);
+    assert!(st.r#running);
+    for k in 0..20 {
+        poll(t0 + 300_000 + k * 10_000);
+    }
+    assert!(driver_state().r#polls > 0);
+    assert_eq!(ENSURES.load(Ordering::SeqCst), ens0, "a GPIO-only driver never brings the I2C bus up");
+    assert_eq!(LIVE.load(Ordering::SeqCst) - live0, st.r#heap_bytes as i32, "the touch driver holds heap_bytes");
+    assert_eq!(st.r#heap_bytes as i64 - mpu_heap.0 as i64, touch.len() as i64 - mpu_heap.1 as i64, "the program costs its own size");
+    assert!(touch.len() < 1024, "the touch driver is small: {} B", touch.len());
+    match handle(CMsg::RemoveDriver(pb::RemoveDriver::default())) {
+        Some(SMsg::DriverState(s)) => assert!(!s.r#running),
+        o => panic!("{o:?}"),
+    }
+    assert_eq!(LIVE.load(Ordering::SeqCst), live0, "remove_driver frees the slot and the program");
+    // An I2C driver brings the bus up at its first transaction.
+    let _ = submit(MPU_DRIVER, 10, false);
+    poll(t0 + 600_000);
+    assert!(ENSURES.load(Ordering::SeqCst) > ens0, "the MPU-6050 driver's first read brings the bus up");
+    let _ = handle(CMsg::RemoveDriver(pb::RemoveDriver::default()));
 }

@@ -177,7 +177,9 @@ struct ExportRef {
 }
 
 struct Driver {
-    bytes: [u8; DRV_MAX_BYTES],
+    /// The program, in its own heap block of exactly `len` bytes (a TTP223 touch driver
+    /// is ~350 B: a fixed DRV_MAX_BYTES buffer cost a touch lamp 3.7 KB of heap).
+    bytes: *mut u8,
     len: usize,
     vm: FxVm,
     exports: [ExportRef; DRV_MAX_EXPORTS],
@@ -237,9 +239,10 @@ pub unsafe extern "C" fn lm_drv_set_host(h: *const LmDrvHost) {
     }
 }
 
-/// Bytes a driver slot takes on the heap (reported in driver_state).
-pub fn slot_bytes() -> usize {
-    core::mem::size_of::<Driver>()
+/// Bytes a driver slot takes on the heap (reported in driver_state): the slot and
+/// its program.
+pub fn slot_bytes(program_len: usize) -> usize {
+    core::mem::size_of::<Driver>() + program_len
 }
 
 /// The pseudo devices above [`GPIO_DEV`]: `i2c_prefetch(addr, reg, n)` writes
@@ -270,11 +273,19 @@ impl DrvBus {
         DrvBus { ops: 0, errors: 0, cyc: 0, win_dev: 0, win_reg: 0, win_len: 0, win: [0; PREFETCH_MAX] }
     }
 
+    /// Bring the I2C bus up for a real device's transaction (sensor_bus.cpp
+    /// drv_bus_ensure: a pointer test once the bus is up; the bus can be freed and
+    /// made again, so nothing is cached here).
+    fn bus_up() -> bool {
+        // SAFETY: HOST is set once at boot, before any driver exists.
+        unsafe { (*addr_of!(HOST)).bus_ensure.is_some_and(|f| f()) }
+    }
+
     /// One `write_read` transaction, counted and timed.
     fn xfer(&mut self, addr: u8, reg: u8, out: &mut [u8]) -> bool {
         self.ops += 1;
         let c0 = now_cyc();
-        let ok = unsafe { sensor_ffi::bus_write_read(addr, &[reg], out) };
+        let ok = Self::bus_up() && unsafe { sensor_ffi::bus_write_read(addr, &[reg], out) };
         self.cyc = self.cyc.wrapping_add(now_cyc().wrapping_sub(c0));
         self.errors += !ok as u32;
         ok
@@ -370,7 +381,7 @@ impl ledmapper_fx_vm::I2cBus for DrvBus {
             };
         }
         let c0 = now_cyc();
-        let ok = unsafe { sensor_ffi::bus_write(addr, bytes) };
+        let ok = Self::bus_up() && unsafe { sensor_ffi::bus_write(addr, bytes) };
         self.cyc = self.cyc.wrapping_add(now_cyc().wrapping_sub(c0));
         self.errors += !ok as u32;
         ok
@@ -449,8 +460,10 @@ fn put_be(v: i32, out: &mut [u8]) -> bool {
 
 unsafe fn free_driver() {
     if !DRV.is_null() {
+        let prog = (*DRV).bytes;
         core::ptr::drop_in_place(DRV);
         if let Some(f) = (*addr_of!(HOST)).free {
+            f(prog as *mut c_void);
             f(DRV as *mut c_void);
         }
         DRV = core::ptr::null_mut();
@@ -487,7 +500,7 @@ pub unsafe extern "C" fn lm_drv_poll(now_us: u64) -> u32 {
         d.jitter_us_max = late32;
     }
     d.next_us = if d.next_us == 0 || late >= iv { now_us + iv } else { d.next_us + iv };
-    let Ok(prog) = Program::parse(&d.bytes[..d.len]) else { return us32(iv) };
+    let Ok(prog) = Program::parse(core::slice::from_raw_parts(d.bytes, d.len)) else { return us32(iv) };
     let mut bus = DrvBus::new();
     let budget = Budget { instructions: DRV_BUDGET, deadline: None };
     let c0 = now_cyc();
@@ -681,22 +694,29 @@ unsafe fn load(fxb: &[u8], interval_ms: u32, feed_imu: bool) -> Result<(), pb::S
     }
     let table = osc::parse_manifest(prog.manifest);
     let host = &*addr_of!(HOST);
-    let (Some(alloc), Some(bus_ensure)) = (host.alloc, host.bus_ensure) else {
+    let (Some(alloc), Some(_)) = (host.alloc, host.bus_ensure) else {
         return Err(fx_error("unsupported", "this firmware has no driver host"));
     };
-    // No I2C bus (pins disabled or conflicting) is not fatal: a GPIO-only driver
-    // (a touch module) needs none, and an I2C driver's ops then fail, which
+    // The I2C bus comes up at the driver's first I2C transaction (DrvBus::bus_up), not
+    // here: a GPIO-only driver (a touch module) never pays for the I2C controller. No bus
+    // (pins disabled or conflicting) is not fatal: an I2C driver's ops then fail, which
     // driver_state reports as bus errors (last_outcome 3).
-    let _ = bus_ensure();
     free_driver();
+    let bytes = alloc(fxb.len().max(1)) as *mut u8;
+    if bytes.is_null() {
+        return Err(fx_error("no_memory", "not enough heap for the driver program"));
+    }
     let p = alloc(core::mem::size_of::<Driver>()) as *mut Driver;
     if p.is_null() {
+        if let Some(f) = host.free {
+            f(bytes as *mut c_void);
+        }
         return Err(fx_error("no_memory", "not enough heap for the driver VM"));
     }
+    core::ptr::copy_nonoverlapping(fxb.as_ptr(), bytes, fxb.len());
     // Field-by-field init in place: no 6+ KB Driver temporary on this stack.
     addr_of_mut!((*p).vm).write(FxVm::new());
-    addr_of_mut!((*p).bytes).write([0; DRV_MAX_BYTES]);
-    (*p).bytes[..fxb.len()].copy_from_slice(fxb);
+    addr_of_mut!((*p).bytes).write(bytes);
     addr_of_mut!((*p).len).write(fxb.len());
     let mut ex = [ExportRef { name: [0; osc::MAX_NAME], name_len: 0, slot: 0, width: 0 }; DRV_MAX_EXPORTS];
     let mut n = 0;
@@ -880,7 +900,7 @@ pub(crate) unsafe fn handle_get_driver_state(out: *mut u8, out_cap: usize) -> i3
         w.uint(8, d.cyc_max as u64);
         w.uint(9, d.instr_mean as u64);
         w.uint(10, d.bus_ops_last as u64);
-        w.uint(11, slot_bytes() as u64);
+        w.uint(11, slot_bytes(d.len) as u64);
         w.uint(12, d.jitter_us_max as u64);
         w.uint(13, d.feed_imu as u64);
     })
