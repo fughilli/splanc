@@ -6240,7 +6240,23 @@ __attribute__((constructor)) static void boot_mark_start() {
   lm_bootmark::begin(&g_boot_mark, &g_boot_prev, lm_bootmark::fw_id(LM_GIT_COMMIT_SHORT));
 }
 
-static inline void boot_step(uint16_t s) { lm_bootmark::step(&g_boot_mark, s); }
+// Free heap as each boot step starts (and at kLoop, when setup() is done): the per-step heap
+// cost of boot, printed once as `[heap] steps` (docs/design/ram-refactor.md).
+static uint32_t g_boot_step_heap[lm_bootmark::kLoop + 1];
+static inline void boot_step(uint16_t s) {
+  if (s <= lm_bootmark::kLoop) g_boot_step_heap[s] = esp_get_free_heap_size();
+  lm_bootmark::step(&g_boot_mark, s);
+}
+// One line: the free heap at each step that was reached, "step:bytes".
+static void boot_step_heap_log() {
+  char line[256];
+  int n = snprintf(line, sizeof line, "[heap] steps");
+  for (uint16_t s = 0; s <= lm_bootmark::kLoop && n > 0 && n < (int)sizeof line; s++) {
+    if (g_boot_step_heap[s] == 0) continue;
+    n += snprintf(line + n, sizeof line - n, " %u:%u", (unsigned)s, (unsigned)g_boot_step_heap[s]);
+  }
+  Log().printf("%s\n", line);
+}
 
 // esp_restart (an OTA handoff, a rename, a reboot request): a planned end, nothing to report.
 // The panic path restarts without the shutdown handlers, so a crash keeps its step.
@@ -6661,6 +6677,7 @@ void setup() {
   // (heap_census.cpp; read over JTAG, never reported by the DUT).
   lm_heap_freeze();
   boot_step(lm_bootmark::kLoop);  // clean after kStableMs of loop() (boot_mark_poll)
+  boot_step_heap_log();
   g_boot_setup_done_ms = millis() | 1;
 }
 
@@ -7112,6 +7129,9 @@ void loop() {
       TaskHandle_t h = xTaskGetHandle(name);
       return h ? (unsigned)uxTaskGetStackHighWaterMark(h) : 0u;
     };
+    // The log ring's fill high-water and the bytes it dropped unsent (ram-refactor.md C4).
+    Log().printf("[log] ring hwm=%u/%u drops=%u\n", (unsigned)Log().fill_hwm(),
+                 (unsigned)Log().capacity(), (unsigned)Log().dropped());
     // Internal RAM too: the USB host, SDIO and the caches' DMA buffers need it, and
     // when it ran out the tracker's IMU endpoint silently failed to open.
     Log().printf("[stack] free loopTask=%u render=%u xmit=%u logdrain=%u internal=%u dma_max=%u\n",
