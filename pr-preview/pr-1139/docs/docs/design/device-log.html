@@ -807,7 +807,12 @@ thousands of captures, page reads and reply encodings: zero.</p>
 <td><p></p></td>
 <td><p>ms</p></td>
 </tr>
-<tr class="row-odd"><td><p>15 test</p></td>
+<tr class="row-odd"><td><p>10 boot_died</p></td>
+<td><p>the previous boot died before it finished (the boot mark, <code class="docutils literal notranslate"><span class="pre">boot_mark.h</span></code>): taken once, early in <code class="docutils literal notranslate"><span class="pre">setup()</span></code>; tag <code class="docutils literal notranslate"><span class="pre">boot&#64;&lt;step&gt;</span></code> (6 chars of the step name; the decoder restores it: “Boot died at <step>”)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">esp_reset_reason_t</span></code></p></td>
+<td><p>PC (the panic handler’s, or the ROM’s saved PC)</p></td>
+</tr>
+<tr class="row-even"><td><p>15 test</p></td>
 <td><p>the console’s <code class="docutils literal notranslate"><span class="pre">INCIDENT</span> <span class="pre">TEST</span></code></p></td>
 <td><p></p></td>
 <td><p></p></td>
@@ -818,7 +823,9 @@ thousands of captures, page reads and reply encodings: zero.</p>
 <p>The panic hook runs in IRAM. It takes a record only if the flash cache is on, because
 the capture code runs from flash. It also needs 1 KB of headroom on the faulting task’s
 stack, so a stack overflow can’t fault again inside it. It fires once per boot, and then
-the real handler runs.</p>
+the real handler runs. Before the ring’s record it calls the boot mark’s hook
+(<code class="docutils literal notranslate"><span class="pre">lm_bootmark_on_panic</span></code>, <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code>), so the next boot’s “died at” report carries the
+faulting PC and exception (<code class="docutils literal notranslate"><span class="pre">lm_incident::panic_dispatch</span></code>, host-tested).</p>
 </section>
 <section id="record-layout-v1-80-b-little-endian">
 <h3>Record layout v1 (80 B, little-endian)<a class="headerlink" href="#record-layout-v1-80-b-little-endian" title="Link to this heading">¶</a></h3>

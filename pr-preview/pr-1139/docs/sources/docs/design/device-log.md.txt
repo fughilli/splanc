@@ -236,12 +236,15 @@ The snapshot sources:
 | 7 gw_busy | more than 8 BUSY refusals (gateway sends, shares, visitor plays, admin operations, relayed controls) within 10 s | | refusals |
 | 8 wifi_lost | our AP deauthenticated or disassociated us while joined | 802.11 reason | |
 | 9 loop_stall | one loopTask pass over 500 ms, unless excused (a TLS handshake's ECDHE step runs that long by design) | | ms |
+| 10 boot_died | the previous boot died before it finished (the boot mark, `boot_mark.h`): taken once, early in `setup()`; tag `boot@<step>` (6 chars of the step name; the decoder restores it: "Boot died at <step>") | `esp_reset_reason_t` | PC (the panic handler's, or the ROM's saved PC) |
 | 15 test | the console's `INCIDENT TEST` | | |
 
 The panic hook runs in IRAM. It takes a record only if the flash cache is on, because
 the capture code runs from flash. It also needs 1 KB of headroom on the faulting task's
 stack, so a stack overflow can't fault again inside it. It fires once per boot, and then
-the real handler runs.
+the real handler runs. Before the ring's record it calls the boot mark's hook
+(`lm_bootmark_on_panic`, `main.cpp`), so the next boot's "died at" report carries the
+faulting PC and exception (`lm_incident::panic_dispatch`, host-tested).
 
 ### Record layout v1 (80 B, little-endian)
 
