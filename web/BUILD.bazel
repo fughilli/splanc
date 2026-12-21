@@ -147,6 +147,7 @@ copy_to_bin(
         "src/net/closeReason.ts",  # socket-close records (net/client.ts onSocketClosed)
         "src/net/ethernet.ts",  # P4 Ethernet + network outputs (get/set_ethernet_*)
         "src/net/fxbFormat.ts",  # .fxb format check before upload (D-557)
+        "src/net/fxbSize.ts",  # .fxb size check before upload (fx_max)
         "src/net/fxbTextures.ts",
         "src/net/liveControl.ts",  # the client's real-time control channel
         "src/net/liveProtocol.ts",
