@@ -1915,7 +1915,27 @@ message MeshAdmin {
     MeshSetMode set_mode = 8;
     MeshInvite invite = 9;
     MeshNearbyWatch nearby = 10;
+    MeshOtaHandoff ota_handoff = 11;
+    MeshOtaTunnel ota_tunnel = 12;
   }
+}
+
+// Hand a mesh member its firmware update (docs/design/mesh-discovery-invite.md §19; admin
+// only): the signed manifest (108 B, as ota_begin's). The member checks the offer and
+// restarts into its loader, which then takes the update from this gateway over the tunnel.
+// v1: a member the gateway hears directly on Wi-Fi (else UNSUPPORTED); one at a time (BUSY).
+message MeshOtaHandoff {
+  uint32 node = 1;
+  bytes manifest = 2;
+}
+
+// One OTA ClientMessage (ota_begin / ota_chunk / ota_finish / ota_get_status, encoded) for
+// that member's loader; answered at once (value: 1 = sending). Without a frame: a poll;
+// value = 0 idle, 1 sending, 2 done (reply = the loader's ServerMessage), 3 failed (the
+// tunnel gave up: send it again or abort).
+message MeshOtaTunnel {
+  uint32 node = 1;
+  bytes frame = 2;
 }
 
 // Invite a nearby fixture (docs/design/mesh-discovery-invite.md §6): the app signs
@@ -2017,6 +2037,8 @@ message MeshAdminResult {
   // without an admin grant (device-local admin rights; mesh-wide commands still need the
   // admin key's signed session).
   bytes provisioner_token = 4;
+  // ota_tunnel: the member loader's reply (an encoded ServerMessage).
+  bytes reply = 5;
 }
 
 // A fixture waiting to join this mesh (approval: MeshAdmin.admit).

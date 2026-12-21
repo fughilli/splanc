@@ -119,6 +119,8 @@ uint32_t ns_mesh_epoch(void *m, int64_t delta_ms, uint32_t clear, int64_t now_us
 uintptr_t *ns_mesh_aux(void *m) __attribute__((weak));
 void ns_mesh_stage(void *m, int64_t now_us, uint8_t radio_ch, uint8_t ap_ch) __attribute__((weak));
 void ns_mesh_tick_staged(void *m) __attribute__((weak));
+// A member's update over the mesh (design §19.1): the admin's handoff, once.
+uint32_t ns_mesh_take_ota_handoff(void *m, uint8_t *manifest, uint8_t *record) __attribute__((weak));
 // The gateway and relayed control (M5, mesh_gw.rs).
 int32_t ns_mesh_app(void *m, uint32_t conn, const uint8_t *frame, uint32_t len, int64_t now_us, uint8_t *out,
                     uint32_t cap, const uint8_t **inner, uint32_t *inner_len) __attribute__((weak));
@@ -183,6 +185,10 @@ void lm_ble_mesh_addr(uint8_t *out) __attribute__((weak));
 uint32_t lm_mesh_kind() __attribute__((weak));
 uint32_t lm_mesh_state_load(uint8_t *buf, uint32_t cap) __attribute__((weak));
 uint32_t lm_mesh_state_store(const uint8_t *buf, uint32_t len) __attribute__((weak));
+// ota_app.cpp: a member's update handoff (design §19.1): the offer checks of ota_begin, the
+// loader's tunnel record, the restart. nullptr: handed off; else the refusal code.
+const char *lm_mesh_ota_handoff(const uint8_t *manifest, uint32_t len, const uint8_t *record, uint32_t rlen)
+    __attribute__((weak));
 // main.cpp: drop the calling task (loopTask) strictly below the render task for a span of
 // mesh work, returning its priority for lm_prio_restore. Crypto never blocks render (PR-40):
 // loopTask shares render's priority while a client is on a settled link (#371), and a
@@ -698,6 +704,16 @@ void service(bool assoc) {
   uint8_t radio = g_hop.active() ? 0 : g_chan;  // a background sweep has the radio elsewhere
   ns_mesh_stage(g_mesh, now, radio, assoc ? g_chan : 0);
   esp_execute_shared_stack_function(tick_lock(), tick_stack(), kTickStack, tick_on_stack);
+  // A member's update over the mesh (§19.1): check the offer, leave the loader its tunnel
+  // record, restart into it (ota_app.cpp).
+  if (ns_mesh_take_ota_handoff && lm_mesh_ota_handoff) {
+    uint8_t man[108], rec[30];
+    if (ns_mesh_take_ota_handoff(g_mesh, man, rec)) {
+      const char *e = lm_mesh_ota_handoff(man, sizeof man, rec, sizeof rec);
+      memset(rec, 0, sizeof rec);
+      Console().printf("[mesh] ota handoff %s%s\n", e ? "refused: " : "ok: restarting into the loader", e ? e : "");
+    }
+  }
   // Mesh-only (§18): the tick says where a camped radio belongs (0: not camping).
   {
     const uint8_t camp = static_cast<uint8_t>(ns_mesh_get(g_mesh, 16));
