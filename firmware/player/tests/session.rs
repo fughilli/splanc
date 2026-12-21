@@ -1359,3 +1359,52 @@ fn rolling_stride_only_when_advertised_and_masks_by_absolute_frame() {
         assert_eq!(lit, pat::stride_lit(led, 0, 3, 3), "phased again: led {led}");
     }
 }
+
+/// A solo `start_mapping` of `led_count` LEDs (no group fields).
+fn start_solo(player: &mut Player, led_count: i32, now: f64) -> Option<SMsg> {
+    let mut opts = pb::StartMappingOptions::default();
+    opts.r#led_count = led_count;
+    opts.set_symbols(4);
+    let mut start = pb::StartMapping::default();
+    start.set_options(opts);
+    send(player, CMsg::StartMapping(start), now)
+}
+
+#[test]
+fn mapping_cap_covers_splanc_max() {
+    // D-431 ("raise the cap for MAX"): a solo capture's led_count IS its code
+    // space, so the old 4096 cap refused MAX's 20 x 260 = 5,200 (#370) and its
+    // 20 x 1024 = 20,480 target. The cap is now 2^15 for solo and group alike.
+    assert_eq!(ledmapper_player::MAX_CODE_SPACE, 32_768);
+    for n in [4096u32, 4097, 5200, 20_480, 32_768] {
+        let mut player = Player::new("max-0001", 64);
+        send(&mut player, CMsg::Hello(pb::Hello::default()), 1.0);
+        let Some(SMsg::MappingStarted(started)) = start_solo(&mut player, n as i32, 2.0) else {
+            panic!("solo start_mapping of {n} LEDs must start");
+        };
+        let spec = pat::CodeSpec::derive(n, 4, true);
+        let cp = &started.r#code_params;
+        assert_eq!((cp.r#led_count, cp.r#bits, cp.r#cycle_frames), (n as i32, spec.bits as i32, spec.cycle_frames as i32));
+        // The last LED transmits its own (widest) codeword.
+        for frame in [pat::DATA_FRAME_OFFSET, pat::DATA_FRAME_OFFSET + 1] {
+            assert_eq!(player.pattern_color(n - 1, frame), Some(pat::color_for_frame(n - 1, frame, &spec)));
+        }
+    }
+    // One past the cap is refused, solo and group.
+    let mut player = Player::new("max-0002", 64);
+    send(&mut player, CMsg::Hello(pb::Hello::default()), 1.0);
+    expect_error(start_solo(&mut player, 32_769, 2.0), "bad_message");
+    let Some(SMsg::MappingStarted(_)) = start_group(&mut player, 100, 32_668, 32_768, 1000.0, 1000.0) else {
+        panic!("a group filling the whole code space must start");
+    };
+    expect_error(start_group(&mut player, 100, 32_669, 32_769, 1000.0, 1000.0), "bad_message");
+    // A configure that grows a running capture past the cap is refused too.
+    let Some(SMsg::MappingStarted(_)) = start_solo(&mut player, 32_000, 3.0) else {
+        panic!("start");
+    };
+    let mut copts = pb::ConfigureOptions::default();
+    copts.set_led_count(32_769);
+    let mut configure = pb::Configure::default();
+    configure.set_options(copts);
+    expect_error(send(&mut player, CMsg::Configure(configure), 4.0), "bad_message");
+}
