@@ -40,11 +40,13 @@ uniform vec3  tint  : color        = vec3(1,0,0); // color picker
 uniform bool  mirror              = false;        // toggle
 uniform int   palette : {"fire","ice","rainbow"} = 2; // dropdown
 
-// persistent state (written by update, read by shade)
-state float phase;
+// persistent state (written by update, read by shade). `shared`: a fixture that
+// rejoins a mesh takes it from the gateway, so the phase stays in step
+// (fx-mesh-state-and-agents.md); plain `state` is this fixture's own.
+shared state float phase;
 
 void update() {
-    phase = phase + speed * dt;         // advance a phase each frame
+    phase = fract(phase + speed * dt);  // advance a phase each frame
 }
 
 vec3 shade(Led led) {
@@ -216,7 +218,13 @@ uniforms manifest: [ {name, type, ui_kind, min, max, step, default|options} ]
 consts: [f32...]
 entry offsets: update, shade
 code: [u8 bytecode...]   (little-endian, 4-byte aligned)
+... (optional trailers: memo, then the `shared state` footer)
+shared footer (flag 0x40): [(slot u8, width u8) × n] | n u8   — at the very end
 ```
+
+The `shared state` footer names the state slots a mesh catch-up copies (a
+`set_fx_state` frame: the words plus `Program::layout_hash`, so a snapshot only
+restores into the same build). A reader that predates it ignores the flag.
 
 The manifest is what the app turns into controls and what the device echoes on
 request (`get_effect_uniforms`). Uniform values live in a separate small buffer
@@ -377,10 +385,13 @@ always-on fallback (JIT disabled, or the region full).
 The executable memory is a **bounded W^X carve-out**. The arduino-esp32 C6 build
 ships esp-idf as precompiled libs (no RWX heap: IRAM is RX, DRAM is NX), so rather
 than weaken memory protection globally, the firmware makes one small static buffer
-read+write+execute via a spare RISC-V **PMP** entry: entries 3/4 are free and
+read+write+execute via two spare RISC-V **PMP** entries: entries 3/4 are free and
 unlocked and, being lower-index than the SRAM data-region entries (PMP is
-lowest-index-wins), an RWX NAPOT entry there overrides the default NX for just that
-range — W^X stays enforced everywhere else.
+lowest-index-wins), an RWX TOR range there (entry 3 = base, entry 4 = top) overrides
+the default NX for just that range — W^X stays enforced everywhere else. TOR rather
+than NAPOT so the buffer needs only 4-byte alignment: a NAPOT region must be aligned
+to its own size, which made all of `.dram0.bss` 2048-aligned and cost ~1.8 KB of
+boot heap in padding.
 
 Validated on a real ESP32-C6 over HITL with a fixed-point-heavy `shade()`: the
 native JIT renders **bit-identically** to the interpreter and cuts per-LED

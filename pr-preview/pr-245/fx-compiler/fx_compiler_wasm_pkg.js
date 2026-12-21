@@ -44,6 +44,37 @@ export class CompileResult {
     /**
      * @returns {string}
      */
+    get exports() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.compileresult_exports(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * The core's LED group imports (JSON `ImportInfo[]`).
+     * @returns {string}
+     */
+    get imports() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.compileresult_imports(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {string}
+     */
     get manifest() {
         let deferred1_0;
         let deferred1_1;
@@ -63,8 +94,92 @@ export class CompileResult {
         const ret = wasm.compileresult_ok(this.__wbg_ptr);
         return ret !== 0;
     }
+    /**
+     * @returns {string}
+     */
+    get symbols() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.compileresult_symbols(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {string}
+     */
+    get warnings() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.compileresult_warnings(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
 }
 if (Symbol.dispose) CompileResult.prototype[Symbol.dispose] = CompileResult.prototype.free;
+
+/**
+ * A generated group module (docs/design/led-groups.md §4.3).
+ */
+export class GroupModuleResult {
+    static __wrap(ptr) {
+        const obj = Object.create(GroupModuleResult.prototype);
+        obj.__wbg_ptr = ptr;
+        GroupModuleResultFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        GroupModuleResultFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_groupmoduleresult_free(ptr, 0);
+    }
+    /**
+     * @returns {Uint8Array}
+     */
+    get fxm() {
+        const ret = wasm.groupmoduleresult_fxm(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get ok() {
+        const ret = wasm.groupmoduleresult_ok(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {string}
+     */
+    get report() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.groupmoduleresult_report(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) GroupModuleResult.prototype[Symbol.dispose] = GroupModuleResult.prototype.free;
 
 /**
  * @param {string} src
@@ -74,6 +189,36 @@ export function fx_compile(src) {
     const ptr0 = passStringToWasm0(src, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.fx_compile(ptr0, len0);
+    return CompileResult.__wrap(ret);
+}
+
+/**
+ * Like [`fx_compile`] for a target with `state_slots` / `uniform_slots`
+ * (the player's welcome.fx_state_slots / fx_uniform_slots; 0 = the C6's 128).
+ * More than 255 of either makes a format-3 `.fxb` only such a player loads.
+ * @param {string} src
+ * @param {number} state_slots
+ * @param {number} uniform_slots
+ * @returns {CompileResult}
+ */
+export function fx_compile_for(src, state_slots, uniform_slots) {
+    const ptr0 = passStringToWasm0(src, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.fx_compile_for(ptr0, len0, state_slots, uniform_slots);
+    return CompileResult.__wrap(ret);
+}
+
+/**
+ * Like [`fx_compile`] but with the variance pass (per-frame hoisting + per-LED
+ * memoization) off — for the calibration micro-benchmarks, which must measure
+ * raw opcodes rather than a cache hit.
+ * @param {string} src
+ * @returns {CompileResult}
+ */
+export function fx_compile_no_memo(src) {
+    const ptr0 = passStringToWasm0(src, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.fx_compile_no_memo(ptr0, len0);
     return CompileResult.__wrap(ret);
 }
 
@@ -97,6 +242,110 @@ export function fx_disassemble(fxb) {
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
         wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * `func(path)` for every LED (encoded: bool 0/1, int, t as q 0..65535); all
+ * zeros for unparsable groups.
+ * @param {string} groups_json
+ * @param {number} led_count
+ * @param {string} func
+ * @param {string} path
+ * @returns {Int32Array}
+ */
+export function fx_group_eval(groups_json, led_count, func, path) {
+    const ptr0 = passStringToWasm0(groups_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(func, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len2 = WASM_VECTOR_LEN;
+    const ret = wasm.fx_group_eval(ptr0, len0, led_count, ptr1, len1, ptr2, len2);
+    var v4 = getArrayI32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v4;
+}
+
+/**
+ * Build the group module of `core_fxb` for a fixture's groups (`groups_json`:
+ * `{"map_id", "groups": [{"path", "ranges", "color"}]}`; "" or "null" = none)
+ * on a map of `led_count` LEDs. `fxm` is empty when nothing resolves.
+ * @param {Uint8Array} core_fxb
+ * @param {string} groups_json
+ * @param {number} led_count
+ * @param {number} groups_hash
+ * @param {number} max_bytes
+ * @returns {GroupModuleResult}
+ */
+export function fx_group_module(core_fxb, groups_json, led_count, groups_hash, max_bytes) {
+    const ptr0 = passArray8ToWasm0(core_fxb, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(groups_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.fx_group_module(ptr0, len0, ptr1, len1, led_count, groups_hash, max_bytes);
+    return GroupModuleResult.__wrap(ret);
+}
+
+/**
+ * Validate groups against a map of `led_count` LEDs: JSON `[{path, code, msg}]`.
+ * @param {string} groups_json
+ * @param {number} led_count
+ * @returns {string}
+ */
+export function fx_groups_check(groups_json, led_count) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(groups_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.fx_groups_check(ptr0, len0, led_count);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * A compiled core's imports (JSON `ImportInfo[]`, "[]" when none).
+ * @param {Uint8Array} fxb
+ * @returns {string}
+ */
+export function fx_imports(fxb) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passArray8ToWasm0(fxb, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.fx_imports(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * The language reference table (fx_compiler/src/lang.rs) as JSON: one
+ * `{name, kind, category, scope, sigs, ty, summary, doc, example, related, cost,
+ * constant}` per keyword, type, context, built-in and annotation. The editor's
+ * lang-spec.ts embeds the same JSON (lang-table.gen.ts); the Docs pane can
+ * read it live from the loaded compiler.
+ * @returns {string}
+ */
+export function fx_language() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.fx_language();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
     }
 }
 function __wbg_get_imports() {
@@ -124,10 +373,26 @@ function __wbg_get_imports() {
 const CompileResultFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_compileresult_free(ptr, 1));
+const GroupModuleResultFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_groupmoduleresult_free(ptr, 1));
+
+function getArrayI32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getInt32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
 
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
+}
+
+let cachedInt32ArrayMemory0 = null;
+function getInt32ArrayMemory0() {
+    if (cachedInt32ArrayMemory0 === null || cachedInt32ArrayMemory0.byteLength === 0) {
+        cachedInt32ArrayMemory0 = new Int32Array(wasm.memory.buffer);
+    }
+    return cachedInt32ArrayMemory0;
 }
 
 function getStringFromWasm0(ptr, len) {
@@ -220,6 +485,7 @@ function __wbg_finalize_init(instance, module) {
     wasmInstance = instance;
     wasm = instance.exports;
     wasmModule = module;
+    cachedInt32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();
     return wasm;
