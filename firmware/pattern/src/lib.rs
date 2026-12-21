@@ -1246,6 +1246,33 @@ mod tests {
     }
 
     #[test]
+    fn max_sized_code_books_round_trip() {
+        // D-431: Splanc MAX maps up to 20 x 1024 LEDs, so the player cap is
+        // 2^15 ids. The book grows on its own: 16 data bits + SEC-DED = 22.
+        for (n, k, bits) in [(4096, 13, 19), (5200, 13, 19), (20_480, 15, 21), (32_768, 16, 22)] {
+            for symbols in [2u8, 4] {
+                let spec = CodeSpec::derive(n, symbols, true);
+                assert_eq!((spec.data_bits, spec.bits), (k, bits), "n={n}");
+                for id in [0, 1, n / 2, n - 2, n - 1] {
+                    let obs = observed(id, &spec);
+                    let d = decode_cycle_symbols(&obs, &spec);
+                    assert_eq!(d.id, Some(id), "n={n} symbols={symbols} id={id}");
+                    assert!(!d.corrected && !d.uncorrectable);
+                    // Every single-bit misread of the widest word is still corrected.
+                    let bps = bits_per_symbol(symbols);
+                    for b in 0..spec.bits {
+                        let mut o = obs.clone();
+                        o[(b / bps) as usize] ^= 1 << (b % bps);
+                        let d = decode_cycle_symbols(&o, &spec);
+                        assert_eq!(d.id, Some(id), "n={n} symbols={symbols} id={id} flip {b}");
+                        assert!(d.corrected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn data_bits_is_ceil_log2_of_count_plus_one() {
         assert_eq!(data_bits(0), 1);
         assert_eq!(data_bits(1), 1);

@@ -350,7 +350,8 @@ message StartMappingOptions {
   // id ranges of one shared code book on one shared clock, so a single phone
   // capture decodes them all at once:
   //   - code_offset: this fixture's LED i transmits id (i + code_offset);
-  //   - code_space: the shared code-book size (>= code_offset + led_count),
+  //   - code_space: the shared code-book size (>= code_offset + led_count,
+  //     at most 32768: MAX_CODE_SPACE, which also bounds a solo led_count),
   //     from which bits / cycle_frames derive (identical across the group);
   //   - epoch_ms: the pattern epoch in THIS player's clock (the millis() domain
   //     time_sync_pong reports), so every fixture's frames line up; a past epoch

@@ -18,6 +18,7 @@ import type { Blob } from "../src/cv/types";
 import {
   deviceEpochMs,
   memberStartOptions,
+  MAX_CODE_SPACE,
   planCodeLayout,
   recordsToViews,
   resolveGroupCapture,
@@ -55,7 +56,11 @@ test("code layout: contiguous disjoint slots, ids split back, cap enforced", () 
   assert.deepEqual(splitId(L, 179), { member: 1, led: 59 });
   assert.deepEqual(splitId(L, 180), { member: 2, led: 0 });
   assert.equal(splitId(L, 330), null);
-  assert.throws(() => planCodeLayout([{ id: "x", ledCount: 5000 }]));
+  // D-431: the cap is MAX_CODE_SPACE = 32768 (Splanc MAX: 20 x 1024 LEDs).
+  assert.equal(MAX_CODE_SPACE, 32768);
+  assert.equal(planCodeLayout([{ id: "max", ledCount: 20480 }, { id: "c6", ledCount: 2048 }]).codeSpace, 22528);
+  assert.equal(planCodeLayout([{ id: "x", ledCount: 32768 }]).codeSpace, 32768);
+  assert.throws(() => planCodeLayout([{ id: "x", ledCount: 32768 }, { id: "y", ledCount: 1 }]));
 });
 
 test("group timing is the most conservative profile; diffuse members light one stride phase", () => {

@@ -39,8 +39,8 @@ export interface CodeLayout {
   slots: CodeSlot[];
 }
 
-/** Firmware cap (MAX_CODE_SPACE in firmware/player). */
-export const MAX_CODE_SPACE = 4096;
+/** Firmware cap (MAX_CODE_SPACE in firmware/player/src/lib.rs; keep the two equal). */
+export const MAX_CODE_SPACE = 32768;
 
 /** Contiguous, in member order. Throws when the group exceeds the firmware cap. */
 export function planCodeLayout(members: readonly { id: string; ledCount: number }[]): CodeLayout {
