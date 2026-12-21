@@ -1667,6 +1667,18 @@ impl Vm {
         Self::default()
     }
 
+    /// Initialise `*p` as [`Vm::new`] in place. A caller built for size (opt-level=s)
+    /// otherwise takes `new()`'s ~5 KB result through a stack temporary and copies it.
+    /// Never inlined: this crate's own build writes the fields straight to `*p`.
+    ///
+    /// # Safety
+    /// `p` must be non-null, aligned for `Vm` and valid for writes of its size. Any Vm
+    /// already there is overwritten without being dropped.
+    #[inline(never)]
+    pub unsafe fn init_in_place(p: *mut Vm) {
+        p.write(Self::default());
+    }
+
     /// Set a uniform's value (`vals` length = its slot count).
     pub fn set_uniform(&mut self, slot: usize, vals: &[f32]) {
         self.prep_valid = false; // hoisted per-frame values may read it

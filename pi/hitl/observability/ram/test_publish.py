@@ -111,6 +111,36 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(rows[1]["headroom"], -2164)
         self.assertEqual(rows[1]["static_ram"], 6500)
 
+    def test_flash_compare(self):
+        st = p.empty_state()
+        main = snap("a", "2026-12-01T00:00:00Z", 5000)
+        main["image"] = {"bytes": 2_000_000, "line": 2_293_760}
+        p.add_snapshot(st, main)
+        assets = {
+            "ram-history.json": p.dumps(p.history_rows(st)),
+            "ram-esp32c6_netstack.json": p.dumps(p.target_asset(st, "esp32c6_netstack")),
+        }
+        pr = snap("b", "2026-12-02T00:00:00Z", 5000)
+        pr["image"] = {"bytes": 2_290_000, "line": 2_293_760}
+        pr["regions"]["flash_text"] += 4096
+        pr["objects"].append(
+            {"region": "flash_text", "component": "rust:mesh", "object": "mesh", "bytes": 4096}
+        )
+        real = p.release_asset
+        p.release_asset = lambda repo, name: assets.get(name)
+        try:
+            hist = json.loads(assets["ram-history.json"])
+            md = "\n".join(p.flash_compare([pr], hist, "o/r"))
+            self.assertIn(
+                "| esp32c6_netstack | 2,290,000 | +290,000 | +4,096 | 0 | +3,760 B (low) |", md
+            )
+            self.assertIn("| +4,096 | `rust:mesh` |", md)
+            pr["image"]["bytes"] = 2_300_000
+            md = "\n".join(p.flash_compare([pr], hist, "o/r"))
+            self.assertIn("-6,240 B **over: layout_test fails**", md)
+        finally:
+            p.release_asset = real
+
     def test_state_roundtrip(self):
         st = self.state()
         st2 = p.load_state(p.save_state(st))

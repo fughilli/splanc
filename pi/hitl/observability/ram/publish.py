@@ -43,6 +43,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import runtime as rt  # noqa: E402
 from elfattr import RAM_REGIONS, REGIONS  # noqa: E402
 
+# What the app image is made of: code and read-only data in flash, plus what the
+# loader copies into IRAM and .data at boot.
+IMAGE_REGIONS = ("flash_text", "flash_rodata", "iram", "dram_data")
+
 API = "https://api.github.com"
 RELEASE_TAG = "ram-data"
 STATE_ASSET = "ram-state.json.gz"
@@ -231,6 +235,8 @@ def add_snapshot(state, snap):
         "sram_bytes": snap["sram_bytes"],
         "budget": snap.get("budget"),
         "coverage": snap.get("coverage"),
+        "image": snap.get("image"),
+        "image_components": image_components(snap["objects"]),
         "objects": ram(snap["objects"]),
         "symbols": [
             r
@@ -238,6 +244,15 @@ def add_snapshot(state, snap):
             if r["bytes"] >= MIN_SYMBOL or r["symbol"] == "<small symbols>"
         ],
     }
+
+
+def image_components(objects):
+    """component -> the bytes it puts in the app image (IMAGE_REGIONS)."""
+    out = {}
+    for r in objects:
+        if r["region"] in IMAGE_REGIONS:
+            out[r["component"]] = out.get(r["component"], 0) + r["bytes"]
+    return out
 
 
 def add_runtime(state, run, lanes):
@@ -358,6 +373,8 @@ def history_rows(state):
                     "predicted_boot_heap": b.get("predicted_boot_heap"),
                     "need_1024x2": b.get("need_1024x2"),
                     "headroom": b.get("headroom"),
+                    "image_bytes": (s.get("image") or {}).get("bytes"),
+                    "image_line": (s.get("image") or {}).get("line"),
                 }
             )
             rows.append(row)
@@ -564,6 +581,8 @@ def target_asset(state, target):
             for k, v in sorted(syms.items(), key=lambda kv: -kv[1][0])
         ],
         "flame": flames,
+        # The newest commit's image bytes per component, for a PR's flash comparison.
+        "image_components": snaps[order_all[0]].get("image_components") if order_all else None,
     }
 
 
@@ -647,7 +666,60 @@ def compare(snap_dir, repo, top=12):
             details.append("| Δ bytes | object | component |\n|---:|---|---|")
             details += [f"| {_fmt(dd)} | `{k[1]}` | `{k[0]}` |" for dd, k in deltas]
             details.append("\n</details>\n")
-    return "\n".join(out + [""] + details) + "\n"
+    return "\n".join(out + [""] + details + flash_compare(snaps, hist, repo, top)) + "\n"
+
+
+def flash_compare(snaps, hist, repo, top=12, warn_below=16 * 1024):
+    """Markdown: each image's flash size against the newest main build, the room left under
+    its size gate (the C6 app: //firmware/loader:layout_test) and the components that moved."""
+    out = [
+        "",
+        "### Flash (app image) vs main",
+        "",
+        "| image | app image | Δ vs main | flash code | flash rodata | room to the size gate |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    details = []
+    for sn in snaps:
+        t = sn["target"]
+        rows = sorted((r for r in hist if r["target"] == t), key=lambda r: r["t"])
+        base = rows[-1] if rows else None
+        reg = sn["regions"]
+        img = sn.get("image") or {}
+        n = img.get("bytes")
+        d = lambda k: _fmt(reg.get(k, 0) - base[k]) if base else "n/a"  # noqa: E731
+        dimg = _fmt(n - base["image_bytes"]) if n and base and base.get("image_bytes") else "n/a"
+        room = ""
+        if n and img.get("line"):
+            left = img["line"] - n
+            room = f"{left:+,d} B"
+            if left < 0:
+                room += " **over: layout_test fails**"
+            elif left < warn_below:
+                room += " (low)"
+        out.append(
+            f"| {t} | {f'{n:,}' if n else 'n/a'} | {dimg} | {d('flash_text')} "
+            f"| {d('flash_rodata')} | {room} |"
+        )
+        asset = json.loads(release_asset(repo, f"ram-{t}.json") or b"{}") if base else {}
+        old = asset.get("image_components")
+        if not old or not asset.get("commits"):
+            continue
+        cur = {}
+        for r in sn["objects"]:
+            if r["region"] in IMAGE_REGIONS:
+                cur[r["component"]] = cur.get(r["component"], 0) + r["bytes"]
+        deltas = [(cur.get(k, 0) - old.get(k, 0), k) for k in set(cur) | set(old)]
+        deltas = sorted((x for x in deltas if x[0]), key=lambda x: -abs(x[0]))[:top]
+        if deltas:
+            details.append(
+                f"<details><summary>{t}: components whose image bytes changed vs main "
+                f"{asset['commits'][0]['s']}</summary>\n"
+            )
+            details.append("| Δ bytes | component |\n|---:|---|")
+            details += [f"| {_fmt(dd)} | `{k}` |" for dd, k in deltas]
+            details.append("\n</details>\n")
+    return out + [""] + details
 
 
 def load_state(blob):
