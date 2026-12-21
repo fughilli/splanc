@@ -428,3 +428,45 @@ def verdict_camp(
     g.need(s.get("found_ch") == s.get("mesh_ch"), f"the sweep found ch {s.get('found_ch')}")
     g.need(not s.get("joins_after"), f"c joined the AP while sweeping: {s.get('joins_after')}")
     return not g.reasons, g.reasons
+
+
+def verdict_member_ota(
+    phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
+) -> tuple[bool, list[str]]:
+    """A camped member updated over the mesh (design §19.5): it installs and comes back a
+    camped member, while the phone's link to the gateway held 60 Hz with no drop or BUSY.
+    c's own restarts (into the loader, into the new app) are part of the update."""
+    g = Gate()
+    for k, v in errors.items():
+        g.reasons.append(f"phase {k} raised {v}")
+    for d in ("a", "b"):
+        r = resets.get(d, [])
+        g.need(not r, f"{d} reset: {r[:2]}")
+    g.need(bool(phases.get("form", {}).get("formed")), "a and b did not form the mesh")
+    g.need(bool(phases.get("invite", {}).get("joined")), "c did not join after the invite")
+    cp = phases.get("camp", {})
+    g.need(bool(cp.get("camp_lines")), "c never camped after its invite")
+    o = phases.get("member_ota", {})
+    g.need(o.get("handoff_error") == "MESH_ADMIN_OK", f"handoff refused: {o.get('handoff_error')}")
+    g.need(o.get("finish") == "STATE_INSTALLED", f"the loader did not install: {o.get('finish')}")
+    g.need(bool(o.get("healthy")), "the new app never marked itself healthy")
+    g.need(bool(o.get("back_member")), "c did not come back a member")
+    g.need(bool(o.get("camped_after")), "c did not camp after the update")
+    g.need(
+        not o.get("joins_after"),
+        f"c joined the AP during or after the update: {o.get('joins_after')}",
+    )
+    ctl = o.get("control", {})
+    g.need(ctl.get("drops", 1) == 0, f"control drops during the update: {ctl.get('drops')}")
+    g.need(ctl.get("busy", 1) == 0, f"BUSY replies during the update: {ctl.get('busy')}")
+    g.need(
+        ctl.get("relayed_ok", 0) == ctl.get("relayed_sent", -1) and ctl.get("relayed_sent", 0) > 0,
+        f"relayed control to b during the update: {ctl.get('relayed_ok')}/{ctl.get('relayed_sent')}",
+    )
+    for name in ("control", "control_after"):
+        c = phases.get(name, {})
+        g.need(
+            c.get("ok", 0) == c.get("sent", -1) and c.get("sent", 0) > 0,
+            f"{name} to c: {c.get('ok')}/{c.get('sent')}",
+        )
+    return not g.reasons, g.reasons
