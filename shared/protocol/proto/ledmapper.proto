@@ -1497,6 +1497,9 @@ message ClientMessage {
     KioskVisitorHello kiosk_visitor_hello = 154;
     // The driver blob (docs/design/sensor-core.md §8.3). Reply: driver_state.
     DriverBlob driver_blob = 160;
+    // The device's retained log, session-close reasons and incidents
+    // (docs/design/device-log.md; feature "device_log"). Reply: device_log.
+    GetDeviceLog get_device_log = 161;
   }
 }
 
@@ -3725,6 +3728,60 @@ message LoopState {
   uint32 max_entries = 12;
 }
 
+// --- Device log (docs/design/device-log.md) ----------------------------------
+//
+// A device's retained diagnostics: the log text it kept across reboots, the reasons its
+// wss sessions closed (records + per-reason counters), and (later) its incident ring.
+// Firmware feature "device_log". The firmware parses the request and encodes the reply by
+// hand (firmware/player_app/devlog_wire.h).
+
+enum DeviceLogPart {
+  DEVICE_LOG_TEXT = 0;       // the retained log text (Log() lines, noisy ones sampled)
+  DEVICE_LOG_CLOSES = 1;     // session-close records + per-reason counters (binary)
+  DEVICE_LOG_INCIDENTS = 2;  // incident ring records (binary)
+}
+
+// Read part of a device's retained diagnostics. Reply: device_log. Paged: the client asks
+// again from the returned `next`. Owner only (a locked kiosk refuses it).
+message GetDeviceLog {
+  DeviceLogPart part = 1;
+  // TEXT: absolute byte position (0 or < start: from the oldest kept).
+  // CLOSES / INCIDENTS: record index to start at (0 = oldest).
+  uint64 offset = 2;
+  // The device caps it (wss: 1024; mesh: what fits one mesh frame). 0 = the device's cap.
+  uint32 max_bytes = 3;
+  // 0 = the chip that answers; 1 = the P4 behind a C6 front end.
+  uint32 source = 4;
+  // A mesh member's node id; 0 = this device.
+  uint32 node = 5;
+}
+
+message DeviceLog {
+  DeviceLogPart part = 1;
+  uint32 source = 2;
+  uint32 node = 3;
+  // TEXT: oldest byte position still kept.
+  uint64 start = 4;
+  // TEXT: next byte position to be written. Binary parts: the record count.
+  uint64 end = 5;
+  // Where `data` starts (TEXT: byte position; binary parts: record index).
+  uint64 offset = 6;
+  // The offset to ask for next (== end when done).
+  uint64 next = 7;
+  // TEXT: UTF-8 log bytes; binary parts: whole fixed-size records.
+  bytes data = 8;
+  // Binary parts: record layout version (1) and size.
+  uint32 layout = 9;
+  uint32 record_size = 10;
+  uint32 boot_count = 11;
+  // TEXT: the byte position where the current boot's lines begin.
+  uint64 boot_start = 12;
+  // CLOSES: little-endian u16 per close reason, index = reason code.
+  bytes counters = 13;
+  // Non-empty: not served ("unsupported", "busy", "unknown_node", "unsupported_source").
+  string error = 14;
+}
+
 message ServerMessage {
   oneof msg {
     Welcome welcome = 1;
@@ -3796,6 +3853,8 @@ message ServerMessage {
     // change, a run starting or stopping, a pause or a resume (at most once a second).
     LoopState loop_state = 75;
     // 76: reserved (a kiosk visitor-queue push).
+    // Reply to get_device_log (docs/design/device-log.md).
+    DeviceLog device_log = 77;
   }
 }
 
