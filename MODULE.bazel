@@ -475,7 +475,9 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # fb92fca (main): #31 concurrency limits change at runtime (PUT /admin/limits
+    # f0de318 (main): #33 the first deploy re-adopts actives an older daemon
+    # persisted; #32 port keying for discovered boards (inert until the catalog
+    # opts in). #31 concurrency limits change at runtime (PUT /admin/limits
     # with the rig's /var/lib/hitl/admin-token, persisted in limits.json; `hitl
     # limits`), and a daemon restart re-adopts running reservations (queue.json
     # holds actives; --systemd-run scopes keep containers alive across a redeploy).
@@ -526,7 +528,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "fb92fca018c35b1b6a310baa30b4932ac03acd8c",
+    commit = "f0de3185f755e4a11169d912610100de57931695",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 

@@ -38,10 +38,11 @@
     # The generalized reservation system. Not a flake (plain Go module source);
     # buildGoModule consumes it in nix/packages.nix. Kept in lockstep with the
     # @hitl_reserve git_override in //MODULE.bazel — bump both together. Now
-    # fb92fca (hitl-reserve main: #31 runtime limits + restarts re-adopt running
+    # f0de318 (hitl-reserve main: #33 adopt legacy actives, #32 port keying (inert
+    # until a catalog opts in), #31 runtime limits + restarts re-adopt running
     # reservations, #30 board identity, on #23-#29; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/fb92fca018c35b1b6a310baa30b4932ac03acd8c";
+      url = "github:fughilli/hitl-reserve/f0de3185f755e4a11169d912610100de57931695";
       flake = false;
     };
   };
