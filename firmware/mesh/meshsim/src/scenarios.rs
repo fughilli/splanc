@@ -3343,3 +3343,124 @@ fn the_update_handoff_reaches_only_its_member() {
     w.run_ms(2_000);
     assert!(!w.nodes[1].events.iter().any(|(_, e)| matches!(e, Ev::OtaHandoff(_))), "only the named member acts");
 }
+
+/// Member firmware updates over the mesh (docs/design/mesh-discovery-invite.md §19.2): while
+/// member 2 sits in its loader taking a 64 KB update from the gateway through the tunnel (4 KB
+/// messages, each answered; aux frames only between mesh frames), the app drags two sliders
+/// at 60 Hz on member 1 through the same gateway with a commit every 2 s. No control is
+/// refused BUSY, member 1 ends on the final values with every commit, and the update completes.
+#[test]
+fn a_member_update_through_the_gateway_never_costs_a_control() {
+    use splanc_ota::tunnel::{Receiver, RxEvent, SendState, Sender, Session, FRAG, MAX_FRAME};
+    const M: usize = 2;
+    let mut w = room(3, 71);
+    let all: Vec<usize> = (0..3).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 0, 30_000);
+    w.unlock_and_sync(GW, SESSION, &[1, 2], 20_000).expect("synced");
+    w.halted.push(M); // restarted into its loader (the handoff, §19.1)
+    // Aux frames reach the tunnel, never a mesh stack (the firmware: kind 0x02 at the RX gate).
+    let s = Session { key: [9; 16], tag: 0x5150 };
+    let (mut tx, mut rx) = (Sender::new(s), Receiver::new(s));
+    let msgs: Vec<Vec<u8>> = (0..16).map(|k| (0..4136).map(|j| (k * 7 + j) as u8).collect()).collect();
+    let (mut k, mut got, mut rbuf) = (0usize, Vec::<Vec<u8>>::new(), vec![0u8; FRAG * 4]);
+    let mut pending: Option<Vec<u8>> = None;
+    let mut member_out: Option<Vec<u8>> = None;
+    assert!(tx.begin(msgs[0].len(), w.local(GW)));
+    let only_1 = { let mut ids = [0; Targets::MAX_NODES]; ids[0] = id(1); Targets::Nodes { ids, n: 1 } };
+    let (hz, mut i, mut busy, mut last, mut commits) = (60u32, 0u32, 0u32, [0f32; 2], Vec::new());
+    let period = 1_000_000 / hz as i64;
+    let (t0, mut next, mut done_at) = (w.now(), w.now(), None);
+    let a0 = w.air.stats();
+    while done_at.is_none() || i < 6 * hz {
+        assert!(w.now() - t0 < 120_000_000, "update stalled at message {k}");
+        if w.now() >= next {
+            let slot = 1 + (i % 2);
+            let v = i as f32 / 1000.0 + slot as f32;
+            last[(slot - 1) as usize] = v;
+            let t = w.local(GW);
+            match w.nodes[GW].stack.relay_control(t, CONN, 5_000 + i, only_1, &set_uniforms_msg(&[(slot, v)], false, i + 1)) {
+                Ok(_) => {}
+                Err(SendError::QueueFull | SendError::Counter) => busy += 1,
+                Err(e) => panic!("batch {i}: {e:?}"),
+            }
+            if i > 0 && i % (2 * hz) == 0 {
+                let op = 9_000 + i;
+                let cm = set_uniforms_msg(&[(1, last[0]), (2, last[1])], true, 0);
+                match w.nodes[GW].stack.send_control_collect(t, CONN, op, only_1, &cm, 23, 2_000_000) {
+                    Ok(_) => commits.push(op),
+                    Err(SendError::QueueFull | SendError::Counter) => busy += 1,
+                    Err(e) => panic!("commit {i}: {e:?}"),
+                }
+            }
+            i += 1;
+            next += period;
+        }
+        w.run_ms(1);
+        // The gateway's proxy: the next due tunnel frame into the aux slot, replies back.
+        let t = w.local(GW);
+        if done_at.is_none() {
+            if pending.is_none() {
+                let mut f = vec![0u8; MAX_FRAME];
+                if let Some(n) = tx.poll(t, &msgs[k], &mut f) {
+                    pending = Some(f[..n].to_vec());
+                }
+            }
+            if let Some(f) = pending.take() {
+                if !w.air.aux_send(GW, id(M), &f) {
+                    pending = Some(f);
+                }
+            }
+        }
+        while let Some(f) = w.air.take_aux(GW) {
+            if tx.on_frame(&f).is_some() && tx.state == SendState::Done {
+                k += 1;
+                if k == msgs.len() {
+                    done_at.get_or_insert(w.now() - t0);
+                } else {
+                    assert!(tx.begin(msgs[k].len(), t));
+                }
+            }
+        }
+        // The member's loader: reassemble, answer (its radio has nothing else to send).
+        while let Some(f) = w.air.take_aux(M) {
+            let mut out = vec![0u8; MAX_FRAME];
+            let n = match rx.on_frame(&f, &mut rbuf) {
+                RxEvent::Message(n) => {
+                    got.push(rbuf[..n].to_vec());
+                    rx.reply(&[0xA0, got.len() as u8], &mut out)
+                }
+                RxEvent::Duplicate => rx.resend(&mut out),
+                _ => 0,
+            };
+            if n > 0 {
+                member_out = Some(out[..n].to_vec());
+            }
+        }
+        if let Some(f) = member_out.take() {
+            if !w.air.aux_send(M, id(GW), &f) {
+                member_out = Some(f);
+            }
+        }
+    }
+    w.run_ms(3_000);
+    let a = w.air.stats();
+    let secs = done_at.unwrap() as f64 / 1e6;
+    eprintln!(
+        "member update via the gateway: {} KB in {secs:.1} s ({:.1} KB/s), {} aux frames; 60 Hz drag: {i} batches, {busy} BUSY, {} commits; air frames {} lost {} collided {}",
+        msgs.len() * 4136 / 1024,
+        (msgs.len() * 4136) as f64 / 1024.0 / secs,
+        a.aux_frames - a0.aux_frames,
+        commits.len(),
+        a.frames - a0.frames,
+        a.lost - a0.lost,
+        a.collided - a0.collided
+    );
+    assert_eq!(got, msgs, "the loader got every message, in order, once");
+    assert_eq!(busy, 0, "no control refused during the update");
+    assert_eq!(member_values(&w, 1), last, "member 1 ends on the final values");
+    let ops: Vec<u32> = w.nodes[1].controls().iter().map(|c| c.2).collect();
+    for op in &commits {
+        assert!(ops.contains(op), "member 1 missed commit {op}");
+    }
+}
