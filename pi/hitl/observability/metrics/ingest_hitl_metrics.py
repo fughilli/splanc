@@ -51,9 +51,11 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "fxbench"))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "harness"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "ci"))
 sys.path.insert(0, HERE)
 
 import hitl_metrics  # noqa: E402  (pi/hitl/harness, stdlib only)
+import infra_incidents  # noqa: E402  (pi/hitl/ci, stdlib only)
 import ingest_fx_bench as fxb  # noqa: E402  (API helpers, job_log cache, release upload)
 import legacy_extractors  # noqa: E402
 
@@ -200,6 +202,17 @@ def parse_log(text: str, run: dict) -> list[dict]:
 
 
 # ---- derived datasets -----------------------------------------------------------
+
+
+def drop_incident_rows(rows: list[dict]) -> list[dict]:
+    """Rows measured on a unit in a bench incident (pi/hitl/ci/infra_incidents.toml: a
+    wrong-chip unit, ...) say nothing about the gate: drop them. Applied to the whole
+    history on every ingest, so an incident added later scrubs rows already ingested."""
+    return [
+        r
+        for r in rows
+        if infra_incidents.match(r.get("dut") or "", r.get("rig") or "", r.get("time")) is None
+    ]
 
 
 def series_key(r: dict) -> str:
@@ -493,6 +506,11 @@ def main() -> int:
         if got:
             _log(f"  run {rid} ({run.get('branch')}): {len(got)} metric rows")
     rows.extend(new_rows)
+    before = len(rows)
+    rows = drop_incident_rows(rows)
+    dropped = before - len(rows)
+    if dropped:
+        _log(f"dropped {dropped} row(s) measured on bench-incident units (infra_incidents.toml)")
     rows.sort(key=lambda r: (r.get("time", ""), r.get("run_id", 0)))
     with open(jsonl, "w") as f:
         for r in rows:
@@ -517,7 +535,7 @@ def main() -> int:
     if args.upload_release:
         # The history only changes when runs were added; series/summary when their
         # content did (a 3-hourly run usually touches a handful of series).
-        todo = [HISTORY_ASSET] if new_rows or HISTORY_ASSET not in digests else []
+        todo = [HISTORY_ASSET] if new_rows or dropped or HISTORY_ASSET not in digests else []
         todo += [n for n in names if digests.get(n) != _digest(os.path.join(args.out, n))]
         _log(f"uploading {len(todo)} changed asset(s)")
         for name in todo:

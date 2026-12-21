@@ -47,8 +47,9 @@ DEFAULT_RESET = "default_reset"
 
 # Resource types whose DUT is always attached through the chip's own USB-Serial-JTAG.
 # esp32c6-quarantine: a native-USB C6 pulled from the pool (catalog.json chip_overrides);
-# an explicit --unit repair check still needs the native-USB reset.
-NATIVE_USB_TYPES = frozenset({"esp32c6", "esp32c3", "esp32c6-quarantine"})
+# an explicit --unit repair check still needs the native-USB reset. esp32c5: the 5 GHz
+# mesh dev boards (same USB-Serial-JTAG peripheral and reset sequence).
+NATIVE_USB_TYPES = frozenset({"esp32c6", "esp32c3", "esp32c6-quarantine", "esp32c5"})
 
 # esptool's USBJTAGSerialReset (esptool/reset.py, identical in 4.8 and 5.x) as a
 # custom_reset_sequence string: idle, IO9 low, reset through (1,1), release.

@@ -763,8 +763,11 @@ static const int32_t kArmGetSchedule = 116;
 // Coalesced effect-control save (set_effect / set_uniforms): slider drags
 // re-send set_uniforms on every tick, so writing flash each time would thrash
 // it. Stash the latest frame and flush once the stream goes quiet (from loop()).
-// The largest such frame is a full uniform set — bounded to this buffer.
-static uint8_t pending_fx_sel[2048];
+// The largest such frame is a full uniform set, bounded to kFxSelMax. The frame lives
+// on the heap only while a save is pending (exact size): a static 2 KB buffer here was
+// boot heap, which sizes the LED buffers (boot_heap_budget_test).
+static const size_t kFxSelMax = 2048;
+static uint8_t *pending_fx_sel = nullptr;
 static size_t pending_fx_sel_len = 0;
 static bool fx_sel_dirty = false;
 static uint32_t fx_sel_dirty_at = 0;
@@ -1747,12 +1750,26 @@ __attribute__((noinline)) static uint32_t p4_ppa_xfade_finish(uint32_t n, P4Xfad
 
 // Stash the latest effect-control frame (set_effect / set_uniforms) to flush
 // once live tuning settles.
-static void queue_fx_sel_save(const uint8_t *data, size_t len) {
-  if (len > sizeof pending_fx_sel) return;  // too big to persist (bounded)
-  memcpy(pending_fx_sel, data, len);
+// Take ownership of `frame` (heap, `len` bytes) as the pending save, replacing any older one.
+static void set_pending_fx_sel(uint8_t *frame, size_t len) {
+  free(pending_fx_sel);
+  pending_fx_sel = frame;
   pending_fx_sel_len = len;
   fx_sel_dirty = true;
   fx_sel_dirty_at = millis();
+}
+
+static void queue_fx_sel_save(const uint8_t *data, size_t len) {
+  if (len == 0 || len > kFxSelMax) return;  // too big to persist (bounded)
+  uint8_t *frame = static_cast<uint8_t *>(malloc(len));
+  if (frame == nullptr) {
+    // Keep the older pending frame (if any); the next control frame retries.
+    Log().printf("[fx] effect save: no heap for %u B; keeping the previous selection\n",
+                 (unsigned)len);
+    return;
+  }
+  memcpy(frame, data, len);
+  set_pending_fx_sel(frame, len);
 }
 
 // Called from loop(); one flash write per settled edit, not per slider tick.
@@ -1761,6 +1778,9 @@ static void flush_fx_sel_save() {
   if (millis() - fx_live_at < kFxSelSaveQuietMs) return;  // controls still moving
   fs_write_file(kEffectSelPath, pending_fx_sel, pending_fx_sel_len);
   fx_sel_dirty = false;
+  free(pending_fx_sel);
+  pending_fx_sel = nullptr;
+  pending_fx_sel_len = 0;
 }
 
 // Delete every stored LED-groups module (/lfs/gm/*): they were built for groups that
@@ -1931,11 +1951,14 @@ static void persist_if_upload(const uint8_t *req, size_t req_len,
     // A committed keypoint blend: persist its TARGET as a set_uniforms frame
     // (encoded by the fx layer), through the same coalesced save — so a blend
     // that is still morphing persists where it is going, not where it is.
-    int32_t n = lm_kp_commit_frame(pending_fx_sel, sizeof pending_fx_sel);
+    uint8_t *frame = static_cast<uint8_t *>(malloc(kFxSelMax));
+    int32_t n = frame != nullptr ? lm_kp_commit_frame(frame, kFxSelMax) : 0;
     if (n > 0) {
-      pending_fx_sel_len = (size_t)n;
-      fx_sel_dirty = true;
-      fx_sel_dirty_at = millis();
+      uint8_t *fit = static_cast<uint8_t *>(realloc(frame, (size_t)n));
+      set_pending_fx_sel(fit != nullptr ? fit : frame, (size_t)n);
+    } else {
+      if (frame == nullptr) Log().printf("[fx] keypoint save: no heap for %u B\n", (unsigned)kFxSelMax);
+      free(frame);
     }
   }
 }

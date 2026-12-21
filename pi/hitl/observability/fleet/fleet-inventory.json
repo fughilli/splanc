@@ -80,6 +80,19 @@
   {
     "host": "hitl-rig-4",
     "board": "Radxa ROCK Pi 4A+",
+    "unit": "(auto-discovered)",
+    "dut": "c5-* (auto)",
+    "type": "esp32c5",
+    "kind": "usb",
+    "capabilities": "flash, jtag, chip:esp32c5",
+    "identifier": "auto \u2014 USB-JTAG by-id",
+    "discovered": true,
+    "pin_only": false,
+    "source": "catalog.json"
+  },
+  {
+    "host": "hitl-rig-4",
+    "board": "Radxa ROCK Pi 4A+",
     "unit": "(shared)",
     "dut": "logic-analyzer",
     "type": "logic-analyzer",

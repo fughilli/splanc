@@ -504,6 +504,9 @@ py_binary(
     data = [
         "//firmware/player_app:esp32c6_netstack_flashbundle",  # flashed onto every lamp
         "//web:ios_payload",  # the app + the effect compiler's wasm, served to the phone
+        # --ota: the test-key loader on the lamps, a test-signed B package in the app.
+        "//firmware/player_app:esp32c6_ota_testkey_flashbundle",
+        "//firmware/player_app:esp32c6_netstack_ota_b_testsigned",
     ],
     env = {
         "HITL_WEB_DIST": "$(rootpath //web:ios_payload)",

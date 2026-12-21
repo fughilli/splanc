@@ -7,6 +7,8 @@
 #
 #   bazel run //pi/hitl:seed_network_dut -- [host] --name pi-ledmapper-1 \
 #       --addr splanc-max-1.local [--ble-mac AA:BB:CC:DD:EE:FF] [--ssh-user root] [--ssh-port 22]
+#   bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-c \\
+#       --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0 --sku esp32p4-c6
 #   bazel run //pi/hitl:seed_network_dut -- [host] --list
 #   bazel run //pi/hitl:seed_network_dut -- [host] --remove pi-ledmapper-1
 #
@@ -17,15 +19,24 @@
 # only an explicit hardware target — `hitl reserve --device <name>` or `--sku <sku>`
 # — lands on it, never an unpinned "any DUT" or a bare `--require-caps` request.
 #
+# --usb-dev seeds a USB board the by-id discovery can't see instead (an ESP32-P4 + C6
+# board behind a CH343 bridge: its by-id name is not the Espressif USB-JTAG glob). The
+# unit is kind "usb", its tty mapped to /dev/ttyACM0 in the container (as a discovered
+# C6's), and its name must start with p4-. Still pin-only: `--type esp32p4-c6` or
+# `--unit p4-c`. Key it by USB port (/dev/serial/by-path/…, the default: the unit is
+# whatever board sits in that port, so a swapped board needs no reseed) or, for a board
+# that must follow its own serial number across ports, by /dev/serial/by-id/….
+#
 # JSON is merged locally (the rig host may lack python3/jq) and shipped atomically.
 set -euo pipefail
 
 HOST="hitl-rig.local"
-NAME=""; ADDR=""; BLE_MAC=""; BLE_ADAPTER=""; SKU=""; SSH_USER="root"; SSH_PORT="22"; ACTION="add"
+NAME=""; ADDR=""; USB_DEV=""; BLE_MAC=""; BLE_ADAPTER=""; SKU=""; SSH_USER="root"; SSH_PORT="22"; ACTION="add"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --name) NAME="$2"; shift 2;;
     --addr) ADDR="$2"; shift 2;;
+    --usb-dev) USB_DEV="$2"; shift 2;;
     --ble-mac) BLE_MAC="$2"; shift 2;;
     # The DUT's resource type (e.g. "led-mapper-pi"), a key in the catalog's
     # resource_types (reserve/catalog.json). Its capabilities come from there, so
@@ -61,13 +72,19 @@ if [ "$ACTION" = "list" ]; then
 fi
 
 [ -n "$NAME" ] || { echo "--name is required" >&2; exit 2; }
-case "$NAME" in pi-*|net-*) ;; *) echo "name must start with pi- or net- (got '$NAME')" >&2; exit 2;; esac
+if [ -n "$USB_DEV" ]; then
+  case "$NAME" in p4-*) ;; *) echo "a --usb-dev unit's name must start with p4- (got '$NAME')" >&2; exit 2;; esac
+  case "$USB_DEV" in /dev/serial/by-path/*|/dev/serial/by-id/*) ;;
+    *) echo "--usb-dev must be a stable /dev/serial/by-path/ (port) or /dev/serial/by-id/ (serial) path" >&2; exit 2;; esac
+else
+  case "$NAME" in pi-*|net-*) ;; *) echo "name must start with pi- or net- (got '$NAME')" >&2; exit 2;; esac
+fi
 if [ "$ACTION" = "add" ]; then
-  [ -n "$ADDR" ] || { echo "--addr is required for add" >&2; exit 2; }
+  [ -n "$ADDR" ] || [ -n "$USB_DEV" ] || { echo "--addr (or --usb-dev) is required for add" >&2; exit 2; }
   [ -n "$SKU" ]  || { echo "--sku is required for add (e.g. led-mapper-pi)" >&2; exit 2; }
 fi
 
-MERGED="$(CURRENT="$CURRENT" NAME="$NAME" ADDR="$ADDR" BLE_MAC="$BLE_MAC" BLE_ADAPTER="$BLE_ADAPTER" SKU="$SKU" \
+MERGED="$(CURRENT="$CURRENT" NAME="$NAME" ADDR="$ADDR" USB_DEV="$USB_DEV" BLE_MAC="$BLE_MAC" BLE_ADAPTER="$BLE_ADAPTER" SKU="$SKU" \
           SSH_USER="$SSH_USER" SSH_PORT="$SSH_PORT" ACTION="$ACTION" python3 - <<'PY'
 import json, os, sys
 try:
@@ -78,7 +95,20 @@ if not isinstance(cur, list):
     cur = []
 name = os.environ["NAME"]
 cur = [d for d in cur if isinstance(d, dict) and d.get("name") != name]  # replace/remove
-if os.environ["ACTION"] == "add":
+if os.environ["ACTION"] == "add" and os.environ["USB_DEV"]:
+    # A USB board (discovery.SeededUnit kind "usb"): its port's (or serial's) tty
+    # pinned to /dev/ttyACM0 in the container, as a discovered board's is. The
+    # runner splits host:container on the last ":/", so a by-path name's own colons
+    # are fine.
+    dev = os.environ["USB_DEV"]
+    env = {"HITL_TTY": "/dev/ttyACM0"}
+    if dev.startswith("/dev/serial/by-path/"):
+        env["HITL_USB_PORT"] = dev.rsplit("/", 1)[-1]
+    else:
+        env["HITL_USB_SERIAL"] = dev.rsplit("_", 1)[-1].replace("-if00", "")
+    cur.append({"name": name, "type": os.environ["SKU"], "kind": "usb",
+                "devices": [dev + ":/dev/ttyACM0"], "env": env})
+elif os.environ["ACTION"] == "add":
     env = {
         "HITL_DUT_ADDR": os.environ["ADDR"],
         "HITL_DUT_SSH_USER": os.environ["SSH_USER"],

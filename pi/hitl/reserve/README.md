@@ -62,6 +62,33 @@ hitl-monitor --dut 1 --seconds 5              # read DUT 1's console
 hitl-jtag --dut 1                             # openocd against DUT 1's USB-JTAG
 ```
 
+### P4 + C6 boards on a Pi rig (type `esp32p4-c6`, seeded)
+
+An ESP32-P4 board with its C6 front end (the P4 player, `//firmware/player_app:esp32p4_player_c6`)
+talks over a CH343 USB-serial bridge, not the Espressif USB-JTAG that discovery globs, so a rig
+can't discover one. A rig that has one seeds it as a USB unit instead (no redeploy; the daemon
+reads `/var/lib/hitl/seeded-units.json` within seconds):
+
+```bash
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-c --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0
+bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-d --sku esp32p4-c6 \
+    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.2:1.0
+```
+
+Units are keyed by USB port (`/dev/serial/by-path/`) by default: the unit is whatever board
+sits in that port, so a replaced board needs no reseed. A `/dev/serial/by-id/` path pins one
+board by its serial number instead, for the cases that must follow a specific board.
+(rig-4 today: p4-c is CH343 5B90121344, p4-d is 5B90177207.)
+
+The resource type `esp32p4-c6` (in [`catalog.json`](catalog.json)) carries `flash`, `monitor`,
+`improv`, `wss-app`, `chip:esp32p4`, `p4`, `c6-coproc` and `ethernet`: hitl-rig-4's two boards
+(Waveshare, IP101 PHY) are cabled to the rig LAN's switch and get a DHCP address there. A seeded
+unit is pin-only, so only `hitl reserve --type esp32p4-c6` or `--unit p4-c` lands on one, never a
+C6 test's caps-only request. In the container the board's console is `/dev/ttyACM0`, as a C6's.
+Opening that port pulses RTS, which resets the P4 (the CH343 wires RTS to EN). The P4 updates its
+own C6 (the flasher layout, `docs/design/c6-sdio-dfu.md`), so flashing the P4 is enough.
+
 ## Concept mapping (pi/hitl → hitl-reserve)
 
 | pi/hitl (managerd)                                      | hitl-reserve                                                                             |

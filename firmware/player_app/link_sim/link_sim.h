@@ -86,6 +86,17 @@ void p4_dispatch_ms(int ms);
 // upload window it can't take: lm_link_dispatch < 0, and link_transport answers the session
 // with LK_OP_RESET in place of a REPLY. 0, the default: refuses none.
 void p4_refuse_len(size_t len);
+// The C6's loop blocks for `ms` from now: it neither reads nor sends, but its SDIO slave
+// still answers the bus (no SDIO errors on the P4's side).
+void c6_stall_ms(int ms);
+// The C6 restarts: off the bus for `ms` (the P4's SDIO calls fail), then its slave is up
+// again with its counters from 0 (the bus model: sim.cc). The front end's own state is
+// kept; what was queued on the bus is gone.
+void c6_restart_ms(int ms);
+// How often the P4 reset its C6 (c6_reset_normal), and P4 -> C6 packets lost to a link
+// whose two ends' counters disagree.
+int c6_resets();
+uint32_t lost_to_c6();
 
 // The current virtual time, in microseconds.
 int64_t now_us();

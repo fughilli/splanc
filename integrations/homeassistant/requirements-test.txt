@@ -1,2 +1,5 @@
 # The HA test harness (pins Home Assistant itself). Bump with HA releases.
 pytest-homeassistant-custom-component==0.13.375
+# Not pinned by the harness: habluetooth 10.0.0 dropped util.recover_adapter, which
+# HA 2026.10.4's bluetooth test fixtures patch (every test errors). Bump with HA.
+habluetooth==9.0.0

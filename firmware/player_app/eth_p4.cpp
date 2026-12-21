@@ -12,6 +12,10 @@
 #include "esp_event.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 namespace {
 
@@ -28,6 +32,17 @@ volatile bool s_link = false;
 volatile uint32_t s_speed = 0;
 volatile bool s_full_duplex = false;
 const char *s_error = "";
+
+// Held by the bring-up task while it changes the driver and netif (seconds: the PHY
+// reset, the driver install), and by readers for a moment. A reader never waits on a
+// bring-up: while one runs (s_busy), Ethernet reads as down.
+SemaphoreHandle_t s_mu = nullptr;
+volatile bool s_busy = false;
+// The config waiting for the bring-up task, and whether that task runs (s_pend_mu).
+SemaphoreHandle_t s_pend_mu = nullptr;
+NetoutEthConfig s_pending = {};
+bool s_has_pending = false;
+bool s_worker = false;
 
 // The netif's static address (static and DHCP-server modes), kept alive for
 // esp_netif_inherent_config_t.ip_info.
@@ -127,9 +142,7 @@ esp_ip4_addr_t addr(uint32_t be) {
   return a;
 }
 
-}  // namespace
-
-const char *eth_p4_apply(const NetoutEthConfig &cfg) {
+const char *apply_now(const NetoutEthConfig &cfg) {
   stop();
   s_error = "";
   if (!cfg.enabled) {
@@ -236,9 +249,74 @@ const char *eth_p4_apply(const NetoutEthConfig &cfg) {
   return nullptr;
 }
 
+// The bring-up task: applies the newest config until none is waiting, then ends (its
+// stack is only taken while Ethernet changes).
+void bring_up_task(void *) {
+  for (;;) {
+    xSemaphoreTake(s_pend_mu, portMAX_DELAY);
+    if (!s_has_pending) {
+      s_worker = false;
+      xSemaphoreGive(s_pend_mu);
+      vTaskDelete(nullptr);
+      return;
+    }
+    const NetoutEthConfig cfg = s_pending;
+    s_has_pending = false;
+    xSemaphoreGive(s_pend_mu);
+    s_busy = true;
+    xSemaphoreTake(s_mu, portMAX_DELAY);
+    const int64_t t0 = esp_timer_get_time();
+    apply_now(cfg);
+    const int64_t ms = (esp_timer_get_time() - t0) / 1000;
+    xSemaphoreGive(s_mu);
+    s_busy = false;
+    if (cfg.enabled) Log().printf("[eth] bring-up took %lld ms\n", (long long)ms);
+  }
+}
+
+// Held for a reader: false while a bring-up runs (Ethernet reads as down meanwhile). The
+// short wait covers another reader holding it, and a bring-up that just started.
+bool read_lock() { return s_mu && !s_busy && xSemaphoreTake(s_mu, pdMS_TO_TICKS(5)) == pdTRUE; }
+
+}  // namespace
+
+void eth_p4_apply(const NetoutEthConfig &cfg) {
+  if (!s_mu) {
+    s_mu = xSemaphoreCreateMutex();
+    s_pend_mu = xSemaphoreCreateMutex();
+  }
+  xSemaphoreTake(s_pend_mu, portMAX_DELAY);
+  if (!cfg.enabled && !s_worker && !s_eth && !s_netif) {
+    // Off and already off (the boot default): no task for it.
+    s_error = "";
+    xSemaphoreGive(s_pend_mu);
+    return;
+  }
+  s_pending = cfg;
+  s_has_pending = true;
+  s_error = "";
+  bool start = !s_worker;
+  if (start) s_worker = true;
+  xSemaphoreGive(s_pend_mu);
+  if (!start) return;
+  // Above the loop task (1), so a bring-up isn't starved by it; it mostly waits on the PHY.
+  if (xTaskCreatePinnedToCore(bring_up_task, "eth_up", 6144, nullptr, 2, nullptr, tskNO_AFFINITY) != pdPASS) {
+    xSemaphoreTake(s_pend_mu, portMAX_DELAY);
+    s_worker = false;
+    s_has_pending = false;
+    xSemaphoreGive(s_pend_mu);
+    s_error = "emac_init";
+    Log().printf("[eth] no memory for the bring-up task\n");
+  }
+}
+
 void eth_p4_status(NetoutLinkStatus *st) {
   if (!st) return;
   memset(st, 0, sizeof *st);
+  if (!read_lock()) {
+    esp_read_mac(st->mac, ESP_MAC_ETH);
+    return;
+  }
   st->link_up = s_link ? 1 : 0;
   st->speed_mbps = s_link ? s_speed : 0;
   st->full_duplex = s_link && s_full_duplex ? 1 : 0;
@@ -255,15 +333,17 @@ void eth_p4_status(NetoutLinkStatus *st) {
   } else {
     esp_read_mac(st->mac, ESP_MAC_ETH);
   }
+  xSemaphoreGive(s_mu);
 }
 
 const char *eth_p4_error(void) { return s_error; }
 
 uint32_t eth_p4_ip_nbo(void) {
-  if (!s_netif) return 0;
+  if (!read_lock()) return 0;
   esp_netif_ip_info_t ip = {};
-  if (esp_netif_get_ip_info(s_netif, &ip) != ESP_OK) return 0;
-  return ip.ip.addr;
+  const bool ok = s_netif && esp_netif_get_ip_info(s_netif, &ip) == ESP_OK;
+  xSemaphoreGive(s_mu);
+  return ok ? ip.ip.addr : 0;
 }
 
 bool eth_p4_ready(void) { return s_link && eth_p4_ip_nbo() != 0; }

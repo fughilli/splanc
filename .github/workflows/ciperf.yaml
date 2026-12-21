@@ -1,0 +1,72 @@
+# CI & build critical-path observability (pi/hitl/observability/ciperf).
+#
+# Every 3 h: seed from the last dataset on the `ciperf-data` release, fetch the
+# Test / HITL / macOS runs of the last few days (jobs, steps, and the logs of the
+# critical jobs: bazel elapsed + critical path + cache hits, cache restores, HITL
+# per-test timings and rig waits), and re-upload the dataset plus the flat assets
+# the "CI & build critical path" Grafana dashboard (dashboards/ciperf.json) reads.
+# The local-build assets come from the agent container (publish.py local).
+name: ciperf ingest
+on:
+  schedule:
+    - cron: '41 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'days of runs to (re)list'
+        default: '3'
+  pull_request:
+    paths:
+      - 'pi/hitl/observability/ciperf/**'
+      - 'pi/hitl/observability/dashboards/ciperf.json'
+      - '.github/workflows/ciperf.yaml'
+
+permissions:
+  contents: write # manage the ciperf-data release
+  actions: read # runs, jobs, job logs
+
+concurrency:
+  group: ciperf-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'ingest' }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Unit tests and dashboard freshness
+        run: |
+          set -euo pipefail
+          python3 pi/hitl/observability/ciperf/test_ciperf.py
+          python3 pi/hitl/observability/ciperf/gen_dashboard.py --check
+
+  ingest:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Ingest CI runs and publish the dashboard assets
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          d=pi/hitl/observability/ciperf
+          seed="https://github.com/${GITHUB_REPOSITORY}/releases/download/ciperf-data/ciperf-state.json.gz"
+          if ! curl -sfLI -o /dev/null "$seed"; then seed=""; fi
+          python3 "$d/ingest_ciperf.py" --days "${{ github.event.inputs.days || '3' }}" \
+            --cache "$RUNNER_TEMP/ciperf-cache" ${seed:+--seed "$seed"} \
+            --out "$RUNNER_TEMP/ciperf.json.gz"
+          python3 "$d/publish.py" ci --data "$RUNNER_TEMP/ciperf.json.gz" --upload
+          python3 "$d/analyze.py" "$RUNNER_TEMP/ciperf.json.gz" >> "$GITHUB_STEP_SUMMARY" || true
