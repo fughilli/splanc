@@ -25,6 +25,7 @@
 // asserts on them. Plain ESP-IDF (`app_main`).
 #include <inttypes.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -99,6 +100,11 @@ static int g_ch;
 static char g_ssid[33];
 static uint8_t g_psk[64];
 static int g_ssid_len, g_psk_len;
+// M5: `CREDS <ssid> <psk> 5 <hold s>` joins on 5 GHz (OFDM only, so every frame of ours
+// goes at 6 Mb/s) and then stays associated up to <hold s> for the AP's group rekey.
+static bool g_band5;
+static int g_hold_s;
+static uint8_t g_rate;  // join/data TX rate code: 1 Mb/s (0x00) or, on 5 GHz, 6 Mb/s (0x0B)
 static uint16_t g_seq;
 static uint8_t g_rx[BUF_CAP], g_pt[BUF_CAP], g_tx[BUF_CAP], g_enc[BUF_CAP];
 
@@ -160,6 +166,13 @@ static bool get_creds(void) {
             g_ssid_len = unhex(a, (uint8_t *)g_ssid, 32);
             g_ssid[g_ssid_len] = 0;
             g_psk_len = unhex(b + 1, g_psk, 63);
+            const char *c = strchr(b + 1, ' ');
+            if (c) {
+                g_band5 = atoi(c + 1) == 5;
+                const char *d = strchr(c + 1, ' ');
+                if (d) g_hold_s = atoi(d + 1);
+            }
+            g_rate = g_band5 ? 0x0B : 0x00;
             return g_ssid_len > 0 && g_psk_len >= 8;
         }
         vTaskDelay(pdMS_TO_TICKS(20));
@@ -196,6 +209,8 @@ static int ap_rssi(void) {
 // Join + data state, driven by the dispatcher.
 static volatile int g_auth_status = -1, g_assoc_status = -1, g_deauth_reason = -1;
 static uint32_t g_eapol_in, g_eapol_out, g_keys, g_rekeys, g_dec_fail, g_dec_ok, g_dec_group;
+static uint32_t g_grp_after;
+static uint32_t g_grp_rx, g_grp_prot;  // group-addressed data from the AP: all / protected  // group-addressed frames decrypted after the rekey (M5)
 static uint8_t g_ip[4], g_srv[4], g_mask[4];
 static volatile int g_dhcp_type;  // 2 OFFER, 5 ACK, 6 NAK
 static uint8_t g_offer_ip[4], g_offer_srv[4];
@@ -240,7 +255,7 @@ static void on_eapol(const uint8_t *e, uint32_t len, bool protected_) {
     memcpy(g_tx + k, p, 8 + n);
     k += 8 + n;
     int att;
-    send_frame(g_tx, k, 0x00, JOIN_TRIES, &att);
+    send_frame(g_tx, k, g_rate, JOIN_TRIES, &att);
     g_eapol_out++;
     if (code == 2) g_keys = 1;
 }
@@ -384,6 +399,10 @@ static void dispatch(uint32_t dlen) {
             printf("%s from AP reason=%d\n", st == 0xc0 ? "DEAUTH" : "DISASSOC", g_deauth_reason);
         }
     } else if (type == 0x08 && (to_us || group) && (f[1] & 0x03) == 0x02) {
+        if (group) {
+            g_grp_rx++;
+            if (f[1] & 0x40) g_grp_prot++;
+        }
         if (to_us) {
             if (retry && seq == g_last_seq_data) return;
             g_last_seq_data = seq;
@@ -507,7 +526,7 @@ static bool send_data(const uint8_t *da, const uint8_t *payload, uint32_t plen, 
     uint32_t n = ns5_sta_encrypt(h, 26, payload, plen, g_enc, sizeof g_enc);
     if (!n) return false;
     int att;
-    return send_frame(g_enc, n, 0x00, tries, &att);
+    return send_frame(g_enc, n, g_rate, tries, &att);
 }
 
 // ---- IP payloads (LLC/SNAP + IPv4) --------------------------------------------------------
@@ -630,11 +649,11 @@ static bool join(int *auth_tries, int *assoc_tries) {
     uint32_t n = mgmt_hdr(f, 0xc0);
     f[n++] = 3;
     f[n++] = 0;
-    send_frame(f, n, 0x00, 2, &att);
+    send_frame(f, n, g_rate, 2, &att);
     n = mgmt_hdr(f, 0xa0);
     f[n++] = 8;
     f[n++] = 0;
-    send_frame(f, n, 0x00, 2, &att);
+    send_frame(f, n, g_rate, 2, &att);
     pump(50);
 
     for (*auth_tries = 1; *auth_tries <= 6; (*auth_tries)++) {
@@ -643,7 +662,7 @@ static bool join(int *auth_tries, int *assoc_tries) {
         const uint8_t a[] = {0, 0, 1, 0, 0, 0};
         memcpy(f + n, a, 6);
         n += 6;
-        send_frame(f, n, 0x00, JOIN_TRIES, &att);
+        send_frame(f, n, g_rate, JOIN_TRIES, &att);
         int64_t t0 = now_ms();
         while (g_auth_status < 0 && now_ms() - t0 < 300) pump(2);
         if (g_auth_status >= 0) break;
@@ -664,8 +683,10 @@ static bool join(int *auth_tries, int *assoc_tries) {
         n += g_ssid_len;
         const uint8_t rates[] = {0x01, 0x08, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
                                  0x32, 0x04, 0x30, 0x48, 0x60, 0x6c};
-        memcpy(f + n, rates, sizeof rates);
-        n += sizeof rates;
+        // 5 GHz: OFDM only, 6/12/24 basic.
+        const uint8_t rates5[] = {0x01, 0x08, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c};
+        memcpy(f + n, g_band5 ? rates5 : rates, g_band5 ? sizeof rates5 : sizeof rates);
+        n += g_band5 ? sizeof rates5 : sizeof rates;
         const uint8_t rsn[] = {0x30, 0x14, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x04, 0x01, 0x00, 0x00,
                                0x0f, 0xac, 0x04, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x00, 0x00};
         memcpy(f + n, rsn, sizeof rsn);
@@ -673,7 +694,7 @@ static bool join(int *auth_tries, int *assoc_tries) {
         const uint8_t wmm[] = {0xdd, 0x07, 0x00, 0x50, 0xf2, 0x02, 0x00, 0x01, 0x00};
         memcpy(f + n, wmm, sizeof wmm);
         n += sizeof wmm;
-        send_frame(f, n, 0x00, JOIN_TRIES, &att);
+        send_frame(f, n, g_rate, JOIN_TRIES, &att);
         int64_t t0 = now_ms();
         while (g_assoc_status < 0 && now_ms() - t0 < 300) pump(2);
         if (g_assoc_status >= 0) break;
@@ -703,24 +724,32 @@ typedef struct {
     uint8_t pwr;
     const char *name;
 } block_t;
-static const block_t BLOCKS[] = {
+static const block_t BLOCKS24[] = {
     {0x00, 15, 0x14, "1M"},  {0x00, 2, 0x14, "1M"},  {0x00, 50, 0x14, "1M"},
     {0x01, 15, 0x14, "2M"},  {0x03, 15, 0x14, "11M"}, {0x0B, 15, 0x14, "6M"},
     {0x09, 15, 0x14, "24M"}, {0x00, 15, 0x0C, "1M"},  {0x00, 15, 0x06, "1M"},
     {0x00, 15, 0x00, "1M"},
 };
-#define NBLOCKS (sizeof BLOCKS / sizeof BLOCKS[0])
+// 5 GHz (M5): OFDM only.
+static const block_t BLOCKS5[] = {
+    {0x0B, 15, 0x14, "6M"},  {0x0B, 2, 0x14, "6M"},  {0x0B, 50, 0x14, "6M"},
+    {0x0A, 15, 0x14, "12M"}, {0x09, 15, 0x14, "24M"}, {0x0C, 15, 0x14, "54M"},
+    {0x0B, 15, 0x0C, "6M"},  {0x0B, 15, 0x06, "6M"},  {0x0B, 15, 0x00, "6M"},
+};
 
 static void ack_study(void) {
     static uint8_t p[200];
     char extra[64];
-    for (int k = 0; k <= (int)NBLOCKS; k++) {
+    const block_t *blocks = g_band5 ? BLOCKS5 : BLOCKS24;
+    const int nblocks = g_band5 ? (int)(sizeof BLOCKS5 / sizeof BLOCKS5[0])
+                                : (int)(sizeof BLOCKS24 / sizeof BLOCKS24[0]);
+    for (int k = 0; k <= nblocks; k++) {
         snprintf(extra, sizeof extra, "ip=%d.%d.%d.%d", g_ip[0], g_ip[1], g_ip[2], g_ip[3]);
         char tag[8];
         snprintf(tag, sizeof tag, "r%d", k);
         sync_point(tag, extra);
-        if (k == (int)NBLOCKS) break;
-        const block_t *bk = &BLOCKS[k];
+        if (k == nblocks) break;
+        const block_t *bk = &blocks[k];
         ns5_tx_set_pwr(bk->pwr);
         uint32_t ack = 0, to = 0, oth = 0;
         uint32_t lat[2][3] = {{0, 0xffffffffu, 0}, {0, 0xffffffffu, 0}};  // sum, min, max
@@ -729,7 +758,9 @@ static void ack_study(void) {
         char pat[STUDY_N + 1];
         int64_t ap0 = g_ap_frames;
         for (int i = 0; i < STUDY_N; i++) {
-            uint8_t u[8 + 32] = {0xc5, 0x03, 0, 9};  // -> discard (9)
+            // To the rig AP's discard port; to the M5 test AP, a port per block (it counts them).
+            uint16_t port = g_band5 ? (uint16_t)(9000 + k) : 9;
+            uint8_t u[8 + 32] = {0xc5, 0x03, (uint8_t)(port >> 8), (uint8_t)port};
             u[5] = 8 + 32;
             memset(u + 8, 0x5a, 32);
             uint32_t pl = ipv4(p, 17, g_ip, g_srv, u, sizeof u);
@@ -832,7 +863,7 @@ void c5_sta_probe_main(void) {
     ESP_ERROR_CHECK(esp_wifi_set_country_code("US", false));
     ESP_ERROR_CHECK(esp_wifi_start());
 #if CONFIG_SOC_WIFI_SUPPORT_5G
-    ESP_ERROR_CHECK(esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY));
+    ESP_ERROR_CHECK(esp_wifi_set_band_mode(g_band5 ? WIFI_BAND_MODE_5G_ONLY : WIFI_BAND_MODE_2G_ONLY));
 #endif
     esp_wifi_set_ps(WIFI_PS_NONE);
 
@@ -844,14 +875,14 @@ void c5_sta_probe_main(void) {
         uint16_t got = 16;
         esp_wifi_scan_get_ap_records(&got, recs);
         for (int i = 0; i < got; i++)
-            if (!strcmp((const char *)recs[i].ssid, g_ssid) && recs[i].primary <= 14 &&
+            if (!strcmp((const char *)recs[i].ssid, g_ssid) && (recs[i].primary > 14) == g_band5 &&
                 (!g_ch || recs[i].rssi > scan_rssi)) {
                 memcpy(g_bssid, recs[i].bssid, 6);
                 g_ch = recs[i].primary;
                 scan_rssi = recs[i].rssi;
             }
     }
-    if (!g_ch) halt("the rig AP is not in the 2.4 GHz scan");
+    if (!g_ch) halt(g_band5 ? "the AP is not in the 5 GHz scan" : "the rig AP is not in the 2.4 GHz scan");
     printf("SCAN ap " MACSTR " ch=%d rssi=%d\n", MAC2STR(g_bssid), g_ch, scan_rssi);
 
     // HIJACK on the AP's channel (as M2).
@@ -911,6 +942,28 @@ void c5_sta_probe_main(void) {
         pongs = g_pong;
         // 6. ACK study (with the harness's AP-side snapshots).
         ack_study();
+        // M5: stay associated for the AP's group rekey (Group Key Handshake, protected).
+        if (g_hold_s > 0) {
+            uint32_t grp0 = g_dec_group, rx0 = g_grp_rx;
+            int64_t h0 = now_ms();
+            while (!g_rekeys && now_ms() - h0 < (int64_t)g_hold_s * 1000) pump(50);
+            int64_t r_ms = now_ms() - h0;
+            uint32_t grp1 = g_dec_group;
+            uint32_t rx1 = g_grp_rx;
+            pump(5000);  // group-addressed frames under the new key (the AP sends 1/s)
+            g_grp_after = g_rekeys ? g_dec_group - grp1 : 0;
+            printf("REKEY serviced=%" PRIu32 " after_ms=%" PRId64 " group_decrypts_after=%" PRIu32
+                   " group_decrypts_before=%" PRIu32 " group_rx_before=%" PRIu32
+                   " group_rx_after=%" PRIu32 " group_rx_protected=%" PRIu32 "\n",
+                   g_rekeys, r_ms, g_grp_after, grp1 - grp0, rx1 - rx0, g_grp_rx - rx1,
+                   g_grp_prot);
+            // The pairwise key still works after the rekey.
+            uint32_t before = g_pong;
+            ping(100);
+            int64_t p0 = now_ms();
+            while (g_pong == before && now_ms() - p0 < 800) pump(5);
+            printf("PING after rekey reply=%d\n", g_pong != before);
+        }
     }
 
     printf("RXTOUS_SUM ok=%" PRIu32 " bad_fcs=%" PRIu32 " no_match=%" PRIu32 "\n", g_tous_ok,
@@ -922,6 +975,7 @@ void c5_sta_probe_main(void) {
                    g_bin_sent[b], g_bin_ack[b]);
 
     uint32_t aes_ok = (aes & 7) == 7;
+    bool rekey_ok = g_hold_s <= 0 || g_rekeys > 0;
     const char *why = !aes_ok                ? "AES self-test (hardware block)"
                       : !joined && g_auth_status != 0 ? "open auth"
                       : !joined && g_assoc_status != 0 ? "association"
@@ -929,14 +983,16 @@ void c5_sta_probe_main(void) {
                       : ns5_sta_gtk_len() != 16 ? "no CCMP group key"
                       : !leased               ? "DHCP (CCMP round trip, group key)"
                       : pongs < 3             ? "fewer than 3 of 5 pings answered"
+                      : !rekey_ok             ? "no group rekey serviced in the hold"
                                               : NULL;
     printf("M3 RESULT aes=%" PRIu32 " auth=%d assoc=%d keys=%" PRIu32 " gtk_len=%" PRIu32
            " leased=%d pings=%" PRIu32 "/%" PRIu32 " decrypt_ok=%" PRIu32 " decrypt_fail=%" PRIu32
            " rekeys=%" PRIu32 " join_ms=%" PRId64 " tx_attempts=%" PRIu32 " tx_acked=%" PRIu32
-           " tx_other=%" PRIu32 " ap_rssi_avg=%d ap_rssi_min=%d ap_rssi_max=%d\n",
+           " tx_other=%" PRIu32 " ap_rssi_avg=%d ap_rssi_min=%d ap_rssi_max=%d band=%d ch=%d grp_after=%" PRIu32 "\n",
            aes, g_auth_status, g_assoc_status, g_keys, ns5_sta_gtk_len(), leased, pongs, pings,
            g_dec_ok, g_dec_fail, g_rekeys, join_ms, g_tx_attempts, g_tx_acked, g_tx_other,
-           g_ap_frames ? (int)(g_ap_rssi_tot / g_ap_frames) : 0, g_ap_rssi_min, g_ap_rssi_max);
+           g_ap_frames ? (int)(g_ap_rssi_tot / g_ap_frames) : 0, g_ap_rssi_min, g_ap_rssi_max,
+           g_band5 ? 5 : 2, g_ch, g_grp_after);
     printf("M3 VERDICT %s%s%s\n", why ? "FAIL" : "PASS", why ? " " : "", why ? why : "");
     // Stay associated (ACK the AP, answer ARP) until the harness releases the board.
     for (;;) pump(1000);

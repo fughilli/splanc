@@ -41,9 +41,12 @@ def _save(name: str, text: str) -> None:
         f.write(text)
 
 
-def serve_syncs(res: Reservation, syncd: str, done: threading.Event, snaps: dict) -> None:
+def serve_syncs(
+    res: Reservation, syncd: str, done: threading.Event, snaps: dict, read_ap=None
+) -> None:
     """Until `done`: for each new at_<tag> file the board's SYNC line produced, read the
-    AP's counters for our station into snaps[tag], then release the board (go_<tag>)."""
+    AP's counters for our station into snaps[tag], then release the board (go_<tag>).
+    `read_ap(ip)` replaces the rig-AP read (M5's test AP has no such API: None)."""
     seen: set[str] = set()
     while not done.is_set():
         p = res.ssh(
@@ -58,6 +61,10 @@ def serve_syncs(res: Reservation, syncd: str, done: threading.Event, snaps: dict
                 continue
             tag, ip = got
             seen.add(tag)
+            if read_ap is not None:
+                snaps[tag] = read_ap(ip)
+                res.ssh(f"touch {shlex.quote(syncd)}/go_{tag}", capture=True, timeout=60)
+                continue
             try:
                 rep = res.wifi_stations(dut_ip=ip)
                 snaps[tag] = core.station(rep)

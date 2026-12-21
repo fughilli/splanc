@@ -824,6 +824,42 @@ flash_bundle(
     tags = ["manual"],
 )
 
+# M5 TEST PEER (never a product image): a vendor WPA2 access point on a 5 GHz channel,
+# run on a second rig-4 C5 so c5_sta_probe has a 5 GHz AP to join without a rig-host
+# change. Counts the probe's UDP datagrams per ACK-study block (ports 9000-9015).
+# HITL: //pi/hitl/harness:netstack_c5_5ghz.
+cc_binary(
+    name = "c5_softap",
+    srcs = ["examples/c5_softap.c"],
+    copts = _C5_COPTS,
+    tags = ["manual"],
+    target_compatible_with = _C5,
+    deps = ["@embedded//libs/board:esp32c5_sdk"],
+)
+
+firmware_binary(
+    name = "c5_softap_esp32c5",
+    binary = ":c5_softap",
+    board = "esp32c5",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "c5_softap_flash",
+    app = ":c5_softap_esp32c5",
+    bootloader = "@embedded//libs/board:esp32c5_bootloader_bin",
+    bootloader_offset = "0x2000",
+    chip = "esp32c5",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "c5_softap_flashbundle",
+    flash = ":c5_softap_flash",
+    tags = ["manual"],
+)
+
 # The same M3 probe on a C6 (Arduino core; console through Serial): the control that
 # tells the C5's ACK loss apart from the channel's on the same AP.
 # HITL: //pi/hitl/harness:netstack_c5_sta -- --sku esp32c6 --bundle <this bundle>.
