@@ -691,7 +691,7 @@ requirements:
       operator's admin token, per-host rig keys instead of one key for every
       rig, and no agent credential that logs into an operator's personal
       account. A process can read only its own role's credentials. Implements
-      MIT-13 and MIT-14.
+      MIT-14 (which also mitigates RISK-13).
     category: risk-control
     satisfies: [UN-10]
     method: inspection
@@ -948,20 +948,21 @@ mitigations:
     title: One workload class per host, no agent access to personal accounts
     description: >-
       Risk control for RISK-13: agents, validation and an operator's personal
-      stack run on separate machines, and no agent credential logs into a
-      personal account. Specified as PR-46 and PR-47.
+      stack run on separate machines. Specified as PR-46; keeping agent
+      credentials out of personal accounts is MIT-14 (PR-47).
     type: inherent
     mitigates: [RISK-13]
-    implemented_by: [PR-46, PR-47]
+    implemented_by: [PR-46]
 
   - id: MIT-14
     title: Least-privilege credentials per role and host
     description: >-
-      Risk control for RISK-14: per-role credential stores, scoped tokens and
+      Risk control for RISK-14, and for RISK-13 (no agent credential logs
+      into a personal account): per-role credential stores, scoped tokens and
       per-host keys, so a leak is contained to one role and host. Specified as
       PR-47.
     type: protective
-    mitigates: [RISK-14]
+    mitigates: [RISK-14, RISK-13]
     implemented_by: [PR-47]
 
   - id: MIT-15
