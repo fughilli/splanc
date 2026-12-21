@@ -9,17 +9,17 @@
     "user_needs": 9,
     "user_needs_validated": 0,
     "requirements": 42,
-    "requirements_verified": 15,
-    "requirements_under_verified": 17,
+    "requirements_verified": 9,
+    "requirements_under_verified": 23,
     "requirements_partial": 0,
     "requirements_failed": 0,
     "requirements_unverified": 10,
     "risks": 12,
-    "risks_mitigated": 6,
+    "risks_mitigated": 3,
     "mitigations": 12,
-    "mitigations_verified": 6,
-    "test_cases": 4937,
-    "gaps": 35
+    "mitigations_verified": 3,
+    "test_cases": 4954,
+    "gaps": 43
   },
   "levels": [
     {
@@ -2093,7 +2093,7 @@
     {
       "id": "PR-13",
       "title": "Browser provisioning, rename, discovery, LAN and direct connection",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "The browser experience shall support device provisioning, rename, discovery, LAN connection, and direct connection by available connection modes.",
       "evidence": [
         {
@@ -2114,19 +2114,22 @@
           "name": "hitl_e2e::flash_boot",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e::improv_provision",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "hitl_e2e::websocket_checks",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "pi.server.tests.test_handler::test_hello_returns_welcome",
@@ -2163,7 +2166,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-5"
       ],
@@ -2938,7 +2941,7 @@
     {
       "id": "PR-21",
       "title": "Careful device memory management for networking/control/effects",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "The device firmware and associated protocols shall manage memory carefully enough to support intended networking, control, and effect workloads on target hardware.",
       "evidence": [
         {
@@ -2969,11 +2972,12 @@
           "name": "hitl_e2e::flash_boot",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         }
       ],
       "demanded_level": "hil",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-7"
       ],
@@ -3047,14 +3051,15 @@
     {
       "id": "PR-22",
       "title": "Preserve user work across transient disconnects",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "The system shall preserve important user work products, such as captures or map data, across transient disconnects whenever practical.",
       "evidence": [
         {
           "name": "hitl_e2e::websocket_checks",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         }
       ],
       "demanded_level": "simulation",
@@ -3069,6 +3074,7 @@
         "pi/server",
         "web"
       ],
+      "stale": true,
       "implemented_in": [
         {
           "ids": [
@@ -3128,49 +3134,49 @@
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "evidence": [
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_phases_fails_the_phases_that_never_ran",
+          "name": "pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_a_failed_phase_is_not_recorded_twice",
+          "name": "pi.hitl.tests.test_e2e_phases::test_a_failed_check_is_not_recorded_twice",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_an_unknown_phase_fails_before_its_work_blaming_no_one",
+          "name": "pi.hitl.tests.test_e2e_phases::test_a_full_run_verifies_every_requirement",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_phases_record_device_failures_but_not_rig_trouble",
+          "name": "pi.hitl.tests.test_e2e_phases::test_an_unknown_step_is_a_harness_bug_blaming_no_one",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_planned_phases_follow_the_options",
+          "name": "pi.hitl.tests.test_e2e_phases::test_every_check_verifies_exactly_one_requirement",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_record_incomplete_before_any_phase",
+          "name": "pi.hitl.tests.test_e2e_phases::test_planned_steps_follow_the_options",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_rig_trouble_fails_nothing_and_verifies_only_completed_requirements",
+          "name": "pi.hitl.tests.test_e2e_phases::test_rig_trouble_fails_nothing_and_verifies_nothing_incomplete",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_run_device_failure_in_a_phase",
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_device_failure_in_a_step",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -3188,13 +3194,13 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_run_explicit_ssid_with_a_space_is_refused_before_reserving",
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_error_after_every_check_fails_only_the_completed_check",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_run_harness_error_after_every_phase_passed",
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_explicit_ssid_with_a_space_is_refused_before_reserving",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -3218,6 +3224,18 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_plain_ws_skips_the_tls_checks",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_records_each_check_with_one_requirement",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
           "name": "pi.hitl.tests.test_e2e_phases::test_run_releases_the_rig_even_if_writing_the_report_fails",
           "status": "passed",
           "level": "simulation",
@@ -3236,7 +3254,7 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_run_rig_transport_error_inside_a_phase",
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_rig_transport_error_inside_a_step",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -3285,6 +3303,12 @@
         },
         {
           "name": "pi.hitl.tests.test_e2e_phases::test_run_without_wifi_credentials_stops_before_flashing",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_ws_checks_record_their_own_cases",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -3442,7 +3466,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_e2e_phases.py",
-          "line": 33
+          "line": 29
         },
         {
           "ids": [
@@ -3624,7 +3648,7 @@
     {
       "id": "PR-26",
       "title": "Bound device allocation pressure and abort unsafe workloads",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "Reduce allocation pressure, prefer zero-copy or streamed handling where possible, store large static data efficiently, monitor memory budgets, and abort unsafe workloads (mitigates device heap exhaustion/fragmentation).",
       "category": "risk-control",
       "evidence": [
@@ -3680,11 +3704,12 @@
           "name": "hitl_e2e::flash_boot",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-7"
       ],
@@ -4503,7 +4528,7 @@
     {
       "id": "PR-29",
       "title": "Readiness-aware, reconnect-hardened provisioning",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "Improve readiness checks, investigate coexistence/reconnect behavior, perform repeated provisioning validation, and harden naming/discovery so provisioning/association is reliable.",
       "category": "risk-control",
       "evidence": [
@@ -4511,7 +4536,8 @@
           "name": "hitl_e2e::improv_provision",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         },
         {
           "name": "//web:improv_provision_test",
@@ -4522,7 +4548,7 @@
         }
       ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": "simulation",
       "satisfies": [
         "UN-5"
       ],
@@ -5477,7 +5503,7 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "VERIFIED",
+      "status": "UNDER-VERIFIED",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
       "evidence": [
@@ -5485,7 +5511,8 @@
           "name": "hitl_e2e::websocket_checks",
           "status": "passed",
           "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack"
+          "target": "//pi/hitl/harness:e2e_netstack",
+          "stale": true
         }
       ],
       "demanded_level": "hitl",
@@ -5502,6 +5529,7 @@
         "firmware",
         "web"
       ],
+      "stale": true,
       "pyramid_violation": true,
       "implemented_in": [
         {
@@ -6299,7 +6327,7 @@
     {
       "id": "MIT-1",
       "title": "Bound device allocation pressure and abort unsafe workloads",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-1 (Device heap exhaustion or fragmentation during runtime workloads); FUG-88 prose mitigation, specified as PR-26.",
       "type": null,
       "mitigates": [
@@ -6344,7 +6372,7 @@
     {
       "id": "MIT-4",
       "title": "Readiness-aware, reconnect-hardened provisioning",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-4 (Provisioning or wireless association is unreliable); FUG-88 prose mitigation, specified as PR-29.",
       "type": null,
       "mitigates": [
@@ -6434,7 +6462,7 @@
     {
       "id": "MIT-10",
       "title": "Reconcile device identity on stable attributes",
-      "status": "VERIFIED",
+      "status": "PARTIAL",
       "description": "Risk control for RISK-10 (Device identity inconsistencies across IP/hostname/AP/records); FUG-88 prose mitigation, specified as PR-35.",
       "type": null,
       "mitigates": [
@@ -6481,7 +6509,7 @@
     {
       "id": "RISK-1",
       "title": "Device heap exhaustion or fragmentation during runtime workloads",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Undermines UN-5, UN-6, UN-7 by causing disconnects, instability, or inability to complete operations during networking/control workloads.",
       "residual": "Reduced but not eliminated \u2014 long-session heap headroom still needs on-hardware soak coverage (PR-26 is HITL-demanded).",
       "severity": "high",
@@ -6524,7 +6552,7 @@
     {
       "id": "RISK-4",
       "title": "Provisioning or wireless association is unreliable",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Directly harms UN-5 and weakens UN-8 when HITL depends on it.",
       "residual": "Reconnect/coexistence hardening helps, but association reliability is only as good as the last repeated on-bench provisioning run (PR-29 is HITL).",
       "severity": "high",
@@ -6606,7 +6634,7 @@
     {
       "id": "RISK-10",
       "title": "Device identity inconsistencies across IP/hostname/AP/records",
-      "status": "MITIGATED",
+      "status": "PARTIAL",
       "description": "Cause connection confusion, harming UN-5.",
       "severity": "medium",
       "likelihood": null,
@@ -6660,8 +6688,10 @@
     "web": "PARTIAL"
   },
   "high_open_risks": [
+    "RISK-1",
     "RISK-2",
     "RISK-3",
+    "RISK-4",
     "RISK-5"
   ],
   "pyramid_violations": [
@@ -6735,6 +6765,14 @@
     },
     {
       "kind": "under-verified",
+      "entity": "PR-13",
+      "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "under-verified",
       "entity": "PR-14",
       "message": "demands hil, best passing evidence is simulation",
       "route": "human-gate",
@@ -6774,6 +6812,22 @@
     },
     {
       "kind": "under-verified",
+      "entity": "PR-21",
+      "message": "demands hil, best passing evidence is simulation",
+      "route": "human-gate",
+      "demanded_level": "hil",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-22",
+      "message": "only passing evidence is against an older build",
+      "route": "autonomous",
+      "demanded_level": "simulation",
+      "provided_level": "hitl"
+    },
+    {
+      "kind": "under-verified",
       "entity": "PR-23",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
@@ -6783,6 +6837,14 @@
     {
       "kind": "under-verified",
       "entity": "PR-24",
+      "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "under-verified",
+      "entity": "PR-26",
       "message": "demands hitl, best passing evidence is simulation",
       "route": "human-gate",
       "demanded_level": "hitl",
@@ -6802,6 +6864,14 @@
       "message": "demands hil, best passing evidence is simulation",
       "route": "human-gate",
       "demanded_level": "hil",
+      "provided_level": "simulation"
+    },
+    {
+      "kind": "under-verified",
+      "entity": "PR-29",
+      "message": "demands hitl, best passing evidence is simulation",
+      "route": "human-gate",
+      "demanded_level": "hitl",
       "provided_level": "simulation"
     },
     {
@@ -6826,6 +6896,14 @@
       "message": "no test evidence",
       "route": "autonomous",
       "demanded_level": "simulation"
+    },
+    {
+      "kind": "stale",
+      "entity": "PR-35",
+      "message": "only passing evidence is against an older build",
+      "route": "human-gate",
+      "demanded_level": "hitl",
+      "provided_level": "hitl"
     },
     {
       "kind": "pyramid",
@@ -6909,6 +6987,12 @@
     },
     {
       "kind": "high-risk-open",
+      "entity": "RISK-1",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
       "entity": "RISK-2",
       "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
@@ -6916,6 +7000,12 @@
     {
       "kind": "high-risk-open",
       "entity": "RISK-3",
+      "message": "high risk; mitigation is PARTIAL",
+      "route": "human-gate"
+    },
+    {
+      "kind": "high-risk-open",
+      "entity": "RISK-4",
       "message": "high risk; mitigation is PARTIAL",
       "route": "human-gate"
     },

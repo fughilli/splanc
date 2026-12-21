@@ -18,7 +18,7 @@
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4902,
+    "test_cases": 4919,
     "gaps": 42
   },
   "levels": [
@@ -3096,49 +3096,49 @@
       "description": "HITL and CI infrastructure shall validate provisioning, flashing, connectivity, mapping, and representative operational flows.",
       "evidence": [
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_phases_fails_the_phases_that_never_ran",
+          "name": "pi.hitl.tests.test_e2e_phases::test_a_device_stop_between_steps_fails_the_checks_that_never_ran",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_a_failed_phase_is_not_recorded_twice",
+          "name": "pi.hitl.tests.test_e2e_phases::test_a_failed_check_is_not_recorded_twice",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_an_unknown_phase_fails_before_its_work_blaming_no_one",
+          "name": "pi.hitl.tests.test_e2e_phases::test_a_full_run_verifies_every_requirement",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_phases_record_device_failures_but_not_rig_trouble",
+          "name": "pi.hitl.tests.test_e2e_phases::test_an_unknown_step_is_a_harness_bug_blaming_no_one",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_planned_phases_follow_the_options",
+          "name": "pi.hitl.tests.test_e2e_phases::test_every_check_verifies_exactly_one_requirement",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_record_incomplete_before_any_phase",
+          "name": "pi.hitl.tests.test_e2e_phases::test_planned_steps_follow_the_options",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_rig_trouble_fails_nothing_and_verifies_only_completed_requirements",
+          "name": "pi.hitl.tests.test_e2e_phases::test_rig_trouble_fails_nothing_and_verifies_nothing_incomplete",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_run_device_failure_in_a_phase",
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_device_failure_in_a_step",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -3156,13 +3156,13 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_run_explicit_ssid_with_a_space_is_refused_before_reserving",
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_error_after_every_check_fails_only_the_completed_check",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_run_harness_error_after_every_phase_passed",
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_explicit_ssid_with_a_space_is_refused_before_reserving",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -3186,6 +3186,18 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_plain_ws_skips_the_tls_checks",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_records_each_check_with_one_requirement",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
           "name": "pi.hitl.tests.test_e2e_phases::test_run_releases_the_rig_even_if_writing_the_report_fails",
           "status": "passed",
           "level": "simulation",
@@ -3204,7 +3216,7 @@
           "target": "//pi/hitl/tests:hitl_test"
         },
         {
-          "name": "pi.hitl.tests.test_e2e_phases::test_run_rig_transport_error_inside_a_phase",
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_rig_transport_error_inside_a_step",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -3253,6 +3265,12 @@
         },
         {
           "name": "pi.hitl.tests.test_e2e_phases::test_run_without_wifi_credentials_stops_before_flashing",
+          "status": "passed",
+          "level": "simulation",
+          "target": "//pi/hitl/tests:hitl_test"
+        },
+        {
+          "name": "pi.hitl.tests.test_e2e_phases::test_run_ws_checks_record_their_own_cases",
           "status": "passed",
           "level": "simulation",
           "target": "//pi/hitl/tests:hitl_test"
@@ -3410,7 +3428,7 @@
           ],
           "relation": "verifies",
           "path": "pi/hitl/tests/test_e2e_phases.py",
-          "line": 33
+          "line": 29
         },
         {
           "ids": [
