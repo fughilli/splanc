@@ -259,7 +259,8 @@ const establishFailure = (): Error =>
 test("isEstablishFailure matches Chrome's 0x3E rejection only", () => {
   assert.ok(isEstablishFailure(establishFailure()));
   assert.ok(isEstablishFailure("NetworkError: Connection attempt failed."));
-  assert.ok(!isEstablishFailure(new Error("GATT Server is disconnected. Cannot retrieve services.")));
+  const lostInDiscovery = new Error("GATT Server is disconnected. Cannot retrieve services.");
+  assert.ok(!isEstablishFailure(lostInDiscovery));
   assert.ok(!isEstablishFailure(new Error("User cancelled the requestDevice() chooser.")));
 });
 
