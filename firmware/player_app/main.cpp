@@ -751,6 +751,7 @@ static const int32_t kArmMeshSend = 99;
 static int dispatch_mesh_upload(const uint8_t *msg, size_t len);  // a sharded mesh_send (M6)
 #endif
 static const int32_t kArmErrorReply = 9;  // ServerMessage.error
+static const int32_t kArmDeviceLogReply = 77;  // ServerMessage.device_log
 static const int32_t kArmBlendKeypoints = 44;
 static const int32_t kArmLoadStoredEffect = 141;
 static const int32_t kArmSetLoop = 150;
@@ -3037,6 +3038,11 @@ static int ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
     int32_t r = lm_mesh_app(g_kiosk_src, in, len, tx, sizeof tx, &inner, &inner_len);
     if (r >= 0) {
       *reply = tx;
+      // A mesh member's device-log reply (a refusal: the answer itself is pushed later,
+      // best-effort) never blocks this task on a full send window: during a drag that
+      // stalled the mesh's service and its outbox overflowed (MESH_SEND_BUSY, L3 HITL).
+      // Dropped, the app's request times out and backs off, as on "busy".
+      g_reply_droppable = r > 0 && lm_envelope_arm(tx, (size_t)r) == kArmDeviceLogReply;
       return r;
     }
     if (r == -3) {

@@ -780,6 +780,9 @@ pub enum Ev {
     Blob(BlobDone),
     Fetched { op_id: u32, have: usize, of: usize },
     CatchUp { node: NodeId },
+    DevLogRequest { origin: NodeId, req_id: u16, inner: Vec<u8> },
+    DevLogAnswer { read: splanc_mesh::devlog::InFlight, msg: Vec<u8> },
+    DevLogTimeout { read: splanc_mesh::devlog::InFlight },
 }
 
 impl From<Event<'_>> for Ev {
@@ -802,6 +805,9 @@ impl From<Event<'_>> for Ev {
             Event::Blob(d) => Ev::Blob(d),
             Event::Fetched { op_id, have, of } => Ev::Fetched { op_id, have, of },
             Event::CatchUp { node } => Ev::CatchUp { node },
+            Event::DevLogRequest { origin, req_id, inner } => Ev::DevLogRequest { origin, req_id, inner: inner.to_vec() },
+            Event::DevLogAnswer { read, msg } => Ev::DevLogAnswer { read, msg: msg.to_vec() },
+            Event::DevLogTimeout { read } => Ev::DevLogTimeout { read },
             #[allow(unreachable_patterns)]
             _ => Ev::StateChanged,
         }
@@ -1197,6 +1203,21 @@ impl World {
                     n.showing = Some(h);
                     n.applied.push(Applied { at: now, mesh_ms: i64::from(at), late: false, blobs: vec![h], skipped: 0, op_id: *op_id });
                 }
+            }
+            Ev::DevLogRequest { origin, req_id, inner } => {
+                // As the firmware (mesh_gw.rs): the device-log handler's reply, sized to one
+                // frame: ServerMessage{device_log{part, offset(6), next(7), data(8)}} with as
+                // many log bytes as asked and as fit.
+                let Some(ask) = splanc_mesh::devlog::parse_get(inner) else { return };
+                let cap = n.stack.log_answer_cap();
+                let data = (ask.max_bytes as usize).min(cap.saturating_sub(24));
+                let mut body = vec![0x08, ask.part as u8, 0x30, ask.offset as u8, 0x38, (ask.offset as usize + data) as u8 & 0x7f, 0x42, data as u8];
+                body.extend((0..data).map(|i| b'a' + (i % 26) as u8));
+                let mut msg = vec![0xea, 0x04];
+                msg.push(body.len() as u8 | 0x80);
+                msg.push((body.len() >> 7) as u8);
+                msg.extend_from_slice(&body);
+                let _ = n.stack.answer_log(*origin, *req_id, &msg);
             }
             Ev::CatchUp { node } => {
                 if n.scene.is_empty() {

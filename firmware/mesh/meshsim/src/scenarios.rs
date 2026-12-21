@@ -1622,6 +1622,201 @@ fn a_device_in_a_mesh_does_not_discover() {
     assert_eq!(asked, 0, "it never asked the open mesh");
 }
 
+// ---- Device log over the mesh (L3, docs/design/device-log.md) ----
+
+/// What a drag through the gateway did (device-log scenarios).
+#[derive(Debug, Default, PartialEq)]
+struct LogDrag {
+    /// send_control results: Ok count, and every refusal (its op and error).
+    ok: usize,
+    refused: Vec<(u32, SendError)>,
+    /// Per (member, op): the global µs it was delivered.
+    delivered: Vec<(usize, u32, i64)>,
+}
+
+/// A 3-fixture dev mesh with the gateway open and every member listed (statuses heard).
+fn devlog_mesh(seed: u64) -> World {
+    use splanc_mesh::gateway::StatusMsg;
+    let mut w = room(3, seed);
+    let all: Vec<usize> = (0..3).collect();
+    let c = Credentials { mesh_id: w.mesh_id, site_secret: Some(SITE), ..Credentials::default() };
+    form(&mut w, &all, &c, 300, 15_000);
+    w.nodes[GW].stack.open_gateway(CONN).expect("envelope trust");
+    for n in w.nodes.iter_mut() {
+        n.stack.set_status(StatusMsg { firmware: 9, fps: 80, sync: 2, ..StatusMsg::default() });
+    }
+    w.run_ms(3_000);
+    w
+}
+
+/// TEXT from member `node`, up to 1024 bytes asked (the gateway clamps to one frame).
+fn text_ask(node: NodeId) -> splanc_mesh::devlog::Ask {
+    splanc_mesh::devlog::Ask { part: 0, offset: 0, max_bytes: 1024, source: 0, node: u32::from(node) }
+}
+
+/// The app's whole-mesh slider drag (web/src/net/liveControl.ts through mesh_send): one
+/// set_uniforms control every 1/60 s for `ms`, op ids from `op0`; and, every `log_every_ms`
+/// (if any), the app asking for member 1's log. Returns the drag and the reads' outcomes.
+fn log_drag(w: &mut World, op0: u32, ms: i64, log_every_ms: Option<i64>) -> (LogDrag, Vec<Result<u16, Result<splanc_mesh::devlog::Refusal, SendError>>>) {
+    let mut d = LogDrag::default();
+    let mut reads = Vec::new();
+    let t0 = w.now();
+    let mut op = op0;
+    let mut next_ctl = t0;
+    let mut next_log = t0 + 5_000;
+    while w.now() - t0 < ms * 1_000 {
+        if w.now() >= next_ctl {
+            let t = w.local(GW);
+            let inner = [0xba, 0x01, 4, 0x08, 0, 0x10, (op & 0x7f) as u8];
+            match w.nodes[GW].stack.send_control(t, CONN, op, Targets::All, &inner) {
+                Ok(_) => d.ok += 1,
+                Err(e) => d.refused.push((op, e)),
+            }
+            op += 1;
+            next_ctl += 16_667;
+        }
+        if let Some(every) = log_every_ms {
+            if w.now() >= next_log {
+                let t = w.local(GW);
+                reads.push(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))));
+                next_log += every * 1_000;
+            }
+        }
+        w.run_ms(1);
+    }
+    w.run_ms(300);
+    for i in 1..3 {
+        for (t, _, o, _) in w.nodes[i].controls() {
+            if o >= op0 && o < op {
+                d.delivered.push((i, o, t));
+            }
+        }
+    }
+    (d, reads)
+}
+
+/// The gateway's answers so far: (read, the app's reply bytes) and timeouts.
+fn log_answers(w: &World) -> (Vec<(splanc_mesh::devlog::InFlight, Vec<u8>)>, usize) {
+    let mut a = Vec::new();
+    let mut timeouts = 0;
+    for (_, e) in &w.nodes[GW].events {
+        match e {
+            Ev::DevLogAnswer { read, msg } => a.push((*read, msg.clone())),
+            Ev::DevLogTimeout { .. } => timeouts += 1,
+            _ => {}
+        }
+    }
+    (a, timeouts)
+}
+
+/// Device log over the mesh (docs/design/device-log.md, L3), the owner rule: log traffic
+/// never competes with control. While a 60 Hz drag runs, every read is refused `busy` (a
+/// control went out within 500 ms), nothing of it goes on the air, and the drag is
+/// bit-for-bit the drag without the reads: the same controls refused (if any), each delivered
+/// to each member at the same µs. Once the drag stops for 500 ms, a read goes through and the
+/// member's one-frame answer comes back with its node.
+#[test]
+fn device_log_reads_never_compete_with_a_drag() {
+    use splanc_mesh::devlog::{self, Refusal};
+    let seconds = 6;
+    let mut base = devlog_mesh(41);
+    let (drag_base, _) = log_drag(&mut base, 1_000, seconds * 1_000, None);
+    let mut w = devlog_mesh(41);
+    let air0 = w.air.stats();
+    let (drag_log, reads) = log_drag(&mut w, 1_000, seconds * 1_000, Some(100));
+    assert_eq!(drag_log, drag_base, "a drag with reads attempted is the drag without them");
+    assert!(reads.len() >= 55);
+    assert!(reads.iter().all(|r| *r == Err(Ok(Refusal::ControlActive))), "{reads:?}");
+    assert_eq!(w.nodes[GW].stack.devlog.stats.sent, 0);
+    assert_eq!(w.air.stats().frames - air0.frames, base.air.stats().frames - air0.frames, "no frame of a read on the air");
+    let controls = drag_log.ok + drag_log.refused.len();
+    let full = drag_log.delivered.len();
+    println!("devlog drag: {controls} controls, {} refused (as without reads), {full} deliveries; {} reads refused busy", drag_log.refused.len(), reads.len());
+    assert!(full >= 2 * controls * 95 / 100, "the drag reached the members: {full}/{}", 2 * controls);
+
+    // 500 ms after the last control (the 300 ms drain above, then 200 more), a read goes.
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))), Err(Ok(Refusal::ControlActive)));
+    w.run_ms(201);
+    let t = w.local(GW);
+    let req = w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))).expect("a quiet mesh serves a read");
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(2))), Err(Ok(Refusal::InFlight)), "one at a time");
+    let sent = w.now();
+    w.run_until(1_000, |w| !log_answers(w).0.is_empty()).expect("the member's answer");
+    let (answers, timeouts) = log_answers(&w);
+    let (read, msg) = &answers[0];
+    assert_eq!((read.node, read.req_id, read.conn, timeouts), (id(1), req, CONN as u8, 0));
+    let cap = w.nodes[1].stack.log_answer_cap();
+    assert!(msg.len() <= cap && msg.len() > 80, "one frame of log: {} of {cap}", msg.len());
+    let mut app = [0u8; 256];
+    let k = devlog::with_node(msg, id(1), &mut app).expect("device_log");
+    assert_eq!(&app[k - 3..k], &[0x18, 0x82, 0x20], "node = 0x1002 for the app");
+    println!("devlog read: {} B answer (frame cap {cap}) in {:.1} ms", msg.len(), (w.now() - sent) as f64 / 1e3);
+    // The rate cap, then a read of a member that is not listed.
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(2))), Err(Ok(Refusal::RateLimited)));
+    w.run_ms(260);
+    let t = w.local(GW);
+    assert_eq!(w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(0x7777)), Err(Err(SendError::NoRecipients)));
+}
+
+/// A read already on its way when a drag starts: no control is refused or lost for it (the
+/// read and its answer are the lowest outbox and relay class, unACKed), and the next read is
+/// refused while the drag runs. The delay a control can see is the air one log frame takes.
+#[test]
+fn a_read_in_flight_never_costs_a_control() {
+    use splanc_mesh::devlog::Refusal;
+    let mut base = devlog_mesh(43);
+    let (drag_base, _) = log_drag(&mut base, 2_000, 3_000, None);
+    let mut w = devlog_mesh(43);
+    let t = w.local(GW);
+    w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))).expect("read");
+    let (d, reads) = log_drag(&mut w, 2_000, 3_000, Some(250));
+    assert!(reads.iter().all(|r| matches!(r, Err(Ok(Refusal::ControlActive | Refusal::InFlight)))), "{reads:?}");
+    assert_eq!(d.refused, drag_base.refused, "no control refused for the read");
+    assert_eq!(d.delivered.len(), drag_base.delivered.len(), "every control delivered as without it");
+    let at = |dd: &LogDrag| dd.delivered.iter().map(|&(i, o, t)| ((i, o), t)).collect::<std::collections::BTreeMap<_, _>>();
+    let (a, b) = (at(&d), at(&drag_base));
+    let worst = a.iter().filter_map(|(k, t)| b.get(k).map(|tb| t - tb)).max().unwrap_or(0);
+    let (answers, timeouts) = log_answers(&w);
+    println!("devlog read in flight at drag start: answered {} timed out {timeouts}; worst control delay vs no read {worst} µs", answers.len());
+    assert!(worst <= 2_000, "a control waited {worst} µs (more than one log frame's air)");
+}
+
+/// The gateway's outbox goes class first, then oldest first (L3 on top of C9's oldest-first
+/// fix): a device-log read queued while the mesh was quiet, then a live move (staged by
+/// `relay_control`, flushed at once) and the commit after it. Every member gets the live
+/// move before the commit (a member refuses a control whose seq is not above the last), and
+/// member 1 gets the log request only after both, although it was queued first.
+#[test]
+fn the_outbox_sends_controls_before_a_log_frame_and_oldest_first() {
+    let mut w = devlog_mesh(47);
+    let t = w.local(GW);
+    w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))).expect("a quiet mesh admits a read");
+    let live = set_uniforms_msg(&[(1, 0.25)], false, 7);
+    let t = w.local(GW);
+    let staged = w.nodes[GW].stack.relay_control(t, CONN, 6_001, Targets::All, &live).expect("live move");
+    assert!(staged.is_some(), "a live move is staged");
+    assert_eq!(w.nodes[GW].stack.live_pending(), 0, "and flushed into the outbox at once");
+    let commit = set_uniforms_msg(&[(1, 0.5)], true, 0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, 6_002, Targets::All, &commit, 23, 2_000_000).expect("commit");
+    // All three wait in the outbox together; nothing has gone on the air yet.
+    assert!(w.nodes[GW].stack.node.net.mesh.outbox_used() >= 3);
+    w.run_until(1_000, |w| w.nodes[1].events.iter().any(|(_, e)| matches!(e, Ev::DevLogRequest { .. }))).expect("the read reaches member 1");
+    w.run_ms(200);
+    let log_at = w.nodes[1].events.iter().find_map(|(t, e)| matches!(e, Ev::DevLogRequest { .. }).then_some(*t)).unwrap();
+    for m in 1..3 {
+        let got: Vec<(i64, u32)> = w.nodes[m].controls().iter().filter(|c| c.2 >= 6_001).map(|c| (c.0, c.2)).collect();
+        let ops: Vec<u32> = got.iter().map(|c| c.1).collect();
+        assert_eq!(ops, vec![6_001, 6_002], "member {m}: the live move, then the commit (oldest first)");
+        if m == 1 {
+            assert!(got.iter().all(|&(t, _)| t < log_at), "member 1: both controls before the log request ({got:?}, log at {log_at})");
+        }
+    }
+}
+
 // ---- ctrldrop C9: a whole-mesh slider drag through a slow gateway radio ----
 
 /// `ClientMessage{set_uniforms{values: [{slot, [v]}], commit, seq}}` as protobuf-es writes it.

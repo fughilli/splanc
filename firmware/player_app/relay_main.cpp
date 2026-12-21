@@ -81,8 +81,10 @@ extern "C" int32_t lm_mesh_app(uint32_t conn, const uint8_t *in, size_t len, uin
                                const uint8_t **inner, uint32_t *inner_len);
 extern "C" void lm_mesh_sessions(uint32_t ws, uint32_t ble);
 extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, uint32_t cap);
+extern "C" uint32_t lm_mesh_report_max_lines();
 extern "C" uint32_t lm_mesh_on_now();
 extern "C" void lm_mesh_app_done(uint32_t status);
+extern "C" void lm_mesh_note_arm(uint32_t arm);
 // Whether a client message is a live move (live_move.rs): a seq'd uncommitted set_uniforms /
 // seq'd set_crossfade, alone or as a fire-and-forget mesh_send's inner.
 extern "C" bool lm_live_move(const uint8_t *data, size_t len);
@@ -114,6 +116,11 @@ constexpr int32_t kArmOtaReboot = 75;
 // The mesh's own arms (mesh_gw.rs): this chip runs the mesh layer.
 constexpr int32_t kArmGetMesh = 100;
 constexpr int32_t kArmMeshAdmin = 101;
+// get_device_log (docs/design/device-log.md): a mesh member's (`node` set) is this chip's
+// mesh layer's to read (L3); this fixture's own is the device-log server's.
+constexpr int32_t kArmGetDeviceLogMesh = 161;
+// Whether handle()'s reply may be dropped on a full send window (lm_ws_reply_droppable).
+bool g_reply_droppable = false;
 constexpr int32_t kArmMeshSend = 99;
 // ServerMessage arm of an error reply (a local part the P4 refused).
 constexpr int32_t kArmErrorReply = 9;
@@ -645,6 +652,27 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
       return n;
     }
   }
+  // A mesh member's device log (L3): read through this chip's mesh layer at the lowest
+  // priority. The owner's, as get_mesh: refused on a locked kiosk session. Not a member's
+  // (`node` 0 or this node): the mesh layer passes (-2) and the device-log server answers.
+  if (arm == kArmGetDeviceLogMesh) {
+    if (frontend_p4_kiosk() && !frontend_p4_unlocked(session)) {
+      g_stats.local++;
+      g_stats.kiosk_refused++;
+      return reply_error("kiosk_locked", "not available while the kiosk is locked (owner: kiosk_unlock)");
+    }
+    const int n = mesh_app(session, msg, len);
+    if (n >= 0) {
+      g_stats.mesh_app++;
+      // The refusal is best-effort (lm_ws_reply_droppable): never block this task on a
+      // full send window while the app drags (the read times out and backs off instead).
+      g_reply_droppable = n > 0;
+      return n;
+    }
+  }
+  // A look control the P4 plays here (not through the mesh layer): device-log reads over the
+  // mesh wait 500 ms after it, as on a player (the phone's link owns the radio).
+  lm_mesh_note_arm((uint32_t)arm);
   // The gateway: the app's mesh_send goes into this chip's mesh layer (mesh_send above). No
   // kiosk check here: the mesh's own gate wants this connection's admin unlock (a visitor
   // gets LOCKED and plays on this lamp alone), and a local part goes to the P4 as this
@@ -936,7 +964,10 @@ void log_status() {
   static uint32_t passes = 0;
   if (passes++ % 2 == 0) {
     char info[640];
-    for (uint32_t i = 0; i < 8 && lm_mesh_report_line(0, i, info, sizeof info - 1); i++) {
+    // Every line until the group's first empty one: a fixed count here cut the ip peer lines
+    // once MESH INFO grew (consumers key on each line's tag, never its index).
+    const uint32_t nmax = lm_mesh_report_max_lines();
+    for (uint32_t i = 0; i < nmax && lm_mesh_report_line(0, i, info, sizeof info - 1); i++) {
       strcat(info, "\n");
       Log().print(info);
       frontend_link_log(info);
@@ -972,18 +1003,17 @@ void log_status() {
 
 // -- the transport's lm_* seam (netstack_transport.h) ----------------------------------
 
-// Whether the reply lm_ws_dispatch just produced is best-effort.
-static bool g_reply_droppable = false;
-
 int lm_ws_dispatch(const uint8_t *in, size_t len, const uint8_t **reply) {
   *reply = tx;
+  g_reply_droppable = false;
   const int n = handle(netstack_ws_session(), in, len);
   // A reply to a live move (C8, ctrldrop) is best-effort: the P4's ControlAck, its error,
   // player_unavailable, and the mesh_send result of a whole-mesh slider batch including its
   // MESH_SEND_BUSY refusal. Nobody waits on one (the app frees its in-flight slot after
   // 100 ms); blocking loopTask on a send window the drag keeps full starves the mesh and the
-  // P4 link, and after 3 s with no ACK closes the phone's control socket.
-  g_reply_droppable = n > 0 && lm_live_move(in, len);
+  // P4 link, and after 3 s with no ACK closes the phone's control socket. So is a mesh
+  // member's device-log reply (L3: handle() sets the flag; the read times out and backs off).
+  g_reply_droppable = g_reply_droppable || (n > 0 && lm_live_move(in, len));
   return n;
 }
 

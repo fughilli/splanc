@@ -1081,7 +1081,7 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
     let mut discovered: Option<u32> = None;
     let mut lost: Option<u32> = None;
     {
-        let Mesh { stack, scratch, test_rx, blobs, bs, .. } = m;
+        let Mesh { stack, scratch, test_rx, blobs, bs, gw, .. } = m;
         blobs.now_us = now_us;
         stack.tick_blobs(now_us, &mut NoFlash, blobs, scratch, &mut |e| match e {
             Event::Control { origin, header, inner } => {
@@ -1127,6 +1127,10 @@ pub unsafe extern "C" fn ns_mesh_tick(m: *mut Mesh, now_us: i64, radio_ch: u8, a
             Event::SceneFailed { origin, op_id, code } => blob_log = Some((origin, op_id, code)),
             Event::Discovered { mesh_id } => discovered = Some(mesh_id),
             Event::DiscoveryLost { mesh_id } => lost = Some(mesh_id),
+            // Device-log reads (L3): fixed copies for the transport, after the tick.
+            Event::DevLogRequest { origin, req_id, inner } => mesh_gw::on_devlog_request(gw, origin, req_id, inner),
+            Event::DevLogAnswer { read, msg } => mesh_gw::on_devlog_answer(gw, &read, msg),
+            Event::DevLogTimeout { read } => mesh_gw::on_devlog_timeout(gw, &read),
             _ => {}
         });
     }
@@ -1463,6 +1467,17 @@ fn phase(p: Phase) -> &'static str {
     }
 }
 
+// MESH INFO's lines (group 0), in print order. Consumers (the HITL harness, the P4 relay's
+// console copy) key on each line's tag (`[mesh] ip on=`, `[disc]`, ...), never its index: a
+// console loop prints a group until its first empty line, at most REPORT_MAX_LINES lines.
+const INFO_DEVLOG: u32 = 5;
+const INFO_IP: u32 = 6;
+const INFO_DISC: u32 = 7;
+const INFO_IP_PEER0: u32 = 8;
+/// The most lines any group prints (mesh_glue.h `report`, relay_main.cpp's MESH INFO copy).
+pub const REPORT_MAX_LINES: u32 = 16;
+const _: () = assert!(INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32 <= REPORT_MAX_LINES);
+
 // One console line of report group `what` (mesh_glue.h's MESH commands), line `idx`. Groups:
 // 0 INFO, 1 NB, 2+3 STATS, 4 TESTRX, 5+6 TIME, 7 RANGE. Each group's arms must not catch
 // another's (an earlier `(g, i)` arm shadows every later `(g, n)`).
@@ -1510,7 +1525,8 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 bl.fetched, bl.bad_hash, bl.stalled, bl.no_room, bl.chunks_in, bl.chunks_out, st.applied, st.loaded, st.catchups_sent, m.blobs.stats.peak,
             )
         }
-        (0, 5) => {
+        (0, INFO_DEVLOG) => mesh_gw::report_devlog(m, w),
+        (0, INFO_IP) => {
             // The IP leg (host members through this fixture).
             let (ip, st) = (&b.ip, &b.ip.stats);
             write!(
@@ -1521,9 +1537,9 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 st.rx, st.rx_taken, st.rx_off, st.rx_not_splanc, st.rx_other_mesh, st.rx_bad_src, st.rx_no_slot, st.rx_limited, st.rx_full, st.tx, st.tx_full, st.tx_err,
             )
         }
-        (0, 6) => return mesh_disc::report(m, now, w),
-        (0, i) if (7..7 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
-            let Some(q) = b.ip.peers.iter().flatten().nth((i - 7) as usize) else { return false };
+        (0, INFO_DISC) => return mesh_disc::report(m, now, w),
+        (0, i) if (INFO_IP_PEER0..INFO_IP_PEER0 + splanc_mesh::ip_leg::PEERS as u32).contains(&i) => {
+            let Some(q) = b.ip.peers.iter().flatten().nth((i - INFO_IP_PEER0) as usize) else { return false };
             let a = q.addr.ip;
             write!(
                 w,
@@ -1923,6 +1939,14 @@ mod tests {
                 let n = ns_mesh_report(m, what, idx, out.as_mut_ptr(), out.len() as u32, t);
                 std::string::String::from_utf8(out[..n as usize].to_vec()).unwrap()
             };
+            // MESH INFO, printed the way the console does (until the first empty line): every
+            // line is there, found by its tag (consumers never index it).
+            let info: std::vec::Vec<std::string::String> =
+                (0..REPORT_MAX_LINES).map(|i| line_of(0, i)).take_while(|l| !l.is_empty()).collect();
+            for tag in ["[mesh] info ", "[mesh] gw ", "[mesh] ip on=", "[disc] "] {
+                assert!(info.iter().any(|l| l.starts_with(tag)), "MESH INFO has no {tag:?} line: {info:#?}");
+            }
+            assert_eq!(line_of(0, info.len() as u32), "", "MESH INFO ends at its first empty line");
             let time = line_of(5, 0);
             assert!(time.starts_with("[mt] time st="), "{time}");
             let wall = line_of(5, 1);

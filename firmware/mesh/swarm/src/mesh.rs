@@ -240,6 +240,9 @@ pub struct MeshStats {
     /// Splanc: packets not sent or relayed because their payload exceeds this instance's
     /// `max_payload` (the backhaul MTU), though they fit its capacity.
     pub oversize: u32,
+    /// Splanc: originated packets of a lower priority class dropped from a full outbox to make
+    /// room for a higher one (a device-log frame never costs a control its slot).
+    pub outbox_evicted: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -373,8 +376,30 @@ impl<const P: usize> MeshOf<P> {
 
     /// A free outbox slot within `outbox_cap`.
     fn outbox_slot(&self) -> Option<usize> {
-        let used = self.outbox.iter().filter(|o| o.is_some()).count();
+        let used = self.outbox_used();
         self.outbox.iter().position(|o| o.is_none()).filter(|_| used < self.outbox_cap)
+    }
+
+    /// Splanc: originated packets waiting for their send or ack.
+    pub fn outbox_used(&self) -> usize {
+        self.outbox.iter().filter(|o| o.is_some()).count()
+    }
+
+    /// Splanc: a free outbox slot for a packet of priority class `prio`, or, the outbox full,
+    /// the slot of its oldest packet of the lowest class below `prio` (dropped, counted): the
+    /// outbox's drop policy is the relays' (`schedule_relay`), so bulk and device-log traffic
+    /// never refuses a control, an ack or a reply its slot.
+    fn outbox_slot_for(&mut self, prio: usize) -> Option<usize> {
+        if let Some(i) = self.outbox_slot() {
+            return Some(i);
+        }
+        let victim = (0..OUTBOX_LEN)
+            .filter_map(|i| self.outbox[i].map(|o| (i, self.cfg.priority(o.packet.header.port), o.packet.header.id)))
+            .filter(|&(_, vp, _)| vp < prio)
+            .min_by_key(|&(_, vp, id)| (vp, core::cmp::Reverse(self.next_id.wrapping_sub(id))))?;
+        self.outbox[victim.0] = None;
+        self.stats.outbox_evicted += 1;
+        Some(victim.0)
     }
 
     fn peak_relays_now(&mut self) {
@@ -404,7 +429,7 @@ impl<const P: usize> MeshOf<P> {
             self.stats.oversize += 1;
             return None;
         }
-        let slot = self.outbox_slot()?;
+        let slot = self.outbox_slot_for(self.cfg.priority(port))?;
         self.next_id = self.next_id.wrapping_add(1);
         let id = self.next_id;
         let header = Header {
@@ -509,14 +534,20 @@ impl<const P: usize> MeshOf<P> {
             self.stats.relayed += 1;
             return r.packet.encode(out);
         }
-        // Splanc: the oldest due packet first (sealed order), not the lowest slot: a slot
-        // freed and refilled must not let a newer packet overtake an older one, because a
-        // member refuses an admin command whose sequence is not above the last it accepted
-        // (a committed control behind a live move was lost that way).
+        // Splanc: the highest priority class due goes first, so a control queued behind a bulk
+        // or device-log packet is not held up by it; within a class, the oldest packet first
+        // (sealed order), not the lowest slot: a slot freed and refilled must not let a newer
+        // packet overtake an older one, because a member refuses an admin command whose
+        // sequence is not above the last it accepted (a committed control behind a live move
+        // was lost that way).
         let next_id = self.next_id;
         let due = (0..OUTBOX_LEN)
-            .filter_map(|i| self.outbox[i].filter(|o| o.next_us <= t_us).map(|o| (i, next_id.wrapping_sub(o.packet.header.id))))
-            .max_by_key(|&(_, age)| age);
+            .filter_map(|i| {
+                self.outbox[i].filter(|o| o.next_us <= t_us).map(|o| {
+                    (i, (self.cfg.priority(o.packet.header.port), next_id.wrapping_sub(o.packet.header.id)))
+                })
+            })
+            .max_by_key(|&(_, key)| key);
         if let Some((i, _)) = due {
             let mut o = self.outbox[i].expect("due");
             o.packet.header.attempt = o.tries.min(MAX_ATTEMPT);
@@ -569,7 +600,7 @@ impl<const P: usize> MeshOf<P> {
     }
 
     fn send_ack(&mut self, to: u16, id: u16) {
-        let Some(slot) = self.outbox_slot() else {
+        let Some(slot) = self.outbox_slot_for(PRIO_HIGH) else {
             self.stats.dropped_full += 1;
             return;
         };
@@ -818,6 +849,75 @@ pub(crate) mod tests {
         assert_eq!(Packet::decode(&out[..n]).unwrap().header.id, c);
         assert!(m.next_tx(0, &mut out).is_none());
         assert_eq!((m.outbox_cap(), m.outbox_free()), (OUTBOX_LEN, OUTBOX_LEN));
+    }
+
+    /// Splanc: a full outbox gives a lower class's packet up for a higher one (never the
+    /// reverse, never one of the same class), and the higher class due goes out first.
+    #[test]
+    fn outbox_drop_policy_and_order_favour_the_higher_class() {
+        const CTL: u8 = 16;
+        const LOG: u8 = 27;
+        let cfg = MeshConfig { high_ports: 1 << CTL, bulk_from: 23, ..MeshConfig::default() };
+        let mut m = Mesh::new(1, cfg, 7);
+        // Bulk fills the outbox: another bulk packet is refused, a control takes the oldest
+        // bulk packet's slot.
+        let logs: Vec<u16> = (0..OUTBOX_LEN).map(|_| m.send(2, LOG, b"log", false).unwrap()).collect();
+        assert!(m.send(2, LOG, b"log", false).is_none());
+        assert_eq!(m.outbox_used(), OUTBOX_LEN);
+        let c1 = m.send(2, CTL, b"ctl", true).unwrap();
+        assert_eq!(m.stats.outbox_evicted, 1);
+        assert!(m.outbox.iter().flatten().all(|o| o.packet.header.id != logs[0]));
+        // Controls fill it: a control never evicts a control, a log never evicts anything.
+        for _ in 1..OUTBOX_LEN {
+            m.send(2, CTL, b"ctl", true).unwrap();
+        }
+        assert_eq!(m.stats.outbox_evicted, OUTBOX_LEN as u32);
+        assert!(m.send(2, CTL, b"ctl", true).is_none());
+        assert!(m.send(2, LOG, b"log", false).is_none());
+        assert!(!m.can_send());
+        // Order: a control queued after a log frame still goes first.
+        let mut m = Mesh::new(1, cfg, 7);
+        let l = m.send(2, LOG, b"log", false).unwrap();
+        let c = m.send(2, CTL, b"ctl", false).unwrap();
+        let mut out = [0u8; MAX_PACKET];
+        let n = m.next_tx(0, &mut out).unwrap();
+        assert_eq!(Packet::decode(&out[..n]).unwrap().header.id, c, "the control goes before the older log frame");
+        let n = m.next_tx(0, &mut out).unwrap();
+        assert_eq!(Packet::decode(&out[..n]).unwrap().header.id, l);
+        assert!(m.next_tx(0, &mut out).is_none());
+        assert_ne!(c1, 0);
+    }
+
+    /// Splanc: the outbox order is (priority class, age): the highest class due first, and
+    /// within a class the oldest packet, whatever its slot. A live move and its commit (both
+    /// controls) queued with a device-log frame: the controls go first, the older one first
+    /// even when the newer one refilled a lower slot (a member refuses a control whose
+    /// sequence is not above the last it accepted, so slot order lost commits), and the log
+    /// frame last although it is older than both.
+    #[test]
+    fn outbox_sends_class_first_then_oldest_with_a_live_move_and_a_log_frame() {
+        const CTL: u8 = 16;
+        const LOG: u8 = 27;
+        let cfg = MeshConfig { high_ports: 1 << CTL, bulk_from: 23, ..MeshConfig::default() };
+        let mut m = Mesh::new(1, cfg, 7);
+        fn next(m: &mut Mesh) -> u16 {
+            let mut out = [0u8; MAX_PACKET];
+            let n = m.next_tx(0, &mut out).unwrap();
+            Packet::decode(&out[..n]).unwrap().header.id
+        }
+        // slot 0: an earlier control (goes out and frees its slot), slot 1: the log frame,
+        // slot 2: the live move.
+        let earlier = m.send(BROADCAST, CTL, b"ctl", false).unwrap();
+        let log = m.send(2, LOG, b"log", false).unwrap();
+        let live = m.send(BROADCAST, CTL, b"live", false).unwrap();
+        assert_eq!(next(&mut m), earlier);
+        // The commit refills slot 0: the lowest slot, the newest packet.
+        let commit = m.send(BROADCAST, CTL, b"commit", false).unwrap();
+        assert_eq!(m.outbox[0].map(|o| o.packet.header.id), Some(commit));
+        assert_eq!(next(&mut m), live, "the older control first, not the lowest slot");
+        assert_eq!(next(&mut m), commit);
+        assert_eq!(next(&mut m), log, "the log frame after every control, although older");
+        assert!(m.next_tx(0, &mut [0u8; MAX_PACKET]).is_none());
     }
 
     #[test]

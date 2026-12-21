@@ -91,6 +91,9 @@ void ns_mesh_test_reset(void *m) __attribute__((weak));
 uint32_t ns_mesh_replay(void *m, uint32_t n) __attribute__((weak));
 uint32_t ns_mesh_report(void *m, uint32_t what, uint32_t idx, uint8_t *out, uint32_t cap, int64_t now_us)
     __attribute__((weak));
+// The most lines a report group prints: mesh_ffi.rs REPORT_MAX_LINES (keep equal; the Rust side
+// asserts every group fits). A console loop reads a group until its first empty line.
+constexpr uint32_t kMeshReportMaxLines = 16;
 uint8_t *ns_mesh_block(void *m) __attribute__((weak));
 void ns_mesh_clock(void *m, int64_t esp_before, uint32_t tsf, int64_t esp_after) __attribute__((weak));
 void ns_mesh_set_ap(void *m, const uint8_t *bssid) __attribute__((weak));
@@ -158,6 +161,19 @@ void ns_mesh_dispatch_done(void *m, uint32_t status, uint32_t code) __attribute_
 void lm_mesh_staged_cancel() __attribute__((weak));
 uint32_t ns_mesh_status_due(void *m, int64_t now_us) __attribute__((weak));
 void ns_mesh_conns(void *m, uint32_t ws, uint32_t ble) __attribute__((weak));
+// Device-log reads through the gateway (docs/design/device-log.md L3, mesh_gw.rs). Member:
+// the request waiting for this device's handler and its answer (one mesh frame). Gateway:
+// an app arm that is a look control (`ns_mesh_app` sees every frame on a player; a front end
+// that forwards one to its P4 says so here), holding reads off for 500 ms.
+uint32_t ns_mesh_take_devlog(void *m, uint32_t *answer_cap) __attribute__((weak));
+uint32_t ns_mesh_devlog_request(void *m, uint32_t max_bytes, uint8_t *out, uint32_t cap, uint32_t *asked)
+    __attribute__((weak));
+void ns_mesh_devlog_answer(void *m, const uint8_t *msg, uint32_t len) __attribute__((weak));
+void ns_mesh_note_arm(void *m, uint32_t arm, int64_t now_us) __attribute__((weak));
+// main.cpp / relay_main.cpp (L1's device-log server): answer `msg` (a ClientMessage{
+// get_device_log} for THIS chip) into out[0..cap): the ServerMessage{device_log} length, or
+// <= 0. Absent: a member does not answer reads over the mesh (the gateway times out).
+int32_t lm_devlog_serve(const uint8_t *msg, uint32_t len, uint8_t *out, uint32_t cap) __attribute__((weak));
 // The kiosk's return to the show for the group a visitor played (D-720, mesh_gw.rs).
 int64_t ns_mesh_visitor_return(void *m, uint32_t group, uint32_t lead_ms, int64_t now_us) __attribute__((weak));
 // main.cpp (the player; absent from the OTA loader): dispatch a relayed control as if the
@@ -492,7 +508,8 @@ uint32_t tick_stack_used() {
 void report(uint32_t what) {
   char line[640];
   int64_t now = esp_timer_get_time();
-  for (uint32_t i = 0; i < 16; i++) {
+  // Until the group's first empty line (mesh_ffi.rs REPORT_MAX_LINES bounds every group).
+  for (uint32_t i = 0; i < kMeshReportMaxLines; i++) {
     if (!ns_mesh_report(g_mesh, what, i, reinterpret_cast<uint8_t *>(line), sizeof line, now)) break;
     Console().printf("%s\n", line);
     tee(line);
@@ -515,6 +532,33 @@ __attribute__((noinline, cold)) bool listen_wait() {
   g_listen_next_us = t + kListenPassUs;
   return false;
 }
+// Member: the device-log request the mesh holds (L3), answered from this chip's handler
+// with at most one mesh frame (`acap`): the handler sizes its reply to the room it is given,
+// so it is asked again with less data until the whole reply fits the frame. `x` is the mesh
+// block's transfer buffer (ns_mesh_xfer): the request at its start, the reply after it.
+__attribute__((noinline, cold)) void serve_devlog(uint8_t *x, uint32_t xcap) {
+  constexpr uint32_t kReq = 64;
+  if (xcap <= kReq + 256) return;
+  uint32_t acap = 0;
+  if (!ns_mesh_take_devlog(g_mesh, &acap)) return;
+  int32_t n = -1;
+  uint32_t max = 0;  // first: what the gateway asked (at most one frame's worth)
+  for (int pass = 0; lm_devlog_serve && pass < 4; pass++) {
+    uint32_t asked = 0;
+    const uint32_t rn = ns_mesh_devlog_request(g_mesh, max, x, kReq, &asked);
+    if (!rn) break;
+    n = lm_devlog_serve(x, rn, x + kReq, xcap - kReq);
+    if (n <= 0 || (uint32_t)n <= acap) break;
+    // Too big for the frame: ask for that much less data (a binary part rounds down to
+    // whole records), never for 0 (that is "the device's cap").
+    const uint32_t over = (uint32_t)n - acap;
+    n = -1;
+    if (asked <= over + 1) break;
+    max = asked - over;
+  }
+  ns_mesh_devlog_answer(g_mesh, x + kReq, n > 0 ? (uint32_t)n : 0);
+}
+
 // Discovery (docs/design/mesh-discovery-invite.md §5), once per pass: the beacons the BLE
 // scan heard go to the stack; the stack's duties set the advert's beacon and the scan duty
 // (the controller duty-cycles it). Never on a gateway's or a controlled lamp's radio time:
@@ -580,6 +624,9 @@ void service(bool assoc) {
       ns_mesh_control_done(g_mesh, st == 0 ? 0 : 1, code);
     }
   }
+  // A device-log read for this member (L3): after its relayed controls, at most one per pass
+  // (and per 200 ms: the mesh's own cap), clamped to one mesh frame.
+  if (ns_mesh_take_devlog) serve_devlog(x, xcap);
   // Effect sharing (M6): a scene's blobs applied (staged for the render task, or loaded),
   // the gateway's second phase and catch-ups; on loopTask's stack, like relayed control.
   if (ns_mesh_scenes) ns_mesh_scenes(g_mesh, esp_timer_get_time());
@@ -640,9 +687,17 @@ extern "C" uint32_t lm_mesh_on_tick_stack(uint32_t (*fn)(void)) {
 // One MESH INFO / NB / STATS line (`what` 0 / 1 / 2, line `idx`) into `out`: its length,
 // 0 when the mesh is off or there is no such line. The front end (relay_main.cpp) sends its
 // MESH INFO to the P4's console, its own console being unwired on the P4 boards.
+// (lm_mesh_report_max_lines: how many to ask for at most; the group ends at its first 0.)
+extern "C" uint32_t lm_mesh_report_max_lines() { return kMeshReportMaxLines; }
 extern "C" uint32_t lm_mesh_report_line(uint32_t what, uint32_t idx, char *out, uint32_t cap) {
   if (!g_mesh || cap == 0) return 0;
   return ns_mesh_report(g_mesh, what, idx, reinterpret_cast<uint8_t *>(out), cap, esp_timer_get_time());
+}
+
+// An app arm a front end handled without lm_mesh_app (forwarded to its P4): a look control
+// holds the mesh's device-log reads off (mesh_gw.rs ns_mesh_note_arm).
+extern "C" void lm_mesh_note_arm(uint32_t arm) {
+  if (g_mesh && ns_mesh_note_arm) ns_mesh_note_arm(g_mesh, arm, esp_timer_get_time());
 }
 
 // Whether the mesh is on (the front end keeps its P4's effect frame only while it is): in a
