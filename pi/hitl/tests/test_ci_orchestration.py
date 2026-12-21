@@ -215,6 +215,7 @@ def test_poe_switch_login_reaches_the_tests_by_name_only():
     assert not re.search(r"--test_env=TPLINK_\w+=", t), "never --test_env=NAME=value"
     assert not re.search(r"echo[^\n]*TPLINK_", t), "never echo the switch login"
 
+
 def test_merge_train_prs_reserve_in_the_merge_queue_class():
     m = re.search(r"(?m)^\s*HITL_PRIORITY:\s*(.+?)\s*$", _text())
     expr = m.group(1)

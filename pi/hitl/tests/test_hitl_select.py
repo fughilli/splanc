@@ -316,6 +316,7 @@ def test_the_cli_skips_quarantined_tests(tmp_path):
     assert "//pi/hitl/harness:rig_isolation" not in out.read_text().split()
     assert "pool_count=3" in gh.read_text()
 
+
 # --- soak gating (owner decision 2026-12-17) ---------------------------------
 
 SOAK = "//pi/hitl/harness:rejoin_loop"
