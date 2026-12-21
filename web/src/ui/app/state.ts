@@ -18,6 +18,7 @@ import { connectionRegistry, deviceHostKey } from "../../net/connectionRegistry"
 import { nativeSocketFactory } from "../../net/nativeSocket";
 import { isBleUrl } from "../../net/bleTransport";
 import { deviceStore } from "../../store/deviceStore";
+import { currentSelection, loadSelection } from "../../store/activeSelection";
 import { logEvent, setAppLogRedaction } from "../../store/appLogStore";
 import { connTransition, opaqueDeviceId } from "../../store/appLog";
 
@@ -52,7 +53,10 @@ import { meshResultSummary, nodeLabel } from "../screens/meshModel";
 import { FLOW_KEEPALIVE_MS, FlowHoldPolicy } from "./flowHold";
 import { strayErrorNotice } from "./strayError";
 import { bootInfo, type BootInfo } from "../../net/lastReset";
-import { deviceEvents, restartEvent } from "../../store/deviceEvents";
+import { addressEvent, connectionEvent, deviceEvents, restartEvent } from "../../store/deviceEvents";
+import { findDevice, probeIdentity, type RedialResult } from "../../net/redial";
+import { discovery, type FoundFixture } from "../../net/discovery";
+import { closeLogData, closeSummary, isDeliberate, type AppCloseCause, type SocketCloseInfo } from "../../net/closeReason";
 
 export interface ConnStatus {
   state: PillState;
@@ -64,7 +68,7 @@ export interface ConnStatus {
    * it), so the failure is far likelier the device being busy with another client
    * (it serves one Wi-Fi session) or unreachable — the sheet says so and the client
    * keeps retrying by itself (#444). */
-  trustKind?: "first" | "again";
+  trustKind?: "first" | "again" | "moved";
   /** Last server/connection error detail (surfaced in the device sheet). */
   error: string | null;
   /** The connected device reported a DIFFERENT certificate than the one first seen
@@ -88,6 +92,15 @@ class AppState {
   boot: BootInfo | null = null;
 
   private connTimer: number | null = null;
+
+  /** The client whose lamp is being looked for at a new address (redial), if any. */
+  private redialing: { devId: string; client: LedMapperClient | null; beside: boolean } | null = null;
+  /** When each device was last looked for (ms), for {@link REDIAL_COOLDOWN_MS}. */
+  private readonly redialAt = new Map<string, number>();
+  /** Per device: the https origin of its mDNS name, when a search found that name
+   * answering with a certificate this browser doesn't trust yet (the trust prompt then
+   * points there, so the trust survives later address changes). */
+  private readonly redialTrust = new Map<string, string>();
 
   /** Multi-step flows that keep the lamp's session (flowHold.ts). */
   readonly flows = new FlowHoldPolicy();
@@ -198,6 +211,10 @@ class AppState {
       /** Who the caller knows is at `wssUrl` (Improv: the device it just provisioned),
        * so a saved record that is another fixture moves aside (deviceStore.upsert). */
       expect?: { name?: string; bleId?: string };
+      /** Restore (no user action): the chosen lamp's MAC. A welcome from another lamp at
+       * this address (its lease went to another fixture) is not adopted: the app closes
+       * it and stays on the chosen lamp, shown not answering (F5). */
+      expectMac?: string;
     },
   ): void {
     this.hookForeground();
@@ -205,7 +222,7 @@ class AppState {
     // is the device we are about to connect to (every reload: restoreActive), that probe
     // opened a second wss next to this one, the player's one TLS slot took one of them
     // and reset the other, and the app sat at "retrying…" for ~3 s.
-    const freed = this.detach();
+    const freed = this.detach("switch_device");
     // A Bluetooth device is only reachable through its BLE socket factory (made by
     // the connect flow from a live GATT device). Without one, the fallback below
     // would hand `ble:<id>` to the native WssBridge, which crashes iOS. Keep it
@@ -243,6 +260,17 @@ class AppState {
     const trustedBefore = !factory && (opts?.trustedBefore === true || deviceStore.wssTrusted(wssUrl));
     if (trustedBefore) clientOpts.trustedBefore = true;
     const name = (): string => deviceStore.get(dev.id)?.label || label || hostOf(wssUrl);
+    // Attempts nothing answered since the last welcome: past REDIAL_AFTER_TIMEOUTS a
+    // saved lamp is looked for at a new address (F3), as it is when the retries end at
+    // "trust needed". Not over Bluetooth (no address to move).
+    let timeouts = 0;
+    // The retries ended at "trust needed" (reset on welcome): a refused attempt after
+    // that may also start a search (at most once a minute), beside the slow retries.
+    let gaveUp = false;
+    const redialable = !opts?.socketFactory && !isBleUrl(wssUrl);
+    const expectMac = opts?.expectMac;
+    const otherLamp = (w: WelcomeMessage | null | undefined): boolean =>
+      !!expectMac && !!w?.mac && normMac(w.mac) !== normMac(expectMac);
     if (factory) {
       clientOpts.socketFactory = factory;
       // …and tell the client the trust affordance is meaningless on this
@@ -269,6 +297,8 @@ class AppState {
       fallbackToastAt = now;
       toast(meshFallbackNotice(code));
     });
+    // The firmware the lamp last welcomed with (the close record outlives the welcome).
+    let fw: { version: string | null; build: string | null } | undefined;
     let wasLagging = false;
     client.onFpsState((s) => {
       if (s.aborted) toast(fpsAbortMessage(s), { error: true });
@@ -286,9 +316,13 @@ class AppState {
       // Say WHY an attempt failed while the client keeps retrying, so a device that
       // is off the network or busy isn't left at a bare "connecting (n)…" (#444).
       onAttemptFailed: (kind) => {
+        if (kind === "timeout" && this.client === client && redialable && ++timeouts >= REDIAL_AFTER_TIMEOUTS) {
+          if (this.maybeRedial(dev.id, client, `${timeouts} attempts not answered`, false)) return;
+        }
+        if (kind === "failed" && gaveUp && redialable) this.maybeRedial(dev.id, client, "still refused", true);
         if (this.client !== client || factory) return;
         if (kind === "timeout") {
-          this.setStatus({ certUrl: null, error: notAnsweringMessage(name(), hostOf(wssUrl)) });
+          this.setStatus({ ...this.movedTrust(dev.id), error: notAnsweringMessage(name(), hostOf(wssUrl)) });
         } else if ((trustedBefore || client.everConnected) && !this.status.certUrl) {
           this.setStatus({ error: refusedMessage(name()) });
         }
@@ -315,16 +349,21 @@ class AppState {
         this.setStatus({ state: "offline", text: "offline", certUrl: null, error: takenOverMessage(name()) });
       },
       onConnected: (w) => {
+        if (otherLamp(w)) {
+          if (this.client === client) this.refuseOtherLamp(client, dev.id, name(), wssUrl, w);
+          return;
+        }
+        timeouts = 0;
+        gaveUp = false;
+        this.redialTrust.delete(dev.id);
         this.setStatus({ state: "connecting", text: "syncing clock…", certUrl: null });
         // The lamp's boot (when + why it last restarted, welcome.uptime_s + last_reset):
         // the device sheet shows it, and every boot seen goes into the lamp's events
         // (the device card's Events; deduped by boot, so a reconnect adds nothing).
         const boot = bootInfo(w as never, Date.now());
         if (this.client === client) this.boot = boot;
-        if (boot) {
-          const fw = { version: w.fwVersion || null, build: w.fwGitCommit ? w.fwGitCommit.slice(0, 12) : null };
-          void deviceEvents.record(restartEvent(dev.id, boot, Date.now(), fw));
-        }
+        fw = { version: w.fwVersion || null, build: w.fwGitCommit ? w.fwGitCommit.slice(0, 12) : null };
+        if (boot) void deviceEvents.record(restartEvent(dev.id, boot, Date.now(), fw));
         // A Calibrate IMU solve that never reached this device (it dropped
         // mid-write): push it now, on every (re)connection, until confirmed.
         void pushPendingOnConnect(client, {
@@ -347,6 +386,10 @@ class AppState {
         // reconnect, and a device back in its updater wasn't called out.
         if (this.client === client) this.watchReconnect(dev.id);
       },
+      // Every socket lost, with why (net/closeReason.ts): the app log always, and the
+      // lamp's Events unless the user (or a flow) closed it on purpose.
+      onSocketClosed: (info) =>
+        recordClose(dev.id, { ...info, transport: factory ? (isBleUrl(wssUrl) ? "ble" : "bridge") : "wss" }, fw),
       onServerError: (code, msg) => {
         // An error nobody awaited (a refused slider batch, a busy front end): that change
         // didn't apply, but the connection is fine. A toast, never the connection state
@@ -359,14 +402,23 @@ class AppState {
       // The client gave up auto-retrying because the cert isn't trusted — show
       // the trust affordance and STOP hammering; the user's "Trust & connect"
       // does a fresh connect() once the cert is accepted.
-      onCertTrustNeeded: (url) =>
+      // A once-trusted lamp that keeps failing may be at a new address (F3): look for it
+      // by its MAC. A search that found its mDNS name untrusted points the prompt there.
+      onCertTrustNeeded: (url) => {
+        const warm = client.everConnected || trustedBefore;
+        const moved = warm ? this.redialTrust.get(dev.id) : undefined;
         this.setStatus({
           state: "connecting",
           text: "trust needed",
-          certUrl: certApprovalUrl(url),
-          trustKind: client.everConnected || trustedBefore ? "again" : "first",
+          certUrl: moved ?? certApprovalUrl(url),
+          trustKind: moved ? "moved" : warm ? "again" : "first",
           error: null,
-        }),
+        });
+        if (warm && redialable) {
+          gaveUp = true;
+          this.maybeRedial(dev.id, client, "trust needed at its saved address", true);
+        }
+      },
     };
     void (async () => {
       try {
@@ -378,6 +430,9 @@ class AppState {
         // failure path below. Also push a rename queued while disconnected so the
         // device's Bluetooth name tracks the display name the user set.
         const w = client.welcome;
+        // Another lamp answered for the chosen one (refused in onConnected): its welcome
+        // must not be folded into the chosen lamp's record either.
+        if (otherLamp(w)) return;
         if (w) {
           if (!factory) deviceStore.markWssOk(wssUrl);
           deviceStore.applyWelcome(dev.id, {
@@ -482,12 +537,12 @@ class AppState {
         // to a cert page that can't load either (#444). Likewise a device this browser
         // has reached before that the client is still retrying: no trust card yet.
         const timedOut = !factory && e instanceof ConnectFailedError && e.kind === "timeout";
-        if (this.client !== client) return;
+        if (this.client !== client || (this.redialing?.client === client && !this.redialing.beside)) return;
         if (timedOut || (trustedBefore && !client.hasGivenUp)) {
           this.setStatus({
             state: "connecting",
             text: "retrying…",
-            certUrl: null,
+            ...this.movedTrust(dev.id),
             error: timedOut ? notAnsweringMessage(name(), hostOf(wssUrl)) : refusedMessage(name()),
           });
           this.watchReconnect(dev.id);
@@ -536,6 +591,9 @@ class AppState {
       if (c.isConnected) {
         this.clearReconnectWatch();
         const w = c.welcome;
+        // A restore that reached another lamp was refused in onConnected (this.client is
+        // null then, so this is only a guard against folding its welcome in).
+        if (this.client !== c) return;
         if (devId !== undefined && w) {
           if (!isBleUrl(c.url) && !c.viaFactory) deviceStore.markWssOk(c.url);
           deviceStore.applyWelcome(devId, {
@@ -570,8 +628,134 @@ class AppState {
     }
   }
 
+  /**
+   * Look for the lamp `client` is failing to reach at a new address (soak finding F3:
+   * a power cut, a new DHCP lease, and the app dialed the old IP forever), unless it
+   * has no MAC to recognise it by, a search is running, or it was looked for within
+   * {@link REDIAL_COOLDOWN_MS}. Returns whether a search started.
+   *
+   * `beside`: the client's retries ended at "trust needed" and go on slowly (one refused
+   * handshake per GAVE_UP_RETRY_MS: a busy lamp, a rotated certificate, or a lamp that
+   * moved). The search then runs beside them, quietly: the trust card stays, the saved
+   * address is not dialed. Otherwise (nothing answers at the saved address) the
+   * client's retries pause while the search runs, the saved address is tried too, and
+   * the search owns the connection status.
+   */
+  private maybeRedial(devId: string, client: LedMapperClient, why: string, beside: boolean): boolean {
+    if (this.client !== client || this.redialing !== null || client.isConnected) return false;
+    const dev = deviceStore.get(devId);
+    if (!dev?.bleMac || isBleUrl(dev.wssUrl)) return false;
+    const now = Date.now();
+    if (now - (this.redialAt.get(devId) ?? -Infinity) < REDIAL_COOLDOWN_MS) return false;
+    this.redialAt.set(devId, now);
+    void this.redial(devId, client, why, beside);
+    return true;
+  }
+
+  /** The search itself (see net/redial.ts), then reconnect: at the address where the
+   * lamp's welcome carried its MAC (the record follows it there), else at the saved one. */
+  private async redial(devId: string, client: LedMapperClient | null, why: string, beside = false): Promise<void> {
+    const dev = deviceStore.get(devId)!;
+    this.redialing = { devId, client, beside };
+    const from = hostOf(dev.wssUrl);
+    const opaque = opaqueDeviceId(devId);
+    logEvent("conn", `${why}: looking for it by its MAC`, { device: opaque });
+    // Stop the saved address's retries first: they and the probes can reach the same
+    // lamp, which has one or two TLS slots.
+    if (client && !beside) {
+      connectionRegistry.unregister(client);
+      client.close("closed");
+    }
+    if (!beside) this.setStatus({ state: "connecting", text: "looking for it…", certUrl: null, error: lookingMessage(dev.label) });
+    const factory = nativeSocketFactory();
+    let result: RedialResult = { kind: "not_found", tried: [], nameUntrusted: null };
+    try {
+      const found = await discoverySnapshot();
+      result = await findDevice(dev, {
+        probe: (url) => probeIdentity(url, factory ? { socketFactory: factory } : {}),
+        found: () => found,
+        pinFor: (mac) => certPins.get(mac),
+        skipSaved: beside,
+        onAttempt: (a) =>
+          logEvent("conn", `looked at ${hostOf(a.url)} (${a.source}): ${a.outcome}${a.rejected ? `, ${a.rejected}` : ""}`, {
+            device: opaque,
+            ...(a.mac ? { answered: a.mac } : {}),
+          }),
+      });
+    } catch {
+      /* not found */
+    } finally {
+      this.redialing = null;
+    }
+    // The user connected elsewhere or disconnected meanwhile.
+    if (this.client !== client || deviceStore.activeId() !== devId) return;
+    if (result.kind === "found") {
+      this.redialTrust.delete(devId);
+      let url = dev.wssUrl;
+      if (result.url !== dev.wssUrl) {
+        const moved = deviceStore.readdress(devId, result.url, !factory);
+        if (moved) {
+          url = moved.wssUrl;
+          const to = hostOf(result.url);
+          logEvent("conn", `re-resolved ${dev.label} at ${to} (was ${from})`, { device: opaqueDeviceId(moved.id), via: result.source });
+          void deviceEvents.move(devId, moved.id);
+          void deviceEvents.record(addressEvent(moved.id, from, to, result.source, Date.now()));
+        }
+      }
+      if (client && url === client.url && !beside) this.resume(devId, client);
+      else this.connect(url, undefined, { coldRetryLimit: 6, ...(factory ? {} : { trustedBefore: true }) });
+      return;
+    }
+    logEvent("conn", `not found at a new address (tried ${result.tried.length}): retrying ${from}`, { device: opaque });
+    if (result.nameUntrusted && !factory) this.redialTrust.set(devId, `https://${result.nameUntrusted}/`);
+    if (beside) {
+      // The client is still retrying slowly: point its standing trust card at the name.
+      if (this.redialTrust.has(devId) && client && !client.isConnected && this.status.certUrl) {
+        this.setStatus(this.movedTrust(devId));
+      }
+      return;
+    }
+    // Keep retrying the saved address (a lamp that was only busy or slow comes back
+    // there), with the prompt to trust it under its name standing meanwhile.
+    if (client) this.resume(devId, client);
+    else this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
+    if (this.redialTrust.has(devId)) this.setStatus({ state: "connecting", text: "trust needed", ...this.movedTrust(devId) });
+  }
+
+  /** Reopen the client a search paused (the lamp is at, or only reachable at, its saved
+   * address): the same session object, so its listeners carry on; the reconnect watch
+   * runs the post-welcome chain, as after any background reconnect. */
+  private resume(devId: string, client: LedMapperClient): void {
+    connectionRegistry.register(client);
+    this.setStatus({ state: "connecting", text: "reconnecting…", certUrl: null, error: null });
+    void client.connect().catch(() => undefined);
+    this.watchReconnect(devId);
+  }
+
+  /** The status fields of the "moved" trust prompt for `devId`, while one stands (a
+   * search found its mDNS name with a certificate not trusted yet); else no prompt. */
+  private movedTrust(devId: string): Pick<ConnStatus, "certUrl" | "trustKind"> | { certUrl: null } {
+    const url = this.redialTrust.get(devId);
+    return url ? { certUrl: url, trustKind: "moved" } : { certUrl: null };
+  }
+
+  /** The user trusted lamp `devId`'s certificate under its mDNS name (the "moved" trust
+   * prompt, which disconnected to free the lamp's TLS slot): look for it now, instead
+   * of redialing the saved address it stopped answering at. */
+  redialDevice(devId: string): void {
+    const dev = deviceStore.get(devId);
+    if (!dev) return;
+    if (!dev.bleMac || isBleUrl(dev.wssUrl) || this.redialing !== null || this.client !== null) {
+      if (!this.client) this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6 });
+      return;
+    }
+    deviceStore.setActive(devId);
+    this.redialAt.set(devId, Date.now());
+    void this.redial(devId, null, "trusted under its name", false);
+  }
+
   disconnect(): void {
-    const wasActive = this.detach();
+    const wasActive = this.detach("user");
     // While connected the prober skips the active device; now that it's freed,
     // probe it immediately so its row flips to reachable/offline right away
     // instead of after up to a full poll interval.
@@ -579,7 +763,7 @@ class AppState {
   }
 
   /** Close the connection and clear the active device; returns the device it freed. */
-  private detach(): string | null {
+  private detach(why: AppCloseCause = "closed"): string | null {
     this.clearReconnectWatch();
     const old = this.client;
     this.boot = null;
@@ -587,7 +771,7 @@ class AppState {
     // deliberate close as a drop to watch for a reconnect.
     this.client = null;
     if (old) connectionRegistry.unregister(old);
-    old?.close();
+    old?.close(why);
     const wasActive = deviceStore.activeId();
     deviceStore.setActive(null);
     this.setStatus({ state: "offline", text: "offline", certUrl: null, error: null });
@@ -603,8 +787,18 @@ class AppState {
     this.setStatus(status);
   }
 
-  /** Restore the previously-active device on boot (back-compat with ?url=). */
-  restoreActive(urlOverride?: string | null): void {
+  /**
+   * Reconnect to the lamp the user last chose, on boot (back-compat with ?url=).
+   *
+   * Only to that lamp (soak finding F5): the choice is read from its durable copy
+   * (store/activeSelection.ts; localStorage alone lost it when Chrome was force-stopped),
+   * resolved by record id or, failing that, by the lamp's MAC, and connected with that
+   * MAC expected. If it doesn't answer, the app stays on it and says so (the client's
+   * "<name> isn't answering…" and its retries); it never falls back to another lamp.
+   * Nothing is chosen for the user when there is no saved choice. Resolves once the
+   * connect has been started (or skipped).
+   */
+  async restoreActive(urlOverride?: string | null): Promise<void> {
     // A restored device is one we've already connected to, so its cert is almost
     // certainly still trusted — a fresh-page reconnect that fails is far more
     // likely a slow cold handshake (heap-tight C6, maybe still booting) than a
@@ -615,10 +809,59 @@ class AppState {
       this.connect(urlOverride, undefined, { coldRetryLimit: 6 });
       return;
     }
-    const active = deviceStore.active();
+    const before = currentSelection()?.at ?? 0;
+    const { sel, source } = await loadSelection();
+    // The user picked a lamp (or disconnected) while the saved choice was being read.
+    if (this.client !== null || (currentSelection()?.at ?? 0) > before) return;
+    if (!sel?.id) {
+      if (deviceStore.activeId() !== null) deviceStore.setActive(null);
+      return;
+    }
+    let hit = deviceStore.resolveSelection(sel);
+    const who = sel.label || "the chosen lamp";
+    if (!hit && sel.url && !isBleUrl(sel.url)) {
+      // Its record was lost with the uncommitted device list (chosen for the first time
+      // right before the kill): the selection itself says where the lamp was.
+      const dev = deviceStore.upsert(sel.url, sel.label || undefined);
+      hit = { dev, by: "id" };
+    }
+    if (!hit) {
+      logEvent("conn", `restore: ${who} is no longer saved; not connecting to any other lamp`, {
+        device: opaqueDeviceId(sel.id),
+        source,
+      });
+      return;
+    }
+    const { dev, by } = hit;
+    const mac = sel.mac || dev.bleMac;
+    logEvent(
+      "conn",
+      `restore: reconnecting to ${dev.label} at ${hostOf(dev.wssUrl)} (chosen ${ageText(Date.now() - sel.at, sel.at)}; ` +
+        `from ${source}${by === "mac" ? ", found by its MAC" : ""})`,
+      { device: opaqueDeviceId(dev.id), source, by, ...(mac ? { mac } : {}) },
+    );
+    // The selection may be newer than the localStorage copy this page started with.
+    if (deviceStore.activeId() !== dev.id) deviceStore.setActive(dev.id);
     // A Bluetooth device can't be reopened from its stored key alone (it needs a
     // fresh GATT pick/scan), so don't auto-restore it on boot.
-    if (active && !isBleUrl(active.wssUrl)) this.connect(active.wssUrl, undefined, { coldRetryLimit: 6 });
+    if (isBleUrl(dev.wssUrl)) return;
+    this.connect(dev.wssUrl, undefined, { coldRetryLimit: 6, ...(mac ? { expectMac: mac } : {}) });
+  }
+
+  /** A restore reached ANOTHER lamp at the chosen lamp's saved address (its lease went
+   * to another fixture). Close it without adopting it; the chosen lamp stays selected and
+   * is shown not answering, with Connect one tap away. */
+  private refuseOtherLamp(client: LedMapperClient, devId: string, name: string, wssUrl: string, w: WelcomeMessage): void {
+    this.clearReconnectWatch();
+    connectionRegistry.unregister(client);
+    this.client = null;
+    client.close("closed");
+    const other = w.deviceName || w.mac || "another lamp";
+    logEvent("conn", `restore: ${hostOf(wssUrl)} answered as ${other}, not ${name}: not adopting it; ${name} stays selected`, {
+      device: opaqueDeviceId(devId),
+      answered: w.mac ?? "",
+    });
+    this.setStatus({ state: "offline", text: "offline", certUrl: null, error: otherLampMessage(name, hostOf(wssUrl), other) });
   }
 
   setSelectedMap(id: string | null): void {
@@ -658,6 +901,32 @@ class AppState {
   }
 }
 
+/**
+ * Record a lost socket (client.ts onSocketClosed): one app-log line with the whole close
+ * record (the diagnostics export and every Report carry the app log), and an entry in the
+ * lamp's Events, unless the user or a flow closed it on purpose. Repeats of the same close
+ * coalesce there (deviceEvents.mergeEvent). Never throws.
+ */
+export function recordClose(
+  deviceId: string,
+  info: SocketCloseInfo,
+  firmware?: { version: string | null; build: string | null },
+  nowMs = Date.now(),
+): void {
+  try {
+    const background = !pageVisible();
+    logEvent("conn", `socket closed: ${closeSummary(info)}`, {
+      device: opaqueDeviceId(deviceId),
+      background,
+      ...closeLogData(info),
+    });
+    if (isDeliberate(info)) return;
+    void deviceEvents.record(connectionEvent(deviceId, info, nowMs, { background, ...(firmware ? { firmware } : {}) }));
+  } catch {
+    /* logging never breaks the connection */
+  }
+}
+
 /** How long a provisional Bluetooth entry whose first connect failed may keep retrying
  * (the client's backoff: 1 + 2 + 4 + 8 s) before it is dropped as unreachable. */
 const BLE_RETRY_GRACE_MS = 20_000;
@@ -672,6 +941,54 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
+}
+
+/** Attempts nothing answered at a saved lamp's address (each bounded at 10 s) before it
+ * is looked for elsewhere (F3). Refused attempts don't count here (a busy or rebooting
+ * lamp refuses); those end at "trust needed", which starts a search too. The saved
+ * address is tried first, so a lamp that was only slow costs one extra handshake. */
+export const REDIAL_AFTER_TIMEOUTS = 2;
+/** A lamp is looked for at most this often (ms) while it stays unreachable. */
+export const REDIAL_COOLDOWN_MS = 60_000;
+/** How long discovery (a paired bridge, the iOS app's Bonjour browse) gets to report. */
+const DISCOVERY_SETTLE_MS = 3_000;
+
+/** What discovery knows now; it first listens a moment where it has a source. */
+async function discoverySnapshot(): Promise<FoundFixture[]> {
+  if (discovery.reach() === "browser") return discovery.list();
+  const stop = discovery.start();
+  await new Promise<void>((r) => setTimeout(r, DISCOVERY_SETTLE_MS));
+  const list = discovery.list();
+  stop();
+  return list;
+}
+
+/** Status detail while a lamp is looked for at a new address. */
+export function lookingMessage(name: string): string {
+  return `${name} isn't answering at its saved address. Looking for it on this network (it may have a new address)…`;
+}
+
+/** Status detail when a restore found another lamp at the chosen lamp's address. */
+export function otherLampMessage(name: string, host: string, other: string): string {
+  return (
+    `${name} isn't answering at ${host}: another lamp (${other}) answers there now. ` +
+    `${name} may be off or on a new address. Tap Connect to try again.`
+  );
+}
+
+/** Same hardware MAC, whatever the case / separators. */
+function normMac(m: string): string {
+  return m.replace(/[^0-9a-f]/gi, "").toUpperCase();
+}
+
+/** "12 s ago" / "3 min ago" / "2 h ago" for the restore log line (an older install's
+ * selection has no date). */
+function ageText(ms: number, at: number): string {
+  if (at <= 0) return "before this app version";
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 120) return `${s} s ago`;
+  if (s < 7200) return `${Math.round(s / 60)} min ago`;
+  return `${Math.round(s / 3600)} h ago`;
 }
 
 /** Status detail while nothing answers a connect attempt (the client keeps retrying). */
