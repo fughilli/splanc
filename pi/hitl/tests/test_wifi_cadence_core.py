@@ -130,3 +130,20 @@ def test_policy_round_trip_checks():
     assert any("did not lease" in x for x in p)
     # A reset while going offline is a failure (the reboot in the boot step is expected).
     assert any("reset" in x for x in core.grade_policy(to_off + "ESP-ROM:esp32c6\n", boot, back))
+
+
+def test_short_capture_and_empty_baseline():
+    # The analyzer's own verdict on a capture that overran (run 50623268839).
+    la = {
+        "capture": {
+            "short_capture": True,
+            "notes": ["received 9505280 of 294000000 samples: acquisition stopped early"],
+        },
+        "frames": [{"start_us": 68159.9}, {"start_us": 253715.6}],
+    }
+    assert "stopped early" in core.capture_short(la)
+    assert core.capture_short({"capture": {"short_capture": False}}) is None
+    assert core.capture_short(None) is None
+    # Every frame inside the warm-up: no periods, no baseline, no StatisticsError.
+    assert core.wire_periods(la["frames"]) == []
+    assert core.baseline([]) is None
