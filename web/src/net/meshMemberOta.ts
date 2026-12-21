@@ -27,7 +27,9 @@ export interface MeshGatewayLink {
 }
 
 /** MeshOtaTunnel poll values (ledmapper.proto). */
-const TUNNEL = { idle: 0, sending: 1, done: 2, failed: 3 } as const;
+// unreachable: the gateway reached the member through another one (a relay, design §19.7)
+// and that one stopped answering, or no longer hears it.
+const TUNNEL = { idle: 0, sending: 1, done: 2, failed: 3, unreachable: 4 } as const;
 
 export interface MeshMemberOtaOptions {
   /** The member's uptime that counts as healthy (s): past its own 120 s deadline. */
@@ -48,7 +50,7 @@ class TunnelTimeout extends Error {
 }
 
 const ADMIN_TEXT: Record<string, string> = {
-  MESH_ADMIN_UNSUPPORTED: "The connected fixture can't reach it directly over Wi-Fi. Connect to a fixture next to it and try again.",
+  MESH_ADMIN_UNSUPPORTED: "No fixture on the mesh can reach it over Wi-Fi right now. Check it is powered, or connect to a fixture next to it and try again.",
   MESH_ADMIN_BUSY: "Another fixture is updating through this one. Try again when it is done.",
   MESH_ADMIN_ADMIN_ONLY: "Only the mesh's owner can update its fixtures.",
   MESH_ADMIN_NO_MEMORY: "The connected fixture is short of memory right now. Try again in a minute.",
@@ -162,6 +164,9 @@ export class MeshMemberOtaDevice implements OtaDevice {
           const m = decodeServer(bytes(p.reply)) as ServerMessage & Partial<OtaStatusFlat>;
           if ((m as { type: string }).type !== "ota_status") throw new TunnelTimeout(`unexpected ${(m as { type: string }).type}`);
           return flatStatus(m);
+        }
+        if (p.value === TUNNEL.unreachable) {
+          throw new OtaError("mesh_unreachable", "The fixture carrying the update to it stopped answering. Move them closer, or connect to a fixture next to it, and try again.");
         }
         if (p.value === TUNNEL.failed || p.value === TUNNEL.idle) break;
         if (Date.now() > end) throw new TunnelTimeout(String(msg["type"]));

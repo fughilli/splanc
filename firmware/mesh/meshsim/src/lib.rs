@@ -747,6 +747,24 @@ impl Backhaul for SimPort {
         MTU
     }
 
+    /// The stations this radio hears (on its channel, above its rate's sensitivity), as the
+    /// Wi-Fi leg's neighbour table reports them for the topology: strongest first.
+    fn links(&self, _now_us: i64, out: &mut [splanc_mesh::topo::Link]) -> usize {
+        let m = self.air.0.borrow();
+        let me = self.index;
+        let mut v: Vec<(NodeId, f64)> = (0..m.st.len())
+            .filter(|&j| j != me && m.st[j].online)
+            .filter(|&j| m.st[me].chan == 0 || m.st[j].chan == 0 || m.st[j].chan == m.st[me].chan)
+            .filter_map(|j| m.rssi(j, me).filter(|&r| r >= m.m.rate.sensitivity_dbm()).map(|r| (m.st[j].id, r)))
+            .collect();
+        v.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let n = v.len().min(out.len());
+        for (o, (id, r)) in out.iter_mut().zip(v) {
+            *o = splanc_mesh::topo::Link { node: id, rssi: r.clamp(-128.0, 0.0) as i8, tx_pct: splanc_mesh::topo::TX_UNKNOWN, range: None };
+        }
+        n
+    }
+
     fn send(&mut self, frame: &[u8], dst: Option<NodeId>) -> Result<(), Busy> {
         self.send_class(frame, dst, TxClass::Data)
     }
@@ -857,6 +875,10 @@ pub enum Ev {
     WallClock { gen: u32, origin: NodeId },
     Ejected,
     OtaHandoff(Vec<u8>),
+    /// §19.7: the admin's relay command for this node, from the gateway `origin`.
+    OtaRelay { origin: NodeId, body: Vec<u8> },
+    /// §19.7: a relayed member update's piece (`T_SEG` / `T_BACK`).
+    OtaRelayData { origin: NodeId, body: Vec<u8> },
     Scene { origin: NodeId, msg: SceneMsg },
     SceneFailed { origin: NodeId, op_id: u32, code: u16 },
     Blob(BlobDone),
@@ -883,6 +905,8 @@ impl From<Event<'_>> for Ev {
             Event::WallClock { gen, origin } => Ev::WallClock { gen, origin },
             Event::Ejected => Ev::Ejected,
             Event::OtaHandoff { body } => Ev::OtaHandoff(body.to_vec()),
+            Event::OtaRelay { origin, body } => Ev::OtaRelay { origin, body: body.to_vec() },
+            Event::OtaRelayData { origin, body } => Ev::OtaRelayData { origin, body: body.to_vec() },
             Event::Scene { origin, msg } => Ev::Scene { origin, msg },
             Event::SceneFailed { origin, op_id, code } => Ev::SceneFailed { origin, op_id, code },
             Event::Blob(d) => Ev::Blob(d),

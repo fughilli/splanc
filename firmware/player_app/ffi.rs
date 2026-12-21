@@ -3949,8 +3949,10 @@ pub const FEATURES: &[&str] = features!();
 /// `MeshState.nearby` (docs/design/mesh-discovery-invite.md).
 /// "mesh_member_ota": a gateway takes `mesh_admin.ota_handoff` / `.ota_tunnel` and proxies a
 /// member's firmware update over the mesh (same design, §19).
+/// "mesh_member_relay": it also reaches a member it can't hear, through a member that does
+/// (§19.7, D-921: multi-hop in v1). The app offers member updates only with this.
 #[cfg(all(lm_mesh, not(lm_ota_inapp)))]
-pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite", "mesh_member_ota");
+pub const FEATURES: &[&str] = features!("mesh", "mesh_cue", "fx_hold", "mesh_store", "mesh_invite", "mesh_member_ota", "mesh_member_relay");
 /// The ESP32-P4 player (docs/design/p4-c6-split.md §5.1) takes its update in the app
 /// itself, through the C6 front end: no restart into a loader before the transfer.
 ///

@@ -3464,3 +3464,255 @@ fn a_member_update_through_the_gateway_never_costs_a_control() {
         assert!(ops.contains(op), "member 1 missed commit {op}");
     }
 }
+
+/// Multi-hop member updates (§19.7, owner decision D-921): member 2 is out of the gateway's
+/// range (no radio link at all), member 1 hears both. The gateway finds member 1 in the
+/// topology, sends it the relay command; member 1 answers READY; the gateway hands member 2
+/// its update naming member 1 as the proxy. Then 64 KB in 4 KB messages: gateway -> member 1
+/// as pieces over the mesh (BULK, want-ack), member 1 -> member 2's loader through the tunnel
+/// (aux), the loader's replies back the same way. Meanwhile the app drags two sliders at 60 Hz
+/// on member 1 itself (the relay: the worst case) with a commit every 2 s. No control is
+/// refused BUSY, member 1 ends on the final values with every commit, the loader gets every
+/// message once and in order.
+#[test]
+fn a_member_out_of_the_gateways_range_is_updated_through_a_relay_member() {
+    use splanc_mesh::member_ota::{OtaHandoff, OtaRelay};
+    use splanc_mesh::ota_relay::{piece_size, write_ready, Got, In, Out, OutAction, OutState, Piece, T_BACK};
+    use splanc_ota::tunnel::{Receiver, RxEvent, SendState, Sender, Session, FRAG, MAX_FRAME};
+    const R: usize = 1;
+    const M: usize = 2;
+    let mut w = room(3, 73);
+    w.air.link(GW, M, None); // the gateway and member 2 cannot hear each other
+    let all: Vec<usize> = (0..3).collect();
+    let c = creds(&w);
+    form(&mut w, &all, &c, 0, 40_000);
+    w.unlock_and_sync(GW, SESSION, &[R, M], 30_000).expect("synced");
+    // Every lamp reports its topology (the firmware's 1 Hz status pass reports a pose, unposed
+    // here), so the gateway learns who hears member 2.
+    for n in 0..3 {
+        w.nodes[n].stack.set_pose(splanc_mesh::topo::PoseKnown::Unposed);
+    }
+    w.run_until(40_000, |w| w.nodes[GW].stack.ota_relay_for(w.local(GW), id(M)).is_some()).expect("member 2 is in someone's topology");
+    assert_eq!(w.nodes[GW].stack.ota_relay_for(w.local(GW), id(M)), Some(id(R)), "member 1 hears it, the gateway does not");
+
+    let s = Session { key: [9; 16], tag: 0x5151 };
+    let cmd = OtaRelay { node: id(R), target: id(M), tag: s.tag, key: s.key };
+    let t = w.local(GW);
+    w.nodes[GW].stack.ota_relay(t, CONN, &cmd).expect("relay command");
+    let mut out = Out::new(id(R), id(M), s.tag, t);
+    let size = piece_size(w.nodes[GW].stack.node.max_payload());
+    let msgs: Vec<Vec<u8>> = (0..16).map(|k| (0..4136).map(|j| (k * 11 + j) as u8).collect()).collect();
+    let (mut k, mut got, mut lbuf) = (0usize, Vec::<Vec<u8>>::new(), vec![0u8; FRAG * 4]);
+    // The relay (member 1): its In, its tunnel to member 2's loader, its message buffer.
+    let mut inn: Option<In> = None;
+    let mut tx = Sender::new(s);
+    let mut rbuf = vec![0u8; FRAG * 4];
+    let mut rmsg_len = 0usize;
+    let mut reply_back: Option<(u16, Vec<u8>, usize)> = None;
+    let mut ready_out: Option<Vec<u8>> = None;
+    let (mut relay_aux, mut loader_aux): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
+    let mut rx = Receiver::new(s);
+    let mut handed = false;
+    let mut cur = [0usize; 3];
+    let mut gpiece = vec![0u8; 256];
+    assert!(out.begin(msgs[0].len(), size, t), "the first message waits for READY");
+
+    let only_r = { let mut ids = [0; Targets::MAX_NODES]; ids[0] = id(R); Targets::Nodes { ids, n: 1 } };
+    let (hz, mut i, mut busy, mut last, mut commits) = (60u32, 0u32, 0u32, [0f32; 2], Vec::new());
+    let period = 1_000_000 / hz as i64;
+    let (t0, mut next, mut done_at) = (w.now(), w.now(), None);
+    let a0 = w.air.stats();
+    while done_at.is_none() || i < 6 * hz {
+        assert!(w.now() - t0 < 300_000_000, "update stalled at message {k}: {:?} {:?}", out.state, out.stats);
+        if w.now() >= next {
+            let slot = 1 + (i % 2);
+            let v = i as f32 / 1000.0 + slot as f32;
+            last[(slot - 1) as usize] = v;
+            let t = w.local(GW);
+            match w.nodes[GW].stack.relay_control(t, CONN, 5_000 + i, only_r, &set_uniforms_msg(&[(slot, v)], false, i + 1)) {
+                Ok(_) => {}
+                Err(SendError::QueueFull | SendError::Counter) => busy += 1,
+                Err(e) => panic!("batch {i}: {e:?}"),
+            }
+            if i > 0 && i % (2 * hz) == 0 {
+                let op = 9_000 + i;
+                let cm = set_uniforms_msg(&[(1, last[0]), (2, last[1])], true, 0);
+                match w.nodes[GW].stack.send_control_collect(t, CONN, op, only_r, &cm, 23, 2_000_000) {
+                    Ok(_) => commits.push(op),
+                    Err(SendError::QueueFull | SendError::Counter) => busy += 1,
+                    Err(e) => panic!("commit {i}: {e:?}"),
+                }
+            }
+            i += 1;
+            next += period;
+        }
+        w.run_ms(1);
+
+        // ---- the gateway: timers, its next piece, the relay's reports and replies ----
+        let t = w.local(GW);
+        if done_at.is_none() {
+            match out.tick(t) {
+                Some(OutAction::Rearm) => {
+                    w.nodes[GW].stack.ota_relay(t, CONN, &cmd).expect("relay command again");
+                }
+                Some(OutAction::Handoff(mac)) => {
+                    let h = OtaHandoff { node: id(M), manifest: [0x5a; 108], proxy: mac, channel: 6, tag: s.tag, key: s.key };
+                    w.nodes[GW].stack.ota_handoff(t, CONN, &h).expect("handoff again");
+                }
+                None => {}
+            }
+            assert!(!matches!(out.state, OutState::Failed | OutState::Unreachable), "{:?} {:?}; member 2 handoffs {:?}", out.state, out.stats, w.nodes[M].events.iter().filter_map(|(_, e)| if let Ev::OtaHandoff(b) = e { OtaHandoff::decode(b).map(|h| (h.proxy, h.tag)) } else { None }).collect::<Vec<_>>());
+            if let Some(n) = out.piece(&msgs[k], &mut gpiece) {
+                if w.nodes[GW].stack.send_bulk_to(t, id(R), &gpiece[..n]).is_ok() {
+                    out.sent(t);
+                }
+            }
+        }
+        let evs: Vec<Ev> = w.nodes[GW].events[cur[GW]..].iter().map(|e| e.1.clone()).collect();
+        cur[GW] = w.nodes[GW].events.len();
+        for e in evs {
+            if let Ev::OtaRelayData { origin, body } = e {
+                match out.on_back(origin, &body) {
+                    Some(OutAction::Handoff(mac)) => {
+                        let h = OtaHandoff { node: id(M), manifest: [0x5a; 108], proxy: mac, channel: 6, tag: s.tag, key: s.key };
+                        w.nodes[GW].stack.ota_handoff(t, CONN, &h).expect("handoff");
+                    }
+                    Some(OutAction::Rearm) => {}
+                    None => {}
+                }
+                if out.state == OutState::Done {
+                    assert_eq!(out.reply(), Some(&[0xA0, (k + 1) as u8][..]), "message {k}'s own reply");
+                    k += 1;
+                    if k == msgs.len() {
+                        done_at.get_or_insert(w.now() - t0);
+                    } else {
+                        assert!(out.begin(msgs[k].len(), size, t));
+                    }
+                }
+            }
+        }
+
+        // ---- member 2: takes its handoff, then is its loader (dark to the mesh) ----
+        if !handed && w.nodes[M].events.iter().any(|(_, e)| matches!(e, Ev::OtaHandoff(b) if OtaHandoff::decode(b).is_some_and(|h| h.proxy == [2, 0, 0, 0, (id(R) >> 8) as u8, id(R) as u8]))) {
+            handed = true;
+            w.halted.push(M);
+        }
+        while let Some(f) = w.air.take_aux(M) {
+            if !handed {
+                continue; // its app is still running: no loader listens yet
+            }
+            let mut o = vec![0u8; MAX_FRAME];
+            let n = match rx.on_frame(&f, &mut lbuf) {
+                RxEvent::Message(n) => {
+                    got.push(lbuf[..n].to_vec());
+                    rx.reply(&[0xA0, got.len() as u8], &mut o)
+                }
+                RxEvent::Duplicate => rx.resend(&mut o),
+                _ => 0,
+            };
+            if n > 0 {
+                loader_aux = Some(o[..n].to_vec());
+            }
+        }
+        if let Some(f) = loader_aux.take() {
+            if !w.air.aux_send(M, id(R), &f) {
+                loader_aux = Some(f);
+            }
+        }
+
+        // ---- member 1, the relay: its command, the gateway's pieces, its tunnel, replies ----
+        let tr = w.local(R);
+        let evs: Vec<Ev> = w.nodes[R].events[cur[R]..].iter().map(|e| e.1.clone()).collect();
+        cur[R] = w.nodes[R].events.len();
+        for e in evs {
+            match e {
+                Ev::OtaRelay { origin, body } => {
+                    let c = OtaRelay::decode(&body).expect("its command");
+                    assert_eq!((origin, c.target), (id(GW), id(M)));
+                    inn.get_or_insert(In::new(origin, c.target, c.tag));
+                    let hears = w.air.rssi(R, M).is_some();
+                    let mut b = vec![0u8; 32];
+                    let n = write_ready(c.tag, hears, &[2, 0, 0, 0, (id(R) >> 8) as u8, id(R) as u8], &mut b).unwrap();
+                    ready_out = Some(b[..n].to_vec());
+                }
+                Ev::OtaRelayData { origin, body } => {
+                    let Some(r) = inn.as_mut() else { continue };
+                    let sending = matches!(tx.state, SendState::Sending | SendState::Waiting);
+                    match r.on_seg(origin, &body, &mut rbuf, sending, tx.state == SendState::Failed) {
+                        Got::Whole { len, .. } | Got::Resend { len, .. } => {
+                            rmsg_len = len;
+                            assert!(tx.begin(len, tr));
+                            reply_back = None;
+                            relay_aux = None;
+                        }
+                        Got::Again { seq } => {
+                            if let Some((s0, _, nx)) = reply_back.as_mut() {
+                                if *s0 == seq {
+                                    *nx = 0; // the gateway missed it: send it again
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(b) = ready_out.take() {
+            if w.nodes[R].stack.send(id(GW), Port::Bulk, &b, true).is_err() {
+                ready_out = Some(b);
+            }
+        }
+        if relay_aux.is_none() {
+            let mut f = vec![0u8; MAX_FRAME];
+            if let Some(n) = tx.poll(tr, &rbuf[..rmsg_len], &mut f) {
+                relay_aux = Some(f[..n].to_vec());
+            }
+        }
+        if let Some(f) = relay_aux.take() {
+            if !w.air.aux_send(R, id(M), &f) {
+                relay_aux = Some(f);
+            }
+        }
+        while let Some(f) = w.air.take_aux(R) {
+            if let Some(reply) = tx.on_frame(&f) {
+                if tx.state == SendState::Done {
+                    let seq = inn.as_ref().and_then(|r| r.handed).expect("a message was handed");
+                    reply_back = Some((seq, reply.to_vec(), 0));
+                }
+            }
+        }
+        if let Some((seq, reply, nx)) = reply_back.as_mut() {
+            let pieces = reply.len().div_ceil(size).max(1);
+            if *nx < pieces {
+                let mut b = vec![0u8; 256];
+                let n = Piece::write(T_BACK, s.tag, *seq, reply, size, *nx, &mut b).unwrap();
+                if w.nodes[R].stack.send_bulk_to(tr, id(GW), &b[..n]).is_ok() {
+                    *nx += 1;
+                }
+            }
+        }
+    }
+    w.run_ms(3_000);
+    let a = w.air.stats();
+    let secs = done_at.unwrap() as f64 / 1e6;
+    eprintln!(
+        "member update via relay member 1: {} KB in {secs:.1} s ({:.1} KB/s), {:?}; {} aux frames; 60 Hz drag on the relay: {i} batches, {busy} BUSY, {} commits; air frames {} lost {} collided {}",
+        msgs.len() * 4136 / 1024,
+        (msgs.len() * 4136) as f64 / 1024.0 / secs,
+        out.stats,
+        a.aux_frames - a0.aux_frames,
+        commits.len(),
+        a.frames - a0.frames,
+        a.lost - a0.lost,
+        a.collided - a0.collided
+    );
+    assert!(handed, "member 2 got its handoff naming member 1 as the proxy");
+    assert_eq!(got, msgs, "the loader got every message, in order, once");
+    assert_eq!(busy, 0, "no control refused during the update");
+    assert_eq!(member_values(&w, R), last, "the relay ends on the final values");
+    let ops: Vec<u32> = w.nodes[R].controls().iter().map(|c| c.2).collect();
+    for op in &commits {
+        assert!(ops.contains(op), "the relay missed commit {op}");
+    }
+}

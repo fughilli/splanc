@@ -470,3 +470,19 @@ def verdict_member_ota(
             f"{name} to c: {c.get('ok')}/{c.get('sent')}",
         )
     return not g.reasons, g.reasons
+
+
+def verdict_member_ota_multihop(
+    phases: dict, resets: dict[str, list[str]], errors: dict[str, str]
+) -> tuple[bool, list[str]]:
+    """A member the gateway can't hear, updated through a relay member (design §19.7, D-921):
+    everything [`verdict_member_ota`] asks, and the update went through b, not a direct
+    proxy (a and c deaf to each other)."""
+    _, why = verdict_member_ota(phases, resets, errors)
+    g = Gate()
+    g.reasons = list(why)
+    g.need(bool(phases.get("deaf", {}).get("deaf")), "a and c were never made deaf to each other")
+    o = phases.get("member_ota", {})
+    g.need(bool(o.get("relay_line")), "the gateway did not pick a relay (direct proxy or none)")
+    g.need(bool(o.get("relay_ready")), "the relay never armed for c")
+    return not g.reasons, g.reasons

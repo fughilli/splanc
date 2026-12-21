@@ -254,6 +254,8 @@ pub struct P2pStats {
     pub rx_other_kind: u32,
     /// Reaped frames longer than their RX vector's MPDU (word padding), trimmed.
     pub rx_trimmed: u32,
+    /// Frames from a node this radio is deaf to (tests, `MESH DEAF`), dropped.
+    pub rx_deaf: u32,
     /// Neighbours dropped to 1 Mb/s after repeated unicast failures.
     pub slowed: u32,
     /// Neighbours counted off the air: unicasts given up [`AWAY_AFTER`] times in a row, or it
@@ -541,6 +543,10 @@ pub struct WifiP2p {
     stamp: Option<TxStamp>,
     /// Link ranging ([`crate::ranging`]): off by default (`ranging.cfg.enabled`).
     pub ranging: Ranging,
+    /// Tests (console `MESH DEAF`, RAM only): nodes whose frames this radio drops on arrival, as if
+    /// out of range (0 = an empty slot). Their frames are never learned, delivered or
+    /// counted as a link, so the topology says so too.
+    pub deaf: [NodeId; 4],
 }
 
 impl WifiP2p {
@@ -571,6 +577,7 @@ impl WifiP2p {
             last_tx: TxStamp::default(),
             stamp: None,
             ranging: Ranging::new(seed.rotate_left(16)),
+            deaf: [0; 4],
         }
     }
 
@@ -1039,6 +1046,10 @@ impl WifiP2p {
             self.stats.rx_not_envelope += 1;
             return RxVerdict::Taken;
         };
+        if h.src != 0 && self.deaf.contains(&h.src) {
+            self.stats.rx_deaf += 1;
+            return RxVerdict::Taken;
+        }
         // Learn the neighbour from every frame of our mesh (overheard unicasts included).
         let ours = self.cfg.mesh_id.is_none_or(|m| m == h.mesh_id);
         let dup = if ours { self.learn(reap_us, &p, h.src, rssi) } else { false };
@@ -1228,6 +1239,22 @@ impl Backhaul for WifiP2p {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    /// `MESH DEAF`: a deaf-to node's frames are dropped before anything learns from them.
+    #[test]
+    fn a_deaf_to_node_is_never_heard() {
+        let mut w = WifiP2p::new(P2pConfig::new(A), 6);
+        let env = envelope(5, 0x1130);
+        let f = frame_from(B, A, 9, false, &env);
+        w.deaf[0] = 0x1130;
+        assert_eq!(w.on_frame(1_000_000, &f, None), RxVerdict::Taken);
+        let mut b = [0u8; MTU];
+        assert!(w.recv(&mut b).is_none());
+        assert_eq!((w.stats.rx_deaf, w.neighbour(0x1130).is_some()), (1, false));
+        w.deaf[0] = 0;
+        w.on_frame(1_000_100, &frame_from(B, A, 10, false, &env), None);
+        assert!(w.recv(&mut b).is_some() && w.hears(0x1130, 1_000_100));
+    }
 
     const A: [u8; 6] = [0x02, 0, 0, 0, 0x31, 0x70];
     const B: [u8; 6] = [0x02, 0, 0, 0, 0x11, 0x30];
