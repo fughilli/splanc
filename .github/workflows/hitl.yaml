@@ -254,14 +254,17 @@ jobs:
             echo "no changed-file list for this $EVENT event"
           fi
 
-      # Free ~20-30GB of runner disk before the heavy Nix/Bazel build (FUG-76):
+      # Free ~30GB of runner disk before the heavy Nix/Bazel build (FUG-76):
       # ubuntu-latest gives only ~14GB free on /, but the flash-bundle build pulls
       # in the esp32c6 image (mbedtls + Arduino core from source) which — with the
-      # /nix store + Bazel disk cache — exhausts it. Deletes the ~25GB of unused
-      # preinstalled SDKs (Android, .NET, GHC, …) in place; caches under ~/.cache
-      # are untouched. Same step as the test.yaml jobs.
-      - name: Free runner disk space
-        uses: justinthelaw/maximize-github-runner-space@v0.10.0
+      # /nix store + Bazel disk cache — exhausts it. The unused preinstalled SDKs
+      # (Android, .NET, GHC, CodeQL, …) are deleted in the BACKGROUND, overlapping
+      # the Nix/cache restores and the test selection; the `wait` step before the
+      # suite joins it (it was ~3.2 min in the foreground). Same as test.yaml.
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
 
       # Same Nix + Bazel toolchain and caching as the firmware job — the
       # flash-bundle pulls in the esp32c6 image (mbedtls + Arduino core from
@@ -275,19 +278,33 @@ jobs:
           primary-key: nix-${{ runner.os }}-firmware-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-firmware-
           gc-max-store-size-linux: 5G
+          # Restore-only: test.yaml's firmware job saves this store on main pushes.
+          # Saving it here too (2 GB per train/PR ref) overflowed the 10 GB cache budget.
+          save: false
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
           bazelisk-cache: true
           repository-cache: true
+          # CI runners have 4 vCPUs / 16 GB; the repo .bazelrc caps dev containers.
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only: test.yaml's firmware job saves `bazel-disk-fw-*` on every main push.
+      # This job's own saves were PR/train-scoped (usable by no other run) and, with
+      # everyone else's, overflowed the 10 GB repo budget: it restored a cache on 37% of
+      # runs, and the 3.3k-action pre-build took ~9-10 min instead of ~2 (ciperf).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
-          key: bazel-disk-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
-          restore-keys: bazel-disk-${{ runner.os }}-
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+            bazel-disk-${{ runner.os }}-
 
       # Target Determinator's per-revision results (the hashed configured graph of the
       # HITL tests). push runs save main's, so a PR or merge group based on a recent
@@ -470,6 +487,11 @@ jobs:
         with:
           authkey: ${{ secrets.TS_AUTHKEY }}
           args: --accept-routes
+
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
 
       # Discover the on-hardware suite the same way the unit lane once did — query
       # the `hitl` tag over tests(//...) — and `bazel test` the set. The targets
