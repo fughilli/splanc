@@ -797,8 +797,15 @@ A session past the first costs 24,104 B of statics: its TCP slot (6,320 B), its 
 Sessions draw no heap of their own; the TLS region absorbs the handshakes.
 
 **Link failures are surfaced and recovered.** The P4 counts failed ESSL calls (`sdio_err=` on
-its `[net]` line). When the front end's 100 ms heartbeat has been silent for 2 s, the P4 tears
+its `[net]` line). When the front end's 100 ms heartbeat has been silent for 2 s and reads of
+the slave's registers fail (the C6 restarted, or its slave stopped answering), the P4 tears
 the SDIO link down and reopens it (`relinks=`); every third failed attempt resets the C6 first.
+Silence is counted from the P4's own last poll: a loop task that was away (a long dispatch)
+reads what the front end queued meanwhile before judging it. A front end that is silent while
+its slave still answers is never reopened in place: the host's ESSL counters restart at 0 on a
+reopen and the running slave's don't, which leaves the link unable to carry anything (rx noise,
+the C6 never hearing the P4). After 10 s of that the P4 resets its C6 (`c6resets=`) and the
+link starts over on both sides; so does a second loss within 30 s of a reopen.
 
 **Still to do:** async forwarding (a reply table keyed by session and request id, so a slow
 P4 reply doesn't hold up the other session), and pub/sub pushes (every subscribed session

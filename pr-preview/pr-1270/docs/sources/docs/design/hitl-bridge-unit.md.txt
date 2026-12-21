@@ -78,8 +78,14 @@ peak memory in the tests and comparing it with 512 MB, not by running out.
   failed: splanc-hitl-reach.service not up"). The failed trial's own journal is lost, because
   the bridge keeps its journal in RAM to spare the card. A boot that fails before Linux leaves
   no trace at all.
-- **No OLED HAT**, as before. The display's confirm flow goes through
-  `/run/splanc-update-request/<action>` files, which the tests write directly.
+- **A Waveshare 1.3" OLED HAT** (fitted 2026-12-21: SH1106 on SPI0 CE0, DC=24, RST=25, keys
+  21/20/16 + joystick 6/19/5/26/13), so `splanc-display` drives a real panel. Nobody presses its
+  keys during a test: the display's confirm flow goes through
+  `/run/splanc-update-request/<action>` files, which the tests write directly. Each key press
+  is logged (`key <name> pressed`), so a person at the rack can check the keys with
+  `splanc-bridge logs`. The panel is write-only over SPI, so nothing can read back what it
+  shows. A HAT fitted while the bridge runs stays dark until `splanc-display` restarts, because
+  the panel is only initialised when the service opens it.
 
 ### 2.3 Where it sits on the radio
 
