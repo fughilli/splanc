@@ -220,7 +220,7 @@ def test_absent_member_gate():
     ]
     ab = {
         "sent": 7000,
-        "replies": {"control_ack": 6900},
+        "replies": {"control_ack": 6900, "result_ready": 1, "welcome": 1},
         "refusals": {},
         "closed_at_s": None,
         "windows_judged": judged,

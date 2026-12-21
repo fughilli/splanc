@@ -295,6 +295,11 @@ ABSENT_SETTLE_MS = 1500.0
 ABSENT_SLOW_MAX = {"ota": 1, "cut": 3}
 
 
+# The effect change's own direct replies: the gateway applies the share itself
+# (result_ready) and the crossfade (welcome), besides the drag's acks and refusals.
+ABSENT_REPLY_OK = DRAG_REPLY_OK + ("result_ready", "welcome")
+
+
 def absent_windows(commits: list[dict], windows: list[dict]) -> list[dict]:
     """Per away window: the commits sent while the member could not have applied them.
 
@@ -344,7 +349,7 @@ def absent_reasons(name: str, ab: dict) -> list[str]:
     busy = ab.get("refusals", {}).get("MESH_SEND_BUSY", 0)
     if busy:
         why.append(f"{name}: {busy}/{ab.get('sent', 0)} batches or commits refused busy")
-    other = {k: n for k, n in ab.get("replies", {}).items() if k not in DRAG_REPLY_OK}
+    other = {k: n for k, n in ab.get("replies", {}).items() if k not in ABSENT_REPLY_OK}
     if other:
         why.append(f"{name}: unexpected replies: {other}")
     if ab.get("gw_resets"):
