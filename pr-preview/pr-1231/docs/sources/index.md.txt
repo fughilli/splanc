@@ -117,6 +117,7 @@ solver exploration, blob detection, the C6 memory work, and the agent design.
 
 Quickstart <docs/quickstart>
 The manifesto <docs/manifesto>
+The constitution <docs/CONSTITUTION>
 What's new <docs/whats-new>
 architecture
 subsystems/index
