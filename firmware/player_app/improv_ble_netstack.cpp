@@ -26,6 +26,12 @@
 #include "firmware/player_app/serial_log.h"
 
 extern "C" {
+#if !defined(LM_CHIP_ESP32C3)
+// The controller's coex config (DPC): +20 = the connection PTI table, indexed
+// [role(1 = peripheral) * 2 + level(connsm+485: 1 while an LLCP is running)]
+// (r_ble_lll_conn_coex_dpc_process); the event's PTI goes to the hardware sched item.
+extern const uint8_t *bt_rf_coex_cfg_p;
+#endif
 // Heapless BLE host FFI (firmware/blehost/ble_ffi.rs).
 void ns_ble_setup();
 uint32_t ns_ble_poll_cmd(uint8_t *out, uint32_t cap);
@@ -173,6 +179,12 @@ void ring_commit(uint32_t at, uint32_t n) {
 // write lost here is a corrupt upload stream).
 volatile uint32_t g_ring_drops = 0;
 bool g_up = false;
+// Packets the host path dropped without a trace before (D-907 follow-up: a phone's GATT
+// discovery stalled 7 s on a live link): controller->host events / ACL that found the
+// ring full, and host->controller ACL (ATT responses, notifications) that got no mbuf or
+// was refused. Logged by improv_ble_poll when they change.
+volatile uint32_t g_drop_evt = 0, g_drop_acl_rx = 0;
+uint32_t g_drop_acl_tx = 0;
 
 // Controller -> host EVENT: raw [code][len][params...]; prepend the H4 EVT type and
 // queue a copy, then hand the controller's buffer back.
@@ -218,6 +230,53 @@ void seed_pending_chan_map(uint16_t handle) {
   memcpy(sm + kConnSmReqChanMap, sm + kConnSmChanMap, 5);
 }
 volatile uint16_t g_conn_handle = 0xFFFF;  // the live connection (for the map log)
+
+// CONNECT_IND accounting (link-establishment diagnosis, D-907 first-connect 0x3E). The
+// controller's LL task hands every advertising-channel PDU its radio ISR accepted to
+// r_ble_ll_adv_rx_pkt_in (type 5 = CONNECT_IND addressed to us), which starts the
+// peripheral side in r_ble_ll_conn_slave_start (non-zero = connection created). Both are
+// cross-object calls in libble_app.a, wrapped at link time (BUILD: --wrap). A phone that
+// reports 0x3E with no CONNECT_IND counted here never reached our LL; one counted but not
+// started was rejected by the controller (its LLData is kept for the log).
+volatile uint32_t g_ci_rx = 0, g_ci_started = 0;
+volatile int64_t g_ci_started_us = 0;  // esp_timer time the last link started (LL task)
+uint8_t g_ci_last[34];  // CONNECT_IND payload of the last one (InitA..Hop/SCA)
+uint8_t g_ci_last_hdr = 0;  // its PDU header byte (bit 5 = ChSel: CSA #2)
+volatile uint8_t g_ci_last_ok = 0;
+
+#if defined(LM_BLE_TRACE)
+// Per-connection-event RX accounting (D-907 residual: after Android's 7.5 ms update the
+// C6 kept hearing the phone while the phone heard nothing from the C6). At every
+// connection event's end the LLL reads the event's RX descriptor
+// (r_ble_lll_conn_recycle_sch_item -> r_ble_lll_current_rx_info_get, a cross-object call
+// wrapped at link time). Classes, from the event's RX descriptor (status word +12,
+// header byte +28); the status bits are inferred, not documented:
+//   '-' status 0xFFFFFF: no RX result for the event (the event did not run),
+//   'x' status bit 0 (mask 0x17): the RX window closed without a good packet. A link
+//       that never synced or lost the central shows only 'x' until its timeout.
+//   '.' received, the central's SN advanced since our last good RX,
+//   'r' received, the central's SN repeated: it is retransmitting (it did not take
+//       our previous response).
+// At 7.5 ms intervals every link shows alternating '-'/'r' (also with the DUT's Wi-Fi
+// offline), so read the classes at short intervals with care.
+// Kept as a run-length ring per link (plus interval changes) and dumped when it ends.
+struct EvRun {
+  uint8_t cls;     // '-', 'x', '.', 'r', or 'I' (interval change: n = new interval units)
+  uint16_t n;
+};
+constexpr int kEvRuns = 48;
+EvRun g_ev_runs[kEvRuns];
+volatile uint32_t g_ev_head = 0;  // runs written (ring index = head % kEvRuns)
+volatile uint32_t g_ev_cnt[4];    // per link: none, err, ok, rep
+volatile uint32_t g_ev_link = 0;  // g_ci_started of the link being counted
+uint8_t g_ev_last_sn = 0xFF;
+volatile uint32_t g_ev_errbits = 0;  // OR of the 'x' events' RX status words (low byte)
+// The last central connection update's transmit window (see __wrap_r_ble_ll_ctrl_rx_pdu).
+volatile uint8_t g_upd_seen_ws = 0;
+volatile uint16_t g_upd_seen_wo = 0, g_upd_itvl = 0, g_upd_inst = 0;
+volatile uint32_t g_upd_count = 0;
+uint32_t g_ev_last_iv = 0;
+#endif  // LM_BLE_TRACE
 #endif
 
 int on_evt(uint8_t *evt, void *) {
@@ -246,6 +305,7 @@ int on_evt(uint8_t *evt, void *) {
     ring_commit(at, n + 1);
   } else {
     g_ring_drops++;
+    g_drop_evt = g_drop_evt + 1;
   }
   r_ble_hci_trans_buf_free(evt);
   return 0;
@@ -277,6 +337,7 @@ int on_acl(void *om, void *) {
     ring_commit(at, (uint32_t)total + 1);
   } else {
     g_ring_drops++;
+    g_drop_acl_rx = g_drop_acl_rx + 1;
   }
   r_os_mbuf_free_chain(om);
   return 0;
@@ -294,12 +355,17 @@ void hci_send(const uint8_t *pkt, uint32_t n) {
     // 16-byte user header: the controller's ACL-TX path reads/writes that ble_mbuf_hdr,
     // exactly as ble_hs_mbuf_gen_pkt allocates it — 0 corrupts the transmitted packet.
     void *om = r_os_msys_get_pkthdr(n - 1, 16);
-    if (!om) return;
+    if (!om) {
+      g_drop_acl_tx++;
+      return;
+    }
     if (r_os_mbuf_append(om, pkt + 1, n - 1) != 0) {
       r_os_mbuf_free_chain(om);
+      g_drop_acl_tx++;
       return;
     }
     if (r_ble_hci_trans_hs_acl_tx(om) == 0) g_acl_sent++;
+    else g_drop_acl_tx++;
   }
 }
 
@@ -420,6 +486,61 @@ void improv_ble_poll() {
                    used_chans(last));
     }
     last_h = sm ? h : 0xFFFF;
+#if defined(LM_BLE_TRACE)
+    // The link's per-event RX record (see __wrap_r_ble_lll_current_rx_info_get), once it
+    // has ended.
+    static uint32_t dumped = 0;
+    const uint32_t link = g_ev_link;
+    if (!sm && link && link != dumped) {
+      dumped = link;
+      char runs[kEvRuns * 8 + 1];
+      int w = 0;
+      const uint32_t head = g_ev_head;
+      for (uint32_t i = head > kEvRuns ? head - kEvRuns : 0; i < head && w < (int)sizeof runs - 9; i++) {
+        const EvRun r = g_ev_runs[i % kEvRuns];
+        w += snprintf(runs + w, sizeof runs - w, r.cls == 'I' ? " I%u" : " %c%u",
+                      r.cls == 'I' ? (unsigned)r.n : (unsigned)r.cls, (unsigned)r.n);
+      }
+      runs[w] = 0;
+      const uint8_t *pti = nullptr;
+      if (bt_rf_coex_cfg_p) memcpy(&pti, bt_rf_coex_cfg_p + 20, sizeof pti);
+      Log().printf("[t=%lu] [ble] link events pti=%u/%u/%u/%u: none=%lu err=%lu(%02lx) ok=%lu rep=%lu "
+                   "runs(%lu):%s\n",
+                   (unsigned long)millis(), pti ? pti[0] : 255, pti ? pti[1] : 255,
+                   pti ? pti[2] : 255, pti ? pti[3] : 255, (unsigned long)g_ev_cnt[0],
+                   (unsigned long)g_ev_cnt[1], (unsigned long)g_ev_errbits, (unsigned long)g_ev_cnt[2],
+                   (unsigned long)g_ev_cnt[3], (unsigned long)head, runs);
+    }
+#endif  // LM_BLE_TRACE
+  }
+#if defined(LM_BLE_TRACE)
+  {  // Each central connection update's transmit window, as the controller stored it.
+    static uint32_t seen = 0;
+    const uint32_t n = g_upd_count;
+    if (n != seen) {
+      seen = n;
+      Log().printf("[t=%lu] [ble] conn update itvl=%u instant=%u win=%u off=%u\n",
+                   (unsigned long)millis(), (unsigned)g_upd_itvl, (unsigned)g_upd_inst,
+                   (unsigned)g_upd_seen_ws, (unsigned)g_upd_seen_wo);
+    }
+  }
+#endif  // LM_BLE_TRACE
+  {  // Every CONNECT_IND the LL saw, and whether it started a link (see __wrap_ above).
+    static uint32_t seen = 0;
+    const uint32_t rx = g_ci_rx;
+    if (rx != seen) {
+      seen = rx;
+      const uint8_t *c = g_ci_last;  // InitA[6] AdvA[6] AA[4] CRC[3] WinSize WinOffset[2]
+                                     // Interval[2] Latency[2] Timeout[2] ChM[5] Hop/SCA
+      Log().printf("[t=%lu] [ble] connect_ind rx=%lu started=%lu last: init=%02x:%02x:%02x:%02x:%02x:%02x "
+                   "aa=%02x%02x%02x%02x crc=%02x%02x%02x csa2=%u "
+                   "win=%u off=%u itvl=%u lat=%u to=%u chm=%02x%02x%02x%02x%02x hop=%u ok=%u\n",
+                   (unsigned long)millis(), (unsigned long)rx, (unsigned long)g_ci_started,
+                   c[5], c[4], c[3], c[2], c[1], c[0], c[15], c[14], c[13], c[12], c[18],
+                   c[17], c[16], (g_ci_last_hdr >> 5) & 1, c[19], c[20] | (c[21] << 8),
+                   c[22] | (c[23] << 8), c[24] | (c[25] << 8), c[26] | (c[27] << 8), c[28],
+                   c[29], c[30], c[31], c[32], c[33] & 0x1f, g_ci_last_ok);
+    }
   }
 #endif
   {  // What the link negotiated (interval, MTU, DLE, PHY), logged on change: the
@@ -437,6 +558,16 @@ void improv_ble_poll() {
                      (unsigned long)millis(), (unsigned)(li[0] * 125 / 100), (unsigned)(li[0] * 125 % 100),
                      (unsigned)li[1] * 10, (unsigned)li[2], (unsigned)li[3], (unsigned)li[4], (unsigned)li[5],
                      (unsigned)li[6], (unsigned long)g_ring_drops, (unsigned)(li[7] >> 8), (unsigned)(li[7] & 0xff));
+    }
+  }
+  {
+    static uint32_t seen = 0;
+    const uint32_t sum = g_drop_evt + g_drop_acl_rx + g_drop_acl_tx;
+    if (sum != seen) {
+      seen = sum;
+      Log().printf("[t=%lu] [ble] host drops: evt_ring=%lu acl_rx_ring=%lu acl_tx=%lu\n",
+                   (unsigned long)millis(), (unsigned long)g_drop_evt,
+                   (unsigned long)g_drop_acl_rx, (unsigned long)g_drop_acl_tx);
     }
   }
   uint8_t out[268];
@@ -632,6 +763,27 @@ void improv_ble_request_supervision_timeout(uint32_t ms) {
 uint32_t improv_ble_last_acl_ms() { return g_ble_last_acl_ms; }
 int64_t improv_ble_last_acl_us() { return g_ble_last_acl_us; }
 uint32_t improv_ble_conn_interval() { return ns_ble_conn_interval(); }
+#if !defined(LM_CHIP_ESP32C3)
+// connsm word 0 flags (this blob): 0x80 = connection update scheduled
+// (r_ble_ll_ctrl_rx_conn_update sets it on an LL_CONNECTION_UPDATE_IND), 0x800 = channel
+// map update scheduled. Both clear at the instant.
+bool improv_ble_llcp_pending() {
+  const uint16_t h = g_conn_handle;
+  if (h == 0xFFFF) return false;
+  const uint8_t *sm = static_cast<const uint8_t *>(r_ble_ll_conn_find_active_conn((uint8_t)h));
+  if (!sm) return false;
+  uint32_t flags;
+  memcpy(&flags, sm, sizeof flags);
+  return (flags & (0x80u | kConnSmChanMapSched)) != 0;
+}
+bool improv_ble_link_young(int64_t now_us, int64_t window_us) {
+  const int64_t t = g_ci_started_us;
+  return t != 0 && now_us - t < window_us;
+}
+#else
+bool improv_ble_llcp_pending() { return false; }
+bool improv_ble_link_young(int64_t, int64_t) { return false; }
+#endif
 
 // The heapless Improv service drives its own current-state/error characteristics
 // from the RPC (Provisioning latches on the SendWifi write; Provisioned/Authorized
@@ -670,3 +822,123 @@ void improv_ble_set_name(const char *device_name) {
   Log().printf("[ble] renamed advertisement to \"%s\"%s\n", device_name,
                improv_ble_central_connected() ? " (applies when the central disconnects)" : "");
 }
+
+#if !defined(LM_CHIP_ESP32C3)
+extern "C" {
+void __real_r_ble_ll_adv_rx_pkt_in(uint8_t ptype, uint8_t *rxbuf, void *hdr);
+int __real_r_ble_ll_conn_slave_start(uint8_t *rxbuf, uint8_t pat, void *advsm, int flag);
+
+void __wrap_r_ble_ll_adv_rx_pkt_in(uint8_t ptype, uint8_t *rxbuf, void *hdr) {
+  if (ptype == 5 && rxbuf) {
+    g_ci_rx = g_ci_rx + 1;
+    memcpy(g_ci_last, rxbuf + 2, sizeof g_ci_last);
+    g_ci_last_hdr = rxbuf[0];
+    g_ci_last_ok = 0;
+  }
+  __real_r_ble_ll_adv_rx_pkt_in(ptype, rxbuf, hdr);
+}
+
+#if defined(LM_BLE_TRACE)
+void r_ble_lll_conn_recycle_sch_item(void *, void *, uint16_t);
+void __real_r_ble_lll_current_rx_info_get(void *ev, void **info, uint8_t *cnt);
+
+static void ev_push(uint8_t cls, uint16_t n) {
+  uint32_t h = g_ev_head;
+  if (cls != 'I' && h && g_ev_runs[(h - 1) % kEvRuns].cls == cls &&
+      g_ev_runs[(h - 1) % kEvRuns].n < 0xFFFF) {
+    g_ev_runs[(h - 1) % kEvRuns].n++;
+    return;
+  }
+  g_ev_runs[h % kEvRuns] = EvRun{cls, n};
+  g_ev_head = h + 1;
+}
+
+void __wrap_r_ble_lll_current_rx_info_get(void *ev, void **info, uint8_t *cnt) {
+  __real_r_ble_lll_current_rx_info_get(ev, info, cnt);
+  // Only the connection-event-end read (recycle_sch_item); the size is from the blob.
+  const uintptr_t ra = (uintptr_t)__builtin_return_address(0);
+  const uintptr_t fn = (uintptr_t)&r_ble_lll_conn_recycle_sch_item;
+  if (ra - fn >= 0x668 || !info) return;
+  const uint32_t link = g_ci_started;
+  if (link != g_ev_link) {  // a new link: reset its counters
+    g_ev_link = link;
+    g_ev_head = 0;
+    for (auto &c : g_ev_cnt) c = 0;
+    g_ev_last_sn = 0xFF;
+    g_ev_last_iv = 0;
+    g_ev_errbits = 0;
+  }
+  const uint32_t iv = ns_ble_conn_interval();
+  if (iv != g_ev_last_iv) {
+    g_ev_last_iv = iv;
+    ev_push('I', (uint16_t)iv);
+  }
+  uint8_t cls = '-';
+  const uint8_t *in = static_cast<const uint8_t *>(*info);
+  uint32_t off = 0;
+  if (in) memcpy(&off, in + 8, 4);
+  off &= 0xFFFFF;
+  if (off) {
+    const uint8_t *d = reinterpret_cast<const uint8_t *>(0x40800000u | off);
+    uint32_t st;
+    memcpy(&st, d + 12, 4);
+    if ((st & 0xFFFFFFu) == 0xFFFFFFu) {
+      cls = '-';
+    } else if (st & 0x17u) {
+      cls = 'x';
+      g_ev_errbits = g_ev_errbits | (st & 0xFFu);
+    } else {
+      const uint8_t sn = (d[28] >> 3) & 1;
+      cls = (sn == g_ev_last_sn) ? 'r' : '.';
+      g_ev_last_sn = sn;
+    }
+  }
+  g_ev_cnt[cls == '-' ? 0 : cls == 'x' ? 1 : cls == '.' ? 2 : 3]++;
+  ev_push(cls, 1);
+}
+
+// Each central LL_CONNECTION_UPDATE_IND as the controller stored it (D-907: the
+// 0x28/0x08 drops follow a connection update; the log pairs each with its parameters).
+// r_ble_ll_ctrl_rx_conn_update stores the PDU in the connsm (+374 WinSize, +376
+// WinOffset, +378 Interval, +384 Instant; flag 0x80 = scheduled); its caller
+// r_ble_ll_ctrl_rx_pdu (connsm, mbuf) is called cross-object from
+// r_ble_ll_conn_rx_data_pdu, wrapped at link time.
+constexpr uint32_t kSmUpdWinSize = 374, kSmUpdWinOffset = 376, kSmUpdItvl = 378,
+                   kSmUpdInstant = 384, kSmUpdSched = 0x80;
+int __real_r_ble_ll_ctrl_rx_pdu(uint8_t *sm, void *om);
+int __wrap_r_ble_ll_ctrl_rx_pdu(uint8_t *sm, void *om) {
+  static const uint8_t *last_sm = nullptr;
+  static uint16_t last_inst = 0xFFFF;
+  const int r = __real_r_ble_ll_ctrl_rx_pdu(sm, om);
+  if (!sm) return r;
+  uint32_t flags;
+  memcpy(&flags, sm, sizeof flags);
+  if (!(flags & kSmUpdSched)) return r;
+  uint16_t inst, wo, itvl;
+  memcpy(&inst, sm + kSmUpdInstant, 2);
+  if (sm == last_sm && inst == last_inst) return r;  // this update is already logged
+  last_sm = sm;
+  last_inst = inst;
+  memcpy(&wo, sm + kSmUpdWinOffset, 2);
+  memcpy(&itvl, sm + kSmUpdItvl, 2);
+  g_upd_seen_ws = sm[kSmUpdWinSize];
+  g_upd_seen_wo = wo;
+  g_upd_itvl = itvl;
+  g_upd_inst = inst;
+  g_upd_count = g_upd_count + 1;
+  return r;
+}
+
+#endif  // LM_BLE_TRACE
+
+int __wrap_r_ble_ll_conn_slave_start(uint8_t *rxbuf, uint8_t pat, void *advsm, int flag) {
+  const int r = __real_r_ble_ll_conn_slave_start(rxbuf, pat, advsm, flag);
+  if (r) {
+    g_ci_started_us = esp_timer_get_time();
+    g_ci_started = g_ci_started + 1;
+    g_ci_last_ok = 1;
+  }
+  return r;
+}
+}  // extern "C"
+#endif

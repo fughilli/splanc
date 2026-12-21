@@ -2718,6 +2718,8 @@ static const uint32_t kImprovNotifyHoldMs = 1500;  // cap on BLE's radio priorit
 static const uint32_t kPlayerNotifyHoldMs = 1000;
 // How often coex_timer_cb gives BLE one whole connection interval (see there).
 constexpr int64_t kBleSweepEveryUs = 1000000;
+// How long a just-started BLE link owns the radio (see coex_timer_cb).
+constexpr int64_t kBleLinkStartUs = 1000000;
 static const uint32_t COEX_TICK_US = 4000;  // 4ms
 static void coex_timer_cb(void *) {
   static int mode = 0;  // 0 = MAC force-awake (WiFi), 1 = MAC asleep (BLE owns the slice)
@@ -2742,6 +2744,21 @@ static void coex_timer_cb(void *) {
   // vestigial post-provision link that used to steal airtime here is now torn down
   // gracefully the moment a wss client appears (see netstack_loop), so there's no dead
   // link to yield to — and a fresh central that reconnects still gets its slice.
+  // A link the controller has just started (CONNECT_IND taken, LL task) gets the radio for
+  // its first second, before the host has processed the LE Connection Complete. The
+  // peripheral must catch the central's first connection events to sync; with the MAC
+  // force-awake there (no central yet) or on the windows below (no inbound ACL yet to
+  // anchor them), the D-907 re-soak saw the C6 take the CONNECT_IND, never sync, and the
+  // phone report 0x3E (the C6 then timed out 0x08). Covers sync and the opening LL/L2CAP
+  // exchanges.
+  if (improv_ble_link_young(esp_timer_get_time(), kBleLinkStartUs)) {
+    if (mode != 1) {
+      pm_go_to_sleep();
+      g_coex_yields++;
+      mode = 1;
+    }
+    return;
+  }
   if (!improv_ble_central_connected()) {
     if (mode != 0) { pm_go_to_wake(); mode = 0; }
     return;
@@ -2750,6 +2767,14 @@ static void coex_timer_cb(void *) {
   int want;
   if (g_coex_wifi_idle) {
     want = 1;  // nothing on the WiFi side: the radio is BLE's
+  } else if (improv_ble_llcp_pending()) {
+    // The central's connection-parameter or channel-map update is in flight (received,
+    // instant not reached): BLE gets every connection event until the instant. The
+    // central needs our acknowledgement of its LL_CONNECTION_UPDATE_IND before the instant;
+    // with the radio on the windows below, the D-907 soak lost one (soak-50: the C6
+    // applied Android's 7.5 ms discovery update, the phone never heard it ack, and dropped
+    // the link with 0x28 Instant Passed). Lasts ~6+ connection events.
+    want = 1;
   } else if (improv_ble_notify_hold(now, kImprovNotifyHoldMs)) {
     // An Improv state/error/result notification is waiting for its LL ack: BLE gets the
     // radio until the central has it (capped). Under the event windows alone, a report
@@ -2789,6 +2814,12 @@ static void coex_timer_cb(void *) {
       const int64_t iv = (int64_t)iv_u * 1250;
       const int64_t phase = (now_us - anchor_us) % iv;  // 0 == a predicted anchor
       want = (phase <= 7000 || (iv - phase) <= 7000) ? 1 : 0;  // +-7ms window straddling it
+    } else if (iv_u && iv_u < 12) {
+      // A short interval (7.5-13.75 ms: Android's service-discovery lock, a fast upload):
+      // a +-7 ms window covers the whole interval, so BLE keeps the radio. The old fixed
+      // 25% duty cycle here was unaligned with the events and starved exactly the
+      // discovery phase where the central's connection updates arrive.
+      want = 1;
     } else {
       want = ((now % 16) < 4) ? 1 : 0;           // no phase lock yet: fine fixed duty-cycle
     }
