@@ -98,7 +98,7 @@ def run(argv: list[str] | None = None) -> int:
     if not bundle:
         print("FAIL: no c5_sta_probe_flashbundle.tar (pass --bundle)", file=sys.stderr)
         return 1
-    res = Reservation(server=args.server or None, sku="esp32c5", device=args.device or None)
+    res = Reservation(server=args.server or None, sku=args.sku, device=args.device or None)
     snaps: dict = {}
     done = threading.Event()
     try:

@@ -823,3 +823,53 @@ flash_bundle(
     flash = ":c5_sta_probe_flash",
     tags = ["manual"],
 )
+
+# The same M3 probe on a C6 (Arduino core; console through Serial): the control that
+# tells the C5's ACK loss apart from the channel's on the same AP.
+# HITL: //pi/hitl/harness:netstack_c5_sta -- --sku esp32c6 --bundle <this bundle>.
+rust_static_library(
+    name = "c6_sta_ffi",
+    srcs = ["examples/c5_sta_ffi.rs"],
+    crate_name = "c5_sta_ffi",
+    edition = "2021",
+    target_compatible_with = _C6,
+    deps = [
+        ":netstack",
+        "//firmware/bss",
+    ],
+)
+
+cc_binary(
+    name = "c6_sta_probe",
+    srcs = [
+        "examples/c5_sta_probe.c",
+        "examples/c5_sta_probe_c6.cpp",
+    ],
+    copts = ["-DPROBE_HOOKS"],
+    tags = ["manual"],
+    target_compatible_with = _C6,
+    deps = _arduino + [
+        ":c6_sta_ffi",
+        "@embedded//libs/vendor:wifi",
+    ],
+)
+
+firmware_binary(
+    name = "c6_sta_probe_esp32c6",
+    binary = ":c6_sta_probe",
+    board = "esp32c6",
+    opt_mode = "opt",
+    tags = ["manual"],
+)
+
+esptool_flash(
+    name = "c6_sta_probe_flash",
+    app = ":c6_sta_probe_esp32c6",
+    tags = ["manual"],
+)
+
+flash_bundle(
+    name = "c6_sta_probe_flashbundle",
+    flash = ":c6_sta_probe_flash",
+    tags = ["manual"],
+)

@@ -214,6 +214,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--device", default="", help="pin a unit, e.g. c5-f930d0")
     ap.add_argument("--bundle", default=os.environ.get("HITL_BUNDLE", ""))
     ap.add_argument("--seconds", type=float, default=90.0, help="console read deadline")
+    ap.add_argument(
+        "--sku", default="esp32c5", help="unit type (esp32c6 runs a probe's C6 control build)"
+    )
     return ap.parse_args(argv)
 
 

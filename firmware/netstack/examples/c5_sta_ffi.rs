@@ -35,7 +35,7 @@ pub extern "C" fn ns5_rx_handover() -> u32 {
     unsafe { RX.install_verified(40, wait) }
 }
 
-/// Take the next received frame: copies the slot (64-byte RX vector + MPDU) into `out`
+/// Take the next received frame: copies the slot (RX vector + MPDU) into `out`
 /// and returns the descriptor length, 0 if none is ready.
 #[no_mangle]
 pub unsafe extern "C" fn ns5_rx_take(out: *mut u8, cap: u32) -> u32 {
@@ -45,7 +45,9 @@ pub unsafe extern "C" fn ns5_rx_take(out: *mut u8, cap: u32) -> u32 {
         None => return 0,
     };
     let raw = RX.slot_buf(idx);
-    let n = (len + 64).min(raw.len()).min(cap as usize);
+    // The whole slot: the probe reads the MPDU length from the RX vector (the C5's
+    // descriptor length stops short of it, M1), whose size differs by chip (64 / 92 B).
+    let n = raw.len().min(cap as usize);
     core::ptr::copy_nonoverlapping(raw.as_ptr(), out, n);
     RX.recycle(idx);
     len as u32

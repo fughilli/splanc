@@ -37,8 +37,17 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "hal/usb_serial_jtag_ll.h"
 #include "nvs_flash.h"
+#include "sdkconfig.h"
+#ifndef PROBE_HOOKS
+#include "hal/usb_serial_jtag_ll.h"
+#else
+// The C6 build (c5_sta_probe_c6.cpp, Arduino) routes the console through Serial: the same
+// probe then runs on a C6 as the control for the C5's numbers.
+int probe_printf(const char *fmt, ...);
+int probe_getc(void);
+#define printf probe_printf
+#endif
 
 // ---- Rust side (c5_sta_ffi.rs) ----------------------------------------------------------
 uint32_t ns5_rx_handover(void);
@@ -60,9 +69,21 @@ uint32_t ns5_sta_decrypt(const uint8_t *f, uint32_t fl, uint8_t *out, uint32_t c
 uint32_t ns5_aes_selftest(void);
 
 #define WIFI_MAC_INTR_MAP 0x60010000u
-#define PCR_AES_CONF 0x600960CCu  // C5 (C6: 0x600960C8)
 #define CRYPTO_CTRL0 0x600A4800u  // hal_crypto_init/disable: same on C5 and C6
-#define VEC 64                     // C5 RX vector in front of the MPDU (M1)
+// The RX vector in front of the MPDU, and where its sig_len (MPDU + FCS) and rx_state sit.
+#if CONFIG_IDF_TARGET_ESP32C5
+#define PCR_AES_CONF 0x600960CCu
+#define VEC 64  // M1
+#define SIGLEN_OFF 56
+#define RXSTATE_OFF 60
+#define CHIP "esp32c5"
+#else
+#define PCR_AES_CONF 0x600960C8u
+#define VEC 92  // p2p::RxVector
+#define SIGLEN_OFF 84
+#define RXSTATE_OFF 88
+#define CHIP "esp32c6"
+#endif
 #define BUF_CAP 1700
 #define TX_DONE_MS 30
 #define JOIN_TRIES 8     // attempts per join frame until ACKed
@@ -90,8 +111,16 @@ static bool read_line(void) {
     uint8_t c;
     for (;;) {
         bool got = false;
+#ifdef PROBE_HOOKS
+        int ch = probe_getc();
+        if (ch >= 0) {
+            c = (uint8_t)ch;
+            got = true;
+        }
+#else
         if (usb_serial_jtag_ll_read_rxfifo(&c, 1) == 1) got = true;
         else if (esp_rom_output_rx_one_char(&c) == 0) got = true;
+#endif
         if (!got) return false;
         if (c == '\n' || c == '\r') {
             if (g_line_n == 0) continue;
@@ -302,24 +331,24 @@ static bool g_trace_rx;
 static void trace_to_us(void) {
     const uint8_t *f = g_rx + VEC;
     if (memcmp(f + 4, g_own, 6) || memcmp(f + 10, g_bssid, 6)) return;
-    bool bad = g_rx[60] != 0, match = (g_rx[3] >> 4) & 1;
+    bool bad = g_rx[RXSTATE_OFF] != 0, match = (g_rx[3] >> 4) & 1;
     if (bad) g_tous_bad++;
     else g_tous_ok++;
     if (!match) g_tous_nomatch++;
     if (g_trace_rx && g_tous_logged < 40) {
         g_tous_logged++;
-        uint32_t sig = (g_rx[56] | (g_rx[57] << 8)) & 0x3fff;
+        uint32_t sig = (g_rx[SIGLEN_OFF] | (g_rx[SIGLEN_OFF + 1] << 8)) & 0x3fff;
         printf("RXTOUS fc=%02x%02x len=%" PRIu32 " rssi=%d rate=%u state=%u match=%x fmt=%u "
                "seq=%u\n",
-               f[0], f[1], sig, (int8_t)g_rx[0], g_rx[1] & 0x1f, g_rx[60], g_rx[3] >> 4,
+               f[0], f[1], sig, (int8_t)g_rx[0], g_rx[1] & 0x1f, g_rx[RXSTATE_OFF], g_rx[3] >> 4,
                g_rx[39] & 0xf, (unsigned)((f[22] | (f[23] << 8)) >> 4));
     }
 }
 
 static void dispatch(uint32_t dlen) {
     trace_to_us();
-    if (g_rx[60] != 0) return;  // rx_state: FCS/PHY error
-    uint32_t sig = (g_rx[56] | (g_rx[57] << 8)) & 0x3fff;
+    if (g_rx[RXSTATE_OFF] != 0) return;  // rx_state: FCS/PHY error
+    uint32_t sig = (g_rx[SIGLEN_OFF] | (g_rx[SIGLEN_OFF + 1] << 8)) & 0x3fff;
     if (sig < 4 + 24 || sig - 4 + VEC > BUF_CAP) return;
     uint32_t flen = sig - 4;
     (void)dlen;
@@ -758,14 +787,15 @@ static void halt(const char *why) {
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
-void app_main(void) {
+void c5_sta_probe_main(void) {
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
         nvs_flash_init();
     }
     esp_read_mac(g_own, ESP_MAC_WIFI_STA);
-    printf("\nc5_sta_probe: netstack C5 port M3 (WPA2 station on our rings) mac " MACSTR "\n",
+    printf("\nc5_sta_probe: netstack C5 port M3 (WPA2 station on our rings) chip " CHIP
+           " mac " MACSTR "\n",
            MAC2STR(g_own));
 
     // 1. AES.
@@ -785,7 +815,8 @@ void app_main(void) {
     printf("PMK derived in %" PRId64 " ms\n", now_ms() - t0);
 
     // 3. Vendor bring-up, scan for the SSID.
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    e = esp_event_loop_create_default();
+    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(e);
     wifi_init_config_t wc = WIFI_INIT_CONFIG_DEFAULT();
     wc.nvs_enable = 0;
     wc.static_rx_buf_num = 2;
@@ -800,7 +831,9 @@ void app_main(void) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_country_code("US", false));
     ESP_ERROR_CHECK(esp_wifi_start());
+#if CONFIG_SOC_WIFI_SUPPORT_5G
     ESP_ERROR_CHECK(esp_wifi_set_band_mode(WIFI_BAND_MODE_2G_ONLY));
+#endif
     esp_wifi_set_ps(WIFI_PS_NONE);
 
     int scan_rssi = 0;
@@ -908,3 +941,7 @@ void app_main(void) {
     // Stay associated (ACK the AP, answer ARP) until the harness releases the board.
     for (;;) pump(1000);
 }
+
+#ifndef PROBE_HOOKS
+void app_main(void) { c5_sta_probe_main(); }
+#endif
