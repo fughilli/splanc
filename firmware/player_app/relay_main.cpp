@@ -150,6 +150,17 @@ int reply_error(const char *code, const char *msg) {
   return n > 0 ? (int)n : -1;
 }
 
+// The answer to a message the P4 didn't take (frontend_forward kFwdUnsent / kFwdRefused):
+// error{busy} or error{refused} for that request, in tx; 0 when it doesn't fit. Never -1:
+// a P4 that is slow for a second (its link send queue full under slider traffic) or refuses
+// one message must not cost the phone its control link (ctrldrop C10). The client retries
+// the request; the P4 holds nothing of it (frontend_link.cpp) and the session stays its.
+int reply_unsent(int fwd) {
+  return frontend_unsent_reply(
+      fwd, [](const char *code, const char *msg, uint8_t *out, size_t cap) { return (int)ota_encode_error(code, msg, out, cap); },
+      tx, sizeof tx);
+}
+
 // A rename: persisted, advertised over BLE and mDNS, and handed to the P4 (LK_OP_NAME).
 void apply_rename(const uint8_t *msg, size_t len) {
   char name[33];
@@ -245,8 +256,7 @@ int mesh_app(uint16_t session, const uint8_t *msg, size_t len) {
 // (a refusal, or an effect share's result_ready: the P4 then loads the share on the same
 // frame as the members, through lm_mesh_stage) is the app's; a relayed control's local part
 // (-3) goes to the P4 as this session's own message, and the P4's reply to it is the app's,
-// exactly as if the app had sent it alone. The reply's length in tx, 0 none, -1 drop the
-// session (the P4 was up but it couldn't be sent: the client resumes).
+// exactly as if the app had sent it alone. The reply's length in tx, or 0 for none.
 int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
   g_stats.mesh_sends++;
   const uint8_t *inner = nullptr;
@@ -266,7 +276,7 @@ int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
   lm_mesh_app_done(failed ? 1 : 0);
   if (failed) g_stats.mesh_local_failed++;
   if (n >= 0) return n;
-  if (n == -2) return -1;
+  if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n);
   return reply_error("player_unavailable", "the player (P4) did not answer");
 }
 
@@ -609,13 +619,17 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
   // update sees the board still there, but as a stand-in ("player_unavailable", no
   // last_result): this C6's own update history is not the P4's verdict (a stale
   // "rolled_back" there failed good 1.19.0 updates in the app). The other arms get no
-  // reply, and the client's resume retries them once the P4 is back.
+  // reply, and the client's resume retries them once the P4 is back. One the P4 didn't take
+  // (its link full for the whole 10 s, or refused) is answered error{busy} / error{refused}:
+  // the app's update counts it as a resume (net/client.ts hands it to the oldest waiter, an
+  // ota_chunk's included) and goes on from the P4's offset, on the same connection. Before,
+  // it dropped the session (or answered nothing: a 30 s chunk timeout).
   if (arm >= kArmOtaBegin && arm <= kArmOtaReboot) {
     const int n = frontend_forward(session, msg, len, tx, sizeof tx, 10000);
     if (n > 0) return n;
-    if (n == -2) return -1;  // undelivered: drop the session, the client resumes
-    if (n == 0 || arm != kArmGetOtaStatus) return 0;
-    return ota_app_stand_in_status(tx, sizeof tx);
+    if (n == 0) return 0;
+    if (arm == kArmGetOtaStatus) return ota_app_stand_in_status(tx, sizeof tx);
+    return n == kFwdUnsent || n == kFwdRefused ? reply_unsent(n) : 0;
   }
   const bool p4_up = frontend_p4_up();
   // A rename is applied here too (BLE and mDNS advertise the name), then forwarded: the
@@ -625,7 +639,8 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     const int n = frontend_forward(session, msg, len, tx, sizeof tx, 1000);
     g_stats.forwarded++;
     if (n >= 0) return n;
-    if (n == -2) return -1;  // the P4's, undelivered: drop the session, the client retries
+    // The P4's, not taken: error{busy} / error{refused} for this request; the session stays.
+    if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n);
     if (frontend_p4_up()) return reply_error("reply_too_large", "the player's reply did not fit");
   }
   g_stats.unavailable++;
