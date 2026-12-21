@@ -18,5 +18,8 @@ py_library(
         "//pi/hitl:observability/fxbench/ingest_fx_bench.py",
     ],
     imports = ["."],
-    deps = ["//pi/hitl/harness"],
+    deps = [
+        "//pi/hitl/ci:infra_incidents",
+        "//pi/hitl/harness",
+    ],
 )
