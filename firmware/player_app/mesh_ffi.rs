@@ -150,7 +150,9 @@ impl Radio for Mac {
         let flags = if ack { P2P_ACK } else { 0 } | if retry { P2P_KEEP_SEQ } else { 0 };
         unsafe { ns_mac_send_p2p(frame.as_ptr(), frame.len() as u32, QUEUE, rate as u32, self.pwr as u32, flags) != 0 }
     }
-
+    fn set_power(&mut self, code: u8) {
+        self.pwr = code;
+    }
     fn tx_done(&mut self) -> Option<TxResult> {
         let mut pmd = 0u32;
         if unsafe { ns_mac_tx_done(QUEUE, &mut pmd) } == 0 {
@@ -351,6 +353,8 @@ pub struct Mesh {
     // ---- discovery (mesh_disc.rs) ----
     /// The BLE scan duty (per mille) this pass's duties asked for.
     disc_scan: u16,
+    /// The BLE scan duty's ceiling (permille; console `MESH SCAN`, diagnostics): u16::MAX none.
+    disc_scan_cap: u16,
 }
 
 /// Bytes of the provisioner token (D-324).
@@ -481,6 +485,7 @@ pub unsafe extern "C" fn ns_mesh_create(block: *mut u8, len: u32, mac: *const u8
     put(f!((*p).blobs), mesh_blob::Slots::new);
     put(f!((*p).bs), mesh_blob::BlobState::new);
     put(f!((*p).disc_scan), || 0);
+    put(f!((*p).disc_scan_cap), || u16::MAX);
     p
 }
 
@@ -1337,7 +1342,16 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         1 if ledmapper_netstack::p2p::rate_kbps(v as u8) != 0 => c.rate_bcast = v as u8,
         2 if ledmapper_netstack::p2p::rate_kbps(v as u8) != 0 => c.rate_ucast = v as u8,
         3 if (1..=8).contains(&v) => c.tries = v as u8,
-        4 if v <= 0x7f => m.radio.pwr = v as u8,
+        // 4: the mesh's top TX power code (adaptive power stays at or under it; with
+        // adaptive off, every frame goes at it). 17: adaptive per-link power (D-906) on/off.
+        // 18: its floor.
+        4 if v <= 0x7f => {
+            m.radio.pwr = v as u8;
+            c.power.max = v as u8;
+        }
+        17 => c.power.adaptive = v != 0,
+        18 if v <= 0x7f => c.power.min = v as u8,
+        19 if v <= 0x7f => c.power.start = v as u8,
         5 if v <= 2 => m.tsf_mode = v as u8,
         // The time beacon period (ms; 0: off).
         6 if v <= 10_000 => m.stack.set_time_beacon_us(v as i64 * 1000),
@@ -1357,6 +1371,8 @@ pub unsafe extern "C" fn ns_mesh_set(m: *mut Mesh, what: u32, v: u32) -> u32 {
         // name it, to pair them with its beacon), and its kind (0 C6, 1 P4 front end, 2 Pi).
         15 => m.stack.disco.ble_suffix = v as u16,
         16 if v <= 7 => m.stack.disco.kind = splanc_mesh::discovery::Kind::from_u8(v as u8),
+        // 20: the BLE scan duty's ceiling (permille; >= 1000: none). Diagnostics (T7 A/B).
+        20 => m.disc_scan_cap = if v >= 1000 { u16::MAX } else { v as u16 },
         _ => return 0,
     }
     1
@@ -1521,7 +1537,7 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
             let adv = s.neighbours.iter().flatten().find(|a| a.id == n.id);
             write!(
                 w,
-                "[mesh] nb id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} rssi_avg={} age_ms={} first_ms={} rx={} tx_ok={} tx_fail={} retries={} ch={} advert={} advert_age_ms={} adv_ch={}",
+                "[mesh] nb id={:04x} mac={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} rssi={} rssi_avg={} age_ms={} first_ms={} rx={} tx_ok={} tx_fail={} retries={} ch={} advert={} advert_age_ms={} adv_ch={} pwr={} pwr_est={} pwr_windows={} pwr_changes={}",
                 n.id,
                 n.mac[0],
                 n.mac[1],
@@ -1541,6 +1557,10 @@ fn report(m: &Mesh, what: u32, idx: u32, now: i64, w: &mut Buf<'_>) -> bool {
                 adv.is_some() as u8,
                 adv.map_or(-1, |a| (now - a.last_us) / 1000),
                 adv.map_or(0, |a| a.channel),
+                n.power.level(&b.cfg.power),
+                n.power.estimate(&b.cfg.power, n.power.level(&b.cfg.power)).map_or(-1, |e| e as i32),
+                n.power.windows,
+                n.power.changes,
             )
         }
         (7, 0) => {

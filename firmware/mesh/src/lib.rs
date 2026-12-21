@@ -68,6 +68,7 @@ pub mod stack;
 pub mod timesync;
 pub mod wallclock;
 pub mod topo;
+pub mod txpower;
 pub mod wifi_p2p;
 
 pub use backhaul::{Backhaul, BackhaulId, Busy, NodeId, RxMeta, TxClass, TxStamp};

@@ -31,12 +31,13 @@ pub unsafe extern "C" fn ns_mesh_discovery(m: *mut Mesh, now_us: i64, beacon: *m
     let s = &mut m.stack;
     s.disco.hello = d.hello;
     s.disco.flags = (invitable as u8 * HELLO_INVITABLE) | (d.busy as u8 * HELLO_BUSY);
-    m.disc_scan = d.scan_permille;
+    let scan = d.scan_permille.min(m.disc_scan_cap);
+    m.disc_scan = scan;
     if d.beacon && !beacon.is_null() {
         let b = s.beacon(in_mesh && session, invitable, d.busy, false).encode();
         core::slice::from_raw_parts_mut(beacon, Beacon::LEN).copy_from_slice(&b);
     }
-    (d.scan_permille as u32) << 16 | d.beacon as u32
+    (scan as u32) << 16 | d.beacon as u32
 }
 
 /// One beacon a scan heard: `rec` = {advertiser address 6, rssi 1, beacon 5}
