@@ -5,12 +5,14 @@ import re
 
 from mesh_spike_core import (
     DISCOVERY_ANSWER,
+    IDLE_CHANNEL_FALLBACK,
     RxStat,
     Scenario,
     TxStat,
     discovery_state,
     full_power_short,
     parse_line,
+    pick_idle_channel,
     rate_hist,
     retries_proven,
     timestamp_found,
@@ -122,3 +124,31 @@ def test_full_power_short_any_rssi():
     assert not full_power_short(Scenario("x", 30, None, hot))
     # Nothing heard at all: not a power problem, judged as is.
     assert not full_power_short(Scenario("x", 60, None, None))
+
+
+def _ac(**interference):
+    return {
+        "channel": 11,
+        "estimates": {k[2:]: {"interference": {"mean": v}} for k, v in interference.items()},
+    }
+
+
+def test_pick_idle_channel_least_interfered():
+    # rig-5's 2026-12-21 estimates: ch6 is the worst, ch1 the best.
+    ch, why = pick_idle_channel(_ac(ch1=1.37, ch6=5.44, ch11=1.67))
+    assert ch == 1
+    assert "ch6=5.44" in why
+
+
+def test_pick_idle_channel_ties_and_partial_estimates():
+    assert pick_idle_channel(_ac(ch11=0.5, ch1=0.5))[0] == 1
+    st = {"estimates": {"6": {"interference": {"mean": 3.0}}, "11": {"busy": {"mean": 0.2}}}}
+    assert pick_idle_channel(st)[0] == 6  # ch11 has no interference estimate
+
+
+def test_pick_idle_channel_falls_back():
+    for st in (None, {}, {"estimates": {}}, {"estimates": {"x": {"interference": {"mean": 1}}}}):
+        ch, why = pick_idle_channel(st)
+        assert ch == IDLE_CHANNEL_FALLBACK
+        assert "fallback" in why
+    assert pick_idle_channel(None, fallback=1)[0] == 1
