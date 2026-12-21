@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,6 +277,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -708,6 +710,114 @@ success at chance (AUROC about 0.51);</p></li>
 <p>Repeated runs compared side by side only suit our replay step, and we do that
 ourselves.</p>
 </section>
+<section id="compile-failures-after-agent-edits">
+<h2>Compile failures after agent edits<a class="headerlink" href="#compile-failures-after-agent-edits" title="Link to this heading">¶</a></h2>
+<p>Agents assume the effect language is “GLSL-like” and reach for constructs it
+doesn’t have: ternaries, <code class="docutils literal notranslate"><span class="pre">else</span> <span class="pre">if</span></code>, <code class="docutils literal notranslate"><span class="pre">#define</span></code>, <code class="docutils literal notranslate"><span class="pre">i++</span></code>, GLSL builtins and
+Shadertoy names. Every compile that fails after an agent’s edit is logged and
+sent to the same private store, so real failures tell us which footgun to
+remove next. Code: <code class="docutils literal notranslate"><span class="pre">web/src/feedback/compileFailure.ts</span></code> (shared),
+<code class="docutils literal notranslate"><span class="pre">web/src/feedback/appCompileTelemetry.ts</span></code> (the app),
+<code class="docutils literal notranslate"><span class="pre">agent/src/compileTelemetry.ts</span></code> (the hub).</p>
+<p><strong>Where it hooks in</strong> (only agent edits, never a person typing):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Path</p></th>
+<th class="head"><p>Hook</p></th>
+<th class="head"><p>What counts as one attempt</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Effect editor AI chat (<code class="docutils literal notranslate"><span class="pre">web-editor</span></code>)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">compileNow</span></code> while the AI’s <code class="docutils literal notranslate"><span class="pre">set_script</span></code> runs</p></td>
+<td><p>one <code class="docutils literal notranslate"><span class="pre">set_script</span></code> compile; compiles of the user’s typing are marked human</p></td>
+</tr>
+<tr class="row-odd"><td><p>Acid Mode (<code class="docutils literal notranslate"><span class="pre">web-acid</span></code>)</p></td>
+<td><p>its <code class="docutils literal notranslate"><span class="pre">set_script</span></code></p></td>
+<td><p>one <code class="docutils literal notranslate"><span class="pre">set_script</span></code> compile (not play mode: a visitor’s phone never chose this)</p></td>
+</tr>
+<tr class="row-even"><td><p>The on-device models (wllama, WebLLM) and every other provider</p></td>
+<td><p>the same two <code class="docutils literal notranslate"><span class="pre">set_script</span></code> hooks (the provider seam is below them)</p></td>
+<td><p>the same</p></td>
+</tr>
+<tr class="row-odd"><td><p>MCP over stdio (<code class="docutils literal notranslate"><span class="pre">mcp</span></code>), the LAN bridge behind the cloud relay (<code class="docutils literal notranslate"><span class="pre">bridge</span></code>), the <code class="docutils literal notranslate"><span class="pre">splanc-agent</span></code> CLI (<code class="docutils literal notranslate"><span class="pre">cli</span></code>)</p></td>
+<td><p>every compile in <code class="docutils literal notranslate"><span class="pre">fxhost.compile</span></code>, scoped to the tool call</p></td>
+<td><p>one tool call (<code class="docutils literal notranslate"><span class="pre">compile_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">deploy_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">estimate_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">preview_effect</span></code>, <code class="docutils literal notranslate"><span class="pre">crossfade_to</span></code>, <code class="docutils literal notranslate"><span class="pre">set_schedule</span></code>, <code class="docutils literal notranslate"><span class="pre">deploy_driver</span></code>, …): a failure if any of its compiles failed</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">save_effect</span></code> and <code class="docutils literal notranslate"><span class="pre">update_effect</span></code> don’t compile (the library lives in the
+relay, which has no compiler), so there is nothing to hook there; a broken
+library entry shows up when it is deployed.</p>
+<p><strong>The event.</strong> For each failure: the first diagnostic (message, line and
+column), the number of errors, a normalized <strong>signature</strong>, the offending
+construct, the compiler version, the path, the tool, the provider or MCP
+client, the model when the app knows it, and what the agent’s <strong>next attempt</strong>
+did (<code class="docutils literal notranslate"><span class="pre">fixed</span></code>, <code class="docutils literal notranslate"><span class="pre">failed_same</span></code>, <code class="docutils literal notranslate"><span class="pre">failed_other</span></code>, <code class="docutils literal notranslate"><span class="pre">human_edit</span></code>, <code class="docutils literal notranslate"><span class="pre">none</span></code>) with the
+number of attempts until a clean compile. An episode is the run of failures
+until a clean compile; a human edit ends it as <code class="docutils literal notranslate"><span class="pre">human_edit</span></code>, and 15 idle
+minutes end it as <code class="docutils literal notranslate"><span class="pre">abandoned</span></code>.</p>
+<p><strong>Signatures</strong> are <code class="docutils literal notranslate"><span class="pre">kind[:detail]</span></code>: <code class="docutils literal notranslate"><span class="pre">unsupported:ternary</span></code>,
+<code class="docutils literal notranslate"><span class="pre">unsupported:else_if</span></code>, <code class="docutils literal notranslate"><span class="pre">unsupported:preprocessor</span></code>, <code class="docutils literal notranslate"><span class="pre">unknown_fn:fract2</span></code>,
+<code class="docutils literal notranslate"><span class="pre">unknown_ident:iTime</span></code>, <code class="docutils literal notranslate"><span class="pre">unknown_type:ivec2</span></code>, <code class="docutils literal notranslate"><span class="pre">type:mismatch</span></code>,
+<code class="docutils literal notranslate"><span class="pre">parse:expected_semicolon</span></code>, <code class="docutils literal notranslate"><span class="pre">limit:too_many_locals</span></code>… Parse errors are named by
+the construct at the error span in the source; the other messages by a table.
+An unknown identifier or type keeps its name only when it is a GLSL or
+Shadertoy name, so a user’s own names never reach a signature.</p>
+<p><strong>Batching and dedupe.</strong> Failures are grouped by signature. A report goes out
+at most every 30 minutes (or once 200 failures wait), with up to 12 groups,
+each with counts, next-attempt outcomes, attempts to fix, and at most 2
+examples; at most 6 examples per signature per day. A looping agent therefore
+makes one report with a big count, not a flood. The tracker state is saved
+(localStorage, or <code class="docutils literal notranslate"><span class="pre">compile-telemetry.json</span></code> in the bridge state dir), so a
+closed app or a one-shot CLI call loses nothing. Reports go through the same
+outbox, backoff and receipts as the other reports, with reason
+<code class="docutils literal notranslate"><span class="pre">fx_compile_failure</span></code> and section <code class="docutils literal notranslate"><span class="pre">compile</span></code>; <code class="docutils literal notranslate"><span class="pre">signal.tool</span></code> is <code class="docutils literal notranslate"><span class="pre">fx_compile</span></code> and
+<code class="docutils literal notranslate"><span class="pre">signal.error</span></code> the top signature.</p>
+<p><strong>Privacy.</strong> Reports are <strong>opt-in</strong> (owner decision D-867). Three modes:</p>
+<ul class="simple">
+<li><p><strong>off</strong> (the shipped default, <code class="docutils literal notranslate"><span class="pre">COMPILE_TELEMETRY_DEFAULT</span></code>): nothing is sent.
+The device keeps only per-signature counts and the retry outcomes, with no
+message, snippet or program. That is enough for the first-failure bubble and
+for a later opt-in to send counts.</p></li>
+<li><p><strong>minimal</strong> (the user opted in): signatures and metadata, plus per example a
+snippet of at most three lines around the error, with comments and string
+contents removed, long lines cut around the column, and every line through
+the redactor above. Never the program, never the conversation. Examples only
+come from failures recorded after the opt-in.</p></li>
+<li><p><strong>full</strong>: also the failing program (up to 4,000 characters) and, in the
+app, the conversation. This matches the AI report’s default-off
+conversation and code switches.</p></li>
+</ul>
+<p>In the app the switches are in <strong>Settings ▸ AI ▸ AI compile-error reports</strong>
+(“Send compile-error reports”, and when on, “Include the effect code and
+conversation”, off by default). On the hub, agents opt in with
+<code class="docutils literal notranslate"><span class="pre">splanc-agent</span> <span class="pre">telemetry</span> <span class="pre">minimal|full</span></code> (saved in
+<code class="docutils literal notranslate"><span class="pre">$SPLANC_CONFIG_DIR/telemetry.json</span></code>) or <code class="docutils literal notranslate"><span class="pre">SPLANC_COMPILE_TELEMETRY</span></code>. A server
+created without the option (tests, embeddings) never reports. The MCP side
+never sees the conversation, so it never sends one.</p>
+<p><strong>The first-failure bubble</strong> (<code class="docutils literal notranslate"><span class="pre">web/src/ui/screens/compileFailureBubble.ts</span></code>).
+While reports are off, the first AI compile failure on an install shows an info
+bubble in the chat (effect editor, Acid Mode; not play mode) when the turn
+ends. It quotes the error and has two buttons:</p>
+<ul class="simple">
+<li><p><strong>Send feedback for this error</strong> opens the AI report sheet for that turn, with
+“Stuck / error” picked and the error as the note.</p></li>
+<li><p><strong>Turn on automatic reports</strong> opens Settings ▸ AI with the switch highlighted.</p></li>
+</ul>
+<p>A ✕ dismisses it. It shows once per install (<code class="docutils literal notranslate"><span class="pre">splanc.compileBubble.v1</span></code>) and
+never again, whatever the user does with it.</p>
+<p><strong>Triage.</strong> <code class="docutils literal notranslate"><span class="pre">splanc-agent</span> <span class="pre">feedback</span> <span class="pre">compile</span> <span class="pre">[--file</span> <span class="pre">f…]</span> <span class="pre">[--limit</span> <span class="pre">200]</span> <span class="pre">[--examples</span> <span class="pre">2]</span> <span class="pre">[--json]</span></code> ranks signatures by <strong>agent-retry cost</strong>: the
+attempts it took to fix each failure, plus 5 for each failure the agent never
+fixed. It shows counts, the share fixed on the next attempt, the mean attempts
+to fix, paths, models, compilers, and example snippets. This list is the “remove
+next” queue. <code class="docutils literal notranslate"><span class="pre">feedback</span> <span class="pre">show</span> <span class="pre">&lt;id&gt;</span></code> renders a compile report too.</p>
+<p><strong>Deploying.</strong> The relay validates the new reason and section, so deploy the
+relay before an app or agent that sends these reports; an older relay rejects
+them (400) and the outbox keeps them as rejected, exportable.</p>
+</section>
 <section id="feedback-to-the-reporter">
 <h2>Feedback to the reporter<a class="headerlink" href="#feedback-to-the-reporter" title="Link to this heading">¶</a></h2>
 <p>The phone keeps one receipt per sent report (up to 50). “Check status”, and
@@ -856,6 +966,7 @@ test report with <code class="docutils literal notranslate"><span class="pre">cu
 <li><a class="reference internal" href="#intake-where-reports-go">Intake: where reports go</a></li>
 <li><a class="reference internal" href="#grouping-deduplication">Grouping (deduplication)</a></li>
 <li><a class="reference internal" href="#triage-tooling-for-us">Triage tooling (for us)</a></li>
+<li><a class="reference internal" href="#compile-failures-after-agent-edits">Compile failures after agent edits</a></li>
 <li><a class="reference internal" href="#feedback-to-the-reporter">Feedback to the reporter</a></li>
 <li><a class="reference internal" href="#owner-rules-this-keeps">Owner rules this keeps</a></li>
 <li><a class="reference internal" href="#plan-small-prs">Plan (small PRs)</a></li>

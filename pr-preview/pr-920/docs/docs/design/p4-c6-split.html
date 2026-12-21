@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,6 +277,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -1403,8 +1405,15 @@ status line, which also reaches the P4’s console), 2026-11-21, hitl-rig-2:</p>
 (6,224 B), its TLS context (552 B), one more record slot (6,912 B) and 4 KB of small region.
 Sessions draw no heap of their own; the TLS region absorbs the handshakes.</p>
 <p><strong>Link failures are surfaced and recovered.</strong> The P4 counts failed ESSL calls (<code class="docutils literal notranslate"><span class="pre">sdio_err=</span></code> on
-its <code class="docutils literal notranslate"><span class="pre">[net]</span></code> line). When the front end’s 100 ms heartbeat has been silent for 2 s, the P4 tears
-the SDIO link down and reopens it (<code class="docutils literal notranslate"><span class="pre">relinks=</span></code>); every third failed attempt resets the C6 first.</p>
+its <code class="docutils literal notranslate"><span class="pre">[net]</span></code> line). When the front end’s 100 ms heartbeat has been silent for 2 s and reads of
+the slave’s registers fail (the C6 restarted, or its slave stopped answering), the P4 tears
+the SDIO link down and reopens it (<code class="docutils literal notranslate"><span class="pre">relinks=</span></code>); every third failed attempt resets the C6 first.
+Silence is counted from the P4’s own last poll: a loop task that was away (a long dispatch)
+reads what the front end queued meanwhile before judging it. A front end that is silent while
+its slave still answers is never reopened in place: the host’s ESSL counters restart at 0 on a
+reopen and the running slave’s don’t, which leaves the link unable to carry anything (rx noise,
+the C6 never hearing the P4). After 10 s of that the P4 resets its C6 (<code class="docutils literal notranslate"><span class="pre">c6resets=</span></code>) and the
+link starts over on both sides; so does a second loss within 30 s of a reopen.</p>
 <p><strong>Still to do:</strong> async forwarding (a reply table keyed by session and request id, so a slow
 P4 reply doesn’t hold up the other session), and pub/sub pushes (every subscribed session
 instead of the one that spoke last). Every client is one source to the player, for the kiosk
@@ -1716,11 +1725,23 @@ Its link bring-up flashes its C6 images onto the C6. It counts as healthy once t
 <code class="docutils literal notranslate"><span class="pre">ota_health</span></code> deadlines (boot.rs) are met with all of these true:</p>
 <ul class="simple">
 <li><p>frames render;</p></li>
-<li><p>the link is up;</p></li>
-<li><p>the C6 runs the front end this P4 carries (<code class="docutils literal notranslate"><span class="pre">link_c6_current</span></code>).</p></li>
+<li><p>the link is up, and the front end is heard from;</p></li>
+<li><p>the front end speaks this link protocol (its HELLO carries <code class="docutils literal notranslate"><span class="pre">LK_VERSION</span></code>).</p></li>
 </ul>
-<p>That last check proves the pair it ships with is in place and can take the next update.
-A crash, a hang or a missed deadline and the IDF bootloader
+<p>It does <strong>not</strong> require the C6 to run the front end this P4 carries
+(<code class="docutils literal notranslate"><span class="pre">link_c6_current</span></code>). firmware-v1.19.0 did, and its P4 updates rolled back in the field
+when the C6 stayed on the previous front end. A front end of another build still
+carries the lamp, so the image is marked valid; the C6 reflash is retried at every
+boot, logged, and reported as <code class="docutils literal notranslate"><span class="pre">ota_status.loader_reason</span> <span class="pre">=</span> <span class="pre">&quot;c6_stale&quot;</span></code> (and <code class="docutils literal notranslate"><span class="pre">c6=stale</span></code>
+on the <code class="docutils literal notranslate"><span class="pre">[net]</span></code> line) until it takes. The inputs are <code class="docutils literal notranslate"><span class="pre">p4_health.h</span></code> (host test
+<code class="docutils literal notranslate"><span class="pre">//firmware/player_app:p4_health_test</span></code>, and the stale case in <code class="docutils literal notranslate"><span class="pre">link_sim_test</span></code>).</p>
+<p><strong>Why a rollback happened</strong> is kept: the failing image stores its unmet check in NVS
+(<code class="docutils literal notranslate"><span class="pre">rbwhy</span></code>) before it rolls itself back, and the image the bootloader brings back reports
+it, or else the reset that ended the pending boot (panic, task_wdt, int_wdt, watchdog,
+brownout, reset), in <code class="docutils literal notranslate"><span class="pre">ota_status.loader_reason</span></code> while <code class="docutils literal notranslate"><span class="pre">last_result</span></code> is <code class="docutils literal notranslate"><span class="pre">rolled_back</span></code>.
+The app’s update dialog shows it (<code class="docutils literal notranslate"><span class="pre">rollbackMessage</span></code>, <code class="docutils literal notranslate"><span class="pre">web/src/net/otaUpdate.ts</span></code>). Only
+images from 1.19.1 on report it: a rollback to an older image reads nothing.</p>
+<p>A crash, a hang or a missed deadline and the IDF bootloader
 (<code class="docutils literal notranslate"><span class="pre">CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE</span></code> is set in the P4 SDK) boots the other slot. The
 old P4 then finds a C6 it doesn’t carry and puts its own C6 image back. It reports
 <code class="docutils literal notranslate"><span class="pre">last_result</span> <span class="pre">=</span> <span class="pre">&quot;rolled_back&quot;</span></code> in <code class="docutils literal notranslate"><span class="pre">MODE_APP</span></code>, because there is no loader.</p>

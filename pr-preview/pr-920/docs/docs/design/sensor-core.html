@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,6 +277,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -1217,12 +1219,22 @@ declarations. Exports are state slots.</p>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">i2c_read16s(addr,</span> <span class="pre">reg)</span></code></p></td>
 <td><p>sign-extended i16 (new: MEMS sensor words).</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">i2c_prefetch(addr,</span> <span class="pre">reg,</span> <span class="pre">n)</span></code></p></td>
+<td><p>1/0. ONE transaction reads registers <code class="docutils literal notranslate"><span class="pre">reg..reg+n</span></code> (n ≤ 32); this poll’s <code class="docutils literal notranslate"><span class="pre">i2c_read*</span></code> of those registers are answered from it (D-864).</p></td>
+</tr>
 </tbody>
 </table>
 </div>
 <ul class="simple">
 <li><p>A failed read returns −1. The host also counts the failure and drops that
 poll’s exports, because −1 is a valid i16.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> needs no VM opcode: the compiler emits an <code class="docutils literal notranslate"><span class="pre">I2cWrite</span></code> of
+<code class="docutils literal notranslate"><span class="pre">[reg,</span> <span class="pre">n]</span></code> to the pseudo device <code class="docutils literal notranslate"><span class="pre">0x80</span> <span class="pre">+</span> <span class="pre">addr</span></code> (no 7-bit address reaches it;
+<code class="docutils literal notranslate"><span class="pre">0x80</span></code> itself is the GPIO device). The driver host reads the window in one
+transaction and keeps it for the rest of that poll; a write to the device
+drops it. Keeping the VM untouched matters: <code class="docutils literal notranslate"><span class="pre">fx_vm::run</span></code> sits first in flash
+for the render path’s cache layout, and a new opcode arm shifted render
+frames by +8 to +14% on the HITL plasma (D-864 notes in <code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.4).</p></li>
 <li><p>The compiler enforces the boundaries: a program is a driver or an effect,
 never both; a driver has no <code class="docutils literal notranslate"><span class="pre">update()</span></code> and no uniforms; <code class="docutils literal notranslate"><span class="pre">export</span></code> requires
 <code class="docutils literal notranslate"><span class="pre">poll()</span></code>.</p></li>
@@ -1250,13 +1262,35 @@ and reads return −1.</p></li>
 </ul>
 <p><strong>Host</strong> (<code class="docutils literal notranslate"><span class="pre">firmware/player_app/driver_ffi.rs</span></code>):</p>
 <ul class="simple">
-<li><p>One driver at a time, run on the loop task under a try-lock of the player
-mutex at its own <code class="docutils literal notranslate"><span class="pre">poll_interval_ms</span></code> (default 10 ms, minimum 5).</p></li>
+<li><p>One driver at a time, polled at its own <code class="docutils literal notranslate"><span class="pre">poll_interval_ms</span></code> (default 10 ms,
+minimum 5) on <strong>its own task</strong> (<code class="docutils literal notranslate"><span class="pre">drv_task</span></code>, priority 11, 3,328 B stack, alive
+only while a driver is loaded). It used to run on the loop task under a
+try-lock of the player mutex, which a heavy render frame held most of the time
+(33 of 100 Hz, docs/design/lp-core.md §4.3).</p>
+<ul>
+<li><p>The task takes the <strong>driver lock</strong> (the slot) and, per transaction, the
+<strong>bus lock</strong> (shared with the native sensor task, the RTC and scans). It
+never takes the player mutex.</p></li>
+<li><p>The schedule is fixed-rate: lateness is jitter, never lost rate. After each
+poll the task rests at least as long as the poll took, so even a runaway
+driver leaves render half the core.</p></li>
+<li><p>Exports are <strong>staged</strong> in the slot (a seqlock) and published into the
+uniform pool under the player mutex by render at each frame start and by
+the loop (<code class="docutils literal notranslate"><span class="pre">lm_drv_publish</span></code>, never blocks).</p></li>
+<li><p>A <code class="docutils literal notranslate"><span class="pre">feed_imu</span></code> driver queues each raw sample with its poll time (a ring of
+16 in the slot). A FIFO driver’s batch (<code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> = n, period) is queued
+oldest first, each sample one period before the next; the loop task fuses them under the player mutex, in
+render’s idle time (<code class="docutils literal notranslate"><span class="pre">lm_drv_ingest</span></code>). The task preempts render at every
+poll, so it carries only the bus I/O, not the ~30–45 k-cycle fusion.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">fx_vm</span></code>’s poll bus is owned by the polling VM (its stack address): a render
+VM preempted mid-poll, or preempting it, can never reach the bus.</p></li>
+</ul>
+</li>
 <li><p>It uses the same <code class="docutils literal notranslate"><span class="pre">LmI2cOps</span></code> bus as the native core. If no native sensor
 brought the bus up at boot, it starts on the configured pins
 (<code class="docutils literal notranslate"><span class="pre">LmDrvHost.bus_ensure</span></code>).</p></li>
-<li><p><strong>Memory</strong> is a heap slot of <strong>6,536 B</strong> (<code class="docutils literal notranslate"><span class="pre">.fxb</span></code> buffer 1 KiB, VM ~5 KiB,
-export table). It is allocated on <code class="docutils literal notranslate"><span class="pre">submit_driver</span></code> and freed on
+<li><p><strong>Memory</strong> is a heap slot of <strong>10,080 B</strong> (<code class="docutils literal notranslate"><span class="pre">.fxb</span></code> buffer 4 KiB since the UPDI flasher
+driver, §8.3, was 1.5 KiB; VM ~5 KiB, export table). It is allocated on <code class="docutils literal notranslate"><span class="pre">submit_driver</span></code> and freed on
 <code class="docutils literal notranslate"><span class="pre">remove_driver</span></code>, so the driver VM costs nothing until it is used.</p></li>
 <li><p>Statics: about 400 B. That is the dynamic pool’s 8 entries (352 B), plus the
 host callbacks, the slot pointer and the VM’s bus slot.</p></li>
@@ -1264,6 +1298,9 @@ host callbacks, the slot pointer and the VM’s bus slot.</p></li>
 export→slot <code class="docutils literal notranslate"><span class="pre">DriverBinding</span></code> table is gone: an effect just declares a uniform
 with the export’s name, exactly as for the native <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> values. A new name
 triggers a rebind off the render path.</p></li>
+<li><p><strong>Persistence:</strong> the running driver’s <code class="docutils literal notranslate"><span class="pre">submit_driver</span></code> frame is stored in LittleFS
+(<code class="docutils literal notranslate"><span class="pre">/lfs/driver.pb</span></code>, <code class="docutils literal notranslate"><span class="pre">main.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">persist_if_upload</span></code>) and replayed once the sensor bus is up at
+boot, so a lamp keeps its driver across a reboot; <code class="docutils literal notranslate"><span class="pre">remove_driver</span></code> deletes it.</p></li>
 <li><p><strong>Protocol:</strong></p>
 <ul>
 <li><p><code class="docutils literal notranslate"><span class="pre">scan_i2c</span></code> (client 50) → <code class="docutils literal notranslate"><span class="pre">i2c_scan_result</span></code> (server 28).</p></li>
@@ -1289,9 +1326,70 @@ today.</p></li>
 <p><code class="docutils literal notranslate"><span class="pre">firmware/sensor/drivers/mpu6050.fx</span></code>:</p>
 <ul class="simple">
 <li><p>On the first poll it checks WHO_AM_I and programs the part exactly like the
-native driver: PLL, 100 Hz, DLPF 42, ±1000 °/s, ±8 g.</p></li>
-<li><p>After that, each poll reads the six data registers with <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code> and
-exports <code class="docutils literal notranslate"><span class="pre">imu_raw_accel</span></code> / <code class="docutils literal notranslate"><span class="pre">imu_raw_gyro</span></code> (counts).</p></li>
+native driver: PLL, 100 Hz, DLPF 42, ±1000 °/s, ±8 g, and the FIFO for
+accel + gyro (12-byte frames).</p></li>
+<li><p>The default runs at 10 ms. Each poll prefetches 0x3B..0x48 (accel,
+temperature, gyro: 14 bytes) in one transaction, reads the six words from it
+with <code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code> and exports <code class="docutils literal notranslate"><span class="pre">imu_raw_accel</span></code> / <code class="docutils literal notranslate"><span class="pre">imu_raw_gyro</span></code> (counts).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">mpu6050_fifo.fx</span></code> is the <strong>fused-poll variant</strong> (D-869), run at 20 ms. Each
+poll reads FIFO_COUNT, then prefetches the 2 waiting frames (24 bytes of
+FIFO_R_W) in one transaction. It exports the newest frame as <code class="docutils literal notranslate"><span class="pre">imu_raw_*</span></code>,
+the one before as <code class="docutils literal notranslate"><span class="pre">imu_raw_*_1</span></code>, and <code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> = (frames, 0.01 s). A late
+poll takes up to 3 frames (<code class="docutils literal notranslate"><span class="pre">imu_raw_*_2</span></code>), so a backlog drains, and an
+overflowed or misaligned FIFO is reset.</p></li>
+</ul>
+<p><strong>Batching a FIFO is the driver author’s choice</strong> (the owner’s D-869 call:
+agents pick it per driver, trading latency for frame time). The primitives:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code> on a FIFO register reads several queued samples in one
+transaction (up to 32 bytes).</p></li>
+<li><p>The poll interval is the submitter’s (<code class="docutils literal notranslate"><span class="pre">interval_ms</span></code>, 5 ms to 10 s).</p></li>
+<li><p>For <code class="docutils literal notranslate"><span class="pre">feed_imu</span></code>, export <code class="docutils literal notranslate"><span class="pre">imu_raw_*_1</span></code> / <code class="docutils literal notranslate"><span class="pre">_2</span></code> and <code class="docutils literal notranslate"><span class="pre">imu_fifo</span></code> = (count,
+period s).</p></li>
+<li><p>Limits: 20,000 instructions per poll (the FIFO variant uses 136), 8
+exports (it uses all 8) and a 1.5 KiB program (it is 1.1 KB).</p></li>
+</ul>
+<p>Measured on HITL (real bus, simulated MPU-6050, 300-LED plasma, one session;
+<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.6):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p></p></th>
+<th class="head"><p>Default, 10 ms</p></th>
+<th class="head"><p>Fused FIFO, 20 ms</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Render fps</p></td>
+<td><p>35 in 5 of 10 windows, else 30</p></td>
+<td><p><strong>35 in 10 of 10</strong></p></td>
+</tr>
+<tr class="row-odd"><td><p>Render frame cost (mean)</p></td>
+<td><p>+6.0 to +6.8%</p></td>
+<td><p><strong>+5.5 to +6.3%</strong> (~1 point less)</p></td>
+</tr>
+<tr class="row-even"><td><p>Driver CPU</p></td>
+<td><p>2.7% of the core (43 k per poll)</p></td>
+<td><p>2.7% (87 k per poll)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Latency to the fusion</p></td>
+<td><p><strong>next poll: 5 ms average, 10 ms worst</strong></p></td>
+<td><p>+5 ms average, +10 ms worst</p></td>
+</tr>
+<tr class="row-even"><td><p>Fusion updates</p></td>
+<td><p><strong>100 Hz</strong></p></td>
+<td><p>50 Hz (still 100 samples/s)</p></td>
+</tr>
+<tr class="row-odd"><td><p>Heap</p></td>
+<td><p>10,080 B slot</p></td>
+<td><p>same</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Pick the FIFO variant when steady render fps matters more than the freshest
+motion (ambient effects); keep 10 ms for fast gestures and taps.</p>
+<ul class="simple">
 <li><p>With <code class="docutils literal notranslate"><span class="pre">submit_driver{feed_imu}</span></code>, the host hands those counts to the <strong>same
 native</strong> <code class="docutils literal notranslate"><span class="pre">Hub::ingest</span></code>: scaling, calibration, rest learning, Mahony, gestures,
 the snapshot and the <code class="docutils literal notranslate"><span class="pre">imu_*</span></code> pool.</p></li>
@@ -1313,15 +1411,15 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-odd"><td><p>Sample timing</p></td>
 <td><p>IMU clock (FIFO), dt exact; tolerates 0.4–0.8 s of starvation</p></td>
-<td><p>Loop-task schedule; dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (<code class="docutils literal notranslate"><span class="pre">jitter_us_max</span></code>). A FIFO-reading VM driver is possible but needs a burst-read intrinsic (<code class="docutils literal notranslate"><span class="pre">i2c_read16s</span></code> reads 2 bytes)</p></td>
+<td><p>Driver-task schedule (fixed-rate, priority 11): 100 Hz with ≤ 1.7 ms lateness under a heavy effect (HITL, simulated IMU). dt = wall-clock between polls, so jitter goes straight into dt. Worst lateness is reported (<code class="docutils literal notranslate"><span class="pre">jitter_us_max</span></code>). The fused-poll variant (<code class="docutils literal notranslate"><span class="pre">mpu6050_fifo.fx</span></code>) reads the FIFO instead: 20 ms polls, 2 samples each, stamped 10 ms apart (D-869)</p></td>
 </tr>
 <tr class="row-even"><td><p>Bus operations per sample</p></td>
 <td><p>~1 (2 samples per 20 ms drain: count + 24 B burst)</p></td>
-<td><p><strong>6</strong> (one 2-byte read per register)</p></td>
+<td><p><strong>1</strong> (a 14-byte <code class="docutils literal notranslate"><span class="pre">i2c_prefetch</span></code>; 6 before D-864). The FIFO variant: the native drain, a count read + a 24-byte prefetch per 2 samples</p></td>
 </tr>
 <tr class="row-odd"><td><p>Driver CPU per sample</p></td>
 <td><p>Rust driver: a few hundred cycles plus bus waits</p></td>
-<td><p><strong>47 VM ops</strong> per poll, about 47 × ~100–150 cycles ≈ 5–7 k cycles. The bus waits (6 transactions, ≈0.7–1 ms at 400 kHz) are spent <strong>holding the player mutex on the loop task</strong></p></td>
+<td><p><strong>52 VM ops</strong> per 10 ms poll and 1 transaction; <strong>~43 k cycles</strong> of driver-task CPU per poll on HITL (bus wait excluded), 2.7% of the core, mostly flash-cache refills. The FIFO variant: 136 ops and ~87 k per 20 ms poll, the same 2.7%</p></td>
 </tr>
 <tr class="row-even"><td><p>Fusion CPU</p></td>
 <td><p>identical (<code class="docutils literal notranslate"><span class="pre">Hub::ingest</span></code>, ~25–35 k cycles)</p></td>
@@ -1329,11 +1427,11 @@ restores it), so only the driver layer differs.</p></li>
 </tr>
 <tr class="row-odd"><td><p>RAM</p></td>
 <td><p>720 B static (PR #315) + ~3.3 KB heap (task)</p></td>
-<td><p>+~400 B static, +6,536 B heap while loaded; no sensor task</p></td>
+<td><p>+~400 B static; while loaded +10,080 B heap slot and the driver task (3,328 B stack + TCB); no sensor task</p></td>
 </tr>
 <tr class="row-even"><td><p>Effect frame time / TLS</p></td>
 <td><p>none: separate priority-5 task, no mutex</p></td>
-<td><p>The loop task holds the player mutex for each poll’s bus time (~1 ms every 10 ms), so a render frame can wait up to that long for the mutex. The poll is a try-lock that skips when render is busy (that lateness is the jitter above). The netstack runs on the same loop task, so the poll’s ~1 ms comes out of its RX/ACK servicing at 100 Hz</p></td>
+<td><p>The driver task preempts render at each poll: <strong>+6.0 to +6.8% mean render frame cycles</strong> at 10 ms under a 300-LED plasma, fps 35 in 5 of 10 windows (HITL, real bus, simulated IMU; +8 to +9% with 6 transactions per poll). The FIFO variant at 20 ms: +5.5 to +6.3%, fps 35 in 10 of 10, for +5 ms average (+10 ms worst) latency. Fusion runs on the loop task in idle time. No player mutex hold, nothing on the netstack’s task (<code class="docutils literal notranslate"><span class="pre">lp-core.md</span></code> §4.5, §4.6)</p></td>
 </tr>
 </tbody>
 </table>
@@ -1357,7 +1455,11 @@ the bus arithmetic.</p></li>
 </ul>
 <p><strong>Recommendation.</strong></p>
 <ul class="simple">
-<li><p><strong>IMUs and anything sampled at ≥ ~20 Hz stay native.</strong></p>
+<li><p><strong>IMUs and anything sampled at ≥ ~20 Hz stay native.</strong>
+Measured on HITL with a simulated IMU (docs/design/lp-core.md §4.3): under a
+heavy effect the driver-VM IMU now holds 100 Hz too (on its own task; it
+delivered 33 Hz on the loop task’s try-lock), but it costs render ~4% of its
+frame time, while the native FIFO path costs none.</p>
 <ul>
 <li><p>The FIFO gives exact dt and keeps the sampler off the player mutex and off
 the netstack’s task.</p></li>
@@ -1380,6 +1482,93 @@ intrinsic (<code class="docutils literal notranslate"><span class="pre">i2c_read
 drain a FIFO in one transaction. Run VM polls without the player mutex by
 double-buffering the exports, as the native core does.</p></li>
 </ul>
+</section>
+<section id="pseudo-device-intrinsics-uart-blob-presence">
+<h3>8.3 Pseudo-device intrinsics: UART, blob, presence<a class="headerlink" href="#pseudo-device-intrinsics-uart-blob-presence" title="Link to this heading">¶</a></h3>
+<p>Some drivers need more than register reads: a flasher that programs a module’s MCU from
+the lamp (no programmer), or a driver that must notice its module being unplugged. These
+intrinsics ride the same <code class="docutils literal notranslate"><span class="pre">I2cWrite</span></code> / <code class="docutils literal notranslate"><span class="pre">I2cRead</span></code> ops as the GPIO ones, aimed at pseudo
+addresses outside the 7-bit range that the host routes elsewhere, so the VM didn’t change
+(<code class="docutils literal notranslate"><span class="pre">fx_compiler</span></code> <code class="docutils literal notranslate"><span class="pre">PSEUDO_DEV_INTRINSICS</span></code>; host: <code class="docutils literal notranslate"><span class="pre">driver_ffi.rs</span></code>, <code class="docutils literal notranslate"><span class="pre">sensor_bus.cpp</span></code>):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>intrinsic</p></th>
+<th class="head"><p>pseudo device</p></th>
+<th class="head"><p>does</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">uart_cfg(reg,</span> <span class="pre">val)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">UART_DEV</span></code> 0x81</p></td>
+<td><p>reg 3: open at <code class="docutils literal notranslate"><span class="pre">val</span></code> × 1200 baud, 8E2 (0 closes); 4: TX pin; 5: RX pin (default = TX: single-wire); 6: RX timeout ms</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">uart_tx(b)</span></code></p></td>
+<td><p>0x81</p></td>
+<td><p>send a byte and check its echo (1 = matched)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">uart_rx()</span></code></p></td>
+<td><p>0x81</p></td>
+<td><p>the next received byte, or −1 after the timeout</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">uart_avail()</span></code></p></td>
+<td><p>0x81</p></td>
+<td><p>bytes waiting</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">uart_break(n)</span></code></p></td>
+<td><p>0x81</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">n</span></code> UPDI BREAKs (a 0x00 at 300 baud each)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">blob_len()</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">BLOB_DEV</span></code> 0x82</p></td>
+<td><p>the uploaded blob’s size</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">blob_seek(p)</span></code></p></td>
+<td><p>0x82</p></td>
+<td><p>move the cursor to byte <code class="docutils literal notranslate"><span class="pre">p</span></code> × 64</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">blob_next()</span></code></p></td>
+<td><p>0x82</p></td>
+<td><p>the byte at the cursor (then advance), −1 past the end</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">blob_pos()</span></code></p></td>
+<td><p>0x82</p></td>
+<td><p>the cursor</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">i2c_present(addr)</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">PRESENT_DEV</span></code> 0x83</p></td>
+<td><p>1 if <code class="docutils literal notranslate"><span class="pre">addr</span></code> ACKs an address-only probe, else 0; never a bus error</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p><strong>The driver UART</strong> is a half-duplex 8E2 port on one GPIO (open-drain, TX = RX, the
+peripheral’s pull-up idles it) or two. The host opens it only on pins with no other
+duty (the same allowlist as <code class="docutils literal notranslate"><span class="pre">gpio_*</span></code>; on the P4 dev kit the 40-pin header’s
+RECOMMENDED GPIOs) and reads back each sent byte as its echo.</p></li>
+<li><p><strong>The driver blob</strong> is a payload for the driver: up to 16 KB in RAM, uploaded with
+<code class="docutils literal notranslate"><span class="pre">driver_blob</span> <span class="pre">{offset,</span> <span class="pre">data</span> <span class="pre">≤</span> <span class="pre">4</span> <span class="pre">KB,</span> <span class="pre">total}</span></code> (client 160, stop-and-wait, in order;
+reply <code class="docutils literal notranslate"><span class="pre">driver_state</span></code>, which carries <code class="docutils literal notranslate"><span class="pre">blob_bytes</span></code> / <code class="docutils literal notranslate"><span class="pre">blob_received</span></code>). It is freed with
+the driver. Feature <code class="docutils literal notranslate"><span class="pre">driver_blob</span></code>.</p></li>
+<li><p><strong><code class="docutils literal notranslate"><span class="pre">i2c_present</span></code></strong> lets a driver survive hot-plug: it gates its register reads on it,
+so an unplugged module reads as “absent” while its exports keep publishing, rather
+than as a poll full of bus errors.</p></li>
+<li><p><strong>The <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> cap</strong> is 4 KiB (was 1 KiB): the UPDI flasher is ~2.5 KB.</p></li>
+</ul>
+<p><strong>Flashing a module’s MCU from the lamp.</strong> Two drivers in <code class="docutils literal notranslate"><span class="pre">firmware/sensor/drivers/</span></code>:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">updi_flash.fx</span></code> programs a tinyAVR over UPDI through the driver UART: link, enter
+programming mode (key, reset, wait out the transient LOCKSTATUS), check the signature,
+chip erase, write the blob page by page, verify, optionally set BOOTEND, release. Its
+<code class="docutils literal notranslate"><span class="pre">cfg_*</span></code> functions take the pin, baud, signature, flash base and page size; its
+<code class="docutils literal notranslate"><span class="pre">updi_phase</span></code> / <code class="docutils literal notranslate"><span class="pre">updi_progress</span></code> / <code class="docutils literal notranslate"><span class="pre">updi_error</span></code> exports report progress.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">i2c_dfu.fx</span></code> updates a module that has an I2C bootloader: it asks the app to reboot
+into it, writes the blob a page at a time (waiting out each page write’s busy time),
+verifies, and boots the new app.</p></li>
+</ul>
+<p>Both are host-tested against simulated targets (<code class="docutils literal notranslate"><span class="pre">firmware/player_app/tests/updi_flash.rs</span></code>,
+<code class="docutils literal notranslate"><span class="pre">i2c_dfu.rs</span></code>: a UPDI tinyAVR behind the UART hooks, an I2C app + bootloader on the bus).</p>
 </section>
 </section>
 <section id="protocol-and-agent">
@@ -1575,6 +1764,7 @@ fake player; <code class="docutils literal notranslate"><span class="pre">imu_ti
 <li><a class="reference internal" href="#the-driver-vm-backend-fug-107-and-the-native-vs-vm-a-b">8. The driver VM backend (FUG-107) and the native-vs-VM A/B</a><ul>
 <li><a class="reference internal" href="#drivers">8.1 Drivers</a></li>
 <li><a class="reference internal" href="#the-mpu-6050-as-a-vm-driver-the-a-b">8.2 The MPU-6050 as a VM driver (the A/B)</a></li>
+<li><a class="reference internal" href="#pseudo-device-intrinsics-uart-blob-presence">8.3 Pseudo-device intrinsics: UART, blob, presence</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#protocol-and-agent">9. Protocol and agent</a></li>

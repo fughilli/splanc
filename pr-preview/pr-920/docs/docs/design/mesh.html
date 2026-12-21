@@ -207,6 +207,7 @@
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../quickstart.html">Quickstart</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../CONSTITUTION.html">The constitution</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
@@ -276,6 +277,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -2947,7 +2949,18 @@ C6 gateway this is the largest new RAM cost, so it may keep a compact 24 B subse
 decision). There is no gateway role in the mesh itself; a fixture with no session is just a
 member, and two admins on two fixtures are two gateways at once.</p></li>
 <li><p><strong>P4 + C6 boards</strong>: the C6 front end runs the mesh layer and forwards control for its own P4
-through the existing link (<code class="docutils literal notranslate"><span class="pre">frontend_link.cpp</span></code>), so a P4 fixture is a normal mesh member.</p></li>
+through the existing link (<code class="docutils literal notranslate"><span class="pre">frontend_link.cpp</span></code>), so a P4 fixture is a normal mesh member.
+It is the gateway too (<code class="docutils literal notranslate"><span class="pre">relay_main.cpp</span></code> <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code>): the app’s <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> goes into the
+C6’s mesh layer as on a C6 player; a relayed control’s local part goes to the P4 as the
+app session’s own message (the P4’s reply is the app’s), and an effect share is staged on
+the P4 for the same frame as the members (<code class="docutils literal notranslate"><span class="pre">lm_mesh_stage</span></code>, as a member’s). A share bigger
+than one transport window (upload_chunk windows of kind EFFECT) is reassembled on the C6,
+in a heap buffer taken for that upload only. Such a P4 says <code class="docutils literal notranslate"><span class="pre">mesh_gw</span></code> in its Welcome
+(<code class="docutils literal notranslate"><span class="pre">LK_FE_MESH_GW</span></code>); 1.19 P4 images said only <code class="docutils literal notranslate"><span class="pre">mesh</span></code>, answered <code class="docutils literal notranslate"><span class="pre">mesh_send</span></code> from the P4’s
+player core with <code class="docutils literal notranslate"><span class="pre">error{unsupported}</span></code>, and the app must not route whole-mesh control
+through them. Not yet on the C6 gateway: the late joiner’s catch-up of this gateway’s
+sliders, brightness and deck B (<code class="docutils literal notranslate"><span class="pre">lm_mesh_scene_frames</span></code> reads nothing over the link), LED
+group modules (<code class="docutils literal notranslate"><span class="pre">lm_gm_check</span></code>) and kiosk visitor plays.</p></li>
 </ul>
 </section>
 </section>
