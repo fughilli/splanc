@@ -52,7 +52,8 @@ With --absent-member (ctrldrop C11, its own target //pi/hitl/harness:mesh_gatewa
 the OTA-layout image, test-key loader, so a member can update) the run is `gateway` then:
 
   absent    the app's 60 Hz slider drag through a, a committed value (awaited) every second,
-            while member b updates over the air (the real package through the loader: it says
+            through an effect change (a whole-mesh share + crossfade: flash writes on every
+            DUT), then while member b updates over the air (the real package through the loader: it says
             it is leaving at the handoff) and, once back, member c loses power (its console's
             esptool puts the C6 in ROM download mode: radio off, nothing ACKs; a DUT-side
             action), held --cut-seconds, then reset. Gate (mesh_gateway_core.absent_reasons):
@@ -1085,6 +1086,7 @@ def run(args: argparse.Namespace) -> int:
                             if r is not None and r.get("error"):
                                 k = "mesh_refused"
                                 rec["refusals"][r["error"]] = rec["refusals"].get(r["error"], 0) + 1
+                                rec.setdefault("refused_at_s", []).append(round(now - t0, 2))
                             if k == "error":
                                 code = m.get("code", "?")
                                 rec["refusals"][code] = rec["refusals"].get(code, 0) + 1
@@ -1159,6 +1161,36 @@ def run(args: argparse.Namespace) -> int:
                         return None
 
                 async def steps() -> None:
+                    await asyncio.sleep(args.absent_lead_s)
+                    # 0. The soak's second trigger: an effect change (a whole-mesh share of
+                    # meshHue onto deck B: every DUT persists it to flash, then a crossfade to
+                    # it) while the drag goes on and its commits write the selection.
+                    try:
+                        te = time.monotonic()
+                        share = {
+                            "type": "submit_effect",
+                            "effect_id": "meshHue",
+                            "fxb": base64.b64encode(fxb_b).decode(),
+                            "activate": True,
+                            "deck": 1,
+                        }
+                        await gw.sock.send(_enc(mesh_send(share, 39001, timeout_ms=4000)))
+                        res = await gw.result(39001, 15.0)
+                        xf = {"type": "set_crossfade", "position": 0.5}
+                        await gw.sock.send(
+                            _enc(mesh_send(xf, 39002, lead_ms=args.lead_ms, timeout_ms=3000))
+                        )
+                        res2 = await gw.result(39002, 8.0)
+                        p["effect"] = {
+                            "at_s": round(te - t0, 2),
+                            "share_ok": bool(res and all_ok(res[1], 2)),
+                            "share_ms": round((res[0] - te) * 1000, 1) if res else None,
+                            "commit_ok": bool(res2 and all_ok(res2[1], 2)),
+                        }
+                        if not p["effect"]["share_ok"]:
+                            errors["effect"] = f"share result {res and res[1]}"
+                    except Exception as e:  # noqa: BLE001
+                        errors["effect"] = repr(e)
                     await asyncio.sleep(args.absent_lead_s)
                     # 1. b updates (its handoff says it is leaving).
                     seen: dict[str, float] = {}
