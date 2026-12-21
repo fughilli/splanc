@@ -128,5 +128,27 @@ def test_policy_round_trip_checks():
     p = core.grade_policy(to_off, bad_boot, ft)
     assert any("keep the radio off" in x for x in p) and any("vendor scan" in x for x in p)
     assert any("did not lease" in x for x in p)
+    # The console drops lines under load (#786): a dropped banner is not a failure when
+    # the other lines prove the same event.
+    back_no_banner = "DHCP reply: type=5 yiaddr=10.42.0.52\n[dhcp] opts mask=255.255.255.0\n" + ft
+    assert core.grade_policy(to_off, boot, back_no_banner) == []
+    listen_only = "*** TCP LISTEN on 10.42.0.52:443 — heapless server ***\n" + ft
+    assert core.grade_policy(to_off, boot, listen_only) == []
+    boot_no_banner = (
+        "rst:0x15\n[wifi] restored stored credentials (ssid=x) -> joining\n"
+        "[wifi] policy offline (cap 60s, every 300s, decay 0h -> 900s)\n" + ft
+    )
+    assert core.grade_policy(to_off, boot_no_banner, back) == []
+    # ...but the policy line alone does not hide a radio that ran.
+    for radio in (
+        "[scan] err=0 found=3 AP(s)\n",
+        '[t=9] [scan] latched "x"\n',
+        "DHCP DISCOVER sent (SW-enc 329 B)\n",
+    ):
+        p = core.grade_policy(to_off, boot_no_banner + radio, back)
+        assert any("keep the radio off" in x for x in p), radio
+    # A DISCOVER with no ACK is not a lease.
+    p = core.grade_policy(to_off, boot, "DHCP DISCOVER sent (SW-enc 329 B)\n" + ft)
+    assert any("did not lease" in x for x in p)
     # A reset while going offline is a failure (the reboot in the boot step is expected).
     assert any("reset" in x for x in core.grade_policy(to_off + "ESP-ROM:esp32c6\n", boot, back))
