@@ -3727,6 +3727,7 @@ void netstack_loop() {
         if (code == 2) g_psk_watch.on_m3();  // the AP took our M2: the password is right
         if (code == 2) {
           st = DONE;
+          g_authw.on_joined();  // a later drop without a goodbye: auth unanswered = stale station
           Console().printf("[t=%lu] *** 4-WAY COMPLETE — CCMP KEYS INSTALLED, LINK UP ***\n", (unsigned long)millis());
           install_hw_key(); // program HW slot so auto-ACK + HW decrypt coexist
         }

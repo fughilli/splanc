@@ -111,6 +111,26 @@ static void test_falls_back_within_seconds_not_a_minute() {
   assert(w.fall_back(20000 + lm_join::kFallbackMs));
 }
 
+static void test_rejoin_after_a_silent_drop_resends_goodbye() {
+  // mesh_smoke rejoin (merge train 1221-138): joined (auth answered at boot), then the
+  // link dropped with no goodbye (wired PROV to another network and back). The AP still
+  // held our station and ignored every auth; the latched "answered" suppressed the
+  // goodbye resend forever, so the board never rejoined. After a completed join, unanswered
+  // auth must re-arm the goodbye, while the MAC (known to the AP) still never falls back.
+  AuthWatch w;
+  w.on_auth_sent(1000);
+  w.on_auth_response();
+  w.on_joined();         // 4-way done: link up
+  w.on_auth_sent(50000);  // link dropped silently; re-joining the same AP
+  assert(!w.resend_due(50000 + lm_join::kResendMs - 1));
+  assert(w.resend_due(50000 + lm_join::kResendMs));
+  assert(!w.fall_back(50000 + 10 * lm_join::kFallbackMs));  // known MAC: goodbye, not ladder
+  // and within one attempt the rig-2 protection holds: answered -> no goodbye mid-assoc
+  w.on_auth_response();
+  w.on_auth_sent(60000);
+  assert(!w.resend_due(60000 + 10 * lm_join::kResendMs));
+}
+
 static void test_reset_keeps_answered() {
   // A new AP/channel restarts the clock but the MAC is still one the AP answered.
   AuthWatch w;
@@ -174,6 +194,8 @@ int main(int argc, char **argv) {
                           {"unanswered_auth_resends_every_period", test_unanswered_auth_resends_every_period},
                           {"falls_back_within_seconds_not_a_minute", test_falls_back_within_seconds_not_a_minute},
                           {"reset_keeps_answered", test_reset_keeps_answered},
+                          {"rejoin_after_a_silent_drop_resends_goodbye",
+                           test_rejoin_after_a_silent_drop_resends_goodbye},
                           {"new_ap_forgets_answered", test_new_ap_forgets_answered},
                           {"wrap_safe", test_wrap_safe},
                           {"assoc_resends_then_restarts", test_assoc_resends_then_restarts},

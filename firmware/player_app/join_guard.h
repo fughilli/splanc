@@ -25,8 +25,13 @@
 //    puts the next frames "newer" than any number the AP holds.
 //  - Goodbye (AuthWatch resend): disassoc + deauth for the old association before the
 //    first auth of a boot, re-sent with a jump every kResendMs while auth is unanswered,
-//    and never once the AP has answered this MAC (then our "goodbye" tears down the
-//    association it is building for us: the AP's reason-6 deauths on rig-2).
+//    but not while the AP is building an association it answered for (then our
+//    "goodbye" tears it down: the AP's reason-6 deauths on rig-2). Once a join completes
+//    the AP holds a full station for us, so after a link drop that sent no goodbye (new
+//    credentials over the wired PROV, a lost link) unanswered auth means that station is
+//    stale again: the resend is armed again on link-up (AuthWatch::on_joined). Without
+//    it a board re-provisioned to the network it had just left never rejoined (mesh_smoke
+//    rejoin: the AP ignored every auth for > 3 min).
 //  - MAC ladder (MacStep): if auth is still unanswered kFallbackMs after the first try
 //    (an AP the scan saw on the air), the boot moves to its ALTERNATE MAC: the factory MAC
 //    with the locally-administered bit set. Stable per device, so the AP's DHCP gives it
@@ -120,18 +125,28 @@ class AuthWatch {
   void on_auth_response() {
     waiting_ = false;
     answered_ = true;
+    known_ = true;
     tries_ = acked_ = 0;
   }
-  // Re-send the disassoc + deauth now? Never once the AP has answered this MAC.
+  // The join completed (4-way done): the AP now holds a full station for this MAC. If
+  // the link later drops without a goodbye, unanswered auth means that station is stale,
+  // so the goodbye resend is armed again (the MAC stays known: no ladder fall-back).
+  void on_joined() {
+    waiting_ = false;
+    answered_ = false;
+    tries_ = acked_ = 0;
+  }
+  // Re-send the disassoc + deauth now? Not while the AP is building the association it
+  // answered this join attempt for.
   bool resend_due(uint32_t now) {
     if (answered_ || !waiting_ || !at_or_after(now, last_resend_ + kResendMs)) return false;
     last_resend_ = now;
     return true;
   }
   // Move down the MAC ladder now? Only for a MAC the AP has never answered (an AP that
-  // answered once and then went quiet is not holding a stale station for it).
+  // answered once and then went quiet is not holding a stale station we can't clear).
   bool fall_back(uint32_t now) const {
-    return waiting_ && !answered_ && at_or_after(now, since_ + kFallbackMs);
+    return waiting_ && !known_ && at_or_after(now, since_ + kFallbackMs);
   }
   // A new join attempt (new AP, new credentials): a fresh clock, same MAC.
   void reset() {
@@ -143,17 +158,20 @@ class AuthWatch {
   void new_mac() {
     reset();
     answered_ = false;
+    known_ = false;
   }
   void new_ap() { new_mac(); }
   bool waiting() const { return waiting_; }
   bool answered() const { return answered_; }
+  bool known() const { return known_; }
   uint32_t tries() const { return tries_; }
   uint32_t acked() const { return acked_; }
   uint32_t waited_ms(uint32_t now) const { return waiting_ ? now - since_ : 0; }
 
  private:
   bool waiting_ = false;
-  bool answered_ = false;
+  bool answered_ = false;  // the AP answered this join attempt (it is building our association)
+  bool known_ = false;     // the AP has ever answered this MAC (no MAC-ladder fall-back)
   uint32_t since_ = 0;
   uint32_t last_resend_ = 0;
   uint32_t tries_ = 0;
