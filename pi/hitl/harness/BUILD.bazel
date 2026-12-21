@@ -180,6 +180,7 @@ py_library(
         "improv.py",
         "improv_fresh_join_core.py",
         "improv_wrong_password_core.py",
+        "ios_wifi_release.py",
         "jit_soak_core.py",
         "kiosk_core.py",
         "kiosk_visitor_core.py",

@@ -42,8 +42,28 @@ Commands (`ios_ui.py --help`):
 | `alerts-clear`                                  | answer every pending alert using the allowlist; unknown alerts fail                       |
 | `launch B` / `terminate B` / `home`             | app lifecycle                                                                             |
 | `wifi-status` / `wifi-join --ssid S`            | read or join Wi-Fi in Settings (the PSK comes from `HITL_WIFI_PASS` and is never printed) |
+| `wifi-join --ssid S --private-address-off`      | join, then turn the network's Private Wi-Fi Address off (best effort)                     |
+| `wifi-forget --ssid S`                          | forget a saved network (Settings > Wi-Fi > (i) > Forget This Network)                     |
 | `watch --seconds N`                             | run the allowlist watcher                                                                 |
 | `runner-build` / `runner-start` / `runner-stop` | runner management (build user only)                                                       |
+
+## The bench network: joined only while a test holds the phone
+
+A Mac bench's host AP admits only a few stations (hitl-rig-mac-2: 5, a firmware
+limit), so an iPhone that stays on it between tests takes a slot a reserved C6 needs.
+So the phone holds the bench network only during a test:
+
+- `ios_reservation` runs `wifi-join --private-address-off` right after it reserves the
+  phone, for the session's `HITL_WIFI_SSID`. With the private address off, the phone
+  joins with its real MAC, so the AP sees one stable station per phone.
+- `Reservation.release()` runs `wifi-forget` for any unit with an iPhone
+  (`HITL_IOS_UDID`) and a network (`HITL_WIFI_SSID`); see
+  `pi/hitl/harness/ios_wifi_release.py`. It is best effort and time-bounded (runner
+  wait 90 s, whole step 180 s), and never changes the verdict. Opt out with
+  `HITL_IOS_WIFI_FORGET=0`.
+
+Both need the phone's UI automation (the one-time step below). Without it the join
+and the forget log why and leave the phone's network as it is.
 
 ## The allowlist watcher in the iOS journeys
 
