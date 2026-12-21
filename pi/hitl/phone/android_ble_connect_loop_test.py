@@ -1,5 +1,6 @@
 """Offline tests for android_ble_connect_loop's pure parts (no phone, no rig)."""
 
+import time
 import unittest
 
 import android_ble_connect_loop as loop
@@ -82,6 +83,29 @@ class GradeTest(unittest.TestCase):
         line = LOGCAT[1].replace("reason=0x003e", "reason=0x0016")
         g = loop.grade(self._result([True], [line]), "", 0)
         self.assertEqual(g["verdict"], "PASS", g["problems"])
+
+    def test_setup_loss_is_phone_nosync_not_a_phone_drop(self):
+        # The DUT logged the link; the phone lost it in discovery (0x28: it never saw the
+        # DUT ack its 7.5 ms update): graded as phone_nosync, not as a phone-side drop.
+        r = self._result([False] + [True] * 39)  # 1/40: under the 3% ceiling
+        r["loop"]["attempts"][0].update(
+            t1=1000 * 100 + 500, conn=True, lost=True, error="GATT Server is disconnected."
+        )
+        stamp = time.strftime("%H:%M:%S", time.gmtime(100.7)) + ".000Z"
+        serial = f"{stamp} [t=1] [ble] link state=7 connected=1 leased=1 disc=0x13\n"
+        g = loop.grade({**r, "logcat": LOGCAT[4:]}, serial, 0)
+        self.assertEqual(g["phone_nosync"], 1)
+        self.assertEqual(g["dropped"], 0)
+        self.assertEqual(g["phone_drops"], {})
+        self.assertEqual(g["bad_updates"], {})
+        self.assertEqual(g["phone_setup_losses"], 1)
+        self.assertEqual(g["verdict"], "PASS", g["problems"])
+        # Lost once the link was set up: still a drop.
+        r["loop"]["attempts"][0]["lost"] = False
+        g = loop.grade({**r, "logcat": LOGCAT[4:]}, serial, 0)
+        self.assertEqual(g["dropped"], 1)
+        self.assertEqual(g["phone_drops"], {"0x28": 1})
+        self.assertEqual(g["verdict"], "FAIL")
 
 
 class PageTest(unittest.TestCase):

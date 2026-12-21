@@ -186,6 +186,58 @@ export async function requestBleDevice(filter?: BleNameFilter): Promise<BleDevic
 }
 
 /**
+ * Chrome's rejection when the phone's controller gave up establishing the link
+ * (HCI 0x3E, "Connection Failed to be Established"): the device got the connect
+ * request and answered on time, but the phone never received a reply in the
+ * link's first six events. An SDR proved the device's replies valid, on time and
+ * louder than the phone (ble-connfix, 2026-12-20); a Linux (BlueZ) central hit
+ * it 0 times in ~270 links to the same device, the phone ~0.5-1% of connects. A
+ * phone-controller miss, so it is
+ * retried silently instead of surfacing as a failed connect.
+ */
+export function isEstablishFailure(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /connection attempt failed/i.test(msg);
+}
+
+/**
+ * A link lost during the socket's setup (connect resolved, then the link went down before
+ * discovery and subscribe finished). On air (ble-connfix SDR, 2026-12-21) this is the same
+ * phone miss as above: the phone stops hearing the device's valid, on-time replies,
+ * misses the ack of its own 7.5 ms connection update, keeps the old interval while the
+ * device applies the update at its instant, and the link times out. Chrome then rejects
+ * the pending discovery with "GATT Server is disconnected". Retried silently like an
+ * establish failure; a link lost after the socket opened is reported as a close.
+ */
+export function isSetupLoss(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /gatt server is disconnected|gattserverdisconnected/i.test(msg);
+}
+
+/** Link attempts per socket open when the phone fails to establish or loses the link
+ * during setup. */
+export const SETUP_ATTEMPTS = 3;
+
+/**
+ * Run `attempt` (connect + setup) until it succeeds, retrying immediately when it failed
+ * on an establish failure or a setup loss (above). Any other error is thrown as is. The
+ * device holds a dead link until its supervision timeout and then advertises again; the
+ * retry's connect simply waits for that.
+ */
+export async function retrySetup<T>(
+  attempt: (n: number) => Promise<T>,
+  attempts: number = SETUP_ATTEMPTS,
+): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await attempt(i);
+    } catch (e) {
+      if (i >= attempts || !(isEstablishFailure(e) || isSetupLoss(e))) throw e;
+    }
+  }
+}
+
+/**
  * A `SocketLike` backed by the device's player GATT service. Connecting is
  * async (GATT discovery + subscribe) but the constructor returns immediately in
  * CONNECTING and fires `onopen`/`onclose` once settled — same contract as
@@ -237,28 +289,10 @@ export class BleSocket implements SocketLike {
     try {
       const gatt = this.device.gatt;
       if (!gatt) throw new Error("device has no GATT server");
-      // The device drops the link when the user leaves range / powers off; the
-      // client's backoff makes a fresh BleSocket, so just report the close.
-      this.device.addEventListener("gattserverdisconnected", () => {
-        this.lastError ??= "gattserverdisconnected";
-        this.fail();
-      });
-      const server = await gatt.connect();
-      // Some stacks resolve connect() before the link is usable (see improv.ts).
-      await sleep(200);
-      const svc = await server.getPrimaryService(PLAYER_SERVICE_UUID);
-      this.rx = await svc.getCharacteristic(PLAYER_RX_UUID);
-      const tx = await svc.getCharacteristic(PLAYER_TX_UUID);
-      tx.addEventListener("characteristicvaluechanged", (ev) => {
-        const dv = (ev.target as BleGattChar).value;
-        if (!dv) return;
-        const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
-        this.stats.notifies++;
-        this.stats.bytesIn += bytes.length;
-        for (const frame of this.reasm.push(bytes)) this.onmessage?.({ data: frame });
-      });
-      await tx.startNotifications();
-      await this.openCredit(svc);
+      this.device.addEventListener("gattserverdisconnected", this.onDisconnected);
+      // A link the phone failed to establish, or lost before setup finished, is
+      // retried here silently (isEstablishFailure, isSetupLoss).
+      await retrySetup((n) => this.setupOnce(gatt, n));
       if (this.readyState !== SOCK_CONNECTING) return; // closed while opening
       this.readyState = SOCK_OPEN;
       this.onopen?.();
@@ -267,6 +301,80 @@ export class BleSocket implements SocketLike {
       this.fail();
     }
   }
+
+  // Setup attempt in progress (a superseded attempt's late awaits must not touch the
+  // socket), and the wake that ends it when its link goes down.
+  private attempt = 0;
+  private lostWake: (() => void) | null = null;
+
+  // During setup a lost link fails only the current attempt (open() may retry); once
+  // open, the device dropped the link (out of range, powered off): the client's backoff
+  // makes a fresh BleSocket, so just report the close.
+  private readonly onDisconnected = (): void => {
+    if (this.readyState === SOCK_CONNECTING) {
+      this.lostWake?.();
+      return;
+    }
+    this.lastError ??= "gattserverdisconnected";
+    this.fail();
+  };
+
+  /** One link attempt: connect, discover, subscribe. Rejects with a setup loss if its
+   * link goes down first (Chrome may leave a GATT call pending across a disconnect). The
+   * loss wake is armed only once this attempt's connect resolved, so a late event from
+   * the previous attempt's link cannot end this one. */
+  private setupOnce(gatt: NonNullable<BleDevice["gatt"]>, n: number): Promise<void> {
+    this.attempt = n;
+    this.lostWake = null;
+    let wake: () => void = () => undefined;
+    const lost = new Promise<never>((_, reject) => {
+      wake = () => reject(new Error("gattserverdisconnected during setup"));
+    });
+    const run = this.setup(gatt, n, () => {
+      this.lostWake = wake;
+    });
+    run.catch(() => undefined); // a superseded attempt's late rejection
+    lost.catch(() => undefined);
+    return Promise.race([run, lost]).finally(() => {
+      if (this.attempt === n) this.lostWake = null;
+    });
+  }
+
+  private async setup(gatt: NonNullable<BleDevice["gatt"]>, n: number, armLoss: () => void): Promise<void> {
+    const live = (): void => {
+      if (this.attempt !== n || this.readyState !== SOCK_CONNECTING) {
+        throw new Error("gattserverdisconnected: setup attempt superseded");
+      }
+    };
+    const server = await gatt.connect();
+    live();
+    armLoss();
+    // Some stacks resolve connect() before the link is usable (see improv.ts).
+    await sleep(200);
+    live();
+    const svc = await server.getPrimaryService(PLAYER_SERVICE_UUID);
+    live();
+    const rx = await svc.getCharacteristic(PLAYER_RX_UUID);
+    const tx = await svc.getCharacteristic(PLAYER_TX_UUID);
+    live();
+    this.rx = rx;
+    // Same listener object on every attempt: Chrome may hand back the same
+    // characteristic after a reconnect, and a duplicate listener would double frames.
+    tx.addEventListener("characteristicvaluechanged", this.onNotify);
+    await tx.startNotifications();
+    live();
+    await this.openCredit(svc);
+    live();
+  }
+
+  private readonly onNotify = (ev: { target: unknown }): void => {
+    const dv = (ev.target as BleGattChar).value;
+    if (!dv) return;
+    const bytes = new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength);
+    this.stats.notifies++;
+    this.stats.bytesIn += bytes.length;
+    for (const frame of this.reasm.push(bytes)) this.onmessage?.({ data: frame });
+  };
 
   /** Subscribe to the credit characteristic if the firmware has one (else stay on the
    * legacy path: an older firmware, or a native adapter without reads / writes without
@@ -277,11 +385,7 @@ export class BleSocket implements SocketLike {
     try {
       ch = await svc.getCharacteristic(PLAYER_CREDIT_UUID);
       if (!ch.readValue) return;
-      ch.addEventListener("characteristicvaluechanged", (ev) => {
-        const dv = (ev.target as BleGattChar).value;
-        const c = dv ? parseCredit(dv) : null;
-        if (c) this.onCredit(c);
-      });
+      ch.addEventListener("characteristicvaluechanged", this.onCreditNotify);
       await ch.startNotifications();
       const c = parseCredit(await ch.readValue());
       if (!c) return;
@@ -292,6 +396,12 @@ export class BleSocket implements SocketLike {
       this.credit = null; // no such characteristic: the legacy path
     }
   }
+
+  private readonly onCreditNotify = (ev: { target: unknown }): void => {
+    const dv = (ev.target as BleGattChar).value;
+    const c = dv ? parseCredit(dv) : null;
+    if (c) this.onCredit(c);
+  };
 
   private onCredit(c: { consumed: number; window: number; mtu: number }): void {
     if (!this.credit) return;
