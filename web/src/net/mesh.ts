@@ -305,6 +305,8 @@ export interface MeshAdminResultInfo {
   /** provision: the provisioner token (16 bytes, desk D-324). Keep it per fixture: it lets
    * this user leave or re-provision the fixture without an admin grant. */
   provisionerToken?: Uint8Array;
+  /** ota_tunnel: the member loader's reply (an encoded ServerMessage). */
+  reply?: Uint8Array | string;
 }
 
 /** A `mesh` server message (MeshInfo oneof): a result, a state or an admin answer. */
@@ -327,7 +329,11 @@ export type MeshAdminOp =
   | { eject: { node: number; keyHash: Uint8Array } }
   | { setMode: { mode: number } }
   | { invite: { node: number; keyHash: Uint8Array; nonce: number; notAfter?: number; sig: Uint8Array } }
-  | { nearby: { on: boolean } };
+  | { nearby: { on: boolean } }
+  /** Hand a member its update (design §19.1): the signed manifest (108 B). */
+  | { otaHandoff: { node: number; manifest: Uint8Array } }
+  /** One OTA ClientMessage (encoded) for that member's loader; no frame = poll. */
+  | { otaTunnel: { node: number; frame?: Uint8Array } };
 
 /** MeshMode values (ledmapper.proto). */
 export const MESH_MODE = { closed: 0, locked: 1, open: 2 } as const;

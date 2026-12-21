@@ -58,6 +58,9 @@ export interface MeshSectionOpts {
   /** Connect to a member this app never saved, at the address it told the mesh (it is
    * saved on connecting). */
   connectUrl?: (url: string, name: string) => () => void;
+  /** Update a member's firmware through this fixture, over the mesh (design §19.1): the
+   * owner's member sheet offers it. */
+  updateMember?: (node: number, name: string) => void;
 }
 
 /** How often the open section re-reads the mesh (joiners, sync, members). */
@@ -664,6 +667,19 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
           });
         })(),
     });
+    if (!row.self && rec.role === "admin" && opts.updateMember && client.welcome?.features?.includes("mesh_member_ota")) {
+      // Before the removal buttons: the everyday action first, the destructive ones after.
+      actions.append(
+        Button({
+          label: "Update firmware…",
+          variant: "quiet",
+          onClick: () => {
+            sheet.close();
+            opts.updateMember!(row.node, row.name);
+          },
+        }),
+      );
+    }
     actions.append(remove);
     if (!row.self && row.keyHash !== null && rec.role === "admin") {
       const block = Button({
