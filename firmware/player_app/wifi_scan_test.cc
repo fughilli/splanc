@@ -424,10 +424,29 @@ static void test_improv_report_floor_is_wrap_safe() {
          R::Action::kReportNotFound);
 }
 
+static void test_boot_scan_miss_sweeps_at_once() {
+  using lm_wifi_scan::first_scan_gap_ms;
+  using lm_wifi_scan::kScanFirstMs;
+  // A missed boot scan sweeps at once; any other need keeps the policy's first gap.
+  assert(first_scan_gap_ms(kScanFirstMs, true) == 0);
+  assert(first_scan_gap_ms(kScanFirstMs, false) == kScanFirstMs);
+  assert(first_scan_gap_ms(600000, false) == 600000);
+  // offline (never) stays never, missed or not.
+  assert(first_scan_gap_ms(0xFFFFFFFFu, true) == 0xFFFFFFFFu);
+  // Through the schedule: the need appears at the miss (t=4265 on c6-003f08) and the
+  // sweep is due right then, not at t=9265; after it, the backoff is the usual one.
+  ScanSchedule s;
+  assert(s.due(true, 4265, first_scan_gap_ms(kScanFirstMs, true)));
+  s.on_scan_done(5800);
+  assert(!s.due(true, 5801, first_scan_gap_ms(kScanFirstMs, false)));
+  assert(s.due(true, 5800 + lm_wifi_scan::scan_delay_ms(1), kScanFirstMs));
+}
+
 int main(int argc, char **argv) {
   return rr::RunCases(
       argc, argv, "wifi_scan",
       {
+          {"boot_scan_miss_sweeps_at_once", test_boot_scan_miss_sweeps_at_once},
           {"improv_reports_an_ssid_no_sweep_finds", test_improv_reports_an_ssid_no_sweep_finds},
           {"improv_slow_gap_reports_after_three_sweeps_past_the_floor",
            test_improv_slow_gap_reports_after_three_sweeps_past_the_floor},
