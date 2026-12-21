@@ -2856,6 +2856,30 @@ py_test(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# The per-frame render path stays pinned at the start of .flash.text (ld/
+# esp32c6_iram_to_flash.txt flash-first:): every flash function the pinned frame code calls
+# is pinned too, or listed as off the frame path. An unpinned per-frame callee floats with
+# unrelated app code through the flash cache (#311, #366, #1173: fx_bench sweep16 +5-9 k
+# cycles per frame with no frame-path change).
+py_test(
+    name = "frame_path_pinned_test",
+    srcs = ["tests/test_frame_path_pinned.py"],
+    data = [
+        ":esp32c6_netstack_elf",
+        "//firmware/player_app/ld:esp32c6_iram_to_flash.txt",
+        "@embedded//tools:riscv_objdump",
+    ],
+    env = {
+        "ELF": "$(rlocationpath :esp32c6_netstack_elf)",
+        "OBJDUMP": "$(rlocationpath @embedded//tools:riscv_objdump)",
+        "RULES": "$(rlocationpath //firmware/player_app/ld:esp32c6_iram_to_flash.txt)",
+    },
+    main = "tests/test_frame_path_pinned.py",
+    # Linux CI, as tls_abi_test: the macOS runner's riscv objdump exits 101 in the sandbox.
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
 # No big, mostly-zero static in the image's .data (flash + RAM) instead of .bss (RAM):
 # a const initializer with a single non-zero byte (an Option::None niche) puts the
 # whole static in flash (~53 KB of them until //firmware/bss).
