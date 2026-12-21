@@ -50,6 +50,16 @@ js_library(
 
 # Exported so other packages (and the codegen genrule) can depend on the source
 # files without leaking implementation details about the root package.
+# Every GitHub Actions workflow, read by //tools/ci_policy:workflow_secrets_test
+# (which secrets reach which jobs).
+filegroup(
+    name = "github_workflows",
+    srcs = glob([
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+    ]),
+)
+
 exports_files([
     # The HITL CI workflow, read by //pi/hitl/tests:hitl_test to pin its
     # contention/storage/retry orchestration settings (PR-36).
