@@ -131,16 +131,24 @@ def test_runner_disk_is_freed_before_the_heavy_build():
         assert hits, f"no {what} step found; steps={names}"
         return hits[0]
 
-    free = index_of(
-        lambda _t, _n, uses: "maximize-github-runner-space" in uses, "disk-space reclaim (uses:)"
-    )
+    # The reclaim starts in the background (free-disk, mode: start) before Nix
+    # installs, and the job waits for it (mode: wait) before the heavy build.
+    def free_disk(mode):
+        return lambda text, _n, uses: uses.endswith("/free-disk") and re.search(
+            rf"mode:\s*{mode}\b", text
+        )
+
+    free = index_of(free_disk("start"), "disk-space reclaim start (free-disk, mode: start)")
+    wait = index_of(free_disk("wait"), "disk-space reclaim wait (free-disk, mode: wait)")
     nix = index_of(
         lambda _t, name, uses: "nix-quick-install-action" in uses or name.lower() == "install nix",
         "Install Nix",
     )
     test_step = index_of(lambda text, _n, _u: bool(_bazel_test_commands(text)), "`bazel test`")
-    assert free < nix, f"disk is freed ({names[free]!r}) only after {names[nix]!r}"
-    assert free < test_step, f"disk is freed ({names[free]!r}) only after {names[test_step]!r}"
+    assert free < nix, f"disk reclaim starts ({names[free]!r}) only after {names[nix]!r}"
+    assert (
+        wait < test_step
+    ), f"disk reclaim is awaited ({names[wait]!r}) only after {names[test_step]!r}"
 
 
 def test_suite_runs_with_flaky_attempts_so_a_transient_wedge_recovers():
