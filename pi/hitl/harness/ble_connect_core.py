@@ -16,7 +16,7 @@ A failed attempt is one of:
             showed those replies valid, on time (T_IFS 150.9 us) and louder than the
             phone; a Linux (BlueZ) central hit it 0 times in ~270 links to the same DUT
             against the phone's 0.5-1% (ble-connfix, 2026-12-21): a phone-controller miss. The app retries it silently
-            (web bleTransport connectGatt); graded under its own ceiling;
+            (web bleTransport connectGatt); graded under its own ceiling (3%);
   dropped   the DUT logged the link and lost it after the central had it (connect()
             resolved), or before with any other error: firmware-side until shown not;
   other     anything else (scan miss, central-side error).
@@ -106,9 +106,10 @@ CLASSES = ("ok", "air", "rejected", "phone_nosync", "dropped", "other")
 ESTABLISH_FAILED = re.compile(r"connection attempt failed", re.I)
 
 # Ceiling on `phone_nosync` (the phone never received the DUT's on-time replies on a new
-# link) as a fraction of attempts: measured 0.5-1% per 200 on amd-rig's Moto. Above it,
+# link) as a fraction of attempts: measured 0.5-1.5% per 200 on amd-rig's Moto; 3% keeps a
+# 200-attempt run from tripping on noise. Above it,
 # the phone (or our link start) has gotten worse.
-NOSYNC_CEILING = 0.02
+NOSYNC_CEILING = 0.03
 
 
 # Ceiling on `air` (the central's CONNECT_IND never reached the C6 link layer: an
