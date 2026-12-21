@@ -176,3 +176,21 @@ def test_seed_refuses_a_missing_key_or_an_undatable_image(seed_env, tmp_path):
     assert r.returncode != 0 and "GOLDEN_REV" in r.stderr
     r = _run(env, plain, GOLDEN_REV="abcdef1")
     assert r.returncode == 0, r.stderr
+
+
+def test_every_deploy_key_is_offered_env_first(tmp_path):
+    # rig-1 takes either deploy key but the bridge only the provisioning one, and both
+    # hops share these options, so both keys go in (and $SSH_KEY first).
+    from bridge_recovery_freshness import KEY_PATHS, _ssh_opts, default_keys
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for rel in KEY_PATHS:
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("k")
+    want = [str(tmp_path / rel) for rel in KEY_PATHS]
+    assert default_keys(str(tmp_path), env={}) == want
+    assert default_keys(str(tmp_path), env={"SSH_KEY": "/k"}) == ["/k", *want]
+    assert default_keys(str(tmp_path), env={"SSH_KEY": want[1]}) == [want[1], want[0]]
+    opts = _ssh_opts(["/a", "/b"])
+    assert [opts[i + 1] for i, o in enumerate(opts) if o == "-i"] == ["/a", "/b"]
+    assert "IdentitiesOnly=yes" in opts and "-i" not in _ssh_opts([])

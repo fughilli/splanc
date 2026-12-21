@@ -16,8 +16,9 @@ payload and the two services) and the commit the bridge runs
 
 One line out: ``OK ...`` (exit 0) or ``RECOVERY-<PROBLEM> ...`` (exit 1). An
 unreachable rig is a problem too (exit 1): a check that can't see is not a pass.
-SSH_KEY: the rig's deploy key (default pi/secrets/deploy_key in this checkout). The
-bridge is reached through the rig (ProxyCommand), as it's only on the rack LAN.
+Keys: $SSH_KEY, then the checkout's (--repo) provisioning and rig deploy keys, all
+offered (rig-1 takes either; the bridge only the provisioning one). The bridge is
+reached through the rig (ProxyCommand), as it's only on the rack LAN.
 """
 
 from __future__ import annotations
@@ -132,16 +133,20 @@ def parse_rig_probe(out: str) -> RigState:
     )
 
 
-def _ssh_opts(key: Optional[str]) -> list:
+def _ssh_opts(keys: list) -> list:
+    """ssh options offering every key in turn (rig-1 and the bridge trust different
+    deploy keys: the bridge only the provisioning one)."""
     opts = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
-    if key:
-        opts += ["-i", key, "-o", "IdentitiesOnly=yes"]
+    for k in keys:
+        opts += ["-i", k]
+    if keys:
+        opts += ["-o", "IdentitiesOnly=yes"]
     return opts
 
 
-def gather(rig: str, bridge: str, key: Optional[str]):
+def gather(rig: str, bridge: str, keys: list):
     """(RigState, bridge rev or None); raises RuntimeError when rig-1 can't be reached."""
-    opts = _ssh_opts(key)
+    opts = _ssh_opts(keys)
     r = subprocess.run(["ssh", *opts, rig, RIG_PROBE], capture_output=True, text=True, timeout=60)
     if r.returncode != 0 and "payload=" not in r.stdout:
         raise RuntimeError(f"can't reach {rig}: {r.stderr.strip()[:200]}")
@@ -177,15 +182,21 @@ def git_commit_time(repo: str) -> Callable[[str], Optional[float]]:
     return at
 
 
-def _default_key() -> Optional[str]:
-    if os.environ.get("SSH_KEY"):
-        return os.environ["SSH_KEY"]
+KEY_PATHS = ("pi/provisioning/secrets/deploy_key", "pi/secrets/deploy_key")
+
+
+def default_keys(repo: str, env=os.environ) -> list:
+    """$SSH_KEY first, then the checkout's deploy keys that exist (KEY_PATHS)."""
+    keys = [env["SSH_KEY"]] if env.get("SSH_KEY") else []
     r = subprocess.run(
-        ["git", "-C", os.path.dirname(os.path.abspath(__file__)), "rev-parse", "--show-toplevel"],
-        capture_output=True, text=True,
-    )  # fmt: skip
-    k = os.path.join(r.stdout.strip(), "pi/secrets/deploy_key")
-    return k if r.returncode == 0 and os.path.isfile(k) else None
+        ["git", "-C", repo, "rev-parse", "--show-toplevel"], capture_output=True, text=True
+    )
+    if r.returncode == 0:
+        for rel in KEY_PATHS:
+            k = os.path.join(r.stdout.strip(), rel)
+            if os.path.isfile(k) and k not in keys:
+                keys.append(k)
+    return keys
 
 
 def main(argv=None) -> int:
@@ -196,7 +207,7 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", default=os.path.dirname(os.path.abspath(__file__)))
     a = ap.parse_args(argv)
     try:
-        rig, rev = gather(a.rig, a.bridge, _default_key())
+        rig, rev = gather(a.rig, a.bridge, default_keys(a.repo))
     except (RuntimeError, subprocess.TimeoutExpired) as e:
         print(f"RECOVERY-UNREACHABLE {e}")
         return 1
