@@ -667,7 +667,10 @@ export function MeshSection(client: MeshSectionClient, opts: MeshSectionOpts): H
           });
         })(),
     });
-    if (!row.self && rec.role === "admin" && opts.updateMember && client.welcome?.features?.includes("mesh_member_ota")) {
+    // "mesh_member_relay": the gateway reaches every member it can update, also through a
+    // member near it (D-921: multi-hop in v1). A gateway that only proxies members it hears
+    // itself ("mesh_member_ota" alone) gets no button: it would fail for the rest.
+    if (!row.self && rec.role === "admin" && opts.updateMember && client.welcome?.features?.includes("mesh_member_relay")) {
       // Before the removal buttons: the everyday action first, the destructive ones after.
       actions.append(
         Button({
