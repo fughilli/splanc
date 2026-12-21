@@ -56,7 +56,7 @@ export const FEEDBACK_SECTIONS = [
 /** The sections of a device report (web/src/feedback/deviceReport.ts): each one the user
  * can leave out. "device" and "applog" are the AI report's own. */
 export const DEVICE_SECTIONS = [
-  { id: "event", label: "What happened (restart reason, when, how long it had run)" },
+  { id: "event", label: "What happened (restart or dropped connection: why, when, how long it had run)" },
   { id: "device", label: "Lamp board, firmware version and build, features" },
   { id: "heap", label: "Lamp memory since this boot (free, lowest)" },
   { id: "applog", label: "Recent app events (connections, drops, errors)" },

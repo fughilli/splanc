@@ -27,6 +27,7 @@ import {
   mergeEvent,
   restartEvent,
   type DeviceEvent,
+  type RestartEvent,
 } from "../src/store/deviceEvents";
 import { eventMeta, eventTitle, openDeviceEventsSheet, openDeviceReportSheet } from "../src/ui/screens/deviceEventsSheet";
 
@@ -42,7 +43,7 @@ test("the same boot seen again is one restart; its uptime grows", () => {
   ({ events, added } = mergeEvent(events, restartEvent("d1", boot("crash", 161, NOW + 40_000), NOW + 40_000)));
   assert.equal(added, false);
   assert.equal(events.length, 1);
-  assert.equal(events[0]!.uptimeS, 161);
+  assert.equal((events[0] as RestartEvent).uptimeS, 161);
 });
 
 test("restarts are newest first, bounded, and the boot before learns how long it ran", () => {
@@ -54,7 +55,7 @@ test("restarts are newest first, bounded, and the boot before learns how long it
     ["brownout", "power_on"],
   );
   // The power-on boot ran until the brown-out: ~2 h.
-  assert.equal(list[1]!.ranForS, Math.round((NOW - 30_000 - (NOW - 7_260_000)) / 1000));
+  assert.equal((list[1] as RestartEvent).ranForS, Math.round((NOW - 30_000 - (NOW - 7_260_000)) / 1000));
   for (let i = 1; i <= MAX_EVENTS_PER_DEVICE + 5; i++) {
     list = mergeEvent(list, restartEvent("d1", boot("software", 10, NOW + i * 3_600_000), NOW + i * 3_600_000)).events;
   }

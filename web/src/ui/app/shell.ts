@@ -11,6 +11,7 @@ import { clearDetails, WIDE_NAV_QUERY } from "../kit/details";
 import { AI_SETUP_ROUTE, AI_SETUP_TITLE } from "./aiSetupRoute";
 import { installMenuItem, onInstallChange } from "./pwa";
 import { appState } from "./state";
+import { deviceStore } from "../../store/deviceStore";
 import { subscribeTabMenu, type TabMenuItem } from "./tabMenu";
 import type { Router } from "./router";
 
@@ -156,6 +157,7 @@ export class Shell {
     });
     this.compactRail.addEventListener("change", () => this.syncRailCollapsed());
     appState.subscribe(() => this.syncPill());
+    deviceStore.subscribe(() => this.syncPill());
     this.syncPill();
   }
 
@@ -639,5 +641,20 @@ export class Shell {
     this.desktopStatus.set(s.state, s.text);
     this.desktopStatus.el.setAttribute("aria-label", label);
     this.desktopStatus.el.title = label;
+    // Which lamp the pill is about (F5): the selected lamp's address, MAC and name, so a
+    // harness (the control soak's wrong_device check) or a screenshot can tell which
+    // fixture the controls drive without depending on record ids.
+    const dev = deviceStore.active();
+    let host = "";
+    try {
+      host = dev ? new URL(dev.wssUrl).host : "";
+    } catch {
+      host = "";
+    }
+    for (const el of [this.pill.el, this.desktopStatus.el]) {
+      el.dataset["deviceHost"] = host;
+      el.dataset["deviceMac"] = dev?.bleMac ?? "";
+      el.dataset["deviceName"] = dev?.label ?? "";
+    }
   }
 }
