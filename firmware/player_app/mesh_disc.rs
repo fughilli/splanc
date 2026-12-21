@@ -26,7 +26,7 @@ pub unsafe extern "C" fn ns_mesh_discovery(m: *mut Mesh, now_us: i64, beacon: *m
     let m = &mut *m;
     let in_mesh = m.stack.membership.state.is_some();
     let session = m.conns != 0;
-    let invitable = !in_mesh && now_us < m.stack.invite_rx.window_until_us;
+    let invitable = !in_mesh && m.stack.invite_rx.invitable(now_us);
     let d = duties(&Situation { in_mesh, gateway: in_mesh && session, session, linked: false, asked: m.stack.nearby_asked(now_us), invitable });
     let s = &mut m.stack;
     s.disco.hello = d.hello;
@@ -127,12 +127,17 @@ mod tests {
         let beacon = Beacon::decode(&b).unwrap();
         assert_eq!((beacon.role, beacon.invitable, beacon.busy, beacon.mesh_tag, beacon.kind), (Role::None, true, false, 0, Kind::C6));
         assert!(unsafe { (*m).stack.disco.hello });
-        // An app connects (onboarding): no scan, beacon busy; past the pairing window: not invitable.
+        // An app connects (onboarding): no scan, beacon busy; past the pairing window it is
+        // still invitable (D-911: the first invite at any time) unless it requires a
+        // confirmation.
         unsafe { crate::mesh_gw::ns_mesh_conns(m, 1, 0) };
         let r = unsafe { super::ns_mesh_discovery(m, super::PAIRING_WINDOW_US + 1, b.as_mut_ptr()) };
         assert_eq!(r >> 16, 0, "a controlled lamp never scans");
         let beacon = Beacon::decode(&b).unwrap();
-        assert!(beacon.busy && !beacon.invitable);
+        assert!(beacon.busy && beacon.invitable);
+        unsafe { (*m).stack.invite_rx.require_confirm = true };
+        unsafe { super::ns_mesh_discovery(m, super::PAIRING_WINDOW_US + 1, b.as_mut_ptr()) };
+        assert!(!Beacon::decode(&b).unwrap().invitable, "requires a confirmation: past its window");
         // A beacon from the controller's ring.
         let mut rec = [0u8; 12];
         rec[..6].copy_from_slice(&[1, 2, 3, 4, 5, 0xC6]);

@@ -2193,8 +2193,30 @@ fn a_lamp_that_left_is_listed_with_a_nonce_it_honours() {
     w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed again");
 }
 
-/// Outside its pairing window a fresh lamp holds an invite for a confirmation; a lamp in a
-/// mesh never takes another mesh's invite; a forged or altered invite is refused (§6.4).
+/// A fresh lamp takes its first valid invite at any time (owner decision D-911), long after
+/// power-on; one set to require a confirmation holds it outside its pairing window.
+#[test]
+fn a_fresh_lamp_takes_its_first_invite_any_time() {
+    let mut w = room(3, 33);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None); // window closed (0): outside the pairing window
+    assert!(!w.nodes[2].stack.invite_rx.require_confirm, "D-911: no confirmation by default");
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    let cmd = sign_invite(&w, &w.admin, id(2), l.e.key_hash, l.e.nonce);
+    let t = w.local(GW);
+    w.nodes[GW].stack.invite(t, CONN, cmd).expect("sent");
+    w.run_until(10_000, |w| is_member(w, 2)).expect("joined without a confirmation");
+    assert_eq!(w.nodes[2].stack.invite_rx.stats.held, 0);
+}
+
+/// A lamp that requires a confirmation holds an invite outside its pairing window; a lamp in
+/// a mesh never takes another mesh's invite; a forged or altered invite is refused (§6.4).
 #[test]
 fn invite_trust_rules() {
     use splanc_mesh::invite::{Invite, CONFIRM_US};
@@ -2204,6 +2226,7 @@ fn invite_trust_rules() {
     w.unlock_and_sync(GW, SESSION, &[1], 10_000).expect("b syncs");
     w.nodes[2].stack.disco.hello = true;
     w.power_on(2, None); // window closed (0): outside the pairing window
+    w.nodes[2].stack.invite_rx.require_confirm = true;
     let t = w.local(GW);
     w.nodes[GW].stack.watch_nearby(t, true);
     w.run_until(12_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some_and(|l| l.e.has_key)).expect("listed");

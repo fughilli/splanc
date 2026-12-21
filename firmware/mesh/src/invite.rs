@@ -120,7 +120,7 @@ pub enum Decide {
     Already,
     /// From another mesh: a lamp in a mesh is never adopted (§6.4).
     Foreign,
-    /// Outside the pairing window: held for a confirmation.
+    /// A lamp that requires a confirmation, outside its pairing window: held for one.
     Held,
     /// To verify, then accept.
     Verify,
@@ -129,7 +129,11 @@ pub enum Decide {
 /// X's invite state (design §6.3-6.4).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InviteRx {
+    /// Require a physical confirmation outside the pairing window (opt-in). Off by default:
+    /// a lamp in no mesh takes its first valid invite at any time (owner decision D-911).
+    pub require_confirm: bool,
     /// The pairing window ends here (firmware: power-on + 10 min; a confirmation extends it).
+    /// Only consulted when `require_confirm` is set.
     pub window_until_us: i64,
     /// An invite outside the window, waiting for a confirmation until `.1`.
     pub held: Option<(Invite, i64)>,
@@ -166,7 +170,7 @@ impl InviteRx {
             }
         } else if !honours(inv.cmd.nonce) {
             Decide::Stale
-        } else if now_us < self.window_until_us {
+        } else if self.invitable(now_us) {
             Decide::Verify
         } else {
             self.held = Some((*inv, now_us + CONFIRM_US));
@@ -180,6 +184,12 @@ impl InviteRx {
             _ => {}
         }
         d
+    }
+
+    /// Whether a lamp in no mesh takes an invite now: always (D-911), or, when it requires a
+    /// confirmation, inside its pairing window.
+    pub fn invitable(&self, now_us: i64) -> bool {
+        !self.require_confirm || now_us < self.window_until_us
     }
 
     /// A physical confirmation (touch, button, `MESH CONFIRM`): the pairing window opens for
@@ -263,7 +273,11 @@ mod tests {
         let admin = AdminSigner::from_secret(&[7; 16], 0x51);
         let inv = signed_invite(&admin, 0x51, 0x1234, [9; 8], 77);
         let honours = |n: u32| n == 77;
-        let mut x = InviteRx { window_until_us: 1_000, ..InviteRx::default() };
+        // D-911: by default a lamp in no mesh takes its first invite at any time.
+        let mut any = InviteRx::default();
+        assert_eq!(any.decide(1_000_000_000_000, &inv, 0x1234, &[9; 8], honours, None), Decide::Verify);
+        // A lamp that requires a confirmation (opt-in) decides by its window.
+        let mut x = InviteRx { require_confirm: true, window_until_us: 1_000, ..InviteRx::default() };
         assert_eq!(x.decide(10, &inv, 0x1234, &[9; 8], honours, None), Decide::Verify);
         assert_eq!(x.decide(10, &inv, 0x1235, &[9; 8], honours, None), Decide::NotMine);
         assert_eq!(x.decide(10, &inv, 0x1234, &[8; 8], honours, None), Decide::NotMine);
@@ -276,7 +290,7 @@ mod tests {
         assert_eq!(x.decide(2_000, &inv, 0x1234, &[9; 8], honours, None), Decide::Held);
         assert_eq!(x.confirm(2_000 + CONFIRM_US - 1), Some(inv));
         assert!(x.window_until_us > 2_000 + CONFIRM_US);
-        let mut y = InviteRx::default();
+        let mut y = InviteRx { require_confirm: true, ..InviteRx::default() };
         assert_eq!(y.decide(5, &inv, 0x1234, &[9; 8], honours, None), Decide::Held);
         assert_eq!(y.confirm(5 + CONFIRM_US), None);
         assert_eq!((y.stats.held, y.stats.confirmed), (1, 1));
