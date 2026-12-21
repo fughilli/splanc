@@ -8,7 +8,7 @@
 #   bazel run //pi/hitl:seed_network_dut -- [host] --name pi-ledmapper-1 \
 #       --addr splanc-max-1.local [--ble-mac AA:BB:CC:DD:EE:FF] [--ssh-user root] [--ssh-port 22]
 #   bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-c \\
-#       --usb-dev /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B90121344-if00 --sku esp32p4-c6
+#       --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0 --sku esp32p4-c6
 #   bazel run //pi/hitl:seed_network_dut -- [host] --list
 #   bazel run //pi/hitl:seed_network_dut -- [host] --remove pi-ledmapper-1
 #
@@ -23,7 +23,9 @@
 # board behind a CH343 bridge: its by-id name is not the Espressif USB-JTAG glob). The
 # unit is kind "usb", its tty mapped to /dev/ttyACM0 in the container (as a discovered
 # C6's), and its name must start with p4-. Still pin-only: `--type esp32p4-c6` or
-# `--unit p4-c`.
+# `--unit p4-c`. Key it by USB port (/dev/serial/by-path/…, the default: the unit is
+# whatever board sits in that port, so a swapped board needs no reseed) or, for a board
+# that must follow its own serial number across ports, by /dev/serial/by-id/….
 #
 # JSON is merged locally (the rig host may lack python3/jq) and shipped atomically.
 set -euo pipefail
@@ -72,7 +74,8 @@ fi
 [ -n "$NAME" ] || { echo "--name is required" >&2; exit 2; }
 if [ -n "$USB_DEV" ]; then
   case "$NAME" in p4-*) ;; *) echo "a --usb-dev unit's name must start with p4- (got '$NAME')" >&2; exit 2;; esac
-  case "$USB_DEV" in /dev/serial/by-id/*) ;; *) echo "--usb-dev must be a stable /dev/serial/by-id/ path" >&2; exit 2;; esac
+  case "$USB_DEV" in /dev/serial/by-path/*|/dev/serial/by-id/*) ;;
+    *) echo "--usb-dev must be a stable /dev/serial/by-path/ (port) or /dev/serial/by-id/ (serial) path" >&2; exit 2;; esac
 else
   case "$NAME" in pi-*|net-*) ;; *) echo "name must start with pi- or net- (got '$NAME')" >&2; exit 2;; esac
 fi
@@ -93,11 +96,18 @@ if not isinstance(cur, list):
 name = os.environ["NAME"]
 cur = [d for d in cur if isinstance(d, dict) and d.get("name") != name]  # replace/remove
 if os.environ["ACTION"] == "add" and os.environ["USB_DEV"]:
-    # A USB board (discovery.SeededUnit kind "usb"): its by-id tty pinned to
-    # /dev/ttyACM0 in the container, as a discovered board's is.
+    # A USB board (discovery.SeededUnit kind "usb"): its port's (or serial's) tty
+    # pinned to /dev/ttyACM0 in the container, as a discovered board's is. The
+    # runner splits host:container on the last ":/", so a by-path name's own colons
+    # are fine.
+    dev = os.environ["USB_DEV"]
+    env = {"HITL_TTY": "/dev/ttyACM0"}
+    if dev.startswith("/dev/serial/by-path/"):
+        env["HITL_USB_PORT"] = dev.rsplit("/", 1)[-1]
+    else:
+        env["HITL_USB_SERIAL"] = dev.rsplit("_", 1)[-1].replace("-if00", "")
     cur.append({"name": name, "type": os.environ["SKU"], "kind": "usb",
-                "devices": [os.environ["USB_DEV"] + ":/dev/ttyACM0"],
-                "env": {"HITL_TTY": "/dev/ttyACM0", "HITL_USB_SERIAL": os.environ["USB_DEV"].rsplit("_", 1)[-1].replace("-if00", "")}})
+                "devices": [dev + ":/dev/ttyACM0"], "env": env})
 elif os.environ["ACTION"] == "add":
     env = {
         "HITL_DUT_ADDR": os.environ["ADDR"],

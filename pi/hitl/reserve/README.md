@@ -71,10 +71,15 @@ reads `/var/lib/hitl/seeded-units.json` within seconds):
 
 ```bash
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-c --sku esp32p4-c6 \
-    --usb-dev /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B90121344-if00
+    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.4:1.0
 bazel run //pi/hitl:seed_network_dut -- hitl-rig-4 --name p4-d --sku esp32p4-c6 \
-    --usb-dev /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B90177207-if00
+    --usb-dev /dev/serial/by-path/platform-fe3c0000.usb-usb-0:1.2:1.0
 ```
+
+Units are keyed by USB port (`/dev/serial/by-path/`) by default: the unit is whatever board
+sits in that port, so a replaced board needs no reseed. A `/dev/serial/by-id/` path pins one
+board by its serial number instead, for the cases that must follow a specific board.
+(rig-4 today: p4-c is CH343 5B90121344, p4-d is 5B90177207.)
 
 The resource type `esp32p4-c6` (in [`catalog.json`](catalog.json)) carries `flash`, `monitor`,
 `improv`, `wss-app`, `chip:esp32p4`, `p4`, `c6-coproc` and `ethernet`: hitl-rig-4's two boards
