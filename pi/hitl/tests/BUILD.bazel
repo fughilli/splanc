@@ -27,6 +27,7 @@ py_test(
         "pytest_main.py",
         "test_agent_manifest_check.py",
         "test_ap_lock.py",
+        "test_big_record_core.py",
         "test_ble_lock_core.py",
         "test_ble_player.py",
         "test_ble_rename_core.py",

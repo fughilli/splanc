@@ -7013,15 +7013,19 @@ void loop() {
 #else
     // tls=<small-region peak>/<size> slots=<in use now>/<n> slots_peak=<most at once>
     // big=<largest request> fb=<fallbacks>: the TLS region's use and high-waters, to size it
-    // (tls_region.h).
+    // (tls_region.h). rx16=<borrows>/<refused> rx16_low=<free heap>: incoming records too
+    // big for a slot (up to 16 KB) that borrowed the heap / were refused, and the lowest
+    // free heap right after such a borrow (tls_region_policy.h).
     // mode=: the memory-mode tracker (state code, accepted / refused / unmodeled events).
     const TlsRegionStats &tls = tls_region_stats();
     Log().printf("[player-netstack] map=%lu leds heap=%u max=%u min=%u rekeys=%u "
-                 "tls=%u/%u slots=%u/%u slots_peak=%u big=%u fb=%u mode=0x%02x/%u/%u/%u\n",
+                 "tls=%u/%u slots=%u/%u slots_peak=%u big=%u fb=%u rx16=%u/%u rx16_low=%u "
+                 "mode=0x%02x/%u/%u/%u\n",
                  map_leds, (unsigned)esp_get_free_heap_size(), heap_largest(),
                  (unsigned)esp_get_minimum_free_heap_size(), (unsigned)netstack_rekey_count(),
                  (unsigned)tls.small_peak, (unsigned)tls.small_size, (unsigned)tls.slots_used,
                  (unsigned)tls.slots, (unsigned)tls.slots_peak, (unsigned)tls.largest_request, (unsigned)tls.fallbacks,
+                 (unsigned)tls.big_borrows, (unsigned)tls.big_refused, (unsigned)tls.big_low,
                  (unsigned)LM_MODE.state, (unsigned)LM_MODE.accepted, (unsigned)LM_MODE.refused,
                  (unsigned)LM_MODE.unmodeled);
     char net[256];  // the [net] fields run past 200 B (hdr_hold, ack= were cut off)
