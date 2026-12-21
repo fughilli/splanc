@@ -62,6 +62,8 @@ export interface TopoLink {
   txOkPct: number | null;
   /** The deeper end's hops from the connected fixture. */
   hops: number;
+  /** A Bluetooth mesh link (either end said so), not Wi-Fi. */
+  ble: boolean;
 }
 
 export interface TopoModel {
@@ -197,21 +199,22 @@ export function meshTopoModel(
 
   // Links: every reported neighbour pair between known fixtures, both directions merged.
   const byKey = new Map<string, TopoLink>();
-  const note = (from: number, to: number, rssi: number | undefined, tx: number | undefined): void => {
+  const note = (from: number, to: number, rssi: number | undefined, tx: number | undefined, ble = false): void => {
     if (from === to || !known.has(from) || !known.has(to)) return;
     const a = Math.min(from, to), b = Math.max(from, to);
     const k = `${a}-${b}`;
     let l = byKey.get(k);
     if (!l) {
-      l = { a, b, rssiAB: null, rssiBA: null, rssi: null, txOkPct: null, hops: 0 };
+      l = { a, b, rssiAB: null, rssiBA: null, rssi: null, txOkPct: null, hops: 0, ble: false };
       byKey.set(k, l);
     }
     const r = rssi === undefined || rssi === 0 ? null : rssi;
     if (from === a) l.rssiAB = r ?? l.rssiAB;
     else l.rssiBA = r ?? l.rssiBA;
     if (tx !== undefined) l.txOkPct = l.txOkPct === null ? tx : Math.min(l.txOkPct, tx);
+    l.ble ||= ble;
   };
-  for (const n of nodes) for (const nb of n.neighbours) note(n.node, nb.node, nb.rssi, nb.txOkPct);
+  for (const n of nodes) for (const nb of n.neighbours) note(n.node, nb.node, nb.rssi, nb.txOkPct, nb.ble === true);
   // Older firmware reports no neighbours: the gateway's own RSSI from a member still is a link.
   for (const m of meshPeers(s)) {
     if (!m.rssi) continue;
@@ -394,7 +397,7 @@ export function nodeDetails(n: TopoNode, m: TopoModel, name: (node: number) => s
     const other = l.a === n.node ? l.b : l.a;
     const hears = l.a === n.node ? l.rssiAB : l.rssiBA;
     const sig = hears !== null ? `${hears} dBm` : l.rssi !== null ? `${l.rssi} dBm` : "signal not measured";
-    rows.push([`Link to ${name(other)}`, `${SIGNAL_TEXT[signalBand(hears ?? l.rssi)]} · ${sig}${l.txOkPct !== null ? ` · ${l.txOkPct}% delivered` : ""}`]);
+    rows.push([`Link to ${name(other)}`, `${SIGNAL_TEXT[signalBand(hears ?? l.rssi)]} · ${sig}${l.txOkPct !== null ? ` · ${l.txOkPct}% delivered` : ""}${l.ble ? " · Bluetooth" : ""}`]);
   }
   return rows;
 }

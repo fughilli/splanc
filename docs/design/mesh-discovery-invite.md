@@ -556,6 +556,41 @@ meshsim (`a_ble_only_lamp_is_listed_invited_and_joins_over_ble`,
 | 3 KB effect applied everywhere | 7.0 s |
 | Re-parented after its link dropped (the orphan links to the strongest member) | 4.4 s |
 
+### 7.2b The firmware's link (as built, on PR #1156's BLE transport)
+
+The link is one GATT connection over the **player service every lamp already serves**: no
+second service, no second advertising set, and the app upload's flow control and link
+settings (PR #1156). `netstack::blemesh::MeshLink` holds the logic (host-tested);
+`blehost/ble_ffi.rs` and `mesh_glue.h` are thin glue.
+
+- **Frames.** `[u32 BE length][p2p frame]`, as on the app's player link, with bit 31 of the
+  length set (`MESH_FLAG`). The receiver's reassembler gives a flagged frame to the mesh
+  and an unflagged one to the player protocol. A connection on which the central writes a
+  flagged frame is a mesh link from then on.
+- **Central.** `BleHost::connect` stops advertising (one connection per lamp), then sends
+  LE Create Connection (50 ms interval, 4 s supervision timeout). The host keeps **one**
+  host-initiated HCI command in flight across advertising refreshes, scans, #1156's link
+  upgrades and this connect (`BleHost::cmd_busy`). On connect it sets the peer up as a GATT
+  client: MTU exchange (247), a read of the peer's credit characteristic (8 bytes: this also
+  checks the peer has this lamp's handle layout; anything else fails the link), and
+  subscriptions to the TX and credit notifications. Frames then go as write commands to the
+  peer's player RX, at most the peer's credit window ahead of what it consumed (one write
+  request at a time when the peer offers no window yet).
+- **Peripheral.** It notifies frames on its player TX, never in the middle of a player
+  reply.
+- **Not a session.** `improv_ble_central_connected()` is false for a mesh link. The
+  sessions count, the kiosk, the app link's interval tuning (#1156) and the post-provision
+  teardown are all about phones.
+- **Order of work.** Per mesh pass (loopTask): link events and frames from the BLE host go
+  to the stack before the tick. After the tick, the leg's order (connect, close) goes to
+  the host, and what the tick queued is flushed. A time beacon's departure is predicted
+  from the connection-event anchor the coex arbiter already tracks (the last inbound ACL)
+  plus the interval, with 100 µs error; a stale anchor (2 s) gives no stamp.
+- **Diagnostics.** `MESH BLE on|off` switches the leg. `MESH AIR on|off` (tests) makes a
+  bench lamp Bluetooth-only: mesh frames from the air are dropped and air sends complete
+  unsent. `MESH INFO`'s `[ble]` line has the leg's counters, its link, and `air=`.
+- **Topology.** `MeshNeighbour.ble` marks a Bluetooth link in `MeshState`.
+
 ### 7.3 BLE heap and RAM
 
 The netstack host is not Bluedroid: no ~33–43 KB permanent heap (memory fug71). A link costs
