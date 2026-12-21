@@ -89,6 +89,43 @@ C6 test's caps-only request. In the container the board's console is `/dev/ttyAC
 Opening that port pulses RTS, which resets the P4 (the CH343 wires RTS to EN). The P4 updates its
 own C6 (the flasher layout, `docs/design/c6-sdio-dfu.md`), so flashing the P4 is enough.
 
+## Concurrency limits and deploys
+
+**Limits change live.** The nix options `hitl.maxConcurrent` and
+`hitl.maxConcurrentPerClass` (pi/hitl/nix/hitl-app.nix) are only the daemon's
+defaults. To change them on a running rig, with no restart:
+
+```sh
+pi/hitl/scripts/hitl-limits.sh all                                   # every rig: caps + usage
+pi/hitl/scripts/hitl-limits.sh hitl-rig-4 --set max=6,esp32p4-c6=2 --reason "P4s bookable"
+pi/hitl/scripts/hitl-limits.sh hitl-rig-4 --set esp32c6=3            # one class; 0 removes a cap
+pi/hitl/scripts/hitl-limits.sh hitl-rig-4 --reset                    # back to the nix defaults
+```
+
+- Scale-up admits queued work at once.
+- Scale-down never stops a running reservation; admission pauses until usage is
+  under the new cap.
+- The change persists on the rig (`/var/lib/hitl/limits.json`) and wins over the nix
+  defaults until `--reset`, so after changing a nix default on a rig that has an
+  override, reset (or set) it there too.
+- The script reads the rig's admin token over ssh (`/var/lib/hitl/admin-token`,
+  created by the daemon), or uses `$HITL_ADMIN_TOKEN`. The Go CLI does the same with
+  `hitl limits --host http://RIG:8087 --set … --token-file …`.
+
+**Deploys don't wait for idle.** A `deploy_live` / `:update` switch restarts only
+`hitl-reserved`:
+
+- Each reservation container runs in its own systemd scope (`--systemd-run`).
+- The unit has `KillMode=process` and `stopIfChanged = false`.
+- `hitl-image-load` no longer removes running containers.
+- The new daemon reloads `queue.json` (queued and active reservations) and re-adopts
+  every container still running. Queued clients keep their ids and positions, and
+  running tests keep their ssh sessions on the old image until they finish. New
+  reservations start on the new closure.
+
+If a test does lose its rig anyway (a reboot), `hitl_client` raises `RigLost`
+(`rig-lost: …`). The CI verdict re-runs it and does not count it against the test.
+
 ## Concept mapping (pi/hitl → hitl-reserve)
 
 | pi/hitl (managerd)                                      | hitl-reserve                                                                             |

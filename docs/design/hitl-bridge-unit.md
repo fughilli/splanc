@@ -498,7 +498,7 @@ what this DUT is for.
 
 On rig-1 the changes are the seeded-unit entry, the catalog's new resource type and caps, and
 the recovery netboot module. The owner approved the netboot as a host change. It goes in through
-`pi/hitl` and the idle-gated deploy, never by hand. It's inert on every other rig
+`pi/hitl` and the normal deploy (no idle gate needed since hitl-reserve #31), never by hand. It's inert on every other rig
 (`hostName == "hitl-rig-1"`) and until it's seeded. It touches neither `hitl-reserved` nor the
 provisioning AP. No hitl-reserve change is needed: seeded units, default domains, shapes and the
 planner all exist.
@@ -516,7 +516,7 @@ planner all exist.
 | SD card wear | Generations instead of image writes; the journal in RAM (already); the netboot rewrites a dead card |
 | The HITL image differs from the field image | The delta is one module (§4.1); T2 at release runs from the **stock** 1.3.2 system against the release-signed OTA |
 | 1 GB hides the field's 512 MB limits | The tests record peak memory and compare it with 512 MB |
-| A rig-1 redeploy drops queued reservations | Idle-gated switch (hitl-idle-gated-deploy) |
+| A rig-1 redeploy drops queued reservations | Fixed by hitl-reserve #31: queue.json keeps the queue and active leases, and running containers survive the switch and are re-adopted. No idle gate. |
 | rig-1 down = bridge tests and netboot down | They fail as RIG_DOWN (owner rule) |
 
 ## 9. What the owner does

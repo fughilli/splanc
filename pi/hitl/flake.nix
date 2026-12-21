@@ -38,10 +38,10 @@
     # The generalized reservation system. Not a flake (plain Go module source);
     # buildGoModule consumes it in nix/packages.nix. Kept in lockstep with the
     # @hitl_reserve git_override in //MODULE.bazel — bump both together. Now
-    # 53d9fca (hitl-reserve main: #23 tty host names + #24-#29 colocation-aware
-    # scheduling, planner default off, /metrics/schedule; see the MODULE.bazel comment).
+    # fb92fca (hitl-reserve main: #31 runtime limits + restarts re-adopt running
+    # reservations, #30 board identity, on #23-#29; see the MODULE.bazel comment).
     hitl-reserve = {
-      url = "github:fughilli/hitl-reserve/53d9fca4c25aa3170141fe2a312464e0c3a85a3a";
+      url = "github:fughilli/hitl-reserve/fb92fca018c35b1b6a310baa30b4932ac03acd8c";
       flake = false;
     };
   };

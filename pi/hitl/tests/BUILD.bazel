@@ -111,6 +111,7 @@ py_test(
         "test_reservation_scratch.py",
         "test_rig_ap_routing.py",
         "test_rig_isolation_core.py",
+        "test_rig_lost.py",
         "test_rig_routing.py",
         "test_running_caps.py",
         "test_schedule_core.py",

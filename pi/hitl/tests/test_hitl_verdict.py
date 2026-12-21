@@ -741,3 +741,41 @@ def test_an_unresolved_dut_name_is_rig_down():
         "mDNS is down: check `systemctl status avahi-daemon` on the rig)\n"
     )
     assert vc.classify_attempt(log) == ("rig", "rig_mdns on hitl-rig-1")
+
+
+RIG_LOST = (
+    "reserved: id=ab12 on http://hitl-rig-4:8087 unit=c6-x\n"
+    "flashing...\n"
+    "hitl_client.RigLost: rig-lost: reservation ab12 on http://hitl-rig-4:8087 is gone while "
+    "the test held it (rig restarted or rebooted without re-adopting it)\n"
+    "[e2e] FAIL the DUT was never reached\n"
+)
+LOGS["/l/lost"] = RIG_LOST
+
+
+def test_classify_rig_lost():
+    kind, why = vc.classify_attempt(RIG_LOST)
+    assert kind == "lost" and why == "rig_lost on hitl-rig-4"
+    # A test that had already failed before the rig went away stays a test failure.
+    assert vc.classify_attempt("AssertionError: x\n" + RIG_LOST)[0] == "test"
+
+
+def test_a_rig_lost_attempt_that_was_rerun_and_passed_is_a_plain_pass():
+    # Owner rule 2026-12-21: losing the rig is re-run, never counted against the test.
+    run = _bep((E2E, [("FAILED", "/l/lost"), ("PASSED", "/l/ok")], "FLAKY"))
+    v = _v([run], requested=(E2E,))
+    assert v[E2E].verdict == vc.PASS
+    assert vc.gating_failures(v.values()) == []
+    assert vc.flakes(v.values()) == []
+
+
+def test_losing_the_rig_on_every_attempt_is_rig_down():
+    run = _bep((E2E, [("FAILED", "/l/lost")] * 3, "FAILED"))
+    v = _v([run], requested=(E2E,))
+    assert v[E2E].verdict == vc.RIG_DOWN
+    assert v[E2E].why == "rig lost under every attempt: rig_lost on hitl-rig-4"
+
+
+def test_rig_lost_plus_a_real_failure_is_a_fail():
+    run = _bep((E2E, [("FAILED", "/l/lost"), ("FAILED", "/l/margin")], "FAILED"))
+    assert _v([run], requested=(E2E,))[E2E].verdict == vc.FAIL

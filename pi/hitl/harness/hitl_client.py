@@ -57,6 +57,14 @@ class ReserveError(RuntimeError):
     pass
 
 
+class RigLost(ReserveError):
+    """The rig went away UNDER a held reservation: an ssh into its container failed
+    and the daemon no longer holds the reservation as active (a restart that could
+    not re-adopt it, a rig reboot). Not a test failure: the message starts with
+    "rig-lost:", which the CI verdict (pi/hitl/ci/verdict_core.py) treats as
+    re-run-and-excuse — a later passing attempt makes the test a plain PASS."""
+
+
 class DutUnreachable(ReserveError):
     """The DUT itself cannot be reached from the rig after provisioning: a device
     (or WiFi association) failure, not rig trouble. A ReserveError subclass so
@@ -1298,7 +1306,7 @@ class Reservation:
         if not _raw and self._serial_on and serial_capture.needs_port(remote_cmd):
             remote_cmd = serial_capture.wrap_port_cmd(remote_cmd, self._serial_dir())
         argv = self._ssh_base() + [f"{self.user}@{self.host}", "sh", "-c", shlex.quote(remote_cmd)]
-        return subprocess.run(
+        res = subprocess.run(
             argv,
             check=False,
             timeout=timeout,
@@ -1307,6 +1315,32 @@ class Reservation:
             encoding="utf-8" if capture else None,
             errors="replace" if capture else None,
         )
+        if res.returncode == 255:  # ssh itself failed (connection), not the command
+            self._raise_if_lost()
+        return res
+
+    def _raise_if_lost(self) -> None:
+        """Raise RigLost when the daemon no longer holds this reservation as active.
+        A daemon that is briefly unreachable (restarting; it re-adopts running
+        reservations) is NOT a loss: the caller just sees the ssh error."""
+        if not getattr(self, "id", None) or not getattr(self, "server", None):
+            return
+        try:
+            r = _get(f"{self.server}/reservation/{self.id}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise RigLost(
+                    f"rig-lost: reservation {self.id} on {self.server} is gone while the "
+                    "test held it (rig restarted or rebooted without re-adopting it)"
+                ) from e
+            return
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError, ValueError):
+            return
+        if r.get("state") != "active":
+            raise RigLost(
+                f"rig-lost: reservation {self.id} on {self.server} is {r.get('state')!r} "
+                "while the test held it"
+            )
 
     # Well-known container path of the per-rig "serialize the USB-serial device ops"
     # lock dir. The daemon bind-mounts it (a host-shared dir) into every container

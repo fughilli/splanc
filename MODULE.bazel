@@ -475,7 +475,12 @@ git_override(
 bazel_dep(name = "hitl_reserve", version = "0.0.0")
 git_override(
     module_name = "hitl_reserve",
-    # 53d9fca (main): colocation-aware scheduling, hitl-reserve PRs #24-#29
+    # fb92fca (main): #31 concurrency limits change at runtime (PUT /admin/limits
+    # with the rig's /var/lib/hitl/admin-token, persisted in limits.json; `hitl
+    # limits`), and a daemon restart re-adopts running reservations (queue.json
+    # holds actives; --systemd-run scopes keep containers alive across a redeploy).
+    # #30: board identity by USB port (live serial in /status, match_serial).
+    # Prior: 53d9fca (main): colocation-aware scheduling, hitl-reserve PRs #24-#29
     # (docs/design/colocated-scheduling.md). #28: planner=on starts with a real
     # clock (it never started anything before) and unfittable shapes report
     # Blocked=no-unit. #29: GET /metrics/schedule, the plan as Prometheus series
@@ -521,7 +526,7 @@ git_override(
     # nix/hitl-app.nix passes 2 fleet-wide), PR #4 (--net-host), PR #3 (--mount dbus).
     # Backward-compatible. Keep in lockstep with the hitl-reserve rev in
     # pi/hitl/flake.nix / flake.lock (bump all three together).
-    commit = "53d9fca4c25aa3170141fe2a312464e0c3a85a3a",
+    commit = "fb92fca018c35b1b6a310baa30b4932ac03acd8c",
     remote = "https://github.com/fughilli/hitl-reserve.git",
 )
 
