@@ -18,9 +18,9 @@ use core::ffi::c_void;
 
 use ledmapper_pb::ledmapper_::v1_ as pb;
 use ledmapper_player_ffi::{
-    lm_decode_upload_stream, lm_encode_chunk_ack, lm_fx_clear, lm_fx_load, lm_fx_set_active,
+    lm_decode_upload_stream, lm_encode_chunk_ack, lm_encode_effect_too_large, lm_fx_clear, lm_fx_load, lm_fx_set_active,
     lm_fx_shade, lm_fx_update, lm_map_led, lm_map_len, lm_parse_upload_chunk,
-    lm_player_handle, lm_player_init, LmUploadChunk, FX_TOPO_CAP,
+    lm_player_handle, lm_player_init, LmUploadChunk, FEATURES, FX_TOPO_CAP,
 };
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 use pb::ClientMessage_::Msg as CMsg;
@@ -368,4 +368,24 @@ fn a_group_effect_at_the_cap_links_lanes_out_of_the_fx_arena() {
         assert_eq!(rgb[0] > 200, tip, "led {i}: {rgb:?}");
         assert_eq!(rgb[2] > 200, !tip, "led {i}: {rgb:?}");
     }
+}
+
+/// An effect upload that outgrows the player's buffer mid-way is answered (main.cpp
+/// process_effect_chunk_ram) with error{effect_too_large}, the same code a whole-frame
+/// load gives, so the client's waiter fails at once; and the welcome says the limit
+/// ("fx_max=<bytes>") so the app can refuse a bigger effect before uploading it.
+#[test]
+fn an_effect_past_the_buffer_is_refused_with_effect_too_large() {
+    rr::verifies!("PR-21");
+    lm_player_init(64);
+    let mut tx = [0u8; 128];
+    let n = unsafe { lm_encode_effect_too_large(tx.as_mut_ptr(), tx.len()) };
+    assert!(n > 0, "the refusal fits a small reply buffer ({n})");
+    match decode_reply(&tx[..n as usize]) {
+        SMsg::Error(e) => assert_eq!(e.r#code.as_str(), "effect_too_large"),
+        other => panic!("error expected, got {other:?}"),
+    }
+    assert_eq!(unsafe { lm_encode_effect_too_large(tx.as_mut_ptr(), 4) }, -2, "too small a buffer");
+    // The host tests build with the C6's 4 KiB (led_caps.bzl FX_MAX_BYTES).
+    assert!(FEATURES.contains(&"fx_max=4096"), "{FEATURES:?}");
 }
