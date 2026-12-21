@@ -519,6 +519,14 @@ pub extern "C" fn ns_tcp_state() -> u32 {
     unsafe { state_code(cur().as_ref()) }
 }
 
+/// Why the selected connection went Done (tcp::DoneWhy: 0 none, 1 RTO give-up, 2 the
+/// peer's RST, 3 the peer's FIN, 4 aborted by us): the device log's close reason when the
+/// layers above named none.
+#[no_mangle]
+pub extern "C" fn ns_tcp_done_why() -> u32 {
+    unsafe { cur().as_ref().map(|c| c.done_why as u32).unwrap_or(0) }
+}
+
 /// `ns_tcp_state` of `slot`, without selecting it (0 when out of range).
 #[no_mangle]
 pub extern "C" fn ns_tcp_slot_state(slot: u32) -> u32 {

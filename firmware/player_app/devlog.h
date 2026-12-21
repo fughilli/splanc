@@ -1,0 +1,162 @@
+// The device log on the device (docs/design/device-log.md): the retained keep ring in RTC
+// no-init RAM, tapped from the Log() ring (serial_log.h), and the get_device_log server
+// over it and the netstack's session-close store (netstack_transport.cpp).
+//
+// Include from ONE translation unit per image (main.cpp, relay_main.cpp): it defines the
+// image's retained keep-ring storage.
+#ifndef FIRMWARE_PLAYER_APP_DEVLOG_H_
+#define FIRMWARE_PLAYER_APP_DEVLOG_H_
+
+#include <esp_attr.h>
+#include <esp_system.h>
+
+#include "devlog_keep.h"
+#include "devlog_wire.h"
+#include "serial_log.h"
+
+// The keep ring's size. The C6 images: 3 KB of LP SRAM (which is HP heap otherwise,
+// docs/design/lp-core.md). The P4 (LM_LINK): 8 KB of its 32 KB LP SRAM.
+#ifndef LM_DEVLOG_KEEP_BYTES
+#if defined(LM_LINK)
+#define LM_DEVLOG_KEEP_BYTES 8192
+#else
+#define LM_DEVLOG_KEEP_BYTES 3072
+#endif
+#endif
+
+namespace lm_devlog {
+
+struct KeepStore {
+  KeepHeader h;
+  uint8_t buf[LM_DEVLOG_KEEP_BYTES];
+};
+// Survives a software reset, a panic and a watchdog; garbage after a power-on (the CRC).
+RTC_NOINIT_ATTR static KeepStore g_keep_store;
+
+#if !defined(LM_LINK)
+// The netstack's session-close store (netstack_transport.cpp records into it through
+// lm_devlog_closes). The P4 has no wss sessions of its own (its front end's are the C6's):
+// no store, and CLOSES answers "unsupported".
+RTC_NOINIT_ATTR static CloseStore g_close_store;
+#endif
+
+inline KeepRing &keep() {
+  static KeepRing ring;
+  return ring;
+}
+
+inline const char *reset_name(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON: return "power-on";
+    case ESP_RST_EXT: return "external";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog";
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_DEEPSLEEP: return "deep sleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SDIO: return "sdio";
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_JTAG: return "jtag";
+    case ESP_RST_EFUSE: return "efuse";
+    default: return "unknown";
+  }
+}
+
+// First thing in setup(), before the first log line: keep what a reset left, count this
+// boot, write its marker, and start the tap.
+inline void boot() {
+  KeepRing &k = keep();
+  k.attach(&g_keep_store.h, g_keep_store.buf, sizeof g_keep_store.buf);
+  const bool kept = k.boot();
+  const uint64_t was = k.end() - k.start();
+  char mk[64];
+  const size_t n = boot_marker(mk, sizeof mk, k.boot_count(), reset_name(esp_reset_reason()));
+  k.append(reinterpret_cast<const uint8_t *>(mk), n);
+  Log().keep_attach(&k);
+#if !defined(LM_LINK)
+  closes_boot(&g_close_store);
+#endif
+  Log().printf("[devlog] keep ring %u B: %s (%u B from before), boot %u\n", (unsigned)k.capacity(),
+               kept ? "kept" : "cleared", (unsigned)was, (unsigned)k.boot_count());
+}
+
+// Answer `q` from this chip's stores into out[0..cap): the reply length, or -1 (no room).
+// The caller has decided the source is this chip's.
+inline int serve_local(const Request &q, uint8_t *out, size_t cap) {
+  if (q.node != 0) return encode_error(q, "unsupported", out, cap);  // the mesh: L3
+  // Room for the reply's header fields (at most ~80 B) and the counters.
+  const size_t room = cap > 160 ? cap - 160 : 0;
+  size_t max = clamp_max_bytes(q.max_bytes, kMaxBytesWss);
+  if (max > room) max = room;
+  Reply r;
+  r.part = q.part;
+  r.source = q.source;
+  r.node = q.node;
+  r.boot_count = keep().attached() ? keep().boot_count() : 0;
+  if (q.part == kPartText) {
+    if (!keep().attached()) return encode_error(q, "unsupported", out, cap);
+    int n = -1;
+    Log().locked([&] {
+      const KeepRing &k = keep();
+      uint64_t from = 0;
+      const size_t got = k.read(q.offset, max, &from, &r.seg[0], &r.seg_len[0], &r.seg[1], &r.seg_len[1]);
+      r.start = k.start();
+      r.end = k.end();
+      r.offset = from;
+      r.next = from + got;
+      r.boot_start = k.boot_start();
+      n = encode_reply(r, out, cap);
+    });
+    return n;
+  }
+  if (q.part == kPartCloses) {
+#if defined(LM_LINK)
+    return encode_error(q, "unsupported", out, cap);
+#else
+    const CloseStore *s = &g_close_store;
+    uint8_t recs[kCloseRing * kCloseRecSize];
+    uint8_t ctr[kCloseReasons * 2];
+    uint64_t first = 0;
+    const uint32_t n = closes_page(*s, q.offset, (uint32_t)max, recs, &first);
+    closes_counters(*s, ctr);
+    r.start = closes_first(*s);
+    r.end = s->count;
+    r.offset = first;
+    r.next = first + n;
+    r.seg[0] = recs;
+    r.seg_len[0] = n * kCloseRecSize;
+    r.layout = kCloseLayout;
+    r.record_size = kCloseRecSize;
+    r.counters = ctr;
+    r.counters_len = sizeof ctr;
+    return encode_reply(r, out, cap);
+#endif
+  }
+  // DEVICE_LOG_INCIDENTS: the incident ring (L2).
+  return encode_error(q, "unsupported", out, cap);
+}
+
+}  // namespace lm_devlog
+
+#if !defined(LM_LINK)
+// A mesh member's answer to a device-log read the gateway relayed (mesh_glue.h serve_devlog,
+// docs/design/device-log.md "Mesh"): `msg` is a ClientMessage{get_device_log} for THIS chip,
+// answered into out[0..cap) from its own stores. Source 1 (a front end's P4) is not relayed
+// over the mesh: "unsupported_source". The ServerMessage length, or <= 0.
+extern "C" int32_t lm_devlog_serve(const uint8_t *msg, uint32_t len, uint8_t *out, uint32_t cap) {
+  lm_devlog::Request q;
+  if (!lm_devlog::parse_request(msg, len, &q)) return -1;
+  q.node = 0;  // this chip: the gateway addressed it
+  if (q.source != 0) return lm_devlog::encode_error(q, "unsupported_source", out, cap);
+  return lm_devlog::serve_local(q, out, cap);
+}
+#endif
+
+#if !defined(LM_LINK)
+// The close store for netstack_transport.cpp (its weak reference; the OTA loader has none).
+extern "C" lm_devlog::CloseStore *lm_devlog_closes() { return &lm_devlog::g_close_store; }
+#endif
+
+#endif  // FIRMWARE_PLAYER_APP_DEVLOG_H_
