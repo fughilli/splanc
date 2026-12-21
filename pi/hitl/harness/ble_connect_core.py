@@ -14,8 +14,8 @@ A failed attempt is one of:
             failed to establish it (Chrome: "Connection attempt failed.", HCI 0x3E on
             the phone): the phone's controller never received the DUT's replies. An SDR
             showed those replies valid, on time (T_IFS 150.9 us) and louder than the
-            phone, and a Linux central against the same DUT never hits it (ble-connfix,
-            2026-12-21): a phone-controller miss. The app retries it silently
+            phone; a Linux (BlueZ) central hit it 0 times in ~270 links to the same DUT
+            against the phone's 0.5-1% (ble-connfix, 2026-12-21): a phone-controller miss. The app retries it silently
             (web bleTransport connectGatt); graded under its own ceiling;
   dropped   the DUT logged the link and lost it after the central had it (connect()
             resolved), or before with any other error: firmware-side until shown not;

@@ -190,8 +190,9 @@ export async function requestBleDevice(filter?: BleNameFilter): Promise<BleDevic
  * (HCI 0x3E, "Connection Failed to be Established"): the device got the connect
  * request and answered on time, but the phone never received a reply in the
  * link's first six events. An SDR proved the device's replies valid, on time and
- * louder than the phone (ble-connfix, 2026-12-20); a Linux central against the
- * same device never hits it. A phone-controller miss (~0.5% of connects), so it is
+ * louder than the phone (ble-connfix, 2026-12-20); a Linux (BlueZ) central hit
+ * it 0 times in ~270 links to the same device, the phone ~0.5-1% of connects. A
+ * phone-controller miss, so it is
  * retried silently instead of surfacing as a failed connect.
  */
 export function isEstablishFailure(e: unknown): boolean {
