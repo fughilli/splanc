@@ -881,6 +881,8 @@ class AndroidBleProvisioner:
 
 
 def main() -> int:
+    from dut_ble_name import dut_ble_name
+
     ap = argparse.ArgumentParser(description=__doc__)
     # The default mode is the full Web-Bluetooth provisioning flow (back-compat); the
     # `join-wifi` / `accept-cert` modes expose the two other adb-UI steps the android
@@ -896,7 +898,7 @@ def main() -> int:
     ap.add_argument("--password", default="")
     ap.add_argument(
         "--name-match",
-        default=os.environ.get("HITL_DUT_BLE_NAME", ""),
+        default=dut_ble_name(),
         help="fragment identifying the DUT in the chooser (e.g. E2F5EF / 'Led Widget CE0824')",
     )
     ap.add_argument("--host", default="", help="device host (accept-cert mode): https://<host>/")

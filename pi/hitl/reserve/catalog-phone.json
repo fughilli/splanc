@@ -3,7 +3,6 @@
   "workspace": "splanc",
   "lease_seconds": 300,
   "ssh_port_base": 2300,
-
   "resource_types": {
     "esp32c6": {
       "kind": "usb",
@@ -16,30 +15,26 @@
     "kvm": {
       "kind": "device",
       "capabilities": ["kvm"]
+    },
+    "esp32c6-quarantine": {
+      "kind": "usb",
+      "capabilities": ["chip:esp32c6", "quarantine"]
     }
   },
-
   "components": [
     {
-      "comment": "The real-phone unit's C6 DUT: the bench's spare board (USB-JTAG serial 8C:FD:49:11:32:18). Pinned to /dev/ttyACM0 in the env so the toolbox (hitl-flash/monitor) works unchanged. Every C6 on amd-rig belongs to exactly one unit: …FC:B0 and …FC:D8 are the SDR bench's two tee'd DUTs (catalog-sdr.json c6-0/c6-1), …F9:83:C8 is c6-b. Until 2026-10-03 this unit named …FC:D8 (read off the live rig 2026-09-20), which #174 then wired to the SDR bench, so both daemons could hand out one board. Flashed with the player firmware its default name is \"Led Widget CE0824\" (FNV-1a of its BT MAC 8C:FD:49:11:32:1A = base + 2, main.cpp); HITL_DUT_BLE_NAME carries that name so the real-BLE UI provisioner (phone_target.py → android_ble_provision.py) picks this board, not another Led Widget, out of the crowded lab airspace in the OS Bluetooth chooser.",
+      "comment": "QUARANTINED 2026-12-21: c6-a's replacement board (7C:0C:5F:CB:7D:9C, port 8-1, board #6 below the mini PC) boots into USB download mode (rst:0x15 boot:0x0 USB_BOOT) on EVERY reset: esptool's, hitl-monitor --reset x3, and an RTS-only reset with the strap line released. That is a BOOT/GPIO9 strap held low (stuck button or bad board), not the FUG-130 race; CI hit it (android_kiosk_journey run 50754826166, 'board stuck in USB download mode after 3 resets'). Type esp32c6-quarantine has no flash/radio caps (same mechanism as rig-4's c6-c9f54c), so nothing schedules on it; an explicit --unit c6-a still reaches it for repair checks. android-phone is paired with c6-b meanwhile. RESTORE (type esp32c6, android-phone back on c6-a) once the owner fixes the BOOT button AND it passes the 200-attempt unprovisioned BLE A/B vs bench C6 #0. The real-phone unit's C6 DUT, keyed by its USB PORT (host port 8-1, /dev/serial/by-path/pci-0000:76:00.4-usb-0:1:1.0, the board hanging below the mini PC), not a board serial: a board swapped on that port needs no catalog change. The daemon reports the attached board's serial live in /status and fills HITL_ADAPTER_SERIAL from it ({usb_serial}); the harness derives the BLE name (\"Led Widget <FNV-1a of BT MAC = base + 2>\", pi/hitl/phone/dut_ble_name.py) from that serial, so the real-BLE UI provisioner picks this board out of the crowded lab airspace. Board since 2026-12-21: 7C:0C:5F:CB:7D:9C (\"Led Widget F34CD8\"; replaced 8C:FD:49:11:32:18, which lost 18-22.5% of the phone's CONNECT_INDs vs 8-10% on two other C6s). Pinned to /dev/ttyACM0 in the env so the toolbox (hitl-flash/monitor) works unchanged. Every C6 on amd-rig belongs to exactly one unit: ports 3-1.4 / 3-1.2 are the SDR bench's two tee'd DUTs (catalog-sdr.json c6-0/c6-1), port 1-3 is c6-b.",
       "name": "c6-a",
-      "type": "esp32c6",
-      "devices": [
-        "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_8C:FD:49:11:32:18-if00:/dev/ttyACM0"
-      ],
-      "env": {
-        "HITL_ADAPTER_SERIAL": "8C:FD:49:11:32:18",
-        "HITL_DUT_BLE_NAME": "Led Widget CE0824"
-      }
+      "type": "esp32c6-quarantine",
+      "devices": ["/dev/serial/by-path/pci-0000:76:00.4-usb-0:1:1.0:/dev/ttyACM0"],
+      "env": { "HITL_ADAPTER_SERIAL": "{usb_serial}" }
     },
     {
-      "comment": "The emulator unit's C6 DUT (second free board).",
+      "comment": "The emulator unit's C6 DUT (second free board), keyed by its USB PORT (host port 1-3, plugged straight into the mini PC next to c6-a; 58:E6:C5:F9:83:C8 as of 2026-12-21).",
       "name": "c6-b",
       "type": "esp32c6",
-      "devices": [
-        "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_58:E6:C5:F9:83:C8-if00:/dev/ttyACM0"
-      ],
-      "env": { "HITL_ADAPTER_SERIAL": "58:E6:C5:F9:83:C8" }
+      "devices": ["/dev/serial/by-path/pci-0000:75:00.3-usb-0:3:1.0:/dev/ttyACM0"],
+      "env": { "HITL_ADAPTER_SERIAL": "{usb_serial}" }
     },
     {
       "comment": "The Android dev device: a Samsung SM-A115U (Galaxy A11, Android 10), adb serial R95N90G5WSB (04e8:6860). NOT a USB passthrough into the env — instead the env uses a HOST-side adb server over --net-host (127.0.0.1:5037, authorized by the persistent bench key at /var/lib/hitl-phone/adb/adbkey, tapped once 2026-09-20) and targets this serial. So this component carries no device node, just the env markers.",
@@ -58,13 +53,12 @@
       "devices": ["/dev/kvm:/dev/kvm"]
     }
   ],
-
   "units": [
     {
-      "comment": "REAL-PHONE unit: the Android dev device + its C6. The client reserves it, ships the phone-HITL harness + web bundle into the env, and runs phone_e2e --phone-target android-phone there: it serves the app + driver WS locally, `adb reverse`s them + the forwarded C6 wss to the phone, opens Chrome at ?driver=…&ble=real, and the PHONE provisions the real C6 over its own radio (real Web Bluetooth) → maps/solves end to end. Not pin_only: a bare `--require-caps adb,real-ble` request should match it.",
+      "comment": "TEMPORARILY paired with c6-b (port 1-3, next to c6-a) while c6-a is quarantined (see c6-a); shares c6-b with android-emu and the c6-b unit, so the engine grants one at a time. REAL-PHONE unit: the Android dev device + its C6. The client reserves it, ships the phone-HITL harness + web bundle into the env, and runs phone_e2e --phone-target android-phone there: it serves the app + driver WS locally, `adb reverse`s them + the forwarded C6 wss to the phone, opens Chrome at ?driver=…&ble=real, and the PHONE provisions the real C6 over its own radio (real Web Bluetooth) → maps/solves end to end. Not pin_only: a bare `--require-caps adb,real-ble` request should match it.",
       "name": "android-phone",
       "type": "android-phone",
-      "components": ["android-dev", "c6-a"],
+      "components": ["android-dev", "c6-b"],
       "capabilities": ["adb", "real-ble", "web-bluetooth", "flash", "improv", "wss-app"],
       "env": { "HITL_PHONE_TARGET": "android-phone" }
     },
@@ -81,11 +75,11 @@
       }
     },
     {
-      "comment": "c6-a on its own: a plain pool ESP32-C6 (free-air antenna), so ordinary C6 tests can use it when the real-phone unit is idle. Shares c6-a with android-phone: the engine grants either, never both.",
+      "comment": "QUARANTINED 2026-12-21: c6-a's replacement board (7C:0C:5F:CB:7D:9C, port 8-1, board #6 below the mini PC) boots into USB download mode (rst:0x15 boot:0x0 USB_BOOT) on EVERY reset: esptool's, hitl-monitor --reset x3, and an RTS-only reset with the strap line released. That is a BOOT/GPIO9 strap held low (stuck button or bad board), not the FUG-130 race; CI hit it (android_kiosk_journey run 50754826166, 'board stuck in USB download mode after 3 resets'). Type esp32c6-quarantine has no flash/radio caps (same mechanism as rig-4's c6-c9f54c), so nothing schedules on it; an explicit --unit c6-a still reaches it for repair checks. android-phone is paired with c6-b meanwhile. RESTORE (type esp32c6, android-phone back on c6-a) once the owner fixes the BOOT button AND it passes the 200-attempt unprovisioned BLE A/B vs bench C6 #0.",
       "name": "c6-a",
-      "type": "esp32c6",
+      "type": "esp32c6-quarantine",
       "components": ["c6-a"],
-      "capabilities": ["chip:esp32c6"]
+      "capabilities": ["chip:esp32c6", "quarantine"]
     },
     {
       "comment": "c6-b on its own: a plain pool ESP32-C6, shared with android-emu the same way.",

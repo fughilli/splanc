@@ -16,6 +16,7 @@ py_library(
     srcs = [
         "android_ble_provision.py",
         "driver_server.py",
+        "dut_ble_name.py",  # the reserved C6's BLE name from its (port-resolved) serial
         "ensure_phone_on_ap.py",
         "fixture_restore.py",
         "ios_serial_diag.py",  # mac_dut.py's app reset
@@ -526,4 +527,11 @@ py_test(
     srcs = ["ctrl_soak_test.py"],
     imports = ["."],
     deps = [":ctrl_soak_lib"],
+)
+
+py_test(
+    name = "dut_ble_name_test",
+    size = "small",
+    srcs = ["dut_ble_name_test.py"],
+    deps = [":phone"],
 )
