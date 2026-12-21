@@ -55,6 +55,57 @@ let
     ln -s ${p.esptool}/bin/espsecure.py $out/bin/espsecure
   '';
 
+  # esptool 5 for the ESP32-P4 (the seeded esp32p4-c6 units): nixpkgs' 4.8.1 never syncs
+  # with a P4 rev 3.x ROM over its CH343 ("Serial data stream stopped" at Connecting,
+  # measured on rig-4's p4-c/p4-d; 5.6 connects and flashes). Shipped as `esptool5`
+  # only, beside the default esptool, so the C6 fleet keeps the flasher it is proven
+  # on; hitl-flash picks it for chip esp32p4.
+  espPylib = p.python3Packages.buildPythonPackage rec {
+    pname = "esp_pylib";
+    version = "1.2.0";
+    format = "wheel";
+    src = p.fetchPypi {
+      inherit pname version format;
+      dist = "py3";
+      python = "py3";
+      hash = "sha256-WB/THrINtLgFGf6IPq6s9bPGosC3zONTp9Mmrny9T18=";
+    };
+    dependencies = with p.python3Packages; [ rich click rich-click pyserial websockets ];
+    doCheck = false;
+  };
+  esptool5Pkg = p.python3Packages.buildPythonApplication rec {
+    pname = "esptool";
+    version = "5.6.0";
+    pyproject = true;
+    src = p.fetchPypi {
+      inherit pname version;
+      hash = "sha256-hscknpzDqCTgMu3puiCrrQV6LEniMUGMxPArF3uzb0I=";
+    };
+    build-system = with p.python3Packages; [ setuptools ];
+    dependencies = with p.python3Packages; [
+      bitstring
+      cryptography
+      ecdsa
+      intelhex
+      pyserial
+      pyyaml
+      reedsolo
+      click
+      rich-click
+      espPylib
+    ];
+    pythonRelaxDeps = true;
+    doCheck = false;
+    pythonImportsCheck = [ "esptool" ];
+    # 5.x also installs esptool.py/espefuse.py/espsecure.py shims into bin/, which is
+    # sys.path[0] for the wrapped entry points, so `import esptool` found the shim.
+    postFixup = "rm -f $out/bin/*.py $out/bin/.*.py-wrapped";
+  };
+  esptool5 = p.runCommand "esptool5" { } ''
+    mkdir -p $out/bin
+    ln -s ${esptool5Pkg}/bin/esptool $out/bin/esptool5
+  '';
+
   # Python with pyserial + bleak + websockets actually importable (listing them
   # separately does NOT put them on sys.path). bleak = BLE central via the host
   # bluetoothd/D-Bus; websockets = the phone-HITL harness driver_server (shipped into
@@ -185,8 +236,11 @@ let
     text = ''
       #!${pyEnv}/bin/python3
       import argparse, json, os, re, subprocess, sys, tarfile, tempfile
-      def syntax():
-          v = subprocess.run(["esptool", "version"], capture_output=True, text=True)
+      def flasher(chip):
+          # esptool 5 for the ESP32-P4 (4.8.1 cannot sync with its rev 3.x ROM).
+          return "${esptool5}/bin/esptool5" if chip == "esp32p4" else "esptool"
+      def syntax(tool="esptool"):
+          v = subprocess.run([tool, "version"], capture_output=True, text=True)
           m = re.search(r"v?(\d+)\.", (v.stdout or "") + (v.stderr or ""))
           major = int(m.group(1)) if m else 4
           return ("write-flash", "--flash-mode", "--flash-freq", "--flash-size") if major >= 5 \
@@ -286,15 +340,16 @@ let
       d = tempfile.mkdtemp(prefix="hitl-flash-")
       with tarfile.open(a.bundle) as t: t.extractall(d)
       m = json.load(open(os.path.join(d, "flash.json")))
-      wf, fm, ff, fs = syntax()
+      tool = flasher(m["chip"])
+      wf, fm, ff, fs = syntax(tool)
       before = (a.before or esptool_before(a.dut)).replace("-", "_")
       if wf == "write-flash":  # esptool v5 spells the reset modes with dashes
           before = before.replace("_", "-")
       # Flash and hard-reset into the app; the monitor then reads the boot logs
       # that follow (reopen-on-disconnect survives the native-USB re-enumeration).
-      cmd = ["esptool", "--chip", m["chip"], "--port", a.port, "--baud", a.baud,
+      cmd = [tool, "--chip", m["chip"], "--port", a.port, "--baud", a.baud,
              "--before", before,
-             "--after", "hard_reset", wf, fm, m.get("flash_mode", "keep"),
+             "--after", "hard-reset" if wf == "write-flash" else "hard_reset", wf, fm, m.get("flash_mode", "keep"),
              ff, m.get("flash_freq", "keep"), fs, m.get("flash_size", "keep")]
       if a.erase_fs:
           cmd.append("--erase-all")  # erase whole chip before programming
@@ -588,6 +643,7 @@ let
     # ESP flashing + serial (MVP):
     esptool
     espAliases
+    esptool5 # ESP32-P4 flashing (hitl-flash picks it for chip esp32p4)
     picocom
     pyEnv
     hitlFlash
