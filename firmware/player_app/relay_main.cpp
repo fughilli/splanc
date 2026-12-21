@@ -180,6 +180,17 @@ __attribute__((noinline)) int devlog_reply(uint16_t session, const uint8_t *msg,
   return n > 0 ? n : -1;
 }
 
+// The answer to a message the P4 didn't take (frontend_forward kFwdUnsent / kFwdRefused):
+// error{busy} or error{refused} for that request, in tx; 0 when it doesn't fit. Never -1:
+// a P4 that is slow for a second (its link send queue full under slider traffic) or refuses
+// one message must not cost the phone its control link (ctrldrop C10). The client retries
+// the request; the P4 holds nothing of it (frontend_link.cpp) and the session stays its.
+int reply_unsent(int fwd) {
+  return frontend_unsent_reply(
+      fwd, [](const char *code, const char *msg, uint8_t *out, size_t cap) { return (int)ota_encode_error(code, msg, out, cap); },
+      tx, sizeof tx);
+}
+
 // A rename: persisted, advertised over BLE and mDNS, and handed to the P4 (LK_OP_NAME).
 void apply_rename(const uint8_t *msg, size_t len) {
   char name[33];
@@ -275,8 +286,7 @@ int mesh_app(uint16_t session, const uint8_t *msg, size_t len) {
 // (a refusal, or an effect share's result_ready: the P4 then loads the share on the same
 // frame as the members, through lm_mesh_stage) is the app's; a relayed control's local part
 // (-3) goes to the P4 as this session's own message, and the P4's reply to it is the app's,
-// exactly as if the app had sent it alone. The reply's length in tx, 0 none, -1 drop the
-// session (the P4 was up but it couldn't be sent: the client resumes).
+// exactly as if the app had sent it alone. The reply's length in tx, or 0 for none.
 int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
   g_stats.mesh_sends++;
   const uint8_t *inner = nullptr;
@@ -296,7 +306,7 @@ int mesh_send(uint16_t session, const uint8_t *msg, size_t len) {
   lm_mesh_app_done(failed ? 1 : 0);
   if (failed) g_stats.mesh_local_failed++;
   if (n >= 0) return n;
-  if (n == -2) return -1;
+  if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n);
   return reply_error("player_unavailable", "the player (P4) did not answer");
 }
 
@@ -643,13 +653,17 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
   // update sees the board still there, but as a stand-in ("player_unavailable", no
   // last_result): this C6's own update history is not the P4's verdict (a stale
   // "rolled_back" there failed good 1.19.0 updates in the app). The other arms get no
-  // reply, and the client's resume retries them once the P4 is back.
+  // reply, and the client's resume retries them once the P4 is back. One the P4 didn't take
+  // (its link full for the whole 10 s, or refused) is answered error{busy} / error{refused}:
+  // the app's update counts it as a resume (net/client.ts hands it to the oldest waiter, an
+  // ota_chunk's included) and goes on from the P4's offset, on the same connection. Before,
+  // it dropped the session (or answered nothing: a 30 s chunk timeout).
   if (arm >= kArmOtaBegin && arm <= kArmOtaReboot) {
     const int n = frontend_forward(session, msg, len, tx, sizeof tx, 10000);
     if (n > 0) return n;
-    if (n == -2) return -1;  // undelivered: drop the session, the client resumes
-    if (n == 0 || arm != kArmGetOtaStatus) return 0;
-    return ota_app_stand_in_status(tx, sizeof tx);
+    if (n == 0) return 0;
+    if (arm == kArmGetOtaStatus) return ota_app_stand_in_status(tx, sizeof tx);
+    return n == kFwdUnsent || n == kFwdRefused ? reply_unsent(n) : 0;
   }
   const bool p4_up = frontend_p4_up();
   // A rename is applied here too (BLE and mDNS advertise the name), then forwarded: the
@@ -659,7 +673,8 @@ int handle(uint16_t session, const uint8_t *msg, size_t len) {
     const int n = frontend_forward(session, msg, len, tx, sizeof tx, 1000);
     g_stats.forwarded++;
     if (n >= 0) return n;
-    if (n == -2) return -1;  // the P4's, undelivered: drop the session, the client retries
+    // The P4's, not taken: error{busy} / error{refused} for this request; the session stays.
+    if (n == kFwdUnsent || n == kFwdRefused) return reply_unsent(n);
     if (frontend_p4_up()) return reply_error("reply_too_large", "the player's reply did not fit");
   }
   g_stats.unavailable++;
@@ -877,11 +892,13 @@ void log_status() {
   const uint32_t f = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
   // win= the lowest free heap since the last line; ws= wss sessions upgraded now; slots= TLS
   // record slots in use now / built, slots_peak= the most ever in use at once (a high-water
-  // since boot: 2 of 3 is the normal two-session churn peak, not slots held). The P4's
+  // since boot: 2 of 3 is the normal two-session churn peak, not slots held). rx16=: incoming
+  // records too big for a slot that borrowed the heap / were refused, rx16_low= the lowest
+  // free heap right after such a borrow (tls_region_policy.h). The P4's
   // console gets the line too (this chip's console isn't wired on the P4 boards).
   char line[320];
   snprintf(line, sizeof line,
-           "[relay] heap=%u max=%u min=%u win=%u ws=%d rekeys=%u tls=%u/%u slots=%u/%u slots_peak=%u fb=%u fwd=%u "
+           "[relay] heap=%u max=%u min=%u win=%u ws=%d rekeys=%u tls=%u/%u slots=%u/%u slots_peak=%u fb=%u rx16=%u/%u rx16_low=%u fwd=%u "
            "unavail=%u "
            "local=%u\n",
            (unsigned)f, (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
@@ -889,6 +906,7 @@ void log_status() {
            (unsigned)(g_heap_window_min == UINT32_MAX ? f : g_heap_window_min), netstack_sessions_open(),
            (unsigned)netstack_rekey_count(), (unsigned)tls.small_peak, (unsigned)tls.small_size,
            (unsigned)tls.slots_used, (unsigned)tls.slots, (unsigned)tls.slots_peak, (unsigned)tls.fallbacks,
+           (unsigned)tls.big_borrows, (unsigned)tls.big_refused, (unsigned)tls.big_low,
            (unsigned)g_stats.forwarded,
            (unsigned)g_stats.unavailable, (unsigned)g_stats.local);
   g_heap_window_min = UINT32_MAX;
@@ -1098,8 +1116,10 @@ void setup() {
   // This front end runs the mesh layer and is its gateway: the P4's Welcome says "mesh" and
   // "mesh_gw" (LK_FE_MESH, LK_FE_MESH_GW), so the app routes whole-mesh control through it.
   // It obeys LK_OP_DFU, and its image checks the SDIO D2 strap at boot (c6dfu_boot_hook,
-  // LK_FE_DFU).
-  frontend_link_set_features(LK_FE_MESH | LK_FE_MESH_GW | LK_FE_DFU);
+  // LK_FE_DFU), but only on our layout: a bodged board still on 1.18/1.19's huge_app has no
+  // flasher to restart into, so it doesn't claim LK_FE_DFU and its P4 keeps updating it
+  // through the ROM (link_transport.cpp c6_update_older).
+  frontend_link_set_features(LK_FE_MESH | LK_FE_MESH_GW | (c6dfu_have_flasher() ? LK_FE_DFU : 0));
   // The SDIO slave first: the P4 probes for this front end as soon as it boots.
   frontend_link_begin();
   // The mesh's wss connection ends with its owner's session (mesh_app); the link's own

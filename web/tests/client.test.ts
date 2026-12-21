@@ -1228,6 +1228,21 @@ test("a waitForWelcome that times out rejects with RequestTimeoutError", async (
   await assert.rejects(p, (e: unknown) => e instanceof RequestTimeoutError);
 });
 
+test("an error with only ota_chunks pending fails the oldest chunk (a P4 front end's busy)", async () => {
+  const { client, sockets } = makeClient();
+  const p = client.connect();
+  const s = sockets[0]!;
+  s.open();
+  s.receive({ type: "welcome", sessionId: "s-1", codeParams: CODE_PARAMS, solverBenchMs: null });
+  await p;
+  const a = client.otaChunk(0, new Uint8Array([1]));
+  const b = client.otaChunk(1, new Uint8Array([2]));
+  s.receive({ type: "error", code: "busy", message: "the player is busy; try again" });
+  await assert.rejects(a, (e: unknown) => e instanceof ServerErrorReply && e.code === "busy");
+  s.receive({ type: "ota_status", state: "STATE_RECEIVING", offset: 2 });
+  assert.equal((await b).offset, 2);
+});
+
 test("pipelined otaChunk calls are answered first-in first-out", async () => {
   const { client, sockets } = makeClient();
   const p = client.connect();

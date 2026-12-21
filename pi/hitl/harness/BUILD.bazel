@@ -146,6 +146,7 @@ py_test(
 py_library(
     name = "harness",
     srcs = [
+        "big_record_core.py",
         "ble_link_core.py",
         "ble_lock_core.py",
         "ble_rename_core.py",
@@ -212,6 +213,7 @@ py_library(
         "poe_switch.py",
         "power_core.py",
         "provision.py",
+        "raw_wss.py",
         "rejoin_loop_core.py",
         "rig_isolation_core.py",
         "schedule_core.py",

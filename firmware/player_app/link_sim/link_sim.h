@@ -44,6 +44,31 @@ bool boot();
 // Set it before boot().
 void set_c6_runs_other_image(bool other);
 
+// The C6's board: how the P4 can get at it to update an older front end (no LK_FE_DFU).
+// Default: no way in.
+struct C6Board {
+  bool flasher_layout = false;  // our layout (the flasher in factory), as c6migrate leaves it
+  bool strap_hook = false;      // the front end takes the SDIO D2 strap into the flasher
+  bool io9_wire = false;        // the bodge: the C6's ROM downloader through IO9
+  bool huge_app = false;        // 1.18/1.19's layout (Arduino huge_app, no flasher)
+};
+void set_c6_board(const C6Board &b);
+// The next write through the ROM is cut by a power loss: the C6 is left with no front end.
+void cut_power_in_next_rom_write();
+// Whether the C6 runs the front end the P4 carries now.
+bool c6_runs_carried_image();
+// What the P4 did to the C6.
+struct C6Updates {
+  int straps = 0;            // SDIO D2 strap resets
+  int flasher_installs = 0;  // front ends written through the flasher
+  int rom_tries = 0;         // ROM-path attempts (c6_flash_huge_app)
+  int rom_writes = 0;        // front ends written into huge_app's app0 through the ROM
+};
+const C6Updates &c6_updates();
+// The P4's NVS ("c6dfu"): read a key (false: unset), or set one before boot().
+bool nvs_has(const char *key, uint32_t *v = nullptr);
+void nvs_put(const char *key, uint32_t v);
+
 // Run both loops for `ms` simulated milliseconds.
 void run_ms(int ms);
 
@@ -53,6 +78,14 @@ void p4_stall_ms(int ms);
 // The same, but the P4's other tasks keep sending (LOG frames every 50 ms), so the front end
 // still counts it as up (frontend_p4_up) and forwards to it: a slow dispatch.
 void p4_busy_ms(int ms);
+
+// The stand-in player takes `ms` of the P4's loop for every message it dispatches (its loop
+// blocks: nothing else of the P4 runs meanwhile). 0, the default: instant.
+void p4_dispatch_ms(int ms);
+// The stand-in player refuses messages of exactly `len` bytes the way the real one refuses an
+// upload window it can't take: lm_link_dispatch < 0, and link_transport answers the session
+// with LK_OP_RESET in place of a REPLY. 0, the default: refuses none.
+void p4_refuse_len(size_t len);
 
 // The current virtual time, in microseconds.
 int64_t now_us();

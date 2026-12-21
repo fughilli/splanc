@@ -55,6 +55,7 @@ import { meshStore, type MeshRecord } from "../../store/meshStore";
 import { fixtureShareBody } from "../../store/shareAccess";
 import { openShareSheet } from "./shareSheet";
 import { uptimeRows } from "../../net/lastReset";
+import { FRONT_END_STALE_NOTICE, frontEndLabel, frontEndOf } from "../../net/frontEnd";
 import { librarySearchBar } from "./librarySearch";
 import { libraryCard } from "./libraryCard";
 import { openLibraryTextEditor } from "./libraryTextEditor";
@@ -340,6 +341,17 @@ function appendConnectionNotices(wrap: HTMLElement): void {
     });
     const off = Button({ label: "Disconnect", onClick: () => appState.disconnect() });
     card.append(p, btn, off);
+    wrap.append(card);
+  }
+  // -- an ESP32-P4 lamp whose Wi-Fi chip (its C6 front end) runs older firmware the lamp
+  // couldn't update: say so, instead of features quietly not working (net/frontEnd.ts).
+  const fe = appState.client?.isConnected ? frontEndOf(appState.client.welcome) : null;
+  if (fe?.stale) {
+    const card = document.createElement("div");
+    card.className = "k-card";
+    card.style.borderColor = "var(--warn)";
+    card.style.marginBottom = "var(--sp-3)";
+    card.textContent = FRONT_END_STALE_NOTICE;
     wrap.append(card);
   }
   if (status.error) {
@@ -869,6 +881,9 @@ function openDeviceDetail(dev: KnownDevice, actions: DeviceListActions): void {
       const up = { ...boot, uptimeS: (Date.now() - boot.bootedAtMs) / 1000 };
       facts.append(...uptimeRows(up).map(([k, v]) => deviceFact(k, v)));
     }
+    // An ESP32-P4 lamp's Wi-Fi chip (its C6 front end) and whether it is out of date.
+    const fe = deviceStore.activeId() === cur.id && appState.client?.isConnected ? frontEndOf(appState.client.welcome) : null;
+    if (fe) facts.append(deviceFact("Wi-Fi chip firmware", frontEndLabel(fe)));
   }
 
   let shownClient: typeof appState.client = null;

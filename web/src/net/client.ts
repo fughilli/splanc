@@ -2867,6 +2867,14 @@ export class LedMapperClient {
         waiter.reject(new ServerErrorReply(msg.code, msg.message));
         return;
       }
+      // Or the answer to an ota_chunk: a P4 lamp's front end answers one its P4 couldn't take
+      // in time error{busy} (relay_main.cpp). The update then resumes from the device's
+      // offset at once, on the same connection, instead of waiting out the chunk's 30 s.
+      const chunk = this.otaFifo.shift();
+      if (chunk) {
+        chunk.reject(new ServerErrorReply(msg.code, msg.message));
+        return;
+      }
       this.events.onServerError?.(msg.code, msg.message);
     }
   }
