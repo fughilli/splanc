@@ -12,9 +12,24 @@ void frontend_link_poll();
 bool frontend_p4_up();
 // Forward one player message (ClientMessage bytes) from wss/GATT session `session` and
 // wait up to `timeout_ms` for the P4's reply, written to `out`. Returns its length, 0 for
-// no reply, -1 when the P4 is down or the reply doesn't fit, -2 when the P4 is up but the
-// message couldn't be sent (the caller must not answer it itself).
+// no reply, or one of:
+//   kFwdDown (-1): the P4 is down, or its reply doesn't fit;
+//   kFwdUnsent (-2): the P4 is up, but nothing of the message reached its player: the send
+//     queue had no room within the wait, a reset owed to the session couldn't go out, or a
+//     send failed mid-message (the P4 is then told to drop the fragments it got before
+//     anything else goes). Nothing is owed for it. The caller must not answer it as the P4
+//     would (that would split the P4's state, an upload, in two): frontend_unsent_reply;
+//   kFwdRefused (-3): the P4 answered the session with LK_OP_RESET in place of a reply (it
+//     refused that message: another session's upload holds the player, an upload window
+//     out of order, a message too big). The P4 keeps the session.
 int frontend_forward(uint16_t session, const uint8_t *msg, size_t len, uint8_t *out, size_t cap, int timeout_ms);
+enum : int { kFwdDown = -1, kFwdUnsent = -2, kFwdRefused = -3 };
+// The answer to a message frontend_forward failed with kFwdUnsent or kFwdRefused: an error
+// for that one request (error{busy}, error{refused}), encoded by `error` into `out`. Never a
+// dropped session: the phone's control link must stay up through a slow P4 (ctrldrop C10).
+// Its length, or 0 (no reply) when it doesn't fit; never negative.
+int frontend_unsent_reply(int fwd, int (*error)(const char *code, const char *message, uint8_t *out, size_t cap),
+                          uint8_t *out, size_t cap);
 // The identity the front end advertises (BLE, mDNS): its MAC string and device name. The
 // P4 takes it over (LK_OP_NAME), so its Welcome names the device the app found.
 void frontend_link_set_identity(const char *mac, const char *name);
