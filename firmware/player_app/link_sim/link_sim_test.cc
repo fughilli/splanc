@@ -5,6 +5,7 @@
 // C6's send slots full of OSC and the P4 slow to read, the C6 sent the first fragment,
 // gave up on the second, and the P4 decoded the client's next request with that stale
 // fragment in front of it.
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -515,6 +516,86 @@ RR_CASE(a_bodged_board_on_our_layout_uses_its_flasher) {
   RR_CHECK(linksim::c6_updates().rom_writes == 0);
   RR_CHECK(linksim::c6_updates().flasher_installs == 1);
   RR_CHECK(link_c6_current());
+}
+
+namespace {
+
+// A number from the P4's link stats line ("relinks=3" -> 3).
+unsigned p4_stat(const char *key) {
+  const std::string s = linksim::p4_stats();
+  const std::string k = std::string(" ") + key + "=";
+  const size_t at = s.find(k);
+  RR_CHECK(at != std::string::npos);
+  return (unsigned)strtoul(s.c_str() + at + k.size(), nullptr, 10);
+}
+
+// A front end that takes LK_OP_DFU: the P4 counts its C6 as its own, and may reset it.
+bool boot_dfu_front_end() {
+  frontend_link_set_features(LK_FE_DFU);
+  return linksim::boot();
+}
+
+}  // namespace
+
+// The P4's own loop away past the link-lost time (Ethernet coming up at runtime held it
+// ~2.5 s on a board): the front end was there all along. Its queued frames are read and the
+// link kept; reopening it against a slave that kept running desynchronised it for good (rx
+// noise, the C6 never hearing the P4: the app saw player_unavailable for over a minute).
+RR_CASE(p4_loop_stall_past_link_lost_keeps_the_link) {
+  RR_CHECK(boot_dfu_front_end());
+  RR_CHECK(forward(1, message(100, 30), 1000) > 0);
+  linksim::p4_stall_ms(3000);
+  linksim::run_ms(3200);
+  linksim::run_ms(500);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(p4_stat("relinks") == 0);
+  RR_CHECK(p4_stat("noise") == 0);
+  RR_CHECK(p4_stat("c6resets") == 0);
+  RR_CHECK(forward(1, message(120, 31), 1000) > 0);
+  RR_CHECK(linksim::lost_to_c6() == 0);
+}
+
+// The C6's loop blocked past the link-lost time, its slave still answering: no bus errors,
+// so the link is kept and it carries on when the front end does.
+RR_CASE(front_end_quiet_on_a_live_bus_keeps_the_link) {
+  RR_CHECK(boot_dfu_front_end());
+  linksim::c6_stall_ms(4000);
+  linksim::run_ms(4500);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(p4_stat("relinks") == 0);
+  RR_CHECK(p4_stat("noise") == 0);
+  RR_CHECK(forward(1, message(90, 32), 1000) > 0);
+}
+
+// The same front end wedged for good (past kWedgedUs): the P4 resets its C6 and reopens the
+// link from scratch on both sides, which then carries messages again, with no noise.
+RR_CASE(wedged_front_end_is_reset_and_the_link_recovers) {
+  RR_CHECK(boot_dfu_front_end());
+  linksim::c6_stall_ms(12000);
+  linksim::run_ms(12000);
+  RR_CHECK(p4_stat("c6resets") == 1);
+  RR_CHECK(p4_stat("relinks") == 1);
+  linksim::run_ms(8000);  // sdio_retry's next look
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(p4_stat("noise") == 0);
+  RR_CHECK(forward(1, message(150, 33), 1000) > 0);
+  RR_CHECK(linksim::lost_to_c6() == 0);
+}
+
+// The C6 restarted on its own (a crash): the bus errors, the link is reopened to the fresh
+// slave without resetting the C6 again (its crash report is on its next boot's console).
+RR_CASE(restarted_front_end_is_reopened_without_a_reset) {
+  RR_CHECK(boot_dfu_front_end());
+  const int resets_at_boot = linksim::c6_resets();
+  linksim::c6_restart_ms(800);
+  linksim::run_ms(3000);
+  RR_CHECK(p4_stat("relinks") == 1);
+  RR_CHECK(p4_stat("c6resets") == 0);
+  linksim::run_ms(8000);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(p4_stat("noise") == 0);
+  RR_CHECK(forward(1, message(70, 34), 1000) > 0);
+  RR_CHECK(linksim::c6_resets() == resets_at_boot);
 }
 
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "link_sim"); }
