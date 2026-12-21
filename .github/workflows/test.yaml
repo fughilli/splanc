@@ -14,18 +14,22 @@ jobs:
     # preview (cleanup-preview job).
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write # main: save the caches and prune older cache generations
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
 
-      # Free ~20-30GB of runner disk before the heavy Nix/Bazel build (FUG-76):
+      # Free ~30GB of runner disk before the heavy Nix/Bazel build (FUG-76):
       # ubuntu-latest gives only ~14GB free on /, but the /nix store + Bazel disk
-      # cache exhaust it. This deletes the ~25GB of preinstalled SDKs we never use
-      # (Android, .NET, GHC, browsers, …) in place — no remount — so the caches
-      # under ~/.cache keep working unchanged. Every toolchain we do need (Nix,
-      # Bazel) is installed by the steps below, after this cleanup.
-      - name: Free runner disk space
-        uses: justinthelaw/maximize-github-runner-space@v0.10.0
+      # cache exhaust it. The preinstalled SDKs we never use (Android, .NET, GHC,
+      # CodeQL, …) are deleted in the BACKGROUND while Nix + the caches restore;
+      # the `wait` step before the build joins it (was ~3.2 min in the foreground).
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
 
       # Nix is a system requirement for this repo (see MODULE.bazel): the M4
       # provisioning targets shell out to it and `bazel test //...` realizes
@@ -46,31 +50,73 @@ jobs:
           purge-prefixes: nix-${{ runner.os }}-test-
           purge-created: 0
           purge-primary-key: never
+          # Saved by main pushes only: PR-scoped copies (2 GB each, usable by no other PR)
+          # blew the 10 GB repo cache budget and evicted main's (ciperf). PRs restore main's.
+          save: ${{ github.event_name == 'push' }}
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
-          # Avoid downloading Bazel every time.
           bazelisk-cache: true
-          # Share repository cache between workflows.
           repository-cache: true
+          # The repo .bazelrc caps --jobs=3 and a 1.5 GB JVM heap for small dev
+          # containers; a runner has 4 vCPUs and 16 GB, and the cold builds here are
+          # throughput-bound (`bazel test //...`: critical path 4.3 of 24-28 min).
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
 
       # Explicit, restore-key'd Bazel disk cache (compiled action outputs). This
       # replaces setup-bazel's workflow-keyed disk-cache, which only persisted on
       # a successful run and had no graceful fallback when its key rotated. The
       # restore-keys prefix means even a key miss restores the newest prior cache.
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only on PRs and trains: main pushes save the cache (steps at the end of
+      # the job). PR-scoped saves (usable by no other PR) overflowed the 10 GB repo budget
+      # and evicted main's: this job restored one on 28% of runs, and a miss cost ~19 min.
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
-          key: bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
-          restore-keys: bazel-disk-test-${{ runner.os }}-
+          key: bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-test-${{ runner.os }}-
+
+      # main only: a disk cache that has grown past 3 GB (each main push adds its new
+      # outputs) starts over, so this run rebuilds cold and saves a lean one.
+      - name: Reset an oversized disk cache (main)
+        if: github.event_name == 'push'
+        run: |
+          kb=$(du -sk ~/.cache/bazel-disk 2>/dev/null | cut -f1 || echo 0)
+          echo "disk cache: $(( ${kb:-0} / 1024 )) MB"
+          if [ "${kb:-0}" -gt $(( 3 * 1024 * 1024 )) ]; then rm -rf ~/.cache/bazel-disk; echo "reset"; fi
+
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
 
       - name: Test
         # `--test_output=errors` (not `streamed`): streamed serializes test
         # execution and suppresses caching of test actions; errors still surfaces
         # failing-test logs.
         run: bazel test //... --disk_cache="$HOME/.cache/bazel-disk" --test_output=errors
+
+      # One generation per main push; PRs and trains only restore (see the restore step).
+      - name: Save Bazel disk cache (main)
+        if: github.event_name == 'push' && !cancelled()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+
+      - name: Prune older disk-cache generations (main)
+        if: github.event_name == 'push' && !cancelled()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python3 tools/ci/gha_cache_prune.py --prefix "bazel-disk-test-${{ runner.os }}-"
+          --keep "bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}"
 
   # The ESP32-C6 firmware image is tags=manual (kept out of the `//...` wildcard
   # so the `test` job above — and dev on small containers — stays light: it
@@ -80,15 +126,18 @@ jobs:
   firmware:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write # main: save the caches and prune older cache generations
     steps:
       - name: Setup repository
         uses: actions/checkout@v4
 
-      # Free runner disk before the heavy Nix/Bazel build — see the `test` job
-      # above (FUG-76). This job compiles mbedtls + the Arduino core from source,
-      # the most disk-hungry of the lot.
-      - name: Free runner disk space
-        uses: justinthelaw/maximize-github-runner-space@v0.10.0
+      # Background disk cleanup — see the `test` job above (FUG-76).
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
 
       # Single-user nix install so the whole /nix store is cacheable below. This
       # job realizes the ESP32-C6 toolchain + mbedtls + the Arduino core from
@@ -106,23 +155,52 @@ jobs:
           purge-prefixes: nix-${{ runner.os }}-firmware-
           purge-created: 0
           purge-primary-key: never
+          # Saved by main pushes only: PR-scoped copies (2 GB each, usable by no other PR)
+          # blew the 10 GB repo cache budget and evicted main's (ciperf). PRs restore main's.
+          save: ${{ github.event_name == 'push' }}
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
           bazelisk-cache: true
           repository-cache: true
+          # The repo .bazelrc caps --jobs=3 and a 1.5 GB JVM heap for small dev
+          # containers; a runner has 4 vCPUs and 16 GB, and the cold builds here are
+          # throughput-bound (`bazel test //...`: critical path 4.3 of 24-28 min).
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
 
       # Bazel's *disk cache* (compiled action outputs) is the dominant cost: the
       # mbedtls / Arduino-core / firmware cc_library compiles, which setup-bazel
       # wasn't persisting. Cache it explicitly, keyed on the toolchain inputs so
       # the (invariant) mbedtls/core objects stay cached across commits.
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only on PRs and trains: main pushes save the cache (steps at the end of
+      # the job). PR-scoped saves (usable by no other PR) overflowed the 10 GB repo budget
+      # and evicted main's: this job restored one on 36% of runs, and a miss cost ~1 min per build step; the HITL job restores it too (a miss there ~12 min).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
-          key: bazel-disk-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
-          restore-keys: bazel-disk-${{ runner.os }}-
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
+            bazel-disk-fw-${{ runner.os }}-
+            bazel-disk-${{ runner.os }}-
+
+      # main only: a disk cache that has grown past 2 GB (each main push adds its new
+      # outputs) starts over, so this run rebuilds cold and saves a lean one.
+      - name: Reset an oversized disk cache (main)
+        if: github.event_name == 'push'
+        run: |
+          kb=$(du -sk ~/.cache/bazel-disk 2>/dev/null | cut -f1 || echo 0)
+          echo "disk cache: $(( ${kb:-0} / 1024 )) MB"
+          if [ "${kb:-0}" -gt $(( 2 * 1024 * 1024 )) ]; then rm -rf ~/.cache/bazel-disk; echo "reset"; fi
+
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
 
       # Build the self-describing flash bundle (flash.json + bins) for the
       # heapless netstack player — the only shipping variant since the vendor
@@ -278,6 +356,22 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+      # One generation per main push; PRs and trains only restore (see the restore step).
+      - name: Save Bazel disk cache (main)
+        if: github.event_name == 'push' && !cancelled()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/bazel-disk
+          key: bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
+
+      - name: Prune older disk-cache generations (main)
+        if: github.event_name == 'push' && !cancelled()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python3 tools/ci/gha_cache_prune.py --prefix "bazel-disk-fw-${{ runner.os }}-"
+          --keep "bazel-disk-fw-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}"
+
   lint:
     if: github.event.action != 'closed'
     runs-on: ubuntu-latest
@@ -333,8 +427,10 @@ jobs:
       - name: Setup repository
         uses: actions/checkout@v4
 
-      - name: Free runner disk space
-        uses: justinthelaw/maximize-github-runner-space@v0.10.0
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
 
       - name: Install Nix
         uses: ./.github/actions/install-nix
@@ -345,21 +441,34 @@ jobs:
           primary-key: nix-${{ runner.os }}-test-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-test-
           gc-max-store-size-linux: 5G
+          save: false # restore-only: the test job's main pushes save this store
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
           bazelisk-cache: true
           repository-cache: true
+          # The repo .bazelrc caps --jobs=3 and a 1.5 GB JVM heap for small dev
+          # containers; a runner has 4 vCPUs and 16 GB, and the cold builds here are
+          # throughput-bound (`bazel test //...`: critical path 4.3 of 24-28 min).
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only, from the test job's main saves (its own cache restored on 23% of runs).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
-          key: bazel-disk-trace-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
+          key: bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
-            bazel-disk-trace-${{ runner.os }}-
+            bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
             bazel-disk-test-${{ runner.os }}-
+
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
 
       # Fail early if any source/test/module references an undefined PR id, and
       # confirm the committed requirements model itself is valid.
@@ -457,10 +566,11 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      # Free runner disk before the heavy Nix/Bazel build — see the `test` job
-      # above (FUG-76). This job also builds the wasm bundles.
-      - name: Free runner disk space
-        uses: justinthelaw/maximize-github-runner-space@v0.10.0
+      # Background disk cleanup — see the `test` job above (FUG-76).
+      - name: Free runner disk space (background)
+        uses: ./.github/actions/free-disk
+        with:
+          mode: start
 
       # The esp32c6 flash bundle built by the `firmware` job (same revision).
       - name: Download flash bundle
@@ -485,24 +595,36 @@ jobs:
           purge-prefixes: nix-${{ runner.os }}-test-
           purge-created: 0
           purge-primary-key: never
+          # Saved by main pushes only: PR-scoped copies (2 GB each, usable by no other PR)
+          # blew the 10 GB repo cache budget and evicted main's (ciperf). PRs restore main's.
+          save: ${{ github.event_name == 'push' }}
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@0.15.0
         with:
           bazelisk-cache: true
           repository-cache: true
+          # The repo .bazelrc caps --jobs=3 and a 1.5 GB JVM heap for small dev
+          # containers; a runner has 4 vCPUs and 16 GB, and the cold builds here are
+          # throughput-bound (`bazel test //...`: critical path 4.3 of 24-28 min).
+          bazelrc: |
+            startup --host_jvm_args=-Xmx4g
+            build --jobs=4 --local_resources=memory=HOST_RAM*.67
 
-      # Own disk-cache namespace, with the `test` job's prefix as a fallback
-      # restore key so a fresh run starts from test's just-built outputs (the two
-      # jobs share much of the Bazel action graph; build-site runs after test).
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      # Restore-only, from the test job's main saves (this job runs after it).
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/bazel-disk
-          key: bazel-disk-site-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}
+          key: bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-${{ github.run_id }}
           restore-keys: |
-            bazel-disk-site-${{ runner.os }}-
+            bazel-disk-test-${{ runner.os }}-${{ hashFiles('MODULE.bazel.lock') }}-
             bazel-disk-test-${{ runner.os }}-
+
+      - name: Wait for the disk cleanup
+        uses: ./.github/actions/free-disk
+        with:
+          mode: wait
 
       # Build the developer docs (Sphinx) so the publish tree can carry them at
       # /docs/ (FUG-104). `bazel run` sets BUILD_WORKSPACE_DIRECTORY to the
