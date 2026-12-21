@@ -205,6 +205,9 @@
 <div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
   <p class="caption" role="heading"><span class="caption-text">Overview</span></p>
 <ul>
+<li class="toctree-l1"><a class="reference internal" href="quickstart.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="manifesto.html">The manifesto</a></li>
+<li class="toctree-l1"><a class="reference internal" href="whats-new.html">What's new</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../architecture.html">Architecture</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../subsystems/index.html">Subsystems</a><input aria-label="Toggle navigation of Subsystems" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../subsystems/web.html">The PWA (<code class="docutils literal notranslate"><span class="pre">web/</span></code>)</a></li>
@@ -214,6 +217,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../subsystems/reconstruction.html">Reconstruction (<code class="docutils literal notranslate"><span class="pre">pi/reconstruction/</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../subsystems/protocol.html">The wire protocol (<code class="docutils literal notranslate"><span class="pre">shared/protocol/</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../subsystems/simulator.html">The simulator (<code class="docutils literal notranslate"><span class="pre">shared/simulator/</span></code>)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../subsystems/agent.html">The agent bridge (<code class="docutils literal notranslate"><span class="pre">agent/</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../subsystems/hitl.html">HITL &amp; tooling (<code class="docutils literal notranslate"><span class="pre">pi/hitl/</span></code>, <code class="docutils literal notranslate"><span class="pre">tools/</span></code>)</a></li>
 </ul>
 </li>
@@ -221,11 +225,20 @@
 <p class="caption" role="heading"><span class="caption-text">Guides</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../DEVELOPERS.html">Developing splanc</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../README.html">Getting started</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html">Quickstart</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../README.html#ask-an-ai-agent">Ask an AI agent</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../README.html#hardware">Hardware</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../README.html#how-it-works">How it works</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../README.html#learn-more">Learn more</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pi-bridge.html">Raspberry Pi bridge</a></li>
+<li class="toctree-l1"><a class="reference internal" href="host-player.html">Host player: WLED / DDP / Art-Net</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/cloud-agent.html">Use Splanc from a cloud agent</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/home-assistant.html">Use Splanc lamps in Home Assistant</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/matter.html">Splanc lamps in Apple Home and other Matter apps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/relay-tailscale.html">Run your own relay with Tailscale</a></li>
+<li class="toctree-l1"><a class="reference internal" href="guides/vive-tracker-lamp.html">Build a Vive-tracked lamp</a></li>
 <li class="toctree-l1"><a class="reference internal" href="runbook.html">Runbook</a></li>
+<li class="toctree-l1"><a class="reference internal" href="release-clips.html">Feature-preview clips</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html">APP</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#firmware">FIRMWARE</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../next_steps.html#effects-compiler">EFFECTS COMPILER</a></li>
@@ -243,14 +256,30 @@
 <li class="toctree-l2"><a class="reference internal" href="design/effects-runtime.html">The effects runtime</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/effects-compiler.html">The effects compiler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/perf-monitoring.html">Performance monitoring</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/uniform-keypoints.html">FX decks, crossfade &amp; uniform keypoints</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/fx-debugger.html">FX debugger: pause, inspect, replay</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/effect-store.html">On-device effect store</a></li>
 <li class="toctree-l2"><a class="reference internal" href="vio-exploration.html">VIO solver exploration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/strided-capture.html">Strided (diffuse) capture</a></li>
 <li class="toctree-l2"><a class="reference internal" href="blob-detection-playbook.html">Blob-detection playbook</a></li>
 <li class="toctree-l2"><a class="reference internal" href="esp32-led-mapping-plan.html">ESP32 LED-mapping plan</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/ram-budget.html">RAM budget</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/memory-regions.html">Memory regions &amp; the mode model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/heap-census.html">Post-boot heap census</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/kani-bazel.html">Kani under Bazel</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/mbedtls-dynamic-buffers.html">mbedtls dynamic buffers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/p4-c6-split.html">ESP32-P4 + ESP32-C6 split player</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/agent-multi-fixture.html">Multi-fixture agent hub</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/cloud-relay.html">Cloud relay + LAN bridge</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/app-ux-overhaul.html">App UX overhaul</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/ai-tiers.html">AI tiers (free / paid / self-serve)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/ios-support.html">iOS support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/on-device-models.html">On-device models</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/effects-demo.html">Effects demo</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="decisions.html">Decision log</a></li>
+<li class="toctree-l1"><a class="reference internal" href="requirements-driven-development.html">Requirements-driven development</a></li>
 </ul>
 <p class="caption" role="heading"><span class="caption-text">Meta</span></p>
 <ul>
@@ -323,10 +352,14 @@ from your phone.</p></li>
 <ul>
 <li><p><a class="reference internal" href="#the-maps-library">The maps library</a> — Browse, search, organize, import, and export your
 captured fixtures.</p></li>
+<li><p><a class="reference internal" href="#calibrating-a-fixture-s-motion-sensor">Calibrating a fixture’s motion sensor</a> — Tell a fixture
+with an IMU which way its LED map is up, so tilt effects follow it.</p></li>
 <li><p><a class="reference internal" href="#mapping-a-fixture-with-the-camera">Mapping a fixture with the camera</a> — Point the camera at a
 running fixture to reconstruct its LEDs in 3D.</p></li>
 <li><p><a class="reference internal" href="#the-mapping-workspace">The mapping workspace</a> — Inspect the 3D solve, clean up topology, and
 push maps to a device.</p></li>
+<li><p><a class="reference internal" href="#led-groups">LED groups</a> — Name parts of a fixture (tips, faces, rings) so effects can light
+them on their own.</p></li>
 </ul>
 </li>
 <li><p><strong>Effects</strong></p>
@@ -335,6 +368,8 @@ push maps to a device.</p></li>
 that drive your LEDs.</p></li>
 <li><p><a class="reference internal" href="#the-effect-editor">The effect editor</a> — Write, preview, and push shader effects with the exact
 on-device VM.</p></li>
+<li><p><a class="reference internal" href="#show-mode-the-mixing-deck">Show Mode &amp; the mixing deck</a> — Cue effects onto two decks,
+crossfade live, and browse with a MIDI encoder.</p></li>
 </ul>
 </li>
 <li><p><strong>Devices</strong></p>
@@ -343,6 +378,8 @@ on-device VM.</p></li>
 or start offline.</p></li>
 <li><p><a class="reference internal" href="#managing-devices">Managing devices</a> — Connect, rename, re-discover, and forget the controllers
 you know.</p></li>
+<li><p><a class="reference internal" href="#meshing-fixtures">Meshing fixtures</a> — Link fixtures with mesh firmware so they change
+together, on the same frame.</p></li>
 <li><p><a class="reference internal" href="#flashing-firmware">Flashing firmware</a> — Commission a blank board over USB, right from the
 browser.</p></li>
 <li><p><a class="reference internal" href="#color-correction">Color correction</a> — Tune per-device gamma and white balance so colors read
@@ -356,6 +393,8 @@ calibrate a device’s cost model.</p></li>
 <li><p><a class="reference internal" href="#midi-controllers">MIDI controllers</a> — Name physical knobs and bind them to effect parameters.</p></li>
 <li><p><a class="reference internal" href="#appearance-behavior">Appearance &amp; behavior</a> — Theme the app, pick fonts, and tune the 3D view
 and capture defaults.</p></li>
+<li><p><a class="reference internal" href="#debug-mode-capture-bundles">Debug mode &amp; capture bundles</a> — Turn on debug mode to save and
+share everything needed to reproduce a failed mapping run.</p></li>
 <li><p><a class="reference internal" href="#help-tutorial-about">Help, tutorial &amp; about</a> — Restart this tutorial any time, and find
 licensing and credits.</p></li>
 </ul>
@@ -377,11 +416,11 @@ and the app works fully offline once loaded. It is an installable PWA, so you ca
 home screen and launch it like a native app.</p>
 <section id="the-three-tabs">
 <h4>The three tabs<a class="headerlink" href="#the-three-tabs" title="Link to this heading">¶</a></h4>
-<p>The bottom bar is the whole app in miniature:</p>
+<p>Use the bottom dock on phones and the sidebar on wider screens.</p>
 <ul class="simple">
 <li><p><strong>Maps</strong> — your library of captured fixtures and the 3D mapping workspace.</p></li>
 <li><p><strong>Effects</strong> — the effect library and the in-app shader editor.</p></li>
-<li><p><strong>Device</strong> — connect to, name, flash, and tune the physical controllers.</p></li>
+<li><p><strong>Devices</strong> — connect to, name, flash, and tune the physical controllers.</p></li>
 </ul>
 </section>
 </section>
@@ -398,13 +437,52 @@ installations.</p>
 <section id="managing-the-library">
 <h4>Managing the library<a class="headerlink" href="#managing-the-library" title="Link to this heading">¶</a></h4>
 <ul class="simple">
-<li><p>Tap a map to open its <strong>mapping workspace</strong> (the 3D solve + topology tools).</p></li>
-<li><p>The <strong>+ New</strong> button starts a fresh camera capture.</p></li>
-<li><p>A row’s ⋯ menu renames, tags, moves to a folder, duplicates, or deletes.</p></li>
-<li><p>The tab’s ⋯ menu <strong>imports and exports</strong> the whole library as a bundle, so you can move maps
-between phones or back them up.</p></li>
+<li><p>Tap a map for its summary, then choose <strong>Open map details</strong> for the 3D solve and topology tools.</p></li>
+<li><p><strong>New map</strong> starts a fresh camera capture. Use the bottom <strong>+</strong> button on phones or <strong>New map</strong> in
+the details column.</p></li>
+<li><p>Rename, duplicate, and delete from the header. Tap <strong>Folder</strong> or <strong>Tags</strong> to organize the map.</p></li>
+<li><p>The app menu on phones and the details column on wider screens <strong>import and export</strong> the whole
+library as a bundle, so you can move maps between phones or back them up.</p></li>
 </ul>
 </section>
+<section id="the-map-on-your-connected-device">
+<h4>The map on your connected device<a class="headerlink" href="#the-map-on-your-connected-device" title="Link to this heading">¶</a></h4>
+<p>While a device is connected, a card in Maps shows the map stored <strong>on the device</strong>: its LED count,
+how many LEDs were mapped versus interpolated, and when it was mapped (when the device knows). A
+fresh install, or a second phone, starts with an empty library, but the fixture still has its map.
+Use this card to copy it here.</p>
+<ul class="simple">
+<li><p><strong>Saved in library</strong>: the library already has this map (it was captured or saved here). <strong>Open</strong>
+goes to it.</p></li>
+<li><p><strong>Not in library</strong>: <strong>Save to library</strong> copies the map into the library and opens it. <strong>Preview</strong>
+loads it without saving, so you can look at it in 3D or export it first.</p></li>
+<li><p><strong>Calibrate IMU</strong> appears when the device’s motion sensor is running. It copies the map first if
+needed, then opens the calibration. It’s also in the device’s detail sheet. Tap the fixture in
+<strong>Devices</strong>, then choose <strong>Open device details</strong>.</p></li>
+<li><p><strong>No map on this device yet</strong>: map the fixture with <strong>+</strong>, or open a map and <strong>Push</strong> it.</p></li>
+<li><p>Large maps show a short summary first. The whole map is only downloaded when you save or preview
+it.</p></li>
+<li><p>Through <strong>Live via bridge</strong>, a fixture’s stored map can’t be copied yet. Connect to the fixture
+directly to copy it.</p></li>
+</ul>
+</section>
+</section>
+<section id="calibrating-a-fixture-s-motion-sensor">
+<h3>Calibrating a fixture’s motion sensor<a class="headerlink" href="#calibrating-a-fixture-s-motion-sensor" title="Link to this heading">¶</a></h3>
+<p><em>Tell a fixture with an IMU which way its LED map is up, so tilt effects follow it.</em></p>
+<p><img alt="Calibrating a fixture's motion sensor — Splanc app screen" src="docs/user-guide/img/calibrate-imu.png" /></p>
+<p>A fixture with a motion sensor (an MPU-6050 on its I2C pins) learns its tilt automatically when you
+map it. To also fix its heading, open the map and tap <strong>Calibrate</strong>. The LEDs play the mapping code
+and the camera locks onto the known map. There are no buttons to press. Each time the map registers
+and the fixture and phone hold still, a pose is taken, and the screen asks for the next one: first
+the normal position, then tilted about 45° to one side, then about 45° toward or away from you. A
+pose too close to an earlier one is refused, and the screen says how far to tilt. After the third
+pose the fit is solved and written to the fixture, then read back to confirm it. If the fixture
+disconnects first, the phone keeps the calibration and sends it on the next connection.</p>
+<p>The panel also holds the capture settings — diffuse on/off, the LED stride, manual camera exposure
+and LED brightness — so you can make the LEDs readable in your lighting. If the map has no saved
+capture settings (it was mapped before they were recorded, or pulled from a device) the panel says
+what it is using instead; what works is saved with the calibration for next time.</p>
 </section>
 <section id="mapping-a-fixture-with-the-camera">
 <h3>Mapping a fixture with the camera<a class="headerlink" href="#mapping-a-fixture-with-the-camera" title="Link to this heading">¶</a></h3>
@@ -428,6 +506,11 @@ is set in Settings ▸ Behavior).</p></li>
 </ul>
 <p>The heavy solve can run on-device (WASM) or on a host server; the app picks the better placement
 automatically.</p>
+<p>The final solve starts both from scratch and from the best live-preview solve, and keeps whichever
+comes out better. If it still comes back degenerate (no LEDs in front of the camera, a collapsed
+size, far fewer LEDs than the preview had) while the preview looked right, the app keeps the
+preview’s map instead and says so in a warning on the map. With debug mode on, such runs also save a
+reproduction bundle (see <strong>Debug mode &amp; capture bundles</strong>).</p>
 </section>
 </section>
 <section id="the-mapping-workspace">
@@ -442,12 +525,97 @@ refine and use the map.</p>
 <li><p><strong>Inspect the solve</strong> in 3D: orbit, zoom, and auto-scale/recenter the view.</p></li>
 <li><p><strong>Edit topology</strong> — the skeleton graph that says which LEDs are neighbors. A single Cleanup knob
 handles most fixtures; a Fine-tune disclosure exposes the full extraction options.</p></li>
-<li><p><strong>Send to / pull from a device</strong> so the fixture and the app agree on the map.</p></li>
+<li><p><strong>Push to a device</strong> so the fixture gets this map and its topology. To copy a device’s map into
+your library, use <strong>Save to library</strong> on its card in Maps.</p></li>
+<li><p><strong>Digital twin</strong> imports an OBJ or STL mesh of the fixture so you can align it with the LEDs as a
+gray overlay. It never moves the LEDs.</p></li>
+<li><p><strong>Add scan</strong> re-scans part of the fixture and merges the new scan into the map, to fill gaps or
+improve weak LEDs. If the map kept its raw capture data, weak LEDs are re-solved from both
+captures. A map without that data (copied from a device, imported, or captured before it was kept)
+still works: the new scan is aligned to the stored positions and averaged with them.</p></li>
+<li><p>When the connected device’s motion sensor is running, <strong>Calibrate</strong> aligns it to this map. Use
+<strong>Recalibrate</strong> to repeat the process. A map copied from the device works too.</p></li>
 <li><p><strong>Jump to Effects</strong> to start animating this fixture.</p></li>
+<li><p><strong>Export</strong> the LED map for other show software — a CSV for TouchDesigner or a Chromatik (LX
+Studio) fixture file. See below.</p></li>
 <li><p><strong>Edit metadata</strong> — name, tags, and folder.</p></li>
+</ul>
+</section>
+<section id="exporting-a-map-to-other-software">
+<h4>Exporting a map to other software<a class="headerlink" href="#exporting-a-map-to-other-software" title="Link to this heading">¶</a></h4>
+<p><strong>Export</strong> opens a sheet with two formats. Both have one entry per LED in output order, so entry N
+is the LED at output index N. The file is named after the map plus today’s date. On iPhone and iPad
+it opens the share sheet; choose <strong>Save to Files</strong>.</p>
+<ul class="simple">
+<li><p><strong>CSV (TouchDesigner, spreadsheets)</strong> — columns
+<code class="docutils literal notranslate"><span class="pre">index,P(0),P(1),P(2),mapped,confidence,channel,channel_index,segment,arclength,segment_arclength,groups</span></code>.
+Positions are in <strong>metres</strong>. <code class="docutils literal notranslate"><span class="pre">groups</span></code> lists the LED’s most specific LED groups, separated by <code class="docutils literal notranslate"><span class="pre">;</span></code>
+(empty when it is in none). In TouchDesigner, point a Table DAT’s File at the CSV and wire it into
+a DAT to SOP’s Points DAT. You get one point per LED, numbered by <code class="docutils literal notranslate"><span class="pre">index</span></code>, and the other columns
+become point attributes.</p></li>
+<li><p><strong>Chromatik fixture (.lxf)</strong> — copy it into the Fixtures folder under your Chromatik home
+directory and add it from the Fixture Chooser. Its points follow output order (one component per
+channel). A <strong>Scale</strong> parameter sets units per metre: the default 100 means centimetres; set 1 for
+metres or 39.37 for inches.</p></li>
+<li><p><strong>Unmapped LEDs</strong> still get an entry so the indices line up. They have <code class="docutils literal notranslate"><span class="pre">mapped</span> <span class="pre">=</span> <span class="pre">0</span></code>, and their
+position is interpolated between their mapped neighbours (clamped at the ends), the same place the
+device renders them.</p></li>
+<li><p><strong>Channels</strong> — maps don’t store a channel layout. If a connected device’s per-channel LED counts
+add up to this map’s LED count, the export uses them. Otherwise every LED is on channel 0.</p></li>
+<li><p><strong>Arclength</strong> — <code class="docutils literal notranslate"><span class="pre">arclength</span></code> is the LED’s distance along the strip in metres, counted from the
+first LED of its channel, so it ends near the strip’s length. <code class="docutils literal notranslate"><span class="pre">segment</span></code> is the topology segment
+(-1 if none) and <code class="docutils literal notranslate"><span class="pre">segment_arclength</span></code> is the LED’s distance along that segment. On a coil or tube
+the topology is the centreline, so <code class="docutils literal notranslate"><span class="pre">segment_arclength</span></code> can be much shorter than the strip.</p></li>
+<li><p><strong>Axes</strong> — Splanc maps are +Y up, right-handed, which matches TouchDesigner and Chromatik, so
+nothing needs converting. For Z-up tools such as Blender, pick <strong>Z up</strong> before exporting the CSV.</p></li>
 </ul>
 <p>The 3D view honors the render knobs in Settings ▸ Appearance (LED size, glow, background, ground
 grid, and axes triad).</p>
+</section>
+</section>
+<section id="led-groups">
+<h3>LED groups<a class="headerlink" href="#led-groups" title="Link to this heading">¶</a></h3>
+<p><em>Name parts of a fixture (tips, faces, rings) so effects can light them on their own.</em></p>
+<p>A group is a named set of LEDs on one map, such as <code class="docutils literal notranslate"><span class="pre">tips</span></code> or <code class="docutils literal notranslate"><span class="pre">core.face1</span></code>. Groups nest: <code class="docutils literal notranslate"><span class="pre">tips.tip3</span></code>
+is inside <code class="docutils literal notranslate"><span class="pre">tips</span></code>, and a parent includes every LED of its subgroups. Effects ask about them with
+<code class="docutils literal notranslate"><span class="pre">in_group(&quot;tips&quot;)</span></code>, <code class="docutils literal notranslate"><span class="pre">group_index(&quot;tips&quot;)</span></code>, <code class="docutils literal notranslate"><span class="pre">group_count(&quot;tips&quot;)</span></code> and <code class="docutils literal notranslate"><span class="pre">group_t(&quot;tips.tip3&quot;)</span></code>.</p>
+<p>Open a map and tap <strong>Groups</strong>. While the panel is open, the 3D view colours each LED by its deepest
+group; LEDs in no group are grey.</p>
+<section id="making-a-group">
+<h4>Making a group<a class="headerlink" href="#making-a-group" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>New group</strong> opens selection mode: the 3D view fills the screen. Pick LEDs with <strong>Tap</strong>,
+<strong>Lasso</strong>, <strong>Box</strong>, <strong>Segment</strong> (a whole topology segment) or <strong>Range</strong> (LED numbers in wiring
+order). Choose <strong>Add</strong> or <strong>Remove</strong>, and use <strong>Invert</strong> or <strong>Clear</strong> as needed. Two fingers (or
+the right mouse button) turn the view.</p></li>
+<li><p><strong>Nearest side only</strong> (on by default) keeps a lasso or box to the LEDs facing you, so selecting
+one face of a shell doesn’t take the face behind it.</p></li>
+<li><p><strong>Next</strong> asks for the name, where it goes (top level or inside another group) and a colour. Names
+become lowercase with underscores: “Tip 3” is saved as <code class="docutils literal notranslate"><span class="pre">tip_3</span></code>.</p></li>
+<li><p>On a computer: T tap, L lasso, B box, I invert, Esc cancel, Enter next.</p></li>
+</ul>
+</section>
+<section id="changing-groups">
+<h4>Changing groups<a class="headerlink" href="#changing-groups" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>Tap a group to light just its LEDs. Tap its colour dot to recolour it.</p></li>
+<li><p><strong>⋯</strong> has Edit LEDs, Rename, Add child, Move under…, Colour and Delete. Renaming or moving a group
+takes its subgroups with it.</p></li>
+<li><p>A group’s row shows how many separate runs of LEDs it has. Fewer, longer runs keep effects small
+on the device.</p></li>
+<li><p><strong>Save</strong> keeps the groups with the map on this phone. <strong>Send to device</strong> stores them on the
+fixture; an effect that uses groups switches to the new ones right away, without restarting.</p></li>
+<li><p>If the fixture holds different groups for this map, the panel asks which to keep: <strong>Use device’s</strong>
+or <strong>Send mine</strong>.</p></li>
+</ul>
+</section>
+<section id="re-mapping">
+<h4>Re-mapping<a class="headerlink" href="#re-mapping" title="Link to this heading">¶</a></h4>
+<p>A new capture replaces the fixture’s map, and the fixture drops its groups. When the new map has the
+same number of LEDs, the app sends the groups again by itself. Otherwise it keeps them on the new
+map and asks you to check them in the Groups editor.</p>
+<p>An effect that uses a group a fixture doesn’t have still runs there: the group is treated as empty,
+and the app warns which fixtures lack it.</p>
 </section>
 </section>
 </section>
@@ -457,9 +625,10 @@ grid, and axes triad).</p>
 <h3>The effects library<a class="headerlink" href="#the-effects-library" title="Link to this heading">¶</a></h3>
 <p><em>Browse, create, tag, and test the shader effects that drive your LEDs.</em></p>
 <p><img alt="The effects library — Splanc app screen" src="docs/user-guide/img/effects-library.png" /></p>
-<p>The Effects tab is a library of animations, mirroring the maps browser: a search box, tag chips,
-folders, and a row per saved effect. Tap one to open the editor; the + button creates a new effect
-from a starter template.</p>
+<p>The Effects tab is the app’s home: a card on top says which fixture is connected and what it’s
+playing, then the library: Starters, Examples and your own effects. Tap one to play it on your
+fixture and adjust its sliders and colours. In the effect details, tap <strong>Open</strong> for a built-in
+effect or <strong>Edit</strong> for your own effect. The + button creates a new effect.</p>
 <section id="in-the-library">
 <h4>In the library<a class="headerlink" href="#in-the-library" title="Link to this heading">¶</a></h4>
 <ul class="simple">
@@ -468,7 +637,6 @@ from a starter template.</p>
 they’re heavy on mobile).</p></li>
 <li><p><strong>AI key</strong> — a discoverable affordance to bring your own API key for the editor’s AI assistant
 (optional; see the effect editor).</p></li>
-<li><p>The tab’s ⋯ menu can <strong>send the whole library to a debug server</strong>.</p></li>
 </ul>
 </section>
 </section>
@@ -494,9 +662,65 @@ the on-screen sliders.</p></li>
 <li><p><strong>Compile feedback</strong> — errors surface inline as you type.</p></li>
 <li><p><strong>Push to device</strong> — when a controller is connected, send the compiled <code class="docutils literal notranslate"><span class="pre">.fxb</span></code> and live uniform
 values so the fixture updates as you edit.</p></li>
+<li><p><strong>Keypoints</strong> — save the live uniform values as a named look stored on the controller, tap a pad
+to morph back to it, or slide the morph fader between two looks. The same keypoints appear in Show
+Mode and to AI agents.</p></li>
 <li><p><strong>AI assistant</strong> (optional, bring-your-own-key) — describe a change in words and have it drafted
-for you.</p></li>
+for you. With a controller connected it can also measure the effect’s real frame time on the
+fixture, not just estimate it.</p></li>
 </ul>
+</section>
+</section>
+<section id="show-mode-the-mixing-deck">
+<h3>Show Mode &amp; the mixing deck<a class="headerlink" href="#show-mode-the-mixing-deck" title="Link to this heading">¶</a></h3>
+<p><em>Cue effects onto two decks, crossfade live, and browse with a MIDI encoder.</em></p>
+<p><img alt="Show Mode &amp; the mixing deck — Splanc app screen" src="docs/user-guide/img/show-mode.png" /></p>
+<p>Open <strong>Show mode</strong> from the sidebar or from the Effects menu on phones. Cue an effect onto Deck A or
+Deck B and crossfade between them on the device, which runs both at once and blends their output per
+LED. Each deck carries its effect’s keypoint pads and morph fader.</p>
+<p>The effects list is its own scroll area: it scrolls inside the panel (touch, wheel or keys) without
+moving the rest of the page. Tap it, then use ↑/↓, Page Up/Down and Home/End to move the highlight;
+<strong>Enter</strong> loads the highlighted effect onto the deck that was browsing, <strong>A</strong>/<strong>B</strong> load it onto
+that deck.</p>
+<section id="midi-browse-with-a-knob">
+<h4>MIDI: browse with a knob<a class="headerlink" href="#midi-browse-with-a-knob" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>MIDI map</strong> binds every Show Mode control: crossfader, play/pause, blend mode, keypoints, and per
+deck a <strong>browse</strong> encoder and a <strong>load</strong> button (an encoder’s push switch).</p></li>
+<li><p>Turning a deck’s browse encoder moves the highlight (tinted in that deck’s colour); a faster turn
+jumps further. Pushing its load button loads the highlighted effect onto that deck.</p></li>
+<li><p><strong>Encoder push</strong> picks what load does: <strong>Cue</strong> loads the effect onto the deck; <strong>Take</strong> loads it
+and crossfades to that deck over <strong>Take fade</strong> seconds.</p></li>
+</ul>
+</section>
+<section id="relative-endless-encoders">
+<h4>Relative (endless) encoders<a class="headerlink" href="#relative-endless-encoders" title="Link to this heading">¶</a></h4>
+<p>A knob in absolute mode sends its position (0–127), so it stops at the ends of its travel. An
+endless encoder in a relative mode sends how far it turned, so the list scrolls as far as you like.
+Each mapping stores its mode; when you learn an encoder, turn it slowly a few clicks both ways and
+Splanc detects the mode from the values it sends. You can change it in the mapping row.</p>
+<ul class="simple">
+<li><p><strong>Relative — binary offset (3F/41)</strong>: 65 = one step right, 63 = one step left, 64±n for bigger
+steps. The Midi Fighter Twister’s “ENC 3FH/41H”.</p></li>
+<li><p><strong>Relative — two’s complement (7F/01)</strong>: 1 = right, 127 = left (1..63 / 127..65).</p></li>
+<li><p><strong>Relative — signed bit (41/01)</strong>: 1..63 = right, 65..127 = left.</p></li>
+<li><p><strong>Absolute</strong> (the default): the change between positions moves the list, up to the knob’s end
+stop.</p></li>
+</ul>
+</section>
+<section id="set-up-a-midi-fighter-twister-from-splanc">
+<h4>Set up a Midi Fighter Twister from Splanc<a class="headerlink" href="#set-up-a-midi-fighter-twister-from-splanc" title="Link to this heading">¶</a></h4>
+<p><strong>MIDI map ▸ Set up Midi Fighter Twister</strong> (also in Settings ▸ MIDI) configures the Twister over
+SysEx: pick the encoders for Deck A and Deck B, choose whether a fast turn accelerates, and whether
+pushing loads. Splanc reads the Twister’s current settings, shows exactly what will change, and
+after you confirm writes only those fields (MIDI type → ENC 3FH/41H, sensitivity, push action, and
+CC/channel when an existing mapping needs them). Everything else on the Twister is kept. It then
+reads the encoders back and maps them in Show Mode.</p>
+<p>This needs Web MIDI with SysEx: Chrome or Edge on a computer or Android, which ask you to let the
+site control MIDI devices. iOS/iPadOS Safari has no Web MIDI; use DJ TechTools’ Midi Fighter Utility
+there (set the encoder’s MIDI type to ENC 3FH/41H), then learn it in Show Mode. If an older Twister
+firmware doesn’t answer the settings read, Splanc can still write the chosen encoders after an
+explicit overwrite confirmation; replug the Twister afterwards.</p>
 </section>
 </section>
 </section>
@@ -517,28 +741,78 @@ pick (Improv). Shown where the browser supports it.</p></li>
 <li><p><strong>Manual address</strong> — type a device’s LAN address directly if you already know it.</p></li>
 <li><p><strong>Flash a blank board</strong> — commission a brand-new board over USB (see Flashing firmware), then
 provision it.</p></li>
-<li><p><strong>Skip / go offline</strong> — explore maps and effects with no hardware; connect later from the Device
+<li><p><strong>Skip / go offline</strong> — explore maps and effects with no hardware; connect later from the Devices
 tab.</p></li>
 </ul>
-<p>Once linked, the connection status shows in the app-bar pill at the top of every screen. Tap it (or
-the Device tab) any time to reopen the device sheet.</p>
+<p>Select the header dot or sidebar status to see the connection state, connect a fixture, or flash a
+new device.</p>
+</section>
+<section id="the-device-s-security-certificate">
+<h4>The device’s security certificate<a class="headerlink" href="#the-device-s-security-certificate" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>Each device creates its <strong>own</strong> security certificate the first time it starts (it takes well under
+a second), and keeps it for life. Your browser asks you to trust it once per device.</p></li>
+<li><p>The app remembers each device’s certificate. If a device you know shows up with a <strong>different</strong>
+one, the device sheet warns you: that is expected only after a factory reset (its flash erased).
+Tap <strong>I reset it — trust the new certificate</strong> if you did; otherwise disconnect.</p></li>
+<li><p>Devices updated from older firmware get their own certificate on the first start after the update;
+the app switches to it without a warning.</p></li>
+</ul>
 </section>
 </section>
 <section id="managing-devices">
 <h3>Managing devices<a class="headerlink" href="#managing-devices" title="Link to this heading">¶</a></h3>
 <p><em>Connect, rename, re-discover, and forget the controllers you know.</em></p>
 <p><img alt="Managing devices — Splanc app screen" src="docs/user-guide/img/device-management.png" /></p>
-<p>The device sheet — reachable from the app-bar pill and the Device tab on every screen — lists the
-controllers you’ve added, each with a live reachability indicator probed over the same WebSocket the
-app uses.</p>
+<p>Open Devices to see which controllers are reachable. Tap a saved device for connection controls.</p>
 <section id="per-device-actions">
 <h4>Per-device actions<a class="headerlink" href="#per-device-actions" title="Link to this heading">¶</a></h4>
 <ul class="simple">
 <li><p><strong>Connect</strong> to a reachable device to make it the active target for maps and effects.</p></li>
 <li><p><strong>Re-discover over Bluetooth</strong> when a device has moved networks or gone unreachable.</p></li>
-<li><p><strong>Rename</strong> — the display name is reflected to the device itself.</p></li>
-<li><p>A row’s ⋮ menu shows the recorded LAN address, MAC, and Bluetooth name, and can <strong>forget</strong> the
-device.</p></li>
+<li><p>Use the header icons to <strong>rename</strong>, <strong>share</strong>, or <strong>forget</strong> a device. Renaming also updates its
+Bluetooth name.</p></li>
+<li><p>Choose <strong>Open device details</strong> for fixture settings and <strong>Device information</strong>, which shows the
+recorded LAN address, MAC address, and firmware.</p></li>
+<li><p><strong>Wi-Fi rejoin</strong> (device settings) picks how a board finds its network again: <strong>Auto</strong> (the
+default) retries quickly, then once a minute for as long as it takes; <strong>Fixed</strong>, <strong>Manual</strong>, or
+<strong>Offline</strong> for a unit that will never see its network again. To save airtime when an Auto board’s
+network may be gone for a long time, set <strong>Slow down after unseen for</strong> (hours) to opt in to one
+scan per <strong>Slowed scan interval</strong> (15 min by default). It is off (0) unless you set it.</p></li>
+</ul>
+</section>
+</section>
+<section id="meshing-fixtures">
+<h3>Meshing fixtures<a class="headerlink" href="#meshing-fixtures" title="Link to this heading">¶</a></h3>
+<p><em>Link fixtures with mesh firmware so they change together, on the same frame.</em></p>
+<p>Fixtures with the mesh firmware (their device settings show a <strong>Mesh</strong> section) can talk to each
+other directly, with no extra hardware. Control one, and every fixture in its mesh changes on the
+same frame.</p>
+<section id="create-a-mesh">
+<h4>Create a mesh<a class="headerlink" href="#create-a-mesh" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>Open a fixture’s ⋮ device settings and tap <strong>Create a mesh</strong>.</p></li>
+<li><p>Pick the fixtures to link (any you have added to the app), then name the mesh.</p></li>
+<li><p>The app makes the mesh’s admin key and keeps it on this phone or browser, sets each fixture up in
+turn over its Wi-Fi or Bluetooth connection, and shows them joining and syncing their clocks.</p></li>
+</ul>
+</section>
+<section id="managing-a-mesh">
+<h4>Managing a mesh<a class="headerlink" href="#managing-a-mesh" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>When the app connects to a fixture in a mesh it created, it unlocks it with the stored key by
+itself.</p></li>
+<li><p><strong>Control the whole mesh</strong> sends effects, sliders, brightness and crossfades through that fixture
+to all of them. Each change lands on every fixture on the same frame; a slider being dragged
+follows within a few milliseconds and settles on the same frame when you let go.</p></li>
+<li><p><strong>Add a fixture to this mesh</strong> runs the same set-up for more fixtures.</p></li>
+<li><p>A fixture asking to join shows up with <strong>Admit</strong>. Admit only your own.</p></li>
+<li><p>Tap a member to <strong>Remove</strong> it (it leaves and can be added again) or, for a lost or given-away
+fixture, <strong>Block it for good</strong> (the mesh changes its keys).</p></li>
+<li><p><strong>Back up this mesh</strong> gives you one text with the mesh’s admin key. Keep it like a password. On
+another phone, <strong>Use a mesh from another phone</strong> adds the mesh there, so both can manage it.</p></li>
+<li><p>Without that backup only the phone or browser that created a mesh can manage it. If its data is
+cleared, reset each fixture’s mesh from its USB console (<code class="docutils literal notranslate"><span class="pre">MESH</span> <span class="pre">LEAVE</span></code>) and create a new one.</p></li>
 </ul>
 </section>
 </section>
@@ -555,7 +829,9 @@ build bundles over Web Serial, with live progress, a log, and a diagnostics pane
 <li><p>Works on desktop Chromium (native Web Serial) and Android Chrome (via a WebUSB polyfill).</p></li>
 <li><p>iOS Safari has neither API, so flashing isn’t available there — the sheet says so rather than
 failing silently.</p></li>
-<li><p>After flashing, provision the fresh board onto Wi-Fi like any other device.</p></li>
+<li><p>After flashing, provision a fresh board onto Wi-Fi like any other device. Updating a board that
+was already on Wi-Fi keeps its network (from the firmware release after v1.8.2), so it rejoins by
+itself.</p></li>
 </ul>
 </section>
 </section>
@@ -574,7 +850,7 @@ actually shows.</p>
 <h3>Performance &amp; calibration<a class="headerlink" href="#performance-calibration" title="Link to this heading">¶</a></h3>
 <p><em>Watch the live frame budget and calibrate a device’s cost model.</em></p>
 <p><img alt="Performance &amp; calibration — Splanc app screen" src="docs/user-guide/img/performance.png" /></p>
-<p>Effects have to fit inside the device’s per-frame time budget. The Performance panel (from the ⋯
+<p>Effects have to fit inside the device’s per-frame time budget. The Performance panel (from the app
 menu) shows the running effect’s frame budget live when a device is connected: a
 frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a headroom gauge.</p>
 <section id="calibration">
@@ -584,6 +860,28 @@ frame-time-vs-budget graph, a per-phase breakdown (update / shade / show), and a
 least-squares-fits its per-opcode cost model, so the app’s predictions match your exact hardware.</p></li>
 <li><p>Offline, the panel shows the predicted cost model from the default table.</p></li>
 <li><p><strong>Performance profiles</strong> manages saved per-device cost tables.</p></li>
+</ul>
+</section>
+<section id="hardware-limits">
+<h4>Hardware limits<a class="headerlink" href="#hardware-limits" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>The ESP32-C6 player drives two LED channels (GPIO 20 and GPIO 14 by default), up to <strong>1024 LEDs on
+each</strong>, 2048 in all. Set each channel’s count on the Hardware screen; the device refuses a channel
+past 1024.</p></li>
+<li><p><strong>The device sizes its LED memory for the counts you set</strong>, once at boot, so a small fixture keeps
+its memory for everything else. Raising the total past what it booted with saves the counts and
+restarts the device (a few seconds; the app reconnects). A total the board’s memory can’t hold is
+refused.</p></li>
+<li><p><strong>The wire caps the frame rate.</strong> A WS2812 LED takes 28.8 µs to clock out and the two channels go
+out in parallel, so the longest channel sets a ceiling: 80 fps up to about 400 LEDs, 60 at 512, 40
+at 768, 30 at 1024. The Hardware screen shows the ceiling for your layout; splitting a long strip
+across both channels halves its wire time.</p></li>
+<li><p><strong>The effect sets the rest.</strong> Per-LED work grows with the LED count, so a heavy effect on 2048
+LEDs runs slower than on 300. The player picks the fastest steady rate (in 5 fps steps) the effect
+can hold, and stops it only below a floor: 25 fps up to 512 LEDs, lower on longer strips (10 fps
+at 1024, 5 fps at 2048).</p></li>
+<li><p>Effects with per-LED <code class="docutils literal notranslate"><span class="pre">buffer</span></code> state share a 24 KB arena, so on very long strips a wide buffer may
+not fit; packed types (<code class="docutils literal notranslate"><span class="pre">:</span> <span class="pre">fixed8</span></code>) store it in a quarter of the space.</p></li>
 </ul>
 </section>
 </section>
@@ -599,6 +897,12 @@ Web MIDI, see connected devices, and give physical controls semantic names: wigg
 “speed”, assign.</p>
 <p>Those names are global, so any effect with a matching uniform can bind to them. The per-effect
 binding itself lives in the effect editor’s Uniforms pane.</p>
+<section id="endless-encoders">
+<h4>Endless encoders<a class="headerlink" href="#endless-encoders" title="Link to this heading">¶</a></h4>
+<p>Show Mode’s MIDI map binds encoders to browse the effects list, in absolute or relative mode (see
+Show Mode &amp; the mixing deck). <strong>Set up Midi Fighter Twister</strong> switches a Twister’s encoders to
+relative mode from here.</p>
+</section>
 </section>
 <section id="appearance-behavior">
 <h3>Appearance &amp; behavior<a class="headerlink" href="#appearance-behavior" title="Link to this heading">¶</a></h3>
@@ -624,6 +928,41 @@ a frame under artificial light.</p></li>
 </ul>
 </section>
 </section>
+<section id="debug-mode-capture-bundles">
+<h3>Debug mode &amp; capture bundles<a class="headerlink" href="#debug-mode-capture-bundles" title="Link to this heading">¶</a></h3>
+<p><em>Turn on debug mode to save and share everything needed to reproduce a failed mapping run.</em></p>
+<p><strong>Settings ▸ Behavior ▸ Developer ▸ Enable Debug Settings</strong> is the app’s debug mode. It adds a
+<strong>Debugging</strong> tab, and while it’s on, every mapping run that fails, comes out degenerate, falls back
+to its live preview, or disagrees with the preview saves a <strong>capture bundle</strong> on the phone.</p>
+<p>A bundle holds what a developer needs to replay the run’s solves exactly: every LED detection with
+its timestamp and camera intrinsics, the motion-sensor stream, the capture settings (stride, diffuse
+mode, exposure, brightness, LED count, the fixture and its firmware version), the live-preview
+solves, the final solve’s result and diagnostics, and the app, solver and phone versions.</p>
+<section id="export-or-share-a-bundle">
+<h4>Export or share a bundle<a class="headerlink" href="#export-or-share-a-bundle" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p>Open <strong>Settings ▸ Debugging ▸ Mapping capture bundles</strong>. Each run is listed with its outcome (for
+example <code class="docutils literal notranslate"><span class="pre">fallback-degenerate</span></code>), LED count and size.</p></li>
+<li><p><strong>Export</strong> saves the bundle as one <code class="docutils literal notranslate"><span class="pre">.splanc-capture.json</span></code> file (on iPhone the share sheet opens,
+so you can <strong>Save to Files</strong>).</p></li>
+<li><p><strong>Share</strong> opens the phone’s share sheet (AirDrop, Mail, Messages…) with the file attached. If it
+says <strong>Ready — tap Share again</strong>, tap once more.</p></li>
+<li><p>Attach the file to your bug report. <strong>Delete</strong> removes one bundle; <strong>Delete all</strong> clears them. The
+phone keeps the newest 20 (up to 150 MB).</p></li>
+</ul>
+</section>
+<section id="options">
+<h4>Options<a class="headerlink" href="#options" title="Link to this heading">¶</a></h4>
+<ul class="simple">
+<li><p><strong>Keep successful runs too</strong> saves a bundle for runs that ended fine, to compare against a failed
+one.</p></li>
+<li><p><strong>Include camera frames</strong> adds a small camera snapshot every 2 seconds (about 1–2 MB per minute).
+Not available with the native iPhone camera.</p></li>
+</ul>
+<p>Bundles stay on your phone until you export or share them. They contain the capture’s measurements
+and your fixture’s name, nothing from the camera unless you turn on camera frames.</p>
+</section>
+</section>
 <section id="help-tutorial-about">
 <h3>Help, tutorial &amp; about<a class="headerlink" href="#help-tutorial-about" title="Link to this heading">¶</a></h3>
 <p><em>Restart this tutorial any time, and find licensing and credits.</em></p>
@@ -631,8 +970,8 @@ a frame under artificial light.</p></li>
 <p>The interactive tutorial you can launch in the app is dismissible — once you skip or finish it, it
 won’t nag you again. You can restart it any time from <strong>Settings ▸ Help &amp; tutorial</strong>, which also
 links back to this documentation.</p>
-<p>The <strong>About</strong> page (⋯ menu) describes the project, states the license and copyright, links to the
-source, and lists the open-source components the app ships.</p>
+<p>The <strong>About</strong> page (from the app menu) describes the project, states the license and copyright,
+links to the source, and lists the open-source components the app ships.</p>
 </section>
 </section>
 </section>
@@ -686,14 +1025,23 @@ source, and lists the open-source components the app ships.</p>
 <li><a class="reference internal" href="#maps">Maps</a><ul>
 <li><a class="reference internal" href="#the-maps-library">The maps library</a><ul>
 <li><a class="reference internal" href="#managing-the-library">Managing the library</a></li>
+<li><a class="reference internal" href="#the-map-on-your-connected-device">The map on your connected device</a></li>
 </ul>
 </li>
+<li><a class="reference internal" href="#calibrating-a-fixture-s-motion-sensor">Calibrating a fixture’s motion sensor</a></li>
 <li><a class="reference internal" href="#mapping-a-fixture-with-the-camera">Mapping a fixture with the camera</a><ul>
 <li><a class="reference internal" href="#how-a-capture-goes">How a capture goes</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#the-mapping-workspace">The mapping workspace</a><ul>
 <li><a class="reference internal" href="#what-you-can-do-here">What you can do here</a></li>
+<li><a class="reference internal" href="#exporting-a-map-to-other-software">Exporting a map to other software</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#led-groups">LED groups</a><ul>
+<li><a class="reference internal" href="#making-a-group">Making a group</a></li>
+<li><a class="reference internal" href="#changing-groups">Changing groups</a></li>
+<li><a class="reference internal" href="#re-mapping">Re-mapping</a></li>
 </ul>
 </li>
 </ul>
@@ -707,15 +1055,27 @@ source, and lists the open-source components the app ships.</p>
 <li><a class="reference internal" href="#editor-features">Editor features</a></li>
 </ul>
 </li>
+<li><a class="reference internal" href="#show-mode-the-mixing-deck">Show Mode &amp; the mixing deck</a><ul>
+<li><a class="reference internal" href="#midi-browse-with-a-knob">MIDI: browse with a knob</a></li>
+<li><a class="reference internal" href="#relative-endless-encoders">Relative (endless) encoders</a></li>
+<li><a class="reference internal" href="#set-up-a-midi-fighter-twister-from-splanc">Set up a Midi Fighter Twister from Splanc</a></li>
+</ul>
+</li>
 </ul>
 </li>
 <li><a class="reference internal" href="#devices">Devices</a><ul>
 <li><a class="reference internal" href="#connecting-a-device">Connecting a device</a><ul>
 <li><a class="reference internal" href="#ways-to-add-a-device">Ways to add a device</a></li>
+<li><a class="reference internal" href="#the-device-s-security-certificate">The device’s security certificate</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#managing-devices">Managing devices</a><ul>
 <li><a class="reference internal" href="#per-device-actions">Per-device actions</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#meshing-fixtures">Meshing fixtures</a><ul>
+<li><a class="reference internal" href="#create-a-mesh">Create a mesh</a></li>
+<li><a class="reference internal" href="#managing-a-mesh">Managing a mesh</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#flashing-firmware">Flashing firmware</a><ul>
@@ -725,15 +1085,24 @@ source, and lists the open-source components the app ships.</p>
 <li><a class="reference internal" href="#color-correction">Color correction</a></li>
 <li><a class="reference internal" href="#performance-calibration">Performance &amp; calibration</a><ul>
 <li><a class="reference internal" href="#calibration">Calibration</a></li>
+<li><a class="reference internal" href="#hardware-limits">Hardware limits</a></li>
 </ul>
 </li>
 </ul>
 </li>
 <li><a class="reference internal" href="#settings-help">Settings &amp; help</a><ul>
-<li><a class="reference internal" href="#midi-controllers">MIDI controllers</a></li>
+<li><a class="reference internal" href="#midi-controllers">MIDI controllers</a><ul>
+<li><a class="reference internal" href="#endless-encoders">Endless encoders</a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#appearance-behavior">Appearance &amp; behavior</a><ul>
 <li><a class="reference internal" href="#appearance">Appearance</a></li>
 <li><a class="reference internal" href="#behavior">Behavior</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#debug-mode-capture-bundles">Debug mode &amp; capture bundles</a><ul>
+<li><a class="reference internal" href="#export-or-share-a-bundle">Export or share a bundle</a></li>
+<li><a class="reference internal" href="#options">Options</a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#help-tutorial-about">Help, tutorial &amp; about</a></li>
