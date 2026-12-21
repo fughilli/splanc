@@ -67,6 +67,21 @@ inline bool c6_flash_no_downloader(int rc) { return rc <= C6_FLASH_NO_CARD && rc
 int c6_flash(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...), uint8_t* dma = nullptr,
              size_t dma_cap = 0);
 
+// Bodged boards on the 1.18/1.19 layout (Arduino's huge_app: the front end in app0 at
+// 0x10000, no flasher; what firmware-v1.18.x..1.19.x wrote through the ROM path). Through the
+// ROM downloader (IO9 strap, so pins.boot), check that the C6's partition table is that
+// layout (the MD5 of its entries), then write the bundle's front end (its image at
+// C6_APP0_OFFSET) into huge_app's app0 and verify it. Nothing else is touched: the table,
+// otadata and the bootloader stay. A cut write leaves app0 torn, and the ROM path (in mask
+// ROM) writes it again at the next try. C6_FLASH_WRONG_LAYOUT: another table, nothing written.
+enum { C6_FLASH_WRONG_LAYOUT = -30 };
+constexpr uint32_t C6_APP0_OFFSET = 0x70000;     // the front end in a bundle (our layout's ota_0)
+constexpr uint32_t C6_HUGE_APP_APP0 = 0x10000;   // huge_app's app0 (ota_0)
+// `rom_answered`, when given, runs once the ROM and the stub answer, before anything is
+// written: the player remembers the wire there, so a cut write is retried at the next boot.
+int c6_flash_huge_app(const C6Pins& pins, const C6Bundle& bundle, int (*log)(const char* fmt, ...),
+                      uint8_t* dma = nullptr, size_t dma_cap = 0, void (*rom_answered)() = nullptr);
+
 // The one-time migration of a factory C6 (Espressif's ESP-Hosted slave, c6-sdio-dfu.md §5):
 // install the full bundle's flasher (the image at C6_FLASHER_OFFSET) through ESP-Hosted's
 // own OTA; from that foreign slot the flasher writes itself into our factory slot and our
