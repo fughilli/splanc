@@ -33,7 +33,7 @@ Standing rules that bind this design:
 | Who listens? | Lamps in no mesh scan BLE at a 3 % duty cycle. Members with no control session and no gateway role scan at 3 % only while someone has the app's Nearby list open (a scan window costs mesh frames: measured, §5.3). Every member hears the on-channel Wi-Fi hellos for free. **The gateway never scans and never goes off-channel.** A lamp with a control session suspends its scanning. |
 | How does the app see nearby lamps? | Members keep a bounded **nearby table** and report changes to the gateway on the mesh `STATUS` port. The gateway merges the reports, and `get_mesh` returns them in `MeshState.nearby`. |
 | How is a lamp invited? | The phone asks the gateway: `mesh_admin.invite{node, nonce, signed invite}`. The gateway sends it as an admin-session `Invite` command. The member that hears the lamp best (the gateway itself if it hears it on-channel) hands the signed invite to the lamp over Wi-Fi or over a BLE link. The lamp then joins through M7's existing `JoinRequest`/`JoinAccept` exchange: an ECDH-wrapped mesh key, the epoch, the mode, the admin public key and the channel. The phone never talks to the lamp. |
-| Why can't a neighbour adopt my lamps? | A lamp in a mesh accepts invites signed only by **its own** mesh's admin key. A lamp in no mesh accepts its first invite only during its **pairing window**: the first 10 minutes after power-on, or on a touch or button press. Every invite also names the lamp by node id, by device-key hash, and by a nonce from the lamp's own recent beacon. Desk decision D-A has the alternatives. |
+| Why can't a neighbour adopt my lamps? | A lamp in a mesh accepts invites signed only by **its own** mesh's admin key. A lamp in no mesh accepts its first signed invite at any time (owner decision D-911), but every invite names the lamp by node id, by device-key hash, and by a nonce from the lamp's own recent beacon, so it must be the lamp your app listed. A lamp can be set to require a touch or button confirmation instead (§6.4). |
 | How do Wi-Fi and BLE look identical? | Both carry **the same Splanc mesh frame bytes**: the 802.11 Public Action frame of mesh.md §4.1, which the IP leg already carries over UDP. A BLE link is one more *leg* under the one `Backhaul` the stack sees, next to the air and the IP leg. Flooding, membership, envelope, signing, sessions, time beacons, effect sharing and log fetch run unchanged over any mix of legs. |
 | What is the only difference? | Capacity. Each leg reports its capacity and cost. A BLE leg has a byte budget (about 4 KB/s sustained). Its queue serves control, time, membership and status first, keeps room for them that bulk cannot take, and paces bulk (blob pages) to the budget. Each mesh packet crosses a link once. The gateway's admission refuses textures and live video to members reachable only over BLE (`TOO_SLOW`). A 3 KB effect reaches them in about 1.4 s. |
 | What do BLE links look like? | A GATT connection between two lamps. It uses the player transport's existing RX (write) and TX (notify) characteristics, with a flag bit marking mesh frames. The lamp already in the mesh is the central; the lamp it serves is the peripheral. There is one BLE connection per lamp, at a 50 ms interval. The gateway and lamps with control sessions never hold one. |
@@ -415,9 +415,14 @@ wrap to the device key X itself announced.
 | In a mesh | Only its own mesh's admin key. A lamp in your mesh cannot be adopted by anyone else. |
 | Ejected / left (holds a "former mesh" record) | Its former mesh's admin key, at any time. Any other mesh only under the factory-fresh rule. *Follow-up:* the first implementation keeps no former-mesh record, so an ejected lamp is treated as factory-fresh. |
 | Revoked | Nobody until the owner re-invites: members refuse revoked keys (M7). Re-inviting removes the key from the revocation list in the next rotation. |
-| Factory-fresh | The first valid invite **during its pairing window**. That is the first 10 minutes after power-on, extended to 10 minutes after a confirmation. Outside the window: on a physical confirmation (touch sensor, or the board's button) within 60 s of the invite, while the lamp blinks. The first implementation's confirmation is the console's `MESH CONFIRM`; touch and button wiring (and the blink) are a follow-up. |
+| Factory-fresh | **The first valid invite, at any time** (owner decision D-911, TOFU). A lamp set to *require a confirmation* (`InviteRx::require_confirm`, opt-in) takes it only during its pairing window (the first 10 minutes after power-on, extended to 10 minutes after a confirmation); outside the window it holds the invite for a physical confirmation (touch sensor, the board's button, or the console's `MESH CONFIRM`) within 60 s. |
 
-**Why the pairing window.** Physical access is the only trust anchor a factory-fresh lamp
+**Decided (D-911): TOFU at any time.** The owner chose the simplest rule: a factory-fresh
+lamp takes the first signed invite that names it, by node id, device-key hash and a nonce
+from its own recent beacon, whenever it comes. The pairing window and the confirmation
+remain as an opt-in per-lamp setting. The analysis below is kept for that setting.
+
+**Why a pairing window (the opt-in setting).** Physical access is the only trust anchor a factory-fresh lamp
 has. Powering it on is a physical act every lamp supports, including lamps without a touch
 sensor or a reachable button. A neighbour's mesh can adopt your new lamp only by inviting it
 within 10 minutes of you powering it on, and before you do. They would have to see it in
@@ -431,8 +436,8 @@ Options weighed (desk D-A):
 
 | Option | Pros | Cons |
 | --- | --- | --- |
-| **Pairing window (10 min after power-on) + touch/button confirm** *(recommended)* | Works on every lamp. Zero taps for the normal case (unbox, power, Join). Bounded exposure. | A 10-minute race in shared buildings. |
-| TOFU: the first signed invite wins, any time | Simplest. Installers never think about it. | A neighbour can adopt any fresh lamp at any time. |
+| Pairing window (10 min after power-on) + touch/button confirm (was recommended; now the opt-in setting) | Works on every lamp. Zero taps for the normal case (unbox, power, Join). Bounded exposure. | A 10-minute race in shared buildings. |
+| **TOFU: the first signed invite wins, any time** *(owner's choice, D-911)* | Simplest. Installers never think about it. | A neighbour can adopt any fresh lamp at any time. |
 | Always require a touch/button press | Strongest. | Lamps without a sensor or exposed button could never join without the phone. |
 
 **Re-invite and removal.**
@@ -729,7 +734,8 @@ every failure):
 
 - **D-A (desk D-911): physical confirmation for a lamp's first adoption.** Options: (a) pairing window
   plus touch/button confirmation *(recommended)*, (b) TOFU at any time, (c) a touch/button
-  press always. Implementation proceeds with (a).
+  press always. **Owner chose (b)**: a fresh lamp takes its first invite at any time; (a)
+  stays as the opt-in `require_confirm` setting.
 - **D-B (desk D-912): the app offers to move an invited lamp onto the mesh's Wi-Fi.** Options: (a) offer
   it after the join, default on, through `mesh_send` *(recommended)*, (b) never: BLE-only
   members stay on BLE, (c) only on request. Implementation proceeds with (a).
