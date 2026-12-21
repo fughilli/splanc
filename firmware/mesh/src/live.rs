@@ -93,7 +93,7 @@ fn varint(b: &[u8], o: &mut usize) -> Option<u64> {
     None
 }
 
-fn put_varint(mut v: u64, out: &mut [u8], o: &mut usize) -> Option<()> {
+pub(crate) fn put_varint(mut v: u64, out: &mut [u8], o: &mut usize) -> Option<()> {
     loop {
         let b = (v & 0x7f) as u8;
         v >>= 7;
@@ -107,16 +107,16 @@ fn put_varint(mut v: u64, out: &mut [u8], o: &mut usize) -> Option<()> {
 
 /// One top-level field: (number, wire type, value for varints, the field's whole byte range,
 /// the payload range for length-delimited fields).
-struct Field {
-    num: u32,
-    wt: u8,
-    v: u64,
-    all: core::ops::Range<usize>,
-    payload: core::ops::Range<usize>,
+pub(crate) struct Field {
+    pub(crate) num: u32,
+    pub(crate) wt: u8,
+    pub(crate) v: u64,
+    pub(crate) all: core::ops::Range<usize>,
+    pub(crate) payload: core::ops::Range<usize>,
 }
 
 /// The fields of a message body, in order; None if malformed.
-fn fields(b: &[u8]) -> impl Iterator<Item = Option<Field>> + '_ {
+pub(crate) fn fields(b: &[u8]) -> impl Iterator<Item = Option<Field>> + '_ {
     let mut o = 0usize;
     let mut bad = false;
     core::iter::from_fn(move || {
