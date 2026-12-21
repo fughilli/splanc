@@ -771,6 +771,7 @@ impl<B: Backhaul, const P: usize, K: DeviceKey, E: Entropy, const R: usize> Mesh
         } else {
             // A member of this mesh (it may have just joined): not nearby-to-invite any more.
             self.nearby.forget(b.node);
+            self.gw_nearby.forget(b.node);
             for d in self.deliveries.iter_mut() {
                 if d.is_some_and(|d| d.cmd.target == b.node) {
                     *d = None;
