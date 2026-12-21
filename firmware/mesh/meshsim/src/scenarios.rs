@@ -1865,3 +1865,49 @@ fn presence_hellos_are_heard_on_channel() {
     let f = w.nodes[2].stack.beacon(false, true, false, true);
     assert_eq!((f.role, f.mesh_tag, f.kind), (splanc_mesh::discovery::Role::None, 0, Kind::P4));
 }
+
+/// Nearby reports (design §5.6): a lamp in no mesh that only a member hears shows up in the
+/// watching gateway's list, heard by that member. Unasked, a member reports news at most once
+/// per 10 minutes, and a gateway nobody watches keeps no list.
+#[test]
+fn nearby_lamp_heard_only_by_a_member_reaches_the_gateway() {
+    let mut w = room(3, 23);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    w.air.link(GW, 2, None); // the gateway cannot hear the new lamp; b can
+    w.nodes[2].stack.disco.hello = true;
+    w.power_on(2, None);
+    w.run_ms(12_000);
+    assert!(w.nodes[1].stack.nearby.get(id(2)).is_some(), "b hears c's hellos");
+    assert!(w.nodes[GW].stack.nearby.get(id(2)).is_none(), "the gateway does not");
+    assert_eq!(w.nodes[1].stack.reporter.sent, 1, "unasked: one report of news, then quiet for 10 min");
+    let quiet = w.nodes[GW].stack.gw_nearby.iter(w.local(GW)).count();
+    assert_eq!(quiet, 0, "nobody watches: no list");
+    // The app opens Nearby on the gateway: it asks, b answers within the jitter.
+    let t = w.local(GW);
+    w.nodes[GW].stack.watch_nearby(t, true);
+    let ms = w.run_until(5_000, |w| w.nodes[GW].stack.gw_nearby.get(id(2)).is_some()).expect("listed");
+    let l = *w.nodes[GW].stack.gw_nearby.get(id(2)).unwrap();
+    assert_eq!(l.heard_by, id(1));
+    assert!(l.e.has_key, "the hello's key hash travels: {:?}", l.e);
+    assert_eq!(l.e.key_hash, w.nodes[2].stack.key_hash());
+    assert!(w.nodes[1].stack.nearby_asked(w.local(1)), "b is asked (boosted scan)");
+    assert!(ms <= 3_000, "answered within the jitter: {ms} ms");
+}
+
+/// Other meshes in range are known (design §5.4): their adverts name the exact mesh id,
+/// channel and mode; the own mesh is never listed.
+#[test]
+fn other_meshes_in_range_are_listed() {
+    let mut w = room(3, 25);
+    let c = creds(&w);
+    form(&mut w, &[0, 1], &c, 300, 15_000);
+    // c forms its own one-lamp mesh on the same channel (mesh id + 3: same derived channel).
+    let other = Credentials { mesh_id: w.mesh_id + 3, site_secret: Some([0x5a; 32]), admin_key: None, ..Credentials::default() };
+    w.power_on(2, Some((&other, ProvisionSource::Factory)));
+    w.run_ms(15_000);
+    let t = w.local(GW);
+    let seen: Vec<_> = w.nodes[GW].stack.nearby_meshes.iter(t).map(|m| (m.mesh_id, m.channel)).collect();
+    assert_eq!(seen, vec![(Some(w.mesh_id + 3), splanc_mesh::membership::derived_channel(w.mesh_id))]);
+    assert!(w.nodes[2].stack.nearby_meshes.iter(w.local(2)).any(|m| m.mesh_id == Some(w.mesh_id)), "and it sees ours");
+}

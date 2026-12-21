@@ -42,6 +42,7 @@ pub mod blob;
 pub mod codec;
 pub mod crypto;
 pub mod discovery;
+pub mod nearby;
 pub mod envelope;
 pub mod gateway;
 pub mod groups;
