@@ -153,6 +153,7 @@ py_library(
         "board_caps.py",
         "bridge_mesh_join_core.py",
         "bridge_recovery.py",
+        "bridge_recovery_freshness.py",
         "clock_app_core.py",
         "clock_rtc_absent_core.py",
         "clock_sntp_core.py",
@@ -3221,6 +3222,19 @@ py_binary(
     srcs = ["bridge_recovery.py"],
     imports = ["."],
     main = "bridge_recovery.py",
+    tags = ["manual"],
+    deps = [":harness"],
+)
+
+# Is the bridge DUT's recovery netboot on rig-1 seeded, up and current (its golden image's
+# commit vs the bridge's deployed commit)? One line, exit 1 on a problem; the desk watchdog
+# (orch_check) runs it.
+#   bazel run //pi/hitl/harness:bridge_recovery_freshness -- --repo "$PWD" [--max-days 7]
+py_binary(
+    name = "bridge_recovery_freshness",
+    srcs = ["bridge_recovery_freshness.py"],
+    imports = ["."],
+    main = "bridge_recovery_freshness.py",
     tags = ["manual"],
     deps = [":harness"],
 )

@@ -34,6 +34,7 @@ py_test(
         "test_board_caps.py",
         "test_bridge_mesh_join_core.py",
         "test_bridge_recovery.py",
+        "test_bridge_recovery_freshness.py",
         "test_catalog_multidut_isolation.py",
         "test_catalog_stable_identity.py",
         "test_ci_orchestration.py",
@@ -137,6 +138,7 @@ py_test(
         "//pi/hitl/ci:overrides.toml",
         "//pi/hitl:nix/container.nix",  # test_esptool_reset: toolbox/harness parity
         "//pi/hitl:nix/hitl-darwin.nix",  # test_darwin_session_env: Mac session PATH
+        "//pi/hitl:scripts/seed-bridge-recovery.sh",  # test_bridge_recovery_freshness
         "//pi/hitl/harness:py_sources",
         "//pi/hitl/phone:py_sources",
         "//pi/hitl/reserve:catalog.json",

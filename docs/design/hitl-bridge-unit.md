@@ -106,8 +106,14 @@ every 3B+ ships, so no OTP change is needed. rig-1 serves a recovery boot to rig
   sha256 and reboots. It never mounts a root. The card then boots by itself, as `pi-bridge-1`.
 - **Known-good image:** the `image-pi3-hitl` CI artifact, served by a small HTTP server on rig-1's
   `end0`. Both are seeded as data, not baked into rig-1's system
-  (`pi/hitl/scripts/seed-bridge-recovery.sh`), so moving to a newer golden image needs no rig
-  redeploy.
+  (`pi/hitl/scripts/seed-bridge-recovery.sh`, `SSH_KEY` = the rig's deploy key), so moving to
+  a newer golden image needs no rig redeploy. The seed records the image's commit in
+  `golden.meta.json`.
+- **Kept current:** nothing moves the golden image by itself, while the bridge moves with
+  every OTA. `//pi/hitl/harness:bridge_recovery_freshness` flags recovery that is unseeded, down,
+  unrecorded, or more than 7 days older (by commit date) than what the bridge runs. The desk
+  watchdog runs it, so a stale recovery shows up as a `RECOVERY-*` line. Re-seed from main when
+  it fires.
 - **Limit:** the ROM only falls back when it can't read `bootcode.bin`. If `bootcode.bin` is
   readable but corrupt, or a later file is bad (`start.elf`, `config.txt`, the kernel, the
   initrd), the Pi hangs. A PoE cycle (§2.5) gives it another boot, which helps a transient hang
