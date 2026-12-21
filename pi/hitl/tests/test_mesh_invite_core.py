@@ -6,10 +6,13 @@ from mesh_invite_core import (
     VIA_BLE,
     ble_drops,
     ble_links,
+    camp_channel,
+    camp_home,
     drops_delta,
     forge_parts,
     inv_stats,
     invitable,
+    joined_ap,
     mesh_info,
     near_rtts,
     nearby_entry,
@@ -18,6 +21,7 @@ from mesh_invite_core import (
     t3_summary,
     verdict,
     verdict_ble,
+    verdict_camp,
 )
 
 INV = (
@@ -233,3 +237,53 @@ def test_verdict_rig_stamps():
     tun = {"quiet": {"n": 150}, "busy": {"n": 160}}
     ok, why = verdict(_phases(t3={"tunnel": tun}), {}, {})
     assert not ok and any("rig stamps" in w for w in why)
+
+
+def _camp_phases(**over) -> dict:
+    ctl = {"sent": 8, "ok": 8}
+    p = {
+        "form": {"formed": True},
+        "invite": {"joined": True},
+        "camp": {
+            "camp_lines": [
+                "[wifi] mesh-only: camping on ch 1, left the AP (no AP; credentials kept)"
+            ],
+            "camp_ch": 1,
+            "mesh_ch": 1,
+            "joins_after": [],
+        },
+        "control": dict(ctl),
+        "reboot": {"rebooted": True, "back_member": True, "joins_after": []},
+        "control_reboot": dict(ctl),
+        "sweep": {"found_ch": 1, "mesh_ch": 1, "joins_after": []},
+        "control_sweep": dict(ctl),
+    }
+    for k, v in over.items():
+        p[k] = {**p[k], **v}
+    return p
+
+
+def test_camp_lines():
+    assert camp_channel(["x", "[mesh] camp: on ch 6 (mesh-only: no AP)"]) == 6
+    assert camp_channel(["[wifi] mesh-only: camping on ch 11 (no AP; credentials kept)"]) == 11
+    assert camp_channel(["[mesh] camp: off"]) is None
+    assert camp_home("[mesh] camp: home ch 1 (found by sweep; sweeps=1 found=1 followed=0)") == 1
+    assert camp_home(None) is None
+    assert joined_ap("[t=1234] auth ok -> assoc")
+    assert joined_ap("DHCP LEASE ACQUIRED  IP 10.0.0.5")
+    assert not joined_ap("[mesh] camp: on ch 1 (mesh-only: no AP)")
+
+
+def test_verdict_camp():
+    ok, why = verdict_camp(_camp_phases(), {"a": [], "b": [], "c": []}, {})
+    assert ok, why
+    ok, why = verdict_camp(_camp_phases(camp={"joins_after": ["auth ok -> assoc"]}), {}, {})
+    assert not ok and "joined the AP" in why[0]
+    ok, why = verdict_camp(_camp_phases(camp={"camp_ch": 6}), {}, {})
+    assert not ok and "camped on ch 6" in why[0]
+    ok, why = verdict_camp(_camp_phases(reboot={"back_member": False}), {}, {})
+    assert not ok and "after a reboot" in why[0]
+    ok, why = verdict_camp(_camp_phases(control_sweep={"ok": 7}), {}, {})
+    assert not ok and "control_sweep" in why[0]
+    ok, why = verdict_camp(_camp_phases(sweep={"found_ch": None}), {}, {})
+    assert not ok and "sweep" in why[0]

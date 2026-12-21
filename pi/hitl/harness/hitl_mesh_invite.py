@@ -73,12 +73,16 @@ from hitl_mesh_spike import _flash, _runfile
 from mesh_apply_at_skew_core import agreement, ap_pairs
 from mesh_gang import acquire_gang
 from mesh_invite_core import (
+    CAMP_RE,
     VIA_BLE,
     ble_links,
+    camp_channel,
+    camp_home,
     drops_delta,
     forge_parts,
     inv_stats,
     invitable,
+    joined_ap,
     mesh_info,
     near_rtts,
     nearby_entry,
@@ -87,6 +91,7 @@ from mesh_invite_core import (
     t3_summary,
     verdict,
     verdict_ble,
+    verdict_camp,
 )
 from mesh_join_admin_core import admin_error, member_status, membership
 from mesh_smoke_core import is_reset, render
@@ -637,8 +642,13 @@ def run(args: argparse.Namespace) -> int:
             return r
 
         async def held(p: dict) -> None:
-            tg = await bind_touch(p) if args.touch else None
+            # c joined by invite, so it camps (design §18: no AP): leaving the mesh brings it
+            # back onto the rig AP, and the touch driver goes over its own wss after that.
+            ml = c.mark()
             c.cmd("MESH LEAVE", "ok", 6.0)
+            if args.touch:
+                await asyncio.to_thread(lease, c, ml)
+            tg = await bind_touch(p) if args.touch else None
             await asyncio.sleep(3.0)
             c.send("MESH DISCOVER on")
             await asyncio.sleep(2.0)
@@ -787,9 +797,90 @@ def run(args: argparse.Namespace) -> int:
                     except Exception:  # noqa: BLE001
                         pass
 
+        # ---- mesh-only members (design §18): c, invited, camps on the mesh channel --------
+        def camp_lines(since: int) -> list[str]:
+            return [t for t in c.since(since) if CAMP_RE.search(t)]
+
+        async def camp_on(p: dict) -> None:
+            """c joined by invite: it leaves the rig AP and camps; nothing joins it back."""
+            m0 = st["invite_mark"]
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < args.join_timeout and not camp_lines(m0):
+                await asyncio.sleep(1.0)
+            p["camp_lines"] = camp_lines(m0)[:4]
+            ch = camp_channel(p["camp_lines"])
+            p["camp_ch"], p["mesh_ch"] = ch, int(st["state"].get("channel", 0))
+            await asyncio.sleep(args.camp_quiet_s)
+            p["joins_after"] = [t for t in c.since(m0) if joined_ap(t)][:4]
+            s = await get_state(Gw(await _hello(a.url)))  # the gateway's view still lists c
+            p["c_member"] = st["ids"]["c"] in {int(x.get("node", 0)) for x in s.get("members", [])}
+
+        async def camp_reboot(p: dict) -> None:
+            """A camped member reboots: back as a camped member, never onto the saved AP."""
+            m0 = c.mark()
+            c.send("CLOCK RESTART")
+            t0 = time.monotonic()
+            back = False
+            while time.monotonic() - t0 < args.join_timeout + 30:
+                await asyncio.sleep(2.0)
+                if any("[mesh] camp: on ch" in t for t in c.since(m0)):
+                    mm, mi, _ = info(c)
+                    if mm.get("phase") == "member" and mi.get("mesh_id") == tool.mesh_id:
+                        back = True
+                        break
+            p["back_s"] = round(time.monotonic() - t0, 1)
+            p["back_member"] = back
+            await asyncio.sleep(args.camp_quiet_s)
+            p["rebooted"] = any(is_reset(t) for t in c.since(m0))
+            p["camp_lines"] = camp_lines(m0)[:4]
+            p["joins_after"] = [t for t in c.since(m0) if joined_ap(t)][:4]
+            st["planned_resets"] = st.get("planned_resets", 0) + 1
+
+        async def camp_sweep(p: dict) -> None:
+            """c's home moved to a channel the mesh is not on: it sweeps and finds it again."""
+            mesh_ch = int(st["state"].get("channel", 0))
+            away = 13 if mesh_ch != 13 else 1
+            m0 = c.mark()
+            t0 = time.monotonic()
+            c.cmd(f"MESH CAMP ch {away}", "camp", 5.0)
+            found = None
+            while time.monotonic() - t0 < args.sweep_timeout:
+                await asyncio.sleep(0.5)
+                hit = [t for t in c.since(m0) if "[mesh] camp: home ch" in t]
+                if hit:
+                    found = hit[0]
+                    break
+            p["away"], p["mesh_ch"] = away, mesh_ch
+            p["found_line"] = found
+            p["found_s"] = round(time.monotonic() - t0, 1) if found else None
+            p["found_ch"] = camp_home(found) if found else None
+            p["joins_after"] = [t for t in c.since(m0) if joined_ap(t)][:4]
+
+        async def flow_camp() -> None:
+            try:
+                await phase("form", form)
+                await phase("nearby", nearby)
+                st["invite_mark"] = c.mark()
+                await phase("invite", invite)
+                await phase("camp", camp_on)
+                await phase("control", control)
+                await phase("reboot", camp_reboot)
+                await phase("control_reboot", control)
+                await phase("sweep", camp_sweep)
+                await phase("control_sweep", control)
+            finally:
+                gw = st.get("gw")
+                if gw is not None:
+                    try:
+                        await gw.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
         async def flow() -> None:
             if args.ble:
                 return await flow_ble()
+            if args.camp:
+                return await flow_camp()
             try:
                 await phase("form", form)
                 await phase("nearby", nearby)
@@ -818,7 +909,10 @@ def run(args: argparse.Namespace) -> int:
                     _log(f"{d.label}: cleanup {e!r}")
 
         resets = {d.label: [t for t in d.since(start[d.label]) if is_reset(t)] for d in duts}
-        ok, why = (verdict_ble if args.ble else verdict)(phases, resets, errors)
+        if args.camp:  # c's planned reboot (the reboot phase) is not a crash
+            resets["c"] = resets["c"][st.get("planned_resets", 0) :]
+        judge = verdict_ble if args.ble else verdict_camp if args.camp else verdict
+        ok, why = judge(phases, resets, errors)
         record.update(
             {
                 "phases": phases,
@@ -830,7 +924,7 @@ def run(args: argparse.Namespace) -> int:
         with open(os.path.join(args.out, "results.json"), "w") as f:
             json.dump(record, f, indent=1, default=str)
         lines = [
-            "# mesh_invite" + (" --ble" if args.ble else ""),
+            "# mesh_invite" + (" --ble" if args.ble else "") + (" --camp" if args.camp else ""),
             "",
             f"**{'PASS' if ok else 'FAIL'}** {why}",
             "",
@@ -895,6 +989,13 @@ def main() -> int:
         "--ble", action="store_true", help="c Bluetooth-only: T1/T4/T5/T6 over the BLE leg"
     )
     ap.add_argument("--time-seconds", type=float, default=60.0, help="T5's measuring span")
+    ap.add_argument(
+        "--camp",
+        action="store_true",
+        help="mesh-only members (design §18): c camps after its invite, reboots, sweeps",
+    )
+    ap.add_argument("--camp-quiet-s", type=float, default=20.0, help="watch for an AP join")
+    ap.add_argument("--sweep-timeout", type=float, default=40.0)
     ap.add_argument(
         "--touch", action="store_true", help="held: a simulated touch confirms, not MESH CONFIRM"
     )

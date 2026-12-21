@@ -53,6 +53,9 @@
 //   MESH CTL <hex>                (dev image) relay one encoded ClientMessage to every member
 //                                 WITHOUT the gateway's allow-list check, collecting answers
 //                                 (the HITL's proof that members refuse what it leaves out)
+//   MESH CAMP [on|off|ch <n>]     mesh-only (design §18): never join an AP, camp on the mesh
+//                                 channel (an invited member's default); persisted. ch <n>:
+//                                 move a camped member's home (tests: it sweeps back)
 //   MESH LEAVE                    leave the mesh: erase its state (and admin key), mesh off
 //                                 (physical access: the recovery when the admin secret is lost)
 //   MESH DISCOVER [on|off]        open-mesh discovery (mesh.md §7.3a): a fixture in no mesh
@@ -486,6 +489,8 @@ bool on() {
       }
     }
   }
+  // A restored mesh-only member camps before the join can start (§18).
+  if (uint8_t camp = static_cast<uint8_t>(ns_mesh_get(g_mesh, 16))) wifi_camp(camp);
   {
     char line[140];
     snprintf(line, sizeof line, "[mesh] ok on block=%lu%s counter_mark=%llu create_stack_used=%lu/%lu ch=%u\n",
@@ -499,6 +504,7 @@ bool on() {
 }
 
 void off() {
+  if (g_camp_ch) wifi_camp(0);  // out of the mesh: a mesh-only lamp joins Wi-Fi again (§18)
   g_listen_only = false;
   g_listen_next_us = 0;
   // Discovery stops with the mesh: no beacon in the advert, no scanning.
@@ -688,6 +694,11 @@ void service(bool assoc) {
   uint8_t radio = g_hop.active() ? 0 : g_chan;  // a background sweep has the radio elsewhere
   ns_mesh_stage(g_mesh, now, radio, assoc ? g_chan : 0);
   esp_execute_shared_stack_function(tick_lock(), tick_stack(), kTickStack, tick_on_stack);
+  // Mesh-only (§18): the tick says where a camped radio belongs (0: not camping).
+  {
+    const uint8_t camp = static_cast<uint8_t>(ns_mesh_get(g_mesh, 16));
+    if (camp != g_camp_ch) wifi_camp(camp);
+  }
   // Session crypto (M7: a grant's ECDSA verify, an ECDH), one job per pass, on the tick's
   // stack, on loopTask: below the render task, never per command (design §7.9).
   if (ns_mesh_crypto_staged && ns_mesh_get(g_mesh, 8))
@@ -963,6 +974,16 @@ bool console(const char *line) {
     }
     Console().printf("[mesh] discovery %s%s\n", g_discover_off ? "off" : "on",
                   g_mesh && ns_mesh_get(g_mesh, 10) ? " (listening)" : "");
+    return true;
+  }
+  if (!strncmp(a, "CAMP", 4) && (a[4] == 0 || a[4] == ' ')) {
+    // MESH CAMP [on|off]: mesh-only (§18); bare: its state.
+    const char *v = a[4] == ' ' ? a + 5 : "";
+    if (g_mesh && (!strcmp(v, "on") || !strcmp(v, "off"))) ns_mesh_set(g_mesh, 30, !strcmp(v, "on"));
+    if (g_mesh && !strncmp(v, "ch ", 3)) ns_mesh_set(g_mesh, 31, strtoul(v + 3, nullptr, 10));
+    const uint8_t c = g_mesh ? static_cast<uint8_t>(ns_mesh_get(g_mesh, 16)) : 0;
+    if (c != g_camp_ch) wifi_camp(c);
+    Console().printf("[mesh] camp %s ch=%u\n", c ? "on" : "off", c);
     return true;
   }
   if (!strcmp(a, "LEAVE")) {
