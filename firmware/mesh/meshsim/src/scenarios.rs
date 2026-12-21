@@ -1784,6 +1784,39 @@ fn a_read_in_flight_never_costs_a_control() {
     assert!(worst <= 2_000, "a control waited {worst} µs (more than one log frame's air)");
 }
 
+/// The gateway's outbox goes class first, then oldest first (L3 on top of C9's oldest-first
+/// fix): a device-log read queued while the mesh was quiet, then a live move (staged by
+/// `relay_control`, flushed at once) and the commit after it. Every member gets the live
+/// move before the commit (a member refuses a control whose seq is not above the last), and
+/// member 1 gets the log request only after both, although it was queued first.
+#[test]
+fn the_outbox_sends_controls_before_a_log_frame_and_oldest_first() {
+    let mut w = devlog_mesh(47);
+    let t = w.local(GW);
+    w.nodes[GW].stack.request_log(t, CONN as u8, &text_ask(id(1))).expect("a quiet mesh admits a read");
+    let live = set_uniforms_msg(&[(1, 0.25)], false, 7);
+    let t = w.local(GW);
+    let staged = w.nodes[GW].stack.relay_control(t, CONN, 6_001, Targets::All, &live).expect("live move");
+    assert!(staged.is_some(), "a live move is staged");
+    assert_eq!(w.nodes[GW].stack.live_pending(), 0, "and flushed into the outbox at once");
+    let commit = set_uniforms_msg(&[(1, 0.5)], true, 0);
+    let t = w.local(GW);
+    w.nodes[GW].stack.send_control_collect(t, CONN, 6_002, Targets::All, &commit, 23, 2_000_000).expect("commit");
+    // All three wait in the outbox together; nothing has gone on the air yet.
+    assert!(w.nodes[GW].stack.node.net.mesh.outbox_used() >= 3);
+    w.run_until(1_000, |w| w.nodes[1].events.iter().any(|(_, e)| matches!(e, Ev::DevLogRequest { .. }))).expect("the read reaches member 1");
+    w.run_ms(200);
+    let log_at = w.nodes[1].events.iter().find_map(|(t, e)| matches!(e, Ev::DevLogRequest { .. }).then_some(*t)).unwrap();
+    for m in 1..3 {
+        let got: Vec<(i64, u32)> = w.nodes[m].controls().iter().filter(|c| c.2 >= 6_001).map(|c| (c.0, c.2)).collect();
+        let ops: Vec<u32> = got.iter().map(|c| c.1).collect();
+        assert_eq!(ops, vec![6_001, 6_002], "member {m}: the live move, then the commit (oldest first)");
+        if m == 1 {
+            assert!(got.iter().all(|&(t, _)| t < log_at), "member 1: both controls before the log request ({got:?}, log at {log_at})");
+        }
+    }
+}
+
 // ---- ctrldrop C9: a whole-mesh slider drag through a slow gateway radio ----
 
 /// `ClientMessage{set_uniforms{values: [{slot, [v]}], commit, seq}}` as protobuf-es writes it.

@@ -888,6 +888,38 @@ pub(crate) mod tests {
         assert_ne!(c1, 0);
     }
 
+    /// Splanc: the outbox order is (priority class, age): the highest class due first, and
+    /// within a class the oldest packet, whatever its slot. A live move and its commit (both
+    /// controls) queued with a device-log frame: the controls go first, the older one first
+    /// even when the newer one refilled a lower slot (a member refuses a control whose
+    /// sequence is not above the last it accepted, so slot order lost commits), and the log
+    /// frame last although it is older than both.
+    #[test]
+    fn outbox_sends_class_first_then_oldest_with_a_live_move_and_a_log_frame() {
+        const CTL: u8 = 16;
+        const LOG: u8 = 27;
+        let cfg = MeshConfig { high_ports: 1 << CTL, bulk_from: 23, ..MeshConfig::default() };
+        let mut m = Mesh::new(1, cfg, 7);
+        fn next(m: &mut Mesh) -> u16 {
+            let mut out = [0u8; MAX_PACKET];
+            let n = m.next_tx(0, &mut out).unwrap();
+            Packet::decode(&out[..n]).unwrap().header.id
+        }
+        // slot 0: an earlier control (goes out and frees its slot), slot 1: the log frame,
+        // slot 2: the live move.
+        let earlier = m.send(BROADCAST, CTL, b"ctl", false).unwrap();
+        let log = m.send(2, LOG, b"log", false).unwrap();
+        let live = m.send(BROADCAST, CTL, b"live", false).unwrap();
+        assert_eq!(next(&mut m), earlier);
+        // The commit refills slot 0: the lowest slot, the newest packet.
+        let commit = m.send(BROADCAST, CTL, b"commit", false).unwrap();
+        assert_eq!(m.outbox[0].map(|o| o.packet.header.id), Some(commit));
+        assert_eq!(next(&mut m), live, "the older control first, not the lowest slot");
+        assert_eq!(next(&mut m), commit);
+        assert_eq!(next(&mut m), log, "the log frame after every control, although older");
+        assert!(m.next_tx(0, &mut [0u8; MAX_PACKET]).is_none());
+    }
+
     #[test]
     fn packet_round_trips() {
         let h = Header { origin: 7, id: 300, dest: BROADCAST, hop_limit: 3, hop_start: 3, flags: FLAG_WANT_ACK, attempt: 2, port: 5 };
