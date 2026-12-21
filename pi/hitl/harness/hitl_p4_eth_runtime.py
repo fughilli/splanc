@@ -7,8 +7,9 @@ On a seeded `esp32p4-c6` unit (rig-4's p4-c / p4-d, pi/hitl/reserve/README.md):
   2. on ONE wss session, held throughout: set_ethernet_config off, get_ethernet_state
      every 1 s for 5 s, set_ethernet_config DHCP client (IP101 31/52/51), then
      get_ethernet_state every 1 s for --follow seconds;
-  3. from the rig, the board's Ethernet address must answer (a TCP connect to it is
-     refused or accepted, never silent).
+  3. a TCP connect to the board's Ethernet address from the reservation container is
+     reported (lan_probe=), not gated: rig containers are forwarded to the AP only, and
+     the DHCP lease already proves the board's wire works both ways.
 
 FAIL when any request goes unanswered or answers player_unavailable / an error, Ethernet
 never gets a link and an address, the P4 reopens its link to the C6 ("reopening the
@@ -156,7 +157,7 @@ _PROBE = (
 
 def eth_reachable(res: Reservation, ip: str) -> bool:
     out = ""
-    for _ in range(3):
+    for _ in range(2):
         proc = res.ssh(_PROBE.format(ip=ip), capture=True, timeout=30)
         out = (proc.stdout or "").strip()
         print(f"[eth] probe {ip}:80 from the rig -> {out}", flush=True)

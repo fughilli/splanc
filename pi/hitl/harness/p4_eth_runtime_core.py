@@ -91,6 +91,7 @@ class Verdict:
     status: str  # "PASS" / "FAIL"
     reasons: list[str] = field(default_factory=list)
     eth_ip: str = ""
+    lan_probe: str = "-"
     relinks: int = 0
     bringup_ms: list[int] = field(default_factory=list)
 
@@ -98,15 +99,21 @@ class Verdict:
         why = "; ".join(self.reasons) or "-"
         return (
             f"RESULT p4_eth_runtime verdict={self.status} eth_ip={self.eth_ip or '-'} "
+            f"lan_probe={self.lan_probe} "
             f"relinks={self.relinks} bringup_ms={self.bringup_ms} why={why}"
         )
 
 
-def verdict(steps: list[Step], console: str, eth_reachable: bool | None) -> Verdict:
+def verdict(steps: list[Step], console: str, eth_reachable: bool | None = None) -> Verdict:
     """PASS only when every request on the held session was answered with an
     ethernet_state (never player_unavailable, an error or silence), Ethernet reached a link
-    and an address after the runtime enable, the P4 never reopened its link to the C6 nor
-    panicked, and (when it could be probed) the address answered on the LAN."""
+    and a DHCP address after the runtime enable (a lease is a two-way exchange with the
+    LAN's DHCP server, so it proves the wire works), and the P4 never reopened its link to
+    the C6 nor panicked.
+
+    `eth_reachable` (a TCP connect from the reservation container) is reported, not gated:
+    the rigs forward container traffic to their AP only, not to the LAN the board's
+    Ethernet is on, so from there the address is expected to be silent."""
     v = Verdict("PASS")
     for s in steps:
         if s.kind != "ok":
@@ -125,8 +132,7 @@ def verdict(steps: list[Step], console: str, eth_reachable: bool | None) -> Verd
     if PANIC_RE.search(console or ""):
         v.reasons.append("a panic on the P4's console")
     v.bringup_ms = [int(m) for m in BRINGUP_RE.findall(console or "")]
-    if eth_reachable is False:
-        v.reasons.append(f"the Ethernet address {v.eth_ip} did not answer from the rig")
+    v.lan_probe = {True: "answered", False: "silent", None: "-"}[eth_reachable]
     if v.reasons:
         v.status = "FAIL"
     return v

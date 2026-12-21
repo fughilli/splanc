@@ -60,15 +60,20 @@ def test_the_regression_fails():
     assert "never reached a link and an address" in joined
 
 
-def test_a_panic_an_eth_error_or_an_unreachable_address_fail():
+def test_a_panic_or_an_eth_error_fail():
     assert (
         verdict(_good_steps(), CLEAN + "Guru Meditation Error: Core  1 panic'ed\n", True).status
         == "FAIL"
     )
     bad = _good_steps() + [Step("after-2", "ok", 9, True, IP, error="phy_not_found")]
     assert verdict(bad, CLEAN, True).status == "FAIL"
+
+
+def test_the_lan_probe_is_reported_not_gated():
+    # Containers reach the rig AP only, not the LAN: a silent probe is expected.
     v = verdict(_good_steps(), CLEAN, False)
-    assert v.status == "FAIL" and "did not answer" in " ".join(v.reasons)
+    assert v.status == "PASS" and "lan_probe=silent" in v.line()
+    assert "lan_probe=answered" in verdict(_good_steps(), CLEAN, True).line()
 
 
 def test_ble_address_from_the_front_end_identity():
