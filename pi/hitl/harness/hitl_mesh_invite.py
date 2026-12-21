@@ -680,6 +680,13 @@ def run(args: argparse.Namespace) -> int:
                     break
                 await asyncio.sleep(1.0)
             p["joined_confirmed"] = joined
+            if not joined:
+                # touch-r1: c sat in `joining` with 4.5 KB of heap; the envelope/membership
+                # counters (adverts heard, join requests sent and heard) say where it stopped.
+                for d in (c, a, b):
+                    d.send("MESH STATS")
+                    d.send("MESH NB")
+                await asyncio.sleep(2.0)
             p["confirm_join_s"] = round(time.monotonic() - t0, 1)
 
         # ---- T4/T5: the Bluetooth-only member ----------------------------------------------
