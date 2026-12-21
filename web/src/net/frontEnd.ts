@@ -1,0 +1,30 @@
+/** An ESP32-P4 lamp's C6 front end (its Wi-Fi/BLE chip's firmware), from the Welcome's
+ * features: "fe:<hex>" names the image it runs (the first 4 bytes of its ELF SHA-256), and
+ * "fe_stale" says it isn't the one the lamp's firmware carries: the lamp couldn't update it
+ * (link_transport.cpp: no flasher on its layout and no IO9 wire). Until it is updated, fixes
+ * that live in the front end (whole-mesh control on 1.19-era chips, for one) don't apply,
+ * so the app says so instead of failing quietly. Other lamps (a C6 player) send neither. */
+
+export interface FrontEndInfo {
+  /** The image the front end runs: 8 hex digits. */
+  image: string;
+  /** It isn't the image the lamp's firmware carries, and the lamp couldn't install it. */
+  stale: boolean;
+}
+
+export function frontEndOf(w: { features?: string[] } | null | undefined): FrontEndInfo | null {
+  const f = w?.features ?? [];
+  const tag = f.find((x) => /^fe:[0-9a-f]{8}$/.test(x));
+  if (!tag) return null;
+  return { image: tag.slice(3), stale: f.includes("fe_stale") };
+}
+
+/** The device sheet's row value: "8f1ef52f" or "e360d973 (out of date)". */
+export function frontEndLabel(fe: FrontEndInfo): string {
+  return fe.stale ? `${fe.image} (out of date)` : fe.image;
+}
+
+/** The warning the device screens show while the front end is out of date. */
+export const FRONT_END_STALE_NOTICE =
+  "This lamp's Wi-Fi chip runs older firmware than the lamp, and the lamp couldn't update it over the air. " +
+  "Fixes in that chip, such as controlling the whole mesh from this lamp, don't apply until it is updated once over USB.";

@@ -270,4 +270,100 @@ RR_CASE(zz_stale_front_end_still_carries_the_link) {
   RR_CHECK(forward(1, m, 2000) > 0);
 }
 
+// An older front end (no LK_FE_DFU) on our layout, from before the flasher's command (rig-5
+// boards A and B on their bench images): the P4 gets the flasher with the SDIO D2 strap,
+// installs the front end it carries, and from then on knows the C6 as ours.
+RR_CASE(older_front_end_on_our_layout_is_updated_through_the_strap) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.flasher_layout = true, .strap_hook = true});
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(linksim::c6_updates().flasher_installs == 1);
+  RR_CHECK(linksim::c6_updates().rom_tries == 0);  // the flasher was enough: no IO9 strap
+  RR_CHECK(link_c6_current());
+  RR_CHECK(linksim::p4_stats().find("c6=current") != std::string::npos);
+}
+
+// The field case: a bodged board on 1.18/1.19's layout (huge_app, no flasher). The P4 finds
+// no flasher, reaches the ROM through the IO9 wire, writes the front end it carries into
+// app0, and remembers the wire for the next releases.
+RR_CASE(older_front_end_on_a_bodged_huge_app_board_is_updated_through_the_rom) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(linksim::c6_updates().rom_writes == 1);
+  RR_CHECK(linksim::c6_updates().flasher_installs == 0);
+  uint32_t v = 0;
+  RR_CHECK(linksim::nvs_has("bodged", &v) && v == 1);
+  RR_CHECK(!linksim::nvs_has("ours"));  // no flasher on huge_app: the strap never applies
+  RR_CHECK(link_c6_current());
+}
+
+// A known bodged board (its NVS says so) goes straight to the ROM at every release, as
+// 1.18/1.19 did: no strap first, and no once-per-image limit.
+RR_CASE(a_known_bodged_board_goes_straight_to_the_rom) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::nvs_put("bodged", 1);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_updates().straps == 0);
+  RR_CHECK(linksim::c6_updates().rom_writes == 1);
+  RR_CHECK(link_c6_current());
+}
+
+// Power-loss: the cut comes in the middle of the ROM write. The wire was remembered before
+// the write began, the C6 answers nothing, and the P4's retry writes it again through the
+// ROM (not the flasher it doesn't have) until the front end is back.
+RR_CASE(a_rom_write_cut_by_a_power_loss_is_written_again) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.io9_wire = true, .huge_app = true});
+  linksim::cut_power_in_next_rom_write();
+  RR_CHECK(!linksim::boot());  // nothing answers after the cut
+  uint32_t v = 0;
+  RR_CHECK(linksim::nvs_has("bodged", &v) && v == 1);
+  RR_CHECK(!linksim::c6_runs_carried_image());
+  linksim::run_ms(120 * 1000);  // the retry's backoff: every sixth miss goes to the ROM
+  RR_CHECK(linksim::c6_runs_carried_image());
+  RR_CHECK(linksim::c6_updates().rom_writes == 1);
+  RR_CHECK(frontend_p4_up());
+  RR_CHECK(link_c6_current());
+}
+
+// No way in (no flasher, no wire): the P4 tries once per image pair, marks it tried, and
+// runs with the front end it has, reported stale (the app says the front end is outdated).
+RR_CASE(older_front_end_with_no_way_in_is_tried_once_and_used_as_is) {
+  linksim::set_c6_runs_other_image(true);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(!linksim::c6_runs_carried_image());
+  RR_CHECK(linksim::c6_updates().straps == 1);
+  RR_CHECK(linksim::c6_updates().rom_tries == 1);
+  RR_CHECK(linksim::nvs_has("older"));
+  RR_CHECK(!linksim::nvs_has("bodged"));
+  RR_CHECK(linksim::p4_stats().find("c6=stale") != std::string::npos);
+}
+
+// ...and at the next boot with the same pair it doesn't strap or reset the C6 again.
+RR_CASE(older_front_end_already_tried_is_left_alone) {
+  linksim::set_c6_runs_other_image(true);
+  // a5a5 (the other image) / 5a5a (the carried one): older_key in link_transport.cpp.
+  linksim::nvs_put("older", 0xa5a55a5au);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_updates().straps == 0);
+  RR_CHECK(linksim::c6_updates().rom_tries == 0);
+  RR_CHECK(linksim::p4_stats().find("c6=stale") != std::string::npos);
+}
+
+// A bodged board that c6migrate already moved onto our layout: the ROM refuses to write
+// (not huge_app) and the P4 falls back to the flasher.
+RR_CASE(a_bodged_board_on_our_layout_uses_its_flasher) {
+  linksim::set_c6_runs_other_image(true);
+  linksim::set_c6_board({.flasher_layout = true, .strap_hook = true, .io9_wire = true});
+  linksim::nvs_put("bodged", 1);
+  RR_CHECK(linksim::boot());
+  RR_CHECK(linksim::c6_updates().rom_writes == 0);
+  RR_CHECK(linksim::c6_updates().flasher_installs == 1);
+  RR_CHECK(link_c6_current());
+}
+
 int main(int argc, char **argv) { return rr::RunCases(argc, argv, "link_sim"); }

@@ -1062,8 +1062,10 @@ void setup() {
   // This front end runs the mesh layer and is its gateway: the P4's Welcome says "mesh" and
   // "mesh_gw" (LK_FE_MESH, LK_FE_MESH_GW), so the app routes whole-mesh control through it.
   // It obeys LK_OP_DFU, and its image checks the SDIO D2 strap at boot (c6dfu_boot_hook,
-  // LK_FE_DFU).
-  frontend_link_set_features(LK_FE_MESH | LK_FE_MESH_GW | LK_FE_DFU);
+  // LK_FE_DFU), but only on our layout: a bodged board still on 1.18/1.19's huge_app has no
+  // flasher to restart into, so it doesn't claim LK_FE_DFU and its P4 keeps updating it
+  // through the ROM (link_transport.cpp c6_update_older).
+  frontend_link_set_features(LK_FE_MESH | LK_FE_MESH_GW | (c6dfu_have_flasher() ? LK_FE_DFU : 0));
   // The SDIO slave first: the P4 probes for this front end as soon as it boots.
   frontend_link_begin();
   // The mesh's wss connection ends with its owner's session (mesh_app); the link's own
