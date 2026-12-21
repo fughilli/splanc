@@ -13,4 +13,5 @@ pub mod keyring;
 pub mod manifest;
 pub mod session;
 pub mod sha256;
+pub mod tunnel;
 pub mod wire;
