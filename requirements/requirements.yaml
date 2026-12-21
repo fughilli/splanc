@@ -291,6 +291,19 @@ requirements:
     satisfies: [UN-3]
     modules: [tools, web]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:video_stream_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:osc_deck_follow,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - { target: //tools/touchdesigner/stream_bench:stream_bench_test, cases: ['*'] }
       - target: //pi/hitl/tests:hitl_test
         cases:
@@ -374,6 +387,13 @@ requirements:
     method: hitl
     modules: [pi/server, web, pi/hitl]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:map_upload_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //pi/reconstruction:reconstruct_test
         cases:
           - 'pi.reconstruction.tests.test_reconstruct_scale::*'
@@ -402,6 +422,13 @@ requirements:
     method: hitl
     modules: [firmware, pi/server, pi/hitl, web]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:improv_e2e_led-mapper-pi,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       # Added on main after the worksheet (FUG-89 S7 follow-up): the LAN control
       # session recycles a socket that stops answering, and keeps a slow one.
       - { target: //web:replyWatchdog_test, cases: ['*'] }
@@ -455,6 +482,19 @@ requirements:
     method: hil
     modules: [firmware]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:mdns_rename,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:stable_identity,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - { target: //firmware/player_app:device_identity_test, cases: ['*'] }
 
   - id: PR-15
@@ -495,6 +535,13 @@ requirements:
     method: hil
     modules: [firmware, fx_compiler]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:fx_debug_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - { target: //firmware/player_app:ffi_test, cases: ['*'] }
       - { target: //web:fxTopology_test, cases: ['*'] }
       - { target: //web:fxbTextures_test, cases: ['*'] }
@@ -544,6 +591,14 @@ requirements:
     satisfies: [UN-6, UN-7]
     method: hil
     modules: [firmware]
+    verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:no_reboot_no_park,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
 
   - id: PR-20
     title: Visual output calibration (color correction)
@@ -554,6 +609,19 @@ requirements:
     method: hil
     modules: [firmware, web]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:led_capture_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:led_capture_jit_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - { target: //firmware/player_app:color_correction_test, cases: ['*'] }
       - { target: //web:colorCorrection_test, cases: ['*'] }
       - { target: //firmware/player_app:color_calibration_test, cases: ['*'] }
@@ -569,6 +637,25 @@ requirements:
     method: hil
     modules: [firmware]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:tls_badmac_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:tls_churn_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:preconnect_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - { target: //firmware/player_app:memory_workloads_test, cases: ['*'] }
 
   - id: PR-22
@@ -578,6 +665,21 @@ requirements:
       or map data, across transient disconnects whenever practical.
     satisfies: [UN-4, UN-7]
     modules: [pi/server, web]
+    verified_by:
+      # Work kept across a drop (FUG-89 gap follow-up): a schedule draft and its
+      # Save, an IMU calibration write, an offline compile, an add-device draft.
+      - { target: //web:scheduleDisconnect_test, cases: ['*'] }
+      - target: //web:imuCalWriteback_test
+        cases:
+          - 'imuCalWriteback::disconnect after the device took it (reply lost): reconnect confirms without re-sending'
+          - 'imuCalWriteback::disconnect mid-write (before it reached the device): pending, pushed on reconnect'
+          - 'imuCalWriteback::pending store: per device, survives a reload, cleared only for the same solve'
+      - target: //web:autoPush_test
+        cases:
+          - "autoPush::a compile written while offline is pushed when the device connects (the 'not connected' set_script)"
+      - target: //web:addDeviceFlow_test
+        cases:
+          - 'addDeviceFlow::closing the sheet mid-join stops waiting, drops the link, and keeps the draft'
 
   - id: PR-23
     title: HITL + CI infrastructure validates representative operational flows
@@ -638,6 +740,19 @@ requirements:
     method: hitl
     modules: [firmware]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:loaded_tls_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:effect_store_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - { target: //firmware/player_app:memory_bounds_test, cases: ['*'] }
 
   - id: PR-27
@@ -651,6 +766,25 @@ requirements:
     method: hil
     modules: [firmware, fx_compiler, web]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:fx_bench_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:fx_bench_jit_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:fx_bench_groups_netstack,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //web:costModel_test
         cases:
           - costModel::a user-function call is priced at its call site (the callee's body runs per LED)
@@ -718,6 +852,13 @@ requirements:
     method: hil
     modules: [firmware]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:heavy_effect_reachability,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //firmware/player_app:starvation_guard_test
         cases:
           - starvation_guard_test::a_non_default_instruction_budget_is_enforced_per_invocation
@@ -737,6 +878,31 @@ requirements:
     method: hitl
     modules: [firmware, pi/hitl, web]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:improv_fresh_join,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:improv_wrong_password,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:rejoin_loop,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:upgrade_keeps_wifi,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //web:improv_provision_test
         cases:
           - "improv_provision::provisionViaBle: survives Android's first-attempt GATT flake via retry"
@@ -944,6 +1110,13 @@ requirements:
     method: hitl
     modules: [firmware]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:ble_rename,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //firmware/sysmode:reachability_test
         cases:
           - reachability_test::ble_and_wss_coexist
@@ -965,6 +1138,13 @@ requirements:
     method: hitl
     modules: [firmware, web, agent, pi/hitl]
     verified_by:
+      # On-rig evidence (FUG-89 gap follow-up): this rig test asserts the requirement.
+      - {
+          target: //pi/hitl/harness:ota_gate,
+          whole: true,
+          level: hitl,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - { target: //firmware/ota:ota_test, cases: ['*'] }
       - { target: //firmware/ota:wire_test, cases: ['*'] }
       - {
@@ -1005,6 +1185,7 @@ requirements:
       - {
           target: //pi/hitl/harness:mesh_join_admin,
           whole: true,
+          level: hitl,
           reason: 'a HITL harness script that writes no JUnit: one Bazel result',
         }
       - target: //pi/hitl/tests:hitl_test
@@ -1030,6 +1211,7 @@ requirements:
       - {
           target: //pi/hitl/harness:flash_render_netstack,
           whole: true,
+          level: hitl,
           reason: 'a HITL harness script that writes no JUnit: one Bazel result',
         }
       - target: //pi/hitl/tests:hitl_test
@@ -1063,6 +1245,7 @@ requirements:
       - {
           target: //pi/hitl/harness:connect_render_netstack,
           whole: true,
+          level: hitl,
           reason: 'a HITL harness script that writes no JUnit: one Bazel result',
         }
       - target: //pi/hitl/tests:hitl_test
