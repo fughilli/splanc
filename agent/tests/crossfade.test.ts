@@ -382,12 +382,15 @@ describe("crossfade_to (MCP, several players)", { skip }, () => {
 
   test("an over-budget estimate never blocks (it is uncalibrated); firmware without decks is told to use deploy_effect", async () => {
     await call("deploy_effect", { effect_id: "calm", source: CALM, players: "all" });
-    const heavy = `vec3 shade(Led led) { float a = 0.0; ${"a = a + sin(a + led.pos.x) * cos(a);".repeat(400)} return vec3(a); }`;
+    // Heavy enough to estimate over budget, small enough to fit a C6's 4 KiB effect buffer
+    // (the fakes report no fx_max, so the app assumes a C6 and refuses a larger .fxb outright).
+    const heavy = `vec3 shade(Led led) { float a = 0.0; ${"a = a + sin(a + led.pos.x) * cos(a);".repeat(100)} return vec3(a); }`;
     const over = await call("crossfade_to", { effect_id: "heavy", source: heavy, players: "all" });
     if (over.isError) {
       // Only a compile failure may stop it, never the estimate.
       assert.match(over.text, /doesn't compile/);
     } else {
+      assert.match(over.text, /may run over the frame budget; crossfaded anyway/);
       assert.doesNotMatch(over.text, /nothing changed/);
       for (const p of players) assert.notEqual(p.deckB, null, "cued despite the estimate");
     }
