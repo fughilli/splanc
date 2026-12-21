@@ -191,20 +191,11 @@
       "demanded_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "unverified",
       "entity": "PR-35",
-      "message": "only passing evidence is against an older build",
+      "message": "no test evidence",
       "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "pyramid",
-      "entity": "PR-35",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "demanded_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -280,8 +271,14 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "entity": "//pi/hitl/harness:ble_capture_e2e_netstack",
+      "message": "//pi/hitl/harness:ble_capture_e2e_netstack pi/hitl/harness/ble_capture_e2e_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_spike",
+      "message": "//pi/hitl/harness:mesh_spike pi/hitl/harness/mesh_spike error and traces to no requirement",
       "route": "autonomous"
     },
     {

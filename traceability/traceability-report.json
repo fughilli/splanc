@@ -10,15 +10,15 @@
     "user_needs_validated": 0,
     "requirements": 42,
     "requirements_verified": 10,
-    "requirements_under_verified": 22,
+    "requirements_under_verified": 21,
     "requirements_partial": 0,
     "requirements_failed": 0,
-    "requirements_unverified": 10,
+    "requirements_unverified": 11,
     "risks": 12,
     "risks_mitigated": 3,
     "mitigations": 12,
     "mitigations_verified": 3,
-    "test_cases": 4868,
+    "test_cases": 4836,
     "gaps": 43
   },
   "levels": [
@@ -2310,27 +2310,6 @@
           "kind": "target"
         },
         {
-          "name": "hitl_e2e::flash_boot",
-          "status": "passed",
-          "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
-        },
-        {
-          "name": "hitl_e2e::improv_provision",
-          "status": "passed",
-          "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
-        },
-        {
-          "name": "hitl_e2e::websocket_checks",
-          "status": "passed",
-          "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
-        },
-        {
           "name": "pi.hitl.tests.test_improv::test_build_wifi_rpc_layout_and_checksum",
           "status": "passed",
           "level": "simulation",
@@ -3731,13 +3710,6 @@
           "status": "passed",
           "level": "simulation",
           "target": "//firmware/player_app:memory_workloads_test"
-        },
-        {
-          "name": "hitl_e2e::flash_boot",
-          "status": "passed",
-          "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
         }
       ],
       "demanded_level": "hil",
@@ -3818,13 +3790,6 @@
       "status": "VERIFIED",
       "description": "The system shall preserve important user work products, such as captures or map data, across transient disconnects whenever practical.",
       "evidence": [
-        {
-          "name": "hitl_e2e::websocket_checks",
-          "status": "passed",
-          "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
-        },
         {
           "name": "pi.server.tests.test_session::test_add_or_stop_without_session_raises",
           "status": "passed",
@@ -4509,13 +4474,6 @@
           "status": "passed",
           "level": "simulation",
           "target": "//firmware/player_app:memory_bounds_test"
-        },
-        {
-          "name": "hitl_e2e::flash_boot",
-          "status": "passed",
-          "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
         }
       ],
       "demanded_level": "hitl",
@@ -5132,13 +5090,6 @@
       "description": "Improve readiness checks, investigate coexistence/reconnect behavior, perform repeated provisioning validation, and harden naming/discovery so provisioning/association is reliable.",
       "category": "risk-control",
       "evidence": [
-        {
-          "name": "hitl_e2e::improv_provision",
-          "status": "passed",
-          "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
-        },
         {
           "name": "pi.hitl.tests.test_improv::test_build_wifi_rpc_layout_and_checksum",
           "status": "passed",
@@ -6419,20 +6370,11 @@
     {
       "id": "PR-35",
       "title": "Reconcile device identity on stable attributes",
-      "status": "UNDER-VERIFIED",
+      "status": "UNVERIFIED",
       "description": "Reconcile identity on stable hardware attributes where possible, keep naming surfaces consistent, and refresh network-facing identity correctly after changes so IP/hostname/AP/device-record confusion is avoided.",
       "category": "risk-control",
-      "evidence": [
-        {
-          "name": "hitl_e2e::websocket_checks",
-          "status": "passed",
-          "level": "hitl",
-          "target": "//pi/hitl/harness:e2e_netstack",
-          "stale": true
-        }
-      ],
       "demanded_level": "hitl",
-      "provided_level": "hitl",
+      "provided_level": null,
       "satisfies": [
         "UN-5"
       ],
@@ -6445,8 +6387,6 @@
         "firmware",
         "web"
       ],
-      "stale": true,
-      "pyramid_violation": true,
       "implemented_in": [
         {
           "ids": [
@@ -7202,13 +7142,6 @@
           "kind": "target"
         },
         {
-          "name": "//pi/hitl/harness:connect_render_netstack",
-          "status": "passed",
-          "level": "simulation",
-          "target": "//pi/hitl/harness:connect_render_netstack",
-          "kind": "target"
-        },
-        {
           "name": "//pi/hitl/tests:hitl_test",
           "status": "passed",
           "level": "simulation",
@@ -7406,7 +7339,7 @@
     {
       "id": "MIT-10",
       "title": "Reconcile device identity on stable attributes",
-      "status": "PARTIAL",
+      "status": "UNVERIFIED",
       "description": "Risk control for RISK-10 (Device identity inconsistencies across IP/hostname/AP/records); FUG-88 prose mitigation, specified as PR-35.",
       "type": null,
       "mitigates": [
@@ -7578,7 +7511,7 @@
     {
       "id": "RISK-10",
       "title": "Device identity inconsistencies across IP/hostname/AP/records",
-      "status": "PARTIAL",
+      "status": "OPEN",
       "description": "Cause connection confusion, harming UN-5.",
       "severity": "medium",
       "likelihood": null,
@@ -7638,9 +7571,7 @@
     "RISK-4",
     "RISK-5"
   ],
-  "pyramid_violations": [
-    "PR-35"
-  ],
+  "pyramid_violations": [],
   "unknown_evidence": {},
   "gaps": [
     {
@@ -7834,20 +7765,11 @@
       "demanded_level": "simulation"
     },
     {
-      "kind": "stale",
+      "kind": "unverified",
       "entity": "PR-35",
-      "message": "only passing evidence is against an older build",
+      "message": "no test evidence",
       "route": "human-gate",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
-    },
-    {
-      "kind": "pyramid",
-      "entity": "PR-35",
-      "message": "demands hitl but has no analysis/simulation evidence backing the physical result",
-      "route": "autonomous",
-      "demanded_level": "hitl",
-      "provided_level": "hitl"
+      "demanded_level": "hitl"
     },
     {
       "kind": "under-verified",
@@ -7923,8 +7845,14 @@
     },
     {
       "kind": "untraced-failure",
-      "entity": "//pi/hitl/harness:bridge_mesh_join",
-      "message": "//pi/hitl/harness:bridge_mesh_join pi/hitl/harness/bridge_mesh_join error and traces to no requirement",
+      "entity": "//pi/hitl/harness:ble_capture_e2e_netstack",
+      "message": "//pi/hitl/harness:ble_capture_e2e_netstack pi/hitl/harness/ble_capture_e2e_netstack error and traces to no requirement",
+      "route": "autonomous"
+    },
+    {
+      "kind": "untraced-failure",
+      "entity": "//pi/hitl/harness:mesh_spike",
+      "message": "//pi/hitl/harness:mesh_spike pi/hitl/harness/mesh_spike error and traces to no requirement",
       "route": "autonomous"
     },
     {
