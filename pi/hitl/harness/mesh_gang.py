@@ -36,7 +36,15 @@ import threading
 import time
 from contextlib import ExitStack
 
-from hitl_client import HostSlot, Reservation, ReserveError, _get, _pool
+from hitl_client import (
+    _RESTART_STEP_MAX_S,
+    RESTART_WINDOW_S,
+    HostSlot,
+    Reservation,
+    ReserveError,
+    _get,
+    _pool,
+)
 
 # Once the first unit of a gang is active, how long the others get to activate before the
 # gang lets go of everything and backs off (a held-but-idle DUT is a DUT nobody else gets).
@@ -78,31 +86,57 @@ def _deadline() -> float:
 
 
 def _pick(n: int, server: str | None, sku: str, units: list[str | None]) -> str:
+    """The rig to gang on. While some rig could not answer (or listed no units: a
+    daemon that just restarted), look again with backoff for up to RESTART_WINDOW_S of
+    waiting before giving up — a redeploy of the one rig that holds the gang's units
+    must not fail the test. The give-up message reads "no reachable rig ...", which
+    the CI verdict grades as a rig-availability failure (re-run), not a test FAIL."""
     probe = Reservation(server=server, sku=sku)
     if probe._pinned_server:
         return probe.server  # type: ignore[return-value]
+    waited, step = 0.0, 5.0
+    while True:
+        base, why, transient = _pick_once(n, sku, units, probe)
+        if base is not None:
+            return base
+        if not transient or waited + step > RESTART_WINDOW_S:
+            raise ReserveError(why)
+        print(f"[mesh] {why}: looking again in {step:.0f}s", flush=True)
+        time.sleep(step)
+        waited += step
+        step = min(step * 2, _RESTART_STEP_MAX_S)
+
+
+def _pick_once(
+    n: int, sku: str, units: list[str | None], probe: Reservation
+) -> tuple[str | None, str, bool]:
+    """One look at the pool -> (rig or None, why not, whether a rig failed to answer)."""
     named = {u for u in units if u}
     if named:
         # Named units (e.g. the ones a rig's logic analyzer taps) pick the rig themselves.
-        seen = []
+        seen, transient = [], False
         for base in _pool():
             try:
                 names = {u.get("name") for u in (_get(base + "/status").get("units") or [])}
             except Exception as e:  # noqa: BLE001
                 seen.append(f"{base}: {e}")
+                transient = True
                 continue
             if named <= names:
-                return base
+                return base, "", False
+            transient = transient or not names
             seen.append(f"{base}: {sorted(names)}")
-        raise ReserveError(f"no reachable rig holds all of {sorted(named)}; " + "; ".join(seen))
+        return None, f"no reachable rig holds all of {sorted(named)}; " + "; ".join(seen), transient
     slots, inventories, errs = probe._survey(_pool())
     base = choose_gang_host(slots, n, random.Random())
     if base is None:
-        raise ReserveError(
+        return (
+            None,
             f"no reachable rig can run {n} {sku} DUTs at once (a mesh test needs them on "
-            "one rig with a provisioning AP); " + "; ".join(inventories + errs)
+            "one rig with a provisioning AP); " + "; ".join(inventories + errs),
+            bool(errs),
         )
-    return base
+    return base, "", False
 
 
 def acquire_gang(

@@ -177,16 +177,18 @@ def test_an_unanswered_status_is_surveyed_again_before_no_matching_unit(monkeypa
     assert sleeps == [hitl_client.SURVEY_RETRY_S]
 
 
-def test_a_rig_that_stays_unreachable_still_fails_after_the_retries(monkeypatch):
+def test_a_rig_that_stays_unreachable_still_fails_after_the_restart_window(monkeypatch):
     sleeps = _flaky_pool(
         monkeypatch,
         {"hitl-rig-1": _status(4, 0), "hitl-rig-2": _status(0, 0)},
-        {"hitl-rig-1": 99},
+        {"hitl-rig-1": 999},
     )
     r = Reservation(sku="esp32c6")
     with pytest.raises(hitl_client.ReserveError, match="hitl-rig-1:8087: timed out"):
         r._pick_server()
-    assert len(sleeps) == hitl_client.SURVEY_RETRIES
+    # Rode out a restart window (bounded), not just the old 3 quick retries.
+    assert len(sleeps) > hitl_client.SURVEY_RETRIES
+    assert hitl_client.RESTART_WINDOW_S - 30 < sum(sleeps) <= hitl_client.RESTART_WINDOW_S
 
 
 def test_a_host_that_answered_with_a_match_is_picked_without_waiting(monkeypatch):

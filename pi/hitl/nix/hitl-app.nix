@@ -563,19 +563,20 @@ in
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
-      # `podman load` will NOT move ${imageRef} to the freshly-built image while the
-      # tag is still held by an old image that a (stale) reservation container
-      # references — the container keeps running the old image and container.nix
-      # changes silently never reach the rig. Clear stale hitl containers and untag
-      # the old image first, then load. Reservation containers are ephemeral and
-      # recreated per reservation, so removing them on a redeploy is safe.
+      # Untag the old image first: `podman load` will not move ${imageRef} to the
+      # freshly-built image while the old one holds the tag, so container.nix
+      # changes would silently never reach the rig. Untagging does NOT touch running
+      # reservation containers: they keep the old image (by id) until they finish,
+      # and every new reservation starts on the new one. A redeploy must never kill
+      # running work (owner rule), so this no longer removes hitl containers;
+      # hitl-reserved re-adopts the live ones and removes only unheld leftovers. The
+      # prune drops old images no container uses any more.
       ExecStart = pkgs.writeShellScript "hitl-image-load" ''
         set -u
         pm=${pkgs.podman}/bin/podman
-        ids=$($pm ps -aq --filter label=hitl=1 2>/dev/null || true)
-        [ -n "$ids" ] && $pm rm -f $ids 2>/dev/null || true
         $pm untag ${imageRef} 2>/dev/null || true
         $pm load -i ${image}
+        $pm image prune -f >/dev/null 2>&1 || true
       '';
     };
   };
@@ -993,6 +994,17 @@ in
     # package in restartTriggers puts the unit in switch-to-configuration's
     # always-restart set, keyed on the exact binary, so a deploy reliably swaps it.
     restartTriggers = [ "${hitl}/bin/hitl-reserved" "${catalogFile}" ];
+    # A deploy restarts ONLY the daemon; running reservations keep running.
+    #  * stopIfChanged = false: switch-to-configuration restarts the unit after
+    #    daemon-reload, with the NEW unit file, instead of stopping it under the old
+    #    one first (the old KillMode would kill every reservation container).
+    #  * KillMode = process (below): stopping signals only hitl-reserved, never the
+    #    containers' conmons.
+    #  * --systemd-run (below): each reservation's podman/conmon runs in its own
+    #    transient scope (hitl-env-<id>.scope, machine.slice), outside this cgroup.
+    # The new daemon reloads queue.json (queued AND active reservations) and
+    # re-adopts every environment still running, so no drain is needed to deploy.
+    stopIfChanged = false;
     # No restart rate-limit ([Unit] section): a reservation rig's daemon must
     # always come back, and rapid redeploys (or a crash loop during bring-up)
     # shouldn't trip the default StartLimitBurst and wedge it into a
@@ -1023,9 +1035,15 @@ in
           "--podman ${pkgs.podman}/bin/podman"
           "--privileged=${lib.boolToString privilegedContainers}"
           "--state-dir /var/lib/hitl"
+          # Each reservation environment in its own systemd scope, so it survives a
+          # daemon restart/redeploy (see stopIfChanged above).
+          "--systemd-run ${pkgs.systemd}/bin/systemd-run"
           # Concurrency caps: host-wide + per unit class (see the hitl.maxConcurrent*
           # options at the top of this module for the why). Surplus reservations
-          # queue (FIFO) and start as active ones release.
+          # queue (FIFO) and start as active ones release. These are the DEFAULTS
+          # only: `hitl limits --set …` / pi/hitl/scripts/hitl-limits.sh changes them
+          # live (PUT /admin/limits), persisted in /var/lib/hitl/limits.json, and a
+          # live override wins over these until `--reset`.
           "--max-concurrent ${toString cfgConc.maxConcurrent}"
           # Planner mode, per rig (nix/hitl-planner.nix; default off).
           "--planner ${config.hitl.planner}"
@@ -1088,6 +1106,10 @@ in
       # rig (harmless when no FX2 is attached; the analyzer broker self-gates).
       Environment = [ "SIGROK_FIRMWARE_DIR=${sigrok.firmwareDir}" ];
       StateDirectory = "hitl";
+      # Stop/restart signals only the daemon: reservation containers (and, for ones
+      # started before --systemd-run, their conmons still in this cgroup) live on
+      # and the restarted daemon re-adopts them.
+      KillMode = "process";
       Restart = "on-failure";
       RestartSec = 3;
       # Runs as root: manages Podman + USB devices. Tighten once the exact
