@@ -6084,9 +6084,17 @@ static void poll_wifi_policy() {
 // docs/design/wifi-rejoin-policy.md "Loop priority".) The loop sleeps 1 tick per pass,
 // so an idle session costs render almost nothing; a rejoin always drops the session
 // first (link reset clears it), so the rejoin path itself is never at render's level.
+// Below render too while the littlefs writer task has a write under way: the erase or
+// program it started stays pending in the flash while the writer waits, every cache miss
+// suspends it, and loopTask passes round-robining with a frame (evicting the frame's code)
+// stretched ~1.5 ms frames to 15-18 ms: late frames in every littlefs compaction
+// (flash_render_netstack; per frame: render 8.3 ms CPU, loopTask 4.1 ms, xmit 1.5 ms).
+// Below render, a due frame takes the CPU at once; loopTask still serves the network in
+// render's sleeps, so a write never holds it (C13).
 static void loop_priority_follow_data_plane() {
   static UBaseType_t s_prio = kRenderTaskPrio - 1;
-  UBaseType_t want = netstack_data_plane_active() ? kRenderTaskPrio : kRenderTaskPrio - 1;
+  UBaseType_t want =
+      netstack_data_plane_active() && !g_fs_writer_on ? kRenderTaskPrio : kRenderTaskPrio - 1;
   if (want != s_prio) {
     s_prio = want;
     vTaskPrioritySet(nullptr, want);
