@@ -155,6 +155,8 @@ static mut PLAYER: BssOption<Player> = BssOption::NONE;
 /// led_caps.bzl: 4 KiB on the C6 (and the host tests), 16 KiB on the P4, 1 MiB on the
 /// desktop host player (`:player_ffi_host_player`): it has the RAM for any effect.
 const FX_MAX_BYTES: usize = parse_cap(env!("LM_FX_MAX_BYTES"));
+/// The welcome feature that says [`FX_MAX_BYTES`]: "fx_max=4096" on a C6.
+const FX_MAX_FEATURE: &str = concat!("fx_max=", env!("LM_FX_MAX_BYTES"));
 
 // -- FX decks (docs/design/uniform-keypoints.md) -----------------------------
 // Two effects run at once — deck A (0) and deck B (1) — and lm_fx_shade blends
@@ -3630,6 +3632,21 @@ pub unsafe extern "C" fn lm_encode_chunk_ack(
     encode_reply(&reply, out, out_cap)
 }
 
+/// Encode the `error{effect_too_large}` reply to an effect upload that outgrew this
+/// player's buffer mid-way (the transport's reassembly cap): the client's waiter fails at
+/// once instead of waiting on a window the device dropped. Returns the encoded length,
+/// or -2 if it doesn't fit.
+///
+/// # Safety
+/// `out` must point to `out_cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn lm_encode_effect_too_large(out: *mut u8, out_cap: usize) -> i32 {
+    if out.is_null() {
+        return -1;
+    }
+    encode_reply(&fx_error("effect_too_large", "fxb exceeds this player's effect buffer"), out, out_cap)
+}
+
 /// Refill callback for [`lm_decode_upload_stream`]: fill up to `cap` bytes at
 /// `buf` from the caller's source (a LittleFS read), returning the count, or 0
 /// at EOF. Not called again after it returns 0 until a `rewind`.
@@ -3818,6 +3835,10 @@ macro_rules! features {
         // retained log text and the wss session-close records + counters, answered by the
         // firmware's C++ (devlog.h) ahead of this core.
         "device_log",
+        // The biggest `.fxb` this player holds (FX_MAX_BYTES, led_caps.bzl): the app
+        // refuses a bigger effect before uploading it instead of learning it from the
+        // device (web/src/fx/groupLink.ts maxEffectBytesFor).
+        FX_MAX_FEATURE,
         $($extra),*
     ] };
 }
@@ -3898,6 +3919,7 @@ pub const FEATURES: &[&str] = &[
     // modules kept in RAM too and linked (gm.rs).
     "led_groups",
     "fx_link",
+    FX_MAX_FEATURE,
 ];
 
 /// Read a base-128 varint at `buf[*o..]`, advancing `*o`. None on truncation.
