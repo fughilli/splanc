@@ -32,7 +32,7 @@ use core::sync::atomic::AtomicBool;
 use ledmapper_arena::Arena;
 use ledmapper_bss::BssOption;
 use ledmapper_fps::{FpsController, MAX_FPS};
-use ledmapper_fx_jit::{plan_blocks_into_consts, PlanOut};
+use ledmapper_fx_jit::{plan_blocks_into_consts, target_words, PlanOut};
 use ledmapper_fx_vm::{
     Budget, Counters as FxCounters, Frame as FxFrame, JitBlock, JitFn, Led as FxLed, Outcome,
     Program, Rgb as Rgb8, Vm as FxVm,
@@ -323,7 +323,8 @@ static mut FX_JIT_PLANS: [PlanOut; MAX_JIT_BLOCKS] = [PlanOut {
     code_off: 0,
     code_len: 0,
 }; MAX_JIT_BLOCKS];
-static mut FX_JIT_TARGETS: [bool; JIT_MAX_CODE + 1] = [false; JIT_MAX_CODE + 1];
+// Branch-target bitset scratch for the planner (132 B; a bool per byte was 1,025 B of boot heap).
+static mut FX_JIT_TARGETS: [u32; target_words(JIT_MAX_CODE)] = [0; target_words(JIT_MAX_CODE)];
 /// Per installed block: its offset in DECK_A.bytes + the 3 bytes the JitCall
 /// patch replaced (fxdbg.rs restores them; 24 B).
 static mut FX_JIT_ORIG: [(u16, [u8; 3]); MAX_JIT_BLOCKS] = [(0, [0; 3]); MAX_JIT_BLOCKS];
@@ -402,9 +403,9 @@ unsafe fn fx_build_jit(prog: &Program, vm: &mut FxVm) {
     // Compile the hot blocks STRAIGHT into the exec region (no scratch/copy).
     let region = core::slice::from_raw_parts_mut(region_ptr, region_words);
     let n = {
-        let targets = &mut (*addr_of_mut!(FX_JIT_TARGETS))[..code_len + 1];
+        let targets = &mut (*addr_of_mut!(FX_JIT_TARGETS))[..target_words(code_len)];
         for t in targets.iter_mut() {
-            *t = false;
+            *t = 0;
         }
         plan_blocks_into_consts(code, targets, &mut *addr_of_mut!(FX_JIT_PLANS), region, n_consts)
     };
