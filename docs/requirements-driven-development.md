@@ -119,7 +119,8 @@ different requirements must be disjoint:
 
 ```yaml
 verified_by:
-  - '//web:flashUsb_test' # every case of the target (where per-case output exists, prefer a selector)
+  - { target: //web:flashUsb_test, cases: ['*'] } # every case of the target
+  - { target: //firmware/fps:fps_test, whole: true, reason: 'a plain rust_test: one Bazel result' }
   - target: //web:costModel_test # named cases only
     cases:
       - 'costModel::estimateFrameTime scales shade cost by led_count and reports a budget fraction'
@@ -127,6 +128,12 @@ verified_by:
   - target: //pi/hitl/harness:e2e_netstack
     cases: ['hitl_e2e.websocket_checks::*'] # '*' is the only wildcard; '\*' is a literal *
 ```
+
+A target with no per-case output (a plain `rust_test`, a HITL script that writes
+no JUnit) can only be claimed `whole: true`, with the reason; a bare label is an
+error (`bare-target-reference`). `config.variants` groups targets that run the
+same test code (fx_bench and led_capture with and without the JIT), so one case
+cannot get two owners across them.
 
 Case names are the paths `rr cases --evidence bazel-testlogs --target <label>`
 prints (`<module>::<test>` for pytest, `<file>::<title>` for node:test,

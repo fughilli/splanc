@@ -53,6 +53,16 @@ config:
   attribution: model
   sets_lock: verification.rrlock
   main_repo: splanc
+  # FUG-89 S8: every claim names its cases, or claims a target's single Bazel
+  # result with `whole: true` and the reason it has no per-case output.
+  rules:
+    bare-target-reference: error
+    whole-target-reference: error
+  # Targets that run the same test code under another configuration (the JIT
+  # builds): one case must have one owner across the group.
+  variants:
+    - [//pi/hitl/harness:fx_bench_netstack, //pi/hitl/harness:fx_bench_jit_netstack]
+    - [//pi/hitl/harness:led_capture_netstack, //pi/hitl/harness:led_capture_jit_netstack]
 
 project:
   name: splanc
@@ -242,7 +252,8 @@ requirements:
       inputs without rewriting effect source code.
     satisfies: [UN-2]
     modules: [web]
-    verified_by: ['//web:midi_test', '//web:midiStore_test']
+    verified_by:
+      [{ target: //web:midi_test, cases: ['*'] }, { target: //web:midiStore_test, cases: ['*'] }]
 
   - id: PR-8
     title: Support local / on-device model workflows where documented
@@ -280,7 +291,7 @@ requirements:
     satisfies: [UN-3]
     modules: [tools, web]
     verified_by:
-      - //tools/touchdesigner/stream_bench:stream_bench_test
+      - { target: //tools/touchdesigner/stream_bench:stream_bench_test, cases: ['*'] }
       - target: //pi/hitl/tests:hitl_test
         cases:
           - 'pi.hitl.tests.test_video_latency::*'
@@ -293,15 +304,15 @@ requirements:
     satisfies: [UN-4]
     modules: [pi/reconstruction, pi/server, pi/led_driver, solver, shared/simulator, web]
     verified_by:
-      - //solver:solver_test
-      - //web:mapBundle_test
+      - { target: //solver:solver_test, cases: ['*'] }
+      - { target: //web:mapBundle_test, cases: ['*'] }
       - target: //web:pinhole_test
         cases:
           - pinhole::quatToRotMat is orthonormal with det +1
-      - //web:placement_test
-      - //web:exposure_test
-      - //web:intrinsics_test
-      - //web:mapTransform_test
+      - { target: //web:placement_test, cases: ['*'] }
+      - { target: //web:exposure_test, cases: ['*'] }
+      - { target: //web:intrinsics_test, cases: ['*'] }
+      - { target: //web:mapTransform_test, cases: ['*'] }
       - target: //pi/led_driver:led_driver_test
         cases:
           - 'pi.led_driver.tests.test_kernel_equivalence::*'
@@ -403,10 +414,10 @@ requirements:
           - hitl_e2e.websocket_checks::rename
           - hitl_e2e.websocket_checks::cert_page
           - hitl_e2e.websocket_checks::agent_manifest
-      - //firmware/player_app:improv_codec_test
-      - //firmware/player_app:ws_codec_test
-      - //web:clocksync_test
-      - //web:improv_test
+      - { target: //firmware/player_app:improv_codec_test, cases: ['*'] }
+      - { target: //firmware/player_app:ws_codec_test, cases: ['*'] }
+      - { target: //web:clocksync_test, cases: ['*'] }
+      - { target: //web:improv_test, cases: ['*'] }
       - target: //web:improv_provision_test
         cases:
           - 'improv_provision::provisionViaBle: sends the correct wifi-settings wire and returns the redirect'
@@ -453,7 +464,11 @@ requirements:
       and flash compatible firmware images for the detected target.
     satisfies: [UN-5]
     modules: [web]
-    verified_by: ['//web:flashManifest_test', '//web:flashUsb_test']
+    verified_by:
+      [
+        { target: //web:flashManifest_test, cases: ['*'] },
+        { target: //web:flashUsb_test, cases: ['*'] },
+      ]
 
   - id: PR-16
     title: Cross-platform browser flashing with safe fallback
@@ -480,9 +495,9 @@ requirements:
     method: hil
     modules: [firmware, fx_compiler]
     verified_by:
-      - //firmware/player_app:ffi_test
-      - //web:fxTopology_test
-      - //web:fxbTextures_test
+      - { target: //firmware/player_app:ffi_test, cases: ['*'] }
+      - { target: //web:fxTopology_test, cases: ['*'] }
+      - { target: //web:fxbTextures_test, cases: ['*'] }
       - { target: //firmware/player_app:embedded_types_test, cases: ['*'] }
       - target: //web:estimationInputs_test
         cases:
@@ -508,9 +523,9 @@ requirements:
         cases:
           - costModel::confidenceOf colorizes by fit likelihood
           - costModel::estimateFrameTime scales shade cost by led_count and reports a budget fraction
-      - //web:budget_test
-      - //web:executionProfile_test
-      - //web:profileValidation_test
+      - { target: //web:budget_test, cases: ['*'] }
+      - { target: //web:executionProfile_test, cases: ['*'] }
+      - { target: //web:profileValidation_test, cases: ['*'] }
       - target: //web:perfBudgetVisibility_test
         cases:
           - perfBudgetVisibility::a fleet estimate names every device's budget share and flags the one that overruns
@@ -539,8 +554,8 @@ requirements:
     method: hil
     modules: [firmware, web]
     verified_by:
-      - //firmware/player_app:color_correction_test
-      - //web:colorCorrection_test
+      - { target: //firmware/player_app:color_correction_test, cases: ['*'] }
+      - { target: //web:colorCorrection_test, cases: ['*'] }
       - { target: //firmware/player_app:color_calibration_test, cases: ['*'] }
       - { target: //web:colorCalibration_test, cases: ['*'] }
 
@@ -606,7 +621,7 @@ requirements:
     satisfies: [UN-8]
     modules: [requirements]
     # The model and coverage gate itself (was requirements_valid_test).
-    verified_by: ['//requirements:model_test']
+    verified_by: [{ target: //requirements:model_test, cases: ['*'] }]
 
   # ------------------------------------------------------------------------- #
   # Risk-control requirements (FUG-89): one per FUG-88 risk, each the         #
@@ -838,13 +853,13 @@ requirements:
     satisfies: [UN-3, UN-4, UN-6, UN-7]
     modules: [shared/protocol, pi/server, pi/reconstruction, web, solver]
     verified_by:
-      - //web:proto_test
+      - { target: //web:proto_test, cases: ['*'] }
       - target: //web:pinhole_test
         cases:
           - pinhole::lookAtQuat matches camera.look_at_quat
           - pinhole::project matches camera.project (u, v, depth)
-      - //web:fec_test
-      - //web:gray_test
+      - { target: //web:fec_test, cases: ['*'] }
+      - { target: //web:gray_test, cases: ['*'] }
       - target: //pi/server:server_test
         cases:
           - 'pi.server.tests.test_proto_wire::*'
@@ -911,7 +926,7 @@ requirements:
     category: risk-control
     satisfies: [UN-1, UN-2]
     modules: [web]
-    verified_by: ['//web:appearance_test']
+    verified_by: [{ target: //web:appearance_test, cases: ['*'] }]
 
   - id: PR-38
     title: BLE and Wi-Fi (wss) transports coexist
@@ -950,13 +965,25 @@ requirements:
     method: hitl
     modules: [firmware, web, agent, pi/hitl]
     verified_by:
-      - '//firmware/ota:ota_test'
-      - '//firmware/ota:wire_test'
-      - '//firmware/ota:sign_test'
-      - '//firmware/loader:layout_test'
-      - '//web:otaUpdate_test'
-      - '//web:partitionTable_test'
-      - '//agent:firmware_test'
+      - { target: //firmware/ota:ota_test, cases: ['*'] }
+      - { target: //firmware/ota:wire_test, cases: ['*'] }
+      - {
+          target: //firmware/ota:sign_test,
+          whole: true,
+          reason: 'a plain rust_test (not rr_rust_test): one Bazel result',
+        }
+      - {
+          target: //firmware/loader:layout_test,
+          whole: true,
+          reason: 'a unittest py_test without the rr runner: one Bazel result',
+        }
+      - { target: //web:otaUpdate_test, cases: ['*'] }
+      - { target: //web:partitionTable_test, cases: ['*'] }
+      - {
+          target: //agent:firmware_test,
+          whole: true,
+          reason: 'a plain js_test (node:test without the rr runner): one Bazel result',
+        }
 
   - id: PR-40
     title: Crypto and membership work never delay a rendered frame
@@ -975,7 +1002,11 @@ requirements:
     method: hitl
     modules: [firmware, pi/hitl]
     verified_by:
-      - //pi/hitl/harness:mesh_join_admin
+      - {
+          target: //pi/hitl/harness:mesh_join_admin,
+          whole: true,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //pi/hitl/tests:hitl_test
         cases:
           - 'pi.hitl.tests.test_mesh_join_admin_core.LateFramesTest::*'
@@ -996,7 +1027,11 @@ requirements:
     method: hitl
     modules: [firmware, pi/hitl]
     verified_by:
-      - //pi/hitl/harness:flash_render_netstack
+      - {
+          target: //pi/hitl/harness:flash_render_netstack,
+          whole: true,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //pi/hitl/tests:hitl_test
         cases:
           - 'pi.hitl.tests.test_flash_render_core.FlashRenderTest::*'
@@ -1020,8 +1055,16 @@ requirements:
     method: hitl
     modules: [firmware, pi/hitl]
     verified_by:
-      - //firmware/fps:fps_test
-      - //pi/hitl/harness:connect_render_netstack
+      - {
+          target: //firmware/fps:fps_test,
+          whole: true,
+          reason: 'a plain rust_test (not rr_rust_test): one Bazel result',
+        }
+      - {
+          target: //pi/hitl/harness:connect_render_netstack,
+          whole: true,
+          reason: 'a HITL harness script that writes no JUnit: one Bazel result',
+        }
       - target: //pi/hitl/tests:hitl_test
         cases:
           - 'pi.hitl.tests.test_connect_render_core.ConnectRenderTest::*'
