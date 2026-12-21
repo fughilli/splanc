@@ -39,6 +39,8 @@ import re
 import tomllib
 from typing import Callable, Iterable, Mapping
 
+import infra_incidents
+
 PASS, FLAKY, FAIL, RIG_DOWN, QUARANTINED = "PASS", "FLAKY", "FAIL", "RIG_DOWN", "QUARANTINED"
 
 # A failing attempt is a rig-availability failure when it carries one of these and no
@@ -123,8 +125,16 @@ def reservation_of(log: str) -> dict:
 
 def classify_attempt(log: str) -> tuple[str, str]:
     """-> ("rig", why) or ("test", why) for one FAILED/TIMEOUT attempt's test.log.
-    A rig `why` is "<class> on <rig>" (or just the class if no rig is named)."""
+    A rig `why` is "<class> on <rig>" (or just the class if no rig is named); an
+    attempt on a unit in a bench incident (infra_incidents.toml) is "infra:<id> on <rig>"."""
     own = log.split(_SERIAL_TAIL)[0]
+    # An attempt on a unit a bench incident covers (infra_incidents.toml: a wrong-chip
+    # unit, ...) is the bench's failure whatever the test printed: the test ran against
+    # the wrong hardware.
+    where = reservation_of(own)
+    inc = infra_incidents.match(where.get("unit", ""), where.get("rig", "")) if where else None
+    if inc is not None:
+        return "rig", f"infra:{inc.id} on {where['rig']}"
     # A harness reports its reserve error as "FAIL: <error>", and a driver that hit one
     # still prints its summary ("RESULT x verdict=FAIL (no run)", "[x] FAIL the DUT was
     # never reached") after it: judge the failure markers only on the output BEFORE the

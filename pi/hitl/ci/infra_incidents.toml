@@ -1,0 +1,21 @@
+# Bench incidents: windows in which a rig unit was broken in a way the test's own
+# output can't show (a wrong-chip unit, a mis-cabled board). Every attempt that ran on
+# such a unit in the window is the BENCH's failure, not the test's:
+#   - verdict_core.classify_attempt grades it "rig" (`infra:<id> on <rig>`), so it is
+#     never a test's FLAKY/FAIL and never filed as a hitl-flaky issue;
+#   - flake_report.py counts it with the rig failures, outside the test's flake budget;
+#   - ingest_hitl_metrics.py drops its metric rows (Grafana's HITL performance data).
+# Add an entry when such an incident is found, with the fix that ended it. Keys:
+#   id      short slug, shown in the verdict as `infra:<id>`
+#   units   the reservation unit names (`reserved: … unit=<name>`) it covers
+#   rigs    the rig's names as they appear in `reserved: … on <url>` (host or IP)
+#   start, end   RFC 3339 UTC; an attempt with no timestamp matches on units+rigs alone
+#   why     what was wrong, and what fixed it
+
+[[incident]]
+id = "rig4-c5-as-c6"
+units = ["c6-f9317c", "c6-f930d0", "c6-f92f80"]
+rigs = ["hitl-rig-4", "100.103.61.23"]
+start = 2026-12-21T06:18:00Z
+end = 2026-12-21T07:48:00Z
+why = "wrong-chip unit: three ESP32-C5 boards auto-typed esp32c6, so C6 images were flashed onto a C5 (CI booked c6-f9317c ~100 times); fixed by #1240, deployed to rig-4 at 07:47Z"

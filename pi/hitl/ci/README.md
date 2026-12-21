@@ -87,6 +87,17 @@ never silent:
 A quarantined test that flaked is listed too. A rig availability failure is never
 downgraded to FLAKY: it stays RIG_DOWN and gates.
 
+### Bench incidents
+
+A unit that was broken in a way the test's own output can't show (a wrong-chip unit, a
+mis-cabled board) goes in `infra_incidents.toml`: its id, the unit names, the rig, the
+UTC window and what fixed it. Every attempt on such a unit is graded a rig failure
+(`infra:<id> on <rig>`), so it is never a test's FLAKY or FAIL and is never filed;
+`flake_report.py` counts it with the rig failures, outside the flake budget; and
+`ingest_hitl_metrics.py` drops its rows from the HITL performance data (on every
+ingest, so an entry added after the fact scrubs rows already ingested). The first entry
+is rig-4's three ESP32-C5 boards that ran as `c6-*` units on 2026-12-21 06:18-07:47Z.
+
 ### Filing (D-647)
 
 Flakes are filed automatically, one GitHub issue per flaky test, by the workflow's
