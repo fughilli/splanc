@@ -276,6 +276,7 @@
 <li class="toctree-l2"><a class="reference internal" href="design/ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="design/effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="design/fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="decisions.html">Decision log</a></li>
@@ -556,7 +557,10 @@ and back out, and the highlight in the list glides. A press during a slide takes
 <ul class="simple">
 <li><p>the image moves by one pixel every minute;</p></li>
 <li><p>the screen dims after 2 minutes without a button press or a change;</p></li>
-<li><p>the screen turns off after 30 minutes, but only while no pairing code is showing.</p></li>
+<li><p>after 30 minutes, but only while no pairing code is showing, a dim screensaver takes over:
+small Game of Life gliders crossing the screen, one for each fixture that is online. With
+no fixture online, it shows “Splanc bridge / press any key” in small letters, drifting
+slowly around the screen, so the screen never looks switched off.</p></li>
 </ul>
 <p>Any key wakes it. That first press only wakes the screen and does nothing else.</p>
 <section id="states">

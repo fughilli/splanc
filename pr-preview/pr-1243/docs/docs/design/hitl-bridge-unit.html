@@ -276,6 +276,7 @@
 <li class="toctree-l2"><a class="reference internal" href="ios-support.html">iOS support</a></li>
 <li class="toctree-l2"><a class="reference internal" href="on-device-models.html">On-device models</a></li>
 <li class="toctree-l2"><a class="reference internal" href="effects-demo.html">Effects demo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="fug-89-case-ledger-v2.html">One test case, one requirement (FUG-89)</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="../decisions.html">Decision log</a></li>
@@ -431,8 +432,14 @@ rollback, the updater’s <code class="docutils literal notranslate"><span class
 failed: splanc-hitl-reach.service not up”). The failed trial’s own journal is lost, because
 the bridge keeps its journal in RAM to spare the card. A boot that fails before Linux leaves
 no trace at all.</p></li>
-<li><p><strong>No OLED HAT</strong>, as before. The display’s confirm flow goes through
-<code class="docutils literal notranslate"><span class="pre">/run/splanc-update-request/&lt;action&gt;</span></code> files, which the tests write directly.</p></li>
+<li><p><strong>A Waveshare 1.3” OLED HAT</strong> (fitted 2026-12-21: SH1106 on SPI0 CE0, DC=24, RST=25, keys
+21/20/16 + joystick 6/19/5/26/13), so <code class="docutils literal notranslate"><span class="pre">splanc-display</span></code> drives a real panel. Nobody presses its
+keys during a test: the display’s confirm flow goes through
+<code class="docutils literal notranslate"><span class="pre">/run/splanc-update-request/&lt;action&gt;</span></code> files, which the tests write directly. Each key press
+is logged (<code class="docutils literal notranslate"><span class="pre">key</span> <span class="pre">&lt;name&gt;</span> <span class="pre">pressed</span></code>), so a person at the rack can check the keys with
+<code class="docutils literal notranslate"><span class="pre">splanc-bridge</span> <span class="pre">logs</span></code>. The panel is write-only over SPI, so nothing can read back what it
+shows. A HAT fitted while the bridge runs stays dark until <code class="docutils literal notranslate"><span class="pre">splanc-display</span></code> restarts, because
+the panel is only initialised when the service opens it.</p></li>
 </ul>
 </section>
 <section id="where-it-sits-on-the-radio">
